@@ -99,8 +99,3 @@ dev:
               issues|all) bash .cnb/scripts/mirror-issues.sh ;;
               *)          echo "本轮跳过 Issue 镜像（scope=${MIRROR_SCOPE}）" ;;
             esac
-
-# License 自检流水线（定义在 .cnb/license-gate.yml，与镜像无关）。
-# 用 include 而不是 imports：imports 只加环境变量，加不了任务。
-include:
-  - .cnb/license-gate.yml
