@@ -163,8 +163,18 @@ dev:
             low.count: LICENSE_LOW
             reporter: LICENSE_REPORT_URL
 
-  # PR 只做增量：这次改了哪些组件、引进了哪些新许可。
+  # 扫描配置自检：.cnb/security/code_scan_config.yml 写错会让平台扫描静默沿用默认值，
+  # 所以配置改动走 PR 时必须先过 validate，不能等平台侧自己发现。
   pull_request.target:
+    - name: validate-code-scan-config
+      stages:
+        - name: validate
+          image: cnbcool/code-security-config
+          timeout: 5m
+          args:
+            - validate
+
+    # PR 只做增量：这次改了哪些组件、引进了哪些新许可。
     - name: license-scan-on-pr
       env:
         SCAN_MODE: diff
