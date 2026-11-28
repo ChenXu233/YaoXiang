@@ -10,6 +10,9 @@
 //! - `globals.rs` / `module_ir.rs` / `const_eval.rs`：全局定义、模块装配与常量求值族（7.0.2）；
 //! - `curry.rs`：柯里化族（7.0.3）；
 //! - `expr/`：表达式 lowering（入口/总派发 + 按方法簇分的子模块，7.0.3）；
+//! - `liveness.rs` / `regalloc.rs`：块级布局与活跃性事实的唯一实现，以及按活跃
+//!   区间复用值槽的线性扫描分配器（7b.4）；
+//! - `release.rs`：值释放事实（`Drop(Value)`，#591）；
 //! - `synth.rs`：L3/L4 唯一 AST 合成边界与显式闭包环境（7c.1）。
 //!
 //! 结构体字段与方法的可见性（`pub(super)` / `pub(in crate::lower)` /
@@ -20,6 +23,7 @@ mod const_eval;
 mod curry;
 mod expr;
 mod globals;
+mod liveness;
 mod loops;
 mod module_ir;
 mod query;
