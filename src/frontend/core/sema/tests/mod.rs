@@ -36,6 +36,7 @@ mod param_forms;
 mod paren_return_decomposition;
 mod predicate_resolver;
 mod probe;
+mod qualified_call_evidence;
 mod record_evidence;
 mod record_evidence_import;
 mod record_witness_term;

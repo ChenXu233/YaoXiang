@@ -302,36 +302,79 @@ fn test_instantiation_request_qualified_call_carries_interface_constraint_param_
     );
 }
 
-/// #511 行为守恒锚：const 泛型限定调用 `lib.f(42)(5)` **不发实例化请求**——
-/// const 形态的单态化走 const_binders → mono 编译期求值面，不经
-/// `instantiation_requests`（单模块对照实测同样零请求）。#511 的登记口扩容
-/// 只改名字表，不得让 const 调用意外开始发请求；`(N: Int)` 的声明名兑现面
-/// 是导出携带（`Export::type_params`，见 orchestrator 的
-/// `export_type_params_tests`）。
+/// #511 行为守恒锚（issue #558 后口径更新）：const 泛型**限定调用**与同形
+/// **本地调用**同判——特化对齐诊断同码（E1002），实例化请求同形（const 项与
+/// 类型项同走 `instantiation_requests` 通道，实参按 `GenericArg::Const` 入列）。
+/// #511 的原始意图（登记口扩容不得让 const 调用误发**类型泛型**请求、声明名
+/// 不得错配）保留为：两侧请求除 generic_id 名外逐项相同。限定请求的名字按
+/// RFC-039 §3.4.8 ① 携带 merged-IR 同源限定名 `{module_key}.{f}`，本地请求
+/// 是裸名——名字差异是契约，不是漂移。本锚曾钉「零诊断 + 零请求」，那是
+/// #538/#558 接线前判定不进限定面的旧世界（#539 提交记录把该面显式留给
+/// #558）；接线完成后守恒判据改为与本地形态逐项对齐。
 #[test]
-fn test_instantiation_request_qualified_const_call_stays_request_free() {
-    // Arrange：lib 导出 const 泛型 f，入口整体导入后两段 curry 调用
-    //（首段 42 是编译期 const 实参，末段 5 是运行时值实参）
+fn test_instantiation_request_qualified_const_call_matches_local_form() {
+    // Arrange：同一 const 泛型声明的两种调用形态——整体导入限定 / 本地裸名，
+    // 首段 42 是编译期 const 实参，末段 5 是运行时值实参
     let lib = module_info_from_source("lib", "f: (N: Int) -> (n: N) -> Int = (n) => n\n");
-    let source = "use lib\nv = lib.f(42)(5)\n";
-
-    // Act：真实 tokenize → parse → check 管线
-    let result = check_entry_with_modules(source, vec![lib]);
-
-    // Assert：零诊断 + 零请求（守恒，与单模块形态一致）
-    assert!(
-        result.diagnostics.is_empty(),
-        "const 泛型限定调用不应产生诊断，实际：{:?}",
-        result
-            .diagnostics
-            .iter()
-            .map(|d| d.to_string())
-            .collect::<Vec<_>>()
+    let qualified = check_entry_with_modules("use lib\nv = lib.f(42)(5)\n", vec![lib]);
+    let local = check_entry_with_modules(
+        "f: (N: Int) -> (n: N) -> Int = (n) => n\nv = f(42)(5)\n",
+        vec![],
     );
-    assert!(
-        result.instantiation_requests.is_empty(),
-        "const 泛型调用不得发实例化请求（其单态化不经该通道），实际：{:?}",
-        request_triples(&result.instantiation_requests)
+
+    // Act：取两侧诊断码与实例化请求快照
+    let q_codes: Vec<&str> = qualified
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str())
+        .collect();
+    let l_codes: Vec<&str> = local.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    let q_requests = request_triples(&qualified.instantiation_requests);
+    let l_requests = request_triples(&local.instantiation_requests);
+
+    // Assert：诊断同码（特化对齐）、请求逐项守恒、名字各按契约
+    assert_eq!(
+        q_codes, l_codes,
+        "限定与本地 const 调用必须同判（内层实参 5 撞单值类型 int64::42，E1002）"
+    );
+    assert_eq!(
+        q_codes,
+        vec!["E1002"],
+        "特化对齐应报 E1002（与 issue #539 的裸名形态锚同判）；实际: {:?}",
+        q_codes
+    );
+    assert_eq!(
+        q_requests.len(),
+        l_requests.len(),
+        "请求条数必须守恒：限定 {:?} vs 本地 {:?}",
+        q_requests,
+        l_requests
+    );
+    for (q, l) in q_requests.iter().zip(l_requests.iter()) {
+        assert_eq!(
+            q.1, l.1,
+            "声明序参数名必须守恒（#511：登记口扩容不得错配声明名）；限定 {:?} vs 本地 {:?}",
+            q.1, l.1
+        );
+        assert_eq!(
+            q.2, l.2,
+            "实例化实参必须守恒（const 项走同一通道）；限定 {:?} vs 本地 {:?}",
+            q.2, l.2
+        );
+    }
+    let q_names: Vec<&str> = q_requests.iter().map(|r| r.0.as_str()).collect();
+    let l_names: Vec<&str> = l_requests.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(
+        q_names,
+        vec!["lib.f"],
+        "限定请求的 generic_id 必须携带 merged-IR 同源限定名（RFC-039 §3.4.8 ①）；实际: {:?}",
+        q_names
+    );
+    assert_eq!(
+        l_names,
+        vec!["f"],
+        "本地请求的 generic_id 是裸名；实际: {:?}",
+        l_names
     );
 }
 

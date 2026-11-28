@@ -894,6 +894,21 @@ impl StatementChecker {
         })
     }
 
+    /// 导入面 `PolyType` 的重建（#539/#558 判据单源）：q=0 binder 非空才包
+    /// `new_with_const`，与本地声明面 `check_fn_stmt` 的登记形态逐字一致。
+    /// 两个登记口（[`Self::import_binding`] 的裸键 / [`Self::register_qualified_call_facts`]
+    /// 的限定键）共用本构造器，保证两面的条目同构——判定函数对两侧零感知。
+    fn import_poly(
+        export: &Export,
+        ty: MonoType,
+    ) -> PolyType {
+        if export.const_binders.is_empty() {
+            PolyType::mono(ty)
+        } else {
+            PolyType::new_with_const(Vec::new(), export.const_binders.clone(), ty)
+        }
+    }
+
     fn import_binding(
         &mut self,
         binding_name: &str,
@@ -912,11 +927,7 @@ impl StatementChecker {
         // 两个事实在导入面就位后，同一段判定自然成立。
         // 键按**首登记为准**（`or_insert`，与函数面 `collect_function_signature`
         // 同口径）；E5006/E5008 已拦同名冲突，不存在跨导入争键。
-        let poly = if export.const_binders.is_empty() {
-            PolyType::mono(ty)
-        } else {
-            PolyType::new_with_const(Vec::new(), export.const_binders.clone(), ty)
-        };
+        let poly = Self::import_poly(export, ty);
         // 标记为导入：导入名不是本文件的绑定，不参与 spec §4.3 的
         // 「沿作用域链查找」（否则 `ok = ...` 撞 `std.result.ok` 会误报 E2010）。
         // definition_span = use 行该项的名源位置：定义事件与引用 resolves_to
@@ -939,6 +950,67 @@ impl StatementChecker {
         if let (Some(file), Some(def_span)) = (&module.definition_file, export.definition_span) {
             self.import_def_locations
                 .insert(definition_span, (file.display().to_string(), def_span));
+        }
+    }
+
+    /// E1113（6.9.2-B / issue #558）：整体导入的**限定调用键**事实登记。
+    ///
+    /// 限定调用 `lib.f(y)(42)` 的被调名由判定入口的 `callee_generic_name`
+    /// （`inference/expressions/call/instantiation.rs`）定为 `{module_key}.{f}`
+    /// ——`module_key` 取 use 路径（与 merged-IR 同源，`DefPath::project`
+    /// 唯一拼接），**与本地别名无关**（`use lib` 与 `use lib as l` 产生同一个
+    /// 键 `lib.f`）。判定按这个键查值环境与槽位表，而 #539 的登记键是显式
+    /// 项导入的裸名（`use lib.{f}` → `f`）——限定形态下值条目与槽位条目双双
+    /// 缺项，判定在入口即 `NotTarget`，静默放行（应报未报，A 类）。
+    ///
+    /// 本帮助函数在**每个 module_namespaces 登记点**（`use path` / `use path
+    /// as alias` / `use path.{sub}` 命名空间项，与该表的既有插入点一一对应）
+    /// 把该模块携带 q=0 事实的函数导出按限定键**同构**登记，判定函数零改动
+    /// （#539 先例延续）：
+    /// - 值条目：`add_imported_var`，与 [`Self::import_binding`] 同一登记口；
+    ///   键带点，任何裸名查询（引用解析 / E2010 / 冲突判定）都不可达，唯一
+    ///   消费者是判定的限定名查询；
+    /// - 槽位条目：`declared_call_site_params`，首登记为准（import_binding
+    ///   同口径）；`const_params` 留空，q=0 名以 [`Export::call_site_params`]
+    ///   为登记口。
+    ///
+    /// 登记范围 = `const_binders` 非空的导出：const_names 为空的被调在判定里
+    /// 本就是 `NotTarget`（q=0 空表早退），登记它们不产生任何新判定。类型取
+    /// 导出自身携带的 [`Export::mono_type`]（已登记形态直读）：q=0 事实只可能
+    /// 来自 yx 源导出面（native 与测试桩恒为空表，见 `Export::const_binders`
+    /// 文档），该面 `mono_type` 恒为 `Some`——不经 `export_type`，避免给
+    /// `generic_fn_type_params` 引入本修复面之外的键。span 传 dummy：限定键
+    /// 不是用户可见绑定（不产生定义事件；导入项名的事件仍由 import_binding
+    /// 按名源 span 登记不变）。
+    fn register_qualified_call_facts(
+        &mut self,
+        module_key: &str,
+        module: &ModuleInfo,
+    ) {
+        for export in module.exports.values() {
+            if export.const_binders.is_empty() {
+                continue;
+            }
+            let qualified_key =
+                crate::frontend::core::types::identity::DefPath::item(module_key, &export.name)
+                    .project();
+            let ty = export
+                .mono_type
+                .clone()
+                .unwrap_or_else(|| self.default_callable_type());
+            self.scope.add_imported_var(
+                qualified_key.clone(),
+                Self::import_poly(export, ty),
+                crate::util::span::Span::dummy(),
+            );
+            if !export.call_site_params.is_empty() {
+                self.declared_call_site_params
+                    .entry(qualified_key)
+                    .or_insert(crate::frontend::core::sema::checker::CallSiteSlots {
+                        names: export.call_site_params.clone(),
+                        const_params: Vec::new(),
+                    });
+            }
         }
     }
 
@@ -998,6 +1070,9 @@ impl StatementChecker {
                 // use 路径作 DiscoveredFile.module_key，ir_gen 的限定名前缀同源）
                 self.module_namespaces
                     .insert(module_alias.to_string(), path.to_string());
+                // E1113（#558）：限定调用的值/槽位事实按限定键同构登记（判定
+                // 按 `{module_key}.{f}` 查表——键与别名无关，见帮助函数文档）
+                self.register_qualified_call_facts(path, &module);
                 // #321 W1003：登记导入本地名与导出成员监视
                 self.note_body_import_members(module_alias, &module, path_span);
                 let module_ty = self.module_as_struct_type(&module, module_alias);
@@ -1025,6 +1100,10 @@ impl StatementChecker {
                         module_alias.span,
                     );
                 }
+                // E1113（#558）：限定调用键与别名无关（`use lib as l` 的调用
+                // `l.f(...)` 仍按 `{path}.{f}` 查表）——整个 use 语句登记一次，
+                // 多别名不重复
+                self.register_qualified_call_facts(path, &module);
             }
             // use path.{a, b} / use path.{a as x}（#245：仅内联别名）
             (Some(item_names), _) => {
@@ -1055,6 +1134,11 @@ impl StatementChecker {
                     if matches!(export.kind, ExportKind::SubModule) {
                         self.module_namespaces
                             .insert(local_name.to_string(), export.full_path.clone());
+                        // E1113（#558）：子模块命名空间头的限定调用键同构登记——
+                        // registry 直查与 export_type 的 SubModule 臂同一取模判据
+                        if let Some(sub) = self.module_registry.get(&export.full_path).cloned() {
+                            self.register_qualified_call_facts(&export.full_path, &sub);
+                        }
                     }
                     // #321 W1003：登记导入本地名（内联别名优先）
                     self.note_body_import(local_name, path_span);
