@@ -335,9 +335,26 @@ pub struct ValueInfo {
 | `graph-alloc` 系列 | **不采用。** 同上，且 API 更不稳定 |
 | **自研线性扫描（Chaitin-Briggs 简化）** | **采用（7b.4 已落地）。** YaoXiang 实际需要的是：按活跃区间把每个 `ValueId` 映射到一个不冲突的 `u8` 栈槽（`OperandResolver` 已有 `u8` 契约与 E3014 上限）。实现 `src/middle/lower/regalloc.rs`：块级 `successors` 后向数据流、闭区间、Phi 前驱出口、pinned 固定槽；`frame_slots = named_base + max_live`，越界返回 `Budget` 由 `finalize_code_body` 报 E3014（带声明 span） |
 
-**落地实测（7b.4）**：两条原越界语料（354 / 323 单调槽）分配后帧槽 **15 / 24**（值 344 / 304），其余语料 403/403 行为等价；E3014 自此只表示「分配后帧槽 >255」。回边兜底的计数器当前未外露（`wrap_count` 计算后丢弃），`Phi` 生产批须先暴露/复测（与 `defining_block` 同列前置）。**溢出处理**：`u8`/255 仍由预算闸当错误处理——本文不解决「大函数寄存器不够」（那是 `compile_pattern` 递归深度的下游后果）。
+**落地实测（7b.4）**：两条原越界语料（354 / 323 单调槽）分配后帧槽 **15 / 24**（值 344 / 304），其余语料 403/403 行为等价；E3014 自此只表示「分配后帧槽 >255」。块级布局与活跃性事实已抽到 `src/middle/lower/liveness.rs`（值槽分配与值释放事实共用），回边形态以 `wrapped` 集合外露。`Phi` 生产批仍须先复测 `defining_block`（与回边形态同列前置）。**溢出处理**：`u8`/255 仍由预算闸当错误处理——本文不解决「大函数寄存器不够」（那是 `compile_pattern` 递归深度的下游后果）。
 
 `Cargo.toml:37-39` 的 dev-dependencies 仅 `criterion` / `proptest`；`[dependencies]` 中无 regalloc / petgraph / graphlib——引入任一 crate 都是新增依赖面。
+
+### 值释放事实（#591）
+
+**事实口径**：`Instruction::Drop { src: Operand::Value(v) }` 表示「此后 IR 不再读取该值」，不是「对象此刻被销毁」。AOT 按自己的所有权模型消费它（RC 记为少一个持有者；标量路径仍是 NOP）；解释器的 `DROP` 是 no-op（`src/backends/interpreter/executor/ops/control.rs`），故该事实对 VM 语料零影响。
+
+**释放点判据**（`src/middle/lower/release.rs` 的 `plan_value_releases`，在槽位分配**之前**发行）：
+
+- 值在本块内的最后一次使用之后；
+- 且该值**不活出本块**（`v ∉ live_out[b]`）——`Phi` 的 `incoming` 记在前驱的 `live_out`，故不会被当成汇合块内的使用；
+- `Ret` 的值随返回逸出、终结指令之后无法插入，anchor 是终结指令时不发；
+- 回边/use-before-def（`Liveness::wrapped`）整值不发——线性「最后使用」不是全路径最后使用，提前释放属 D 类静默错值。
+
+**明确不发的保守边界**：无使用者的值（dead def）；只作某 `Phi` incoming 的值（前驱出口使用、后继块没有 use 点，安全落点需要边分裂）；`wrapped`。
+
+**插入次序**：`Liveness::analyze` → `plan_value_releases` → `apply_value_releases`（插入 `Drop`、按旧→新展平下标重编 `Jmp`/`JmpIf`/`JmpIfNot` 的绝对目标、走 `partition_blocks` 重建块）→ `allocate_value_slots`。插入先于分配的理由：`Drop` 是普通 use（`use_operands` 含 `src`），活跃区间与后端看到同一份事实。插入后必须重编跳转目标，因为 target 是函数内展平**绝对下标**（`partition_blocks` 的坐标契约）。
+
+**落地实测（#591 阶段二）**：232 份快照的 `Drop vN` 1802 → 2737（其中多块函数 899 条 / 67 个函数）；`locals_total` 零变化（帧槽不增）；语料差分 412/412 空。
 
 ### `generate_call_expr_ir` 的拆分（7d.1 已落地）
 
@@ -534,8 +551,10 @@ self.release_plan_total = type_result.release_plan.drops.len();
 | 34 | `src/middle/core/bytecode.rs` | `558` / `649` / `943-2350` | **方案 A 下不变** |
 | 35 | `src/middle/core/bytecode.rs` | `2312` | `upvalue_count: 0` 修正 |
 | 36 | `src/backends/interpreter/executor/**` | — | **方案 A 下零改动** |
-| 37 | `src/middle/lower/regalloc.rs` | **新建** | 线性扫描分配器（**7b.4 已落地**：271 行；`allocate_value_slots(blocks, values, named_base, pinned, limit)`，返回 `value_slots` 与 `frame_slots = named_base + max_live`；越界返回 `Budget` 由 `finalize_code_body` 报 E3014） |
+| 37 | `src/middle/lower/regalloc.rs` | **新建** | 线性扫描分配器（**7b.4 已落地**；`allocate_value_slots(blocks, values, named_base, pinned, limit)` 只做区间与槽位，活跃性事实取自 `liveness.rs`；返回 `value_slots` 与 `frame_slots = named_base + max_live`；越界返回 `Budget` 由 `finalize_code_body` 报 E3014） |
 | 38 | `scripts/ci/check-synth-boundary.py` | **取消** | 边界哨兵脚本经用户 2026-11-24 裁决丁取消，不新建 |
+| 39 | `src/middle/lower/liveness.rs` | **新建** | 块级布局与后向活跃性事实（`live_in`/`live_out`、定义/使用点、块内最后使用、`wrapped`）的唯一实现；值槽分配与值释放事实共用 |
+| 40 | `src/middle/lower/release.rs` | **新建** | 值释放事实（#591）：CFG 活跃性判据、插入与跳转目标重编；阶段一为直线子集，阶段二扩到 CFG |
 
 ### 向后兼容性：`.42` 格式的版本号
 

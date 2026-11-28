@@ -54,34 +54,38 @@ module
     Eq v6 <- v7, v8
     Load v9 <- string("循环应执行 3 次，i 累加到 3")
     Call v5 <- string("std.assert.assert") [v6, v9] (def=d0)
+    Drop v9
     Load v12 <- %1
     Load v13 <- int(3)
     Eq v11 <- v12, v13
     Load v14 <- string("循环的值应为末次迭代的尾表达式值 3")
     Call v10 <- string("std.assert.assert") [v11, v14] (def=d0)
+    Drop v14
     Load %2 <- int(0)
     Load %3 <- void
     Load v16 <- %2
     Load v17 <- int(4)
     Lt v15 <- v16, v17
-    JmpIfNot v15 -> instr(34)
+    JmpIfNot v15 -> instr(36)
     Load v18 <- %2
     Load v19 <- int(1)
     Add %2 <- v18, v19
     Load v20 <- %2
     Load v21 <- int(10)
     Mul %3 <- v20, v21
-    Jmp -> instr(23)
+    Jmp -> instr(25)
     Load v24 <- %2
     Load v25 <- int(4)
     Eq v23 <- v24, v25
     Load v26 <- string("第二个循环应执行 4 次")
     Call v22 <- string("std.assert.assert") [v23, v26] (def=d0)
+    Drop v26
     Load v29 <- %3
     Load v30 <- int(40)
     Eq v28 <- v29, v30
     Load v31 <- string("循环值应为末次迭代值 40，而非累加")
     Call v27 <- string("std.assert.assert") [v28, v31] (def=d0)
+    Drop v31
     Drop %0
     Drop %2
     Drop %1

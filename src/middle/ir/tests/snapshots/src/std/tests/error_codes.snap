@@ -16,6 +16,7 @@ module
     NewRange %1 <- v0, v1, v2
     Load v4 <- %1
     Call v3 <- string("std.range.iter") [v4] (def=d0)
+    Drop v4
     Ret v3
     Drop %1
     Ret v3
@@ -44,17 +45,24 @@ module
     NewRange %1 <- v0, v1, v2
     Load v4 <- %1
     Call v3 <- string("std.range.iter") [v4] (def=d0)
+    Drop v4
     Call v5 <- string("std.result.Result.is_failure") [v3] (def=_)
-    JmpIf v5 -> instr(12)
+    JmpIf v5 -> instr(15)
     Call v6 <- string("std.result.Result.success") [v3] (def=_)
+    Drop v3
     Load %2 <- v6
-    Jmp -> instr(15)
+    Drop v6
+    Jmp -> instr(20)
     Call v7 <- string("std.result.Result.residual") [v3] (def=_)
+    Drop v3
     Call v8 <- string("std.result.Result.from_error") [v7] (def=_)
+    Drop v7
     Ret v8
     Load v11 <- %2
     Call v10 <- string("std.range.next") [v11] (def=d1)
+    Drop v11
     CreateVariant v9 <- Result::0 v10
+    Drop v10
     Ret v9
     Drop %2
     Drop %1
@@ -142,9 +150,9 @@ module
     Call v8 <- string("std.result.code") [v10] (def=d6)
     Drop v10
     Load v9 <- string("E6009")
+    Eq v7 <- v8, v9
     Drop v8
     Drop v9
-    Eq v7 <- v8, v9
     Load v11 <- string("code == E6009")
     Call v6 <- string("std.assert.assert") [v7, v11] (def=d4)
     Drop v11
@@ -153,9 +161,9 @@ module
     Call v15 <- string("std.result.message") [v17] (def=d7)
     Drop v17
     Load v16 <- string("")
+    Eq v14 <- v15, v16
     Drop v15
     Drop v16
-    Eq v14 <- v15, v16
     Not v13 <- v14
     Load v18 <- string("message 非空")
     Call v12 <- string("std.assert.assert") [v13, v18] (def=d4)
@@ -188,9 +196,9 @@ module
     Call v32 <- string("std.result.code") [v34] (def=d6)
     Drop v34
     Load v33 <- string("E6010")
+    Eq v31 <- v32, v33
     Drop v32
     Drop v33
-    Eq v31 <- v32, v33
     Load v35 <- string("code == E6010")
     Call v30 <- string("std.assert.assert") [v31, v35] (def=d4)
     Drop v35
@@ -224,9 +232,9 @@ module
     Call v51 <- string("std.result.code") [v53] (def=d6)
     Drop v53
     Load v52 <- string("E6009")
+    Eq v50 <- v51, v52
     Drop v51
     Drop v52
-    Eq v50 <- v51, v52
     Load v54 <- string("? 传播携带 E6009")
     Call v49 <- string("std.assert.assert") [v50, v54] (def=d4)
     Drop v54

@@ -177,9 +177,9 @@ module
     Call v58 <- string("std.list.filter") [v59, v60] (def=d4)
     Drop v59
     Drop v60
-    Drop v58
     MakeClosure v61 <- closure_4 env=[] (def=d8)
     Call %7 <- string("std.list.map") [v58, v61] (def=d1)
+    Drop v58
     Drop v61
     Drop %6
     Load v63 <- bool(true)

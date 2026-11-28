@@ -43,16 +43,16 @@ module
     Load v4 <- %2
     NewTuple v1 <- [v2, v3, v4]
     Drop v2
-    Drop v1
     Drop v4
     Move v0 <- v1
+    Drop v1
     Load v5 <- int(0)
     LoadIndex %3 <- v0[v5]
     Load v6 <- int(1)
-    Drop v0
     LoadIndex %4 <- v0[v6]
     Load v7 <- int(2)
     LoadIndex %5 <- v0[v7]
+    Drop v0
     Load v9 <- bool(true)
     Load v10 <- string("name received from spawn")
     Call v8 <- string("std.assert.assert") [v9, v10] (def=d0)

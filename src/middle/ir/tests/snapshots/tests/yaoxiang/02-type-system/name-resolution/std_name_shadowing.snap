@@ -21,9 +21,11 @@ module
     Load v0 <- %1
     Load v1 <- int(0)
     Call %2 <- string("E") [v0, v1] (def=d0)
+    Drop v0
     Load v2 <- %2
     Load v3 <- int(1)
     StoreField v2.1 <- v3 (type=None, name=Some("n"))
+    Drop v2
     Drop %2
     Load v4 <- %2
     Ret v4
@@ -37,6 +39,7 @@ module
     value v1: Generic { name: "E", args: [Int(64)] } @block0
     Load v1 <- %0
     LoadField v0 <- v1.1
+    Drop v1
     Ret v0
     Ret v0
   fn main() -> Void
@@ -76,8 +79,8 @@ module
     Load v14 <- %1
     Move v13 <- v14
     Drop v14
-    Drop v13
     Call v11 <- string("e_n") [v13] (def=d4)
+    Drop v13
     Load v12 <- int(1)
     Eq v10 <- v11, v12
     Load v15 <- string("user generic type wins over std constant")

@@ -84,39 +84,49 @@ module
     Jmp -> instr(10)
     Load v3 <- int(2)
     Eq v4 <- v0, v3
-    JmpIfNot v4 -> instr(13)
+    JmpIfNot v4 -> instr(14)
     Load v5 <- string("低")
     Move %1 <- v5
-    Jmp -> instr(16)
+    Drop v5
+    Jmp -> instr(18)
     Load v6 <- string("其他")
     Move %1 <- v6
-    Jmp -> instr(16)
+    Drop v6
+    Jmp -> instr(18)
     Load v9 <- %1
     Load v10 <- string("低")
     Eq v8 <- v9, v10
+    Drop v9
+    Drop v10
     Load v11 <- string("or matches first alternative")
     Call v7 <- string("std.assert.assert") [v8, v11] (def=d0)
+    Drop v11
     Load %2 <- int(5)
     Load %3 <- void
     Load v12 <- %2
     Load v13 <- int(1)
     Eq v14 <- v12, v13
-    JmpIfNot v14 -> instr(28)
-    Jmp -> instr(31)
+    JmpIfNot v14 -> instr(33)
+    Jmp -> instr(36)
     Load v15 <- int(2)
     Eq v16 <- v12, v15
-    JmpIfNot v16 -> instr(34)
+    JmpIfNot v16 -> instr(40)
     Load v17 <- string("低")
     Move %3 <- v17
-    Jmp -> instr(37)
+    Drop v17
+    Jmp -> instr(44)
     Load v18 <- string("其他")
     Move %3 <- v18
-    Jmp -> instr(37)
+    Drop v18
+    Jmp -> instr(44)
     Load v21 <- %3
     Load v22 <- string("其他")
     Eq v20 <- v21, v22
+    Drop v21
+    Drop v22
     Load v23 <- string("or falls through")
     Call v19 <- string("std.assert.assert") [v20, v23] (def=d0)
+    Drop v23
     Load v24 <- int(9)
     CreateVariant %4 <- Option::0 v24
     Load %5 <- void
@@ -124,21 +134,27 @@ module
     VariantTag v26 <- v25 : Option
     Load v27 <- int(0)
     Eq v28 <- v26, v27
-    JmpIfNot v28 -> instr(52)
+    JmpIfNot v28 -> instr(63)
     VariantPayload v29 <- v25 : Option
-    Jmp -> instr(56)
+    Drop v25
+    Jmp -> instr(68)
     VariantTag v30 <- v25 : Option
+    Drop v25
     Load v31 <- int(1)
     Eq v32 <- v30, v31
-    JmpIfNot v32 -> instr(59)
+    JmpIfNot v32 -> instr(72)
     Load v33 <- string("有形状")
     Move %5 <- v33
-    Jmp -> instr(59)
+    Drop v33
+    Jmp -> instr(72)
     Load v36 <- %5
     Load v37 <- string("有形状")
     Eq v35 <- v36, v37
+    Drop v36
+    Drop v37
     Load v38 <- string("variant or-pattern")
     Call v34 <- string("std.assert.assert") [v35, v38] (def=d0)
+    Drop v38
     Load %6 <- int(5)
     Load %7 <- void
     Load v39 <- %6
@@ -146,18 +162,23 @@ module
     Load v41 <- %8
     Load v42 <- int(3)
     Gt v40 <- v41, v42
-    JmpIfNot v40 -> instr(75)
+    JmpIfNot v40 -> instr(92)
     Load v43 <- string("大")
     Move %7 <- v43
-    Jmp -> instr(78)
+    Drop v43
+    Jmp -> instr(96)
     Load v44 <- string("小")
     Move %7 <- v44
-    Jmp -> instr(78)
+    Drop v44
+    Jmp -> instr(96)
     Load v47 <- %7
     Load v48 <- string("大")
     Eq v46 <- v47, v48
+    Drop v47
+    Drop v48
     Load v49 <- string("guard true arm")
     Call v45 <- string("std.assert.assert") [v46, v49] (def=d0)
+    Drop v49
     Load %9 <- int(2)
     Load %10 <- void
     Load v50 <- %9
@@ -165,18 +186,23 @@ module
     Load v52 <- %11
     Load v53 <- int(3)
     Gt v51 <- v52, v53
-    JmpIfNot v51 -> instr(94)
+    JmpIfNot v51 -> instr(116)
     Load v54 <- string("大")
     Move %10 <- v54
-    Jmp -> instr(97)
+    Drop v54
+    Jmp -> instr(120)
     Load v55 <- string("小")
     Move %10 <- v55
-    Jmp -> instr(97)
+    Drop v55
+    Jmp -> instr(120)
     Load v58 <- %10
     Load v59 <- string("小")
     Eq v57 <- v58, v59
+    Drop v58
+    Drop v59
     Load v60 <- string("guard falls through")
     Call v56 <- string("std.assert.assert") [v57, v60] (def=d0)
+    Drop v60
     Drop %4
     Drop %6
     Drop %9

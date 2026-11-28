@@ -61,21 +61,24 @@ module
     Eq v9 <- v7, v8
     JmpIfNot v9 -> instr(15)
     VariantPayload v6 <- v6 : Result
-    Jmp -> instr(16)
+    Jmp -> instr(17)
     Call _ <- string("std.range.abort_invalid_step") [v0] (def=d1)
+    Drop v0
     Call v10 <- string("std.range.has_next") [v6] (def=d2)
-    JmpIfNot v10 -> instr(24)
+    JmpIfNot v10 -> instr(26)
     Call v11 <- string("std.range.next") [v6] (def=d3)
     Store %2 <- v11
+    Drop v11
     Load v12 <- %1
     Load v13 <- int(1)
     Add %1 <- v12, v13
-    Jmp -> instr(16)
+    Jmp -> instr(17)
     Load v16 <- %1
     Load v17 <- int(5)
     Eq v15 <- v16, v17
     Load v18 <- string("0..(n+2) yields 5 iterations")
     Call v14 <- string("std.assert.assert") [v15, v18] (def=d4)
+    Drop v18
     Load v21 <- int(5)
     Load v23 <- int(1)
     Load v24 <- int(10)
@@ -85,12 +88,14 @@ module
     VariantTag v26 <- v20 : Result
     Load v27 <- int(0)
     Eq v28 <- v26, v27
-    JmpIfNot v28 -> instr(41)
+    JmpIfNot v28 -> instr(44)
     VariantPayload v20 <- v20 : Result
-    Jmp -> instr(42)
+    Jmp -> instr(46)
     Call _ <- string("std.range.abort_invalid_step") [v22] (def=d1)
+    Drop v22
     Load v29 <- string("range stays whole as in-rhs")
     Call v19 <- string("std.assert.assert") [v20, v29] (def=d4)
+    Drop v29
     Load v33 <- int(11)
     Load v35 <- int(1)
     Load v36 <- int(10)
@@ -100,13 +105,15 @@ module
     VariantTag v38 <- v32 : Result
     Load v39 <- int(0)
     Eq v40 <- v38, v39
-    JmpIfNot v40 -> instr(56)
+    JmpIfNot v40 -> instr(61)
     VariantPayload v32 <- v32 : Result
-    Jmp -> instr(57)
+    Jmp -> instr(63)
     Call _ <- string("std.range.abort_invalid_step") [v34] (def=d1)
+    Drop v34
     Not v31 <- v32
     Load v41 <- string("range not in")
     Call v30 <- string("std.assert.assert") [v31, v41] (def=d4)
+    Drop v41
     Drop %1
     Drop %0
     Ret v30

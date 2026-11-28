@@ -102,8 +102,9 @@ module
     VariantTag v4 <- v3 : Pair
     Load v5 <- int(0)
     Eq v6 <- v4, v5
-    JmpIfNot v6 -> instr(20)
+    JmpIfNot v6 -> instr(21)
     VariantPayload v7 <- v3 : Pair
+    Drop v3
     LoadField v8 <- v7.0
     Move %2 <- v8
     LoadField v9 <- v7.1
@@ -112,19 +113,21 @@ module
     Load v12 <- %3
     Mul v10 <- v11, v12
     Move %1 <- v10
-    Jmp -> instr(27)
+    Jmp -> instr(29)
     VariantTag v13 <- v3 : Pair
+    Drop v3
     Load v14 <- int(1)
     Eq v15 <- v13, v14
-    JmpIfNot v15 -> instr(27)
+    JmpIfNot v15 -> instr(29)
     Load v16 <- int(0)
     Move %1 <- v16
-    Jmp -> instr(27)
+    Jmp -> instr(29)
     Load v19 <- %1
     Load v20 <- int(12)
     Eq v18 <- v19, v20
     Load v21 <- string("multi-payload destructure")
     Call v17 <- string("std.assert.assert") [v18, v21] (def=d0)
+    Drop v21
     Load v22 <- void
     CreateVariant %4 <- Pair::1 v22
     Load %5 <- void
@@ -132,8 +135,9 @@ module
     VariantTag v24 <- v23 : Pair
     Load v25 <- int(0)
     Eq v26 <- v24, v25
-    JmpIfNot v26 -> instr(50)
+    JmpIfNot v26 -> instr(54)
     VariantPayload v27 <- v23 : Pair
+    Drop v23
     LoadField v28 <- v27.0
     Move %6 <- v28
     LoadField v29 <- v27.1
@@ -142,19 +146,21 @@ module
     Load v32 <- %7
     Add v30 <- v31, v32
     Move %5 <- v30
-    Jmp -> instr(57)
+    Jmp -> instr(62)
     VariantTag v33 <- v23 : Pair
+    Drop v23
     Load v34 <- int(1)
     Eq v35 <- v33, v34
-    JmpIfNot v35 -> instr(57)
+    JmpIfNot v35 -> instr(62)
     Load v36 <- int(42)
     Move %5 <- v36
-    Jmp -> instr(57)
+    Jmp -> instr(62)
     Load v39 <- %5
     Load v40 <- int(42)
     Eq v38 <- v39, v40
     Load v41 <- string("zero-payload arm")
     Call v37 <- string("std.assert.assert") [v38, v41] (def=d0)
+    Drop v41
     Load v42 <- int(3)
     Load v43 <- int(4)
     Call %8 <- string("Point") [v42, v43] (def=d1)
@@ -163,17 +169,19 @@ module
     LoadField v45 <- v44.0
     Move %10 <- v45
     LoadField v46 <- v44.1
+    Drop v44
     Move %11 <- v46
     Load v48 <- %10
     Load v49 <- %11
     Mul v47 <- v48, v49
     Move %9 <- v47
-    Jmp -> instr(76)
+    Jmp -> instr(83)
     Load v52 <- %9
     Load v53 <- int(12)
     Eq v51 <- v52, v53
     Load v54 <- string("struct pattern with rename")
     Call v50 <- string("std.assert.assert") [v51, v54] (def=d0)
+    Drop v54
     Load v55 <- int(7)
     CreateVariant %12 <- Result::0 v55
     Load %13 <- void
@@ -181,25 +189,28 @@ module
     VariantTag v57 <- v56 : Result
     Load v58 <- int(0)
     Eq v59 <- v57, v58
-    JmpIfNot v59 -> instr(94)
+    JmpIfNot v59 -> instr(103)
     VariantPayload v60 <- v56 : Result
+    Drop v56
     Move %14 <- v60
     Load v61 <- %14
     Move %13 <- v61
-    Jmp -> instr(102)
+    Jmp -> instr(112)
     VariantTag v62 <- v56 : Result
     Load v63 <- int(1)
     Eq v64 <- v62, v63
-    JmpIfNot v64 -> instr(102)
+    JmpIfNot v64 -> instr(112)
     VariantPayload v65 <- v56 : Result
+    Drop v56
     Load v66 <- int(0)
     Move %13 <- v66
-    Jmp -> instr(102)
+    Jmp -> instr(112)
     Load v69 <- %13
     Load v70 <- int(7)
     Eq v68 <- v69, v70
     Load v71 <- string("variant payload binding")
     Call v67 <- string("std.assert.assert") [v68, v71] (def=d0)
+    Drop v71
     Drop %9
     Drop %13
     Drop %0

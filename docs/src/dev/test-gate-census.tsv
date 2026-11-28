@@ -1776,7 +1776,8 @@ test_span_stripped_makes_identical_output	src/middle/ir/tests/snapshot.rs	assert
 test_normalize_renders_phi_incoming_sorted_by_predecessor	src/middle/ir/tests/snapshot.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_decl_field_quantity_is_none_from_definition	src/middle/ir/tests/type_decl_quantity.rs	assertx2 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_value_drops_follow_last_use_in_straight_line_function	src/middle/ir/tests/value_release.rs	assertx4 expectx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_value_drops_absent_for_multi_block_function	src/middle/ir/tests/value_release.rs	assert_eqx1 matchesx1 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_value_drops_emitted_in_multi_block_function	src/middle/ir/tests/value_release.rs	assert_eqx1 assertx4 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_value_release_respects_cfg_liveness_across_corpus	src/middle/ir/tests/value_release.rs	assertx4 is_nonex1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_values_production_type_block_and_index	src/middle/ir/tests/values.rs	assert_eqx2 matchesx2 assertx5 is_nonex1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_normalize_renders_values_table_both_shapes	src/middle/ir/tests/values.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_jump_target_in_range_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1845,6 +1846,14 @@ test_allocator_keeps_overlapping_values_in_distinct_slots	src/middle/lower/tests
 test_allocator_keeps_phi_edge_source_live_to_predecessor_end	src/middle/lower/tests/regalloc.rs	assert_nex1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_allocator_pins_value_to_named_slot	src/middle/lower/tests/regalloc.rs	assert_eqx2 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_allocator_budget_is_judged_by_frame_slots_not_value_count	src/middle/lower/tests/regalloc.rs	assert_eqx1 assertx2 is_errx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_plans_one_drop_per_branch_that_kills_value	src/middle/lower/tests/release.rs	assert_eqx3 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_insertion_remaps_jump_targets_and_keeps_blocks	src/middle/lower/tests/release.rs	assert_eqx3 matchesx1 assertx1 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_skipped_when_value_live_out_to_merge	src/middle/lower/tests/release.rs	assert_eqx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_skipped_for_phi_incoming_value	src/middle/lower/tests/release.rs	assertx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_skipped_for_value_live_across_back_edge	src/middle/lower/tests/release.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_skipped_for_wrapped_use_before_def	src/middle/lower/tests/release.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_skipped_for_returned_value	src/middle/lower/tests/release.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_orders_same_point_drops_by_value_id	src/middle/lower/tests/release.rs	assert_eqx1 matchesx3 assertx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_constant_pool_add_get	src/middle/passes/codegen/tests/buffer.rs	assert_eqx5	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_bytecode_buffer	src/middle/passes/codegen/tests/buffer.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_emit_with_mapping	src/middle/passes/codegen/tests/emitter.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判

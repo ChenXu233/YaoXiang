@@ -10,6 +10,7 @@ module
     Load v1 <- %0
     Load v2 <- int(0)
     LoadIndex v0 <- v1[v2]
+    Drop v1
     Ret v0
     Ret v0
   fn main() -> Void

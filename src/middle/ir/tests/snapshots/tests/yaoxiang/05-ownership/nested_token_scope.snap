@@ -69,10 +69,10 @@ module
     Load v17 <- %1
     Move v16 <- v17
     Drop v17
-    Drop v16
-    Drop v15
     Call v15 <- string("Inner") [v16] (def=d3)
+    Drop v16
     Call %2 <- string("Outer") [v15] (def=d4)
+    Drop v15
     Drop %1
     Load v24 <- %2
     LoadField v23 <- v24.0

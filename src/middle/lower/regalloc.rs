@@ -72,12 +72,12 @@ pub(in crate::middle) fn allocate_value_slots(
         }
         *interval = Interval { start, end };
     }
-    // 回边兜底：使用早于定义、或活进「定义之前的块」⇒ 区间保守扩到函数末。
-    // 形态本身由收口按实测登记（lowering 现状不产）——这里只做保守扩张。
+    // 回边兜底：`wrapped`（使用早于定义、或活进「定义之前的块」）⇒ 区间保守
+    // 扩到函数末。形态本身由收口按实测登记（lowering 现状不产）。
     for index in 0..blocks.len() {
         for &value in &live.live_in[index] {
             let value_index = value as usize;
-            if live.def_site[value_index].is_some_and(|def| live.layout.block_start[index] < def) {
+            if live.wrapped.contains(&value) {
                 if live.layout.total > 0 {
                     intervals[value_index].end =
                         intervals[value_index].end.max(live.layout.total - 1);

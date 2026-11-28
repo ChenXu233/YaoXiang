@@ -185,8 +185,8 @@ module
     StringLength v60 <- v61
     Drop v61
     Load v62 <- int(9)
-    Drop v59
     StoreIndex v59[v60] <- v62
+    Drop v59
     Load v67 <- %6
     StringLength v65 <- v67
     Drop v67

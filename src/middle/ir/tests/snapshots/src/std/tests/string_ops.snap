@@ -361,9 +361,9 @@ module
     Call v2 <- string("std.string.trim") [v4] (def=d0)
     Drop v4
     Load v3 <- string("Hello World")
+    Eq v1 <- v2, v3
     Drop v2
     Drop v3
-    Eq v1 <- v2, v3
     Load v5 <- string("trim")
     Call v0 <- string("std.assert.assert") [v1, v5] (def=d1)
     Drop v5
@@ -372,9 +372,9 @@ module
     Call v8 <- string("std.string.upper") [v10] (def=d2)
     Drop v10
     Load v9 <- string("ABC")
+    Eq v7 <- v8, v9
     Drop v8
     Drop v9
-    Eq v7 <- v8, v9
     Load v11 <- string("upper")
     Call v6 <- string("std.assert.assert") [v7, v11] (def=d1)
     Drop v11
@@ -382,9 +382,9 @@ module
     Call v14 <- string("std.string.lower") [v16] (def=d3)
     Drop v16
     Load v15 <- string("abc")
+    Eq v13 <- v14, v15
     Drop v14
     Drop v15
-    Eq v13 <- v14, v15
     Load v17 <- string("lower")
     Call v12 <- string("std.assert.assert") [v13, v17] (def=d1)
     Drop v17
@@ -394,11 +394,11 @@ module
     Call v20 <- string("std.string.replace") [v22, v23, v24] (def=d4)
     Drop v22
     Drop v23
-    Drop v20
-    Drop v21
     Drop v24
     Load v21 <- string("a+b+c")
     Eq v19 <- v20, v21
+    Drop v20
+    Drop v21
     Load v25 <- string("replace")
     Call v18 <- string("std.assert.assert") [v19, v25] (def=d1)
     Drop v25
@@ -442,9 +442,9 @@ module
     Call v50 <- string("std.string.substring") [v52, v53, v54] (def=d9)
     Drop v52
     Load v51 <- string("ell")
+    Eq v49 <- v50, v51
     Drop v50
     Drop v51
-    Eq v49 <- v50, v51
     Load v55 <- string("substring")
     Call v48 <- string("std.assert.assert") [v49, v55] (def=d1)
     Drop v55
@@ -474,10 +474,10 @@ module
     Call v73 <- string("std.string.concat") [v75, v76] (def=d12)
     Drop v75
     Drop v76
-    Drop v73
-    Drop v74
     Load v74 <- string("ab")
     Eq v72 <- v73, v74
+    Drop v73
+    Drop v74
     Load v77 <- string("concat")
     Call v71 <- string("std.assert.assert") [v72, v77] (def=d1)
     Drop v77
@@ -486,9 +486,9 @@ module
     Call v80 <- string("std.string.repeat") [v82, v83] (def=d13)
     Drop v82
     Load v81 <- string("ababab")
+    Eq v79 <- v80, v81
     Drop v80
     Drop v81
-    Eq v79 <- v80, v81
     Load v84 <- string("repeat")
     Call v78 <- string("std.assert.assert") [v79, v84] (def=d1)
     Drop v84
@@ -496,9 +496,9 @@ module
     Call v87 <- string("std.string.reverse") [v89] (def=d14)
     Drop v89
     Load v88 <- string("cba")
+    Eq v86 <- v87, v88
     Drop v87
     Drop v88
-    Eq v86 <- v87, v88
     Load v90 <- string("reverse")
     Call v85 <- string("std.assert.assert") [v86, v90] (def=d1)
     Drop v90
@@ -525,8 +525,8 @@ module
     LoadIndex v103 <- v105[v106]
     Drop v105
     Load v104 <- string("x")
-    Drop v104
     Eq v102 <- v103, v104
+    Drop v104
     Load v107 <- string("split[0] == x")
     Call v101 <- string("std.assert.assert") [v102, v107] (def=d1)
     Drop v107
@@ -676,9 +676,9 @@ module
     Call v204 <- string("std.string.substring") [v206, v207, v208] (def=d9)
     Drop v206
     Load v205 <- string("é")
+    Eq v203 <- v204, v205
     Drop v204
     Drop v205
-    Eq v203 <- v204, v205
     Load v211 <- string("index_of feeds substring")
     Call v202 <- string("std.assert.assert") [v203, v211] (def=d1)
     Drop v211
@@ -704,9 +704,9 @@ module
     Call v226 <- string("std.result.unwrap") [v228] (def=d23)
     Drop v228
     Load v227 <- string("A")
+    Eq v225 <- v226, v227
     Drop v226
     Drop v227
-    Eq v225 <- v226, v227
     Load v229 <- string("from_char_code roundtrip ASCII")
     Call v224 <- string("std.assert.assert") [v225, v229] (def=d1)
     Drop v229
@@ -724,8 +724,8 @@ module
     Call v239 <- string("std.result.unwrap") [v240] (def=d23)
     Drop v240
     Load v241 <- int(0)
-    Drop v239
     Call v237 <- string("std.string.char_code") [v239, v241] (def=d21)
+    Drop v239
     Load v238 <- int(128512)
     Eq v236 <- v237, v238
     Load v242 <- string("astral roundtrip")
@@ -759,10 +759,10 @@ module
     Call v261 <- string("std.string.format") [v263, v264] (def=d24)
     Drop v263
     Drop v264
-    Drop v261
-    Drop v262
     Load v262 <- string("Hello world")
     Eq v260 <- v261, v262
+    Drop v261
+    Drop v262
     Load v265 <- string("format basic")
     Call v259 <- string("std.assert.assert") [v260, v265] (def=d1)
     Drop v265
@@ -772,9 +772,9 @@ module
     Call v268 <- string("std.string.format") [v270, v271, v272] (def=d24)
     Drop v270
     Load v269 <- string("1+2=1")
+    Eq v267 <- v268, v269
     Drop v268
     Drop v269
-    Eq v267 <- v268, v269
     Load v273 <- string("format indexed reuse")
     Call v266 <- string("std.assert.assert") [v267, v273] (def=d1)
     Drop v273
@@ -782,9 +782,9 @@ module
     Call v276 <- string("std.string.format") [v278] (def=d24)
     Drop v278
     Load v277 <- string("{}")
+    Eq v275 <- v276, v277
     Drop v276
     Drop v277
-    Eq v275 <- v276, v277
     Load v279 <- string("format brace escape")
     Call v274 <- string("std.assert.assert") [v275, v279] (def=d1)
     Drop v279
@@ -792,9 +792,9 @@ module
     Call v282 <- string("std.string.format") [v284] (def=d24)
     Drop v284
     Load v283 <- string("a}b")
+    Eq v281 <- v282, v283
     Drop v282
     Drop v283
-    Eq v281 <- v282, v283
     Load v285 <- string("format lone close brace literal")
     Call v280 <- string("std.assert.assert") [v281, v285] (def=d1)
     Drop v285
@@ -803,9 +803,9 @@ module
     Call v288 <- string("std.string.format") [v290, v291] (def=d24)
     Drop v290
     Load v289 <- string("3.14")
+    Eq v287 <- v288, v289
     Drop v288
     Drop v289
-    Eq v287 <- v288, v289
     Load v292 <- string("format .2f")
     Call v286 <- string("std.assert.assert") [v287, v292] (def=d1)
     Drop v292
@@ -815,9 +815,9 @@ module
     Call v295 <- string("std.string.format") [v297, v298] (def=d24)
     Drop v297
     Load v296 <- string("[   -5]")
+    Eq v294 <- v295, v296
     Drop v295
     Drop v296
-    Eq v294 <- v295, v296
     Load v300 <- string("format width align")
     Call v293 <- string("std.assert.assert") [v294, v300] (def=d1)
     Drop v300
@@ -827,9 +827,9 @@ module
     Call v303 <- string("std.string.format") [v305, v306] (def=d24)
     Drop v305
     Load v304 <- string("-0005")
+    Eq v302 <- v303, v304
     Drop v303
     Drop v304
-    Eq v302 <- v303, v304
     Load v308 <- string("format zero flag")
     Call v301 <- string("std.assert.assert") [v302, v308] (def=d1)
     Drop v308
@@ -838,9 +838,9 @@ module
     Call v311 <- string("std.string.format") [v313, v314] (def=d24)
     Drop v313
     Load v312 <- string("ff|0xff|11111111|377")
+    Eq v310 <- v311, v312
     Drop v311
     Drop v312
-    Eq v310 <- v311, v312
     Load v315 <- string("format radix presentations")
     Call v309 <- string("std.assert.assert") [v310, v315] (def=d1)
     Drop v315
@@ -849,9 +849,9 @@ module
     Call v318 <- string("std.string.format") [v320, v321] (def=d24)
     Drop v320
     Load v319 <- string("3.141590e+00")
+    Eq v317 <- v318, v319
     Drop v318
     Drop v319
-    Eq v317 <- v318, v319
     Load v322 <- string("format scientific")
     Call v316 <- string("std.assert.assert") [v317, v322] (def=d1)
     Drop v322
@@ -860,9 +860,9 @@ module
     Call v325 <- string("std.string.format") [v327, v328] (def=d24)
     Drop v327
     Load v326 <- string("25.000000%")
+    Eq v324 <- v325, v326
     Drop v325
     Drop v326
-    Eq v324 <- v325, v326
     Load v329 <- string("format percent")
     Call v323 <- string("std.assert.assert") [v324, v329] (def=d1)
     Drop v329
@@ -871,10 +871,10 @@ module
     Call v332 <- string("std.string.format") [v334, v335] (def=d24)
     Drop v334
     Drop v335
-    Drop v332
-    Drop v333
     Load v333 <- string("hel")
     Eq v331 <- v332, v333
+    Drop v332
+    Drop v333
     Load v336 <- string("format string precision")
     Call v330 <- string("std.assert.assert") [v331, v336] (def=d1)
     Drop v336
@@ -883,10 +883,10 @@ module
     Call v339 <- string("std.string.format") [v341, v342] (def=d24)
     Drop v341
     Drop v342
-    Drop v339
-    Drop v340
     Load v340 <- string("  hi   ")
     Eq v338 <- v339, v340
+    Drop v339
+    Drop v340
     Load v343 <- string("format center align")
     Call v337 <- string("std.assert.assert") [v338, v343] (def=d1)
     Drop v343

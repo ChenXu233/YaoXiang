@@ -59,7 +59,7 @@ module
     JmpIfNot v3 -> instr(8)
     Load v4 <- int(1)
     Move v0 <- v4
-    Jmp -> instr(20)
+    Jmp -> instr(21)
     Load v6 <- %0
     Load v9 <- %0
     Load v10 <- int(1)
@@ -69,9 +69,10 @@ module
     Sub v12 <- v13, v14
     Call v11 <- string("factorial") [v12] (def=d1)
     CallDyn v7 <- v11 [v8]
+    Drop v11
     Mul v5 <- v6, v7
     Move v0 <- v5
-    Jmp -> instr(20)
+    Jmp -> instr(21)
     Ret v0
     Ret v0
   init (locals=0)

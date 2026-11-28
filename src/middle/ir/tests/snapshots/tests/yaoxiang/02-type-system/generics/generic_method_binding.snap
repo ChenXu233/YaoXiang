@@ -66,6 +66,7 @@ module
     Call %0 <- string("Box") [v0] (def=d0)
     Load v2 <- %0
     Call v1 <- string("Box.get") [v2] (def=d1)
+    Drop v2
     Ret v1
     Drop %0
     Ret v1
@@ -117,40 +118,52 @@ module
     StoreIndex v0[v2] <- v1
     Load v3 <- int(0)
     Call %0 <- string("MyList") [v0, v3] (def=d2)
+    Drop v0
     Load v5 <- %0
     Load v6 <- int(42)
     Call v4 <- string("MyList.push") [v5, v6] (def=d3)
+    Drop v5
     Load v11 <- %0
     LoadField v9 <- v11.1
+    Drop v11
     Load v10 <- int(1)
     Eq v8 <- v9, v10
     Load v12 <- string("push grows length")
     Call v7 <- string("std.assert.assert") [v8, v12] (def=d4)
+    Drop v12
     Load v17 <- %0
     Load v18 <- int(0)
     Call v15 <- string("MyList.get") [v17, v18] (def=d5)
+    Drop v17
     Load v16 <- int(42)
     Eq v14 <- v15, v16
     Load v19 <- string("pushed value at slot 0")
     Call v13 <- string("std.assert.assert") [v14, v19] (def=d4)
+    Drop v19
     Load v21 <- %0
     Load v22 <- int(43)
     Call v20 <- string("MyList.push") [v21, v22] (def=d3)
+    Drop v21
     Load v27 <- %0
     LoadField v25 <- v27.1
+    Drop v27
     Load v26 <- int(2)
     Eq v24 <- v25, v26
     Load v28 <- string("second push")
     Call v23 <- string("std.assert.assert") [v24, v28] (def=d4)
+    Drop v28
     Load v33 <- %0
     Load v34 <- int(1)
     Call v31 <- string("MyList.get") [v33, v34] (def=d5)
+    Drop v33
     Load v32 <- int(43)
     Eq v30 <- v31, v32
     Load v35 <- string("second pushed value")
     Call v29 <- string("std.assert.assert") [v30, v35] (def=d4)
+    Drop v35
     Load v37 <- %0
     LoadField v36 <- v37.1
+    Drop v37
     Ret v36
     Drop %0
     Ret v36

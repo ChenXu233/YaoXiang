@@ -86,116 +86,137 @@ module
     Load v1 <- bool(false)
     Load v3 <- string("and tt")
     Call v0 <- string("std.assert.assert") [v1, v3] (def=d0)
+    Drop v3
     Load v7 <- bool(true)
-    JmpIfNot v7 -> instr(11)
+    JmpIfNot v7 -> instr(12)
     Load v6 <- bool(false)
-    Jmp -> instr(12)
+    Jmp -> instr(13)
     Load v6 <- bool(false)
     Not v5 <- v6
     Load v8 <- string("and tf")
     Call v4 <- string("std.assert.assert") [v5, v8] (def=d0)
+    Drop v8
     Load v12 <- bool(false)
-    JmpIfNot v12 -> instr(19)
+    JmpIfNot v12 -> instr(21)
     Load v11 <- bool(true)
-    Jmp -> instr(20)
+    Jmp -> instr(22)
     Load v11 <- bool(false)
     Not v10 <- v11
     Load v13 <- string("and ft")
     Call v9 <- string("std.assert.assert") [v10, v13] (def=d0)
+    Drop v13
     Load v17 <- bool(false)
-    JmpIfNot v17 -> instr(27)
+    JmpIfNot v17 -> instr(30)
     Load v16 <- bool(false)
-    Jmp -> instr(28)
+    Jmp -> instr(31)
     Load v16 <- bool(false)
     Not v15 <- v16
     Load v18 <- string("and ff")
     Call v14 <- string("std.assert.assert") [v15, v18] (def=d0)
+    Drop v18
     Load v21 <- bool(true)
-    JmpIf v21 -> instr(35)
+    JmpIf v21 -> instr(39)
     Load v20 <- bool(true)
-    Jmp -> instr(36)
+    Jmp -> instr(40)
     Load v20 <- bool(true)
     Load v22 <- string("or tt")
     Call v19 <- string("std.assert.assert") [v20, v22] (def=d0)
+    Drop v22
     Load v25 <- bool(true)
-    JmpIf v25 -> instr(42)
+    JmpIf v25 -> instr(47)
     Load v24 <- bool(false)
-    Jmp -> instr(43)
+    Jmp -> instr(48)
     Load v24 <- bool(true)
     Load v26 <- string("or tf")
     Call v23 <- string("std.assert.assert") [v24, v26] (def=d0)
+    Drop v26
     Load v29 <- bool(false)
-    JmpIf v29 -> instr(49)
+    JmpIf v29 -> instr(55)
     Load v28 <- bool(true)
-    Jmp -> instr(50)
+    Jmp -> instr(56)
     Load v28 <- bool(true)
     Load v30 <- string("or ft")
     Call v27 <- string("std.assert.assert") [v28, v30] (def=d0)
+    Drop v30
     Load v34 <- bool(false)
-    JmpIf v34 -> instr(56)
+    JmpIf v34 -> instr(63)
     Load v33 <- bool(false)
-    Jmp -> instr(57)
+    Jmp -> instr(64)
     Load v33 <- bool(true)
     Not v32 <- v33
     Load v35 <- string("or ff")
     Call v31 <- string("std.assert.assert") [v32, v35] (def=d0)
+    Drop v35
     Load v39 <- int(3)
     Load v40 <- int(4)
     Eq v38 <- v39, v40
     Not v37 <- v38
     Load v41 <- string("!(3 == 4) ≡ true")
     Call v36 <- string("std.assert.assert") [v37, v41] (def=d0)
+    Drop v41
     Load v46 <- bool(true)
     Not v44 <- v46
     Load v45 <- bool(false)
     Eq v43 <- v44, v45
     Load v47 <- string("!true == false —— ! 紧绑定到操作数")
     Call v42 <- string("std.assert.assert") [v43, v47] (def=d0)
+    Drop v47
     Load v50 <- bool(true)
-    JmpIf v50 -> instr(80)
+    JmpIf v50 -> instr(90)
     Load v51 <- bool(false)
-    JmpIfNot v51 -> instr(78)
+    JmpIfNot v51 -> instr(88)
     Load v49 <- bool(false)
-    Jmp -> instr(79)
+    Jmp -> instr(89)
     Load v49 <- bool(false)
-    Jmp -> instr(81)
+    Jmp -> instr(91)
     Load v49 <- bool(true)
     Load v52 <- string("true or (false and false) ≡ true")
     Call v48 <- string("std.assert.assert") [v49, v52] (def=d0)
+    Drop v52
     Load %0 <- string("/tmp/yaoxiang_shortcircuit_and.yx")
     Load v56 <- %0
     Call v55 <- string("std.fs.exists") [v56] (def=d1)
+    Drop v56
     Not v54 <- v55
     Load v57 <- string("precondition: file absent")
     Call v53 <- string("std.assert.assert") [v54, v57] (def=d0)
+    Drop v57
     Drop %0
     Load v59 <- bool(false)
-    JmpIfNot v59 -> instr(96)
+    JmpIfNot v59 -> instr(111)
     Load v60 <- %0
     Load v61 <- string("side effect")
     Call v58 <- string("std.fs.write_file") [v60, v61] (def=d2)
-    Jmp -> instr(97)
+    Drop v60
+    Drop v61
+    Jmp -> instr(112)
     Load v58 <- bool(false)
     Drop %0
     Load v65 <- %0
     Call v64 <- string("std.fs.exists") [v65] (def=d1)
+    Drop v65
     Not v63 <- v64
     Load v66 <- string("and short-circuit skipped rhs")
     Call v62 <- string("std.assert.assert") [v63, v66] (def=d0)
+    Drop v66
     Drop %0
     Load v68 <- bool(true)
-    JmpIf v68 -> instr(110)
+    JmpIf v68 -> instr(129)
     Load v69 <- %0
     Load v70 <- string("side effect")
     Call v67 <- string("std.fs.write_file") [v69, v70] (def=d2)
-    Jmp -> instr(111)
+    Drop v69
+    Drop v70
+    Jmp -> instr(130)
     Load v67 <- bool(true)
     Drop %0
     Load v74 <- %0
     Call v73 <- string("std.fs.exists") [v74] (def=d1)
+    Drop v74
     Not v72 <- v73
     Load v75 <- string("or short-circuit skipped rhs")
     Call v71 <- string("std.assert.assert") [v72, v75] (def=d0)
+    Drop v75
     Drop %0
     Ret v71
   init (locals=0)

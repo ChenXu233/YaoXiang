@@ -266,8 +266,8 @@ module
     LoadField v69 <- v71.0
     Drop v71
     Load v70 <- string("hi")
-    Drop v70
     Eq v68 <- v69, v70
+    Drop v70
     Load v72 <- string("String field struct copied")
     Call v67 <- string("std.assert.assert") [v68, v72] (def=d1)
     Drop v72
@@ -282,8 +282,8 @@ module
     Load v80 <- %0
     Move v79 <- v80
     Drop v80
-    Drop v79
     Call %10 <- string("Window") [v79] (def=d6)
+    Drop v79
     Drop %0
     Load %11 <- %10
     Load v86 <- %11

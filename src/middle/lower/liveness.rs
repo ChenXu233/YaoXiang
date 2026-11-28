@@ -1,4 +1,4 @@
-//! 块级布局与后向活跃性——值槽分配的事实源。
+//! 块级布局与后向活跃性——值槽分配与值释放事实共用的事实源。
 //!
 //! 设计依据：04-ssa.md §寄存器分配器（7b.4 的块级后向数据流）。本模块只产出
 //! **事实**（展平布局、定义点、使用点、块级 `live_in`/`live_out`），不做分配、
@@ -11,7 +11,7 @@
 //! 把汇合块当成使用点——需要「值在哪个块里被读」的消费者一律走本模块的事实。
 //!
 //! 回边保守：`live_in` 落在定义之前（布局序上使用早于定义）的形态无法用线性
-//! 区间表达，由分配器把区间保守扩到函数末；本模块不猜这类形态的合法性。
+//! 区间表达，归入 `wrapped`——分配器把区间保守扩到函数末，释放事实整值不发。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -33,6 +33,10 @@ pub(in crate::middle) struct Liveness {
     pub use_sites: Vec<Vec<usize>>,
     pub live_in: Vec<HashSet<u32>>,
     pub live_out: Vec<HashSet<u32>>,
+    /// 块内最后使用：块下标 → 值 → 块内指令下标（不含 `Phi` 的 `incoming`）
+    pub last_use_in_block: Vec<BTreeMap<u32, usize>>,
+    /// 回边/use-before-def 保守集：`live_in` 落在定义之前的块里出现过的值
+    pub wrapped: HashSet<u32>,
 }
 
 impl Liveness {
@@ -66,6 +70,7 @@ impl Liveness {
         let mut in_block_uses: Vec<HashSet<u32>> = vec![HashSet::new(); blocks.len()];
         let mut in_block_defs: Vec<HashSet<u32>> = vec![HashSet::new(); blocks.len()];
         let mut first_def_in_block: Vec<BTreeMap<u32, usize>> = vec![BTreeMap::new(); blocks.len()];
+        let mut last_use_in_block: Vec<BTreeMap<u32, usize>> = vec![BTreeMap::new(); blocks.len()];
 
         for (index, block) in blocks.iter().enumerate() {
             for (offset, instruction) in block.instructions.iter().enumerate() {
@@ -106,6 +111,8 @@ impl Liveness {
                             if let Operand::Value(id) = operand {
                                 use_sites[id.0 as usize].push(at);
                                 in_block_uses[index].insert(id.0);
+                                // 顺序扫描：后写的下标即块内最后一次使用
+                                last_use_in_block[index].insert(id.0, offset);
                             }
                         }
                     }
@@ -161,6 +168,18 @@ impl Liveness {
             }
         }
 
+        // ── 4. 回边/use-before-def 保守集：`live_in` 落在定义之前的块里 ────
+        // 线性区间表达不了「使用早于定义」的形态；分配器据此把区间扩到函数末，
+        // 释放事实整值不发（提前释放属 D 类静默错值）。
+        let mut wrapped: HashSet<u32> = HashSet::new();
+        for index in 0..blocks.len() {
+            for &value in &live_in[index] {
+                if def_sites[value as usize].is_some_and(|def| block_start[index] < def) {
+                    wrapped.insert(value);
+                }
+            }
+        }
+
         Self {
             layout: Layout {
                 block_start,
@@ -171,6 +190,8 @@ impl Liveness {
             use_sites,
             live_in,
             live_out,
+            last_use_in_block,
+            wrapped,
         }
     }
 }

@@ -344,133 +344,169 @@ module
     AllocArray %1 size=int(0), elem=int(1)
     Load v10 <- %0
     Call v11 <- string("std.list.iter") [v10] (def=d0)
+    Drop v10
     Call v12 <- string("std.list.has_next") [v11] (def=d1)
-    JmpIfNot v12 -> instr(28)
+    JmpIfNot v12 -> instr(29)
     Call v13 <- string("std.list.next") [v11] (def=d2)
     Store %2 <- v13
     Load v15 <- %2
     Load v16 <- %2
     Mul v14 <- v15, v16
     Call %1 <- string("std.list.push") [%1, v14] (def=d3)
-    Jmp -> instr(19)
+    Jmp -> instr(20)
     Load v21 <- %1
     Load v22 <- int(0)
     LoadIndex v19 <- v21[v22]
+    Drop v21
     Load v20 <- int(1)
     Eq v18 <- v19, v20
     Load v23 <- string("squares[0] == 1")
     Call v17 <- string("std.assert.assert") [v18, v23] (def=d4)
+    Drop v23
     Load v28 <- %1
     Load v29 <- int(1)
     LoadIndex v26 <- v28[v29]
+    Drop v28
     Load v27 <- int(4)
     Eq v25 <- v26, v27
     Load v30 <- string("squares[1] == 4")
     Call v24 <- string("std.assert.assert") [v25, v30] (def=d4)
+    Drop v30
     Load v35 <- %1
     Load v36 <- int(2)
     LoadIndex v33 <- v35[v36]
+    Drop v35
     Load v34 <- int(9)
     Eq v32 <- v33, v34
     Load v37 <- string("squares[2] == 9")
     Call v31 <- string("std.assert.assert") [v32, v37] (def=d4)
+    Drop v37
     Load v42 <- %1
     Load v43 <- int(3)
     LoadIndex v40 <- v42[v43]
+    Drop v42
     Load v41 <- int(16)
     Eq v39 <- v40, v41
     Load v44 <- string("squares[3] == 16")
     Call v38 <- string("std.assert.assert") [v39, v44] (def=d4)
+    Drop v44
     Load v49 <- %1
     Load v50 <- int(4)
     LoadIndex v47 <- v49[v50]
+    Drop v49
     Load v48 <- int(25)
     Eq v46 <- v47, v48
     Load v51 <- string("squares[4] == 25")
     Call v45 <- string("std.assert.assert") [v46, v51] (def=d4)
+    Drop v51
     AllocArray %3 size=int(2), elem=int(1)
     Load v52 <- string("hello")
     Load v53 <- int(0)
     StoreIndex %3[v53] <- v52
+    Drop v52
     Load v54 <- string("world")
     Load v55 <- int(1)
     StoreIndex %3[v55] <- v54
+    Drop v54
     AllocArray %4 size=int(0), elem=int(1)
     Load v56 <- %3
     Call v57 <- string("std.list.iter") [v56] (def=d0)
+    Drop v56
     Call v58 <- string("std.list.has_next") [v57] (def=d1)
-    JmpIfNot v58 -> instr(82)
+    JmpIfNot v58 -> instr(100)
     Call v59 <- string("std.list.next") [v57] (def=d2)
     Store %5 <- v59
+    Drop v59
     Load v61 <- %5
     Load v62 <- string("!!")
     Add v60 <- v61, v62
+    Drop v61
+    Drop v62
     Call %4 <- string("std.list.push") [%4, v60] (def=d3)
-    Jmp -> instr(73)
+    Drop v60
+    Jmp -> instr(87)
     Load v67 <- %4
     Load v68 <- int(0)
     LoadIndex v65 <- v67[v68]
+    Drop v67
     Load v66 <- string("hello!!")
     Eq v64 <- v65, v66
+    Drop v66
     Load v69 <- string("shouts[0] == hello!!")
     Call v63 <- string("std.assert.assert") [v64, v69] (def=d4)
+    Drop v69
     Load v74 <- %4
     Load v75 <- int(1)
     LoadIndex v72 <- v74[v75]
+    Drop v74
     Load v73 <- string("world!!")
     Eq v71 <- v72, v73
+    Drop v73
     Load v76 <- string("shouts[1] == world!!")
     Call v70 <- string("std.assert.assert") [v71, v76] (def=d4)
+    Drop v76
     AllocArray %6 size=int(0), elem=int(1)
     Load v77 <- %0
     Call v78 <- string("std.list.iter") [v77] (def=d0)
+    Drop v77
     Call v79 <- string("std.list.has_next") [v78] (def=d1)
-    JmpIfNot v79 -> instr(106)
+    JmpIfNot v79 -> instr(131)
     Call v80 <- string("std.list.next") [v78] (def=d2)
     Store %7 <- v80
     Load v81 <- int(10)
     Call %6 <- string("std.list.push") [%6, v81] (def=d3)
-    Jmp -> instr(99)
+    Jmp -> instr(124)
     Load v86 <- %6
     Load v87 <- int(0)
     LoadIndex v84 <- v86[v87]
+    Drop v86
     Load v85 <- int(10)
     Eq v83 <- v84, v85
     Load v88 <- string("tens[0] == 10")
     Call v82 <- string("std.assert.assert") [v83, v88] (def=d4)
+    Drop v88
     Load v93 <- %6
     Load v94 <- int(1)
     LoadIndex v91 <- v93[v94]
+    Drop v93
     Load v92 <- int(10)
     Eq v90 <- v91, v92
     Load v95 <- string("tens[1] == 10")
     Call v89 <- string("std.assert.assert") [v90, v95] (def=d4)
+    Drop v95
     Load v100 <- %6
     Load v101 <- int(2)
     LoadIndex v98 <- v100[v101]
+    Drop v100
     Load v99 <- int(10)
     Eq v97 <- v98, v99
     Load v102 <- string("tens[2] == 10")
     Call v96 <- string("std.assert.assert") [v97, v102] (def=d4)
+    Drop v102
     Load v107 <- %6
     Load v108 <- int(3)
     LoadIndex v105 <- v107[v108]
+    Drop v107
     Load v106 <- int(10)
     Eq v104 <- v105, v106
     Load v109 <- string("tens[3] == 10")
     Call v103 <- string("std.assert.assert") [v104, v109] (def=d4)
+    Drop v109
     Load v114 <- %6
     Load v115 <- int(4)
     LoadIndex v112 <- v114[v115]
+    Drop v114
     Load v113 <- int(10)
     Eq v111 <- v112, v113
     Load v116 <- string("tens[4] == 10")
     Call v110 <- string("std.assert.assert") [v111, v116] (def=d4)
+    Drop v116
     AllocArray %8 size=int(0), elem=int(1)
     Load v117 <- %0
     Call v118 <- string("std.list.iter") [v117] (def=d0)
+    Drop v117
     Call v119 <- string("std.list.has_next") [v118] (def=d1)
-    JmpIfNot v119 -> instr(157)
+    JmpIfNot v119 -> instr(193)
     Call v120 <- string("std.list.next") [v118] (def=d2)
     Store %9 <- v120
     Load v124 <- %9
@@ -478,31 +514,37 @@ module
     Mod v122 <- v124, v125
     Load v123 <- int(0)
     Eq v121 <- v122, v123
-    JmpIfNot v121 -> instr(144)
+    JmpIfNot v121 -> instr(180)
     Load v126 <- %9
     Call %8 <- string("std.list.push") [%8, v126] (def=d3)
-    Jmp -> instr(144)
+    Jmp -> instr(180)
     Load v131 <- %8
     Call v129 <- string("std.list.len") [v131] (def=d5)
+    Drop v131
     Load v130 <- int(2)
     Eq v128 <- v129, v130
     Load v132 <- string("len(evens) == 2")
     Call v127 <- string("std.assert.assert") [v128, v132] (def=d4)
+    Drop v132
     Drop %8
     Load v137 <- %8
     Load v138 <- int(0)
     LoadIndex v135 <- v137[v138]
+    Drop v137
     Load v136 <- int(2)
     Eq v134 <- v135, v136
     Load v139 <- string("evens[0] == 2")
     Call v133 <- string("std.assert.assert") [v134, v139] (def=d4)
+    Drop v139
     Load v144 <- %8
     Load v145 <- int(1)
     LoadIndex v142 <- v144[v145]
+    Drop v144
     Load v143 <- int(4)
     Eq v141 <- v142, v143
     Load v146 <- string("evens[1] == 4")
     Call v140 <- string("std.assert.assert") [v141, v146] (def=d4)
+    Drop v146
     AllocArray %10 size=int(0), elem=int(1)
     AllocArray v147 size=int(2), elem=int(1)
     Load v148 <- int(1)
@@ -512,8 +554,9 @@ module
     Load v151 <- int(1)
     StoreIndex v147[v151] <- v150
     Call v152 <- string("std.list.iter") [v147] (def=d0)
+    Drop v147
     Call v153 <- string("std.list.has_next") [v152] (def=d1)
-    JmpIfNot v153 -> instr(211)
+    JmpIfNot v153 -> instr(255)
     Call v154 <- string("std.list.next") [v152] (def=d2)
     Store %11 <- v154
     AllocArray v155 size=int(2), elem=int(1)
@@ -524,8 +567,9 @@ module
     Load v159 <- int(1)
     StoreIndex v155[v159] <- v158
     Call v160 <- string("std.list.iter") [v155] (def=d0)
+    Drop v155
     Call v161 <- string("std.list.has_next") [v160] (def=d1)
-    JmpIfNot v161 -> instr(210)
+    JmpIfNot v161 -> instr(254)
     Call v162 <- string("std.list.next") [v160] (def=d2)
     Store %12 <- v162
     Load v166 <- %11
@@ -534,43 +578,53 @@ module
     Load v165 <- %12
     Add v163 <- v164, v165
     Call %10 <- string("std.list.push") [%10, v163] (def=d3)
-    Jmp -> instr(199)
-    Jmp -> instr(187)
+    Jmp -> instr(243)
+    Jmp -> instr(230)
     Load v172 <- %10
     Call v170 <- string("std.list.len") [v172] (def=d5)
+    Drop v172
     Load v171 <- int(4)
     Eq v169 <- v170, v171
     Load v173 <- string("len(pairs) == 4")
     Call v168 <- string("std.assert.assert") [v169, v173] (def=d4)
+    Drop v173
     Drop %10
     Load v178 <- %10
     Load v179 <- int(0)
     LoadIndex v176 <- v178[v179]
+    Drop v178
     Load v177 <- int(13)
     Eq v175 <- v176, v177
     Load v180 <- string("pairs[0] == 13")
     Call v174 <- string("std.assert.assert") [v175, v180] (def=d4)
+    Drop v180
     Load v185 <- %10
     Load v186 <- int(1)
     LoadIndex v183 <- v185[v186]
+    Drop v185
     Load v184 <- int(14)
     Eq v182 <- v183, v184
     Load v187 <- string("pairs[1] == 14")
     Call v181 <- string("std.assert.assert") [v182, v187] (def=d4)
+    Drop v187
     Load v192 <- %10
     Load v193 <- int(2)
     LoadIndex v190 <- v192[v193]
+    Drop v192
     Load v191 <- int(23)
     Eq v189 <- v190, v191
     Load v194 <- string("pairs[2] == 23")
     Call v188 <- string("std.assert.assert") [v189, v194] (def=d4)
+    Drop v194
     Load v199 <- %10
     Load v200 <- int(3)
     LoadIndex v197 <- v199[v200]
+    Drop v199
     Load v198 <- int(24)
     Eq v196 <- v197, v198
     Load v201 <- string("pairs[3] == 24")
     Call v195 <- string("std.assert.assert") [v196, v201] (def=d4)
+    Drop v201
     AllocArray %13 size=int(0), elem=int(1)
     AllocArray v202 size=int(3), elem=int(1)
     Load v203 <- int(1)
@@ -583,14 +637,15 @@ module
     Load v208 <- int(2)
     StoreIndex v202[v208] <- v207
     Call v209 <- string("std.list.iter") [v202] (def=d0)
+    Drop v202
     Call v210 <- string("std.list.has_next") [v209] (def=d1)
-    JmpIfNot v210 -> instr(288)
+    JmpIfNot v210 -> instr(344)
     Call v211 <- string("std.list.next") [v209] (def=d2)
     Store %14 <- v211
     Load v213 <- %14
     Load v214 <- int(1)
     Gt v212 <- v213, v214
-    JmpIfNot v212 -> instr(258)
+    JmpIfNot v212 -> instr(313)
     AllocArray v215 size=int(2), elem=int(1)
     Load v216 <- int(10)
     Load v217 <- int(0)
@@ -599,41 +654,48 @@ module
     Load v219 <- int(1)
     StoreIndex v215[v219] <- v218
     Call v220 <- string("std.list.iter") [v215] (def=d0)
+    Drop v215
     Call v221 <- string("std.list.has_next") [v220] (def=d1)
-    JmpIfNot v221 -> instr(287)
+    JmpIfNot v221 -> instr(343)
     Call v222 <- string("std.list.next") [v220] (def=d2)
     Store %15 <- v222
     Load v224 <- %15
     Load v225 <- int(20)
     Eq v223 <- v224, v225
-    JmpIfNot v223 -> instr(274)
+    JmpIfNot v223 -> instr(330)
     Load v227 <- %14
     Load v228 <- %15
     Mul v226 <- v227, v228
     Call %13 <- string("std.list.push") [%13, v226] (def=d3)
-    Jmp -> instr(274)
-    Jmp -> instr(258)
+    Jmp -> instr(330)
+    Jmp -> instr(313)
     Load v233 <- %13
     Call v231 <- string("std.list.len") [v233] (def=d5)
+    Drop v233
     Load v232 <- int(2)
     Eq v230 <- v231, v232
     Load v234 <- string("len(filtered) == 2")
     Call v229 <- string("std.assert.assert") [v230, v234] (def=d4)
+    Drop v234
     Drop %13
     Load v239 <- %13
     Load v240 <- int(0)
     LoadIndex v237 <- v239[v240]
+    Drop v239
     Load v238 <- int(40)
     Eq v236 <- v237, v238
     Load v241 <- string("filtered[0] == 40")
     Call v235 <- string("std.assert.assert") [v236, v241] (def=d4)
+    Drop v241
     Load v246 <- %13
     Load v247 <- int(1)
     LoadIndex v244 <- v246[v247]
+    Drop v246
     Load v245 <- int(60)
     Eq v243 <- v244, v245
     Load v248 <- string("filtered[1] == 60")
     Call v242 <- string("std.assert.assert") [v243, v248] (def=d4)
+    Drop v248
     AllocArray %16 size=int(0), elem=int(1)
     AllocArray v249 size=int(2), elem=int(1)
     AllocArray v250 size=int(2), elem=int(1)
@@ -645,6 +707,7 @@ module
     StoreIndex v250[v254] <- v253
     Load v255 <- int(0)
     StoreIndex v249[v255] <- v250
+    Drop v250
     AllocArray v256 size=int(2), elem=int(1)
     Load v257 <- int(3)
     Load v258 <- int(0)
@@ -654,56 +717,69 @@ module
     StoreIndex v256[v260] <- v259
     Load v261 <- int(1)
     StoreIndex v249[v261] <- v256
+    Drop v256
     Call v262 <- string("std.list.iter") [v249] (def=d0)
+    Drop v249
     Call v263 <- string("std.list.has_next") [v262] (def=d1)
-    JmpIfNot v263 -> instr(344)
+    JmpIfNot v263 -> instr(410)
     Call v264 <- string("std.list.next") [v262] (def=d2)
     Store %17 <- v264
+    Drop v264
     Load v265 <- %17
     Call v266 <- string("std.list.iter") [v265] (def=d0)
     Call v267 <- string("std.list.has_next") [v266] (def=d1)
-    JmpIfNot v267 -> instr(343)
+    JmpIfNot v267 -> instr(409)
     Call v268 <- string("std.list.next") [v266] (def=d2)
     Store %18 <- v268
     Load v269 <- %18
     Call %16 <- string("std.list.push") [%16, v269] (def=d3)
-    Jmp -> instr(336)
-    Jmp -> instr(330)
+    Jmp -> instr(402)
+    Jmp -> instr(395)
     Load v274 <- %16
     Call v272 <- string("std.list.len") [v274] (def=d5)
+    Drop v274
     Load v273 <- int(4)
     Eq v271 <- v272, v273
     Load v275 <- string("len(flat) == 4")
     Call v270 <- string("std.assert.assert") [v271, v275] (def=d4)
+    Drop v275
     Drop %16
     Load v280 <- %16
     Load v281 <- int(0)
     LoadIndex v278 <- v280[v281]
+    Drop v280
     Load v279 <- int(1)
     Eq v277 <- v278, v279
     Load v282 <- string("flat[0] == 1")
     Call v276 <- string("std.assert.assert") [v277, v282] (def=d4)
+    Drop v282
     Load v287 <- %16
     Load v288 <- int(1)
     LoadIndex v285 <- v287[v288]
+    Drop v287
     Load v286 <- int(2)
     Eq v284 <- v285, v286
     Load v289 <- string("flat[1] == 2")
     Call v283 <- string("std.assert.assert") [v284, v289] (def=d4)
+    Drop v289
     Load v294 <- %16
     Load v295 <- int(2)
     LoadIndex v292 <- v294[v295]
+    Drop v294
     Load v293 <- int(3)
     Eq v291 <- v292, v293
     Load v296 <- string("flat[2] == 3")
     Call v290 <- string("std.assert.assert") [v291, v296] (def=d4)
+    Drop v296
     Load v301 <- %16
     Load v302 <- int(3)
     LoadIndex v299 <- v301[v302]
+    Drop v301
     Load v300 <- int(4)
     Eq v298 <- v299, v300
     Load v303 <- string("flat[3] == 4")
     Call v297 <- string("std.assert.assert") [v298, v303] (def=d4)
+    Drop v303
     Drop %8
     Drop %13
     Drop %16

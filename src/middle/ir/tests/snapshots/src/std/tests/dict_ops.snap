@@ -122,40 +122,52 @@ module
     Load v1 <- string("a")
     Load v2 <- int(1)
     Call %1 <- string("std.dict.set") [v0, v1, v2] (def=d1)
+    Drop v1
     Drop %0
     Load v3 <- %1
     Load v4 <- string("b")
     Load v5 <- int(2)
     Call %2 <- string("std.dict.set") [v3, v4, v5] (def=d1)
+    Drop v4
     Drop %1
     Load v10 <- %2
     Load v11 <- string("a")
     Call v8 <- string("std.dict.get") [v10, v11] (def=d2)
+    Drop v11
     Load v9 <- int(1)
     Eq v7 <- v8, v9
+    Drop v8
     Load v12 <- string("get a == 1")
     Call v6 <- string("std.assert.assert") [v7, v12] (def=d3)
+    Drop v12
     Drop %2
     Load v17 <- %2
     Load v18 <- string("b")
     Call v15 <- string("std.dict.get") [v17, v18] (def=d2)
+    Drop v18
     Load v16 <- int(2)
     Eq v14 <- v15, v16
+    Drop v15
     Load v19 <- string("get b == 2")
     Call v13 <- string("std.assert.assert") [v14, v19] (def=d3)
+    Drop v19
     Drop %2
     Load v22 <- %2
     Load v23 <- string("a")
     Call v21 <- string("std.dict.has") [v22, v23] (def=d4)
+    Drop v23
     Load v24 <- string("has a")
     Call v20 <- string("std.assert.assert") [v21, v24] (def=d3)
+    Drop v24
     Drop %2
     Load v28 <- %2
     Load v29 <- string("zzz")
     Call v27 <- string("std.dict.has") [v28, v29] (def=d4)
+    Drop v29
     Not v26 <- v27
     Load v30 <- string("not has zzz")
     Call v25 <- string("std.assert.assert") [v26, v30] (def=d3)
+    Drop v30
     Drop %2
     Load v35 <- %2
     Call v33 <- string("std.dict.len") [v35] (def=d5)
@@ -163,6 +175,7 @@ module
     Eq v32 <- v33, v34
     Load v36 <- string("len == 2")
     Call v31 <- string("std.assert.assert") [v32, v36] (def=d3)
+    Drop v36
     Drop %2
     Load v41 <- %2
     Call v39 <- string("std.dict.len") [v41] (def=d5)
@@ -170,12 +183,14 @@ module
     Eq v38 <- v39, v40
     Load v42 <- string("len reusable")
     Call v37 <- string("std.assert.assert") [v38, v42] (def=d3)
+    Drop v42
     Drop %2
     Load v46 <- %2
     Call v45 <- string("std.dict.is_empty") [v46] (def=d6)
     Not v44 <- v45
     Load v47 <- string("not empty")
     Call v43 <- string("std.assert.assert") [v44, v47] (def=d3)
+    Drop v47
     Drop %2
     Load v48 <- %2
     Call %3 <- string("std.dict.keys") [v48] (def=d7)
@@ -189,50 +204,65 @@ module
     Eq v51 <- v52, v53
     Load v55 <- string("dict reusable after keys/values")
     Call v50 <- string("std.assert.assert") [v51, v55] (def=d3)
+    Drop v55
     Drop %2
     Call v57 <- string("std.dict.new") [] (def=d0)
     Load v58 <- string("x")
     Load v59 <- int(10)
     Call v56 <- string("std.dict.set") [v57, v58, v59] (def=d1)
+    Drop v58
     Call v61 <- string("std.dict.new") [] (def=d0)
     Load v62 <- string("y")
     Load v63 <- int(20)
     Call v60 <- string("std.dict.set") [v61, v62, v63] (def=d1)
+    Drop v62
     Call %5 <- string("std.dict.merge") [v56, v60] (def=d9)
     Load v68 <- %5
     Load v69 <- string("x")
     Call v66 <- string("std.dict.get") [v68, v69] (def=d2)
+    Drop v69
     Load v67 <- int(10)
     Eq v65 <- v66, v67
+    Drop v66
     Load v70 <- string("merge x == 10")
     Call v64 <- string("std.assert.assert") [v65, v70] (def=d3)
+    Drop v70
     Drop %5
     Load v75 <- %5
     Load v76 <- string("y")
     Call v73 <- string("std.dict.get") [v75, v76] (def=d2)
+    Drop v76
     Load v74 <- int(20)
     Eq v72 <- v73, v74
+    Drop v73
     Load v77 <- string("merge y == 20")
     Call v71 <- string("std.assert.assert") [v72, v77] (def=d3)
+    Drop v77
     Drop %5
     Load v81 <- %2
     Load v82 <- string("nope")
     Call v80 <- string("std.dict.has") [v81, v82] (def=d4)
+    Drop v82
     Not v79 <- v80
     Load v83 <- string("not has nope")
     Call v78 <- string("std.assert.assert") [v79, v83] (def=d3)
+    Drop v83
     Drop %2
     Load v85 <- %2
     Load v86 <- string("a")
     Call v84 <- string("std.dict.has") [v85, v86] (def=d4)
-    JmpIfNot v84 -> instr(117)
+    Drop v86
+    JmpIfNot v84 -> instr(147)
     Load v91 <- %2
     Load v92 <- string("a")
     Call v89 <- string("std.dict.get") [v91, v92] (def=d2)
+    Drop v92
     Load v90 <- int(1)
     Eq v88 <- v89, v90
+    Drop v89
     Load v93 <- string("guarded get a == 1")
     Call v87 <- string("std.assert.assert") [v88, v93] (def=d3)
+    Drop v93
     Drop %2
     Drop %2
     Load v98 <- %2
@@ -241,16 +271,20 @@ module
     Eq v95 <- v96, v97
     Load v99 <- string("dict intact after missing-get check")
     Call v94 <- string("std.assert.assert") [v95, v99] (def=d3)
+    Drop v99
     Drop %2
     Load v100 <- %2
     Load v101 <- string("a")
     Call %6 <- string("std.dict.delete") [v100, v101] (def=d10)
+    Drop v101
     Load v105 <- %6
     Load v106 <- string("a")
     Call v104 <- string("std.dict.has") [v105, v106] (def=d4)
+    Drop v106
     Not v103 <- v104
     Load v107 <- string("deleted has no a")
     Call v102 <- string("std.assert.assert") [v103, v107] (def=d3)
+    Drop v107
     Drop %0
     Drop %1
     Drop %6

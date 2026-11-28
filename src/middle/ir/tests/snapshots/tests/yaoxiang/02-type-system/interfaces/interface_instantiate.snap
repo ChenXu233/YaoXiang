@@ -48,9 +48,9 @@ module
     Call v3 <- string("Dog.speak") [v5] (def=d1)
     Drop v5
     Load v4 <- string("Woof")
+    Eq v2 <- v3, v4
     Drop v3
     Drop v4
-    Eq v2 <- v3, v4
     Load v6 <- string("Animal.speak dispatch returns Woof")
     Call v1 <- string("std.assert.assert") [v2, v6] (def=d2)
     Drop v6
@@ -68,8 +68,8 @@ module
     LoadField v15 <- v17.0
     Drop v17
     Load v16 <- string("Rex")
-    Drop v16
     Eq v14 <- v15, v16
+    Drop v16
     Load v18 <- string("own field still accessible")
     Call v13 <- string("std.assert.assert") [v14, v18] (def=d2)
     Drop v18

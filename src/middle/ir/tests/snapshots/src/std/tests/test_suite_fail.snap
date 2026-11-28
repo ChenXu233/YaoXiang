@@ -61,19 +61,19 @@ module
     NewTuple v2 <- [v3, v4]
     Drop v3
     Drop v4
-    Drop v2
     Load v5 <- int(0)
     StoreIndex v1[v5] <- v2
+    Drop v2
     Load v7 <- string("pop_still_runs")
     MakeClosure v8 <- closure_1 env=[] (def=d3)
     NewTuple v6 <- [v7, v8]
-    Drop v1
     Drop v7
     Drop v8
-    Drop v6
     Load v9 <- int(1)
     StoreIndex v1[v9] <- v6
+    Drop v6
     Call v0 <- string("std.test.suite") [v1] (def=d4)
+    Drop v1
     Ret v0
   fn closure_0() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
     locals_total=2

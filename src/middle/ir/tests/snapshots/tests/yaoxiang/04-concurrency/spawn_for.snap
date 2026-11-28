@@ -52,23 +52,26 @@ module
     AllocArray v11 size=int(0), elem=int(1)
     Load v12 <- %0
     Call v13 <- string("std.list.iter") [v12] (def=d0)
+    Drop v12
     Call v14 <- string("std.list.has_next") [v13] (def=d1)
-    JmpIfNot v14 -> instr(26)
+    JmpIfNot v14 -> instr(27)
     Call v15 <- string("std.list.next") [v13] (def=d2)
     Store %1 <- v15
     MakeClosure v16 <- closure_0 env=[v15] (def=d3)
     Call v11 <- string("std.list.push") [v11, v16] (def=d4)
-    Jmp -> instr(19)
+    Jmp -> instr(20)
     SpawnFromList v10 <- v11 plan(groups=[[0]], deps=[[]], resources=[[]])
     Load v21 <- %0
     Load v22 <- int(0)
     LoadIndex v19 <- v21[v22]
+    Drop v21
     Load v20 <- int(1)
     Eq v18 <- v19, v20
     Call v17 <- string("std.assert.assert") [v18] (def=d5)
     Load v27 <- %0
     Load v28 <- int(4)
     LoadIndex v25 <- v27[v28]
+    Drop v27
     Load v26 <- int(5)
     Eq v24 <- v25, v26
     Call v23 <- string("std.assert.assert") [v24] (def=d5)

@@ -13,6 +13,7 @@ module
     Load v1 <- int(1)
     Load v2 <- %0
     CallDyn v0 <- v2 [v1]
+    Drop v2
     Ret v0
     Ret v0
   fn pick(TypeRef("T"), Fn { params: [TypeRef("T")], return_type: TypeRef("T") }) -> TypeRef("T")
@@ -27,6 +28,8 @@ module
     Load v1 <- %0
     Load v2 <- %1
     CallDyn v0 <- v2 [v1]
+    Drop v1
+    Drop v2
     Ret v0
     Ret v0
   fn double(Int(64)) -> Int(64)

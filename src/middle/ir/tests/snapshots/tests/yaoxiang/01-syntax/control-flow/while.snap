@@ -44,25 +44,27 @@ module
     Eq v7 <- v8, v9
     Load v10 <- string("while loop ran 3 times")
     Call v6 <- string("std.assert.assert") [v7, v10] (def=d0)
+    Drop v10
     Load %1 <- int(0)
     Load %2 <- int(1)
     Load v11 <- void
     Load v13 <- %2
     Load v14 <- int(10)
     Le v12 <- v13, v14
-    JmpIfNot v12 -> instr(29)
+    JmpIfNot v12 -> instr(30)
     Load v15 <- %1
     Load v16 <- %2
     Add %1 <- v15, v16
     Load v17 <- %2
     Load v18 <- int(1)
     Add %2 <- v17, v18
-    Jmp -> instr(18)
+    Jmp -> instr(19)
     Load v21 <- %1
     Load v22 <- int(55)
     Eq v20 <- v21, v22
     Load v23 <- string("while sum 1..10 == 55")
     Call v19 <- string("std.assert.assert") [v20, v23] (def=d0)
+    Drop v23
     Drop %0
     Drop %2
     Drop %1

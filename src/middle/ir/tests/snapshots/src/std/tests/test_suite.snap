@@ -119,27 +119,27 @@ module
     NewTuple v2 <- [v3, v4]
     Drop v3
     Drop v4
-    Drop v2
     Load v5 <- int(0)
     StoreIndex v1[v5] <- v2
+    Drop v2
     Load v7 <- string("pop_shrinks_len")
     MakeClosure v8 <- closure_1 env=[] (def=d7)
     NewTuple v6 <- [v7, v8]
     Drop v7
     Drop v8
-    Drop v6
     Load v9 <- int(1)
     StoreIndex v1[v9] <- v6
-    Drop v1
+    Drop v6
     Load v11 <- string("parse_ok")
     MakeClosure v12 <- closure_2 env=[] (def=d8)
     NewTuple v10 <- [v11, v12]
     Drop v11
     Drop v12
-    Drop v10
     Load v13 <- int(2)
     StoreIndex v1[v13] <- v10
+    Drop v10
     Call v0 <- string("std.test.suite") [v1] (def=d9)
+    Drop v1
     Ret v0
   fn closure_0() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
     locals_total=2

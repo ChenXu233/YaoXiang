@@ -67,35 +67,39 @@ module
     Eq v9 <- v10, v11
     Load v12 <- string("fib iter: b should be 8 after 5 iters")
     Call v8 <- string("std.assert.assert") [v9, v12] (def=d0)
+    Drop v12
     Load v15 <- %0
     Load v16 <- int(5)
     Eq v14 <- v15, v16
     Load v17 <- string("fib iter: a should be 5 after 5 iters")
     Call v13 <- string("std.assert.assert") [v14, v17] (def=d0)
+    Drop v17
     Load v20 <- %2
     Load v21 <- int(5)
     Eq v19 <- v20, v21
     Load v22 <- string("loop counter should be 5")
     Call v18 <- string("std.assert.assert") [v19, v22] (def=d0)
+    Drop v22
     Load %4 <- int(0)
     Load %5 <- int(1)
     Load v23 <- void
     Load v25 <- %5
     Load v26 <- int(10)
     Le v24 <- v25, v26
-    JmpIfNot v24 -> instr(47)
+    JmpIfNot v24 -> instr(50)
     Load v27 <- %4
     Load v28 <- %5
     Add %4 <- v27, v28
     Load v29 <- %5
     Load v30 <- int(1)
     Add %5 <- v29, v30
-    Jmp -> instr(36)
+    Jmp -> instr(39)
     Load v33 <- %4
     Load v34 <- int(55)
     Eq v32 <- v33, v34
     Load v35 <- string("sum 1..10 should be 55")
     Call v31 <- string("std.assert.assert") [v32, v35] (def=d0)
+    Drop v35
     Drop %0
     Drop %1
     Drop %2

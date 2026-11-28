@@ -392,12 +392,16 @@ pub(in crate::middle) struct FinalizedCodeBody {
 }
 
 impl AstToIrGenerator {
-    /// 函数体收尾的**唯一入口**：值类型 → 块切分 → 槽分配 → 预算闸 → 取表。
+    /// 函数体收尾的**唯一入口**：值类型 → 块切分 → 值释放事实 → 槽分配 → 预算闸
+    /// → 取表。
     ///
     /// 6 处 `FunctionBody::Code` 构造点（函数 / 方法 / lambda / 匿名绑定 / curry
     /// 中间层 / curry 最内层）全部走这里——块切分、槽位分配、locals 取表三件事
     /// 不再在调用点各写一份（禁令三 A；提交信息）。
     ///
+    /// - 值释放事实（#591）由 [`super::release::plan_value_releases`] 在**槽位分配
+    ///   之前**发行：插入的 `Drop` 是普通 use，活跃区间与后端看到同一份事实；
+    ///   插入顺序与跳转目标重编同批（[`super::release::apply_value_releases`]）；
     /// - 值槽由 [`super::regalloc::allocate_value_slots`] 按活跃区间复用，
     ///   `frame_slots = named_base + max_live`；
     /// - 预算闸仍在这里报 E3014（`register_overflow` + `.at(cur_span)`）——
@@ -413,6 +417,11 @@ impl AstToIrGenerator {
         let span = self.cur_span;
         let values = self.take_body_values(&instructions, params);
         let blocks = crate::middle::ir::ir::partition_blocks(instructions);
+        // #591：值释放事实先于槽位分配——插入的 `Drop` 是普通 use，分配器与后端
+        // 看到同一份事实；插入同时重编跳转目标（展平绝对下标）。
+        let live = super::liveness::Liveness::analyze(&blocks, values.len());
+        let releases = super::release::plan_value_releases(&blocks, &values, &live);
+        let blocks = super::release::apply_value_releases(blocks, &releases);
         // 具名基址 = 本帧具名槽的上界：高水位与当前计数器取大（语句级回收
         // 可能把 next_temp 回滚到高水位之下，而任何具名分配都抬高两者之一）。
         let named_base = self.temp_high_water.max(self.next_temp);
@@ -432,10 +441,6 @@ impl AstToIrGenerator {
             .at(span)
             .build()
         })?;
-        // #591 阶段一：直线函数的值释放事实（`Drop(Value)`）。放在槽位分配之后：
-        // 插入只改块内指令序列，不扰动已算好的活跃区间与槽位。
-        let mut blocks = blocks;
-        self.emit_value_release_drops(&mut blocks, &values);
         Ok(FinalizedCodeBody {
             locals: self.take_cur_locals(allocation.frame_slots),
             values,

@@ -80,8 +80,8 @@ module
     LoadField v18 <- v20.0
     Drop v20
     Load v19 <- string("a")
-    Drop v19
     Eq v17 <- v18, v19
+    Drop v19
     Load v21 <- string("Pair(String)(a, b) first == a")
     Call v16 <- string("std.assert.assert") [v17, v21] (def=d1)
     Drop v21
@@ -89,8 +89,8 @@ module
     LoadField v24 <- v26.1
     Drop v26
     Load v25 <- string("b")
-    Drop v25
     Eq v23 <- v24, v25
+    Drop v25
     Load v27 <- string("Pair(String)(a, b) second == b")
     Call v22 <- string("std.assert.assert") [v23, v27] (def=d1)
     Drop v27

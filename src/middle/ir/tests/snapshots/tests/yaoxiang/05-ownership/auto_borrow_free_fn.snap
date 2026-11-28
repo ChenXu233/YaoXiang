@@ -13,8 +13,10 @@ module
     Load %0 <- arg%0
     Load v3 <- %0
     LoadField v1 <- v3.0
+    Drop v3
     Load v4 <- %0
     LoadField v2 <- v4.1
+    Drop v4
     Add v0 <- v1, v2
     Ret v0
     Ret v0
@@ -68,26 +70,32 @@ module
     Call %0 <- string("Point") [v0, v1] (def=d0)
     Load v2 <- %0
     Call %1 <- string("manhattan") [v2] (def=d1)
+    Drop v2
     Drop %0
     Load v3 <- %0
     Call %2 <- string("manhattan") [v3] (def=d1)
+    Drop v3
     Drop %0
     Load v6 <- %1
     Load v7 <- int(7)
     Eq v5 <- v6, v7
     Load v8 <- string("first call == 7")
     Call v4 <- string("std.assert.assert") [v5, v8] (def=d2)
+    Drop v8
     Load v11 <- %2
     Load v12 <- int(7)
     Eq v10 <- v11, v12
     Load v13 <- string("second call reuses p == 7")
     Call v9 <- string("std.assert.assert") [v10, v13] (def=d2)
+    Drop v13
     Load v18 <- %0
     LoadField v16 <- v18.0
+    Drop v18
     Load v17 <- int(3)
     Eq v15 <- v16, v17
     Load v19 <- string("p.x intact after borrows")
     Call v14 <- string("std.assert.assert") [v15, v19] (def=d2)
+    Drop v19
     AllocArray %3 size=int(3), elem=int(1)
     Load v20 <- int(1)
     Load v21 <- int(0)
@@ -100,21 +108,24 @@ module
     StoreIndex %3[v25] <- v24
     Load v26 <- %3
     Call %4 <- string("std.list.len") [v26] (def=d3)
+    Drop v26
     Drop %3
     Load v27 <- %3
     Call %5 <- string("std.list.len") [v27] (def=d3)
+    Drop v27
     Drop %3
     Load v31 <- %4
     Load v32 <- int(3)
     Eq v30 <- v31, v32
-    JmpIfNot v30 -> instr(49)
+    JmpIfNot v30 -> instr(57)
     Load v33 <- %5
     Load v34 <- int(3)
     Eq v29 <- v33, v34
-    Jmp -> instr(50)
+    Jmp -> instr(58)
     Load v29 <- bool(false)
     Load v35 <- string("std read fn reuses xs")
     Call v28 <- string("std.assert.assert") [v29, v35] (def=d2)
+    Drop v35
     Drop %0
     Drop %1
     Drop %2

@@ -50,52 +50,63 @@ module
     VariantTag v2 <- v1 : Result
     Load v3 <- int(0)
     Eq v4 <- v2, v3
-    JmpIfNot v4 -> instr(15)
+    JmpIfNot v4 -> instr(16)
     VariantPayload v5 <- v1 : Result
+    Drop v1
     Move %2 <- v5
     Load v7 <- %2
     Load v8 <- int(2)
     Mul v6 <- v7, v8
     Move %1 <- v6
-    Jmp -> instr(23)
+    Jmp -> instr(25)
     VariantTag v9 <- v1 : Result
     Load v10 <- int(1)
     Eq v11 <- v9, v10
-    JmpIfNot v11 -> instr(23)
+    JmpIfNot v11 -> instr(25)
     VariantPayload v12 <- v1 : Result
+    Drop v1
     Load v13 <- int(0)
     Move %1 <- v13
-    Jmp -> instr(23)
+    Jmp -> instr(25)
     Load v16 <- %1
     Load v17 <- int(42)
     Eq v15 <- v16, v17
     Load v18 <- string("grouped use type bare name + match")
     Call v14 <- string("std.assert.assert") [v15, v18] (def=d0)
+    Drop v18
     Load v19 <- string("nope")
     Call %3 <- string("std.string.parse_int") [v19] (def=d1)
+    Drop v19
     Load %4 <- void
     Load v20 <- %3
     VariantTag v21 <- v20 : Result
     Load v22 <- int(0)
     Eq v23 <- v21, v22
-    JmpIfNot v23 -> instr(40)
+    JmpIfNot v23 -> instr(46)
     VariantPayload v24 <- v20 : Result
+    Drop v20
     Load v25 <- string("parsed")
     Move %4 <- v25
-    Jmp -> instr(48)
+    Drop v25
+    Jmp -> instr(56)
     VariantTag v26 <- v20 : Result
     Load v27 <- int(1)
     Eq v28 <- v26, v27
-    JmpIfNot v28 -> instr(48)
+    JmpIfNot v28 -> instr(56)
     VariantPayload v29 <- v20 : Result
+    Drop v20
     Load v30 <- string("failed")
     Move %4 <- v30
-    Jmp -> instr(48)
+    Drop v30
+    Jmp -> instr(56)
     Load v33 <- %4
     Load v34 <- string("failed")
     Eq v32 <- v33, v34
+    Drop v33
+    Drop v34
     Load v35 <- string("grouped use match native Result")
     Call v31 <- string("std.assert.assert") [v32, v35] (def=d0)
+    Drop v35
     Drop %0
     Drop %3
     Drop %4

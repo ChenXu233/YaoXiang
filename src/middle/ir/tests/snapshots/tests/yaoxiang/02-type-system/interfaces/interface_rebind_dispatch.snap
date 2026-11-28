@@ -39,27 +39,35 @@ module
     AllocArray %0 size=int(1), elem=int(1)
     Load v2 <- string("Kiwi")
     Call v1 <- string("Bird") [v2] (def=d0)
+    Drop v2
     CreateVariant v0 <- Animal$Group::0 v1
+    Drop v1
     Load v3 <- int(0)
     StoreIndex %0[v3] <- v0
+    Drop v0
     Load v5 <- %0
     Load v6 <- int(0)
     LoadIndex v4 <- v5[v6]
+    Drop v5
     VariantTag v7 <- v4 : Animal$Group
     Load v8 <- int(0)
     Eq v9 <- v7, v8
-    JmpIfNot v9 -> instr(16)
+    JmpIfNot v9 -> instr(20)
     VariantPayload v10 <- v4 : Animal$Group
     Call %1 <- string("animal_speak") [v10] (def=d1)
-    Jmp -> instr(19)
+    Jmp -> instr(24)
     Load v11 <- bool(false)
     Load v12 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call %1 <- string("std.assert.assert") [v11, v12] (def=d2)
+    Drop v12
     Load v15 <- %1
     Load v16 <- string("Tweet")
     Eq v14 <- v15, v16
+    Drop v15
+    Drop v16
     Load v17 <- string("rebound method dispatches through variant match")
     Call v13 <- string("std.assert.assert") [v14, v17] (def=d2)
+    Drop v17
     Drop %1
     Drop %0
     Ret v13

@@ -42,6 +42,7 @@ module
     Ret v1
     Load v4 <- string("no")
     CreateVariant v3 <- Result::1 v4
+    Drop v4
     Ret v3
     Ret v3
   fn Holder() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
