@@ -997,6 +997,12 @@ test_qualified_const_call_with_named_runtime_arg_reports_e1113	src/frontend/core
 test_qualified_plain_curried_call_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_qualified_const_call_type_mismatch_reports_e1002	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_unqualified_const_call_still_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_submodule_qualified_const_call_with_runtime_arg_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx2 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_submodule_qualified_const_call_type_mismatch_reports_e1002	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_both_aliases_qualified_const_calls_report_e1113_independently	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_qualified_const_call_with_value_env_arg_reports_e1002	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_gamma_equality_qualified_call_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_bare_import_const_call_with_literal_arg_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_record_classification_marks_evidence_fields	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx5 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_data_family_field_stays_data	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_self_refined_field_checks_admission	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx2 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
