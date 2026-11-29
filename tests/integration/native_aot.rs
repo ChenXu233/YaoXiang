@@ -2475,6 +2475,38 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_non_capturing_closure_matches_vm() {
+        // Arrange：非捕获闭包的四条路径——作实参、嵌套调用、Int/Bool/String/Void 四种
+        // 签名、以及闭包结果参与 stdout。值形状是 `{fnptr, envptr=null}`，调用走间接调用。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "\n",
+            "apply_int: (h_int: (Int) -> Int, value_int: Int) -> Int = (h_int, value_int) => h_int(value_int)\n",
+            "apply_bool: (h_bool: (Int, Int) -> Bool, lhs_int: Int, rhs_int: Int) -> Bool = (h_bool, lhs_int, rhs_int) => h_bool(lhs_int, rhs_int)\n",
+            "apply_str: (h_str: (String) -> String) -> String = (h_str) => h_str(\"x\")\n",
+            "twice: (h_twice: (Int) -> Int, seed_int: Int) -> Int = (h_twice, seed_int) => h_twice(h_twice(seed_int))\n",
+            "run_void: (h_void: (Int) -> Void, arg_int: Int) -> Void = (h_void, arg_int) => h_void(arg_int)\n",
+            "\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(apply_int((x) => x - 1, 10) == 9, \"int closure\")\n",
+            "    assert.assert(apply_bool((a, b) => a < b, 1, 2), \"bool closure\")\n",
+            "    assert.assert(apply_str((s) => s) == \"x\", \"string closure\")\n",
+            "    assert.assert(twice((n) => n + 1, 3) == 5, \"nested closure calls\")\n",
+            "    run_void((v) => { }, 5)\n",
+            "    io.println(apply_int((x) => x * 3, 14))\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "closure_non_capturing");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout（末行 `42`）。
+    }
+
+    #[test]
     fn test_native_embedded_nul_stdout_matches_vm() {
         // Arrange：字符串常量含**内嵌 NUL 字节**——`String` 是 `{ptr,len}` 借用视图，长度是
         // 真实字节数，输出按显式长度落字节（不追加 NUL、不以 NUL 为界）。

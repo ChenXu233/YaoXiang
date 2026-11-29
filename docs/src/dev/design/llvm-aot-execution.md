@@ -10,7 +10,7 @@ description:
 x86-64 上，把一份真实的 YaoXiang 源程序编译成 ELF 可执行文件。在没有 LLVM 和 YaoXiang
 VM 的同类系统上运行它，既能算对结果，也能在出错时指出源码位置。生成一份 LLVM IR 文本不算完成。
 
-**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）与 4.6（控制台与 `string.len`）已入库，发布验收未完成。**
+**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）与 5.1（非捕获闭包）已入库，发布验收未完成。**
 [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md)
 已接受 LLVM 提前编译（AOT）的方向，并在附录 B 登记构建产物契约；[跟踪议题 #134](https://github.com/ChenXu233/YaoXiang/issues/134)
 是这项工作的入口。首批实现不占用 [RFC-039 施工表](../architecture/09-execution-wbs.md)
@@ -39,8 +39,8 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       分支与循环已发射（break/continue、嵌套 if/else、嵌套 while、循环内 `Local`、跨块 `Value`
       均与 VM 同结果）；多文件项目入口与文件身份已落地（B-i：库 API 项目入口，CLI 单入口文件）；`Phi`
       与多前驱 `Local`
-      汇合的拒绝边界已由批次 3.5 收口为发射（见“支持集与拒绝边界”）。等价账本的九条最小集已有可执行门禁（机器可读账本 + 检查器 +
-      CI 作业，见“等价账本（最小集，九条）”）。判据在 `tests/integration/native_aot.rs` 与
+      汇合的拒绝边界已由批次 3.5 收口为发射（见“支持集与拒绝边界”）。等价账本的十条最小集已有可执行门禁（机器可读账本 + 检查器 +
+      CI 作业，见“等价账本（最小集，十条）”）。判据在 `tests/integration/native_aot.rs` 与
       `src/backends/llvm/tests/analysis.rs`。
 - [x] **批次 3.5 `Phi` 与 `Local` 汇合映射**（`17882acb`、`5e26ea2b`）——需要 `Phi`
       的汇合值从能力拒绝改为发射：`Phi` 在块首预建、incoming 按前驱 block label 登记；`Local`
@@ -48,7 +48,7 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       把显式未知 incoming 收紧为按可观察性分派——死合流放行（`undef`
       不可观察），live 合并值带位置拒绝（见“支持集与拒绝
       边界”）；账本 phi-boundary /
-      local-merge-boundary 改 supported（见“支持集与拒绝边界”与“等价账本（最小集，九条）”）；判据在
+      local-merge-boundary 改 supported（见“支持集与拒绝边界”与“等价账本（最小集，十条）”）；判据在
       `tests/integration/native_aot.rs` 与 `src/backends/llvm/tests/analysis.rs`。
 - [ ] **批次 4 链接原生运行时，再接 FFI 与并作**——4.1 已收口：运行时 ABI 首版与
       `String` 判等/顺序（见“运行时 ABI 约定（首版）”）；判据
@@ -68,7 +68,9 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       stdout 与 VM 逐字节一致，判据 `test_native_println_stdout_matches_vm`、
       `test_native_string_len_matches_vm`；同批修掉字符串常量的 C 字符串物化（内嵌 NUL 截断），
       改为裸字节数组，判据 `test_native_embedded_nul_stdout_matches_vm`、
-      `test_native_embedded_nul_comparison_matches_vm`。容器、闭包、资源、FFI 与并作未开始。
+      `test_native_embedded_nul_comparison_matches_vm`）；5.1 已收口（S6 阶段一）：
+      非捕获闭包 `{fnptr, envptr}` + 隐藏 env 参数的闭包 ABI + `CallDyn` 间接调用，判据
+      `test_native_non_capturing_closure_matches_vm`。容器、资源、FFI 与并作未开始。
 
   **批次 4 前置（阻塞，2026-11-28 登记）**：
 
@@ -203,7 +205,7 @@ python scripts/dev/testsuite.py plan
 
 阶段 1 与批次 4（4.1、4.2）的可编译形态按可执行判据登记在同一张账本里；支持集之外必须显式拒绝并带源码位置，禁止静默回退。判据分两处：集成判据在
 `tests/integration/native_aot.rs`，后端单元判据在
-`src/backends/llvm/tests/analysis.rs`。本节逐条列边界；等价账本的最小交付边界见节末的九条表。
+`src/backends/llvm/tests/analysis.rs`。本节逐条列边界；等价账本的最小交付边界见节末的十条表。
 
 **支持集**：
 
@@ -252,6 +254,16 @@ python scripts/dev/testsuite.py plan
   口径（`src/std/string.rs` 的 `native_len`，#385 D1/D2 定案），不是 UTF-8 字节数。判据
   `test_native_println_stdout_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
+- 非捕获闭包（批次 5.1，S6 阶段一）：`MakeClosure`（`env` 为空）+ `CallDyn` 间接调用。
+  值形状是 `{ fnptr, envptr }`（非捕获时 `envptr` 为 null），闭包函数的 ABI 在**第一位**
+  多一个隐藏的 `env` 指针，函数体在阶段一不读它；目标函数按「被 `MakeClosure` 指向」识别
+  （不看名字前缀），签名取 `FunctionIR.params/return_type`、调用点的参数与返回类型取自
+  `ValueInfo.ty` 的 `MonoType::Fn`。覆盖：闭包作实参、`h(h(x))` 嵌套调用、`Int`/`Bool`/
+  `String`/`Void` 四种签名、闭包结果参与 stdout。判据
+  `test_native_non_capturing_closure_matches_vm`；拒绝边界的后端单元判据
+  `test_native_capturing_closure_is_rejected`、
+  `test_native_native_function_value_is_rejected`、
+  `test_native_closure_upvalue_instruction_is_rejected`。
 - 直线指令；无 `Phi` 的分支和循环（`Jmp`、`JmpIf`、`JmpIfNot` 按 `BasicBlock` 发射），判据为
   `test_native_no_phi_branch_executes_both_edges`、`test_native_no_phi_loop_matches_vm`。
 - `Phi` 汇合：生产端 SSA 的 `Phi`
@@ -336,6 +348,15 @@ python scripts/dev/testsuite.py plan
   `f64`（RFC-011b 的 widening），但 IR 不落显式 widening 指令，AOT 侧无法从 IR 判出提升点，
   因此 `Int + Float` 一类带位置拒绝，不猜一种语义（判据
   `test_native_float_mixed_int_operands_are_rejected`，同一用例核对 VM 侧确实能跑）。
+- 闭包边界（批次 5.1 阶段一）：捕获闭包（`MakeClosure.env` 非空）带位置拒绝（阶段二），
+  闭包 `upvalue` 指令（`LoadUpvalue`/`StoreUpvalue`/`CloseUpvalue`）同样带位置拒绝；
+  `MakeClosure` 的目标不是本模块闭包函数（如 `std.*` 原生函数值）带位置拒绝。
+  **L3 前置（阻塞剩余形态，不在 L4 猜）**：把 lambda 绑定到局部变量再调用时，lower 把它提升成
+  具名函数且 `return_type` 记成 `Void`、函数体值类型为显式未知——AOT 按「声明返回 Void vs 指令
+  结果 Int」带位置拒绝；`make() -> (Int) -> Int` 这类返回闭包的函数，其 `closure_0` 函数体里的
+  值类型也是显式未知，同样拒绝；不同函数复用同名 Fn 形参（都叫 `h`）时形参值类型会串味
+  （`CallDyn` 报 `expects [String], got [Int]`）。这三条都归 lower/sema 的闭包类型覆盖，
+  补齐后才扩支持集。
 - 不支持的全局类型（批次 4.4，4.5 收窄）：容器、闭包、资源仍带位置拒绝、不产生产物，不静默
   按 `Void` 回落。`Float` **全局**仍被拒绝（4.5 只把 `Float` 加进标量支持集，模块级 f64 的
   物化未验收）：实际可达的拒绝只有一条——分析层在**写入该全局的指令处**带位置拒绝（判据
@@ -394,7 +415,7 @@ python scripts/dev/testsuite.py plan
 - **L4 补证据只有这一个例外**：`std.assert`
   的结果值类型由 L4 分析器拥有；其余显式未知仍按拒绝处理，缺口归 lower 的类型覆盖补齐。
 
-**等价账本（最小集，九条）**：
+**等价账本（最小集，十条）**：
 
 | #   | 条目                         | 状态           | 判据                                                                                                         | 守的决策                                                                                                 |
 | --- | ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
@@ -407,19 +428,20 @@ python scripts/dev/testsuite.py plan
 | 7   | 显式未知类型                 | 已收口（拒绝） | `test_native_explicit_unknown_value_is_rejected`                                                             | 未知类型不静默猜测、不静默 Void                                                                          |
 | 8   | `String` 判等与顺序          | 已收口         | `test_native_string_equality_matches_vm`、`test_native_string_ordering_matches_vm`                           | 内容相等不是指针相等；六个算子按 UTF-8 字节字典序，空串、前缀、多字节为边界；合并值经 `Phi` 仍按内容比较 |
 | 9   | 控制台 stdout                | 已收口         | `test_native_println_stdout_matches_vm`、`test_native_embedded_nul_stdout_matches_vm`                          | 输出与 VM 逐字节一致：`Int`/`Bool`/`String` 三种显示、`print` 不换行、`println` 一个 `\n`、含内嵌 NUL 的常量按显式长度整段输出 |
+| 10  | 非捕获闭包                   | 已收口         | `test_native_non_capturing_closure_matches_vm`                                                               | `{fnptr, envptr=null}` 值形状 + 隐藏 env 参数的闭包 ABI；作实参、嵌套调用、四种签名与 VM 同结果 |
 
-这九条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
+这十条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
 
 可执行账本是机器可读的 `tests/aot-ledger.json`，由 `scripts/ci/check-aot-ledger.py`
 对账并接入 CI 的 LLVM 作业：账本的 target 是集成测试目标
-`native_aot`，九条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
+`native_aot`，十条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
 后端单元判据（顺序写与循环重复写合法、单支臂合并只有合成 IR 级证据等）不在账本 target 内，仍见「支持集」小节。
 
 **裁决（2026-11-26）**：
 
 - **B-i（入口形态）**：库 API 增加项目/多文件入口，CLI 保持单入口文件。项目 native 构建按编排层的发现、合并与初始化次序执行（见「支持集」）。
 - **D（等价账本口径）**：less is
-  more——账本只保留覆盖关键决策与拒绝边界的必要条目，不以夹具数量防御；账本按上表的九条最小集给出。
+  more——账本只保留覆盖关键决策与拒绝边界的必要条目，不以夹具数量防御；账本按上表的十条最小集给出。
 
 ### 0. 值契约闭合（P7 的 SSA 生产端）
 
@@ -535,6 +557,15 @@ python scripts/dev/testsuite.py plan
 - 所有权是**编译期事实**：由 IR 的释放计划决定谁在哪个语句边界释放，L4 不重做所有权分析；值里不携带运行时所有权标记。
 - 未来的 owned 字符串在 `ptr` 之前放堆头（引用计数、种类、长度），值形状仍是 `{ ptr, len }`——新增分配不改变任何函数签名。
 - 用户可见的长度有两套口径，不得混用：`StringLength` 指令对 `String` 是字节数（对容器是元素数）；`std.string.len` 与内建 `len` 对 `String` 是码点数。选择由调用方按语义决定，ABI 层不统一。
+
+### 闭包值（批次 5.1 阶段一）
+
+- 函数值的内存形状是 `{ i8* fnptr, i8* envptr }`（`{ ptr, ptr }` 结构体）；非捕获闭包的
+  `envptr` 是 null。
+- 闭包函数的 ABI 在**第一位**多一个隐藏的 `env` 指针（`ptr`），其余形参与返回类型与普通函数
+  相同；阶段一（非捕获）函数体不读它，捕获阶段才用它取 upvalue。
+- `CallDyn` 的做法是：取两个字段，`envptr` 作为第一个实参、其余实参按值传，用
+  `fnptr` 上的函数指针做间接调用；返回类型取目标值表/槽位类型。
 
 ### 比较、浮点与控制台入口（批次 4.1 / 4.5 / 4.6 已实现）
 

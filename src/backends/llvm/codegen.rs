@@ -134,6 +134,7 @@ impl<'ctx> Emitter<'ctx> {
         let init_signature = OwnedSignature {
             params: Vec::new(),
             return_type: ScalarType::Void,
+            hidden_env: false,
         };
         let init = self.module.add_function(
             "__yx_module_init",
@@ -157,6 +158,7 @@ impl<'ctx> Emitter<'ctx> {
                     .map(ScalarType::from_mono)
                     .collect::<Result<Vec<_>>>()?,
                 return_type: ScalarType::from_mono(&function.return_type)?,
+                hidden_env: self.analysis.closure_functions.contains(&function.name),
             };
             let value = self.functions[&function.name];
             let function_source = ir
@@ -234,6 +236,7 @@ impl<'ctx> Emitter<'ctx> {
                 .map(ScalarType::from_mono)
                 .collect::<Result<Vec<_>>>()?,
             return_type: ScalarType::from_mono(&function.return_type)?,
+            hidden_env: self.analysis.closure_functions.contains(&function.name),
         };
         let value = self.module.add_function(
             &mangle(&function.name),
@@ -370,8 +373,11 @@ impl<'ctx> Emitter<'ctx> {
             locals.insert(slot, Slot { ty, pointer });
         }
 
+        // 闭包函数 ABI 在第一位多一个隐藏 env 指针：IR 的 `arg%i` 对应 LLVM 的
+        // 第 `i + 1` 个形参（非捕获阶段函数体不读 env）。
+        let param_offset = u32::from(signature.hidden_env);
         for (index, ty) in signature.params.iter().enumerate() {
-            let repr = function_value.get_nth_param(index as u32);
+            let repr = function_value.get_nth_param(index as u32 + param_offset);
             let value = if *ty == ScalarType::Void {
                 Value::void()
             } else {
@@ -775,6 +781,95 @@ impl<'ctx> Emitter<'ctx> {
                     analysis,
                 )?;
             }
+            Instruction::MakeClosure { dst, func, .. } => {
+                // 非捕获闭包值：`{ fnptr, null }`。目标函数按「隐藏 env 在最前」的
+                // ABI 声明（见 declare_function / function_type）。
+                let function = *self
+                    .functions
+                    .get(func)
+                    .ok_or_else(|| anyhow!("closure function {func:?} is not declared"))?;
+                let function_pointer = function.as_global_value().as_pointer_value();
+                let value = self.context.const_struct(
+                    &[
+                        function_pointer.into(),
+                        self.context
+                            .ptr_type(AddressSpace::default())
+                            .const_null()
+                            .into(),
+                    ],
+                    false,
+                );
+                self.write(
+                    locals,
+                    values,
+                    dst,
+                    Value {
+                        ty: ScalarType::Closure,
+                        repr: Some(value.into()),
+                    },
+                    analysis,
+                )?;
+            }
+            Instruction::CallDyn {
+                dst, func, args, ..
+            } => {
+                // 间接调用：从 `{ fnptr, envptr }` 取两个字段，envptr 作为隐藏的第一
+                // 个实参（非捕获时为 null，函数体不会读它）。
+                let callee = self.read(&*locals, values, func, analysis)?;
+                let representation = callee
+                    .repr
+                    .ok_or_else(|| anyhow!("CallDyn callee has no LLVM value"))?
+                    .into_struct_value();
+                let function_pointer = llvm(self.builder.build_extract_value(
+                    representation,
+                    0,
+                    "calldyn.fnptr",
+                ))?
+                .into_pointer_value();
+                let environment = llvm(self.builder.build_extract_value(
+                    representation,
+                    1,
+                    "calldyn.envptr",
+                ))?;
+                let mut call_arguments: Vec<BasicMetadataValueEnum<'ctx>> =
+                    vec![environment.into()];
+                let mut param_types: Vec<BasicMetadataTypeEnum<'ctx>> =
+                    vec![self.context.ptr_type(AddressSpace::default()).into()];
+                for arg in args {
+                    let value = self.read(&*locals, values, arg, analysis)?;
+                    let llvm_ty = llvm_type(self.context, value.ty)
+                        .ok_or_else(|| anyhow!("CallDyn argument has no LLVM type"))?;
+                    param_types.push(llvm_ty.into());
+                    call_arguments.push(
+                        value
+                            .repr
+                            .ok_or_else(|| anyhow!("CallDyn argument has no LLVM value"))?
+                            .into(),
+                    );
+                }
+                let return_type = self.destination_scalar_type(dst.as_ref(), analysis)?;
+                let signature = llvm_type(self.context, return_type).map_or_else(
+                    || self.context.void_type().fn_type(&param_types, false),
+                    |ty| ty.fn_type(&param_types, false),
+                );
+                let call = llvm(self.builder.build_indirect_call(
+                    signature,
+                    function_pointer,
+                    &call_arguments,
+                    "calldyn",
+                ))?;
+                if let Some(dst) = dst {
+                    let returned = if return_type == ScalarType::Void {
+                        Value::void()
+                    } else {
+                        Value {
+                            ty: return_type,
+                            repr: call.try_as_basic_value().basic(),
+                        }
+                    };
+                    self.write(&mut *locals, values, dst, returned, analysis)?;
+                }
+            }
             Instruction::Call {
                 dst,
                 func,
@@ -1046,6 +1141,24 @@ impl<'ctx> Emitter<'ctx> {
         args.push(length.into());
         llvm(self.builder.build_call(self.runtime.assert, &args, ""))?;
         Ok(())
+    }
+
+    /// 目标操作数的标量类型（CallDyn 的返回类型）：值看值表、槽位看分析层的槽位类型。
+    fn destination_scalar_type(
+        &self,
+        dst: Option<&Operand>,
+        analysis: &FunctionAnalysis,
+    ) -> Result<ScalarType> {
+        match dst {
+            None => Ok(ScalarType::Void),
+            Some(Operand::Value(id)) => analysis.value_type(*id),
+            Some(Operand::Local(slot)) => analysis
+                .locals
+                .get(slot)
+                .copied()
+                .ok_or_else(|| anyhow!("CallDyn destination slot {slot} has no analysis type")),
+            Some(other) => bail!("CallDyn destination {other:?} has no scalar type"),
+        }
     }
 
     /// 发射 `std` 白名单里的一条内建（批次 4.6）。
@@ -1444,6 +1557,7 @@ impl<'ctx> Emitter<'ctx> {
             ScalarType::Bool => Some(self.context.bool_type().get_undef().into()),
             ScalarType::Float => Some(self.context.f64_type().get_undef().into()),
             ScalarType::String => Some(string_type(self.context).get_undef().into()),
+            ScalarType::Closure => Some(closure_type(self.context).get_undef().into()),
         }
     }
 
@@ -1526,7 +1640,21 @@ pub(super) fn llvm_type(
         ScalarType::Bool => Some(context.bool_type().into()),
         ScalarType::Float => Some(context.f64_type().into()),
         ScalarType::String => Some(string_type(context).into()),
+        ScalarType::Closure => Some(closure_type(context).into()),
     }
+}
+
+/// 函数值（非捕获闭包）的 LLVM 形态：`{ fnptr, envptr }`；非捕获时 `envptr` 为 null。
+/// 与 VM 的闭包值一致：调用点取两个字段做间接调用，隐藏 env 参数在闭包函数 ABI
+/// 的第一位（非捕获函数体忽略它）。
+fn closure_type(context: &inkwell::context::Context) -> StructType<'_> {
+    context.struct_type(
+        &[
+            context.ptr_type(AddressSpace::default()).into(),
+            context.ptr_type(AddressSpace::default()).into(),
+        ],
+        false,
+    )
 }
 
 fn string_type(context: &inkwell::context::Context) -> StructType<'_> {
@@ -1543,12 +1671,16 @@ fn function_type<'ctx>(
     context: &'ctx inkwell::context::Context,
     signature: &OwnedSignature,
 ) -> inkwell::types::FunctionType<'ctx> {
-    let params = signature
+    let mut params = signature
         .params
         .iter()
         .filter_map(|ty| llvm_type(context, *ty))
         .map(BasicMetadataTypeEnum::from)
         .collect::<Vec<_>>();
+    if signature.hidden_env {
+        // 闭包函数 ABI：第一位是隐藏的 env 指针（非捕获阶段函数体忽略它）。
+        params.insert(0, context.ptr_type(AddressSpace::default()).into());
+    }
     llvm_type(context, signature.return_type).map_or_else(
         || context.void_type().fn_type(&params, false),
         |ty| ty.fn_type(&params, false),

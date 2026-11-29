@@ -67,6 +67,13 @@
         "native_aot::enabled::test_native_println_stdout_matches_vm",
         "native_aot::enabled::test_native_embedded_nul_stdout_matches_vm"
       ]
+    },
+    {
+      "id": "closure",
+      "state": "supported",
+      "tests": [
+        "native_aot::enabled::test_native_non_capturing_closure_matches_vm"
+      ]
     }
   ]
 }

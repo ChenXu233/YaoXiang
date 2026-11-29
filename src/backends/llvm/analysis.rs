@@ -29,6 +29,10 @@ pub(super) enum ScalarType {
     Bool,
     Float,
     String,
+    /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
+    /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
+    /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
+    Closure,
 }
 
 impl ScalarType {
@@ -38,6 +42,19 @@ impl ScalarType {
             MonoType::Bool => Ok(Self::Bool),
             MonoType::Int(64) => Ok(Self::Int),
             MonoType::Float(64) => Ok(Self::Float),
+            // 函数值：签名里的每个参数与返回类型都必须落在支持集内，逐项校验后
+            // 归一成 `Closure`（签名本身在调用点按 `MonoType::Fn` 取用）。
+            MonoType::Fn {
+                params,
+                return_type,
+                ..
+            } => {
+                for param in params {
+                    Self::from_mono(param)?;
+                }
+                Self::from_mono(return_type)?;
+                Ok(Self::Closure)
+            }
             MonoType::Generic { name, .. } if name == "String" => Ok(Self::String),
             MonoType::Refined { base, .. }
             | MonoType::Literal {
@@ -102,11 +119,32 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
         _ => None,
     }
 }
+/// 从 `MonoType` 取函数签名（`(params, return)`）；不是函数值返回 `None`。
+///
+/// 只读 IR 已有的类型事实（`ValueInfo.ty` / `LocalSlot.ty`），不在 L4 重建推断。
+pub(super) fn fn_signature(ty: &MonoType) -> Result<Option<(Vec<ScalarType>, ScalarType)>> {
+    let MonoType::Fn {
+        params,
+        return_type,
+        ..
+    } = ty
+    else {
+        return Ok(None);
+    };
+    let params = params
+        .iter()
+        .map(ScalarType::from_mono)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some((params, ScalarType::from_mono(return_type)?)))
+}
 
 #[derive(Clone)]
 pub(super) struct OwnedSignature {
     pub(super) params: Vec<ScalarType>,
     pub(super) return_type: ScalarType,
+    /// 闭包函数：LLVM 形参表在第一位多一个隐藏的 env 指针（批次 5.1 的非捕获
+    /// 阶段函数体不使用它；捕获阶段才会读）。`params` 始终是 **IR 口径**的形参。
+    pub(super) hidden_env: bool,
 }
 
 #[derive(Clone, Default)]
@@ -158,6 +196,8 @@ impl FunctionAnalysis {
 }
 
 pub(super) struct ModuleAnalysis {
+    /// 本模块用 `MakeClosure` 造出来的闭包函数名（发射层据此加隐藏 env 参数）。
+    pub(super) closure_functions: HashSet<String>,
     pub(super) globals: HashMap<usize, ScalarType>,
     pub(super) functions: HashMap<String, FunctionAnalysis>,
     pub(super) signatures: HashMap<String, OwnedSignature>,
@@ -183,6 +223,32 @@ pub(super) fn analyze_module(
     let reachable = reachable_functions(module, &definitions);
     reject_unused_script_main(module, &reachable, source_name)?;
 
+    // 闭包函数集合：`MakeClosure.func` 的目标（生成期保证是本模块的函数）。
+    // 识别方式是「被 MakeClosure 指向」而不是名字前缀，避免误判用户函数。
+    let mut closure_functions = HashSet::new();
+    for instruction in module
+        .init
+        .iter()
+        .chain(module.functions.iter().flat_map(|function| {
+            match &function.body {
+                FunctionBody::Code { blocks, .. } => blocks
+                    .iter()
+                    .flat_map(|block| block.instructions.iter())
+                    .collect::<Vec<_>>(),
+                FunctionBody::TypeDecl { .. } => Vec::new(),
+            }
+        }))
+    {
+        if let Instruction::MakeClosure { func, .. } = instruction {
+            closure_functions.insert(func.clone());
+        }
+    }
+    for name in &closure_functions {
+        if !module.functions.iter().any(|f| &f.name == name) {
+            bail!("native AOT found a MakeClosure target {name:?} that is not a module function");
+        }
+    }
+
     let mut signatures = HashMap::new();
     for function in module
         .functions
@@ -204,6 +270,7 @@ pub(super) fn analyze_module(
                 .map(ScalarType::from_mono)
                 .collect::<Result<Vec<_>>>()?,
             return_type: ScalarType::from_mono(&function.return_type)?,
+            hidden_env: closure_functions.contains(&function.name),
         };
         if signature.params.contains(&ScalarType::Void) {
             bail!(
@@ -223,6 +290,7 @@ pub(super) fn analyze_module(
     }
 
     let mut analysis = ModuleAnalysis {
+        closure_functions,
         globals: HashMap::new(),
         functions: HashMap::new(),
         signatures,
@@ -255,6 +323,7 @@ pub(super) fn analyze_module(
         &[],
         &module.init_locals,
         init_straight_line,
+        &analysis.closure_functions,
         source_name,
         &module.source_files,
         &module.init_file_ids,
@@ -312,6 +381,7 @@ pub(super) fn analyze_module(
             &block_starts,
             locals,
             false,
+            &analysis.closure_functions,
             function_source,
             &module.source_files,
             &[],
@@ -619,6 +689,7 @@ fn analyze_stream(
     block_starts: &[usize],
     declared_locals: &[LocalSlot],
     allow_local_type_change: bool,
+    closure_functions: &HashSet<String>,
     source_name: &str,
     source_files: &[String],
     file_ids: &[usize],
@@ -1000,6 +1071,66 @@ fn analyze_stream(
             Instruction::JmpIf { cond, .. } | Instruction::JmpIfNot { cond, .. } => {
                 require_type(read(cond, &result)?, ScalarType::Bool, "branch condition")
                     .map_err(|e| unsupported(e.to_string()))?;
+            }
+            Instruction::MakeClosure { dst, func, env, .. } => {
+                // 阶段一只做**非捕获**闭包：env 非空 = 捕获，带位置拒绝（阶段二）。
+                if !env.is_empty() {
+                    return Err(unsupported(format!(
+                        "MakeClosure {{\"func\": \"{func}\"}} captures {} value(s); capturing closures are phase 2",
+                        env.len()
+                    )));
+                }
+                if !closure_functions.contains(func) {
+                    return Err(unsupported(format!(
+                        "MakeClosure target {func:?} is not a closure function generated by this module (std/native function values are outside the AOT support set)"
+                    )));
+                }
+                // 签名证据：闭包函数已在 `signatures` 里按 `FunctionIR.params/return_type`
+                // 登记（不可支持的类型在登记处就带位置拒绝过）。
+                signatures.get(func).ok_or_else(|| {
+                    unsupported(format!("MakeClosure target {func:?} has no signature"))
+                })?;
+                write(dst, ScalarType::Closure, &mut result, globals)?;
+            }
+            Instruction::CallDyn {
+                dst, func, args, ..
+            } => {
+                // 被调值必须是函数值；签名从它的 `MonoType::Fn` 取（IR 类型事实）。
+                let Operand::Value(id) = func else {
+                    return Err(unsupported(format!(
+                        "CallDyn on a non-value function operand {func:?}"
+                    )));
+                };
+                let mono = result.value_mono(*id)?.clone();
+                let Some((params, returns)) =
+                    fn_signature(&mono).map_err(|e| unsupported(e.to_string()))?
+                else {
+                    return Err(unsupported(format!(
+                        "CallDyn callee ValueId({}) has non-function type {mono:?}",
+                        id.0
+                    )));
+                };
+                let arg_types = args
+                    .iter()
+                    .map(|arg| read(arg, &result))
+                    .collect::<Result<Vec<_>>>()?;
+                if arg_types != params {
+                    return Err(unsupported(format!(
+                        "CallDyn ValueId({}) expects {params:?}, got {arg_types:?}",
+                        id.0
+                    )));
+                }
+                if let Some(dst) = dst {
+                    write(dst, returns, &mut result, globals)?;
+                }
+            }
+            Instruction::LoadUpvalue { .. }
+            | Instruction::StoreUpvalue { .. }
+            | Instruction::CloseUpvalue { .. } => {
+                return Err(unsupported(
+                    "closure upvalue instructions are outside the non-capturing closure subset"
+                        .to_string(),
+                ));
             }
             other => {
                 return Err(unsupported(format!(
