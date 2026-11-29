@@ -410,8 +410,6 @@ export default defineConfig({
               items: [
                 { text: "check 命令", link: "/dev/design/check/" },
                 { text: "诊断系统", link: "/dev/design/check/diagnostic-system" },
-                { text: "跨文件分析", link: "/dev/design/check/cross-file-analysis" },
-                { text: "增量检查", link: "/dev/design/check/incremental-checking" },
               ],
             },
             {
