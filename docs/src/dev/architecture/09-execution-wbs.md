@@ -635,7 +635,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 来源：[06](06-cleanup-inventory.md) §实施要点
 
 - [x] **S2 删纯占位死代码**（1 个三级任务）✅ 8571889e0、22927b127、2a744c14e；S2.2 已完成（2fa90965d）；**2026-10-18 补登 S2.2**：零消费者 `pub` 符号清账 2 处（issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472)）
-- [ ] **S3 空头设计文档**（1 个三级任务）
+- [x] **S3 空头设计文档**（1 个三级任务）✅ caebf3f
 - [x] **S4 RFC 状态修正**（1 个三级任务）✅ 444a9771a
 - [x] **S5 `pub` 项降可见性**（1 个三级任务）✅ 1d0b767
 - [x] **S6 opcode 死路径清理**（2 个三级任务：S6.1 删死路径 / S6.2 码表单源与生成期门禁）✅ 6753bbe、a2e570c
@@ -655,7 +655,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | --- | --- | --- |
 | S2 删纯占位死代码 | **已完成**：B1 `8571889e0` 删单态化里 6 个零消费闭包类型（`FunctionInstance` / `CaptureVariable` / `GenericClosureId` / `ClosureId` / `ClosureInstance` / `ClosureSpecializationKey`，文件 906 → 546 行）；C6 `22927b127` 删 `pipeline/tests` 三个零断言占位文件（14 行，从未被编译）；E2 `2a744c14e` 把 `dump_type_detail` / `dump_const_detail` 的 `todo!()` 改为有意义的降级输出（`LibraryRef`/`ExternRef` 打印编译期身份，删 `_` 兜底后 match 穷尽）。B3 dispatch 链（`e4cc99045`）、B6 `Precedence` 枚举（`3e216b443`；`precedence_inline` 于 `0865d690d` 接线）、E1 `undefined/` 空目录均已在既有批次消除；B7 经核实是运行中的旧语法拒绝门禁，不属死代码 | `cargo test` 通过；`clippy -D warnings` 无新增 ✅ |
 | | S2.2 零消费者 `pub` 符号清账（发版前审计新增 2 处）——**已完成（2fa90965d）**：`frontend/core/typecheck/signature.rs` 的 `parse_signature_param_names`（真死，约 −3 行）· `frontend/module/orchestrator.rs` 的 `check_source_in_project`（`src/` 0 调用，但 `scripts/ci/check-fanout.py` 按 (文件,符号) 登记为锚点 ⇒ **删前先核该脚本对锚点缺失的行为**） | issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472) |
-| S3 空头设计文档 | C1+C2 删除后重写为指向 `src/frontend/module/`（约 2,670 行）；C3 改写边界表；**同步清理 `config.js:259-268`** | 文档站无 404；`check-docs-truth.py` 通过 |
+| S3 空头设计文档 | **已完成（caebf3f）**。C1/C2 两份空头文档删除（`CheckSession` / `ModuleDependencyGraph` / `ModuleCache` / `HotReloader` / `check_single_module` / `traits/` 全仓零命中）；C3 `index.md` 按实际实现重写——入口 `check_project` → `Program { kind: Check }` → `CHECK_STAGES` 的 12 个阶段（`src/driver/program.rs`），写明 IR 仅驻内存、不落盘，并新增「不存在的能力」小节；旧文两处硬错更正（「check 只做前两步」→ 12 阶段；「watch 只重检查受影响文件」→ 无 watch）。E6：`config.js` 侧边栏同步移除两份已删文档链接（实际行 `:413-414`） | 文档站无 404 ✅（侧边栏仅余 `check 命令` 与 `诊断系统`）；`check-docs-truth.py` 通过 ✅ |
 | S4 RFC 状态修正 | **已完成（444a9771a）**。C4：RFC-018 按 D46 移回 `draft/`（frontmatter `status` 改「草案」，`index.md` 与全仓 6 处外部链接 + 文内 30 处兄弟 RFC 链接同步）；C5：RFC-028 补 `impl_status: 'not-started'`；F3：`check_tracking.py` 生成 `TRACKING.md` 的「实现状态」列（词表 complete/partial/in-progress/not-started/none，未知值 WARNING） | `check_tracking.py` 退出码 0（53 份 RFC / 0 错误）✅；**不手改 TRACKING.md**（生成物随代码提交） |
 | S5 `pub` 项降可见性 | **已完成（1d0b767）**。B2 `TypeSystem`：全仓零调用，收窄即被 `dead_code` 指认，无剩余价值 ⇒ 删文件与两行 re-export；B4 `check_type_equivalence`：收窄到 `pub(crate)`，被指认后按「语义重要」保留并用 `#[allow(dead_code)]` 显式承载（`is_subtype` 原样保留） | 编译器能指出真正的死代码 ✅（两项均被 `dead_code` 指认，处置见左） |
 | S6 opcode 死路径清理 | **已完成（2 个三级任务）**。S6.1（`6753bbe`）：删 `Instruction::TailCall`（B8）、`BytecodeFunction.exception_handlers` 字段与 `ExceptionHandler` 结构（06 的审计误报行 `2315`）、`TryBegin`/`TryEnd` 变体与其消费臂，回收 `TRY_BEGIN`/`TRY_END` 两个 opcode 值；`THROW` 保留（RFC-030 记为 assert-as-raise 前向预留，单列待裁决）。B9 `Switch` 与其 opcode 值已在 7e.1（`92b3229`）删除；B10 `UnaryOp::Not` 已由 3.20.29 修复。S6.2（`a2e570c`）：opcode 的码值/名字/长度收敛为 `opcode.rs` 的 `OPCODE_INFO` 单表（80 常量 == 80 表项），`tools/code-tables::opcode_gate` 接入 `build.rs` 硬门禁（码值重复、常量漏表项等 7 类漂移在构建期 panic），`size()` 改查表 + `variable_tail_size()`，补 80 项满覆盖对拍 | opcode 事实 5 处表达收敛为 1 处权威源（已完成）；`size()` 不再按变体分列且与实际编码一致（已完成）；`check-boundary.py` 记录值纠正为 80（旧值 83 实测只有 82） |

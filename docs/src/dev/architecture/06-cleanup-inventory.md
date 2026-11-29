@@ -124,9 +124,9 @@
 
 | # | 对象 | 规模 | 事实 |
 | --- | --- | --- | --- |
-| C1 | `docs/src/dev/design/check/incremental-checking.md` | 53 行 | 描述的 `CheckSession`（含 `:31-42` 的 Rust 代码草稿）、`ModuleDependencyGraph`、`affected_modules`、`ModuleCache`、`HotReloader` **全仓零命中**。`:46-47` 的"已知限制"自承 `check_incremental` 内部仍调 `check_files_with_diagnostics`（全量路径）；`:46` 还引用 `command.rs` 的 busy-wait 防抖——**`command.rs` 中既无 `Instant` 也无 `recv_timeout`**（全仓 `recv_timeout` 只出现在 `backends/runtime/tests/facade.rs`） |
-| C2 | `docs/src/dev/design/check/cross-file-analysis.md` | 43 行 | `:37` 声称 `traits/` 占位实现（coherence / impl_check / object_safety / resolution）未完成——**`traits/` 目录不存在**（`Test-Path` = False），且这些标识符全仓零命中。`:38` 声称 `check_single_module` 为每文件建独立 Compiler——**该函数不存在**，只在 `util/diagnostic/tests/mod_tests.rs:248` 的注释里出现 |
-| C3 | `docs/src/dev/design/check/index.md` | 29 行 | `:14` 声称"watch 模式只重检查受影响的文件"、`:27` 声称"check 只做前两步"。实际：`check_project` 还做 vendor 一致性、项目角色判定、死代码分析、W1006；`main.rs` 的 `Check` 子命令**没有 `--watch` 标志**（已逐个核对全部 `#[arg]` 声明） |
+| C1 | `docs/src/dev/design/check/incremental-checking.md` | 53 行 | **已删除（caebf3f，P10 S3）**： 描述的 `CheckSession`（含 `:31-42` 的 Rust 代码草稿）、`ModuleDependencyGraph`、`affected_modules`、`ModuleCache`、`HotReloader` **全仓零命中**。`:46-47` 的"已知限制"自承 `check_incremental` 内部仍调 `check_files_with_diagnostics`（全量路径）；`:46` 还引用 `command.rs` 的 busy-wait 防抖——**`command.rs` 中既无 `Instant` 也无 `recv_timeout`**（全仓 `recv_timeout` 只出现在 `backends/runtime/tests/facade.rs`） |
+| C2 | `docs/src/dev/design/check/cross-file-analysis.md` | 43 行 | **已删除（caebf3f）**： `:37` 声称 `traits/` 占位实现（coherence / impl_check / object_safety / resolution）未完成——**`traits/` 目录不存在**（`Test-Path` = False），且这些标识符全仓零命中。`:38` 声称 `check_single_module` 为每文件建独立 Compiler——**该函数不存在**，只在 `util/diagnostic/tests/mod_tests.rs:248` 的注释里出现 |
+| C3 | `docs/src/dev/design/check/index.md` | 29 行 | **已重写（caebf3f）**：按 12 阶段表与实际入口重写，并更正「只做前两步」「watch 增量」两处硬错。原证据： `:14` 声称"watch 模式只重检查受影响的文件"、`:27` 声称"check 只做前两步"。实际：`check_project` 还做 vendor 一致性、项目角色判定、死代码分析、W1006；`main.rs` 的 `Check` 子命令**没有 `--watch` 标志**（已逐个核对全部 `#[arg]` 声明） |
 | C4 | `RFC-018` LLVM AOT | 1037 行设计 / **0 行代码** | **已落地（444a9771a，P10 S4）**：按 D46 移回 `draft/`，`index.md` 与全仓链接同步。原证据： `backends/mod.rs:5,16,355` + `runtime/facade.rs:139` + `diagnostic/error.rs:8` 的 AOT 命中**全是注释**。`Cargo.toml` 无 cranelift / llvm / inkwell。`:861-876` 自己留了一份全 `- [ ]` 的实现清单，但状态标 `accepted` |
 | C5 | `RFC-028` JIT | 419 行设计 / **0 行代码** | **已落地（444a9771a）**：补 `impl_status: 'not-started'`，`TRACKING.md` 显示「未开始」。原证据： `028-jit-compiler.md:99-126` 要求 `src/backends/jit/` 6 个文件 + `middle/passes/ir_normalize.rs`，**全部不存在**。状态是 `draft`（较诚实） |
 | C6 | `src/frontend/pipeline/tests/compilation_cache.rs` + `incremental_scheduler.rs` | 各 3 行 | **已删除（22927b127，P10 S2）**： **物证级证据**：文件名精准对应 C1 设计中的 `ModuleCache` 与增量调度。**有人按设计建了测试骨架，发现管线里没有对应实现，就搁下了** |
@@ -173,7 +173,7 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 | E3 | `src/frontend/module/consistency.rs:71-135` vs `:142-199` | `check_vendor_lock_consistency` 与 `check_workspace_consistency` **约 60 行近重复**，仅依赖来源与 path-dep 跳过两处不同。**合并** |
 | E4 | `src/frontend/core/parser/statements/declarations.rs:82-117` / `:120-122` / `:145-167` | 旧函数语法探测与拒绝，约 120 行。其中 `skip_old_function_syntax`(`:120-122`) 函数体只有一行注释。**随 05-frontend-paradigm.md 一起删** |
 | E5 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行死代码（见 B6）。**随 05-frontend-paradigm.md 一起删** |
-| E6 | `docs/src/.vitepress/config.js:259-268` | "工具设计"侧边栏显式列出 `check/diagnostic-system`、`check/cross-file-analysis`、`check/incremental-checking`。**若执行 C1-C3 的文档删除，此处必须同步清理**，否则文档站出现 404 链接 |
+| E6 | `docs/src/.vitepress/config.js:259-268` | "工具设计"侧边栏显式列出 `check/diagnostic-system`、`check/cross-file-analysis`、`check/incremental-checking`。**若执行 C1-C3 的文档删除，此处必须同步清理**，否则文档站出现 404 链接。**已清理（caebf3f）**：实际行为 `:413-414`，侧边栏现仅余 `check 命令` 与 `诊断系统` |
 | E7 | 双 `ConstValue`：`src/frontend/core/types/const_data.rs:14-30` × `src/middle/core/ir.rs:738-755` | 5 个变体同名（`Int` / `Bool` / `Float` / `LibraryRef` / `ExternRef`），但 **`Float` 位宽不一致（f32 × f64）**；无 `From` / `TryFrom`，转换手写散落调用点（`const_eval.rs` / `ir_gen.rs`）。`const_data.rs:44` `kind()` 对 `LibraryRef` / `ExternRef` 是活 `todo!()`。**处置：合并为一份 + 显式转换 + `todo!()` 改降级输出，归 P10（E 类局部清理项）**。2026-10-06 P0 门禁登记（判据 A，J=0.56） |
 | E8 | `Literal` 下游映射同义重复（禁令三 A） | `Literal → MonoType` 同款臂 ≥3 处（`inference/expressions.rs`、`checker.rs`、`inference/patterns.rs` 的 `Literal::Int(_) => MonoType::Int(64)` 等）；`Literal → ir::ConstValue`（`ir_gen.rs` 19 处手写）与 `Literal → const_data::ConstValue`（`const_eval.rs` 4 处手写），无共享转换点。**处置：typecheck 侧 3 处提到共享层，归 P6；`ir_gen` / `const_eval` 侧随 E7 的 `ConstValue` 合并于 P10 一并收口**。2026-10-06 P0 门禁登记 |
 
@@ -352,7 +352,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | 类别 | 处置 | 理由 |
 | --- | --- | --- |
 | **纯占位**（无断言、无实现的骨架） | **删** | B1（415 行）、B3（dispatch 链）、B6（96 行）、B7（空函数）、C6（14 行）、E1（空目录） |
-| **空头设计文档** | **删或重写** | C1、C2 删除后重写为指向实际实现；C3 改写边界表；**必须同步清理 `config.js:259-268`**（E6） |
+| **空头设计文档** | **删或重写** | C1、C2 删除后重写为指向实际实现；C3 改写边界表；**必须同步清理 `config.js`**（E6）——**已落地（caebf3f）** |
 | **状态与实现不符的 RFC** | **改状态** | C4（RFC-018）移回 `draft` 或补 `impl_status: 'not-started'`；C5（RFC-028）补 `impl_status: 'not-started'`。**不删**——设计本身可能有价值，问题是状态标记失真。**C4/C5 均已落地（444a9771a）** |
 | **有真实断言的孤儿测试** | **复活，不是删除** | 合计 **1005 行 / 78 个测试**：lexer 629 行 / 55 个 + 藏在活目录里的 311 行 / 16 个（`precedence_inline` / `overload_inline` / `json`）+ `package/template/tests/` 65 行 / 7 个。**复活成本是一行 `mod` 声明，价值是让 CI 重新获得这些覆盖**。删除它们是净损失 |
 | **零调用但语义重要的 `pub` 项** | **降可见性而非删除** | B2（`TypeSystem`）、B4（`check_type_equivalence`）——移到 `pub(crate)` 让编译器指认，或补实现。**B4 的 `is_subtype` 必须保留**。处置结果：B2 收窄后编译器指出 never used，无剩余语义价值 ⇒ 删除（1d0b767）；B4 收窄后同样被指认，按「语义重要」保留并显式标注（1d0b767） |
