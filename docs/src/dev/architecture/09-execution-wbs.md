@@ -647,8 +647,8 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 - [x] **S12 参数对象化双文件（2026-11-29 登记，第一性原理盘点；归属阶段：P10；是否阻塞主线：否）**（2 个三级任务）✅ 965b48a70、adec179b1
 - [x] **S13 statements.rs 文件内拆分（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（6 个三级任务）✅ 4f1fb7208、c3363e1bb、254cce044、937ff78ac、d60c93ef9、b5466fa85、a6ef203fa
 - [x] **S14 expressions/expr.rs 文件内拆分（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（7 个三级任务）✅ a6aa3d089、41a53f741、62e0d7a36、c79acc942、66e021c5a、4a8e8837a、e90c8443f
-- [ ] **S15 BinOp 算术判据合流（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（0 个三级任务——S13/S14 落地后复评再拆）
-- [ ] **S16 注入面全局收敛（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（0 个三级任务——S13/S14 落地后按残量复评再拆）
+- [x] **S15 BinOp 算术判据合流（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）** ✅ 754cf0abd
+- [x] **S16 注入面全局收敛（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）** ✅ 复评结案：维持现状（量测与理由见明细行）
 - [x] **S17 文档漂移与门禁豁免收口（2026-11-29 登记，第一性原理盘点发现；归属阶段：P10；是否阻塞主线：否）**（1 个三级任务）✅ 2e89ab9c2
 
 | 二级 | 三级 | 验收 |
@@ -680,8 +680,8 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | | S14.5 `expressions/dispatch.rs`：`infer_expr`（约 1,020 行，`Expr` 全臂分派与各形态推断）。**2026-11-30 补登**：原登记只覆盖注入面 / 模式族 / 运算符族 / 容器提取四簇，`infer_expr` 与 S14.6、S14.7 三簇未登记（合计约 1,950 行，占 3,747 行的过半） | 同 S13.1 ✅ 4a8e8837a |
 | | S14.6 `expressions/stmt_walk.rs`：`infer_stmt` + `infer_block` + `infer_for_loop` + `infer_if_expr` + `infer_try_expr` + `is_container_family`（约 480 行）。**2026-11-30 补登**，同 S14.5 | 同 S13.1 ✅ e90c8443f |
 | | S14.7 `expressions/core.rs`：`infer_literal` + `infer_range_expr` + `infer_expr_with_expected` + `value_level_expected` + `is_witness_bearing_type` + `is_any_slot` + `record_lambda_result_type` + `infer_lambda`（约 450 行）。**2026-11-30 补登**，同 S14.5 | 同 S13.1 ✅ e90c8443f |
-| S15 BinOp 算术判据合流（缓议） | —（S13/S14 落地后复评再拆三级）：statements.rs `check_expr` 的 BinOp 算术臂与 `infer_binary` 同判据两份实现（可漂移的正确性风险面）→ 收敛为共享路径；判据合流非搬移 | 复评通过后动刀；判据 = C2 诊断集逐字节相同（先建对比基线再改） |
-| S16 注入面全局收敛（缓议） | —（复评后三选一：注入表结构化 / builder / 维持现状）：`set_*` 注入器族（checker 侧约 28 + expressions 侧 28）+ 7 个 `EMPTY_*` 空表静态量 + 宏逐名对齐面，每张新表 4 触点（环境字段 / EMPTY 静态量 / 注入点 / 判定点） | 复评通过后再拆三级；收益按 S13/S14 落地后残量核算 |
+| S15 BinOp 算术判据合流（缓议） | **已完成（754cf0abd）**：两份 `BinOp::Add\|Sub\|Mul\|Div` 臂的五段判据（Int⊕Int、Float⊕Float、Int↔Float widening、String 拼接、List 逐元素 unify）收进 `expressions::arithmetic_result_ty` 单点，两臂只留各自后半段（未绑定变量策略 + 接口派发 + E1002）。**合的是判据不是策略**：两处对未绑定 `TypeVar` 的处理**有意不同**，理由分别写在调用点——表达式侧把单侧 `TypeVar` 与另一侧具体类型 unify（无标注 λ 的返回类型才定得出），语句侧一律推迟（避免过早收敛破坏 `fn(Any)` 槽位的多态参数）；共享函数返回 `None` 即交回调用方按自己的策略继续 | 判据 = C2 诊断集逐字节相同：语料 412/412 零差异 + IR 快照零漂移 ✅ |
+| S16 注入面全局收敛（缓议） | **复评结案：维持现状（2026-11-30）**。实测（与登记原文对照）：expressions 侧 `set_*` **24**（全在 `inference/expressions/context.rs`）、checker 侧 `set_*` **1**、`EMPTY_*` 空表静态量 **10**、注入宏内 setter 行 **22**、`ExpressionInferrer` 字段 **56**——登记写的「checker 侧约 28 + expressions 侧 28 + 7 个 EMPTY」已过时。三选一：结构化要拆 56 字段（语义面风险确定）、builder 只是把 24 个 setter 换成链式调用（四触点不减少，另增一个构造阶段概念）、维持现状保持「字段 / EMPTY 静态量 / setter / 读点」四触点一致 | 复评判据：在 S14.1 之后注入面已收敛到一类一文件一宏；结构化的收益说不出、风险确定，故维持现状并记下实测数字供下次复评 |
 | S17 文档漂移与门禁豁免收口 | S17.1 ✅ `2e89ab9c2`——① 01-routing 方向规范表现状列重取（L2 现状 2 处→0、L4 基线 0、opcode 词表迁移完成、parser 硬编码清零）；② 路由表 C 四行标注已消除（parser→typecheck / 谓词名 / name_used_as_type / checker→layers helpers）+ 两行更新为 6.2/6.3 与 8.3.1+S6.2 后现状；③ inference/README.md 删 `assignment.rs` 幽灵条目；④ `pratt/tests/operator_sources.rs` 两处 B2 命中补 `// reason:` 豁免（8.3.1 同源互校设计必需面）——check-boundary 违规 1→0 | `check-boundary.py` 违规 0、豁免 3 处；`check-docs-truth` / `check-docs-refs` 通过；更正全部就地写入 |
 
 ## 实施要点：依赖与并行
