@@ -69,7 +69,40 @@ macro_rules! apply_shared_inferrer_context {
     }};
 }
 
+/// 委托 [`ExpressionInferrer`] 后把它的采集面回流到**本**检查器（#473 的回流侧）。
+///
+/// 与注入侧同因：`inferrer` 持有 `$self.scope` / `$self.solver` 的可变借用贯穿
+/// 整个委托期，任何 `&mut self` 方法都与它冲突；宏在调用点展开，`$self.<field>`
+/// 保持字段级借用。两臂的差异项留在调用侧——兜底委托点另回流
+/// `unevaluable_const_constraints`。
+macro_rules! flow_back_expr_delegation {
+    ($self:ident, $inferrer:ident) => {{
+        $self.imported_used.extend($inferrer.take_import_used());
+        $self
+            .instantiation_requests
+            .extend($inferrer.instantiation_requests);
+        $self.call_ownership.extend($inferrer.call_ownership);
+        $self
+            .existential_coercions
+            .extend($inferrer.existential_coercions);
+        $self.try_expr_impls.append(&mut $inferrer.try_expr_impls);
+        $self
+            .overload_resolutions
+            .append(&mut $inferrer.overload_resolutions);
+        $self
+            .operator_dispatches
+            .extend($inferrer.operator_dispatches);
+        // #389：match scrutinee 类型表随委托回流
+        $self
+            .match_scrutinee_types
+            .extend($inferrer.match_scrutinee_types);
+        // 调用点结果类型表随委托回流（D20 同一身份键）
+        $self.expr_result_types.extend($inferrer.expr_result_types);
+    }};
+}
+
 mod expr;
+
 mod fn_def;
 mod imports;
 mod refine;

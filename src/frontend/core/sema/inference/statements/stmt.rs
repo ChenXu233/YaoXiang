@@ -1073,8 +1073,7 @@ impl StatementChecker {
         let then_result = self.check_block(then_branch);
         self.gamma_pop_guard();
         then_result?;
-        let mut branch_tys: Vec<MonoType> =
-            vec![self.last_expr_stmt_ty.take().unwrap_or(MonoType::Void)];
+        let mut branch_tys: Vec<MonoType> = vec![self.take_tail_ty()];
 
         for (else_if_cond, _) in else_if_branches {
             let else_if_cond_ty = self.check_expr(else_if_cond)?;
@@ -1092,7 +1091,7 @@ impl StatementChecker {
             let else_if_result = self.check_block(else_if_block);
             self.gamma_pop_guard();
             else_if_result?;
-            branch_tys.push(self.last_expr_stmt_ty.take().unwrap_or(MonoType::Void));
+            branch_tys.push(self.take_tail_ty());
         }
 
         let if_ty = if let Some(else_block) = else_branch {
@@ -1104,7 +1103,7 @@ impl StatementChecker {
             let else_result = self.check_block(else_block);
             self.gamma_pop_guard();
             else_result?;
-            branch_tys.push(self.last_expr_stmt_ty.take().unwrap_or(MonoType::Void));
+            branch_tys.push(self.take_tail_ty());
             // 各分支类型必须互相兼容（取首个非 Never 分支为基准）
             let base = branch_tys.iter().find(|t| **t != MonoType::Never).cloned();
             if let Some(base) = &base {
@@ -1147,6 +1146,14 @@ impl StatementChecker {
     /// 检查代码块（创建独立作用域）
     ///
     /// 在收集模式下，代码块内的错误会被收集而非短路。
+    /// 取走本语句的尾表达式值类型（缺省 `Void`）。
+    ///
+    /// 三处调用点（`if` 各分支与 `match` 臂、块尾）共用：`last_expr_stmt_ty` 在
+    /// walk 体内会被逐语句覆写，故先取后存——取走即消费，不留下一条分支的值
+    /// 污染下一条。
+    fn take_tail_ty(&mut self) -> MonoType {
+        self.last_expr_stmt_ty.take().unwrap_or(MonoType::Void)
+    }
     fn check_block(
         &mut self,
         block: &Block,

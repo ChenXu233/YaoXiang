@@ -253,22 +253,7 @@ impl StatementChecker {
                         inferrer.set_method_bindings(&self.method_bindings);
                         apply_shared_inferrer_context!(self, inferrer);
                         let result = inferrer.infer_expr(expr).map_err(Box::new);
-                        self.imported_used.extend(inferrer.take_import_used());
-                        self.instantiation_requests
-                            .extend(inferrer.instantiation_requests);
-                        self.call_ownership.extend(inferrer.call_ownership);
-                        self.existential_coercions
-                            .extend(inferrer.existential_coercions);
-                        self.try_expr_impls.append(&mut inferrer.try_expr_impls);
-                        self.overload_resolutions
-                            .append(&mut inferrer.overload_resolutions);
-                        self.operator_dispatches
-                            .extend(inferrer.operator_dispatches);
-                        // #389：match scrutinee 类型表随委托回流
-                        self.match_scrutinee_types
-                            .extend(inferrer.match_scrutinee_types);
-                        // 调用点结果类型表随委托回流（D20 同一身份键）
-                        self.expr_result_types.extend(inferrer.expr_result_types);
+                        flow_back_expr_delegation!(self, inferrer);
                         result
                     }
                 }
@@ -336,24 +321,12 @@ impl StatementChecker {
                 inferrer.set_return_annotation_span(self.tail_annotation_span);
                 apply_shared_inferrer_context!(self, inferrer);
                 let result = inferrer.infer_expr(expr).map_err(Box::new);
-                self.imported_used.extend(inferrer.take_import_used());
-                self.instantiation_requests
-                    .extend(inferrer.instantiation_requests);
+                flow_back_expr_delegation!(self, inferrer);
+                // 本委托点独有的采集面：未评估 const 约束只在兜底路径回流。
+                // 运算符委托点不回流是两臂唯一的行为面差异，是否应同样回流
+                // 须先有反例证据再动（不得顺手改变可观察输出）。
                 self.unevaluable_const_constraints
                     .extend(inferrer.unevaluable_const_constraints);
-                self.call_ownership.extend(inferrer.call_ownership);
-                self.existential_coercions
-                    .extend(inferrer.existential_coercions);
-                self.try_expr_impls.append(&mut inferrer.try_expr_impls);
-                self.overload_resolutions
-                    .append(&mut inferrer.overload_resolutions);
-                self.operator_dispatches
-                    .extend(inferrer.operator_dispatches);
-                // #389：match scrutinee 类型表随委托回流
-                self.match_scrutinee_types
-                    .extend(inferrer.match_scrutinee_types);
-                // 调用点结果类型表随委托回流（D20 同一身份键）
-                self.expr_result_types.extend(inferrer.expr_result_types);
                 result
             }
         }
