@@ -10,7 +10,7 @@ description:
 x86-64 上，把一份真实的 YaoXiang 源程序编译成 ELF 可执行文件。在没有 LLVM 和 YaoXiang
 VM 的同类系统上运行它，既能算对结果，也能在出错时指出源码位置。生成一份 LLVM IR 文本不算完成。
 
-**状态：待评审，未排期。** [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md)
+**状态：待评审，未排期。** [RFC-018](../../rfc/draft/018-llvm-aot-compiler.md)
 已接受 LLVM 提前编译（AOT）的方向；[跟踪议题 #134](https://github.com/ChenXu233/YaoXiang/issues/134)
 是这项工作的入口。本文给出建议的交付顺序，不登记或启动实现任务。[RFC-039](../../rfc/accepted/039-compiler-architecture.md)
 将后端选型与编译器重构分开：原型不需要等整个重构结束，正式代码生成也不能接管 P7 的 SSA 改造。
