@@ -25,13 +25,23 @@ struct LambdaBodyIR {
 impl AstToIrGenerator {
     /// 生成 Lambda 函数体 IR
     ///
-    /// 返回闭包函数体的指令列表和局部变量信息
+    /// 返回闭包函数体的指令列表和局部变量信息。
+    ///
+    /// `param_types`：本层形参的 IR 类型（与 [`FunctionIR::params`] 同一份，帧布局与
+    /// 形参个数靠它对齐；缺声明时是 `Int(64)` 占位）。`param_slot_types`：逐位的
+    /// **声明类型**（`None` = 只有占位、没有类型事实）——体里的 `Var` 读取靠它回查
+    /// （#600：sema 的局部类型表按名键控、推断形参停在类型变量上）。`upvalue_types`：
+    /// 环境操作数在创建点已定型的那些（upvalue 序号 → 类型）。
+    #[allow(clippy::too_many_arguments)]
     fn generate_lambda_body_ir(
         &mut self,
         params: &[ast::Param],
         body: &ast::Block,
         constants: &mut Vec<ConstValue>,
         env: &SynthEnv,
+        param_types: &[MonoType],
+        param_slot_types: &[Option<MonoType>],
+        upvalue_types: &[(usize, MonoType)],
     ) -> Result<LambdaBodyIR, Diagnostic> {
         let env_count = env.slot_count();
         let named_env_base = env.named_slot_base();
@@ -46,6 +56,11 @@ impl AstToIrGenerator {
         for (index, name) in env.env_names.iter().enumerate() {
             frame.register_upvalue(name, named_env_base + index);
         }
+        // #600：创建点已定型的捕获值类型随 upvalue 一起登记——体里的 LoadUpvalue
+        // 因此有类型事实可依（未定型的不登记，保持显式未知）。
+        for (index, ty) in upvalue_types {
+            frame.note_upvalue_type(*index, ty.clone());
+        }
 
         // 注册参数槽位。
         // env_count：闭包 env 在帧参数中占前段（运行时 `final_args = env + args`
@@ -53,7 +68,12 @@ impl AstToIrGenerator {
         // `env_count + i`，**无需** LoadArg——那会与已铺好的槽位错位。
         // 捕获变量经词法 upvalue 绑定走 LoadUpvalue。
         for (i, param) in params.iter().enumerate() {
-            frame.register_local(&param.name, env_count + i);
+            let slot = env_count + i;
+            frame.register_local(&param.name, slot);
+            // #600：形参的声明类型落到槽位事实（占位不入值表）。
+            if let Some(ty) = param_slot_types.get(i).cloned().flatten() {
+                frame.note_slot_type(slot, ty);
+            }
         }
         // 匿名绑定 / 闭包的形参就是声明（绑定注解 / 返回位内层 Fn）本身，无需补位。
 
@@ -119,16 +139,10 @@ impl AstToIrGenerator {
         // 退出作用域
         frame.exit_scope();
 
-        // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
-        let param_types: Vec<MonoType> = params
-            .iter()
-            .map(|p| {
-                p.ty.clone()
-                    .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
-            })
-            .collect();
-        let body = frame.finalize_code_body(instructions, &param_types)?;
+        // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表。
+        // 形参签名取**调用点解析的那一份**（声明 / sema lambda 类型 / 占位），
+        // 与 FunctionIR.params 同源——不再在这里按注解二次推导（#600 的一致性前提）。
+        let body = frame.finalize_code_body(instructions, param_types)?;
 
         Ok(LambdaBodyIR {
             blocks: body.blocks,
@@ -217,34 +231,50 @@ impl AstToIrGenerator {
             }
         }
 
-        // 5. 生成闭包函数体 IR
-        // 类似于 generate_function_ir 的逻辑，但针对 Lambda
-        let closure_body = self.generate_lambda_body_ir(params, body, constants, &env)?;
+        // 4. 形参类型与**声明来源**：sema 的 lambda 结果类型 / 外层声明的返回位 Fn →
+        //    作者标注 → `Int(64)` 占位。占位只服务帧布局，不作为类型事实登记
+        //（#600：值表只写真实来源的类型；占位写成 Int 就是静默造类型）。
+        let declared = self.closure_decl_params.clone();
+        let mut param_types: Vec<MonoType> = Vec::with_capacity(params.len());
+        let mut param_slot_types: Vec<Option<MonoType>> = Vec::with_capacity(params.len());
+        for (i, p) in params.iter().enumerate() {
+            let declared_ty = signature
+                .as_ref()
+                .and_then(|(ps, _)| ps.get(i).cloned())
+                .or_else(|| (declared.len() == params.len()).then(|| declared[i].1.clone()))
+                .or_else(|| p.ty.clone().map(MonoType::from));
+            param_types.push(declared_ty.clone().unwrap_or(MonoType::Int(64)));
+            param_slot_types.push(declared_ty);
+        }
 
-        // 6. 创建闭包函数 IR
-        // WBS 2.1.2 实测缺陷修复：无注解参数此前被 filter_map 丢弃，
-        // params 长度与帧布局错位（参数槽仍在 env_count+i 占位，元数据却空）。
-        // 对齐 generate_method_ir:1749 惯例：无注解参数填 Int(64) 占位。
-        // 形参类型：外层声明若在返回位给了完整 Fn（括号返回 / 闭包包装形态），
-        // 按它渲染（与 typecheck 的声明驱动同一来源）；否则按作者标注；再否则 Int64
-        // 占位（WBS 2.1.2：长度必须与帧布局一致）。
-        let declared = &self.closure_decl_params;
-        let param_types: Vec<MonoType> = params
+        // 5. 环境操作数在**创建点**已定型的类型（#600）：upvalue 序号与闭包体登记
+        //    口径一致（`named_env_base + 名字序号`），体里的 LoadUpvalue 因此有类型事实。
+        let named_env_base = env.named_slot_base();
+        let upvalue_types: Vec<(usize, MonoType)> = env
+            .env_names
             .iter()
             .enumerate()
-            .map(|(i, p)| {
-                if let Some((ps, _)) = &signature {
-                    if let Some(ty) = ps.get(i) {
-                        return ty.clone();
-                    }
-                }
-                if declared.len() == params.len() {
-                    return declared[i].1.clone();
-                }
-                p.ty.clone().map(|t| t.into()).unwrap_or(MonoType::Int(64))
+            .filter_map(|(index, _)| {
+                env.env_vars
+                    .get(named_env_base + index)
+                    .and_then(|operand| self.operand_declared_type(operand))
+                    .map(|ty| (named_env_base + index, ty))
             })
             .collect();
 
+        // 6. 生成闭包函数体 IR
+        let closure_body = self.generate_lambda_body_ir(
+            params,
+            body,
+            constants,
+            &env,
+            &param_types,
+            &param_slot_types,
+            &upvalue_types,
+        )?;
+        // 7. 创建闭包函数 IR
+        // 形参类型取调用点已解析的那一份（声明 / sema lambda 类型 / Int 占位）——
+        // 与体帧登记、FunctionIR.params 同源，不再在这里二次推导（#600）。
         let closure_func = FunctionIR {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
             name: closure_name.clone(),
@@ -260,7 +290,7 @@ impl AstToIrGenerator {
             },
         };
 
-        // 7. 将闭包函数添加到嵌套函数列表
+        // 8. 将闭包函数添加到嵌套函数列表
         self.nested_functions.push(closure_func);
 
         // 9. 创建 MakeClosure 指令
