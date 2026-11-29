@@ -128,7 +128,6 @@
   "src/rfc/deprecated/022-hoare-logic-static-verification.md:en": "978647fff36bb3f565e61a68442b2dac",
   "src/dev/release.md:en": "8db611f4f76fcc2e8464851f6e230419",
   "src/rfc/accepted/027-compile-time-evaluation-types.md:en": "cef7e3d4a97a8160dea050d6251f4470",
-  "src/rfc/accepted/018-llvm-aot-compiler.md:en": "281c6365d60eb0e5de159017f64e029b",
   "src/rfc/draft/028-jit-compiler.md:en": "6fd4eb163f9a5442690da81f6629a564",
   "src/blog/yaoxiang-vs-rust-lifetimes.md:en": "42733d1dc5c61a59a6f18bbea9dfb791",
   "src/rfc/accepted/009a-borrow-proof-pipeline.md:en": "efadb632a79b4f93bd79c4944bdf34fe",
