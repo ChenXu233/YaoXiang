@@ -39,7 +39,7 @@ module
     value v23: Int(64) @block7
     value v24: Generic { name: "String", args: [] } @block7
     value v25: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block7
-    value v26: TypeRef("?") @block7
+    value v26: Generic { name: "Range", args: [Int(64)] } @block7
     value v27: Int(64) @block7
     value v28: Int(64) @block7
     value v29: Int(64) @block7
@@ -48,7 +48,7 @@ module
     value v32: Generic { name: "Iterator", args: [TypeRef("Any")] } @block7
     value v33: Generic { name: "String", args: [] } @block7
     value v34: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block7
-    value v35: TypeRef("?") @block7
+    value v35: Generic { name: "Range", args: [Int(64)] } @block7
     value v36: Int(64) @block7
     value v37: Int(64) @block7
     value v38: Int(64) @block7
@@ -59,7 +59,7 @@ module
     value v43: Generic { name: "Iterator", args: [TypeRef("Any")] } @block7
     value v44: Generic { name: "String", args: [] } @block7
     value v45: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block7
-    value v46: TypeRef("?") @block7
+    value v46: Generic { name: "Range", args: [Int(64)] } @block7
     value v47: Int(64) @block7
     value v48: Int(64) @block7
     value v49: Int(64) @block7
@@ -83,7 +83,7 @@ module
     value v67: Never @block7
     value v68: Bool @block7
     value v69: Generic { name: "Result", args: [Bool, TypeRef("Error")] } @block7
-    value v70: TypeRef("?") @block7
+    value v70: Generic { name: "Range", args: [Int(64)] } @block7
     value v71: Int(64) @block7
     value v72: Int(64) @block7
     value v73: Int(64) @block7
@@ -93,7 +93,7 @@ module
     value v77: Bool @block7
     value v78: Bool @block7
     value v79: Generic { name: "Result", args: [Bool, TypeRef("Error")] } @block7
-    value v80: TypeRef("?") @block7
+    value v80: Generic { name: "Range", args: [Int(64)] } @block7
     value v81: Int(64) @block7
     value v82: Int(64) @block7
     value v83: Int(64) @block7
@@ -102,7 +102,7 @@ module
     value v86: Never @block7
     value v87: Bool @block7
     value v88: Generic { name: "Result", args: [Bool, TypeRef("Error")] } @block7
-    value v89: TypeRef("?") @block7
+    value v89: Generic { name: "Range", args: [Int(64)] } @block7
     value v90: Int(64) @block7
     value v91: Int(64) @block7
     value v92: Int(64) @block7
@@ -112,7 +112,7 @@ module
     value v96: Bool @block7
     value v97: Bool @block7
     value v98: Generic { name: "Result", args: [Bool, TypeRef("Error")] } @block7
-    value v99: TypeRef("?") @block7
+    value v99: Generic { name: "Range", args: [Int(64)] } @block7
     value v100: Int(64) @block7
     value v101: Int(64) @block7
     value v102: Int(64) @block7
@@ -121,7 +121,7 @@ module
     value v105: Never @block7
     value v106: Bool @block7
     value v107: Generic { name: "Result", args: [Bool, TypeRef("Error")] } @block7
-    value v108: TypeRef("?") @block7
+    value v108: Generic { name: "Range", args: [Int(64)] } @block7
     value v109: Int(64) @block7
     value v110: Int(64) @block7
     value v111: Int(64) @block7
@@ -132,7 +132,7 @@ module
     value v116: Bool @block7
     value v117: Bool @block7
     value v118: Generic { name: "Result", args: [Bool, TypeRef("Error")] } @block7
-    value v119: TypeRef("?") @block7
+    value v119: Generic { name: "Range", args: [Int(64)] } @block7
     value v120: Int(64) @block7
     value v121: Int(64) @block7
     value v122: Int(64) @block7

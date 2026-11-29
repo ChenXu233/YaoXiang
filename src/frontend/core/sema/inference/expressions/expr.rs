@@ -364,6 +364,14 @@ impl<'a> ExpressionInferrer<'a> {
         self.native_arity = arities;
     }
 
+    /// 设置裸名歧义的标准库短名表（issue #577，Var 臂 E1116 判据）
+    pub fn set_ambiguous_std_short_names(
+        &mut self,
+        names: &'a HashMap<String, Vec<String>>,
+    ) {
+        self.ambiguous_std_short_names = Some(names);
+    }
+
     /// RFC-011b：当前函数的约束形参（定义体延迟派发）
     pub fn set_current_fn_param_constraints(
         &mut self,
@@ -2280,6 +2288,21 @@ impl<'a> ExpressionInferrer<'a> {
                         universe_level: crate::frontend::core::types::mono::UniverseLevel::type0(),
                         type_params: Vec::new(),
                     })
+                } else if let Some(units) = self
+                    .ambiguous_std_short_names
+                    .as_ref()
+                    .and_then(|table| table.get(name.as_str()))
+                {
+                    // 裸名歧义的标准库短名（issue #577，用户裁决乙案）：该短名被
+                    // ≥2 个 Std 单元同时导出，短名注册已在生产端跳过（没有权威
+                    // 赢家就不该有静默赢家），走到这里的裸名必然未被本地定义、
+                    // 未被 use 项导入、未限定——check 面直接拒绝，不再放行到
+                    // lower 侧臂④按 HashMap 迭代序随机派发（静默错值 / E6007）。
+                    // 构造单源：与 StatementChecker::check_expr 的同名分支共用
+                    // ambiguous_std_export_diag（禁令三：同一行为不得两臂各写一份）。
+                    Err(super::super::statements::ambiguous_std_export_diag(
+                        name, units, *span,
+                    ))
                 } else {
                     Err(ErrorCodeDefinition::unknown_variable(name)
                         .at(*span)
@@ -3303,9 +3326,10 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
 
-        // 记录实现的**类型身份**（ir_gen 按同一 AST span 查表命名四方法调用）：
-        // 接收者类型自身携带名义头（跨模块同名 Try 类型按定义模块限定），
-        // 拿不到名义头时才退回登记名（接口实现表的 impl_type 是定义侧裸名）。
+        // 记录实现的**类型身份**与两个载荷位（ir_gen 按同一 AST span 查表命名
+        // 四方法调用并落它们的结果类型）：接收者类型自身携带名义头（跨模块同名
+        // Try 类型按定义模块限定），拿不到名义头时才退回登记名（接口实现表的
+        // impl_type 是定义侧裸名）。三样同出 `query_try_impl` 的一次结算。
         let impl_identity = match &resolved {
             MonoType::Generic { name, .. } => Some(name.clone()),
             MonoType::Struct(s) => Some(s.name.clone()),
@@ -3313,7 +3337,14 @@ impl<'a> ExpressionInferrer<'a> {
             _ => None,
         }
         .unwrap_or_else(|| self.nominal_for(&impl_name));
-        self.try_expr_impls.push((span, impl_identity));
+        self.try_expr_impls.push((
+            span,
+            operator_interfaces::TryExprInfo {
+                impl_identity,
+                ok_ty: ok_ty.clone(),
+                err_ty,
+            },
+        ));
 
         Ok(ok_ty)
     }

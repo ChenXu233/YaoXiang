@@ -46,7 +46,7 @@ module
     value v31: Int(64) @block11
     value v32: Int(64) @block11
     value v33: Generic { name: "String", args: [] } @block11
-    value v34: TypeRef("?") @block11
+    value v34: Generic { name: "Range", args: [Int(64)] } @block11
     value v35: Int(64) @block11
     value v36: Int(64) @block11
     value v37: Int(64) @block11
@@ -66,7 +66,7 @@ module
     value v51: Never @block19
     value v52: Bool @block16
     value v53: Int(64) @block16
-    value v54: TypeRef("?") @block16
+    value v54: Generic { name: "Range", args: [Int(64)] } @block16
     value v55: Int(64) @block16
     value v56: Int(64) @block16
     value v57: Int(64) @block16
@@ -78,7 +78,7 @@ module
     value v63: Bool @block22
     value v64: Bool @block19
     value v65: Int(64) @block19
-    value v66: TypeRef("?") @block19
+    value v66: Generic { name: "Range", args: [Int(64)] } @block19
     value v67: Int(64) @block19
     value v68: Int(64) @block19
     value v69: Int(64) @block19
@@ -86,7 +86,7 @@ module
     value v71: Int(64) @block19
     value v72: Bool @block19
     value v73: Generic { name: "String", args: [] } @block22
-    value v74: TypeRef("?") @block22
+    value v74: Generic { name: "Range", args: [Int(64)] } @block22
     value v75: Int(64) @block22
     value v76: Int(64) @block22
     value v77: Int(64) @block22
@@ -104,7 +104,7 @@ module
     value v89: Int(64) @block27
     value v90: Int(64) @block27
     value v91: Generic { name: "String", args: [] } @block27
-    value v92: TypeRef("?") @block27
+    value v92: Generic { name: "Range", args: [Int(64)] } @block27
     value v93: Int(64) @block27
     value v94: Int(64) @block27
     value v95: Int(64) @block27
@@ -124,7 +124,7 @@ module
     value v109: Never @block35
     value v110: Bool @block32
     value v111: Int(64) @block32
-    value v112: TypeRef("?") @block32
+    value v112: Generic { name: "Range", args: [Int(64)] } @block32
     value v113: Int(64) @block32
     value v114: Int(64) @block32
     value v115: Int(64) @block32

@@ -281,14 +281,18 @@ test_formatter_emits_semicolon_for_same_line_statements	src/formatter/tests/surf
 test_fstring_brace_escape_preserved_raw	src/frontend/core/lexer/tests/fstring.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_fstring_close_brace_escape_preserved_raw	src/frontend/core/lexer/tests/fstring.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_fstring_interpolation_markers_preserved	src/frontend/core/lexer/tests/fstring.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_fstring_mixed_escape_and_interpolation	src/frontend/core/lexer/tests/fstring.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_fstring_backslash_escape_decoded	src/frontend/core/lexer/tests/fstring.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_fstring_multiline_raw	src/frontend/core/lexer/tests/fstring.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_fstring_multiline_with_interpolation	src/frontend/core/lexer/tests/fstring.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_fstring_mixed_escape_and_interpolation	src/frontend/core/lexer/tests/fstring.rs	helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_backslash_escape_decoded	src/frontend/core/lexer/tests/fstring.rs	helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_multiline_raw	src/frontend/core/lexer/tests/fstring.rs	helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_multiline_with_interpolation	src/frontend/core/lexer/tests/fstring.rs	helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_fstring_multiline_brace_escape_preserved	src/frontend/core/lexer/tests/fstring.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_fstring_multiline_empty	src/frontend/core/lexer/tests/fstring.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_fstring_multiline_single_quotes_inside	src/frontend/core/lexer/tests/fstring.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_fstring_multiline_unterminated	src/frontend/core/lexer/tests/fstring.rs	assertx1 is_errx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_fstring_multiline_empty	src/frontend/core/lexer/tests/fstring.rs	helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_multiline_single_quotes_inside	src/frontend/core/lexer/tests/fstring.rs	helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_multiline_unterminated	src/frontend/core/lexer/tests/fstring.rs	assertx1 is_errx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_interpolation_base_is_absolute_source_position	src/frontend/core/lexer/tests/fstring.rs	assert_eqx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_interpolation_base_survives_text_escape	src/frontend/core/lexer/tests/fstring.rs	assert_eqx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_interpolation_base_advances_leading_whitespace	src/frontend/core/lexer/tests/fstring.rs	assert_eqx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_fstring_multiline_interpolation_base_points_to_source_line	src/frontend/core/lexer/tests/fstring.rs	assert_eqx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_simple_tokenization	src/frontend/core/lexer/tests/lexer_mod.rs	assert_eqx2 matchesx1 assertx1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc010_generic_syntax	src/frontend/core/lexer/tests/lexer_mod.rs	matchesx4 assertx3 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_int_decimal	src/frontend/core/lexer/tests/literals.rs	matchesx1 assertx1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -336,6 +340,11 @@ test_parse_wildcard	src/frontend/core/parser/pratt/tests/nud.rs	matchesx1 assert
 test_parse_unary	src/frontend/core/parser/pratt/tests/nud.rs	matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_parse_return_expr	src/frontend/core/parser/pratt/tests/nud.rs	matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_parse_block	src/frontend/core/parser/pratt/tests/nud.rs	matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_fstring_interpolation_var_span_is_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx5	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_fstring_multi_interpolation_var_spans_are_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx7	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_fstring_nested_interpolation_var_span_is_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_fstring_multiline_interpolation_var_span_is_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_fstring_interpolation_spanning_lines_var_spans_are_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx5	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_every_table_operator_maps_to_the_same_const_data_operator	src/frontend/core/parser/pratt/tests/operator_sources.rs	assert_eqx2 assertx1 is_nonex1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_second_representation_variants_are_enumerated_exhaustively	src/frontend/core/parser/pratt/tests/operator_sources.rs	assert_eqx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_precedence_ordering	src/frontend/core/parser/pratt/tests/precedence.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -589,6 +598,8 @@ test_parser_module_declarations_resolve_to_existing_files	src/frontend/core/pars
 test_parser_module_tree_has_no_orphan_rust_files	src/frontend/core/parser/tests/wiring.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_type_identity_index_is_only_written_by_add_type	src/frontend/core/sema/environment.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_type_identity_index_first_registration_wins	src/frontend/core/sema/environment.rs	assert_eqx2 assertx1 is_somex2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_type_identity_forward_map_registers_alias_and_definition_keys	src/frontend/core/sema/environment.rs	assert_eqx3 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_type_identity_forward_map_excludes_flat_and_first_registration_wins	src/frontend/core/sema/environment.rs	assert_eqx1 assert_nex1 assertx1 expectx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_method_key_for_nominal_uses_module_and_definition_name	src/frontend/core/sema/import_face.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_method_key_for_nominal_flat_matches_string_path	src/frontend/core/sema/import_face.rs	assert_eqx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_method_key_for_nominal_alias_uses_definition_identity	src/frontend/core/sema/import_face.rs	assert_eqx2 assert_nex1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
@@ -612,7 +623,7 @@ test_instantiation_request_qualified_module_call_uses_module_qualified_name	src/
 test_instantiation_request_qualified_std_call_resolves_declared_type_params	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_instantiation_request_bare_call_keeps_unqualified_name	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_instantiation_request_qualified_call_carries_interface_constraint_param_name	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_instantiation_request_qualified_const_call_stays_request_free	src/frontend/core/sema/inference/tests/expressions.rs	assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_instantiation_request_qualified_const_call_matches_local_form	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx7 helperx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_instantiation_request_qualified_mixed_signature_call_stays_request_free	src/frontend/core/sema/inference/tests/expressions.rs	assertx2 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_instantiation_request_value_receiver_method_call_not_collected	src/frontend/core/sema/inference/tests/expressions.rs	assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_qualified_generic_call_borrowed_param_uses_export_declared_type_params	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx3 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -831,6 +842,15 @@ test_into_result_measure_not_decreasing_is_user_domain_code	src/frontend/core/se
 test_unproven_general_variants_render_e4023_with_proposition	src/frontend/core/sema/proof/tests/verdict.rs	assert_eqx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unproven_general_without_proposition_uses_neutral_subject	src/frontend/core/sema/proof/tests/verdict.rs	assert_eqx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unproven_type_equivalence_renders_equiv_relation	src/frontend/core/sema/proof/tests/verdict.rs	assert_eqx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ambiguous_short_names_registered_and_skipped_from_short_key_tables	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assert_eqx1 assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_bare_reference_to_ambiguous_short_name_reports_e1116	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ambiguous_call_in_function_body_reports_e1116_via_infer_expr	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_lazily_constructed_body_checker_reports_e1116_for_ambiguous_bare_name	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_use_item_import_disambiguates_bare_reference	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_definition_shadows_ambiguous_short_name	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_single_export_short_name_resolves_without_e1116	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_dotted_ffi_export_resolves_bare_without_e1116	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_qualified_call_to_ambiguous_export_resolves	src/frontend/core/sema/tests/ambiguous_std_short_names.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_type_checker_new_creates_with_module_name	src/frontend/core/sema/tests/checker.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_checker_has_no_errors_initially	src/frontend/core/sema/tests/checker.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_mismatch_diagnostic_carries_source_span	src/frontend/core/sema/tests/checker.rs	assert_eqx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -880,6 +900,7 @@ test_const_generic_param_takes_no_impl_head_slot	src/frontend/core/sema/tests/fn
 test_fn_annotation_conflict_sandbox_does_not_leak_into_solver	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_conflict_sandbox_still_reports_real_error	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_param_conflict_keeps_declared_type_for_callers	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_multiline_fstring_interpolation_diagnostic_keeps_code_sequence_and_absolute_line	src/frontend/core/sema/tests/fstring_diagnostic_span.rs	assertx2 expectx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_assert_call_injects_predicate_into_gamma	src/frontend/core/sema/tests/gamma_assume_effect.rs	assert_eqx2 assertx3 is_okx1 unwrapx1 helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_assert_call_without_gamma_does_not_inject	src/frontend/core/sema/tests/gamma_assume_effect.rs	assertx1 is_okx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_equalities_resolved_accepts_fact_under_same_binding	src/frontend/core/sema/tests/gamma_binding_facts.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -969,6 +990,19 @@ test_constraint_names_match_operator_interface_table	src/frontend/core/sema/test
 test_predicate_names_match_typecheck_judgement	src/frontend/core/sema/tests/probe.rs	assert_eqx1 matchesx1 assertx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_semantic_probe_kind_of_matches_builtin_name_table	src/frontend/core/sema/tests/probe.rs	matchesx7 assertx6	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_semantic_probe_const_param_types_match_spec_without_widening	src/frontend/core/sema/tests/probe.rs	assert_eqx1 matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_const_call_with_runtime_arg_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx2 assertx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_qualified_const_call_with_alias_import_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_qualified_const_call_with_literal_arg_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_qualified_const_call_with_named_runtime_arg_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_qualified_plain_curried_call_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_qualified_const_call_type_mismatch_reports_e1002	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_unqualified_const_call_still_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_submodule_qualified_const_call_with_runtime_arg_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx2 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_submodule_qualified_const_call_type_mismatch_reports_e1002	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_both_aliases_qualified_const_calls_report_e1113_independently	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_qualified_const_call_with_value_env_arg_reports_e1002	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_gamma_equality_qualified_call_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_bare_import_const_call_with_literal_arg_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_record_classification_marks_evidence_fields	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx5 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_data_family_field_stays_data	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_self_refined_field_checks_admission	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx2 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1665,6 +1699,9 @@ test_decode_preserves_struct_in_type_table	src/middle/bytecode/tests/bytecode.rs
 test_decode_preserves_ref_struct_generic_signature_types	src/middle/bytecode/tests/bytecode.rs	assert_eqx3	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_decode_places_fields_in_correct_positions	src/middle/bytecode/tests/bytecode.rs	helperx9	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_all_opcodes_have_decode_branch	src/middle/bytecode/tests/bytecode.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_opcode_table_covers_every_constant_with_expected_size	src/middle/bytecode/tests/bytecode.rs	assert_eqx3 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_instruction_size_equals_table_plus_variable_tail	src/middle/bytecode/tests/bytecode.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_opcode_name_and_size_read_from_authoritative_table	src/middle/bytecode/tests/bytecode.rs	assert_eqx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_untested_decode_layouts_roundtrip	src/middle/bytecode/tests/bytecode.rs	helperx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_remaining_untested_layouts_roundtrip	src/middle/bytecode/tests/bytecode.rs	helperx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_call_static_layout_roundtrip	src/middle/bytecode/tests/bytecode.rs	assert_eqx5 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
@@ -1738,6 +1775,8 @@ test_update_ir_snapshots_via_env_guard	src/middle/ir/tests/snapshot.rs	assertx3 
 test_span_stripped_makes_identical_output	src/middle/ir/tests/snapshot.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_normalize_renders_phi_incoming_sorted_by_predecessor	src/middle/ir/tests/snapshot.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_decl_field_quantity_is_none_from_definition	src/middle/ir/tests/type_decl_quantity.rs	assertx2 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_value_drops_follow_last_use_in_straight_line_function	src/middle/ir/tests/value_release.rs	assertx4 expectx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_value_drops_absent_for_multi_block_function	src/middle/ir/tests/value_release.rs	assert_eqx1 matchesx1 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_values_production_type_block_and_index	src/middle/ir/tests/values.rs	assert_eqx2 matchesx2 assertx5 is_nonex1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_normalize_renders_values_table_both_shapes	src/middle/ir/tests/values.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_jump_target_in_range_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1795,6 +1834,8 @@ test_closure_capture_early_error_does_not_leak	src/middle/lower/expr/tests/closu
 test_corpus_over_budget_forms_fit_after_allocation	src/middle/lower/tests/budget.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_struct_identity_view_keeps_same_named_definitions_apart	src/middle/lower/tests/identity_keys.rs	assert_eqx3 assertx3 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_sum_identity_view_resolves_by_identity_not_bare_name	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 unwrapx1 expectx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_lower_written_name_identity_resolves_alias_and_definition_keys	src/middle/lower/tests/identity_keys.rs	assert_eqx4 assertx2 is_somex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_aliased_import_write_name_keeps_definition_identity_end_to_end	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_range_pattern_compiles_to_closed_ge_le_chain	src/middle/lower/tests/pattern_range.rs	matchesx1 assertx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_range_pattern_negative_bounds_compile_to_negative_constants	src/middle/lower/tests/pattern_range.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_view_type_args_normalize_list_to_vec	src/middle/lower/tests/query.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1852,6 +1893,7 @@ test_function_files_pruned_for_deleted_function	src/middle/passes/dce/tests/mod.
 test_dce_is_idempotent	src/middle/passes/dce/tests/mod.rs	assert_eqx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_post_mono_dce_removes_mono_retained_originals_and_keeps_instances	src/middle/passes/dce/tests/mod.rs	assertx11 is_okx2 expectx4 helperx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_orphan_shared_layer_without_site_is_dominance_red	src/middle/passes/dce/tests/mod.rs	assertx2 is_errx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dce_keeps_value_drop_in_live_function_body	src/middle/passes/dce/tests/mod.rs	assert_eqx1 matchesx2 assertx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dce_preserves_values_and_value_slots_of_live_functions	src/middle/passes/dce/tests/mod.rs	assert_eqx5 matchesx1 assertx1 expectx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_specialization_key_deduplication	src/middle/passes/mono/tests/instance.rs	assert_eqx1 assert_nex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_function_id_name_accessor	src/middle/passes/mono/tests/instance.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1868,10 +1910,10 @@ test_replace_call_sites_replaces_generic_call_in_main	src/middle/passes/mono/tes
 test_monomorphize_end_to_end_specializes_and_replaces_calls	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 assertx4 is_nonex1 unwrapx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_monomorphize_keeps_original_generic_when_call_site_lacks_request_key	src/middle/passes/mono/tests/monomorphizer.rs	assertx4 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dce_keeps_generic_referenced_only_by_make_closure	src/middle/passes/mono/tests/monomorphizer.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_tail_call_site_is_rewritten_to_specialized_name	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 assertx2 is_nonex1 expectx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_tail_call_site_drops_erased_const_arg_once	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx2 assertx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_static_call_site_is_rewritten_to_specialized_name	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 assertx2 is_nonex1 expectx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_call_site_drops_erased_const_arg_once	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx2 assertx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rewritten_call_target_covers_only_static_call_forms	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_module_init_tail_call_is_rewritten	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_module_init_call_is_rewritten	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_specialize_generic_struct_substitutes_type_params	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx6 matchesx1 assertx2 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_specialization_arg_count_mismatch_returns_none	src/middle/passes/mono/tests/monomorphizer.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_collect_generic_type_refs_nested_specialization	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx3 matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2658,6 +2700,12 @@ test_extract_code_from_entry_line	tools/code-tables/src/lib.rs	assert_eqx6	待�
 test_render_segment_two_columns_sorted	tools/code-tables/src/lib.rs	assert_eqx2 unwrapx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_check_and_fix_roundtrip	tools/code-tables/src/lib.rs	assert_eqx1 assertx2 unwrapx1 helperx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_check_detects_drift	tools/code-tables/src/lib.rs	assertx2 unwrapx2 helperx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_parse_opcode_consts_reads_u8_hex_only	tools/code-tables/src/lib.rs	assert_eqx5	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_parse_opcode_table_skips_struct_definition	tools/code-tables/src/lib.rs	assert_eqx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_check_opcode_table_accepts_consistent_pair	tools/code-tables/src/lib.rs	assertx1 helperx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_check_opcode_table_detects_duplicate_code	tools/code-tables/src/lib.rs	assertx2 helperx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_check_opcode_table_detects_missing_entry	tools/code-tables/src/lib.rs	assertx1 helperx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_check_opcode_table_rejects_empty_parse_surface	tools/code-tables/src/lib.rs	assertx1 helperx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_mismatch_render_carries_site_file_line	tools/type-tables/src/baseline.rs	assertx3 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_mismatch_render_carries_definition_line_for_new_variant	tools/type-tables/src/baseline.rs	assertx2 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_caliber_drift_flags_class_change	tools/type-tables/src/baseline.rs	assert_eqx1 assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判

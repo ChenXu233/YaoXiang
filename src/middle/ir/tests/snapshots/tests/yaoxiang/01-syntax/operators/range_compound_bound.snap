@@ -5,7 +5,7 @@ module
     slot[2] i : Int(64) @depth2
     locals_total=8
     values_total=48
-    value v0: TypeRef("?") @block0
+    value v0: Generic { name: "Range", args: [Int(64)] } @block0
     value v1: Int(64) @block0
     value v2: Int(64) @block0
     value v3: Int(64) @block0
@@ -27,7 +27,7 @@ module
     value v19: Never @block8
     value v20: Bool @block5
     value v21: Int(64) @block5
-    value v22: TypeRef("?") @block5
+    value v22: Generic { name: "Range", args: [Int(64)] } @block5
     value v23: Int(64) @block5
     value v24: Int(64) @block5
     value v25: Int(64) @block5
@@ -39,7 +39,7 @@ module
     value v31: Bool @block11
     value v32: Bool @block8
     value v33: Int(64) @block8
-    value v34: TypeRef("?") @block8
+    value v34: Generic { name: "Range", args: [Int(64)] } @block8
     value v35: Int(64) @block8
     value v36: Int(64) @block8
     value v37: Int(64) @block8

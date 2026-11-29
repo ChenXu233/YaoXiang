@@ -43,6 +43,9 @@ module
     Load v3 <- %1
     Load v4 <- %2
     NewTuple v1 <- [v2, v3, v4]
+    Drop v2
+    Drop v1
+    Drop v4
     Move v26 <- v1
     Load v5 <- int(0)
     LoadIndex %3 <- v26[v5]
@@ -50,23 +53,30 @@ module
     LoadIndex %4 <- v26[v6]
     Load v7 <- int(2)
     LoadIndex %5 <- v26[v7]
+    Drop v26
     Load v9 <- bool(true)
     Load v10 <- string("name received from spawn")
+    Drop v10
     Call v8 <- string("std.assert.assert") [v9, v10] (def=d0)
     Load v12 <- %3
+    Drop v12
     Call v11 <- string("std.io.println") [v12] (def=d1)
     Load v14 <- bool(true)
     Load v15 <- string("age received from spawn")
+    Drop v15
     Call v13 <- string("std.assert.assert") [v14, v15] (def=d0)
     Load v17 <- %4
     Call v16 <- string("std.io.println") [v17] (def=d1)
     Load v19 <- bool(true)
     Load v20 <- string("city received from spawn")
+    Drop v20
     Call v18 <- string("std.assert.assert") [v19, v20] (def=d0)
     Load v22 <- %5
+    Drop v22
     Call v21 <- string("std.io.println") [v22] (def=d1)
     Load v24 <- bool(true)
     Load v25 <- string("all passed")
+    Drop v25
     Call v23 <- string("std.assert.assert") [v24, v25] (def=d0)
     Ret v23
   init (locals=0)

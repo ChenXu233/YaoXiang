@@ -206,6 +206,10 @@ pub struct ExpressionInferrer<'a> {
     overload_candidates: &'a HashMap<String, Vec<overload::OverloadCandidate>>,
     /// Native 函数签名引用
     native_signatures: &'a HashMap<String, MonoType>,
+    /// 裸名歧义的标准库短名表（issue #577，用户裁决乙案）：短名 → 导出它的
+    /// Std 单元列表。Var 臂裸名查不到条目且命中本表 → E1116；set_native_* 同源
+    /// 注入链（`add_native_function_types` 生产 → checker → 委托宏）。
+    ambiguous_std_short_names: Option<&'a HashMap<String, Vec<String>>>,
     /// 模块别名集合（#396）：Some 时，模块别名 Struct 上取成员失败报
     /// E1043（模块语义）而非 E1042（struct 语义）。测试等直构场景为 None。
     module_aliases: Option<&'a std::collections::HashSet<String>>,
@@ -289,10 +293,7 @@ pub struct ExpressionInferrer<'a> {
     /// RFC-011a §6 存在类型强制点（具体→存在包装点，ir_gen 按 span 查表注入包装）
     pub existential_coercions: Vec<super::existential::ExistentialCoercion>,
     /// RFC-011b: 运算符派发点（显式接口实现命中处，ir_gen 按 span 注入方法调用）
-    pub try_expr_impls: Vec<(
-        crate::util::span::Span,
-        crate::frontend::core::types::identity::Nominal,
-    )>,
+    pub try_expr_impls: crate::frontend::core::sema::operator_interfaces::TryExprImpls,
     pub operator_dispatches:
         Vec<crate::frontend::core::sema::operator_interfaces::OperatorDispatch>,
     /// 依赖类型环境（效应查询）—— 由 StatementChecker 注入
@@ -352,6 +353,7 @@ impl<'a> ExpressionInferrer<'a> {
             fn_depth: 0,
             overload_candidates,
             native_signatures: &EMPTY_SIGNATURES,
+            ambiguous_std_short_names: None,
             module_aliases: None,
             module_namespaces: None,
             result_err: None,
@@ -406,6 +408,7 @@ impl<'a> ExpressionInferrer<'a> {
             fn_depth: 0,
             overload_candidates,
             native_signatures,
+            ambiguous_std_short_names: None,
             module_aliases: None,
             module_namespaces: None,
             result_err: None,
@@ -461,6 +464,7 @@ impl<'a> ExpressionInferrer<'a> {
             fn_depth: 0,
             overload_candidates,
             native_signatures,
+            ambiguous_std_short_names: None,
             module_aliases: None,
             module_namespaces: None,
             result_err,
@@ -518,6 +522,7 @@ impl<'a> ExpressionInferrer<'a> {
             fn_depth: 0,
             overload_candidates,
             native_signatures,
+            ambiguous_std_short_names: None,
             module_aliases: None,
             module_namespaces: None,
             result_err,

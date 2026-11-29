@@ -16,10 +16,12 @@
 //! - rfc010: RFC-010 统一类型语法测试
 //! - rfc011: RFC-011 泛型系统测试
 
+mod ambiguous_std_short_names;
 mod checker;
 mod const_param;
 mod environment;
 mod fn_annotation_binding;
+mod fstring_diagnostic_span;
 mod gamma_assume_effect;
 mod gamma_binding_facts;
 mod gamma_equality_bridge;
@@ -34,6 +36,7 @@ mod param_forms;
 mod paren_return_decomposition;
 mod predicate_resolver;
 mod probe;
+mod qualified_call_evidence;
 mod record_evidence;
 mod record_evidence_import;
 mod record_witness_term;

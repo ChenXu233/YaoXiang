@@ -62,6 +62,8 @@ macro_rules! apply_shared_inferrer_context {
         }
         // #321 W1003：导入名监视集随委托传入
         $inferrer.set_import_watch(&$self.import_watch);
+        // #577：裸名歧义短名表随委托传入（Var 臂 E1116 判定）
+        $inferrer.set_ambiguous_std_short_names(&$self.ambiguous_std_short_names);
         $inferrer.set_native_arities(&$self.native_arity);
         $inferrer.set_native_param_names(&$self.native_param_names);
         $inferrer.set_declared_call_site_params(&$self.declared_call_site_params);
@@ -93,6 +95,11 @@ pub struct StatementChecker {
         HashMap<String, Vec<crate::frontend::core::sema::passes::overload::OverloadCandidate>>,
     /// Native 函数签名表
     native_signatures: HashMap<String, MonoType>,
+    /// 裸名歧义的标准库短名表（issue #577，用户裁决乙案）：短名 → 导出它的
+    /// Std 单元列表。由 `add_native_function_types` 生产（同一次调用内先枚举
+    /// 本表后注册短名键，跳过判定读同一张枚举结果），
+    /// 消费面 = 表达式推断器 Var 臂：裸名查不到条目且命中本表 → E1116。
+    ambiguous_std_short_names: HashMap<String, Vec<String>>,
     /// Native 函数 arity 区间表（#387，随签名表同源灌装）
     native_arity: HashMap<String, (usize, Option<usize>)>,
     /// #454：Native 导出形参名（全限定名 + 短名 → 声明序形参名）
@@ -183,10 +190,7 @@ pub struct StatementChecker {
     /// RFC-010: 和类型登记表（类型名 → 变体定义，声明序）
     sum_types: HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     /// RFC-011b: 运算符派发点（显式接口实现命中处，ir_gen 按 span 注入方法调用）
-    pub try_expr_impls: Vec<(
-        crate::util::span::Span,
-        crate::frontend::core::types::identity::Nominal,
-    )>,
+    pub try_expr_impls: crate::frontend::core::sema::operator_interfaces::TryExprImpls,
     pub operator_dispatches:
         Vec<crate::frontend::core::sema::operator_interfaces::OperatorDispatch>,
     /// #389：match scrutinee 推断类型（match 节点 span 键控，ir_gen 回查）
@@ -319,6 +323,7 @@ impl StatementChecker {
             checked_functions: HashMap::new(),
             overload_candidates: HashMap::new(),
             native_signatures: HashMap::new(),
+            ambiguous_std_short_names: HashMap::new(),
             native_arity: HashMap::new(),
             native_param_names: HashMap::new(),
             declared_call_site_params: HashMap::new(),
@@ -754,6 +759,15 @@ impl StatementChecker {
         self.native_signatures = signatures;
     }
 
+    /// 裸名歧义的标准库短名表（issue #577）随签名表同源注入；委托宏转发给
+    /// 表达式推断器（Var 臂 E1116 的唯一消费面）。
+    pub fn set_ambiguous_std_short_names(
+        &mut self,
+        names: HashMap<String, Vec<String>>,
+    ) {
+        self.ambiguous_std_short_names = names;
+    }
+
     /// 设置 native 函数 arity 区间表（#387）
     pub fn set_native_arities(
         &mut self,
@@ -880,6 +894,21 @@ impl StatementChecker {
         })
     }
 
+    /// 导入面 `PolyType` 的重建（#539/#558 判据单源）：q=0 binder 非空才包
+    /// `new_with_const`，与本地声明面 `check_fn_stmt` 的登记形态逐字一致。
+    /// 两个登记口（[`Self::import_binding`] 的裸键 / [`Self::register_qualified_call_facts`]
+    /// 的限定键）共用本构造器，保证两面的条目同构——判定函数对两侧零感知。
+    fn import_poly(
+        export: &Export,
+        ty: MonoType,
+    ) -> PolyType {
+        if export.const_binders.is_empty() {
+            PolyType::mono(ty)
+        } else {
+            PolyType::new_with_const(Vec::new(), export.const_binders.clone(), ty)
+        }
+    }
+
     fn import_binding(
         &mut self,
         binding_name: &str,
@@ -898,11 +927,7 @@ impl StatementChecker {
         // 两个事实在导入面就位后，同一段判定自然成立。
         // 键按**首登记为准**（`or_insert`，与函数面 `collect_function_signature`
         // 同口径）；E5006/E5008 已拦同名冲突，不存在跨导入争键。
-        let poly = if export.const_binders.is_empty() {
-            PolyType::mono(ty)
-        } else {
-            PolyType::new_with_const(Vec::new(), export.const_binders.clone(), ty)
-        };
+        let poly = Self::import_poly(export, ty);
         // 标记为导入：导入名不是本文件的绑定，不参与 spec §4.3 的
         // 「沿作用域链查找」（否则 `ok = ...` 撞 `std.result.ok` 会误报 E2010）。
         // definition_span = use 行该项的名源位置：定义事件与引用 resolves_to
@@ -925,6 +950,67 @@ impl StatementChecker {
         if let (Some(file), Some(def_span)) = (&module.definition_file, export.definition_span) {
             self.import_def_locations
                 .insert(definition_span, (file.display().to_string(), def_span));
+        }
+    }
+
+    /// E1113（6.9.2-B / issue #558）：整体导入的**限定调用键**事实登记。
+    ///
+    /// 限定调用 `lib.f(y)(42)` 的被调名由判定入口的 `callee_generic_name`
+    /// （`inference/expressions/call/instantiation.rs`）定为 `{module_key}.{f}`
+    /// ——`module_key` 取 use 路径（与 merged-IR 同源，`DefPath::project`
+    /// 唯一拼接），**与本地别名无关**（`use lib` 与 `use lib as l` 产生同一个
+    /// 键 `lib.f`）。判定按这个键查值环境与槽位表，而 #539 的登记键是显式
+    /// 项导入的裸名（`use lib.{f}` → `f`）——限定形态下值条目与槽位条目双双
+    /// 缺项，判定在入口即 `NotTarget`，静默放行（应报未报，A 类）。
+    ///
+    /// 本帮助函数在**每个 module_namespaces 登记点**（`use path` / `use path
+    /// as alias` / `use path.{sub}` 命名空间项，与该表的既有插入点一一对应）
+    /// 把该模块携带 q=0 事实的函数导出按限定键**同构**登记，判定函数零改动
+    /// （#539 先例延续）：
+    /// - 值条目：`add_imported_var`，与 [`Self::import_binding`] 同一登记口；
+    ///   键带点，任何裸名查询（引用解析 / E2010 / 冲突判定）都不可达，唯一
+    ///   消费者是判定的限定名查询；
+    /// - 槽位条目：`declared_call_site_params`，首登记为准（import_binding
+    ///   同口径）；`const_params` 留空，q=0 名以 [`Export::call_site_params`]
+    ///   为登记口。
+    ///
+    /// 登记范围 = `const_binders` 非空的导出：const_names 为空的被调在判定里
+    /// 本就是 `NotTarget`（q=0 空表早退），登记它们不产生任何新判定。类型取
+    /// 导出自身携带的 [`Export::mono_type`]（已登记形态直读）：q=0 事实只可能
+    /// 来自 yx 源导出面（native 与测试桩恒为空表，见 `Export::const_binders`
+    /// 文档），该面 `mono_type` 恒为 `Some`——不经 `export_type`，避免给
+    /// `generic_fn_type_params` 引入本修复面之外的键。span 传 dummy：限定键
+    /// 不是用户可见绑定（不产生定义事件；导入项名的事件仍由 import_binding
+    /// 按名源 span 登记不变）。
+    fn register_qualified_call_facts(
+        &mut self,
+        module_key: &str,
+        module: &ModuleInfo,
+    ) {
+        for export in module.exports.values() {
+            if export.const_binders.is_empty() {
+                continue;
+            }
+            let qualified_key =
+                crate::frontend::core::types::identity::DefPath::item(module_key, &export.name)
+                    .project();
+            let ty = export
+                .mono_type
+                .clone()
+                .unwrap_or_else(|| self.default_callable_type());
+            self.scope.add_imported_var(
+                qualified_key.clone(),
+                Self::import_poly(export, ty),
+                crate::util::span::Span::dummy(),
+            );
+            if !export.call_site_params.is_empty() {
+                self.declared_call_site_params
+                    .entry(qualified_key)
+                    .or_insert(crate::frontend::core::sema::checker::CallSiteSlots {
+                        names: export.call_site_params.clone(),
+                        const_params: Vec::new(),
+                    });
+            }
         }
     }
 
@@ -984,6 +1070,9 @@ impl StatementChecker {
                 // use 路径作 DiscoveredFile.module_key，ir_gen 的限定名前缀同源）
                 self.module_namespaces
                     .insert(module_alias.to_string(), path.to_string());
+                // E1113（#558）：限定调用的值/槽位事实按限定键同构登记（判定
+                // 按 `{module_key}.{f}` 查表——键与别名无关，见帮助函数文档）
+                self.register_qualified_call_facts(path, &module);
                 // #321 W1003：登记导入本地名与导出成员监视
                 self.note_body_import_members(module_alias, &module, path_span);
                 let module_ty = self.module_as_struct_type(&module, module_alias);
@@ -1011,6 +1100,10 @@ impl StatementChecker {
                         module_alias.span,
                     );
                 }
+                // E1113（#558）：限定调用键与别名无关（`use lib as l` 的调用
+                // `l.f(...)` 仍按 `{path}.{f}` 查表）——整个 use 语句登记一次，
+                // 多别名不重复
+                self.register_qualified_call_facts(path, &module);
             }
             // use path.{a, b} / use path.{a as x}（#245：仅内联别名）
             (Some(item_names), _) => {
@@ -1041,6 +1134,11 @@ impl StatementChecker {
                     if matches!(export.kind, ExportKind::SubModule) {
                         self.module_namespaces
                             .insert(local_name.to_string(), export.full_path.clone());
+                        // E1113（#558）：子模块命名空间头的限定调用键同构登记——
+                        // registry 直查与 export_type 的 SubModule 臂同一取模判据
+                        if let Some(sub) = self.module_registry.get(&export.full_path).cloned() {
+                            self.register_qualified_call_facts(&export.full_path, &sub);
+                        }
                     }
                     // #321 W1003：登记导入本地名（内联别名优先）
                     self.note_body_import(local_name, path_span);
@@ -3710,6 +3808,11 @@ impl StatementChecker {
                     self.note_import_use(name);
                     // 直接返回 scope 中的类型
                     Ok(poly.body)
+                } else if let Some(units) = self.ambiguous_std_short_names.get(name.as_str()) {
+                    // 裸名歧义的标准库短名（issue #577）：与 infer_expr 的 Var 臂
+                    // 同一判定——两个遍历器共用同一构造（E1116 单源），防止一臂
+                    // 拦一臂漏。顶层语句 RHS 走本臂。
+                    Err(Box::new(ambiguous_std_export_diag(name, units, *span)))
                 } else {
                     Err(Box::new(
                         ErrorCodeDefinition::unknown_variable(name)
@@ -4033,6 +4136,21 @@ impl StatementChecker {
             }
         }
     }
+}
+
+/// E1116 诊断的**单一构造实现**（issue #577）：两个 Var 臂
+/// （`StatementChecker::check_expr`——顶层语句 RHS，与
+/// `ExpressionInferrer::infer_expr`——函数体/调用 func 位）共用，
+/// 判定条件各自取本 walker 的歧义表，构造与文案单源（#509 的
+/// E1002 接受集文共享先例同款——同一行为不得两臂各写一份）。
+pub(super) fn ambiguous_std_export_diag(
+    name: &str,
+    units: &[String],
+    span: crate::util::span::Span,
+) -> Diagnostic {
+    crate::util::diagnostic::ErrorCodeDefinition::ambiguous_std_export(name, &units.join(", "))
+        .at(span)
+        .build()
 }
 
 /// #286: 检查 MonoType 是否含未解析的泛型参数（TypeRef/TypeVar）。

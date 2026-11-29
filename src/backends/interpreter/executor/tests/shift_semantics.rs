@@ -39,7 +39,6 @@ fn make_shift_function(op: BinaryOp) -> BytecodeFunction {
             BytecodeInstr::ReturnValue { value: Reg(2) },
         ],
         labels: HashMap::new(),
-        exception_handlers: vec![],
         debug_map: HashMap::new(),
     }
 }
