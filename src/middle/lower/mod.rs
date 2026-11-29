@@ -107,6 +107,21 @@ pub struct AstToIrGenerator {
     /// 局部变量类型追踪（用于错误消息中显示实际类型）
     pub(super) local_var_types: HashMap<String, String>,
 
+    /// 局部 lambda 绑定物化后的**函数值类型**（绑定名 → `Fn { params, return_type }`，#599）。
+    ///
+    /// 未注解的局部 lambda 绑定 `f = (x: Int) => x + 1` 是函数值绑定：名字的
+    /// 静态类型是 `Fn{形参, 返回位}`。lower 仍把 lambda 体提升成具名函数（递归
+    /// 与 VM 静态调用形态不变），同时把函数值物化进该绑定的局部槽（`MakeClosure`）
+    /// ——调用点因此按函数值间接调用（`CallDyn`）。本表是该值的类型事实，形参与
+    /// 返回位都取自被提升函数自身（`FunctionIR.params/return_type`），不是第二次推断。
+    ///
+    /// 消费点在 `expr_value_type` 的 `Var` 臂：sema 的 `local_var_types` 按名键控，
+    /// 未注解 lambda 的返回位停在类型变量上（值表不写未收敛类型），命中本表即取这里
+    /// 的具体 `Fn`——`CallDyn` 的被调值必须是函数值类型（AOT 逐项核对形参与返回位）。
+    /// 与 sema 的局部类型表一样以名字为键：同名局部跨函数会互相覆盖，属 #601 的
+    /// 同一类缺口，不在本条判据内。
+    pub(super) local_fn_value_types: HashMap<String, MonoType>,
+
     /// FFI 库绑定
     pub(super) ffi_libs: Vec<crate::middle::ir::ir::FfiLibBinding>,
     /// FFI 绑定 — 不透明类型或外部函数
@@ -386,6 +401,7 @@ impl AstToIrGenerator {
             next_temp: 0,
             temp_high_water: 0,
             local_var_types: HashMap::new(),
+            local_fn_value_types: HashMap::new(),
             ffi_libs: Vec::new(),
             ffi_bindings: Vec::new(),
             next_lib_id: 0,

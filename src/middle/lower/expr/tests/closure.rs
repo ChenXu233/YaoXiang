@@ -444,3 +444,42 @@ fn test_closure_capture_early_error_does_not_leak() {
         "错误后的 n 必须仍按普通局部槽 {local} 读取：{instructions:?}"
     );
 }
+
+/// 未注解局部 lambda 绑定：调用从按名 `Call` 改走 `CallDyn`（#599）后，
+/// 两个执行模式都必须给出同样的成功结果。
+///
+/// 门依据（coding-rules 第七部分）：**病史门**——AOT 批次 5.1 的实测红态即
+/// `f = (x: Int) => x + 1; f(2)` 被提升成 `Void` 返回且调用是按名 `Call`。
+/// **条款门**：RFC-010a 规则①（函数体的值 = 尾表达式）。
+#[test]
+fn test_local_lambda_binding_calls_match_across_runtime_modes() {
+    // Arrange — 直接调用 / 作实参 / 嵌套调用三种形态同源同一份函数值。
+    let source = r#"use std.assert
+apply: (h: (x: Int) -> Int, x: Int) -> Int = h(x)
+main: () -> Void = {
+    f = (x: Int) => x + 1
+    g = (x: Int) => x * 2
+    assert.assert(f(2) == 3, "local lambda call")
+    assert.assert(apply(f, 4) == 5, "local lambda value as argument")
+    assert.assert(f(g(3)) == 7, "nested local lambda calls")
+}
+main()
+"#;
+
+    // Act
+    let outcomes: Vec<_> = [
+        crate::backends::runtime::RuntimeMode::Embedded,
+        crate::backends::runtime::RuntimeMode::Standard,
+    ]
+    .into_iter()
+    .map(|mode| (mode, run_source_with_mode(source, mode)))
+    .collect();
+
+    // Assert — 函数值物化不给 VM 引入行为差异：两种模式都必须跑通断言。
+    for (mode, outcome) in outcomes {
+        assert!(
+            outcome.is_ok(),
+            "{mode:?} 的局部 lambda 绑定调用必须成功（返回位 Int + CallDyn）：{outcome:?}"
+        );
+    }
+}

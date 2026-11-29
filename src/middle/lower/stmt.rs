@@ -1020,7 +1020,23 @@ impl AstToIrGenerator {
                         }
                     };
                     match func_result {
-                        Ok(Some(func_ir)) => {
+                        Ok(Some(mut func_ir)) => {
+                            // #599：**未注解的局部 lambda 绑定是函数值绑定**——
+                            // `f = (x: Int) => x + 1` 的名字类型是 `Fn{形参, 返回位}`，
+                            // 调用点按函数值间接调用。提升照旧（函数体 / 递归 /
+                            // VM 静态调用形态不变），返回位与函数值由物化点补齐
+                            //（见 `expr/closure.rs` 的 `materialize_local_lambda_binding`）；
+                            // 带注解的绑定由注解给出返回位，保持静态 `Call` 契约。
+                            if type_annotation.is_none()
+                                && matches!(value.as_deref(), Some(Expr::Lambda { .. }))
+                            {
+                                self.materialize_local_lambda_binding(
+                                    &name,
+                                    &mut func_ir,
+                                    instructions,
+                                    *span,
+                                );
+                            }
                             self.nested_functions.push(func_ir);
                         }
                         Ok(None) => {}

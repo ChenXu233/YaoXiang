@@ -384,6 +384,27 @@ impl AstToIrGenerator {
         )
     }
 
+    /// sema 侧该名字的局部类型是否**已收敛**（不含推断变量）。
+    ///
+    /// 来源与 [`Self::expr_value_type`] 的 `Var` 臂同序：`local_var_types` →
+    /// `bindings`。未收敛的类型不进值表（显式未知）；局部 lambda 绑定的函数值
+    /// 类型另有 lowering 自己的物化事实（#599，`local_fn_value_types`）。
+    fn sema_local_type_is_concrete(
+        &self,
+        name: &str,
+    ) -> bool {
+        if let Some(ty) = self
+            .type_result
+            .as_ref()
+            .and_then(|tr| tr.local_var_types.get(name))
+        {
+            return !crate::frontend::core::types::substitute::contains_type_vars(ty);
+        }
+        self.lookup_var_type(name)
+            .map(|poly| !crate::frontend::core::types::substitute::contains_type_vars(&poly.body))
+            .unwrap_or(false)
+    }
+
     fn lookup_var_type(
         &self,
         name: &str,
@@ -420,6 +441,15 @@ impl AstToIrGenerator {
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
+                // #599：局部 lambda 绑定物化后的函数值类型优先于**未收敛**的 sema
+                // 局部类型（sema 的局部类型表按名键控，未注解 lambda 的返回位停在
+                // 类型变量上；值表不写未收敛类型）。sema 一旦收敛即权威，本表让位。
+                match self.local_fn_value_types.get(name) {
+                    Some(ty) if !self.sema_local_type_is_concrete(name) => {
+                        return Some(ty.clone());
+                    }
+                    _ => {}
+                }
                 if let Some(mono_type) = self
                     .type_result
                     .as_ref()
