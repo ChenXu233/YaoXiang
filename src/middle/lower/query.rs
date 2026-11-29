@@ -512,14 +512,12 @@ impl AstToIrGenerator {
                 let ast::Expr::Var(name, _) = func.as_ref() else {
                     return None;
                 };
-                if self
-                    .nominal_for_written(name)
-                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
-                {
-                    return Some(MonoType::TypeRef(
-                        Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
-                            .expect("type name must be bare and non-empty"),
-                    ));
+                // 构造器结果类型同样是**写名 → 身份**：经同一入口取键后原样返回，
+                // 不再按写名自造平路径（多文件下平坦名与表的身份键不同源）。
+                if let Some(identity) = self.nominal_for_written(name) {
+                    if self.struct_definitions.contains_key(&identity) {
+                        return Some(MonoType::TypeRef(identity));
+                    }
                 }
                 match self.lookup_var_type(name).map(|poly| &poly.body) {
                     Some(MonoType::Fn { return_type, .. }) => Some((**return_type).clone()),
@@ -669,15 +667,15 @@ impl AstToIrGenerator {
                         return Some(identity.clone());
                     }
                 }
+                // IR 侧追踪到的是**显示名**（字符串，与写名同域）：经同一入口取
+                // 身份（有正向条目 ⇒ 该身份；无 ⇒ 平坦名），不在这里自行 flat 绕过索引。
                 let type_name = self.local_var_types.get(name)?;
-                Nominal::flat(Self::strip_ref_prefix(type_name))
+                self.nominal_for_written(Self::strip_ref_prefix(type_name))
             }
-            // 构造调用：当前树没有「调用点结果类型」表，按**写名**反查身份
-            // （本单元本地键唯一；单文件平坦名回退平路径）。
+            // 构造调用：当前树没有「调用点结果类型」表，按**写名**经唯一边界
+            // 实现取身份（有正向条目 ⇒ 该身份；无条目 ⇒ 平坦名）。
             ast::Expr::Call { func, .. } => match func.as_ref() {
-                ast::Expr::Var(name, _) => self
-                    .identity_for_written(name)
-                    .or_else(|| Nominal::flat(name)),
+                ast::Expr::Var(name, _) => self.nominal_for_written(name),
                 _ => None,
             },
             _ => None,
