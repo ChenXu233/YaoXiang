@@ -944,9 +944,9 @@ impl StatementChecker {
         );
         // #303：循环变量类型同步进 function_local_vars——块作用域 exit 即销毁，
         // 活不到函数退出时的统一保存，lower 的 get_expr_mono_type(Var) 会查不到。
-        // 同名嵌套循环内层覆盖外层（与块作用域遮蔽语义一致）。
+        // 键带定义位置（#601）：同名嵌套循环各是各的绑定，按名合并留给导出边界。
         self.function_local_vars
-            .insert(var.to_string(), PolyType::mono(elem_ty));
+            .push(((var_span, var.to_string()), PolyType::mono(elem_ty)));
 
         // #311：进入可 break/continue 的循环上下文（语句级 for 由本 walker 递归走体）
         self.loop_depth += 1;
