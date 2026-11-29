@@ -281,7 +281,7 @@ $ for rev in $(git log --format=%h -20 -- src/frontend/module/orchestrator.rs); 
 2. **不可达者已被整程序优化删除**：交付产物里 `compile_project`、`check_project`、`analyze_source_in_project`、`compile_embedded_module`、`parse_file`、`extract_module_info`、`ensure_vendor_consistency`、`check_vendor_lock_consistency`、`member_context`、`dep_import_surface`、`resolve_module_path` 全部零命中；`lsp` / `package` / `repl` 整棵与 `std::fs` 均为 0 字节——`lto = true` + `codegen-units = 1` 已按可达性裁剪。
 3. **方法**：同一 revision 以 `CARGO_PROFILE_RELEASE_STRIP=false` 重建（30,363,535 字节，多出的是 name 段），解析 name 段把每个函数体字节归到函数名；两版 code 段函数体合计 22,455,849 / 22,456,012 字节（差 163 字节、1 个函数），故归属对交付产物成立。
 4. **规模画像**（供后续体积任务取用）：`yaoxiang` 3,365,487 字节（13.9%）、`core` 2,867,696、`alloc` 510,759、`std` 487,576、`wasm-bindgen` describe 桩 107,103；`wasm-opt` 未启用（`wasm/Cargo.toml` 的 `[package.metadata.wasm-pack.profile.release] wasm-opt = false`）。24 MB 里 project-mode 不足半个百分点，体积问题不在这条子树上。
-5. **仍未核实（唯一残留项）**：仓库外消费者——根 crate 未设 `publish = false`，第三方把主 crate 编到 `wasm32-unknown-unknown` 并调用 project-mode API 时，拿到的是一批静默降级的桩（`ensure_vendor_consistency` 返回 `Ok(None)`、`discover_with_used` 的锁版本为空）。这是「静默降级 vs 编译错误」的唯一现实差异面，也是门控在体积之外仅剩的理由。
+5. **仍未核实（唯一残留项）**：仓库外消费者——根 crate 未设 `publish = false`，第三方把主 crate 编到 `wasm32-unknown-unknown` 并调用 project-mode API 时，拿到的是一批静默降级的桩（`ensure_vendor_consistency` 返回 `Ok(None)`、`discover_with_used` 的锁版本为空）。这是「静默降级 vs 编译错误」的唯一现实差异面，也是门控在体积之外仅剩的理由；该面没有已知消费者，故保留现状、不门控（2026-11-30 结案）。
 6. **native 侧「承重」＝ 静态调用链 + 阶段表**：本判定不产生代码改动，因此没有门控后的端到端验证需求。
 
 #### 七、附：仓库级计数复核（同一 revision）
@@ -362,7 +362,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | **产不出值的 opcode / 指令** | **补构造点或删 opcode** | B8（`TailCall`）、B9（`Switch`，opcode 往返测试已以 `WHITELIST=["SWITCH"]` 显式登记）。B10 已按 D33 修复完成（2026-11-14：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息），移出本待办。剩余项三选一，不能维持现状；D32/D33/D34 已裁决，随 `.42` 升版一并处理 |
 | **数据丢失缺陷** | ~~独立 issue~~ **P7 批 e（D52）** | E 节两处真丢失 + 一处误报（`exception_handlers` 为死字段，**已删除（6753bbe，P10 S6.1）**） |
 | **无模块身份但有效** | **改造不删除** | F1（`semantic_tokens.rs`）改 `include!` → 真 `mod`（见 `02`） |
-| **需要决策的** | **列为开放问题** | F2 的 wasm32 清理已登记为 [09](09-execution-wbs.md) §P10 **S7**（wasm32 门控 project-mode 子树，2026-10-18 用户裁决 B；含三条未核实原样保留）；层序修正会暴露新诊断 |
+| **需要决策的** | **列为开放问题** | F2 的 wasm32 清理登记为 [09](09-execution-wbs.md) §P10 **S7**（wasm32 门控 project-mode 子树，2026-10-18 用户裁决 B），2026-11-30 量测结案为**不实施**（收益上限 0.42%，不抵 31 处调用点加 cfg 的代价；三条未核实已补齐，见「F2 判定」§六）；层序修正会暴露新诊断 |
 
 ### 未采纳的方向
 
