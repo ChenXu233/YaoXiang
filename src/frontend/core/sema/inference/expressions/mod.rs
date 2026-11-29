@@ -18,6 +18,7 @@
 mod call;
 mod context;
 mod expr;
+mod r#match;
 
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::sema::import_face::ImportFace;
