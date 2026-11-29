@@ -75,7 +75,9 @@ pub use crate::frontend::core::types::eval::evaluator::*;
 pub use checker::*;
 pub use environment::*;
 pub use inference::*;
-pub use probe::{is_builtin_predicate_name, is_constraint_name, SemanticProbe};
+pub use probe::{
+    is_builtin_predicate_name, is_constraint_name, is_trait_bound_name, SemanticProbe,
+};
 pub use signature::*;
 pub use types::*;
 

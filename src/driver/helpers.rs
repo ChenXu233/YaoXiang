@@ -1254,9 +1254,12 @@ pub(in crate::driver) fn declared_type_param_names<'a>(
 ) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     for (ast, result) in units {
+        // 约束名判据单点在 sema：本层只提供 trait 表查询（RFC-011b 的运算符接口
+        // 表不在此直接摸，见 sema::is_trait_bound_name）。
         let is_trait = |name: &str| {
-            result.trait_table.has_trait(name)
-                || crate::frontend::core::sema::is_constraint_name(name)
+            crate::frontend::core::sema::is_trait_bound_name(name, |x| {
+                result.trait_table.has_trait(x)
+            })
         };
         for stmt in &ast.items {
             if let StmtKind::Assign {

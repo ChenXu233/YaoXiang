@@ -740,10 +740,7 @@ impl TypeChecker {
                             .unwrap_or_default();
                         let generic_params = crate::ast::classify_generic_params(
                             &params,
-                            &|n| {
-                                self.env.has_trait(n)
-                                    || super::operator_interfaces::spec(n).is_some()
-                            },
+                            &|n| super::probe::is_trait_bound_name(n, |x| self.env.has_trait(x)),
                             &super::probe::SemanticProbe,
                         );
                         // Const 候选过 RFC-011 §4.1 两步判定的第二步（精筛）：
@@ -1919,9 +1916,7 @@ impl TypeChecker {
                     &signature,
                     // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
                     // 约束求解在实例化点查接口实现登记表
-                    &|name| {
-                        self.env.has_trait(name) || super::operator_interfaces::spec(name).is_some()
-                    },
+                    &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
                     // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
                     &super::probe::SemanticProbe,
                 );
@@ -3714,7 +3709,7 @@ impl TypeChecker {
             &signature,
             // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
             // 约束求解在实例化点查接口实现登记表
-            &|name| self.env.has_trait(name) || super::operator_interfaces::spec(name).is_some(),
+            &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
             // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
             &super::probe::SemanticProbe,
         );

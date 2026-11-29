@@ -743,8 +743,9 @@ impl StatementChecker {
         let generic_params = classify_generic_params(
             &signature,
             &|name| {
-                self.trait_table.has_trait(name)
-                    || crate::frontend::core::sema::operator_interfaces::spec(name).is_some()
+                crate::frontend::core::sema::is_trait_bound_name(name, |x| {
+                    self.trait_table.has_trait(x)
+                })
             },
             // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
             &crate::frontend::core::sema::probe::SemanticProbe,
