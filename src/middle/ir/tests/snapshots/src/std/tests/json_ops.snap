@@ -286,8 +286,8 @@ module
     Load v38 <- %3
     Call v37 <- string("std.result.unwrap") [v38] (def=d4)
     Drop v38
-    Drop v37
     Call %4 <- string("std.json.stringify") [v37] (def=d6)
+    Drop v37
     Drop %3
     Load v41 <- %4
     Load v42 <- %1
@@ -844,8 +844,8 @@ module
     Load v6 <- %0
     Call v5 <- string("std.result.unwrap") [v6] (def=d4)
     Drop v6
-    Drop v5
     Call %1 <- string("std.json.stringify") [v5] (def=d6)
+    Drop v5
     Drop %0
     Load v7 <- %1
     Call %2 <- string("std.json.parse") [v7] (def=d0)
@@ -861,8 +861,8 @@ module
     Load v13 <- %2
     Call v12 <- string("std.result.unwrap") [v13] (def=d4)
     Drop v13
-    Drop v12
     Call %3 <- string("std.json.stringify") [v12] (def=d6)
+    Drop v12
     Drop %2
     Load v16 <- %1
     Load v17 <- %3
@@ -875,8 +875,8 @@ module
     Load v20 <- %0
     Call v19 <- string("std.result.unwrap") [v20] (def=d4)
     Drop v20
-    Drop v19
     Call %4 <- string("std.json.pretty") [v19] (def=d13)
+    Drop v19
     Drop %0
     Load v23 <- %4
     Load v24 <- string("\n")

@@ -59,9 +59,9 @@ module
     Call v11 <- string("std.fs.read_file") [v13] (def=d3)
     Drop v13
     Load v12 <- string("hello")
+    Eq v10 <- v11, v12
     Drop v11
     Drop v12
-    Eq v10 <- v11, v12
     Load v14 <- string("read_file roundtrip")
     Call v9 <- string("std.assert.assert") [v10, v14] (def=d1)
     Drop v14
@@ -76,9 +76,9 @@ module
     Call v20 <- string("std.fs.read_file") [v22] (def=d3)
     Drop v22
     Load v21 <- string("hello world")
+    Eq v19 <- v20, v21
     Drop v20
     Drop v21
-    Eq v19 <- v20, v21
     Load v23 <- string("append_file roundtrip")
     Call v18 <- string("std.assert.assert") [v19, v23] (def=d1)
     Drop v23
@@ -488,9 +488,9 @@ module
     Call v10 <- string("std.fs.read_file") [v12] (def=d3)
     Drop v12
     Load v11 <- string("hello world")
+    Eq v9 <- v10, v11
     Drop v10
     Drop v11
-    Eq v9 <- v10, v11
     Load v13 <- string("copy preserves content")
     Call v8 <- string("std.assert.assert") [v9, v13] (def=d1)
     Drop v13
@@ -738,9 +738,9 @@ module
     Call v15 <- string("std.fs.read_file") [v17] (def=d3)
     Drop v17
     Load v16 <- string("scratch")
+    Eq v14 <- v15, v16
     Drop v15
     Drop v16
-    Eq v14 <- v15, v16
     Load v18 <- string("tmpfile writable")
     Call v13 <- string("std.assert.assert") [v14, v18] (def=d1)
     Drop v18
@@ -828,9 +828,9 @@ module
     Call v2 <- string("std.fs.path_basename") [v4] (def=d26)
     Drop v4
     Load v3 <- string("file.txt")
+    Eq v1 <- v2, v3
     Drop v2
     Drop v3
-    Eq v1 <- v2, v3
     Load v5 <- string("path_basename")
     Call v0 <- string("std.assert.assert") [v1, v5] (def=d1)
     Drop v5
@@ -838,9 +838,9 @@ module
     Call v8 <- string("std.fs.path_basename") [v10] (def=d26)
     Drop v10
     Load v9 <- string("")
+    Eq v7 <- v8, v9
     Drop v8
     Drop v9
-    Eq v7 <- v8, v9
     Load v11 <- string("path_basename no component")
     Call v6 <- string("std.assert.assert") [v7, v11] (def=d1)
     Drop v11
@@ -848,9 +848,9 @@ module
     Call v14 <- string("std.fs.path_dirname") [v16] (def=d27)
     Drop v16
     Load v15 <- string("dir")
+    Eq v13 <- v14, v15
     Drop v14
     Drop v15
-    Eq v13 <- v14, v15
     Load v17 <- string("path_dirname")
     Call v12 <- string("std.assert.assert") [v13, v17] (def=d1)
     Drop v17
@@ -858,9 +858,9 @@ module
     Call v20 <- string("std.fs.path_dirname") [v22] (def=d27)
     Drop v22
     Load v21 <- string("")
+    Eq v19 <- v20, v21
     Drop v20
     Drop v21
-    Eq v19 <- v20, v21
     Load v23 <- string("path_dirname bare name")
     Call v18 <- string("std.assert.assert") [v19, v23] (def=d1)
     Drop v23
@@ -868,9 +868,9 @@ module
     Call v26 <- string("std.fs.path_extension") [v28] (def=d28)
     Drop v28
     Load v27 <- string("gz")
+    Eq v25 <- v26, v27
     Drop v26
     Drop v27
-    Eq v25 <- v26, v27
     Load v29 <- string("path_extension last")
     Call v24 <- string("std.assert.assert") [v25, v29] (def=d1)
     Drop v29
@@ -878,9 +878,9 @@ module
     Call v32 <- string("std.fs.path_extension") [v34] (def=d28)
     Drop v34
     Load v33 <- string("")
+    Eq v31 <- v32, v33
     Drop v32
     Drop v33
-    Eq v31 <- v32, v33
     Load v35 <- string("path_extension none")
     Call v30 <- string("std.assert.assert") [v31, v35] (def=d1)
     Drop v35

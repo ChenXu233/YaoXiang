@@ -255,8 +255,8 @@ module
     Call v53 <- string("mk") [] (def=d0)
     Call v52 <- string("std.list.reverse") [v53] (def=d9)
     Drop v53
-    Drop v52
     Call v50 <- string("std.list.first") [v52] (def=d4)
+    Drop v52
     Load v51 <- int(4)
     Eq v49 <- v50, v51
     Load v54 <- string("reverse first == 4")
@@ -266,9 +266,9 @@ module
     Call v61 <- string("mk") [] (def=d0)
     Call v59 <- string("std.list.concat") [v60, v61] (def=d10)
     Drop v60
-    Drop v59
     Drop v61
     Call v57 <- string("std.list.len") [v59] (def=d1)
+    Drop v59
     Load v58 <- int(8)
     Eq v56 <- v57, v58
     Load v62 <- string("concat len == 8")
@@ -279,9 +279,9 @@ module
     Call v67 <- string("std.list.map") [v68, v69] (def=d12)
     Drop v68
     Drop v69
-    Drop v67
     Load v70 <- int(0)
     Call v65 <- string("std.list.get") [v67, v70] (def=d3)
+    Drop v67
     Load v66 <- int(2)
     Eq v64 <- v65, v66
     Load v71 <- string("map [0] == 2")
@@ -291,9 +291,9 @@ module
     MakeClosure v78 <- closure_1 env=[] (def=d13)
     Call v76 <- string("std.list.filter") [v77, v78] (def=d14)
     Drop v77
-    Drop v76
     Drop v78
     Call v74 <- string("std.list.len") [v76] (def=d1)
+    Drop v76
     Load v75 <- int(2)
     Eq v73 <- v74, v75
     Load v79 <- string("filter evens len == 2")
@@ -314,8 +314,8 @@ module
     Load v94 <- int(3)
     Call v92 <- string("std.list.push") [v93, v94] (def=d17)
     Drop v93
-    Drop v92
     Call v90 <- string("std.list.len") [v92] (def=d1)
+    Drop v92
     Load v91 <- int(5)
     Eq v89 <- v90, v91
     Load v95 <- string("push returns new len 5")
@@ -325,8 +325,8 @@ module
     Load v102 <- int(0)
     Call v100 <- string("std.list.prepend") [v101, v102] (def=d18)
     Drop v101
-    Drop v100
     Call v98 <- string("std.list.len") [v100] (def=d1)
+    Drop v100
     Load v99 <- int(5)
     Eq v97 <- v98, v99
     Load v103 <- string("prepend returns new len 5")
@@ -336,8 +336,8 @@ module
     Load v110 <- int(0)
     Call v108 <- string("std.list.remove_at") [v109, v110] (def=d19)
     Drop v109
-    Drop v108
     Call v106 <- string("std.list.len") [v108] (def=d1)
+    Drop v108
     Load v107 <- int(3)
     Eq v105 <- v106, v107
     Load v111 <- string("remove_at drops one")
@@ -348,8 +348,8 @@ module
     Load v119 <- int(9)
     Call v116 <- string("std.list.set") [v117, v118, v119] (def=d20)
     Drop v117
-    Drop v116
     Call v114 <- string("std.list.len") [v116] (def=d1)
+    Drop v116
     Load v115 <- int(4)
     Eq v113 <- v114, v115
     Load v120 <- string("set keeps len")
@@ -360,8 +360,8 @@ module
     Load v128 <- int(9)
     Call v125 <- string("std.list.set") [v126, v127, v128] (def=d20)
     Drop v126
-    Drop v125
     Call v123 <- string("std.list.first") [v125] (def=d4)
+    Drop v125
     Load v124 <- int(9)
     Eq v122 <- v123, v124
     Load v129 <- string("set writes slot")
@@ -378,8 +378,8 @@ module
     Load v142 <- int(2)
     Call v139 <- string("std.list.slice") [v140, v141, v142] (def=d22)
     Drop v140
-    Drop v139
     Call v137 <- string("std.list.len") [v139] (def=d1)
+    Drop v139
     Load v138 <- int(2)
     Eq v136 <- v137, v138
     Load v143 <- string("slice len == 2")
@@ -388,8 +388,8 @@ module
     Call v149 <- string("mk") [] (def=d0)
     Call v148 <- string("std.list.pop") [v149] (def=d23)
     Drop v149
-    Drop v148
     Call v146 <- string("std.list.len") [v148] (def=d1)
+    Drop v148
     Load v147 <- int(3)
     Eq v145 <- v146, v147
     Load v150 <- string("pop drops last")

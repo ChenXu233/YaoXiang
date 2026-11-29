@@ -197,14 +197,14 @@ module
     NewRange v36 <- v37, v38, v39
     Call v35 <- string("std.range.iter") [v36] (def=d0)
     Drop v36
-    Drop v35
     Call %5 <- string("std.result.unwrap") [v35] (def=d6)
+    Drop v35
     Load v44 <- %5
     Call v42 <- string("std.range.next") [v44] (def=d1)
     Drop v44
     Load v43 <- int(1)
-    Drop v42
     Eq v41 <- v42, v43
+    Drop v42
     Load v45 <- string("unwrap 后迭代器可用")
     Call v40 <- string("std.assert.assert") [v41, v45] (def=d5)
     Drop v45

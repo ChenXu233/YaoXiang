@@ -73,7 +73,10 @@ impl AstToIrGenerator {
             }
         }
 
-        // 3. 从后往前插，下标不漂移；同一使用点的多个值按 id 升序（确定性）
+        // 3. 按使用点下标升序排，再从后往前插，下标不漂移；
+        //    不能省略排序：drops_at 是按 ValueId 顺序构建的，last-use 下标不保证单调，
+        //    直接 rev 会让先插入的 Drop 顶到后定义的值之前（use-before-def）。
+        drops_at.sort_unstable_by_key(|(idx, _)| *idx);
         for (idx, mut ids) in drops_at.into_iter().rev() {
             ids.sort_unstable_by_key(|id| id.0);
             for id in ids.into_iter().rev() {

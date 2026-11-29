@@ -293,9 +293,9 @@ module
     Call v101 <- string("std.list.filter") [v102, v103] (def=d4)
     Drop v102
     Drop v103
-    Drop v101
     MakeClosure v104 <- closure_4 env=[] (def=d8)
     Call %7 <- string("std.list.map") [v101, v104] (def=d1)
+    Drop v101
     Drop v104
     Drop %6
     Load v109 <- %7

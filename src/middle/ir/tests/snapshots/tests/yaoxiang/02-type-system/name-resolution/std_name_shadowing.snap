@@ -76,8 +76,8 @@ module
     Load v14 <- %1
     Move v13 <- v14
     Drop v14
-    Drop v13
     Call v11 <- string("e_n") [v13] (def=d4)
+    Drop v13
     Load v12 <- int(1)
     Eq v10 <- v11, v12
     Load v15 <- string("user generic type wins over std constant")

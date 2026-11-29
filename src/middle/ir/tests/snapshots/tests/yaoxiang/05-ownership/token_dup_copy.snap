@@ -125,8 +125,8 @@ module
     Load v30 <- %5
     Move v29 <- v30
     Drop v30
-    Drop v29
     Call %6 <- string("copy_use") [v29] (def=d4)
+    Drop v29
     Drop %5
     Load v33 <- %6
     Load v34 <- int(6)

@@ -167,12 +167,12 @@ module
     Load v52 <- %3
     Move v51 <- v52
     Drop v52
-    Drop v51
     Call v49 <- string("second_by_ref") [v51] (def=d3)
-    Drop v49
-    Drop v50
+    Drop v51
     Load v50 <- string("two")
     Eq v48 <- v49, v50
+    Drop v49
+    Drop v50
     Load v53 <- string("tuple index on ref receiver")
     Call v47 <- string("std.assert.assert") [v48, v53] (def=d0)
     Drop v53
