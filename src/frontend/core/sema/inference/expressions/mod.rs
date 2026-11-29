@@ -17,6 +17,7 @@
 
 mod call;
 mod context;
+mod dispatch;
 mod expr;
 mod operators;
 
