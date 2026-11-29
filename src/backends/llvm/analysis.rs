@@ -568,7 +568,7 @@ fn reachable_functions(
         .init
         .iter()
         .filter_map(|instruction| match instruction {
-            Instruction::Call { func, def, .. } | Instruction::TailCall { func, def, .. } => {
+            Instruction::Call { func, def, .. } => {
                 direct_target(func, def.map(|id| id.0), definitions)
             }
             Instruction::MakeClosure { func, .. } => Some(func.clone()),
@@ -592,7 +592,7 @@ fn reachable_functions(
         };
         for instruction in function.all_instructions() {
             match instruction {
-                Instruction::Call { func, def, .. } | Instruction::TailCall { func, def, .. } => {
+                Instruction::Call { func, def, .. } => {
                     if let Some(target) = direct_target(func, def.map(|id| id.0), definitions) {
                         pending.push(target);
                     }
