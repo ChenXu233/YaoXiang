@@ -17,9 +17,10 @@
 
 mod call;
 mod context;
+mod core;
 mod dispatch;
-mod expr;
 mod operators;
+mod stmt_walk;
 
 pub(super) use operators::E1002_ARITH_EXPECTED;
 mod r#match;
