@@ -175,3 +175,72 @@ fn test_instantiate_generic_type_non_literal_arg_rejected_by_layer1() {
         result.map(|i| i.ty)
     );
 }
+
+// ---- WBS 4.9.12：SPEC §7.1 的「已声明类型名」是**名字集合**（与类型表同笔，不同域）----
+
+/// 构造名义头为给定身份的结构体类型（身份登记要求 Struct/Enum 顶层）。
+fn struct_poly(name: Nominal) -> PolyType {
+    PolyType::mono(MonoType::Struct(
+        crate::frontend::core::types::mono::StructType {
+            name,
+            fields: Vec::new(),
+            methods: std::collections::HashMap::new(),
+            interfaces: Vec::new(),
+        },
+    ))
+}
+
+/// 名字集合与类型表**同笔写入**：唯一写者 add_type 一次登记两件事实。
+#[test]
+fn test_declared_type_names_written_in_same_register_as_types() {
+    // Arrange：一个平路径类型 + 一个模块化身份类型（身份形态不同）
+    let mut env = TypeEnvironment::new();
+    let flat = struct_poly(Nominal::flat("Local").expect("平坦名合法"));
+    let module = struct_poly(Nominal::item("lib", "T").expect("lib.T 合法"));
+
+    // Act：两次登记都只经唯一写入口
+    env.add_type("Local".to_string(), flat);
+    env.add_type("TB".to_string(), module);
+
+    // Assert：两个写名都进名字集合（§7.1 问的是写出来的名字）
+    assert!(
+        env.declared_type_names.contains("Local") && env.declared_type_names.contains("TB"),
+        "add_type 必须同笔写入 §7.1 名字集合，实际：{:?}",
+        env.declared_type_names
+    );
+    assert_eq!(
+        env.declared_type_names.len(),
+        2,
+        "名字集合只能有登记的这两个写名，实际：{:?}",
+        env.declared_type_names
+    );
+}
+
+/// 名字集合留在**写名域**：模块化身份类型的条目是本地写名，不是身份投影。
+#[test]
+fn test_declared_type_names_stays_write_name_domain() {
+    // Arrange：本地写名 TB，定义身份 lib.T
+    let mut env = TypeEnvironment::new();
+    let identity = Nominal::item("lib", "T").expect("lib.T 合法");
+    let module = struct_poly(identity.clone());
+
+    // Act
+    env.add_type("TB".to_string(), module);
+
+    // Assert：名字集合有写名、没有身份投影；身份正向表回答写名→身份
+    assert!(
+        env.declared_type_names.contains("TB"),
+        "名字集合必须含本地写名 TB，实际：{:?}",
+        env.declared_type_names
+    );
+    assert!(
+        !env.declared_type_names.contains("lib.T"),
+        "名字集合不得放身份投影（它是写名域），实际：{:?}",
+        env.declared_type_names
+    );
+    assert_eq!(
+        env.type_identity_by_local_key().get("TB"),
+        Some(&identity),
+        "写名→身份仍由身份正向表回答（两件事同源不同域）"
+    );
+}

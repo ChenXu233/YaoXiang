@@ -2,7 +2,7 @@
 //!
 //! 管理类型检查过程中的所有状态信息
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::frontend::core::types::eval::const_eval::ConstFunction;
 use crate::frontend::core::types::identity::DefPath;
@@ -230,6 +230,14 @@ impl MethodOverloadCandidates {
 pub struct TypeEnvironment {
     pub vars: HashMap<String, PolyType>,
     pub types: HashMap<String, PolyType>,
+    /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间，WBS 4.9.12）。
+    ///
+    /// 这是**名字集合**，不是类型表、也不是身份索引：§7.1 问的是「写出来的这个
+    /// **名字**是否解析到已声明类型」，其消费者 @BT@classify_generic_params@BT@ 的
+    /// @BT@is_type_name@BT@ 是纯函数、只持有字符串。唯一写者是 [@BT@Self::add_type@BT@]
+    /// （与类型表同笔）；类型表的键此后改身份时，本集合仍留在写名域——两件事
+    /// 同源（同一次登记）不同域（名字 vs 身份）。
+    pub declared_type_names: HashSet<String>,
     pub solver: TypeConstraintSolver,
     pub errors: TypeErrorCollector,
     /// 导入追踪 - 模块导入信息
@@ -597,12 +605,17 @@ impl TypeEnvironment {
         &mut self.solver
     }
 
-    /// 添加类型定义
+    /// 添加类型定义（**唯一写入口**：类型表 + 身份表 + §7.1 名字集合三笔同写）。
+    ///
+    /// 三笔是同一登记的三件事实，域各不相同：类型表（键 = 写名，直到 4.9.12 表键
+    /// 归一完成）、身份正向表（写名 → 身份）、§7.1 名字集合（写名域，供纯函数
+    /// 分类器问答）。调用方只调本函数，不直接改这三张表。
     pub fn add_type(
         &mut self,
         name: String,
         poly: PolyType,
     ) {
+        self.declared_type_names.insert(name.clone());
         // 派生索引的唯一写者：从 poly 顶层 Struct/Enum 的模块化身份登记；
         // flat（单文件/内建/幻名）不入索引；重复身份首登记为准。
         let identity = match &poly.body {

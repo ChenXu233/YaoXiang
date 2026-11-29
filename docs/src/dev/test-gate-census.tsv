@@ -881,6 +881,8 @@ test_environment_duplicate_var_allowed	src/frontend/core/sema/tests/environment.
 test_environment_with_many_types	src/frontend/core/sema/tests/environment.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_instantiate_generic_type_unevaluable_constraint_is_surfaced	src/frontend/core/sema/tests/environment.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_instantiate_generic_type_non_literal_arg_rejected_by_layer1	src/frontend/core/sema/tests/environment.rs	assertx1 is_errx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_declared_type_names_written_in_same_register_as_types	src/frontend/core/sema/tests/environment.rs	assert_eqx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_declared_type_names_stays_write_name_domain	src/frontend/core/sema/tests/environment.rs	assert_eqx1 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_param_type_drives_every_syntax_form	src/frontend/core/sema/tests/fn_annotation_binding.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_declared_types_bind_positionally_when_renamed	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_named_argument_uses_declared_name	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

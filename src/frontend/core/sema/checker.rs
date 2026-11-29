@@ -933,7 +933,7 @@ impl TypeChecker {
         // 故不在注入面内——**本表不含内置名**是事实，不是遗漏（SPEC §7.1 第 2 条的
         // 字面口径；放宽的代价与未裁决点见 `const_param::used_as_const_in_annotation`）。
         // 同一集合就是 checker 三面 `is_declared_type_name` 的回答——四处同源。
-        let type_names: HashSet<String> = self.env.types.keys().cloned().collect();
+        let type_names: HashSet<String> = self.env.declared_type_names.clone();
         let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
             collect_all,
             vendor_root: self.vendor_root.clone(),
@@ -4341,12 +4341,17 @@ impl TypeChecker {
     }
 
     /// 「名字是否解析到**已声明类型**」——SPEC type-system §7.1 第 2 条的字面口径：
-    /// 已声明类型 = `env.types`（本地类型定义 + `use` 导入的类型导出）。
+    /// 已声明类型 = `env.declared_type_names`（本地类型定义 + `use` 导入的
+    /// 类型导出的**写名**；与 [`TypeEnvironment::add_type`] 同笔写入）。
     ///
     /// 这是 const 用途精筛 `is_type_name` 的**唯一注入实现**：Registry 面 / 签名面 /
     /// 构造器面三处共用本方法，函数体面注入 `StatementChecker::type_names`
-    /// （checker.rs 从同一个 `env.types` 取的键集）——四处回答同一问题，与唯一分类器
+    /// （同一 `declared_type_names` 的快照）——四处回答同一问题，与唯一分类器
     /// `classify_compile_time_value_params` 的 `ParamClassifier::is_type_name` 同源。
+    ///
+    /// 为什么读名字集合而不是类型表：§7.1 问的是**写出来的名字**，纯函数分类器只
+    /// 持有字符串；类型表的键按 WBS 4.9.12 归一为身份后，名字域的事实必须留在名字
+    /// 域（否则别名/定义名写名会在表键改身份时被一并误判）。
     ///
     /// **不是** `TypeEnvironment::resolves_type_name`：后者回答「这名字能不能当
     /// 类型标注用」（含内置名 / 编译器容器 / 接口名 / std 导出类型），是另一个问题；
@@ -4357,7 +4362,7 @@ impl TypeChecker {
         &self,
         name: &str,
     ) -> bool {
-        self.env.types.contains_key(name)
+        self.env.declared_type_names.contains(name)
     }
 
     /// 把 `Terminates` 精化的占位 base 换成**新类型变量**（RFC-027a）。

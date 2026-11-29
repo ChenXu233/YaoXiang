@@ -166,7 +166,9 @@ fn check_module_inner(
 pub fn add_builtin_types(env: &mut environment::TypeEnvironment) {
     // RFC-024: 内置资源类型
     for resource_type in &["FilePath", "HttpUrl", "DBUrl", "Console"] {
-        env.types.insert(
+        // 经唯一写入口登记：名字要进 §7.1 名字集合（平路径身份不入身份索引，
+        // 与直接写 `env.types` 的行为等价）。
+        env.add_type(
             resource_type.to_string(),
             PolyType::mono(MonoType::TypeRef(
                 Nominal::flat(AsRef::<str>::as_ref(&(resource_type)))
