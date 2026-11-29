@@ -559,7 +559,11 @@ impl AstToIrGenerator {
             ast::Pattern::Struct { name, fields } => {
                 // 非泛型结构体（struct_definitions 只收非泛型；泛型结构体
                 // 模式由 typecheck 前置拒绝——此处防御性报 unsupported）
-                let Some(decl_fields) = self.struct_definitions.get(name).cloned() else {
+                let Some(decl_fields) = self
+                    .nominal_for_written(name)
+                    .and_then(|identity| self.struct_definitions.get(&identity))
+                    .cloned()
+                else {
                     return Err(unsupported(name));
                 };
                 for (fname, _fmut, fpat) in fields {

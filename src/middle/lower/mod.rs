@@ -91,16 +91,13 @@ pub struct AstToIrGenerator {
     pub(super) ffi_bindings: Vec<crate::middle::ir::ir::FfiBinding>,
     /// 下一个库 ID
     pub(super) next_lib_id: usize,
-    /// 结构体定义映射（写名/裸名 -> 字段列表）——构造器默认值、绑定重排、
-    /// AST 模式名等「只有写名」的查询用它。
-    pub(super) struct_definitions: HashMap<String, Vec<crate::ast::StructField>>,
-    /// 结构体定义的**身份视图**（派生缓存）：Nominal → 字段列表。
+    /// 结构体定义映射：**类型身份 → 字段列表**（WBS 4.9.12 表键归一）。
     ///
-    /// 与 [Self::struct_definitions] 同笔写入（唯一写入口
-    /// [Self::register_struct_definition]），内容逐字段相同、键多一层身份——
-    /// 不是第二权威。类型身份已知的查询（字段索引）走这张表，同一编译集里的
-    /// 同名类型（a.T / b.T）因此不再落到同一条目上（D64）。
-    pub(super) struct_definitions_by_identity:
+    /// 同一编译集里的同名类型（a.T / b.T）各占一条；平路径形态（单文件单元
+    /// 声明、内建、幻名）的键是 `Nominal::flat(名)`。唯一写入口
+    /// [Self::register_struct_definition]；写名只经 [Self::nominal_for_written]
+    /// 这一个边界函数变成身份（lower 内部不再有第二套写名解析）。
+    pub(super) struct_definitions:
         HashMap<crate::frontend::core::types::identity::Nominal, Vec<crate::ast::StructField>>,
     /// RFC-010 和类型的类型参数名（载荷类型替换用，见 sum_type_variants）
     pub(super) sum_type_param_names: HashMap<String, Vec<String>>,
@@ -243,6 +240,10 @@ pub struct AstToIrGenerator {
 
     /// RFC-010: 和类型变体名表（类型名 → 变体名列表，声明序）。
     /// 变体构造调用（形态检测命中）据此取变体序号。
+    ///
+    /// WBS 4.9.12 现状：本表**仍是名字键**。「键即身份」要先消除生产者侧的
+    /// 平坦/身份分歧（同一声明在 `match_scrutinee_types` 里以 `flat(名)` 到达、
+    /// 在变体表里是模块化身份）——那不是改键能解决的，见 4.9.12 报告。
     pub(super) sum_type_variants: HashMap<String, Vec<(String, Vec<MonoType>)>>,
     /// 和类型变体的**身份视图**（派生缓存）：Nominal → 变体表。
     ///
@@ -367,7 +368,6 @@ impl AstToIrGenerator {
             ffi_bindings: Vec::new(),
             next_lib_id: 0,
             struct_definitions: HashMap::new(),
-            struct_definitions_by_identity: HashMap::new(),
 
             declared_type_names: std::collections::HashSet::new(),
             declared_fn_names: std::collections::HashSet::new(),
@@ -500,9 +500,10 @@ impl AstToIrGenerator {
 
     /// 登记类型定义的结构体字段（**唯一写入口**）。
     ///
-    /// 两张视图同笔写：裸名表服务「只有写名」的查询（构造器默认值、绑定重排、
-    /// AST 模式名），身份表服务「身份已知」的查询（字段索引）——同一份字段
-    /// 内容、键多一层身份，不是第二权威（D64 §2.5 执行口径）。
+    /// 键就是类型身份（WBS 4.9.12）：同名的两个定义各占一条，平路径形态的键是
+    /// 平坦名。同一身份的重复登记覆盖同一格（不产生第二格，别名写名因此不会
+    /// 各自占一条）；「只有写名」的查询先经 [Self::nominal_for_written] 这唯一
+    /// 一处边界解析（D64 §2.5「身份不得从名字串反解」）。
     pub(super) fn register_struct_definition(
         &mut self,
         identity: Nominal,
@@ -512,12 +513,7 @@ impl AstToIrGenerator {
             !identity.bare().is_empty(),
             "结构体定义必须有非空类型名（匿名结构不进这张表）"
         );
-        // 先写身份视图（权威读者），再写裸名视图（写名兼容视图）——两笔同源，
-        // 任何新增写入都必须经本函数，绕写会让身份视图与裸名视图分叉。
-        self.struct_definitions_by_identity
-            .insert(identity.clone(), fields.clone());
-        self.struct_definitions
-            .insert(identity.bare().to_string(), fields);
+        self.struct_definitions.insert(identity, fields);
     }
 
     /// 名义头的统一取法：TypeRef/Struct/Enum/Generic 四形态 + Ref 穿透。
@@ -535,19 +531,19 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 按身份取结构体字段表（身份视图；命中的就是该定义自己的字段序）。
-    pub(super) fn struct_fields_by_identity(
+    /// 按身份取结构体字段表（命中的就是该定义自己的字段序）。
+    pub(super) fn struct_fields(
         &self,
         identity: &Nominal,
     ) -> Option<&Vec<crate::ast::StructField>> {
-        self.struct_definitions_by_identity.get(identity)
+        self.struct_definitions.get(identity)
     }
 
-    /// 写名（本地键）→ 类型身份：构造调用在「无调用点结果类型表」的树上用它取
-    /// 字段表。
+    /// 写名（本地键）→ 类型身份：**边界解析的唯一输入源**（WBS 4.9.12）。
     ///
-    /// 来源由 `TypeEnvironment::add_type` 与 `type_identity_index` **同笔写入**
-    /// （别名与定义名两个写名都有条目）；不遍历索引按 value 反查、不用写名猜模块。
+    /// 数据来自 `TypeCheckResult::type_identity_by_local_key`——typecheck 在导入面
+    /// 登记时与身份索引**同笔写入**（别名与定义名两个写名都有条目）。lower 不在
+    /// 这里之外解析写名：不遍历索引按 value 反查、不用写名猜模块。
     pub(super) fn identity_for_written(
         &self,
         written: &str,
@@ -559,8 +555,26 @@ impl AstToIrGenerator {
             .cloned()
     }
 
+    /// 写名 → 表的**键**（分析边界的唯一薄函数）。
+    ///
+    /// 有身份条目 ⇒ 该身份；无条目（平坦名/内建/幻名/泛型形参名）⇒
+    /// `Nominal::flat(写名)`——与 typecheck 侧平坦键的口径同源。查询点因此只问
+    /// 「这个写名的键是什么」，不再各自拼名字；含点写名/空名不是类型写名，返回
+    /// None（与 `Nominal::flat` 的合法性判据同一处）。
+    pub(super) fn nominal_for_written(
+        &self,
+        written: &str,
+    ) -> Option<Nominal> {
+        self.identity_for_written(written)
+            .or_else(|| Nominal::flat(written))
+    }
+
     /// 按身份取和类型变体表；平路径身份（单文件/本地键同名）才回退本地键。
     /// 带模块的身份**不得**回退裸名——那正是同名串味（D64）。
+    ///
+    /// WBS 4.9.12 现状：名字键回退仍在。把它去掉的前提是**生产者侧**不再对同一
+    /// 声明给出两种身份（`match_scrutinee_types` 的 `flat(名)` vs 变体表的模块化
+    /// 身份）——实测整模块导入的和类型夹具即此形态（4.9.12 报告有原文）。
     pub(super) fn sum_variants_for(
         &self,
         identity: &Nominal,

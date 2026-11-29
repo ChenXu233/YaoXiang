@@ -512,7 +512,10 @@ impl AstToIrGenerator {
                 let ast::Expr::Var(name, _) = func.as_ref() else {
                     return None;
                 };
-                if self.struct_definitions.contains_key(name) {
+                if self
+                    .nominal_for_written(name)
+                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                {
                     return Some(MonoType::TypeRef(
                         Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
                             .expect("type name must be bare and non-empty"),
@@ -600,7 +603,7 @@ impl AstToIrGenerator {
 
         // 1a. 身份已知：按**身份**取该定义自己的字段序（a.T / b.T 同名不串味）
         if let Some(identity) = self.get_expr_struct_identity(expr) {
-            if let Some(fields) = self.struct_fields_by_identity(&identity) {
+            if let Some(fields) = self.struct_fields(&identity) {
                 if let Some(index) = Self::field_index_in(fields, field_name) {
                     return Some(index);
                 }
@@ -609,9 +612,11 @@ impl AstToIrGenerator {
 
         // 1b. 写名/裸名视图（构造器与 AST 写名只有裸名时的既有路径）
         if let Some(type_name) = self.get_expr_struct_type_name(expr) {
-            if let Some(fields) = self.struct_definitions.get(&type_name) {
-                if let Some(index) = Self::field_index_in(fields, field_name) {
-                    return Some(index);
+            if let Some(identity) = self.nominal_for_written(&type_name) {
+                if let Some(fields) = self.struct_definitions.get(&identity) {
+                    if let Some(index) = Self::field_index_in(fields, field_name) {
+                        return Some(index);
+                    }
                 }
             }
         }
@@ -703,7 +708,10 @@ impl AstToIrGenerator {
                 if let Some(type_name) = self.local_var_types.get(name) {
                     // #266: &mut 令牌穿透——"&mut Point" 取底层 "Point"
                     let base = Self::strip_ref_prefix(type_name);
-                    if self.struct_definitions.contains_key(base) {
+                    if self
+                        .nominal_for_written(base)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                    {
                         return Some(base.to_string());
                     }
                 }
@@ -712,7 +720,10 @@ impl AstToIrGenerator {
             ast::Expr::Call { func, .. } => {
                 // 构造器调用：Point(...) -> 类型名为 "Point"
                 if let ast::Expr::Var(name, _) = func.as_ref() {
-                    if self.struct_definitions.contains_key(name) {
+                    if self
+                        .nominal_for_written(name)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                    {
                         return Some(name.clone());
                     }
                 }
@@ -918,7 +929,10 @@ impl AstToIrGenerator {
         // 构造器调用：Point(1.0, 2.0) → 类型名为 "Point"
         if let ast::Expr::Call { func, .. } = expr {
             if let ast::Expr::Var(name, _) = func.as_ref() {
-                if self.struct_definitions.contains_key(name) {
+                if self
+                    .nominal_for_written(name)
+                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                {
                     return name.clone();
                 }
             }
@@ -981,7 +995,10 @@ impl AstToIrGenerator {
             //   单态化器把 `mk` 特化成 `mk(int64)` 并**剥掉未特化的 `mk`**，
             //   所以这里必须发**特化名**，否则运行期找不到 `mk`（E6006，D6.3）。
             if let Expr::Var(name, _) = inner.as_ref() {
-                if self.struct_definitions.contains_key(name) {
+                if self
+                    .nominal_for_written(name)
+                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                {
                     return Ok(Operand::Const(ConstValue::String(name.clone())));
                 }
                 if self.lookup_local(name).is_none() {
@@ -1164,7 +1181,10 @@ impl AstToIrGenerator {
                 ..
             } => match inner.as_ref() {
                 ast::Expr::Var(name, _) => {
-                    if self.struct_definitions.contains_key(name) {
+                    if self
+                        .nominal_for_written(name)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                    {
                         return true;
                     }
                     !inner_args.is_empty()

@@ -984,7 +984,9 @@ impl AstToIrGenerator {
                     .and_then(|type_name| {
                         // 如果变量类型是约束类型且不在 constraint_var_concrete_types 中
                         // 说明具体类型无法在编译期确定，需要 vtable 调用
-                        if !self.struct_definitions.contains_key(type_name)
+                        if !self
+                            .nominal_for_written(type_name)
+                            .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
                             && !self.constraint_var_concrete_types.contains_key(name)
                         {
                             // 简单启发式：如果变量类型不是已知结构体，可能是约束类型
@@ -1073,12 +1075,10 @@ impl AstToIrGenerator {
                 if let Expr::Var(name, _) = func {
                     // 构造实参按**写名 → 身份**取字段表（当前树无调用点结果类型
                     // 表；身份由 typecheck 的派生索引反查，单文件回退裸名表）。
-                    let by_identity = self
-                        .identity_for_written(name)
-                        .and_then(|identity| self.struct_fields_by_identity(&identity).cloned());
-                    if let Some(fields) =
-                        by_identity.or_else(|| self.struct_definitions.get(name).cloned())
-                    {
+                    let fields_by_key = self
+                        .nominal_for_written(name)
+                        .and_then(|identity| self.struct_fields(&identity).cloned());
+                    if let Some(fields) = fields_by_key {
                         // 生成命名参数的 IR
                         let mut named_regs: Vec<(String, Operand)> = Vec::new();
                         for (arg_name, arg_expr) in call.named() {
@@ -1158,12 +1158,10 @@ impl AstToIrGenerator {
             if let Some(name) = struct_ctor_name {
                 // 同命名实参分支：构造器字段表按**写名 → 身份**取；「返回结构体
                 // 的普通函数」不会命中裸名表（写名不在类型索引里）。
-                let by_identity = self
-                    .identity_for_written(&name)
-                    .and_then(|identity| self.struct_fields_by_identity(&identity).cloned());
-                if let Some(fields) =
-                    by_identity.or_else(|| self.struct_definitions.get(&name).cloned())
-                {
+                let fields_by_key = self
+                    .nominal_for_written(&name)
+                    .and_then(|identity| self.struct_fields(&identity).cloned());
+                if let Some(fields) = fields_by_key {
                     // 这是一个结构体构造器调用
                     // 数据字段数才是构造参数上限；witness 字段不占槽位
                     let data_fields = Self::data_ctor_fields(&fields);
@@ -1228,9 +1226,10 @@ impl AstToIrGenerator {
                     },
                     _ => None,
                 };
-                let is_ctor = callee
-                    .as_ref()
-                    .is_some_and(|n| self.struct_definitions.contains_key(n));
+                let is_ctor = callee.as_ref().is_some_and(|n| {
+                    self.nominal_for_written(n)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                });
                 // 本模块表 → 跨模块导出携带的 `param_names`。
                 // 限定名（`list.push`）保留完整路径去查导出。
                 let qualified = match func {
