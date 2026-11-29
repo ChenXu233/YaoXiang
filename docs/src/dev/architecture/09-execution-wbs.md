@@ -634,7 +634,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 
 来源：[06](06-cleanup-inventory.md) §实施要点
 
-- [ ] **S2 删纯占位死代码**（1 个三级任务）；**2026-10-18 补登 S2.2**：零消费者 `pub` 符号清账 2 处（issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472)）
+- [x] **S2 删纯占位死代码**（1 个三级任务）✅ 8571889e0、22927b127、2a744c14e；S2.2 已完成（2fa90965d）；**2026-10-18 补登 S2.2**：零消费者 `pub` 符号清账 2 处（issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472)）
 - [ ] **S3 空头设计文档**（1 个三级任务）
 - [ ] **S4 RFC 状态修正**（1 个三级任务）
 - [x] **S5 `pub` 项降可见性**（1 个三级任务）✅ 1d0b767
@@ -652,8 +652,8 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 
 | 二级 | 三级 | 验收 |
 | --- | --- | --- |
-| S2 删纯占位死代码 | `instance.rs:416-830`（415 行）/ dispatch 链 / 死阶梯 / 旧语法探测 / `pipeline/tests`（14 行）/ `undefined/` 空目录；**E2：`lib.rs:568` / `:582` 两处 `_ => todo!()` 改有意义的降级输出** | `cargo test` 通过；`clippy -D warnings` 无新增 |
-| | S2.2 零消费者 `pub` 符号清账（发版前审计新增 2 处）：`frontend/core/typecheck/signature.rs` 的 `parse_signature_param_names`（真死，约 −3 行）· `frontend/module/orchestrator.rs` 的 `check_source_in_project`（`src/` 0 调用，但 `scripts/ci/check-fanout.py` 按 (文件,符号) 登记为锚点 ⇒ **删前先核该脚本对锚点缺失的行为**） | issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472) |
+| S2 删纯占位死代码 | **已完成**：B1 `8571889e0` 删单态化里 6 个零消费闭包类型（`FunctionInstance` / `CaptureVariable` / `GenericClosureId` / `ClosureId` / `ClosureInstance` / `ClosureSpecializationKey`，文件 906 → 546 行）；C6 `22927b127` 删 `pipeline/tests` 三个零断言占位文件（14 行，从未被编译）；E2 `2a744c14e` 把 `dump_type_detail` / `dump_const_detail` 的 `todo!()` 改为有意义的降级输出（`LibraryRef`/`ExternRef` 打印编译期身份，删 `_` 兜底后 match 穷尽）。B3 dispatch 链（`e4cc99045`）、B6 `Precedence` 枚举（`3e216b443`；`precedence_inline` 于 `0865d690d` 接线）、E1 `undefined/` 空目录均已在既有批次消除；B7 经核实是运行中的旧语法拒绝门禁，不属死代码 | `cargo test` 通过；`clippy -D warnings` 无新增 ✅ |
+| | S2.2 零消费者 `pub` 符号清账（发版前审计新增 2 处）——**已完成（2fa90965d）**：`frontend/core/typecheck/signature.rs` 的 `parse_signature_param_names`（真死，约 −3 行）· `frontend/module/orchestrator.rs` 的 `check_source_in_project`（`src/` 0 调用，但 `scripts/ci/check-fanout.py` 按 (文件,符号) 登记为锚点 ⇒ **删前先核该脚本对锚点缺失的行为**） | issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472) |
 | S3 空头设计文档 | C1+C2 删除后重写为指向 `src/frontend/module/`（约 2,670 行）；C3 改写边界表；**同步清理 `config.js:259-268`** | 文档站无 404；`check-docs-truth.py` 通过 |
 | S4 RFC 状态修正 | C4 RFC-018 移回 `draft/`（D46）；C5 RFC-028 补 `impl_status: 'not-started'`；F3 `TRACKING.md` 加「实现状态」列（D36） | `check_tracking.py` 退出码 0（**不手改 TRACKING.md**） |
 | S5 `pub` 项降可见性 | **已完成（1d0b767）**。B2 `TypeSystem`：全仓零调用，收窄即被 `dead_code` 指认，无剩余价值 ⇒ 删文件与两行 re-export；B4 `check_type_equivalence`：收窄到 `pub(crate)`，被指认后按「语义重要」保留并用 `#[allow(dead_code)]` 显式承载（`is_subtype` 原样保留） | 编译器能指出真正的死代码 ✅（两项均被 `dead_code` 指认，处置见左） |

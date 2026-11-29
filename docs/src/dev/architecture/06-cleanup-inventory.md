@@ -106,12 +106,12 @@
 
 | # | 位置 | 规模 | 证据 |
 | --- | --- | --- | --- |
-| B1 | `src/middle/passes/mono/instance.rs:416-830` | 415 行 / 6 类型 | 全仓词边界搜索，`instance.rs` 外命中全为 0（含测试）。来源：RFC-023 声明删除约 850 行，只删了一半 |
+| B1 | `src/middle/passes/mono/instance.rs:416-830` | 415 行 / 6 类型 | **已删除（8571889e0，P10 S2）**： 全仓词边界搜索，`instance.rs` 外命中全为 0（含测试）。来源：RFC-023 声明删除约 850 行，只删了一半 |
 | B2 | `src/frontend/core/sema/inference/types.rs`（迁移前 `typecheck/inference/types.rs`） | 36 行 | `TypeSystem` + **3 个**关联函数（`infer_element_type` / `make_list_type` / `is_iterable`；原记「4 个纯函数」不确）。唯一引用链是 `inference/mod.rs` 的 `pub mod types;` 与 `pub use types::TypeSystem;`（都是转手），全仓零调用点。**已删除（1d0b767，P10 S5）**，两行声明一并移除 |
-| B3 | `src/frontend/core/typecheck/layers/dispatch.rs` 整链 | — | `dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck` 零调用。RFC-027 §4.1 的运行时检查插入未接线。注意它被 `layers/mod.rs:6` 声明 |
+| B3 | `src/frontend/core/typecheck/layers/dispatch.rs` 整链 | — | **已删除（e4cc99045，早于 P10 S2）**： `dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck` 零调用。RFC-027 §4.1 的运行时检查插入未接线。注意它被 `layers/mod.rs:6` 声明 |
 | B4 | `src/frontend/core/sema/layers/equivalence.rs:391`（迁移前 `typecheck/layers/equivalence.rs:216`） | — | `check_type_equivalence` 仅测试调用。**已收窄到 `pub(crate)` 并以 `#[allow(dead_code)]` 标注「兼容入口、生产暂无调用者」（1d0b767，P10 S5）**；**同文件 `is_subtype` 必须保留**（`inference/assignment.rs:17` 生产使用） |
 | B5 | `src/frontend/core/typecheck/layers/termination.rs:959` | 策略 2 | 自述为"框架占位" |
-| B6 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行 | `Precedence` 枚举 + `PrecedenceContext`。**其唯一的外部引用者是 `pratt/tests/precedence_inline.rs`（95 行 / 6 test）——而该测试文件本身从未被编译**（`pratt/tests/mod.rs` 只声明 `led`/`nud`/`precedence`）。因此二者**必须同时删除**：单独删测试会留下 96 行死代码，单独删枚举会造成测试编译失败 |
+| B6 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行 | **已消除（`3e216b443` 删枚举；`precedence_inline` 于 `0865d690d` 接线，`pratt/tests/mod.rs` 现已声明该模块）**： `Precedence` 枚举 + `PrecedenceContext`。**其唯一的外部引用者是 `pratt/tests/precedence_inline.rs`（95 行 / 6 test）——而该测试文件本身从未被编译**（`pratt/tests/mod.rs` 只声明 `led`/`nud`/`precedence`）。因此二者**必须同时删除**：单独删测试会留下 96 行死代码，单独删枚举会造成测试编译失败 |
 | B7 | `src/frontend/core/parser/statements/declarations.rs:82`、`:120-122`、`:145-167` | 约 120 行 | `is_old_function_syntax` 在 `:719` 被调用、`skip_old_function_syntax` 在 `:725` 被调用——**它们是运行中的旧语法拒绝门禁，不是无引用死代码**。`skip_old_function_syntax`（`:120-122`）函数体只有一行注释 `// 旧语法已移除`，但**该函数被调用后不消费任何 token**——这是一个独立的行为问题（拒绝路径是否正确推进解析位置），不是死代码。**处置是随 05-frontend-paradigm.md 一并审查行为（决议 D27：随文法迁移自然删除），而非当作死代码直接删** |
 | B8 | `Instruction::TailCall`（`src/middle/core/ir.rs`） | — | **已删除（6753bbe，P10 S6.1）**。全仓只有 match、无构造点。`bytecode.rs:2156` 的"无生成点（死路径）"注释**准确**（`translator.rs:530`/`1109` 的编码分支存在但不可达） |
 | B9 | `Switch` opcode | — | **已完成（7e.1 `92b3229` 回收 opcode 值并删变体）**。`backends/common/opcode.rs` 已定义、有变体、有 `opcode()`/`size()` 臂、有解码臂，**但全仓零构造点**。解释器 `ops/control.rs:90` 有活跃实现。**已被测试显式登记为已知死路径**：`tests/bytecode.rs:1035-1040` 的 `WHITELIST: &[&str] = &["SWITCH"]`（差集非空即失败） |
@@ -129,7 +129,7 @@
 | C3 | `docs/src/dev/design/check/index.md` | 29 行 | `:14` 声称"watch 模式只重检查受影响的文件"、`:27` 声称"check 只做前两步"。实际：`check_project` 还做 vendor 一致性、项目角色判定、死代码分析、W1006；`main.rs` 的 `Check` 子命令**没有 `--watch` 标志**（已逐个核对全部 `#[arg]` 声明） |
 | C4 | `RFC-018` LLVM AOT | 1037 行设计 / **0 行代码** | `backends/mod.rs:5,16,355` + `runtime/facade.rs:139` + `diagnostic/error.rs:8` 的 AOT 命中**全是注释**。`Cargo.toml` 无 cranelift / llvm / inkwell。`:861-876` 自己留了一份全 `- [ ]` 的实现清单，但状态标 `accepted` |
 | C5 | `RFC-028` JIT | 419 行设计 / **0 行代码** | `028-jit-compiler.md:99-126` 要求 `src/backends/jit/` 6 个文件 + `middle/passes/ir_normalize.rs`，**全部不存在**。状态是 `draft`（较诚实） |
-| C6 | `src/frontend/pipeline/tests/compilation_cache.rs` + `incremental_scheduler.rs` | 各 3 行 | **物证级证据**：文件名精准对应 C1 设计中的 `ModuleCache` 与增量调度。**有人按设计建了测试骨架，发现管线里没有对应实现，就搁下了** |
+| C6 | `src/frontend/pipeline/tests/compilation_cache.rs` + `incremental_scheduler.rs` | 各 3 行 | **已删除（22927b127，P10 S2）**： **物证级证据**：文件名精准对应 C1 设计中的 `ModuleCache` 与增量调度。**有人按设计建了测试骨架，发现管线里没有对应实现，就搁下了** |
 | C7 | `docs/superpowers/specs/2026-05-29-yaoxiang-check-improvement-design.md` | — | `util/diagnostic/tests/mod.rs:4` 的 `//! §6.1: CheckSession 增量检查` 与 `mod_tests.rs:4` 的 `§4.4` / `§5.2` 引用的是这份**被 gitignore 的计划文档**（`.gitignore` 含 `superpowers/`）。这些 § 引用是**对已废弃 API 的考古层引用** |
 
 ### 跨文件分析的真实实现位置
@@ -168,8 +168,8 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 
 | # | 位置 | 处置 |
 | --- | --- | --- |
-| E1 | `undefined/temp/33-calib/` | 根级空目录树。几乎确定是某处把字符串 `"undefined"` 当路径拼接写进去了。**直接删** |
-| E2 | `src/lib.rs:568`、`:582` | `dump_type_detail` / `dump_const_detail` 各有一个 `_ => todo!()` panic 路径。`ConstValue::LibraryRef \| ExternRef` 是 FFI 相关，panic 路径可预知。应改为有意义的降级输出 |
+| E1 | `undefined/temp/33-calib/` | **已不存在（现行树无此目录）**：根级空目录树。几乎确定是某处把字符串 `"undefined"` 当路径拼接写进去了。**直接删** |
+| E2 | `src/lib.rs:568`、`:582`（现为 `:639` / `:654`） | **已改为降级输出（2a744c14e，P10 S2）**： `dump_type_detail` / `dump_const_detail` 各有一个 `_ => todo!()` panic 路径。`ConstValue::LibraryRef \| ExternRef` 是 FFI 相关，panic 路径可预知。应改为有意义的降级输出 |
 | E3 | `src/frontend/module/consistency.rs:71-135` vs `:142-199` | `check_vendor_lock_consistency` 与 `check_workspace_consistency` **约 60 行近重复**，仅依赖来源与 path-dep 跳过两处不同。**合并** |
 | E4 | `src/frontend/core/parser/statements/declarations.rs:82-117` / `:120-122` / `:145-167` | 旧函数语法探测与拒绝，约 120 行。其中 `skip_old_function_syntax`(`:120-122`) 函数体只有一行注释。**随 05-frontend-paradigm.md 一起删** |
 | E5 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行死代码（见 B6）。**随 05-frontend-paradigm.md 一起删** |
