@@ -644,7 +644,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 - [x] **S9 发版前审计的抽象化收口**（2 个三级任务，2026-10-18 登记；**归属阶段：P10；是否阻塞主线：否**）✅ 26d94454f、1aaeb3c5、d459b07f
 - [ ] **S10 02 正文与事实对齐（行号锚 + 内容级过期）——2026-10-21 登记**（1 个三级任务；**归属阶段：P10；是否阻塞主线：否**）
 - [ ] **S11 DateTime 迁出内置类型名并落到 std.time**（1 个三级任务，issue [#513](https://github.com/ChenXu233/YaoXiang/issues/513)；2026-10-27 登记；**归属阶段：P10；是否阻塞主线：否**）
-- [ ] **S12 参数对象化双文件（2026-11-29 登记，第一性原理盘点；归属阶段：P10；是否阻塞主线：否）**（2 个三级任务）
+- [x] **S12 参数对象化双文件（2026-11-29 登记，第一性原理盘点；归属阶段：P10；是否阻塞主线：否）**（2 个三级任务）✅ 965b48a70、adec179b1
 - [ ] **S13 statements.rs 文件内拆分（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（4 个三级任务）
 - [ ] **S14 expressions/expr.rs 文件内拆分（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（4 个三级任务）
 - [ ] **S15 BinOp 算术判据合流（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（0 个三级任务——S13/S14 落地后复评再拆）
@@ -665,8 +665,8 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | | S9.2 `MonoType` 全变体遍历两份手写副本 ✅ `1aaeb3c5`、`d459b07f` | issue [#474](https://github.com/ChenXu233/YaoXiang/issues/474)（已关闭） |
 | S10 02 正文与事实对齐（行号锚 + 内容级过期）（**2026-10-21 登记**；**归属阶段：P10；是否阻塞主线：否**） | S10.1 把 `02-stage-contract.md` 的 7 组既有漂移就地改正：行号锚按现树重取，内容级过期改写为终态事实。**scope（7 组清单，原样落账于 4.4 收口「十二」）**：① §(a) 入口表 3a-3d / 5 / 5b；② `02:1016`；③ `02:360-361`（Z3 wasm 构件获取，#435）；④ `02:127` 机制指针；⑤ `02:128`；⑥ `02:334`；⑦ 改动清单表其余行。口径 = 均为 **pre-existing 漂移**（非 4.4 引入），映射由 t11 在 `657c3d5e3`（= 推送后 `e184d88b6`）上独立抽验；**本条的登记号由原拟的 S9 顺延为 S10**（S9 已由「发版前审计的抽象化收口」占用，编号须全文档唯一） | 7 组逐条改正后 `python scripts/ci/check-docs-truth.py` 通过；每处行号锚按现树重取（`git show <rev>:<file>` 复核）；改正后 `09` 顶部计数表与看板行数按 §十五 的自洽口径对账 |
 | S11 DateTime 迁出内置类型名（归属阶段：P10；是否阻塞主线：否） | S11.1 ✅ `1c6d5dd9`、`0da1cb2f` | issue [#513](https://github.com/ChenXu233/YaoXiang/issues/513)（已关闭） |
-| S12 参数对象化双文件（2026-11-29 登记） | S12.1 `frontend/core/spawn/analysis.rs`（1,046 行）：`reads`/`writes`/`resource_vars` 三个 `&mut HashSet` + `trait_table` + `local_var_types` 五参在递归遍历器逐层穿线（5 行归一化重复窗口 56 处）→ 局部上下文结构收拢，遍历器签名从 5 参降为 ctx + 节点 | 行为零变化（纯参数打包，不新增抽象出口）；诊断/退出码零漂移；`check-boundary.py` 等门禁零变化 |
-| | S12.2 `checker/semantic_tokens.rs`（1,485 行）：`(scope_idx, declared)` 参数穿线（重复窗口 50 处）→ 同上收拢 | 同 S12.1 |
+| S12 参数对象化双文件（2026-11-29 登记） | S12.1 `frontend/core/spawn/analysis.rs`（1,046 行）：`reads`/`writes`/`resource_vars` 三个 `&mut HashSet` + `trait_table` + `local_var_types` 五参在递归遍历器逐层穿线（5 行归一化重复窗口 56 处）→ 局部上下文结构收拢，遍历器签名从 5 参降为 ctx + 节点 ✅ `965b48a70`（1046→651 行） | 行为零变化（纯参数打包，不新增抽象出口）；诊断/退出码零漂移；`check-boundary.py` 等门禁零变化——批次树 bs12 基线三项全绿（fast / IR 快照 1 passed 守卫 / 语料差分）+ 变异 M2 红（test_reads_writes_var_reference 判据有牙）+ t3 七项语义清单全过 |
+| | S12.2 `checker/semantic_tokens.rs`（1,485 行）：`(scope_idx, declared)` 参数穿线（重复窗口 50 处）→ 同上收拢 ✅ `adec179b1`（1485→1149 行；branch() 对 declared &mut 再借用、roots 逐分支克隆——原 13 处 clone + 3 处直传一一映射，t3 逐点核对） | 同 S12.1——变异 M1 全绿暴露 declared 跨分支累积无测试钉（存量缺口，登记 issue [#597](https://github.com/ChenXu233/YaoXiang/issues/597)） |
 | S13 statements.rs 文件内拆分（4,296 行；来源 = 7.0.4 的「statements 归并留 P7 后另立设计轮」+ 2026-11-29 盘点画像：6 簇 4 缝） | S13.1 `inference/imports.rs`：use 三形态 + W1003 追踪 + E1113 限定事实登记族（`process_use_stmt` / `import_binding` / `register_qualified_call_facts` / 导入追踪与排空面），随迁 module_registry / module_aliases / module_namespaces / vendor_root / import_watch 等字段；门面可见性不变 | 全部沿 expressions/ 既有「同类型多文件 impl」模式（7.0.4 范本）；验收：C2 诊断集逐字节相同 + IR 快照与语料差分零漂移 + `pub` 面不扩大；每三级一行勾选收口 |
 | | S13.2 `inference/fn_def.rs`：`check_fn_def` 家族 + `check_fn_body` + 尾类型校验组 + `check_fn_stmt` | 同 S13.1 |
 | | S13.3 statements.rs 底部精化纯函数迁出：4 个 `pub(super)` 函数（`contains_unresolved_param` / `ambiguous_std_export_diag` / `strip_refined_with_proof_fns` / `refine_binding_annotation`；消费点 expr.rs 3 处 + call/mod.rs 2 处）+ Γ 守卫族，更新 5 处 import 路径，签名不变 | 同 S13.1 |
