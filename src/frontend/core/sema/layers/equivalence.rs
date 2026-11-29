@@ -387,8 +387,13 @@ pub fn defeq(
     }
 }
 
-/// 检查类型等式（`defeq` 的兼容入口；生产暂无调用者，见 t47 E2）。
-pub fn check_type_equivalence(
+/// 检查类型等式（`defeq` 的兼容入口；生产暂无调用者，见 06 清理清单 B4）。
+///
+/// 可见性收窄到 crate 内（P10 S5）后，非测试构建里它仍无调用者——这是**设计如此**：
+/// 它是给未来阶段切换用的命名门面，`defeq` 才是唯一判定实现。用 `allow(dead_code)`
+/// 显式承载这个状态，而不是让它长期靠 `pub` 躲过编译器。
+#[allow(dead_code)]
+pub(crate) fn check_type_equivalence(
     ctx: &ProofContext<'_>,
     lhs: &MonoType,
     rhs: &MonoType,
