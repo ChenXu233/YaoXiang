@@ -18,6 +18,9 @@
 mod call;
 mod context;
 mod expr;
+mod operators;
+
+pub(super) use operators::E1002_ARITH_EXPECTED;
 mod r#match;
 
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
@@ -67,16 +70,6 @@ pub(super) fn read_view(ty: &MonoType) -> MonoType {
     }
     cur.clone()
 }
-
-/// E1002 的 expected 参数——Add/Sub/Mul/Div 白名单接受集的描述文（issue #509
-/// 残留③）。
-///
-/// 两个遍历器（`ExpressionInferrer::infer_binary` 与 `StatementChecker` 的
-/// 二元运算臂）报告的是**同一个接受集**，文面必须同源——各自硬编一份即
-/// 「同一行为 ≥2 处复制」（禁令三 A，#509 前正是两份拷贝且带后缀漂移）。
-/// `StatementChecker` 臂用基文；`ExpressionInferrer` 臂保持既有文面、拼接
-/// 「或实现对应算术接口」后缀（本常量只收公共部分，两处输出逐字节不变）。
-pub(super) const E1002_ARITH_EXPECTED: &str = "Int/Float/String/List（两侧同型）";
 
 /// 二元运算 Never 短路的裁决（issue #509 残留④：判据收敛为共享纯函数）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
