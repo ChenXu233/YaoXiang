@@ -11,12 +11,12 @@
 | 规则 | 检查方式 | 现状 |
 | --- | --- | --- |
 | 禁止 `include!` | `grep -rn 'include!' src/` 应为 0 | 0 处（5.1 已消除：`checker.rs` 改真 `mod`） |
-| L2 不得 `use` L3 | 扫描 `src/frontend/core/{lexer,parser}/` 中的 `use ...typecheck` | 已存在 2 处，需清除（见路由表 C） |
+| L2 不得 `use` L3 | `check-boundary.py` B2：扫描 `src/frontend/core/{lexer,parser}/` 与 `src/ast/` 中的 `use ...(sema\|types\|middle\|backends)` | **0 处**（WBS 6.4.3 运算符规格改注入式探针后清零；唯一豁免 = `pratt/tests/operator_sources.rs` 两处 `// reason:`——8.3.1 同源互校需要 sema 规格数据） |
 | L3/L4 不得 `use` L2 | 扫描 `sema/`、`proof/`、`middle/`、`backends/` 中的 `use ...frontend::{lexer,parser,module}` | 当前为 0，基线取 0（AST 为顶层域，无需豁免条款） |
-| L4 不得反向引用 L1/L2 | 扫描 `src/backends/`、`src/middle/` 中的 `use ...frontend::core::{lexer,parser}` | 需先建立基线 |
-| opcode 词表唯一归属 `middle/bytecode/` | 扫描 `src/backends/` 不得定义 opcode 常量（只 import）；`sema/` 不得出现 opcode 引用 | 现状词表在 `backends/common/opcode.rs`（形成 L3→L4 反向），随字节码域合并迁移 |
+| L4 不得反向引用 L1/L2 | `check-boundary.py` B3：扫描 L3/L4 目录中的 `use ...frontend::core::{lexer,parser}` | 基线 0（数据路径 `lexer::tokens` 豁免、测试目录豁免） |
+| opcode 词表唯一归属 `middle/bytecode/` | `check-boundary.py` B5：全 src/ 扫描 opcode 常量定义，唯一归属 `middle/bytecode/opcode.rs` | 已完成（D1 6.7.1b 迁移落定：80 常量唯一归属，其余位置出现定义即违规） |
 | `pub(crate)` 跨层泄漏只许减不许增 | 统计并入基线文件 | 仍存在跨层泄漏；当前计数由 `scripts/ci/check-boundary.py` 统计并报出（总数 + 分目录） |
-| 禁止硬编码类型/谓词名 | 扫描 `src/frontend/core/parser/` 内的类型名字符串字面量 | `"Terminates"` 等 |
+| 禁止硬编码类型/谓词名 | `check-boundary.py` B6：扫描 `src/frontend/core/{parser}/` 与 `src/ast/` 内的内置类型名字符串字面量 | 0 处（6.6.9 清零：封闭集随 `BuiltinProbe` 删除，`CONST_PARAM_TYPES` 移回 L3 经注入探针回答） |
 
 ## 目标目录结构（施工完成后）
 
@@ -288,13 +288,13 @@ src/
 
 | 反向依赖 | 位置 | 消除方式 | 归属文档 |
 | --- | --- | --- | --- |
-| parser → typecheck（**仅 2 处，同一个函数**） | `parser/statements/declarations.rs:509` 与 `parser/ast.rs:930`，均调用 `typecheck::operator_interfaces::spec()` | 运算符接口规格作为数据下传给 parser，parser 不再 `use` typecheck | 03 |
-| parser 内硬编码谓词名 | `declarations.rs:499` `let is_predicate_app = \|n: &str\| n == "Terminates" \|\| state.is_predicate_name(n);`。`:494-497` 注释自述这是待解的开放集问题：「未来的开集方案：把谓词名下传给 parser，或改成语法层可判定的形态」 | 同上，谓词集随数据下传 | 03 |
-| **为规避跨模块依赖而制造的重复** | `ast.rs:847 name_used_as_type_in` 与 `declarations.rs:42 name_used_as_type` **同义但独立实现**，`ast.rs:845-846` 注释自认「此处独立实现以避免 parser 内部跨模块依赖」 | 随 03 的 probe 数据流合并为单一实现 | 03 |
-| checker → layers 内部函数 | `checker/refinement.rs` 的走查族与 `revalidate_refined` / `check_return_refinement` 调 `layers::termination::{negate_guard, substitute_const_expr}`（原 `checker.rs:4857/4986/5246/5384`） | 上移到 `sema/refine/` 或 `sema/layers/termination` 的公开 API | 02 |
-| 3 套平行类型表示 | `ast::Type`（`ast.rs:427-541`）/ `MonoType`（`types/mono.rs`）/ `ir::Type`（`ir.rs:3` 以 `pub use` 再导出）+ 序列化 `type_table`；靠 `From<MonoType> for IrType`（`bytecode.rs:2353-2390`）搭桥 | 收敛为单一表示 | 03 |
+| parser → typecheck（**仅 2 处，同一个函数**） | **已消除**——6.4.3 运算符接口规格改为注入式探针（`parser/probe.rs`），parser 不再 `use` typecheck（后随 6.7.1 改名 sema）；`check-boundary.py` B2 库存 0 | 已完成（6.4.3） | 03 |
+| parser 内硬编码谓词名 | **已消除**——6.6.9 封闭集随 `BuiltinProbe` 删除，`CONST_PARAM_TYPES` 移回 L3（`sema/probe.rs`）只经注入探针回答；B6 库存 0 | 已完成（6.6.9） | 03 |
+| **为规避跨模块依赖而制造的重复** | **已消除**——6.4.4 合并为单一实现 `name_used_as_type`（`src/ast/mod.rs`，随 6.7.1a AST 顶层化迁移），declarations 侧副本删除 | 已完成（6.4.4） | 03 |
+| checker → layers 内部函数 | **已消除**——`negate_guard` / `substitute_const_expr` 现定义于 `layers/termination.rs`（本层内部消费），`checker/refinement.rs` 对二者零引用（2026-11-29 grep 实测） | 已完成（上移至 `sema/layers/termination` 公开 API） | 02 |
+| 3 套平行类型表示 | **大部已收敛（6.2/6.3）**——bytecode 与 `Image::type_table` 改 `MonoType`、`From<MonoType> for IrType` 桥删除、`ast::Type` 死变体清理；剩余 = `ast::Type`（语法层载体）与 `MonoType`（语义层载体）并存，转换走 `impl From<ast::Type> for MonoType`（`types/mono.rs`）单点 | 已完成（6.2/6.3）；剩余两表示为语法/语义分层载体，转换单点在案 | 03 |
 | 手写同义词表 | 已消除——6.1.2 删 22 个小写拼写别名（S11.1 再迁出 DateTime 兼容别名，issue #513）；`from_builtin_name` 现 `mono.rs:1121-1143`（15 个规范名，无别名） | 已完成（6.1.2 + S11.1） | 03 |
-| **3 套平行运算符枚举** | `ast.rs:191` `pub enum BinOp`（20 变体）/ `ast.rs:217` `pub enum UnOp`（4，独有 `Deref`）；`types/const_data.rs:234` `pub enum BinOp`（18，`Ne` 而非 `Neq`）/ `:321` `pub enum UnOp`（4，独有 `BitNot`）；`middle/core/bytecode.rs:70` `BinaryOp`（11，`Rem`/`Xor`/`Sar` 又一套命名）+ `:97` `UnaryOp` + `:106` `CompareOp`。**ast ↔ const_data 之间无任何 `From` / `TryFrom`**，只有 `const_eval.rs:185-216` 的手写有损自由函数（`Range`/`Assign`/`BitNot` 等返回 `None` 静默丢弃），迫使 5+ 文件在 import 处起别名（`AstBinOp` / `AB` / `CEBinOp` / `ConstBinOp` / `B`），见 `types/eval/const_eval.rs:19,1061`、`typecheck/layers/tests/ownership.rs:19`、`typecheck/layers/tests/termination.rs:15,226`、`middle/core/ir_gen.rs:2317` | L2 两套由同源生成收敛（见 05）；bytecode 层一套由 opcode 生成期门禁对拍（见 06 F8） | 03 / 05 |
+| **3 套平行运算符枚举** | **互校与门禁已落、生产别名已清零**——8.3.1 落两套 `BinOp` 同源互校（`pratt/tests/operator_sources.rs` 证明门）；bytecode 侧由 opcode 生成期门禁对拍（S6.2）；import 别名仅剩测试文件。**三套枚举本体仍并存**：`ast::BinOp` / `types::const_data::BinOp` / `middle::bytecode::BinaryOp`（另有 `ast::UnOp` / `const_data::UnOp` / `bytecode::{UnaryOp, CompareOp}`） | 完全统一待设计轮（同源生成或映射表单源） | 03 / 05 |
 | `include!` | 已消除（5.1：`checker.rs` 改真 `mod semantic_tokens`） | 完成 | — |
 
 ## 未来扩展指引

@@ -10,9 +10,8 @@
   - `call/args.rs` — 命名实参与构造器字段绑定
   - `call/instantiation.rs` — 泛型实例化请求与类型变量收集
   - `call/method.rs` — 方法调用接收者静态类型与绑定键
-- `statements.rs` — 语句类型检查
+- `statements.rs` — 语句类型检查（含赋值兼容性判定 `assign_var` / `check_var_stmt`）
 - `scope.rs` — 作用域管理
-- `assignment.rs` — 赋值兼容性检查
 - `bounds.rs` — trait 边界检查
 - `patterns.rs` — 模式匹配推断
 - `types.rs` — 类型系统核心

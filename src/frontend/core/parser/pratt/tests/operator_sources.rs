@@ -16,8 +16,8 @@
 
 use crate::ast::{BinOp, Expr, Literal};
 use crate::frontend::core::parser::pratt::precedence::INFIX_OPS;
-use crate::frontend::core::types::const_data::{BinOp as ConstBinOp, ConstExpr};
-use crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr;
+use crate::frontend::core::types::const_data::{BinOp as ConstBinOp, ConstExpr}; // reason: 8.3.1 同源互校——对拍表需要第二套表示的算子类型
+use crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr; // reason: 同源互校的公共转换入口（生产唯一映射点的可观测面）
 use crate::util::span::Span;
 
 /// 表里声明的 AST 算子 → 期望的第二套表示。
