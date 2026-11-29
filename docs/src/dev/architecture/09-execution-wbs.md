@@ -9,8 +9,8 @@
 | 层级 | 数量 | 含义 |
 | --- | --- | --- |
 | **一级** | 11（P0–P10） | 阶段，与 RFC-039 的阶段序列一一对应 |
-| **二级** | 73 | 任务组：按阶段拆解的工作组，可独立建队、独立归档 |
-| **三级** | 268 | 可独立提交、可独立验证的工作单元 |
+| **二级** | 81 | 任务组：按阶段拆解的工作组，可独立建队、独立归档 |
+| **三级** | 282 | 可独立提交、可独立验证的工作单元 |
 
 **编号留空（不回收）**：P4 无 `4.7`/`4.8`、P8 无 `8.1`；LALRPOP 路线撤回后 `8.4` / `8.5` / `8.6` 亦留空（2026-11-25）。三者自 WBS 建立起即无对应条目——本文全史对 `**4.7` / `**4.8` / `**8.1` 三个标题零命中（`git log -S'**4.7' -- docs/src/dev/architecture/09-execution-wbs.md` 可复核），全仓亦无引用。`8.1` 对应的正是 `05` 的阶段 1（测试复活与补全）：该阶段已拆入 P1（`1.1`–`1.3`）与 `8.8`，因此 P8 的编号与其阶段号对齐（阶段 0 → `8.0`、阶段 2 → `8.2`，依此类推）。
 
@@ -405,6 +405,10 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 - [x] **5.1 `include!` → 真 `mod`**（2 个三级任务）
 - [x] **5.2 拆出 `refinement`**（2 个三级任务）
 - [x] **5.3 拆出 `annotations`**（2 个三级任务）
+- [ ] **5.4 body_checker 工厂收敛**（1 个三级任务；2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）
+- [ ] **5.5 拆出 `checker/use_import.rs`**（1 个三级任务；2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）
+- [ ] **5.6 拆出 `checker/interface.rs`**（1 个三级任务；2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）
+- [ ] **5.7 拆出 `checker/predicates.rs`**（1 个三级任务；2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）
 
 | 二级 | 三级 | 前置 | 验收 |
 | --- | --- | --- | --- |
@@ -414,10 +418,14 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | | 5.2.2 精化入口收口为「`&self` + 返回诊断」，**不脱 impl**：`collect_refined_binding_checks`（现 `checker/refinement.rs`，`pub(super)`）不再借 `&mut self` 隐式写错误通道，诊断集合作为返回值上抛，写入点唯一落在唯一调用方 `check_module_impl`（`checker.rs`，符号定位）。**不脱 impl 的理由**：该族字段面只有 `self.env`（纯技术面脱 impl 可行），但「入口与走查全转自由函数」会连带外移这些调用点：`resolve_type_annotation` 生产 8 处（6 处注解路径 + `refined_walk_stmt` + `collect_refined_var_names_in_stmt`）、`collect_param_refinements` 生产 2 处 + 测试 1 处，并制造「保留面（签名收集）→ refinement」反向依赖——与该步要消除耦合的意图相反 | 5.2.1 | — |
 | 5.3 拆出 `annotations` | 5.3.1 迁出注解校验族 10 项（现 `checker/annotations.rs` 单文件；`check_annotation_type_names` 为 `pub(super)` 入口，其余 9 项族内私有，`is_predicate_head` 为族内自由函数） | 5.2.2 | C1 zero-diff |
 | | 5.3.2 **`collect_used_in_type`（`pub(crate)`）保持 `pub(crate)` 且在 `checker` 模块路径下**：它是**共享面**函数（被 `collect_function_signature` 与 `inference/statements.rs:16` 两侧消费），5.3.1 按实测**未迁移它** ⇒ 「零调用方改动」判据**本已满足**，故**不新增** `pub(crate) use annotations::*;` 再导出。**约束保留**：若将来把它随族迁走（归入 annotations 或其它后续批次），必须在 `checker.rs` 加 `pub(crate) use annotations::*;` 再导出，使该 import 一字不改 | 5.3.1 | **零调用方改动**是本步的硬验收：`git diff src/frontend/core/typecheck/inference/statements.rs` 为空 |
+| 5.4 body_checker 工厂收敛（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否） | 5.4.1 `StatementCheckerFactory` 单点构造：`init_body_checker`（主构造点，约 20 个 `set_*`）与 `body_checker_mut`（懒构造点，8 个）的两份注入清单合一，native 三表 clone（两处逐字重复）随工厂消除。**前置核实**：先建差集观测判据——两清单的差集（20 vs 8）是否有意；有意 ⇒ 差异成为工厂显式参数；无意 ⇒ 按 D59 分流处置（条款 + 反例） | 5.3.2 | C2 诊断集逐字节相同；两份清单与两处「漏一处会静默退回」注释同步消灭 |
+| 5.5 拆出 `checker/use_import.rs` | 5.5.1 use/导入装配族迁出：`register_module_as_struct` / `register_use_export` / `register_type_payload` / `loose_native_type` / `export_register_type` / `record_import_name` / `watch_import_members` / `note_import_use` / `collect_unused_import_warnings` / `add_use_module_root`；沿既有模式（子文件 `impl TypeChecker` + 单一 `pub(super)` 门面 + 私有字段直访） | 5.4.1 | C2 zero-diff；`sema::checker::*` 再导出面不变 |
+| 5.6 拆出 `checker/interface.rs` | 5.6.1 RFC-011a 接口实例化链（`is_interface_application` / `finalize_interface_instantiations` / `type_mentions_type` / `interface_template_methods` / `expand_interface_members` / `check_interface_instantiation`）+ 外部方法绑定三法（`register_external_method_binding` / `binding_position_total` / `register_external_method_slots`）+ `PendingInterfaceInstantiation`；状态全走 `&mut self`，零签名变化 | 5.5.1 | C2 zero-diff |
+| 5.7 拆出 `checker/predicates.rs` | 5.7.1 RFC-027 声明面迁出：谓词判定（`is_predicate_application` / `is_declared_type_name`）、注解解析（`resolve_type_annotation` / `mono_from_annotation`）、精化变量/测度四个 collect walker、`terminates_measure`、`RecordKindOracle`；执行面已在 `checker/refinement.rs`，本批收声明面沿同缝并入 | 5.6.1 | C2 zero-diff；`probe.rs` 消费 `extract_fn_body` 面不变 |
 
 **硬约束**：`collect_used_in_type` 被 `inference/statements.rs:16` 跨模块使用。**若**该函数将来随注解族迁走，**则**须在 `checker.rs` 加 `pub(crate) use annotations::*;` 再导出，使该 import 一字不改；5.3 按实测**未迁**它，故本批未新增再导出（判据本已满足）。
 
-**只拆确证的大块。** 不拆只有 200–400 行的模块——增加导航成本、降低内聚性、零解耦收益。其余子模块（signatures / type_defs / imports）待文件长回 1,500 行再拆。
+**只拆确证的大块。** 不拆只有 200–400 行的模块——增加导航成本、降低内聚性、零解耦收益。5.4–5.7 为 2026-11-29 续批——`checker.rs` 实测 4,946 行，早已越过本条的 1,500 行复拆阈值（2026-11-29 第一性原理盘点登记：方法级职责画像 + 全仓 5 行归一化重复窗口扫描）；原拟续拆候选的归属：imports ⇒ 5.5；signatures / type_defs 簇维持不拆——与 `check_module_impl` 编排共享 pass1/pass2 遍序纪律，拆开会把「同一遍序的两个视角」撕开。
 
 ### P6 类型表示单一化
 
@@ -633,9 +641,14 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 - [x] **S6 opcode 死路径清理**（2 个三级任务：S6.1 删死路径 / S6.2 码表单源与生成期门禁）✅ 6753bbe、a2e570c
 - [ ] **S7 wasm32 门控 project-mode 子树**（2026-10-18 登记，D35 假设修正；1 个三级任务；**归属阶段：P10；是否阻塞主线：否**）
 - [ ] **S8 文档更正形式收敛（就地改写，删修订注记）——2026-10-18 登记**（1 个三级任务；**归属阶段：P10；是否阻塞主线：否**）
-- [ ] **S9 发版前审计的抽象化收口**（2 个三级任务，2026-10-18 登记；**归属阶段：P10；是否阻塞主线：否**）
+- [x] **S9 发版前审计的抽象化收口**（2 个三级任务，2026-10-18 登记；**归属阶段：P10；是否阻塞主线：否**）✅ 26d94454f、1aaeb3c5、d459b07f
 - [ ] **S10 02 正文与事实对齐（行号锚 + 内容级过期）——2026-10-21 登记**（1 个三级任务；**归属阶段：P10；是否阻塞主线：否**）
 - [ ] **S11 DateTime 迁出内置类型名并落到 std.time**（1 个三级任务，issue [#513](https://github.com/ChenXu233/YaoXiang/issues/513)；2026-10-27 登记；**归属阶段：P10；是否阻塞主线：否**）
+- [ ] **S12 参数对象化双文件（2026-11-29 登记，第一性原理盘点；归属阶段：P10；是否阻塞主线：否）**（2 个三级任务）
+- [ ] **S13 statements.rs 文件内拆分（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（4 个三级任务）
+- [ ] **S14 expressions/expr.rs 文件内拆分（2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（4 个三级任务）
+- [ ] **S15 BinOp 算术判据合流（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（0 个三级任务——S13/S14 落地后复评再拆）
+- [ ] **S16 注入面全局收敛（缓议，2026-11-29 登记；归属阶段：P5；是否阻塞主线：否）**（0 个三级任务——S13/S14 落地后按残量复评再拆）
 
 | 二级 | 三级 | 验收 |
 | --- | --- | --- |
@@ -647,10 +660,22 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | S6 opcode 死路径清理 | **已完成（2 个三级任务）**。S6.1（`6753bbe`）：删 `Instruction::TailCall`（B8）、`BytecodeFunction.exception_handlers` 字段与 `ExceptionHandler` 结构（06 的审计误报行 `2315`）、`TryBegin`/`TryEnd` 变体与其消费臂，回收 `TRY_BEGIN`/`TRY_END` 两个 opcode 值；`THROW` 保留（RFC-030 记为 assert-as-raise 前向预留，单列待裁决）。B9 `Switch` 与其 opcode 值已在 7e.1（`92b3229`）删除；B10 `UnaryOp::Not` 已由 3.20.29 修复。S6.2（`a2e570c`）：opcode 的码值/名字/长度收敛为 `opcode.rs` 的 `OPCODE_INFO` 单表（80 常量 == 80 表项），`tools/code-tables::opcode_gate` 接入 `build.rs` 硬门禁（码值重复、常量漏表项等 7 类漂移在构建期 panic），`size()` 改查表 + `variable_tail_size()`，补 80 项满覆盖对拍 | opcode 事实 5 处表达收敛为 1 处权威源（已完成）；`size()` 不再按变体分列且与实际编码一致（已完成）；`check-boundary.py` 记录值纠正为 80（旧值 83 实测只有 82） |
 | S7 wasm32 门控 project-mode 子树（2026-10-18 登记，D35 假设修正；用户） | S7.1 把整条 project-mode 子树在 wasm32 上门控（`#[cfg(not(target_arch = "wasm32"))]` 或等价 cfg 面）：D35 设想的「删不可达者」在 `orchestrator.rs` **无适用目标**（4 条 wasm32 正臂运行期不可达但编译期承重——调用点未门控；6 条 `not(wasm32)` 反臂 native 三条阶段表承重；逐条判定见 `06-cleanup-inventory.md` §「F2 判定」）。**三条未核实（原样保留，落地前须补）**：① 产物规模收益未量测；② shim 之外的 wasm32 消费者未穷举；③ native 承重为静态调用链未端到端 | 先红后绿不适用（无行为变化面）：门控后 wasm32 目标编译通过且产物缩小可测；native 全量回归零漂移（语料 + IR 快照）；`06` F2 行同步指向本登记 |
 | S8 文档更正形式收敛（就地改写，删修订注记）——2026-10-18 登记（ | S8.1 按本批固化规则（`coding-rules.md` 第四部分）审计存量「修订注记」并就地改写。**scope（本次审计清单）**：① `02-stage-contract.md:431` 阶段表草图两条次序偏差集成进草图；② `02:486-492` 三档表与「为什么先做 W 级」段改写为终态 E 级事实；③ `02:780-798` Driver 草图改为落地形态；④ `02:461-479` Obligations 草图先逐条核对；⑤ `013-error-code-specification.md:517` 正文改写为现状、删旧引文；⑥ `09:130` 3.2 行写实测结论；⑦ 指针 6 处（`02:1217`、`02:1239`、`04-ssa.md:194/447/721`、`:141`）改指正文对应段 | `docs/src/dev/architecture/` 下 `grep -c 修订注记` 归零（`` 除外）+ 6 处指针改指正文 + 涉及代码事实处 file:line 在冻结 revision 重取 |
-| S9 发版前审计的抽象化收口（**2026-10-18 登记**；**归属阶段：P10；是否阻塞主线：否**） | S9.1 `typecheck/inference/statements.rs` 的上下文灌注块两份（`infer_statement` 两条分支各抄一份，字段顺序已漂移）；本次把新 setter 同时写进两块 ⇒ **本次新增 2 份**。抽共有 setter ≈ **−14 行** | issue [#473](https://github.com/ChenXu233/YaoXiang/issues/473) |
+| S9 发版前审计的抽象化收口（**2026-10-18 登记**；**归属阶段：P10；是否阻塞主线：否**） | S9.1 `typecheck/inference/statements.rs` 的上下文灌注块两份（`infer_statement` 两条分支各抄一份，字段顺序已漂移）；本次把新 setter 同时写进两块 ⇒ **本次新增 2 份**。抽共有 setter ≈ **−14 行** ✅ 26d94454f（issue [#473](https://github.com/ChenXu233/YaoXiang/issues/473) 已关闭；落地形态 = `apply_shared_inferrer_context!` 调用点展开宏，字段序按声明序归一） | issue [#473](https://github.com/ChenXu233/YaoXiang/issues/473) |
 | | S9.2 `MonoType` 全变体遍历两份手写副本 ✅ `1aaeb3c5`、`d459b07f` | issue [#474](https://github.com/ChenXu233/YaoXiang/issues/474)（已关闭） |
 | S10 02 正文与事实对齐（行号锚 + 内容级过期）（**2026-10-21 登记**；**归属阶段：P10；是否阻塞主线：否**） | S10.1 把 `02-stage-contract.md` 的 7 组既有漂移就地改正：行号锚按现树重取，内容级过期改写为终态事实。**scope（7 组清单，原样落账于 4.4 收口「十二」）**：① §(a) 入口表 3a-3d / 5 / 5b；② `02:1016`；③ `02:360-361`（Z3 wasm 构件获取，#435）；④ `02:127` 机制指针；⑤ `02:128`；⑥ `02:334`；⑦ 改动清单表其余行。口径 = 均为 **pre-existing 漂移**（非 4.4 引入），映射由 t11 在 `657c3d5e3`（= 推送后 `e184d88b6`）上独立抽验；**本条的登记号由原拟的 S9 顺延为 S10**（S9 已由「发版前审计的抽象化收口」占用，编号须全文档唯一） | 7 组逐条改正后 `python scripts/ci/check-docs-truth.py` 通过；每处行号锚按现树重取（`git show <rev>:<file>` 复核）；改正后 `09` 顶部计数表与看板行数按 §十五 的自洽口径对账 |
 | S11 DateTime 迁出内置类型名（归属阶段：P10；是否阻塞主线：否） | S11.1 ✅ `1c6d5dd9`、`0da1cb2f` | issue [#513](https://github.com/ChenXu233/YaoXiang/issues/513)（已关闭） |
+| S12 参数对象化双文件（2026-11-29 登记） | S12.1 `frontend/core/spawn/analysis.rs`（1,046 行）：`reads`/`writes`/`resource_vars` 三个 `&mut HashSet` + `trait_table` + `local_var_types` 五参在递归遍历器逐层穿线（5 行归一化重复窗口 56 处）→ 局部上下文结构收拢，遍历器签名从 5 参降为 ctx + 节点 | 行为零变化（纯参数打包，不新增抽象出口）；诊断/退出码零漂移；`check-boundary.py` 等门禁零变化 |
+| | S12.2 `checker/semantic_tokens.rs`（1,485 行）：`(scope_idx, declared)` 参数穿线（重复窗口 50 处）→ 同上收拢 | 同 S12.1 |
+| S13 statements.rs 文件内拆分（4,296 行；来源 = 7.0.4 的「statements 归并留 P7 后另立设计轮」+ 2026-11-29 盘点画像：6 簇 4 缝） | S13.1 `inference/imports.rs`：use 三形态 + W1003 追踪 + E1113 限定事实登记族（`process_use_stmt` / `import_binding` / `register_qualified_call_facts` / 导入追踪与排空面），随迁 module_registry / module_aliases / module_namespaces / vendor_root / import_watch 等字段；门面可见性不变 | 全部沿 expressions/ 既有「同类型多文件 impl」模式（7.0.4 范本）；验收：C2 诊断集逐字节相同 + IR 快照与语料差分零漂移 + `pub` 面不扩大；每三级一行勾选收口 |
+| | S13.2 `inference/fn_def.rs`：`check_fn_def` 家族 + `check_fn_body` + 尾类型校验组 + `check_fn_stmt` | 同 S13.1 |
+| | S13.3 statements.rs 底部精化纯函数迁出：4 个 `pub(super)` 函数（`contains_unresolved_param` / `ambiguous_std_export_diag` / `strip_refined_with_proof_fns` / `refine_binding_annotation`；消费点 expr.rs 3 处 + call/mod.rs 2 处）+ Γ 守卫族，更新 5 处 import 路径，签名不变 | 同 S13.1 |
+| | S13.4 委托臂回流样板收敛：两处 `self.X.extend(inferrer.X)` 十行样板合一（#473 宏只收敛了注入侧，回流侧未收敛）+ ParamClassifier 三闭包表 ×3 合一 + `last_expr_stmt_ty.take().unwrap_or(MonoType::Void)` ×3 合一 | 行为零变化；收敛后两处委托臂仅构造器与各自独有 setter 有差异 |
+| S14 expr.rs 文件内拆分（3,746 行；85 方法单 impl 块；2026-11-29 盘点画像：8 簇 4 缝） | S14.1 `expressions/context.rs`：注入面（28 个 `set_*`/`take_*`）+ 身份/表查询 + 作用域委托族（约 600 行；方法已全 `pub`/`pub(super)`，零接口变化） | 同 S13.1 |
+| | S14.2 `expressions/match.rs`：match/模式族（`check_match_expr` / `check_pattern_alts` / `check_pattern` / 守卫 / 字面量模式，约 600 行）。**与 `inference/patterns.rs` 的归并明确不在本批**——两套实现语义面不同（语句级 vs 表达式级），归并属语义手术另行立项（issue [#596](https://github.com/ChenXu233/YaoXiang/issues/596)） | 同 S13.1 |
+| | S14.3 `expressions/operators.rs`：`infer_binary` / `infer_equality` / `infer_unary` / `query_operator_dispatch` + `E1002_ARITH_EXPECTED` 常量随迁 | 同 S13.1 |
+| | S14.4 容器提取收敛：抽 `container_element_type` / `container_member_type` 双 helper（元素面与成员面分开，不一刀切）替换 6 处平行 match（In / Index / FieldAccess / ListComp / SpawnFor / infer_for_loop 的容器类型分发；其中 infer_for_loop 与 SpawnFor 两段逐行相同）；已有 `is_container_family` 判定随迁复用 | 行为保持批：C2 诊断集逐字节相同 + 语料/快照零漂移；6 处平行 match 归一 |
+| S15 BinOp 算术判据合流（缓议） | —（S13/S14 落地后复评再拆三级）：statements.rs `check_expr` 的 BinOp 算术臂与 `infer_binary` 同判据两份实现（可漂移的正确性风险面）→ 收敛为共享路径；判据合流非搬移 | 复评通过后动刀；判据 = C2 诊断集逐字节相同（先建对比基线再改） |
+| S16 注入面全局收敛（缓议） | —（复评后三选一：注入表结构化 / builder / 维持现状）：`set_*` 注入器族（checker 侧约 28 + expressions 侧 28）+ 7 个 `EMPTY_*` 空表静态量 + 宏逐名对齐面，每张新表 4 触点（环境字段 / EMPTY 静态量 / 注入点 / 判定点） | 复评通过后再拆三级；收益按 S13/S14 落地后残量核算 |
 
 ## 实施要点：依赖与并行
 
