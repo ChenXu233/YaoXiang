@@ -173,7 +173,7 @@ if let Some(vars) = self.release_plan.get(&stmt.span) {
 
 `7420` / `7493` 同款形态（`if let Some(mangled) = self.overload_resolutions.get(span)`），后果是重载决议回退到默认绑定。
 
-**处置（4.5 落地）**：两条键均改为 `PlanId` 结构身份，消费**命中即记账**（读与记账同一次调用），差集非空在唯一结算点报 **E 级 `W1090`**——「查不到」不再是静默。落地形态与判据见 [02](02-stage-contract.md) §2 修订注记（4.5）；本行号（`1942` / `7420` / `7493`）保留为审计时点证据，不作为现状指针。
+**处置（4.5 落地）**：两条键均改为 `PlanId` 结构身份，消费**命中即记账**（读与记账同一次调用），差集非空在唯一结算点报 **E 级 `W1090`**——「查不到」不再是静默。落地形态与判据见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」；本行号（`1942` / `7420` / `7493`）保留为审计时点证据，不作为现状指针。
 
 > **`method_def_ordinals` 不是 span 键控（**7c.3 已消除**）。** 它原为 `HashMap<String, usize>`，按 `base_name` 的定义遍历序分配 `#N` 后缀。它的风险是**另一种**：定义序依赖——若生成顺序与 typecheck 注册序不一致，同一函数名会解析到不同目标。落地形态见「span 键控的额外机制」的机制三：定义名由 typecheck 按声明身份一次性产出，lowering 只读消费。
 
@@ -437,7 +437,7 @@ self.release_plan_total = type_result.release_plan.drops.len();
 
 **为什么这能工作**：`drop()` 指令对非 `ref` 局部是运行时可观察的（析构副作用），但**"该 drop 的没 drop"在 YaoXiang 当前值语义 + Arc/Rc 模型下未必立刻崩溃**——这正是它静默的原因。计数把"静默"变成"可检测"。
 
-**机制二：Span 键改为 `DefId` 或显式计划 ID（**2026-10-13 已落地**：RFC-039 D20 / WBS 4.5 按本机制实现为 `PlanId(u32)` 结构身份键 + 消费必达结算，落地形态见 [02](02-stage-contract.md) §2 修订注记）。**
+**机制二：Span 键改为 `DefId` 或显式计划 ID（**2026-10-13 已落地**：RFC-039 D20 / WBS 4.5 按本机制实现为 `PlanId(u32)` 结构身份键 + 消费必达结算，落地形态见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」）。**
 根本修法是**不要用 Span 当键**。`Span` 是源码位置，会因宏展开、`include`、多文件合并而漂移。`FunctionIR` 已有 `def: Option<DefId>` 字段（`ir.rs:677`），说明 DefId 在 IR 层可用。**设计判断**：为 `ReleasePlan` 与 `overload_resolutions` 引入 `PlanId(u32)`，由 ownership / overload 决议在产出时分配，IR 消费时按 `PlanId` 匹配。**这属于 02 的义务账本（`Obligations`）范畴，应与 [02](02-stage-contract.md) 一并实施，不放在本文。**
 
 **机制三：`method_def_ordinals` 的定义序依赖（独立小项，**2026-11-25 已落地**）。**
@@ -708,7 +708,7 @@ self.release_plan_total = type_result.release_plan.drops.len();
 - `src/middle/core/ir_gen.rs:7395` / `7724` / `7835-7848` / `8000` — 三处语义重排与克隆
 - `src/middle/core/ir_gen.rs:7838-7846` — 「补 0」静默兜底
 
-**缺陷类 3（span 键控）** —— 下列为**审计时点**的取证指针（4.5 键迁移后：`release_plan` / `overload_resolutions` 两键已 `PlanId` 化，现状指针见 [02](02-stage-contract.md) §2 修订注记；`method_def_ordinals` 已由 7c.3 按机制三消除）
+**缺陷类 3（span 键控）** —— 下列为**审计时点**的取证指针（4.5 键迁移后：`release_plan` / `overload_resolutions` 两键已 `PlanId` 化，现状指针见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」；`method_def_ordinals` 已由 7c.3 按机制三消除）
 
 - `src/middle/core/ir_gen.rs:191` / `222` / `224` — 三个跨层字段的声明
 - `src/middle/core/ir_gen.rs:341` / `1942` — `release_plan` 的写入与消费

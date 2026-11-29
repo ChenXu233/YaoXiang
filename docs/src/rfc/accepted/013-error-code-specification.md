@@ -483,15 +483,10 @@ E1001::unknown_variable(&var_name)
 | E6013 | JSON 解析失败  |
 <!-- code-table:E6xxx end -->
 
-> **码表修订（2026-08-09）**：码表原按 Rust 语义草案（Assertion failed/Arithmetic overflow/Heap
-> allocation failed/Type cast failed）定义，与实现实际需求不符。YaoXiang 无空指针/堆分配失败/类型
-> 转换概念（值语义 + Rust 内存安全），运行时溢出路径未实现检测。校准后：
->
-> - E6002 删除（原 Assertion failed 移至 E6005；原空指针语义无语言概念）
-> - E6003 从 Arithmetic overflow 改为 Runtime index out of bounds（真实触发面）
-> - E6005 从 Heap allocation failed 改为 Assertion failed（std.assert 真实路径）
-> - E6006 从 Runtime index out of bounds 改为 Function not found（实现早已如此）
-> - E6007 从 Type cast failed 改为通用 Runtime error（ExecutorError 未映射变体统一落点）
+**E6xxx 码位语义**：本族只收运行期真实存在的触发面——YaoXiang 是值语义，没有空指针、堆分配
+失败与类型转换概念，运行时溢出路径也没有检测。E6002 不使用；E6003 为 Runtime index out of
+bounds；E6005 为 Assertion failed（`std.assert` 的真实路径）；E6006 为 Function not found；
+E6007 为通用 Runtime error（`ExecutorError` 未映射变体的统一落点）。
 
 #### E7xxx：I/O 与系统错误
 <!-- code-table:E7xxx start -->
