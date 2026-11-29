@@ -295,7 +295,7 @@ RFC-027 的三个单测（`src/frontend/core/sema/tests/rfc027_phase25_proof_fn.
 | 2 | `termination::TerminationChecker::check_module` | `termination.rs` |
 | 3 | `ownership::check_ownership` | `ownership.rs` |
 | 4 | 类型约束求解 `env.solver().solve()`（不在 `layers/`） | — |
-| — | `equivalence::check_type_equivalence` — **`checker.rs` 中零调用** | `equivalence.rs` |
+| — | `equivalence::check_type_equivalence` — **`checker.rs` 中零调用**（已收窄为 `pub(crate)`，P10 S5） | `equivalence.rs` |
 
 层号标签（`equivalence.rs` = 0、`ownership.rs` = 1、`predicate.rs` = 3）只存在于各模块自己的头注释里，与调用顺序不对应；README 里没有「编号 → 调用时机」的映射。
 

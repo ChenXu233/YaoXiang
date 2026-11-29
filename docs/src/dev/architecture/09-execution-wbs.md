@@ -629,7 +629,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 - [ ] **S2 删纯占位死代码**（1 个三级任务）；**2026-10-18 补登 S2.2**：零消费者 `pub` 符号清账 2 处（issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472)）
 - [ ] **S3 空头设计文档**（1 个三级任务）
 - [ ] **S4 RFC 状态修正**（1 个三级任务）
-- [ ] **S5 `pub` 项降可见性**（1 个三级任务）
+- [x] **S5 `pub` 项降可见性**（1 个三级任务）✅ 1d0b767
 - [x] **S6 opcode 死路径清理**（2 个三级任务：S6.1 删死路径 / S6.2 码表单源与生成期门禁）✅ 6753bbe、a2e570c
 - [ ] **S7 wasm32 门控 project-mode 子树**（2026-10-18 登记，D35 假设修正；1 个三级任务；**归属阶段：P10；是否阻塞主线：否**）
 - [ ] **S8 文档更正形式收敛（就地改写，删修订注记）——2026-10-18 登记**（1 个三级任务；**归属阶段：P10；是否阻塞主线：否**）
@@ -643,7 +643,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | | S2.2 零消费者 `pub` 符号清账（发版前审计新增 2 处）：`frontend/core/typecheck/signature.rs` 的 `parse_signature_param_names`（真死，约 −3 行）· `frontend/module/orchestrator.rs` 的 `check_source_in_project`（`src/` 0 调用，但 `scripts/ci/check-fanout.py` 按 (文件,符号) 登记为锚点 ⇒ **删前先核该脚本对锚点缺失的行为**） | issue [#472](https://github.com/ChenXu233/YaoXiang/issues/472) |
 | S3 空头设计文档 | C1+C2 删除后重写为指向 `src/frontend/module/`（约 2,670 行）；C3 改写边界表；**同步清理 `config.js:259-268`** | 文档站无 404；`check-docs-truth.py` 通过 |
 | S4 RFC 状态修正 | C4 RFC-018 移回 `draft/`（D46）；C5 RFC-028 补 `impl_status: 'not-started'`；F3 `TRACKING.md` 加「实现状态」列（D36） | `check_tracking.py` 退出码 0（**不手改 TRACKING.md**） |
-| S5 `pub` 项降可见性 | B2 `TypeSystem` / B4 `check_type_equivalence`（**`is_subtype` 必须保留**） | 编译器能指出真正的死代码 |
+| S5 `pub` 项降可见性 | **已完成（1d0b767）**。B2 `TypeSystem`：全仓零调用，收窄即被 `dead_code` 指认，无剩余价值 ⇒ 删文件与两行 re-export；B4 `check_type_equivalence`：收窄到 `pub(crate)`，被指认后按「语义重要」保留并用 `#[allow(dead_code)]` 显式承载（`is_subtype` 原样保留） | 编译器能指出真正的死代码 ✅（两项均被 `dead_code` 指认，处置见左） |
 | S6 opcode 死路径清理 | **已完成（2 个三级任务）**。S6.1（`6753bbe`）：删 `Instruction::TailCall`（B8）、`BytecodeFunction.exception_handlers` 字段与 `ExceptionHandler` 结构（06 的审计误报行 `2315`）、`TryBegin`/`TryEnd` 变体与其消费臂，回收 `TRY_BEGIN`/`TRY_END` 两个 opcode 值；`THROW` 保留（RFC-030 记为 assert-as-raise 前向预留，单列待裁决）。B9 `Switch` 与其 opcode 值已在 7e.1（`92b3229`）删除；B10 `UnaryOp::Not` 已由 3.20.29 修复。S6.2（`a2e570c`）：opcode 的码值/名字/长度收敛为 `opcode.rs` 的 `OPCODE_INFO` 单表（80 常量 == 80 表项），`tools/code-tables::opcode_gate` 接入 `build.rs` 硬门禁（码值重复、常量漏表项等 7 类漂移在构建期 panic），`size()` 改查表 + `variable_tail_size()`，补 80 项满覆盖对拍 | opcode 事实 5 处表达收敛为 1 处权威源（已完成）；`size()` 不再按变体分列且与实际编码一致（已完成）；`check-boundary.py` 记录值纠正为 80（旧值 83 实测只有 82） |
 | S7 wasm32 门控 project-mode 子树（2026-10-18 登记，D35 假设修正；用户） | S7.1 把整条 project-mode 子树在 wasm32 上门控（`#[cfg(not(target_arch = "wasm32"))]` 或等价 cfg 面）：D35 设想的「删不可达者」在 `orchestrator.rs` **无适用目标**（4 条 wasm32 正臂运行期不可达但编译期承重——调用点未门控；6 条 `not(wasm32)` 反臂 native 三条阶段表承重；逐条判定见 `06-cleanup-inventory.md` §「F2 判定」）。**三条未核实（原样保留，落地前须补）**：① 产物规模收益未量测；② shim 之外的 wasm32 消费者未穷举；③ native 承重为静态调用链未端到端 | 先红后绿不适用（无行为变化面）：门控后 wasm32 目标编译通过且产物缩小可测；native 全量回归零漂移（语料 + IR 快照）；`06` F2 行同步指向本登记 |
 | S8 文档更正形式收敛（就地改写，删修订注记）——2026-10-18 登记（ | S8.1 按本批固化规则（`coding-rules.md` 第四部分）审计存量「修订注记」并就地改写。**scope（本次审计清单）**：① `02-stage-contract.md:431` 阶段表草图两条次序偏差集成进草图；② `02:486-492` 三档表与「为什么先做 W 级」段改写为终态 E 级事实；③ `02:780-798` Driver 草图改为落地形态；④ `02:461-479` Obligations 草图先逐条核对；⑤ `013-error-code-specification.md:517` 正文改写为现状、删旧引文；⑥ `09:130` 3.2 行写实测结论；⑦ 指针 6 处（`02:1217`、`02:1239`、`04-ssa.md:194/447/721`、`:141`）改指正文对应段 | `docs/src/dev/architecture/` 下 `grep -c 修订注记` 归零（`` 除外）+ 6 处指针改指正文 + 涉及代码事实处 file:line 在冻结 revision 重取 |

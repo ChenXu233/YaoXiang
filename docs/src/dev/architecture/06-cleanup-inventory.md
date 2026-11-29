@@ -24,7 +24,7 @@
 **形态 1：占位。** 代码存在、看起来在做某件事、实际不做。
 
 - `src/frontend/core/typecheck/layers/dispatch.rs` 整条链（`dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck`）在编译器里**零调用**。它是 `RFC-027 §4.1` 设计的"运行时检查插入"机制，**完全未接线**。
-- `src/frontend/core/typecheck/layers/equivalence.rs:216` 的 `check_type_equivalence`（`ProofContext` 入口）仅被测试调用。**注意**同文件的 `is_subtype` 被 `inference/assignment.rs:17` 生产使用，因此**不能整文件删除**。
+- `src/frontend/core/sema/layers/equivalence.rs:391` 的 `check_type_equivalence`（`ProofContext` 入口）仅被 crate 内三个测试模块调用；**已收窄到 `pub(crate)`（1d0b767，P10 S5）**。**注意**同文件的 `is_subtype` 被 `inference/assignment.rs:17` 生产使用，因此**不能整文件删除**。
 - `src/backends/runtime/engine.rs`（1047 行）是纯 DAG 任务调度器，`pub` 面只有 `TaskPoll` / `ResourceKey` / `TaskMeta` / `TaskCancelReason` / `TaskOutcome` / `RuntimeStats` / `RuntimeError` / `LocalRuntime`。它**不是第二个执行后端**——`backends/mod.rs:356` 的 `Executor` trait 当前只有一个实现者（解释器）。这一点需要澄清，因为目录名容易误导。
 
 **形态 2：残留。** 上游决策已作出，但删除做了一半。
@@ -107,9 +107,9 @@
 | # | 位置 | 规模 | 证据 |
 | --- | --- | --- | --- |
 | B1 | `src/middle/passes/mono/instance.rs:416-830` | 415 行 / 6 类型 | 全仓词边界搜索，`instance.rs` 外命中全为 0（含测试）。来源：RFC-023 声明删除约 850 行，只删了一半 |
-| B2 | `src/frontend/core/typecheck/inference/types.rs` | 45 行 | `TypeSystem` + 4 个纯函数。唯一引用链是 `inference/mod.rs:11` `pub mod types;` + `:24` `pub use types::TypeSystem;`（都是转手）。全仓 `TypeSystem` 命中仅 5 处：定义 2 + re-export 1 + **无关的** `lexer/symbols.rs:503 TypeSystemValidator` 2。4 个方法零调用点。**因为是 `pub`，编译器永不报警** |
+| B2 | `src/frontend/core/sema/inference/types.rs`（迁移前 `typecheck/inference/types.rs`） | 36 行 | `TypeSystem` + **3 个**关联函数（`infer_element_type` / `make_list_type` / `is_iterable`；原记「4 个纯函数」不确）。唯一引用链是 `inference/mod.rs` 的 `pub mod types;` 与 `pub use types::TypeSystem;`（都是转手），全仓零调用点。**已删除（1d0b767，P10 S5）**，两行声明一并移除 |
 | B3 | `src/frontend/core/typecheck/layers/dispatch.rs` 整链 | — | `dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck` 零调用。RFC-027 §4.1 的运行时检查插入未接线。注意它被 `layers/mod.rs:6` 声明 |
-| B4 | `src/frontend/core/typecheck/layers/equivalence.rs:216` | — | `check_type_equivalence` 仅测试调用。**同文件 `is_subtype` 必须保留**（`inference/assignment.rs:17` 生产使用） |
+| B4 | `src/frontend/core/sema/layers/equivalence.rs:391`（迁移前 `typecheck/layers/equivalence.rs:216`） | — | `check_type_equivalence` 仅测试调用。**已收窄到 `pub(crate)` 并以 `#[allow(dead_code)]` 标注「兼容入口、生产暂无调用者」（1d0b767，P10 S5）**；**同文件 `is_subtype` 必须保留**（`inference/assignment.rs:17` 生产使用） |
 | B5 | `src/frontend/core/typecheck/layers/termination.rs:959` | 策略 2 | 自述为"框架占位" |
 | B6 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行 | `Precedence` 枚举 + `PrecedenceContext`。**其唯一的外部引用者是 `pratt/tests/precedence_inline.rs`（95 行 / 6 test）——而该测试文件本身从未被编译**（`pratt/tests/mod.rs` 只声明 `led`/`nud`/`precedence`）。因此二者**必须同时删除**：单独删测试会留下 96 行死代码，单独删枚举会造成测试编译失败 |
 | B7 | `src/frontend/core/parser/statements/declarations.rs:82`、`:120-122`、`:145-167` | 约 120 行 | `is_old_function_syntax` 在 `:719` 被调用、`skip_old_function_syntax` 在 `:725` 被调用——**它们是运行中的旧语法拒绝门禁，不是无引用死代码**。`skip_old_function_syntax`（`:120-122`）函数体只有一行注释 `// 旧语法已移除`，但**该函数被调用后不消费任何 token**——这是一个独立的行为问题（拒绝路径是否正确推进解析位置），不是死代码。**处置是随 05-frontend-paradigm.md 一并审查行为（决议 D27：随文法迁移自然删除），而非当作死代码直接删** |
@@ -355,7 +355,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | **空头设计文档** | **删或重写** | C1、C2 删除后重写为指向实际实现；C3 改写边界表；**必须同步清理 `config.js:259-268`**（E6） |
 | **状态与实现不符的 RFC** | **改状态** | C4（RFC-018）移回 `draft` 或补 `impl_status: 'not-started'`；C5（RFC-028）补 `impl_status: 'not-started'`。**不删**——设计本身可能有价值，问题是状态标记失真 |
 | **有真实断言的孤儿测试** | **复活，不是删除** | 合计 **1005 行 / 78 个测试**：lexer 629 行 / 55 个 + 藏在活目录里的 311 行 / 16 个（`precedence_inline` / `overload_inline` / `json`）+ `package/template/tests/` 65 行 / 7 个。**复活成本是一行 `mod` 声明，价值是让 CI 重新获得这些覆盖**。删除它们是净损失 |
-| **零调用但语义重要的 `pub` 项** | **降可见性而非删除** | B2（`TypeSystem`）、B4（`check_type_equivalence`）——移到 `pub(crate)` 让编译器指认，或补实现。**B4 的 `is_subtype` 必须保留** |
+| **零调用但语义重要的 `pub` 项** | **降可见性而非删除** | B2（`TypeSystem`）、B4（`check_type_equivalence`）——移到 `pub(crate)` 让编译器指认，或补实现。**B4 的 `is_subtype` 必须保留**。处置结果：B2 收窄后编译器指出 never used，无剩余语义价值 ⇒ 删除（1d0b767）；B4 收窄后同样被指认，按「语义重要」保留并显式标注（1d0b767） |
 | **产不出值的 opcode / 指令** | **补构造点或删 opcode** | B8（`TailCall`）、B9（`Switch`，opcode 往返测试已以 `WHITELIST=["SWITCH"]` 显式登记）。B10 已按 D33 修复完成（2026-11-14：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息），移出本待办。剩余项三选一，不能维持现状；D32/D33/D34 已裁决，随 `.42` 升版一并处理 |
 | **数据丢失缺陷** | ~~独立 issue~~ **P7 批 e（D52）** | E 节两处真丢失 + 一处误报（`exception_handlers` 为死字段，**已删除（6753bbe，P10 S6.1）**） |
 | **无模块身份但有效** | **改造不删除** | F1（`semantic_tokens.rs`）改 `include!` → 真 `mod`（见 `02`） |
