@@ -122,6 +122,26 @@ pub struct AstToIrGenerator {
     /// 同一类缺口，不在本条判据内。
     pub(super) local_fn_value_types: HashMap<String, MonoType>,
 
+    /// **当前函数体帧内形参槽**的声明类型（槽号 → `MonoType`，#600）。
+    ///
+    /// 闭包体 / 函数体的形参类型有两个来源：声明（注解 / 返回位内层 Fn）与 sema 的
+    /// lambda 结果类型（`expr_result_types`）。两者都在 lowering 手上，但 sema 的
+    /// `local_var_types` 按**名字**键控，且推断形参常停在类型变量上——体里对形参的
+    /// `Var` 读取因此落显式未知（AOT「closure body value type is explicit unknown」）。
+    /// 本表按**槽号**存放 lowering 已知的形参声明类型；`expr_value_type` 的 `Var` 臂
+    /// 在 sema 未收敛时按绑定位置回查，同名遮蔽不会串型。
+    ///
+    /// 形参之外具名槽不登记（局部变量类型归 sema）；帧边界随 `NestedBodyGuard`
+    /// 保存/恢复。
+    pub(super) frame_slot_types: HashMap<usize, MonoType>,
+
+    /// **当前函数体帧**的 upvalue 序号 → 捕获值类型（#600）。
+    ///
+    /// 闭包的环境操作数（`MakeClosure.env`）在创建点可以定型（值的值表类型 /
+    /// 外层帧的形参槽类型 / 常量）；体里的 `LoadUpvalue` 因此有类型事实可依。
+    /// 未定型的捕获不登记——「不知道」不写成 `TypeRef("?")` 以外的形态。
+    pub(super) frame_upvalue_types: HashMap<usize, MonoType>,
+
     /// FFI 库绑定
     pub(super) ffi_libs: Vec<crate::middle::ir::ir::FfiLibBinding>,
     /// FFI 绑定 — 不透明类型或外部函数
@@ -402,6 +422,8 @@ impl AstToIrGenerator {
             temp_high_water: 0,
             local_var_types: HashMap::new(),
             local_fn_value_types: HashMap::new(),
+            frame_slot_types: HashMap::new(),
+            frame_upvalue_types: HashMap::new(),
             ffi_libs: Vec::new(),
             ffi_bindings: Vec::new(),
             next_lib_id: 0,

@@ -347,6 +347,22 @@ impl AstToIrGenerator {
         params: &[ast::Param],
         type_annotation: Option<&ast::Type>,
     ) -> Vec<MonoType> {
+        self.impl_param_declared_types(params, type_annotation)
+            .into_iter()
+            .map(|ty| ty.unwrap_or(MonoType::Int(64)))
+            .collect()
+    }
+
+    /// 实现头形参的**声明类型**（逐位）：作者标注 → 声明同类位 → `None`。
+    ///
+    /// `None` 是「声明没给类型」，与 `Int(64)` 占位是两件事：占位只为帧布局与
+    /// 形参个数服务（WBS 2.1.2），不能当作类型事实写进值表（#600）。本函数是
+    /// [`Self::impl_param_types`] 的单一来源。
+    pub(in crate::middle) fn impl_param_declared_types(
+        &self,
+        params: &[ast::Param],
+        type_annotation: Option<&ast::Type>,
+    ) -> Vec<Option<MonoType>> {
         let declared = self.declaration_runtime_param_slots(type_annotation, params.len());
         params
             .iter()
@@ -355,7 +371,6 @@ impl AstToIrGenerator {
                 p.ty.clone()
                     .or_else(|| declared.get(i).and_then(|d| d.ty.clone()))
                     .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
             })
             .collect()
     }
@@ -405,6 +420,30 @@ impl AstToIrGenerator {
             .unwrap_or(false)
     }
 
+    /// 操作数在**当前帧**已定型的类型（#600：闭包 upvalue 的创建点定型用）。
+    ///
+    /// 只读 lowering 已有的事实：常量类型 / 当前值表类型 / 当前帧形参槽类型 /
+    /// 全局槽声明类型。未定型（显式未知 / 未收敛）返回 None——不猜。
+    pub(in crate::middle) fn operand_declared_type(
+        &self,
+        operand: &Operand,
+    ) -> Option<MonoType> {
+        let ty = match operand {
+            Operand::Const(constant) => constant.mono_type(),
+            Operand::Value(id) => self
+                .cur_values
+                .get(id.0 as usize)
+                .map(|info| info.ty.clone()),
+            Operand::Local(slot) => self.frame_slot_types.get(slot).cloned(),
+            Operand::Global(slot) => slot
+                .checked_sub(self.global_slot_base)
+                .and_then(|index| self.global_vars.get(index))
+                .map(|(_, ty, _)| ty.clone()),
+            Operand::Arg(_) => None,
+        }?;
+        super::scope::is_concrete_value_type(&ty).then_some(ty)
+    }
+
     fn lookup_var_type(
         &self,
         name: &str,
@@ -441,9 +480,24 @@ impl AstToIrGenerator {
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
-                // #599：局部 lambda 绑定物化后的函数值类型优先于**未收敛**的 sema
-                // 局部类型（sema 的局部类型表按名键控，未注解 lambda 的返回位停在
-                // 类型变量上；值表不写未收敛类型）。sema 一旦收敛即权威，本表让位。
+                // sema 已收敛的局部类型是权威（原有行为）。
+                if let Some(mono_type) = self
+                    .type_result
+                    .as_ref()
+                    .and_then(|tr| tr.local_var_types.get(name))
+                {
+                    if !crate::frontend::core::types::substitute::contains_type_vars(mono_type) {
+                        return Some(mono_type.clone());
+                    }
+                }
+                // #600：闭包体 / curry 层的形参与 upvalue 类型由 lowering 的声明事实
+                // 给出（sema 的局部类型表按名键控，推断形参常停在类型变量上）。按
+                // 绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型。
+                if let Some(ty) = self.binding_declared_type(name) {
+                    return Some(ty);
+                }
+                // #599：局部 lambda 绑定物化后的函数值类型（sema 未收敛时取用；
+                // sema 一旦收敛即权威，本表让位）。
                 match self.local_fn_value_types.get(name) {
                     Some(ty) if !self.sema_local_type_is_concrete(name) => {
                         return Some(ty.clone());

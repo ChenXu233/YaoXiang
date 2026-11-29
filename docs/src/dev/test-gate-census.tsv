@@ -1754,7 +1754,7 @@ test_value_info_construction_preserves_fields	src/middle/ir/tests/ir.rs	assert_e
 test_local_lambda_binding_call_is_call_dyn_with_fn_value	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx2 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_local_lambda_binding_value_passes_as_fn_argument	src/middle/ir/tests/local_lambda_value.rs	assert_eqx2 helperx1 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_local_lambda_binding_nested_call_keeps_call_dyn_and_fn_types	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_local_lambda_binding_inside_lambda_body_is_materialized	src/middle/ir/tests/local_lambda_value.rs	assert_eqx2 assertx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_lambda_binding_inside_lambda_body_is_materialized	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 named_locals_carry_source_name	src/middle/ir/tests/local_slots.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 parameters_carry_source_name	src/middle/ir/tests/local_slots.rs	assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 temporaries_stay_anonymous	src/middle/ir/tests/local_slots.rs	assertx1 is_nonex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1778,6 +1778,11 @@ test_imported_record_constructor_layout_matches_definition	src/middle/ir/tests/r
 test_release_plan_consumption_is_direct_drive	src/middle/ir/tests/release_plan_spans.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_release_plan_nested_block_scope_drop_is_emitted	src/middle/ir/tests/release_plan_spans.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_release_plan_spans_consumed	src/middle/ir/tests/release_plan_spans.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_closure_body_tail_expression_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx6 assertx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_bare_chain_returned_closure_value_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx5 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_curried_returned_closure_wrapper_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx4 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_nested_returned_closure_body_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx5 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_closure_captured_param_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_snapshots_stable	src/middle/ir/tests/snapshot.rs	assert_eqx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_update_ir_snapshots_via_env_guard	src/middle/ir/tests/snapshot.rs	assertx3 is_somex1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_span_stripped_makes_identical_output	src/middle/ir/tests/snapshot.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1841,6 +1846,7 @@ test_list_comprehension_free_variable_collector_captures_outer_value	src/middle/
 test_nested_spawn_captures_through_outer_upvalue	src/middle/lower/expr/tests/closure.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_closure_capture_early_error_does_not_leak	src/middle/lower/expr/tests/closure.rs	matchesx2 assertx4 is_okx1 is_errx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_local_lambda_binding_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_closure_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_corpus_over_budget_forms_fit_after_allocation	src/middle/lower/tests/budget.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_struct_table_keys_same_named_definitions_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_struct_table_dedupes_repeated_registration_of_same_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

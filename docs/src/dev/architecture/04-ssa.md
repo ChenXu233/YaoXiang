@@ -397,6 +397,44 @@ generate_call_expr_ir（call.rs:479-568，函数体 78 行，只做分派）
 
 **判据**：`src/middle/ir/tests/local_lambda_value.rs` 直驱核对提升函数的返回位、`MakeClosure` 的落点与 `CallDyn` 两端类型（直接调用 / 作实参 / 嵌套调用 / lambda 体内再绑定）；语料快照 `tests/yaoxiang/01-syntax/functions/lambdas.yx` 同提交再生，VM 两个执行模式的同一份源码在 `src/middle/lower/expr/tests/closure.rs` 断言成功。
 
+### 返回闭包的闭包体类型补齐（#600 已落地）
+
+`make: () -> ((Int) -> Int) = () => (x) => x + 1` 的返回闭包此前有两个类型缺口：闭包体
+（`closure_0`）最后一个表达式的值类型是显式未知（`TypeRef("?")`），以及 curry 包装层
+（`make: () -> (Int) -> Int = { (x) => x + 1 }`）里 `MakeClosure` 的 dst 同样未知。AOT 在
+「闭包体值类型显式未知」与「不支持类型」两处带位置拒绝，`make()(2)` 因此无法生成可用 IR。
+根因是 sema 的 `local_var_types` 按**名字**键控，且推断形参常停在类型变量上；lowering
+自己知道形参的声明类型（注解 / 返回位内层 Fn / sema 的 lambda 结果类型），却没有把它用于
+体里的 `Var` 读取。
+
+落地形态（`src/middle/lower/scope.rs`、`expr/closure.rs`、`stmt.rs`、`curry.rs`）：
+
+- **帧内形参槽类型**（`frame_slot_types`，槽号 → `MonoType`）：六个函数体形态的形参在
+  `register_local` 之后登记声明类型；只有**真实来源**（作者标注 / 声明同类位 / sema 的
+  lambda 结果类型）才登记，`Int(64)` 占位只服务帧布局，不写值表。帧边界随
+  `NestedBodyGuard` 整体保存/恢复。
+- **upvalue 捕获值类型**（`frame_upvalue_types`，upvalue 序号 → `MonoType`）：闭包创建点
+  的环境操作数（值表类型 / 外层帧形参槽类型 / 常量 / 全局槽声明类型）在 `MakeClosure`
+  之前定型，体里的 `LoadUpvalue` 由此有类型事实；未定型的捕获保持显式未知。
+- **`expr_value_type` 的 `Var` 臂**：sema 已收敛即权威；否则按**绑定位置**（槽号 /
+  upvalue 序号）回查本帧的类型账——同名遮蔽不会串型；再退到 #599 的局部函数值表与
+  sema 的未收敛类型。取不到就落显式未知，不猜。
+- **curry 包装层返回值**：`MakeClosure` 的 dst 类型 = 下一层的签名。形参表由
+  `curry_layer_param_types`（与下一层 FunctionIR 的 `params` 同一份推导）给出，返回位由
+  `MonoType::from(layer.return_type)` 给出，因此值表类型与下一层真实签名逐项一致，
+  `CallDyn` 的被调值可核对。
+
+**边界**：捕获外部值的闭包在 AOT 侧仍属阶段 2 的拒绝面（环境指针），本条只补 IR 类型
+事实；闭包体内**调用的结果类型**仍归 sema 的调用点事实（#593 面）；既无注解也无声明
+来源的形参（如未注解局部 lambda 的自由形参）仍落显式未知，不把占位当类型。
+
+**判据**：`src/middle/ir/tests/returned_closure_body.rs` 直驱核对闭包体尾 `Ret` 的值类型、
+`MakeClosure` dst 的函数值类型与 `CallDyn` 两端类型（括号返回 / curry 链 / 两层返回 /
+捕获函数形参）；`src/middle/lower/expr/tests/closure.rs` 断言四种形态在 Embedded 与
+Standard 两个执行模式下行为一致；快照漂移（`paren_return_fn`、`curry_value_fix`、
+`closure*`、`generics/*` 与 `imports` 等 15 个）同提交再生并人工逐条核对：只把显式未知
+补成已有来源的类型，没有改写任何指令。
+
 ### `synth.rs` 边界：把隐式回调变成显式的合成 AST 边界
 
 **落地形态**：`src/middle/lower/synth.rs` 是 L3/L4 生产代码唯一允许构造 `ast::Expr` / `ast::Stmt` / `ast::Type` 的模块。模式匹配、只读查询与测试夹具不属于合成。当前生产合成点是 spawn 的 Lambda/Stmt 与 spawn-for 的 Lambda，全部经该模块。
