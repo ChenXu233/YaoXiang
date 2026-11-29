@@ -585,6 +585,55 @@ impl<'a> ExpressionInferrer<'a> {
             _ => self.solver.new_var(),
         }
     }
+
+    /// 容器的**元素面**：下标取出与迭代绑定共用的元素类型。
+    ///
+    /// List / Vec / Array / Set 取首参；Dict 取**值**参（`d[k]` 取的是值）。
+    /// 这与键面是两张不同的脸（见 `container_key_type`）——把两者合并会让
+    /// `k in d` 与 `d[k]` 拿到同一个类型，是行为变更。
+    pub(super) fn container_element_type(ty: &MonoType) -> Option<MonoType> {
+        let MonoType::Generic { name, args } = ty else {
+            return None;
+        };
+        match name.as_str() {
+            "List" | "Vec" | "Array" | "Set" => args.first().cloned(),
+            "Dict" => args.get(1).cloned(),
+            _ => None,
+        }
+    }
+
+    /// 容器的**键面**：`x in container` 判定的成员类型。
+    ///
+    /// List / Vec / Array / Set 判元素；Dict 判**键**（`k in d` 是键成员判定）。
+    /// 与元素面的 Dict 分支相反，故单列——这是 `In` 臂与下标臂唯一不能共用之处。
+    pub(super) fn container_key_type(ty: &MonoType) -> Option<MonoType> {
+        let MonoType::Generic { name, args } = ty else {
+            return None;
+        };
+        match name.as_str() {
+            "List" | "Vec" | "Array" | "Set" | "Dict" => args.first().cloned(),
+            _ => None,
+        }
+    }
+
+    /// 容器的**成员面**：`x.length` 这类成员读取（不是元素）。
+    ///
+    /// 只收 `Vec(T)` / `Array(T, N)` 的 `length`：两者都以 `Int` 暴露长度且走同一
+    /// 读取路径（Array 的 N 编译期已知，但不再单列一套语义）。`List(T)` 的 length
+    /// 由库类型自持、走方法查找，故不在此；Tuple 的数字成员名在 FieldAccess 臂
+    /// 按下标取（那里还要报越界 E 码，属控制流不属类型判据）。
+    pub(super) fn container_member_type(
+        ty: &MonoType,
+        member: &str,
+    ) -> Option<MonoType> {
+        let MonoType::Generic { name, .. } = ty else {
+            return None;
+        };
+        match (name.as_str(), member) {
+            ("Vec" | "Array", "length") => Some(MonoType::Int(64)),
+            _ => None,
+        }
+    }
 }
 
 /// 向后兼容：ExprInferrer 是 ExpressionInferrer 的类型别名

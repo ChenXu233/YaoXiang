@@ -193,8 +193,10 @@ impl<'a> ExpressionInferrer<'a> {
                 // #300 决策4：Set 除名——无运行时表示（HeapValue/std.set 均不存在），
                 // 待真实需求出现时照 Dict 模式补全
                 let member_ty: Option<MonoType> = match &container_ty {
-                    MonoType::Generic { name, args, .. } => match name.as_str() {
-                        "List" | "Vec" | "Array" | "Dict" => args.first().cloned(),
+                    MonoType::Generic { name, .. } => match name.as_str() {
+                        "List" | "Vec" | "Array" | "Dict" => {
+                            Self::container_key_type(&container_ty)
+                        }
                         // ponytail: Tuple 异构成员，精确检查需逐成员回退试探，
                         // 真实误报面极小，需要时再加
                         "Tuple" => return Ok(MonoType::Bool),
@@ -250,11 +252,12 @@ impl<'a> ExpressionInferrer<'a> {
                     container_ty = *inner;
                 }
                 let container_ty = self.solver.resolve_type(&container_ty);
+                // 元素面单点（List / Vec / Array / Set 首参、Dict 值参）——与键面分开：
+                // `k in d` 判键、`d[k]` 取值，两张脸不能合并。
+                if let Some(elem) = Self::container_element_type(&container_ty) {
+                    return Ok(elem);
+                }
                 match container_ty {
-                    MonoType::Generic { name, args } if name == "List" => Ok(args[0].clone()),
-                    MonoType::Generic { name, args } if name == "Vec" => Ok(args[0].clone()),
-                    MonoType::Generic { name, args } if name == "Array" => Ok(args[0].clone()),
-                    MonoType::Generic { name, args } if name == "Dict" => Ok(args[1].clone()),
                     MonoType::Generic { name, args } if name == "Tuple" => {
                         if let crate::ast::Expr::Lit(
                             crate::frontend::core::lexer::tokens::Literal::Int(i),
@@ -467,15 +470,13 @@ impl<'a> ExpressionInferrer<'a> {
                             .build()),
                         }
                     }
-                    // RFC-011 容器命名分层：`Vec(T)` / `Array(T, N)` 的长度。
-                    // 两者以 `length: Int` 暴露长度（与 Range 具名字字段同款处理）：
-                    // - `Array(T, N)`：N 编译期已知，但统一走同一读取路径，避免两套语义。
-                    // - `Vec(T)`：运行时长度，底层缓冲的长度。
-                    // - `List(T)`：库类型自己维护的 length 字段，不经此处。
-                    MonoType::Generic { ref name, .. }
-                        if (name == "Vec" || name == "Array") && field == "length" =>
+                    // RFC-011 容器命名分层：容器成员面单点（见 container_member_type）。
+                    // `Array(T, N)` 的 N 编译期已知但统一走同一读取路径，避免两套语义；
+                    // `List(T)` 的 length 由库类型自持、走下方方法查找，不经此处。
+                    MonoType::Generic { .. }
+                        if Self::container_member_type(&resolved, field).is_some() =>
                     {
-                        Ok(MonoType::Int(64))
+                        Ok(Self::container_member_type(&resolved, field).expect("guard 已判定"))
                     }
                     // #302：Range 具名字段（start/end/step）
                     MonoType::Generic { ref name, .. } if name == "Range" => {
