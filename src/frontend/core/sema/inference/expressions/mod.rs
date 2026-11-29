@@ -559,6 +559,32 @@ impl<'a> ExpressionInferrer<'a> {
             imported_used: HashSet::new(),
         }
     }
+
+    /// 可迭代容器的**迭代元素类型**——for 循环与 spawn for 的唯一判据。
+    ///
+    /// 此前 infer_for_loop（stmt_walk.rs）与 SpawnFor 臂（dispatch.rs）逐行各写
+    /// 一份同一 match（禁令三 A：同一行为 ≥2 处复制）。判据面只覆盖「迭代绑定
+    /// 一个元素」这件事：Dict 迭代出 (键, 值) 元组，Tuple 异构无统一元素类型故取
+    /// fresh var 推迟，String 迭代出 Char。
+    ///
+    /// 与元素面（下标取出）分开：下标取出对 Dict 取的是**值**，迭代取的是键值对。
+    pub(super) fn iteration_element_type(
+        &mut self,
+        iter_ty: &MonoType,
+    ) -> MonoType {
+        match iter_ty {
+            MonoType::Generic { name, args } if name == "List" => args[0].clone(),
+            MonoType::Generic { name, args } if name == "Range" && args.len() == 1 => {
+                args[0].clone()
+            }
+            MonoType::Generic { name, .. } if name == "String" => MonoType::Char,
+            MonoType::Generic { name, .. } if name == "Tuple" => self.solver.new_var(),
+            MonoType::Generic { name, args } if name == "Dict" => {
+                MonoType::make_tuple(vec![args[0].clone(), args[1].clone()])
+            }
+            _ => self.solver.new_var(),
+        }
+    }
 }
 
 /// 向后兼容：ExprInferrer 是 ExpressionInferrer 的类型别名

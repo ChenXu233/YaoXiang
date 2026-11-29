@@ -1001,18 +1001,7 @@ impl<'a> ExpressionInferrer<'a> {
                 // 1. 检查 iterable 类型，推导元素类型
                 let iter_ty = self.infer_expr(iterable)?;
 
-                let element_type = match &iter_ty {
-                    MonoType::Generic { name, args } if name == "List" => args[0].clone(),
-                    MonoType::Generic { name, args } if name == "Range" && args.len() == 1 => {
-                        args[0].clone()
-                    }
-                    MonoType::Generic { name, .. } if name == "String" => MonoType::Char,
-                    MonoType::Generic { name, .. } if name == "Tuple" => self.solver.new_var(),
-                    MonoType::Generic { name, args } if name == "Dict" => {
-                        MonoType::make_tuple(vec![args[0].clone(), args[1].clone()])
-                    }
-                    _ => self.solver.new_var(),
-                };
+                let element_type = self.iteration_element_type(&iter_ty);
 
                 // 2. 进入循环作用域，注册迭代变量
                 // #311：spawn for 体是逐元素闭包执行，不是可 break/continue 的循环上下文

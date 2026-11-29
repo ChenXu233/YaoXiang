@@ -173,18 +173,7 @@ impl<'a> ExpressionInferrer<'a> {
     ) -> Result<MonoType> {
         let iter_ty = self.infer_expr(iterable)?;
 
-        let element_type = match &iter_ty {
-            MonoType::Generic { name, args } if name == "List" => args[0].clone(),
-            MonoType::Generic { name, args } if name == "Range" && args.len() == 1 => {
-                args[0].clone()
-            }
-            MonoType::Generic { name, .. } if name == "String" => MonoType::Char,
-            MonoType::Generic { name, .. } if name == "Tuple" => self.solver.new_var(),
-            MonoType::Generic { name, args } if name == "Dict" => {
-                MonoType::make_tuple(vec![args[0].clone(), args[1].clone()])
-            }
-            _ => self.solver.new_var(),
-        };
+        let element_type = self.iteration_element_type(&iter_ty);
 
         self.loop_depth += 1;
 
