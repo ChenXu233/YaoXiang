@@ -12,12 +12,13 @@ use crate::ast::{classify_generic_params, Block, Expr, Param, Stmt};
 use crate::frontend::core::sema::scope::VarInfo;
 use crate::frontend::core::types::{MonoType, PolyType, TraitTable, TypeConstraintSolver};
 use crate::frontend::module::registry::ModuleRegistry;
-use crate::frontend::module::{Export, ExportKind, ModuleInfo};
 use crate::middle::passes::mono::instance::InstantiationRequest;
 use std::collections::{HashMap, HashSet};
 
 use super::scope::ScopeManager;
 use crate::frontend::core::types::identity::Nominal;
+
+mod imports;
 
 /// 委托 [`ExpressionInferrer`] 前两处委托点**共有**的上下文灌注（#473：此前
 /// 两处各抄一份 setter 序列且字段顺序已漂移——收敛为单一来源，新增字段只在
@@ -309,7 +310,6 @@ impl StatementChecker {
     pub fn generic_fn_type_params_snapshot(&self) -> HashMap<String, Vec<String>> {
         self.generic_fn_type_params.clone()
     }
-
     /// 创建新的语句检查器
     pub fn new(
         solver: &mut TypeConstraintSolver,
@@ -375,7 +375,6 @@ impl StatementChecker {
             import_def_locations: HashMap::new(),
         }
     }
-
     /// #321 W1003：注入模块级导入名监视集（由 TypeChecker 在 pass2 登记后传入）
     pub fn set_import_watch(
         &mut self,
@@ -383,14 +382,12 @@ impl StatementChecker {
     ) {
         self.import_watch.extend(names);
     }
-
     fn mono_from_annotation(
         &self,
         ty: &crate::ast::Type,
     ) -> MonoType {
         self.import_face.mono_from_annotation(ty)
     }
-
     /// #321 W1003：取走导入使用跟踪数据（函数体级导入记录 + 已使用名集合）
     pub fn drain_import_tracking(
         &mut self
@@ -400,77 +397,6 @@ impl StatementChecker {
             std::mem::take(&mut self.imported_used),
         )
     }
-
-    /// #321 W1003：变量成功解析时调用——命中监视集的名字记为对应导入已使用
-    fn note_import_use(
-        &mut self,
-        name: &str,
-    ) {
-        if let Some(report_as) = self.import_watch.get(name) {
-            let report_as = report_as.clone();
-            self.imported_used.insert(report_as);
-        }
-    }
-
-    /// #321 W1003：登记函数体级导入本地名（同时进监视集，随后的引用即可标记使用）
-    fn note_body_import(
-        &mut self,
-        name: &str,
-        span: crate::util::span::Span,
-    ) {
-        self.body_imports.push((name.to_string(), span));
-        self.import_watch.insert(name.to_string(), name.to_string());
-    }
-
-    /// #321 W1003：函数体级整体导入的成员监视（导出成员名 → 模块别名）
-    fn note_body_import_members(
-        &mut self,
-        alias: &str,
-        module: &ModuleInfo,
-        span: crate::util::span::Span,
-    ) {
-        self.note_body_import(alias, span);
-        for name in module.exports.keys() {
-            self.import_watch.insert(name.clone(), alias.to_string());
-        }
-    }
-
-    /// #414：导入名冲突判定（RFC-029 §导入冲突「同名绑定直接报错」）。
-    ///
-    /// 两类冲突分流：
-    /// - 撞先前的**显式导入** → E5006（重复导入）：同名本地名导两次，无论同模块
-    ///   还是跨模块（含一条 use 语句内重复别名 `as m, m`——逐别名判定自然命中）；
-    /// - 撞**本文件的现有绑定**（顶层值/函数，非前向占位、非导入名）→ E5008
-    ///   （导入名冲突）。prelude 短名与先前导入都是 `imported=true`，不触发。
-    ///
-    /// 判定通过后把 (本地名 → 来源) 记入 import_sources。
-    fn ensure_import_name_free(
-        &mut self,
-        name: &str,
-        source: &str,
-        span: crate::util::span::Span,
-    ) -> Result<(), Box<Diagnostic>> {
-        if self.import_sources.contains_key(name) {
-            return Err(Box::new(
-                ErrorCodeDefinition::duplicate_import(name).at(span).build(),
-            ));
-        }
-        let collides = self
-            .scope
-            .get_var_info(name)
-            .is_some_and(|info| !info.forward_declared && !info.imported);
-        if collides {
-            return Err(Box::new(
-                ErrorCodeDefinition::import_name_conflict(name, source)
-                    .at(span)
-                    .build(),
-            ));
-        }
-        self.import_sources
-            .insert(name.to_string(), source.to_string());
-        Ok(())
-    }
-
     /// 设置类型定义表的派生索引（身份→本地键，随构造注入）。
     pub fn set_type_identity_index(
         &mut self,
@@ -478,13 +404,11 @@ impl StatementChecker {
     ) {
         self.type_identity_index = index;
     }
-
     /// 只读派生索引（S4 查询用；macro 直接借字段）。
     #[allow(dead_code)]
     pub fn type_identity_index(&self) -> &HashMap<Nominal, String> {
         &self.type_identity_index
     }
-
     /// 设置类型定义表
     pub fn set_type_defs(
         &mut self,
@@ -492,7 +416,6 @@ impl StatementChecker {
     ) {
         self.type_defs = defs;
     }
-
     /// 设置 Trait 表
     pub fn set_trait_table(
         &mut self,
@@ -500,7 +423,6 @@ impl StatementChecker {
     ) {
         self.trait_table = trait_table;
     }
-
     /// 解析 TypeRef 为实际的类型定义
     ///
     /// 如果 `ty` 是 `TypeRef("Circle")` 且 `Circle` 在 `type_defs` 中定义为
@@ -524,7 +446,6 @@ impl StatementChecker {
             _ => ty.clone(),
         }
     }
-
     /// 设置泛型类型定义模板表
     /// 写出名 → 名义类型（解析不到保持平路径）。
     fn nominal_for(
@@ -539,7 +460,6 @@ impl StatementChecker {
                 Nominal::flat(written).expect("type name must be bare and non-empty")
             })
     }
-
     /// 名义类型 → `env.types` 本地表项（身份索引；平路径回落裸名）。
     fn type_def(
         &self,
@@ -551,7 +471,6 @@ impl StatementChecker {
         let key = self.type_identity_index.get(nominal)?;
         self.type_defs.get(key.as_str())
     }
-
     /// 名义类型 → 泛型定义模板（与 [`Self::type_def`] 同一本地键口径）。
     fn generic_def(
         &self,
@@ -563,7 +482,6 @@ impl StatementChecker {
         let key = self.type_identity_index.get(nominal)?;
         self.generic_type_defs.get(key.as_str())
     }
-
     pub fn set_generic_type_defs(
         &mut self,
         defs: std::collections::HashMap<
@@ -573,7 +491,6 @@ impl StatementChecker {
     ) {
         self.generic_type_defs = defs;
     }
-
     /// 设置导入面（D-5）：类型名 → 提供模块
     pub fn set_import_face(
         &mut self,
@@ -581,7 +498,6 @@ impl StatementChecker {
     ) {
         self.import_face = face;
     }
-
     /// 设置方法绑定表（键是方法身份）
     pub fn set_method_bindings(
         &mut self,
@@ -589,7 +505,6 @@ impl StatementChecker {
     ) {
         self.method_bindings = bindings;
     }
-
     /// RFC-011a §3：设置方法重载候选表（键是方法身份，候选与形参名同序同组）
     pub fn set_method_overloads(
         &mut self,
@@ -600,7 +515,6 @@ impl StatementChecker {
     ) {
         self.method_overloads = overloads;
     }
-
     /// RFC-011b: 注入接口实现登记表
     pub fn set_interface_impl_registry(
         &mut self,
@@ -611,7 +525,6 @@ impl StatementChecker {
     ) {
         self.interface_impl_registry = registry;
     }
-
     /// RFC-010: 注入和类型登记表
     pub fn set_sum_types(
         &mut self,
@@ -619,7 +532,6 @@ impl StatementChecker {
     ) {
         self.sum_types = sum_types;
     }
-
     /// 设置证明函数基类型表（RFC-027 Phase 2.5）
     pub fn set_proof_fn_bases(
         &mut self,
@@ -627,7 +539,6 @@ impl StatementChecker {
     ) {
         self.proof_fn_bases = bases;
     }
-
     /// 设置谓词名字集——谓词排除判据的单一事实源（3.20.8；3.20.9 / #522
     /// 起来源换声明级）。
     ///
@@ -640,7 +551,6 @@ impl StatementChecker {
     ) {
         self.predicate_names = names;
     }
-
     /// 注入类型命名空间（已声明类型名 + 类型参数名）——SPEC §7.1 的命名空间解析
     /// 问答，与 `set_predicate_names` 同一点注入。
     pub fn set_type_names(
@@ -649,7 +559,6 @@ impl StatementChecker {
     ) {
         self.type_names = names;
     }
-
     /// 尝试实例化泛型类型
     ///
     /// 当 type_annotation 为 `List(Int)` 时，查找 `List` 的泛型模板，
@@ -706,11 +615,9 @@ impl StatementChecker {
             _ => None,
         }
     }
-
     fn current_result_err(&self) -> Option<MonoType> {
         self.result_err_stack.last().cloned().flatten()
     }
-
     /// 设置是否启用错误收集模式
     ///
     /// 启用后，类型检查不会在遇到第一个错误时短路返回，
@@ -722,27 +629,22 @@ impl StatementChecker {
     ) {
         self.collect_all_errors = collect;
     }
-
     /// 获取是否启用了错误收集模式
     pub fn is_collect_all_errors(&self) -> bool {
         self.collect_all_errors
     }
-
     /// 获取累积的错误
     pub fn collected_errors(&self) -> &[Diagnostic] {
         &self.collected_errors
     }
-
     /// 取出所有累积的错误（消耗）
     pub fn drain_collected_errors(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.collected_errors)
     }
-
     /// 检查是否有累积的错误
     pub fn has_collected_errors(&self) -> bool {
         !self.collected_errors.is_empty()
     }
-
     /// 收集错误（在收集模式下添加到列表，否则忽略）
     fn collect_error(
         &mut self,
@@ -750,7 +652,6 @@ impl StatementChecker {
     ) {
         self.collected_errors.push(error);
     }
-
     /// 设置 native 函数签名表
     pub fn set_native_signatures(
         &mut self,
@@ -758,7 +659,6 @@ impl StatementChecker {
     ) {
         self.native_signatures = signatures;
     }
-
     /// 裸名歧义的标准库短名表（issue #577）随签名表同源注入；委托宏转发给
     /// 表达式推断器（Var 臂 E1116 的唯一消费面）。
     pub fn set_ambiguous_std_short_names(
@@ -767,7 +667,6 @@ impl StatementChecker {
     ) {
         self.ambiguous_std_short_names = names;
     }
-
     /// 设置 native 函数 arity 区间表（#387）
     pub fn set_native_arities(
         &mut self,
@@ -775,7 +674,6 @@ impl StatementChecker {
     ) {
         self.native_arity = arities;
     }
-
     /// 设置 native 导出形参名表（#454）
     pub fn set_native_param_names(
         &mut self,
@@ -783,7 +681,6 @@ impl StatementChecker {
     ) {
         self.native_param_names = names;
     }
-
     /// 设置本模块函数的调用点形参名表（E1113 的槽位判据，见字段文档）
     pub fn set_declared_call_site_params(
         &mut self,
@@ -791,7 +688,6 @@ impl StatementChecker {
     ) {
         self.declared_call_site_params = names;
     }
-
     /// 设置模块注册表
     pub fn set_module_registry(
         &mut self,
@@ -799,7 +695,6 @@ impl StatementChecker {
     ) {
         self.module_registry = registry;
     }
-
     /// 注入模块别名集合（#396）：FieldAccess 在模块别名上取成员失败时按模块
     /// 语义报 E1043，而非 struct 语义的 E1042。
     pub fn set_module_aliases(
@@ -808,7 +703,6 @@ impl StatementChecker {
     ) {
         self.module_aliases = aliases;
     }
-
     /// 注入 vendor 根目录（RFC-014 §项目模式）。
     ///
     /// 存在即开启「缺依赖包 → help 提示 `yaoxiang install`」语义；
@@ -819,347 +713,21 @@ impl StatementChecker {
     ) {
         self.vendor_root = Some(root);
     }
-
     fn default_callable_type(&mut self) -> MonoType {
         MonoType::Fn {
             params: vec![self.solver.new_var()],
             return_type: Box::new(self.solver.new_var()),
         }
     }
-
-    fn export_type(
-        &mut self,
-        export: &Export,
-    ) -> MonoType {
-        match export.kind {
-            ExportKind::SubModule => {
-                if let Some(sub_module) = self.module_registry.get(&export.full_path).cloned() {
-                    return self.module_as_struct_type(&sub_module, &export.name);
-                }
-                self.default_callable_type()
-            }
-            _ => {
-                // 跨模块单态化：把被调模块声明的类型参数名登记进本检查器的表，
-                // 调用点（`list.len(v)`）才能按声明序绑定签名里的 `TypeRef("A")`。
-                // 同时登记短名与限定名两种键，两种调用形态都命中。
-                if let Some(tp) = &export.type_params {
-                    if !tp.is_empty() {
-                        self.generic_fn_type_params
-                            .entry(export.name.clone())
-                            .or_insert_with(|| tp.clone());
-                        self.generic_fn_type_params
-                            .entry(export.full_path.clone())
-                            .or_insert_with(|| tp.clone());
-                    }
-                }
-                // 优先级：**限定名精确签名** → **导出自身携带的类型** → 短名兜底。
-                //
-                // 短名兜底必须排最后：它按裸名查 native 表，`list.len` 的导出名是
-                // `len`，会命中 `std.string.len`（`&String -> Int`）——签名完全错位
-                // （D5 切换时实测）。导出自带 `mono_type`（来自模块源码的类型检查）
-                // 才是权威来源，短名兜底只服务既有无 mono_type 的旧路径。
-                self.native_signatures
-                    .get(&export.full_path)
-                    .cloned()
-                    .or_else(|| export.mono_type.clone())
-                    .or_else(|| self.native_signatures.get(&export.name).cloned())
-                    .unwrap_or_else(|| self.default_callable_type())
-            }
-        }
-    }
-
-    fn module_as_struct_type(
-        &mut self,
-        module: &ModuleInfo,
-        name: &str,
-    ) -> MonoType {
-        let mut fields = Vec::new();
-        for export in module.exports.values() {
-            // 同命名空间口径（旧表示为空默认值向量 ⇒ required=0，零行为保持）。
-            fields.push(crate::frontend::core::types::mono::StructFieldInfo {
-                name: export.name.clone(),
-                ty: self.export_type(export),
-                quantity: None,
-                is_mut: false,
-                has_default: true,
-            });
-        }
-
-        MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-                .expect("type name must be bare and non-empty"),
-            fields,
-            methods: HashMap::new(),
-            interfaces: vec![],
-        })
-    }
-
-    /// 导入面 `PolyType` 的重建（#539/#558 判据单源）：q=0 binder 非空才包
-    /// `new_with_const`，与本地声明面 `check_fn_stmt` 的登记形态逐字一致。
-    /// 两个登记口（[`Self::import_binding`] 的裸键 / [`Self::register_qualified_call_facts`]
-    /// 的限定键）共用本构造器，保证两面的条目同构——判定函数对两侧零感知。
-    fn import_poly(
-        export: &Export,
-        ty: MonoType,
-    ) -> PolyType {
-        if export.const_binders.is_empty() {
-            PolyType::mono(ty)
-        } else {
-            PolyType::new_with_const(Vec::new(), export.const_binders.clone(), ty)
-        }
-    }
-
-    fn import_binding(
-        &mut self,
-        binding_name: &str,
-        definition_span: crate::util::span::Span,
-        export: &Export,
-        module: &ModuleInfo,
-    ) {
-        let ty = self.export_type(export);
-        // E1113（6.9.2-B / issue #539）：导入函数与本地面**同权**——q=0 事实
-        // 随 Export 跨界携带（定义方 `PolyType::const_binders` 与签名收集期
-        // 槽位表的已登记形态直读，判据单源，不从签名形态反推），在此按
-        // `check_fn_stmt` 的本地登记形态重建同构 `PolyType`（binder 非空才包
-        // `new_with_const`，与本地两臂逐字一致），并把调用点形参名写进
-        // `declared_call_site_params`（函数条目同款：`const_params` 留空、
-        // q=0 名以 binder 清单为登记口）。判定函数零改动——本地面消费的
-        // 两个事实在导入面就位后，同一段判定自然成立。
-        // 键按**首登记为准**（`or_insert`，与函数面 `collect_function_signature`
-        // 同口径）；E5006/E5008 已拦同名冲突，不存在跨导入争键。
-        let poly = Self::import_poly(export, ty);
-        // 标记为导入：导入名不是本文件的绑定，不参与 spec §4.3 的
-        // 「沿作用域链查找」（否则 `ok = ...` 撞 `std.result.ok` 会误报 E2010）。
-        // definition_span = use 行该项的名源位置：定义事件与引用 resolves_to
-        // 同源落到 use 行（#433 余项：导入项跳转）。
-        self.scope
-            .add_imported_var(binding_name.to_string(), poly, definition_span);
-        if !export.call_site_params.is_empty() {
-            self.declared_call_site_params
-                .entry(binding_name.to_string())
-                .or_insert(crate::frontend::core::sema::checker::CallSiteSlots {
-                    names: export.call_site_params.clone(),
-                    const_params: Vec::new(),
-                });
-        }
-        // 4.6.1：被导入符号在**定义文件**里有真实位置时（用户/vendor 模块
-        // 的函数与常量导出），登记 use 行 span → 真实定义的映射；排空引用
-        // 事件时据此把 resolves_to 重定向出本文件（跨文件跳转命中定义）。
-        // std/native 导出两个位置都缺（definition_file/definition_span 为
-        // None），不登记——resolves_to 维持落 use 行的现状语义。
-        if let (Some(file), Some(def_span)) = (&module.definition_file, export.definition_span) {
-            self.import_def_locations
-                .insert(definition_span, (file.display().to_string(), def_span));
-        }
-    }
-
-    /// E1113（6.9.2-B / issue #558）：整体导入的**限定调用键**事实登记。
-    ///
-    /// 限定调用 `lib.f(y)(42)` 的被调名由判定入口的 `callee_generic_name`
-    /// （`inference/expressions/call/instantiation.rs`）定为 `{module_key}.{f}`
-    /// ——`module_key` 取 use 路径（与 merged-IR 同源，`DefPath::project`
-    /// 唯一拼接），**与本地别名无关**（`use lib` 与 `use lib as l` 产生同一个
-    /// 键 `lib.f`）。判定按这个键查值环境与槽位表，而 #539 的登记键是显式
-    /// 项导入的裸名（`use lib.{f}` → `f`）——限定形态下值条目与槽位条目双双
-    /// 缺项，判定在入口即 `NotTarget`，静默放行（应报未报，A 类）。
-    ///
-    /// 本帮助函数在**每个 module_namespaces 登记点**（`use path` / `use path
-    /// as alias` / `use path.{sub}` 命名空间项，与该表的既有插入点一一对应）
-    /// 把该模块携带 q=0 事实的函数导出按限定键**同构**登记，判定函数零改动
-    /// （#539 先例延续）：
-    /// - 值条目：`add_imported_var`，与 [`Self::import_binding`] 同一登记口；
-    ///   键带点，任何裸名查询（引用解析 / E2010 / 冲突判定）都不可达，唯一
-    ///   消费者是判定的限定名查询；
-    /// - 槽位条目：`declared_call_site_params`，首登记为准（import_binding
-    ///   同口径）；`const_params` 留空，q=0 名以 [`Export::call_site_params`]
-    ///   为登记口。
-    ///
-    /// 登记范围 = `const_binders` 非空的导出：const_names 为空的被调在判定里
-    /// 本就是 `NotTarget`（q=0 空表早退），登记它们不产生任何新判定。类型取
-    /// 导出自身携带的 [`Export::mono_type`]（已登记形态直读）：q=0 事实只可能
-    /// 来自 yx 源导出面（native 与测试桩恒为空表，见 `Export::const_binders`
-    /// 文档），该面 `mono_type` 恒为 `Some`——不经 `export_type`，避免给
-    /// `generic_fn_type_params` 引入本修复面之外的键。span 传 dummy：限定键
-    /// 不是用户可见绑定（不产生定义事件；导入项名的事件仍由 import_binding
-    /// 按名源 span 登记不变）。
-    fn register_qualified_call_facts(
-        &mut self,
-        module_key: &str,
-        module: &ModuleInfo,
-    ) {
-        for export in module.exports.values() {
-            if export.const_binders.is_empty() {
-                continue;
-            }
-            let qualified_key =
-                crate::frontend::core::types::identity::DefPath::item(module_key, &export.name)
-                    .project();
-            let ty = export
-                .mono_type
-                .clone()
-                .unwrap_or_else(|| self.default_callable_type());
-            self.scope.add_imported_var(
-                qualified_key.clone(),
-                Self::import_poly(export, ty),
-                crate::util::span::Span::dummy(),
-            );
-            if !export.call_site_params.is_empty() {
-                self.declared_call_site_params
-                    .entry(qualified_key)
-                    .or_insert(crate::frontend::core::sema::checker::CallSiteSlots {
-                        names: export.call_site_params.clone(),
-                        const_params: Vec::new(),
-                    });
-            }
-        }
-    }
-
-    pub(in crate::frontend::core::sema) fn process_use_stmt(
-        &mut self,
-        path: &str,
-        path_span: crate::util::span::Span,
-        path_parts: &[crate::ast::SpannedIdent],
-        items: &Option<Vec<crate::ast::SpannedIdent>>,
-        alias: &Option<Vec<crate::ast::SpannedIdent>>,
-        item_aliases: &Option<Vec<Option<crate::ast::SpannedIdent>>>,
-    ) -> Result<(), Box<Diagnostic>> {
-        let Some(module) = self.module_registry.get(path).cloned() else {
-            // E5001：模块未找到（此前静默 return，错误延后成"unknown variable"）。
-            // RFC-014 §项目模式：vendor 核心包源下缺依赖包时，
-            // help 提示 `yaoxiang install`（Node 语义：不静默自动安装）。
-            let mut builder = ErrorCodeDefinition::module_not_found(path).at(path_span);
-            if let Some(vendor_root) = &self.vendor_root {
-                // use 首段 = 包名；该包在 vendor 中无目录 → 视为缺依赖
-                let pkg = path.split('.').next().unwrap_or(path);
-                if !vendor_root.join(format!("{pkg}-")).exists() {
-                    // help 走 locales per-site 键（issue #469 处 1）：文案随
-                    // error_lang() 渲染，{pkg} 插值，不在发射点硬编成品串
-                    builder = builder
-                        .param("pkg", pkg)
-                        .with_help_key("E5001.vendor_missing.help");
-                }
-            }
-            return Err(Box::new(builder.build()));
-        };
-
-        // 语义导入事件（#433/D55）：模块解析成功即登记。
-        // `imported_names` 只收显式项（`use path.{a, b}`）；整体导入/别名导入
-        // 为空表——导入项名的绑定经 import_binding 走定义事件漏斗，
-        // definition_span = use 行该项名源位置，引用侧 resolves_to 同源指回。
-        self.semantic_imports.push(SemanticImportEvent {
-            module_path: path.to_string(),
-            imported_names: items
-                .clone()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|i| i.name)
-                .collect(),
-            span: path_span,
-        });
-
-        match (items.as_ref(), alias.as_ref()) {
-            // use path
-            (None, None) => {
-                let module_alias = path.split('.').next_back().unwrap_or(path);
-                // 绑定名源位置 = 路径末段 token（本地名就是它，如 `use std.io` 的 io）
-                let binding_span = path_parts.last().map(|p| p.span).unwrap_or_default();
-                // #414：同名绑定直接报错（RFC-029 §导入冲突）
-                self.ensure_import_name_free(module_alias, path, path_span)?;
-                // 模块限定键登记（限定调用的实例化请求用，见字段注释）：
-                // use 路径即该模块的 module_key（orchestrator::discover_with_used 以
-                // use 路径作 DiscoveredFile.module_key，ir_gen 的限定名前缀同源）
-                self.module_namespaces
-                    .insert(module_alias.to_string(), path.to_string());
-                // E1113（#558）：限定调用的值/槽位事实按限定键同构登记（判定
-                // 按 `{module_key}.{f}` 查表——键与别名无关，见帮助函数文档）
-                self.register_qualified_call_facts(path, &module);
-                // #321 W1003：登记导入本地名与导出成员监视
-                self.note_body_import_members(module_alias, &module, path_span);
-                let module_ty = self.module_as_struct_type(&module, module_alias);
-                self.scope.add_var(
-                    module_alias.to_string(),
-                    PolyType::mono(module_ty),
-                    false,
-                    binding_span,
-                );
-            }
-            // use path as alias（#414：单/多别名统一——每个别名各绑一份模块 record）
-            (None, Some(aliases)) => {
-                for module_alias in aliases {
-                    self.ensure_import_name_free(&module_alias.name, path, path_span)?;
-                    // 模块限定键登记：别名与模块键分离（`use lib as l` → l → lib）
-                    self.module_namespaces
-                        .insert(module_alias.name.clone(), path.to_string());
-                    // #321 W1003：登记导入本地名与导出成员监视
-                    self.note_body_import_members(&module_alias.name, &module, path_span);
-                    let module_ty = self.module_as_struct_type(&module, &module_alias.name);
-                    self.scope.add_var(
-                        module_alias.name.clone(),
-                        PolyType::mono(module_ty),
-                        false,
-                        module_alias.span,
-                    );
-                }
-                // E1113（#558）：限定调用键与别名无关（`use lib as l` 的调用
-                // `l.f(...)` 仍按 `{path}.{f}` 查表）——整个 use 语句登记一次，
-                // 多别名不重复
-                self.register_qualified_call_facts(path, &module);
-            }
-            // use path.{a, b} / use path.{a as x}（#245：仅内联别名）
-            (Some(item_names), _) => {
-                // 逐项本地名一次收集（3.24.3 t3 F5）：别名解析只此一处。
-                let locals = use_item_locals(item_names, item_aliases);
-                for (i, item) in item_names.iter().enumerate() {
-                    // 本地名：内联别名（#245）优先，名源位置随别名 token；
-                    // 无别名时随项名 token——绑定与 use 行该项同源
-                    let (local_name, local_span) = (&locals[i].0, locals[i].1);
-                    // E5003：导出未找到（此前静默跳过，用户只看到下游 unknown variable）
-                    let Some(export) = module.exports.get(&item.name).cloned() else {
-                        return Err(Box::new(
-                            ErrorCodeDefinition::export_not_found(&item.name, path)
-                                .at(path_span)
-                                .build(),
-                        ));
-                    };
-                    // #414：同名字项导入两次直接报错（RFC-029 §导入冲突）
-                    self.ensure_import_name_free(
-                        local_name,
-                        &format!("{path}.{}", item.name),
-                        path_span,
-                    )?;
-                    // 子模块项是命名空间头（`use std.{io as printer}` 后
-                    // `printer.println`）——模块限定键随导出携带的 full_path
-                    // （同 TypeChecker 侧 #415 的登记判据）。函数/常量/类型项不是
-                    // 命名空间，不入表。
-                    if matches!(export.kind, ExportKind::SubModule) {
-                        self.module_namespaces
-                            .insert(local_name.to_string(), export.full_path.clone());
-                        // E1113（#558）：子模块命名空间头的限定调用键同构登记——
-                        // registry 直查与 export_type 的 SubModule 臂同一取模判据
-                        if let Some(sub) = self.module_registry.get(&export.full_path).cloned() {
-                            self.register_qualified_call_facts(&export.full_path, &sub);
-                        }
-                    }
-                    // #321 W1003：登记导入本地名（内联别名优先）
-                    self.note_body_import(local_name, path_span);
-                    self.import_binding(local_name, local_span, &export, &module);
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// 获取求解器
     pub fn solver(&mut self) -> &mut TypeConstraintSolver {
         &mut self.solver
     }
-
     /// 取走累积的语义导入事件（#433/D55）：check 收尾时由 TypeChecker 调用一次。
     /// 定义/引用事件走 ScopeManager 漏斗（`take_binding_events`/`take_reference_events`）。
     pub fn take_import_events(&mut self) -> Vec<SemanticImportEvent> {
         std::mem::take(&mut self.semantic_imports)
     }
-
     /// 取走跨文件导入项的真实定义位置表（WBS 4.6.1）：use 行绑定名源 span →
     /// （定义文件， 定义名源 span）。TypeChecker 排空引用事件时查表重写
     /// `resolves_to` 的 DefId。
@@ -1168,17 +736,14 @@ impl StatementChecker {
     ) -> HashMap<crate::util::span::Span, (String, crate::util::span::Span)> {
         std::mem::take(&mut self.import_def_locations)
     }
-
     /// 取走作用域累积的定义事件（#433/D55）：转发 ScopeManager 采集漏斗
     pub fn take_binding_events(&mut self) -> Vec<super::scope::BindingEvent> {
         self.scope.take_binding_events()
     }
-
     /// 取走作用域累积的引用事件（#433/D55）：转发 ScopeManager 采集漏斗
     pub fn take_reference_events(&mut self) -> Vec<super::scope::SemanticRefEvent> {
         self.scope.take_reference_events()
     }
-
     /// 添加变量到当前作用域
     pub fn add_var(
         &mut self,
@@ -1189,7 +754,6 @@ impl StatementChecker {
     ) {
         self.scope.add_var(name, poly, is_mut, definition_span);
     }
-
     /// 注入「前向引用占位」：名字可见（供函数体引用后置绑定），
     /// 但 §4.3 的声明判定不把它当现有绑定（否则 `mut x = v` 误报遮蔽）。
     pub fn add_forward_declared_var(
@@ -1200,7 +764,6 @@ impl StatementChecker {
         self.scope
             .add_forward_declared_var(name, poly, crate::util::span::Span::default());
     }
-
     /// 注入「导入名」：来自 `use` 的符号（std 导出 / 跨模块）或 std native 短名。
     /// 可见可调用，但**不是本文件的绑定**——不参与 spec §4.3 的赋值判定。
     pub fn add_imported_var(
@@ -1211,7 +774,6 @@ impl StatementChecker {
         self.scope
             .add_imported_var(name, poly, crate::util::span::Span::default());
     }
-
     /// 添加参数（函数签名参数，lambda 体可继承）
     pub fn add_param(
         &mut self,
@@ -1222,7 +784,6 @@ impl StatementChecker {
     ) {
         self.scope.add_param(name, poly, is_mut, definition_span);
     }
-
     /// 添加**被单值钉住**的值参数（`k: N`）：binder 名随绑定入链
     /// （`VarInfo::pin_binder`），供 C3 的钉住消去 `k → N`。
     pub fn add_pinned_param(
@@ -1236,7 +797,6 @@ impl StatementChecker {
         self.scope
             .add_pinned_param(name, poly, is_mut, definition_span, binder);
     }
-
     /// 添加**类型参数**（编译期名）：体内类型位置可解析，但不占运行时帧槽位。
     /// 嵌套函数体引用它不算「从外层帧取值」，故不受捕获屏障遮挡。
     pub fn add_type_param(
@@ -1247,12 +807,10 @@ impl StatementChecker {
     ) {
         self.scope.add_type_param(name, poly, definition_span);
     }
-
     /// 变量类型账本（#256）：移交给所有权检查做 Move/Dup 分类
     pub fn var_type_ledger(&self) -> &std::collections::HashMap<(usize, String), PolyType> {
         self.scope.type_ledger()
     }
-
     /// 获取变量（从最内层作用域开始查找）
     pub fn get_var(
         &self,
@@ -1260,7 +818,6 @@ impl StatementChecker {
     ) -> Option<&PolyType> {
         self.scope.get_var(name)
     }
-
     /// 获取所有变量（从所有作用域，内层覆盖外层）
     /// 包含函数体变量（在退出作用域后保留）
     pub fn vars(&self) -> HashMap<String, PolyType> {
@@ -1273,12 +830,10 @@ impl StatementChecker {
         }
         result
     }
-
     /// 三链模型的全局绑定（模块级变量）——checker 收集 bindings 用（#295）
     pub fn scope_globals(&self) -> &std::collections::HashMap<String, VarInfo> {
         self.scope.globals()
     }
-
     /// 检查变量是否存在于任何作用域中
     pub fn var_exists_in_any_scope(
         &self,
@@ -1286,7 +841,6 @@ impl StatementChecker {
     ) -> bool {
         self.scope.var_in_any_scope(name)
     }
-
     /// 检查变量是否存在于当前作用域
     pub fn var_exists_in_current_scope(
         &self,
@@ -1294,7 +848,6 @@ impl StatementChecker {
     ) -> bool {
         self.scope.var_in_current_scope(name)
     }
-
     /// 变量赋值操作 - 统一处理所有作用域的变量赋值
     ///
     /// 统一变量类型并写回 scope，确保后续类型推断能获取最新类型。
@@ -1341,17 +894,14 @@ impl StatementChecker {
         self.scope.update_var(name, PolyType::mono(new_ty));
         Ok(())
     }
-
     /// 进入新的块作用域（#295 三链模型：块不逃逸，局部变量穿透）
     pub fn enter_scope(&mut self) {
         self.scope.enter_block();
     }
-
     /// 退出当前块作用域
     pub fn exit_scope(&mut self) {
         self.scope.exit_block();
     }
-
     /// 检查函数定义
     ///
     /// 在收集模式下，遇到错误不会短路返回，而是继续检查后续语句，
@@ -1373,7 +923,6 @@ impl StatementChecker {
             &std::collections::HashMap::new(),
         )
     }
-
     /// 带 const 替换的 check_fn_def（const 泛型参数名 → 底层类型的 MonoType）
     ///
     /// `declared_value_params`：实现头第 i 位的**声明来源**（按位对齐到声明里
@@ -1409,7 +958,6 @@ impl StatementChecker {
             type_param_vars,
         )
     }
-
     /// `check_fn_def_with_subst` 的实现体。
     ///
     /// `expected_ret`：声明的返回类型（None = 未标注）。用于 RFC-010a 规则①
@@ -1429,7 +977,6 @@ impl StatementChecker {
         self.last_expr_stmt_ty = Some(ty);
         Ok(())
     }
-
     #[allow(clippy::too_many_arguments)]
     /// 实现头标注与声明同位的值级类型是否**指同一个类型**（D54 修复轮 F2）。
     ///
@@ -1502,7 +1049,6 @@ impl StatementChecker {
             _ => declared == own,
         }
     }
-
     // 形参已含 self 共 8 个：函数体检查需同时拿到声明返回类型（RFC-010a 规则①）
     // 与值级形参签名（#泛型柯里化下传），两者来源不同不宜合并。与仓库既有
     // lower/stmt.rs 的 `generate_function_ir` / formatter/handlers/stmt.rs 的同类签名一致。
@@ -1830,7 +1376,6 @@ impl StatementChecker {
             }
         }
     }
-
     /// 检查函数体的**尾表达式**类型是否与声明的返回类型一致（RFC-010a 规则①）。
     ///
     /// 块的值 = 尾表达式的类型，**逐语句形态判定，不得早退**：
@@ -1876,7 +1421,6 @@ impl StatementChecker {
             _ => Some(MonoType::Void),
         }
     }
-
     /// 块形态适配入口；循环与尾校验共用 body_value_ty 的同一实现。
     fn block_value_ty(
         &self,
@@ -1884,7 +1428,6 @@ impl StatementChecker {
     ) -> Option<MonoType> {
         self.body_value_ty(&body.stmts, None)
     }
-
     fn check_body_tail_type(
         &mut self,
         body_stmts: &[Stmt],
@@ -1946,7 +1489,6 @@ impl StatementChecker {
         }
         Ok(())
     }
-
     /// 出口对照：先原样 unify，失败再做**借用形 ↔ 值形**对齐（RFC-010a 规则①②）。
     ///
     /// 判据顺序固定：
@@ -2000,7 +1542,6 @@ impl StatementChecker {
     fn clear_tail_ty(&mut self) {
         self.last_expr_stmt_ty = None;
     }
-
     /// 检查 **return 值**与最近函数边界的值级返回位是否一致（RFC-010a 规则②）。
     ///
     /// [`Self::check_body_tail_type`] 只看块尾**语句形态**：末位是 `return` 时
@@ -2049,7 +1590,6 @@ impl StatementChecker {
         }
         Ok(())
     }
-
     /// 检查语句
     pub fn check_stmt(
         &mut self,
@@ -2442,7 +1982,6 @@ impl StatementChecker {
             } // 全部变体已显式处理：无兜底（新 StmtKind 变体将编译期报非穷尽 match）
         }
     }
-
     /// 值级返回位的**精化应用**剥除：取基类型（RFC-027 §6 / #377 A 同源）。
     ///
     /// 精化是编译期约束，不是运行时类型——`f: (p: Int) -> IsPositive(5)` 的
@@ -2462,7 +2001,6 @@ impl StatementChecker {
     ) -> MonoType {
         strip_refined_with_proof_fns(ty, &self.proof_fn_bases, &mut self.solver)
     }
-
     /// 检查函数语句
     #[allow(clippy::too_many_arguments)]
     fn check_fn_stmt(
@@ -3435,7 +2973,6 @@ impl StatementChecker {
         }
         Ok(())
     }
-
     /// 写出注解里的**类型名**（注解原文，不做解析）：`p: TempA` → `TempA`。
     ///
     /// 只看能无歧义还原出类型名的形态（裸名 / 括号）；泛型应用、元组、函数类型
@@ -3448,7 +2985,6 @@ impl StatementChecker {
             _ => None,
         }
     }
-
     /// 构造器表达式写出的**类型名**：`TempA(..)` → `TempA`；`b.Temp(..)` → `b.Temp`。
     pub(super) fn constructor_type_name(expr: &Expr) -> Option<String> {
         let Expr::Call { func, .. } = expr else {
@@ -3462,7 +2998,6 @@ impl StatementChecker {
             _ => None,
         }
     }
-
     /// 检查 for 语句
     ///
     /// 在收集模式下，循环体内的错误会被收集而非短路。
@@ -3558,7 +3093,6 @@ impl StatementChecker {
             }
         }
     }
-
     /// `if` 守卫事实的分解（6.9.4 P4 唯一收集点的配套判据）：合取逐项展开，
     /// 其余形态整条作为一个事实；不可转换的守卫（调用 / 字段访问等）不产值。
     ///
@@ -3580,7 +3114,6 @@ impl StatementChecker {
             .into_iter()
             .collect()
     }
-
     /// 6.9.4 P4：开一个 `if` 分支的 Γ 守卫帧并注入该分支的守卫事实。
     ///
     /// 无 Γ（直构测试 / 未启用证明管道）时整体 no-op，与 `gamma_pop_guard` 成对。
@@ -3612,7 +3145,6 @@ impl StatementChecker {
             gamma.inject_boundings(fact, bindings);
         }
     }
-
     /// 6.9.4 P4：退出 `if` 分支的 Γ 守卫帧。
     ///
     /// 分支体报错时也必须走到（否则 Γ 的 scope 深度失衡，后续分支的可见性判错）。
@@ -3621,7 +3153,6 @@ impl StatementChecker {
             gamma.exit_scope();
         }
     }
-
     /// 检查 if 语句
     fn check_if_stmt(
         &mut self,
@@ -3727,7 +3258,6 @@ impl StatementChecker {
         let _ = saved_tail;
         Ok(())
     }
-
     /// 检查代码块（创建独立作用域）
     ///
     /// 在收集模式下，代码块内的错误会被收集而非短路。
@@ -3769,7 +3299,6 @@ impl StatementChecker {
             }
         }
     }
-
     /// 检查表达式
     ///
     /// 直接使用同一个 ScopeManager 和 Solver，确保变量状态正确传递。
@@ -3788,7 +3317,6 @@ impl StatementChecker {
             .filter(|(_, ty)| !crate::frontend::core::types::substitute::contains_type_vars(ty))
             .collect()
     }
-
     pub fn check_expr(
         &mut self,
         expr: &Expr,
