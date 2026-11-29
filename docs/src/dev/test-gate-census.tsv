@@ -1609,6 +1609,10 @@ test_alias_disproved_keeps_unify_diagnostic	src/frontend/tests/equivalence_judge
 test_literal_arith_in_type_position_same_as_literal	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_decl_ladder_stays_accepted	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_cycle_reports_e4023_with_proposition_and_position	src/frontend/tests/equivalence_judgement.rs	assert_eqx2 assertx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_do_not_share_name_projection	src/frontend/tests/fn_param_identity.rs	assert_eqx2 assertx2 is_nonex2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_keep_own_call_dyn_types	src/frontend/tests/fn_param_identity.rs	assert_eqx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_unique_fn_param_name_keeps_local_type	src/frontend/tests/fn_param_identity.rs	assert_eqx2 helperx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_run_same_on_both_runtime_modes	src/frontend/tests/fn_param_identity.rs	assertx1 is_okx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_proof_fn_param_refinement_obligation_is_reported	src/frontend/tests/proof_execution.rs	assert_eqx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_plain_fn_param_refinement_obligation_is_reported	src/frontend/tests/proof_execution.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_proof_fn_false_message_renders_constraint_from_locales	src/frontend/tests/proof_execution.rs	assert_eqx1 assertx2 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留

@@ -8,7 +8,7 @@ module
     values_total=3
     value v0: Int(64) @block0
     value v1: Int(64) @block0
-    value v2: Fn { params: [TypeRef("T")], return_type: TypeRef("T") } @block0
+    value v2: Fn { params: [Int(64)], return_type: Int(64) } @block0
     Load %0 <- arg%0
     Load v1 <- int(1)
     Load v2 <- %0

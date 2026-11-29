@@ -1416,9 +1416,18 @@ impl TypeChecker {
             //
             // 按语句位置排序后覆盖写入：同名变量取**最后**一条（即最内层/最强制的
             // 那次声明），与词法遮蔽的直觉一致。
+            //
+            // #601：**函数值类型的身份冲突**名字不导出——它们在别的函数 / 块里是
+            // 不同绑定、签名也不同，名字投影给不出唯一答案；lower 侧按各自的函数
+            // 形参槽 / 表达式事实取类型（不拿一个函数的签名顶另一个函数的同名参数）。
+            // 其余同名冲突仍按旧口径（最后写入者），不改变既有合法程序的类型事实。
+            let ambiguous = bc.ambiguous_local_names();
             let mut ledger_entries: Vec<_> = bc.var_type_ledger().iter().collect();
             ledger_entries.sort_by_key(|((stmt_key, _), _)| *stmt_key);
             for ((_stmt_key, name), poly) in ledger_entries {
+                if ambiguous.contains(name) {
+                    continue;
+                }
                 local_var_types
                     .entry(name.clone())
                     .or_insert_with(|| poly.body.clone());
