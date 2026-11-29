@@ -16,6 +16,7 @@
 //! 原先私有于单个 impl 文件，拆成子模块后仍要跨文件读写同一份推断器状态。
 
 mod call;
+mod context;
 mod expr;
 
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;

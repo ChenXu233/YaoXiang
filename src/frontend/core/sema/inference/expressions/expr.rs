@@ -4,599 +4,22 @@
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。
 
 use crate::ast::{BinOp, Literal, UnOp};
-use crate::frontend::core::sema::environment::MethodOverloadCandidates;
-use crate::frontend::core::sema::import_face::ImportFace;
 use crate::frontend::core::sema::judgement::decide;
-use crate::frontend::core::types::identity::DefPath;
-use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver};
+use crate::frontend::core::types::{MonoType, PolyType};
 use crate::util::diagnostic::{ErrorCodeDefinition, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::ExpressionInferrer;
 use super::{
     extract_namespace_path, is_builtin_type_name, local_pattern_label, never_short_circuit,
     read_view, NeverShortCircuit, E1002_ARITH_EXPECTED,
 };
-use crate::frontend::core::sema::inference::existential;
 use crate::frontend::core::sema::inference::mono_type_is_witness_bearing;
 use crate::frontend::core::sema::inference::statements;
 use crate::frontend::core::sema::operator_interfaces;
 use crate::frontend::core::types::identity::Nominal;
 
 impl<'a> ExpressionInferrer<'a> {
-    /// 获取求解器引用（可变）
-    pub fn solver(&mut self) -> &mut TypeConstraintSolver {
-        self.solver
-    }
-
-    /// #321 W1003：注入导入名监视集（StatementChecker 委托表达式检查前调用）
-    pub fn set_import_watch(
-        &mut self,
-        names: &HashMap<String, String>,
-    ) {
-        self.import_watch
-            .extend(names.iter().map(|(k, v)| (k.clone(), v.clone())));
-    }
-
-    /// #321 W1003：取走已使用名集合（委托方回收合并）
-    pub fn take_import_used(&mut self) -> HashSet<String> {
-        std::mem::take(&mut self.imported_used)
-    }
-
-    /// 注入模块别名集合（#396）：FieldAccess 在模块别名上取成员失败时按
-    /// 模块语义报 E1043，而非 struct 语义的 E1042。
-    pub fn set_module_aliases(
-        &mut self,
-        aliases: &'a std::collections::HashSet<String>,
-    ) {
-        self.module_aliases = Some(aliases);
-    }
-
-    /// 注入模块别名 → 模块限定键表（限定调用的实例化请求用，见字段注释）。
-    pub fn set_module_namespaces(
-        &mut self,
-        namespaces: &'a HashMap<String, String>,
-    ) {
-        self.module_namespaces = Some(namespaces);
-    }
-
-    /// #321 W1003：变量成功解析时调用——命中监视集的名字记为已使用
-    fn note_import_use(
-        &mut self,
-        name: &str,
-    ) {
-        if let Some(report_as) = self.import_watch.get(name) {
-            let report_as = report_as.clone();
-            self.imported_used.insert(report_as);
-        }
-    }
-
-    /// RFC-011a §6：在"具体→存在"兼容判定通过的位置收集包装点。
-    /// 成员违规（具体类型未实现接口）以 E1101 返回。
-    pub(crate) fn collect_existential_coercions(
-        &mut self,
-        expr: &crate::ast::Expr,
-        expected: &MonoType,
-    ) -> Result<()> {
-        let (mut coercions, errors) = existential::collect_existential_coercions(
-            self.solver,
-            self.scope,
-            self.type_defs,
-            self.generic_type_defs,
-            expr,
-            expected,
-        );
-        if let Some(err) = errors.into_iter().next() {
-            return Err(err);
-        }
-        self.existential_coercions.append(&mut coercions);
-        Ok(())
-    }
-
-    /// 设置方法绑定表（键是方法身份）
-    pub fn set_method_bindings(
-        &mut self,
-        bindings: &'a HashMap<DefPath, MonoType>,
-    ) {
-        self.method_bindings = bindings;
-    }
-
-    /// 设置导入面（D-5）：方法身份的解析只经它
-    fn mono_from_annotation(
-        &self,
-        ty: &crate::ast::Type,
-    ) -> MonoType {
-        match self.import_face {
-            Some(face) => face.mono_from_annotation(ty),
-            None => MonoType::from(ty.clone()),
-        }
-    }
-
-    pub fn set_import_face(
-        &mut self,
-        face: &'a ImportFace,
-    ) {
-        self.import_face = Some(face);
-    }
-
-    /// 写出类型名 → 类型身份：委托导入面的**唯一实现**（D64）。
-    ///
-    /// 只有经 TypeDefinition 声明的类型解析出身份；幻名/类型族/内建/类型参数
-    /// 返回 None（调用方保持平路径）。
-    pub(super) fn type_identity(
-        &self,
-        written: &str,
-    ) -> Option<crate::frontend::core::types::identity::Nominal> {
-        self.import_face?.type_identity(
-            crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(written),
-        )
-    }
-
-    /// 把刚由**写出名**构造出的平路径类型升格为身份（构造器/变体/枚举路径）。
-    ///
-    /// 与 [`Self::mono_from_annotation`] 同一个解析器：构造器产生的类型名与
-    /// 注解侧的类型名必须成对注入，否则 `T(...)` 与 `x: T` 在判等点分属
-    /// 平路径与身份、合法程序被误拒。
-    pub(super) fn resolve_identity(
-        &self,
-        ty: MonoType,
-    ) -> MonoType {
-        match self.import_face {
-            Some(face) => {
-                crate::frontend::core::types::substitute::resolve_nominal_identities(&ty, &|w| {
-                    face.type_identity(
-                        crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(w),
-                    )
-                })
-            }
-            None => ty,
-        }
-    }
-
-    /// 写出名 → 名义类型（解析不到保持平路径）：查表/判等前的统一形状。
-    pub(super) fn nominal_for(
-        &self,
-        written: &str,
-    ) -> crate::frontend::core::types::identity::Nominal {
-        self.type_identity(written).unwrap_or_else(|| {
-            crate::frontend::core::types::identity::Nominal::flat(written)
-                .expect("type name must be bare and non-empty")
-        })
-    }
-
-    /// 名义类型 → `env.types` 的本地表项（L3-1b S4 的唯一消费入口）。
-    ///
-    /// 平路径（内建/类型参数/单文件类型）本地键就是裸名——与今天同一条事实；
-    /// 带模块身份查派生索引（身份→本地键）。**带模块但没有索引项 = 查不到**，
-    /// 不回落到裸名：同名不同模块的两个类型正是在裸名上重合的。
-    pub(super) fn type_def(
-        &self,
-        nominal: &crate::frontend::core::types::identity::Nominal,
-    ) -> Option<&'a PolyType> {
-        let defs = self.type_defs;
-        if nominal.module().is_empty() {
-            return defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index?.get(nominal)?;
-        defs.get(key.as_str())
-    }
-
-    /// 名义类型 → 泛型类型定义模板（与 [`Self::type_def`] 同一本地键口径）。
-    pub(super) fn generic_def(
-        &self,
-        nominal: &crate::frontend::core::types::identity::Nominal,
-    ) -> Option<&'a crate::frontend::core::sema::environment::GenericTypeDef> {
-        let defs = self.generic_type_defs;
-        if nominal.module().is_empty() {
-            return defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index?.get(nominal)?;
-        defs.get(key.as_str())
-    }
-
-    /// 名义类型 → 和类型变体表（与 [`Self::type_def`] 同一本地键口径）。
-    pub(super) fn sum_variants(
-        &self,
-        nominal: &crate::frontend::core::types::identity::Nominal,
-    ) -> Option<&'a Vec<crate::frontend::core::sema::environment::SumVariantDef>> {
-        let defs = self.sum_types;
-        if nominal.module().is_empty() {
-            return defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index?.get(nominal)?;
-        defs.get(key.as_str())
-    }
-
-    /// 方法身份的解析入口：委托导入面的**唯一实现**（不在这里另判一份）
-    pub fn method_key(
-        &self,
-        written_type: &str,
-        method: &str,
-    ) -> Option<DefPath> {
-        self.import_face?.method_key(
-            crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(written_type),
-            method,
-        )
-    }
-
-    /// Nominal→方法键：委托导入面的唯一实现；仅由 receiver_method_key 使用。
-    fn method_key_for_nominal(
-        &self,
-        nominal: &crate::frontend::core::types::identity::Nominal,
-        method: &str,
-    ) -> Option<DefPath> {
-        self.import_face?.method_key_for_nominal(nominal, method)
-    }
-
-    /// 方法键：**接收者身份优先**（D-6），否则按静态类型名解析（D-5）。
-    ///
-    /// 为什么需要这一档：跨单元**同名类型**（`a.Temp` / `b.Temp`）的接收者在
-    /// 类型层面都是 `Struct{name:"Temp"}`，静态类型名在导入面里是歧义名；只有
-    /// 绑定登记时写出的名字（`TempA` / `TempB`）能区分它们。非 `Var` 接收者
-    /// 没有绑定表可查，退回静态类型名（不猜）。
-    fn receiver_method_key(
-        &self,
-        receiver: &crate::ast::Expr,
-        nominal: &crate::frontend::core::types::identity::Nominal,
-        method: &str,
-    ) -> Option<DefPath> {
-        if let crate::ast::Expr::Var(name, _) = receiver {
-            if let Some(identity) = self.scope.type_identity(name) {
-                return Some(DefPath::method(&identity.module, &identity.name, method));
-            }
-        }
-        // 身份优先：模块非空时直接用 (module, 定义名) 取路径；module 为空（flat/
-        // 单文件/幻名）必须回落到字符串路径——那里还承担 `is_conflicted` 拒绝面。
-        if !nominal.module().is_empty() {
-            // 带模块的身份**不得**回落到裸名写名解析：裸名可能命中同名别名/
-            // 本单元同名类型，正是同名串味（D64）。查不到就是没有方法键。
-            return self.method_key_for_nominal(nominal, method);
-        }
-        self.method_key(nominal.bare(), method)
-    }
-
-    /// 该身份下的候选签名（与会话内的形参名组同序）
-    pub(super) fn overload_candidates(
-        &self,
-        key: &DefPath,
-    ) -> Option<&'a Vec<MonoType>> {
-        self.method_overloads
-            .and_then(|m| m.get(key))
-            .map(|group| &group.candidates)
-    }
-
-    /// 该身份下的声明期形参名组（缺表 = 名字不可用，不按名匹配）
-    pub(super) fn overload_param_names(
-        &self,
-        key: &DefPath,
-    ) -> Option<&'a Vec<Vec<String>>> {
-        self.method_overloads
-            .and_then(|m| m.get(key))
-            .map(|group| &group.param_names)
-    }
-
-    /// RFC-011b: 注入接口实现登记表（运算符查询的唯一判据）
-    pub fn set_interface_impl_registry(
-        &mut self,
-        registry: &'a HashMap<
-            String,
-            Vec<crate::frontend::core::sema::environment::InterfaceImplEntry>,
-        >,
-    ) {
-        self.interface_impl_registry = registry;
-    }
-
-    /// RFC-010: 注入和类型登记表
-    pub fn set_sum_types(
-        &mut self,
-        sum_types: &'a HashMap<
-            String,
-            Vec<crate::frontend::core::sema::environment::SumVariantDef>,
-        >,
-    ) {
-        self.sum_types = sum_types;
-    }
-
-    /// 设置类型定义表
-    pub fn set_type_defs(
-        &mut self,
-        defs: &'a HashMap<String, PolyType>,
-    ) {
-        self.type_defs = defs;
-    }
-
-    /// 注入 `env.types` 的派生索引（身份→本地键）；与 `set_type_defs` 同源，
-    /// 由 StatementChecker 的 macro 借用传入。本批不查询，S4 的字段/方法解析用。
-    pub fn set_type_identity_index(
-        &mut self,
-        index: &'a HashMap<crate::frontend::core::types::identity::Nominal, String>,
-    ) {
-        self.type_identity_index = Some(index);
-    }
-
-    /// 派生索引只读访问（S3 建面，S4 查询）。
-    #[allow(dead_code)]
-    pub fn type_identity_index(
-        &self
-    ) -> Option<&'a HashMap<crate::frontend::core::types::identity::Nominal, String>> {
-        self.type_identity_index
-    }
-
-    /// 设置泛型类型定义表
-    pub fn set_generic_type_defs(
-        &mut self,
-        defs: &'a HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
-    ) {
-        self.generic_type_defs = defs;
-    }
-
-    /// 设置证明函数基类型表（RFC-027 Phase 2.5 / #523）。
-    /// StatementChecker 随委托注入——与注册期 `proof_fn_bases` 同一张表，
-    /// 剥精化判据因此单源（见 `strip_refined_with_proof_fns`）。
-    pub fn set_proof_fn_bases(
-        &mut self,
-        bases: &'a HashMap<String, MonoType>,
-    ) {
-        self.proof_fn_bases = bases;
-    }
-
-    /// 设置 native 导出形参名表（#454）
-    pub fn set_native_param_names(
-        &mut self,
-        names: &'a HashMap<String, crate::frontend::core::sema::environment::ExportParamInfo>,
-    ) {
-        self.native_param_names = names;
-    }
-
-    /// 设置调用点形参名表（E1113 的槽位判据，见字段文档）
-    pub fn set_declared_call_site_params(
-        &mut self,
-        params: &'a HashMap<String, crate::frontend::core::sema::checker::CallSiteSlots>,
-    ) {
-        self.declared_call_site_params = params;
-    }
-
-    /// 设置 native arity 区间表（#387）
-    pub fn set_native_arities(
-        &mut self,
-        arities: &'a HashMap<String, (usize, Option<usize>)>,
-    ) {
-        self.native_arity = arities;
-    }
-
-    /// 设置裸名歧义的标准库短名表（issue #577，Var 臂 E1116 判据）
-    pub fn set_ambiguous_std_short_names(
-        &mut self,
-        names: &'a HashMap<String, Vec<String>>,
-    ) {
-        self.ambiguous_std_short_names = Some(names);
-    }
-
-    /// RFC-011b：当前函数的约束形参（定义体延迟派发）
-    pub fn set_current_fn_param_constraints(
-        &mut self,
-        constraints: Option<&'a HashMap<String, String>>,
-    ) {
-        self.current_fn_param_constraints = constraints;
-    }
-
-    /// RFC-011a §3：方法重载候选（候选签名 + 声明期形参名同组）
-    pub fn set_method_overloads(
-        &mut self,
-        overloads: &'a HashMap<DefPath, MethodOverloadCandidates>,
-    ) {
-        self.method_overloads = Some(overloads);
-    }
-
-    /// 注入当前函数**声明注解**的位置（#353 口径）：return 值类型不符的诊断
-    /// 指向注解，与语句形态 check_return_value_type 同一落点（WBS 6.8.2a D54 ②）。
-    pub fn set_return_annotation_span(
-        &mut self,
-        span: Option<crate::util::span::Span>,
-    ) {
-        self.return_annotation_span = span;
-    }
-
-    /// 期望类型（方法重载按期望返回决议）
-    pub fn set_current_expected(
-        &mut self,
-        expected: Option<MonoType>,
-    ) {
-        self.current_expected = expected;
-    }
-
-    /// 注入泛型函数的声明序类型参数名表（调用点做类型参数替换的依据）。
-    pub fn set_generic_fn_type_params(
-        &mut self,
-        params: &'a HashMap<String, Vec<String>>,
-    ) {
-        self.generic_fn_type_params = params;
-    }
-
-    /// 设置依赖类型环境（效应查询）
-    pub fn set_dep_env(
-        &mut self,
-        dep_env: &'a crate::frontend::core::types::eval::dependent_types::DependentTypeEnv,
-    ) {
-        self.dep_env = Some(dep_env);
-    }
-
-    /// 设置流敏感假设集 Γ（效应注入）
-    pub fn set_gamma(
-        &mut self,
-        gamma: &'a mut crate::frontend::core::sema::proof::assumptions::FlowSensitiveGamma,
-    ) {
-        self.gamma = Some(gamma);
-    }
-
-    /// 添加变量到当前作用域
-    pub fn add_var(
-        &mut self,
-        name: String,
-        poly: PolyType,
-        is_mut: bool,
-    ) {
-        self.scope
-            .add_var(name, poly, is_mut, crate::util::span::Span::default());
-    }
-
-    /// 添加参数（lambda 参数，lambda 体可继承）
-    pub fn add_param(
-        &mut self,
-        name: String,
-        poly: PolyType,
-        is_mut: bool,
-        definition_span: crate::util::span::Span,
-    ) {
-        self.scope.add_param(name, poly, is_mut, definition_span);
-    }
-
-    /// 检查变量是否存在于任何作用域中
-    pub fn var_exists_in_any_scope(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.scope.var_in_any_scope(name)
-    }
-
-    /// 尝试添加变量到当前作用域
-    ///
-    /// `span` 转发给 `definition_span`（#433/D55）：for/推导式等表达层级
-    /// 绑定的定义事件需要真实声明位置，跳转定义靠它落 `DefId`。
-    pub fn try_add_var(
-        &mut self,
-        name: String,
-        poly: PolyType,
-        span: crate::util::span::Span,
-        is_mut: bool,
-    ) -> Result<()> {
-        self.scope.add_var(name, poly, is_mut, span);
-        Ok(())
-    }
-
-    /// 检查变量是否存在于当前作用域
-    pub fn var_exists_in_current_scope(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.scope.var_in_current_scope(name)
-    }
-
-    /// 获取变量（从最内层作用域开始查找）
-    pub fn get_var(
-        &self,
-        name: &str,
-    ) -> Option<&PolyType> {
-        self.scope.get_var(name)
-    }
-
-    /// 获取所有变量（从所有作用域）
-    pub fn get_all_vars(&self) -> HashMap<String, PolyType> {
-        self.scope.vars()
-    }
-
-    /// 变量赋值操作 - 统一处理变量赋值并写回 scope
-    ///
-    /// 统一变量类型并写回 scope，确保后续类型推断能获取最新类型。
-    /// 如果变量不存在，则创建新变量。
-    /// 这是修复 for 循环等场景类型丢失的关键方法。
-    /// 关键：直接使用右侧表达式的类型（new_ty），而不是依赖 solver.resolve()。
-    ///
-    /// `enforce_unify`：右值是否必须与变量当前类型统一（与带注解初值同口径，
-    /// 失败报 E1002）。`x = <右值>` 形式的重赋值必须为 true——此前直接覆写导致
-    /// 类型可变（Int 变量可赋 String），漏检到运行时 E6007 才爆（工作流验证 Bug 1）。
-    /// false 仅用于无初值注解绑定的占位覆写路径（顶层预注册占位类型随后被
-    /// 真实注解类型覆写，覆写是该流程的承重墙，见 rfc011 编译期求值测试）。
-    pub fn assign_var(
-        &mut self,
-        name: &str,
-        new_ty: crate::frontend::core::types::MonoType,
-        span: crate::util::span::Span,
-        enforce_unify: bool,
-    ) -> Result<()> {
-        if enforce_unify {
-            if let Some(poly) = self.scope.get_var(name) {
-                let declared = poly.body.clone();
-                if let Err(failure) = decide(
-                    self.solver,
-                    &new_ty,
-                    &declared,
-                    Some(span),
-                    self.type_defs,
-                    self.dep_env,
-                ) {
-                    return Err(failure.or_site(
-                        ErrorCodeDefinition::type_mismatch(
-                            &format!("{}", declared),
-                            &format!("{}", new_ty),
-                        )
-                        .at(span)
-                        .build(),
-                    ));
-                }
-            }
-        }
-        // 直接使用右侧表达式的类型更新变量（变量不存在则新建，保持原行为）
-        // 注意：new_ty 已经是解析后的正确类型（如 List<Int>），不需要额外 resolve
-        self.scope
-            .update_var(name, crate::frontend::core::types::PolyType::mono(new_ty));
-        Ok(())
-    }
-
-    /// 退出循环作用域时，将内部声明的变量提升到外层作用域
-    ///
-    /// 解决循环退出后变量丢失的问题，确保 IR 生成阶段能获取变量类型。
-    fn promote_loop_vars_to_parent_scope(&mut self) {
-        let current_scope_vars = self.scope.current_scope_vars();
-
-        // 退出当前 scope
-        self.scope.exit_block();
-
-        // 将循环内声明的变量添加到外层 scope，保留可变性
-        for (name, info) in current_scope_vars {
-            self.scope.add_var(
-                name,
-                info.poly,
-                info.is_mut,
-                crate::util::span::Span::default(),
-            );
-        }
-    }
-
-    /// 进入新的作用域
-    pub fn enter_scope(&mut self) {
-        self.scope.enter_block();
-    }
-
-    /// 退出当前作用域
-    pub fn exit_scope(&mut self) {
-        self.scope.exit_block();
-    }
-
-    /// 获取当前作用域层级
-    pub fn scope_level(&self) -> usize {
-        self.scope.scope_level()
-    }
-
-    /// #311：语句检查器（StatementChecker）自己递归走 for 体，委托表达式检查时
-    /// 把 checker 侧循环深度传入，保证 E1102 判定跨两个 walker 一致
-    pub fn set_loop_depth(
-        &mut self,
-        depth: usize,
-    ) {
-        self.loop_depth = depth;
-    }
-
-    /// 语句侧镜像 set_loop_depth：委托表达式检查时把函数边界深度传入
-    /// （命名函数体内 is_top_level=false → 1，模块初始化层 → 0），
-    /// 保证 E1109（return 函数外）判定跨两个 walker 同源
-    pub fn set_fn_depth(
-        &mut self,
-        depth: usize,
-    ) {
-        self.fn_depth = depth;
-    }
-
     /// 推断字面量表达式类型
     pub fn infer_literal(
         &mut self,
@@ -625,7 +48,6 @@ impl<'a> ExpressionInferrer<'a> {
         };
         Ok(ty)
     }
-
     /// #300 I 项：Range 构造的类型推断（表达式级，能看到嵌套与字面量）
     ///
     /// - `a..b`：Range(Int)，元素类型必须是 Int（for 逐次 +1、in 界推理都要求整数域）
@@ -687,7 +109,6 @@ impl<'a> ExpressionInferrer<'a> {
             .build()),
         }
     }
-
     /// 推断二元操作符表达式类型
     ///
     /// RFC-011b: 算术运算双路——白名单快路径（含 Int~Float 混合 widening）
@@ -875,7 +296,6 @@ impl<'a> ExpressionInferrer<'a> {
             BinOp::Assign => Ok(MonoType::Void),
         }
     }
-
     /// RFC-010b: match 变体解构检查（和类型 scrutinee）。
     ///
     /// - 变体集按 scrutinee 的和类型消歧（裸变体名 `ok(v)` 无歧义）；
@@ -1147,7 +567,6 @@ impl<'a> ExpressionInferrer<'a> {
 
         Ok(result_ty.unwrap_or_else(|| self.solver.new_var()))
     }
-
     /// RFC-010b：或模式检查——各备选逐一检查，绑定名集必须一致（E1033）。
     /// 首个备选的绑定进入 `binds`（同名绑定的类型必然一致：同一被匹配类型）。
     fn check_pattern_alts(
@@ -1182,7 +601,6 @@ impl<'a> ExpressionInferrer<'a> {
         }
         Ok(())
     }
-
     /// RFC-010b：单备选模式检查——按被匹配类型递归。Union 的和类型上下文
     /// 从 `ty` 自足解析（载荷位可能是另一和类型，如 `ok(some(v))`）。
     fn check_pattern(
@@ -1460,7 +878,6 @@ impl<'a> ExpressionInferrer<'a> {
                 .build()),
         }
     }
-
     /// 守卫条件检查：必须产出 Bool（绑定已在臂作用域内，check_expr 期间可见）
     fn check_guard_condition(
         &mut self,
@@ -1473,7 +890,6 @@ impl<'a> ExpressionInferrer<'a> {
         }
         Ok(())
     }
-
     /// 字面量模式的类型（模式位置的字面量按字面类型对齐 scrutinee）
     fn literal_pattern_type(lit: &crate::frontend::core::lexer::tokens::Literal) -> MonoType {
         match lit {
@@ -1485,7 +901,6 @@ impl<'a> ExpressionInferrer<'a> {
             crate::frontend::core::lexer::tokens::Literal::Void => MonoType::Void,
         }
     }
-
     /// RFC-011b: 算术运算的登记表查询。命中用户实例化时记录 OperatorDispatch
     /// （ir_gen 据此生成 `Call "Type.method"`），native 命中直接取登记结果类型
     /// （运算符保持原生指令，不走方法调用）。
@@ -1563,7 +978,6 @@ impl<'a> ExpressionInferrer<'a> {
         }
         Some(result_ty)
     }
-
     /// 约束形参判定：操作数是 TypeRef("T") 且 T 带与运算符匹配的约束接口
     /// → 返回形参名（延迟派发）
     fn constrained_operand_param(
@@ -1584,7 +998,6 @@ impl<'a> ExpressionInferrer<'a> {
         }
         None
     }
-
     /// RFC-011b: `==` / `!=` 的类型判定与派发记录。
     ///
     /// 非记录形态按比较「两侧同型」纪律判定（issue #549，2026-11-20 用户裁决
@@ -1748,7 +1161,6 @@ impl<'a> ExpressionInferrer<'a> {
         .at(span)
         .build())
     }
-
     /// RFC-010: 和类型名义名——`Generic`/`Struct`/`TypeRef` 三形态统一判定入口。
     ///
     /// 和类型的相等判定不得依赖 `as_user_record`（它只认 Struct/TypeRef，
@@ -1781,7 +1193,6 @@ impl<'a> ExpressionInferrer<'a> {
             _ => None,
         }
     }
-
     /// RFC-011b: 解析为用户记录类型（Struct 或 type_defs 可解析的 TypeRef）
     fn as_user_record(
         &self,
@@ -1796,7 +1207,6 @@ impl<'a> ExpressionInferrer<'a> {
             _ => None,
         }
     }
-
     /// RFC-011b Equal 结构推导：类型是否可比（基础类型、String、可比记录/
     /// 元组/列表；`&mut` 线性令牌读一次即消耗，不可比）。返回 Err(首个不可比
     /// 字段的描述)。
@@ -1860,7 +1270,6 @@ impl<'a> ExpressionInferrer<'a> {
             other => Err(other.to_string()),
         }
     }
-
     /// 推断一元操作符表达式类型
     pub fn infer_unary(
         &mut self,
@@ -1893,7 +1302,6 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
     }
-
     /// 泛型类型构造器名在**值位置**的类型：类型级函数 (T: Type, ...) -> Type
     /// （RFC-010 元类型层级——构造器本身是 Type1 值，Box 的类型是 (T: Type) -> Type，
     /// 而 Int 的类型是 Type）。
@@ -1927,7 +1335,6 @@ impl<'a> ExpressionInferrer<'a> {
             return_type: Box::new(meta),
         })
     }
-
     /// 作用域里的类型名条目是否为「该类型自身的记录镜像」：add_type_definition
     /// 把类型名同时登记为值名（env.add_var），其类型就是该记录类型本身。
     /// 同名真值变量（mut Box = ...）不是镜像，按普通值处理。
@@ -1937,7 +1344,6 @@ impl<'a> ExpressionInferrer<'a> {
     ) -> bool {
         matches!(body, MonoType::Struct(s) if s.name == name)
     }
-
     /// 用实际类型 `actual` 解出 `shape` 里未绑定的 `TypeRef` 类型参数，返回替换后的类型。
     ///
     /// 只在**结构对齐**处绑定（泛型名相同、实参个数相同、以及 Ref/Fn 逐位），
@@ -1992,7 +1398,6 @@ impl<'a> ExpressionInferrer<'a> {
             _ => shape.clone(),
         }
     }
-
     /// 6.8.7：期望类型是**单值类型** Literal{v} 且字面量取值等于 v 时，返回该
     /// 单值类型（单值类型的居民）；否则 None（调用方按既有基类型定型）。
     ///
@@ -2017,7 +1422,6 @@ impl<'a> ExpressionInferrer<'a> {
             value: want.clone(),
         })
     }
-
     /// 带期望类型的表达式推断：只有匿名 lambda 消费期望——被调签名的
     /// 形参位就是它的权威签名（议题 1 机制的 Call 臂延伸）。其余表达式
     /// 形态与 [`Self::infer_expr`] 完全一致。
@@ -2050,7 +1454,6 @@ impl<'a> ExpressionInferrer<'a> {
             _ => self.infer_expr(expr),
         }
     }
-
     /// 类型是否是 witness-bearing 记录（6.9.5-B.1c / 5A）。形状归一在
     /// `inference::mono_type_is_witness_bearing`（唯一读取点）。
     pub(super) fn is_witness_bearing_type(
@@ -2059,7 +1462,6 @@ impl<'a> ExpressionInferrer<'a> {
     ) -> bool {
         mono_type_is_witness_bearing(ty, self.type_defs, self.type_identity_index)
     }
-
     /// Any 多态槽位判定：`TypeRef("Any")`（可带 Ref 壳）。求解器对
     /// `unify(Any, T)` 恒放行，期望传播时此类位退回 fresh var。
     fn is_any_slot(ty: &MonoType) -> bool {
@@ -2069,7 +1471,6 @@ impl<'a> ExpressionInferrer<'a> {
             _ => false,
         }
     }
-
     /// 期望 Fn 类型剥纯类型参数层（议题 1 已拍板规则）：只有「参数全是
     /// 类型位（MetaType）」的层才剥；混合层无法安全剥除 → None，调用方
     /// 退回无期望推断。期望不是 Fn 同样 None。
@@ -2101,7 +1502,6 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
     }
-
     /// 闭包结果类型落表（RFC-039 D20：与调用点同一张表、同一身份形态）。
     ///
     /// 存**原样**推断结果；收敛与「未收敛即不落」在导出点做一次（与调用点
@@ -2115,7 +1515,6 @@ impl<'a> ExpressionInferrer<'a> {
             self.expr_result_types.insert(plan_id, ty.clone());
         }
     }
-
     /// 匿名 lambda 推断（从 infer_expr 的 Lambda 臂抽出，供期望下传共用）。
     ///
     /// `expected`：被调签名的形参位类型（None = 无期望，行为与历史一致）。
@@ -2239,7 +1638,6 @@ impl<'a> ExpressionInferrer<'a> {
             return_type: Box::new(return_type),
         })
     }
-
     /// 推断表达式的类型
     pub fn infer_expr(
         &mut self,
@@ -3258,7 +2656,6 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
     }
-
     /// `e?` 的类型判定（自 `infer_expr` 的 Try 臂抽出）。
     ///
     /// RFC-011b 阶段 2：`?` 由 `Try` 接口驱动——接收者须实现 Try，
@@ -3348,7 +2745,6 @@ impl<'a> ExpressionInferrer<'a> {
 
         Ok(ok_ty)
     }
-
     /// #394：容器族判定——泛型容器构造器及其借用形态（`&Dict(K, V)` 等）。
     /// 期望为 Fn 的块作值形态（`main = { ... }`）天然排除在外。
     pub(super) fn is_container_family(ty: &MonoType) -> bool {
@@ -3363,7 +2759,6 @@ impl<'a> ExpressionInferrer<'a> {
             _ => false,
         }
     }
-
     /// 推断代码块的类型
     ///
     /// 语义（RFC-010）：
@@ -3404,7 +2799,6 @@ impl<'a> ExpressionInferrer<'a> {
         self.scope.exit_block();
         result
     }
-
     /// #313：for 循环推断——`Expr::For`（表达式位置）与 `StmtKind::For`
     /// （infer_stmt，spawn 体/循环体内）共用，保证两条路径的元素类型推导
     /// 与循环上下文（E1102）一致。
@@ -3444,7 +2838,6 @@ impl<'a> ExpressionInferrer<'a> {
         self.loop_depth -= 1;
         result
     }
-
     /// #313：if 推断——`Expr::If`（表达式位置）与 `StmtKind::If`
     /// （infer_stmt，spawn 体/循环体内）共用。
     fn infer_if_expr(
@@ -3490,7 +2883,6 @@ impl<'a> ExpressionInferrer<'a> {
             Ok(MonoType::Void)
         }
     }
-
     /// 推断语句的类型
     ///
     /// RFC-010a 规则①：返回该语句作为块尾表达式时贡献的值类型——
