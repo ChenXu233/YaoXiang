@@ -450,7 +450,11 @@ impl AstToIrGenerator {
     }
 }
 
-fn is_unknown_value_type(ty: &MonoType) -> bool {
+/// 值表 / 槽表里「显式未知」的唯一判据（与 [`UNKNOWN_VALUE_TYPE`] 同源）。
+///
+/// 跨文件复用点：`expr/closure.rs` 的局部 lambda 返回位推导——「不知道」只有
+/// 一种形态，不为推导另写一份字符串比较。
+pub(super) fn is_unknown_value_type(ty: &MonoType) -> bool {
     matches!(ty, MonoType::TypeRef(name) if name == UNKNOWN_VALUE_TYPE)
 }
 

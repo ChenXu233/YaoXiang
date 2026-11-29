@@ -383,6 +383,20 @@ generate_call_expr_ir（call.rs:479-568，函数体 78 行，只做分派）
 
 **判据**：纯搬移部分 C1 快照 zero-diff + 语料 412 条逐字节相同；断言化部分 C4（新增 4 条直驱用例，旧实现红、新实现绿）。
 
+### 局部 lambda 绑定的函数值化（#599 已落地）
+
+`f = (x: Int) => x + 1` 是**函数值绑定**：名字的静态类型是 `Fn{形参, 返回位}`，调用点按函数值间接调用。落地形态（`src/middle/lower/stmt.rs` 的 Assign 臂与 `src/middle/lower/expr/closure.rs`）：
+
+- lambda 体照旧提升成具名函数，递归与静态调用形态不变；
+- 提升函数的返回位取**函数体的尾值类型**（RFC-010a 规则①：函数体的值 = 尾表达式）。未注解 lambda 此前一律记 `Void`，与体尾 `Int` 的 `Ret` 矛盾；尾值取不到一致且确定的类型时保持 `Void`，不猜；
+- 绑定点发 `MakeClosure` 写进该绑定的局部槽，并把 `Fn{形参, 返回位}` 登记进 `local_fn_value_types`（`src/middle/lower/mod.rs`）；
+- `expr_value_type` 的 `Var` 臂在 sema 局部类型未收敛时取这份事实，`CallDyn` 的被调值因此是具体函数值类型——AOT 逐项核对形参与返回位，值表不写未收敛类型；
+- 调用点由按名 `Call` 落到 `CallDyn`（`is_static_fn_name` 见局部绑定即判值）。
+
+**边界**：带 `Fn` 注解的局部 lambda 绑定保持静态 `Call`（返回位由注解给出）。部分实现头（`f: (a: Int, b: String, c: Bool) -> Int = (a, c) => a`）的调用实参位与提升函数的形参位不同，静态 `Call` 忽略多余位，改成函数值会改变调用契约，不在本条判据内。
+
+**判据**：`src/middle/ir/tests/local_lambda_value.rs` 直驱核对提升函数的返回位、`MakeClosure` 的落点与 `CallDyn` 两端类型（直接调用 / 作实参 / 嵌套调用 / lambda 体内再绑定）；语料快照 `tests/yaoxiang/01-syntax/functions/lambdas.yx` 同提交再生，VM 两个执行模式的同一份源码在 `src/middle/lower/expr/tests/closure.rs` 断言成功。
+
 ### `synth.rs` 边界：把隐式回调变成显式的合成 AST 边界
 
 **落地形态**：`src/middle/lower/synth.rs` 是 L3/L4 生产代码唯一允许构造 `ast::Expr` / `ast::Stmt` / `ast::Type` 的模块。模式匹配、只读查询与测试夹具不属于合成。当前生产合成点是 spawn 的 Lambda/Stmt 与 spawn-for 的 Lambda，全部经该模块。

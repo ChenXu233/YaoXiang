@@ -8,10 +8,11 @@ use crate::frontend::core::sema::MonoType;
 use crate::middle::ir::ir::{
     ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, Operand,
 };
-use crate::middle::lower::scope::NestedBodyGuard;
+use crate::middle::lower::scope::{is_unknown_value_type, NestedBodyGuard};
 use crate::middle::lower::synth::SynthEnv;
 use crate::middle::lower::{AstToIrGenerator, BindingLocation};
 use crate::util::diagnostic::Diagnostic;
+use crate::util::span::Span;
 
 /// Lambda 函数体 IR 结果（7b.4 起块由收尾单点切好，不再回传展平指令）
 struct LambdaBodyIR {
@@ -272,5 +273,146 @@ impl AstToIrGenerator {
             span: self.cur_span,
         });
         Ok(())
+    }
+
+    /// 局部 lambda 绑定的函数值物化（#599）。
+    ///
+    /// `f = (x: Int) => x + 1` 是**函数值绑定**：名字的静态类型是
+    /// `Fn{形参, 返回位}`，调用点按函数值间接调用。lower 仍把 lambda 体提升成
+    /// 具名函数（递归与 VM 静态调用形态不变），这里补两件此前缺失的事实：
+    ///
+    /// 1. **返回位**：未注解 lambda 的提升函数一律记 `Void`，而体尾值是 Int——
+    ///    `Ret` 与函数签名矛盾（AOT 报「ValueId type Int disagrees with
+    ///    instruction result Void」的根因）。返回位改取函数体尾值类型
+    ///    （RFC-010a 规则①：函数体的值 = 尾表达式）；取不到一致且确定的类型时
+    ///    保持 `Void`，不猜。
+    /// 2. **函数值**：`MakeClosure` 写进该绑定的局部槽，并把 `Fn{形参, 返回位}`
+    ///    登记进 [`AstToIrGenerator::local_fn_value_types`]；调用点的 `Var` 因此
+    ///    拿到函数值类型，经 `CallDyn` 间接调用（`is_static_fn_name` 见局部绑定
+    ///    即判值）。
+    ///
+    /// 边界：只处理**无注解**的 lambda 绑定。带 `Fn` 注解的绑定已由注解给出
+    /// 返回位，且部分实现头（`f: (a: Int, b: String, c: Bool) -> Int = (a, c) => a`）
+    /// 的调用实参位与提升函数形参位不同（静态 `Call` 忽略多余位），改成函数值
+    /// 会改变调用契约——不在 #599 判据内。
+    pub(in crate::middle) fn materialize_local_lambda_binding(
+        &mut self,
+        name: &str,
+        func_ir: &mut FunctionIR,
+        instructions: &mut Vec<Instruction>,
+        span: Span,
+    ) {
+        // 1. 返回位：体尾值类型（只有取到一致且确定的类型才改写）。
+        let derived_return = Self::lambda_body_return_type(func_ir);
+        if let Some(return_type) = &derived_return {
+            func_ir.return_type = return_type.clone();
+        }
+        // 2. 函数值 → 局部槽（重绑定复用已有槽，不新开）。
+        let slot = match self.lookup_local(name) {
+            Some(slot) => slot,
+            None => {
+                let slot = self.next_local_slot();
+                self.register_local(name, slot);
+                slot
+            }
+        };
+        instructions.push(Instruction::MakeClosure {
+            dst: Operand::Local(slot),
+            func: name.to_string(),
+            env: Vec::new(),
+            def: None,
+            span,
+        });
+        // 值类型事实只在返回位**有来源**时登记：取不到类型时值表保持显式未知，
+        // 不写「Fn 返回 Void」这种与体矛盾的假事实。
+        if derived_return.is_some() {
+            self.local_fn_value_types.insert(
+                name.to_string(),
+                MonoType::Fn {
+                    params: func_ir.params.clone(),
+                    return_type: Box::new(func_ir.return_type.clone()),
+                },
+            );
+        }
+    }
+
+    /// 提升后的 lambda 函数体的尾值类型（全函数值返回位一致才算数）。
+    ///
+    /// 口径：`Ret{value: Some(op)}` 的类型取**IR 已有的类型事实**（值表 / 常量），
+    /// 显式未知 `TypeRef("?")` 与未收敛类型变量一律不猜；所有值返回位必须同型，
+    /// 混有**可达**的 `Ret{value: None}` 或取不到类型时返回 None（保持调用方现状）。
+    ///
+    /// 箭头 lambda 的单表达式体在 parser 里糖成 `return` 语句（`f = (x) => x + 1`
+    /// 的体是「返回 x + 1」），`generate_function_ir` 在 `Ret{Some}` 之后还补一条
+    /// 兜底 `Ret{None}`。切分后它是无前驱的独立块，AOT 也把「首个 return 后唯一
+    /// 一条尾随 `Ret(None)`」列为允许形态——只统计可达块即可排除它。
+    fn lambda_body_return_type(func_ir: &FunctionIR) -> Option<MonoType> {
+        let FunctionBody::Code {
+            blocks,
+            values,
+            entry,
+            ..
+        } = &func_ir.body
+        else {
+            return None;
+        };
+        let mut value_ret_type: Option<MonoType> = None;
+        let mut has_bare_ret = false;
+        // 只统计**可达**块：不可达的兜底 `Ret(None)` 不计入返回位（见上）。
+        let mut reachable = vec![false; blocks.len()];
+        let index_of_label: std::collections::HashMap<usize, usize> = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (block.label, index))
+            .collect();
+        let mut stack = vec![*entry];
+        while let Some(label) = stack.pop() {
+            let Some(&index) = index_of_label.get(&label) else {
+                continue;
+            };
+            if reachable[index] {
+                continue;
+            }
+            reachable[index] = true;
+            stack.extend(blocks[index].successors.iter().copied());
+        }
+        for (index, block) in blocks.iter().enumerate() {
+            if !reachable[index] {
+                continue;
+            }
+            for instruction in &block.instructions {
+                let Instruction::Ret { value, .. } = instruction else {
+                    continue;
+                };
+                let Some(operand) = value else {
+                    has_bare_ret = true;
+                    continue;
+                };
+                let ty = match operand {
+                    Operand::Value(id) => values
+                        .get(id.0 as usize)
+                        .map(|info| info.ty.clone())
+                        .filter(|ty| !is_unknown_value_type(ty)),
+                    Operand::Const(constant) => constant.mono_type(),
+                    // 具名槽 / 形参槽不携带值表类型事实：不猜。
+                    _ => None,
+                }?;
+                if crate::frontend::core::types::substitute::contains_type_vars(&ty) {
+                    return None;
+                }
+                match &value_ret_type {
+                    Some(previous) if previous != &ty => return None,
+                    Some(_) => {}
+                    None => value_ret_type = Some(ty),
+                }
+            }
+        }
+        match (value_ret_type, has_bare_ret) {
+            // 有的路径返回值、有的路径不返回：类型检查已拒绝这类体，这里不猜。
+            (Some(_), true) => None,
+            (Some(ty), false) => Some(ty),
+            // 全是 Ret(None)：函数体的值就是 Void（RFC-010a 规则①）。
+            (None, _) => Some(MonoType::Void),
+        }
     }
 }
