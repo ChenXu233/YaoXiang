@@ -66,16 +66,16 @@ RFC-039 给出**为什么**重构与**按什么顺序**做；本文给出 L1 的
 
 | # | 路径 | 入口函数 | 位置 | 走哪条编译 |
 | --- | --- | --- | --- | --- |
-| 1 | **单文件管线** | `Pipeline::run` | `src/frontend/pipeline.rs:141-227` | 5 阶段直调 |
+| 1 | **单文件管线** | `Pipeline::run` | `src/frontend/pipeline.rs:154-173` | `Program { kind: SingleFile }` 构造 + Driver 调用 |
 | 2 | **单文件包装** | `Compiler::compile` / `Compiler::compile_with_source` | `src/frontend/compiler.rs:95` / `106` | 包装 `Pipeline` |
-| 3a | **多文件编译** | `orchestrator::compile_project` | `src/frontend/module/orchestrator.rs:99-237` | 逐文件 `check_module` + IR + 链接 |
-| 3b | **多文件检查** | `orchestrator::check_project` | `src/frontend/module/orchestrator.rs:273-399` | 逐文件 typecheck，收集全部诊断 |
-| 3c | **LSP 项目内** | `orchestrator::check_source_in_project` | `src/frontend/module/orchestrator.rs:450` | `check_module_collect_all`（`493`） |
-| 3d | **嵌入 std** | `orchestrator::compile_embedded_module` | `src/frontend/module/orchestrator.rs:1374` | `check_module`（`1386`）+ 独立 IR |
+| 3a | **多文件编译** | `orchestrator::compile_project` | `src/frontend/module/orchestrator.rs:131-167` | `Program { kind: MultiFile, aggregation: FailFast }` 构造 + Driver 调用 |
+| 3b | **多文件检查** | `orchestrator::check_project` | `src/frontend/module/orchestrator.rs:188-213` | `Program { kind: Check, aggregation: CollectAll }` 构造 + Driver 调用（12 阶段，IR 仅驻内存） |
+| 3c | **LSP 项目内** | `orchestrator::analyze_source_in_project` | `src/frontend/module/orchestrator.rs:239-276` | `Program { kind: Lsp }`；一次编译同时产出诊断与语义数据面 |
+| 3d | **嵌入 std** | `orchestrator::compile_embedded_module` | `src/frontend/module/orchestrator.rs:999-1034` | `Program { kind: Embedded }`（独立 ModuleIR 后合并） |
 | 4a | **CLI 单文件** | `lib::run_file` | `src/lib.rs` 的 `run_file` | → `run_with_source_name` → 路径 1 |
 | 4b | **CLI 多文件** | `lib::run_project` | `src/lib.rs` 的 `run_project` | → `compile_project`（路径 3a） |
-| 5 | **LSP / `yaoxiang check`** | `lsp::run_diagnostics` | `src/lsp/handlers/diagnostics.rs:146` | 项目内走 3c，否则手工 lex→parse |
-|  |  | `check_files_with_diagnostics` | `src/util/diagnostic/mod.rs:565` | → `check_project`（`590-591`） |
+| 5 | **LSP / `yaoxiang check`** | `lsp::handlers::diagnostics` 的项目内分支 | `src/lsp/handlers/diagnostics.rs:11` 起 | 项目内走 `analyze_source_in_project`（Lsp 形态）；单文件分支见同文件 |
+|  |  | `check_files_with_diagnostics` | `src/util/diagnostic/mod.rs:795-855` | 分组后统一走 `check_project`（`check_single_file` 已删除） |
 | 6 | **wasm playground** | `run_code` / `test_compile` | `wasm/src/lib.rs` 的 `run_code` / `test_compile` | `compile_playground`（`Program { kind: WasmPlayground }` + `Driver::run`）→ 路径 1 |
 
 单文件路径的 5 个阶段（`pipeline.rs`）：
@@ -92,7 +92,7 @@ RFC-039 给出**为什么**重构与**按什么顺序**做；本文给出 L1 的
 
 下表逐格给出证据。**空格不代表该入口「不做这件事」，而是「该入口里没有任何代码做这件事」**——这正是缺陷的本质。
 
-| # | 阶段 / 行为 | `pipeline`（单文件） | `compile_project` | `check_project` | `check_source_in_project`（LSP） | `compile_embedded_module` |
+| # | 阶段 / 行为 | `pipeline`（单文件） | `compile_project` | `check_project` | `analyze_source_in_project`（LSP） | `compile_embedded_module` |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | **proof_execution** | **有** `187-203` | **无** | **无** | **无** | **无** |
 | 2 | 死代码分析 | 有 `275-278`（`config.dead_code.enabled` 门控） | **无** | 有 `356-377`（角色感知，无配置门控） | **无** | **无** |
@@ -124,8 +124,8 @@ RFC-039 给出**为什么**重构与**按什么顺序**做；本文给出 L1 的
 
 **两处需要精确表述，否则会写错：**
 
-- **第 4/5 行的准确结论是**：`yaoxiang run` 在**多文件**路径下（`run_project` → `compile_project`）永不报 W1001/W1002/W1003；在**单文件**路径下（`run_file` → `Pipeline::run`）是报的。原因在 `compile_project` —— 它把完整 `TypeCheckResult`（含 `warnings`）压进 `type_results`，但该函数**全程无任何 `result.warnings` 读取点**，`result` 唯一的下游用途是 `generate_ir_with_context`。
-- **第 11 行的入口 `main` 判据也不同源**：`check_project:385-395` 用 `surfaces.bins`（manifest 声明面）；`compile_project` 用 `is_bin_role`（`250-252`，仅判「有无 manifest」）。两个函数对「什么文件必须定义 `main`」给出不同答案。
+- **第 4/5 行已修（WBS 3.4.6）**：多文件 `run` 与单文件 `run`、单文件 `check`、多文件 `check` 四条路径的 W 码集合已归一，判据单一源在死代码分析器；本表第 4/5 行是审计时点快照。
+- **入口 `main` 判据已归一**：`check_project` 与 `compile_project` 共用 `Stage::RoleClassification` 臂——该臂同时持有 `ExplicitSurfaces.bins`（manifest 声明面）与 `is_bin_role`（有无 manifest）两个信号，不再各自判一套。
 
 ### 正确性漏洞：证明义务被静默丢弃（完整证据链）
 
@@ -330,7 +330,7 @@ pub fn default_solver() -> Option<Box<dyn Solver>> {
 }
 ```
 
-**这是一个工厂函数，不是单例**——每次调用都 `Z3Backend::new()`，即新建一个 Z3 context。`Z3Backend` 的缓存字段（`proof/smt/z3_backend.rs:20` `cache: RefCell<HashMap<u64, SMTResult>>`）是**实例内**的，而 `z3_backend.rs:17` 的文档注释宣称「SMT 查询结果缓存在 `cache` 中」。跨调用不共享 ⇒ **该缓存在此调用模式下永不命中**。
+**这是一个工厂函数，不是单例**——每次调用都 `Z3Backend::new()`，即新建一个 Z3 context。`Z3Backend` 的缓存字段（`proof/smt/z3_backend.rs:26` `cache: RefCell<HashMap<u64, SMTResult>>`）是**实例内**的，而 `z3_backend.rs:17` 的文档注释宣称「SMT 查询结果缓存在 `cache` 中」。跨调用不共享 ⇒ **该缓存在此调用模式下永不命中**。
 
 （对照：`predicate.rs:34-36` 的 `LazyLock` 确实是单例。同一后端，两种生命周期策略。）
 
@@ -362,7 +362,7 @@ wasm 目标**已建成并在 CI 中构建**，`cdylib` 不在主 crate 而在独
 | 主 crate 有 wasm 目标依赖段 | `Cargo.toml:139-140` `[target.'cfg(target_arch = "wasm32")'.dependencies]` / `web-time = "1"`（`Cargo.toml:131-137` 为对应的非 wasm 段：tokio/ureq/tempfile） |
 | shim 目录排除出主 workspace | `Cargo.toml:3` `exclude = ["wasm", ...]` |
 | **CI 有 4 处 wasm 构建** | `_build-wasm.yml`（可复用工作流，`:77` `wasm-pack build --target web --out-name yaoxiang`）；调用方 `dist-release.yml:267-273`（产物 `yaoxiang-wasm`）、`docs-deploy.yml:23-56`（解包进 `docs/src/.vitepress/public/wasm`，即 playground）、`nightly.yml:110-114` |
-| Z3 wasm 静态库由 Emscripten 预构建 | `_build-z3-wasm.yml:220`、`_build-wasm.yml:35-59`（按固定 URL 拉取 `libz3.a`，缺失时降级为 warning） |
+| Z3 wasm 静态库由 Emscripten 预构建并发布到 `z3-wasm` Release | `_build-z3-wasm.yml`（构建并发布，`:12` 起说明固定 Release 的理由）；消费方 `_build-wasm.yml:43` 按固定 URL 拉取 `z3-wasm-4.16.0.tar.gz`，**下载失败是硬错误**（`:50` 报 `::error::` 并中止，见 #435），不再是 warning 降级 |
 | **29 个文件**出现 `wasm32` 字面量 | 其中 **22 个**带实际 `#[cfg(...)]` 属性，另 7 个仅文档提及（清单与逐条判定见 `06-cleanup-inventory.md` 的「F2 判定」小节） |
 | `orchestrator.rs` 16 处 | 10 条属性（4 正 + 6 反）+ 6 处注释 |
 | `src/lib.rs` 11 处 | 全为属性（`28/31/33/47/145/147/151/170/187/196/269`） |
@@ -378,7 +378,7 @@ wasm 目标**已建成并在 CI 中构建**，`cdylib` 不在主 crate 而在独
 | `build_bytecode`（`src/lib.rs`，`:188`） | **是** |
 | 多文件 `run`（`compile_project`） | **否** |
 | `check`（`check_project`） | **否** |
-| LSP 项目内（`check_source_in_project`） | **否** |
+| LSP 项目内（`analyze_source_in_project`） | **否** |
 
 即：**`wasm/` 的存在使得"proof_execution 只有一个消费者"变成了"有三个"**，但这三个全在单文件路径一侧。统一 Driver 时这条路径已由 `ProgramKind::WasmPlayground` 覆盖（`src/driver/program.rs:31`，与 `SingleFile` 共用同一条单文件阶段表，`:135`）；落地记录见 `09-execution-wbs.md` 的 **4.2.8** 行（`wasm` 改走 `ProgramKind::WasmPlayground`，`:274`）。
 
@@ -742,7 +742,7 @@ pub enum ProgramKind {
     SingleFile,        // Pipeline::run / run_file / build_bytecode
     MultiFile,         // compile_project
     Check,             // check_project / check_files_with_diagnostics
-    Lsp,               // check_source_in_project（LSP 项目内，结果过滤到目标文件）
+    Lsp,               // analyze_source_in_project（LSP 项目内，结果过滤到目标文件）
     Embedded,          // compile_embedded_module（嵌入 std）
     WasmPlayground,    // wasm/src/lib.rs 的 compile_playground —— 单文件路径的第四个调用方
 }
@@ -993,7 +993,7 @@ impl Driver {
     导出定义面（`external_definitions`，未打开的文件也能跳转；类型/
     子模块导出不注入——typecheck 侧类型注册不产生定义事件，两侧保持
     一致的空缺）；(5) orchestrator 新增 `analyze_source_in_project`
-    （`check_source_in_project` 转调并只取诊断半边）；(6) LSP 侧
+    （`analyze_source_in_project` 转调并只取诊断半边）；(6) LSP 侧
     `analysis.rs` 单编译入口取代手工管线（server.rs 的
     `update_semantic_db` 删除），World 键统一为规范化 file URI
     （`uri.rs`：`path_to_uri(uri_to_path(u))` 幂等归一，盘符大小写
@@ -1010,16 +1010,16 @@ impl Driver {
 
 | 入口 | 改造后 |
 | --- | --- |
-| `Pipeline::run`（`pipeline.rs:141-227`） | 删函数体，改为构造 `Program { kind: SingleFile, … }` 交 Driver |
+| `Pipeline::run`（`pipeline.rs:154-173`） | 只构造 `Program { kind: SingleFile }` 并调 `Driver::run`（已落地） |
 | `Compiler::compile`（`compiler.rs:95`） | 不变（已是无状态的包装） |
-| `compile_project`（`orchestrator.rs:99-237`） | 瘦身为 `Program { kind: MultiFile, aggregation: FailFast }` 构造器 |
-| `check_project`（`orchestrator.rs:273-399`） | 瘦身为 `Program { kind: Check, aggregation: CollectAll }` 构造器 |
-| `check_source_in_project`（`orchestrator.rs:450`） | 改为 Driver 的一次调用 + 结果过滤到目标文件 |
-| `compile_embedded_module`（`orchestrator.rs:1374`） | 改为 `Program { kind: Embedded, units: [embedded] }` |
+| `compile_project`（`orchestrator.rs:131-167`） | 只构造 `Program { kind: MultiFile, aggregation: FailFast }` 并调 Driver（已落地） |
+| `check_project`（`orchestrator.rs:188-213`） | 只构造 `Program { kind: Check, aggregation: CollectAll }` 并调 Driver（已落地） |
+| `analyze_source_in_project`（`orchestrator.rs:239-276`） | 只构造 `Program { kind: Lsp }` 并调 Driver；结果过滤到目标文件（已落地） |
+| `compile_embedded_module`（`orchestrator.rs:999-1034`） | 只构造 `Program { kind: Embedded, units: [embedded] }` 并调 Driver（已落地） |
 | `lib::run_file` | 不变（转调 `run_project` 或 `SingleFile`） |
 | `lib::run_project` | 不变（转调 Driver） |
-| `lsp::run_diagnostics`（`lsp/handlers/diagnostics.rs:146`） | 项目内改走 `Program { kind: Lsp, aggregation: CollectAll }`；单文件分支的**手工 lex→parse→… 序列删除**，改调 `Program { kind: SingleFile, aggregation: CollectAll }` |
-| `check_files_with_diagnostics`（`diagnostic/mod.rs:565`） | `standalone` 分支（`614-616` → `check_single_file` `623-661`）删除，统一走 `Program { kind: Check }` |
+| `lsp::handlers::diagnostics` 的项目内分支（`diagnostics.rs:11` 起） | 项目内走 `analyze_source_in_project`（`Program { kind: Lsp }`）；单文件分支见同文件（已落地） |
+| `check_files_with_diagnostics`（`diagnostic/mod.rs:795-855`） | `standalone` 分支按项目根分组后统一走 `Program { kind: Check }`；`check_single_file` 已删除（已落地） |
 
 **`check_project` 与 `compile_project` 的重复度（约 40% 共享 / 60% 分叉）**。共享的是：vendor 一致性核对、文件发现、`build_registry_from`（已于 2026-10-26 随零调用者清账删除，此处保留历史叙述）、`all_method_bindings`、解析循环、逐文件 checker 装配、结果处理。分叉的是上表 11 项中的第 2/3/4/5/7/8/9/10/11 项。**这 40% 的共享骨架正是 `Driver` 的价值区间**——分叉的 60% 全部是「阶段集合不同」或「聚合模式不同」，而这恰好是 `Program` 的两个字段能完整表达的。
 
@@ -1068,7 +1068,7 @@ pub enum Aggregation {
 | 模式 | 使用者 | 现状对应 |
 | --- | --- | --- |
 | `FailFast` | `compile_project`（`orchestrator.rs:125-137` 首错返回 `OrchestratorError::TypeCheck`）、`Pipeline::run`（`pipeline.rs:150/162/174/193` 四处早退） | 已有 |
-| `CollectAll` | `check_project`（`orchestrator.rs:313-397` 不早退）、`check_source_in_project`（`493` `check_module_collect_all`）、`lsp::run_diagnostics`、`check_files_with_diagnostics` | 已有 |
+| `CollectAll` | `check_project`（`orchestrator.rs:188-213`，经 `Program { kind: Check }`）、`analyze_source_in_project`（`239-276`）、`lsp::handlers::diagnostics`、`check_files_with_diagnostics` | 已有 |
 
 **`Aggregation` 必须是 `Program` 的字段，而不是 Driver 的全局设置**——LSP 在同一进程内既服务项目内文件也服务单文件，而 CLI 的 `run` 与 `check` 是两次独立调用；把它们放在 Program 上可以避免 Driver 持有可变全局状态。
 
@@ -1125,18 +1125,18 @@ pub enum Aggregation {
 | `src/lib.rs` | `24-36`（模块声明块） | 新增 `pub mod driver;` |
 | `src/lib.rs` | `140-147` | `run_file` 改为构造 `Program { kind: SingleFile }` |
 | `src/lib.rs` | `154-167` | `run_project` 改为构造 `Program { kind: MultiFile }` |
-| `src/frontend/pipeline.rs` | `141-227` | `Pipeline::run` 函数体替换为 `Program` 构造 + Driver 调用 |
+| `src/frontend/pipeline.rs` | `154-173` | `Pipeline::run` 函数体替换为 `Program` 构造 + Driver 调用 |
 | `src/frontend/pipeline.rs` | `275-278` | 死代码分析移出，改为 `Stage::DeadCodeAnalysis` 臂 |
 | `src/frontend/pipeline.rs` | `306-311` | `run_proof_execution` **保留**，移入 `driver` 并作为 `Stage::ProofExecution` 的实现 |
 | `src/frontend/pipeline.rs` | `381-389` | 单态化移出，改为 `Stage::Monomorphization` 臂 |
-| `src/frontend/module/orchestrator.rs` | `99-237` | `compile_project` 瘦身为 Program 构造器 |
-| `src/frontend/module/orchestrator.rs` | `273-399` | `check_project` 瘦身为 Program 构造器 |
-| `src/frontend/module/orchestrator.rs` | `450` | `check_source_in_project` 改走 Driver |
+| `src/frontend/module/orchestrator.rs` | `131-167` | `compile_project` 瘦身为 Program 构造器 |
+| `src/frontend/module/orchestrator.rs` | `188-213` | `check_project` 瘦身为 Program 构造器 |
+| `src/frontend/module/orchestrator.rs` | `239-276` | `analyze_source_in_project` 改走 Driver |
 | `src/frontend/module/orchestrator.rs` | `1374` | `compile_embedded_module` 改为 `Program { kind: Embedded }` |
 | `src/frontend/module/orchestrator.rs` | `486-494` | `typecheck_with_registry_in` 的 `check_module` / `check_module_collect_all` 二选一改由 `Aggregation` 参数驱动 |
-| `src/lsp/handlers/diagnostics.rs` | `146-227` | `run_diagnostics` 的手工阶段序列删除，改调 Driver |
+| `src/lsp/handlers/diagnostics.rs` | `11` 起 | 项目内分支改走 `analyze_source_in_project`（`Program { kind: Lsp }`）；手工阶段序列已删除 |
 | `src/util/diagnostic/mod.rs` | `565-619` | `check_files_with_diagnostics` 统一走 `Program { kind: Check }` |
-| `src/util/diagnostic/mod.rs` | `621-661` | `check_single_file` **删除** |
+| `src/util/diagnostic/mod.rs` | `795-855` | 分组后统一走 `Program { kind: Check }`；`check_single_file` 已删除 |
 | `wasm/src/lib.rs` | `30-36`、`42-51` | `test_compile` / `run_code` 改为构造 `Program { kind: WasmPlayground }`（当前经 `Compiler::compile_with_source` 隐式落到路径 1） |
 | `src/frontend/core/sema/layers/predicate.rs` | `34-36` | `.expect()` 改为返回 `SMTResult::Unknown` + 诊断（**行为变更**） |
 | `src/frontend/core/sema/checker.rs` | `1303-1314` | `ProofResult::Unproven { .. } => {}` 空臂改为产诊断（**修复第二个静默丢弃点**） |
@@ -1145,7 +1145,7 @@ pub enum Aggregation {
 | `src/frontend/core/sema/layers/README.md` | 全文 | 层序表改为**实际**执行顺序；删除「下层失败上层不跑」（不存在 short-circuit） |
 | `src/frontend/core/sema/proof/smt/backend.rs` | `67-72` | **按 D58**：新增进程级共享单例（`LazyLock<Mutex<Option<Box<dyn Solver>>>>`）+ `with_shared_solver` 闭包访问口；`predicate.rs`/`checker.rs`/`ownership.rs` 三消费点改走共享口。`&'static` 裸引用形态不可行（`dyn Solver` 不 `Sync`），原文表述以 D58 为准 |
 
-**删除**：`src/util/diagnostic/mod.rs:621-661` 的 `check_single_file`；`src/lsp/handlers/diagnostics.rs:161-227` 的手工 lex/parse 序列。
+**删除**：`check_single_file` 与 LSP 的手工 lex/parse 序列（`diagnostic/mod.rs` 与 `lsp/handlers/diagnostics.rs` 均已按 `Program { kind: Check }` / `Lsp` 收敛）。
 
 **不动**：`Unproven` 分支的生产端逻辑（现分居 `checker/refinement.rs` 的 `revalidate_refined` / `check_call_arg_refinements` / `check_return_refinement` 与 `checker.rs` 的 ownership 结果处理臂；原 `checker.rs:5164/5179/5306/5318/5420/5448`，P5 5.2.1 搬迁）——逻辑本身正确，**问题在消费端不在生产端**，改生产端会掩盖架构缺陷；`Cargo.toml`；任何 `#[cfg(target_arch = "wasm32")]` 分支（wasm 分支的可达性判定归 `06-cleanup-inventory.md`）。
 
@@ -1183,7 +1183,7 @@ pub enum Aggregation {
 | 交付 | 验收（C2） |
 | --- | --- |
 | `driver/stage.rs`、`driver/program.rs`、`driver/unit.rs` | `test_program_stage_coverage`：`Program::stages()` ⊆ `Stage::ALL` 且等于期望数组 |
-| `pipeline.rs:141-227` 改为 Driver 调用 | **单文件路径诊断集与退出码逐字节相同** |
+| `pipeline.rs:154-173` 改为 Driver 调用 | **单文件路径诊断集与退出码逐字节相同** |
 | 全语料（293 个 `.yx`）差分 | 诊断列表（按 `(code, file, line)` 排序）、退出码、stdout/stderr **全部 zero-diff** |
 
 **这一阶段刻意不修任何 bug**——它只把现有行为搬进 Driver。验收标准是 C1/C2 级别的 zero-diff。
@@ -1194,8 +1194,8 @@ pub enum Aggregation {
 
 | 交付 | 验收（C2） |
 | --- | --- |
-| `compile_project` / `check_project` / `check_source_in_project` / `compile_embedded_module` 全部改为 Program 构造器 | 四入口诊断集按 `Aggregation` 归一后相同 |
-| `check_single_file`（`diagnostic/mod.rs:621-661`）删除 | `yaoxiang check` 在项目内外行为一致 |
+| `compile_project` / `check_project` / `analyze_source_in_project` / `compile_embedded_module` 全部改为 Program 构造器 | 四入口诊断集按 `Aggregation` 归一后相同 |
+| `check_single_file`（已删除） | `yaoxiang check` 在项目内外行为一致 |
 | LSP 手工阶段序列删除 | LSP 与 CLI 对同一文件给出相同诊断集 |
 | **`test_multifile_proof_obligation_not_dropped` 转绿** | 漏洞已修 |
 | ownership 层 `Unproven` 空 match 臂修复（原 `checker.rs:1313`） | `test_no_silent_pass_on_unproven`：`Unproven` 在任一模式下必产诊断 |
