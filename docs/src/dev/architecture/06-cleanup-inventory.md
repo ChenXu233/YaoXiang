@@ -271,15 +271,18 @@ $ for rev in $(git log --format=%h -20 -- src/frontend/module/orchestrator.rs); 
 
 #### 五、结论
 
-1. **4 条 wasm 臂在 playground 场景运行期不可达**（#1-#4，证据＝阶段表不含其唯一调用点所在阶段），但它们**编译期承重**。按 D35 字面「删不可达者」直接执行会编译不过——可行形态是「把整条 project-mode 子树（`orchestrator.rs` 的发现/解析函数 + driver 的 VendorConsistency/Discovery 两臂 + `helpers.rs` 的引用池集合）在 wasm32 上门控」，成本与收益归 P10 裁决。
+1. **4 条 wasm 臂在 playground 场景运行期不可达**（#1-#4，证据＝阶段表不含其唯一调用点所在阶段），但它们**编译期承重**。按 D35 字面「删不可达者」直接执行会编译不过——可行形态是「把整条 project-mode 子树（`orchestrator.rs` 的发现/解析函数 + driver 的 VendorConsistency/Discovery 两臂 + `helpers.rs` 的引用池集合）在 wasm32 上门控」；实得收益 0.09%、上限 0.42%，量测见「六」。
 2. **6 条 `not(wasm32)` 臂在 playground 构建中不存在**（编译期排除），native 侧全部承重（MultiFile / Check / Lsp 三条阶段表）。「playground 不可达 ⇒ 删」对它**不适用**：按该口径删会直接破坏 CLI/LSP。
-3. ⇒ 本目录**没有「可直接删除且低风险」的项**；F2 的清理收益只落在「wasm 产物是否因此变小」上——那一项未核实（见下）。
+3. ⇒ 本目录**没有「可直接删除且低风险」的项**；F2 的清理收益只落在「wasm 产物是否因此变小」上，该项已量测为上限 0.42%（见「六」）。
 
-#### 六、未核实（不得当结论用）
+#### 六、量测（2026-11-30；判定面 = 交付给文档站的 wasm 产物）
 
-- **wasm 产物规模收益未量测**：未跑 `wasm-pack build` 与体积/符号表工具（`twiggy` / `wasm-objdump`），「门控掉 project-mode 子树能缩小多少产物」无数据；链接期是否已剔除未被引用的 `pub(crate)` 项也未验证。
-- **shim 之外的 wasm32 消费者未穷举**：本轮只核了仓库内 CI（唯一 wasm32 编译在 `_build-wasm.yml:30/77`，经 shim crate）。若第三方把主 crate 直接编到 `wasm32-unknown-unknown` 并调用 project-mode API，可达面会超出本判定。
-- **native 侧「承重」＝ 静态调用链 + 阶段表**，未逐条端到端运行验证（未跑 MultiFile/Check/Lsp 探针逐一触及每条臂）。
+1. **门控收益上限 0.42%**：release 交付产物 `yaoxiang_wasm.wasm` 24,139,651 字节（`cargo build --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --release`，含 Z3）。可门控面的全部字节 ≈ 100 KB：`frontend::module` 62,107（55 个函数）+ `driver::arms::Driver::linking` 33,388 + 其余 project 臂数 KB；只门控 `orchestrator.rs` 的发现/解析族实得 21,950（17 个函数，**0.09%**）。`registry` 22,273 / `symbol` 4,108 / `resolver` 1,573 / `roles` 504 由 typechecker 承重，不可门控。
+2. **不可达者已被整程序优化删除**：交付产物里 `compile_project`、`check_project`、`analyze_source_in_project`、`compile_embedded_module`、`parse_file`、`extract_module_info`、`ensure_vendor_consistency`、`check_vendor_lock_consistency`、`member_context`、`dep_import_surface`、`resolve_module_path` 全部零命中；`lsp` / `package` / `repl` 整棵与 `std::fs` 均为 0 字节——`lto = true` + `codegen-units = 1` 已按可达性裁剪。
+3. **方法**：同一 revision 以 `CARGO_PROFILE_RELEASE_STRIP=false` 重建（30,363,535 字节，多出的是 name 段），解析 name 段把每个函数体字节归到函数名；两版 code 段函数体合计 22,455,849 / 22,456,012 字节（差 163 字节、1 个函数），故归属对交付产物成立。
+4. **规模画像**（供后续体积任务取用）：`yaoxiang` 3,365,487 字节（13.9%）、`core` 2,867,696、`alloc` 510,759、`std` 487,576、`wasm-bindgen` describe 桩 107,103；`wasm-opt` 未启用（`wasm/Cargo.toml` 的 `[package.metadata.wasm-pack.profile.release] wasm-opt = false`）。24 MB 里 project-mode 不足半个百分点，体积问题不在这条子树上。
+5. **仍未核实（唯一残留项）**：仓库外消费者——根 crate 未设 `publish = false`，第三方把主 crate 编到 `wasm32-unknown-unknown` 并调用 project-mode API 时，拿到的是一批静默降级的桩（`ensure_vendor_consistency` 返回 `Ok(None)`、`discover_with_used` 的锁版本为空）。这是「静默降级 vs 编译错误」的唯一现实差异面，也是门控在体积之外仅剩的理由。
+6. **native 侧「承重」＝ 静态调用链 + 阶段表**：本判定不产生代码改动，因此没有门控后的端到端验证需求。
 
 #### 七、附：仓库级计数复核（同一 revision）
 
