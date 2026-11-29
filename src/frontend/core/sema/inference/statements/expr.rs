@@ -99,23 +99,12 @@ impl StatementChecker {
                         // RFC-009 读透明：借用值参与算术按 inner 类型判定（读穿透）
                         let l = super::super::expressions::read_view(&left_ty);
                         let r = super::super::expressions::read_view(&right_ty);
-                        if let (MonoType::Int(_), MonoType::Int(_)) = (&l, &r) {
-                            Ok(l)
-                        } else if let (MonoType::Float(_), MonoType::Float(_)) = (&l, &r) {
-                            Ok(l)
-                        } else if let (MonoType::Int(_), MonoType::Float(_))
-                        | (MonoType::Float(_), MonoType::Int(_)) = (&l, &r)
-                        {
-                            // RFC-011b：Int~Float 混合 widening，结果恒 Float
-                            Ok(MonoType::Float(64))
-                        } else if l.is_string() && r.is_string() {
-                            Ok(MonoType::make_string())
-                        } else if l.is_list() && r.is_list() {
-                            let left_elem = &l.generic_args().expect("List args")[0];
-                            let right_elem = &r.generic_args().expect("List args")[0];
-                            let _ = self.solver.unify(left_elem, right_elem);
-                            let elem_ty = self.solver.resolve_type(left_elem);
-                            Ok(MonoType::make_list(elem_ty))
+                        if let Some(t) = super::super::expressions::arithmetic_result_ty(
+                            &mut self.solver,
+                            &l,
+                            &r,
+                        ) {
+                            Ok(t)
                         } else {
                             // 未绑定类型变量延后判定（避免过早收敛破坏
                             // fn(Any)->Any 槽位的多态参数）

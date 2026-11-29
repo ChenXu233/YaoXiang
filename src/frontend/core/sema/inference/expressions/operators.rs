@@ -47,24 +47,8 @@ impl<'a> ExpressionInferrer<'a> {
                 // RFC-009 读透明：借用值参与算术按 inner 类型判定（读穿透）
                 let l = read_view(left);
                 let r = read_view(right);
-                if let (MonoType::Int(_), MonoType::Int(_)) = (&l, &r) {
-                    Ok(l)
-                } else if let (MonoType::Float(_), MonoType::Float(_)) = (&l, &r) {
-                    Ok(l)
-                } else if let (MonoType::Int(_), MonoType::Float(_))
-                | (MonoType::Float(_), MonoType::Int(_)) = (&l, &r)
-                {
-                    // RFC-011b：Int~Float 混合 widening（native 登记
-                    // Add(Int, Float, Float) 的快路径），结果恒 Float
-                    Ok(MonoType::Float(64))
-                } else if l.is_string() && r.is_string() {
-                    Ok(MonoType::make_string())
-                } else if l.is_list() && r.is_list() {
-                    let left_elem = &l.generic_args().expect("List args")[0];
-                    let right_elem = &r.generic_args().expect("List args")[0];
-                    let _ = self.solver.unify(left_elem, right_elem);
-                    let elem_ty = self.solver.resolve_type(left_elem);
-                    Ok(MonoType::make_list(elem_ty))
+                if let Some(t) = super::arithmetic_result_ty(self.solver, &l, &r) {
+                    Ok(t)
                 } else {
                     // 未绑定类型变量（无标注 lambda 参数等）：把变量与**另一侧的
                     // 具体类型**统一，结果取该具体类型。这样 `x * 2` 里

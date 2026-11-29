@@ -1021,3 +1021,45 @@ fn local_pattern_label(p: &crate::ast::Pattern) -> String {
         Pattern::Guard { .. } => "guard".to_string(),
     }
 }
+
+/// 算术二元运算（`Add` / `Sub` / `Mul` / `Div`）的类型判定——`ExpressionInferrer`
+/// 与 `StatementChecker` 的**共同上游**（S15：此前两臂各抄一份五段判据）。
+///
+/// 命中五种具体形态时返回结果类型：`Int ⊕ Int`、`Float ⊕ Float`、`Int ↔ Float`
+/// 混合 widening 恒 `Float`、`String ⊕ String` 拼接、`List ⊕ List` 逐元素 unify 后
+/// 取元素类型。返回 `None` 表示「不是这五种具体形态」——由调用方按各自的未绑定
+/// 变量策略继续（两处策略**有意不同**：表达式侧把单侧 `TypeVar` 与另一侧具体
+/// 类型 unify，好让无标注 λ 的返回类型定型；语句侧一律推迟，避免过早收敛破坏
+/// `fn(Any)` 槽位的多态参数。差异与理由留在两个调用点，不在本函数里抹平）。
+pub(in crate::frontend::core::sema::inference) fn arithmetic_result_ty(
+    solver: &mut crate::frontend::core::types::TypeConstraintSolver,
+    left: &crate::frontend::core::types::MonoType,
+    right: &crate::frontend::core::types::MonoType,
+) -> Option<crate::frontend::core::types::MonoType> {
+    use crate::frontend::core::types::MonoType;
+    let l = read_view(left);
+    let r = read_view(right);
+    if let (MonoType::Int(_), MonoType::Int(_)) = (&l, &r) {
+        return Some(l);
+    }
+    if let (MonoType::Float(_), MonoType::Float(_)) = (&l, &r) {
+        return Some(l);
+    }
+    if let (MonoType::Int(_), MonoType::Float(_)) | (MonoType::Float(_), MonoType::Int(_)) =
+        (&l, &r)
+    {
+        // RFC-011b：Int~Float 混合 widening，结果恒 Float
+        return Some(MonoType::Float(64));
+    }
+    if l.is_string() && r.is_string() {
+        return Some(MonoType::make_string());
+    }
+    if l.is_list() && r.is_list() {
+        let left_elem = &l.generic_args().expect("List args")[0];
+        let right_elem = &r.generic_args().expect("List args")[0];
+        let _ = solver.unify(left_elem, right_elem);
+        let elem_ty = solver.resolve_type(left_elem);
+        return Some(MonoType::make_list(elem_ty));
+    }
+    None
+}
