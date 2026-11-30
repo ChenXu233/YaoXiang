@@ -585,7 +585,7 @@ every judgment about test coverage rests on false numbers.
   source decision for the B1 residue
 - [RFC-027 Compile-Time Evaluation and Types](../../rfc/accepted/027-compile-time-evaluation-types.md)
   — the unwired `§4.1` runtime check insertion from B3
-- [RFC-018 LLVM AOT](../../rfc/accepted/018-llvm-aot-compiler.md) — C4
+- [RFC-018 LLVM AOT](../../rfc/draft/018-llvm-aot-compiler.md) — C4
 - [RFC-028 JIT Compiler (Draft)](../../rfc/draft/028-jit-compiler.md) — C5
 - [RFC-029a Module Cache and Incremental Recompilation (Draft)](../../rfc/draft/029a-module-cache-incremental.md)
   — official home for C1/C6
