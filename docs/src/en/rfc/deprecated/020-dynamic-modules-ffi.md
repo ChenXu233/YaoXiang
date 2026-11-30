@@ -15,7 +15,7 @@ updated: '2026-06-05 (Deprecated)'
 >
 > - [RFC-001: Spawn Model and Error Handling System](001-concurrent-model-error-handling.md)
 > - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](../accepted/008-runtime-concurrency-model.md)
-> - [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../draft/018-llvm-aot-compiler.md)
+> - [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../accepted/018-llvm-aot-compiler.md)
 > - [RFC-021: Library-Driven FFI Extension and Cross-Language Call Support](021-library-driven-ffi-extension.md)
 
 ## Abstract
@@ -499,7 +499,7 @@ During runtime dynamic expansion, `LoopTemplate` generates a sequence of `Normal
 
 - [RFC-001: Spawn Model and Error Handling System](001-concurrent-model-error-handling.md)
 - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](../accepted/008-runtime-concurrency-model.md)
-- [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../draft/018-llvm-aot-compiler.md)
+- [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../accepted/018-llvm-aot-compiler.md)
 - [RFC-021: Library-Driven FFI Extension and Cross-Language Call Support](021-library-driven-ffi-extension.md)
 - [SSA Form and Phi Function](https://en.wikipedia.org/wiki/Static_single_assignment_form)
 - [Chase-Lev Deque](https://en.wikipedia.org/wiki/Double-ended_queue#Chase-Lev_deque)

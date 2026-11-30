@@ -12,7 +12,7 @@ executable. Run it on a comparable system without LLVM and the YaoXiang VM; it m
 correct results and identify the source location when an error occurs. Producing an LLVM IR text
 file does not count as completion.
 
-**Status: Pending review; not scheduled.** [RFC-018](../../rfc/draft/018-llvm-aot-compiler.md) has
+**Status: Pending review; not scheduled.** [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md) has
 approved the direction of ahead-of-time (AOT) compilation;
 [tracking issue #134](https://github.com/ChenXu233/YaoXiang/issues/134) is the entry point for this
 work. This document proposes a delivery sequence; it does not register or start implementation

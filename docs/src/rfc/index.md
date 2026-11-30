@@ -72,7 +72,7 @@ title: "RFC 索引"
 | ↳ RFC-014c | [RFC-014c: 工作空间支持](accepted/014c-workspace.md) | 晨煦 | 2026-06-11 | 已接受 |
 | RFC-015 | [RFC-015: YaoXiang 配置系统设计](accepted/015-configuration-system.md) | 晨煦 | 2026-02-12 | 已接受 |
 | RFC-017 | [RFC-017: 语言服务器协议（LSP）支持设计](accepted/017-lsp-support.md) | 晨煦 | 2026-02-15 | 草案 |
-| RFC-018 | [RFC-018：LLVM AOT 编译器设计](draft/018-llvm-aot-compiler.md) | 晨煦 | 2026-02-15 | 草案 |
+| RFC-018 | [RFC-018：LLVM AOT 编译器设计](accepted/018-llvm-aot-compiler.md) | 晨煦 | 2026-02-15 | 草案 |
 | RFC-024 | [RFC-024：基于 spawn 的并发运行时语义](accepted/024-concurrency-model.md) | 晨煦 | 2026-06-05 | 已接受 |
 | RFC-026 | [RFC-026：FFI 核心机制](accepted/026-ffi-core-mechanism.md) | 晨煦 | 2026-07-03 | 已接受 |
 | ↳ RFC-026a | [RFC-026a: 可扩展 FFI 机制体系](review/026a-extensible-ffi-system.md) | 晨煦 | 2026-06-05 | 审核中RFC |

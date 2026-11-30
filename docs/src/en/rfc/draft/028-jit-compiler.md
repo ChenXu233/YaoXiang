@@ -12,7 +12,7 @@ issue: '#101'
 
 > **Reference**:
 >
-> - [RFC-018: LLVM AOT Compiler Design](018-llvm-aot-compiler.md)
+> - [RFC-018: LLVM AOT Compiler Design](../accepted/018-llvm-aot-compiler.md)
 > - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
 > - [RFC-008: Decoupling the Runtime Concurrency Model from the Scheduler](../accepted/008-runtime-concurrency-model.md)
 
@@ -438,7 +438,7 @@ cyclic dependencies.
 ## References
 
 - [Cranelift IR Documentation](https://github.com/bytecodealliance/wasmtools/tree/main/cranelift)
-- [RFC-018: LLVM AOT Compiler Design](018-llvm-aot-compiler.md)
+- [RFC-018: LLVM AOT Compiler Design](../accepted/018-llvm-aot-compiler.md)
 - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
 - [RFC-008: Decoupling the Runtime Concurrency Model from the Scheduler](../accepted/008-runtime-concurrency-model.md)
 - Hölzle, U. (1994). _Adaptive Optimization for Self: Reconciling High Performance with Exploratory
