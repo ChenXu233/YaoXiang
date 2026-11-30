@@ -1221,7 +1221,7 @@ impl TypeChecker {
                 &param_names,
                 template_args,
             );
-        let oracle = RecordKindOracle::Environment {
+        let oracle = super::predicates::RecordKindOracle::Environment {
             types: &self.env.types,
             generic_type_defs: &self.env.generic_type_defs,
             predicate_defs: &self.env.predicate_defs,
@@ -1324,7 +1324,7 @@ impl TypeChecker {
                 _ => None,
             })
             .collect();
-        let oracle = RecordKindOracle::Environment {
+        let oracle = super::predicates::RecordKindOracle::Environment {
             types: &self.env.types,
             generic_type_defs: &self.env.generic_type_defs,
             predicate_defs: &self.env.predicate_defs,
