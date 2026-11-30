@@ -432,39 +432,52 @@ impl AstToIrGenerator {
                 .collect(),
             overload_resolutions: type_result.overload_resolutions.clone(),
             method_def_ir_names: type_result.method_def_ir_names.clone(),
-            sum_type_variants: type_result
+            // 名字键视图（平路径回退面）：运输面已按身份键控，这里由 typecheck
+            // 同笔携带的**正向**映射（写名 → 身份）反查所有写名（别名与定义名都有
+            // 条目）；平路径身份直接用裸名。只做投影，不重写解析规则。
+            sum_type_variants: {
+                let view = |vs: &Vec<crate::frontend::core::sema::environment::SumVariantDef>| {
+                    vs.iter()
+                        .map(|v| (v.name.clone(), v.params.clone()))
+                        .collect::<Vec<(String, Vec<MonoType>)>>()
+                };
+                let mut name_keyed: HashMap<String, Vec<(String, Vec<MonoType>)>> = HashMap::new();
+                for (identity, vs) in &type_result.sum_types {
+                    if identity.module().is_empty() {
+                        name_keyed.insert(identity.bare().to_string(), view(vs));
+                    }
+                }
+                for (written, identity) in &type_result.type_identity_by_local_key {
+                    if let Some(vs) = type_result.sum_types.get(identity) {
+                        name_keyed.insert(written.clone(), view(vs));
+                    }
+                }
+                // 整模块导入（`use lib`）时写名可能只以模块限定形态登记在正向映射里，
+                // 而名字键回退面按**裸名**命中——补上派生索引给出的首个本地键
+                // （身份 → 本地键），与旧名字键表同域。仍是只读投影，不新增解析规则。
+                for (identity, local) in &type_result.type_identity_index {
+                    if let Some(vs) = type_result.sum_types.get(identity) {
+                        name_keyed.insert(local.clone(), view(vs));
+                    }
+                }
+                name_keyed
+            },
+            // 同一份 sum_types 的身份视图：本地键 → 身份查 typecheck 同笔携带的
+            // **正向**映射（别名与定义名都有条目）；不切名字、不猜模块。
+            // 运输面已按身份键控：直接建身份视图（不再从写名反解）。
+            sum_variants_by_identity: type_result
                 .sum_types
                 .iter()
-                .map(|(n, vs)| {
+                .map(|(identity, variants)| {
                     (
-                        n.clone(),
-                        vs.iter()
+                        identity.clone(),
+                        variants
+                            .iter()
                             .map(|v| (v.name.clone(), v.params.clone()))
                             .collect::<Vec<(String, Vec<MonoType>)>>(),
                     )
                 })
                 .collect(),
-            // 同一份 sum_types 的身份视图：本地键 → 身份查 typecheck 同笔携带的
-            // **正向**映射（别名与定义名都有条目）；不切名字、不猜模块。
-            sum_variants_by_identity: {
-                let mut by_identity = HashMap::new();
-                for (local, variants) in &type_result.sum_types {
-                    // 键 = 写名经**同一**边界实现取身份（模块化身份走正向映射；
-                    // 平坦名/内建/幻名落平坦名）——不在此复写「else flat」规则。
-                    let Some(identity) = written_identity(Some(type_result), local) else {
-                        debug_assert!(false, "和类型本地键 '{local}' 既无身份条目、也不是平坦名");
-                        continue;
-                    };
-                    // 一身份多本地键（别名 + 定义名双登记）：变体表同源，首个为准。
-                    by_identity.entry(identity).or_insert_with(|| {
-                        variants
-                            .iter()
-                            .map(|v| (v.name.clone(), v.params.clone()))
-                            .collect::<Vec<(String, Vec<MonoType>)>>()
-                    });
-                }
-                by_identity
-            },
             sum_type_param_names: type_result
                 .sum_type_param_names
                 .iter()

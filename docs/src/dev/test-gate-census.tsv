@@ -886,6 +886,8 @@ test_declared_type_names_stays_write_name_domain	src/frontend/core/sema/tests/en
 test_type_table_keys_are_identities_and_write_names_resolve_once	src/frontend/core/sema/tests/environment.rs	assert_eqx3 assertx3 is_somex2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_type_defs_keyed_by_identity_three_shapes	src/frontend/core/sema/tests/environment.rs	assert_eqx3 assertx4 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_extend_from_merges_identity_index_too	src/frontend/core/sema/tests/environment.rs	assert_eqx3 assertx1 is_somex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_sum_types_and_record_models_keyed_by_identity_three_shapes	src/frontend/core/sema/tests/environment.rs	assert_eqx2 assertx7 is_somex1 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_nominal_tables_have_no_str_lookup_channel	src/frontend/core/sema/tests/environment.rs	assert_eqx1 assertx5 is_somex4 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_param_type_drives_every_syntax_form	src/frontend/core/sema/tests/fn_annotation_binding.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_declared_types_bind_positionally_when_renamed	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_named_argument_uses_declared_name	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1033,7 +1035,7 @@ test_proof_family_constraint_body_does_not_become_record_model	src/frontend/core
 test_family_kind_errors_report_per_site	src/frontend/core/sema/tests/record_evidence.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_failed_inner_instantiation_does_not_add_unproven_evidence	src/frontend/core/sema/tests/record_evidence.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_tampered_payload_fingerprint_reports_e5002_and_skips_model	src/frontend/core/sema/tests/record_evidence_import.rs	assert_eqx1 assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_imported_record_model_has_local_and_definition_keys	src/frontend/core/sema/tests/record_evidence_import.rs	assert_eqx4 assertx2 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_imported_record_model_single_identity_two_write_names	src/frontend/core/sema/tests/record_evidence_import.rs	assert_eqx5 assertx2 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_imported_model_without_library_ref_reports_e4020	src/frontend/core/sema/tests/record_evidence_import.rs	assert_eqx1 assertx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_imported_model_with_registered_library_ref_is_accepted	src/frontend/core/sema/tests/record_evidence_import.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_imported_construction_false_obligation_reports_e4018	src/frontend/core/sema/tests/record_evidence_import.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

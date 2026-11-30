@@ -172,11 +172,10 @@ fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
         .insert("ColorB".to_string(), b_color.clone());
     type_result
         .sum_types
-        .insert("ColorA".to_string(), vec![variant("red"), variant("blue")]);
-    type_result.sum_types.insert(
-        "ColorB".to_string(),
-        vec![variant("green"), variant("cyan")],
-    );
+        .insert(a_color.clone(), vec![variant("red"), variant("blue")]);
+    type_result
+        .sum_types
+        .insert(b_color.clone(), vec![variant("green"), variant("cyan")]);
 
     // Act — 构造期一次装配（本地键 → 身份）
     let generator = generator_with(&type_result);
@@ -226,7 +225,7 @@ fn test_lower_nominal_for_written_resolves_alias_and_definition_keys() {
         .insert("TB".to_string(), identity.clone());
     type_result
         .sum_types
-        .insert("T".to_string(), vec![variant("red"), variant("blue")]);
+        .insert(identity.clone(), vec![variant("red"), variant("blue")]);
     let generator = generator_with(&type_result);
 
     // Assert — 两个写名都解析到同一身份（边界函数是唯一解析点）

@@ -228,7 +228,7 @@ pub struct StatementChecker {
     /// 期望类型（带注解绑定的初始化推断时设置，方法重载按期望返回决议）
     pub current_expected: Option<MonoType>,
     /// RFC-010: 和类型登记表（类型名 → 变体定义，声明序）
-    sum_types: HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+    sum_types: HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     /// RFC-011b: 运算符派发点（显式接口实现命中处，ir_gen 按 span 注入方法调用）
     pub try_expr_impls: crate::frontend::core::sema::operator_interfaces::TryExprImpls,
     pub operator_dispatches:
@@ -563,7 +563,7 @@ impl StatementChecker {
     /// RFC-010: 注入和类型登记表
     pub fn set_sum_types(
         &mut self,
-        sum_types: HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+        sum_types: HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     ) {
         self.sum_types = sum_types;
     }

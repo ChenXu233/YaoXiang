@@ -170,7 +170,7 @@ impl<'a> ExpressionInferrer<'a> {
                 base_expr.as_ref()
             };
             if let crate::ast::Expr::Var(type_name, _) = inner {
-                if self.sum_types.contains_key(type_name) {
+                if self.has_sum_type(type_name) {
                     let concrete = match base_expr.as_ref() {
                         crate::ast::Expr::Var(_, _) => Vec::new(),
                         _ => {

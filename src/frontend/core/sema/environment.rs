@@ -284,10 +284,11 @@ pub struct TypeEnvironment {
     /// RFC-011b: 接口实现登记表（接口名 → 实例化条目，带类型实参维度）。
     /// 运算符查询与约束求解的唯一判据；不经普通名字解析（§名字与登记）。
     pub interface_impl_registry: HashMap<String, Vec<InterfaceImplEntry>>,
-    /// RFC-010: 记录式和类型登记表（类型名 → 变体定义表，声明序）。
+    /// RFC-010: 记录式和类型登记表（**键 = 类型身份**，变体定义表，声明序；WBS 4.9.12）。
     /// 判定规则见 RFC-010「记录式和类型的变体构造（权威定义）」：
     /// 字段全为函数且返回自身 → 判定，全部函数字段升格为变体构造器。
-    pub sum_types: HashMap<String, Vec<SumVariantDef>>,
+    /// 写名查询走 [`Self::sum_type`] / [`Self::has_sum_type`]（唯一解析点）。
+    pub sum_types: HashMap<Nominal, Vec<SumVariantDef>>,
     /// 模块名称
     pub module_name: String,
     /// 重载候选存储: 函数名 -> 多个重载版本
@@ -342,9 +343,10 @@ pub struct TypeEnvironment {
     /// 存储已注册的编译期谓词模板，供 PredicateResolver 使用
     pub predicate_defs:
         HashMap<String, crate::frontend::core::sema::predicate_resolver::PredicateDef>,
-    /// 依赖记录 Σ 的记录模型（类型名 → 模型）。B.2 声明期一遍的**唯一写入点**；
-    /// 消费面 = 构造义务（refined walk）与 IR 量词传播（经 `TypeCheckResult`）。
-    pub record_models: HashMap<String, crate::frontend::core::sema::record_model::RecordModel>,
+    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**；WBS 4.9.12）。B.2 声明期一遍的
+    /// **唯一写入点**；消费面 = 构造义务（refined walk）与 IR 量词传播（经
+    /// `TypeCheckResult`）。写名查询走 [`Self::record_model`]（唯一解析点）。
+    pub record_models: HashMap<Nominal, crate::frontend::core::sema::record_model::RecordModel>,
     // 派生索引（身份 → 首个本地键）与写名正向映射都由 [`TypeTable`] 持有：
     // 表项、正向映射、索引三者同一对象、同一写路径（insert / extend_from），
     // 不存在「表项进了表、索引没跟上」的中间态。
@@ -532,12 +534,12 @@ impl TypeEnvironment {
         self.method_overloads.get(key)
     }
 
-    /// RFC-010: 类型名是否为已判定的和类型
+    /// RFC-010: 写名是否为已判定的和类型（写名经唯一解析点）。
     pub fn is_sum_type(
         &self,
         name: &str,
     ) -> bool {
-        self.sum_types.contains_key(name)
+        self.has_sum_type(name)
     }
 
     /// RFC-011b: 登记接口实现（完全同参的重复条目去重）
@@ -692,13 +694,42 @@ impl TypeEnvironment {
         self.types.get_by_identity(nominal)
     }
 
-    /// 名义类型 → 和类型变体表（本地键由 [`Self::local_type_key`] 同一索引给出）。
+    /// 写名 → 和类型变体表（写名经唯一解析点）。
+    pub fn sum_type(
+        &self,
+        written: &str,
+    ) -> Option<&Vec<SumVariantDef>> {
+        self.types
+            .resolve_written(written)
+            .and_then(|identity| self.sum_types.get(&identity))
+    }
+
+    /// 写名是否登记为已判定的和类型（等价于 [`Self::sum_type`] 命中）。
+    pub fn has_sum_type(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.sum_type(written).is_some()
+    }
+
+    /// 登记和类型变体表（写名 → 身份 → 表项；唯一写入口）。
+    pub fn add_sum_type(
+        &mut self,
+        written: String,
+        variants: Vec<SumVariantDef>,
+    ) {
+        let key = self
+            .resolve_written(&written)
+            .expect("已声明类型的写名必须是合法裸名");
+        self.sum_types.insert(key, variants);
+    }
+
+    /// 名义类型 → 和类型变体表（键即身份，直接命中）。
     pub fn sum_type_by_nominal(
         &self,
         nominal: &Nominal,
     ) -> Option<&Vec<SumVariantDef>> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.sum_types.get(key))
+        self.sum_types.get(nominal)
     }
 
     /// 名义类型 → 泛型类型定义模板（同一本地键口径）。
@@ -709,13 +740,34 @@ impl TypeEnvironment {
         self.generic_type_defs.get(nominal)
     }
 
-    /// 名义类型 → 记录模型（同一本地键口径）。
+    /// 写名 → 记录模型（写名经唯一解析点）。
+    pub fn record_model(
+        &self,
+        written: &str,
+    ) -> Option<&crate::frontend::core::sema::record_model::RecordModel> {
+        self.types
+            .resolve_written(written)
+            .and_then(|identity| self.record_models.get(&identity))
+    }
+
+    /// 登记记录模型（写名 → 身份 → 表项；唯一写入口）。
+    pub fn add_record_model(
+        &mut self,
+        written: &str,
+        model: crate::frontend::core::sema::record_model::RecordModel,
+    ) {
+        let key = self
+            .resolve_written(written)
+            .expect("已声明类型的写名必须是合法裸名");
+        self.record_models.insert(key, model);
+    }
+
+    /// 名义类型 → 记录模型（键即身份，直接命中）。
     pub fn record_model_by_nominal(
         &self,
         nominal: &Nominal,
     ) -> Option<&crate::frontend::core::sema::record_model::RecordModel> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.record_models.get(key))
+        self.record_models.get(nominal)
     }
 
     /// 写出类型名 → 类型身份（导入面唯一解析；未声明名返回 None）。

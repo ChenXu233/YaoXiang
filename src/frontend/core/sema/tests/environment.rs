@@ -393,3 +393,117 @@ fn test_extend_from_merges_identity_index_too() {
         "批量预载与逐条登记的索引必须一致（同一组派生事实、同一写路径）"
     );
 }
+
+// ---- WBS 4.9.12：和类型表 / 记录模型表与标量表**同一身份口径** ----
+
+/// 两表三形态：模块化身份 → 身份键；别名 → 同一身份命中；重复登记 → 去重；
+/// 平路径幻名 → 不命中且解析落平坦身份（不猜模块）。
+#[test]
+fn test_sum_types_and_record_models_keyed_by_identity_three_shapes() {
+    // Arrange：模块化身份 lib.Color，定义写名 Color，另加别名 ColorAlias
+    let mut env = TypeEnvironment::new();
+    let identity = Nominal::item("lib", "Color").expect("lib.Color 合法");
+    env.add_type("Color".to_string(), struct_poly(identity.clone()));
+    env.add_type("ColorAlias".to_string(), struct_poly(identity.clone()));
+    env.add_sum_type("Color".to_string(), Vec::new());
+    env.add_record_model(
+        "Color",
+        crate::frontend::core::sema::record_model::RecordModel::default(),
+    );
+
+    // Act & Assert：身份入口直接命中
+    assert!(
+        env.sum_types.contains_key(&identity),
+        "和类型表必须以身份为键，实际键集：{:?}",
+        env.sum_types.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        env.record_models.contains_key(&identity),
+        "记录模型表必须以身份为键，实际键集：{:?}",
+        env.record_models.keys().collect::<Vec<_>>()
+    );
+
+    // 写名入口：定义名与别名解析到同一身份（同一份条目）
+    assert!(env.has_sum_type("Color") && env.has_sum_type("ColorAlias"));
+    assert!(
+        env.is_sum_type("ColorAlias"),
+        "is_sum_type 也必须走唯一解析点"
+    );
+    assert!(
+        env.record_model("ColorAlias").is_some(),
+        "别名写名必须命中同一份记录模型"
+    );
+
+    // 重复登记：身份键去重（不新增第二条）
+    let before = (env.sum_types.len(), env.record_models.len());
+    env.add_sum_type("ColorAlias".to_string(), Vec::new());
+    env.add_record_model(
+        "ColorAlias",
+        crate::frontend::core::sema::record_model::RecordModel::default(),
+    );
+    assert_eq!(
+        (env.sum_types.len(), env.record_models.len()),
+        before,
+        "同一身份的重复登记不得产生第二条条目"
+    );
+
+    // 平路径幻名：未登记 ⇒ 不命中；解析仍落平坦身份（不猜模块）
+    assert!(!env.has_sum_type("Free"), "未登记写名不得命中和类型表");
+    assert!(
+        env.record_model("Free").is_none(),
+        "未登记写名不得命中记录模型表"
+    );
+    assert_eq!(
+        env.resolve_written("Free"),
+        Nominal::flat("Free"),
+        "未登记写名的解析结果必须是平坦身份"
+    );
+}
+
+// ---- WBS 4.9.12 / D64：身份键表**没有**「字符串直查」通道 ----
+
+/// 守卫形态说明：本仓选择**类型系统**做守卫——`Nominal` 不实现 `Borrow<str>`
+/// （见 `types/identity.rs` 的注释），因此 `HashMap<Nominal, _>::get("写名")`
+/// 或 `HashSet<Nominal>::contains("写名")` **编译不过**；写名只能经表自己的
+/// 写名入口（内部解析一次），身份只能经身份入口直查。本测试钉住两条合法入口的
+/// 语义一致性（编译期那一半由上述 impl 的缺席保证）。
+#[test]
+fn test_nominal_tables_have_no_str_lookup_channel() {
+    // Arrange：一个模块化身份类型 + 一个平路径类型
+    let mut env = TypeEnvironment::new();
+    let identity = Nominal::item("lib", "Box").expect("lib.Box 合法");
+    env.add_type("Box".to_string(), struct_poly(identity.clone()));
+    env.add_record_model(
+        "Box",
+        crate::frontend::core::sema::record_model::RecordModel::default(),
+    );
+
+    // Act & Assert：身份入口直查、写名入口解析一次，两条路命中同一条事实
+    assert!(
+        env.types.get_by_identity(&identity).is_some(),
+        "身份入口必须命中按身份键控的表项"
+    );
+    assert!(
+        env.types.get("Box").is_some(),
+        "写名入口必须解析一次后命中同一条表项"
+    );
+    assert!(
+        env.record_model_by_nominal(&identity).is_some(),
+        "记录模型的身份入口必须命中"
+    );
+    assert!(
+        env.record_model("Box").is_some(),
+        "记录模型的写名入口必须命中"
+    );
+
+    // 未登记的写名不猜模块：解析落平坦身份、查表落空
+    assert!(
+        env.record_model("NotDeclared").is_none(),
+        "未登记写名不得命中记录模型表"
+    );
+    assert_eq!(
+        env.resolve_written("NotDeclared"),
+        Nominal::flat("NotDeclared"),
+        "未登记写名的解析结果必须是平坦身份（不猜模块）"
+    );
+}

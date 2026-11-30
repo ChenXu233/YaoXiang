@@ -900,7 +900,7 @@ impl TypeChecker {
             },
             _ => return,
         };
-        let Some(model) = self.env.record_models.get(callee) else {
+        let Some(model) = self.env.record_model(callee) else {
             return;
         };
         if model.obligations.is_empty() && model.admission_fields.is_empty() {
@@ -1305,7 +1305,7 @@ impl TypeChecker {
         let Expr::Var(name, _) = func.as_ref() else {
             return;
         };
-        let Some(model) = self.env.record_models.get(name) else {
+        let Some(model) = self.env.record_model(name) else {
             return;
         };
         // 元数不符由推断层报 E1010：逐位对齐才谈得上 kind。

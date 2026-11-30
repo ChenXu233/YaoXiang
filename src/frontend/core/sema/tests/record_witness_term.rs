@@ -322,6 +322,7 @@ fn test_admission_predicates_direct_drive() {
     let source = "Pos: (v: Int) -> Type = { v > 0 }\n\nBox: Type = {\n    v: Int,\n    w: Pos(v),\n}\n\nPoint: Type = {\n    x: Int,\n}\n";
     let (_result, mut checker) = check_collect(source);
     let env = checker.env();
+    let types = &env.types;
     let models = &env.record_models;
     let path = |base: &str, field: &str| ConstExpr::FieldPath {
         base: Box::new(ConstExpr::NamedVar(base.to_string())),
@@ -334,6 +335,7 @@ fn test_admission_predicates_direct_drive() {
 
     // Act + Assert：判定面只判模型+槽（不看 base 名）。
     assert!(witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -344,6 +346,7 @@ fn test_admission_predicates_direct_drive() {
         )
     ));
     assert!(!witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -354,6 +357,7 @@ fn test_admission_predicates_direct_drive() {
         )
     ));
     assert!(!witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -364,6 +368,7 @@ fn test_admission_predicates_direct_drive() {
         )
     ));
     assert!(!witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(

@@ -159,7 +159,7 @@ static EMPTY_INTERFACE_IMPL_REGISTRY: std::sync::LazyLock<
 
 /// RFC-010: 空和类型登记表（未注入时使用）
 static EMPTY_SUM_TYPES: std::sync::LazyLock<
-    HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+    HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
 > = std::sync::LazyLock::new(HashMap::new);
 
 /// 表达式类型推断器
@@ -244,7 +244,7 @@ pub struct ExpressionInferrer<'a> {
     interface_impl_registry:
         &'a HashMap<String, Vec<crate::frontend::core::sema::environment::InterfaceImplEntry>>,
     /// RFC-010: 和类型登记表（类型名 → 变体定义，声明序）
-    sum_types: &'a HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+    sum_types: &'a HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     /// 类型定义表: type_name -> PolyType（与 `TypeEnvironment.types` 同型）
     ///
     /// 用于 TypeRef → Struct 解析（字段访问等）；6.9.3d 起同时是判等判定点的

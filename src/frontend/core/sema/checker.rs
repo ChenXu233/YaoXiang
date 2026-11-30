@@ -283,7 +283,7 @@ struct StatementCheckerBuildCtx {
     /// 接口实现登记表（RFC-011b；`finalize_interface_instantiations` 落用户项）
     interface_impl_registry: Option<HashMap<String, Vec<super::environment::InterfaceImplEntry>>>,
     /// 和类型登记表（RFC-010）
-    sum_types: Option<HashMap<String, Vec<super::environment::SumVariantDef>>>,
+    sum_types: Option<HashMap<Nominal, Vec<super::environment::SumVariantDef>>>,
     /// 类型定义表（TypeRef → Struct 解析；判等 δ 展开表同源——6.9.3d）
     type_defs: Option<TypeTable>,
     /// 类型身份派生索引（身份 → 本地键）
@@ -1552,8 +1552,7 @@ impl TypeChecker {
                 .filter_map(|(identity, def)| {
                     let key = self.env.local_type_key(identity)?;
                     self.env
-                        .sum_types
-                        .contains_key(key)
+                        .has_sum_type(key)
                         .then(|| (key.to_string(), def.type_param_names.clone()))
                 })
                 .collect(),
@@ -2703,7 +2702,7 @@ impl TypeChecker {
     ) -> Option<crate::frontend::module::TypeDefPayload> {
         use crate::ast::{Type, TypeBodyItem};
         let type_def = self.env.generic_def(name).cloned();
-        let sum_variants = self.env.sum_types.get(name).cloned().unwrap_or_default();
+        let sum_variants = self.env.sum_type(name).cloned().unwrap_or_default();
         let mut interface_impls: Vec<(String, super::environment::InterfaceImplEntry)> = Vec::new();
         if let Type::Struct { body } = definition {
             for item in body {
@@ -2754,8 +2753,7 @@ impl TypeChecker {
         // B.4 §三.2：仅含证据字段或自引用精化字段的记录携带模型；纯数据记录 None。
         let carrier = self
             .env
-            .record_models
-            .get(name)
+            .record_model(name)
             .filter(|model| model.has_evidence() || !model.admission_fields.is_empty())
             .cloned();
         if type_def.is_none()
@@ -3592,8 +3590,7 @@ impl TypeChecker {
         }
         if !payload.sum_variants.is_empty() {
             self.env
-                .sum_types
-                .insert(name.to_string(), payload.sum_variants.clone());
+                .add_sum_type(name.to_string(), payload.sum_variants.clone());
         }
         for (interface_name, entry) in &payload.interface_impls {
             self.env.add_interface_impl(interface_name, entry.clone());
@@ -3602,14 +3599,10 @@ impl TypeChecker {
         if let Some(model) = &payload.record_model {
             let mut imported = model.clone();
             imported.from_payload = true;
-            self.env
-                .record_models
-                .insert(name.to_string(), imported.clone());
+            // 键 = 身份：本地名与定义名两个写名解析到同一身份（同一模型只有一条）。
+            self.env.add_record_model(name, imported.clone());
             if name != model.name {
-                self.env
-                    .record_models
-                    .entry(model.name.clone())
-                    .or_insert(imported);
+                self.env.add_record_model(&model.name, imported);
             }
             // 量词同源（B.2/B.4）：导入类型表示可能来自 Registry 签名（字段
             // quantity 未随模型携带）；用刚恢复的模型把 witness 量词写回
@@ -3809,10 +3802,11 @@ impl TypeChecker {
             poly.body.clone(),
             record_model.as_ref(),
         ));
-        if let Some(model) = record_model {
-            self.env.record_models.insert(name.to_string(), model);
-        }
         self.env.add_type(name.to_string(), poly.clone());
+        // 记录模型的键 = 类型身份：必须在 add_type 之后登记（先有身份条目才解析得出）。
+        if let Some(model) = record_model {
+            self.env.add_record_model(name, model);
+        }
         // 同时注册到 vars，使类型名可以在表达式中使用（如 Point(1.0, 2.0) 构造器调用）
         self.env.add_var(name.to_string(), poly.clone());
 
@@ -4040,12 +4034,12 @@ impl TypeChecker {
         }
 
         // 自动为 Record 类型派生标准库 traits（evidence 字段不参与派生，SPEC §11.2）
-        let derive_model = self.env.record_models.get(name).cloned();
+        let derive_model = self.env.record_model(name).cloned();
         self.auto_derive_traits(name, definition, derive_model.as_ref());
 
         // RFC-010: 记录式和类型判定（全有或全无，见「变体构造（权威定义）」节）
         if let Some(variants) = self.detect_sum_type(name, &param_names, definition) {
-            self.env.sum_types.insert(name.to_string(), variants);
+            self.env.add_sum_type(name.to_string(), variants);
             // 和类型的泛型模板 body 归一化为 Generic 自身形态：值表示是
             // tagged union，不是函数字段 Struct——保留定义体会让注解实例化
             // `Option(Arc(Int))` 展开成构造器字段 Struct，与 Enum 值形态
@@ -4630,6 +4624,7 @@ impl TypeChecker {
             };
             let base_is_param = matches!(base.as_ref(), ConstExpr::NamedVar(n) if n == &param_name);
             let Some(model) = crate::frontend::core::sema::record_model::resolve_record_model(
+                &self.env.types,
                 &self.env.record_models,
                 &param_type,
             )

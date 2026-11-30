@@ -770,11 +770,12 @@ impl AstToIrGenerator {
         fields: &[ast::StructField],
     ) -> Vec<ast::StructField> {
         let mut patched = fields.to_vec();
-        if let Some(model) = self
-            .type_result
-            .as_ref()
-            .and_then(|result| result.record_models.get(name))
-        {
+        // 记录模型表按**身份**键控：写名经既有边界单点换身份，不在此另写
+        // 「正向映射 else 平坦名」。
+        if let Some(model) = self.type_result.as_ref().and_then(|result| {
+            let identity = self.nominal_for_written(name)?;
+            result.record_models.get(&identity)
+        }) {
             for (field, classified) in patched.iter_mut().zip(model.fields.iter()) {
                 field.quantity = classified.quantity;
             }

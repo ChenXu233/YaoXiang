@@ -51,7 +51,10 @@ pub struct TypeCheckResult {
     /// 真需要该表时按 WBS 4.6.x 新登记，此处不再声明镜像。
     pub interface_impl_registry: HashMap<String, Vec<super::environment::InterfaceImplEntry>>,
     /// RFC-010 和类型登记表（类型名 → 变体定义，声明序）
-    pub sum_types: HashMap<String, Vec<super::environment::SumVariantDef>>,
+    pub sum_types: HashMap<
+        crate::frontend::core::types::identity::Nominal,
+        Vec<super::environment::SumVariantDef>,
+    >,
     /// RFC-010 和类型的类型参数名（类型名 → [T, E]，声明序）——ir_gen
     /// 载荷类型替换用（变体 params 里的 TypeRef(名) 按位绑定 scrutinee 实参）
     pub sum_type_param_names: HashMap<String, Vec<String>>,
@@ -91,10 +94,11 @@ pub struct TypeCheckResult {
     /// 警告诊断（#321：未使用导入 W1003 等，Warning 级、不阻断编译）。
     /// 与 diagnostics 分离——混入会被管线按错误计数，破坏非阻断契约。
     pub warnings: Vec<crate::util::diagnostic::Diagnostic>,
-    /// 依赖记录 Σ 的记录模型（类型名 → 模型；typecheck 声明期产出 → IR 生成消费）。
+    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**；typecheck 声明期产出 → IR 生成消费）。
     /// B.2 起生产路径产出 witness 字段，IR 的 `TypeDeclField.quantity` 与构造
     /// 参数/默认值填充都从这张表读量词；消费端不得自行重算分类。
-    pub record_models: HashMap<String, super::record_model::RecordModel>,
+    pub record_models:
+        HashMap<crate::frontend::core::types::identity::Nominal, super::record_model::RecordModel>,
     /// 方法定义的混编 IR 名（RFC-011a §3 / WBS 7c.3）。
     ///
     /// 键 = 方法声明语句的 [`PlanId`]（AST 结构身份；`DefId` 在 lowering 尾部
