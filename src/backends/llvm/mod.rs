@@ -40,10 +40,8 @@ pub fn compile_ir_to_executable(
     optimize: bool,
 ) -> Result<()> {
     let analysis = analyze_module(ir, source_name)?;
-    let context = inkwell::context::Context::create();
-    let emitter = Emitter::new(&context, analysis, source_name);
-    let module = emitter.emit(ir)?;
-
+    // 目标机器在**发射前**建好：模块的 triple 与数据布局要跟着它落定，闭包环境的
+    // 字节大小（`store size`）因此与最终目标机器同一份 ABI。
     Target::initialize_x86(&InitializationConfig::default());
     let triple = TargetTriple::create(TARGET_TRIPLE);
     let target = Target::from_triple(&triple)
@@ -63,9 +61,15 @@ pub fn compile_ir_to_executable(
             CodeModel::Default,
         )
         .ok_or_else(|| anyhow!("failed to create LLVM target machine for {TARGET_TRIPLE}"))?;
-    module.set_triple(&triple);
-    let data_layout = machine.get_target_data().get_data_layout();
-    module.set_data_layout(&data_layout);
+    let context = inkwell::context::Context::create();
+    let emitter = Emitter::new(
+        &context,
+        analysis,
+        source_name,
+        &triple,
+        machine.get_target_data(),
+    );
+    let module = emitter.emit(ir)?;
     module.verify().map_err(|_| {
         anyhow!(
             "native AOT LLVM verification failed for {source_name}; the module is outside the native AOT support set"

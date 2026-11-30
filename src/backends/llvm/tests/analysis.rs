@@ -3,15 +3,16 @@
 //! 覆盖 `ValueInfo.ty` 值证据、显式未知/不支持类型、`verify_ssa` 入口、
 //! `Phi` 的类型证据与 incoming 判定，以及批次 3.5 收窄后的 `Local` 汇合读边界；
 //! 批次 4.1 起覆盖 `String` 六种比较的接受集与混型拒绝边界（依据设计文档
-//! 「运行时 ABI 约定（首版）」与「支持集」）。目录模块按 test-specification
-//! 1.1/1.4 声明。
+//! 「运行时 ABI 约定（首版）」与「支持集」）；S6.2a 起覆盖 curry 生成的非空
+//! `MakeClosure.env` 布局（Int/Bool/Float/String、多站点一致）与 upvalue 指令的
+//! 只读边界。目录模块按 test-specification 1.1/1.4 声明。
 
-use crate::backends::llvm::analysis::analyze_module;
+use crate::backends::llvm::analysis::{analyze_module, ScalarType};
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
 use crate::middle::ir::ir::{
-    BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
-    ValueInfo,
+    BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR, Operand,
+    ValueId, ValueInfo,
 };
 use crate::util::span::Span;
 
@@ -160,11 +161,30 @@ fn fn_type(
     }
 }
 
-#[test]
-fn test_native_capturing_closure_is_rejected() {
-    // Arrange：env 非空 = 捕获闭包，阶段二才做。
-    let mut function = base_function(
-        MonoType::Int(64),
+/// 以 curry 包装层为模块入口的模块：可达性从 `entry_function` 出发，
+/// init 里不必凑出与形参对齐的调用实参（本组判据只跑分析层）。
+fn curry_module(creator: FunctionIR) -> ModuleIR {
+    let mut module = ModuleIR::default();
+    module.entry_function = Some(creator.name.clone());
+    module.functions.push(creator);
+    module
+}
+
+/// 帧前段的槽位表：`env` 槽 + 形参槽。`verify_ssa` 的槽位越界判据要求
+/// `locals` 表长覆盖被引用的槽号，故夹具按帧前段长度补齐（类型只是占位）。
+fn frame_slots(count: usize) -> Vec<LocalSlot> {
+    (0..count)
+        .map(|_| LocalSlot::temp(MonoType::Int(64)))
+        .collect()
+}
+
+/// curry 包装层：本层形参 `Local(0)` 作 env，返回下一层的函数值。
+fn curry_creator(
+    env: Vec<Operand>,
+    span: Span,
+) -> FunctionIR {
+    let mut creator = base_function(
+        MonoType::Void,
         vec![
             ValueInfo {
                 ty: fn_type(vec![MonoType::Int(64)], MonoType::Int(64)),
@@ -172,19 +192,18 @@ fn test_native_capturing_closure_is_rejected() {
                 defining_block: 0,
             },
             ValueInfo {
-                ty: MonoType::Int(64),
+                ty: fn_type(vec![MonoType::Int(64)], MonoType::Int(64)),
                 debug_name: None,
                 defining_block: 0,
             },
         ],
         vec![
-            load_value(1, Operand::Const(ConstValue::Int(1))),
             Instruction::MakeClosure {
                 dst: Operand::Value(ValueId(0)),
-                func: "closure_0".to_string(),
+                func: "curry_layer".to_string(),
                 def: None,
-                env: vec![Operand::Value(ValueId(1))],
-                span: at(3, 5),
+                env,
+                span,
             },
             Instruction::Ret {
                 value: None,
@@ -192,35 +211,69 @@ fn test_native_capturing_closure_is_rejected() {
             },
         ],
     );
-    function.return_type = MonoType::Fn {
-        params: vec![],
-        return_type: Box::new(MonoType::Void),
-    };
-    let mut closure = base_function(
-        MonoType::Int(64),
-        vec![ValueInfo {
-            ty: MonoType::Int(64),
-            debug_name: None,
-            defining_block: 0,
-        }],
+    creator.params = vec![MonoType::Int(64), MonoType::Bool];
+    creator.return_type = fn_type(vec![MonoType::Int(64)], MonoType::Int(64));
+    if let FunctionBody::Code { locals, .. } = &mut creator.body {
+        *locals = frame_slots(2);
+    }
+    creator
+}
+
+/// 被 curry 创建的闭包层：帧前段 `0..env_len` 是 env 槽，形参在 `env_len..`。
+fn curry_layer(
+    env_len: usize,
+    params: Vec<MonoType>,
+    values: Vec<ValueInfo>,
+    instructions: Vec<Instruction>,
+) -> FunctionIR {
+    let mut layer = base_function(MonoType::Int(64), values, instructions);
+    layer.name = "curry_layer".to_string();
+    if let FunctionBody::Code { locals, .. } = &mut layer.body {
+        *locals = frame_slots(env_len + params.len());
+    }
+    layer.params = params;
+    layer
+}
+
+#[test]
+fn test_native_curry_env_layout_is_recorded() {
+    // Arrange：包装层的 env 操作数带既有类型事实（形参 Int），闭包层按同一布局
+    // 铺帧前段并读两个槽（env 槽 0 + 形参槽 1）。
+    let creator = curry_creator(vec![Operand::Local(0)], at(3, 5));
+    let layer = curry_layer(
+        1,
+        vec![MonoType::Int(64)],
+        vec![],
         vec![
-            load_value(0, Operand::Const(ConstValue::Int(1))),
-            ret_value(0),
+            Instruction::Add {
+                dst: Operand::Local(1),
+                lhs: Operand::Local(0),
+                rhs: Operand::Local(1),
+                span: at(4, 9),
+            },
+            Instruction::Ret {
+                value: Some(Operand::Local(1)),
+                span: Span::dummy(),
+            },
         ],
     );
-    closure.name = "closure_0".to_string();
-    let mut module = module_with(function);
-    module.functions.push(closure);
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
 
     // Act
-    let error = analyze_module(&module, "capture.yx")
-        .err()
-        .expect("capturing closure must be rejected");
+    let analysis = analyze_module(&module, "curry_env.yx")
+        .expect("a curry-generated environment must be accepted");
 
     // Assert
-    assert!(
-        error.to_string().contains("captures 1 value(s)"),
-        "diagnostic must name the capture boundary: {error}"
+    assert_eq!(
+        analysis.signatures["curry_layer"].closure_env.as_deref(),
+        Some(&[ScalarType::Int][..]),
+        "the environment layout must come from the creation-site operand types"
+    );
+    assert_eq!(
+        analysis.functions["curry_layer"].locals.get(&0),
+        Some(&ScalarType::Int),
+        "the environment slot 0 must be typed by the recorded layout"
     );
 }
 
@@ -255,18 +308,22 @@ fn test_native_native_function_value_is_rejected() {
         .err()
         .expect("native function value must be rejected");
 
-    // Assert
+    // Assert：native 函数值的拒绝发生在模块级预检（`MakeClosure` 的目标必须是本模块
+    // 函数），不是逐站点的那条防御性判据——两者是同一条边界，诊断文案取可达的那条。
+    let detail = error.to_string();
     assert!(
-        error
-            .to_string()
-            .contains("not a closure function generated by this module"),
-        "diagnostic must name the native function-value boundary: {error}"
+        detail.contains("is not a module function"),
+        "diagnostic must name the native function-value boundary: {detail}"
+    );
+    assert!(
+        detail.contains("std.io.println"),
+        "diagnostic must name the rejected target: {detail}"
     );
 }
 
 #[test]
-fn test_native_closure_upvalue_instruction_is_rejected() {
-    // Arrange：upvalue 指令属捕获阶段（阶段二），阶段一带位置拒绝。
+fn test_native_load_upvalue_outside_env_is_rejected() {
+    // Arrange：普通函数（没有隐藏 env）里的 LoadUpvalue 没有环境可读，带位置拒绝。
     let function = base_function(
         MonoType::Int(64),
         vec![ValueInfo {
@@ -288,12 +345,184 @@ fn test_native_closure_upvalue_instruction_is_rejected() {
     // Act
     let error = analyze_module(&module, "upvalue.yx")
         .err()
-        .expect("upvalue instruction must be rejected");
+        .expect("LoadUpvalue without an environment must be rejected");
 
     // Assert
+    let detail = error.to_string();
     assert!(
-        error.to_string().contains("non-capturing closure subset"),
-        "diagnostic must name the non-capturing subset: {error}"
+        detail.contains("LoadUpvalue(0) is outside this closure's environment (0 field(s))"),
+        "diagnostic must name the missing environment: {detail}"
+    );
+    assert!(
+        detail.contains("upvalue.yx:5:3"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_store_upvalue_is_rejected_with_position() {
+    // Arrange：curry 的环境是只读值捕获，写入需要可变捕获语义——带位置拒绝。
+    let creator = curry_creator(vec![Operand::Local(0)], at(3, 5));
+    let layer = curry_layer(
+        1,
+        vec![MonoType::Int(64)],
+        vec![],
+        vec![
+            Instruction::StoreUpvalue {
+                src: Operand::Local(1),
+                upvalue_idx: 0,
+                span: at(7, 11),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
+
+    // Act
+    let error = analyze_module(&module, "store_upvalue.yx")
+        .err()
+        .expect("StoreUpvalue must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("StoreUpvalue is outside the native AOT support set"),
+        "diagnostic must name the read-only environment boundary: {detail}"
+    );
+    assert!(
+        detail.contains("store_upvalue.yx:7:11"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_load_upvalue_unknown_destination_is_rejected() {
+    // Arrange：env 布局已知（Int），但 `LoadUpvalue` 的 dst 在值表里是显式未知——
+    // L4 不用 env 布局回填值表类型，带位置拒绝（不静默替生产端定型）。
+    let creator = curry_creator(vec![Operand::Local(0)], at(3, 5));
+    let layer = curry_layer(
+        1,
+        vec![MonoType::Int(64)],
+        vec![ValueInfo {
+            ty: MonoType::TypeRef(Nominal::flat("?").expect("'?' is a valid bare type name")),
+            debug_name: None,
+            defining_block: 0,
+        }],
+        vec![
+            Instruction::LoadUpvalue {
+                dst: Operand::Value(ValueId(0)),
+                upvalue_idx: 0,
+                span: at(8, 13),
+            },
+            Instruction::Ret {
+                value: Some(Operand::Local(1)),
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
+
+    // Act
+    let error = analyze_module(&module, "upvalue_unknown.yx")
+        .err()
+        .expect("an explicitly unknown LoadUpvalue destination must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("whose ValueInfo type is explicitly unknown"),
+        "diagnostic must name the unknown value-table type: {detail}"
+    );
+    assert!(
+        detail.contains("upvalue_unknown.yx:8:13"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_closure_env_layout_mismatch_is_rejected() {
+    // Arrange：同一闭包目标的两个创建点给出不同布局（Int vs Bool）——隐藏 env
+    // ABI 只有一套布局，第二个站点必须带位置拒绝。
+    let mut creator = curry_creator(vec![Operand::Local(0)], at(3, 5));
+    let FunctionBody::Code { blocks, .. } = &mut creator.body else {
+        panic!("curry creator is a code body");
+    };
+    blocks[0].instructions.insert(
+        1,
+        Instruction::MakeClosure {
+            dst: Operand::Value(ValueId(1)),
+            func: "curry_layer".to_string(),
+            def: None,
+            env: vec![Operand::Local(1)],
+            span: at(6, 7),
+        },
+    );
+    let layer = curry_layer(
+        1,
+        vec![],
+        vec![],
+        vec![Instruction::Ret {
+            value: None,
+            span: Span::dummy(),
+        }],
+    );
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
+
+    // Act
+    let error = analyze_module(&module, "env_mismatch.yx")
+        .err()
+        .expect("inconsistent environment layouts must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("has env layout [Bool] here but [Int] at an earlier creation site"),
+        "diagnostic must name both layouts: {detail}"
+    );
+    assert!(
+        detail.contains("env_mismatch.yx:6:7"),
+        "diagnostic must carry the offending creation site: {detail}"
+    );
+}
+
+#[test]
+fn test_native_closure_env_function_value_is_rejected() {
+    // Arrange：env 操作数是函数值（Closure）——本片环境边界只开到
+    // Int/Bool/Float/String，带位置拒绝，不静默当 Void。
+    let mut creator = curry_creator(vec![Operand::Local(0)], at(2, 1));
+    creator.params = vec![fn_type(vec![MonoType::Int(64)], MonoType::Int(64))];
+    let layer = curry_layer(
+        1,
+        vec![],
+        vec![],
+        vec![Instruction::Ret {
+            value: None,
+            span: Span::dummy(),
+        }],
+    );
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
+
+    // Act
+    let error = analyze_module(&module, "env_closure.yx")
+        .err()
+        .expect("a function-valued environment field must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+        "diagnostic must name the environment type boundary: {detail}"
+    );
+    assert!(
+        detail.contains("env_closure.yx:2:1"),
+        "diagnostic must carry the creation-site position: {detail}"
     );
 }
 

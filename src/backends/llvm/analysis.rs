@@ -142,9 +142,26 @@ pub(super) fn fn_signature(ty: &MonoType) -> Result<Option<(Vec<ScalarType>, Sca
 pub(super) struct OwnedSignature {
     pub(super) params: Vec<ScalarType>,
     pub(super) return_type: ScalarType,
-    /// 闭包函数：LLVM 形参表在第一位多一个隐藏的 env 指针（批次 5.1 的非捕获
-    /// 阶段函数体不使用它；捕获阶段才会读）。`params` 始终是 **IR 口径**的形参。
-    pub(super) hidden_env: bool,
+    /// 闭包函数的环境布局：`Some(env)` 表示 LLVM 形参表在第一位多一个隐藏的
+    /// env 指针，且帧前段 `0..env.len()` 由 env 铺入、IR 形参位于 `env.len()..`。
+    /// `params` 始终是 **IR 口径**的形参（不含 env）。
+    ///
+    /// 布局由创建点的 `MakeClosure.env` 逐位给出（见 `analyze_stream`）；非捕获
+    /// 闭包的布局是空表（`Some(vec![])`）。`None` = 普通函数。
+    pub(super) closure_env: Option<Vec<ScalarType>>,
+}
+
+impl OwnedSignature {
+    /// 闭包 env 布局；普通函数是空表。
+    pub(super) fn env(&self) -> &[ScalarType] {
+        self.closure_env.as_deref().unwrap_or(&[])
+    }
+
+    /// 帧前段槽数：env 槽在前、IR 形参在后（与 `src/middle/ir/verify.rs` 的
+    /// `FnView::env_len` 同一布局口径）。
+    pub(super) fn frame_prefix_len(&self) -> usize {
+        self.env().len() + self.params.len()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -270,7 +287,9 @@ pub(super) fn analyze_module(
                 .map(ScalarType::from_mono)
                 .collect::<Result<Vec<_>>>()?,
             return_type: ScalarType::from_mono(&function.return_type)?,
-            hidden_env: closure_functions.contains(&function.name),
+            // 闭包函数的 ABI 在第一位多一个隐藏 env 指针；env 布局由创建点的
+            // `MakeClosure.env` 给出（见下文的创建者依赖序分析），这里先记空布局。
+            closure_env: closure_functions.contains(&function.name).then(Vec::new),
         };
         if signature.params.contains(&ScalarType::Void) {
             bail!(
@@ -297,6 +316,9 @@ pub(super) fn analyze_module(
         definitions,
         reachable,
     };
+    // 闭包 env 布局：由创建点的 `MakeClosure.env` 逐位给出。同一目标的多站点必须
+    // 一致（隐藏 env ABI 只有一套布局）；空布局 = 非捕获闭包。
+    let mut closure_envs: HashMap<String, Vec<ScalarType>> = HashMap::new();
     let init_instructions = module.init.iter().collect::<Vec<_>>();
     // 模块 init 的临时寄存器没有声明类型（`LocalSlot` 只登记具名槽）。只有
     // **直线** init 才能按写入顺序精确重定型；含控制流的 init 保持原有严格
@@ -317,6 +339,7 @@ pub(super) fn analyze_module(
         &mut analysis.globals,
         "__yx_module_init",
         &[],
+        &[],
         ScalarType::Void,
         &init_instructions,
         &[],
@@ -324,6 +347,7 @@ pub(super) fn analyze_module(
         &module.init_locals,
         init_straight_line,
         &analysis.closure_functions,
+        &mut closure_envs,
         source_name,
         &module.source_files,
         &module.init_file_ids,
@@ -332,61 +356,104 @@ pub(super) fn analyze_module(
         .functions
         .insert("__yx_module_init".to_string(), init);
 
-    for function in module
+    // 闭包体的帧前段（env 槽）类型只有创建点知道，因此被创建的闭包函数必须在
+    // **它的全部创建者都分析完之后**才分析。本节按创建者依赖序推进，并对创建环
+    // 带位置拒绝——环上没有先后可言，也就没有可用的 env 布局。
+    let creators = closure_creators(module, &analysis.reachable);
+    let mut analyzed_names: HashSet<String> = HashSet::from(["__yx_module_init".to_string()]);
+    let mut remaining: Vec<usize> = module
         .functions
         .iter()
-        .filter(|function| analysis.reachable.contains(&function.name))
-    {
-        let FunctionBody::Code {
-            blocks,
-            values,
-            locals,
-            ..
-        } = &function.body
-        else {
-            unreachable!("type declarations were rejected above")
-        };
-        let instructions = blocks
-            .iter()
-            .flat_map(|block| block.instructions.iter())
-            .collect::<Vec<_>>();
-        let value_types = values
-            .iter()
-            .map(|value| value.ty.clone())
-            .collect::<Vec<_>>();
-        let block_starts = block_starts(blocks);
-        let function_source = module
-            .function_files
-            .get(&function.name)
-            .and_then(|file_id| module.source_files.get(*file_id))
-            .map(String::as_str)
-            .unwrap_or(source_name);
-        let signature = &analysis.signatures[&function.name];
-        check_local_read_definitions(
-            blocks,
-            &function.name,
-            function_source,
-            signature.params.len(),
-        )?;
-        let body = analyze_stream(
-            module,
-            &analysis.signatures,
-            &analysis.definitions,
-            &mut analysis.globals,
-            &function.name,
-            &signature.params,
-            signature.return_type,
-            &instructions,
-            &value_types,
-            &block_starts,
-            locals,
-            false,
-            &analysis.closure_functions,
-            function_source,
-            &module.source_files,
-            &[],
-        )?;
-        analysis.functions.insert(function.name.clone(), body);
+        .enumerate()
+        .filter(|(_, function)| analysis.reachable.contains(&function.name))
+        .map(|(index, _)| index)
+        .collect();
+    let mut deferred: Vec<(usize, String, Span)> = Vec::new();
+    while !remaining.is_empty() {
+        let mut progressed = false;
+        deferred.clear();
+        for index in std::mem::take(&mut remaining) {
+            let function = &module.functions[index];
+            let blocker = creators.get(&function.name).and_then(|sites| {
+                sites
+                    .iter()
+                    .find(|(creator, _)| !analyzed_names.contains(creator))
+                    .cloned()
+            });
+            if let Some((creator, span)) = blocker {
+                deferred.push((index, creator, span));
+                continue;
+            }
+            // 创建点已经给出本闭包函数的 env 布局：帧前段槽的类型证据就从这里来。
+            if let Some(layout) = closure_envs.get(&function.name).cloned() {
+                if let Some(signature) = analysis.signatures.get_mut(&function.name) {
+                    signature.closure_env = Some(layout);
+                }
+            }
+            let FunctionBody::Code {
+                blocks,
+                values,
+                locals,
+                ..
+            } = &function.body
+            else {
+                unreachable!("type declarations were rejected above")
+            };
+            let instructions = blocks
+                .iter()
+                .flat_map(|block| block.instructions.iter())
+                .collect::<Vec<_>>();
+            let value_types = values
+                .iter()
+                .map(|value| value.ty.clone())
+                .collect::<Vec<_>>();
+            let block_starts = block_starts(blocks);
+            let function_source = function_source(module, &function.name, source_name);
+            let signature = &analysis.signatures[&function.name];
+            check_local_read_definitions(
+                blocks,
+                &function.name,
+                function_source,
+                signature.frame_prefix_len(),
+            )?;
+            let body = analyze_stream(
+                module,
+                &analysis.signatures,
+                &analysis.definitions,
+                &mut analysis.globals,
+                &function.name,
+                &signature.params,
+                signature.env(),
+                signature.return_type,
+                &instructions,
+                &value_types,
+                &block_starts,
+                locals,
+                false,
+                &analysis.closure_functions,
+                &mut closure_envs,
+                function_source,
+                &module.source_files,
+                &[],
+            )?;
+            analysis.functions.insert(function.name.clone(), body);
+            analyzed_names.insert(function.name.clone());
+            progressed = true;
+        }
+        if !progressed {
+            let (index, creator, span) = deferred
+                .first()
+                .cloned()
+                .expect("a stalled round always defers at least one function");
+            let callee = &module.functions[index].name;
+            let file = function_source(module, &creator, source_name);
+            bail!(
+                "native AOT unsupported input at {file}:{}:{} in {creator}: closure function {callee:?} is created here, but its environment layout depends on analyzing {creator} first; cyclic closure creation is outside the native AOT support set",
+                span.start.line,
+                span.start.column
+            );
+        }
+        remaining = deferred.iter().map(|(index, _, _)| *index).collect();
     }
     for global in &module.globals {
         let ty = ScalarType::from_mono(&global.ty)?;
@@ -433,12 +500,7 @@ fn reject_unused_script_main(
             .map(|instruction| instruction.span()),
         FunctionBody::TypeDecl { .. } => None,
     };
-    let file = module
-        .function_files
-        .get("main")
-        .and_then(|file_id| module.source_files.get(*file_id))
-        .map(String::as_str)
-        .unwrap_or(source_name);
+    let file = function_source(module, "main", source_name);
     let (line, column) = span
         .map(|span| (span.start.line, span.start.column))
         .unwrap_or((0, 0));
@@ -461,7 +523,7 @@ fn check_local_read_definitions(
     blocks: &[BasicBlock],
     function_name: &str,
     source_name: &str,
-    params: usize,
+    entry_slots: usize,
 ) -> Result<()> {
     if blocks.len() < 2 {
         return Ok(());
@@ -505,8 +567,9 @@ fn check_local_read_definitions(
         })
         .collect();
 
-    // must-in：进入块时在所有可达路径上都已经写过的 Local。参数槽是入口块的
-    // 隐式定义，必须计入块 0，否则参数读会被误判成“某条路径没有写”。
+    // must-in：进入块时在所有可达路径上都已经写过的 Local。帧前段槽（env 槽与
+    // 形参槽）是入口块的隐式定义，必须计入块 0，否则参数读会被误判成“某条路径
+    // 没有写”。
     //
     // 这是「必须定义」分析（前驱出口取交集），按标准方向从全集出发迭代收缩到
     // **最大**不动点。不能从空集出发做并集迭代：循环回边会把入口路径上已写过的
@@ -517,7 +580,7 @@ fn check_local_read_definitions(
         .enumerate()
         .filter(|(index, _)| reachable[*index])
         .flat_map(|(_, slots)| slots.iter().copied())
-        .chain(0..params)
+        .chain(0..entry_slots)
         .collect();
     let mut must_in: Vec<HashSet<usize>> = vec![HashSet::new(); blocks.len()];
     for index in 1..blocks.len() {
@@ -525,7 +588,7 @@ fn check_local_read_definitions(
             must_in[index] = all_slots.clone();
         }
     }
-    must_in[0] = (0..params).collect();
+    must_in[0] = (0..entry_slots).collect();
     let mut changed = true;
     while changed {
         changed = false;
@@ -616,6 +679,55 @@ fn block_starts(blocks: &[BasicBlock]) -> Vec<usize> {
     starts
 }
 
+/// 闭包函数 → [(创建者函数名, `MakeClosure` 的位置)]。
+///
+/// 闭包体的帧前段由创建点的 `MakeClosure.env` 铺入（与 `src/middle/ir/verify.rs`
+/// 的 `FnView::env_len` 同一布局口径），因此创建者必须先于闭包体被分析；本表是
+/// 那个次序的判据。覆盖面与 `reachable_functions` 同口径：模块 init + 可达函数。
+fn closure_creators(
+    module: &ModuleIR,
+    reachable: &HashSet<String>,
+) -> HashMap<String, Vec<(String, Span)>> {
+    let mut creators: HashMap<String, Vec<(String, Span)>> = HashMap::new();
+    let mut record = |creator: &str, instruction: &Instruction| {
+        if let Instruction::MakeClosure { func, span, .. } = instruction {
+            creators
+                .entry(func.clone())
+                .or_default()
+                .push((creator.to_string(), *span));
+        }
+    };
+    for instruction in &module.init {
+        record("__yx_module_init", instruction);
+    }
+    for function in module
+        .functions
+        .iter()
+        .filter(|function| reachable.contains(&function.name))
+    {
+        for instruction in function.all_instructions() {
+            record(&function.name, instruction);
+        }
+    }
+    creators
+}
+
+/// 函数所在的来源文件：`function_files` 命中即用它，否则退回模块主文件。
+///
+/// 位置诊断的「文件」只有这一份取法（拒绝诊断与闭包创建序诊断共用）。
+fn function_source<'a>(
+    module: &'a ModuleIR,
+    name: &str,
+    fallback: &'a str,
+) -> &'a str {
+    module
+        .function_files
+        .get(name)
+        .and_then(|file_id| module.source_files.get(*file_id))
+        .map(String::as_str)
+        .unwrap_or(fallback)
+}
+
 fn reachable_functions(
     module: &ModuleIR,
     definitions: &HashMap<u32, String>,
@@ -683,6 +795,7 @@ fn analyze_stream(
     globals: &mut HashMap<usize, ScalarType>,
     function_name: &str,
     params: &[ScalarType],
+    frame_env: &[ScalarType],
     return_type: ScalarType,
     instructions: &[&Instruction],
     value_types: &[MonoType],
@@ -690,6 +803,7 @@ fn analyze_stream(
     declared_locals: &[LocalSlot],
     allow_local_type_change: bool,
     closure_functions: &HashSet<String>,
+    closure_envs: &mut HashMap<String, Vec<ScalarType>>,
     source_name: &str,
     source_files: &[String],
     file_ids: &[usize],
@@ -698,8 +812,14 @@ fn analyze_stream(
         values: value_types.to_vec(),
         ..FunctionAnalysis::default()
     };
-    for (index, ty) in params.iter().enumerate() {
+    // 帧前段布局：env 槽在前（`0..frame_env.len()`）、IR 形参在后
+    // （`frame_env.len()..`）。与 VM 的 `final_args = env + args` 及 `Frame::with_args`
+    // 同口径，也与 `src/middle/ir/verify.rs` 的 `FnView::env_len` 同一判据。
+    for (index, ty) in frame_env.iter().enumerate() {
         result.locals.insert(index, *ty);
+    }
+    for (index, ty) in params.iter().enumerate() {
+        result.locals.insert(frame_env.len() + index, *ty);
     }
     // 「live」判据：Phi 的 dst 是否在本函数任一指令的操作数里出现（含其他
     // `Phi` 的 incoming）。这里取保守上界——不区分可达性，宁可拒绝也不把
@@ -758,6 +878,7 @@ fn analyze_stream(
             operand_type(op, result, globals, params, module)
                 .map_err(|e| unsupported(e.to_string()))
         };
+        let frame_prefix = frame_env.len() + params.len();
         let write = |dst: &Operand,
                      ty: ScalarType,
                      result: &mut FunctionAnalysis,
@@ -765,7 +886,9 @@ fn analyze_stream(
          -> Result<()> {
             match dst {
                 Operand::Local(slot) => {
-                    let declared = *slot < params.len() || declared_locals.get(*slot).is_some();
+                    // 帧前段（env 槽 + 形参槽）由运行时铺入，具名槽由 `LocalSlot` 声明：
+                    // 两类都不许改型；只有模块 init 的无类型临时槽可按写入重定型。
+                    let declared = *slot < frame_prefix || declared_locals.get(*slot).is_some();
                     if let Some(old) = result.locals.insert(*slot, ty) {
                         if old != ty {
                             // 模块 init 的临时寄存器由 `next_temp_reg` 分配，跨语句
@@ -979,6 +1102,14 @@ fn analyze_stream(
                             signature.params
                         )));
                     }
+                    // 直接调用无法提供闭包环境：捕获闭包只能经 `CallDyn` 调用
+                    // （`envptr` 来自函数值本身）。
+                    if !signature.env().is_empty() {
+                        return Err(unsupported(format!(
+                            "direct call to closure function {resolved:?}, which captures {} value(s); only an indirect call (CallDyn) can supply the environment",
+                            signature.env().len()
+                        )));
+                    }
                     signature.return_type
                 };
                 if let Some(dst) = dst {
@@ -1073,13 +1204,6 @@ fn analyze_stream(
                     .map_err(|e| unsupported(e.to_string()))?;
             }
             Instruction::MakeClosure { dst, func, env, .. } => {
-                // 阶段一只做**非捕获**闭包：env 非空 = 捕获，带位置拒绝（阶段二）。
-                if !env.is_empty() {
-                    return Err(unsupported(format!(
-                        "MakeClosure {{\"func\": \"{func}\"}} captures {} value(s); capturing closures are phase 2",
-                        env.len()
-                    )));
-                }
                 if !closure_functions.contains(func) {
                     return Err(unsupported(format!(
                         "MakeClosure target {func:?} is not a closure function generated by this module (std/native function values are outside the AOT support set)"
@@ -1090,6 +1214,38 @@ fn analyze_stream(
                 signatures.get(func).ok_or_else(|| {
                     unsupported(format!("MakeClosure target {func:?} has no signature"))
                 })?;
+                // env 布局逐位取创建点的既有类型事实（值表 / 已定型槽位 / 常量）：
+                // 闭包体按同一布局铺帧前段并读 `LoadUpvalue`，所以这里不猜类型——
+                // 取不到、或落在本片支持集（Int/Bool/Float/String）之外，都带位置拒绝。
+                let mut layout = Vec::with_capacity(env.len());
+                for (position, operand) in env.iter().enumerate() {
+                    let ty = read(operand, &result).map_err(|e| {
+                        unsupported(format!(
+                            "MakeClosure env field {position} has no established type: {e}"
+                        ))
+                    })?;
+                    match ty {
+                        ScalarType::Int
+                        | ScalarType::Bool
+                        | ScalarType::Float
+                        | ScalarType::String => layout.push(ty),
+                        other => {
+                            return Err(unsupported(format!(
+                                "MakeClosure env field {position} is {other:?}; the closure environment boundary covers Int, Bool, Float and String"
+                            )));
+                        }
+                    }
+                }
+                // 隐藏 env ABI 只有一套布局：同一闭包目标的所有创建点必须逐位一致。
+                if let Some(recorded) = closure_envs.get(func) {
+                    if recorded != &layout {
+                        return Err(unsupported(format!(
+                            "MakeClosure target {func:?} has env layout {layout:?} here but {recorded:?} at an earlier creation site; a closure function has exactly one environment layout"
+                        )));
+                    }
+                } else {
+                    closure_envs.insert(func.clone(), layout);
+                }
                 write(dst, ScalarType::Closure, &mut result, globals)?;
             }
             Instruction::CallDyn {
@@ -1124,11 +1280,39 @@ fn analyze_stream(
                     write(dst, returns, &mut result, globals)?;
                 }
             }
-            Instruction::LoadUpvalue { .. }
-            | Instruction::StoreUpvalue { .. }
-            | Instruction::CloseUpvalue { .. } => {
+            Instruction::LoadUpvalue {
+                dst, upvalue_idx, ..
+            } => {
+                // 只读取值：env 布局由创建点给出，越界即没有类型证据，带位置拒绝。
+                let ty = frame_env.get(*upvalue_idx).copied().ok_or_else(|| {
+                    unsupported(format!(
+                        "LoadUpvalue({upvalue_idx}) is outside this closure's environment ({} field(s))",
+                        frame_env.len()
+                    ))
+                })?;
+                // 值表里 `LoadUpvalue` 的结果类型落在 lower 前向推导的覆盖面之外（显式未知）。
+                // 「用 env 布局把它补进值表」等于替生产端猜类型，本片不这么做：带位置拒绝。
+                if let Operand::Value(id) = dst {
+                    if result.is_explicit_unknown_value(*id)? {
+                        return Err(unsupported(format!(
+                            "LoadUpvalue({upvalue_idx}) writes ValueId({}), whose ValueInfo type is explicitly unknown; rewriting value-table types from the environment layout is outside the AOT support set",
+                            id.0
+                        )));
+                    }
+                }
+                write(dst, ty, &mut result, globals)?;
+            }
+            Instruction::StoreUpvalue { .. } => {
+                // curry 的环境是**只读**的：写入需要可变捕获语义，本片不猜。
                 return Err(unsupported(
-                    "closure upvalue instructions are outside the non-capturing closure subset"
+                    "StoreUpvalue is outside the native AOT support set: the closure environment is read-only (curry captures values)"
+                        .to_string(),
+                ));
+            }
+            Instruction::CloseUpvalue { .. } => {
+                // AOT 的 env 是堆上的值拷贝，没有要关闭的栈槽。
+                return Err(unsupported(
+                    "CloseUpvalue is outside the native AOT support set: the closure environment is a heap copy and is never closed"
                         .to_string(),
                 ));
             }

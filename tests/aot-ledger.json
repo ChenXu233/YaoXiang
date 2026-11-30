@@ -74,6 +74,13 @@
       "tests": [
         "native_aot::enabled::test_native_non_capturing_closure_matches_vm"
       ]
+    },
+    {
+      "id": "curry-env",
+      "state": "supported",
+      "tests": [
+        "native_aot::enabled::test_native_curry_env_matches_vm"
+      ]
     }
   ]
 }

@@ -10,7 +10,7 @@ description:
 x86-64 上，把一份真实的 YaoXiang 源程序编译成 ELF 可执行文件。在没有 LLVM 和 YaoXiang
 VM 的同类系统上运行它，既能算对结果，也能在出错时指出源码位置。生成一份 LLVM IR 文本不算完成。
 
-**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）与 5.1（非捕获闭包）已入库，发布验收未完成。**
+**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）、5.1（非捕获闭包）与 S6.2a（curry 生成的非空 env）已入库，发布验收未完成。**
 [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md)
 已接受 LLVM 提前编译（AOT）的方向，并在附录 B 登记构建产物契约；[跟踪议题 #134](https://github.com/ChenXu233/YaoXiang/issues/134)
 是这项工作的入口。首批实现不占用 [RFC-039 施工表](../architecture/09-execution-wbs.md)
@@ -39,8 +39,8 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       分支与循环已发射（break/continue、嵌套 if/else、嵌套 while、循环内 `Local`、跨块 `Value`
       均与 VM 同结果）；多文件项目入口与文件身份已落地（B-i：库 API 项目入口，CLI 单入口文件）；`Phi`
       与多前驱 `Local`
-      汇合的拒绝边界已由批次 3.5 收口为发射（见“支持集与拒绝边界”）。等价账本的十条最小集已有可执行门禁（机器可读账本 + 检查器 +
-      CI 作业，见“等价账本（最小集，十条）”）。判据在 `tests/integration/native_aot.rs` 与
+      汇合的拒绝边界已由批次 3.5 收口为发射（见“支持集与拒绝边界”）。等价账本的十一条最小集已有可执行门禁（机器可读账本 + 检查器 +
+      CI 作业，见“等价账本（最小集，十一条）”）。判据在 `tests/integration/native_aot.rs` 与
       `src/backends/llvm/tests/analysis.rs`。
 - [x] **批次 3.5 `Phi` 与 `Local` 汇合映射**（`17882acb`、`5e26ea2b`）——需要 `Phi`
       的汇合值从能力拒绝改为发射：`Phi` 在块首预建、incoming 按前驱 block label 登记；`Local`
@@ -48,7 +48,7 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       把显式未知 incoming 收紧为按可观察性分派——死合流放行（`undef`
       不可观察），live 合并值带位置拒绝（见“支持集与拒绝
       边界”）；账本 phi-boundary /
-      local-merge-boundary 改 supported（见“支持集与拒绝边界”与“等价账本（最小集，十条）”）；判据在
+      local-merge-boundary 改 supported（见“支持集与拒绝边界”与“等价账本（最小集，十一条）”）；判据在
       `tests/integration/native_aot.rs` 与 `src/backends/llvm/tests/analysis.rs`。
 - [ ] **批次 4 链接原生运行时，再接 FFI 与并作**——4.1 已收口：运行时 ABI 首版与
       `String` 判等/顺序（见“运行时 ABI 约定（首版）”）；判据
@@ -70,7 +70,19 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       改为裸字节数组，判据 `test_native_embedded_nul_stdout_matches_vm`、
       `test_native_embedded_nul_comparison_matches_vm`）；5.1 已收口（S6 阶段一）：
       非捕获闭包 `{fnptr, envptr}` + 隐藏 env 参数的闭包 ABI + `CallDyn` 间接调用，判据
-      `test_native_non_capturing_closure_matches_vm`。容器、资源、FFI 与并作未开始。
+      `test_native_non_capturing_closure_matches_vm`。
+- [x] **S6.2a curry 生成的非空 env（AOT-6.1）**——`MakeClosure` 把 `env` 操作数按值拷贝进
+      **堆环境**（运行时 `__yx_rt_env_alloc` 的 `malloc` 包装），闭包层经隐藏 env 指针铺帧前段
+      `0..env.len()`、IR 形参从 `env.len()` 起，`LoadUpvalue` 按同一布局取字段。布局从创建点
+      操作数的既有类型事实取（`Int`/`Bool`/`Float`/`String`），同一闭包目标的多站点必须逐位
+      一致；`StoreUpvalue`/`CloseUpvalue` 带位置拒绝（curry 环境只读），spawn 捕获仍走既有
+      拒绝路径（S9）。判据 `test_native_curry_env_matches_vm`、
+      `test_native_expression_lambda_load_upvalue_matches_vm`，后端单元判据
+      `test_native_curry_env_layout_is_recorded`、
+      `test_native_store_upvalue_is_rejected_with_position`、
+      `test_native_closure_env_layout_mismatch_is_rejected`、
+      `test_native_closure_env_function_value_is_rejected`。**环境本片不释放**（登记边界见
+      「闭包环境（curry）」）。容器、资源、FFI 与并作未开始。
 
   **批次 4 前置（阻塞，2026-11-28 登记）**：
 
@@ -256,14 +268,27 @@ python scripts/dev/testsuite.py plan
   `test_native_string_len_matches_vm`。
 - 非捕获闭包（批次 5.1，S6 阶段一）：`MakeClosure`（`env` 为空）+ `CallDyn` 间接调用。
   值形状是 `{ fnptr, envptr }`（非捕获时 `envptr` 为 null），闭包函数的 ABI 在**第一位**
-  多一个隐藏的 `env` 指针，函数体在阶段一不读它；目标函数按「被 `MakeClosure` 指向」识别
+  多一个隐藏的 `env` 指针，非捕获函数体不读它；目标函数按「被 `MakeClosure` 指向」识别
   （不看名字前缀），签名取 `FunctionIR.params/return_type`、调用点的参数与返回类型取自
   `ValueInfo.ty` 的 `MonoType::Fn`。覆盖：闭包作实参、`h(h(x))` 嵌套调用、`Int`/`Bool`/
   `String`/`Void` 四种签名、闭包结果参与 stdout。判据
   `test_native_non_capturing_closure_matches_vm`；拒绝边界的后端单元判据
-  `test_native_capturing_closure_is_rejected`、
-  `test_native_native_function_value_is_rejected`、
-  `test_native_closure_upvalue_instruction_is_rejected`。
+  `test_native_native_function_value_is_rejected`。
+- curry 生成的非空 env（S6.2a）：包装层 `MakeClosure` 的 `env` 操作数按值拷贝进堆环境，
+  闭包层的帧前段 `0..env.len()` 由 env 铺入、IR 形参位于 `env.len()..`（与 `src/middle/ir/verify.rs`
+  的 `FnView::env_len` 同一布局口径，也与 VM 的 `final_args = env + args`、
+  `Frame::with_args` 一致）。布局逐位取创建点操作数的既有类型事实——值表 `ValueInfo.ty`、
+  已定型槽位或常量——只收 `Int`/`Bool`/`Float`/`String`（`String` 字段是 `{ ptr, len }`）；
+  同一闭包目标的所有创建点必须逐位一致，取不到或超出该集合一律带位置拒绝，不猜类型。
+  覆盖：`f(10)(10) == 20`、三层 curry 与部分应用、curry 值作实参、四种 env 字段类型、
+  两个 curry 实例互不串味、stdout 逐字节一致。判据 `test_native_curry_env_matches_vm`；
+  表达式位置 lambda 的同一个 `LoadUpvalue` 通道由
+  `test_native_expression_lambda_load_upvalue_matches_vm` 钉住；后端单元判据
+  `test_native_curry_env_layout_is_recorded`、
+  `test_native_store_upvalue_is_rejected_with_position`、
+  `test_native_load_upvalue_outside_env_is_rejected`、
+  `test_native_closure_env_layout_mismatch_is_rejected`、
+  `test_native_closure_env_function_value_is_rejected`。
 - 直线指令；无 `Phi` 的分支和循环（`Jmp`、`JmpIf`、`JmpIfNot` 按 `BasicBlock` 发射），判据为
   `test_native_no_phi_branch_executes_both_edges`、`test_native_no_phi_loop_matches_vm`。
 - `Phi` 汇合：生产端 SSA 的 `Phi`
@@ -348,15 +373,28 @@ python scripts/dev/testsuite.py plan
   `f64`（RFC-011b 的 widening），但 IR 不落显式 widening 指令，AOT 侧无法从 IR 判出提升点，
   因此 `Int + Float` 一类带位置拒绝，不猜一种语义（判据
   `test_native_float_mixed_int_operands_are_rejected`，同一用例核对 VM 侧确实能跑）。
-- 闭包边界（批次 5.1 阶段一）：捕获闭包（`MakeClosure.env` 非空）带位置拒绝（阶段二），
-  闭包 `upvalue` 指令（`LoadUpvalue`/`StoreUpvalue`/`CloseUpvalue`）同样带位置拒绝；
-  `MakeClosure` 的目标不是本模块闭包函数（如 `std.*` 原生函数值）带位置拒绝。
-  **L3 前置（阻塞剩余形态，不在 L4 猜）**：把 lambda 绑定到局部变量再调用时，lower 把它提升成
-  具名函数且 `return_type` 记成 `Void`、函数体值类型为显式未知——AOT 按「声明返回 Void vs 指令
-  结果 Int」带位置拒绝；`make() -> (Int) -> Int` 这类返回闭包的函数，其 `closure_0` 函数体里的
-  值类型也是显式未知，同样拒绝；不同函数复用同名 Fn 形参（都叫 `h`）时形参值类型会串味
-  （`CallDyn` 报 `expects [String], got [Int]`）。这三条都归 lower/sema 的闭包类型覆盖，
-  补齐后才扩支持集。
+- 闭包环境边界（S6.2a 收窄后的残余形态）：
+  - **只读**：`StoreUpvalue` 带位置拒绝——curry 的环境是值捕获，写入需要可变捕获语义，本片不猜；
+    `CloseUpvalue` 同样带位置拒绝（堆环境没有要关闭的栈槽）。判据
+    `test_native_store_upvalue_is_rejected_with_position`。
+  - **布局不可证明**：env 操作数没有既有类型事实（槽位未定型）、或类型落在 `Int`/`Bool`/`Float`/
+    `String` 之外（如函数值 `Closure`）时带创建点位置拒绝；集成判据
+    `test_native_curry_function_env_is_rejected`，后端单元判据
+    `test_native_closure_env_function_value_is_rejected`。
+  - **多站点不一致**：同一闭包目标的两个创建点给出不同 env 长度或逐位类型不同时，第二个站点
+    带位置拒绝并点名两份布局（隐藏 env ABI 只有一套布局）；后端单元判据
+    `test_native_closure_env_layout_mismatch_is_rejected`。
+  - **没有环境可读**：普通函数（无隐藏 env）里的 `LoadUpvalue` 按越界带位置拒绝，诊断如实说明
+    「本函数环境有 0 个字段」；后端单元判据 `test_native_load_upvalue_outside_env_is_rejected`。
+  - **环境套环境**：内层 lambda 的 env 操作数来自外层 lambda 的 `LoadUpvalue` 结果，该结果的
+    `ValueInfo.ty` 是显式未知。L4 不用 env 布局回填值表类型（那是替生产端猜类型），带位置拒绝；
+    后端单元判据 `test_native_load_upvalue_unknown_destination_is_rejected`。
+  - **直调捕获闭包**：捕获闭包的函数值只能经 `CallDyn` 调用（`envptr` 来自函数值本身），
+    对捕获闭包的**直接** `Call` 带位置拒绝。
+  - `MakeClosure` 的目标不是本模块闭包函数（如 `std.*` 原生函数值）带位置拒绝。
+
+  `spawn` 捕获（非空 env 的另一来源）不在本片支持集：所在函数的 `Spawn` 指令仍按既有
+  「直线 AOT-1 子集之外」带位置拒绝，`spawn` 闭包的环境布局归 S9。
 - 不支持的全局类型（批次 4.4，4.5 收窄）：容器、闭包、资源仍带位置拒绝、不产生产物，不静默
   按 `Void` 回落。`Float` **全局**仍被拒绝（4.5 只把 `Float` 加进标量支持集，模块级 f64 的
   物化未验收）：实际可达的拒绝只有一条——分析层在**写入该全局的指令处**带位置拒绝（判据
@@ -415,7 +453,7 @@ python scripts/dev/testsuite.py plan
 - **L4 补证据只有这一个例外**：`std.assert`
   的结果值类型由 L4 分析器拥有；其余显式未知仍按拒绝处理，缺口归 lower 的类型覆盖补齐。
 
-**等价账本（最小集，十条）**：
+**等价账本（最小集，十一条）**：
 
 | #   | 条目                         | 状态           | 判据                                                                                                         | 守的决策                                                                                                 |
 | --- | ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
@@ -429,19 +467,20 @@ python scripts/dev/testsuite.py plan
 | 8   | `String` 判等与顺序          | 已收口         | `test_native_string_equality_matches_vm`、`test_native_string_ordering_matches_vm`                           | 内容相等不是指针相等；六个算子按 UTF-8 字节字典序，空串、前缀、多字节为边界；合并值经 `Phi` 仍按内容比较 |
 | 9   | 控制台 stdout                | 已收口         | `test_native_println_stdout_matches_vm`、`test_native_embedded_nul_stdout_matches_vm`                          | 输出与 VM 逐字节一致：`Int`/`Bool`/`String` 三种显示、`print` 不换行、`println` 一个 `\n`、含内嵌 NUL 的常量按显式长度整段输出 |
 | 10  | 非捕获闭包                   | 已收口         | `test_native_non_capturing_closure_matches_vm`                                                               | `{fnptr, envptr=null}` 值形状 + 隐藏 env 参数的闭包 ABI；作实参、嵌套调用、四种签名与 VM 同结果 |
+| 11  | curry 非空 env               | 已收口         | `test_native_curry_env_matches_vm`                                                                           | env 按值拷贝进堆环境 + 帧前段 `0..env.len()` 由 env 铺入 + `LoadUpvalue` 按同一布局取字段；`Int`/`Bool`/`Float`/`String` 四种字段、三层 curry 与两个实例互不串味、VM 与 O0/O2 同结果 |
 
-这十条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
+这十一条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
 
 可执行账本是机器可读的 `tests/aot-ledger.json`，由 `scripts/ci/check-aot-ledger.py`
 对账并接入 CI 的 LLVM 作业：账本的 target 是集成测试目标
-`native_aot`，十条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
+`native_aot`，十一条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
 后端单元判据（顺序写与循环重复写合法、单支臂合并只有合成 IR 级证据等）不在账本 target 内，仍见「支持集」小节。
 
 **裁决（2026-11-26）**：
 
 - **B-i（入口形态）**：库 API 增加项目/多文件入口，CLI 保持单入口文件。项目 native 构建按编排层的发现、合并与初始化次序执行（见「支持集」）。
 - **D（等价账本口径）**：less is
-  more——账本只保留覆盖关键决策与拒绝边界的必要条目，不以夹具数量防御；账本按上表的十条最小集给出。
+  more——账本只保留覆盖关键决策与拒绝边界的必要条目，不以夹具数量防御；账本按上表的十一条最小集给出。
 
 ### 0. 值契约闭合（P7 的 SSA 生产端）
 
@@ -558,14 +597,37 @@ python scripts/dev/testsuite.py plan
 - 未来的 owned 字符串在 `ptr` 之前放堆头（引用计数、种类、长度），值形状仍是 `{ ptr, len }`——新增分配不改变任何函数签名。
 - 用户可见的长度有两套口径，不得混用：`StringLength` 指令对 `String` 是字节数（对容器是元素数）；`std.string.len` 与内建 `len` 对 `String` 是码点数。选择由调用方按语义决定，ABI 层不统一。
 
-### 闭包值（批次 5.1 阶段一）
+### 闭包值（批次 5.1 阶段一 / S6.2a 捕获）
 
 - 函数值的内存形状是 `{ i8* fnptr, i8* envptr }`（`{ ptr, ptr }` 结构体）；非捕获闭包的
   `envptr` 是 null。
 - 闭包函数的 ABI 在**第一位**多一个隐藏的 `env` 指针（`ptr`），其余形参与返回类型与普通函数
-  相同；阶段一（非捕获）函数体不读它，捕获阶段才用它取 upvalue。
+  相同；非捕获函数体不读它。
 - `CallDyn` 的做法是：取两个字段，`envptr` 作为第一个实参、其余实参按值传，用
   `fnptr` 上的函数指针做间接调用；返回类型取目标值表/槽位类型。
+- 环境布局（S6.2a）与 `src/middle/ir/verify.rs` 的 `FnView::env_len` 同一口径：闭包层的帧前段
+  `0..env.len()` 由 env 铺入，IR 形参位于 `env.len()..env.len() + params.len()`；`LoadUpvalue(i)`
+  读 `env[i]`。这与 VM 的 `final_args = env + args`（`Frame::with_args` 把实参铺进
+  `slots[0..]`）逐位一致，因此两条后端读同一批槽。
+- 布局来源只有创建点：`MakeClosure.env` 逐位操作数的既有类型事实（值表 `ValueInfo.ty`、
+  已定型槽位、常量），可用的字段类型是 `Int`/`Bool`/`Float`/`String`（`String` 字段是
+  `{ ptr, len }`，按值拷贝成借用视图）。同一闭包目标的所有创建点必须逐位一致，否则带位置拒绝。
+
+### 闭包环境（curry）
+
+- **堆环境**：`MakeClosure` 执行时调用 `__yx_rt_env_alloc` 分配一块按布局定型的结构体
+  （`{ i64 }`、`{ i1 }`、`{ f64 }`、`{ i8*, i64 }` 等字段的字面结构体），再把 env 操作数
+  **按值逐个 store** 进去，函数值只持有该指针。字节大小用目标数据布局的 `store size` 求，
+  不手算偏移；模块在发射前就带上目标 triple 与数据布局，两者不会各算一套 ABI。
+- **分配失败**由 `__yx_rt_env_alloc` 直接写 stderr 并以退出码 1 结束——返回 null 会让后续
+  字段写穿透空指针，属于静默错值。
+- **登记边界：本片不释放环境**。闭包值可以逃逸出创建帧（返回 curry、存局部、作实参），
+  释放点要等 S3/S7 的所有权、`Drop` 与引用计数落地；在那之前每次 `MakeClosure` 都新增一块
+  堆环境、只增不减。语义仍是值捕获（与 VM 的 `RuntimeValue::Function.env` 拷贝一致），
+  泄漏是**已知且有界**的资源边界，不是语义缺口；资源判据归 S3/S7。
+- **只读**：curry 环境没有写入路径，`StoreUpvalue`/`CloseUpvalue` 带位置拒绝（见拒绝边界）。
+- 判据：`test_native_curry_env_matches_vm`（VM 与 O0/O2 的退出码与 stdout 逐字节一致）；
+  `test_native_expression_lambda_load_upvalue_matches_vm` 钉住同一通道的 `LoadUpvalue` 读值。
 
 ### 比较、浮点与控制台入口（批次 4.1 / 4.5 / 4.6 已实现）
 
@@ -578,6 +640,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_print_bool`    | `void(i64, i64)`          | `true`/`false` 输出；第二参数非 0 时追加 `\n`      |
 | `__yx_rt_print_str`     | `void(i8*, i64, i64)`     | 按显式长度输出原始 UTF-8 字节；第三参数非 0 时追加 `\n` |
 | `__yx_rt_str_len_codepoints` | `i64(i8*, i64)`      | 码点数（`std.string.len` 的口径）                  |
+| `__yx_rt_env_alloc`    | `ptr(i64)`               | 堆闭包环境的 `malloc` 包装；失败写 stderr 并退出 1 |
 
 - `String` 的六个比较算子都落到这两个入口：`Eq`/`Ne` 用 `__yx_rt_str_eq` 的结果与 0 比较，
   `Lt`/`Le`/`Gt`/`Ge` 用 `__yx_rt_str_cmp` 的结果与 0 比较。
@@ -603,7 +666,7 @@ python scripts/dev/testsuite.py plan
 以下形状在本节固定，具体切片按此实现；改动这些形状属于对外契约变更，单独评审。
 
 - **容器**：共享堆对象加头（种类、长度、引用计数），拷贝共享、原地写对别名可见；不得用内联值语义。布局事实取 `TypeDeclBody.fields` 与 `ValueInfo.ty`。结构体构造函数目前在字节码翻译期由 `TypeDeclBody` 合成，AOT 若要构造结构体，先裁决合成点的归属，不在两个后端各写一份。
-- **闭包**：`{ fnptr, envptr }`；捕获是值拷贝，`env` 同时作为被调实参的前缀（与 VM 的 `CallDyn` 同语义）。前置事实：`MakeClosure` 的结果类型与闭包体参数类型在 IR 里仍是未知类型与类型变量。
+- **闭包**：`{ fnptr, envptr }` 与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。仍未落定的两件事：环境**释放**（属 S3/S7 的所有权与 RC）；`spawn` 捕获的环境布局（属 S9，当前 `Spawn` 指令本身被拒绝）。
 - **FFI**：独立的 C ABI 转换层，按目标 ABI 编组；不把 Rust 枚举或闭包布局当 C 布局。当前 VM 的 C 机制只实现 `() -> i32` 且库需预加载，真实签名在 VM 侧没有等价 oracle。
 - **并作**：先顺序执行——空闭包列表的 `Spawn` 是退化指令（与 VM 的 Embedded 模式同语义），目标是消费 `ExecutionPlan` 的单线程执行器；线程调度器单独裁决。
 - **所有权与释放**：owned 字符串的释放方与释放点、SSA 临时值的释放事实、以及「恰好释放一次」的可观察判据都未落定。在这些事实补齐之前，AOT 只声明「静态字面量永不释放」，不声明资源已按约定释放。

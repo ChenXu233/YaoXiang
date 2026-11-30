@@ -2569,6 +2569,134 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_curry_env_matches_vm() {
+        // Arrange：curry 生成的非空 env——包装层把本层形参按值拷贝进堆环境，
+        // 闭包层经隐藏 env 指针铺帧前段（env 槽在前、IR 形参在后）并读捕获值。
+        // 覆盖 Int/String/Bool/Float 四种 env 字段、三层 curry、部分应用、
+        // 两个实例互不串味、curry 值作实参，以及 stdout 逐字节一致。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.string\n",
+            "\n",
+            "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
+            "graded: (a: Int) -> (b: Int) -> (c: Int) -> Int = { a * 100 + b * 10 + c }\n",
+            "prefix: (p: String) -> (n: Int) -> String = { p }\n",
+            "gate: (f: Bool) -> (x: Bool) -> Bool = { f }\n",
+            "bump: (h: (Int) -> Int, x: Int) -> Int = (h, x) => h(x)\n",
+            "\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(add(10)(10) == 20, \"curried f(10)(10) == 20\")\n",
+            "    add5 = add(5)\n",
+            "    add7 = add(7)\n",
+            "    assert.assert(add5(1) == 6, \"first curry instance keeps its own env\")\n",
+            "    assert.assert(add7(1) == 8, \"second curry instance keeps its own env\")\n",
+            "    assert.assert(add5(add7(1)) == 13, \"two instances compose\")\n",
+            "    assert.assert(graded(1)(2)(3) == 123, \"three-layer curry\")\n",
+            "    partial = graded(1)(2)\n",
+            "    assert.assert(partial(9) == 129, \"partial application keeps both captured layers\")\n",
+            "    assert.assert(prefix(\"hi\")(0) == \"hi\", \"String env round trip\")\n",
+            "    assert.assert(string.len(prefix(\"abc\")(7)) == 3, \"String env keeps its byte length\")\n",
+            "    assert.assert(gate(true)(false), \"Bool env true\")\n",
+            "    assert.assert(!gate(false)(true), \"Bool env false\")\n",
+            "    assert.assert(bump(add(10), 5) == 15, \"curry value passed as an argument\")\n",
+            "    io.println(add5(2))\n",
+            "    io.println(add7(2))\n",
+            "    io.println(graded(9)(8)(7))\n",
+            "    io.println(string.len(prefix(\"hello\")(1)))\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Float 的 env 字段单独一个模块：同一模块里既有 Float 返回位的函数、又有闭包体
+        // 时，L3 的值表会给出与指令结果不符的值类型（最小复现是「Float 函数 + 一个
+        // lambda」，与 curry 无关），AOT 按 ValueId 类型不符带位置拒绝。该缺口归 L3，
+        // 不在本片修；这里用独立模块钉住 Float env 字段本身。
+        let float_source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "half: (d: Float) -> (x: Float) -> Float = { x / d }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(half(2.0)(3.0) == 1.5, \"Float env\")\n",
+            "    assert.assert(half(4.0)(10.0) == 2.5, \"Float env second instance\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "curry_env");
+        assert_native_matches_vm(float_source, "curry_float_env");
+
+        // Assert
+        // 两次比对都已覆盖 VM 与 O0/O2 的退出码与 stdout：第一个模块的末四行是
+        // 7 / 9 / 987 / 5（两个 curry 实例各自的环境互不串味），第二个模块无输出。
+    }
+
+    #[test]
+    fn test_native_curry_function_env_is_rejected() {
+        // Arrange：curry 第一层形参是函数值——env 字段落在本片支持集
+        // （Int/Bool/Float/String）之外，必须带位置拒绝，不静默当 Void。
+        let dir = TempDir::new().expect("curry fn env tempdir");
+        let source = dir.path().join("curry_fn_env.yx");
+        let executable = dir.path().join("curry_fn_env");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "apply: (h: (Int) -> Int) -> (x: Int) -> Int = { h(x) }\n",
+                "main: () -> Void = {\n",
+                "    assert.assert(apply((v) => v + 1)(2) == 3, \"function-valued env\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write curry fn env fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("a function-valued curry environment must be rejected");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+            "rejection must name the environment type boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:", source.display())),
+            "rejection must carry the creation-site position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_expression_lambda_load_upvalue_matches_vm() {
+        // Arrange：表达式位置的 lambda 在**创建点**把外层值固化进 env（#254 已交付
+        // 机制，与「嵌套函数体隐式捕获外层帧」的 E1001 判定不是同一条规则）；闭包体
+        // 的 `LoadUpvalue` 按创建点给出的 env 布局取字段，与 curry 共用同一套隐藏
+        // env ABI。`capture_int(9)` 的 env[0] 必须是 9（不是 0/未初始化）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "capture_int: (base: Int) -> Int = ((n: Int) => n + base)(1)\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(capture_int(41) == 42, \"expression lambda captures an Int parameter\")\n",
+            "    io.println(capture_int(9))\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "closure_load_upvalue");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout（末行 10）。
+    }
+
+    #[test]
     fn test_native_embedded_nul_stdout_matches_vm() {
         // Arrange：字符串常量含**内嵌 NUL 字节**——`String` 是 `{ptr,len}` 借用视图，长度是
         // 真实字节数，输出按显式长度落字节（不追加 NUL、不以 NUL 为界）。

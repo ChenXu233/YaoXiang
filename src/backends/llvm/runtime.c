@@ -187,6 +187,25 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
     return remainder;
 }
 
+// ── 闭包环境（curry）──────────────────────────────────────────────
+//
+// 捕获值由编译器按创建点的 env 布局写进一块堆环境，闭包值 { fnptr, envptr }
+// 只持有指针。环境是**值拷贝**：创建点写一次、闭包体只读（curry 的帧前段与
+// `LoadUpvalue` 都按同一布局取字段）。
+//
+// **登记边界**：本片不释放环境（没有 free 入口）。闭包值可以逃逸出创建帧，
+// 释放点要等所有权/引用计数（S3/S7）落地；在那之前堆环境只增不减。分配失败
+// 必须响亮退出——返回 null 会让后续字段写穿透空指针。
+
+void *__yx_rt_env_alloc(uint64_t bytes) {
+    void *environment = malloc((size_t)(bytes == 0 ? 1 : bytes));
+    if (environment == NULL) {
+        fputs("error: out of memory while building a closure environment\n", stderr);
+        exit(1);
+    }
+    return environment;
+}
+
 // ── 字符串（批次 4.1）──────────────────────────────────────────────
 //
 // 值形状 { const uint8_t *ptr; uint64_t len }：len 是 UTF-8 字节数，不是码点

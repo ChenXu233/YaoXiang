@@ -11,7 +11,8 @@ use std::fmt::Display;
 use anyhow::{anyhow, bail, Result};
 use inkwell::basic_block::BasicBlock as LlvmBlock;
 use inkwell::module::{Linkage, Module};
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
+use inkwell::targets::TargetData;
+use inkwell::types::{AnyType, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, PhiValue, PointerValue,
 };
@@ -77,6 +78,8 @@ struct RuntimeFunctions<'ctx> {
     print_str: FunctionValue<'ctx>,
     /// `i64(i8*, i64)`：码点数（UTF-8，`std.string.len` 的口径）。
     str_len_codepoints: FunctionValue<'ctx>,
+    /// `ptr(i64)`：堆闭包环境的分配入口（`malloc` 包装；失败即退出，不返回 null）。
+    env_alloc: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -91,15 +94,24 @@ pub(super) struct Emitter<'ctx> {
     globals: HashMap<usize, PointerValue<'ctx>>,
     runtime: RuntimeFunctions<'ctx>,
     string_serial: usize,
+    /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
+    target_data: TargetData,
 }
 
 impl<'ctx> Emitter<'ctx> {
+    /// 目标三元组与数据布局在**发射前**落进模块：闭包环境的字节大小按同一份
+    /// 数据布局取 `store size`（见 `closure_env_size`），模块与目标机器因此不会
+    /// 各算一套 ABI。
     pub(super) fn new(
         context: &'ctx inkwell::context::Context,
         analysis: ModuleAnalysis,
         source_name: &str,
+        triple: &inkwell::targets::TargetTriple,
+        target_data: TargetData,
     ) -> Self {
         let module = context.create_module("yaoxiang_aot");
+        module.set_triple(triple);
+        module.set_data_layout(&target_data.get_data_layout());
         let builder = context.create_builder();
         let runtime = declare_runtime(context, &module);
         Self {
@@ -114,6 +126,7 @@ impl<'ctx> Emitter<'ctx> {
             globals: HashMap::new(),
             runtime,
             string_serial: 0,
+            target_data,
         }
     }
 
@@ -134,7 +147,7 @@ impl<'ctx> Emitter<'ctx> {
         let init_signature = OwnedSignature {
             params: Vec::new(),
             return_type: ScalarType::Void,
-            hidden_env: false,
+            closure_env: None,
         };
         let init = self.module.add_function(
             "__yx_module_init",
@@ -151,15 +164,14 @@ impl<'ctx> Emitter<'ctx> {
             let FunctionBody::Code { blocks, .. } = &function.body else {
                 bail!("type declaration reached LLVM emission")
             };
-            let signature = OwnedSignature {
-                params: function
-                    .params
-                    .iter()
-                    .map(ScalarType::from_mono)
-                    .collect::<Result<Vec<_>>>()?,
-                return_type: ScalarType::from_mono(&function.return_type)?,
-                hidden_env: self.analysis.closure_functions.contains(&function.name),
-            };
+            // 签名（含闭包 env 布局）只由分析层给：发射层不再按 FunctionIR 重算
+            // 一份，避免形参与 env 布局两处各说一套。
+            let signature = self
+                .analysis
+                .signatures
+                .get(&function.name)
+                .cloned()
+                .ok_or_else(|| anyhow!("function {:?} has no analysis signature", function.name))?;
             let value = self.functions[&function.name];
             let function_source = ir
                 .function_files
@@ -229,15 +241,13 @@ impl<'ctx> Emitter<'ctx> {
         &mut self,
         function: &FunctionIR,
     ) -> Result<()> {
-        let signature = OwnedSignature {
-            params: function
-                .params
-                .iter()
-                .map(ScalarType::from_mono)
-                .collect::<Result<Vec<_>>>()?,
-            return_type: ScalarType::from_mono(&function.return_type)?,
-            hidden_env: self.analysis.closure_functions.contains(&function.name),
-        };
+        // 签名（含闭包 env 布局）只由分析层给，见 `emit`。
+        let signature = self
+            .analysis
+            .signatures
+            .get(&function.name)
+            .cloned()
+            .ok_or_else(|| anyhow!("function {:?} has no analysis signature", function.name))?;
         let value = self.module.add_function(
             &mangle(&function.name),
             function_type(self.context, &signature),
@@ -373,9 +383,26 @@ impl<'ctx> Emitter<'ctx> {
             locals.insert(slot, Slot { ty, pointer });
         }
 
-        // 闭包函数 ABI 在第一位多一个隐藏 env 指针：IR 的 `arg%i` 对应 LLVM 的
-        // 第 `i + 1` 个形参（非捕获阶段函数体不读 env）。
-        let param_offset = u32::from(signature.hidden_env);
+        // 闭包函数 ABI 在第一位多一个隐藏 env 指针；帧前段由 env 铺入
+        // `0..env.len()`，IR 形参位于 `env.len()..`（与 VM 的 `final_args = env + args`
+        // 及 `Frame::with_args` 同一布局，见 `src/middle/ir/verify.rs` 的
+        // `FnView::env_len`）。非闭包函数的 env 布局是 `None`，形参从槽 0 开始。
+        let env_pointer = match signature.closure_env.as_deref() {
+            Some(env) => {
+                let raw = function_value
+                    .get_nth_param(0)
+                    .ok_or_else(|| anyhow!("missing hidden env parameter"))?
+                    .into_pointer_value();
+                for index in 0..env.len() {
+                    let value = self.load_env_field(env, raw, index)?;
+                    self.write_local(&mut locals, &Operand::Local(index), value, analysis)?;
+                }
+                Some(raw)
+            }
+            None => None,
+        };
+        let param_offset = u32::from(signature.closure_env.is_some());
+        let param_base = signature.env().len();
         for (index, ty) in signature.params.iter().enumerate() {
             let repr = function_value.get_nth_param(index as u32 + param_offset);
             let value = if *ty == ScalarType::Void {
@@ -386,7 +413,12 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(repr.ok_or_else(|| anyhow!("missing LLVM parameter {index}"))?),
                 }
             };
-            self.write_local(&mut locals, &Operand::Local(index), value, analysis)?;
+            self.write_local(
+                &mut locals,
+                &Operand::Local(param_base + index),
+                value,
+                analysis,
+            )?;
         }
 
         let mut flat_index = 0usize;
@@ -476,6 +508,7 @@ impl<'ctx> Emitter<'ctx> {
                             signature,
                             instruction,
                             analysis,
+                            env_pointer,
                         )?;
                         if let Some(exit) = split_exit {
                             block_exit[ordinal] = exit;
@@ -522,6 +555,7 @@ impl<'ctx> Emitter<'ctx> {
         signature: &OwnedSignature,
         instruction: &Instruction,
         analysis: &FunctionAnalysis,
+        env_pointer: Option<PointerValue<'ctx>>,
     ) -> Result<(bool, Option<LlvmBlock<'ctx>>)> {
         let mut split_exit: Option<LlvmBlock<'ctx>> = None;
         match instruction {
@@ -781,31 +815,38 @@ impl<'ctx> Emitter<'ctx> {
                     analysis,
                 )?;
             }
-            Instruction::MakeClosure { dst, func, .. } => {
-                // 非捕获闭包值：`{ fnptr, null }`。目标函数按「隐藏 env 在最前」的
-                // ABI 声明（见 declare_function / function_type）。
+            Instruction::MakeClosure { dst, func, env, .. } => {
+                // 函数值形状恒为 `{ fnptr, envptr }`：非捕获闭包的 envptr 是 null；
+                // 捕获闭包（curry 的逐层固化）把 env 操作数**按值拷贝**进堆环境，
+                // 该指针即 envptr，调用点原样作为隐藏的第一实参传回。
                 let function = *self
                     .functions
                     .get(func)
                     .ok_or_else(|| anyhow!("closure function {func:?} is not declared"))?;
                 let function_pointer = function.as_global_value().as_pointer_value();
-                let value = self.context.const_struct(
-                    &[
-                        function_pointer.into(),
-                        self.context
-                            .ptr_type(AddressSpace::default())
-                            .const_null()
-                            .into(),
-                    ],
-                    false,
-                );
+                let env_pointer = if env.is_empty() {
+                    self.context.ptr_type(AddressSpace::default()).const_null()
+                } else {
+                    self.allocate_closure_env(func, env, &*locals, &*values, analysis)?
+                };
+                let closure = llvm(self.builder.build_insert_value(
+                    closure_type(self.context).get_undef(),
+                    function_pointer,
+                    0,
+                    "closure.fn",
+                ))?;
+                let closure =
+                    llvm(
+                        self.builder
+                            .build_insert_value(closure, env_pointer, 1, "closure.env"),
+                    )?;
                 self.write(
                     locals,
                     values,
                     dst,
                     Value {
                         ty: ScalarType::Closure,
-                        repr: Some(value.into()),
+                        repr: Some(closure.as_basic_value_enum()),
                     },
                     analysis,
                 )?;
@@ -870,6 +911,26 @@ impl<'ctx> Emitter<'ctx> {
                     self.write(&mut *locals, values, dst, returned, analysis)?;
                 }
             }
+            Instruction::LoadUpvalue {
+                dst, upvalue_idx, ..
+            } => {
+                // 只读取值：闭包体按创建点给出的 env 布局取字段（与 VM 的
+                // `LoadUpvalue` 读 `Frame::upvalues` 同语义）。
+                let env = signature
+                    .closure_env
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("LoadUpvalue outside a closure function"))?;
+                let raw = env_pointer
+                    .ok_or_else(|| anyhow!("closure function has no hidden env parameter"))?;
+                let value = self.load_env_field(env, raw, *upvalue_idx)?;
+                self.write(&mut *locals, values, dst, value, analysis)?;
+            }
+            Instruction::StoreUpvalue { .. } => {
+                bail!("StoreUpvalue reached LLVM emission; the closure environment is read-only and analysis must reject it")
+            }
+            Instruction::CloseUpvalue { .. } => {
+                bail!("CloseUpvalue reached LLVM emission; the closure environment is a heap copy with no stack slot to close")
+            }
             Instruction::Call {
                 dst,
                 func,
@@ -899,11 +960,24 @@ impl<'ctx> Emitter<'ctx> {
                         .and_then(|id| self.analysis.definitions.get(&id.0))
                         .unwrap_or(name);
                     let target = self.functions[resolved];
-                    let return_type = self.analysis.signatures[resolved].return_type;
-                    let call_args = call_values
+                    let signature = &self.analysis.signatures[resolved];
+                    let return_type = signature.return_type;
+                    let mut call_args = call_values
                         .iter()
                         .filter_map(|value| value.repr.map(Into::into))
                         .collect::<Vec<BasicMetadataValueEnum<'_>>>();
+                    if signature.closure_env.is_some() {
+                        // 闭包函数 ABI 的第一位是隐藏 env 指针。直接调用没有函数值
+                        // 可依，只有非捕获闭包（空布局）能走到这里——捕获闭包的直调
+                        // 已由分析层带位置拒绝。
+                        call_args.insert(
+                            0,
+                            self.context
+                                .ptr_type(AddressSpace::default())
+                                .const_null()
+                                .into(),
+                        );
+                    }
                     let call = llvm(self.builder.build_call(target, &call_args, "call"))?;
                     if let Some(dst) = dst {
                         let returned = if return_type == ScalarType::Void {
@@ -1258,6 +1332,111 @@ impl<'ctx> Emitter<'ctx> {
             llvm(self.builder.build_extract_value(repr, 0, "str.ptr"))?,
             llvm(self.builder.build_extract_value(repr, 1, "str.len"))?,
         ))
+    }
+
+    /// 把 `MakeClosure.env` 的操作数**按值拷贝**进堆环境，返回 env 指针。
+    ///
+    /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装，失败即退出、不返回 null）。
+    /// **登记边界**：本片不释放环境——闭包值可以逃逸出创建帧，释放点要等 S3/S7 的
+    /// RC/`Drop` 落地；这段期间堆环境只增不减（设计文档「闭包环境（curry）」）。
+    fn allocate_closure_env(
+        &mut self,
+        func: &str,
+        env: &[Operand],
+        locals: &HashMap<usize, Slot<'ctx>>,
+        values: &HashMap<u32, Value<'ctx>>,
+        analysis: &FunctionAnalysis,
+    ) -> Result<PointerValue<'ctx>> {
+        let layout = self
+            .analysis
+            .signatures
+            .get(func)
+            .and_then(|signature| signature.closure_env.clone())
+            .ok_or_else(|| anyhow!("closure function {func:?} has no environment layout"))?;
+        if layout.len() != env.len() {
+            bail!(
+                "MakeClosure {func:?} passes {} env operand(s) but the layout has {} field(s)",
+                env.len(),
+                layout.len()
+            );
+        }
+        let size = self.closure_env_size(&layout)?;
+        let call = llvm(self.builder.build_call(
+            self.runtime.env_alloc,
+            &[self.context.i64_type().const_int(size, false).into()],
+            "env.alloc",
+        ))?;
+        let env_pointer = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("closure environment allocation returned no pointer"))?
+            .into_pointer_value();
+        for (index, operand) in env.iter().enumerate() {
+            let value = self.read(locals, values, operand, analysis)?;
+            if value.ty != layout[index] {
+                bail!(
+                    "MakeClosure {func:?} env operand {index} is {:?} but the layout says {:?}",
+                    value.ty,
+                    layout[index]
+                );
+            }
+            let pointer = self.env_field_pointer(&layout, env_pointer, index)?;
+            let repr = value
+                .repr
+                .ok_or_else(|| anyhow!("closure env operand {index} has no LLVM value"))?;
+            llvm(self.builder.build_store(pointer, repr))?;
+        }
+        Ok(env_pointer)
+    }
+
+    /// 闭包环境的字节大小：按目标数据布局取 `store size`（不手算字段偏移）。
+    fn closure_env_size(
+        &self,
+        env: &[ScalarType],
+    ) -> Result<u64> {
+        let env_ty = closure_env_type(self.context, env)
+            .ok_or_else(|| anyhow!("closure env layout {env:?} has no LLVM form"))?;
+        Ok(self.target_data.get_store_size(&env_ty as &dyn AnyType<'_>))
+    }
+
+    /// 环境第 `index` 个字段的地址（按布局做类型化 GEP）。
+    fn env_field_pointer(
+        &self,
+        env: &[ScalarType],
+        env_pointer: PointerValue<'ctx>,
+        index: usize,
+    ) -> Result<PointerValue<'ctx>> {
+        let env_ty = closure_env_type(self.context, env)
+            .ok_or_else(|| anyhow!("closure env layout {env:?} has no LLVM form"))?;
+        let position = u32::try_from(index)
+            .map_err(|_| anyhow!("closure env field {index} is out of range"))?;
+        llvm(
+            self.builder
+                .build_struct_gep(env_ty, env_pointer, position, "env.field"),
+        )
+    }
+
+    /// 按布局读环境第 `index` 个字段（closures 的 `LoadUpvalue` 与闭包入口铺帧共用）。
+    fn load_env_field(
+        &self,
+        env: &[ScalarType],
+        env_pointer: PointerValue<'ctx>,
+        index: usize,
+    ) -> Result<Value<'ctx>> {
+        let ty = *env.get(index).ok_or_else(|| {
+            anyhow!(
+                "closure env field {index} is outside {} field(s)",
+                env.len()
+            )
+        })?;
+        let pointer = self.env_field_pointer(env, env_pointer, index)?;
+        let llvm_ty = llvm_type(self.context, ty)
+            .ok_or_else(|| anyhow!("closure env field {index} of type {ty:?} has no LLVM form"))?;
+        let repr = llvm(self.builder.build_load(llvm_ty, pointer, "env.load"))?;
+        Ok(Value {
+            ty,
+            repr: Some(repr),
+        })
     }
 
     fn emit_c_main(
@@ -1657,6 +1836,22 @@ fn closure_type(context: &inkwell::context::Context) -> StructType<'_> {
     )
 }
 
+/// 闭包环境的堆布局：逐位按 env 标量类型物化的字面结构体。
+///
+/// 创建点按它写、闭包体按它读（`LoadUpvalue` 与入口铺帧），两侧用的是
+/// `MakeClosure.env` 给出的**同一份**布局；字段里有 Void/Closure 时返回 `None`
+/// （分析层的 env 边界只开到 Int/Bool/Float/String，这里是兜底不变量）。
+fn closure_env_type<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    env: &[ScalarType],
+) -> Option<StructType<'ctx>> {
+    let fields = env
+        .iter()
+        .map(|ty| llvm_type(context, *ty))
+        .collect::<Option<Vec<_>>>()?;
+    Some(context.struct_type(&fields, false))
+}
+
 fn string_type(context: &inkwell::context::Context) -> StructType<'_> {
     context.struct_type(
         &[
@@ -1677,8 +1872,8 @@ fn function_type<'ctx>(
         .filter_map(|ty| llvm_type(context, *ty))
         .map(BasicMetadataTypeEnum::from)
         .collect::<Vec<_>>();
-    if signature.hidden_env {
-        // 闭包函数 ABI：第一位是隐藏的 env 指针（非捕获阶段函数体忽略它）。
+    if signature.closure_env.is_some() {
+        // 闭包函数 ABI：第一位是隐藏的 env 指针（非捕获闭包传 null）。
         params.insert(0, context.ptr_type(AddressSpace::default()).into());
     }
     llvm_type(context, signature.return_type).map_or_else(
@@ -1761,6 +1956,12 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
+    // 堆闭包环境：`ptr(i64 bytes)` 的 `malloc` 包装（失败即退出，不返回 null）。
+    let env_alloc = module.add_function(
+        "__yx_rt_env_alloc",
+        ptr_ty.fn_type(&[i64_ty.into()], false),
+        None,
+    );
     // 浮点 floor 取模：`f64(f64, f64)`，与 VM 的 `floor_mod_f64` 同一实现语义。
     let f64_ty = context.f64_type();
     let floor_mod_f64 = module.add_function(
@@ -1796,6 +1997,7 @@ fn declare_runtime<'ctx>(
         print_bool,
         print_str,
         str_len_codepoints,
+        env_alloc,
     }
 }
 
