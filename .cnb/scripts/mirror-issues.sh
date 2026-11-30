@@ -73,7 +73,9 @@ while :; do
       if [ "$gh_state" = "closed" ]; then
         cnb_call POST "/-/issues/$num/comments" \
           "$(jq -n --arg b "已在 GitHub 关闭对应 Issue：$(printf '%s' "$match" | jq -r '.html_url')" '{body:$b}')" > /dev/null
-        cnb_call PATCH "/-/issues/$num" '{"state":"closed"}' > /dev/null
+        # CNB 的 Issue PATCH 要求 state 与 state_reason 同时存在（只给 state 返回 400
+        # "state and state_reason must either both exist or both be absent"）。
+        cnb_call PATCH "/-/issues/$num" '{"state":"closed","state_reason":"completed"}' > /dev/null
         echo "Issue #$num：GitHub Issue #$gh_num 已关闭，已回关 CNB Issue"
       else
         echo "Issue #$num：已镜像到 GitHub Issue #$gh_num，无需重复创建"
