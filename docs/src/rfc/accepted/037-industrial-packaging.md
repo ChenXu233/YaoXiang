@@ -337,6 +337,10 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-da
 # 生成的工作流已被有意改造（package-dist.sh 重组 + 自有发布段，RFC-037），
 # 不因与 generate 模板漂移而拒绝构建
 allow-dirty = ["ci"]
+
+# GitHub 已于 2026-11-02 退役 macOS 14；显式使用受支持的 Apple Silicon 镜像。
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
 ```
 
 以上为仓库 vendor 的实际配置（`cargo dist init` 生成后按需修订）；`cargo-dist-version` 锁定 0.32.0，生成的工作流 vendor 进仓库接受 review，不运行时拉取。构建 profile 由 init 注入根 Cargo.toml 的 `[profile.dist]`（inherits release，lto=thin），双二进制落盘 `target/<triple>/dist/` 供重组脚本取用。

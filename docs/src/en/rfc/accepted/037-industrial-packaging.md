@@ -462,6 +462,10 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-da
 # The generated workflow has been intentionally modified (package-dist.sh reorganization + proprietary publish segment, RFC-037),
 # not refusing to build due to drift from the generate template
 allow-dirty = ["ci"]
+
+# GitHub retired macOS 14 on 2026-11-02; use a supported Apple Silicon image explicitly.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
 ```
 
 The above is the actual config vendored in the repo (after `cargo dist init` generates, modify as
