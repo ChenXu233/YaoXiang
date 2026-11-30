@@ -29,6 +29,12 @@ use crate::frontend::core::types::MonoType;
 pub struct TypeTable {
     entries: HashMap<Nominal, PolyType>,
     identities: HashMap<String, Nominal>,
+    /// 身份 → **首个**本地键（§7.1 派生索引）。
+    ///
+    /// 与 entries/identities 同在一个对象、由**同一条写路径**
+    /// （TypeTable::insert 与 TypeTable::extend_from）维护：不存在「表项进了表、
+    /// 索引没跟上」的中间态。首登记为准（别名 + 定义名时索引只留第一个写名）。
+    index: HashMap<Nominal, String>,
 }
 
 impl TypeTable {
@@ -42,10 +48,7 @@ impl TypeTable {
         &self,
         written: &str,
     ) -> Option<Nominal> {
-        self.identities
-            .get(written)
-            .cloned()
-            .or_else(|| Nominal::flat(written))
+        resolve_written_in(&self.identities, written)
     }
 
     /// 写名入口：解析一次后按身份命中表项。
@@ -99,7 +102,10 @@ impl TypeTable {
             None => Nominal::flat(written.as_str()).expect("已声明类型的写名必须是合法裸名"),
         };
         if let Some(identity) = identity {
-            self.identities.entry(written).or_insert(identity);
+            self.identities.entry(written.clone()).or_insert(identity);
+            // 派生索引只收**模块化身份**（平路径不入索引，与既有口径一致：
+            // local_type_key 对平路径直接返回裸名，不查索引）。
+            self.index.entry(key.clone()).or_insert(written);
         }
         self.entries.insert(key, poly);
     }
@@ -118,11 +124,21 @@ impl TypeTable {
                 .entry(written.clone())
                 .or_insert_with(|| identity.clone());
         }
+        for (identity, local) in &other.index {
+            self.index
+                .entry(identity.clone())
+                .or_insert_with(|| local.clone());
+        }
     }
 
-    /// 写名正向映射的只读视图（身份索引派生表与跨阶段运输仍需要它）。
+    /// 写名正向映射的只读视图（跨阶段运输仍需要它）。
     pub fn identities(&self) -> &HashMap<String, Nominal> {
         &self.identities
+    }
+
+    /// §7.1 派生索引的只读视图（身份 → 首个本地键）；与表项同源、同一写路径。
+    pub fn index(&self) -> &HashMap<Nominal, String> {
+        &self.index
     }
 
     /// 身份 → 表项的可迭代视图（诊断与测试用；生产查询走上面两个入口）。
@@ -139,6 +155,25 @@ impl TypeTable {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+/// 「正向映射 else 平坦名」——**全仓唯一实现**（WBS 4.9.12 表键归一）。
+///
+/// 两处消费者都只是转调本函数：
+/// 1. TypeTable::resolve_written（sema 的类型表，L2）；
+/// 2. middle::lower 的 written_identity（L3 边界规则，经类型层这座桥，方向 L3 → L2 合规）。
+///
+/// 判据：映射里有该写名 ⇒ 用它的身份（别名与定义名两个写名都有条目）；无条目
+/// （平坦名 / 内建 / 幻名 / 泛型形参名）⇒ Nominal::flat(写名)；Nominal::flat 只收
+/// 非空、不含点的裸名，故含点写名与空名不是类型写名（None）。
+pub fn resolve_written_in(
+    identities: &HashMap<String, Nominal>,
+    written: &str,
+) -> Option<Nominal> {
+    identities
+        .get(written)
+        .cloned()
+        .or_else(|| Nominal::flat(written))
 }
 
 /// 从类型体提取**定义侧身份**（模块化名义头才算身份；平路径返回 None）。

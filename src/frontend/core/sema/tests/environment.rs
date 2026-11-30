@@ -190,7 +190,7 @@ fn struct_poly(name: Nominal) -> PolyType {
     ))
 }
 
-/// 名字集合与类型表**同笔写入**：唯一写者 add_type 一次登记两件事实。
+/// 名字集合与类型表**同笔写入**：唯一逐条写者是 add_type（批量预载走 extend_from）。
 #[test]
 fn test_declared_type_names_written_in_same_register_as_types() {
     // Arrange：一个平路径类型 + 一个模块化身份类型（身份形态不同）
@@ -350,5 +350,46 @@ fn test_generic_type_defs_keyed_by_identity_three_shapes() {
         env.resolve_written("Free"),
         Nominal::flat("Free"),
         "未登记写名的解析结果必须是平路径身份"
+    );
+}
+
+// ---- WBS 4.9.12：批量预载与逐条登记维护**同一组**派生事实 ----
+
+/// extend_from 把表项、写名映射与 §7.1 身份索引一并带入——不存在「表项进了表、
+/// 索引没跟上」的中间态（与 add_type 逐条登记的结果逐条相等）。
+#[test]
+fn test_extend_from_merges_identity_index_too() {
+    // Arrange：源环境登记一个模块化身份类型（写名 Box，身份 lib.Box）
+    let mut src = TypeEnvironment::new();
+    let identity = Nominal::item("lib", "Box").expect("lib.Box 合法");
+    src.add_type("Box".to_string(), struct_poly(identity.clone()));
+
+    // Act：批量预载进目标环境
+    let mut dst = TypeEnvironment::new();
+    dst.types.extend_from(&src.types);
+
+    // Assert：三件派生事实同源带入
+    assert!(
+        dst.types.get_by_identity(&identity).is_some(),
+        "预载必须带入按身份键控的表项"
+    );
+    assert_eq!(
+        dst.type_identity_by_local_key().get("Box"),
+        Some(&identity),
+        "预载必须带入写名正向映射"
+    );
+    assert_eq!(
+        dst.type_identity_index().get(&identity),
+        Some(&"Box".to_string()),
+        "预载必须同笔带入 §7.1 身份索引（否则 local_type_key 对预载类型落空）"
+    );
+
+    // 与逐条登记同一口径
+    let mut direct = TypeEnvironment::new();
+    direct.add_type("Box".to_string(), struct_poly(identity.clone()));
+    assert_eq!(
+        dst.type_identity_index(),
+        direct.type_identity_index(),
+        "批量预载与逐条登记的索引必须一致（同一组派生事实、同一写路径）"
     );
 }

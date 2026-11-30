@@ -47,26 +47,28 @@ use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
 use std::collections::HashMap;
 
-/// 写名 → 类型身份：**边界规则的唯一实现**（WBS 4.9.12 表键归一）。
+/// 写名 → 类型身份：L3 边界上的**转调点**（WBS 4.9.12 表键归一）。
 ///
-/// 判据单点（本函数之外不得再写「正向映射 else 平坦名」）：
-/// 1. typecheck 同笔携带的正向映射（`TypeCheckResult::type_identity_by_local_key`）
-///    有该写名 ⇒ 用它的身份（别名与定义名两个写名都有条目）；
-/// 2. 无条目（平坦名/内建/幻名/泛型形参名）⇒ `Nominal::flat(写名)`——与 typecheck
-///    侧平坦键的口径同源（`add_type` 对平路径同样以平坦名为键）；
-/// 3. `Nominal::flat` 只收非空、不含点的裸名，所以含点写名与空名不是类型写名
-///    （返回 None，调用方保持原有拒绝/回退面）。
+/// 规则本体是类型层自由函数 `resolve_written_in`（L2，全仓唯一实现）：
+/// 正向映射有该写名 ⇒ 用它的身份（别名与定义名两个写名都有条目）；无条目
+/// （平坦名/内建/幻名/泛型形参名）⇒ `Nominal::flat(写名)`；`Nominal::flat` 只收
+/// 非空、不含点的裸名，所以含点写名与空名不是类型写名（返回 None）。
 ///
+/// 本函数只做两件事：把 `Option<&TypeCheckResult>` 解成「正向映射」这一个输入
+/// （构造期拿不到 `self`），再无输入时按平坦名收尾；判据本身不在这里重写。
 /// 消费点：[AstToIrGenerator::nominal_for_written]（全部查询点委托它）与构造期的
-/// 和类型变体投影（本文件）——构造期拿不到 `self`，故本函数收
-/// `Option<&TypeCheckResult>`，方法版只做一次装箱解引用。
+/// 和类型变体投影（本文件）。
 fn written_identity(
     type_result: Option<&TypeCheckResult>,
     written: &str,
 ) -> Option<Nominal> {
-    type_result
-        .and_then(|result| result.type_identity_by_local_key.get(written).cloned())
-        .or_else(|| Nominal::flat(written))
+    match type_result {
+        Some(result) => crate::frontend::core::types::eval::written_table::resolve_written_in(
+            &result.type_identity_by_local_key,
+            written,
+        ),
+        None => Nominal::flat(written),
+    }
 }
 
 /// 词法绑定的运行时位置。
@@ -116,7 +118,7 @@ pub struct AstToIrGenerator {
     /// 结构体定义映射：**类型身份 → 字段列表**（WBS 4.9.12 表键归一）。
     ///
     /// 同一编译集里的同名类型（a.T / b.T）各占一条；平路径形态（单文件单元
-    /// 声明、内建、幻名）的键是 `Nominal::flat(名)`。唯一写入口
+    /// 声明、内建、幻名）的键是 `Nominal::flat(名)`。逐条登记的唯一写入口
     /// [Self::register_struct_definition]；写名只经 [Self::nominal_for_written]
     /// 这一个边界函数变成身份（lower 内部不再有第二套写名解析）。
     pub(super) struct_definitions:
@@ -553,7 +555,8 @@ impl AstToIrGenerator {
 
     /// **原始**正向读数：写名在 typecheck 正向表里的身份条目（无平坦回退）。
     ///
-    /// 这不是写名→键的解析入口（那条规则只由 [`written_identity`] 实现）：本访问器
+    /// 这不是写名→键的解析入口（规则本体是类型层 `resolve_written_in`，
+    /// 本层只经 [`written_identity`] 转调）：本访问器
     /// 回答「该写名有没有一条模块化身份登记」，只服务边界实现与守卫测试（平坦名
     /// 返回 None 是判据本身）；生产查询一律走 [`Self::nominal_for_written`]。
     ///
@@ -571,7 +574,8 @@ impl AstToIrGenerator {
             .cloned()
     }
 
-    /// 写名 → 表的**键**（分析边界的唯一薄包装；规则本体 = `written_identity`）。
+    /// 写名 → 表的**键**（分析边界的薄包装；规则本体 = 类型层 `resolve_written_in`，
+    /// 经 [`written_identity`] 转调）。
     ///
     /// 查询点因此只问「这个写名的键是什么」，不再各自拼名字；含点写名/空名不是
     /// 类型写名（返回 None，与 `Nominal::flat` 的合法性判据同一处）。

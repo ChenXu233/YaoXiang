@@ -345,12 +345,9 @@ pub struct TypeEnvironment {
     /// 依赖记录 Σ 的记录模型（类型名 → 模型）。B.2 声明期一遍的**唯一写入点**；
     /// 消费面 = 构造义务（refined walk）与 IR 量词传播（经 `TypeCheckResult`）。
     pub record_models: HashMap<String, crate::frontend::core::sema::record_model::RecordModel>,
-    /// `env.types` 的派生索引：类型身份（模块+定义名）→ 本地表键。
-    ///
-    /// **派生缓存、不是第二权威**（与 `SymbolTable` 的 `names`/`by_projection` 同形态）：
-    /// 唯一写者是 [`Self::add_type`]（随同笔登记，首登记为准）；本批（L3-1b S3）
-    /// 只建立写入与穿透，不接任何查询，消费者仍读 `types` 的本地键。
-    type_identity_index: HashMap<Nominal, String>,
+    // 派生索引（身份 → 首个本地键）与写名正向映射都由 [`TypeTable`] 持有：
+    // 表项、正向映射、索引三者同一对象、同一写路径（insert / extend_from），
+    // 不存在「表项进了表、索引没跟上」的中间态。
     // 写名 → 身份的正向映射由 [`TypeTable`] 持有（与表项同一份存储，
     // 见 `types.identities()`）：解析规则只有一处实现，这里不留副本。
 }
@@ -606,25 +603,21 @@ impl TypeEnvironment {
         &mut self.solver
     }
 
-    /// 添加类型定义（**唯一写入口**：类型表 + 身份表 + §7.1 名字集合三笔同写）。
+    /// 添加类型定义（**唯一逐条写入口**；批量预载走 [`TypeTable::extend_from`]）。
     ///
-    /// 三笔是同一登记的三件事实，域各不相同：类型表（键 = 写名，直到 4.9.12 表键
-    /// 归一完成）、身份正向表（写名 → 身份）、§7.1 名字集合（写名域，供纯函数
-    /// 分类器问答）。调用方只调本函数，不直接改这三张表。
+    /// 同一次登记产生三件事实，域各不相同：类型表（键 = 身份）、写名正向映射与
+    /// §7.1 派生索引（后两者由 [`TypeTable`] 与表项同笔维护）、§7.1 名字集合
+    /// （写名域，供纯函数分类器问答）。调用方不直接改这些表。
     pub fn add_type(
         &mut self,
         name: String,
         poly: PolyType,
     ) {
         self.declared_type_names.insert(name.clone());
-        // 派生索引（身份 → 首个本地键）：flat（单文件/内建/幻名）不入索引，重复
-        // 身份首登记为准。写名 → 身份的解析与表项插入都归 [`TypeTable`]（同一
-        // 份存储），索引只是它的派生视图——三笔同源，不各写一份。
-        if let Some(identity) = identity_from_poly(&poly) {
-            self.type_identity_index
-                .entry(identity)
-                .or_insert_with(|| name.clone());
-        }
+        // 表项、写名正向映射、§7.1 派生索引三件事实由 [`TypeTable::insert`] 同笔
+        // 维护（同一对象、同一写路径）：flat（单文件/内建/幻名）不入索引，重复身份
+        // 首登记为准。本函数与 [`TypeTable::extend_from`]（批量预载）是仅有的两条
+        // 登记路径，二者维护的是同一组派生事实。
         self.types.insert(name, poly);
     }
 
@@ -638,9 +631,10 @@ impl TypeEnvironment {
 
     /// 写名 → 类型身份：**sema 内唯一解析点**（WBS 4.9.12）。
     ///
-    /// 判据唯一实现在 [`TypeTable::resolve_written`]（本函数只转调）：导入面登记
-    /// 过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不依赖 L3 的
-    /// `written_identity`，也不从名字串反解模块（D64 / SPEC §2.5）。
+    /// 判据唯一实现在**类型层**自由函数 [`resolve_written_in`]（本函数经
+    /// [`TypeTable::resolve_written`] 转调，L3 的 `written_identity` 也转调同一函数）：
+    /// 导入面登记过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不从名字串
+    /// 反解模块（D64 / SPEC §2.5）。
     pub fn resolve_written(
         &self,
         written: &str,
@@ -664,13 +658,13 @@ impl TypeEnvironment {
         self.types.get_mut(name)
     }
 
-    /// `env.types` 的派生索引（身份→本地键）；穿透到子检查器与消费者查询。
+    /// §7.1 派生索引（身份 → 首个本地键）；与表项同源、同一写路径。
     pub fn type_identity_index(&self) -> &HashMap<Nominal, String> {
-        &self.type_identity_index
+        self.types.index()
     }
 
-    /// `env.types` 的正向派生表（本地键/写名 → 身份）；与
-    /// [`Self::type_identity_index`] 同笔写入（唯一写者 [`Self::add_type`]）。
+    /// 写名正向映射（写名 → 身份）；与表项、身份索引同在一个 [`TypeTable`] 中，
+    /// 由同一写路径（[`TypeTable::insert`] / [`TypeTable::extend_from`]）维护。
     /// 消费者按写名取身份只读这张表：索引只留首个写名，别名的第二个写名
     /// 在索引里没有条目（读索引会落空后错误回退）。
     pub fn type_identity_by_local_key(&self) -> &HashMap<String, Nominal> {
@@ -687,7 +681,7 @@ impl TypeEnvironment {
         if nominal.module().is_empty() {
             return Some(nominal.bare());
         }
-        self.type_identity_index.get(nominal).map(String::as_str)
+        self.types.index().get(nominal).map(String::as_str)
     }
 
     /// 名义类型 → `env.types` 表项（L3-1b 消费入口）。
@@ -757,11 +751,10 @@ impl TypeEnvironment {
         def: GenericTypeDef,
     ) {
         // 键 = 身份（与类型表、身份索引三笔同源）：定义体自带模块化名义头时用
-        // 它自己（**注解实例化**的来源，D64）；否则回写名解析（别名 → 定义身份），
-        // 再退平路径。全仓只有这一处写这张表。
+        // 它自己（**注解实例化**的来源，D64）；否则回写名解析——平坦名回退也由
+        // 那唯一一处规则（resolve_written）决定，这里不再写第二份 flat 回退。
         let key = identity_from_poly(&def.poly)
             .or_else(|| self.resolve_written(&name))
-            .or_else(|| Nominal::flat(name.as_str()))
             .expect("泛型类型定义的写名必须是合法裸名");
         self.generic_type_defs.insert(key, def);
     }
@@ -1320,17 +1313,22 @@ mod tests {
     }
 
     #[test]
-    fn test_type_identity_index_is_only_written_by_add_type() {
-        // Arrange：绕过 add_type，直接向 types 写一条带身份的定义
+    fn test_type_identity_index_and_entry_share_one_write_path() {
+        // Arrange：类型表是唯一登记面（索引已移入表内，没有可旁路的第二条写路径）
         let mut env = TypeEnvironment::default();
+        let identity = Nominal::item("m", "Bypass").expect("identity must be valid");
         let poly = struct_poly("m", "Bypass");
+        // Act：表内插入
         env.types.insert("Bypass".to_string(), poly);
-        // Act
-        let index = env.type_identity_index();
-        // Assert：派生索引没有被旁路写入（唯一写者是 add_type）
+        // Assert：表项与派生索引同笔生成（不存在「表项进了表、索引没跟上」的中间态）
         assert!(
-            index.is_empty(),
-            "direct types.insert must not populate the derived identity index"
+            env.types.get_by_identity(&identity).is_some(),
+            "entry must be keyed by the declared identity"
+        );
+        assert_eq!(
+            env.type_identity_index().get(&identity),
+            Some(&"Bypass".to_string()),
+            "derived identity index must be written on the same path as the entry"
         );
     }
 
