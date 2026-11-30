@@ -25,6 +25,7 @@ module
     LoadField v1 <- v3.0
     Load v2 <- string(" fetches")
     Add v0 <- v1, v2
+    Drop v2
     Ret v0
     Ret v0
   fn main() -> Void

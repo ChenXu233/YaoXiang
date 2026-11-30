@@ -67,13 +67,14 @@ module
     Call %0 <- string("Point") [v0, v1] (def=d0)
     Load v2 <- %0
     Move %1 <- v2
+    Drop v2
     Load %2 <- int(0)
     Load %3 <- int(0)
     Load v3 <- void
     Load v5 <- %2
     Load v6 <- int(3)
     Lt v4 <- v5, v6
-    JmpIfNot v4 -> instr(37)
+    JmpIfNot v4 -> instr(40)
     Load v7 <- %1
     LoadField %4 <- v7.0
     Load v10 <- %4
@@ -81,6 +82,7 @@ module
     Eq v9 <- v10, v11
     Load v12 <- string("borrowed read sees pre-write value (write is guarded to i == 3)")
     Call v8 <- string("std.assert.assert") [v9, v12] (def=d1)
+    Drop v12
     Load v13 <- %3
     Load v14 <- int(1)
     Add %3 <- v13, v14
@@ -90,26 +92,30 @@ module
     Load v19 <- %2
     Load v20 <- int(3)
     Eq v18 <- v19, v20
-    JmpIfNot v18 -> instr(34)
+    JmpIfNot v18 -> instr(37)
     Load v22 <- %0
     Call v21 <- string("bump") [v22] (def=d2)
+    Drop v22
     Drop %0
     Move v17 <- v21
-    Jmp -> instr(34)
+    Jmp -> instr(37)
     Load v34 <- void
     Drop %4
-    Jmp -> instr(8)
+    Jmp -> instr(9)
     Load v25 <- %3
     Load v26 <- int(3)
     Eq v24 <- v25, v26
     Load v27 <- string("loop ran 3 times")
     Call v23 <- string("std.assert.assert") [v24, v27] (def=d1)
+    Drop v27
     Load v32 <- %0
     LoadField v30 <- v32.0
+    Drop v32
     Load v31 <- int(2)
     Eq v29 <- v30, v31
     Load v33 <- string("guarded write fired exactly once")
     Call v28 <- string("std.assert.assert") [v29, v33] (def=d1)
+    Drop v33
     Drop %0
     Drop %2
     Drop %3

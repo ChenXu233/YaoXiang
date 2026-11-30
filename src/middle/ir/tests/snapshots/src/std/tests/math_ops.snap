@@ -155,6 +155,7 @@ module
     Eq v1 <- v2, v3
     Load v6 <- string("abs(-5) == 5")
     Call v0 <- string("std.assert.assert") [v1, v6] (def=d1)
+    Drop v6
     Load v11 <- int(3)
     Load v12 <- int(7)
     Call v9 <- string("std.math.max") [v11, v12] (def=d2)
@@ -162,6 +163,7 @@ module
     Eq v8 <- v9, v10
     Load v13 <- string("max(3,7) == 7")
     Call v7 <- string("std.assert.assert") [v8, v13] (def=d1)
+    Drop v13
     Load v18 <- int(3)
     Load v19 <- int(7)
     Call v16 <- string("std.math.min") [v18, v19] (def=d3)
@@ -169,6 +171,7 @@ module
     Eq v15 <- v16, v17
     Load v20 <- string("min(3,7) == 3")
     Call v14 <- string("std.assert.assert") [v15, v20] (def=d1)
+    Drop v20
     Load v25 <- int(15)
     Load v26 <- int(1)
     Load v27 <- int(10)
@@ -177,6 +180,7 @@ module
     Eq v22 <- v23, v24
     Load v28 <- string("clamp high == 10")
     Call v21 <- string("std.assert.assert") [v22, v28] (def=d1)
+    Drop v28
     Load v34 <- int(5)
     Neg v33 <- v34
     Load v35 <- int(1)
@@ -186,6 +190,7 @@ module
     Eq v30 <- v31, v32
     Load v37 <- string("clamp low == 1")
     Call v29 <- string("std.assert.assert") [v30, v37] (def=d1)
+    Drop v37
     Load v42 <- int(5)
     Load v43 <- int(1)
     Load v44 <- int(10)
@@ -194,6 +199,7 @@ module
     Eq v39 <- v40, v41
     Load v45 <- string("clamp mid == 5")
     Call v38 <- string("std.assert.assert") [v39, v45] (def=d1)
+    Drop v45
     Load v51 <- float(4612811918334230528)
     Neg v50 <- v51
     Call v48 <- string("std.math.fabs") [v50] (def=d5)
@@ -201,30 +207,35 @@ module
     Eq v47 <- v48, v49
     Load v52 <- string("fabs(-2.5) == 2.5")
     Call v46 <- string("std.assert.assert") [v47, v52] (def=d1)
+    Drop v52
     Load v57 <- float(4616189618054758400)
     Call v55 <- string("std.math.sqrt") [v57] (def=d6)
     Load v56 <- float(4611686018427387904)
     Eq v54 <- v55, v56
     Load v58 <- string("sqrt(4) == 2")
     Call v53 <- string("std.assert.assert") [v54, v58] (def=d1)
+    Drop v58
     Load v63 <- float(4615514078110652826)
     Call v61 <- string("std.math.floor") [v63] (def=d7)
     Load v62 <- float(4613937818241073152)
     Eq v60 <- v61, v62
     Load v64 <- string("floor(3.7) == 3")
     Call v59 <- string("std.assert.assert") [v60, v64] (def=d1)
+    Drop v64
     Load v69 <- float(4614388178203810202)
     Call v67 <- string("std.math.ceil") [v69] (def=d8)
     Load v68 <- float(4616189618054758400)
     Eq v66 <- v67, v68
     Load v70 <- string("ceil(3.2) == 4")
     Call v65 <- string("std.assert.assert") [v66, v70] (def=d1)
+    Drop v70
     Load v75 <- float(4615063718147915776)
     Call v73 <- string("std.math.round") [v75] (def=d9)
     Load v74 <- float(4616189618054758400)
     Eq v72 <- v73, v74
     Load v76 <- string("round(3.5) == 4")
     Call v71 <- string("std.assert.assert") [v72, v76] (def=d1)
+    Drop v76
     Load v81 <- float(4611686018427387904)
     Load v82 <- float(4621819117588971520)
     Call v79 <- string("std.math.pow") [v81, v82] (def=d10)
@@ -232,6 +243,7 @@ module
     Eq v78 <- v79, v80
     Load v83 <- string("pow(2,10) == 1024")
     Call v77 <- string("std.assert.assert") [v78, v83] (def=d1)
+    Drop v83
     Load v88 <- float(4609434218613702656)
     Load v89 <- float(4612811918334230528)
     Call v86 <- string("std.math.fmax") [v88, v89] (def=d11)
@@ -239,6 +251,7 @@ module
     Eq v85 <- v86, v87
     Load v90 <- string("fmax == 2.5")
     Call v84 <- string("std.assert.assert") [v85, v90] (def=d1)
+    Drop v90
     Load v95 <- float(4609434218613702656)
     Load v96 <- float(4612811918334230528)
     Call v93 <- string("std.math.fmin") [v95, v96] (def=d12)
@@ -246,60 +259,67 @@ module
     Eq v92 <- v93, v94
     Load v97 <- string("fmin == 1.5")
     Call v91 <- string("std.assert.assert") [v92, v97] (def=d1)
+    Drop v97
     Load v102 <- float(0)
     Call v100 <- string("std.math.sin") [v102] (def=d13)
     Load v101 <- float(0)
     Eq v99 <- v100, v101
     Load v103 <- string("sin(0) == 0")
     Call v98 <- string("std.assert.assert") [v99, v103] (def=d1)
+    Drop v103
     Load v108 <- float(0)
     Call v106 <- string("std.math.cos") [v108] (def=d14)
     Load v107 <- float(4607182418800017408)
     Eq v105 <- v106, v107
     Load v109 <- string("cos(0) == 1")
     Call v104 <- string("std.assert.assert") [v105, v109] (def=d1)
+    Drop v109
     Load v114 <- float(0)
     Call v112 <- string("std.math.tan") [v114] (def=d15)
     Load v113 <- float(0)
     Eq v111 <- v112, v113
     Load v115 <- string("tan(0) == 0")
     Call v110 <- string("std.assert.assert") [v111, v115] (def=d1)
+    Drop v115
     Call v119 <- string("std.math.PI") [] (def=d16)
     Load v120 <- float(4614253070214989087)
     Gt v118 <- v119, v120
-    JmpIfNot v118 -> instr(124)
+    JmpIfNot v118 -> instr(141)
     Call v121 <- string("std.math.PI") [] (def=d16)
     Load v122 <- float(4614275588213125939)
     Lt v117 <- v121, v122
-    Jmp -> instr(125)
+    Jmp -> instr(142)
     Load v140 <- bool(false)
     Phi v143 <- [1: v117, 2: v140]
     Load v123 <- string("PI in range")
     Call v116 <- string("std.assert.assert") [v143, v123] (def=d1)
+    Drop v123
     Call v127 <- string("std.math.E") [] (def=d17)
     Load v128 <- float(4613284796295104430)
     Gt v126 <- v127, v128
-    JmpIfNot v126 -> instr(136)
+    JmpIfNot v126 -> instr(154)
     Call v129 <- string("std.math.E") [] (def=d17)
     Load v130 <- float(4613307314293241283)
     Lt v125 <- v129, v130
-    Jmp -> instr(137)
+    Jmp -> instr(155)
     Load v141 <- bool(false)
     Phi v144 <- [4: v125, 5: v141]
     Load v131 <- string("E in range")
     Call v124 <- string("std.assert.assert") [v144, v131] (def=d1)
+    Drop v131
     Call v135 <- string("std.math.TAU") [] (def=d18)
     Load v136 <- float(4618756669842359583)
     Gt v134 <- v135, v136
-    JmpIfNot v134 -> instr(148)
+    JmpIfNot v134 -> instr(167)
     Call v137 <- string("std.math.TAU") [] (def=d18)
     Load v138 <- float(4618767928841428009)
     Lt v133 <- v137, v138
-    Jmp -> instr(149)
+    Jmp -> instr(168)
     Load v142 <- bool(false)
     Phi v145 <- [7: v133, 8: v142]
     Load v139 <- string("TAU in range")
     Call v132 <- string("std.assert.assert") [v145, v139] (def=d1)
+    Drop v139
     Ret v132
   init (locals=0)
     Call %0 <- string("main") [] (def=d19)

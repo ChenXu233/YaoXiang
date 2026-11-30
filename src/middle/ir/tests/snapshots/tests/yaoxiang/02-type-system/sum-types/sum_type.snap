@@ -41,27 +41,37 @@ module
     CreateVariant %2 <- Result::0 v2
     Load v3 <- string("bad")
     CreateVariant %3 <- Result::1 v3
+    Drop v3
     Load v5 <- %1
     Load v6 <- %2
     Eq v4 <- v5, v6
-    JmpIfNot v4 -> instr(14)
+    Drop v5
+    Drop v6
+    JmpIfNot v4 -> instr(18)
     Load v8 <- string("EQ_OK")
     Call v7 <- string("std.io.println") [v8] (def=d0)
+    Drop v8
     Load v10 <- %1
     Load v11 <- %3
     Ne v9 <- v10, v11
-    JmpIfNot v9 -> instr(20)
+    Drop v10
+    Drop v11
+    JmpIfNot v9 -> instr(27)
     Load v13 <- string("NE_OK")
     Call v12 <- string("std.io.println") [v13] (def=d0)
+    Drop v13
     Load v17 <- %0
     Load v19 <- void
     CreateVariant v18 <- Color::1 v19
     Eq v16 <- v17, v18
-    JmpIfNot v16 -> instr(29)
+    Drop v17
+    Drop v18
+    JmpIfNot v16 -> instr(39)
     Load v21 <- string("ZERO_PAYLOAD_EQ_OK")
     Call v20 <- string("std.io.println") [v21] (def=d0)
+    Drop v21
     Move v15 <- v20
-    Jmp -> instr(29)
+    Jmp -> instr(39)
     Load v14 <- void
     Drop %1
     Drop %2

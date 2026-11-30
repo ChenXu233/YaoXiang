@@ -362,6 +362,42 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 登记当前帧一个**形参槽**的声明类型（#600；只收确定类型）。
+    pub(in crate::middle) fn note_slot_type(
+        &mut self,
+        slot: usize,
+        ty: MonoType,
+    ) {
+        if is_concrete_value_type(&ty) {
+            self.frame_slot_types.insert(slot, ty);
+        }
+    }
+
+    /// 登记当前帧一个 **upvalue** 的捕获值类型（#600；只收确定类型）。
+    pub(super) fn note_upvalue_type(
+        &mut self,
+        upvalue_idx: usize,
+        ty: MonoType,
+    ) {
+        if is_concrete_value_type(&ty) {
+            self.frame_upvalue_types.insert(upvalue_idx, ty);
+        }
+    }
+
+    /// 当前帧里名字绑定的**声明类型**（形参槽 / upvalue；#600）。
+    ///
+    /// 按绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型；不是形参的具名局部
+    /// 不在此列（它们的类型归 sema）。
+    pub(in crate::middle) fn binding_declared_type(
+        &self,
+        name: &str,
+    ) -> Option<MonoType> {
+        match self.lookup_binding(name)? {
+            BindingLocation::Local(slot) => self.frame_slot_types.get(&slot).cloned(),
+            BindingLocation::Upvalue(index) => self.frame_upvalue_types.get(&index).cloned(),
+        }
+    }
+
     /// 实现头第 i 位 ↔ 声明运行期值位第 i 位（与形参类型、调用侧可用名**同一**
     /// 对齐口径：`declaration_runtime_param_slots`）：把声明侧已解析的量词事实
     /// 写到该形参的槽位上。
@@ -392,12 +428,16 @@ pub(in crate::middle) struct FinalizedCodeBody {
 }
 
 impl AstToIrGenerator {
-    /// 函数体收尾的**唯一入口**：值类型 → 块切分 → 槽分配 → 预算闸 → 取表。
+    /// 函数体收尾的**唯一入口**：值类型 → 块切分 → 值释放事实 → 槽分配 → 预算闸
+    /// → 取表。
     ///
     /// 6 处 `FunctionBody::Code` 构造点（函数 / 方法 / lambda / 匿名绑定 / curry
     /// 中间层 / curry 最内层）全部走这里——块切分、槽位分配、locals 取表三件事
     /// 不再在调用点各写一份（禁令三 A；提交信息）。
     ///
+    /// - 值释放事实（#591）由 [`super::release::plan_value_releases`] 在**槽位分配
+    ///   之前**发行：插入的 `Drop` 是普通 use，活跃区间与后端看到同一份事实；
+    ///   插入顺序与跳转目标重编同批（[`super::release::apply_value_releases`]）；
     /// - 值槽由 [`super::regalloc::allocate_value_slots`] 按活跃区间复用，
     ///   `frame_slots = named_base + max_live`；
     /// - 预算闸仍在这里报 E3014（`register_overflow` + `.at(cur_span)`）——
@@ -427,6 +467,11 @@ impl AstToIrGenerator {
         let blocks = ssa.blocks;
         let values = ssa.values;
         let pinned = ssa.pins;
+        // #591：值释放事实先于槽位分配——插入的 `Drop` 是普通 use，分配器与后端
+        // 看到同一份事实；插入同时重编跳转目标（展平绝对下标）。
+        let live = super::liveness::Liveness::analyze(&blocks, values.len());
+        let releases = super::release::plan_value_releases(&blocks, &values, &live);
+        let blocks = super::release::apply_value_releases(blocks, &releases);
         // 具名基址 = 本帧具名槽的上界：高水位与当前计数器取大（语句级回收
         // 可能把 next_temp 回滚到高水位之下，而任何具名分配都抬高两者之一）。
         let named_base = self.temp_high_water.max(self.next_temp);
@@ -457,10 +502,6 @@ impl AstToIrGenerator {
         )
         .map_err(budget_error)?;
 
-        // #591 阶段一：直线函数的值释放事实（`Drop(Value)`）。放在槽位分配之后：
-        // 插入只改块内指令序列，不扰动已算好的活跃区间与槽位。
-        let mut blocks = blocks;
-        self.emit_value_release_drops(&mut blocks, &values);
         Ok(FinalizedCodeBody {
             locals: self.take_cur_locals(allocation.frame_slots),
             values,
@@ -470,8 +511,21 @@ impl AstToIrGenerator {
     }
 }
 
-fn is_unknown_value_type(ty: &MonoType) -> bool {
+/// 值表 / 槽表里「显式未知」的唯一判据（与 [`UNKNOWN_VALUE_TYPE`] 同源）。
+///
+/// 跨文件复用点：`expr/closure.rs` 的局部 lambda 返回位推导——「不知道」只有
+/// 一种形态，不为推导另写一份字符串比较。
+pub(super) fn is_unknown_value_type(ty: &MonoType) -> bool {
     matches!(ty, MonoType::TypeRef(name) if name == UNKNOWN_VALUE_TYPE)
+}
+
+/// 可写进 IR 类型事实的**确定类型**判据：显式未知与未收敛推断变量都不算。
+///
+/// 形参 / 捕获值类型来自声明或 sema 事实，经此处过滤后落
+/// [`AstToIrGenerator::frame_slot_types`] / [`AstToIrGenerator::frame_upvalue_types`]——
+/// 「不知道」的唯一形态仍是显式未知，不写半成品类型。
+pub(super) fn is_concrete_value_type(ty: &MonoType) -> bool {
+    !is_unknown_value_type(ty) && !crate::frontend::core::types::substitute::contains_type_vars(ty)
 }
 
 fn string_type() -> MonoType {
@@ -587,6 +641,9 @@ struct SavedFrame {
     cur_values: Vec<ValueInfo>,
     cur_pins: Vec<(ValueId, usize)>,
     value_mode: bool,
+    /// 当前帧的形参槽 / upvalue 声明类型（#600）；随帧边界整体保存/恢复。
+    frame_slot_types: std::collections::HashMap<usize, MonoType>,
+    frame_upvalue_types: std::collections::HashMap<usize, MonoType>,
 }
 
 /// 嵌套函数体的寄存器帧 guard（WBS 7a.2）。
@@ -624,6 +681,8 @@ impl<'a> NestedBodyGuard<'a> {
             cur_values: std::mem::take(&mut gen.cur_values),
             cur_pins: std::mem::take(&mut gen.cur_pins),
             value_mode: gen.value_mode,
+            frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
+            frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
         };
         gen.cur_frame = gen.alloc_frame();
         gen.next_value = 0;
@@ -648,6 +707,8 @@ impl<'a> NestedBodyGuard<'a> {
             cur_values: std::mem::take(&mut gen.cur_values),
             cur_pins: std::mem::take(&mut gen.cur_pins),
             value_mode: gen.value_mode,
+            frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
+            frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
         };
         gen.cur_frame = gen.alloc_frame();
         gen.next_value = 0;
@@ -681,6 +742,8 @@ impl Drop for NestedBodyGuard<'_> {
         self.gen.cur_values = std::mem::take(&mut self.saved.cur_values);
         self.gen.cur_pins = std::mem::take(&mut self.saved.cur_pins);
         self.gen.value_mode = self.saved.value_mode;
+        self.gen.frame_slot_types = std::mem::take(&mut self.saved.frame_slot_types);
+        self.gen.frame_upvalue_types = std::mem::take(&mut self.saved.frame_upvalue_types);
         if let Some((next_temp, temp_high_water)) = self.saved.counters {
             self.gen.next_temp = next_temp;
             self.gen.temp_high_water = temp_high_water;

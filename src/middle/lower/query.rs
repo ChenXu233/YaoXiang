@@ -347,6 +347,22 @@ impl AstToIrGenerator {
         params: &[ast::Param],
         type_annotation: Option<&ast::Type>,
     ) -> Vec<MonoType> {
+        self.impl_param_declared_types(params, type_annotation)
+            .into_iter()
+            .map(|ty| ty.unwrap_or(MonoType::Int(64)))
+            .collect()
+    }
+
+    /// 实现头形参的**声明类型**（逐位）：作者标注 → 声明同类位 → `None`。
+    ///
+    /// `None` 是「声明没给类型」，与 `Int(64)` 占位是两件事：占位只为帧布局与
+    /// 形参个数服务（WBS 2.1.2），不能当作类型事实写进值表（#600）。本函数是
+    /// [`Self::impl_param_types`] 的单一来源。
+    pub(in crate::middle) fn impl_param_declared_types(
+        &self,
+        params: &[ast::Param],
+        type_annotation: Option<&ast::Type>,
+    ) -> Vec<Option<MonoType>> {
         let declared = self.declaration_runtime_param_slots(type_annotation, params.len());
         params
             .iter()
@@ -355,7 +371,6 @@ impl AstToIrGenerator {
                 p.ty.clone()
                     .or_else(|| declared.get(i).and_then(|d| d.ty.clone()))
                     .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
             })
             .collect()
     }
@@ -382,6 +397,51 @@ impl AstToIrGenerator {
             self.lookup_var_type(name).map(|p| &p.body),
             Some(MonoType::Fn { .. })
         )
+    }
+
+    /// sema 侧该名字的局部类型是否**已收敛**（不含推断变量）。
+    ///
+    /// 来源与 [`Self::expr_value_type`] 的 `Var` 臂同序：`local_var_types` →
+    /// `bindings`。未收敛的类型不进值表（显式未知）；局部 lambda 绑定的函数值
+    /// 类型另有 lowering 自己的物化事实（#599，`local_fn_value_types`）。
+    fn sema_local_type_is_concrete(
+        &self,
+        name: &str,
+    ) -> bool {
+        if let Some(ty) = self
+            .type_result
+            .as_ref()
+            .and_then(|tr| tr.local_var_types.get(name))
+        {
+            return !crate::frontend::core::types::substitute::contains_type_vars(ty);
+        }
+        self.lookup_var_type(name)
+            .map(|poly| !crate::frontend::core::types::substitute::contains_type_vars(&poly.body))
+            .unwrap_or(false)
+    }
+
+    /// 操作数在**当前帧**已定型的类型（#600：闭包 upvalue 的创建点定型用）。
+    ///
+    /// 只读 lowering 已有的事实：常量类型 / 当前值表类型 / 当前帧形参槽类型 /
+    /// 全局槽声明类型。未定型（显式未知 / 未收敛）返回 None——不猜。
+    pub(in crate::middle) fn operand_declared_type(
+        &self,
+        operand: &Operand,
+    ) -> Option<MonoType> {
+        let ty = match operand {
+            Operand::Const(constant) => constant.mono_type(),
+            Operand::Value(id) => self
+                .cur_values
+                .get(id.0 as usize)
+                .map(|info| info.ty.clone()),
+            Operand::Local(slot) => self.frame_slot_types.get(slot).cloned(),
+            Operand::Global(slot) => slot
+                .checked_sub(self.global_slot_base)
+                .and_then(|index| self.global_vars.get(index))
+                .map(|(_, ty, _)| ty.clone()),
+            Operand::Arg(_) => None,
+        }?;
+        super::scope::is_concrete_value_type(&ty).then_some(ty)
     }
 
     fn lookup_var_type(
@@ -420,6 +480,30 @@ impl AstToIrGenerator {
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
+                // sema 已收敛的局部类型是权威（原有行为）。
+                if let Some(mono_type) = self
+                    .type_result
+                    .as_ref()
+                    .and_then(|tr| tr.local_var_types.get(name))
+                {
+                    if !crate::frontend::core::types::substitute::contains_type_vars(mono_type) {
+                        return Some(mono_type.clone());
+                    }
+                }
+                // #600：闭包体 / curry 层的形参与 upvalue 类型由 lowering 的声明事实
+                // 给出（sema 的局部类型表按名键控，推断形参常停在类型变量上）。按
+                // 绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型。
+                if let Some(ty) = self.binding_declared_type(name) {
+                    return Some(ty);
+                }
+                // #599：局部 lambda 绑定物化后的函数值类型（sema 未收敛时取用；
+                // sema 一旦收敛即权威，本表让位）。
+                match self.local_fn_value_types.get(name) {
+                    Some(ty) if !self.sema_local_type_is_concrete(name) => {
+                        return Some(ty.clone());
+                    }
+                    _ => {}
+                }
                 if let Some(mono_type) = self
                     .type_result
                     .as_ref()
@@ -512,11 +596,12 @@ impl AstToIrGenerator {
                 let ast::Expr::Var(name, _) = func.as_ref() else {
                     return None;
                 };
-                if self.struct_definitions.contains_key(name) {
-                    return Some(MonoType::TypeRef(
-                        Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
-                            .expect("type name must be bare and non-empty"),
-                    ));
+                // 构造器结果类型同样是**写名 → 身份**：经同一入口取键后原样返回，
+                // 不再按写名自造平路径（多文件下平坦名与表的身份键不同源）。
+                if let Some(identity) = self.nominal_for_written(name) {
+                    if self.struct_definitions.contains_key(&identity) {
+                        return Some(MonoType::TypeRef(identity));
+                    }
                 }
                 match self.lookup_var_type(name).map(|poly| &poly.body) {
                     Some(MonoType::Fn { return_type, .. }) => Some((**return_type).clone()),
@@ -600,7 +685,7 @@ impl AstToIrGenerator {
 
         // 1a. 身份已知：按**身份**取该定义自己的字段序（a.T / b.T 同名不串味）
         if let Some(identity) = self.get_expr_struct_identity(expr) {
-            if let Some(fields) = self.struct_fields_by_identity(&identity) {
+            if let Some(fields) = self.struct_fields(&identity) {
                 if let Some(index) = Self::field_index_in(fields, field_name) {
                     return Some(index);
                 }
@@ -609,9 +694,11 @@ impl AstToIrGenerator {
 
         // 1b. 写名/裸名视图（构造器与 AST 写名只有裸名时的既有路径）
         if let Some(type_name) = self.get_expr_struct_type_name(expr) {
-            if let Some(fields) = self.struct_definitions.get(&type_name) {
-                if let Some(index) = Self::field_index_in(fields, field_name) {
-                    return Some(index);
+            if let Some(identity) = self.nominal_for_written(&type_name) {
+                if let Some(fields) = self.struct_definitions.get(&identity) {
+                    if let Some(index) = Self::field_index_in(fields, field_name) {
+                        return Some(index);
+                    }
                 }
             }
         }
@@ -664,15 +751,15 @@ impl AstToIrGenerator {
                         return Some(identity.clone());
                     }
                 }
+                // IR 侧追踪到的是**显示名**（字符串，与写名同域）：经同一入口取
+                // 身份（有正向条目 ⇒ 该身份；无 ⇒ 平坦名），不在这里自行 flat 绕过索引。
                 let type_name = self.local_var_types.get(name)?;
-                Nominal::flat(Self::strip_ref_prefix(type_name))
+                self.nominal_for_written(Self::strip_ref_prefix(type_name))
             }
-            // 构造调用：当前树没有「调用点结果类型」表，按**写名**反查身份
-            // （本单元本地键唯一；单文件平坦名回退平路径）。
+            // 构造调用：当前树没有「调用点结果类型」表，按**写名**经唯一边界
+            // 实现取身份（有正向条目 ⇒ 该身份；无条目 ⇒ 平坦名）。
             ast::Expr::Call { func, .. } => match func.as_ref() {
-                ast::Expr::Var(name, _) => self
-                    .identity_for_written(name)
-                    .or_else(|| Nominal::flat(name)),
+                ast::Expr::Var(name, _) => self.nominal_for_written(name),
                 _ => None,
             },
             _ => None,
@@ -703,7 +790,10 @@ impl AstToIrGenerator {
                 if let Some(type_name) = self.local_var_types.get(name) {
                     // #266: &mut 令牌穿透——"&mut Point" 取底层 "Point"
                     let base = Self::strip_ref_prefix(type_name);
-                    if self.struct_definitions.contains_key(base) {
+                    if self
+                        .nominal_for_written(base)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                    {
                         return Some(base.to_string());
                     }
                 }
@@ -712,7 +802,10 @@ impl AstToIrGenerator {
             ast::Expr::Call { func, .. } => {
                 // 构造器调用：Point(...) -> 类型名为 "Point"
                 if let ast::Expr::Var(name, _) = func.as_ref() {
-                    if self.struct_definitions.contains_key(name) {
+                    if self
+                        .nominal_for_written(name)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                    {
                         return Some(name.clone());
                     }
                 }
@@ -918,7 +1011,10 @@ impl AstToIrGenerator {
         // 构造器调用：Point(1.0, 2.0) → 类型名为 "Point"
         if let ast::Expr::Call { func, .. } = expr {
             if let ast::Expr::Var(name, _) = func.as_ref() {
-                if self.struct_definitions.contains_key(name) {
+                if self
+                    .nominal_for_written(name)
+                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                {
                     return name.clone();
                 }
             }
@@ -981,7 +1077,10 @@ impl AstToIrGenerator {
             //   单态化器把 `mk` 特化成 `mk(int64)` 并**剥掉未特化的 `mk`**，
             //   所以这里必须发**特化名**，否则运行期找不到 `mk`（E6006，D6.3）。
             if let Expr::Var(name, _) = inner.as_ref() {
-                if self.struct_definitions.contains_key(name) {
+                if self
+                    .nominal_for_written(name)
+                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                {
                     return Ok(Operand::Const(ConstValue::String(name.clone())));
                 }
                 if self.lookup_local(name).is_none() {
@@ -1164,7 +1263,10 @@ impl AstToIrGenerator {
                 ..
             } => match inner.as_ref() {
                 ast::Expr::Var(name, _) => {
-                    if self.struct_definitions.contains_key(name) {
+                    if self
+                        .nominal_for_written(name)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                    {
                         return true;
                     }
                     !inner_args.is_empty()

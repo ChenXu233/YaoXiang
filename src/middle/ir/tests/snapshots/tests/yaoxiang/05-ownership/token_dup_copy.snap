@@ -11,6 +11,7 @@ module
     Load %0 <- arg%0
     Load v2 <- %0
     LoadField v1 <- v2.0
+    Drop v2
     Ret v1
     Ret
   fn copy_use(Ref { mutable: false, inner: TypeRef("Point") }) -> Int(64)
@@ -29,6 +30,7 @@ module
     LoadField v1 <- v3.0
     Load v4 <- %0
     LoadField v2 <- v4.0
+    Drop v4
     Add v0 <- v1, v2
     Ret v0
     Drop %1

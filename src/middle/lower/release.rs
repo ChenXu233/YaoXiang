@@ -1,16 +1,23 @@
-//! #591 阶段一：**值**（SSA 临时值）的释放事实。
+//! #591：**值**（SSA 临时值）的释放事实（`Drop(Value)`）。
 //!
 //! 释放事实此前只覆盖具名变量（`ReleasePlan` 的值是变量名，`emit_release_drops`
-//! 只产 `Operand::Local`）。SSA 临时值——字符串拼接、容器构造、调用结果——没有
-//! 任何释放点，AOT 的 RC / 字符串所有权 / 容器资源语义因此被阻塞。
+//! 只产 `Operand::Local`）。本模块给 SSA 值发行 `Drop(Value)`，判据是 **CFG 活跃性**：
 //!
-//! 本模块给出**最小可证子集**：只处理**直线函数**（整个函数体只有一个基本块，
-//! 没有分支/回边/`Phi`）。在这类函数里「某个值的最后一次使用」是全局唯一的点，
-//! 释放它不会早于任何使用——把 `Drop(Value)` 插在该指令之后即可。
+//! - 释放点 = 值在本块内的**最后一次使用**之后；
+//! - 前提 = 该值**不活出本块**（`v ∉ live_out[b]`）——后继块还要读它就不能发；
+//! - `Phi` 的 `incoming` 是**前驱出口**的使用（`liveness` 已把它记进前驱的
+//!   `live_out`），因此只在汇合块里扫「块内使用」不会把前驱的值提前释放；
+//! - 回边/use-before-def（`Liveness::wrapped`）整值不发：线性「最后使用」不是
+//!   全路径的最后使用，提前释放属 D 类静默错值；
+//! - 终结指令之后无法插入：`Ret` 的值随返回逸出，`JmpIf` 的条件不可能是待释放的
+//!   堆值（Bool 原语），anchor 是终结指令时直接跳过。
 //!
-//! 多块函数（含 `if`/循环/`match`/`spawn`）**一律不发**：那些形态需要 CFG 上的
-//! 活跃性判据（回边上的使用、`Phi` 的 incoming 前驱使用），提前释放属 D 类
-//! 静默错值。先把直线子集做对，CFG 另作增量（#591 的验收要求）。
+//! 保守边界（本批明确不发，宁漏不错）：
+//!
+//! - 无使用者的值（dead def）；
+//! - 只作为某 `Phi` incoming 的值（前驱出口使用、后继块没有 use 点，安全落点需要
+//!   边分裂，另立）；
+//! - `wrapped`（回边上跨迭代的值）。
 //!
 //! 语义面：`DROP` 在解释器里是 NOP（`backends/interpreter/.../ops/control.rs`），
 //! 故本事实对 VM 语料零影响；它服务的是 AOT 侧的所有权/RC 与槽位复用。
@@ -20,76 +27,158 @@
 //! 因此前置条件是后端拷贝语义（`Load`/`Move`/`Store`）让每个持有者各持一份引用，
 //! 否则释放点必须由后端自己再收紧——这条前提写在这里，不埋在实现里。
 
+use std::collections::BTreeMap;
+
 use crate::frontend::core::types::trait_data::TraitTable;
 use crate::frontend::core::types::MonoType;
-use crate::middle::ir::ir::{BasicBlock, Instruction, Operand, ValueId, ValueInfo};
-use crate::middle::lower::AstToIrGenerator;
+use crate::middle::ir::ir::{
+    partition_blocks, BasicBlock, Instruction, Operand, ValueId, ValueInfo,
+};
+use crate::middle::lower::liveness::Liveness;
+use crate::util::span::Span;
 
-impl AstToIrGenerator {
-    /// 直线函数内的值释放事实：对每个「最后一次使用落在本块」的值，在使用点之后
-    /// 插一条 `Drop(Value)`。
-    ///
-    /// 只在 `blocks.len() == 1` 时生效（见模块文档）。插入位置是**使用点之后**：
-    /// regalloc 的槽位复用从该值的下一个区间才开始，Drop 读到的仍是该值。
-    pub(in crate::middle) fn emit_value_release_drops(
-        &mut self,
-        blocks: &mut [BasicBlock],
-        values: &[ValueInfo],
-    ) {
-        if blocks.len() != 1 {
-            return;
-        }
-        let span = self.cur_span;
-        let block = &mut blocks[0];
+/// 一条释放事实：`block`（`blocks` 下标）的旧块内下标 `after` 之后插一条
+/// `Drop(value)`。`after` 指向释放点锚定的那条指令（同一落点的多个值共享 span）。
+#[derive(Debug, Clone, Copy)]
+pub(in crate::middle) struct ValueRelease {
+    pub block: usize,
+    pub after: usize,
+    pub value: ValueId,
+    pub span: Span,
+}
 
-        // 1. 每个值的最后一次使用下标（单块函数即全函数的使用点）
-        let mut last_use: Vec<Option<usize>> = vec![None; values.len()];
-        for (idx, instr) in block.instructions.iter().enumerate() {
-            for op in instr.use_operands() {
-                if let Operand::Value(id) = op {
-                    if let Some(slot) = last_use.get_mut(id.0 as usize) {
-                        *slot = Some(idx);
-                    }
-                }
-            }
-        }
-
-        // 2. 逐值判定：类型需释放 + 最后一次使用不是 `Ret`（返回值随返回逸出）
-        let mut drops_at: Vec<(usize, Vec<ValueId>)> = Vec::new();
-        for (vid, slot) in last_use.iter().enumerate() {
-            let Some(idx) = *slot else { continue };
-            if matches!(block.instructions[idx], Instruction::Ret { .. }) {
-                continue;
-            }
-            let Some(info) = values.get(vid) else {
+/// 规划整个函数的值释放点（纯事实，不改 IR）。
+///
+/// 返回顺序 = 块下标升序、块内 `ValueId` 升序（`BTreeMap` 迭代序），确定性由本
+/// 顺序与 `apply` 的同一落点排序共同保证。
+pub(in crate::middle) fn plan_value_releases(
+    blocks: &[BasicBlock],
+    values: &[ValueInfo],
+    live: &Liveness,
+) -> Vec<ValueRelease> {
+    let mut releases: Vec<ValueRelease> = Vec::new();
+    for (index, block) in blocks.iter().enumerate() {
+        for (&value, &after) in &live.last_use_in_block[index] {
+            let Some(info) = values.get(value as usize) else {
                 continue;
             };
             if !needs_release(&info.ty) {
                 continue;
             }
-            match drops_at.last_mut() {
-                Some((last_idx, ids)) if *last_idx == idx => ids.push(ValueId(vid as u32)),
-                _ => drops_at.push((idx, vec![ValueId(vid as u32)])),
+            if live.def_site[value as usize].is_none() {
+                continue;
             }
+            if live.live_out[index].contains(&value) {
+                continue;
+            }
+            if live.wrapped.contains(&value) {
+                continue;
+            }
+            let anchor = &block.instructions[after];
+            if matches!(
+                anchor,
+                Instruction::Ret { .. }
+                    | Instruction::Jmp { .. }
+                    | Instruction::JmpIf { .. }
+                    | Instruction::JmpIfNot { .. }
+            ) {
+                continue;
+            }
+            releases.push(ValueRelease {
+                block: index,
+                after,
+                value: ValueId(value),
+                span: anchor.span(),
+            });
         }
+    }
+    releases
+}
 
-        // 3. 按使用点下标升序排，再从后往前插，下标不漂移；
-        //    不能省略排序：drops_at 是按 ValueId 顺序构建的，last-use 下标不保证单调，
-        //    直接 rev 会让先插入的 Drop 顶到后定义的值之前（use-before-def）。
-        drops_at.sort_unstable_by_key(|(idx, _)| *idx);
-        for (idx, mut ids) in drops_at.into_iter().rev() {
-            ids.sort_unstable_by_key(|id| id.0);
-            for id in ids.into_iter().rev() {
-                block.instructions.insert(
-                    idx + 1,
-                    Instruction::Drop {
+/// 把释放事实插进 IR：按块内下标从后往前插，并重编跳转目标。
+///
+/// 插入只改块内指令序列，不移动块边界；但 `Jmp`/`JmpIf`/`JmpIfNot` 的 `target` 是
+/// 函数内展平**绝对下标**（`partition_blocks` 的坐标契约），所以插入后必须按
+/// 旧→新映射重写。重建后走 `partition_blocks`（块构造的唯一入口），并断言块边界
+/// 与出边不变——target 错位会在这里被测试抓住（`verify` 只查目标在范围内）。
+pub(in crate::middle) fn apply_value_releases(
+    blocks: Vec<BasicBlock>,
+    releases: &[ValueRelease],
+) -> Vec<BasicBlock> {
+    if releases.is_empty() {
+        return blocks;
+    }
+
+    // 插入点：(块下标, 旧块内下标) → (同一落点的值, span)
+    let mut at: BTreeMap<(usize, usize), (Vec<ValueId>, Span)> = BTreeMap::new();
+    for release in releases {
+        let entry = at
+            .entry((release.block, release.after))
+            .or_insert_with(|| (Vec::new(), release.span));
+        entry.0.push(release.value);
+    }
+    for (ids, _) in at.values_mut() {
+        ids.sort_unstable_by_key(|id| id.0);
+        ids.dedup();
+    }
+
+    let old_successors: Vec<Vec<usize>> = blocks
+        .iter()
+        .map(|block| block.successors.clone())
+        .collect();
+    let old_count = blocks.len();
+    let old_total: usize = blocks.iter().map(|block| block.instructions.len()).sum();
+
+    // 旧展平下标 → 新展平下标（插入只改块内序列，不移动块边界）
+    let mut old_to_new: Vec<usize> = vec![0; old_total];
+    let mut flat: Vec<Instruction> = Vec::with_capacity(old_total + releases.len());
+    let mut old_cursor = 0usize;
+    for (block_index, block) in blocks.into_iter().enumerate() {
+        for (offset, instruction) in block.instructions.into_iter().enumerate() {
+            old_to_new[old_cursor] = flat.len();
+            old_cursor += 1;
+            flat.push(instruction);
+            if let Some((ids, span)) = at.get(&(block_index, offset)) {
+                for &id in ids {
+                    flat.push(Instruction::Drop {
                         src: Operand::Value(id),
-                        span,
-                    },
-                );
+                        span: *span,
+                    });
+                }
             }
         }
     }
+
+    // 重写跳转目标：插入点之前的指令下标不变，之后的整体后移
+    for instruction in &mut flat {
+        let target = match instruction {
+            Instruction::Jmp { target, .. }
+            | Instruction::JmpIf { target, .. }
+            | Instruction::JmpIfNot { target, .. } => target,
+            _ => continue,
+        };
+        if *target < old_to_new.len() {
+            *target = old_to_new[*target];
+        }
+    }
+
+    let blocks = partition_blocks(flat);
+    debug_assert_eq!(
+        blocks.len(),
+        old_count,
+        "插入 Drop 不得改变块边界（块数 {} → {}）",
+        old_count,
+        blocks.len()
+    );
+    for (index, successors) in old_successors.iter().enumerate() {
+        if let Some(block) = blocks.get(index) {
+            debug_assert_eq!(
+                &block.successors, successors,
+                "插入 Drop 不得改变块 {index} 的出边"
+            );
+        }
+    }
+    blocks
 }
 
 /// 该类型的值是否需要释放（拥有堆资源）。
@@ -97,7 +186,7 @@ impl AstToIrGenerator {
 /// 判据取**编译器已认定的原语值类型**（`TraitData::is_primitive_value_type`：
 /// Int/Float/Bool/Char 由编译器复制），再排除无资源的位：`Void`/`Never`/字面量/
 /// 元类型/推断变量、借用形态 `Ref`、以及显式未知 `TypeRef("?")`（不猜）。
-fn needs_release(ty: &MonoType) -> bool {
+pub(in crate::middle) fn needs_release(ty: &MonoType) -> bool {
     match ty {
         MonoType::Void
         | MonoType::Never

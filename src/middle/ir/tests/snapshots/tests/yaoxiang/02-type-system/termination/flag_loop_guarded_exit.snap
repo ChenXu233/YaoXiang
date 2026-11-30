@@ -49,11 +49,13 @@ module
     Eq v10 <- v11, v12
     Load v13 <- string("标志已清零")
     Call v9 <- string("std.assert.assert") [v10, v13] (def=d0)
+    Drop v13
     Load v16 <- %1
     Load v17 <- int(0)
     Eq v15 <- v16, v17
     Load v18 <- string("i 归零：i == 0")
     Call v14 <- string("std.assert.assert") [v15, v18] (def=d0)
+    Drop v18
     Drop %0
     Drop %1
     Ret v14

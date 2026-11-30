@@ -20,8 +20,12 @@ module
     Load v3 <- %0
     Load v4 <- %1
     CallDyn v2 <- v4 [v3]
+    Drop v3
+    Drop v4
     Load v5 <- %1
     CallDyn v1 <- v5 [v2]
+    Drop v2
+    Drop v5
     Ret v1
     Ret
   fn identity(TypeRef("T")) -> TypeRef("T")

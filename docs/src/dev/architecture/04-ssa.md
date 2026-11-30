@@ -173,7 +173,7 @@ if let Some(vars) = self.release_plan.get(&stmt.span) {
 
 `7420` / `7493` 同款形态（`if let Some(mangled) = self.overload_resolutions.get(span)`），后果是重载决议回退到默认绑定。
 
-**处置（4.5 落地）**：两条键均改为 `PlanId` 结构身份，消费**命中即记账**（读与记账同一次调用），差集非空在唯一结算点报 **E 级 `W1090`**——「查不到」不再是静默。落地形态与判据见 [02](02-stage-contract.md) §2 修订注记（4.5）；本行号（`1942` / `7420` / `7493`）保留为审计时点证据，不作为现状指针。
+**处置（4.5 落地）**：两条键均改为 `PlanId` 结构身份，消费**命中即记账**（读与记账同一次调用），差集非空在唯一结算点报 **E 级 `W1090`**——「查不到」不再是静默。落地形态与判据见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」；本行号（`1942` / `7420` / `7493`）保留为审计时点证据，不作为现状指针。
 
 > **`method_def_ordinals` 不是 span 键控（**7c.3 已消除**）。** 它原为 `HashMap<String, usize>`，按 `base_name` 的定义遍历序分配 `#N` 后缀。它的风险是**另一种**：定义序依赖——若生成顺序与 typecheck 注册序不一致，同一函数名会解析到不同目标。落地形态见「span 键控的额外机制」的机制三：定义名由 typecheck 按声明身份一次性产出，lowering 只读消费。
 
@@ -342,9 +342,26 @@ pub struct ValueInfo {
 | `graph-alloc` 系列 | **不采用。** 同上，且 API 更不稳定 |
 | **自研线性扫描（Chaitin-Briggs 简化）** | **采用（7b.4 已落地）。** YaoXiang 实际需要的是：按活跃区间把每个 `ValueId` 映射到一个不冲突的 `u8` 栈槽（`OperandResolver` 已有 `u8` 契约与 E3014 上限）。实现 `src/middle/lower/regalloc.rs`：块级 `successors` 后向数据流、闭区间、Phi 前驱出口、pinned 固定槽；`frame_slots = named_base + max_live`，越界返回 `Budget` 由 `finalize_code_body` 报 E3014（带声明 span） |
 
-**落地实测（7b.4）**：两条原越界语料（354 / 323 单调槽）分配后帧槽 **15 / 24**（值 344 / 304），其余语料 403/403 行为等价；E3014 自此只表示「分配后帧槽 >255」。回边兜底的计数器当前未外露（`wrap_count` 计算后丢弃），`Phi` 生产批须先暴露/复测（与 `defining_block` 同列前置）。**溢出处理**：`u8`/255 仍由预算闸当错误处理——本文不解决「大函数寄存器不够」（那是 `compile_pattern` 递归深度的下游后果）。
+**落地实测（7b.4）**：两条原越界语料（354 / 323 单调槽）分配后帧槽 **15 / 24**（值 344 / 304），其余语料 403/403 行为等价；E3014 自此只表示「分配后帧槽 >255」。块级布局与活跃性事实已抽到 `src/middle/lower/liveness.rs`（值槽分配与值释放事实共用），回边形态以 `wrapped` 集合外露。`Phi` 生产批仍须先复测 `defining_block`（与回边形态同列前置）。**溢出处理**：`u8`/255 仍由预算闸当错误处理——本文不解决「大函数寄存器不够」（那是 `compile_pattern` 递归深度的下游后果）。
 
 `Cargo.toml:37-39` 的 dev-dependencies 仅 `criterion` / `proptest`；`[dependencies]` 中无 regalloc / petgraph / graphlib——引入任一 crate 都是新增依赖面。
+
+### 值释放事实（#591）
+
+**事实口径**：`Instruction::Drop { src: Operand::Value(v) }` 表示「此后 IR 不再读取该值」，不是「对象此刻被销毁」。AOT 按自己的所有权模型消费它（RC 记为少一个持有者；标量路径仍是 NOP）；解释器的 `DROP` 是 no-op（`src/backends/interpreter/executor/ops/control.rs`），故该事实对 VM 语料零影响。
+
+**释放点判据**（`src/middle/lower/release.rs` 的 `plan_value_releases`，在槽位分配**之前**发行）：
+
+- 值在本块内的最后一次使用之后；
+- 且该值**不活出本块**（`v ∉ live_out[b]`）——`Phi` 的 `incoming` 记在前驱的 `live_out`，故不会被当成汇合块内的使用；
+- `Ret` 的值随返回逸出、终结指令之后无法插入，anchor 是终结指令时不发；
+- 回边/use-before-def（`Liveness::wrapped`）整值不发——线性「最后使用」不是全路径最后使用，提前释放属 D 类静默错值。
+
+**明确不发的保守边界**：无使用者的值（dead def）；只作某 `Phi` incoming 的值（前驱出口使用、后继块没有 use 点，安全落点需要边分裂）；`wrapped`。
+
+**插入次序**：`Liveness::analyze` → `plan_value_releases` → `apply_value_releases`（插入 `Drop`、按旧→新展平下标重编 `Jmp`/`JmpIf`/`JmpIfNot` 的绝对目标、走 `partition_blocks` 重建块）→ `allocate_value_slots`。插入先于分配的理由：`Drop` 是普通 use（`use_operands` 含 `src`），活跃区间与后端看到同一份事实。插入后必须重编跳转目标，因为 target 是函数内展平**绝对下标**（`partition_blocks` 的坐标契约）。
+
+**落地实测（#591 阶段二）**：232 份快照的 `Drop vN` 1802 → 2737（其中多块函数 899 条 / 67 个函数）；`locals_total` 零变化（帧槽不增）；语料差分 412/412 空。
 
 ### `generate_call_expr_ir` 的拆分（7d.1 已落地）
 
@@ -372,6 +389,58 @@ generate_call_expr_ir（call.rs:479-568，函数体 78 行，只做分派）
 **7d.2 的「补 0」断言化**：原 `unwrap_or_else` 补 `Load 0` 的三处同形分支改为返回既有 `E3005`（`ErrorCodeDefinition::ir_internal_error`），载体是 `CallArgs::require_complete_slots`（不是草图的 `fill_missing`）；**唯一保留**空构造 `Pair(Int)()` 的字段零值——那是 SPEC §4.3 的合法零初始化，语料 `generic_constructor.yx` 断言 `z.first == 0`。
 
 **判据**：纯搬移部分 C1 快照 zero-diff + 语料 412 条逐字节相同；断言化部分 C4（新增 4 条直驱用例，旧实现红、新实现绿）。
+
+### 局部 lambda 绑定的函数值化（#599 已落地）
+
+`f = (x: Int) => x + 1` 是**函数值绑定**：名字的静态类型是 `Fn{形参, 返回位}`，调用点按函数值间接调用。落地形态（`src/middle/lower/stmt.rs` 的 Assign 臂与 `src/middle/lower/expr/closure.rs`）：
+
+- lambda 体照旧提升成具名函数，递归与静态调用形态不变；
+- 提升函数的返回位取**函数体的尾值类型**（RFC-010a 规则①：函数体的值 = 尾表达式）。未注解 lambda 此前一律记 `Void`，与体尾 `Int` 的 `Ret` 矛盾；尾值取不到一致且确定的类型时保持 `Void`，不猜；
+- 绑定点发 `MakeClosure` 写进该绑定的局部槽，并把 `Fn{形参, 返回位}` 登记进 `local_fn_value_types`（`src/middle/lower/mod.rs`）；
+- `expr_value_type` 的 `Var` 臂在 sema 局部类型未收敛时取这份事实，`CallDyn` 的被调值因此是具体函数值类型——AOT 逐项核对形参与返回位，值表不写未收敛类型；
+- 调用点由按名 `Call` 落到 `CallDyn`（`is_static_fn_name` 见局部绑定即判值）。
+
+**边界**：带 `Fn` 注解的局部 lambda 绑定保持静态 `Call`（返回位由注解给出）。部分实现头（`f: (a: Int, b: String, c: Bool) -> Int = (a, c) => a`）的调用实参位与提升函数的形参位不同，静态 `Call` 忽略多余位，改成函数值会改变调用契约，不在本条判据内。
+
+**判据**：`src/middle/ir/tests/local_lambda_value.rs` 直驱核对提升函数的返回位、`MakeClosure` 的落点与 `CallDyn` 两端类型（直接调用 / 作实参 / 嵌套调用 / lambda 体内再绑定）；语料快照 `tests/yaoxiang/01-syntax/functions/lambdas.yx` 同提交再生，VM 两个执行模式的同一份源码在 `src/middle/lower/expr/tests/closure.rs` 断言成功。
+
+### 返回闭包的闭包体类型补齐（#600 已落地）
+
+`make: () -> ((Int) -> Int) = () => (x) => x + 1` 的返回闭包此前有两个类型缺口：闭包体
+（`closure_0`）最后一个表达式的值类型是显式未知（`TypeRef("?")`），以及 curry 包装层
+（`make: () -> (Int) -> Int = { (x) => x + 1 }`）里 `MakeClosure` 的 dst 同样未知。AOT 在
+「闭包体值类型显式未知」与「不支持类型」两处带位置拒绝，`make()(2)` 因此无法生成可用 IR。
+根因是 sema 的 `local_var_types` 按**名字**键控，且推断形参常停在类型变量上；lowering
+自己知道形参的声明类型（注解 / 返回位内层 Fn / sema 的 lambda 结果类型），却没有把它用于
+体里的 `Var` 读取。
+
+落地形态（`src/middle/lower/scope.rs`、`expr/closure.rs`、`stmt.rs`、`curry.rs`）：
+
+- **帧内形参槽类型**（`frame_slot_types`，槽号 → `MonoType`）：六个函数体形态的形参在
+  `register_local` 之后登记声明类型；只有**真实来源**（作者标注 / 声明同类位 / sema 的
+  lambda 结果类型）才登记，`Int(64)` 占位只服务帧布局，不写值表。帧边界随
+  `NestedBodyGuard` 整体保存/恢复。
+- **upvalue 捕获值类型**（`frame_upvalue_types`，upvalue 序号 → `MonoType`）：闭包创建点
+  的环境操作数（值表类型 / 外层帧形参槽类型 / 常量 / 全局槽声明类型）在 `MakeClosure`
+  之前定型，体里的 `LoadUpvalue` 由此有类型事实；未定型的捕获保持显式未知。
+- **`expr_value_type` 的 `Var` 臂**：sema 已收敛即权威；否则按**绑定位置**（槽号 /
+  upvalue 序号）回查本帧的类型账——同名遮蔽不会串型；再退到 #599 的局部函数值表与
+  sema 的未收敛类型。取不到就落显式未知，不猜。
+- **curry 包装层返回值**：`MakeClosure` 的 dst 类型 = 下一层的签名。形参表由
+  `curry_layer_param_types`（与下一层 FunctionIR 的 `params` 同一份推导）给出，返回位由
+  `MonoType::from(layer.return_type)` 给出，因此值表类型与下一层真实签名逐项一致，
+  `CallDyn` 的被调值可核对。
+
+**边界**：捕获外部值的闭包在 AOT 侧仍属阶段 2 的拒绝面（环境指针），本条只补 IR 类型
+事实；闭包体内**调用的结果类型**仍归 sema 的调用点事实（#593 面）；既无注解也无声明
+来源的形参（如未注解局部 lambda 的自由形参）仍落显式未知，不把占位当类型。
+
+**判据**：`src/middle/ir/tests/returned_closure_body.rs` 直驱核对闭包体尾 `Ret` 的值类型、
+`MakeClosure` dst 的函数值类型与 `CallDyn` 两端类型（括号返回 / curry 链 / 两层返回 /
+捕获函数形参）；`src/middle/lower/expr/tests/closure.rs` 断言四种形态在 Embedded 与
+Standard 两个执行模式下行为一致；快照漂移（`paren_return_fn`、`curry_value_fix`、
+`closure*`、`generics/*` 与 `imports` 等 15 个）同提交再生并人工逐条核对：只把显式未知
+补成已有来源的类型，没有改写任何指令。
 
 ### `synth.rs` 边界：把隐式回调变成显式的合成 AST 边界
 
@@ -427,7 +496,7 @@ self.release_plan_total = type_result.release_plan.drops.len();
 
 **为什么这能工作**：`drop()` 指令对非 `ref` 局部是运行时可观察的（析构副作用），但**"该 drop 的没 drop"在 YaoXiang 当前值语义 + Arc/Rc 模型下未必立刻崩溃**——这正是它静默的原因。计数把"静默"变成"可检测"。
 
-**机制二：Span 键改为 `DefId` 或显式计划 ID（**2026-10-13 已落地**：RFC-039 D20 / WBS 4.5 按本机制实现为 `PlanId(u32)` 结构身份键 + 消费必达结算，落地形态见 [02](02-stage-contract.md) §2 修订注记）。**
+**机制二：Span 键改为 `DefId` 或显式计划 ID（**2026-10-13 已落地**：RFC-039 D20 / WBS 4.5 按本机制实现为 `PlanId(u32)` 结构身份键 + 消费必达结算，落地形态见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」）。**
 根本修法是**不要用 Span 当键**。`Span` 是源码位置，会因宏展开、`include`、多文件合并而漂移。`FunctionIR` 已有 `def: Option<DefId>` 字段（`ir.rs:677`），说明 DefId 在 IR 层可用。**设计判断**：为 `ReleasePlan` 与 `overload_resolutions` 引入 `PlanId(u32)`，由 ownership / overload 决议在产出时分配，IR 消费时按 `PlanId` 匹配。**这属于 02 的义务账本（`Obligations`）范畴，应与 [02](02-stage-contract.md) 一并实施，不放在本文。**
 
 **机制三：`method_def_ordinals` 的定义序依赖（独立小项，**2026-11-25 已落地**）。**
@@ -541,8 +610,10 @@ self.release_plan_total = type_result.release_plan.drops.len();
 | 34 | `src/middle/core/bytecode.rs` | `558` / `649` / `943-2350` | **方案 A 下不变** |
 | 35 | `src/middle/core/bytecode.rs` | `2312` | `upvalue_count: 0` 修正 |
 | 36 | `src/backends/interpreter/executor/**` | — | **方案 A 下零改动** |
-| 37 | `src/middle/lower/regalloc.rs` | **新建** | 线性扫描分配器（**7b.4 已落地**：271 行；`allocate_value_slots(blocks, values, named_base, pinned, limit)`，返回 `value_slots` 与 `frame_slots = named_base + max_live`；越界返回 `Budget` 由 `finalize_code_body` 报 E3014） |
+| 37 | `src/middle/lower/regalloc.rs` | **新建** | 线性扫描分配器（**7b.4 已落地**；`allocate_value_slots(blocks, values, named_base, pinned, limit)` 只做区间与槽位，活跃性事实取自 `liveness.rs`；返回 `value_slots` 与 `frame_slots = named_base + max_live`；越界返回 `Budget` 由 `finalize_code_body` 报 E3014） |
 | 38 | `scripts/ci/check-synth-boundary.py` | **取消** | 边界哨兵脚本经用户 2026-11-24 裁决丁取消，不新建 |
+| 39 | `src/middle/lower/liveness.rs` | **新建** | 块级布局与后向活跃性事实（`live_in`/`live_out`、定义/使用点、块内最后使用、`wrapped`）的唯一实现；值槽分配与值释放事实共用 |
+| 40 | `src/middle/lower/release.rs` | **新建** | 值释放事实（#591）：CFG 活跃性判据、插入与跳转目标重编；阶段一为直线子集，阶段二扩到 CFG |
 
 ### 向后兼容性：`.42` 格式的版本号
 
@@ -696,7 +767,7 @@ self.release_plan_total = type_result.release_plan.drops.len();
 - `src/middle/core/ir_gen.rs:7395` / `7724` / `7835-7848` / `8000` — 三处语义重排与克隆
 - `src/middle/core/ir_gen.rs:7838-7846` — 「补 0」静默兜底
 
-**缺陷类 3（span 键控）** —— 下列为**审计时点**的取证指针（4.5 键迁移后：`release_plan` / `overload_resolutions` 两键已 `PlanId` 化，现状指针见 [02](02-stage-contract.md) §2 修订注记；`method_def_ordinals` 已由 7c.3 按机制三消除）
+**缺陷类 3（span 键控）** —— 下列为**审计时点**的取证指针（4.5 键迁移后：`release_plan` / `overload_resolutions` 两键已 `PlanId` 化，现状指针见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」；`method_def_ordinals` 已由 7c.3 按机制三消除）
 
 - `src/middle/core/ir_gen.rs:191` / `222` / `224` — 三个跨层字段的声明
 - `src/middle/core/ir_gen.rs:341` / `1942` — `release_plan` 的写入与消费

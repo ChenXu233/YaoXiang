@@ -49,7 +49,7 @@
 
 更危险的是：这一类错误在"规范化快照"下**也可能测不出来**——如果快照工具把临时寄存器号 normalize 掉（这是常规做法），那么"第 3 个实参本该用第 5 个寄存器"这类错误在快照里是**完全相同**的。
 
-**缺陷类 3（已消除）：span 键控的跨层契约静默失效。** `ReleasePlan` 曾以 `Span` 为键（`layers/ownership.rs:31` 产出），经 `checker.rs:1440` 传递，最终由 `ir_gen` 的 `self.release_plan.get(&stmt.span)` 匹配并发射 `Instruction::Drop`；两侧 span 计算方式任何一处不一致 → **Drop 指令静默消失，无任何错误**。`overload_resolutions` 同属这一形态。**2026-10-13（RFC-039 D20 / WBS 4.5）**：两条契约均改为 `PlanId` **结构身份键**（消费唯一入口 `ReleasePlan::consume` / `OverloadResolutions::get`，读与记账同一次调用；差集非空即 E 级 `W1090`），本类缺陷归零——落地形态与判据见 [02](02-stage-contract.md) §2 修订注记。
+**缺陷类 3（已消除）：span 键控的跨层契约静默失效。** `ReleasePlan` 曾以 `Span` 为键（`layers/ownership.rs:31` 产出），经 `checker.rs:1440` 传递，最终由 `ir_gen` 的 `self.release_plan.get(&stmt.span)` 匹配并发射 `Instruction::Drop`；两侧 span 计算方式任何一处不一致 → **Drop 指令静默消失，无任何错误**。`overload_resolutions` 同属这一形态。**2026-10-13（RFC-039 D20 / WBS 4.5）**：两条契约均改为 `PlanId` **结构身份键**（消费唯一入口 `ReleasePlan::consume` / `OverloadResolutions::get`，读与记账同一次调用；差集非空即 E 级 `W1090`），本类缺陷归零——落地形态与判据见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」。
 
 > **`method_def_ordinals` 不是 span 键控**：它是 `HashMap<String, usize>`（`ir_gen.rs:224`，key 为无模块限定的 `"Type.method"`）——其风险性质不同（定义序/重名失配而非 span 失配），且 SSA 化不解决它（处置见 [04](04-ssa.md) 机制三）。因此 span 键控契约是 **2 个**（`ReleasePlan` / `overload_resolutions`）。### 现有测试资产
 

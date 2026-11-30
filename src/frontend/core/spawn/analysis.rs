@@ -205,6 +205,33 @@ pub fn analyze_spawn_for(
 
 // 读写集分析（核心）
 
+/// 读写集收集期的局部上下文：累积三组输出集，并携带类型查询环境。
+///
+/// 仅服务本文件的 `collect_*` 递归遍历器（签名 = 上下文 + 节点）；
+/// `analyze_reads_writes` / `analyze_block_reads_writes` 负责构建与拆包。
+struct SpawnCollectCtx<'a> {
+    reads: HashSet<String>,
+    writes: HashSet<String>,
+    resource_vars: HashSet<String>,
+    trait_table: &'a TraitTable,
+    local_var_types: &'a HashMap<String, MonoType>,
+}
+
+impl<'a> SpawnCollectCtx<'a> {
+    fn new(
+        trait_table: &'a TraitTable,
+        local_var_types: &'a HashMap<String, MonoType>,
+    ) -> Self {
+        Self {
+            reads: HashSet::new(),
+            writes: HashSet::new(),
+            resource_vars: HashSet::new(),
+            trait_table,
+            local_var_types,
+        }
+    }
+}
+
 /// 分析表达式的变量读写集和 Resource 变量集
 ///
 /// 返回 (reads, writes, resource_vars)：
@@ -216,18 +243,9 @@ pub fn analyze_reads_writes(
     trait_table: &TraitTable,
     local_var_types: &HashMap<String, MonoType>,
 ) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
-    let mut reads = HashSet::new();
-    let mut writes = HashSet::new();
-    let mut resource_vars = HashSet::new();
-    collect_reads_writes(
-        expr,
-        &mut reads,
-        &mut writes,
-        &mut resource_vars,
-        trait_table,
-        local_var_types,
-    );
-    (reads, writes, resource_vars)
+    let mut ctx = SpawnCollectCtx::new(trait_table, local_var_types);
+    collect_reads_writes(expr, &mut ctx);
+    (ctx.reads, ctx.writes, ctx.resource_vars)
 }
 
 /// 分析 Block 的变量读写集和 Resource 变量集
@@ -236,18 +254,9 @@ fn analyze_block_reads_writes(
     trait_table: &TraitTable,
     local_var_types: &HashMap<String, MonoType>,
 ) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
-    let mut reads = HashSet::new();
-    let mut writes = HashSet::new();
-    let mut resource_vars = HashSet::new();
-    collect_from_block(
-        block,
-        &mut reads,
-        &mut writes,
-        &mut resource_vars,
-        trait_table,
-        local_var_types,
-    );
-    (reads, writes, resource_vars)
+    let mut ctx = SpawnCollectCtx::new(trait_table, local_var_types);
+    collect_from_block(block, &mut ctx);
+    (ctx.reads, ctx.writes, ctx.resource_vars)
 }
 
 /// 检查变量类型是否实现了 Resource trait
@@ -267,96 +276,39 @@ fn is_resource_type(
 /// 从 Block 中收集读写集
 fn collect_from_block(
     block: &Block,
-    reads: &mut HashSet<String>,
-    writes: &mut HashSet<String>,
-    resource_vars: &mut HashSet<String>,
-    trait_table: &TraitTable,
-    local_var_types: &HashMap<String, MonoType>,
+    ctx: &mut SpawnCollectCtx<'_>,
 ) {
     for stmt in &block.stmts {
-        collect_from_stmt(
-            stmt,
-            reads,
-            writes,
-            resource_vars,
-            trait_table,
-            local_var_types,
-        );
+        collect_from_stmt(stmt, ctx);
     }
 }
 
 /// 从 Stmt 中收集读写集
 fn collect_from_stmt(
     stmt: &Stmt,
-    reads: &mut HashSet<String>,
-    writes: &mut HashSet<String>,
-    resource_vars: &mut HashSet<String>,
-    trait_table: &TraitTable,
-    local_var_types: &HashMap<String, MonoType>,
+    ctx: &mut SpawnCollectCtx<'_>,
 ) {
     match &stmt.kind {
         StmtKind::Expr(expr) => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
         StmtKind::Assign { value, .. } => {
             if let Some(init) = value {
-                collect_reads_writes(
-                    init,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(init, ctx);
                 if let Expr::Lambda { body, .. } = init.as_ref() {
                     for s in &body.stmts {
-                        collect_from_stmt(
-                            s,
-                            reads,
-                            writes,
-                            resource_vars,
-                            trait_table,
-                            local_var_types,
-                        );
+                        collect_from_stmt(s, ctx);
                     }
                 } else if let Expr::Block(block) = init.as_ref() {
                     for s in &block.stmts {
-                        collect_from_stmt(
-                            s,
-                            reads,
-                            writes,
-                            resource_vars,
-                            trait_table,
-                            local_var_types,
-                        );
+                        collect_from_stmt(s, ctx);
                     }
                 }
             }
         }
         StmtKind::For { iterable, body, .. } => {
-            collect_reads_writes(
-                iterable,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(iterable, ctx);
+            collect_from_block(body, ctx);
         }
         StmtKind::If {
             condition,
@@ -365,73 +317,24 @@ fn collect_from_stmt(
             else_branch,
             ..
         } => {
-            collect_reads_writes(
-                condition,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_from_block(
-                then_branch,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(condition, ctx);
+            collect_from_block(then_branch, ctx);
             for (else_if_cond, else_if_body) in else_if_branches {
-                collect_reads_writes(
-                    else_if_cond,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
-                collect_from_block(
-                    else_if_body,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(else_if_cond, ctx);
+                collect_from_block(else_if_body, ctx);
             }
             if let Some(else_body) = else_branch {
-                collect_from_block(
-                    else_body,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_from_block(else_body, ctx);
             }
         }
         StmtKind::DestructureAssign { rhs, .. } => {
-            collect_reads_writes(
-                rhs,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(rhs, ctx);
         }
         StmtKind::TypeDefinition { .. } => {}
         StmtKind::Use { .. } | StmtKind::Error(_) => {}
         StmtKind::Return(expr_opt) => {
             if let Some(expr) = expr_opt {
-                collect_reads_writes(
-                    expr,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(expr, ctx);
             }
         }
     }
@@ -440,18 +343,14 @@ fn collect_from_stmt(
 /// 递归收集表达式的读写集
 fn collect_reads_writes(
     expr: &Expr,
-    reads: &mut HashSet<String>,
-    writes: &mut HashSet<String>,
-    resource_vars: &mut HashSet<String>,
-    trait_table: &TraitTable,
-    local_var_types: &HashMap<String, MonoType>,
+    ctx: &mut SpawnCollectCtx<'_>,
 ) {
     match expr {
         // 叶子节点：变量引用
         Expr::Var(name, _) => {
-            reads.insert(name.clone());
-            if is_resource_type(name, trait_table, local_var_types) {
-                resource_vars.insert(name.clone());
+            ctx.reads.insert(name.clone());
+            if is_resource_type(name, ctx.trait_table, ctx.local_var_types) {
+                ctx.resource_vars.insert(name.clone());
             }
         }
 
@@ -469,51 +368,23 @@ fn collect_reads_writes(
             ..
         } => {
             if let Expr::Var(name, _) = left.as_ref() {
-                writes.insert(name.clone());
-                if is_resource_type(name, trait_table, local_var_types) {
-                    resource_vars.insert(name.clone());
+                ctx.writes.insert(name.clone());
+                if is_resource_type(name, ctx.trait_table, ctx.local_var_types) {
+                    ctx.resource_vars.insert(name.clone());
                 }
             }
-            collect_reads_writes(
-                right,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(right, ctx);
         }
 
         // 其他二元运算
         Expr::BinOp { left, right, .. } => {
-            collect_reads_writes(
-                left,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_reads_writes(
-                right,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(left, ctx);
+            collect_reads_writes(right, ctx);
         }
 
         // 一元运算
         Expr::UnOp { expr, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
 
         // 函数调用
@@ -523,105 +394,42 @@ fn collect_reads_writes(
             named_args,
             ..
         } => {
-            collect_reads_writes(
-                func,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(func, ctx);
             for arg in args {
-                collect_reads_writes(
-                    arg,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(arg, ctx);
             }
             for (_name, val) in named_args {
-                collect_reads_writes(
-                    val,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(val, ctx);
             }
         }
 
         // 字段访问
         Expr::FieldAccess { expr, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
 
         // 索引访问
         Expr::Index { expr, index, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_reads_writes(
-                index,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
+            collect_reads_writes(index, ctx);
         }
 
         // 类型转换
         Expr::Cast { expr, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
 
         // 列表
         Expr::List(elems, _) => {
             for e in elems {
-                collect_reads_writes(
-                    e,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(e, ctx);
             }
         }
 
         // 元组
         Expr::Tuple(elems, _) => {
             for e in elems {
-                collect_reads_writes(
-                    e,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(e, ctx);
             }
         }
 
@@ -629,42 +437,14 @@ fn collect_reads_writes(
         Expr::In {
             elem, container, ..
         } => {
-            collect_reads_writes(
-                elem,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_reads_writes(
-                container,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(elem, ctx);
+            collect_reads_writes(container, ctx);
         }
         // 字典
         Expr::Dict(pairs, _) => {
             for (k, v) in pairs {
-                collect_reads_writes(
-                    k,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
-                collect_reads_writes(
-                    v,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(k, ctx);
+                collect_reads_writes(v, ctx);
             }
         }
 
@@ -674,32 +454,11 @@ fn collect_reads_writes(
             generators,
             ..
         } => {
-            collect_reads_writes(
-                element,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(element, ctx);
             for gen in generators {
-                collect_reads_writes(
-                    &gen.iterable,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(&gen.iterable, ctx);
                 if let Some(cond) = &gen.condition {
-                    collect_reads_writes(
-                        cond,
-                        reads,
-                        writes,
-                        resource_vars,
-                        trait_table,
-                        local_var_types,
-                    );
+                    collect_reads_writes(cond, ctx);
                 }
             }
         }
@@ -712,71 +471,22 @@ fn collect_reads_writes(
             else_branch,
             ..
         } => {
-            collect_reads_writes(
-                condition,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_from_block(
-                then_branch,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(condition, ctx);
+            collect_from_block(then_branch, ctx);
             for (else_if_cond, else_if_body) in else_if_branches {
-                collect_reads_writes(
-                    else_if_cond,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
-                collect_from_block(
-                    else_if_body,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(else_if_cond, ctx);
+                collect_from_block(else_if_body, ctx);
             }
             if let Some(else_body) = else_branch {
-                collect_from_block(
-                    else_body,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_from_block(else_body, ctx);
             }
         }
 
         // match 表达式
         Expr::Match { expr, arms, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
             for arm in arms {
-                collect_from_block(
-                    &arm.body,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_from_block(&arm.body, ctx);
             }
         }
 
@@ -784,176 +494,71 @@ fn collect_reads_writes(
         Expr::While {
             condition, body, ..
         } => {
-            collect_reads_writes(
-                condition,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(condition, ctx);
+            collect_from_block(body, ctx);
         }
 
         // for 循环
         Expr::For { iterable, body, .. } => {
-            collect_reads_writes(
-                iterable,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(iterable, ctx);
+            collect_from_block(body, ctx);
         }
 
         // 块表达式
         Expr::Block(block) => {
-            collect_from_block(
-                block,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_from_block(block, ctx);
         }
 
         // return
         Expr::Return(expr_opt, _) => {
             if let Some(e) = expr_opt {
-                collect_reads_writes(
-                    e,
-                    reads,
-                    writes,
-                    resource_vars,
-                    trait_table,
-                    local_var_types,
-                );
+                collect_reads_writes(e, ctx);
             }
         }
 
         // ref
         Expr::Ref { expr, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
 
         // borrow
         Expr::Borrow { expr, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
 
         // try
         Expr::Try { expr, .. } => {
-            collect_reads_writes(
-                expr,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(expr, ctx);
         }
 
         // unsafe 块
         Expr::Unsafe { body, .. } => {
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_from_block(body, ctx);
         }
 
         // spawn 块（嵌套 spawn）
         Expr::Spawn { body, .. } => {
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_from_block(body, ctx);
         }
 
         // lambda（闭包捕获的外层变量）
         Expr::Lambda { body, .. } => {
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_from_block(body, ctx);
         }
 
         // f-string 插值
         Expr::FString { segments, .. } => {
             for seg in segments {
                 if let FStringSegment::Interpolation { expr, .. } = seg {
-                    collect_reads_writes(
-                        expr,
-                        reads,
-                        writes,
-                        resource_vars,
-                        trait_table,
-                        local_var_types,
-                    );
+                    collect_reads_writes(expr, ctx);
                 }
             }
         }
 
         // spawn for 数据并行循环
         Expr::SpawnFor { iterable, body, .. } => {
-            collect_reads_writes(
-                iterable,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
-            collect_from_block(
-                body,
-                reads,
-                writes,
-                resource_vars,
-                trait_table,
-                local_var_types,
-            );
+            collect_reads_writes(iterable, ctx);
+            collect_from_block(body, ctx);
         }
     }
 }

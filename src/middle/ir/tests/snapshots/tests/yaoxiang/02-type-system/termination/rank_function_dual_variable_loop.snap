@@ -45,11 +45,13 @@ module
     Eq v9 <- v10, v11
     Load v12 <- string("两侧各走 5 步后相等：a == 5")
     Call v8 <- string("std.assert.assert") [v9, v12] (def=d0)
+    Drop v12
     Load v15 <- %1
     Load v16 <- int(5)
     Eq v14 <- v15, v16
     Load v17 <- string("两侧各走 5 步后相等：b == 5")
     Call v13 <- string("std.assert.assert") [v14, v17] (def=d0)
+    Drop v17
     Drop %0
     Drop %1
     Ret v13

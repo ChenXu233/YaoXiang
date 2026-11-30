@@ -72,6 +72,20 @@ pub fn is_constraint_name(name: &str) -> bool {
     super::operator_interfaces::spec(name).is_some()
 }
 
+/// 该名字能否作 **trait 约束名**（`T: Add` / `T: Draw`）的完整判据：已登记的
+/// trait ∪ 运算符接口名（RFC-011b）。
+///
+/// 调用点只提供「已登记 trait」的查表闭包——各层持有不同的表对象（L3 的
+/// `TypeEnvironment` 与 `StatementChecker.trait_table`、L4 的 `trait_table`），
+/// 这半条判据本就该由本层注入；但运算符接口那半条只有本函数一个入口：约束名
+/// 不得绕过窄入口直接摸 `operator_interfaces::SPECS`（RFC-011b 的表是内部表示）。
+pub fn is_trait_bound_name(
+    name: &str,
+    is_trait: impl Fn(&str) -> bool,
+) -> bool {
+    is_trait(name) || is_constraint_name(name)
+}
+
 /// 谓词声明的形态识别产物——**声明形态匹配的全仓单点**
 /// （WBS 3.20.9 / #522：第零遍 `collect_predicate_defs` 与
 /// [`TypeLevelNamespace::scan`] 共用，shape matching 不许有第二份）。

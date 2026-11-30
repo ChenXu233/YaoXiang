@@ -40,32 +40,39 @@ module
     Eq v1 <- v2, v3
     Load v6 <- string("basic equality")
     Call v0 <- string("std.assert.assert") [v1, v6] (def=d0)
+    Drop v6
     Load v9 <- string("abc")
     Load v10 <- string("abc")
     Eq v8 <- v9, v10
+    Drop v9
+    Drop v10
     Load v11 <- string("string equality")
     Call v7 <- string("std.assert.assert") [v8, v11] (def=d0)
+    Drop v11
     Load v15 <- int(5)
     Load v16 <- int(3)
     Gt v14 <- v15, v16
-    JmpIfNot v14 -> instr(20)
+    JmpIfNot v14 -> instr(24)
     Load v17 <- int(3)
     Load v18 <- int(5)
     Lt v13 <- v17, v18
-    Jmp -> instr(21)
+    Jmp -> instr(25)
     Load v29 <- bool(false)
     Phi v30 <- [1: v13, 2: v29]
     Load v19 <- string("logical and")
     Call v12 <- string("std.assert.assert") [v30, v19] (def=d0)
+    Drop v19
     Load v22 <- bool(false)
     Not v21 <- v22
     Load v23 <- string("logical not")
     Call v20 <- string("std.assert.assert") [v21, v23] (def=d0)
+    Drop v23
     Load v26 <- int(42)
     Load v27 <- int(42)
     Eq v25 <- v26, v27
     Load v28 <- string("int equality")
     Call v24 <- string("std.assert.assert") [v25, v28] (def=d0)
+    Drop v28
     Ret v24
   init (locals=0)
     Call %0 <- string("main") [] (def=d1)

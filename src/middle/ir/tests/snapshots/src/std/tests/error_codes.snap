@@ -16,6 +16,7 @@ module
     NewRange %1 <- v0, v1, v2
     Load v4 <- %1
     Call v3 <- string("std.range.iter") [v4] (def=d0)
+    Drop v4
     Ret v3
     Drop %1
     Ret v3
@@ -44,17 +45,24 @@ module
     NewRange %1 <- v0, v1, v2
     Load v4 <- %1
     Call v3 <- string("std.range.iter") [v4] (def=d0)
+    Drop v4
     Call v5 <- string("std.result.Result.is_failure") [v3] (def=_)
-    JmpIf v5 -> instr(12)
+    JmpIf v5 -> instr(15)
     Call v6 <- string("std.result.Result.success") [v3] (def=_)
+    Drop v3
     Load %2 <- v6
-    Jmp -> instr(15)
+    Drop v6
+    Jmp -> instr(20)
     Call v7 <- string("std.result.Result.residual") [v3] (def=_)
+    Drop v3
     Call v8 <- string("std.result.Result.from_error") [v7] (def=_)
+    Drop v7
     Ret v8
     Load v11 <- %2
     Call v10 <- string("std.range.next") [v11] (def=d1)
+    Drop v11
     CreateVariant v9 <- Result::0 v10
+    Drop v10
     Ret v9
     Drop %2
     Drop %1

@@ -150,30 +150,32 @@ module
     Eq v12 <- v13, v14
     Load v15 <- string("while break stops at i == 3")
     Call v11 <- string("std.assert.assert") [v12, v15] (def=d0)
+    Drop v15
     Load %1 <- int(0)
     Load %2 <- int(0)
     Load v16 <- void
     Load v18 <- %2
     Load v19 <- int(5)
     Lt v17 <- v18, v19
-    JmpIfNot v17 -> instr(42)
+    JmpIfNot v17 -> instr(43)
     Load v20 <- %2
     Load v21 <- int(1)
     Add %2 <- v20, v21
     Load v23 <- %2
     Load v24 <- int(3)
     Eq v22 <- v23, v24
-    JmpIfNot v22 -> instr(38)
-    Jmp -> instr(26)
+    JmpIfNot v22 -> instr(39)
+    Jmp -> instr(27)
     Load v26 <- %1
     Load v27 <- %2
     Add %1 <- v26, v27
-    Jmp -> instr(26)
+    Jmp -> instr(27)
     Load v30 <- %1
     Load v31 <- int(12)
     Eq v29 <- v30, v31
     Load v32 <- string("while continue skips 3, sum 1+2+4+5 == 12")
     Call v28 <- string("std.assert.assert") [v29, v32] (def=d0)
+    Drop v32
     Load %3 <- int(0)
     AllocArray v33 size=int(5), elem=int(1)
     Load v34 <- int(1)
@@ -192,24 +194,26 @@ module
     Load v43 <- int(4)
     StoreIndex v33[v43] <- v42
     Call v44 <- string("std.list.iter") [v33] (def=d1)
+    Drop v33
     Call v45 <- string("std.list.has_next") [v44] (def=d2)
-    JmpIfNot v45 -> instr(78)
+    JmpIfNot v45 -> instr(81)
     Call v46 <- string("std.list.next") [v44] (def=d3)
     Store %4 <- v46
     Load v48 <- %4
     Load v49 <- int(4)
     Eq v47 <- v48, v49
-    JmpIfNot v47 -> instr(74)
-    Jmp -> instr(78)
+    JmpIfNot v47 -> instr(77)
+    Jmp -> instr(81)
     Load v51 <- %3
     Load v52 <- %4
     Add %3 <- v51, v52
-    Jmp -> instr(65)
+    Jmp -> instr(68)
     Load v55 <- %3
     Load v56 <- int(6)
     Eq v54 <- v55, v56
     Load v57 <- string("for break at 4, total 1+2+3 == 6")
     Call v53 <- string("std.assert.assert") [v54, v57] (def=d0)
+    Drop v57
     Load %5 <- int(0)
     AllocArray v58 size=int(5), elem=int(1)
     Load v59 <- int(1)
@@ -228,24 +232,26 @@ module
     Load v68 <- int(4)
     StoreIndex v58[v68] <- v67
     Call v69 <- string("std.list.iter") [v58] (def=d1)
+    Drop v58
     Call v70 <- string("std.list.has_next") [v69] (def=d2)
-    JmpIfNot v70 -> instr(114)
+    JmpIfNot v70 -> instr(119)
     Call v71 <- string("std.list.next") [v69] (def=d3)
     Store %6 <- v71
     Load v73 <- %6
     Load v74 <- int(2)
     Eq v72 <- v73, v74
-    JmpIfNot v72 -> instr(110)
-    Jmp -> instr(101)
+    JmpIfNot v72 -> instr(115)
+    Jmp -> instr(106)
     Load v76 <- %5
     Load v77 <- int(1)
     Add %5 <- v76, v77
-    Jmp -> instr(101)
+    Jmp -> instr(106)
     Load v80 <- %5
     Load v81 <- int(4)
     Eq v79 <- v80, v81
     Load v82 <- string("for continue skips one element")
     Call v78 <- string("std.assert.assert") [v79, v82] (def=d0)
+    Drop v82
     Load %7 <- int(0)
     Load %8 <- int(0)
     Load %9 <- int(0)
@@ -253,7 +259,7 @@ module
     Load v85 <- %9
     Load v86 <- int(3)
     Lt v84 <- v85, v86
-    JmpIfNot v84 -> instr(153)
+    JmpIfNot v84 -> instr(159)
     Load v87 <- %9
     Load v88 <- int(1)
     Add %9 <- v87, v88
@@ -262,34 +268,36 @@ module
     Load v91 <- %10
     Load v92 <- int(10)
     Lt v90 <- v91, v92
-    JmpIfNot v90 -> instr(148)
+    JmpIfNot v90 -> instr(154)
     Load v93 <- %10
     Load v94 <- int(1)
     Add %10 <- v93, v94
     Load v96 <- %10
     Load v97 <- int(2)
     Eq v95 <- v96, v97
-    JmpIfNot v95 -> instr(144)
-    Jmp -> instr(148)
+    JmpIfNot v95 -> instr(150)
+    Jmp -> instr(154)
     Load v99 <- %8
     Load v100 <- int(1)
     Add %8 <- v99, v100
-    Jmp -> instr(132)
+    Jmp -> instr(138)
     Load v101 <- %7
     Load v102 <- int(1)
     Add %7 <- v101, v102
     Drop %10
-    Jmp -> instr(123)
+    Jmp -> instr(129)
     Load v105 <- %7
     Load v106 <- int(3)
     Eq v104 <- v105, v106
     Load v107 <- string("outer loop survives inner break")
     Call v103 <- string("std.assert.assert") [v104, v107] (def=d0)
+    Drop v107
     Load v110 <- %8
     Load v111 <- int(3)
     Eq v109 <- v110, v111
     Load v112 <- string("inner break fires once per outer iteration")
     Call v108 <- string("std.assert.assert") [v109, v112] (def=d0)
+    Drop v112
     Drop %5
     Drop %0
     Drop %8

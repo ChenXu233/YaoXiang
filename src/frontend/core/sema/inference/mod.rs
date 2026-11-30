@@ -10,7 +10,6 @@ pub mod call_ownership;
 pub mod expressions;
 pub mod scope;
 pub mod statements;
-pub mod types;
 
 // ✅ 从 checking/ 移入的模块
 pub mod bounds;
@@ -26,7 +25,6 @@ pub use expressions::ExpressionInferrer;
 pub use patterns::PatternInferrer;
 pub use scope::ScopeManager;
 pub use statements::StatementChecker;
-pub use types::TypeSystem;
 
 // 向后兼容别名
 pub use expressions::ExprInferrer;

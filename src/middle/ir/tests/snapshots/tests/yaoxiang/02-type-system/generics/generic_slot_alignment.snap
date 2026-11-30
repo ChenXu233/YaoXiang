@@ -23,11 +23,13 @@ module
     Load v0 <- %1
     Load v1 <- int(0)
     Call %2 <- string("Box") [v0, v1] (def=d0)
+    Drop v0
     Load v3 <- %2
     LoadField v2 <- v3.0
     Load v4 <- int(0)
     Load v5 <- %0
     StoreIndex v2[v4] <- v5
+    Drop v5
     Load v6 <- %2
     Load v7 <- int(1)
     StoreField v6.1 <- v7 (type=None, name=Some("n"))

@@ -8,6 +8,7 @@ module
     Load %0 <- arg%0
     Load v1 <- %0
     Call v0 <- string("std.string.len") [v1] (def=d0)
+    Drop v1
     Ret v0
     Ret v0
   fn main() -> Void
@@ -54,39 +55,55 @@ module
     Load v2 <- %1
     Load v3 <- string("hello")
     Eq v1 <- v2, v3
+    Drop v2
+    Drop v3
     Load v4 <- string("copy holds the value")
     Call v0 <- string("std.assert.assert") [v1, v4] (def=d1)
+    Drop v4
     Load v7 <- %0
     Load v8 <- string("hello")
     Eq v6 <- v7, v8
+    Drop v7
+    Drop v8
     Load v9 <- string("source alive after assign (Dup, not Move)")
     Call v5 <- string("std.assert.assert") [v6, v9] (def=d1)
+    Drop v9
     Load v10 <- %0
     Call %2 <- string("absorb") [v10] (def=d2)
+    Drop v10
     Load v13 <- %2
     Load v14 <- int(5)
     Eq v12 <- v13, v14
     Load v15 <- string("by-value param received the string")
     Call v11 <- string("std.assert.assert") [v12, v15] (def=d1)
+    Drop v15
     Load v18 <- %0
     Load v19 <- string("hello")
     Eq v17 <- v18, v19
+    Drop v18
+    Drop v19
     Load v20 <- string("source alive after by-value param (Dup, not Move)")
     Call v16 <- string("std.assert.assert") [v17, v20] (def=d1)
+    Drop v20
     Load %3 <- %0
     Load %4 <- %0
     Load v24 <- %3
     Load v25 <- %4
     Eq v23 <- v24, v25
-    JmpIfNot v23 -> instr(34)
+    Drop v24
+    Drop v25
+    JmpIfNot v23 -> instr(49)
     Load v26 <- %3
     Load v27 <- string("hello")
     Eq v22 <- v26, v27
-    Jmp -> instr(35)
+    Drop v26
+    Drop v27
+    Jmp -> instr(50)
     Load v29 <- bool(false)
     Phi v30 <- [1: v22, 2: v29]
     Load v28 <- string("multiple copies coexist")
     Call v21 <- string("std.assert.assert") [v30, v28] (def=d1)
+    Drop v28
     Drop %0
     Drop %1
     Drop %3

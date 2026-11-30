@@ -18,12 +18,15 @@ module
     Load v1 <- %0
     Call v0 <- string("std.string.parse_int") [v1] (def=d0)
     Call v2 <- string("std.result.Result.is_failure") [v0] (def=_)
-    JmpIf v2 -> instr(8)
+    JmpIf v2 -> instr(9)
     Call v3 <- string("std.result.Result.success") [v0] (def=_)
+    Drop v0
     Load %1 <- v3
-    Jmp -> instr(11)
+    Jmp -> instr(14)
     Call v4 <- string("std.result.Result.residual") [v0] (def=_)
+    Drop v0
     Call v5 <- string("std.result.Result.from_error") [v4] (def=_)
+    Drop v4
     Ret v5
     Load v8 <- %1
     Load v9 <- int(2)
@@ -51,12 +54,15 @@ module
     Load v1 <- %0
     Call v0 <- string("parse_double") [v1] (def=d1)
     Call v2 <- string("std.result.Result.is_failure") [v0] (def=_)
-    JmpIf v2 -> instr(8)
+    JmpIf v2 -> instr(9)
     Call v3 <- string("std.result.Result.success") [v0] (def=_)
+    Drop v0
     Load %1 <- v3
-    Jmp -> instr(11)
+    Jmp -> instr(14)
     Call v4 <- string("std.result.Result.residual") [v0] (def=_)
+    Drop v0
     Call v5 <- string("std.result.Result.from_error") [v4] (def=_)
+    Drop v4
     Ret v5
     Load v8 <- %1
     Load v9 <- int(1)

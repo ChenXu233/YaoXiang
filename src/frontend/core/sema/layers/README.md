@@ -30,8 +30,10 @@
 ——`layers/` 里没有任何 `Skipped` 机制。
 
 **`equivalence.rs` 的现状**：`check_module_impl` 对它**零调用**。
-`check_type_equivalence`（`equivalence.rs:216`）全仓库只被测试引用
-（`src/frontend/core/sema/tests/rfc027_phase1_integration.rs:13`、
+`check_type_equivalence`（`equivalence.rs:391`）是 `defeq` 的兼容入口，可见性为
+`pub(crate)`——crate 内只有三个测试模块引用它
+（`sema/layers/tests/equivalence.rs`、
+`src/frontend/core/sema/tests/rfc027_phase1_integration.rs:13`、
 `src/frontend/core/sema/tests/rfc027_phase4_e2e.rs:15`）；同文件的 `is_subtype`
 是生产路径上的共享助手（`src/frontend/core/sema/inference/assignment.rs:17`），
 `structurally_equal` 已于 2026-11-12 随判等内核删除（第二份结构等价，`Refined` 臂只比 base ⇒ 假等价）；等价判定收敛到 `defeq`。

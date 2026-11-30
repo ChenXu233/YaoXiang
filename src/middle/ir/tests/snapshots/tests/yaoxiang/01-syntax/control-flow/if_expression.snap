@@ -82,11 +82,12 @@ module
     Eq v4 <- v5, v6
     Load v7 <- string("if true 分支应返回 42")
     Call v3 <- string("std.assert.assert") [v4, v7] (def=d0)
+    Drop v7
     Load v8 <- bool(false)
-    JmpIfNot v8 -> instr(18)
+    JmpIfNot v8 -> instr(19)
     Load v9 <- int(100)
     Move %1 <- v9
-    Jmp -> instr(20)
+    Jmp -> instr(21)
     Load v10 <- int(200)
     Move %1 <- v10
     Load v13 <- %1
@@ -94,8 +95,9 @@ module
     Eq v12 <- v13, v14
     Load v15 <- string("if false 分支应返回 200")
     Call v11 <- string("std.assert.assert") [v12, v15] (def=d0)
+    Drop v15
     Load v16 <- bool(true)
-    JmpIfNot v16 -> instr(36)
+    JmpIfNot v16 -> instr(38)
     Load %2 <- int(10)
     Load %3 <- int(20)
     Load v18 <- %2
@@ -104,7 +106,7 @@ module
     Drop %2
     Drop %3
     Move %4 <- v17
-    Jmp -> instr(38)
+    Jmp -> instr(40)
     Load v20 <- int(0)
     Move %4 <- v20
     Load v23 <- %4
@@ -112,18 +114,19 @@ module
     Eq v22 <- v23, v24
     Load v25 <- string("块内多语句 + 尾随表达式应作为块的值")
     Call v21 <- string("std.assert.assert") [v22, v25] (def=d0)
+    Drop v25
     Load v26 <- bool(true)
-    JmpIfNot v26 -> instr(55)
+    JmpIfNot v26 -> instr(58)
     Load v28 <- bool(false)
-    JmpIfNot v28 -> instr(50)
+    JmpIfNot v28 -> instr(53)
     Load v29 <- int(1)
     Move v27 <- v29
-    Jmp -> instr(52)
+    Jmp -> instr(55)
     Load v30 <- int(2)
     Move v55 <- v30
     Phi v56 <- [11: v27, 12: v55]
     Move %5 <- v56
-    Jmp -> instr(57)
+    Jmp -> instr(60)
     Load v31 <- int(3)
     Move %5 <- v31
     Phi v57 <- [13: v56, 14: v58]
@@ -132,35 +135,43 @@ module
     Eq v33 <- v34, v35
     Load v36 <- string("嵌套 if 表达式应正确传递值")
     Call v32 <- string("std.assert.assert") [v33, v36] (def=d0)
+    Drop v36
     Load %6 <- int(85)
     Load v38 <- %6
     Load v39 <- int(90)
     Ge v37 <- v38, v39
-    JmpIfNot v37 -> instr(71)
+    JmpIfNot v37 -> instr(76)
     Load v40 <- string("A")
     Move %7 <- v40
-    Jmp -> instr(87)
+    Drop v40
+    Jmp -> instr(95)
     Load v42 <- %6
     Load v43 <- int(80)
     Ge v41 <- v42, v43
-    JmpIfNot v41 -> instr(78)
+    JmpIfNot v41 -> instr(84)
     Load v44 <- string("B")
     Move %7 <- v44
-    Jmp -> instr(87)
+    Drop v44
+    Jmp -> instr(95)
     Load v46 <- %6
     Load v47 <- int(70)
     Ge v45 <- v46, v47
-    JmpIfNot v45 -> instr(85)
+    JmpIfNot v45 -> instr(92)
     Load v48 <- string("C")
     Move %7 <- v48
-    Jmp -> instr(87)
+    Drop v48
+    Jmp -> instr(95)
     Load v49 <- string("D")
     Move %7 <- v49
+    Drop v49
     Load v52 <- %7
     Load v53 <- string("B")
     Eq v51 <- v52, v53
+    Drop v52
+    Drop v53
     Load v54 <- string("score 85 对应 B 等级")
     Call v50 <- string("std.assert.assert") [v51, v54] (def=d0)
+    Drop v54
     Drop %0
     Drop %1
     Drop %4

@@ -63,81 +63,96 @@ module
     value v51: Generic { name: "String", args: [] } @block12
     Load v0 <- string("125.0")
     Call %0 <- string("std.string.parse_float") [v0] (def=d0)
+    Drop v0
     Load %1 <- void
     Load v1 <- %0
     VariantTag v2 <- v1 : Result
     Load v3 <- int(0)
     Eq v4 <- v2, v3
-    JmpIfNot v4 -> instr(13)
+    JmpIfNot v4 -> instr(15)
     VariantPayload v5 <- v1 : Result
+    Drop v1
     Move %2 <- v5
     Load v6 <- %2
     Move %1 <- v6
-    Jmp -> instr(21)
+    Jmp -> instr(24)
     VariantTag v7 <- v1 : Result
     Load v8 <- int(1)
     Eq v9 <- v7, v8
-    JmpIfNot v9 -> instr(21)
+    JmpIfNot v9 -> instr(24)
     VariantPayload v10 <- v1 : Result
+    Drop v1
     Load v11 <- float(0)
     Move %1 <- v11
-    Jmp -> instr(21)
+    Jmp -> instr(24)
     Load v14 <- %1
     Load v15 <- float(4638496509959077888)
     Eq v13 <- v14, v15
     Load v16 <- string("match native ok arm payload")
     Call v12 <- string("std.assert.assert") [v13, v16] (def=d1)
+    Drop v16
     Load v17 <- string("nope")
     Call %3 <- string("std.string.parse_int") [v17] (def=d2)
+    Drop v17
     Load %4 <- void
     Load v18 <- %3
     VariantTag v19 <- v18 : Result
     Load v20 <- int(0)
     Eq v21 <- v19, v20
-    JmpIfNot v21 -> instr(39)
+    JmpIfNot v21 -> instr(45)
     VariantPayload v22 <- v18 : Result
+    Drop v18
     Move %5 <- v22
     Load v23 <- %5
     Move %4 <- v23
-    Jmp -> instr(48)
+    Jmp -> instr(55)
     VariantTag v24 <- v18 : Result
     Load v25 <- int(1)
     Eq v26 <- v24, v25
-    JmpIfNot v26 -> instr(48)
+    JmpIfNot v26 -> instr(55)
     VariantPayload v27 <- v18 : Result
+    Drop v18
     Load v29 <- int(1)
     Neg v28 <- v29
     Move %4 <- v28
-    Jmp -> instr(48)
+    Jmp -> instr(55)
     Load v32 <- %4
     Load v34 <- int(1)
     Neg v33 <- v34
     Eq v31 <- v32, v33
     Load v35 <- string("match native err arm payload")
     Call v30 <- string("std.assert.assert") [v31, v35] (def=d1)
+    Drop v35
     Load %6 <- void
     Load v36 <- %0
     VariantTag v37 <- v36 : Result
     Load v38 <- int(0)
     Eq v39 <- v37, v38
-    JmpIfNot v39 -> instr(64)
+    JmpIfNot v39 -> instr(74)
     VariantPayload v40 <- v36 : Result
+    Drop v36
     Load v41 <- string("parsed")
     Move %6 <- v41
-    Jmp -> instr(72)
+    Drop v41
+    Jmp -> instr(84)
     VariantTag v42 <- v36 : Result
     Load v43 <- int(1)
     Eq v44 <- v42, v43
-    JmpIfNot v44 -> instr(72)
+    JmpIfNot v44 -> instr(84)
     VariantPayload v45 <- v36 : Result
+    Drop v36
     Load v46 <- string("failed")
     Move %6 <- v46
-    Jmp -> instr(72)
+    Drop v46
+    Jmp -> instr(84)
     Load v49 <- %6
     Load v50 <- string("parsed")
     Eq v48 <- v49, v50
+    Drop v49
+    Drop v50
     Load v51 <- string("match native exhaustive arms")
     Call v47 <- string("std.assert.assert") [v48, v51] (def=d1)
+    Drop v51
     Drop %0
     Drop %3
     Drop %6

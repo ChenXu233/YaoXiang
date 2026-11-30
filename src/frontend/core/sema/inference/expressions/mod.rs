@@ -16,7 +16,14 @@
 //! 原先私有于单个 impl 文件，拆成子模块后仍要跨文件读写同一份推断器状态。
 
 mod call;
-mod expr;
+mod context;
+mod core;
+mod dispatch;
+mod operators;
+mod stmt_walk;
+
+pub(super) use operators::E1002_ARITH_EXPECTED;
+mod r#match;
 
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::sema::import_face::ImportFace;
@@ -65,16 +72,6 @@ pub(super) fn read_view(ty: &MonoType) -> MonoType {
     }
     cur.clone()
 }
-
-/// E1002 的 expected 参数——Add/Sub/Mul/Div 白名单接受集的描述文（issue #509
-/// 残留③）。
-///
-/// 两个遍历器（`ExpressionInferrer::infer_binary` 与 `StatementChecker` 的
-/// 二元运算臂）报告的是**同一个接受集**，文面必须同源——各自硬编一份即
-/// 「同一行为 ≥2 处复制」（禁令三 A，#509 前正是两份拷贝且带后缀漂移）。
-/// `StatementChecker` 臂用基文；`ExpressionInferrer` 臂保持既有文面、拼接
-/// 「或实现对应算术接口」后缀（本常量只收公共部分，两处输出逐字节不变）。
-pub(super) const E1002_ARITH_EXPECTED: &str = "Int/Float/String/List（两侧同型）";
 
 /// 二元运算 Never 短路的裁决（issue #509 残留④：判据收敛为共享纯函数）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -562,6 +559,81 @@ impl<'a> ExpressionInferrer<'a> {
             imported_used: HashSet::new(),
         }
     }
+
+    /// 可迭代容器的**迭代元素类型**——for 循环与 spawn for 的唯一判据。
+    ///
+    /// 此前 infer_for_loop（stmt_walk.rs）与 SpawnFor 臂（dispatch.rs）逐行各写
+    /// 一份同一 match（禁令三 A：同一行为 ≥2 处复制）。判据面只覆盖「迭代绑定
+    /// 一个元素」这件事：Dict 迭代出 (键, 值) 元组，Tuple 异构无统一元素类型故取
+    /// fresh var 推迟，String 迭代出 Char。
+    ///
+    /// 与元素面（下标取出）分开：下标取出对 Dict 取的是**值**，迭代取的是键值对。
+    pub(super) fn iteration_element_type(
+        &mut self,
+        iter_ty: &MonoType,
+    ) -> MonoType {
+        match iter_ty {
+            MonoType::Generic { name, args } if name == "List" => args[0].clone(),
+            MonoType::Generic { name, args } if name == "Range" && args.len() == 1 => {
+                args[0].clone()
+            }
+            MonoType::Generic { name, .. } if name == "String" => MonoType::Char,
+            MonoType::Generic { name, .. } if name == "Tuple" => self.solver.new_var(),
+            MonoType::Generic { name, args } if name == "Dict" => {
+                MonoType::make_tuple(vec![args[0].clone(), args[1].clone()])
+            }
+            _ => self.solver.new_var(),
+        }
+    }
+
+    /// 容器的**元素面**：下标取出与迭代绑定共用的元素类型。
+    ///
+    /// List / Vec / Array / Set 取首参；Dict 取**值**参（`d[k]` 取的是值）。
+    /// 这与键面是两张不同的脸（见 `container_key_type`）——把两者合并会让
+    /// `k in d` 与 `d[k]` 拿到同一个类型，是行为变更。
+    pub(super) fn container_element_type(ty: &MonoType) -> Option<MonoType> {
+        let MonoType::Generic { name, args } = ty else {
+            return None;
+        };
+        match name.as_str() {
+            "List" | "Vec" | "Array" | "Set" => args.first().cloned(),
+            "Dict" => args.get(1).cloned(),
+            _ => None,
+        }
+    }
+
+    /// 容器的**键面**：`x in container` 判定的成员类型。
+    ///
+    /// List / Vec / Array / Set 判元素；Dict 判**键**（`k in d` 是键成员判定）。
+    /// 与元素面的 Dict 分支相反，故单列——这是 `In` 臂与下标臂唯一不能共用之处。
+    pub(super) fn container_key_type(ty: &MonoType) -> Option<MonoType> {
+        let MonoType::Generic { name, args } = ty else {
+            return None;
+        };
+        match name.as_str() {
+            "List" | "Vec" | "Array" | "Set" | "Dict" => args.first().cloned(),
+            _ => None,
+        }
+    }
+
+    /// 容器的**成员面**：`x.length` 这类成员读取（不是元素）。
+    ///
+    /// 只收 `Vec(T)` / `Array(T, N)` 的 `length`：两者都以 `Int` 暴露长度且走同一
+    /// 读取路径（Array 的 N 编译期已知，但不再单列一套语义）。`List(T)` 的 length
+    /// 由库类型自持、走方法查找，故不在此；Tuple 的数字成员名在 FieldAccess 臂
+    /// 按下标取（那里还要报越界 E 码，属控制流不属类型判据）。
+    pub(super) fn container_member_type(
+        ty: &MonoType,
+        member: &str,
+    ) -> Option<MonoType> {
+        let MonoType::Generic { name, .. } = ty else {
+            return None;
+        };
+        match (name.as_str(), member) {
+            ("Vec" | "Array", "length") => Some(MonoType::Int(64)),
+            _ => None,
+        }
+    }
 }
 
 /// 向后兼容：ExprInferrer 是 ExpressionInferrer 的类型别名
@@ -948,4 +1020,46 @@ fn local_pattern_label(p: &crate::ast::Pattern) -> String {
         Pattern::Range { .. } => "range".to_string(),
         Pattern::Guard { .. } => "guard".to_string(),
     }
+}
+
+/// 算术二元运算（`Add` / `Sub` / `Mul` / `Div`）的类型判定——`ExpressionInferrer`
+/// 与 `StatementChecker` 的**共同上游**（S15：此前两臂各抄一份五段判据）。
+///
+/// 命中五种具体形态时返回结果类型：`Int ⊕ Int`、`Float ⊕ Float`、`Int ↔ Float`
+/// 混合 widening 恒 `Float`、`String ⊕ String` 拼接、`List ⊕ List` 逐元素 unify 后
+/// 取元素类型。返回 `None` 表示「不是这五种具体形态」——由调用方按各自的未绑定
+/// 变量策略继续（两处策略**有意不同**：表达式侧把单侧 `TypeVar` 与另一侧具体
+/// 类型 unify，好让无标注 λ 的返回类型定型；语句侧一律推迟，避免过早收敛破坏
+/// `fn(Any)` 槽位的多态参数。差异与理由留在两个调用点，不在本函数里抹平）。
+pub(in crate::frontend::core::sema::inference) fn arithmetic_result_ty(
+    solver: &mut crate::frontend::core::types::TypeConstraintSolver,
+    left: &crate::frontend::core::types::MonoType,
+    right: &crate::frontend::core::types::MonoType,
+) -> Option<crate::frontend::core::types::MonoType> {
+    use crate::frontend::core::types::MonoType;
+    let l = read_view(left);
+    let r = read_view(right);
+    if let (MonoType::Int(_), MonoType::Int(_)) = (&l, &r) {
+        return Some(l);
+    }
+    if let (MonoType::Float(_), MonoType::Float(_)) = (&l, &r) {
+        return Some(l);
+    }
+    if let (MonoType::Int(_), MonoType::Float(_)) | (MonoType::Float(_), MonoType::Int(_)) =
+        (&l, &r)
+    {
+        // RFC-011b：Int~Float 混合 widening，结果恒 Float
+        return Some(MonoType::Float(64));
+    }
+    if l.is_string() && r.is_string() {
+        return Some(MonoType::make_string());
+    }
+    if l.is_list() && r.is_list() {
+        let left_elem = &l.generic_args().expect("List args")[0];
+        let right_elem = &r.generic_args().expect("List args")[0];
+        let _ = solver.unify(left_elem, right_elem);
+        let elem_ty = solver.resolve_type(left_elem);
+        return Some(MonoType::make_list(elem_ty));
+    }
+    None
 }

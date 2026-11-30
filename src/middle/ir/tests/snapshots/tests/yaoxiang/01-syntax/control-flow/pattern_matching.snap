@@ -52,87 +52,102 @@ module
     Load v0 <- int(1)
     Load v1 <- int(1)
     Eq v2 <- v0, v1
-    JmpIfNot v2 -> instr(8)
+    JmpIfNot v2 -> instr(9)
     Load v3 <- string("one")
     Move %0 <- v3
-    Jmp -> instr(17)
+    Drop v3
+    Jmp -> instr(20)
     Load v4 <- int(2)
     Eq v5 <- v0, v4
-    JmpIfNot v5 -> instr(14)
+    JmpIfNot v5 -> instr(16)
     Load v6 <- string("two")
     Move %0 <- v6
-    Jmp -> instr(17)
+    Drop v6
+    Jmp -> instr(20)
     Load v7 <- string("other")
     Move %0 <- v7
-    Jmp -> instr(17)
+    Drop v7
+    Jmp -> instr(20)
     Load %1 <- void
     Load v8 <- int(2)
     Load v9 <- int(1)
     Eq v10 <- v8, v9
-    JmpIfNot v10 -> instr(25)
+    JmpIfNot v10 -> instr(29)
     Load v11 <- string("one")
     Move %1 <- v11
-    Jmp -> instr(34)
+    Drop v11
+    Jmp -> instr(40)
     Load v12 <- int(2)
     Eq v13 <- v8, v12
-    JmpIfNot v13 -> instr(31)
+    JmpIfNot v13 -> instr(36)
     Load v14 <- string("two")
     Move %1 <- v14
-    Jmp -> instr(34)
+    Drop v14
+    Jmp -> instr(40)
     Load v15 <- string("other")
     Move %1 <- v15
-    Jmp -> instr(34)
+    Drop v15
+    Jmp -> instr(40)
     Load %2 <- void
     Load v16 <- int(99)
     Load v17 <- int(1)
     Eq v18 <- v16, v17
-    JmpIfNot v18 -> instr(42)
+    JmpIfNot v18 -> instr(49)
     Load v19 <- string("one")
     Move %2 <- v19
-    Jmp -> instr(51)
+    Drop v19
+    Jmp -> instr(60)
     Load v20 <- int(2)
     Eq v21 <- v16, v20
-    JmpIfNot v21 -> instr(48)
+    JmpIfNot v21 -> instr(56)
     Load v22 <- string("two")
     Move %2 <- v22
-    Jmp -> instr(51)
+    Drop v22
+    Jmp -> instr(60)
     Load v23 <- string("other")
     Move %2 <- v23
-    Jmp -> instr(51)
+    Drop v23
+    Jmp -> instr(60)
     Load %3 <- void
     Load v24 <- int(42)
     Load v25 <- int(10)
     Eq v26 <- v24, v25
-    JmpIfNot v26 -> instr(59)
+    JmpIfNot v26 -> instr(68)
     Load v27 <- int(100)
     Move %3 <- v27
-    Jmp -> instr(68)
+    Jmp -> instr(77)
     Load v28 <- int(42)
     Eq v29 <- v24, v28
-    JmpIfNot v29 -> instr(65)
+    JmpIfNot v29 -> instr(74)
     Load v30 <- int(420)
     Move %3 <- v30
-    Jmp -> instr(68)
+    Jmp -> instr(77)
     Load v31 <- int(0)
     Move %3 <- v31
-    Jmp -> instr(68)
+    Jmp -> instr(77)
     Load %4 <- void
     Load v33 <- string("hello")
     Load v34 <- string("world")
     Eq v35 <- v33, v34
-    JmpIfNot v35 -> instr(76)
+    Drop v34
+    JmpIfNot v35 -> instr(87)
     Load v36 <- string("a")
     Move %4 <- v36
-    Jmp -> instr(85)
+    Drop v36
+    Jmp -> instr(100)
     Load v37 <- string("hello")
     Eq v38 <- v33, v37
-    JmpIfNot v38 -> instr(82)
+    Drop v33
+    Drop v37
+    JmpIfNot v38 -> instr(96)
     Load v39 <- string("b")
     Move %4 <- v39
-    Jmp -> instr(85)
+    Drop v39
+    Jmp -> instr(100)
     Load v40 <- string("c")
     Move %4 <- v40
-    Jmp -> instr(85)
+    Drop v40
+    Jmp -> instr(100)
     Drop %0
     Drop %1
     Drop %2

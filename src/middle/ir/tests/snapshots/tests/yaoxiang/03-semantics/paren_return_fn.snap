@@ -15,7 +15,7 @@ module
     slot[0] a : Int(64) @depth1
     locals_total=2
     values_total=1
-    value v0: TypeRef("?") @block0
+    value v0: Fn { params: [Int(64)], return_type: Int(64) } @block0
     MakeClosure v0 <- __curried_l0 env=[%0] (def=d2)
     Ret v0
   fn apply(Fn { params: [], return_type: Int(64) }) -> Int(64)
@@ -23,7 +23,7 @@ module
     locals_total=3
     values_total=2
     value v0: Int(64) @block0
-    value v1: Fn { params: [Int(64)], return_type: Int(64) } @block0
+    value v1: Fn { params: [], return_type: Int(64) } @block0
     Load %0 <- arg%0
     Load v1 <- %0
     CallDyn v0 <- v1 []
@@ -65,7 +65,7 @@ module
     value v29: Int(64) @block0
     value v30: Int(64) @block0
     value v31: Int(64) @block0
-    value v32: Fn { params: [Int(64)], return_type: Int(64) } @block0
+    value v32: TypeRef("?") @block0
     value v33: Generic { name: "String", args: [] } @block0
     value v34: Void @block0
     value v35: Generic { name: "String", args: [] } @block0
@@ -108,7 +108,6 @@ module
     Load v31 <- int(1)
     Load v32 <- %0
     CallDyn v29 <- v32 [v31]
-    Drop v32
     Load v30 <- int(2)
     Eq v28 <- v29, v30
     Load v33 <- string("stored returned fn should work")

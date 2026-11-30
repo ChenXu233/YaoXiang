@@ -87,57 +87,69 @@ module
     CreateVariant %1 <- Option::1 v1
     Load v3 <- %0
     Move v2 <- v3
+    Drop v3
     Call %2 <- string("bump") [v2] (def=d4)
+    Drop v2
     Drop %0
     Load v4 <- void
     Load v5 <- %2
     VariantTag v6 <- v5 : Option
     Load v7 <- int(0)
     Eq v8 <- v6, v7
-    JmpIfNot v8 -> instr(23)
+    JmpIfNot v8 -> instr(27)
     VariantPayload v9 <- v5 : Option
+    Drop v5
     Move %3 <- v9
     Load v12 <- %3
     Load v13 <- int(5)
     Eq v11 <- v12, v13
     Load v14 <- string("? keeps some payload")
     Call v10 <- string("std.assert.assert") [v11, v14] (def=d5)
+    Drop v14
     Move v38 <- v10
-    Jmp -> instr(32)
+    Jmp -> instr(38)
     VariantTag v15 <- v5 : Option
+    Drop v5
     Load v16 <- int(1)
     Eq v17 <- v15, v16
-    JmpIfNot v17 -> instr(32)
+    JmpIfNot v17 -> instr(38)
     Load v19 <- bool(false)
     Load v20 <- string("? must not turn some into none")
     Call v18 <- string("std.assert.assert") [v19, v20] (def=d5)
+    Drop v20
     Move v39 <- v18
-    Jmp -> instr(32)
+    Jmp -> instr(38)
     Load v22 <- %1
     Move v21 <- v22
+    Drop v22
     Call %4 <- string("bump") [v21] (def=d4)
+    Drop v21
     Drop %1
     Load v23 <- void
     Load v24 <- %4
     VariantTag v25 <- v24 : Option
     Load v26 <- int(0)
     Eq v27 <- v25, v26
-    JmpIfNot v27 -> instr(48)
+    JmpIfNot v27 -> instr(58)
     VariantPayload v28 <- v24 : Option
+    Drop v24
     Load v30 <- bool(false)
     Load v31 <- string("? must not fabricate a value")
     Call v29 <- string("std.assert.assert") [v30, v31] (def=d5)
+    Drop v31
     Move v40 <- v29
-    Jmp -> instr(57)
+    Jmp -> instr(69)
     VariantTag v32 <- v24 : Option
+    Drop v24
     Load v33 <- int(1)
     Eq v34 <- v32, v33
-    JmpIfNot v34 -> instr(57)
+    JmpIfNot v34 -> instr(69)
     Load v36 <- bool(true)
     Load v37 <- string("? propagates none")
     Call v35 <- string("std.assert.assert") [v36, v37] (def=d5)
+    Drop v37
     Move v41 <- v35
-    Jmp -> instr(57)
+    Jmp -> instr(69)
     Phi v42 <- [5: v40, 6: v23, 7: v41]
     Drop %2
     Drop %1

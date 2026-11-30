@@ -83,6 +83,7 @@ module
     Eq v5 <- v6, v7
     Load v8 <- string("line-end operator continuation")
     Call v4 <- string("std.assert.assert") [v5, v8] (def=d0)
+    Drop v8
     Load v9 <- int(1)
     Load v10 <- int(2)
     Call %1 <- string("mk") [v9, v10] (def=d1)
@@ -91,6 +92,7 @@ module
     Eq v12 <- v13, v14
     Load v15 <- string("paren continuation in call args")
     Call v11 <- string("std.assert.assert") [v12, v15] (def=d0)
+    Drop v15
     Load v17 <- int(1)
     Call v16 <- string("std.io.println") [v17] (def=d2)
     Load %2 <- int(3)
@@ -98,15 +100,16 @@ module
     Load v21 <- %2
     Load v22 <- int(3)
     Eq v20 <- v21, v22
-    JmpIfNot v20 -> instr(30)
+    JmpIfNot v20 -> instr(32)
     Load v23 <- %3
     Load v24 <- int(4)
     Eq v19 <- v23, v24
-    Jmp -> instr(31)
+    Jmp -> instr(33)
     Load v45 <- bool(false)
     Phi v46 <- [1: v19, 2: v45]
     Load v25 <- string("destructure after newline not swallowed")
     Call v18 <- string("std.assert.assert") [v46, v25] (def=d0)
+    Drop v25
     Load v27 <- int(10)
     Call v26 <- string("std.io.println") [v27] (def=d2)
     AllocArray v28 size=int(3), elem=int(1)
@@ -119,6 +122,7 @@ module
     Load v33 <- int(3)
     Load v34 <- int(2)
     StoreIndex v28[v34] <- v33
+    Drop v28
     Load v36 <- int(10)
     Call v35 <- string("std.io.println") [v36] (def=d2)
     Load v37 <- int(6)
@@ -126,11 +130,13 @@ module
     Call %4 <- string("Point") [v37, v38] (def=d3)
     Load v39 <- %4
     LoadField %5 <- v39.0
+    Drop v39
     Load v42 <- %5
     Load v43 <- int(6)
     Eq v41 <- v42, v43
     Load v44 <- string("leading-dot chained field access")
     Call v40 <- string("std.assert.assert") [v41, v44] (def=d0)
+    Drop v44
     Drop %4
     Drop %1
     Drop %0

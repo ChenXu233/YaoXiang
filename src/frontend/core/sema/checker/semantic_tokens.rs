@@ -1,5 +1,37 @@
 use super::*;
 
+/// 语义 token 收集期的局部上下文：把 `collect_stmt_tokens` / `collect_expr_tokens` /
+/// `collect_call_target_tokens` 递归族逐层穿线的五个参数收拢为一处。
+///
+/// - `declared` 以 `&mut` 共享：跨分支、跨语句累积「已声明名」，
+///   Declaration 与 Mutable 修饰符的判定依赖这个全局状态；
+/// - `imported_module_roots` 是**分支私有副本**：经 [`TokenCollectCtx::branch`]
+///   派生时克隆，分支内的 use root 变更不回写主链——与收拢前逐分支
+///   `clone()` 的语义一致。
+struct TokenCollectCtx<'a> {
+    file_path: &'a str,
+    scope_idx: usize,
+    declared: &'a mut HashMap<usize, HashSet<String>>,
+    constructor_names: &'a HashSet<String>,
+    imported_module_roots: HashSet<String>,
+}
+
+impl<'a> TokenCollectCtx<'a> {
+    /// 派生分支上下文：`scope_idx` 可换（lambda 进入新作用域）；其余字段见类型注释。
+    fn branch(
+        &mut self,
+        scope_idx: usize,
+    ) -> TokenCollectCtx<'_> {
+        TokenCollectCtx {
+            file_path: self.file_path,
+            scope_idx,
+            declared: &mut *self.declared,
+            constructor_names: self.constructor_names,
+            imported_module_roots: self.imported_module_roots.clone(),
+        }
+    }
+}
+
 impl TypeChecker {
     fn semantic_token_type_for_export(
         export: &crate::frontend::module::Export
@@ -258,15 +290,10 @@ impl TypeChecker {
             .is_some_and(|poly| matches!(poly.body, MonoType::Struct(_)))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn collect_call_target_tokens(
         &mut self,
-        file_path: &str,
         expr: &Expr,
-        scope_idx: usize,
-        declared: &mut HashMap<usize, HashSet<String>>,
-        constructor_names: &HashSet<String>,
-        imported_module_roots: &mut HashSet<String>,
+        ctx: &mut TokenCollectCtx<'_>,
         is_terminal: bool,
     ) {
         use semantic_db::SemanticTokenType;
@@ -277,17 +304,9 @@ impl TypeChecker {
                 field,
                 span,
             } => {
-                self.collect_call_target_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                    false,
-                );
+                self.collect_call_target_tokens(inner, ctx, false);
 
-                let is_module_path = Self::is_module_path_expr(inner, imported_module_roots);
+                let is_module_path = Self::is_module_path_expr(inner, &ctx.imported_module_roots);
                 let token_type = if is_terminal {
                     if is_module_path {
                         SemanticTokenType::Function
@@ -301,7 +320,7 @@ impl TypeChecker {
                 };
 
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: field.clone(),
                         token_type,
@@ -311,9 +330,9 @@ impl TypeChecker {
                 );
             }
             Expr::Var(name, span) => {
-                let token_type = if imported_module_roots.contains(name) {
+                let token_type = if ctx.imported_module_roots.contains(name) {
                     SemanticTokenType::Namespace
-                } else if constructor_names.contains(name) {
+                } else if ctx.constructor_names.contains(name) {
                     SemanticTokenType::EnumMember
                 } else if self.is_struct_binding(name) {
                     SemanticTokenType::Type
@@ -330,7 +349,7 @@ impl TypeChecker {
                 };
 
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: name.clone(),
                         token_type,
@@ -340,14 +359,7 @@ impl TypeChecker {
                 );
             }
             _ => {
-                self.collect_expr_tokens(
-                    file_path,
-                    expr,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(expr, ctx);
             }
         }
     }
@@ -379,8 +391,14 @@ impl TypeChecker {
         let mut declared: HashMap<usize, HashSet<String>> = HashMap::new();
         declared.insert(0, HashSet::new());
         let constructor_names = Self::constructor_names_from_module(module);
-        let mut imported_module_roots = HashSet::new();
-        imported_module_roots.insert("std".to_string());
+        let mut ctx = TokenCollectCtx {
+            file_path: &fp,
+            scope_idx: 0,
+            declared: &mut declared,
+            constructor_names: &constructor_names,
+            imported_module_roots: HashSet::new(),
+        };
+        ctx.imported_module_roots.insert("std".to_string());
 
         // 添加全局作用域
         self.semantic_db.add_scope(
@@ -518,7 +536,8 @@ impl TypeChecker {
                             .get_scopes(&fp)
                             .map(|s| s.len())
                             .unwrap_or(0);
-                        declared.insert(scope_idx, params.iter().map(|p| p.name.clone()).collect());
+                        ctx.declared
+                            .insert(scope_idx, params.iter().map(|p| p.name.clone()).collect());
                         self.semantic_db.add_scope(
                             &fp,
                             ScopeInfo {
@@ -528,16 +547,9 @@ impl TypeChecker {
                                 kind: ScopeKind::Function,
                             },
                         );
-                        let mut fn_roots = imported_module_roots.clone();
+                        let mut fn_ctx = ctx.branch(scope_idx);
                         for body_stmt in &body {
-                            self.collect_stmt_tokens(
-                                &fp,
-                                body_stmt,
-                                scope_idx,
-                                &mut declared,
-                                &constructor_names,
-                                &mut fn_roots,
-                            );
+                            self.collect_stmt_tokens(body_stmt, &mut fn_ctx);
                         }
                     } else {
                         // 变量名 → Variable (定义)
@@ -545,7 +557,8 @@ impl TypeChecker {
                             Expr::Var(_, s) => *s,
                             _ => stmt.span,
                         };
-                        let is_declaration = declared.entry(0).or_default().insert(name.clone());
+                        let is_declaration =
+                            ctx.declared.entry(0).or_default().insert(name.clone());
                         let modifiers = if is_declaration {
                             vec![SemanticTokenModifier::Declaration]
                         } else {
@@ -567,14 +580,7 @@ impl TypeChecker {
                             self.collect_type_tokens(&fp, ty);
                         }
                         if let Some(init) = value {
-                            self.collect_expr_tokens(
-                                &fp,
-                                init,
-                                0,
-                                &mut declared,
-                                &constructor_names,
-                                &mut imported_module_roots,
-                            );
+                            self.collect_expr_tokens(init, &mut ctx);
                         }
                     }
                 }
@@ -586,17 +592,10 @@ impl TypeChecker {
                     ..
                 } => {
                     self.collect_use_stmt_tokens(&fp, path, path_parts, items, alias);
-                    self.add_use_module_root(&mut imported_module_roots, path, items, alias);
+                    self.add_use_module_root(&mut ctx.imported_module_roots, path, items, alias);
                 }
                 StmtKind::Expr(expr) => {
-                    self.collect_expr_tokens(
-                        &fp,
-                        expr,
-                        0,
-                        &mut declared,
-                        &constructor_names,
-                        &mut imported_module_roots,
-                    );
+                    self.collect_expr_tokens(expr, &mut ctx);
                 }
                 StmtKind::For {
                     var,
@@ -605,7 +604,7 @@ impl TypeChecker {
                     body,
                     ..
                 } => {
-                    declared.entry(0).or_default().insert(var.clone());
+                    ctx.declared.entry(0).or_default().insert(var.clone());
                     self.semantic_db.add_token(
                         &fp,
                         SemanticToken {
@@ -615,29 +614,15 @@ impl TypeChecker {
                             span: *var_span,
                         },
                     );
-                    self.collect_expr_tokens(
-                        &fp,
-                        iterable,
-                        0,
-                        &mut declared,
-                        &constructor_names,
-                        &mut imported_module_roots,
-                    );
+                    self.collect_expr_tokens(iterable, &mut ctx);
                     for body_stmt in &body.stmts {
-                        self.collect_stmt_tokens(
-                            &fp,
-                            body_stmt,
-                            0,
-                            &mut declared,
-                            &constructor_names,
-                            &mut imported_module_roots,
-                        );
+                        self.collect_stmt_tokens(body_stmt, &mut ctx);
                     }
                 }
                 StmtKind::DestructureAssign { names, rhs, .. } => {
                     for name in names {
                         let is_declaration =
-                            declared.entry(0).or_default().insert(name.name.clone());
+                            ctx.declared.entry(0).or_default().insert(name.name.clone());
                         let modifiers = if is_declaration {
                             vec![SemanticTokenModifier::Declaration]
                         } else {
@@ -656,14 +641,7 @@ impl TypeChecker {
                             global_symbols.push(name.name.clone());
                         }
                     }
-                    self.collect_expr_tokens(
-                        &fp,
-                        rhs,
-                        0,
-                        &mut declared,
-                        &constructor_names,
-                        &mut imported_module_roots,
-                    );
+                    self.collect_expr_tokens(rhs, &mut ctx);
                 }
                 StmtKind::If { .. } | StmtKind::Error(_) => {}
                 StmtKind::TypeDefinition {
@@ -706,14 +684,7 @@ impl TypeChecker {
                 }
                 StmtKind::Return(expr_opt) => {
                     if let Some(expr) = expr_opt {
-                        self.collect_expr_tokens(
-                            &fp,
-                            expr,
-                            0,
-                            &mut declared,
-                            &constructor_names,
-                            &mut imported_module_roots,
-                        );
+                        self.collect_expr_tokens(expr, &mut ctx);
                     }
                 }
             }
@@ -723,12 +694,8 @@ impl TypeChecker {
     /// 收集语句中的语义 tokens（递归）
     fn collect_stmt_tokens(
         &mut self,
-        file_path: &str,
         stmt: &crate::ast::Stmt,
-        scope_idx: usize,
-        declared: &mut HashMap<usize, HashSet<String>>,
-        constructor_names: &HashSet<String>,
-        imported_module_roots: &mut HashSet<String>,
+        ctx: &mut TokenCollectCtx<'_>,
     ) {
         use crate::ast::StmtKind;
         use semantic_db::SemanticTokenModifier;
@@ -753,15 +720,18 @@ impl TypeChecker {
                     .as_ref()
                     .is_some_and(|v| matches!(v.as_ref(), Expr::Lambda { .. } | Expr::Block(..)));
                 if !is_lambda {
-                    let is_declaration =
-                        declared.entry(scope_idx).or_default().insert(name.clone());
+                    let is_declaration = ctx
+                        .declared
+                        .entry(ctx.scope_idx)
+                        .or_default()
+                        .insert(name.clone());
                     let modifiers = if is_declaration {
                         vec![SemanticTokenModifier::Declaration]
                     } else {
                         vec![SemanticTokenModifier::Mutable]
                     };
                     self.semantic_db.add_token(
-                        file_path,
+                        ctx.file_path,
                         semantic_db::SemanticToken {
                             name: name.clone(),
                             token_type: semantic_db::SemanticTokenType::LocalVariable,
@@ -770,17 +740,10 @@ impl TypeChecker {
                         },
                     );
                     if let Some(ty) = type_annotation {
-                        self.collect_type_tokens(file_path, ty);
+                        self.collect_type_tokens(ctx.file_path, ty);
                     }
                     if let Some(init) = value {
-                        self.collect_expr_tokens(
-                            file_path,
-                            init,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            imported_module_roots,
-                        );
+                        self.collect_expr_tokens(init, ctx);
                     }
                     return;
                 }
@@ -797,7 +760,7 @@ impl TypeChecker {
                     (Vec::new(), Vec::new())
                 };
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: name.clone(),
                         token_type: semantic_db::SemanticTokenType::Function,
@@ -807,7 +770,7 @@ impl TypeChecker {
                 );
                 for param in &params {
                     self.semantic_db.add_token(
-                        file_path,
+                        ctx.file_path,
                         semantic_db::SemanticToken {
                             name: param.name.clone(),
                             token_type: semantic_db::SemanticTokenType::Parameter,
@@ -817,29 +780,15 @@ impl TypeChecker {
                     );
                 }
                 if let Some(ty) = type_annotation {
-                    self.collect_type_tokens(file_path, ty);
+                    self.collect_type_tokens(ctx.file_path, ty);
                 }
-                let mut fn_roots = imported_module_roots.clone();
+                let mut fn_ctx = ctx.branch(ctx.scope_idx);
                 for body_stmt in &body_stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        body_stmt,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut fn_roots,
-                    );
+                    self.collect_stmt_tokens(body_stmt, &mut fn_ctx);
                 }
             }
             StmtKind::Expr(expr) => {
-                self.collect_expr_tokens(
-                    file_path,
-                    expr,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(expr, ctx);
             }
             StmtKind::Use {
                 path,
@@ -848,8 +797,8 @@ impl TypeChecker {
                 alias,
                 ..
             } => {
-                self.collect_use_stmt_tokens(file_path, path, path_parts, items, alias);
-                self.add_use_module_root(imported_module_roots, path, items, alias);
+                self.collect_use_stmt_tokens(ctx.file_path, path, path_parts, items, alias);
+                self.add_use_module_root(&mut ctx.imported_module_roots, path, items, alias);
             }
             StmtKind::For {
                 var,
@@ -858,9 +807,12 @@ impl TypeChecker {
                 body,
                 ..
             } => {
-                declared.entry(scope_idx).or_default().insert(var.clone());
+                ctx.declared
+                    .entry(ctx.scope_idx)
+                    .or_default()
+                    .insert(var.clone());
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: var.clone(),
                         token_type: semantic_db::SemanticTokenType::Variable,
@@ -868,23 +820,9 @@ impl TypeChecker {
                         span: *var_span,
                     },
                 );
-                self.collect_expr_tokens(
-                    file_path,
-                    iterable,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(iterable, ctx);
                 for body_stmt in &body.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        body_stmt,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_stmt_tokens(body_stmt, ctx);
                 }
             }
             StmtKind::If {
@@ -894,68 +832,34 @@ impl TypeChecker {
                 else_branch,
                 ..
             } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    condition,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(condition, ctx);
 
-                let mut then_roots = imported_module_roots.clone();
+                let mut then_ctx = ctx.branch(ctx.scope_idx);
                 for s in &then_branch.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut then_roots,
-                    );
+                    self.collect_stmt_tokens(s, &mut then_ctx);
                 }
 
                 for (else_if_cond, else_if_block) in else_if_branches {
-                    self.collect_expr_tokens(
-                        file_path,
-                        else_if_cond,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_expr_tokens(else_if_cond, ctx);
 
-                    let mut else_if_roots = imported_module_roots.clone();
+                    let mut else_if_ctx = ctx.branch(ctx.scope_idx);
                     for s in &else_if_block.stmts {
-                        self.collect_stmt_tokens(
-                            file_path,
-                            s,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            &mut else_if_roots,
-                        );
+                        self.collect_stmt_tokens(s, &mut else_if_ctx);
                     }
                 }
 
                 if let Some(else_block) = else_branch {
-                    let mut else_roots = imported_module_roots.clone();
+                    let mut else_ctx = ctx.branch(ctx.scope_idx);
                     for s in &else_block.stmts {
-                        self.collect_stmt_tokens(
-                            file_path,
-                            s,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            &mut else_roots,
-                        );
+                        self.collect_stmt_tokens(s, &mut else_ctx);
                     }
                 }
             }
             StmtKind::DestructureAssign { names, rhs, .. } => {
                 for name in names {
-                    let is_declaration = declared
-                        .entry(scope_idx)
+                    let is_declaration = ctx
+                        .declared
+                        .entry(ctx.scope_idx)
                         .or_default()
                         .insert(name.name.clone());
                     let modifiers = if is_declaration {
@@ -964,7 +868,7 @@ impl TypeChecker {
                         vec![SemanticTokenModifier::Mutable]
                     };
                     self.semantic_db.add_token(
-                        file_path,
+                        ctx.file_path,
                         semantic_db::SemanticToken {
                             name: name.name.clone(),
                             token_type: semantic_db::SemanticTokenType::LocalVariable,
@@ -973,14 +877,7 @@ impl TypeChecker {
                         },
                     );
                 }
-                self.collect_expr_tokens(
-                    file_path,
-                    rhs,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(rhs, ctx);
             }
             _ => {}
         }
@@ -989,19 +886,15 @@ impl TypeChecker {
     /// 收集表达式中的语义 tokens（递归）
     fn collect_expr_tokens(
         &mut self,
-        file_path: &str,
         expr: &Expr,
-        scope_idx: usize,
-        declared: &mut HashMap<usize, HashSet<String>>,
-        constructor_names: &HashSet<String>,
-        imported_module_roots: &mut HashSet<String>,
+        ctx: &mut TokenCollectCtx<'_>,
     ) {
         match expr {
             Expr::Var(name, span) => {
                 // 判断是函数引用还是变量引用
-                let token_type = if imported_module_roots.contains(name) {
+                let token_type = if ctx.imported_module_roots.contains(name) {
                     semantic_db::SemanticTokenType::Namespace
-                } else if constructor_names.contains(name) {
+                } else if ctx.constructor_names.contains(name) {
                     semantic_db::SemanticTokenType::EnumMember
                 } else if let Some(poly) = self.env.get_var(name) {
                     if matches!(poly.body, MonoType::Fn { .. }) {
@@ -1013,7 +906,7 @@ impl TypeChecker {
                     semantic_db::SemanticTokenType::Variable
                 };
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: name.clone(),
                         token_type,
@@ -1023,24 +916,9 @@ impl TypeChecker {
                 );
             }
             Expr::Call { func, args, .. } => {
-                self.collect_call_target_tokens(
-                    file_path,
-                    func,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                    true,
-                );
+                self.collect_call_target_tokens(func, ctx, true);
                 for arg in args {
-                    self.collect_expr_tokens(
-                        file_path,
-                        arg,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_expr_tokens(arg, ctx);
                 }
             }
             Expr::FieldAccess {
@@ -1048,17 +926,10 @@ impl TypeChecker {
                 field,
                 span,
             } => {
-                let is_module_path = Self::is_module_path_expr(inner, imported_module_roots);
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                let is_module_path = Self::is_module_path_expr(inner, &ctx.imported_module_roots);
+                self.collect_expr_tokens(inner, ctx);
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: field.clone(),
                         token_type: if is_module_path {
@@ -1076,44 +947,16 @@ impl TypeChecker {
                 target_type,
                 span: _,
             } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(inner, ctx);
                 // Cast 目标类型 → Type (引用)
-                self.collect_type_tokens(file_path, target_type);
+                self.collect_type_tokens(ctx.file_path, target_type);
             }
             Expr::BinOp { left, right, .. } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    left,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
-                self.collect_expr_tokens(
-                    file_path,
-                    right,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(left, ctx);
+                self.collect_expr_tokens(right, ctx);
             }
             Expr::UnOp { expr: inner, .. } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(inner, ctx);
             }
             Expr::If {
                 condition,
@@ -1122,57 +965,22 @@ impl TypeChecker {
                 else_branch,
                 ..
             } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    condition,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
-                let mut then_roots = imported_module_roots.clone();
+                self.collect_expr_tokens(condition, ctx);
+                let mut then_ctx = ctx.branch(ctx.scope_idx);
                 for s in &then_branch.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut then_roots,
-                    );
+                    self.collect_stmt_tokens(s, &mut then_ctx);
                 }
                 for (cond, block) in else_if_branches {
-                    self.collect_expr_tokens(
-                        file_path,
-                        cond,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
-                    let mut else_if_roots = imported_module_roots.clone();
+                    self.collect_expr_tokens(cond, ctx);
+                    let mut else_if_ctx = ctx.branch(ctx.scope_idx);
                     for s in &block.stmts {
-                        self.collect_stmt_tokens(
-                            file_path,
-                            s,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            &mut else_if_roots,
-                        );
+                        self.collect_stmt_tokens(s, &mut else_if_ctx);
                     }
                 }
                 if let Some(block) = else_branch {
-                    let mut else_roots = imported_module_roots.clone();
+                    let mut else_ctx = ctx.branch(ctx.scope_idx);
                     for s in &block.stmts {
-                        self.collect_stmt_tokens(
-                            file_path,
-                            s,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            &mut else_roots,
-                        );
+                        self.collect_stmt_tokens(s, &mut else_ctx);
                     }
                 }
                 // 后续还有其他类似的块...
@@ -1180,24 +988,10 @@ impl TypeChecker {
             Expr::While {
                 condition, body, ..
             } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    condition,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
-                let mut while_roots = imported_module_roots.clone();
+                self.collect_expr_tokens(condition, ctx);
+                let mut while_ctx = ctx.branch(ctx.scope_idx);
                 for s in &body.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut while_roots,
-                    );
+                    self.collect_stmt_tokens(s, &mut while_ctx);
                 }
             }
             Expr::For {
@@ -1207,9 +1001,12 @@ impl TypeChecker {
                 span,
                 ..
             } => {
-                declared.entry(scope_idx).or_default().insert(var.clone());
+                ctx.declared
+                    .entry(ctx.scope_idx)
+                    .or_default()
+                    .insert(var.clone());
                 self.semantic_db.add_token(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::SemanticToken {
                         name: var.clone(),
                         token_type: semantic_db::SemanticTokenType::Variable,
@@ -1217,24 +1014,10 @@ impl TypeChecker {
                         span: *span,
                     },
                 );
-                self.collect_expr_tokens(
-                    file_path,
-                    iterable,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
-                let mut for_roots = imported_module_roots.clone();
+                self.collect_expr_tokens(iterable, ctx);
+                let mut for_ctx = ctx.branch(ctx.scope_idx);
                 for s in &body.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut for_roots,
-                    );
+                    self.collect_stmt_tokens(s, &mut for_ctx);
                 }
             }
             Expr::Lambda {
@@ -1243,7 +1026,7 @@ impl TypeChecker {
                 // Lambda 参数
                 for param in params {
                     self.semantic_db.add_token(
-                        file_path,
+                        ctx.file_path,
                         semantic_db::SemanticToken {
                             name: param.name.clone(),
                             token_type: semantic_db::SemanticTokenType::Parameter,
@@ -1255,15 +1038,15 @@ impl TypeChecker {
                 // Lambda 作用域
                 let lambda_scope_idx = self
                     .semantic_db
-                    .get_scopes(file_path)
+                    .get_scopes(ctx.file_path)
                     .map(|s| s.len())
                     .unwrap_or(0);
-                declared.insert(
+                ctx.declared.insert(
                     lambda_scope_idx,
                     params.iter().map(|p| p.name.clone()).collect(),
                 );
                 self.semantic_db.add_scope(
-                    file_path,
+                    ctx.file_path,
                     semantic_db::ScopeInfo {
                         span: *span,
                         parent: None, // 简化：不追踪精确父级
@@ -1271,127 +1054,50 @@ impl TypeChecker {
                         kind: semantic_db::ScopeKind::Lambda,
                     },
                 );
-                let mut lambda_roots = imported_module_roots.clone();
+                let mut lambda_ctx = ctx.branch(lambda_scope_idx);
                 for s in &body.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        lambda_scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut lambda_roots,
-                    );
+                    self.collect_stmt_tokens(s, &mut lambda_ctx);
                 }
             }
             Expr::Block(block) => {
-                let mut block_roots = imported_module_roots.clone();
+                let mut block_ctx = ctx.branch(ctx.scope_idx);
                 for s in &block.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        &mut block_roots,
-                    );
+                    self.collect_stmt_tokens(s, &mut block_ctx);
                 }
             }
             Expr::Return(Some(inner), _) => {
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(inner, ctx);
             }
             Expr::Match {
                 expr: inner, arms, ..
             } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(inner, ctx);
                 for arm in arms {
-                    let mut arm_roots = imported_module_roots.clone();
+                    let mut arm_ctx = ctx.branch(ctx.scope_idx);
                     for s in &arm.body.stmts {
-                        self.collect_stmt_tokens(
-                            file_path,
-                            s,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            &mut arm_roots,
-                        );
+                        self.collect_stmt_tokens(s, &mut arm_ctx);
                     }
                 }
             }
             Expr::Tuple(elements, _) | Expr::List(elements, _) => {
                 for elem in elements {
-                    self.collect_expr_tokens(
-                        file_path,
-                        elem,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_expr_tokens(elem, ctx);
                 }
             }
             Expr::Dict(pairs, _) => {
                 for (k, v) in pairs {
-                    self.collect_expr_tokens(
-                        file_path,
-                        k,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
-                    self.collect_expr_tokens(
-                        file_path,
-                        v,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_expr_tokens(k, ctx);
+                    self.collect_expr_tokens(v, ctx);
                 }
             }
             Expr::Index {
                 expr: inner, index, ..
             } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
-                self.collect_expr_tokens(
-                    file_path,
-                    index,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(inner, ctx);
+                self.collect_expr_tokens(index, ctx);
             }
             Expr::Try { expr: inner, .. } | Expr::Ref { expr: inner, .. } => {
-                self.collect_expr_tokens(
-                    file_path,
-                    inner,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(inner, ctx);
             }
             Expr::ListComp {
                 element,
@@ -1399,12 +1105,12 @@ impl TypeChecker {
                 ..
             } => {
                 for gen in generators {
-                    declared
-                        .entry(scope_idx)
+                    ctx.declared
+                        .entry(ctx.scope_idx)
                         .or_default()
                         .insert(gen.var.clone());
                     self.semantic_db.add_token(
-                        file_path,
+                        ctx.file_path,
                         semantic_db::SemanticToken {
                             name: gen.var.clone(),
                             token_type: semantic_db::SemanticTokenType::Variable,
@@ -1412,70 +1118,28 @@ impl TypeChecker {
                             span: gen.span,
                         },
                     );
-                    self.collect_expr_tokens(
-                        file_path,
-                        &gen.iterable,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_expr_tokens(&gen.iterable, ctx);
                     if let Some(cond) = &gen.condition {
-                        self.collect_expr_tokens(
-                            file_path,
-                            cond,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            imported_module_roots,
-                        );
+                        self.collect_expr_tokens(cond, ctx);
                     }
                 }
-                self.collect_expr_tokens(
-                    file_path,
-                    element,
-                    scope_idx,
-                    declared,
-                    constructor_names,
-                    imported_module_roots,
-                );
+                self.collect_expr_tokens(element, ctx);
             }
             Expr::FString { segments, .. } => {
                 for seg in segments {
                     if let crate::ast::FStringSegment::Interpolation { expr, .. } = seg {
-                        self.collect_expr_tokens(
-                            file_path,
-                            expr,
-                            scope_idx,
-                            declared,
-                            constructor_names,
-                            imported_module_roots,
-                        );
+                        self.collect_expr_tokens(expr, ctx);
                     }
                 }
             }
             Expr::Unsafe { body, .. } => {
                 for s in &body.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_stmt_tokens(s, ctx);
                 }
             }
             Expr::Spawn { body, .. } => {
                 for s in &body.stmts {
-                    self.collect_stmt_tokens(
-                        file_path,
-                        s,
-                        scope_idx,
-                        declared,
-                        constructor_names,
-                        imported_module_roots,
-                    );
+                    self.collect_stmt_tokens(s, ctx);
                 }
             }
             // 字面量、Error、Break、Continue 等不需要收集

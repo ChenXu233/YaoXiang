@@ -34,32 +34,37 @@ module
     RcNew %0 <- v0
     Load v1 <- %0
     Call %1 <- string("std.weak.new") [v1] (def=d0)
+    Drop v1
     Load v2 <- %1
     Call %2 <- string("std.weak.upgrade") [v2] (def=d1)
+    Drop v2
     Load %3 <- int(0)
     Load v3 <- void
     Load v4 <- %2
     VariantTag v5 <- v4 : Option
     Load v6 <- int(0)
     Eq v7 <- v5, v6
-    JmpIfNot v7 -> instr(20)
+    JmpIfNot v7 -> instr(23)
     VariantPayload v8 <- v4 : Option
+    Drop v4
     Move %4 <- v8
     Load %3 <- int(1)
     Move v19 <- v9
-    Jmp -> instr(27)
+    Jmp -> instr(31)
     VariantTag v10 <- v4 : Option
+    Drop v4
     Load v11 <- int(1)
     Eq v12 <- v10, v11
-    JmpIfNot v12 -> instr(27)
+    JmpIfNot v12 -> instr(31)
     Load %3 <- int(0)
     Move v20 <- v13
-    Jmp -> instr(27)
+    Jmp -> instr(31)
     Load v16 <- %3
     Load v17 <- int(1)
     Eq v15 <- v16, v17
     Load v18 <- string("upgrade of live Arc must be some")
     Call v14 <- string("std.assert.assert") [v15, v18] (def=d2)
+    Drop v18
     Drop %3
     Drop %0
     Drop %2

@@ -24,7 +24,7 @@
 **形态 1：占位。** 代码存在、看起来在做某件事、实际不做。
 
 - `src/frontend/core/typecheck/layers/dispatch.rs` 整条链（`dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck`）在编译器里**零调用**。它是 `RFC-027 §4.1` 设计的"运行时检查插入"机制，**完全未接线**。
-- `src/frontend/core/typecheck/layers/equivalence.rs:216` 的 `check_type_equivalence`（`ProofContext` 入口）仅被测试调用。**注意**同文件的 `is_subtype` 被 `inference/assignment.rs:17` 生产使用，因此**不能整文件删除**。
+- `src/frontend/core/sema/layers/equivalence.rs:391` 的 `check_type_equivalence`（`ProofContext` 入口）仅被 crate 内三个测试模块调用；**已收窄到 `pub(crate)`（1d0b767，P10 S5）**。**注意**同文件的 `is_subtype` 被 `inference/assignment.rs:17` 生产使用，因此**不能整文件删除**。
 - `src/backends/runtime/engine.rs`（1047 行）是纯 DAG 任务调度器，`pub` 面只有 `TaskPoll` / `ResourceKey` / `TaskMeta` / `TaskCancelReason` / `TaskOutcome` / `RuntimeStats` / `RuntimeError` / `LocalRuntime`。它**不是第二个执行后端**——`backends/mod.rs:356` 的 `Executor` trait 当前只有一个实现者（解释器）。这一点需要澄清，因为目录名容易误导。
 
 **形态 2：残留。** 上游决策已作出，但删除做了一半。
@@ -106,12 +106,12 @@
 
 | # | 位置 | 规模 | 证据 |
 | --- | --- | --- | --- |
-| B1 | `src/middle/passes/mono/instance.rs:416-830` | 415 行 / 6 类型 | 全仓词边界搜索，`instance.rs` 外命中全为 0（含测试）。来源：RFC-023 声明删除约 850 行，只删了一半 |
-| B2 | `src/frontend/core/typecheck/inference/types.rs` | 45 行 | `TypeSystem` + 4 个纯函数。唯一引用链是 `inference/mod.rs:11` `pub mod types;` + `:24` `pub use types::TypeSystem;`（都是转手）。全仓 `TypeSystem` 命中仅 5 处：定义 2 + re-export 1 + **无关的** `lexer/symbols.rs:503 TypeSystemValidator` 2。4 个方法零调用点。**因为是 `pub`，编译器永不报警** |
-| B3 | `src/frontend/core/typecheck/layers/dispatch.rs` 整链 | — | `dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck` 零调用。RFC-027 §4.1 的运行时检查插入未接线。注意它被 `layers/mod.rs:6` 声明 |
-| B4 | `src/frontend/core/typecheck/layers/equivalence.rs:216` | — | `check_type_equivalence` 仅测试调用。**同文件 `is_subtype` 必须保留**（`inference/assignment.rs:17` 生产使用） |
+| B1 | `src/middle/passes/mono/instance.rs:416-830` | 415 行 / 6 类型 | **已删除（8571889e0，P10 S2）**： 全仓词边界搜索，`instance.rs` 外命中全为 0（含测试）。来源：RFC-023 声明删除约 850 行，只删了一半 |
+| B2 | `src/frontend/core/sema/inference/types.rs`（迁移前 `typecheck/inference/types.rs`） | 36 行 | `TypeSystem` + **3 个**关联函数（`infer_element_type` / `make_list_type` / `is_iterable`；原记「4 个纯函数」不确）。唯一引用链是 `inference/mod.rs` 的 `pub mod types;` 与 `pub use types::TypeSystem;`（都是转手），全仓零调用点。**已删除（1d0b767，P10 S5）**，两行声明一并移除 |
+| B3 | `src/frontend/core/typecheck/layers/dispatch.rs` 整链 | — | **已删除（e4cc99045，早于 P10 S2）**： `dispatch` / `dispatch_pipeline` / `DispatchMode` / `RuntimeOutcome::InsertCheck` 零调用。RFC-027 §4.1 的运行时检查插入未接线。注意它被 `layers/mod.rs:6` 声明 |
+| B4 | `src/frontend/core/sema/layers/equivalence.rs:391`（迁移前 `typecheck/layers/equivalence.rs:216`） | — | `check_type_equivalence` 仅测试调用。**已收窄到 `pub(crate)` 并以 `#[allow(dead_code)]` 标注「兼容入口、生产暂无调用者」（1d0b767，P10 S5）**；**同文件 `is_subtype` 必须保留**（`inference/assignment.rs:17` 生产使用） |
 | B5 | `src/frontend/core/typecheck/layers/termination.rs:959` | 策略 2 | 自述为"框架占位" |
-| B6 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行 | `Precedence` 枚举 + `PrecedenceContext`。**其唯一的外部引用者是 `pratt/tests/precedence_inline.rs`（95 行 / 6 test）——而该测试文件本身从未被编译**（`pratt/tests/mod.rs` 只声明 `led`/`nud`/`precedence`）。因此二者**必须同时删除**：单独删测试会留下 96 行死代码，单独删枚举会造成测试编译失败 |
+| B6 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行 | **已消除（`3e216b443` 删枚举；`precedence_inline` 于 `0865d690d` 接线，`pratt/tests/mod.rs` 现已声明该模块）**： `Precedence` 枚举 + `PrecedenceContext`。**其唯一的外部引用者是 `pratt/tests/precedence_inline.rs`（95 行 / 6 test）——而该测试文件本身从未被编译**（`pratt/tests/mod.rs` 只声明 `led`/`nud`/`precedence`）。因此二者**必须同时删除**：单独删测试会留下 96 行死代码，单独删枚举会造成测试编译失败 |
 | B7 | `src/frontend/core/parser/statements/declarations.rs:82`、`:120-122`、`:145-167` | 约 120 行 | `is_old_function_syntax` 在 `:719` 被调用、`skip_old_function_syntax` 在 `:725` 被调用——**它们是运行中的旧语法拒绝门禁，不是无引用死代码**。`skip_old_function_syntax`（`:120-122`）函数体只有一行注释 `// 旧语法已移除`，但**该函数被调用后不消费任何 token**——这是一个独立的行为问题（拒绝路径是否正确推进解析位置），不是死代码。**处置是随 05-frontend-paradigm.md 一并审查行为（决议 D27：随文法迁移自然删除），而非当作死代码直接删** |
 | B8 | `Instruction::TailCall`（`src/middle/core/ir.rs`） | — | **已删除（6753bbe，P10 S6.1）**。全仓只有 match、无构造点。`bytecode.rs:2156` 的"无生成点（死路径）"注释**准确**（`translator.rs:530`/`1109` 的编码分支存在但不可达） |
 | B9 | `Switch` opcode | — | **已完成（7e.1 `92b3229` 回收 opcode 值并删变体）**。`backends/common/opcode.rs` 已定义、有变体、有 `opcode()`/`size()` 臂、有解码臂，**但全仓零构造点**。解释器 `ops/control.rs:90` 有活跃实现。**已被测试显式登记为已知死路径**：`tests/bytecode.rs:1035-1040` 的 `WHITELIST: &[&str] = &["SWITCH"]`（差集非空即失败） |
@@ -124,11 +124,12 @@
 
 | # | 对象 | 规模 | 事实 |
 | --- | --- | --- | --- |
-| C1 | `docs/src/dev/design/check/incremental-checking.md` | 53 行 | 描述的 `CheckSession`（含 `:31-42` 的 Rust 代码草稿）、`ModuleDependencyGraph`、`affected_modules`、`ModuleCache`、`HotReloader` **全仓零命中**。`:46-47` 的"已知限制"自承 `check_incremental` 内部仍调 `check_files_with_diagnostics`（全量路径）；`:46` 还引用 `command.rs` 的 busy-wait 防抖——**`command.rs` 中既无 `Instant` 也无 `recv_timeout`**（全仓 `recv_timeout` 只出现在 `backends/runtime/tests/facade.rs`） |
-| C2 | `docs/src/dev/design/check/cross-file-analysis.md` | 43 行 | `:37` 声称 `traits/` 占位实现（coherence / impl_check / object_safety / resolution）未完成——**`traits/` 目录不存在**（`Test-Path` = False），且这些标识符全仓零命中。`:38` 声称 `check_single_module` 为每文件建独立 Compiler——**该函数不存在**，只在 `util/diagnostic/tests/mod_tests.rs:248` 的注释里出现 |
-| C3 | `docs/src/dev/design/check/index.md` | 29 行 | `:14` 声称"watch 模式只重检查受影响的文件"、`:27` 声称"check 只做前两步"。实际：`check_project` 还做 vendor 一致性、项目角色判定、死代码分析、W1006；`main.rs` 的 `Check` 子命令**没有 `--watch` 标志**（已逐个核对全部 `#[arg]` 声明） |
-| C5 | `RFC-028` JIT | 419 行设计 / **0 行代码** | `028-jit-compiler.md:99-126` 要求 `src/backends/jit/` 6 个文件 + `middle/passes/ir_normalize.rs`，**全部不存在**。状态是 `draft`（较诚实） |
-| C6 | `src/frontend/pipeline/tests/compilation_cache.rs` + `incremental_scheduler.rs` | 各 3 行 | **物证级证据**：文件名精准对应 C1 设计中的 `ModuleCache` 与增量调度。**有人按设计建了测试骨架，发现管线里没有对应实现，就搁下了** |
+| C1 | `docs/src/dev/design/check/incremental-checking.md` | 53 行 | **已删除（caebf3f，P10 S3）**： 描述的 `CheckSession`（含 `:31-42` 的 Rust 代码草稿）、`ModuleDependencyGraph`、`affected_modules`、`ModuleCache`、`HotReloader` **全仓零命中**。`:46-47` 的"已知限制"自承 `check_incremental` 内部仍调 `check_files_with_diagnostics`（全量路径）；`:46` 还引用 `command.rs` 的 busy-wait 防抖——**`command.rs` 中既无 `Instant` 也无 `recv_timeout`**（全仓 `recv_timeout` 只出现在 `backends/runtime/tests/facade.rs`） |
+| C2 | `docs/src/dev/design/check/cross-file-analysis.md` | 43 行 | **已删除（caebf3f）**： `:37` 声称 `traits/` 占位实现（coherence / impl_check / object_safety / resolution）未完成——**`traits/` 目录不存在**（`Test-Path` = False），且这些标识符全仓零命中。`:38` 声称 `check_single_module` 为每文件建独立 Compiler——**该函数不存在**，只在 `util/diagnostic/tests/mod_tests.rs:248` 的注释里出现 |
+| C3 | `docs/src/dev/design/check/index.md` | 29 行 | **已重写（caebf3f）**：按 12 阶段表与实际入口重写，并更正「只做前两步」「watch 增量」两处硬错。原证据： `:14` 声称"watch 模式只重检查受影响的文件"、`:27` 声称"check 只做前两步"。实际：`check_project` 还做 vendor 一致性、项目角色判定、死代码分析、W1006；`main.rs` 的 `Check` 子命令**没有 `--watch` 标志**（已逐个核对全部 `#[arg]` 声明） |
+| C4 | `RFC-018` LLVM AOT | 1037 行设计 / **0 行代码** | **已落地（444a9771a，P10 S4）**：按 D46 移回 `draft/`，`index.md` 与全仓链接同步。原证据： `backends/mod.rs:5,16,355` + `runtime/facade.rs:139` + `diagnostic/error.rs:8` 的 AOT 命中**全是注释**。`Cargo.toml` 无 cranelift / llvm / inkwell。`:861-876` 自己留了一份全 `- [ ]` 的实现清单，但状态标 `accepted` |
+| C5 | `RFC-028` JIT | 419 行设计 / **0 行代码** | **已落地（444a9771a）**：补 `impl_status: 'not-started'`，`TRACKING.md` 显示「未开始」。原证据： `028-jit-compiler.md:99-126` 要求 `src/backends/jit/` 6 个文件 + `middle/passes/ir_normalize.rs`，**全部不存在**。状态是 `draft`（较诚实） |
+| C6 | `src/frontend/pipeline/tests/compilation_cache.rs` + `incremental_scheduler.rs` | 各 3 行 | **已删除（22927b127，P10 S2）**： **物证级证据**：文件名精准对应 C1 设计中的 `ModuleCache` 与增量调度。**有人按设计建了测试骨架，发现管线里没有对应实现，就搁下了** |
 | C7 | `docs/superpowers/specs/2026-05-29-yaoxiang-check-improvement-design.md` | — | `util/diagnostic/tests/mod.rs:4` 的 `//! §6.1: CheckSession 增量检查` 与 `mod_tests.rs:4` 的 `§4.4` / `§5.2` 引用的是这份**被 gitignore 的计划文档**（`.gitignore` 含 `superpowers/`）。这些 § 引用是**对已废弃 API 的考古层引用** |
 
 ### 跨文件分析的真实实现位置
@@ -167,12 +168,12 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 
 | # | 位置 | 处置 |
 | --- | --- | --- |
-| E1 | `undefined/temp/33-calib/` | 根级空目录树。几乎确定是某处把字符串 `"undefined"` 当路径拼接写进去了。**直接删** |
-| E2 | `src/lib.rs:568`、`:582` | `dump_type_detail` / `dump_const_detail` 各有一个 `_ => todo!()` panic 路径。`ConstValue::LibraryRef \| ExternRef` 是 FFI 相关，panic 路径可预知。应改为有意义的降级输出 |
+| E1 | `undefined/temp/33-calib/` | **已不存在（现行树无此目录）**：根级空目录树。几乎确定是某处把字符串 `"undefined"` 当路径拼接写进去了。**直接删** |
+| E2 | `src/lib.rs:568`、`:582`（现为 `:639` / `:654`） | **已改为降级输出（2a744c14e，P10 S2）**： `dump_type_detail` / `dump_const_detail` 各有一个 `_ => todo!()` panic 路径。`ConstValue::LibraryRef \| ExternRef` 是 FFI 相关，panic 路径可预知。应改为有意义的降级输出 |
 | E3 | `src/frontend/module/consistency.rs:71-135` vs `:142-199` | `check_vendor_lock_consistency` 与 `check_workspace_consistency` **约 60 行近重复**，仅依赖来源与 path-dep 跳过两处不同。**合并** |
 | E4 | `src/frontend/core/parser/statements/declarations.rs:82-117` / `:120-122` / `:145-167` | 旧函数语法探测与拒绝，约 120 行。其中 `skip_old_function_syntax`(`:120-122`) 函数体只有一行注释。**随 05-frontend-paradigm.md 一起删** |
 | E5 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行死代码（见 B6）。**随 05-frontend-paradigm.md 一起删** |
-| E6 | `docs/src/.vitepress/config.js:259-268` | "工具设计"侧边栏显式列出 `check/diagnostic-system`、`check/cross-file-analysis`、`check/incremental-checking`。**若执行 C1-C3 的文档删除，此处必须同步清理**，否则文档站出现 404 链接 |
+| E6 | `docs/src/.vitepress/config.js:259-268` | "工具设计"侧边栏显式列出 `check/diagnostic-system`、`check/cross-file-analysis`、`check/incremental-checking`。**若执行 C1-C3 的文档删除，此处必须同步清理**，否则文档站出现 404 链接。**已清理（caebf3f）**：实际行为 `:413-414`，侧边栏现仅余 `check 命令` 与 `诊断系统` |
 | E7 | 双 `ConstValue`：`src/frontend/core/types/const_data.rs:14-30` × `src/middle/core/ir.rs:738-755` | 5 个变体同名（`Int` / `Bool` / `Float` / `LibraryRef` / `ExternRef`），但 **`Float` 位宽不一致（f32 × f64）**；无 `From` / `TryFrom`，转换手写散落调用点（`const_eval.rs` / `ir_gen.rs`）。`const_data.rs:44` `kind()` 对 `LibraryRef` / `ExternRef` 是活 `todo!()`。**处置：合并为一份 + 显式转换 + `todo!()` 改降级输出，归 P10（E 类局部清理项）**。2026-10-06 P0 门禁登记（判据 A，J=0.56） |
 | E8 | `Literal` 下游映射同义重复（禁令三 A） | `Literal → MonoType` 同款臂 ≥3 处（`inference/expressions.rs`、`checker.rs`、`inference/patterns.rs` 的 `Literal::Int(_) => MonoType::Int(64)` 等）；`Literal → ir::ConstValue`（`ir_gen.rs` 19 处手写）与 `Literal → const_data::ConstValue`（`const_eval.rs` 4 处手写），无共享转换点。**处置：typecheck 侧 3 处提到共享层，归 P6；`ir_gen` / `const_eval` 侧随 E7 的 `ConstValue` 合并于 P10 一并收口**。2026-10-06 P0 门禁登记 |
 
@@ -194,7 +195,7 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 | --- | --- | --- |
 | F1 | `src/frontend/core/typecheck/checker/semantic_tokens.rs`（**已处置（P5 5.1）**：当时 1547 行、现 1553 行且为真 `mod`） | **不是死代码**，当时是 `checker.rs` 末尾经 `include!` 拼入的（全仓唯一一处 `include!`），该文件**没有被声明为任何模块**（`grep 'mod semantic_tokens'` 全仓零命中），第一行直接是 `impl TypeChecker {`，无自己的 `use` 头，`checker/` 目录下只有它一个文件。后果：没有模块身份、可见性隔离失效、rust-analyzer 跳转与符号搜索失效、工具链把它算作 `checker.rs` 的一部分。当时 `checker` 模块真实体量是 5618+1547 ≈ 7165 行（现 `checker.rs` 4167 行 + `checker/` 三个子模块 1553/1107/470 行）。**改法：改为真 `mod`**（已由 [09](09-execution-wbs.md) §P5 5.1 于 2026-10-26 完成，`check-boundary` 的 B1 库存清零），不是删除 |
 | F2 | wasm 属性（同一行内的 `#[cfg(... wasm32 ...)]`，正反都计）：现树 `src/` **29** 个文件出现 `wasm32` 字面量、**22** 个带实际属性、**7** 个仅提及；`orchestrator.rs` **10** 条（4 正 + 6 反） | **不是死代码。** wasm 目标由**独立 shim crate** 承载：`wasm/Cargo.toml:10-11` `crate-type = ["cdylib"]`、`:18` `wasm-bindgen = "0.2"`、`:17` 依赖主 crate；根 `Cargo.toml:3` 的 `exclude = ["wasm", ...]` 正说明它是独立 crate。只看根 `Cargo.toml:31` 的 `crate-type = ["rlib"]` 会误判这些分支为防御性死代码——**该推断不成立**。CI 的 wasm 构建在 `.github/workflows/_build-wasm.yml:30`（`targets: wasm32-unknown-unknown`）+ `:77`（`cd wasm && wasm-pack build --target web`），调用方 `dist-release.yml:271` / `docs-deploy.yml:25` / `nightly.yml:112`。**这些分支是承重的**：它们决定 `wasm/src/lib.rs`（现 **152** 行）在 wasm 目标下能调用主 crate 的哪些 API（`src/lib.rs:151` / `:170` / `:187` 把 `run_file` / `run_project` / `build_bytecode` 整体门控掉）。**清理范围已判定**：4 条 wasm 臂在 playground 场景运行期不可达、但编译期承重（调用点未门控）；6 条 `not(wasm32)` 臂在 native 三条阶段表承重 ⇒ **没有可直接删除的低风险项**——逐条判定与证据见下节「F2 判定」（决议 D35：删不可达者、保留可达者，归 P10） |
-| F3 | `docs/src/rfc/TRACKING.md` 的列结构 | 只有「状态」列（文档状态），**没有「实现状态」列**——它**无法表达**"RFC 标记为完成但代码没有"这个错误。全仓只有 5/52 份 RFC 有 `impl_status` 字段（`027` in-progress、`017`/`014`/`014b` complete、`review/027a` partial）。**26 份 accepted RFC 完全不记录实现状态**，包括 009、009a、013、018、038 |
+| F3 | `docs/src/rfc/TRACKING.md` 的列结构 | **已落地（444a9771a）**：`TRACKING.md` 增「实现状态」列，由 `check_tracking.py` 从 frontmatter 的 `impl_status` 生成（词表 5 值，缺省 `--`，未知值原样显示并 WARNING）。原证据： 只有「状态」列（文档状态），**没有「实现状态」列**——它**无法表达**"RFC 标记为完成但代码没有"这个错误。全仓只有 5/52 份 RFC 有 `impl_status` 字段（`027` in-progress、`017`/`014`/`014b` complete、`review/027a` partial）。**26 份 accepted RFC 完全不记录实现状态**，包括 009、009a、013、018、038 |
 | F4 | `src/frontend/core/typecheck/layers/README.md` | **已处置（4.4.1）**：README 现描述的是 `checker.rs::check_module_impl` 的实际调用序（精化走查 `predicate` → `termination` → `ownership` → 类型约束求解），括号内行号按现树取、定位以函数名/驱动点为锚；不再声明「下层失败上层不跑」（实际无 short-circuit）；`equivalence` 按其真实身份描述为「共享类型比较工具 + 仅测试使用的证明入口」。本行只作已处置登记，不再指向旧行范围 |
 | F5 | `docs/src/rfc/index.md` | `:79` 把 RFC-026a 放在"已接受RFC"表格里但状态列写"审核中RFC"；`:48-49` 的"审核中RFC"小节只列 032 和 027a，漏 026a。与 `TRACKING.md` 的 3 条 review 不一致 |
 | F6 | `tools/cargo-dist/`（`dist.exe` 21,108,736 字节）与 `benches/shootout/out/`（8 个二进制） | **均未被 git 追踪**（`git ls-files` 返回空），被 `.gitignore` 排除。**不是问题**，仅记录以免后续审计误判为"提交了二进制" |
@@ -270,15 +271,18 @@ $ for rev in $(git log --format=%h -20 -- src/frontend/module/orchestrator.rs); 
 
 #### 五、结论
 
-1. **4 条 wasm 臂在 playground 场景运行期不可达**（#1-#4，证据＝阶段表不含其唯一调用点所在阶段），但它们**编译期承重**。按 D35 字面「删不可达者」直接执行会编译不过——可行形态是「把整条 project-mode 子树（`orchestrator.rs` 的发现/解析函数 + driver 的 VendorConsistency/Discovery 两臂 + `helpers.rs` 的引用池集合）在 wasm32 上门控」，成本与收益归 P10 裁决。
+1. **4 条 wasm 臂在 playground 场景运行期不可达**（#1-#4，证据＝阶段表不含其唯一调用点所在阶段），但它们**编译期承重**。按 D35 字面「删不可达者」直接执行会编译不过——可行形态是「把整条 project-mode 子树（`orchestrator.rs` 的发现/解析函数 + driver 的 VendorConsistency/Discovery 两臂 + `helpers.rs` 的引用池集合）在 wasm32 上门控」；实得收益 0.09%、上限 0.42%，量测见「六」。
 2. **6 条 `not(wasm32)` 臂在 playground 构建中不存在**（编译期排除），native 侧全部承重（MultiFile / Check / Lsp 三条阶段表）。「playground 不可达 ⇒ 删」对它**不适用**：按该口径删会直接破坏 CLI/LSP。
-3. ⇒ 本目录**没有「可直接删除且低风险」的项**；F2 的清理收益只落在「wasm 产物是否因此变小」上——那一项未核实（见下）。
+3. ⇒ 本目录**没有「可直接删除且低风险」的项**；F2 的清理收益只落在「wasm 产物是否因此变小」上，该项已量测为上限 0.42%（见「六」）。
 
-#### 六、未核实（不得当结论用）
+#### 六、量测（2026-11-30；判定面 = 交付给文档站的 wasm 产物）
 
-- **wasm 产物规模收益未量测**：未跑 `wasm-pack build` 与体积/符号表工具（`twiggy` / `wasm-objdump`），「门控掉 project-mode 子树能缩小多少产物」无数据；链接期是否已剔除未被引用的 `pub(crate)` 项也未验证。
-- **shim 之外的 wasm32 消费者未穷举**：本轮只核了仓库内 CI（唯一 wasm32 编译在 `_build-wasm.yml:30/77`，经 shim crate）。若第三方把主 crate 直接编到 `wasm32-unknown-unknown` 并调用 project-mode API，可达面会超出本判定。
-- **native 侧「承重」＝ 静态调用链 + 阶段表**，未逐条端到端运行验证（未跑 MultiFile/Check/Lsp 探针逐一触及每条臂）。
+1. **门控收益上限 0.42%**：release 交付产物 `yaoxiang_wasm.wasm` 24,139,651 字节（`cargo build --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --release`，含 Z3）。可门控面的全部字节 ≈ 100 KB：`frontend::module` 62,107（55 个函数）+ `driver::arms::Driver::linking` 33,388 + 其余 project 臂数 KB；只门控 `orchestrator.rs` 的发现/解析族实得 21,950（17 个函数，**0.09%**）。`registry` 22,273 / `symbol` 4,108 / `resolver` 1,573 / `roles` 504 由 typechecker 承重，不可门控。
+2. **不可达者已被整程序优化删除**：交付产物里 `compile_project`、`check_project`、`analyze_source_in_project`、`compile_embedded_module`、`parse_file`、`extract_module_info`、`ensure_vendor_consistency`、`check_vendor_lock_consistency`、`member_context`、`dep_import_surface`、`resolve_module_path` 全部零命中；`lsp` / `package` / `repl` 整棵与 `std::fs` 均为 0 字节——`lto = true` + `codegen-units = 1` 已按可达性裁剪。
+3. **方法**：同一 revision 以 `CARGO_PROFILE_RELEASE_STRIP=false` 重建（30,363,535 字节，多出的是 name 段），解析 name 段把每个函数体字节归到函数名；两版 code 段函数体合计 22,455,849 / 22,456,012 字节（差 163 字节、1 个函数），故归属对交付产物成立。
+4. **规模画像**（供后续体积任务取用）：`yaoxiang` 3,365,487 字节（13.9%）、`core` 2,867,696、`alloc` 510,759、`std` 487,576、`wasm-bindgen` describe 桩 107,103；`wasm-opt` 未启用（`wasm/Cargo.toml` 的 `[package.metadata.wasm-pack.profile.release] wasm-opt = false`）。24 MB 里 project-mode 不足半个百分点，体积问题不在这条子树上。
+5. **仍未核实（唯一残留项）**：仓库外消费者——根 crate 未设 `publish = false`，第三方把主 crate 编到 `wasm32-unknown-unknown` 并调用 project-mode API 时，拿到的是一批静默降级的桩（`ensure_vendor_consistency` 返回 `Ok(None)`、`discover_with_used` 的锁版本为空）。这是「静默降级 vs 编译错误」的唯一现实差异面，也是门控在体积之外仅剩的理由；该面没有已知消费者，故保留现状、不门控（2026-11-30 结案）。
+6. **native 侧「承重」＝ 静态调用链 + 阶段表**：本判定不产生代码改动，因此没有门控后的端到端验证需求。
 
 #### 七、附：仓库级计数复核（同一 revision）
 
@@ -351,14 +355,14 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | 类别 | 处置 | 理由 |
 | --- | --- | --- |
 | **纯占位**（无断言、无实现的骨架） | **删** | B1（415 行）、B3（dispatch 链）、B6（96 行）、B7（空函数）、C6（14 行）、E1（空目录） |
-| **空头设计文档** | **删或重写** | C1、C2 删除后重写为指向实际实现；C3 改写边界表；**必须同步清理 `config.js:259-268`**（E6） |
-| **状态与实现不符的 RFC** | **改状态** | C5（RFC-028）补 `impl_status: 'not-started'`。**不删**——设计本身可能有价值，问题是状态标记失真 |
+| **空头设计文档** | **删或重写** | C1、C2 删除后重写为指向实际实现；C3 改写边界表；**必须同步清理 `config.js`**（E6）——**已落地（caebf3f）** |
+| **状态与实现不符的 RFC** | **改状态** | C4（RFC-018）移回 `draft` 或补 `impl_status: 'not-started'`；C5（RFC-028）补 `impl_status: 'not-started'`。**不删**——设计本身可能有价值，问题是状态标记失真。**C4/C5 均已落地（444a9771a）** |
 | **有真实断言的孤儿测试** | **复活，不是删除** | 合计 **1005 行 / 78 个测试**：lexer 629 行 / 55 个 + 藏在活目录里的 311 行 / 16 个（`precedence_inline` / `overload_inline` / `json`）+ `package/template/tests/` 65 行 / 7 个。**复活成本是一行 `mod` 声明，价值是让 CI 重新获得这些覆盖**。删除它们是净损失 |
-| **零调用但语义重要的 `pub` 项** | **降可见性而非删除** | B2（`TypeSystem`）、B4（`check_type_equivalence`）——移到 `pub(crate)` 让编译器指认，或补实现。**B4 的 `is_subtype` 必须保留** |
+| **零调用但语义重要的 `pub` 项** | **降可见性而非删除** | B2（`TypeSystem`）、B4（`check_type_equivalence`）——移到 `pub(crate)` 让编译器指认，或补实现。**B4 的 `is_subtype` 必须保留**。处置结果：B2 收窄后编译器指出 never used，无剩余语义价值 ⇒ 删除（1d0b767）；B4 收窄后同样被指认，按「语义重要」保留并显式标注（1d0b767） |
 | **产不出值的 opcode / 指令** | **补构造点或删 opcode** | B8（`TailCall`）、B9（`Switch`，opcode 往返测试已以 `WHITELIST=["SWITCH"]` 显式登记）。B10 已按 D33 修复完成（2026-11-14：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息），移出本待办。剩余项三选一，不能维持现状；D32/D33/D34 已裁决，随 `.42` 升版一并处理 |
 | **数据丢失缺陷** | ~~独立 issue~~ **P7 批 e（D52）** | E 节两处真丢失 + 一处误报（`exception_handlers` 为死字段，**已删除（6753bbe，P10 S6.1）**） |
 | **无模块身份但有效** | **改造不删除** | F1（`semantic_tokens.rs`）改 `include!` → 真 `mod`（见 `02`） |
-| **需要决策的** | **列为开放问题** | F2 的 wasm32 清理已登记为 [09](09-execution-wbs.md) §P10 **S7**（wasm32 门控 project-mode 子树，2026-10-18 用户裁决 B；含三条未核实原样保留）；层序修正会暴露新诊断 |
+| **需要决策的** | **列为开放问题** | F2 的 wasm32 清理登记为 [09](09-execution-wbs.md) §P10 **S7**（wasm32 门控 project-mode 子树，2026-10-18 用户裁决 B），2026-11-30 量测结案为**不实施**（收益上限 0.42%，不抵 31 处调用点加 cfg 的代价；三条未核实已补齐，见「F2 判定」§六）；层序修正会暴露新诊断 |
 
 ### 未采纳的方向
 
@@ -375,7 +379,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | S1 | 复活有断言的孤儿测试（**1005 行 / 78 个测试**） | `cargo test` 中 lexer / pratt / passes / emitter / template 五个模块的测试数上升；**预期会暴露真实缺陷**（`literals.rs` 的溢出路径、`\x`/`\u` 非法转义此前从未被测过），需预留修复时间 |
 | S2 | 删纯占位死代码（B1/B3/B6/B7 随 05 收口/C6/E1） | `cargo test` 通过；`cargo clippy -D warnings` 无新增警告 |
 | S3 | 空头设计文档处置（C1-C3 + E6 同步清理 `config.js`） | 文档站构建无 404；`scripts/ci/check-docs-truth.py` 通过 |
-| S4 | RFC 状态修正（C5/F3——`TRACKING.md` 加「实现状态」列） | `python scripts/rfc/check_tracking.py` 通过（`TRACKING.md` 会自动重新生成，**不手改**） |
+| S4 | RFC 状态修正（C4/C5/F3——`TRACKING.md` 加「实现状态」列） | `python scripts/rfc/check_tracking.py` 通过（`TRACKING.md` 会自动重新生成，**不手改**） |
 | S5 | `pub` 项降可见性（B2/B4） | 编译器能指出真正的死代码 |
 | S6 | opcode 产不出值项决策落地（B8/B9/F8 待做，按 D32/D33/D34 执行；**B10 已完成**） | 删 `Switch` / `TailCall` 死路径；F8 门禁落地；B10 已完成（2026-11-14，WBS 3.20.29：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息） |
 | S7 | `include!` 改造（F1，施工步骤归 [09](09-execution-wbs.md) §P5 5.1）+ 层序修正（F4，归 P4 的 4.4.1） | 见 `02-stage-contract.md` |
@@ -389,7 +393,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 - **C1-C3 删除后，跨文件分析的能力文档会短暂缺位**，直到 `check/cross-file-analysis.md` 被重写为指向 `src/frontend/module/` 的实际架构。
 - **可达性分析只能发现"不可达"，不能发现"可达但无意义"**。形态 2 之外的判断必须逐项人工进行，且**本清单不构成穷尽证明**。
 - **`pub` 项在 Rust 中不触发 `dead_code` 警告**，因此零调用的 `pub` 类型（B2、B4）不会被编译器自动发现，只能靠搜索。
-- **删除 RFC-023 的半截残留**（B1）能兑现"闭包已从语言中删除"这个决策；**修正状态失真**（C5/F3）能让 `TRACKING.md` 恢复参考价值。
+- **删除 RFC-023 的半截残留**（B1）能兑现"闭包已从语言中删除"这个决策；**修正状态失真**（C4/C5/F3）能让 `TRACKING.md` 恢复参考价值。
 
 > **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D50）。**本文不留任何待定项。**
 >
@@ -397,7 +401,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 
 - [RFC-023 闭包捕获模型（已废弃）](../../rfc/deprecated/023-closure-capture-model.md) — B1 残留的来源决策
 - [RFC-027 编译期求值与类型](../../rfc/accepted/027-compile-time-evaluation-types.md) — B3 未接线的 `§4.1` 运行时检查插入
-- [RFC-018 LLVM AOT](../../rfc/accepted/018-llvm-aot-compiler.md) — AOT-0/AOT-1 原型已落地：`src/backends/llvm/`，可选 `llvm` feature，仅 Linux x86-64；发布验收未完成
+- [RFC-018 LLVM AOT](../../rfc/accepted/018-llvm-aot-compiler.md) — C4
 - [RFC-028 JIT 编译器（草案）](../../rfc/draft/028-jit-compiler.md) — C5
 - [RFC-029a 模块缓存与增量重编译（草案）](../../rfc/draft/029a-module-cache-incremental.md) — C1/C6 的正式载体
 - [RFC-039 编译器功能路由目录设计](../../rfc/accepted/039-compiler-architecture.md) — 上位总纲
