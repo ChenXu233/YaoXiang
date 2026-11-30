@@ -160,7 +160,7 @@ pub struct CallSiteSlots {
 pub(super) enum RecordKindOracle<'a> {
     Environment {
         types: &'a TypeTable,
-        generic_type_defs: &'a HashMap<String, super::environment::GenericTypeDef>,
+        generic_type_defs: &'a HashMap<Nominal, super::environment::GenericTypeDef>,
         predicate_defs: &'a HashMap<String, super::predicate_resolver::PredicateDef>,
         namespace_predicates: &'a HashSet<String>,
         dep_env: &'a DependentTypeEnv,
@@ -197,7 +197,9 @@ impl<'a> RecordKindOracle<'a> {
             return RecordParamSpace::Proof;
         }
         if types.contains_written(name)
-            || generic_type_defs.contains_key(name)
+            || types
+                .resolve_written(name)
+                .is_some_and(|identity| generic_type_defs.contains_key(&identity))
             || MonoType::from_builtin_name(name).is_some()
             || dep_env
                 .and_then(|env| env.type_family_space(name))
@@ -268,7 +270,7 @@ struct StatementCheckerBuildCtx {
     vendor_root: Option<std::path::PathBuf>,
     /// 泛型类型定义模板表（内建容器 Vec/Array、运算接口与 Try 由
     /// `TypeChecker::new` 登记；用户项由 pass1 登记）
-    generic_type_defs: Option<HashMap<String, super::environment::GenericTypeDef>>,
+    generic_type_defs: Option<HashMap<Nominal, super::environment::GenericTypeDef>>,
     /// 方法绑定表（方法身份 → MonoType，D-1/D-2）
     method_bindings: Option<HashMap<crate::frontend::core::types::identity::DefPath, MonoType>>,
     /// 方法重载候选表（RFC-011a §3；#452：候选组连声明期形参名一起注入）
@@ -1541,12 +1543,19 @@ impl TypeChecker {
             type_identity_index: self.env.type_identity_index().clone(),
             type_identity_by_local_key: self.env.type_identity_by_local_key().clone(),
             sum_types: self.env.sum_types.clone(),
+            // 和类型参数名表按**本地键**（写名）登记：模板表已按身份键控，
+            // 这里用同一个派生索引把身份映回本地键（与 sum_types 同域）。
             sum_type_param_names: self
                 .env
                 .generic_type_defs
                 .iter()
-                .filter(|(name, _)| self.env.sum_types.contains_key(*name))
-                .map(|(name, d)| (name.clone(), d.type_param_names.clone()))
+                .filter_map(|(identity, def)| {
+                    let key = self.env.local_type_key(identity)?;
+                    self.env
+                        .sum_types
+                        .contains_key(key)
+                        .then(|| (key.to_string(), def.type_param_names.clone()))
+                })
                 .collect(),
             module_namespaces: std::mem::take(&mut self.module_namespaces),
             method_def_ir_names: std::mem::take(&mut self.method_def_ir_names),
@@ -2600,7 +2609,7 @@ impl TypeChecker {
                         | Type::Ref { .. }
                 )
             });
-            return all_type_args && self.env.generic_type_defs.contains_key(head);
+            return all_type_args && self.env.has_generic_def(head);
         }
         false
     }
@@ -2674,8 +2683,7 @@ impl TypeChecker {
         if let Some(spec) = super::operator_interfaces::spec(head) {
             return vec![spec.method.to_string()];
         }
-        env.generic_type_defs
-            .get(head)
+        env.generic_def(head)
             .map(|d| match &d.poly.body {
                 MonoType::Struct(s) => s
                     .fields
@@ -2694,7 +2702,7 @@ impl TypeChecker {
         definition: &crate::ast::Type,
     ) -> Option<crate::frontend::module::TypeDefPayload> {
         use crate::ast::{Type, TypeBodyItem};
-        let type_def = self.env.generic_type_defs.get(name).cloned();
+        let type_def = self.env.generic_def(name).cloned();
         let sum_variants = self.env.sum_types.get(name).cloned().unwrap_or_default();
         let mut interface_impls: Vec<(String, super::environment::InterfaceImplEntry)> = Vec::new();
         if let Type::Struct { body } = definition {
@@ -2721,8 +2729,7 @@ impl TypeChecker {
                 // 仍由定义方 finalize 负责，分发查询只匹配 impl_type + args
                 let methods = self
                     .env
-                    .generic_type_defs
-                    .get(head)
+                    .generic_def(head)
                     .map(|d| match &d.poly.body {
                         MonoType::Struct(s) => s
                             .fields
@@ -2935,8 +2942,7 @@ impl TypeChecker {
 
         let Some(param_names) = self
             .env
-            .generic_type_defs
-            .get(interface_name)
+            .generic_def(interface_name)
             .map(|d| d.type_param_names.clone())
         else {
             self.add_error(
@@ -4044,7 +4050,7 @@ impl TypeChecker {
             // tagged union，不是函数字段 Struct——保留定义体会让注解实例化
             // `Option(Arc(Int))` 展开成构造器字段 Struct，与 Enum 值形态
             // 冲突（坑⑦，预置登记时代同一约定）。非泛型和类型无模板，跳过。
-            if let Some(def) = self.env.generic_type_defs.get_mut(name) {
+            if let Some(def) = self.env.generic_def_mut(name) {
                 def.poly.body = MonoType::Generic {
                     // 身份与定义侧同一事实（D64）：模板头是**注解实例化**的来源，
                     // 平路径头会让 `Result(T, E)` 注解与变体构造产物分属两种身份。

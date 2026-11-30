@@ -508,7 +508,7 @@ impl<'a> ExpressionInferrer<'a> {
                     MonoType::Generic { name, args } if self.sum_variants(name).is_some() => {
                         let param_names = self
                             .generic_type_defs
-                            .get(name.bare())
+                            .get(name)
                             .map(|d| d.type_param_names.clone())
                             .unwrap_or_default();
                         (

@@ -410,10 +410,10 @@ impl<'a> ExpressionInferrer<'a> {
                 // 非泛型结构体（Point）走原有 Struct 路径不受影响。
                 let resolved = match &resolved {
                     MonoType::Generic { name, args }
-                        if self.generic_type_defs.contains_key(name.bare()) =>
+                        if self.generic_type_defs.contains_key(name) =>
                     {
                         match crate::frontend::core::sema::TypeEnvironment::instantiate_generic_type(
-                            &self.generic_type_defs[name.bare()],
+                            &self.generic_type_defs[name],
                             args,
                         ) {
                             Ok(inst) => {

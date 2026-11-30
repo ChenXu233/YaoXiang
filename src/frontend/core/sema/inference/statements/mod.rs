@@ -177,8 +177,10 @@ pub struct StatementChecker {
     /// 当前函数的预期返回类型（用于 return 语句的类型检查）
     expected_return_type: Option<MonoType>,
     /// 泛型类型定义模板表（从 TypeEnvironment 同步）
-    generic_type_defs:
-        std::collections::HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    generic_type_defs: std::collections::HashMap<
+        Nominal,
+        crate::frontend::core::sema::environment::GenericTypeDef,
+    >,
     /// 方法绑定表：方法身份（[DefPath]）→ MonoType
     method_bindings: HashMap<crate::frontend::core::types::identity::DefPath, MonoType>,
     /// 导入面（D-5）：类型名 → 提供模块。与 env 的同一张表（副本随构造注入），
@@ -513,16 +515,12 @@ impl StatementChecker {
         &self,
         nominal: &Nominal,
     ) -> Option<&crate::frontend::core::sema::environment::GenericTypeDef> {
-        if nominal.module().is_empty() {
-            return self.generic_type_defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index.get(nominal)?;
-        self.generic_type_defs.get(key.as_str())
+        self.generic_type_defs.get(nominal)
     }
     pub fn set_generic_type_defs(
         &mut self,
         defs: std::collections::HashMap<
-            String,
+            Nominal,
             crate::frontend::core::sema::environment::GenericTypeDef,
         >,
     ) {

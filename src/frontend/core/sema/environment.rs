@@ -332,9 +332,12 @@ pub struct TypeEnvironment {
     /// Const 函数表 - 存储编译期常量函数
     /// 用于值依赖类型的编译期求值
     pub const_functions: HashMap<String, ConstFunction>,
-    /// 泛型类型定义模板表
+    /// 泛型类型定义模板表（**键 = 类型身份**，WBS 4.9.12 表键归一）
     /// 存储泛型类型构造器的模板，用于 List(Int) → { data: Array(Int), length: Int } 的展开
-    pub generic_type_defs: HashMap<String, GenericTypeDef>,
+    ///
+    /// 查询走 [`Self::generic_def`] / [`Self::has_generic_def`]（写名经唯一解析点
+    /// `resolve_written`）；需要身份直查的消费者用 `generic_type_defs.get(&nominal)`。
+    pub generic_type_defs: HashMap<Nominal, GenericTypeDef>,
     /// 编译期谓词定义表
     /// 存储已注册的编译期谓词模板，供 PredicateResolver 使用
     pub predicate_defs:
@@ -709,8 +712,7 @@ impl TypeEnvironment {
         &self,
         nominal: &Nominal,
     ) -> Option<&GenericTypeDef> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.generic_type_defs.get(key))
+        self.generic_type_defs.get(nominal)
     }
 
     /// 名义类型 → 记录模型（同一本地键口径）。
@@ -754,7 +756,41 @@ impl TypeEnvironment {
         name: String,
         def: GenericTypeDef,
     ) {
-        self.generic_type_defs.insert(name, def);
+        // 键 = 身份（与类型表、身份索引三笔同源）：定义体自带模块化名义头时用
+        // 它自己（**注解实例化**的来源，D64）；否则回写名解析（别名 → 定义身份），
+        // 再退平路径。全仓只有这一处写这张表。
+        let key = identity_from_poly(&def.poly)
+            .or_else(|| self.resolve_written(&name))
+            .or_else(|| Nominal::flat(name.as_str()))
+            .expect("泛型类型定义的写名必须是合法裸名");
+        self.generic_type_defs.insert(key, def);
+    }
+
+    /// 写名 → 泛型模板（写名经唯一解析点；标量表与模板表同一身份口径）。
+    pub fn generic_def(
+        &self,
+        written: &str,
+    ) -> Option<&GenericTypeDef> {
+        self.types
+            .resolve_written(written)
+            .and_then(|key| self.generic_type_defs.get(&key))
+    }
+
+    /// 写名 → 泛型模板（可变；声明期归一化 body 用）。
+    pub fn generic_def_mut(
+        &mut self,
+        written: &str,
+    ) -> Option<&mut GenericTypeDef> {
+        let key = self.types.resolve_written(written)?;
+        self.generic_type_defs.get_mut(&key)
+    }
+
+    /// 写名是否登记为泛型构造器（等价于 `generic_def(w).is_some()`）。
+    pub fn has_generic_def(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.generic_def(written).is_some()
     }
 
     /// 实例化泛型类型（静态方法，StatementChecker 也可调用）
@@ -848,7 +884,7 @@ impl TypeEnvironment {
         name: &str,
         args: &[MonoType],
     ) -> Result<InstantiatedGeneric, crate::util::diagnostic::Diagnostic> {
-        let def = self.generic_type_defs.get(name).ok_or_else(|| {
+        let def = self.generic_def(name).ok_or_else(|| {
             crate::util::diagnostic::ErrorCodeDefinition::unknown_type(name).build()
         })?;
         Self::instantiate_generic_type(def, args)
@@ -1105,7 +1141,7 @@ impl TypeEnvironment {
         if Self::is_compiler_container_type(name) {
             return true;
         }
-        if self.types.contains_written(name) || self.generic_type_defs.contains_key(name) {
+        if self.types.contains_written(name) || self.has_generic_def(name) {
             return true;
         }
         if self.has_trait(name) {

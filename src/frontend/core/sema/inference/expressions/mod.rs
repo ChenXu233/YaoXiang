@@ -149,7 +149,7 @@ pub(super) fn operator_dispatch_name(
 }
 
 static EMPTY_GENERIC_TYPE_DEFS: std::sync::LazyLock<
-    HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 > = std::sync::LazyLock::new(HashMap::new);
 
 /// RFC-011b: 空接口实现登记表（未注入时使用——测试/独立构造）
@@ -256,7 +256,7 @@ pub struct ExpressionInferrer<'a> {
     /// 泛型类型定义表
     /// 用于 List(1, 2, 3) 等泛型类型构造调用的实例化
     generic_type_defs:
-        &'a HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+        &'a HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
     /// RFC-011b：当前函数的约束形参（形参 → 接口名）——定义体内
     /// 约束类型上的运算符延迟派发依据
     current_fn_param_constraints: Option<&'a HashMap<String, String>>,
@@ -713,11 +713,11 @@ fn is_builtin_type_name(name: &str) -> bool {
 /// 两处消费同经此函数——此前两份逐字副本（禁令三 A：同义重复）。
 pub(super) fn is_ctor_reference(
     ty: &MonoType,
-    generic_type_defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 ) -> bool {
     match ty {
         MonoType::TypeRef(n) => {
-            generic_type_defs.contains_key(n.bare()) || is_builtin_generic_type_name(n.bare())
+            generic_type_defs.contains_key(n) || is_builtin_generic_type_name(n.bare())
         }
         _ => false,
     }
@@ -775,7 +775,7 @@ fn body_uses_ctor_head(
 ///   再统一（`check_var_stmt_inner`）。
 pub(super) fn expand_ctor_applications(
     ty: &MonoType,
-    defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 ) -> MonoType {
     match ty {
         MonoType::Generic { name, args } => {
@@ -784,7 +784,7 @@ pub(super) fn expand_ctor_applications(
                 .map(|a| expand_ctor_applications(a, defs))
                 .collect();
             if !is_builtin_generic_type_name(name.bare()) {
-                if let Some(def) = defs.get(name.bare()) {
+                if let Some(def) = defs.get(name) {
                     let total = def.type_param_names.len() + def.poly.const_binders.len();
                     if expanded_args.len() == total {
                         if let Ok(inst) =
@@ -849,7 +849,7 @@ pub(super) fn expand_ctor_applications(
 pub(super) fn instantiate_with_ctor_heads(
     inst_ty: MonoType,
     def: &crate::frontend::core::sema::environment::GenericTypeDef,
-    defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 ) -> MonoType {
     if body_uses_ctor_head(&def.poly.body, &def.type_param_names) {
         expand_ctor_applications(&inst_ty, defs)
@@ -949,7 +949,7 @@ fn substitute_type_params_with_vars_walk(
 fn concrete_type_from_expr_arg(
     expr: &crate::ast::Expr,
     type_defs: &TypeTable,
-    generic_type_defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
     import_face: Option<&crate::frontend::core::sema::import_face::ImportFace>,
     identity_index: Option<&HashMap<crate::frontend::core::types::identity::Nominal, String>>,
 ) -> Option<MonoType> {
@@ -985,7 +985,7 @@ fn concrete_type_from_expr_arg(
                         )
                     })
                 })
-            } else if local_key.is_some_and(|key| generic_type_defs.contains_key(key)) {
+            } else if generic_type_defs.contains_key(&nominal) {
                 // 泛型类型名（未实例化引用）作类型实参是**构造器引用**：
                 // `Holder(Box, Int)` 的 `Box` 要传构造器名（TypeRef），不是它
                 // 构造出的记录形态（记录形态会丢头部，无法再做构造器变量替换）。

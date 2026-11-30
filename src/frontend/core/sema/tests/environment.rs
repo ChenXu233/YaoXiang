@@ -285,3 +285,70 @@ fn test_type_table_keys_are_identities_and_write_names_resolve_once() {
         "正向映射与身份索引同源（同一份存储的视图）"
     );
 }
+
+// ---- WBS 4.9.12：泛型模板表与标量表**同一身份口径** ----
+
+/// 构造一条泛型模板（名义头 = 给定身份，声明序类型参数名 ["T"]）。
+fn generic_def_for(identity: Nominal) -> crate::frontend::core::sema::environment::GenericTypeDef {
+    crate::frontend::core::sema::environment::GenericTypeDef {
+        poly: PolyType {
+            type_binders: Vec::new(),
+            const_binders: Vec::new(),
+            body: MonoType::Struct(crate::frontend::core::types::mono::StructType {
+                name: identity,
+                fields: Vec::new(),
+                methods: std::collections::HashMap::new(),
+                interfaces: Vec::new(),
+            }),
+        },
+        type_param_names: vec!["T".to_string()],
+    }
+}
+
+/// 三形态：模块化身份 → 身份键；别名 → 同一身份（写名解析命中）；重复登记 →
+/// 仍是同一条（身份键去重）；平路径写名 → 不命中且解析成平路径身份（不猜模块）。
+#[test]
+fn test_generic_type_defs_keyed_by_identity_three_shapes() {
+    // Arrange：模块化身份 lib.Box，定义写名 Box，另加一个别名 BoxAlias
+    let mut env = TypeEnvironment::new();
+    let identity = Nominal::item("lib", "Box").expect("lib.Box 合法");
+    let def = generic_def_for(identity.clone());
+    env.add_type("Box".to_string(), struct_poly(identity.clone()));
+    env.add_generic_type_def("Box".to_string(), def.clone());
+    env.add_type("BoxAlias".to_string(), struct_poly(identity.clone()));
+
+    // Act & Assert：身份入口直接命中；写名（定义名、别名）经唯一解析点命中
+    assert!(
+        env.generic_type_defs.contains_key(&identity),
+        "泛型模板表必须以身份为键，实际键集：{:?}",
+        env.generic_type_defs.keys().collect::<Vec<_>>()
+    );
+    assert!(env.has_generic_def("Box"), "定义写名必须命中模板");
+    assert!(
+        env.has_generic_def("BoxAlias"),
+        "别名写名必须命中同一条模板"
+    );
+    assert_eq!(
+        env.generic_def("BoxAlias")
+            .map(|d| d.type_param_names.clone()),
+        Some(vec!["T".to_string()]),
+        "别名读到的模板必须与定义名同一份"
+    );
+
+    // 重复登记：身份键去重（不新增第二条）
+    let before = env.generic_type_defs.len();
+    env.add_generic_type_def("BoxAlias".to_string(), def);
+    assert_eq!(
+        env.generic_type_defs.len(),
+        before,
+        "同一身份的重复登记不得产生第二条模板"
+    );
+
+    // 平路径写名：未登记 → 不命中；解析仍落平路径身份（不猜模块）
+    assert!(!env.has_generic_def("Free"), "未登记写名不得命中模板");
+    assert_eq!(
+        env.resolve_written("Free"),
+        Nominal::flat("Free"),
+        "未登记写名的解析结果必须是平路径身份"
+    );
+}

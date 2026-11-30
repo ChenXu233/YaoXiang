@@ -1160,7 +1160,7 @@ impl OwnershipChecker {
         };
         let env = unsafe { &*env_ptr };
         env.types.contains_written(name)
-            || env.generic_type_defs.contains_key(name)
+            || env.has_generic_def(name)
             || env.sum_types.contains_key(name)
     }
 

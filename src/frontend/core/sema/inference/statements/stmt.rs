@@ -624,7 +624,7 @@ impl StatementChecker {
                                 if let (MonoType::Struct(s), MonoType::TypeRef(iface)) =
                                     (self.solver.resolve_type(&elem_ty), &elem_ann_resolved)
                                 {
-                                    if self.generic_type_defs.contains_key(iface.as_str()) {
+                                    if self.generic_type_defs.contains_key(iface) {
                                         return Err(Box::new(
                                             ErrorCodeDefinition::type_does_not_implement_interface(
                                                 s.name.bare(),
@@ -695,7 +695,7 @@ impl StatementChecker {
                             let is_generic_constructor = match (&resolved_init, &resolved_ann) {
                                 (MonoType::Struct(s_init), MonoType::Struct(s_ann)) => {
                                     s_init.name == s_ann.name
-                                        && self.generic_type_defs.contains_key(s_init.name.bare())
+                                        && self.generic_type_defs.contains_key(&s_init.name)
                                         && s_init
                                             .fields
                                             .iter()

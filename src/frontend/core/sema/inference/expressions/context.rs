@@ -160,16 +160,20 @@ impl<'a> ExpressionInferrer<'a> {
         defs.get(key.as_str())
     }
     /// 名义类型 → 泛型类型定义模板（与 [`Self::type_def`] 同一本地键口径）。
+    /// 写名 → 泛型模板（写名经类型表的唯一解析点；标量表与模板表同一身份口径）。
+    pub(super) fn generic_def_by_written(
+        &self,
+        written: &str,
+    ) -> Option<&'a crate::frontend::core::sema::environment::GenericTypeDef> {
+        self.type_defs
+            .resolve_written(written)
+            .and_then(|identity| self.generic_type_defs.get(&identity))
+    }
     pub(super) fn generic_def(
         &self,
         nominal: &crate::frontend::core::types::identity::Nominal,
     ) -> Option<&'a crate::frontend::core::sema::environment::GenericTypeDef> {
-        let defs = self.generic_type_defs;
-        if nominal.module().is_empty() {
-            return defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index?.get(nominal)?;
-        defs.get(key.as_str())
+        self.generic_type_defs.get(nominal)
     }
     /// 名义类型 → 和类型变体表（与 [`Self::type_def`] 同一本地键口径）。
     pub(super) fn sum_variants(
@@ -291,7 +295,10 @@ impl<'a> ExpressionInferrer<'a> {
     /// 设置泛型类型定义表
     pub fn set_generic_type_defs(
         &mut self,
-        defs: &'a HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+        defs: &'a HashMap<
+            crate::frontend::core::types::identity::Nominal,
+            crate::frontend::core::sema::environment::GenericTypeDef,
+        >,
     ) {
         self.generic_type_defs = defs;
     }

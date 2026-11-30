@@ -884,9 +884,7 @@ impl TypeChecker {
         let (callee, generic_actual_exprs, generic_call_span) = match func.as_ref() {
             // 单括号调用由推断层按「类型构造位逐位匹配 / 值构造」分流；此处的
             // 义务判定只处理裸记录构造与已完成内层实例化的两层构造。
-            Expr::Var(name, _) if !self.env.generic_type_defs.contains_key(name) => {
-                (name.as_str(), None, None)
-            }
+            Expr::Var(name, _) if !self.env.has_generic_def(name) => (name.as_str(), None, None),
             Expr::Call {
                 func: inner,
                 args: generic_args,
