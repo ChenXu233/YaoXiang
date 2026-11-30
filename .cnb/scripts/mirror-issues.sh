@@ -10,6 +10,7 @@
 # 依赖：CNB_TOKEN（流水线临时令牌）、GH_USER / GH_TOKEN（密钥仓库 imports 注入）。
 # 标签以 CNB 侧的标签表为权威源，镜像到 GitHub 时按原名透传；GitHub 上不存在的标签会被
 # GitHub 自动创建，避免每边维护一份映射表（D3：不复制同义数据）。
+# 单条失败不中断其余条目，但最终以非零退出——构建变红是唯一的报警信号。
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,7 +24,10 @@ require_gh_creds || exit 1
 # GitHub Issue 列表接口不按正文过滤，只能翻页取回全部（含 closed）后按镜像标记匹配。
 # 标记写在 GitHub Issue 正文里，是判断「这条 GH Issue 对应哪条 CNB Issue」的唯一依据。
 gh_issues="$(mktemp)"
-trap 'rm -f "$gh_issues"' EXIT
+# 单条创建失败不中断其余条目，但脚本最后以非零退出，让构建变红——
+# 漏镜像一条 Issue 不会有别的信号（同 mirror-prs.sh）。
+fails="$(mktemp)"
+trap 'rm -f "$gh_issues" "$fails"' EXIT
 
 page=1
 while :; do
@@ -90,11 +94,13 @@ while :; do
 
     created="$(gh_call POST "/issues" "$payload")" || {
       echo "Issue #$num：创建 GitHub Issue 失败" >&2
+      printf '%s\n' "$num" >> "$fails"
       continue
     }
     gh_url="$(printf '%s' "$created" | jq -r '.html_url // empty')"
     if [ -z "$gh_url" ]; then
       echo "Issue #$num：创建 GitHub Issue 失败：$(printf '%s' "$created" | jq -r '.message // .errors // "未知错误" | tostring')" >&2
+      printf '%s\n' "$num" >> "$fails"
       continue
     fi
     cnb_call POST "/-/issues/$num/comments" \
@@ -106,4 +112,8 @@ while :; do
   cnb_page=$((cnb_page + 1))
 done
 
+if [ -s "$fails" ]; then
+  echo "CNB Issue 镜像完成，但有 $(wc -l < "$fails" | tr -d ' ') 条创建失败：$(tr '\n' ' ' < "$fails")（下一轮会重试）" >&2
+  exit 1
+fi
 echo "CNB Issue 镜像完成。"

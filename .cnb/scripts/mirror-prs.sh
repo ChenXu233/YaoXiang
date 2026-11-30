@@ -7,6 +7,7 @@
 # GitHub 侧合并/关闭 PR 时，由 .github/workflows/cnb-sync.yml 戳 api_trigger 及时回关。
 #
 # 需要环境变量：CNB_TOKEN（流水线临时令牌）、GH_USER / GH_TOKEN（密钥仓库 imports 注入）。
+# 单条失败不中断其余条目，但最终以非零退出——构建变红是唯一的报警信号。
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,6 +25,10 @@ git config credential.helper '!f() { echo username=$GH_USER; echo password=$GH_T
 PRS="$(mktemp)"
 trap 'rm -f "$PRS"' EXIT
 : > "$PRS"
+
+# 单条失败不中断其余条目，但脚本最后以非零退出：漏镜像一条不会有别的信号，
+# 让构建变红是唯一能被人看到的报警（2026-11-30 推送被 GitHub 拒收，构建却是绿的）。
+failed=0
 
 page=1
 while :; do
@@ -111,6 +116,7 @@ while IFS="$TAB" read -r num head_ref head_repo base_ref sha title author nick i
   if ! push_err="$(git push --quiet --force "$GH_GIT" "refs/remotes/cnb/$head_ref:refs/heads/$mirror" 2>&1)"; then
     echo "PR #$num：推送到 GitHub 失败：" >&2
     printf '%s\n' "$push_err" | sed 's/^/    /' >&2
+    failed=$((failed + 1))
     continue
   fi
 
@@ -153,6 +159,7 @@ while IFS="$TAB" read -r num head_ref head_repo base_ref sha title author nick i
     gh_url="$(printf '%s' "$created" | jq -r '.html_url // empty')"
     if [ -z "$gh_url" ]; then
       echo "PR #$num：创建 GitHub PR 失败：$(printf '%s' "$created" | jq -r '.message // .errors // "未知错误" | tostring')" >&2
+      failed=$((failed + 1))
       continue
     fi
     comment="$(jq -n --arg b "已镜像到 GitHub，请在 GitHub 评审与合并：$gh_url" '{body: $b}')"
@@ -161,4 +168,8 @@ while IFS="$TAB" read -r num head_ref head_repo base_ref sha title author nick i
   fi
 done < "$PRS"
 
+if [ "$failed" -gt 0 ]; then
+  echo "CNB PR 镜像完成，但有 $failed 条失败（下一轮会重试；先看上面的原始报错）" >&2
+  exit 1
+fi
 echo "CNB PR 镜像完成。"
