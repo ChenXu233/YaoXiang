@@ -2,7 +2,8 @@
 //!
 //! 判据（本笔已落地的部分）：`struct_definitions` 的**键就是类型身份**
 //! （`Nominal`）——同一编译集里的同名类型（a.T / b.T）各占一条；写名只在**一处**
-//! 变成键：规则本体是自由函数 `written_identity`（有正向条目 ⇒ 该身份；无条目 ⇒
+//! 变成键：转调点是自由函数 `written_identity`，**规则本体**是类型层的
+//! `types::eval::written_table::resolve_written_in`（有正向条目 ⇒ 该身份；无条目 ⇒
 //! `Nominal::flat(写名)`），查询点一律经 `nominal_for_written` 薄包装调用它。
 //! 该规则的消费点因此可逐点数清：字段索引/构造器/模式名（query.rs、expr/call.rs、
 //! expr/control.rs）、`get_expr_struct_identity` 的两个写名臂、构造期的和类型变体
