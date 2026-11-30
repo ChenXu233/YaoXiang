@@ -244,3 +244,44 @@ fn test_declared_type_names_stays_write_name_domain() {
         "写名→身份仍由身份正向表回答（两件事同源不同域）"
     );
 }
+
+// ---- WBS 4.9.12：类型表键 = 身份，写名经唯一解析点 ----
+
+/// 身份入口与写名入口命中**同一条**表项；写名 → 身份只有一处解析；没有第二份
+/// String 键表（正向映射就存在表内，派生索引只是它的视图）。
+#[test]
+fn test_type_table_keys_are_identities_and_write_names_resolve_once() {
+    // Arrange：本地写名 TB，定义身份 lib.T
+    let mut env = TypeEnvironment::new();
+    let identity = Nominal::item("lib", "T").expect("lib.T 合法");
+    env.add_type("TB".to_string(), struct_poly(identity.clone()));
+
+    // Act & Assert：身份入口直接命中；写名入口解析一次后命中同一条表项
+    assert!(
+        env.types.get_by_identity(&identity).is_some(),
+        "身份入口必须命中 lib.T 表项"
+    );
+    assert!(
+        env.types.get("TB").is_some(),
+        "写名入口必须解析到同一条表项（其余支撑见 resolved 断言）"
+    );
+    assert_eq!(
+        env.resolve_written("TB"),
+        Some(identity.clone()),
+        "写名 → 身份必须只经唯一解析点"
+    );
+    assert_eq!(
+        env.resolve_written("Free"),
+        Nominal::flat("Free"),
+        "未登记写名落平路径身份（不猜模块）"
+    );
+    assert!(
+        !env.types.contains_written("lib.T"),
+        "含点写名不是类型写名，不参与解析"
+    );
+    assert_eq!(
+        env.type_identity_by_local_key().get("TB"),
+        Some(&identity),
+        "正向映射与身份索引同源（同一份存储的视图）"
+    );
+}

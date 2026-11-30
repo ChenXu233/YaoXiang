@@ -11,8 +11,10 @@ pub mod evaluator;
 pub use evaluator::EvalConfig;
 pub use evaluator::EvalError;
 pub use evaluator::Evaluator;
+pub use written_table::TypeTable;
 pub mod operations;
 pub mod type_families;
+pub mod written_table;
 
 #[cfg(test)]
 mod tests;

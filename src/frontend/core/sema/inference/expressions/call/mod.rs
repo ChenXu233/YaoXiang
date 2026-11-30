@@ -425,7 +425,7 @@ impl<'a> ExpressionInferrer<'a> {
                                     });
                                 }
                                 if self.generic_type_defs.contains_key(n)
-                                    || self.type_defs.contains_key(n)
+                                    || self.type_defs.contains_written(n)
                                 {
                                     return Some(MonoType::TypeRef(n_nominal));
                                 }

@@ -6,6 +6,7 @@
 //! 使用统一的 ScopeManager 管理变量作用域
 
 use crate::frontend::core::sema::judgement::decide;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 
 use crate::frontend::core::sema::scope::VarInfo;
@@ -194,7 +195,7 @@ pub struct StatementChecker {
     ///
     /// 用途一：TypeRef → Struct 解析；用途二（6.9.3d）：判等判定点的 δ 展开表
     /// ——`decide` 直接把它交给 `DefeqContext.types`，不需要为判等再造一张表。
-    type_defs: HashMap<String, PolyType>,
+    type_defs: TypeTable,
     /// `env.types` 的派生索引快照（身份→本地键）：随构造从 TypeChecker 注入，
     /// 与 `type_defs`/`import_face` 同形态；本批只借给 ExpressionInferrer。
     type_identity_index: HashMap<Nominal, String>,
@@ -381,7 +382,7 @@ impl StatementChecker {
             method_bindings: HashMap::new(),
             import_face: crate::frontend::core::sema::import_face::ImportFace::default(),
             generic_fn_type_params: HashMap::new(),
-            type_defs: HashMap::new(),
+            type_defs: TypeTable::default(),
             type_identity_index: HashMap::new(),
             instantiation_requests: Vec::new(),
             unevaluable_const_constraints: Vec::new(),
@@ -448,7 +449,7 @@ impl StatementChecker {
     /// 设置类型定义表
     pub fn set_type_defs(
         &mut self,
-        defs: HashMap<String, PolyType>,
+        defs: TypeTable,
     ) {
         self.type_defs = defs;
     }

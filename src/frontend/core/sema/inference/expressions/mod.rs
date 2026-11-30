@@ -28,8 +28,9 @@ mod r#match;
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::sema::import_face::ImportFace;
 use crate::frontend::core::sema::passes::overload;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::frontend::core::types::identity::DefPath;
-use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver};
+use crate::frontend::core::types::{MonoType, TypeConstraintSolver};
 use crate::middle::passes::mono::instance::InstantiationRequest;
 use std::collections::{HashMap, HashSet};
 
@@ -42,8 +43,8 @@ static EMPTY_SIGNATURES: std::sync::LazyLock<HashMap<String, MonoType>> =
     std::sync::LazyLock::new(HashMap::new);
 
 /// 空的类型定义表（默认值）：与 `TypeEnvironment.types` 同型，判等判定点的 δ 表
-static EMPTY_POLY_TYPES: std::sync::LazyLock<HashMap<String, PolyType>> =
-    std::sync::LazyLock::new(HashMap::new);
+static EMPTY_TYPE_TABLE: std::sync::LazyLock<TypeTable> =
+    std::sync::LazyLock::new(TypeTable::default);
 
 /// 空的方法绑定表（默认值）：键是方法身份，与 `TypeEnvironment.method_bindings` 同型
 static EMPTY_METHOD_BINDINGS: std::sync::LazyLock<HashMap<DefPath, MonoType>> =
@@ -248,7 +249,7 @@ pub struct ExpressionInferrer<'a> {
     ///
     /// 用于 TypeRef → Struct 解析（字段访问等）；6.9.3d 起同时是判等判定点的
     /// δ 展开表（`decide` 把它交给 `DefeqContext.types`）。
-    type_defs: &'a HashMap<String, PolyType>,
+    type_defs: &'a TypeTable,
     /// `env.types` 的派生索引（身份→本地键）：由 StatementChecker 借用注入
     /// （与 `type_defs` 同生命周期，不是第二份权威；本批 S3 只穿透不查询）。
     type_identity_index: Option<&'a HashMap<Nominal, String>>,
@@ -359,7 +360,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings: &EMPTY_METHOD_BINDINGS,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -414,7 +415,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings: &EMPTY_METHOD_BINDINGS,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -470,7 +471,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings: &EMPTY_METHOD_BINDINGS,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -528,7 +529,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -947,7 +948,7 @@ fn substitute_type_params_with_vars_walk(
 /// （不存具体类型名），实例化泛型类型前需从 AST 名称解包成具体 MonoType。
 fn concrete_type_from_expr_arg(
     expr: &crate::ast::Expr,
-    type_defs: &HashMap<String, PolyType>,
+    type_defs: &TypeTable,
     generic_type_defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
     import_face: Option<&crate::frontend::core::sema::import_face::ImportFace>,
     identity_index: Option<&HashMap<crate::frontend::core::types::identity::Nominal, String>>,

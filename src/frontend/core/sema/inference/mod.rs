@@ -40,7 +40,7 @@ pub use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver}
 /// 入 B.2，泛型记录面留 B.4。
 pub(super) fn mono_type_is_witness_bearing(
     ty: &MonoType,
-    type_defs: &std::collections::HashMap<String, PolyType>,
+    type_defs: &crate::frontend::core::types::eval::written_table::TypeTable,
     type_identity_index: Option<
         &std::collections::HashMap<crate::frontend::core::types::identity::Nominal, String>,
     >,

@@ -11,6 +11,7 @@
 //! List 是持久化结构（std.list 全部变体操作返回新 List），字面量填充与原生 item
 //! 实参是具体值进入容器的仅有的两条通道，全部可数。
 
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use std::collections::HashMap;
 
 use crate::ast::Expr;
@@ -160,7 +161,7 @@ fn walk(
 pub fn collect_existential_coercions(
     solver: &TypeConstraintSolver,
     scope: &ScopeManager,
-    type_defs: &HashMap<String, PolyType>,
+    type_defs: &TypeTable,
     generic_type_defs: &HashMap<String, GenericTypeDef>,
     expr: &Expr,
     expected: &MonoType,

@@ -550,7 +550,7 @@ fn test_field_path_term_helpers() {
         base: Box::new(ConstExpr::NamedVar("b".into())),
         field: "w".into(),
     };
-    let types = std::collections::HashMap::new();
+    let types = crate::frontend::core::types::eval::written_table::TypeTable::default();
     let budget = BudgetTracker::for_judgment();
     let dep_env = crate::frontend::core::types::eval::dependent_types::DependentTypeEnv::new();
     let mut evaluator = Evaluator::new(&types, &budget, &dep_env);

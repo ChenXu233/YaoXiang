@@ -128,9 +128,13 @@ fn check_module_inner(
         for (name, poly) in &ext_env.vars {
             checker.env().add_var(name.clone(), poly.clone());
         }
-        for (name, poly) in &ext_env.types {
-            checker.env().add_type(name.clone(), poly.clone());
-        }
+        // 类型表按**身份**合并（外部环境的表与本表同型）：写名映射一并带入，
+        // 不按写名逐条 add_type（那会以写名重推身份，丢掉模块键）。
+        checker.env().types.extend_from(&ext_env.types);
+        checker
+            .env()
+            .declared_type_names
+            .extend(ext_env.declared_type_names.iter().cloned());
         // RFC-029: 继承外部环境的模块注册表（多文件编排预构建的用户模块）
         checker.env().module_registry = ext_env.module_registry.clone();
     }

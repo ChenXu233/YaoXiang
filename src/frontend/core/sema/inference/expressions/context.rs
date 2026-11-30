@@ -9,6 +9,7 @@ use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::sema::import_face::ImportFace;
 use crate::frontend::core::sema::inference::existential;
 use crate::frontend::core::sema::judgement::decide;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver};
 use crate::util::diagnostic::{ErrorCodeDefinition, Result};
@@ -268,7 +269,7 @@ impl<'a> ExpressionInferrer<'a> {
     /// 设置类型定义表
     pub fn set_type_defs(
         &mut self,
-        defs: &'a HashMap<String, PolyType>,
+        defs: &'a TypeTable,
     ) {
         self.type_defs = defs;
     }

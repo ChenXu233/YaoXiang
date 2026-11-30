@@ -1,0 +1,154 @@
+//! 类型表：**身份键 + 写名正向映射同存储**（WBS 4.9.12 表键归一）。
+//!
+//! 本模块只放一个数据形状与它的唯一查询口径——它服务两件事：
+//! 1. `TypeEnvironment` 的类型表（键 = [`Nominal`] 身份）；
+//! 2. δ 展开 / 判定 / 记录分类等**只持有写名**的消费者（持 `&TypeTable`）。
+//!
+//! 为什么放在 `types/eval` 而不是 sema：这些消费者（`Evaluator`、判等判定、
+//! 求值器）属类型层，不依赖 sema 的环境类型（见 `evaluator.rs` 字段注释的
+//! 「收窄后归约层不再依赖 sema 的环境类型」）；把表形状放在类型层，sema 反向
+//! 依赖它，方向与既有依赖一致。
+//!
+//! 两件事实、一处存储，**不存在第二份 String 键表**：
+//! - `entries`：身份 → 类型（同名不同模块各占一条）；
+//! - `identities`：**写名** → 身份（定义名与别名双登记；纯平坦名不登记，
+//!   [`Self::resolve_written`] 对它们返回 `Nominal::flat(写名)`）。
+//!
+//! 对外只有两个查询面：
+//! - [`Self::get`]（写名入口，内部经 [`Self::resolve_written`] 解析一次）；
+//! - [`Self::get_by_identity`]（身份入口，直接命中）。
+
+use std::collections::HashMap;
+
+use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::PolyType;
+use crate::frontend::core::types::MonoType;
+
+/// 类型表（键 = 类型身份）。
+#[derive(Debug, Clone, Default)]
+pub struct TypeTable {
+    entries: HashMap<Nominal, PolyType>,
+    identities: HashMap<String, Nominal>,
+}
+
+impl TypeTable {
+    /// 写名 → 身份：**全仓唯一解析实现**（sema 侧经 `TypeEnvironment::resolve_written`
+    /// 转调，不另写一份）。
+    ///
+    /// 判据：导入面登记过的写名（别名与定义名都有条目）⇒ 它的身份；无条目（平路径
+    /// 声明 / 内建 / 幻名 / 泛型形参名）⇒ `Nominal::flat(写名)`；含点写名与空名
+    /// 不是类型写名（`Nominal::flat` 收窄）⇒ None。
+    pub fn resolve_written(
+        &self,
+        written: &str,
+    ) -> Option<Nominal> {
+        self.identities
+            .get(written)
+            .cloned()
+            .or_else(|| Nominal::flat(written))
+    }
+
+    /// 写名入口：解析一次后按身份命中表项。
+    pub fn get(
+        &self,
+        written: &str,
+    ) -> Option<&PolyType> {
+        self.resolve_written(written)
+            .and_then(|key| self.entries.get(&key))
+    }
+
+    /// 写名入口（可变）：解析一次后按身份命中表项。
+    pub fn get_mut(
+        &mut self,
+        written: &str,
+    ) -> Option<&mut PolyType> {
+        let key = self.resolve_written(written)?;
+        self.entries.get_mut(&key)
+    }
+
+    /// 写名入口的存在性问答（不暴露表项，只看解析是否命中）。
+    pub fn contains_written(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.get(written).is_some()
+    }
+
+    /// 身份入口：直接命中（键即身份，不需要写名解析）。
+    pub fn get_by_identity(
+        &self,
+        identity: &Nominal,
+    ) -> Option<&PolyType> {
+        self.entries.get(identity)
+    }
+
+    /// 登记一次类型定义（写名 → 身份 → 表项；**唯一调用方**是
+    /// `TypeEnvironment::add_type`）。
+    ///
+    /// 键的口径与身份索引、§7.1 名字集合同笔：模块化名义头用身份本身，平路径用
+    /// `Nominal::flat(写名)`。同一身份重复登记以最后一次的表项为准（别名 +
+    /// 定义名共享一条表项），写名正向映射首登记为准。
+    pub fn insert(
+        &mut self,
+        written: String,
+        poly: PolyType,
+    ) {
+        let identity = identity_from_poly(&poly);
+        let key = match &identity {
+            Some(identity) => identity.clone(),
+            None => Nominal::flat(written.as_str()).expect("已声明类型的写名必须是合法裸名"),
+        };
+        if let Some(identity) = identity {
+            self.identities.entry(written).or_insert(identity);
+        }
+        self.entries.insert(key, poly);
+    }
+
+    /// 把另一张同型表并进本表（外部环境预载用）：身份条目与写名映射一并合并，
+    /// **不**按写名重推身份（否则会丢掉模块键）。
+    pub fn extend_from(
+        &mut self,
+        other: &TypeTable,
+    ) {
+        for (identity, poly) in &other.entries {
+            self.entries.insert(identity.clone(), poly.clone());
+        }
+        for (written, identity) in &other.identities {
+            self.identities
+                .entry(written.clone())
+                .or_insert_with(|| identity.clone());
+        }
+    }
+
+    /// 写名正向映射的只读视图（身份索引派生表与跨阶段运输仍需要它）。
+    pub fn identities(&self) -> &HashMap<String, Nominal> {
+        &self.identities
+    }
+
+    /// 身份 → 表项的可迭代视图（诊断与测试用；生产查询走上面两个入口）。
+    pub fn iter(&self) -> impl Iterator<Item = (&Nominal, &PolyType)> {
+        self.entries.iter()
+    }
+
+    /// 表项数（身份条数）。
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// 表是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// 从类型体提取**定义侧身份**（模块化名义头才算身份；平路径返回 None）。
+///
+/// 唯一实现在这里：`add_type`（身份索引）与 [`TypeTable::insert`]（表键）都读它，
+/// 两处不允许各自再写一遍同样的 match。
+pub fn identity_from_poly(poly: &PolyType) -> Option<Nominal> {
+    match &poly.body {
+        MonoType::Struct(s) if !s.name.module().is_empty() => Some(s.name.clone()),
+        MonoType::Enum(en) if !en.name.module().is_empty() => Some(en.name.clone()),
+        _ => None,
+    }
+}

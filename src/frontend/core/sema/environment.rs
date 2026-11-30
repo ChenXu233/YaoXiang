@@ -12,6 +12,7 @@ use super::import_face::ImportFace;
 use super::passes::overload;
 use super::types::ImportInfo;
 use crate::frontend::core::sema::proof::verdict::ProofFailure;
+use crate::frontend::core::types::eval::written_table::{identity_from_poly, TypeTable};
 use crate::frontend::core::types::identity::Nominal;
 
 /// 类型错误收集器
@@ -229,7 +230,10 @@ impl MethodOverloadCandidates {
 #[derive(Debug, Default)]
 pub struct TypeEnvironment {
     pub vars: HashMap<String, PolyType>,
-    pub types: HashMap<String, PolyType>,
+    /// 类型表（**键 = 类型身份**，WBS 4.9.12 表键归一；形状见 [`TypeTable`]）。
+    ///
+    /// 写名入口 `get` 经唯一解析点 `resolve_written`；身份入口 `get_by_identity`。
+    pub types: TypeTable,
     /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间，WBS 4.9.12）。
     ///
     /// 这是**名字集合**，不是类型表、也不是身份索引：§7.1 问的是「写出来的这个
@@ -344,14 +348,8 @@ pub struct TypeEnvironment {
     /// 唯一写者是 [`Self::add_type`]（随同笔登记，首登记为准）；本批（L3-1b S3）
     /// 只建立写入与穿透，不接任何查询，消费者仍读 `types` 的本地键。
     type_identity_index: HashMap<Nominal, String>,
-    /// 本地表键（写名）→ 类型身份：与 [`Self::type_identity_index`] **同笔**写入
-    /// （唯一写者仍是 [`Self::add_type`]，首登记为准）。
-    ///
-    /// 为什么需要两向：索引只留「身份 → 第一个写名」；别名 + 定义名双登记
-    /// （`use a.{Temp}` + `use a.{Temp as TempB}`）时第二个写名在索引里没有
-    /// 条目。消费者（lower）按写名取身份必须查这张**正向**表，才不会有
-    /// 「第二键落空 → 回落平路径/裸名」的静默面（D64：身份已存在不得回退）。
-    local_type_identities: HashMap<String, Nominal>,
+    // 写名 → 身份的正向映射由 [`TypeTable`] 持有（与表项同一份存储，
+    // 见 `types.identities()`）：解析规则只有一处实现，这里不留副本。
 }
 
 impl TypeEnvironment {
@@ -616,33 +614,51 @@ impl TypeEnvironment {
         poly: PolyType,
     ) {
         self.declared_type_names.insert(name.clone());
-        // 派生索引的唯一写者：从 poly 顶层 Struct/Enum 的模块化身份登记；
-        // flat（单文件/内建/幻名）不入索引；重复身份首登记为准。
-        let identity = match &poly.body {
-            MonoType::Struct(s) if !s.name.module().is_empty() => Some(s.name.clone()),
-            MonoType::Enum(en) if !en.name.module().is_empty() => Some(en.name.clone()),
-            _ => None,
-        };
-        if let Some(identity) = identity {
-            // 两向同笔：身份→首个本地键（索引）、本地键→身份（正向表）。
-            // 正向表按**写名**各记一条，别名与定义名双登记因此都有条目；
-            // 同一本地键重复登记首登记为准（与索引同口径）。
+        // 派生索引（身份 → 首个本地键）：flat（单文件/内建/幻名）不入索引，重复
+        // 身份首登记为准。写名 → 身份的解析与表项插入都归 [`TypeTable`]（同一
+        // 份存储），索引只是它的派生视图——三笔同源，不各写一份。
+        if let Some(identity) = identity_from_poly(&poly) {
             self.type_identity_index
-                .entry(identity.clone())
+                .entry(identity)
                 .or_insert_with(|| name.clone());
-            self.local_type_identities
-                .entry(name.clone())
-                .or_insert(identity);
         }
         self.types.insert(name, poly);
     }
 
-    /// 获取类型定义
+    /// 获取类型定义（写名入口：内部经 [`Self::resolve_written`] 取键）
     pub fn get_type(
         &self,
         name: &str,
     ) -> Option<&PolyType> {
         self.types.get(name)
+    }
+
+    /// 写名 → 类型身份：**sema 内唯一解析点**（WBS 4.9.12）。
+    ///
+    /// 判据唯一实现在 [`TypeTable::resolve_written`]（本函数只转调）：导入面登记
+    /// 过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不依赖 L3 的
+    /// `written_identity`，也不从名字串反解模块（D64 / SPEC §2.5）。
+    pub fn resolve_written(
+        &self,
+        written: &str,
+    ) -> Option<Nominal> {
+        self.types.resolve_written(written)
+    }
+
+    /// 按**身份**取类型定义（键即身份，不需要写名解析）。
+    pub fn get_type_by_identity(
+        &self,
+        identity: &Nominal,
+    ) -> Option<&PolyType> {
+        self.types.get_by_identity(identity)
+    }
+
+    /// 按写名取可变表项（键经唯一解析点）。
+    pub fn get_type_mut(
+        &mut self,
+        name: &str,
+    ) -> Option<&mut PolyType> {
+        self.types.get_mut(name)
     }
 
     /// `env.types` 的派生索引（身份→本地键）；穿透到子检查器与消费者查询。
@@ -655,7 +671,7 @@ impl TypeEnvironment {
     /// 消费者按写名取身份只读这张表：索引只留首个写名，别名的第二个写名
     /// 在索引里没有条目（读索引会落空后错误回退）。
     pub fn type_identity_by_local_key(&self) -> &HashMap<String, Nominal> {
-        &self.local_type_identities
+        self.types.identities()
     }
 
     /// 名义类型 → 本地表键（身份→本地键；平路径裸名即键）。
@@ -676,8 +692,7 @@ impl TypeEnvironment {
         &self,
         nominal: &Nominal,
     ) -> Option<&PolyType> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.types.get(key))
+        self.types.get_by_identity(nominal)
     }
 
     /// 名义类型 → 和类型变体表（本地键由 [`Self::local_type_key`] 同一索引给出）。
@@ -722,7 +737,7 @@ impl TypeEnvironment {
         &self,
         name: &str,
     ) -> BaseKind {
-        if self.types.contains_key(name) {
+        if self.types.contains_written(name) {
             BaseKind::TypeSpace
         } else if self.vars.contains_key(name) {
             BaseKind::ValueSpace
@@ -1090,7 +1105,7 @@ impl TypeEnvironment {
         if Self::is_compiler_container_type(name) {
             return true;
         }
-        if self.types.contains_key(name) || self.generic_type_defs.contains_key(name) {
+        if self.types.contains_written(name) || self.generic_type_defs.contains_key(name) {
             return true;
         }
         if self.has_trait(name) {

@@ -2,6 +2,7 @@
 //!
 //! 包含 TypeChecker 的完整实现
 
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{classify_generic_params, Expr, GenericParamKind, Module, TypeBodyItem};
@@ -158,7 +159,7 @@ pub struct CallSiteSlots {
 #[derive(Clone, Copy)]
 pub(super) enum RecordKindOracle<'a> {
     Environment {
-        types: &'a HashMap<String, PolyType>,
+        types: &'a TypeTable,
         generic_type_defs: &'a HashMap<String, super::environment::GenericTypeDef>,
         predicate_defs: &'a HashMap<String, super::predicate_resolver::PredicateDef>,
         namespace_predicates: &'a HashSet<String>,
@@ -195,7 +196,7 @@ impl<'a> RecordKindOracle<'a> {
         {
             return RecordParamSpace::Proof;
         }
-        if types.contains_key(name)
+        if types.contains_written(name)
             || generic_type_defs.contains_key(name)
             || MonoType::from_builtin_name(name).is_some()
             || dep_env
@@ -282,7 +283,7 @@ struct StatementCheckerBuildCtx {
     /// 和类型登记表（RFC-010）
     sum_types: Option<HashMap<String, Vec<super::environment::SumVariantDef>>>,
     /// 类型定义表（TypeRef → Struct 解析；判等 δ 展开表同源——6.9.3d）
-    type_defs: Option<HashMap<String, PolyType>>,
+    type_defs: Option<TypeTable>,
     /// 类型身份派生索引（身份 → 本地键）
     type_identity_index: Option<HashMap<Nominal, String>>,
     /// 证明函数基类型表（RFC-027 Phase 2.5；主构造点从 `env.vars` 派生）
@@ -3446,7 +3447,7 @@ impl TypeChecker {
                 // 的 Error）时不得用宽松类型覆盖值空间——否则该名字在值位置
                 // 不再解析为类型名，和类型实参报 E1002。
                 if self.env.get_var(&register_name).is_some()
-                    || self.env.types.contains_key(&register_name)
+                    || self.env.types.contains_written(&register_name)
                 {
                     return;
                 }
