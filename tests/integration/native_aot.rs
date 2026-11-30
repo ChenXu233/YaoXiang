@@ -2507,6 +2507,68 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_local_lambda_binding_matches_vm() {
+        // Arrange：局部 lambda 绑定后再调用——#599 后 lower 保留 Fn 类型、降 CallDyn，
+        // 值先落具名局部槽，再 Load 成函数值调用。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    f = (x: Int) => x + 1\n",
+            "    assert.assert(f(2) == 3, \"local lambda binding\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "closure_local_binding");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_returned_closure_matches_vm() {
+        // Arrange：返回闭包——#600 后闭包体最后表达式有确定类型，make() 返回 Fn，
+        // 调用链 make()(2) 走 CallDyn。
+        let source = concat!(
+            "use std.assert\n",
+            "make: () -> (Int) -> Int = { (x) => x + 1 }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(make()(2) == 3, \"returned closure\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "closure_returned");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_same_named_fn_params_match_vm() {
+        // Arrange：两个函数都用同名 h、签名不同——#601 后 local 类型按绑定身份，
+        // CallDyn 各自核对 Fn{[Int],Int} / Fn{[String],[String]}。
+        let source = concat!(
+            "use std.assert\n",
+            "apply_int: (h: (Int) -> Int, n: Int) -> Int = (h, n) => h(n)\n",
+            "apply_str: (h: (String) -> String, s: String) -> String = (h, s) => h(s)\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(apply_int((x) => x + 1, 2) == 3, \"same name int\")\n",
+            "    assert.assert(apply_str((s) => s, \"x\") == \"x\", \"same name str\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "closure_same_named_fn_params");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
     fn test_native_embedded_nul_stdout_matches_vm() {
         // Arrange：字符串常量含**内嵌 NUL 字节**——`String` 是 `{ptr,len}` 借用视图，长度是
         // 真实字节数，输出按显式长度落字节（不追加 NUL、不以 NUL 为界）。
