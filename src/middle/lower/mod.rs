@@ -123,8 +123,9 @@ pub struct AstToIrGenerator {
     /// 这一个边界函数变成身份（lower 内部不再有第二套写名解析）。
     pub(super) struct_definitions:
         HashMap<crate::frontend::core::types::identity::Nominal, Vec<crate::ast::StructField>>,
-    /// RFC-010 和类型的类型参数名（载荷类型替换用，见 sum_type_variants）
-    pub(super) sum_type_param_names: HashMap<String, Vec<String>>,
+    /// RFC-010 和类型的类型参数名（载荷类型替换用；**键 = 类型身份**）
+    pub(super) sum_type_param_names:
+        HashMap<crate::frontend::core::types::identity::Nominal, Vec<String>>,
     /// 本模块声明的**全部**类型名（含泛型类型定义）。
     ///
     /// 类型声明（含泛型，`E: (T: Type) -> Type = ..`）一律走 TypeDecl 函数路径；
@@ -262,19 +263,12 @@ pub struct AstToIrGenerator {
     /// 消费——按定义遍历序二次推导的可变计数器已删。
     pub(super) method_def_ir_names: HashMap<PlanId, String>,
 
-    /// RFC-010: 和类型变体名表（类型名 → 变体名列表，声明序）。
-    /// 变体构造调用（形态检测命中）据此取变体序号。
+    /// RFC-010: 和类型变体表（**键 = 类型身份**，变体名列表，声明序）。
     ///
-    /// WBS 4.9.12 现状：本表**仍是名字键**。「键即身份」要先消除生产者侧的
-    /// 平坦/身份分歧（同一声明在 `match_scrutinee_types` 里以 `flat(名)` 到达、
-    /// 在变体表里是模块化身份）——那不是改键能解决的，见 4.9.12 报告。
-    pub(super) sum_type_variants: HashMap<String, Vec<(String, Vec<MonoType>)>>,
-    /// 和类型变体的**身份视图**（派生缓存）：Nominal → 变体表。
-    ///
-    /// 来源与 [Self::sum_type_variants] 同一份 `TypeCheckResult`：本地键经
-    /// [`crate::frontend::core::sema::types::TypeCheckResult::type_identity_index`]
-    /// 反查身份后同笔登记，不是第二权威。按类型身份匹配变体序（match/模式）
-    /// 走这张表，同名和类型不再串味（D64）。
+    /// 变体构造调用（形态检测命中）与 match/模式都按身份取变体序：同名和类型
+    /// （a.Color / b.Color）各用自己声明的变体序（D64）。写名在**边界**经
+    /// [`Self::nominal_for_written`]（唯一解析点）换成身份后再查这张表；
+    /// 表内不再有名字键兼容视图（WBS 4.9.12 T2e 已删）。
     pub(super) sum_variants_by_identity:
         HashMap<crate::frontend::core::types::identity::Nominal, Vec<(String, Vec<MonoType>)>>,
     /// RFC-011a §6.2: 编译期类型收集——接口 → 实现类型列表（ImplementationProof
@@ -432,39 +426,7 @@ impl AstToIrGenerator {
                 .collect(),
             overload_resolutions: type_result.overload_resolutions.clone(),
             method_def_ir_names: type_result.method_def_ir_names.clone(),
-            // 名字键视图（平路径回退面）：运输面已按身份键控，这里由 typecheck
-            // 同笔携带的**正向**映射（写名 → 身份）反查所有写名（别名与定义名都有
-            // 条目）；平路径身份直接用裸名。只做投影，不重写解析规则。
-            sum_type_variants: {
-                let view = |vs: &Vec<crate::frontend::core::sema::environment::SumVariantDef>| {
-                    vs.iter()
-                        .map(|v| (v.name.clone(), v.params.clone()))
-                        .collect::<Vec<(String, Vec<MonoType>)>>()
-                };
-                let mut name_keyed: HashMap<String, Vec<(String, Vec<MonoType>)>> = HashMap::new();
-                for (identity, vs) in &type_result.sum_types {
-                    if identity.module().is_empty() {
-                        name_keyed.insert(identity.bare().to_string(), view(vs));
-                    }
-                }
-                for (written, identity) in &type_result.type_identity_by_local_key {
-                    if let Some(vs) = type_result.sum_types.get(identity) {
-                        name_keyed.insert(written.clone(), view(vs));
-                    }
-                }
-                // 整模块导入（`use lib`）时写名可能只以模块限定形态登记在正向映射里，
-                // 而名字键回退面按**裸名**命中——补上派生索引给出的首个本地键
-                // （身份 → 本地键），与旧名字键表同域。仍是只读投影，不新增解析规则。
-                for (identity, local) in &type_result.type_identity_index {
-                    if let Some(vs) = type_result.sum_types.get(identity) {
-                        name_keyed.insert(local.clone(), view(vs));
-                    }
-                }
-                name_keyed
-            },
-            // 同一份 sum_types 的身份视图：本地键 → 身份查 typecheck 同笔携带的
-            // **正向**映射（别名与定义名都有条目）；不切名字、不猜模块。
-            // 运输面已按身份键控：直接建身份视图（不再从写名反解）。
+            // 和类型变体表：运输面已按身份键控，直接建身份视图（不投影名字键）。
             sum_variants_by_identity: type_result
                 .sum_types
                 .iter()
@@ -478,11 +440,7 @@ impl AstToIrGenerator {
                     )
                 })
                 .collect(),
-            sum_type_param_names: type_result
-                .sum_type_param_names
-                .iter()
-                .map(|(n, ps)| (n.clone(), ps.clone()))
-                .collect(),
+            sum_type_param_names: type_result.sum_type_param_names.clone(),
             interface_variants: {
                 let mut map: HashMap<String, Vec<String>> = HashMap::new();
                 for proof in &type_result.implementation_proofs {
@@ -599,24 +557,23 @@ impl AstToIrGenerator {
         written_identity(self.type_result.as_deref(), written)
     }
 
-    /// 按身份取和类型变体表；平路径身份（单文件/本地键同名）才回退本地键。
-    /// 带模块的身份**不得**回退裸名——那正是同名串味（D64）。
+    /// 按身份取和类型变体表（**唯一入口**）。
     ///
-    /// WBS 4.9.12 现状：名字键回退仍在。把它去掉的前提是**生产者侧**不再对同一
-    /// 声明给出两种身份（`match_scrutinee_types` 的 `flat(名)` vs 变体表的模块化
-    /// 身份）——实测整模块导入的和类型夹具即此形态（4.9.12 报告有原文）。
+    /// 名字键兼容视图已随 WBS 4.9.12 T2e 删除：写名在调用方边界先经
+    /// [`Self::nominal_for_written`] 换成身份（平坦名义同样换；不按裸名猜模块），
+    /// 本函数只按身份命中，找不到就是没有——不回退名字。
     pub(super) fn sum_variants_for(
         &self,
         identity: &Nominal,
     ) -> Option<&Vec<(String, Vec<MonoType>)>> {
-        if let Some(variants) = self.sum_variants_by_identity.get(identity) {
-            return Some(variants);
-        }
         if identity.module().is_empty() {
-            self.sum_type_variants.get(identity.bare())
-        } else {
-            None
+            // 平坦名义是**写名**（整模块导入的 scrutinee 类型以 `flat(裸名)` 到达）：
+            // 边界处经唯一解析点 [`written_identity`]（转调类型层 `resolve_written_in`）
+            // 换成登记身份后再按身份查——不回退名字键、不按裸名猜模块。
+            let resolved = written_identity(self.type_result.as_deref(), identity.bare())?;
+            return self.sum_variants_by_identity.get(&resolved);
         }
+        self.sum_variants_by_identity.get(identity)
     }
 }
 

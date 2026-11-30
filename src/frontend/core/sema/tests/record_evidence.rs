@@ -15,7 +15,6 @@ use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::probe::TypeLevelNamespace;
 use crate::frontend::core::sema::record_model::RecordModel;
 use crate::frontend::core::sema::TypeCheckResult;
-use crate::frontend::core::types::identity::Nominal;
 
 /// 真实 lex → parse → 收集式类型检查。
 fn check(source: &str) -> TypeCheckResult {
@@ -76,18 +75,18 @@ fn codes_of(result: &TypeCheckResult) -> Vec<&str> {
 
 /// 记录模型（不存在即测试夹具问题）。
 ///
-/// 表按**身份**键控：写名先经 typecheck 同笔携带的正向映射换身份，平坦名回落
-/// `Nominal::flat(写名)`——与生产侧的唯一解析点同一口径。
+/// 表按**身份**键控：写名 → 身份只经类型层的唯一实现
+/// [`written_table::resolve_written_in`]（测试里也**不**内联第二份「正向映射
+/// else 平坦名」）。
 fn model_of<'a>(
     result: &'a TypeCheckResult,
     name: &str,
 ) -> &'a RecordModel {
-    let identity = result
-        .type_identity_by_local_key
-        .get(name)
-        .cloned()
-        .or_else(|| Nominal::flat(name))
-        .unwrap_or_else(|| panic!("写名 {name} 不是合法类型名"));
+    let identity = crate::frontend::core::types::eval::written_table::resolve_written_in(
+        &result.type_identity_by_local_key,
+        name,
+    )
+    .unwrap_or_else(|| panic!("写名 {name} 不是合法类型名"));
     result.record_models.get(&identity).unwrap_or_else(|| {
         panic!(
             "夹具必须为 {name}（身份 {identity:?}）产出记录模型；实际键: {:?}",

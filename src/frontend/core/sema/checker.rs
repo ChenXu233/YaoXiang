@@ -1543,18 +1543,14 @@ impl TypeChecker {
             type_identity_index: self.env.type_identity_index().clone(),
             type_identity_by_local_key: self.env.type_identity_by_local_key().clone(),
             sum_types: self.env.sum_types.clone(),
-            // 和类型参数名表按**本地键**（写名）登记：模板表已按身份键控，
-            // 这里用同一个派生索引把身份映回本地键（与 sum_types 同域）。
+            // 和类型参数名表：与 sum_types 同键（类型身份）。模板表已是身份键控，
+            // 因此直接按身份过滤，不再经本地键往返（WBS 4.9.12 T2e）。
             sum_type_param_names: self
                 .env
                 .generic_type_defs
                 .iter()
-                .filter_map(|(identity, def)| {
-                    let key = self.env.local_type_key(identity)?;
-                    self.env
-                        .has_sum_type(key)
-                        .then(|| (key.to_string(), def.type_param_names.clone()))
-                })
+                .filter(|(identity, _)| self.env.sum_types.contains_key(*identity))
+                .map(|(identity, def)| (identity.clone(), def.type_param_names.clone()))
                 .collect(),
             module_namespaces: std::mem::take(&mut self.module_namespaces),
             method_def_ir_names: std::mem::take(&mut self.method_def_ir_names),

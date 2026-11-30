@@ -672,7 +672,7 @@ impl AstToIrGenerator {
                         // 载荷类型：变体参数按 scrutinee 实参（声明序）替换
                         let param_names = self
                             .sum_type_param_names
-                            .get(&sum_name)
+                            .get(&identity)
                             .cloned()
                             .unwrap_or_default();
                         let mut subst: HashMap<String, MonoType> = HashMap::new();

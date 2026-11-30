@@ -10,10 +10,9 @@
 //! 投影（mod.rs）——没有第二份「正向映射 else 平坦名」。身份不得从名字串反解
 //! （02-stage-contract §2.5）。
 //!
-//! 剩余面（本笔**未**推进，见 4.9.12 报告）：`sum_type_variants` 仍是「名字键 +
-//! 身份视图」两笔同源——去掉名字键要先消除**生产者侧**的平坦/身份分歧
-//! （`match_scrutinee_types` 对整模块导入的和类型记 `flat(名)`，变体表里同一
-//! 声明是模块化身份），改键会把该夹具打成 E3008（实测原文见报告）。
+//! 收口（WBS 4.9.12 T2e）：lower 的 `sum_type_variants` 名字键兼容视图已删除，
+//! 变体表只剩身份键一项；写名一律在边界经 `nominal_for_written`（唯一解析点）
+//! 换成身份后再查，平坦名义不再回退名字键。
 //!
 //! 判据门（coding-rules 第七部分）：
 //! - **条款**：RFC-039 决议登记 D64；02-stage-contract §2.5 执行口径。
@@ -197,11 +196,21 @@ fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
         vec!["green", "cyan"],
         "b.Color 的变体序必须来自 b 的声明"
     );
-    assert!(
+    // 名字键兼容视图已删（WBS 4.9.12 T2e）：表只剩身份键。平坦名义是**写名**
+    // （整模块导入的 scrutinee 以 flat(裸名) 到达），在边界经唯一解析点换身份后
+    // 命中同一声明——这一步发生在 `sum_variants_for` 的平坦分支，不是名字键回退。
+    assert_eq!(
         generator
             .sum_variants_for(&Nominal::flat("ColorA").expect("平坦名合法"))
-            .is_some(),
-        "现状钉板：平坦名仍由名字键承载（4.9.12 剩余面；去掉它需先修生产者侧的身份分歧）"
+            .map(|vs| vs.iter().map(|v| v.0.as_str()).collect::<Vec<_>>()),
+        Some(vec!["red", "blue"]),
+        "平坦写名必须经边界解析成 a.Color 后命中其变体序"
+    );
+    assert!(
+        generator
+            .sum_variants_for(&Nominal::flat("NotDeclared").expect("平坦名合法"))
+            .is_none(),
+        "未登记写名不得命中变体表（不猜模块、不回退名字键）"
     );
     assert!(
         generator

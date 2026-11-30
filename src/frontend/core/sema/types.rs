@@ -57,7 +57,7 @@ pub struct TypeCheckResult {
     >,
     /// RFC-010 和类型的类型参数名（类型名 → [T, E]，声明序）——ir_gen
     /// 载荷类型替换用（变体 params 里的 TypeRef(名) 按位绑定 scrutinee 实参）
-    pub sum_type_param_names: HashMap<String, Vec<String>>,
+    pub sum_type_param_names: HashMap<crate::frontend::core::types::identity::Nominal, Vec<String>>,
     /// 类型身份 → 本地键（[`crate::frontend::core::sema::TypeEnvironment`]
     /// 派生索引的只读快照；唯一写者是 `TypeEnvironment::add_type`）。
     ///

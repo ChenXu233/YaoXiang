@@ -1512,7 +1512,9 @@ impl AstToIrGenerator {
                 Expr::Var(n, _) => Some(n),
                 _ => None,
             }?;
-            let variants = self.sum_type_variants.get(type_name)?;
+            // 写名 → 身份（边界唯一解析点），再按身份取变体序；不按裸名猜模块。
+            let identity = self.nominal_for_written(type_name)?;
+            let variants = self.sum_variants_for(&identity)?;
             let idx = variants.iter().position(|v| v.0 == *variant_name)?;
             return Some((type_name.clone(), idx, 0));
         }
