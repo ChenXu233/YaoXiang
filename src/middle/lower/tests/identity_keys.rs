@@ -441,3 +441,76 @@ fn test_lower_whole_import_sum_type_resolves_once_for_variants_and_param_names()
         "未解析 flat 身份不得命中参数名表——这正是 F1 的缺陷形态"
     );
 }
+
+/// F2 守卫（t32 复审）：**驱动 control.rs 的 Union 模式臂**——flat scrutinee（整模块导入
+/// 形态的写名）+ 泛型和类型载荷。边界解析成登记身份后参数名表命中 ⇒ 载荷类型按实参
+/// 替换成具体类型（Tuple[Int, Int]），嵌套 Tuple 模式可编译；若边界解析退回 flat，
+/// 参数名为空 ⇒ 载荷停在 TypeRef(T) ⇒ Tuple 臂直接报 unsupported，本测试变红。
+#[test]
+fn test_lower_union_pattern_arm_resolves_flat_scrutinee_payload_types() {
+    // Arrange — 整模块导入：写名 Shape → 身份 lib.Shape；泛型参数名 T
+    let mut result = TypeCheckResult::default();
+    let shape = Nominal::item("lib", "Shape").expect("lib.Shape");
+    result
+        .type_identity_by_local_key
+        .insert("Shape".to_string(), shape.clone());
+    result.sum_types.insert(
+        shape.clone(),
+        vec![crate::frontend::core::sema::environment::SumVariantDef {
+            name: "Circle".to_string(),
+            params: vec![crate::frontend::core::types::MonoType::TypeRef(
+                Nominal::flat("T").expect("T"),
+            )],
+        }],
+    );
+    result
+        .sum_type_param_names
+        .insert(shape.clone(), vec!["T".to_string()]);
+    let mut generator = generator_with(&result);
+
+    // scrutinee 静态类型：Shape(Tuple[Int, Int])，名义是**平坦**形态（写名）
+    let scrutinee = crate::frontend::core::types::MonoType::Generic {
+        name: Nominal::flat("Shape").expect("Shape"),
+        args: vec![crate::frontend::core::types::MonoType::make_tuple(vec![
+            crate::frontend::core::types::MonoType::Int(64),
+            crate::frontend::core::types::MonoType::Int(64),
+        ])],
+    };
+    let pattern = ast::Pattern::Union {
+        name: "Shape".to_string(),
+        variant: "Circle".to_string(),
+        pattern: Some(Box::new(ast::Pattern::Tuple(vec![
+            ast::Pattern::Wildcard,
+            ast::Pattern::Wildcard,
+        ]))),
+    };
+    let mut instructions = Vec::new();
+    let mut constants = Vec::new();
+
+    // Act — 驱动 Union 臂（含边界身份解析 + 参数名替换 + 载荷模式递归）
+    let outcome = generator.compile_pattern_for_test(
+        crate::middle::ir::ir::Operand::Local(0),
+        &pattern,
+        Some(&scrutinee),
+        &mut instructions,
+        &mut constants,
+    );
+
+    // Assert — 臂编译成功，且载荷按 Tuple[Int, Int] 拆成 0/1 两个字段
+    assert!(
+        outcome.is_ok(),
+        "Union 模式臂必须编译成功（参数名未命中会让载荷停在 TypeRef(T) 并报 unsupported）；实际: {outcome:?}"
+    );
+    let loaded: Vec<usize> = instructions
+        .iter()
+        .filter_map(|ins| match ins {
+            crate::middle::ir::ir::Instruction::LoadField { field, .. } => Some(*field),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        loaded,
+        vec![0, 1],
+        "载荷必须按替换后的 Tuple[Int, Int] 拆成 0/1 两个字段"
+    );
+}
