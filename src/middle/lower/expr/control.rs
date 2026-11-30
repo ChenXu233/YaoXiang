@@ -606,6 +606,17 @@ impl AstToIrGenerator {
                 let Some(identity) = stripped.as_ref().and_then(Self::mono_nominal).cloned() else {
                     return Err(unsupported(variant));
                 };
+                // 平坦名义是**写名**（整模块导入的 scrutinee 以 `flat(裸名)` 到达）：
+                // 在边界**一次**换成登记身份；下面变体表与 `sum_type_param_names` 都用
+                // 这**同一个**身份查（否则参数名表落空 ⇒ 载荷类型静默不替换）。
+                let identity = if identity.module().is_empty() {
+                    match self.nominal_for_written(identity.bare()) {
+                        Some(resolved) => resolved,
+                        None => return Err(unsupported(variant)),
+                    }
+                } else {
+                    identity
+                };
                 let Some(variants) = self.sum_variants_for(&identity).cloned() else {
                     return Err(unsupported(variant));
                 };

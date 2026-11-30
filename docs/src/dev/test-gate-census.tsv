@@ -1846,10 +1846,11 @@ test_closure_capture_early_error_does_not_leak	src/middle/lower/expr/tests/closu
 test_corpus_over_budget_forms_fit_after_allocation	src/middle/lower/tests/budget.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_struct_table_keys_same_named_definitions_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_struct_table_dedupes_repeated_registration_of_same_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_lower_sum_type_variants_identity_view_resolves_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 assertx2 is_nonex2 expectx7	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_lower_sum_type_variants_identity_view_resolves_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 assertx3 is_nonex3 expectx8	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_nominal_for_written_resolves_alias_and_definition_keys	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_nominal_for_written_keeps_flat_and_phantom_names_flat	src/middle/lower/tests/identity_keys.rs	assert_eqx4 assertx1 is_somex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_aliased_import_write_name_keeps_definition_identity_end_to_end	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_lower_whole_import_sum_type_resolves_once_for_variants_and_param_names	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx3 is_nonex1 expectx5	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_range_pattern_compiles_to_closed_ge_le_chain	src/middle/lower/tests/pattern_range.rs	matchesx1 assertx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_range_pattern_negative_bounds_compile_to_negative_constants	src/middle/lower/tests/pattern_range.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_view_type_args_normalize_list_to_vec	src/middle/lower/tests/query.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

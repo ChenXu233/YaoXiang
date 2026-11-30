@@ -154,9 +154,8 @@ fn test_lower_struct_table_dedupes_repeated_registration_of_same_identity() {
     );
 }
 
-/// 和类型变体的**身份视图**：同名和类型各取自己的变体序，带模块身份不回退裸名。
-///
-/// WBS 4.9.12 剩余面：变体表本身仍是名字键（本测只钉身份视图这一笔同源登记）。
+/// 和类型变体表按**身份**取：同名和类型各取自己的变体序，带模块身份不回退裸名；
+/// 平坦名义是写名，须先在边界经 `nominal_for_written` 换成登记身份再查。
 #[test]
 fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
     // Arrange — 两个同名和类型（a.Color / b.Color）各一组变体，本地键为别名
@@ -196,15 +195,22 @@ fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
         vec!["green", "cyan"],
         "b.Color 的变体序必须来自 b 的声明"
     );
-    // 名字键兼容视图已删（WBS 4.9.12 T2e）：表只剩身份键。平坦名义是**写名**
-    // （整模块导入的 scrutinee 以 flat(裸名) 到达），在边界经唯一解析点换身份后
-    // 命中同一声明——这一步发生在 `sum_variants_for` 的平坦分支，不是名字键回退。
+    // 表只剩身份键：**未解析**的平坦名义查不到（禁止名字键回退）；
+    // 平坦名义是写名，边界解析成登记身份后才能命中。
+    let flat = Nominal::flat("ColorA").expect("平坦名合法");
+    assert!(
+        generator.sum_variants_for(&flat).is_none(),
+        "未解析的平坦名义不得命中身份键变体表"
+    );
+    let resolved = generator
+        .nominal_for_written("ColorA")
+        .expect("写名 ColorA 必须经边界解析");
     assert_eq!(
         generator
-            .sum_variants_for(&Nominal::flat("ColorA").expect("平坦名合法"))
+            .sum_variants_for(&resolved)
             .map(|vs| vs.iter().map(|v| v.0.as_str()).collect::<Vec<_>>()),
         Some(vec!["red", "blue"]),
-        "平坦写名必须经边界解析成 a.Color 后命中其变体序"
+        "边界解析成 a.Color 后必须命中其变体序"
     );
     assert!(
         generator
@@ -374,5 +380,64 @@ fn test_aliased_import_write_name_keeps_definition_identity_end_to_end() {
         "T",
         "别名写名必须解析到定义名 T，实际身份：{}",
         identity.project()
+    );
+}
+
+/// F1 守卫（t30 复审）：整模块导入的**泛型**和类型——写名是裸名（`Shape`），登记身份是
+/// `lib.Shape`。边界解析**一次**后，变体表与参数名表必须用**同一个**登记身份命中；
+/// 若把未解析的 flat 身份丢给参数名表，参数名为空 ⇒ 载荷类型静默不替换（修复前形态）。
+#[test]
+fn test_lower_whole_import_sum_type_resolves_once_for_variants_and_param_names() {
+    // Arrange — 整模块导入：写名 "Shape" → 身份 lib.Shape；两张表都按身份登记
+    let mut result = TypeCheckResult::default();
+    let shape = Nominal::item("lib", "Shape").expect("lib.Shape");
+    result
+        .type_identity_by_local_key
+        .insert("Shape".to_string(), shape.clone());
+    result.sum_types.insert(
+        shape.clone(),
+        vec![crate::frontend::core::sema::environment::SumVariantDef {
+            name: "Circle".to_string(),
+            params: vec![crate::frontend::core::types::MonoType::Int(64)],
+        }],
+    );
+    result
+        .sum_type_param_names
+        .insert(shape.clone(), vec!["T".to_string()]);
+    let generator = generator_with(&result);
+
+    // Act — 边界解析一次，两表同用登记身份
+    let resolved = generator
+        .nominal_for_written("Shape")
+        .expect("整模块导入的写名必须解析到登记身份");
+    let variants = generator
+        .sum_variants_for(&resolved)
+        .expect("变体表必须按登记身份命中");
+    let params = generator
+        .sum_type_param_names
+        .get(&resolved)
+        .expect("参数名表必须按**同一个**登记身份命中");
+
+    // Assert — 参数名与载荷都不为空（修复前 control.rs 拿 flat 身份查 ⇒ 这里是空）
+    assert_eq!(resolved, shape, "边界解析必须给出登记身份 lib.Shape");
+    assert_eq!(
+        params,
+        &vec!["T".to_string()],
+        "整模块导入的泛型和类型参数名不得为空"
+    );
+    assert!(
+        variants.iter().any(|(_, ps)| !ps.is_empty()),
+        "泛型和类型的变体载荷不得为空"
+    );
+
+    // 反控（修复前缺陷形态）：未解析的 flat 身份查两张表都落空
+    let flat = Nominal::flat("Shape").expect("裸名合法");
+    assert!(
+        generator.sum_variants_for(&flat).is_none(),
+        "未解析 flat 身份不得命中变体表"
+    );
+    assert!(
+        !generator.sum_type_param_names.contains_key(&flat),
+        "未解析 flat 身份不得命中参数名表——这正是 F1 的缺陷形态"
     );
 }

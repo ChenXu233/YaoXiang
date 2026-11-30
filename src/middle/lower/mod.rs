@@ -557,22 +557,16 @@ impl AstToIrGenerator {
         written_identity(self.type_result.as_deref(), written)
     }
 
-    /// 按身份取和类型变体表（**唯一入口**）。
+    /// 按**登记身份**取和类型变体表（**唯一入口**）。
     ///
-    /// 名字键兼容视图已随 WBS 4.9.12 T2e 删除：写名在调用方边界先经
-    /// [`Self::nominal_for_written`] 换成身份（平坦名义同样换；不按裸名猜模块），
-    /// 本函数只按身份命中，找不到就是没有——不回退名字。
+    /// 表键 = 类型身份，这里只按身份命中：找不到就是没有——不回退名字、不按裸名
+    /// 猜模块。平坦名义（整模块导入的 scrutinee 以 `flat(裸名)` 到达）是**写名**，
+    /// 由调用方在边界先经 [`Self::nominal_for_written`]（唯一解析点）换成登记身份，
+    /// 再与 [`Self::sum_type_param_names`] 用**同一个**身份查。
     pub(super) fn sum_variants_for(
         &self,
         identity: &Nominal,
     ) -> Option<&Vec<(String, Vec<MonoType>)>> {
-        if identity.module().is_empty() {
-            // 平坦名义是**写名**（整模块导入的 scrutinee 类型以 `flat(裸名)` 到达）：
-            // 边界处经唯一解析点 [`written_identity`]（转调类型层 `resolve_written_in`）
-            // 换成登记身份后再按身份查——不回退名字键、不按裸名猜模块。
-            let resolved = written_identity(self.type_result.as_deref(), identity.bare())?;
-            return self.sum_variants_by_identity.get(&resolved);
-        }
         self.sum_variants_by_identity.get(identity)
     }
 }

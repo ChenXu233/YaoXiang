@@ -1489,7 +1489,8 @@ impl AstToIrGenerator {
 
     /// RFC-010: 变体构造形态检测——`Result(Int, String).ok(5)` / `Color.red()`。
     /// 与 typecheck 的变体构造识别同一 AST 形态；span 键跨系统不可靠（两端
-    /// 对 Call 节点 span 的语义不同），故就地检测并从 sum_type_variants 取变体序。
+    /// 对 Call 节点 span 的语义不同），故就地检测：写名先经 `nominal_for_written`
+    /// 换成身份，再从身份键变体表 [`AstToIrGenerator::sum_variants_for`] 取变体序。
     pub(in crate::middle) fn detect_variant_ctor_call(
         &self,
         func: &Expr,
