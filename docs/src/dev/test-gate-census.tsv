@@ -2548,6 +2548,7 @@ test_shadowed_read_with_compatible_arity_returns_user_result	tests/integration/e
 test_qualified_native_read_still_dispatches_to_native	tests/integration/execution.rs	expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_std_internal_bare_calls_unaffected	tests/integration/execution.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_user_defined_print_var_arg_executes_user_function	tests/integration/execution.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_sum_type_variant_ctor_value_accepted_by_nominal_param_annotation	tests/integration/execution.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_run_with_default_features	tests/integration/feature_flags.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_run_complex_program_with_default_features	tests/integration/feature_flags.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_core_functionality_available	tests/integration/feature_flags.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

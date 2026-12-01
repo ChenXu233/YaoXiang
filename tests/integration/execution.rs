@@ -663,3 +663,41 @@ main = () => {{
     // Assert
     result.unwrap_or_else(|e| panic!("Execution failed:\n{e:#}\n\nSource:\n{source}"));
 }
+
+/// WBS 3.20.37：和类型变体构造值传给**名义注解形参**必须被接受（RFC-010
+/// §「记录式和类型的变体构造（权威定义）」——「推断：类型自足」：
+/// `Result(Int, String).ok : (Int) -> Result(Int, String)`，即构造值就是该和类型的值；
+/// 同节「判定规则：全有或全无」把声明面记录形态判定为和类型本身）。
+///
+/// 修复前：形参注解位经 δ 展开成记录形态 `Struct{Maybe, [some, none]}`，构造值推断成
+/// 零实参 `Generic{Maybe, []}`，实参检查报 `E1002 Expected type 'Maybe', found type
+/// 'Maybe()'`（2026-11-28 登记于 09-WBS 3.20.37）。
+#[test]
+fn test_sum_type_variant_ctor_value_accepted_by_nominal_param_annotation() {
+    // Arrange — 和类型 + 名义注解形参；值级 oracle 用程序内 assert（跑通即算对）
+    let source = r#"
+use std.assert
+
+Maybe: Type = {
+    some: (Int) -> Maybe,
+    none: () -> Maybe,
+}
+
+unwrap_or_zero: (m: Maybe) -> Int = (m) => {
+    match m {
+        some(x) -> x,
+        none() -> 0,
+    }
+}
+
+main = () => {
+    a = unwrap_or_zero(Maybe.some(7))
+    b = unwrap_or_zero(Maybe.none())
+    assert.assert(a == 7, "variant ctor value must satisfy (m: Maybe)")
+    assert.assert(b == 0, "zero-payload variant must satisfy (m: Maybe) too")
+}
+"#;
+
+    // Act & Assert — 编译通过且运行值正确（任何 E1002 或断言失败都会 panic）
+    run_ok(source);
+}

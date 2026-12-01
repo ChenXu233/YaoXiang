@@ -756,6 +756,24 @@ impl TypeConstraintSolver {
                 }
             }
 
+            // 记录式和类型的**两种表示**等价（RFC-010 §「记录式和类型的变体构造（权威
+            // 定义）」）：声明面 `Maybe: Type = { some: (Int) -> Maybe, .. }` 经 δ 展开
+            // 是记录形态 `Struct{Maybe, [some, none]}`（同节「判定规则：全有或全无」把
+            // 全函数字段、返回自身的记录**判定为和类型**），而变体构造值
+            // `Maybe.some(7)` 的推断类型是零实参构造 `Generic{Maybe, []}`（同节
+            // 「推断：类型自足」：`Result(Int, String).ok : (Int) -> Result(Int, String)`）。
+            // 两者是**同一名义类型**的两种表示，在此汇合；缺失本臂时形参注解位与构造
+            // 值互不相等，合法程序被报 E1002（WBS 3.20.37）。
+            //
+            // 判据按**类型身份**（`s.name == *name`，`Nominal` 的 Eq 含模块键，D64）且
+            // **空实参**：真泛型实例 `Maybe(Int)` 不与声明形态互相吞并；不用裸名相等。
+            (MonoType::Struct(s), MonoType::Generic { name, args })
+            | (MonoType::Generic { name, args }, MonoType::Struct(s))
+                if args.is_empty() && s.name == *name =>
+            {
+                Ok(())
+            }
+
             // 不兼容类型
             _ => Err(ErrorCodeDefinition::type_mismatch(&t1.type_name(), &t2.type_name()).build()),
         }
