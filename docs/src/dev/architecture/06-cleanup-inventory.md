@@ -401,7 +401,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 
 - [RFC-023 闭包捕获模型（已废弃）](../../rfc/deprecated/023-closure-capture-model.md) — B1 残留的来源决策
 - [RFC-027 编译期求值与类型](../../rfc/accepted/027-compile-time-evaluation-types.md) — B3 未接线的 `§4.1` 运行时检查插入
-- [RFC-018 LLVM AOT](../../rfc/accepted/018-llvm-aot-compiler.md) — C4
+- [RFC-018 LLVM AOT](../../rfc/draft/018-llvm-aot-compiler.md) — C4
 - [RFC-028 JIT 编译器（草案）](../../rfc/draft/028-jit-compiler.md) — C5
 - [RFC-029a 模块缓存与增量重编译（草案）](../../rfc/draft/029a-module-cache-incremental.md) — C1/C6 的正式载体
 - [RFC-039 编译器功能路由目录设计](../../rfc/accepted/039-compiler-architecture.md) — 上位总纲
