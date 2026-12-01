@@ -219,14 +219,15 @@ impl<'a> ExpressionInferrer<'a> {
                             self.type_defs,
                             self.dep_env,
                         ) {
-                            return Err(failure.or_site(
-                                ErrorCodeDefinition::type_mismatch(
-                                    &format!("{}", member),
-                                    &format!("{}", elem_ty),
-                                )
-                                .at(*span)
-                                .build(),
-                            ));
+                            return Err(failure.or_site({
+                                let names =
+                                    crate::frontend::core::types::mono::render_type_names(&[
+                                        &member, &elem_ty,
+                                    ]);
+                                ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                    .at(*span)
+                                    .build()
+                            }));
                         }
                         Ok(MonoType::Bool)
                     }
@@ -717,14 +718,16 @@ impl<'a> ExpressionInferrer<'a> {
                                 self.dep_env,
                             )
                             .map_err(|failure| {
-                                failure.or_site(
-                                    ErrorCodeDefinition::return_type_mismatch(
-                                        &format!("{}", bound_expected),
-                                        &format!("{}", ret_ty),
-                                    )
-                                    .at(at)
-                                    .build(),
-                                )
+                                failure.or_site({
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            &bound_expected,
+                                            &ret_ty,
+                                        ]);
+                                    ErrorCodeDefinition::return_type_mismatch(&names[0], &names[1])
+                                        .at(at)
+                                        .build()
+                                })
                             })?;
                         } else {
                             decide(
@@ -736,14 +739,15 @@ impl<'a> ExpressionInferrer<'a> {
                                 self.dep_env,
                             )
                             .map_err(|failure| {
-                                failure.or_site(
-                                    ErrorCodeDefinition::return_type_mismatch(
-                                        &format!("{}", expected),
-                                        &format!("{}", ret_ty),
-                                    )
-                                    .at(at)
-                                    .build(),
-                                )
+                                failure.or_site({
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            expected, &ret_ty,
+                                        ]);
+                                    ErrorCodeDefinition::return_type_mismatch(&names[0], &names[1])
+                                        .at(at)
+                                        .build()
+                                })
                             })?;
                         }
                         // RFC-011a §6: 具体值返回进存在类型返回位 → 检查实现并记录包装点

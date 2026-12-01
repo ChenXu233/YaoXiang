@@ -67,14 +67,15 @@ impl<'a> ExpressionInferrer<'a> {
                     self.type_defs,
                     self.dep_env,
                 ) {
-                    return Err(failure.or_site(
-                        ErrorCodeDefinition::try_error_type_mismatch(
-                            &self.solver.resolve_type(&ret_err_ty).to_string(),
-                            &self.solver.resolve_type(&err_ty).to_string(),
-                        )
-                        .at(span)
-                        .build(),
-                    ));
+                    return Err(failure.or_site({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &self.solver.resolve_type(&ret_err_ty),
+                            &self.solver.resolve_type(&err_ty),
+                        ]);
+                        ErrorCodeDefinition::try_error_type_mismatch(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    }));
                 }
             }
             None => {
@@ -348,14 +349,14 @@ impl<'a> ExpressionInferrer<'a> {
                         self.dep_env,
                     )
                     .map_err(|failure| {
-                        failure.or_site(
-                            ErrorCodeDefinition::type_mismatch(
-                                &format!("{}", ann_mono),
-                                &format!("{}", init_ty),
-                            )
-                            .at(*stmt_span)
-                            .build(),
-                        )
+                        failure.or_site({
+                            let names = crate::frontend::core::types::mono::render_type_names(&[
+                                &ann_mono, &init_ty,
+                            ]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                .at(*stmt_span)
+                                .build()
+                        })
                     })?;
                 }
                 // spec §4.3「赋值优先」：与 `StatementChecker` 同一判定

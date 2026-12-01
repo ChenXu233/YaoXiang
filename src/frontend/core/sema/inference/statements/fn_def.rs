@@ -587,14 +587,13 @@ impl StatementChecker {
             let at = self
                 .tail_annotation_span
                 .unwrap_or_else(|| body_stmts.last().map_or(body_span, |s| s.span));
-            return Err(Box::new(
-                ErrorCodeDefinition::return_type_mismatch(
-                    &format!("{expected}"),
-                    &format!("{tail_ty}"),
-                )
-                .at(at)
-                .build(),
-            ));
+            return Err(Box::new({
+                let names =
+                    crate::frontend::core::types::mono::render_type_names(&[&expected, &tail_ty]);
+                ErrorCodeDefinition::return_type_mismatch(&names[0], &names[1])
+                    .at(at)
+                    .build()
+            }));
         }
         Ok(())
     }
@@ -688,14 +687,13 @@ impl StatementChecker {
         // 值位是同一个值，先对齐再判。
         if !self.exit_type_matches(&found, &expected) {
             let at = self.tail_annotation_span.unwrap_or(stmt_span);
-            return Err(Box::new(
-                ErrorCodeDefinition::return_type_mismatch(
-                    &format!("{expected}"),
-                    &format!("{found}"),
-                )
-                .at(at)
-                .build(),
-            ));
+            return Err(Box::new({
+                let names =
+                    crate::frontend::core::types::mono::render_type_names(&[&expected, &found]);
+                ErrorCodeDefinition::return_type_mismatch(&names[0], &names[1])
+                    .at(at)
+                    .build()
+            }));
         }
         Ok(())
     }

@@ -240,14 +240,14 @@ impl<'a> ExpressionInferrer<'a> {
                     ) {
                         let prev_r = self.solver.resolve_type(&prev);
                         let arm_r = self.solver.resolve_type(&arm_ty);
-                        return Err(failure.or_site(
-                            ErrorCodeDefinition::type_mismatch(
-                                &format!("{}", prev_r),
-                                &format!("{}", arm_r),
-                            )
-                            .at(arm.span)
-                            .build(),
-                        ));
+                        return Err(failure.or_site({
+                            let names = crate::frontend::core::types::mono::render_type_names(&[
+                                &prev_r, &arm_r,
+                            ]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                .at(arm.span)
+                                .build()
+                        }));
                     }
                     self.solver.resolve_type(&prev)
                 }
@@ -356,14 +356,14 @@ impl<'a> ExpressionInferrer<'a> {
                     self.type_defs,
                     self.dep_env,
                 ) {
-                    return Err(failure.or_site(
-                        ErrorCodeDefinition::type_mismatch(
-                            &resolved.to_string(),
-                            &lit_ty.to_string(),
-                        )
-                        .at(span)
-                        .build(),
-                    ));
+                    return Err(failure.or_site({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &resolved, &lit_ty,
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    }));
                 }
                 Ok(())
             }
@@ -407,14 +407,15 @@ impl<'a> ExpressionInferrer<'a> {
                     self.type_defs,
                     self.dep_env,
                 ) {
-                    return Err(failure.or_site(
-                        ErrorCodeDefinition::type_mismatch(
-                            &resolved.to_string(),
-                            &MonoType::Int(64).to_string(),
-                        )
-                        .at(span)
-                        .build(),
-                    ));
+                    return Err(failure.or_site({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &resolved,
+                            &MonoType::Int(64),
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    }));
                 }
                 if lo_v > hi_v {
                     return Err(ErrorCodeDefinition::unreachable_pattern(&format!(

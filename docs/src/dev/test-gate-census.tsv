@@ -2518,6 +2518,8 @@ test_proof_false_diagnostic_renders_zh_byte_identical_to_pre_migration	tests/int
 test_proof_false_diagnostic_renders_en_from_locales	tests/integration/diagnostic_i18n.rs	assertx2 expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_e1002_expected_statement_path_renders_shared_text_without_interface_suffix	tests/integration/diagnostic_i18n.rs	assertx3 expectx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_e1002_expected_expression_path_renders_shared_text_with_interface_suffix	tests/integration/diagnostic_i18n.rs	assertx2 expectx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_single_file_std_and_user_same_named_types_render_qualified_std_side	tests/integration/diagnostic_i18n.rs	assertx2 expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_plain_type_mismatch_diagnostic_keeps_bare_names	tests/integration/diagnostic_i18n.rs	assertx1 expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_eval_single_line	tests/integration/eval.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_eval_main_defined	tests/integration/eval.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_eval_use_no_main	tests/integration/eval.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
@@ -2621,7 +2623,10 @@ test_multifile_use_type_alias_fn_return_annotation_matches_defining_type	tests/i
 test_multifile_use_type_alias_wrap_fn_return_annotation_matches_call_result	tests/integration/multifile.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_type_plain_import_fn_return_annotation_unchanged	tests/integration/multifile.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_type_alias_constructor_annotation_chain_unchanged	tests/integration/multifile.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
-test_multifile_cross_unit_same_named_type_alias_imports_stay_distinct	tests/integration/multifile.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_multifile_cross_unit_same_named_type_alias_imports_stay_distinct	tests/integration/multifile.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_render_type_names_qualifies_only_conflicting_bare_names	tests/integration/multifile.rs	assert_eqx5 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_render_type_names_recurses_into_nested_arguments	tests/integration/multifile.rs	assert_eqx1 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_multifile_same_named_type_nested_in_list_is_qualified_in_diagnostic	tests/integration/multifile.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_type_alias_separate_use_statements_fn_return_annotation_matches	tests/integration/multifile.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_interface_alias_impl_assign_matches_defining_interface	tests/integration/multifile.rs	（无断言）	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_interface_plain_import_impl_assign_unchanged	tests/integration/multifile.rs	（无断言）	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

@@ -912,16 +912,14 @@ impl StatementChecker {
                     &self.type_defs,
                     Some(&self.dep_env),
                 ) {
-                    return Err(Box::new(
-                        failure.or_site(
-                            ErrorCodeDefinition::type_mismatch(
-                                &format!("{}", declared),
-                                &format!("{}", new_ty),
-                            )
+                    return Err(Box::new(failure.or_site({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &declared, &new_ty,
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
                             .at(span)
-                            .build(),
-                        ),
-                    ));
+                            .build()
+                    })));
                 }
             }
         }

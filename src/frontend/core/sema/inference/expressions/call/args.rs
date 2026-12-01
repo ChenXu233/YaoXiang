@@ -197,14 +197,15 @@ impl<'a> ExpressionInferrer<'a> {
                         self.type_defs,
                         self.dep_env,
                     ) {
-                        return Err(failure.or_site(
-                            ErrorCodeDefinition::type_mismatch(
-                                &format!("{}", field_element),
-                                &format!("{}", arg_element),
-                            )
-                            .at(span)
-                            .build(),
-                        ));
+                        return Err(failure.or_site({
+                            let names = crate::frontend::core::types::mono::render_type_names(&[
+                                field_element,
+                                arg_element,
+                            ]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                .at(span)
+                                .build()
+                        }));
                     }
                 }
             }
@@ -218,14 +219,13 @@ impl<'a> ExpressionInferrer<'a> {
             self.type_defs,
             self.dep_env,
         ) {
-            return Err(failure.or_site(
-                ErrorCodeDefinition::type_mismatch(
-                    &format!("{}", field_ty),
-                    &format!("{}", arg_ty),
-                )
-                .at(span)
-                .build(),
-            ));
+            return Err(failure.or_site({
+                let names =
+                    crate::frontend::core::types::mono::render_type_names(&[field_ty, arg_ty]);
+                ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                    .at(span)
+                    .build()
+            }));
         }
         Ok(())
     }

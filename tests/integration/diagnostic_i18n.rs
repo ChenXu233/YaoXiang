@@ -170,3 +170,66 @@ fn test_e1002_expected_expression_path_renders_shared_text_with_interface_suffix
         "en 表达式推断器臂必须渲染基文+既有后缀；got:\n{en}"
     );
 }
+
+// ── RFC-039 D64 显示口径（用户批准方案 B）：同名不同身份限定、其余裸名 ────────
+
+/// 单文件里用户类型与 std 已声明类型同名且同现**一条诊断**：两侧都按身份限定
+/// （用户侧单元键 = 文件 stem，std 侧 = 提供模块键）。
+///
+/// 判据来源：RFC-039 D64 显示口径补条款——只按身份集合判定，不看「是否单文件」；
+/// std 已声明类型在任何编译形态都携带模块身份（`registry.std_type_origins`），
+/// 单文件 CLI check 的用户类型同样带单元键（driver `qualify_methods = true`）。
+const SINGLE_FILE_USER_JSON_SHADOWS_STD_JSON: &str = concat!(
+    "use std.json\n",
+    "\n",
+    "Json: Type = { v: Int }\n",
+    "\n",
+    "main: () -> Void = {\n",
+    "    x: Json = json.parse(\"1\")\n",
+    "}\n",
+);
+
+#[test]
+fn test_single_file_std_and_user_same_named_types_render_qualified_std_side() {
+    // Arrange
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let file = write_yx(
+        &dir,
+        "same_name_std_user.yx",
+        SINGLE_FILE_USER_JSON_SHADOWS_STD_JSON,
+    );
+
+    // Act
+    let zh = check_output(&file, "zh");
+
+    // Assert：两侧都限定到各自模块键（同名不同身份 ⇒ 文本可区分）。
+    assert!(
+        zh.contains("std.json.Json"),
+        "std 已声明类型的身份必须参与冲突判定并限定（D64 显示口径）；got:\n{zh}"
+    );
+    assert!(
+        zh.contains("same_name_std_user.Json"),
+        "单文件用户类型同样带单元模块身份，冲突时一并限定；got:\n{zh}"
+    );
+}
+
+/// 无冲突诊断保持裸名（防「所有类型名一律变长」的过宽回归）。
+#[test]
+fn test_plain_type_mismatch_diagnostic_keeps_bare_names() {
+    // Arrange
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let file = write_yx(
+        &dir,
+        "plain_mismatch.yx",
+        "main: () -> Void = {\n    x: Int = \"hello\"\n}\n",
+    );
+
+    // Act
+    let zh = check_output(&file, "zh");
+
+    // Assert
+    assert!(
+        zh.contains("期望类型 'int64'，实际类型 'string'"),
+        "无同名冲突时类型名保持裸名（显示口径只给冲突名加限定）；got:\n{zh}"
+    );
+}

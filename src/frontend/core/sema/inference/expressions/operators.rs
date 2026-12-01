@@ -79,14 +79,18 @@ impl<'a> ExpressionInferrer<'a> {
                     }
                     // 类型层不认的组合宁拒不静默：fresh var 兜底会让
                     // `1 + "a"` 纸面通过、运行期错译（#271 同款纪律）
-                    Err(ErrorCodeDefinition::type_mismatch(
-                        // 接受集文面与 StatementChecker 同源（issue #509 残留③，
-                        // 基文见 expressions::E1002_ARITH_EXPECTED）；本臂 miss
-                        // 后仍查接口派发，保留既有后缀
-                        &format!("{E1002_ARITH_EXPECTED}或实现对应算术接口"),
-                        &format!("{l} 与 {r}"),
-                    )
-                    .build())
+                    Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&l, &r]);
+                        ErrorCodeDefinition::type_mismatch(
+                            // 接受集文面与 StatementChecker 同源（issue #509 残留③，
+                            // 基文见 expressions::E1002_ARITH_EXPECTED）；本臂 miss
+                            // 后仍查接口派发，保留既有后缀
+                            &format!("{E1002_ARITH_EXPECTED}或实现对应算术接口"),
+                            &format!("{} 与 {}", names[0], names[1]),
+                        )
+                        .build()
+                    })
                 }
             }
             BinOp::Mod => {
@@ -111,14 +115,18 @@ impl<'a> ExpressionInferrer<'a> {
                     if let Some(result) = self.query_operator_dispatch(op, &l, &r, span, receiver) {
                         return Ok(result);
                     }
-                    Err(ErrorCodeDefinition::type_mismatch(
-                        // #509 残留③同族登记：Mod 的白名单接受集与 Add 族不同
-                        // （Int/Float，无 String/List），不与 E1002_ARITH_EXPECTED
-                        // 收敛——同一常量承载两个接受集才是错。文面单点，无拷贝。
-                        "Int/Float（两侧同型）或实现 Modulo 接口",
-                        &format!("{l} 与 {r}"),
-                    )
-                    .build())
+                    Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&l, &r]);
+                        ErrorCodeDefinition::type_mismatch(
+                            // #509 残留③同族登记：Mod 的白名单接受集与 Add 族不同
+                            // （Int/Float，无 String/List），不与 E1002_ARITH_EXPECTED
+                            // 收敛——同一常量承载两个接受集才是错。文面单点，无拷贝。
+                            "Int/Float（两侧同型）或实现 Modulo 接口",
+                            &format!("{} 与 {}", names[0], names[1]),
+                        )
+                        .build()
+                    })
                 }
             }
             BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
@@ -137,14 +145,15 @@ impl<'a> ExpressionInferrer<'a> {
                     self.type_defs,
                     self.dep_env,
                 ) {
-                    return Err(failure.or_site(
-                        ErrorCodeDefinition::type_mismatch(
-                            &format!("{}", self.solver.resolve_type(left)),
-                            &format!("{}", self.solver.resolve_type(right)),
-                        )
-                        .at(span)
-                        .build(),
-                    ));
+                    return Err(failure.or_site({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &self.solver.resolve_type(left),
+                            &self.solver.resolve_type(right),
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    }));
                 }
                 Ok(MonoType::Bool)
             }
@@ -152,11 +161,12 @@ impl<'a> ExpressionInferrer<'a> {
                 if let (MonoType::Bool, MonoType::Bool) = (left, right) {
                     Ok(MonoType::Bool)
                 } else {
-                    Err(ErrorCodeDefinition::logical_operand_type_mismatch(
-                        &format!("{}", left),
-                        &format!("{}", right),
-                    )
-                    .build())
+                    Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[left, right]);
+                        ErrorCodeDefinition::logical_operand_type_mismatch(&names[0], &names[1])
+                            .build()
+                    })
                 }
             }
             BinOp::Range => {
@@ -329,22 +339,28 @@ impl<'a> ExpressionInferrer<'a> {
         if let (Some(ln), Some(rn)) = (&l_sum, &r_sum) {
             if ln == rn {
                 if self.solver.unify(left_ty, right_ty).is_err() {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &format!("{}", self.solver.resolve_type(left_ty)),
-                        &format!("{}", self.solver.resolve_type(right_ty)),
-                    )
-                    .at(span)
-                    .build());
+                    return Err({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &self.solver.resolve_type(left_ty),
+                            &self.solver.resolve_type(right_ty),
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    });
                 }
                 return Ok(MonoType::Bool);
             }
             // 不同名和类型（如 Maybe vs Color）：身份不同，不可比
-            return Err(ErrorCodeDefinition::type_mismatch(
-                &format!("{}", self.solver.resolve_type(left_ty)),
-                &format!("{}", self.solver.resolve_type(right_ty)),
-            )
-            .at(span)
-            .build());
+            return Err({
+                let names = crate::frontend::core::types::mono::render_type_names(&[
+                    &self.solver.resolve_type(left_ty),
+                    &self.solver.resolve_type(right_ty),
+                ]);
+                ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                    .at(span)
+                    .build()
+            });
         }
 
         if l_record.is_none() && r_record.is_none() {
@@ -366,14 +382,15 @@ impl<'a> ExpressionInferrer<'a> {
                 self.type_defs,
                 self.dep_env,
             ) {
-                return Err(failure.or_site(
-                    ErrorCodeDefinition::type_mismatch(
-                        &format!("{}", self.solver.resolve_type(left_ty)),
-                        &format!("{}", self.solver.resolve_type(right_ty)),
-                    )
-                    .at(span)
-                    .build(),
-                ));
+                return Err(failure.or_site({
+                    let names = crate::frontend::core::types::mono::render_type_names(&[
+                        &self.solver.resolve_type(left_ty),
+                        &self.solver.resolve_type(right_ty),
+                    ]);
+                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                        .at(span)
+                        .build()
+                }));
             }
             return Ok(MonoType::Bool);
         }
@@ -438,8 +455,12 @@ impl<'a> ExpressionInferrer<'a> {
                 Nominal::flat(AsRef::<str>::as_ref(&("Struct")))
                     .expect("type name must be bare and non-empty")
             });
+        // 显示口径（D64 补条款）：name 与 l/r 同属一条诊断的类型集合——name 是
+        // 记录名（l 或 r 的名义头），用 TypeRef 视图参与同一冲突判定，显示等价。
+        let name_ty = MonoType::TypeRef(name);
+        let names = crate::frontend::core::types::mono::render_type_names(&[&name_ty, &l, &r]);
         Err(ErrorCodeDefinition::type_does_not_implement_interface(
-            &format!("{}（{} 与 {}）", name, l, r),
+            &format!("{}（{} 与 {}）", names[0], names[1], names[2]),
             ops::EQUAL_INTERFACE,
         )
         .at(span)

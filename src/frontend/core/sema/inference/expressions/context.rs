@@ -490,14 +490,14 @@ impl<'a> ExpressionInferrer<'a> {
                     self.type_defs,
                     self.dep_env,
                 ) {
-                    return Err(failure.or_site(
-                        ErrorCodeDefinition::type_mismatch(
-                            &format!("{}", declared),
-                            &format!("{}", new_ty),
-                        )
-                        .at(span)
-                        .build(),
-                    ));
+                    return Err(failure.or_site({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &declared, &new_ty,
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    }));
                 }
             }
         }

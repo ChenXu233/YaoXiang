@@ -517,14 +517,14 @@ impl StatementChecker {
                     (&resolved_ann, &init_ty),
                     (MonoType::Int(_), MonoType::Float(_))
                 ) {
-                    return Err(Box::new(
-                        ErrorCodeDefinition::type_mismatch(
-                            &format!("{}", ann_ty),
-                            &format!("{}", init_ty),
-                        )
-                        .at(stmt_span)
-                        .build(),
-                    ));
+                    return Err(Box::new({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &ann_ty, &init_ty,
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                            .at(stmt_span)
+                            .build()
+                    }));
                 }
                 // Resolve TypeRef("Circle") → Struct(Circle) for the source type,
                 // enabling interface assignment checks like d: Drawable = c.
@@ -625,26 +625,25 @@ impl StatementChecker {
                                     (self.solver.resolve_type(&elem_ty), &elem_ann_resolved)
                                 {
                                     if self.generic_type_defs.contains_key(iface) {
-                                        return Err(Box::new(
+                                        return Err(Box::new({
+                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.name, iface]);
                                             ErrorCodeDefinition::type_does_not_implement_interface(
-                                                s.name.bare(),
-                                                iface.bare(),
+                                                &names[0], &names[1],
                                             )
                                             .at(stmt_span)
-                                            .build(),
-                                        ));
+                                            .build()
+                                        }));
                                     }
                                 }
-                                return Err(Box::new(
-                                    failure.or_site(
-                                        ErrorCodeDefinition::type_mismatch(
-                                            &format!("{}", elem_ann),
-                                            &format!("{}", elem_ty),
-                                        )
+                                return Err(Box::new(failure.or_site({
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            elem_ann, &elem_ty,
+                                        ]);
+                                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
                                         .at(stmt_span)
-                                        .build(),
-                                    ),
-                                ));
+                                        .build()
+                                })));
                             }
                         }
                         // 长度槽：`Vec(3)` / `Array(Int, 3)` 的字面量实参比对元素个数
@@ -662,14 +661,18 @@ impl StatementChecker {
                                 } else {
                                     "Vec"
                                 };
-                                return Err(Box::new(
+                                return Err(Box::new({
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            &ann_ty, elem_ann,
+                                        ]);
                                     ErrorCodeDefinition::type_mismatch(
-                                        &format!("{}", ann_ty),
-                                        &format!("{}({}, {})", container, elem_ann, elems.len()),
+                                        &names[0],
+                                        &format!("{}({}, {})", container, names[1], elems.len()),
                                     )
                                     .at(stmt_span)
-                                    .build(),
-                                ));
+                                    .build()
+                                }));
                             }
                         }
                     }
@@ -706,12 +709,13 @@ impl StatementChecker {
                             if !is_structural_subtype && !is_generic_constructor {
                                 // 站点报文只覆盖「真不等」；「算不出来」原样上抛（E4023）。
                                 let site = || {
-                                    ErrorCodeDefinition::type_mismatch(
-                                        &format!("{}", ann_ty),
-                                        &format!("{}", init_ty),
-                                    )
-                                    .at(stmt_span)
-                                    .build()
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            &ann_ty, &init_ty,
+                                        ]);
+                                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                        .at(stmt_span)
+                                        .build()
                                 };
                                 return Err(Box::new(match unify_result {
                                     Err(failure) => failure.or_site(site()),
@@ -1118,16 +1122,13 @@ impl StatementChecker {
                         &self.type_defs,
                         Some(&self.dep_env),
                     ) {
-                        return Err(Box::new(
-                            failure.or_site(
-                                ErrorCodeDefinition::type_mismatch(
-                                    &format!("{a}"),
-                                    &format!("{b}"),
-                                )
+                        return Err(Box::new(failure.or_site({
+                            let names =
+                                crate::frontend::core::types::mono::render_type_names(&[&a, &b]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
                                 .at(_stmt_span)
-                                .build(),
-                            ),
-                        ));
+                                .build()
+                        })));
                     }
                 }
             }
