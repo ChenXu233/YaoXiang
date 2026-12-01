@@ -2627,6 +2627,7 @@ test_multifile_cross_unit_same_named_type_alias_imports_stay_distinct	tests/inte
 test_render_type_names_qualifies_only_conflicting_bare_names	tests/integration/multifile.rs	assert_eqx5 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_render_type_names_recurses_into_nested_arguments	tests/integration/multifile.rs	assert_eqx1 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_same_named_type_nested_in_list_is_qualified_in_diagnostic	tests/integration/multifile.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_multifile_same_named_type_param_and_signature_diagnostics_are_qualified	tests/integration/multifile.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_type_alias_separate_use_statements_fn_return_annotation_matches	tests/integration/multifile.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_interface_alias_impl_assign_matches_defining_interface	tests/integration/multifile.rs	（无断言）	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_multifile_use_interface_plain_import_impl_assign_unchanged	tests/integration/multifile.rs	（无断言）	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

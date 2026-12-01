@@ -564,6 +564,68 @@ main = () => {}
     );
 }
 
+/// F1（repair round 2）：E1011（实现形参标注）与 E1099（接口方法签名）的
+/// expected/found 都是双类型参数，必须一次性走冲突限定渲染——跨单元同名
+/// `a.T` vs `b.T` 在消息里各带限定名，而不是两个不可区分的 `T`。
+#[test]
+fn test_multifile_same_named_type_param_and_signature_diagnostics_are_qualified() {
+    // Arrange：两个模块各定义同名 T；main 用别名引入另一个 T，分别制造
+    // E1011（声明形参 T vs 实现形参 TB）与 E1099（接口签名 T vs 实现签名 TB）。
+    let a = "T: Type = { v: Float }\n";
+    let b = "T: Type = { w: Int }\n";
+    let param_mismatch = r#"
+use a.{T}
+use b.{T as TB}
+
+f: (x: T) -> Int = (x: TB) => {
+    return 0
+}
+
+main = () => {}
+"#;
+    let signature_mismatch = r#"
+use a.{T}
+use b.{T as TB}
+
+Animal: (Self: Type) -> Type = {
+    speak: (self: Self) -> T,
+}
+Dog: Type = {
+    name: String,
+    Animal(Dog),
+}
+Dog.speak: (self: Dog) -> TB = {
+    return TB(2)
+}
+
+main = () => {}
+"#;
+
+    // Act
+    let e1011 = run_project(
+        &[("a.yx", a), ("b.yx", b), ("main.yx", param_mismatch)],
+        "main.yx",
+    )
+    .expect_err("跨单元同名形参标注必须报 E1011");
+    let e1099 = run_project(
+        &[("a.yx", a), ("b.yx", b), ("main.yx", signature_mismatch)],
+        "main.yx",
+    )
+    .expect_err("跨单元同名接口方法签名必须报 E1099");
+
+    // Assert：E1011 的 expected/found 各自限定；E1099 签名内的嵌套名同样限定。
+    assert!(
+        e1011.contains("E1011") && e1011.contains("a.T") && e1011.contains("b.T"),
+        "E1011 两侧同名类型必须限定显示（D64 显示口径），got:\n{e1011}"
+    );
+    assert!(
+        e1099.contains("E1099")
+            && e1099.contains("fn(Dog) -> a.T")
+            && e1099.contains("fn(Dog) -> b.T"),
+        "E1099 签名内嵌套同名类型必须限定显示（D64 显示口径），got:\n{e1099}"
+    );
+}
+
 #[test]
 fn test_multifile_use_type_alias_separate_use_statements_fn_return_annotation_matches() {
     // 3.24.3 t3 F4（先红后绿）：改绑表按条 use 构建时，函数与其返回类型分离

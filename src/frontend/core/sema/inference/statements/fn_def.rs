@@ -253,20 +253,37 @@ impl StatementChecker {
                 if !self.annotation_matches(&expected, &found, type_param_vars) {
                     // 诊断里的「期望」要能读懂：声明侧是类型参数的未绑定变量时打印**参数名**
                     //（否则用户看到的是内部变量号 t38，看不出它指声明的 T）。
-                    let expected_display = match &expected {
-                        MonoType::TypeVar(v) => type_param_vars
-                            .iter()
-                            .find(|(_, ty)| {
+                    //
+                    // 显示口径（RFC-039 D64 补条款）：两侧都是类型时**一次**走
+                    // `render_type_names`，同名不同身份（如 a.T vs b.T）按身份限定；
+                    // TypeVar→声明形参名分支保持原文案（参数名不是类型，不参与冲突判定）。
+                    let (expected_display, found_display) = match &expected {
+                        MonoType::TypeVar(v) => {
+                            let declared = type_param_vars.iter().find(|(_, ty)| {
                                 matches!(self.solver.resolve_type(ty), MonoType::TypeVar(w) if w == *v)
-                            })
-                            .map(|(n, _)| n.clone())
-                            .unwrap_or_else(|| format!("{expected}")),
-                        _ => format!("{expected}"),
+                            });
+                            match declared {
+                                Some((name, _)) => (name.clone(), format!("{found}")),
+                                None => {
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            &expected, &found,
+                                        ]);
+                                    (names[0].clone(), names[1].clone())
+                                }
+                            }
+                        }
+                        _ => {
+                            let names = crate::frontend::core::types::mono::render_type_names(&[
+                                &expected, &found,
+                            ]);
+                            (names[0].clone(), names[1].clone())
+                        }
                     };
                     return Err(Box::new(
                         ErrorCodeDefinition::parameter_type_mismatch(
                             &expected_display,
-                            &format!("{found}"),
+                            &found_display,
                         )
                         .at(param.span)
                         .build(),

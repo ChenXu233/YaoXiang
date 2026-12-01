@@ -355,12 +355,14 @@ impl TypeChecker {
             }
             if !matched {
                 let found = last_found.unwrap_or_else(|| candidates[0].clone());
+                // 显示口径（RFC-039 D64 补条款）：expected/found 都是函数类型、各含
+                // 名义头，一次 `render_type_names` 取两串——同名不同身份（如 a.T vs
+                // b.T）在签名内部也按身份限定。
+                let names =
+                    crate::frontend::core::types::mono::render_type_names(&[expected, &found]);
                 self.add_error(
                     ErrorCodeDefinition::interface_method_mismatch(
-                        impl_type,
-                        member,
-                        &expected.to_string(),
-                        &found.to_string(),
+                        impl_type, member, &names[0], &names[1],
                     )
                     .at(span)
                     .build(),
