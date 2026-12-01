@@ -1434,9 +1434,9 @@ impl<'ctx> Emitter<'ctx> {
 
     /// 把 `MakeClosure.env` 的操作数**按值拷贝**进堆环境，返回 env 指针。
     ///
-    /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装，失败即退出、不返回 null）。
-    /// **登记边界**：本片不释放环境——闭包值可以逃逸出创建帧，释放点要等 S3/S7 的
-    /// RC/`Drop` 落地；这段期间堆环境只增不减（设计文档「闭包环境（curry）」）。
+    /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装 + 对象头 refcount=1）。
+    /// 释放由 R1–R4 的 retain/release 在 `Drop(Value)` 点处理；D3 未纳入 `Drop(Local)`，
+    /// 局部槽引用会泄漏但不提前释放（设计文档「闭包环境（curry）」）。
     fn allocate_closure_env(
         &mut self,
         func: &str,
