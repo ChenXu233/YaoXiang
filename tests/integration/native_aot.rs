@@ -76,6 +76,102 @@ mod enabled {
             .unwrap_or_else(|e| panic!("run native executable {}: {e}", path.display()))
     }
 
+    /// 运行时 `YX_RC_TRACE=1` 的测试诊断：stderr 上的一行分配/释放计数。
+    ///
+    /// 该通道只在环境变量置位时输出（未置位零输出），不属于对外契约；语义
+    /// 等价的判据仍只看退出码与 stdout。
+    struct RcTrace {
+        alloc: u64,
+        free: u64,
+        live: u64,
+    }
+
+    fn run_native_with_rc_trace(path: &Path) -> Output {
+        Command::new(path)
+            .env("YX_RC_TRACE", "1")
+            .output()
+            .unwrap_or_else(|e| panic!("run traced native executable {}: {e}", path.display()))
+    }
+
+    fn parse_rc_trace(stderr: &[u8]) -> RcTrace {
+        let text = String::from_utf8_lossy(stderr);
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("yx-rc: alloc="))
+            .unwrap_or_else(|| panic!("traced native run must report an yx-rc line: {text:?}"));
+        let mut trace = RcTrace {
+            alloc: 0,
+            free: 0,
+            live: 0,
+        };
+        for part in line.split_whitespace() {
+            if let Some(value) = part.strip_prefix("alloc=") {
+                trace.alloc = value.parse().expect("yx-rc alloc count is a u64");
+            } else if let Some(value) = part.strip_prefix("free=") {
+                trace.free = value.parse().expect("yx-rc free count is a u64");
+            } else if let Some(value) = part.strip_prefix("live=") {
+                trace.live = value.parse().expect("yx-rc live count is a u64");
+            }
+        }
+        trace
+    }
+
+    /// 要求同一条源码在 O0 与 O2 下都「恰好释放一次」：VM 与 O0/O2 的退出码、
+    /// stdout 一致，原生 trace 的 alloc == free 且 live == 0。
+    fn assert_native_rc_release(
+        source: &str,
+        stem: &str,
+    ) {
+        let vm_dir = TempDir::new().expect("native rc vm tempdir");
+        let vm_source = vm_dir.path().join(format!("{stem}_vm.yx"));
+        std::fs::write(&vm_source, source).expect("write native rc vm fixture");
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&vm_source)
+            .output()
+            .expect("run native rc VM fixture");
+        assert!(
+            vm.status.success(),
+            "VM native rc fixture {stem} failed: {}",
+            String::from_utf8_lossy(&vm.stderr)
+        );
+
+        for optimize in [false, true] {
+            let (_dir, _source, executable) = build(source, stem, optimize);
+            let native = run_native_with_rc_trace(&executable);
+            assert!(
+                native.status.success(),
+                "traced native fixture {stem} failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&native.stderr)
+            );
+            assert_eq!(
+                native.status.code(),
+                vm.status.code(),
+                "VM/native status mismatch for {stem} (optimize={optimize})"
+            );
+            assert_eq!(
+                native.stdout, vm.stdout,
+                "VM/native stdout mismatch for {stem} (optimize={optimize})"
+            );
+            let trace = parse_rc_trace(&native.stderr);
+            assert!(
+                trace.alloc > 0,
+                "fixture {stem} must allocate a closure environment (optimize={optimize}): alloc={} free={}",
+                trace.alloc,
+                trace.free
+            );
+            assert_eq!(
+                trace.alloc, trace.free,
+                "closure environments must be released exactly once (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "no closure environment may stay live after the program ends (optimize={optimize})"
+            );
+        }
+    }
+
     fn repo_project(name: &str) -> (PathBuf, PathBuf) {
         let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
@@ -766,6 +862,159 @@ mod enabled {
                 )
             });
         (dir, output)
+    }
+
+    /// 合成 IR：闭包环境在拷贝后的生命周期。
+    ///
+    /// 真实 Driver 没有「把闭包值拷贝到另一个 SSA 值、先释放源、再取用拷贝」
+    /// 的生产者（闭包值要么落到局部槽，要么作为实参/返回值转移），所以 R2 的
+    /// 「拷贝即 retain」用合成 IR 钉：`Move` 之后再 `Drop` 源值，拷贝必须仍然
+    /// 有效；末尾 `Drop` 拷贝时恰好回收一次。缺 retain 时第二次 `Drop` 会变成
+    /// 重复释放（trace 通道报错退出），或层函数读到已毒化的环境字段而断言失败。
+    fn closure_copy_module() -> ModuleIR {
+        let closure_type = || yaoxiang::frontend::core::sema::MonoType::Fn {
+            params: vec![],
+            return_type: Box::new(yaoxiang::frontend::core::sema::MonoType::Int(64)),
+        };
+        let layer = FunctionIR {
+            name: "copy_layer".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Int(64),
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::LoadUpvalue {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            upvalue_idx: 0,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(yaoxiang::middle::ir::ir::ValueId(0))),
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![LocalSlot::temp(
+                    yaoxiang::frontend::core::sema::MonoType::Int(64),
+                )],
+                values: vec![yaoxiang::middle::ir::ir::ValueInfo {
+                    ty: yaoxiang::frontend::core::sema::MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                }],
+                value_slots: vec![],
+            },
+        };
+        let function = FunctionIR {
+            name: "copy_closure".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::MakeClosure {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            func: "copy_layer".to_string(),
+                            def: None,
+                            env: vec![Operand::Const(ConstValue::Int(7))],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Move {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::CallDyn {
+                            dst: Some(Operand::Value(yaoxiang::middle::ir::ir::ValueId(2))),
+                            func: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            args: vec![],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Load {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(3)),
+                            src: Operand::Const(ConstValue::Int(7)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(4)),
+                            lhs: Operand::Value(yaoxiang::middle::ir::ir::ValueId(2)),
+                            rhs: Operand::Value(yaoxiang::middle::ir::ir::ValueId(3)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(yaoxiang::middle::ir::ir::ValueId(4)),
+                                Operand::Const(ConstValue::String(
+                                    "closure env survives a copy".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: closure_type(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: closure_type(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: yaoxiang::frontend::core::sema::MonoType::Int(64),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: yaoxiang::frontend::core::sema::MonoType::Int(64),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: yaoxiang::frontend::core::sema::MonoType::Bool,
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.entry_function = Some("copy_closure".to_string());
+        module.functions.push(function);
+        module.functions.push(layer);
+        module
     }
 
     fn value_module() -> ModuleIR {
@@ -1937,6 +2186,48 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_concat_add_is_rejected_with_location() {
+        // Arrange：字符串 `+` 在真实 IR 里是 `Instruction::Add`（VM 在
+        // `exec_binary_op` 的 `(String, String)` 分支拼接）；AOT 按算术臂的
+        // 「操作数必须同为 Int 或同为 Float」带位置拒绝——拒绝面不是零生产者的
+        // `StringConcat` 死指令。
+        let dir = TempDir::new().expect("string concat tempdir");
+        let source = dir.path().join("string_concat.yx");
+        let executable = dir.path().join("string_concat");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "join: (a: String, b: String) -> String = (a, b) => a + b\n",
+                "main: () -> Void = {\n",
+                "    assert.assert(join(\"hello, \", \"world\") == \"hello, world\", \"concat\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write string concat fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("String + String stays outside the AOT support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("arithmetic requires two Int or two Float operands"),
+            "rejection must name the real arithmetic boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:3:", source.display())),
+            "rejection must carry the Add position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
     fn test_native_int_bitwise_matches_vm() {
         // Arrange：And/Or/Xor 覆盖负数、大数、0 与 -1（二进制补码按位语义）。
         let source = concat!(
@@ -2630,6 +2921,161 @@ mod enabled {
         // Assert
         // 两次比对都已覆盖 VM 与 O0/O2 的退出码与 stdout：第一个模块的末四行是
         // 7 / 9 / 987 / 5（两个 curry 实例各自的环境互不串味），第二个模块无输出。
+    }
+
+    #[test]
+    fn test_native_curry_env_is_freed_when_closure_dies() {
+        // Arrange：直接调用形态——包装层创建 env（refcount = 1）→ Ret 转移 →
+        // 调用方 Call 的 dst 收养 → 最后一次使用后的 Drop 释放。VM/O0/O2 的
+        // 退出码与 stdout 仍逐项一致，且 alloc == free。
+        let source = concat!(
+            "use std.assert\n",
+            "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(add(10)(10) == 20, \"direct curried call\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_release(source, "curry_env_release_direct");
+
+        // Assert
+        // assert_native_rc_release 已断言 VM/O0/O2 一致与 alloc == free == 1。
+    }
+
+    #[test]
+    fn test_native_curry_env_passed_as_argument_is_not_freed_by_callee() {
+        // Arrange：实参借用——callee 的形参绑定（`Load Local <- Arg`）不 retain，
+        // callee 内 Load 一次 retain、Drop 一次 release；caller 在调用后 Drop 自己
+        // 的引用，env 恰好回收一次。若形参绑定也 retain，caller 释放后仍留一份引用
+        // → 计数不归零、alloc > free。
+        let source = concat!(
+            "use std.assert\n",
+            "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
+            "bump: (h: (Int) -> Int, x: Int) -> Int = (h, x) => h(x)\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(bump(add(10), 5) == 15, \"curry value passed as an argument\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_release(source, "curry_env_release_argument");
+
+        // Assert
+        // assert_native_rc_release 已断言 VM/O0/O2 一致与 alloc == free。
+    }
+
+    #[test]
+    fn test_native_curry_env_copy_keeps_environment_alive() {
+        // Arrange：合成 IR（R2 的拷贝点）——`Move` 之后先 `Drop` 源值，再调用
+        // 拷贝：缺少 retain 时拷贝变成悬空句柄（trace 通道报重复释放，或读到已
+        // 毒化的环境字段而断言失败）；末尾 `Drop` 拷贝恰好回收一次。
+        let module = closure_copy_module();
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "closure_copy", optimize);
+            let output = run_native_with_rc_trace(&executable);
+
+            // Assert
+            assert!(
+                output.status.success(),
+                "closure copy fixture failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                trace.alloc, 1,
+                "exactly one environment is created (optimize={optimize})"
+            );
+            assert_eq!(
+                trace.free, 1,
+                "the copy owns the last reference and releases it exactly once (optimize={optimize})"
+            );
+            assert_eq!(
+                trace.live, 0,
+                "the environment must not stay live after the program ends (optimize={optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_curry_env_local_slot_is_leaked_not_released() {
+        // Arrange：局部槽绑定是 D3 明确不纳入的形态（`Drop(Local)` 保持 no-op）。
+        // 判据是「只泄漏、不提前释放」：两次调用都读到各自的环境值，进程成功，
+        // 且 trace 显示仍有 live 环境（槽引用没有被当成本片的所有权）。
+        let source = concat!(
+            "use std.assert\n",
+            "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
+            "main: () -> Void = {\n",
+            "    add5 = add(5)\n",
+            "    assert.assert(add5(1) == 6, \"first use of a local curry binding\")\n",
+            "    assert.assert(add5(2) == 7, \"second use keeps the environment alive\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, _source, executable) = build(source, "curry_env_local_leak", optimize);
+            let output = run_native_with_rc_trace(&executable);
+
+            // Assert
+            assert!(
+                output.status.success(),
+                "local curry binding failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert!(
+                trace.alloc >= 1 && trace.free < trace.alloc,
+                "Drop(Local) is outside this slice: the slot reference leaks instead of releasing early (optimize={optimize}): alloc={} free={}",
+                trace.alloc, trace.free
+            );
+            assert_eq!(
+                trace.live,
+                trace.alloc - trace.free,
+                "every live environment is exactly a leaked slot reference (optimize={optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_rc_trace_is_silent_without_env_var() {
+        // Arrange：`YX_RC_TRACE` 未置位时必须零输出（测试诊断不是对外的 stderr
+        // 契约）；置位时同一产物在 stderr 打一行计数。
+        let source = concat!(
+            "use std.assert\n",
+            "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(add(10)(10) == 20, \"rc trace silence\")\n",
+            "}\n",
+            "main()\n",
+        );
+        let (_dir, _source, executable) = build(source, "rc_trace_silence", false);
+
+        // Act
+        let quiet = run_native(&executable);
+        let traced = run_native_with_rc_trace(&executable);
+
+        // Assert
+        assert!(
+            quiet.status.success(),
+            "quiet native run failed: {}",
+            String::from_utf8_lossy(&quiet.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&quiet.stderr).contains("yx-rc:"),
+            "RC trace must stay silent unless YX_RC_TRACE is set: {}",
+            String::from_utf8_lossy(&quiet.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&traced.stderr).contains("yx-rc: alloc="),
+            "traced run must report the allocation/free counters: {}",
+            String::from_utf8_lossy(&traced.stderr)
+        );
     }
 
     #[test]

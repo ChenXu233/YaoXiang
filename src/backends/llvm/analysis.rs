@@ -66,6 +66,15 @@ impl ScalarType {
         }
     }
 }
+/// 本片带堆对象头的值类型：S3.1 只有闭包环境参与引用计数（`String` 仍是
+/// 静态字面量借用，D5 后置；容器不在支持集内）。
+///
+/// 这条判定是「拷贝是否 retain / Drop 是否 release / 借用 Ret 是否拒绝」的
+/// 唯一类型口径，分析层与发射层共用，不在两处各写一份。
+pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
+    matches!(ty, ScalarType::Closure)
+}
+
 /// 单个 `std` 内建在 L4 侧的原型：每个参数位置允许的标量集合 + 返回标量类型。
 ///
 /// 批次 4.6 起 AOT 只打开「参数形状与返回类型都能由 `ValueInfo.ty` 证明」的
@@ -1131,10 +1140,35 @@ fn analyze_stream(
                             "return type {actual:?} does not match {return_type:?}"
                         )));
                     }
+                    // R3：返回是转移——只有拥有引用的 SSA 值能交出引用。借用的
+                    // `Arg`/`Local` 交出去会让调用方收养一个 callee 不拥有的引用，
+                    // 随后 caller 的 Drop 就会提前释放（D 类）。本片对带对象头的
+                    // 类型（Closure）带位置拒绝；标量借用（如 `Ret %0` 的 Int）
+                    // 不在所有权面内，保持既有语义。
+                    if owns_heap_object(actual)
+                        && matches!(value, Operand::Arg(_) | Operand::Local(_))
+                    {
+                        return Err(unsupported(format!(
+                            "returning the borrowed operand {value:?} of type {actual:?} would transfer a reference the callee does not own; only an owning SSA value can be returned (R3)"
+                        )));
+                    }
                 }
             }
             Instruction::Drop { src, .. } => {
-                read(src, &result)?;
+                // Drop 消费一个拥有堆资源的定义：本片只有 `Drop(Value)` 会真正
+                // release（R4），`Drop(Local)` 是局部槽引用（D3 不纳入，只泄漏、
+                // 不提前释放）。`Arg`/`Const` 是借用操作数，没有生产者；把它们
+                // 当拥有值释放会释放一个不存在的引用——带位置拒绝，不静默。
+                match src {
+                    Operand::Arg(_) | Operand::Const(_) => {
+                        return Err(unsupported(format!(
+                            "Drop of a borrowed operand {src:?}; Drop consumes an owning definition (an SSA value or a local slot), and Arg/Const are borrows with no producer in the AOT support set"
+                        )));
+                    }
+                    _ => {
+                        read(src, &result)?;
+                    }
+                }
             }
             Instruction::Phi { dst, incoming, .. } => {
                 if seen_non_phi {

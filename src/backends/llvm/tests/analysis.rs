@@ -1615,3 +1615,198 @@ fn test_native_shift_mixed_operand_is_rejected_with_location() {
         "rejection must name both operand types: {detail}"
     );
 }
+
+#[test]
+fn test_native_drop_of_argument_operand_is_rejected() {
+    // Arrange：`Drop` 只消费拥有值的定义；`Arg` 是借用操作数（callee 不拥有
+    // 调用方实参的引用），没有生产者。S3.1 开始 release 后这种形态必须带位置拒绝。
+    let mut function = base_function(
+        MonoType::Void,
+        vec![],
+        vec![Instruction::Drop {
+            src: Operand::Arg(0),
+            span: at(6, 9),
+        }],
+    );
+    function.params = vec![MonoType::Int(64)];
+    let module = curry_module(function);
+
+    // Act
+    let error = analyze_module(&module, "drop_arg.yx")
+        .err()
+        .expect("Drop(Arg) must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("Drop of a borrowed operand Arg(0)"),
+        "diagnostic must name the borrowed Drop operand: {detail}"
+    );
+    assert!(
+        detail.contains("drop_arg.yx:6:9"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_drop_of_constant_operand_is_rejected() {
+    // Arrange：`Drop` 打在字面量上同样是借用操作数——没有拥有者，不得释放。
+    let function = base_function(
+        MonoType::Void,
+        vec![],
+        vec![Instruction::Drop {
+            src: Operand::Const(ConstValue::Int(1)),
+            span: at(7, 3),
+        }],
+    );
+    let module = module_with(function);
+
+    // Act
+    let error = analyze_module(&module, "drop_const.yx")
+        .err()
+        .expect("Drop(Const) must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("Drop of a borrowed operand Const"),
+        "diagnostic must name the borrowed Drop operand: {detail}"
+    );
+    assert!(
+        detail.contains("drop_const.yx:7:3"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_ret_of_borrowed_closure_argument_is_rejected() {
+    // Arrange：R3 的返回是转移——把形参闭包直接 Ret 出去等于交出一个 callee
+    // 不拥有的引用；带对象头的类型（Closure）必须带位置拒绝。
+    let closure = fn_type(vec![MonoType::Int(64)], MonoType::Int(64));
+    let mut function = base_function(
+        closure.clone(),
+        vec![],
+        vec![Instruction::Ret {
+            value: Some(Operand::Arg(0)),
+            span: at(8, 5),
+        }],
+    );
+    function.params = vec![closure];
+    let module = curry_module(function);
+
+    // Act
+    let error = analyze_module(&module, "ret_arg.yx")
+        .err()
+        .expect("Ret(Arg) of a closure value must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("only an owning SSA value can be returned (R3)"),
+        "diagnostic must name the transfer rule: {detail}"
+    );
+    assert!(
+        detail.contains("ret_arg.yx:8:5"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_ret_of_borrowed_closure_local_is_rejected() {
+    // Arrange：闭包先落局部槽、再 Ret 该槽——槽里是借用绑定（D3 不释放局部槽），
+    // 交出去同样没有拥有者。带位置拒绝。
+    let closure = fn_type(vec![MonoType::Int(64)], MonoType::Int(64));
+    let mut function = base_function(
+        closure.clone(),
+        vec![],
+        vec![
+            Instruction::Load {
+                dst: Operand::Local(0),
+                src: Operand::Arg(0),
+                span: Span::dummy(),
+            },
+            Instruction::Ret {
+                value: Some(Operand::Local(0)),
+                span: at(9, 11),
+            },
+        ],
+    );
+    function.params = vec![closure];
+    if let FunctionBody::Code { locals, .. } = &mut function.body {
+        *locals = vec![LocalSlot::temp(fn_type(
+            vec![MonoType::Int(64)],
+            MonoType::Int(64),
+        ))];
+    }
+    let module = curry_module(function);
+
+    // Act
+    let error = analyze_module(&module, "ret_local.yx")
+        .err()
+        .expect("Ret(Local) of a closure value must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("only an owning SSA value can be returned (R3)"),
+        "diagnostic must name the transfer rule: {detail}"
+    );
+    assert!(
+        detail.contains("ret_local.yx:9:11"),
+        "diagnostic must carry the instruction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_ret_of_owning_closure_value_is_accepted() {
+    // Arrange：反例边界——拥有引用的 SSA 闭包值（`MakeClosure` 的结果）仍可
+    // 转移返回；拒绝面只覆盖借用操作数，不把闭包返回整类拒掉。
+    let closure = fn_type(vec![MonoType::Int(64)], MonoType::Int(64));
+    let creator = base_function(
+        closure.clone(),
+        vec![ValueInfo {
+            ty: closure.clone(),
+            debug_name: None,
+            defining_block: 0,
+        }],
+        vec![
+            Instruction::MakeClosure {
+                dst: Operand::Value(ValueId(0)),
+                func: "curry_layer".to_string(),
+                def: None,
+                env: vec![Operand::Const(ConstValue::Int(1))],
+                span: at(3, 5),
+            },
+            Instruction::Ret {
+                value: Some(Operand::Value(ValueId(0))),
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let layer = curry_layer(
+        1,
+        vec![],
+        vec![ValueInfo {
+            ty: MonoType::Int(64),
+            debug_name: None,
+            defining_block: 0,
+        }],
+        vec![
+            load_value(0, Operand::Const(ConstValue::Int(0))),
+            ret_value(0),
+        ],
+    );
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
+
+    // Act
+    let analysis = analyze_module(&module, "ret_owned.yx")
+        .expect("returning an owning closure value must stay inside the support set");
+
+    // Assert
+    assert_eq!(
+        analysis.signatures["f"].return_type,
+        ScalarType::Closure,
+        "the owning closure return must keep its Closure type"
+    );
+}

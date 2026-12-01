@@ -81,6 +81,15 @@
       "tests": [
         "native_aot::enabled::test_native_curry_env_matches_vm"
       ]
+    },
+    {
+      "id": "curry-env-release",
+      "state": "supported",
+      "tests": [
+        "native_aot::enabled::test_native_curry_env_is_freed_when_closure_dies",
+        "native_aot::enabled::test_native_curry_env_copy_keeps_environment_alive",
+        "native_aot::enabled::test_native_curry_env_passed_as_argument_is_not_freed_by_callee"
+      ]
     }
   ]
 }

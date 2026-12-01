@@ -187,21 +187,173 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
     return remainder;
 }
 
-// ── 闭包环境（curry）──────────────────────────────────────────────
+// ── 堆对象头与引用计数（S3.1）────────────────────────────────────
 //
-// 捕获值由编译器按创建点的 env 布局写进一块堆环境，闭包值 { fnptr, envptr }
-// 只持有指针。环境是**值拷贝**：创建点写一次、闭包体只读（curry 的帧前段与
-// `LoadUpvalue` 都按同一布局取字段）。
+// 运行时分配的每个堆对象在载荷之前放一个 32 字节头：引用计数、种类、载荷
+// 字节数与一个保留槽。值形状不变——调用方拿到的是载荷指针，头在它前面；
+// 保留槽让载荷保持 16 字节对齐，供后续容器类型扩展。
 //
-// **登记边界**：本片不释放环境（没有 free 入口）。闭包值可以逃逸出创建帧，
-// 释放点要等所有权/引用计数（S3/S7）落地；在那之前堆环境只增不减。分配失败
-// 必须响亮退出——返回 null 会让后续字段写穿透空指针。
+// `__yx_rt_retain` / `__yx_rt_release` 对 null 空转：非捕获闭包的 envptr
+// 是 null，创建点与释放点不必分叉。release 把计数减到 0 时回收对象。
+//
+// **登记边界**：本运行时只分配闭包环境。字符串仍是静态字面量借用（永不
+// 释放）；owned 字符串在 ptr 之前复用同一个头（D5 后置）。
+//
+// **测试专用诊断**（`YX_RC_TRACE=1`）：分配/释放计数、释放后毒化载荷、
+// 重复释放与已释放对象上的 retain 检测；进程退出时往 stderr 打一行计数。
+// 未置位时零输出、无额外记账，不改变 stdout 与退出码。
+
+typedef struct {
+    uint64_t refcount;
+    uint64_t kind;
+    uint64_t size;
+    uint64_t reserved;
+} YxObjectHeader;
+
+#define YX_OBJECT_KIND_ENV 1u
+#define YX_RC_POISON 0xDDu
+
+// 头占 4 个 u64：载荷因此保持 16 字节对齐（malloc 的对齐保证）。
+_Static_assert(
+    sizeof(YxObjectHeader) == 32,
+    "the object header must keep the payload 16-byte aligned"
+);
+
+static uint64_t yx_rc_allocs = 0;
+static uint64_t yx_rc_frees = 0;
+static void **yx_rc_live = NULL;
+static size_t yx_rc_live_len = 0;
+static size_t yx_rc_live_capacity = 0;
+// 0 = 尚未读环境变量，1 = 开启，-1 = 关闭。
+static int yx_rc_trace_state = 0;
+
+__attribute__((noreturn)) static void yx_rc_fatal(
+    const char *message,
+    const void *object
+) {
+    fprintf(stderr, "yx-rc: %s (object=%p)\n", message, object);
+    fflush(stderr);
+    exit(1);
+}
+
+static void yx_rc_report(void) {
+    fprintf(
+        stderr,
+        "yx-rc: alloc=%" PRIu64 " free=%" PRIu64 " live=%" PRIu64 "\n",
+        yx_rc_allocs,
+        yx_rc_frees,
+        (uint64_t)yx_rc_live_len
+    );
+    fflush(stderr);
+}
+
+static int yx_rc_trace(void) {
+    if (yx_rc_trace_state == 0) {
+        const char *value = getenv("YX_RC_TRACE");
+        const int enabled =
+            value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
+        yx_rc_trace_state = enabled ? 1 : -1;
+        if (enabled) {
+            atexit(yx_rc_report);
+        }
+    }
+    return yx_rc_trace_state == 1;
+}
+
+static int yx_rc_tracked(const void *object) {
+    for (size_t index = 0; index < yx_rc_live_len; index++) {
+        if (yx_rc_live[index] == object) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void yx_rc_track(void *object) {
+    if (yx_rc_live_len == yx_rc_live_capacity) {
+        const size_t capacity =
+            yx_rc_live_capacity == 0 ? 16 : yx_rc_live_capacity * 2;
+        void **grown = realloc(yx_rc_live, capacity * sizeof(void *));
+        if (grown == NULL) {
+            yx_rc_fatal("out of memory while recording live objects", object);
+        }
+        yx_rc_live = grown;
+        yx_rc_live_capacity = capacity;
+    }
+    yx_rc_live[yx_rc_live_len++] = object;
+}
+
+static void yx_rc_untrack(const void *object) {
+    for (size_t index = 0; index < yx_rc_live_len; index++) {
+        if (yx_rc_live[index] == object) {
+            yx_rc_live[index] = yx_rc_live[--yx_rc_live_len];
+            return;
+        }
+    }
+}
+
+static YxObjectHeader *yx_rc_header(void *object) {
+    return ((YxObjectHeader *)object) - 1;
+}
+
+// 取走一个引用：已持有对象的计数 +1。null 空转（非捕获闭包）。
+void __yx_rt_retain(void *object) {
+    if (object == NULL) {
+        return;
+    }
+    if (yx_rc_trace() && !yx_rc_tracked(object)) {
+        yx_rc_fatal("retain of a released object (missing lifetime)", object);
+    }
+    yx_rc_header(object)->refcount += 1;
+}
+
+// 释放一个引用：计数归零时回收对象。null 空转。
+void __yx_rt_release(void *object) {
+    if (object == NULL) {
+        return;
+    }
+    YxObjectHeader *header = yx_rc_header(object);
+    if (yx_rc_trace() && !yx_rc_tracked(object)) {
+        yx_rc_fatal("release of a released object (double release)", object);
+    }
+    header->refcount -= 1;
+    if (header->refcount != 0) {
+        return;
+    }
+    if (yx_rc_trace()) {
+        yx_rc_frees += 1;
+        yx_rc_untrack(object);
+        memset(object, YX_RC_POISON, (size_t)header->size);
+    }
+    free(header);
+}
+
+// ── 闭包环境（curry）─────────────────────────────────────────────
+//
+// 捕获值由编译器按创建点的 env 布局写进一块带头堆环境，闭包值
+// { fnptr, envptr } 只持有载荷指针。环境是**值拷贝**：创建点写一次、闭包体
+// 只读（curry 的帧前段与 `LoadUpvalue` 都按同一布局取字段）。
+//
+// 创建点收养一个引用（refcount = 1）；拷贝点由编译器发 `__yx_rt_retain`，
+// 释放点唯一来源是 IR 的 `Drop` 事实（`__yx_rt_release`）；最后一次释放由
+// 运行时 free。分配失败必须响亮退出——返回 null 会让后续字段写穿透空指针。
 
 void *__yx_rt_env_alloc(uint64_t bytes) {
-    void *environment = malloc((size_t)(bytes == 0 ? 1 : bytes));
-    if (environment == NULL) {
+    yx_rc_trace();
+    const uint64_t payload = bytes == 0 ? 1 : bytes;
+    YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
+    if (header == NULL) {
         fputs("error: out of memory while building a closure environment\n", stderr);
         exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_ENV;
+    header->size = payload;
+    header->reserved = 0;
+    void *environment = (void *)(header + 1);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(environment);
     }
     return environment;
 }

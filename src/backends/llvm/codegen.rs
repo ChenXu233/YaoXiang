@@ -23,7 +23,9 @@ use crate::middle::ir::ir::{
 };
 use crate::util::span::Span;
 
-use super::analysis::{FunctionAnalysis, ModuleAnalysis, OwnedSignature, ScalarType};
+use super::analysis::{
+    owns_heap_object, FunctionAnalysis, ModuleAnalysis, OwnedSignature, ScalarType,
+};
 
 #[derive(Clone, Copy)]
 struct Slot<'ctx> {
@@ -78,8 +80,12 @@ struct RuntimeFunctions<'ctx> {
     print_str: FunctionValue<'ctx>,
     /// `i64(i8*, i64)`：码点数（UTF-8，`std.string.len` 的口径）。
     str_len_codepoints: FunctionValue<'ctx>,
-    /// `ptr(i64)`：堆闭包环境的分配入口（`malloc` 包装；失败即退出，不返回 null）。
+    /// `ptr(i64)`：堆闭包环境的分配入口（带头分配，返回载荷指针；失败即退出）。
     env_alloc: FunctionValue<'ctx>,
+    /// `void(ptr)`：取走一个引用（对象头 refcount +1）；null 空转。
+    retain: FunctionValue<'ctx>,
+    /// `void(ptr)`：释放一个引用（计数归零时回收对象）；null 空转。
+    release: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -563,6 +569,15 @@ impl<'ctx> Emitter<'ctx> {
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. } => {
                 let value = self.read(&*locals, values, src, analysis)?;
+                // R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
+                // 参数绑定（`Store`/`Load`/`Move` 的 `Local <- Arg` 形态）是借用——
+                // 实参的引用属于调用方，callee 的帧槽不增加持有者；D3 不释放局部槽，
+                // 在这里 retain 只会把调用方最后一次 release 变成泄漏。
+                let parameter_binding =
+                    matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
+                if !parameter_binding {
+                    self.retain_owned_value(value)?;
+                }
                 self.write(&mut *locals, values, dst, value, analysis)?;
             }
             Instruction::Add {
@@ -824,6 +839,8 @@ impl<'ctx> Emitter<'ctx> {
                     .get(func)
                     .ok_or_else(|| anyhow!("closure function {func:?} is not declared"))?;
                 let function_pointer = function.as_global_value().as_pointer_value();
+                // R1 创建即持有：`__yx_rt_env_alloc` 返回 refcount=1 的载荷指针，
+                // 写入 dst 是**收养**——不再 retain（下面的 `write` 不参与计数）。
                 let env_pointer = if env.is_empty() {
                     self.context.ptr_type(AddressSpace::default()).const_null()
                 } else {
@@ -908,6 +925,8 @@ impl<'ctx> Emitter<'ctx> {
                             repr: call.try_as_basic_value().basic(),
                         }
                     };
+                    // R3 转移：被调闭包的 Ret 把引用交给 caller，CallDyn 的 dst
+                    // 收养（不再 retain）。
                     self.write(&mut *locals, values, dst, returned, analysis)?;
                 }
             }
@@ -988,6 +1007,8 @@ impl<'ctx> Emitter<'ctx> {
                                 repr: call.try_as_basic_value().basic(),
                             }
                         };
+                        // R3 转移：callee 的 Ret 把引用交给 caller，Call 的 dst
+                        // 收养（不再 retain）。
                         self.write(&mut *locals, values, dst, returned, analysis)?;
                     }
                 }
@@ -1098,8 +1119,34 @@ impl<'ctx> Emitter<'ctx> {
                     analysis,
                 )?;
             }
-            Instruction::Drop { .. } => {
-                // AOT-1 的标量与只读字符串常量没有析构义务。
+            Instruction::Drop { src, .. } => {
+                // R4 释放即取走：`Drop(Value)` 消费该 SSA 值持有的那一个引用，
+                // 并把值从发射层值表取走——IR 保证此后不再读取（release.rs 的
+                // 释放点事实）；若后续读取发生，发射层响亮失败，而不是静默使用
+                // 已释放的句柄。
+                match src {
+                    Operand::Value(id) => {
+                        let value = values.get(&id.0).copied().ok_or_else(|| {
+                            anyhow!(
+                                "Drop of ValueId({}) has no live LLVM definition; a value can be released at most once",
+                                id.0
+                            )
+                        })?;
+                        if owns_heap_object(value.ty) {
+                            self.release_owned_value(value)?;
+                            values.remove(&id.0);
+                        }
+                    }
+                    // Drop(Local)：局部槽引用在本片只泄漏、不提前释放（D3）。
+                    // 槽位不参与引用计数，也不写零——「取走+写零」的槽位语义
+                    // 要等 Drop(Local) 纳入支持集（后续切片）。
+                    // Drop(Global)：全局闭包值本就在拒绝面内；字符串全局的 Drop
+                    // 同样只泄漏、不释放，与 Drop(Local) 同一口径。
+                    Operand::Local(_) | Operand::Global(_) => {}
+                    other => bail!(
+                        "Drop of a borrowed operand reached LLVM emission: {other:?}; analysis rejects Arg/Const operands"
+                    ),
+                }
             }
             Instruction::Phi { .. } => {
                 bail!("Phi instruction reached LLVM instruction emitter; Phi must be grouped at block head")
@@ -1332,6 +1379,57 @@ impl<'ctx> Emitter<'ctx> {
             llvm(self.builder.build_extract_value(repr, 0, "str.ptr"))?,
             llvm(self.builder.build_extract_value(repr, 1, "str.len"))?,
         ))
+    }
+
+    /// 闭包值的 env 指针：对象头载荷；非捕获闭包的 envptr 是 null。
+    fn closure_env_pointer(
+        &self,
+        value: Value<'ctx>,
+    ) -> Result<PointerValue<'ctx>> {
+        let representation = value
+            .repr
+            .ok_or_else(|| anyhow!("closure value has no LLVM representation"))?
+            .into_struct_value();
+        Ok(llvm(
+            self.builder
+                .build_extract_value(representation, 1, "closure.envptr"),
+        )?
+        .into_pointer_value())
+    }
+
+    /// R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
+    ///
+    /// 只对 `owns_heap_object` 的类型发调用；非捕获闭包的 envptr 是 null，
+    /// 运行时入口对 null 空转，因此创建点与释放点不必按「是否捕获」分叉。
+    fn retain_owned_value(
+        &mut self,
+        value: Value<'ctx>,
+    ) -> Result<()> {
+        if !owns_heap_object(value.ty) {
+            return Ok(());
+        }
+        let environment = self.closure_env_pointer(value)?;
+        llvm(
+            self.builder
+                .build_call(self.runtime.retain, &[environment.into()], "rc.retain"),
+        )?;
+        Ok(())
+    }
+
+    /// R4 释放即取走：消费一个带对象头的值持有的引用。
+    fn release_owned_value(
+        &mut self,
+        value: Value<'ctx>,
+    ) -> Result<()> {
+        if !owns_heap_object(value.ty) {
+            return Ok(());
+        }
+        let environment = self.closure_env_pointer(value)?;
+        llvm(
+            self.builder
+                .build_call(self.runtime.release, &[environment.into()], "rc.release"),
+        )?;
+        Ok(())
     }
 
     /// 把 `MakeClosure.env` 的操作数**按值拷贝**进堆环境，返回 env 指针。
@@ -1701,8 +1799,15 @@ impl<'ctx> Emitter<'ctx> {
                     )
                 };
                 let value = self.read(locals, values, operand, analysis)?;
+                let mut retain_incoming = false;
                 let repr = match value.repr {
-                    Some(repr) if value.ty == phi_slot.ty => repr,
+                    Some(repr) if value.ty == phi_slot.ty => {
+                        // R2：Phi incoming 是前驱出口的一次拷贝，带对象头的值
+                        // 在边上取走一个引用。显式未知 incoming 按 dst 类型物化
+                        // 的 undef 不参与计数——它没有真实的持有者。
+                        retain_incoming = owns_heap_object(phi_slot.ty);
+                        repr
+                    }
                     Some(_) => bail!(
                         "Phi ValueId({}) is {:?} but its incoming value from predecessor {predecessor_label} is {:?}",
                         phi_slot.id,
@@ -1716,6 +1821,12 @@ impl<'ctx> Emitter<'ctx> {
                         )
                     })?,
                 };
+                if retain_incoming {
+                    self.retain_owned_value(Value {
+                        ty: phi_slot.ty,
+                        repr: Some(repr),
+                    })?;
+                }
                 phi_slot
                     .phi
                     .add_incoming(&[(&repr as &dyn BasicValue<'ctx>, from)]);
@@ -1956,10 +2067,21 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
-    // 堆闭包环境：`ptr(i64 bytes)` 的 `malloc` 包装（失败即退出，不返回 null）。
+    // 堆闭包环境：`ptr(i64 bytes)` 的带头分配入口（失败即退出，不返回 null）。
     let env_alloc = module.add_function(
         "__yx_rt_env_alloc",
         ptr_ty.fn_type(&[i64_ty.into()], false),
+        None,
+    );
+    // 对象头引用计数入口：`void(ptr)`，null 空转（非捕获闭包）。
+    let retain = module.add_function(
+        "__yx_rt_retain",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let release = module.add_function(
+        "__yx_rt_release",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
         None,
     );
     // 浮点 floor 取模：`f64(f64, f64)`，与 VM 的 `floor_mod_f64` 同一实现语义。
@@ -1998,6 +2120,8 @@ fn declare_runtime<'ctx>(
         print_str,
         str_len_codepoints,
         env_alloc,
+        retain,
+        release,
     }
 }
 
