@@ -218,9 +218,9 @@ RFC-039 的重构契约是**分级等价（C1–C6）+ 专设的语义修正通�
 | 检查 | 触发 | 失败条件 |
 | --- | --- | --- |
 | `check-snapshot-drift.sh` | C1/C3/C5 类改动 | 快照文件有 diff 而提交信息未含 `snapshot-update` 标记 |
-| `check-ir-verifier.sh` | 全部 IR 改动 | `verify()` 对全语料返回非空 |
+| ~~`check-ir-verifier.sh`~~（2026-12-02 退役） | 全部 IR 改动 | 判据已由测试套的 `test_verify_loose_corpus_green` 承担（`cargo test --lib` 即执行）；脚本重复执行退役 |
 | `check-corpus-parity.py` | C2/C4/C5 类改动 | 语料差分非空 |
-| `check-stage-contract.py` | 全部 | `Program::stages()` 与 `Stage::ALL` 不匹配 |
+| ~~`check-stage-contract.py`~~（不建） | 全部 | 判据由 `src/driver/tests/stage.rs` 的 Rust 测试承担，不设独立脚本 |
 | `check-perf-regression.sh` | 触及编译管线或执行路径的改动（P4/P6/P7/P8） | 性能基线回归 >10% 且 PR 无说明 |
 
 ### 与各附属文档的绑定
