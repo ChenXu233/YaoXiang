@@ -228,7 +228,7 @@ fn test_obligation_inventory_is_complete_and_drift_free() {
     assert_eq!(
         all.len(),
         16,
-        "02 §义务字段表在 3.4.4/3.4.5/3.4.9 清账后共 13 条，6.9.5-B.2 新增 record_models，type_identity_index 与 expr_result_types 新增"
+        "义务条数必须等于 02 §义务字段表条数（该表由 9.2 门禁三处对账）"
     );
     assert_eq!(fields.len(), 16, "字段名必须逐条唯一");
     let ir_fields: Vec<Obligation> = all

@@ -137,8 +137,8 @@ pub enum Obligation {
     ModuleNamespaces,
     /// `record_models`：typecheck（声明期一遍）→ IR 生成（量词传播）
     RecordModels,
-    /// `type_identity_index`：typecheck → IR 生成（**`Nominal` 键控**——类型身份）
-    TypeIdentityIndex,
+    /// `type_identity_by_local_key`：typecheck → lower（写名 → 类型身份）
+    TypeIdentityByLocalKey,
     /// `expr_result_types`：typecheck → IR 生成（**`PlanId` 键控**——调用点身份）
     CallResultTypes,
 }
@@ -212,6 +212,10 @@ pub const NON_OBLIGATION_FIELDS: &[NonObligationField] = &[
     NonObligationField {
         field: "interface_impl_registry",
         reason: "树内事实（3.4.9 用户裁决甲）：在相位消费 src/frontend/core/sema/operator_interfaces.rs:623、src/frontend/core/sema/inference/expressions/expr.rs 的 check_pattern 等七处约束求解查询、src/frontend/core/sema/checker.rs:214-217 只读访问器；跨阶段零读取（src/middle 0 命中）",
+    },
+    NonObligationField {
+        field: "type_identity_index",
+        reason: "身份索引快照：生产跨阶段消费者为零（lower 读正向表 type_identity_by_local_key）；现存读取点全部是 sema 测试（src/frontend/core/sema/tests/std_type_identity.rs）的身份登记断言——按非义务登记闭合字段普查",
     },
 ];
 
@@ -317,8 +321,8 @@ const INVENTORY: &[ObligationSpec] = &[
         red_list: None,
     },
     ObligationSpec {
-        obligation: Obligation::TypeIdentityIndex,
-        field: "type_identity_index",
+        obligation: Obligation::TypeIdentityByLocalKey,
+        field: "type_identity_by_local_key",
         consumer: Stage::IrGeneration,
         red_list: None,
     },
@@ -346,7 +350,7 @@ pub const IR_GENERATION_DELIVERED: &[Obligation] = &[
     Obligation::MatchScrutineeTypes,
     Obligation::ModuleNamespaces,
     Obligation::RecordModels,
-    Obligation::TypeIdentityIndex,
+    Obligation::TypeIdentityByLocalKey,
     Obligation::CallResultTypes,
 ];
 
@@ -373,8 +377,7 @@ pub enum ConsumptionState {
 }
 
 impl Obligation {
-    /// 全部 16 个义务（顺序 = 02 §义务字段表；3.4.4/3.4.5/3.4.9 清账后由 16 降为 13，
-    /// 6.9.5-B.2 新增 `record_models`，`expr_result_types` 与 `type_identity_index` 新增）。
+    /// 全部 16 个义务（顺序 = 02 §义务字段表）。
     pub const ALL: &'static [Obligation] = &[
         Obligation::ProofCalls,
         Obligation::ReleasePlan,
@@ -390,7 +393,7 @@ impl Obligation {
         Obligation::MatchScrutineeTypes,
         Obligation::ModuleNamespaces,
         Obligation::RecordModels,
-        Obligation::TypeIdentityIndex,
+        Obligation::TypeIdentityByLocalKey,
         Obligation::CallResultTypes,
     ];
 
@@ -399,7 +402,7 @@ impl Obligation {
         INVENTORY
             .iter()
             .find(|s| s.obligation == self)
-            .expect("INVENTORY 必须覆盖全部 15 个义务（test_obligation_inventory_covers_every_variant 钉住）")
+            .expect("INVENTORY 必须覆盖全部 16 个义务（test_obligation_inventory_covers_every_variant 钉住）")
     }
 
     /// `TypeCheckResult` 里的字段名（逐字一致；静态门禁据此对账）。
@@ -440,8 +443,10 @@ impl Obligation {
             Obligation::MatchScrutineeTypes => !type_result.match_scrutinee_types.is_empty(),
             Obligation::ModuleNamespaces => !type_result.module_namespaces.is_empty(),
             Obligation::RecordModels => !type_result.record_models.is_empty(),
+            Obligation::TypeIdentityByLocalKey => {
+                !type_result.type_identity_by_local_key.is_empty()
+            }
             Obligation::CallResultTypes => !type_result.expr_result_types.is_empty(),
-            Obligation::TypeIdentityIndex => !type_result.type_identity_index.is_empty(),
         }
     }
 

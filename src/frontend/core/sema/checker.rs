@@ -1449,8 +1449,6 @@ impl TypeChecker {
             operator_dispatches,
             implementation_proofs: self.env.implementation_proofs.clone(),
             interface_impl_registry: self.env.interface_impl_registry.clone(),
-            type_identity_index: self.env.type_identity_index().clone(),
-            type_identity_by_local_key: self.env.type_identity_by_local_key().clone(),
             sum_types: self.env.sum_types.clone(),
             // 和类型参数名表：与 sum_types 同键（类型身份）。模板表已是身份键控，
             // 因此直接按身份过滤，不再经本地键往返（WBS 4.9.12 T2e）。
@@ -1461,6 +1459,8 @@ impl TypeChecker {
                 .filter(|(identity, _)| self.env.sum_types.contains_key(*identity))
                 .map(|(identity, def)| (identity.clone(), def.type_param_names.clone()))
                 .collect(),
+            type_identity_by_local_key: self.env.type_identity_by_local_key().clone(),
+            type_identity_index: self.env.type_identity_index().clone(),
             module_namespaces: std::mem::take(&mut self.module_namespaces),
             method_def_ir_names: std::mem::take(&mut self.method_def_ir_names),
             record_models: self.env.record_models.clone(),
