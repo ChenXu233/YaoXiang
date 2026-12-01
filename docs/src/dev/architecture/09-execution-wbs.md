@@ -66,7 +66,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 - [x] **0.1 规程成文**（3 个三级任务）
 - [ ] **0.2 门禁实现**（7 个三级任务：0.2.1–0.2.3 已完成，report-only 接入 CI；0.2.4 增补，issue [#521](https://github.com/ChenXu233/YaoXiang/issues/521)；0.2.5 准入与退役策略成文；0.2.6 增补，错误码参考页改构建期生成并退役「生成器幂等」门禁；本二级不整行勾完成）
   - [x] **0.2.6 错误码参考页改构建期生成 + 退役「生成器幂等」门禁** ✅ c6ea9f4f
-- [ ] **0.3 表门禁推广**（1 个三级任务）
+- [x] **0.3 表门禁推广**（1 个三级任务）✅ 复评结案：不实施——目标已由 S6.2 与 6.6 达成，见明细行
 - [ ] **0.4 规程承诺与工具行为一致性**（3 个三级任务：0.4.1 已完成，issue [#463](https://github.com/ChenXu233/YaoXiang/issues/463)；0.4.2 增补；0.4.3 增补，locale 错误码 title 大小写统一（经用户裁决取 A1 机械规范化）；本二级不整行勾完成；归属阶段：P0；是否阻塞主线：否）
   - [x] **0.4.3 locale 错误码 title 大小写统一** ✅ 96151a1a
 - [x] **0.5 测试套件分层**（3 个三级任务；issue [#486](https://github.com/ChenXu233/YaoXiang/issues/486)、[#502](https://github.com/ChenXu233/YaoXiang/issues/502)；归属阶段：P0；是否阻塞主线：否）
@@ -84,7 +84,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | | 0.2.5 检查准入与退役策略：绿灯只证伪；**唯一校验** = 换一个正确的替代实现它会不会红；**准入三扇门** = 条款 / 病史 / 证明；**退役举证责任倒置** = 三扇门一扇都过不了的删，删除按批次可 revert（git 可取回），不设观察期 | `docs/src/dev/coding-rules.md`（第七部分） | — |
 | | 0.2.6 错误码参考页改**构建期生成**（zh + en 两侧，不入库）+ 退役「入库快照 == 生成器输出」门禁：页面由 `scripts/docs/gen-error-code-docs.py` 从码表注册表与 `locales/*.json` 在文档站构建时再生，站点上的错误码页因此恒与码表一致 | 0.2.5 | `node docs/gen-error-docs.js` 产出 zh/en 各 11 页且与码表一致；文档站构建产物含错误码页；`check-docs-truth.py` / `check-docs-orphan.py` / `check-docs-refs.py` 全绿；退役依据 = coding-rules 7.1（该门禁冻精确行号 = 实现选择）+ 7.3（删除可整体 revert）；归属阶段：P0；是否阻塞主线：否 |
 | | 0.2.7 既有 broken intra-doc link 清理并让该门禁转硬（2026-11-28 登记）：`RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" cargo doc --no-deps` 实测 12 条 warning / 27 文件；crate 未开 deny，门禁当前不可达。清理范围 = src/ 内相关文档注释与 .pre-commit-config.yaml | 0.2.6 | `cargo doc --no-deps` 零 intra-doc warning；以 -D 接入 pre-commit 与 CI 后故意断一条链接必红 |
-| 0.3 表门禁推广 | 0.3.1 `tools/code-tables` 扩展覆盖 opcode / 类型表 | 0.1.1 | — |
+| 0.3 表门禁推广 | 0.3.1 ~~`tools/code-tables` 扩展覆盖 opcode / 类型表~~（2026-12-02 复评：不实施——opcode 门禁已由 S6.2 的 `code_tables::opcode_gate` 在 `build.rs:107` 以构建期 `panic!` 硬门禁落地；类型表由 6.0/6.6 的 `type_tables::build_gate` 在 `build.rs:114` 同形落地；错误码 / locale 表由 `code_tables::validate` 覆盖。再扩 `code-tables` 只会制造第三份表门禁） | 0.1.1 | — |
 | 0.4 规程承诺与工具行为一致性 | 0.4.1 默认排除表只作用于**遍历到的子项**（按 `file_name` 判，不看祖先路径）、不作用于用户显式给出的路径；`--exclude` 与比较基准同源（issue [#463](https://github.com/ChenXu233/YaoXiang/issues/463)） | — | 仓库内 `check target/…/x.yx`（文件与目录两形态）可直接跑；嵌套 `target/` 子目录仍跳过；`--exclude` 真正生效（`check src/std --exclude src/std` ⇒ 零发现） |
 | | 0.4.2 `scratch.py trial` 参数形态与文档一致（归属阶段：P0；是否阻塞主线：否） | — | — |
 | | 0.4.3 locale 错误码 title 大小写统一：提示词补字段级规则（新增码不再自选大小写）+ 机械规范化（存量 en 52 / ru 21 处句首大写，ja / 文言文 / 喵语以技术标识符开头者不动）+ vitest 门禁断言该不变量。**D 类（对外文本面）**——诊断标题的字面会变，经用户裁决取 A1 机械规范化 | — | en/ru 每个错误码 title 句首大写（vitest 断言）；`scripts/i18n/normalize-titles.ts` 幂等可重复执行；locale 差异只为首字母大小写（零其它改动）；归属阶段：P0；是否阻塞主线：否 |
