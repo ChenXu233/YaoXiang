@@ -196,8 +196,8 @@
   "src/rfc/deprecated/019-typed-homoiconicity.md:en": "d0fa663d2ac2892b81ab8823f49ac53c",
   "src/guide/modules.md:en": "92b361c0aa0bcc4285d462ccb1109676",
   "src/dev/architecture/01-routing.md:en": "972da4f238dd91b16183a320e690fbea",
-  "src/dev/architecture/02-stage-contract.md:en": "5361bc2b080d80c3f14ff0e2c1f9c41b",
-  "src/dev/architecture/06-cleanup-inventory.md:en": "d867bd84d1e99da2371a54f993328a43",
+  "src/dev/architecture/02-stage-contract.md:en": "25bd45b15644bf5b94b27216e77d9734",
+  "src/dev/architecture/06-cleanup-inventory.md:en": "15e13dadd2b51b43f0c69a7eeb6663dc",
   "src/dev/architecture/04-ssa.md:en": "c88b1ecf21f9674167ea4e4206c1d455",
   "src/dev/architecture/05-frontend-paradigm.md:en": "2efec7edeb587c1a91936fd7971116f5",
   "src/dev/architecture/07-equivalence-oracle.md:en": "5cac05d03c436df7a87ac3b3796d54ed",
@@ -211,7 +211,7 @@
   "src/explanation/index.md:en": "3dc95c6110cb38d3635600268ffe904a",
   "src/rfc/accepted/039-compiler-architecture.md:en": "c85d267178e83b9f7b43478d38da1271",
   "src/rfc/accepted/027a-termination-explicit-measure.md:en": "fe67f308209f9a47a64c5fcf08be3425",
-  "src/dev/test-gate-census.md:en": "54ea76a4b5cb111a7de998b525715693",
+  "src/dev/test-gate-census.md:en": "6879e5d8b467cb328df49ff3ad02e127",
   "src/dev/design/llvm-aot-execution.md:en": "1c726a0529565ac770b9b73e243b9801",
   "src/rfc/draft/018-llvm-aot-compiler.md:en": "16e54d338d4d142493cb2de6758289d5"
 }
