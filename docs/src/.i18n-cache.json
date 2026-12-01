@@ -209,7 +209,7 @@
   "src/dev/coding-rules.md:en": "305d7ed721a95ec7dd626ff5b932f120",
   "src/dev/docs-rules.md:en": "c98f7ad61f703a7370b43678c846d86a",
   "src/explanation/index.md:en": "3dc95c6110cb38d3635600268ffe904a",
-  "src/rfc/accepted/039-compiler-architecture.md:en": "c85d267178e83b9f7b43478d38da1271",
+  "src/rfc/accepted/039-compiler-architecture.md:en": "a732018000cea54b792b0ac7f2b84c81",
   "src/rfc/accepted/027a-termination-explicit-measure.md:en": "fe67f308209f9a47a64c5fcf08be3425",
   "src/dev/test-gate-census.md:en": "88997d006789ee15d1bf60be0411485b",
   "src/dev/design/llvm-aot-execution.md:en": "1c726a0529565ac770b9b73e243b9801",
