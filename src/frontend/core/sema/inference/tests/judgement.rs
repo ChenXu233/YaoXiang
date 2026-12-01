@@ -4,8 +4,6 @@
 //! D62-I2：判等不绑定变量，两侧 ground 才谈「同一」。
 //! D62-I5：Unproven ≠ False——算不出来走 E4023（带命题与位置），不得改写成「不等」。
 
-use std::collections::HashMap;
-
 use crate::frontend::core::sema::judgement::{decide, decide_with_budget, JudgementFailure};
 use crate::frontend::core::sema::proof::budget::BudgetTracker;
 use crate::frontend::core::types::const_data::ConstValue;
@@ -33,8 +31,8 @@ fn poly(ty: MonoType) -> PolyType {
 }
 
 /// 空 δ 表（无别名可展开）：判等退化为结构同一。
-fn empty_types() -> HashMap<String, PolyType> {
-    HashMap::new()
+fn empty_types() -> crate::frontend::core::types::eval::written_table::TypeTable {
+    crate::frontend::core::types::eval::written_table::TypeTable::default()
 }
 
 /// δ 别名成功路径：`Array(Int, Five)` 与 `Array(Int, int64::5)` 经判等判为同一。

@@ -2,17 +2,17 @@
 //!
 //! 判据（本笔已落地的部分）：`struct_definitions` 的**键就是类型身份**
 //! （`Nominal`）——同一编译集里的同名类型（a.T / b.T）各占一条；写名只在**一处**
-//! 变成键：规则本体是自由函数 `written_identity`（有正向条目 ⇒ 该身份；无条目 ⇒
+//! 变成键：转调点是自由函数 `written_identity`，**规则本体**是类型层的
+//! `types::eval::written_table::resolve_written_in`（有正向条目 ⇒ 该身份；无条目 ⇒
 //! `Nominal::flat(写名)`），查询点一律经 `nominal_for_written` 薄包装调用它。
 //! 该规则的消费点因此可逐点数清：字段索引/构造器/模式名（query.rs、expr/call.rs、
 //! expr/control.rs）、`get_expr_struct_identity` 的两个写名臂、构造期的和类型变体
 //! 投影（mod.rs）——没有第二份「正向映射 else 平坦名」。身份不得从名字串反解
 //! （02-stage-contract §2.5）。
 //!
-//! 剩余面（本笔**未**推进，见 4.9.12 报告）：`sum_type_variants` 仍是「名字键 +
-//! 身份视图」两笔同源——去掉名字键要先消除**生产者侧**的平坦/身份分歧
-//! （`match_scrutinee_types` 对整模块导入的和类型记 `flat(名)`，变体表里同一
-//! 声明是模块化身份），改键会把该夹具打成 E3008（实测原文见报告）。
+//! 收口（WBS 4.9.12 T2e）：lower 的 `sum_type_variants` 名字键兼容视图已删除，
+//! 变体表只剩身份键一项；写名一律在边界经 `nominal_for_written`（唯一解析点）
+//! 换成身份后再查，平坦名义不再回退名字键。
 //!
 //! 判据门（coding-rules 第七部分）：
 //! - **条款**：RFC-039 决议登记 D64；02-stage-contract §2.5 执行口径。
@@ -154,9 +154,8 @@ fn test_lower_struct_table_dedupes_repeated_registration_of_same_identity() {
     );
 }
 
-/// 和类型变体的**身份视图**：同名和类型各取自己的变体序，带模块身份不回退裸名。
-///
-/// WBS 4.9.12 剩余面：变体表本身仍是名字键（本测只钉身份视图这一笔同源登记）。
+/// 和类型变体表按**身份**取：同名和类型各取自己的变体序，带模块身份不回退裸名；
+/// 平坦名义是写名，须先在边界经 `nominal_for_written` 换成登记身份再查。
 #[test]
 fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
     // Arrange — 两个同名和类型（a.Color / b.Color）各一组变体，本地键为别名
@@ -171,11 +170,10 @@ fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
         .insert("ColorB".to_string(), b_color.clone());
     type_result
         .sum_types
-        .insert("ColorA".to_string(), vec![variant("red"), variant("blue")]);
-    type_result.sum_types.insert(
-        "ColorB".to_string(),
-        vec![variant("green"), variant("cyan")],
-    );
+        .insert(a_color.clone(), vec![variant("red"), variant("blue")]);
+    type_result
+        .sum_types
+        .insert(b_color.clone(), vec![variant("green"), variant("cyan")]);
 
     // Act — 构造期一次装配（本地键 → 身份）
     let generator = generator_with(&type_result);
@@ -197,11 +195,28 @@ fn test_lower_sum_type_variants_identity_view_resolves_by_identity() {
         vec!["green", "cyan"],
         "b.Color 的变体序必须来自 b 的声明"
     );
+    // 表只剩身份键：**未解析**的平坦名义查不到（禁止名字键回退）；
+    // 平坦名义是写名，边界解析成登记身份后才能命中。
+    let flat = Nominal::flat("ColorA").expect("平坦名合法");
+    assert!(
+        generator.sum_variants_for(&flat).is_none(),
+        "未解析的平坦名义不得命中身份键变体表"
+    );
+    let resolved = generator
+        .nominal_for_written("ColorA")
+        .expect("写名 ColorA 必须经边界解析");
+    assert_eq!(
+        generator
+            .sum_variants_for(&resolved)
+            .map(|vs| vs.iter().map(|v| v.0.as_str()).collect::<Vec<_>>()),
+        Some(vec!["red", "blue"]),
+        "边界解析成 a.Color 后必须命中其变体序"
+    );
     assert!(
         generator
-            .sum_variants_for(&Nominal::flat("ColorA").expect("平坦名合法"))
-            .is_some(),
-        "现状钉板：平坦名仍由名字键承载（4.9.12 剩余面；去掉它需先修生产者侧的身份分歧）"
+            .sum_variants_for(&Nominal::flat("NotDeclared").expect("平坦名合法"))
+            .is_none(),
+        "未登记写名不得命中变体表（不猜模块、不回退名字键）"
     );
     assert!(
         generator
@@ -225,7 +240,7 @@ fn test_lower_nominal_for_written_resolves_alias_and_definition_keys() {
         .insert("TB".to_string(), identity.clone());
     type_result
         .sum_types
-        .insert("T".to_string(), vec![variant("red"), variant("blue")]);
+        .insert(identity.clone(), vec![variant("red"), variant("blue")]);
     let generator = generator_with(&type_result);
 
     // Assert — 两个写名都解析到同一身份（边界函数是唯一解析点）
@@ -365,5 +380,137 @@ fn test_aliased_import_write_name_keeps_definition_identity_end_to_end() {
         "T",
         "别名写名必须解析到定义名 T，实际身份：{}",
         identity.project()
+    );
+}
+
+/// F1 守卫（t30 复审）：整模块导入的**泛型**和类型——写名是裸名（`Shape`），登记身份是
+/// `lib.Shape`。边界解析**一次**后，变体表与参数名表必须用**同一个**登记身份命中；
+/// 若把未解析的 flat 身份丢给参数名表，参数名为空 ⇒ 载荷类型静默不替换（修复前形态）。
+#[test]
+fn test_lower_whole_import_sum_type_resolves_once_for_variants_and_param_names() {
+    // Arrange — 整模块导入：写名 "Shape" → 身份 lib.Shape；两张表都按身份登记
+    let mut result = TypeCheckResult::default();
+    let shape = Nominal::item("lib", "Shape").expect("lib.Shape");
+    result
+        .type_identity_by_local_key
+        .insert("Shape".to_string(), shape.clone());
+    result.sum_types.insert(
+        shape.clone(),
+        vec![crate::frontend::core::sema::environment::SumVariantDef {
+            name: "Circle".to_string(),
+            params: vec![crate::frontend::core::types::MonoType::Int(64)],
+        }],
+    );
+    result
+        .sum_type_param_names
+        .insert(shape.clone(), vec!["T".to_string()]);
+    let generator = generator_with(&result);
+
+    // Act — 边界解析一次，两表同用登记身份
+    let resolved = generator
+        .nominal_for_written("Shape")
+        .expect("整模块导入的写名必须解析到登记身份");
+    let variants = generator
+        .sum_variants_for(&resolved)
+        .expect("变体表必须按登记身份命中");
+    let params = generator
+        .sum_type_param_names
+        .get(&resolved)
+        .expect("参数名表必须按**同一个**登记身份命中");
+
+    // Assert — 参数名与载荷都不为空（修复前 control.rs 拿 flat 身份查 ⇒ 这里是空）
+    assert_eq!(resolved, shape, "边界解析必须给出登记身份 lib.Shape");
+    assert_eq!(
+        params,
+        &vec!["T".to_string()],
+        "整模块导入的泛型和类型参数名不得为空"
+    );
+    assert!(
+        variants.iter().any(|(_, ps)| !ps.is_empty()),
+        "泛型和类型的变体载荷不得为空"
+    );
+
+    // 反控（修复前缺陷形态）：未解析的 flat 身份查两张表都落空
+    let flat = Nominal::flat("Shape").expect("裸名合法");
+    assert!(
+        generator.sum_variants_for(&flat).is_none(),
+        "未解析 flat 身份不得命中变体表"
+    );
+    assert!(
+        !generator.sum_type_param_names.contains_key(&flat),
+        "未解析 flat 身份不得命中参数名表——这正是 F1 的缺陷形态"
+    );
+}
+
+/// F2 守卫（t32 复审）：**驱动 control.rs 的 Union 模式臂**——flat scrutinee（整模块导入
+/// 形态的写名）+ 泛型和类型载荷。边界解析成登记身份后参数名表命中 ⇒ 载荷类型按实参
+/// 替换成具体类型（Tuple[Int, Int]），嵌套 Tuple 模式可编译；若边界解析退回 flat，
+/// 参数名为空 ⇒ 载荷停在 TypeRef(T) ⇒ Tuple 臂直接报 unsupported，本测试变红。
+#[test]
+fn test_lower_union_pattern_arm_resolves_flat_scrutinee_payload_types() {
+    // Arrange — 整模块导入：写名 Shape → 身份 lib.Shape；泛型参数名 T
+    let mut result = TypeCheckResult::default();
+    let shape = Nominal::item("lib", "Shape").expect("lib.Shape");
+    result
+        .type_identity_by_local_key
+        .insert("Shape".to_string(), shape.clone());
+    result.sum_types.insert(
+        shape.clone(),
+        vec![crate::frontend::core::sema::environment::SumVariantDef {
+            name: "Circle".to_string(),
+            params: vec![crate::frontend::core::types::MonoType::TypeRef(
+                Nominal::flat("T").expect("T"),
+            )],
+        }],
+    );
+    result
+        .sum_type_param_names
+        .insert(shape.clone(), vec!["T".to_string()]);
+    let mut generator = generator_with(&result);
+
+    // scrutinee 静态类型：Shape(Tuple[Int, Int])，名义是**平坦**形态（写名）
+    let scrutinee = crate::frontend::core::types::MonoType::Generic {
+        name: Nominal::flat("Shape").expect("Shape"),
+        args: vec![crate::frontend::core::types::MonoType::make_tuple(vec![
+            crate::frontend::core::types::MonoType::Int(64),
+            crate::frontend::core::types::MonoType::Int(64),
+        ])],
+    };
+    let pattern = ast::Pattern::Union {
+        name: "Shape".to_string(),
+        variant: "Circle".to_string(),
+        pattern: Some(Box::new(ast::Pattern::Tuple(vec![
+            ast::Pattern::Wildcard,
+            ast::Pattern::Wildcard,
+        ]))),
+    };
+    let mut instructions = Vec::new();
+    let mut constants = Vec::new();
+
+    // Act — 驱动 Union 臂（含边界身份解析 + 参数名替换 + 载荷模式递归）
+    let outcome = generator.compile_pattern_for_test(
+        crate::middle::ir::ir::Operand::Local(0),
+        &pattern,
+        Some(&scrutinee),
+        &mut instructions,
+        &mut constants,
+    );
+
+    // Assert — 臂编译成功，且载荷按 Tuple[Int, Int] 拆成 0/1 两个字段
+    assert!(
+        outcome.is_ok(),
+        "Union 模式臂必须编译成功（参数名未命中会让载荷停在 TypeRef(T) 并报 unsupported）；实际: {outcome:?}"
+    );
+    let loaded: Vec<usize> = instructions
+        .iter()
+        .filter_map(|ins| match ins {
+            crate::middle::ir::ir::Instruction::LoadField { field, .. } => Some(*field),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        loaded,
+        vec![0, 1],
+        "载荷必须按替换后的 Tuple[Int, Int] 拆成 0/1 两个字段"
     );
 }

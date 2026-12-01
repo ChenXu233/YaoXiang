@@ -9,6 +9,7 @@ use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::sema::import_face::ImportFace;
 use crate::frontend::core::sema::inference::existential;
 use crate::frontend::core::sema::judgement::decide;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver};
 use crate::util::diagnostic::{ErrorCodeDefinition, Result};
@@ -159,28 +160,44 @@ impl<'a> ExpressionInferrer<'a> {
         defs.get(key.as_str())
     }
     /// 名义类型 → 泛型类型定义模板（与 [`Self::type_def`] 同一本地键口径）。
+    /// 写名 → 泛型模板（写名经类型表的唯一解析点；标量表与模板表同一身份口径）。
+    pub(super) fn generic_def_by_written(
+        &self,
+        written: &str,
+    ) -> Option<&'a crate::frontend::core::sema::environment::GenericTypeDef> {
+        self.type_defs
+            .resolve_written(written)
+            .and_then(|identity| self.generic_type_defs.get(&identity))
+    }
     pub(super) fn generic_def(
         &self,
         nominal: &crate::frontend::core::types::identity::Nominal,
     ) -> Option<&'a crate::frontend::core::sema::environment::GenericTypeDef> {
-        let defs = self.generic_type_defs;
-        if nominal.module().is_empty() {
-            return defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index?.get(nominal)?;
-        defs.get(key.as_str())
+        self.generic_type_defs.get(nominal)
     }
-    /// 名义类型 → 和类型变体表（与 [`Self::type_def`] 同一本地键口径）。
+    /// 写名是否为已判定的和类型（写名经类型表的唯一解析点）。
+    pub(super) fn has_sum_type(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.type_defs
+            .resolve_written(written)
+            .is_some_and(|identity| self.sum_types.contains_key(&identity))
+    }
+    /// 名义类型 → 和类型变体表。
+    ///
+    /// 登记表键 = 身份：**平坦**名义是写名（整模块导入的 scrutinee 类型会以
+    /// flat(裸名) 出现），经类型表的唯一解析点换身份后再查；模块化身份直接按
+    /// 身份查——不按裸名猜模块（D64）。
     pub(super) fn sum_variants(
         &self,
         nominal: &crate::frontend::core::types::identity::Nominal,
     ) -> Option<&'a Vec<crate::frontend::core::sema::environment::SumVariantDef>> {
-        let defs = self.sum_types;
         if nominal.module().is_empty() {
-            return defs.get(nominal.bare());
+            let identity = self.type_defs.resolve_written(nominal.bare())?;
+            return self.sum_types.get(&identity);
         }
-        let key = self.type_identity_index?.get(nominal)?;
-        defs.get(key.as_str())
+        self.sum_types.get(nominal)
     }
     /// 方法身份的解析入口：委托导入面的**唯一实现**（不在这里另判一份）
     pub fn method_key(
@@ -259,7 +276,7 @@ impl<'a> ExpressionInferrer<'a> {
     pub fn set_sum_types(
         &mut self,
         sum_types: &'a HashMap<
-            String,
+            crate::frontend::core::types::identity::Nominal,
             Vec<crate::frontend::core::sema::environment::SumVariantDef>,
         >,
     ) {
@@ -268,7 +285,7 @@ impl<'a> ExpressionInferrer<'a> {
     /// 设置类型定义表
     pub fn set_type_defs(
         &mut self,
-        defs: &'a HashMap<String, PolyType>,
+        defs: &'a TypeTable,
     ) {
         self.type_defs = defs;
     }
@@ -290,7 +307,10 @@ impl<'a> ExpressionInferrer<'a> {
     /// 设置泛型类型定义表
     pub fn set_generic_type_defs(
         &mut self,
-        defs: &'a HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+        defs: &'a HashMap<
+            crate::frontend::core::types::identity::Nominal,
+            crate::frontend::core::sema::environment::GenericTypeDef,
+        >,
     ) {
         self.generic_type_defs = defs;
     }

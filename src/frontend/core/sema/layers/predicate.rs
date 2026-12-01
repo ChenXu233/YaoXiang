@@ -90,6 +90,7 @@ pub fn check_predicate_with_mode(
     // RFC-027 §14.5 / 提交信息：evidence 字段路径是**准入前提**，不是值求值。
     // 唯一判定点；判据只看「R→记录模型 + f 是 evidence 字段」（应用面负责基名一致性）。
     if crate::frontend::core::sema::record_model::witness_premise_admitted(
+        &ctx.env.types,
         &ctx.env.record_models,
         refined,
     ) {

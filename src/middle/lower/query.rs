@@ -854,11 +854,12 @@ impl AstToIrGenerator {
         fields: &[ast::StructField],
     ) -> Vec<ast::StructField> {
         let mut patched = fields.to_vec();
-        if let Some(model) = self
-            .type_result
-            .as_ref()
-            .and_then(|result| result.record_models.get(name))
-        {
+        // 记录模型表按**身份**键控：写名经既有边界单点换身份，不在此另写
+        // 「正向映射 else 平坦名」。
+        if let Some(model) = self.type_result.as_ref().and_then(|result| {
+            let identity = self.nominal_for_written(name)?;
+            result.record_models.get(&identity)
+        }) {
             for (field, classified) in patched.iter_mut().zip(model.fields.iter()) {
                 field.quantity = classified.quantity;
             }
@@ -1572,7 +1573,8 @@ impl AstToIrGenerator {
 
     /// RFC-010: 变体构造形态检测——`Result(Int, String).ok(5)` / `Color.red()`。
     /// 与 typecheck 的变体构造识别同一 AST 形态；span 键跨系统不可靠（两端
-    /// 对 Call 节点 span 的语义不同），故就地检测并从 sum_type_variants 取变体序。
+    /// 对 Call 节点 span 的语义不同），故就地检测：写名先经 `nominal_for_written`
+    /// 换成身份，再从身份键变体表 [`AstToIrGenerator::sum_variants_for`] 取变体序。
     pub(in crate::middle) fn detect_variant_ctor_call(
         &self,
         func: &Expr,
@@ -1595,7 +1597,9 @@ impl AstToIrGenerator {
                 Expr::Var(n, _) => Some(n),
                 _ => None,
             }?;
-            let variants = self.sum_type_variants.get(type_name)?;
+            // 写名 → 身份（边界唯一解析点），再按身份取变体序；不按裸名猜模块。
+            let identity = self.nominal_for_written(type_name)?;
+            let variants = self.sum_variants_for(&identity)?;
             let idx = variants.iter().position(|v| v.0 == *variant_name)?;
             return Some((type_name.clone(), idx, 0));
         }

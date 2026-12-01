@@ -21,6 +21,7 @@
 //! ponytail: 函数名带模块限定名（module=record 语义，a.helper 与 b.helper 是不同
 //! record 的字段），在解释器扁平 name→func 表里天然共存，跨文件同名函数不冲突。
 
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -1115,7 +1116,7 @@ pub(crate) fn extract_module_info(
             StmtKind::TypeDefinition {
                 name, definition, ..
             } => {
-                if let Some(ty) = lookup(&types, name) {
+                if let Some(ty) = lookup_type(&types, name) {
                     // 类型导出不填定义位置：AST 的 TypeDefinition 节点不携带
                     // 名字标识符 span，且 typecheck 侧类型注册不产生定义事件
                     //（4.6.1 口径——两侧都无锚点，保持一致的空缺）
@@ -1166,7 +1167,7 @@ pub(crate) fn extract_module_info(
                     // 式，不走类型体）按 Function/Constant 导出，def 同样随
                     // 导出携带——模板面不因声明拼写降级。
                     let predicate_def = predicate_defs.get(name.as_str()).cloned();
-                    if let Some(ty) = lookup(&vars, name) {
+                    if let Some(ty) = lookup_var(&vars, name) {
                         // 函数/lambda 绑定由 collect_signatures 收集 → 在 vars 中。
                         let kind = if matches!(ty, MonoType::Fn { .. }) {
                             ExportKind::Function
@@ -1263,7 +1264,16 @@ fn make_export(
     }
 }
 
-fn lookup(
+/// 类型表按**写名**取类型体（解析经 TypeTable::get 的唯一解析点）。
+fn lookup_type(
+    map: &TypeTable,
+    name: &str,
+) -> Option<MonoType> {
+    map.get(name).map(|p| p.body.clone())
+}
+
+/// 值环境（env.vars，键是写名）按名取类型体。
+fn lookup_var(
     map: &HashMap<String, PolyType>,
     name: &str,
 ) -> Option<MonoType> {

@@ -19,7 +19,7 @@
 //! 6.9.3b 删除了 `structurally_equal`——它是派生 `PartialEq` 的**第二份**结构
 //! 等价，且 `Refined` 臂只比 `base`（不同谓词判 true ⇒ 假等价，t47 E3）。
 
-use std::collections::HashMap;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 
 use crate::frontend::core::sema::environment::TypeEnvironment;
 
@@ -29,7 +29,7 @@ use super::super::proof::verdict::{
 };
 use crate::frontend::core::sema::proof::budget::BudgetTracker;
 use crate::frontend::core::types::eval::evaluator::{EvalError, Evaluator};
-use crate::frontend::core::types::mono::{MonoType, PolyType};
+use crate::frontend::core::types::mono::MonoType;
 
 /// 判等内核的最小环境（6.9.3c）：**不包含** `ProofContext.assumptions`。
 ///
@@ -43,7 +43,7 @@ pub struct DefeqContext<'a> {
     /// 只收「表」：判等只需要名字到体的映射，收窄后调用方既可以传
     /// `TypeEnvironment.types`（证明管道），也可以传体检查器已注入的同一张表
     /// （判定点），不需要把整个环境搬进来。
-    pub types: &'a HashMap<String, PolyType>,
+    pub types: &'a TypeTable,
     /// 本次判定的预算（**每次判定**一份，见 `BudgetTracker::for_judgment`）
     pub budget: &'a BudgetTracker,
     /// 依赖类型环境（类型族实例化用）

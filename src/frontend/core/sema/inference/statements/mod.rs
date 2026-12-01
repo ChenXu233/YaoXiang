@@ -6,6 +6,7 @@
 //! 使用统一的 ScopeManager 管理变量作用域
 
 use crate::frontend::core::sema::judgement::decide;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 
 use crate::frontend::core::sema::scope::VarInfo;
@@ -182,8 +183,10 @@ pub struct StatementChecker {
     /// 当前函数的预期返回类型（用于 return 语句的类型检查）
     expected_return_type: Option<MonoType>,
     /// 泛型类型定义模板表（从 TypeEnvironment 同步）
-    generic_type_defs:
-        std::collections::HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    generic_type_defs: std::collections::HashMap<
+        Nominal,
+        crate::frontend::core::sema::environment::GenericTypeDef,
+    >,
     /// 方法绑定表：方法身份（[DefPath]）→ MonoType
     method_bindings: HashMap<crate::frontend::core::types::identity::DefPath, MonoType>,
     /// 导入面（D-5）：类型名 → 提供模块。与 env 的同一张表（副本随构造注入），
@@ -200,7 +203,7 @@ pub struct StatementChecker {
     ///
     /// 用途一：TypeRef → Struct 解析；用途二（6.9.3d）：判等判定点的 δ 展开表
     /// ——`decide` 直接把它交给 `DefeqContext.types`，不需要为判等再造一张表。
-    type_defs: HashMap<String, PolyType>,
+    type_defs: TypeTable,
     /// `env.types` 的派生索引快照（身份→本地键）：随构造从 TypeChecker 注入，
     /// 与 `type_defs`/`import_face` 同形态；本批只借给 ExpressionInferrer。
     type_identity_index: HashMap<Nominal, String>,
@@ -231,7 +234,7 @@ pub struct StatementChecker {
     /// 期望类型（带注解绑定的初始化推断时设置，方法重载按期望返回决议）
     pub current_expected: Option<MonoType>,
     /// RFC-010: 和类型登记表（类型名 → 变体定义，声明序）
-    sum_types: HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+    sum_types: HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     /// RFC-011b: 运算符派发点（显式接口实现命中处，ir_gen 按 span 注入方法调用）
     pub try_expr_impls: crate::frontend::core::sema::operator_interfaces::TryExprImpls,
     pub operator_dispatches:
@@ -387,7 +390,7 @@ impl StatementChecker {
             method_bindings: HashMap::new(),
             import_face: crate::frontend::core::sema::import_face::ImportFace::default(),
             generic_fn_type_params: HashMap::new(),
-            type_defs: HashMap::new(),
+            type_defs: TypeTable::default(),
             type_identity_index: HashMap::new(),
             instantiation_requests: Vec::new(),
             unevaluable_const_constraints: Vec::new(),
@@ -454,7 +457,7 @@ impl StatementChecker {
     /// 设置类型定义表
     pub fn set_type_defs(
         &mut self,
-        defs: HashMap<String, PolyType>,
+        defs: TypeTable,
     ) {
         self.type_defs = defs;
     }
@@ -518,16 +521,12 @@ impl StatementChecker {
         &self,
         nominal: &Nominal,
     ) -> Option<&crate::frontend::core::sema::environment::GenericTypeDef> {
-        if nominal.module().is_empty() {
-            return self.generic_type_defs.get(nominal.bare());
-        }
-        let key = self.type_identity_index.get(nominal)?;
-        self.generic_type_defs.get(key.as_str())
+        self.generic_type_defs.get(nominal)
     }
     pub fn set_generic_type_defs(
         &mut self,
         defs: std::collections::HashMap<
-            String,
+            Nominal,
             crate::frontend::core::sema::environment::GenericTypeDef,
         >,
     ) {
@@ -570,7 +569,7 @@ impl StatementChecker {
     /// RFC-010: 注入和类型登记表
     pub fn set_sum_types(
         &mut self,
-        sum_types: HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+        sum_types: HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     ) {
         self.sum_types = sum_types;
     }

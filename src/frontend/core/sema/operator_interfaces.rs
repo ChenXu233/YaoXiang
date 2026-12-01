@@ -128,7 +128,7 @@ pub fn register_try_interface_def(env: &mut TypeEnvironment) {
         .collect();
     let body = MonoType::Struct(empty_struct(TRY_NAME, fields));
     let type_binders: Vec<TypeVar> = (0..3).map(TypeVar::new).collect();
-    env.generic_type_defs.insert(
+    env.add_generic_type_def(
         TRY_NAME.to_string(),
         GenericTypeDef {
             poly: PolyType::new(type_binders, body),
@@ -215,7 +215,7 @@ pub fn register_interface_defs(env: &mut TypeEnvironment) {
             vec![(spec.method.to_string(), member_signature(spec))],
         ));
         let type_binders = (0..spec.params.len()).map(TypeVar::new).collect();
-        env.generic_type_defs.insert(
+        env.add_generic_type_def(
             spec.name.to_string(),
             GenericTypeDef {
                 poly: PolyType::new(type_binders, body),
@@ -502,7 +502,7 @@ fn bind_pattern_args(
 /// Self 形状实例化 unify 绑参。
 pub fn query_operator_template(
     registry: &HashMap<String, Vec<InterfaceImplEntry>>,
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     solver: &mut crate::frontend::core::types::solver::TypeConstraintSolver,
     interface: &str,
     prefix: &[MonoType],
@@ -538,7 +538,7 @@ pub fn query_operator_template(
 ///（Self 位跳过——已由形状对齐验证）。
 pub fn query_exact_template(
     registry: &HashMap<String, Vec<InterfaceImplEntry>>,
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     solver: &mut crate::frontend::core::types::solver::TypeConstraintSolver,
     interface: &str,
     prefix: &[MonoType],
@@ -571,7 +571,7 @@ pub fn query_exact_template(
 /// 两种 scrutinee 形态：Generic（同形按位绑定）、裸 Struct（构造器/注解
 /// 的代入产物——实例化 Self 形状后 Struct-unify 绑参）。
 fn bind_template_self(
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     solver: &mut crate::frontend::core::types::solver::TypeConstraintSolver,
     self_shape: &MonoType,
     scrutinee: &MonoType,
@@ -580,7 +580,7 @@ fn bind_template_self(
     let MonoType::Generic { name, args } = self_shape else {
         return None;
     };
-    let def = generic_type_defs.get(name.bare())?.clone();
+    let def = generic_type_defs.get(name)?.clone();
     let mut subst: HashMap<String, MonoType> = HashMap::new();
     match scrutinee {
         MonoType::Generic { name: n2, args: a2 } if n2 == name && a2.len() == args.len() => {
@@ -803,10 +803,7 @@ mod tests {
         for name in [
             "Add", "Subtract", "Multiply", "Divide", "Modulo", "Equal", "Index",
         ] {
-            assert!(
-                env.generic_type_defs.contains_key(name),
-                "{name} 应注册为接口构造器"
-            );
+            assert!(env.has_generic_def(name), "{name} 应注册为接口构造器");
         }
     }
 }

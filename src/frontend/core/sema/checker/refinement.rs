@@ -884,9 +884,7 @@ impl TypeChecker {
         let (callee, generic_actual_exprs, generic_call_span) = match func.as_ref() {
             // 单括号调用由推断层按「类型构造位逐位匹配 / 值构造」分流；此处的
             // 义务判定只处理裸记录构造与已完成内层实例化的两层构造。
-            Expr::Var(name, _) if !self.env.generic_type_defs.contains_key(name) => {
-                (name.as_str(), None, None)
-            }
+            Expr::Var(name, _) if !self.env.has_generic_def(name) => (name.as_str(), None, None),
             Expr::Call {
                 func: inner,
                 args: generic_args,
@@ -902,7 +900,7 @@ impl TypeChecker {
             },
             _ => return,
         };
-        let Some(model) = self.env.record_models.get(callee) else {
+        let Some(model) = self.env.record_model(callee) else {
             return;
         };
         if model.obligations.is_empty() && model.admission_fields.is_empty() {
@@ -1223,7 +1221,7 @@ impl TypeChecker {
                 &param_names,
                 template_args,
             );
-        let oracle = RecordKindOracle::Environment {
+        let oracle = super::predicates::RecordKindOracle::Environment {
             types: &self.env.types,
             generic_type_defs: &self.env.generic_type_defs,
             predicate_defs: &self.env.predicate_defs,
@@ -1307,7 +1305,7 @@ impl TypeChecker {
         let Expr::Var(name, _) = func.as_ref() else {
             return;
         };
-        let Some(model) = self.env.record_models.get(name) else {
+        let Some(model) = self.env.record_model(name) else {
             return;
         };
         // 元数不符由推断层报 E1010：逐位对齐才谈得上 kind。
@@ -1326,7 +1324,7 @@ impl TypeChecker {
                 _ => None,
             })
             .collect();
-        let oracle = RecordKindOracle::Environment {
+        let oracle = super::predicates::RecordKindOracle::Environment {
             types: &self.env.types,
             generic_type_defs: &self.env.generic_type_defs,
             predicate_defs: &self.env.predicate_defs,

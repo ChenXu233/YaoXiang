@@ -322,6 +322,7 @@ fn test_admission_predicates_direct_drive() {
     let source = "Pos: (v: Int) -> Type = { v > 0 }\n\nBox: Type = {\n    v: Int,\n    w: Pos(v),\n}\n\nPoint: Type = {\n    x: Int,\n}\n";
     let (_result, mut checker) = check_collect(source);
     let env = checker.env();
+    let types = &env.types;
     let models = &env.record_models;
     let path = |base: &str, field: &str| ConstExpr::FieldPath {
         base: Box::new(ConstExpr::NamedVar(base.to_string())),
@@ -334,6 +335,7 @@ fn test_admission_predicates_direct_drive() {
 
     // Act + Assert：判定面只判模型+槽（不看 base 名）。
     assert!(witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -344,6 +346,7 @@ fn test_admission_predicates_direct_drive() {
         )
     ));
     assert!(!witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -354,6 +357,7 @@ fn test_admission_predicates_direct_drive() {
         )
     ));
     assert!(!witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -364,6 +368,7 @@ fn test_admission_predicates_direct_drive() {
         )
     ));
     assert!(!witness_premise_admitted(
+        types,
         models,
         &refined(
             MonoType::TypeRef(
@@ -550,7 +555,7 @@ fn test_field_path_term_helpers() {
         base: Box::new(ConstExpr::NamedVar("b".into())),
         field: "w".into(),
     };
-    let types = std::collections::HashMap::new();
+    let types = crate::frontend::core::types::eval::written_table::TypeTable::default();
     let budget = BudgetTracker::for_judgment();
     let dep_env = crate::frontend::core::types::eval::dependent_types::DependentTypeEnv::new();
     let mut evaluator = Evaluator::new(&types, &budget, &dep_env);

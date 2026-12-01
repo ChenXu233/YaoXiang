@@ -389,6 +389,32 @@ impl AstToIrGenerator {
         Ok(())
     }
 
+    /// 测试专用入口：把模式编译（含 Union 臂的边界身份解析）暴露给 `lower::tests`
+    /// 的守卫——守卫必须真的驱动模式臂，而不是只查表（WBS 4.9.12 T2e；生产可见性不变）。
+    #[cfg(test)]
+    pub(in crate::middle::lower) fn compile_pattern_for_test(
+        &mut self,
+        reg: Operand,
+        pattern: &ast::Pattern,
+        ty: Option<&MonoType>,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        let pre = std::collections::HashMap::new();
+        let mut fail: Vec<usize> = Vec::new();
+        let mut binds: Vec<(String, usize)> = Vec::new();
+        self.compile_pattern(
+            reg,
+            pattern,
+            ty,
+            &pre,
+            &mut fail,
+            &mut binds,
+            instructions,
+            constants,
+        )
+    }
+
     /// RFC-010b：递归模式编译——按 `pattern` 匹配 `reg` 中的值。
     ///
     /// 失败路径：每处比较发射 JmpIfNot 占位，调用方回填 target = 下一臂起点；
@@ -606,6 +632,17 @@ impl AstToIrGenerator {
                 let Some(identity) = stripped.as_ref().and_then(Self::mono_nominal).cloned() else {
                     return Err(unsupported(variant));
                 };
+                // 平坦名义是**写名**（整模块导入的 scrutinee 以 `flat(裸名)` 到达）：
+                // 在边界**一次**换成登记身份；下面变体表与 `sum_type_param_names` 都用
+                // 这**同一个**身份查（否则参数名表落空 ⇒ 载荷类型静默不替换）。
+                let identity = if identity.module().is_empty() {
+                    match self.nominal_for_written(identity.bare()) {
+                        Some(resolved) => resolved,
+                        None => return Err(unsupported(variant)),
+                    }
+                } else {
+                    identity
+                };
                 let Some(variants) = self.sum_variants_for(&identity).cloned() else {
                     return Err(unsupported(variant));
                 };
@@ -672,7 +709,7 @@ impl AstToIrGenerator {
                         // 载荷类型：变体参数按 scrutinee 实参（声明序）替换
                         let param_names = self
                             .sum_type_param_names
-                            .get(&sum_name)
+                            .get(&identity)
                             .cloned()
                             .unwrap_or_default();
                         let mut subst: HashMap<String, MonoType> = HashMap::new();

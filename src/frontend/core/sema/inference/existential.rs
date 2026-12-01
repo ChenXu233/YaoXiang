@@ -11,6 +11,8 @@
 //! List 是持久化结构（std.list 全部变体操作返回新 List），字面量填充与原生 item
 //! 实参是具体值进入容器的仅有的两条通道，全部可数。
 
+use crate::frontend::core::types::eval::written_table::TypeTable;
+use crate::frontend::core::types::identity::Nominal;
 use std::collections::HashMap;
 
 use crate::ast::Expr;
@@ -33,10 +35,10 @@ pub struct ExistentialCoercion {
 /// `is_interface_application` 同一判据）。遗留 trait 约束（`Drawable: Type = {..}`，
 /// 无泛型参数）不进 generic_type_defs，天然被排除，回归面隔离。
 fn is_interface_ctor(
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
-    name: &str,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
+    nominal: &Nominal,
 ) -> bool {
-    generic_type_defs.contains_key(name)
+    generic_type_defs.contains_key(nominal)
 }
 
 /// 从表达式提取源码 span（与 ownership.rs 的 expr_span 同构；该版本私有且
@@ -107,7 +109,7 @@ fn leaf_concrete_type(
 fn walk(
     solver: &TypeConstraintSolver,
     scope: &ScopeManager,
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     expr: &Expr,
     expected: &MonoType,
     out: &mut Vec<ExistentialCoercion>,
@@ -127,7 +129,7 @@ fn walk(
                 }
             }
         }
-        MonoType::TypeRef(iface) if is_interface_ctor(generic_type_defs, iface.bare()) => {
+        MonoType::TypeRef(iface) if is_interface_ctor(generic_type_defs, iface) => {
             let span = expr_span(expr);
             if span == crate::util::span::Span::dummy() {
                 return; // 无法定位的表达式（If/Match 等）留给运行时守卫兜底
@@ -160,8 +162,8 @@ fn walk(
 pub fn collect_existential_coercions(
     solver: &TypeConstraintSolver,
     scope: &ScopeManager,
-    type_defs: &HashMap<String, PolyType>,
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    type_defs: &TypeTable,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     expr: &Expr,
     expected: &MonoType,
 ) -> (Vec<ExistentialCoercion>, Vec<Diagnostic>) {

@@ -28,8 +28,9 @@ mod r#match;
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::sema::import_face::ImportFace;
 use crate::frontend::core::sema::passes::overload;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::frontend::core::types::identity::DefPath;
-use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver};
+use crate::frontend::core::types::{MonoType, TypeConstraintSolver};
 use crate::middle::passes::mono::instance::InstantiationRequest;
 use std::collections::{HashMap, HashSet};
 
@@ -42,8 +43,8 @@ static EMPTY_SIGNATURES: std::sync::LazyLock<HashMap<String, MonoType>> =
     std::sync::LazyLock::new(HashMap::new);
 
 /// 空的类型定义表（默认值）：与 `TypeEnvironment.types` 同型，判等判定点的 δ 表
-static EMPTY_POLY_TYPES: std::sync::LazyLock<HashMap<String, PolyType>> =
-    std::sync::LazyLock::new(HashMap::new);
+static EMPTY_TYPE_TABLE: std::sync::LazyLock<TypeTable> =
+    std::sync::LazyLock::new(TypeTable::default);
 
 /// 空的方法绑定表（默认值）：键是方法身份，与 `TypeEnvironment.method_bindings` 同型
 static EMPTY_METHOD_BINDINGS: std::sync::LazyLock<HashMap<DefPath, MonoType>> =
@@ -148,7 +149,7 @@ pub(super) fn operator_dispatch_name(
 }
 
 static EMPTY_GENERIC_TYPE_DEFS: std::sync::LazyLock<
-    HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 > = std::sync::LazyLock::new(HashMap::new);
 
 /// RFC-011b: 空接口实现登记表（未注入时使用——测试/独立构造）
@@ -158,7 +159,7 @@ static EMPTY_INTERFACE_IMPL_REGISTRY: std::sync::LazyLock<
 
 /// RFC-010: 空和类型登记表（未注入时使用）
 static EMPTY_SUM_TYPES: std::sync::LazyLock<
-    HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+    HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
 > = std::sync::LazyLock::new(HashMap::new);
 
 /// 表达式类型推断器
@@ -243,19 +244,19 @@ pub struct ExpressionInferrer<'a> {
     interface_impl_registry:
         &'a HashMap<String, Vec<crate::frontend::core::sema::environment::InterfaceImplEntry>>,
     /// RFC-010: 和类型登记表（类型名 → 变体定义，声明序）
-    sum_types: &'a HashMap<String, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
+    sum_types: &'a HashMap<Nominal, Vec<crate::frontend::core::sema::environment::SumVariantDef>>,
     /// 类型定义表: type_name -> PolyType（与 `TypeEnvironment.types` 同型）
     ///
     /// 用于 TypeRef → Struct 解析（字段访问等）；6.9.3d 起同时是判等判定点的
     /// δ 展开表（`decide` 把它交给 `DefeqContext.types`）。
-    type_defs: &'a HashMap<String, PolyType>,
+    type_defs: &'a TypeTable,
     /// `env.types` 的派生索引（身份→本地键）：由 StatementChecker 借用注入
     /// （与 `type_defs` 同生命周期，不是第二份权威；本批 S3 只穿透不查询）。
     type_identity_index: Option<&'a HashMap<Nominal, String>>,
     /// 泛型类型定义表
     /// 用于 List(1, 2, 3) 等泛型类型构造调用的实例化
     generic_type_defs:
-        &'a HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+        &'a HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
     /// RFC-011b：当前函数的约束形参（形参 → 接口名）——定义体内
     /// 约束类型上的运算符延迟派发依据
     current_fn_param_constraints: Option<&'a HashMap<String, String>>,
@@ -359,7 +360,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings: &EMPTY_METHOD_BINDINGS,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -414,7 +415,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings: &EMPTY_METHOD_BINDINGS,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -470,7 +471,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings: &EMPTY_METHOD_BINDINGS,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -528,7 +529,7 @@ impl<'a> ExpressionInferrer<'a> {
             unsafe_depth: 0,
             method_bindings,
             import_face: None,
-            type_defs: &EMPTY_POLY_TYPES,
+            type_defs: &EMPTY_TYPE_TABLE,
 
             type_identity_index: None,
             generic_type_defs: &EMPTY_GENERIC_TYPE_DEFS,
@@ -712,11 +713,11 @@ fn is_builtin_type_name(name: &str) -> bool {
 /// 两处消费同经此函数——此前两份逐字副本（禁令三 A：同义重复）。
 pub(super) fn is_ctor_reference(
     ty: &MonoType,
-    generic_type_defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 ) -> bool {
     match ty {
         MonoType::TypeRef(n) => {
-            generic_type_defs.contains_key(n.bare()) || is_builtin_generic_type_name(n.bare())
+            generic_type_defs.contains_key(n) || is_builtin_generic_type_name(n.bare())
         }
         _ => false,
     }
@@ -774,7 +775,7 @@ fn body_uses_ctor_head(
 ///   再统一（`check_var_stmt_inner`）。
 pub(super) fn expand_ctor_applications(
     ty: &MonoType,
-    defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 ) -> MonoType {
     match ty {
         MonoType::Generic { name, args } => {
@@ -783,7 +784,7 @@ pub(super) fn expand_ctor_applications(
                 .map(|a| expand_ctor_applications(a, defs))
                 .collect();
             if !is_builtin_generic_type_name(name.bare()) {
-                if let Some(def) = defs.get(name.bare()) {
+                if let Some(def) = defs.get(name) {
                     let total = def.type_param_names.len() + def.poly.const_binders.len();
                     if expanded_args.len() == total {
                         if let Ok(inst) =
@@ -848,7 +849,7 @@ pub(super) fn expand_ctor_applications(
 pub(super) fn instantiate_with_ctor_heads(
     inst_ty: MonoType,
     def: &crate::frontend::core::sema::environment::GenericTypeDef,
-    defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
 ) -> MonoType {
     if body_uses_ctor_head(&def.poly.body, &def.type_param_names) {
         expand_ctor_applications(&inst_ty, defs)
@@ -947,8 +948,8 @@ fn substitute_type_params_with_vars_walk(
 /// （不存具体类型名），实例化泛型类型前需从 AST 名称解包成具体 MonoType。
 fn concrete_type_from_expr_arg(
     expr: &crate::ast::Expr,
-    type_defs: &HashMap<String, PolyType>,
-    generic_type_defs: &HashMap<String, crate::frontend::core::sema::environment::GenericTypeDef>,
+    type_defs: &TypeTable,
+    generic_type_defs: &HashMap<Nominal, crate::frontend::core::sema::environment::GenericTypeDef>,
     import_face: Option<&crate::frontend::core::sema::import_face::ImportFace>,
     identity_index: Option<&HashMap<crate::frontend::core::types::identity::Nominal, String>>,
 ) -> Option<MonoType> {
@@ -984,7 +985,7 @@ fn concrete_type_from_expr_arg(
                         )
                     })
                 })
-            } else if local_key.is_some_and(|key| generic_type_defs.contains_key(key)) {
+            } else if generic_type_defs.contains_key(&nominal) {
                 // 泛型类型名（未实例化引用）作类型实参是**构造器引用**：
                 // `Holder(Box, Int)` 的 `Box` 要传构造器名（TypeRef），不是它
                 // 构造出的记录形态（记录形态会丢头部，无法再做构造器变量替换）。

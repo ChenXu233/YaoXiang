@@ -170,7 +170,7 @@ impl<'a> ExpressionInferrer<'a> {
                 base_expr.as_ref()
             };
             if let crate::ast::Expr::Var(type_name, _) = inner {
-                if self.sum_types.contains_key(type_name) {
+                if self.has_sum_type(type_name) {
                     let concrete = match base_expr.as_ref() {
                         crate::ast::Expr::Var(_, _) => Vec::new(),
                         _ => {
@@ -424,8 +424,8 @@ impl<'a> ExpressionInferrer<'a> {
                                         args: vec![],
                                     });
                                 }
-                                if self.generic_type_defs.contains_key(n)
-                                    || self.type_defs.contains_key(n)
+                                if self.generic_def_by_written(n).is_some()
+                                    || self.type_defs.contains_written(n)
                                 {
                                     return Some(MonoType::TypeRef(n_nominal));
                                 }
@@ -1071,7 +1071,7 @@ impl<'a> ExpressionInferrer<'a> {
         } = func
         {
             if let crate::ast::Expr::Var(inner_name, _) = &**inner_func {
-                if self.generic_type_defs.contains_key(inner_name) {
+                if self.generic_def_by_written(inner_name).is_some() {
                     if let MonoType::Struct(st) = &func_ty {
                         // 空构造 X(参数)()：字段取默认值/零值（RFC §9.3 模式），合法
                         if arg_types.is_empty() && named_args.is_empty() {
@@ -1138,7 +1138,7 @@ impl<'a> ExpressionInferrer<'a> {
         //   - 完全匹配不上 → 构造参数（自动生成的构造函数）：位置式按字段顺序填，
         //     类型参数从元素类型自动解包；const 位无法自动解包时报错。
         if let crate::ast::Expr::Var(ref fn_name, _) = *func {
-            if let Some(generic_def) = self.generic_type_defs.get(fn_name).cloned() {
+            if let Some(generic_def) = self.generic_def_by_written(fn_name).cloned() {
                 // 构造/实例化用的记录体取自**声明模板**而不是 func_ty：泛型类型
                 // 构造器名在值位置的类型已是类型级函数 (T: Type) -> Type（见 Var 臂
                 // 的 type_ctor_value_type），记录体只有声明模板一处。
@@ -1456,7 +1456,7 @@ impl<'a> ExpressionInferrer<'a> {
         // 不适用字段计数（RFC-011），在 match 前拦下。
         if let crate::ast::Expr::Var(ref fn_name, _) = *func {
             // 豁免：泛型类型构造器（List(1,2,3) 值构造是 RFC-011 语义，非字段计数）。
-            if !self.generic_type_defs.contains_key(fn_name) {
+            if self.generic_def_by_written(fn_name).is_none() {
                 let provided = arg_types.len();
                 // #387：native arity 从整族豁免收紧为按签名 `?`/`...` 解析的
                 // [min, max] 区间。表区间与签名参数数矛盾视为用户同名遮蔽，
@@ -1849,7 +1849,7 @@ impl<'a> ExpressionInferrer<'a> {
                         let is_iface_param = matches!(
                             &resolved_param,
                             MonoType::TypeRef(n)
-                                if self.generic_type_defs.contains_key(n.bare())
+                                if self.generic_type_defs.contains_key(n)
                         );
                         // TypeRef: 先 solver.resolve 解析内置类型（Int/Float 等），
                         // 再 type_defs 解析用户自定义类型；都不匹配则跳过

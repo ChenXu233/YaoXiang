@@ -55,7 +55,7 @@ impl StatementChecker {
                 if let Expr::FieldAccess { expr: recv, .. } = target.as_ref() {
                     let recv_is_type = matches!(
                         recv.as_ref(),
-                        Expr::Var(tn, _) if self.type_defs.contains_key(tn.as_str())
+                        Expr::Var(tn, _) if self.type_defs.contains_written(tn.as_str())
                     );
                     if !recv_is_type {
                         // 6.9.5-B.1c / 5A：witness-bearing 记录整体不可变——字段赋值
@@ -117,7 +117,7 @@ impl StatementChecker {
                 // 不是变量声明/赋值——spec §4.3 不适用。
                 let is_method_binding = type_name
                     .as_ref()
-                    .is_some_and(|tn| self.type_defs.contains_key(tn.as_str()))
+                    .is_some_and(|tn| self.type_defs.contains_written(tn.as_str()))
                     // RFC-010 类型定义绑定（`Db = unsafe { Db: Type = {...}; Db }`）
                     // 也是元绑定：编译期构造类型，不引入运行时变量。
                     || Expr::is_type_def_binding(value.as_deref());
@@ -624,7 +624,7 @@ impl StatementChecker {
                                 if let (MonoType::Struct(s), MonoType::TypeRef(iface)) =
                                     (self.solver.resolve_type(&elem_ty), &elem_ann_resolved)
                                 {
-                                    if self.generic_type_defs.contains_key(iface.as_str()) {
+                                    if self.generic_type_defs.contains_key(iface) {
                                         return Err(Box::new(
                                             ErrorCodeDefinition::type_does_not_implement_interface(
                                                 s.name.bare(),
@@ -695,7 +695,7 @@ impl StatementChecker {
                             let is_generic_constructor = match (&resolved_init, &resolved_ann) {
                                 (MonoType::Struct(s_init), MonoType::Struct(s_ann)) => {
                                     s_init.name == s_ann.name
-                                        && self.generic_type_defs.contains_key(s_init.name.bare())
+                                        && self.generic_type_defs.contains_key(&s_init.name)
                                         && s_init
                                             .fields
                                             .iter()

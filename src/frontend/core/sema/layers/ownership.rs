@@ -1159,9 +1159,7 @@ impl OwnershipChecker {
             return false;
         };
         let env = unsafe { &*env_ptr };
-        env.types.contains_key(name)
-            || env.generic_type_defs.contains_key(name)
-            || env.sum_types.contains_key(name)
+        env.types.contains_written(name) || env.has_generic_def(name) || env.has_sum_type(name)
     }
 
     /// 从 TypeEnvironment 查询函数参数的所有权语义
@@ -2186,7 +2184,7 @@ impl OwnershipChecker {
                 // 同 #361 理由不参与 Move 分析——Error 类型族与 sum_types 里
                 // 的用户和类型不在 env.types/generic_type_defs，逐实参判定漏网
                 let sum_type_application = match func.as_ref() {
-                    Expr::Var(n, _) => env.sum_types.contains_key(n),
+                    Expr::Var(n, _) => env.has_sum_type(n),
                     _ => false,
                 };
                 // 处理显式参数
