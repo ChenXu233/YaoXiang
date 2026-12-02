@@ -24,7 +24,8 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owns_heap_object, FunctionAnalysis, ModuleAnalysis, OwnedSignature, ScalarType,
+    owned_value_rule, owns_heap_object, FunctionAnalysis, ModuleAnalysis, OwnedSignature,
+    OwnedValueRule, ScalarType,
 };
 
 #[derive(Clone, Copy)]
@@ -86,6 +87,9 @@ struct RuntimeFunctions<'ctx> {
     retain: FunctionValue<'ctx>,
     /// `void(ptr)`：释放一个引用（计数归零时回收对象）；null 空转。
     release: FunctionValue<'ctx>,
+    /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
+    /// 失败即退出，永远不返回操作数指针）。
+    str_concat: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -612,7 +616,47 @@ impl<'ctx> Emitter<'ctx> {
             } => {
                 let left = self.read(locals, values, lhs, analysis)?;
                 let right = self.read(locals, values, rhs, analysis)?;
-                let value = if left.ty == ScalarType::Float && right.ty == ScalarType::Float {
+                let value = if left.ty == ScalarType::String && right.ty == ScalarType::String {
+                    // S3.2：String + String 新建带头对象（__yx_rt_str_concat），长度是
+                    // 两段字节数之和（与运行时头里的 size 同源）。结果由 dst 收养
+                    // （R1 同构），这里不再 retain。
+                    let (lhs_ptr, lhs_len) = self.string_parts(left)?;
+                    let (rhs_ptr, rhs_len) = self.string_parts(right)?;
+                    let call = llvm(self.builder.build_call(
+                        self.runtime.str_concat,
+                        &[
+                            lhs_ptr.into(),
+                            lhs_len.into(),
+                            rhs_ptr.into(),
+                            rhs_len.into(),
+                        ],
+                        "str.concat",
+                    ))?;
+                    let pointer = call
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| anyhow!("string concat runtime returned no pointer"))?;
+                    let length = llvm(self.builder.build_int_add(
+                        lhs_len.into_int_value(),
+                        rhs_len.into_int_value(),
+                        "str.concat.byte_len",
+                    ))?;
+                    let repr = llvm(self.builder.build_insert_value(
+                        string_type(self.context).get_undef(),
+                        pointer,
+                        0,
+                        "str.concat.ptr",
+                    ))?;
+                    let repr =
+                        llvm(
+                            self.builder
+                                .build_insert_value(repr, length, 1, "str.concat.len"),
+                        )?;
+                    Value {
+                        ty: ScalarType::String,
+                        repr: Some(repr.as_basic_value_enum()),
+                    }
+                } else if left.ty == ScalarType::Float && right.ty == ScalarType::Float {
                     let lhs = left
                         .repr
                         .ok_or_else(|| anyhow!("float operand has no LLVM value"))?
@@ -942,6 +986,10 @@ impl<'ctx> Emitter<'ctx> {
                 let raw = env_pointer
                     .ok_or_else(|| anyhow!("closure function has no hidden env parameter"))?;
                 let value = self.load_env_field(env, raw, *upvalue_idx)?;
+                // R2 拷贝即 retain：环境字段是环境对象持有的那份引用，读进新值
+                // 前取走一份——否则该值的 Drop(Value) 会释放环境仍要用的引用，
+                // 环境字段随即悬空（D 类 UAF）。
+                self.retain_owned_value(value)?;
                 self.write(&mut *locals, values, dst, value, analysis)?;
             }
             Instruction::StoreUpvalue { .. } => {
@@ -1023,6 +1071,14 @@ impl<'ctx> Emitter<'ctx> {
                         value.as_ref().expect("analysis checked scalar return"),
                         analysis,
                     )?;
+                    // R3：Shared（String）的借用返回是**复制**——先 retain 再交出，
+                    // 调用方收养的是它自己的一份引用（RFC-009 的 Dup 表）。拥有
+                    // 引用的 SSA 值照旧按转移处理。
+                    if owned_value_rule(signature.return_type) == OwnedValueRule::Shared
+                        && !matches!(value.as_ref(), Some(Operand::Value(_)))
+                    {
+                        self.retain_owned_value(returned)?;
+                    }
                     llvm(
                         self.builder
                             .build_return(returned.repr.as_ref().map(|v| v as &dyn BasicValue<'_>)),
@@ -1381,37 +1437,47 @@ impl<'ctx> Emitter<'ctx> {
         ))
     }
 
-    /// 闭包值的 env 指针：对象头载荷；非捕获闭包的 envptr 是 null。
-    fn closure_env_pointer(
+    /// 带对象头值的**引用计数句柄**（对象头载荷指针）。
+    ///
+    /// 这是「按类型取句柄」的唯一实现：String 取第一个字段（UTF-8 字节首地址），
+    /// 闭包值取第二个字段（envptr；非捕获闭包是 null，运行时入口对 null 空转）。
+    /// 无堆资源的类型返回 `None`，调用点因此不必再各自判断类型。
+    fn rc_handle(
         &self,
         value: Value<'ctx>,
-    ) -> Result<PointerValue<'ctx>> {
+    ) -> Result<Option<PointerValue<'ctx>>> {
+        let field = match value.ty {
+            ScalarType::String => 0,
+            ScalarType::Closure => 1,
+            _ => return Ok(None),
+        };
         let representation = value
             .repr
-            .ok_or_else(|| anyhow!("closure value has no LLVM representation"))?
+            .ok_or_else(|| anyhow!("{:?}-typed value has no LLVM representation", value.ty))?
             .into_struct_value();
-        Ok(llvm(
-            self.builder
-                .build_extract_value(representation, 1, "closure.envptr"),
-        )?
-        .into_pointer_value())
+        Ok(Some(
+            llvm(
+                self.builder
+                    .build_extract_value(representation, field, "rc.handle"),
+            )?
+            .into_pointer_value(),
+        ))
     }
 
     /// R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
     ///
-    /// 只对 `owns_heap_object` 的类型发调用；非捕获闭包的 envptr 是 null，
-    /// 运行时入口对 null 空转，因此创建点与释放点不必按「是否捕获」分叉。
+    /// 只对带对象头的类型发调用；字面量是 immortal（运行时按计数哨兵空转），
+    /// 因此拷贝点不需要区分「字面量 / owned」。
     fn retain_owned_value(
         &mut self,
         value: Value<'ctx>,
     ) -> Result<()> {
-        if !owns_heap_object(value.ty) {
+        let Some(handle) = self.rc_handle(value)? else {
             return Ok(());
-        }
-        let environment = self.closure_env_pointer(value)?;
+        };
         llvm(
             self.builder
-                .build_call(self.runtime.retain, &[environment.into()], "rc.retain"),
+                .build_call(self.runtime.retain, &[handle.into()], "rc.retain"),
         )?;
         Ok(())
     }
@@ -1421,13 +1487,12 @@ impl<'ctx> Emitter<'ctx> {
         &mut self,
         value: Value<'ctx>,
     ) -> Result<()> {
-        if !owns_heap_object(value.ty) {
+        let Some(handle) = self.rc_handle(value)? else {
             return Ok(());
-        }
-        let environment = self.closure_env_pointer(value)?;
+        };
         llvm(
             self.builder
-                .build_call(self.runtime.release, &[environment.into()], "rc.release"),
+                .build_call(self.runtime.release, &[handle.into()], "rc.release"),
         )?;
         Ok(())
     }
@@ -1483,6 +1548,10 @@ impl<'ctx> Emitter<'ctx> {
                 .repr
                 .ok_or_else(|| anyhow!("closure env operand {index} has no LLVM value"))?;
             llvm(self.builder.build_store(pointer, repr))?;
+            // 环境字段是**一份新的持有者**：字符串字段必须 retain，否则源值
+            // Drop 之后环境里的 {ptr, len} 悬空。环境释放时不 release 字段
+            // （本片只泄漏、不提前释放，见设计文档的 S3.2 边界）。
+            self.retain_owned_value(value)?;
         }
         Ok(env_pointer)
     }
@@ -1774,6 +1843,10 @@ impl<'ctx> Emitter<'ctx> {
         analysis: &FunctionAnalysis,
     ) -> Result<()> {
         let predecessor_label = blocks[from_ordinal].label;
+        // 调用点已经发射完本块的终结指令；Phi incoming 的 retain 是前驱出口的
+        // 最后一次拷贝，必须排在终结指令**之前**——块内出现「终结指令之后的
+        // 指令」是无效 IR（LLVM verifier 会拒绝整个模块）。
+        let terminator = from.get_terminator();
         for successor_label in &blocks[from_ordinal].successors {
             let Some(&to_ordinal) = label_to_ordinal.get(successor_label) else {
                 bail!("phi edge target block label {successor_label} does not exist")
@@ -1822,6 +1895,9 @@ impl<'ctx> Emitter<'ctx> {
                     })?,
                 };
                 if retain_incoming {
+                    if let Some(terminator) = terminator {
+                        self.builder.position_before(&terminator);
+                    }
                     self.retain_owned_value(Value {
                         ty: phi_slot.ty,
                         repr: Some(repr),
@@ -1857,7 +1933,7 @@ impl<'ctx> Emitter<'ctx> {
     ) -> Result<Vec<BasicMetadataValueEnum<'ctx>>> {
         let file = self.global_string(&self.current_source.clone())?;
         Ok(vec![
-            file.as_pointer_value().into(),
+            file.into(),
             self.context
                 .i64_type()
                 .const_int(self.current_source.len() as u64, false)
@@ -1880,7 +1956,7 @@ impl<'ctx> Emitter<'ctx> {
         let pointer = self.global_string(value)?;
         let repr = self.context.const_struct(
             &[
-                pointer.as_pointer_value().into(),
+                pointer.into(),
                 self.context
                     .i64_type()
                     .const_int(value.len() as u64, false)
@@ -1894,26 +1970,61 @@ impl<'ctx> Emitter<'ctx> {
         })
     }
 
-    /// 物化字符串常量为 **裸字节数组**（不追加 NUL 终止符）。
+    /// 字面量对象头的种类标签（诊断用；immortal 判定只看计数哨兵）。
+    const LITERAL_KIND: u64 = 3;
+    /// 字面量的引用计数哨兵：运行时 retain/release 见到它就在**任何写之前**返回。
+    const LITERAL_REFCOUNT: u64 = u64::MAX;
+
+    /// 物化字符串常量为**带对象头的只读全局**，返回**载荷指针**（字节首地址）。
     ///
-    /// `String` 的值是 `{ ptr, len }`：`len` 是真实字节数，读取一律按显式长度
-    /// （见设计文档「运行时 ABI 约定」）。`build_global_string_ptr` 走 C 字符串
-    /// 通道（`CString`），会在第一个内嵌 NUL 处截断，导致 `len` 与落盘字节
-    /// 不一致（`"a\0b"` 只剩 `a`）——因此这里按 `&[u8]` 直接建常量数组。
+    /// 布局与运行时一致：`{ [4 x i64] 头, [N x i8] 载荷 }`，头在载荷之前 32 字节，
+    /// 所以对象头始终是 `ptr - 32` 的那块。头里的计数是 immortal 哨兵、种类是
+    /// literal——字面量永不释放，运行时对它们空转，绝不写只读段。
+    ///
+    /// 载荷**不追加 NUL 终止符**、读取一律按显式长度：C 字符串通道会在第一个内嵌
+    /// NUL 处截断，导致 `len` 与落盘字节不一致（`"a\0b"` 只剩 `a`），因此这里按
+    /// `&[u8]` 直接建常量数组。
+    ///
+    /// 同一 helper 也服务**诊断位置**（`location_args` 的源文件名），因此返回载荷
+    /// 指针而不是 `GlobalValue`：两处必须拿到同一个「跳过 32 字节头」的地址。
     fn global_string(
         &mut self,
         value: &str,
-    ) -> Result<inkwell::values::GlobalValue<'ctx>> {
+    ) -> Result<PointerValue<'ctx>> {
         self.string_serial += 1;
+        let i64_type = self.context.i64_type();
+        let header_type = i64_type.array_type(4);
+        let header = i64_type.const_array(&[
+            i64_type.const_int(Self::LITERAL_REFCOUNT, false),
+            i64_type.const_int(Self::LITERAL_KIND, false),
+            i64_type.const_int(value.len() as u64, false),
+            i64_type.const_int(0, false),
+        ]);
         let bytes = self.context.const_string(value.as_bytes(), false);
+        let global_type = self
+            .context
+            .struct_type(&[header_type.into(), bytes.get_type().into()], false);
+        let initializer = global_type.const_named_struct(&[header.into(), bytes.into()]);
         let global = self.module.add_global(
-            bytes.get_type(),
+            global_type,
             Some(AddressSpace::default()),
             &format!("yx.string.{}", self.string_serial),
         );
-        global.set_initializer(&bytes);
+        global.set_initializer(&initializer);
         global.set_constant(true);
-        Ok(global)
+        // 头占 4 x i64 = 32 字节；显式 16 对齐让载荷与 malloc 出来的对象同对齐。
+        global.set_alignment(16);
+        // 载荷指针 = 常量 GEP 到结构体第 1 个字段（0 号是头）。
+        let payload = unsafe {
+            global.as_pointer_value().const_in_bounds_gep(
+                global_type,
+                &[
+                    self.context.i32_type().const_zero(),
+                    self.context.i32_type().const_int(1, false),
+                ],
+            )
+        };
+        Ok(payload)
     }
 }
 
@@ -2103,6 +2214,12 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&string_compare, false),
         None,
     );
+    // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。
+    let str_concat = module.add_function(
+        "__yx_rt_str_concat",
+        ptr_ty.fn_type(&string_compare, false),
+        None,
+    );
     RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
@@ -2122,6 +2239,7 @@ fn declare_runtime<'ctx>(
         env_alloc,
         retain,
         release,
+        str_concat,
     }
 }
 

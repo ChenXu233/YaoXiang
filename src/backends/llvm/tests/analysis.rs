@@ -1810,3 +1810,123 @@ fn test_native_ret_of_owning_closure_value_is_accepted() {
         "the owning closure return must keep its Closure type"
     );
 }
+
+/// String 的单态类型（`ScalarType::from_mono` 只认 `Generic{"String"}`）。
+fn string_mono() -> MonoType {
+    MonoType::Generic {
+        name: Nominal::flat("String").expect("String is a valid bare type name"),
+        args: Vec::new(),
+    }
+}
+
+#[test]
+fn test_native_string_concat_add_is_accepted() {
+    // Arrange：String + String 是新建字符串（VM 的 `exec_binary_op` 的
+    // `(String, String)` 分支），分析层必须接受并给出 String 结果类型。
+    let function = base_function(
+        string_mono(),
+        vec![
+            string_value_info(0),
+            string_value_info(0),
+            string_value_info(0),
+        ],
+        vec![
+            load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+            load_value(1, Operand::Const(ConstValue::String("b".to_string()))),
+            Instruction::Add {
+                dst: Operand::Value(ValueId(2)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(3, 5),
+            },
+            ret_value(2),
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "string_concat.yx")
+        .expect("String + String must be inside the support set");
+
+    // Assert
+    assert!(
+        analysis.functions["f"].values[2].is_string(),
+        "String concatenation must produce a String value, got {:?}",
+        analysis.functions["f"].values[2]
+    );
+}
+
+#[test]
+fn test_native_string_subtract_is_rejected_with_location() {
+    // Arrange：减法没有字符串语义——`-` 只有数值臂，String 操作数必须带位置拒绝，
+    // 不能因为 `+` 开了字符串分支就把其余算术算子一起放开。
+    let function = base_function(
+        string_mono(),
+        vec![
+            string_value_info(0),
+            string_value_info(0),
+            string_value_info(0),
+        ],
+        vec![
+            load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+            load_value(1, Operand::Const(ConstValue::String("b".to_string()))),
+            Instruction::Sub {
+                dst: Operand::Value(ValueId(2)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(7, 9),
+            },
+            ret_value(2),
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let error = analyze_module(&module, "string_sub.yx")
+        .err()
+        .expect("String subtraction must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("arithmetic requires two Int or two Float operands"),
+        "rejection must name the numeric-only boundary: {detail}"
+    );
+    assert!(
+        detail.contains("string_sub.yx:7:9"),
+        "rejection must carry the subtraction position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_string_return_of_borrowed_local_is_accepted() {
+    // Arrange：String 是 Dup 类型（RFC-009：运行时 Arc<str>）——借用操作数作
+    // 返回是**复制**（发射层先 retain 再交出），与闭包值的 TransferOnly 口径不同。
+    let mut function = base_function(
+        string_mono(),
+        vec![],
+        vec![
+            load_local(0, Operand::Arg(0)),
+            Instruction::Ret {
+                value: Some(Operand::Local(0)),
+                span: at(9, 11),
+            },
+        ],
+    );
+    function.params = vec![string_mono()];
+    if let FunctionBody::Code { locals, .. } = &mut function.body {
+        *locals = vec![LocalSlot::temp(string_mono())];
+    }
+    let module = curry_module(function);
+
+    // Act
+    let analysis = analyze_module(&module, "ret_string.yx")
+        .expect("returning a borrowed String is a copy (Dup) and must stay inside the support set");
+
+    // Assert
+    assert_eq!(
+        analysis.signatures["f"].return_type,
+        ScalarType::String,
+        "the borrowed String return must keep its String type"
+    );
+}

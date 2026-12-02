@@ -172,6 +172,99 @@ mod enabled {
         }
     }
 
+    /// 跑一份源码的 VM 与原生 O0/O2，返回两组 RC 计数（O0, O2 的 alloc/free/live）。
+    ///
+    /// 只服务 owned 字符串判据：`alloc/free/live` 是运行时对象头计数，不是对外
+    /// 契约；VM 与原生 O0/O2 的退出码与 stdout 仍逐项比对。
+    fn native_owned_rc_traces(
+        source: &str,
+        stem: &str,
+    ) -> [(u64, u64, u64); 2] {
+        let vm_dir = TempDir::new().expect("owned rc vm tempdir");
+        let vm_source = vm_dir.path().join(format!("{stem}_vm.yx"));
+        std::fs::write(&vm_source, source).expect("write owned rc vm fixture");
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&vm_source)
+            .output()
+            .expect("run owned rc VM fixture");
+        assert!(
+            vm.status.success(),
+            "VM owned rc fixture {stem} failed: {}",
+            String::from_utf8_lossy(&vm.stderr)
+        );
+        let mut traces = [(0, 0, 0); 2];
+        for (index, optimize) in [false, true].into_iter().enumerate() {
+            let (_dir, _source, executable) = build(source, stem, optimize);
+            let native = run_native_with_rc_trace(&executable);
+            assert!(
+                native.status.success(),
+                "traced native fixture {stem} failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&native.stderr)
+            );
+            assert_eq!(
+                native.status.code(),
+                vm.status.code(),
+                "VM/native status mismatch for {stem} (optimize={optimize})"
+            );
+            assert_eq!(
+                native.stdout, vm.stdout,
+                "VM/native stdout mismatch for {stem} (optimize={optimize})"
+            );
+            let trace = parse_rc_trace(&native.stderr);
+            traces[index] = (trace.alloc, trace.free, trace.live);
+        }
+        traces
+    }
+
+    /// 断言 owned 字符串在**直值路径**上恰好回收一次：alloc > 0、alloc == free、
+    /// live == 0（与 S3.1 的闭包环境判据同一口径，但不依赖闭包）。
+    fn assert_native_owned_rc_balanced(
+        source: &str,
+        stem: &str,
+    ) {
+        let traces = native_owned_rc_traces(source, stem);
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert!(
+                alloc > 0,
+                "fixture {stem} must allocate an owned string ({optimize})"
+            );
+            assert_eq!(
+                free, alloc,
+                "owned strings on the value path are released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                live, 0,
+                "no owned string may stay live after the program ends ({optimize})"
+            );
+        }
+    }
+
+    /// 断言 owned 字符串的引用**只泄漏、不提前释放**（S3.2 的 D3 边界）：
+    /// `expected_allocs` 份引用全部保持存活，一份都不释放、也不悬空。
+    fn assert_native_owned_rc_leaks(
+        source: &str,
+        stem: &str,
+        expected_allocs: u64,
+    ) {
+        let traces = native_owned_rc_traces(source, stem);
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert_eq!(
+                alloc, expected_allocs,
+                "fixture {stem} allocates exactly {expected_allocs} owned string(s) ({optimize})"
+            );
+            assert_eq!(
+                free, 0,
+                "local slots must leak, never release early ({optimize}): alloc={alloc} free={free}"
+            );
+            assert_eq!(
+                live, alloc,
+                "every leaked reference stays live and addressable ({optimize})"
+            );
+        }
+    }
     fn repo_project(name: &str) -> (PathBuf, PathBuf) {
         let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
@@ -2044,9 +2137,9 @@ mod enabled {
     #[test]
     fn test_native_string_equality_matches_vm() {
         // Arrange：判等按内容比较——独立字面量、经形参、空串，以及同长度同前缀
-        // 但后位不同的用例。静态字面量在目标常量池里会合并成同一个地址，因此
-        // 「内容相等而指针不等」在本片还不可观察（后续 owned 字符串切片才出现
-        // 两个地址）；可观察的内容判据是同长度不同字节的用例。
+        // 但后位不同的用例。指针身份在语言层不可观察：S3.2 起字面量各自是带对象
+        // 头的只读全局（不再依赖链接器合并），owned 字符串更是各自独立分配——
+        // 内容相等与地址相等无关，判据是内容本身。
         let source = concat!(
             "use std.assert\n",
             "same: (s: String) -> Bool = (s) => s == \"same\"\n",
@@ -2186,45 +2279,386 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_string_concat_add_is_rejected_with_location() {
-        // Arrange：字符串 `+` 在真实 IR 里是 `Instruction::Add`（VM 在
-        // `exec_binary_op` 的 `(String, String)` 分支拼接）；AOT 按算术臂的
-        // 「操作数必须同为 Int 或同为 Float」带位置拒绝——拒绝面不是零生产者的
-        // `StringConcat` 死指令。
-        let dir = TempDir::new().expect("string concat tempdir");
-        let source = dir.path().join("string_concat.yx");
-        let executable = dir.path().join("string_concat");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "join: (a: String, b: String) -> String = (a, b) => a + b\n",
-                "main: () -> Void = {\n",
-                "    assert.assert(join(\"hello, \", \"world\") == \"hello, world\", \"concat\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write string concat fixture");
+    fn test_native_string_concat_matches_vm() {
+        // Arrange：String + String 的真实拼接线是 `Instruction::Add`（VM 在
+        // `exec_binary_op` 的 `(String, String)` 分支新建字符串）。覆盖空串、
+        // 多字节、内嵌 NUL、链式拼接，以及「owned 结果再与空串拼接」——最后这条
+        // 钉住 concat 永远新分配：若空操作数直接返回另一侧的指针，内层缓冲区释放
+        // 后外层读取就会悬空。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert((\"a\" + \"b\") == \"ab\", \"two literals\")\n",
+            "    assert.assert((\"\" + \"abc\") == \"abc\", \"empty left operand\")\n",
+            "    assert.assert((\"abc\" + \"\") == \"abc\", \"empty right operand\")\n",
+            "    assert.assert((\"\" + \"\") == \"\", \"both operands empty\")\n",
+            "    assert.assert((\"hé\" + \"llo\") == \"héllo\", \"multibyte payload\")\n",
+            "    assert.assert((\"a\\u{0}b\" + \"\\u{0}\") == \"a\\u{0}b\\u{0}\", \"embedded NUL payload\")\n",
+            "    assert.assert(((\"a\" + \"b\") + \"c\") == \"abc\", \"chained concat\")\n",
+            "    s = (\"a\" + \"b\") + \"\"\n",
+            "    assert.assert(string.len(s) == 2, \"empty operand must not alias the owned buffer\")\n",
+            "    io.println(\"hello, \" + \"world\")\n",
+            "    io.println((\"a\" + \"b\") + \"c\")\n",
+            "    io.println(\"\" + \"only\")\n",
+            "}\n",
+            "main()\n",
+        );
 
         // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("String + String stays outside the AOT support set");
+        assert_native_matches_vm(source, "string_concat");
 
         // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("arithmetic requires two Int or two Float operands"),
-            "rejection must name the real arithmetic boundary: {detail}"
+        // assert_native_matches_vm 已逐字节比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_string_concat_of_parameters_matches_vm() {
+        // Arrange：原「String + String 被拒绝」的夹具转正向——形参上的拼接是
+        // 真实程序最常走的形态，必须与 VM 同结果（同一份源码在 VM 上可跑）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "join: (a: String, b: String) -> String = (a, b) => a + b\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(join(\"hello, \", \"world\") == \"hello, world\", \"concat\")\n",
+            "    io.println(join(\"a\", \"b\"))\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:3:", source.display())),
-            "rejection must carry the Add position: {detail}"
+
+        // Act
+        assert_native_matches_vm(source, "string_concat_params");
+
+        // Assert
+        // assert_native_matches_vm 已断言 VM 与 O0/O2 的退出码与 stdout 一致。
+    }
+
+    #[test]
+    fn test_native_string_concat_return_of_borrowed_parameter_matches_vm() {
+        // Arrange：callee 把**借用**的形参交回调用方（RFC-009 的 Dup 表：String
+        // 的返回是复制）。发射层必须先 retain 再交出——否则调用方收养的那份与
+        // 形参的那份是同一个引用，两次 Drop 会把缓冲区释放两次。判据同时钉住
+        // 直值路径上每份引用恰好释放一次（alloc == free）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "echo: (s: String) -> String = (s) => s\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(echo(\"hi\") == \"hi\", \"echo a literal\")\n",
+            "    assert.assert(echo(\"a\" + \"b\") == \"ab\", \"echo an owned string\")\n",
+            "    io.println(echo(\"x\" + \"y\"))\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
+
+        // Act
+        assert_native_owned_rc_balanced(source, "string_concat_echo");
+
+        // Assert
+        // 断言 VM/O0/O2 一致且 alloc == free：直值路径上每份引用恰好释放一次。
+    }
+
+    #[test]
+    fn test_native_string_concat_is_freed_exactly_once() {
+        // Arrange：直值路径——拼接结果只被消费一次（输出），随后由 Drop(Value)
+        // 释放；alloc == free == 1。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.println(\"a\" + \"b\")\n",
+            "}\n",
+            "main()\n",
         );
+
+        // Act
+        assert_native_owned_rc_balanced(source, "string_concat_release");
+
+        // Assert
+        // 断言 alloc > 0 且 alloc == free、live == 0（恰好回收一次）。
+    }
+
+    #[test]
+    fn test_native_string_concat_phi_merge_compares_by_content() {
+        // Arrange：两条分支各自交出字符串、汇合值经 Phi 与字面量按**内容**判等
+        // （不是指针身份）；同时钉住 Phi incoming 的 retain 与汇合值的释放。
+        let source = concat!(
+            "use std.assert\n",
+            "pick: (flag: Bool, a: String, b: String) -> String = (flag, a, b) => if flag { a } else { b }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(pick(true, \"a\" + \"b\", \"c\" + \"d\") == \"ab\", \"phi true arm\")\n",
+            "    assert.assert(pick(false, \"a\" + \"b\", \"c\" + \"d\") == \"cd\", \"phi false arm\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "string_concat_phi");
+
+        // Assert
+        // 合并值经 Phi 后仍按内容比较（__yx_rt_str_eq 不看地址）。
+    }
+
+    #[test]
+    fn test_native_string_concat_through_global_matches_vm() {
+        // Arrange：模块级 String 全局由拼接初始化（批次 4.4 的全局路径与 S3.2
+        // 的拼接路径交叉）：init 期分配、写入全局槽、函数内读出比较。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "greeting: String = \"hello\" + \" world\"\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(greeting == \"hello world\", \"global initializer concat\")\n",
+            "    io.println(greeting)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "string_concat_global");
+
+        // Assert
+        // assert_native_matches_vm 已断言 VM 与 O0/O2 的退出码与 stdout 一致。
+    }
+
+    #[test]
+    fn test_native_string_concat_in_closure_env_is_not_freed() {
+        // Arrange：表达式 lambda 捕获一个 **owned** 字符串——创建点必须 retain
+        // 环境字段、LoadUpvalue 必须 retain 读出的值。任一处漏 retain，源值释放
+        // 后环境字段（或读出值）就悬空，trace 通道会报重复释放或读到毒化字节。
+        let source = concat!(
+            "use std.assert\n",
+            "capture: (t: String) -> String = ((n: Int) => t)(0)\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(capture(\"a\" + \"b\") == \"ab\", \"owned string captured by a lambda\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let traces = native_owned_rc_traces(source, "string_concat_env");
+
+        // Assert
+        // 设计预期：concat 分配 1 个对象、闭包环境分配 1 个；环境由 Drop(Value)
+        // 释放一次，环境里的字符串引用按 S3.2 边界只泄漏——alloc=2、free=1、live=1。
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert_eq!(
+                alloc, 2,
+                "owned string + closure env are the only allocations ({optimize})"
+            );
+            assert_eq!(
+                free, 1,
+                "the closure environment is released exactly once; the captured string reference leaks by design ({optimize}): alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                live, 1,
+                "exactly one captured reference stays live and addressable ({optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_string_concat_local_slot_is_leaked_not_released() {
+        // Arrange：落具名槽的 owned 字符串**只泄漏、不提前释放**（S3.2 的 D3
+        // 边界，与 S3.1 的 Drop(Local) 同一口径）。这是边界探针：将来把
+        // Drop(Local) 纳入回收时它会变红，届时按新口径改写判据，不是放宽。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    s = \"a\" + \"b\"\n",
+            "    io.println(s)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_leaks(source, "string_concat_local_leak", 1);
+
+        // Assert
+        // alloc == 1、free == 0、live == 1：槽位引用泄漏，但程序行为与 VM 一致。
+    }
+
+    /// 合成 IR：owned 字符串在**拷贝**与**借用返回**之后的生命周期。
+    ///
+    /// 真实 Driver 的 `Ret` 操作数恒为临时值（`Load` 产出的新值，拷贝点已
+    /// retain），所以「拷贝后先释放源」（R2）与「借用操作数作 Ret」（R3 的
+    /// Shared 分支）两条形态只能由合成 IR 钉住：
+    ///
+    /// - `Move` 之后 `Drop` 源值，拷贝必须仍然有效；
+    /// - callee 把借用的形参交回调用方时必须先 retain 再交出，否则两边共享同一个
+    ///   引用，两次 Drop 会把缓冲区释放两次；
+    /// - 末尾两处 `Drop` 恰好回收一次（alloc == free == 1）。
+    fn string_copy_module() -> ModuleIR {
+        let caller = FunctionIR {
+            name: "copy_string".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Add {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            lhs: Operand::Const(ConstValue::String("a".to_string())),
+                            rhs: Operand::Const(ConstValue::String("b".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Move {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: Some(Operand::Value(yaoxiang::middle::ir::ir::ValueId(2))),
+                            func: Operand::Const(ConstValue::String("return_borrowed".to_string())),
+                            args: vec![Operand::Value(yaoxiang::middle::ir::ir::ValueId(1))],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Load {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(3)),
+                            src: Operand::Const(ConstValue::String("ab".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(4)),
+                            lhs: Operand::Value(yaoxiang::middle::ir::ir::ValueId(2)),
+                            rhs: Operand::Value(yaoxiang::middle::ir::ir::ValueId(3)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(yaoxiang::middle::ir::ir::ValueId(4)),
+                                Operand::Const(ConstValue::String(
+                                    "string buffer survives a copy and a borrowed return"
+                                        .to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(2)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    string_value_info(0),
+                    string_value_info(0),
+                    string_value_info(0),
+                    string_value_info(0),
+                    bool_value_info(0),
+                ],
+                value_slots: vec![],
+            },
+        };
+        let borrowed = FunctionIR {
+            name: "return_borrowed".to_string(),
+            def: None,
+            params: vec![yaoxiang::frontend::core::sema::MonoType::Generic {
+                name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                    .expect("String is a valid bare type name"),
+                args: Vec::new(),
+            }],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Generic {
+                name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                    .expect("String is a valid bare type name"),
+                args: Vec::new(),
+            },
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        // 形参绑定是借用（不 retain）。
+                        Instruction::Load {
+                            dst: Operand::Local(0),
+                            src: Operand::Arg(0),
+                            span: Span::dummy(),
+                        },
+                        // 借用操作数作返回：Shared 口径下是复制（发射层 retain 后交出）。
+                        Instruction::Ret {
+                            value: Some(Operand::Local(0)),
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![LocalSlot::temp(
+                    yaoxiang::frontend::core::sema::MonoType::Generic {
+                        name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                            .expect("String is a valid bare type name"),
+                        args: Vec::new(),
+                    },
+                )],
+                values: vec![],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.entry_function = Some("copy_string".to_string());
+        module.functions.push(caller);
+        module.functions.push(borrowed);
+        module
+    }
+
+    #[test]
+    fn test_native_string_copy_and_borrowed_return_survive_release() {
+        // Arrange：合成 IR 钉住 R2/R3 的两条字符串分支（形态说明见 string_copy_module）。
+        let module = string_copy_module();
+
+        // Act
+        for (index, optimize) in [false, true].into_iter().enumerate() {
+            let (_dir, executable) = build_synthetic(&module, "string_copy", optimize);
+            let output = run_native_with_rc_trace(&executable);
+
+            // Assert
+            let stage = ["O0", "O2"][index];
+            assert!(
+                output.status.success(),
+                "synthetic string copy fixture failed ({stage}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                trace.alloc, 1,
+                "exactly one owned string is allocated ({stage})"
+            );
+            assert_eq!(
+                trace.free, 1,
+                "the string is released exactly once after every holder is dropped ({stage}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "no string may stay live after the program ends ({stage})"
+            );
+        }
     }
 
     #[test]

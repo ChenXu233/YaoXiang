@@ -196,8 +196,9 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
 // `__yx_rt_retain` / `__yx_rt_release` 对 null 空转：非捕获闭包的 envptr
 // 是 null，创建点与释放点不必分叉。release 把计数减到 0 时回收对象。
 //
-// **登记边界**：本运行时只分配闭包环境。字符串仍是静态字面量借用（永不
-// 释放）；owned 字符串在 ptr 之前复用同一个头（D5 后置）。
+// **登记边界**：本运行时分配两种托管对象——闭包环境与 owned 字符串——两者
+// 共用同一套头。字符串字面量也带同一套头（放在只读段里，计数为哨兵，永不
+// 释放），因此 `{ ptr, len }` 的读路径对「字面量 / owned」完全一致。
 //
 // **测试专用诊断**（`YX_RC_TRACE=1`）：分配/释放计数、释放后毒化载荷、
 // 重复释放与已释放对象上的 retain 检测；进程退出时往 stderr 打一行计数。
@@ -211,6 +212,11 @@ typedef struct {
 } YxObjectHeader;
 
 #define YX_OBJECT_KIND_ENV 1u
+#define YX_OBJECT_KIND_STRING 2u
+#define YX_OBJECT_KIND_LITERAL 3u
+// 字面量对象在只读段里：计数写成哨兵，retain/release 必须在**任何写之前**
+// 短路返回——往 .rodata 写字节是进程崩溃，不是可恢复错误。
+#define YX_RC_IMMORTAL UINT64_MAX
 #define YX_RC_POISON 0xDDu
 
 // 头占 4 个 u64：载荷因此保持 16 字节对齐（malloc 的对齐保证）。
@@ -297,8 +303,12 @@ static YxObjectHeader *yx_rc_header(void *object) {
 }
 
 // 取走一个引用：已持有对象的计数 +1。null 空转（非捕获闭包）。
+// 只读段里的字面量是 immortal：计数在哨兵值上，**不写**。
 void __yx_rt_retain(void *object) {
     if (object == NULL) {
+        return;
+    }
+    if (yx_rc_header(object)->refcount == YX_RC_IMMORTAL) {
         return;
     }
     if (yx_rc_trace() && !yx_rc_tracked(object)) {
@@ -308,11 +318,15 @@ void __yx_rt_retain(void *object) {
 }
 
 // 释放一个引用：计数归零时回收对象。null 空转。
+// immortal 判定必须在递减**之前**：字面量的头在只读段，写它就是崩溃。
 void __yx_rt_release(void *object) {
     if (object == NULL) {
         return;
     }
     YxObjectHeader *header = yx_rc_header(object);
+    if (header->refcount == YX_RC_IMMORTAL) {
+        return;
+    }
     if (yx_rc_trace() && !yx_rc_tracked(object)) {
         yx_rc_fatal("release of a released object (double release)", object);
     }
@@ -400,4 +414,55 @@ int64_t __yx_rt_str_cmp(
         return 0;
     }
     return lhs_len < rhs_len ? -1 : 1;
+}
+
+// ── owned 字符串（S3.2）──────────────────────────────────────────
+//
+// 与闭包环境共用同一套 32 字节头：载荷是 UTF-8 字节，值仍是 { ptr, len }，
+// 头在 ptr 之前。复制点由编译器发 `__yx_rt_retain`，释放点唯一来源是 IR 的
+// `Drop(Value)`（`__yx_rt_release`）；字面量带同一套头、计数为哨兵，两个
+// 入口对它们空转。
+//
+// **永远新分配**：即使一侧为空也不返回操作数指针——返回操作数指针会让释放
+// 结果把那个操作数的缓冲区一起 free 掉（use-after-free）。空串同样是独立对象。
+//
+// 长度按字节相加，不做编码校验（与 VM 的 `String + String` 一致：先拷左再
+// push 右，结果就是两段 UTF-8 字节的拼接）。分配失败与闭包环境同范式：写
+// stderr 并退出 1，不返回 null——null 会被两个入口的 null 空转吞掉，变成
+// 「看起来成功、内容为空」的静默错值。
+
+void *__yx_rt_str_concat(
+    const uint8_t *lhs,
+    uint64_t lhs_len,
+    const uint8_t *rhs,
+    uint64_t rhs_len
+) {
+    yx_rc_trace();
+    if (lhs_len > UINT64_MAX - rhs_len) {
+        fputs("error: string concatenation length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = lhs_len + rhs_len;
+    const uint64_t payload = length == 0 ? 1 : length;
+    YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
+    if (header == NULL) {
+        fputs("error: out of memory while concatenating strings\n", stderr);
+        exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_STRING;
+    header->size = length;
+    header->reserved = 0;
+    uint8_t *bytes = (uint8_t *)(header + 1);
+    if (lhs_len != 0) {
+        memcpy(bytes, lhs, (size_t)lhs_len);
+    }
+    if (rhs_len != 0) {
+        memcpy(bytes + lhs_len, rhs, (size_t)rhs_len);
+    }
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(bytes);
+    }
+    return bytes;
 }

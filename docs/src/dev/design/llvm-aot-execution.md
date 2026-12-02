@@ -10,7 +10,7 @@ description:
 x86-64 上，把一份真实的 YaoXiang 源程序编译成 ELF 可执行文件。在没有 LLVM 和 YaoXiang
 VM 的同类系统上运行它，既能算对结果，也能在出错时指出源码位置。生成一份 LLVM IR 文本不算完成。
 
-**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）、5.1（非捕获闭包）与 S6.2a（curry 生成的非空 env）已入库，发布验收未完成。**
+**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）、5.1（非捕获闭包）、S6.2a（curry 生成的非空 env）与 S3.2（`String` 动态所有权第一片）已入库，发布验收未完成。**
 [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md)
 已接受 LLVM 提前编译（AOT）的方向，并在附录 B 登记构建产物契约；[跟踪议题 #134](https://github.com/ChenXu233/YaoXiang/issues/134)
 是这项工作的入口。首批实现不占用 [RFC-039 施工表](../architecture/09-execution-wbs.md)
@@ -98,7 +98,24 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       `test_native_ret_of_borrowed_closure_argument_is_rejected`、
       `test_native_ret_of_borrowed_closure_local_is_rejected`、
       `test_native_ret_of_owning_closure_value_is_accepted`；账本条目 `curry-env-release`。
-      String 的动态所有权后置（D5）。
+
+- [x] **S3.2 `String` 动态所有权第一片**——`String + String`（真实拼接线是
+      `Instruction::Add`）发射运行时 `__yx_rt_str_concat`：每次拼接新分配带头对象。
+      字面量在只读段里带同一套 32 字节对象头、计数是 immortal 哨兵（`retain`/
+      `release` 在**任何写之前**短路，字面量永不释放）。拷贝点逐处 retain：
+      `Move`/`Load`/`Store`、`Phi` incoming、`LoadUpvalue`、`MakeClosure` 的字符串
+      环境字段；借用操作数作 `Ret` 是**复制**（RFC-009 的 Dup 表：`String` 是
+      `Arc<str>`，与闭包值的转移/拒绝口径不同）；`Drop(Value)` release。
+      `Drop(Local)`/`Drop(Global)` 与环境字段引用保持「只泄漏、不提前释放」
+      （S3.1 的 D3 边界延伸到 `String`）。判据
+      `test_native_string_concat_matches_vm`、
+      `test_native_string_concat_of_parameters_matches_vm`、
+      `test_native_string_concat_return_of_borrowed_parameter_matches_vm`、
+      `test_native_string_concat_is_freed_exactly_once`、
+      `test_native_string_concat_in_closure_env_is_not_freed`、
+      `test_native_string_concat_local_slot_is_leaked_not_released`、
+      `test_native_string_copy_and_borrowed_return_survive_release`；账本条目
+      `string-ownership`。
 
   **批次 4 前置（阻塞，2026-11-28 登记）**：
 
@@ -253,6 +270,13 @@ python scripts/dev/testsuite.py plan
   `test_native_string_compare_through_return_matches_vm`，合成 IR 的合并值判据
   `test_native_string_phi_merge_compares_by_content`；后端单元判据
   `test_native_string_equality_comparison_is_accepted`、`test_native_string_ordering_comparison_is_accepted`。
+- `String` 动态所有权（S3.2）：`String + String` 是**新建字符串**（VM 在
+  `exec_binary_op` 的 `(String, String)` 分支先拷左再 push 右），AOT 发射运行时
+  `__yx_rt_str_concat`；字面量与 owned 字符串都带对象头（见「String 布局」），
+  拷贝点 retain、`Drop(Value)` release。回收边界：值路径恰好释放一次；落具名槽、
+  模块级全局槽与闭包环境字段的引用**只泄漏、不提前释放**（与 S3.1 的 `Drop(Local)`
+  同一口径，判据 `test_native_string_concat_local_slot_is_leaked_not_released`、
+  `test_native_string_concat_in_closure_env_is_not_freed`）。
 - `Int` 位运算与受检移位（批次 4.2）：`And`/`Or`/`Xor` 接受两侧同为 `Int`，按二进制补码
   逐位处理，不做值范围检查；`Shl`/`Shr`/`Sar` 接受两侧同为 `Int`，位移量先截断成 `u32`
   （与 VM 的 `b as u32` 同口径），只有 `< 64` 才发射移位指令，越界进入带位置的运行时失败块
@@ -389,15 +413,14 @@ python scripts/dev/testsuite.py plan
   `test_native_script_unused_main_is_rejected`。`Script` 无 `main`
   仍可构建（`test_native_script_without_main_still_builds`），`Script` 显式调用 `main`
   与 Bin 项目入口不受影响（`test_native_project_bin_entry_function_is_called`）。
-- `String` 支持集之外的字符串操作：真实拼接线是 `Add`（lower 把字符串 `+` 降成
-  `Instruction::Add`，VM 在 `exec_binary_op` 的 `(String, String)` 分支拼接），AOT 按算术臂
-  「操作数必须同为 Int 或同为 Float」带 `source:line:column` 拒绝，不静默按字节拼接，判据
-  `test_native_string_concat_add_is_rejected_with_location`。`StringGetChar`（`s[i]`）有
-  生产者，同样带位置拒绝；`StringConcat`/`StringFromInt`/`StringFromFloat` 在当前生产端
-  没有生产者，落到通配拒绝臂——它们不是真实程序的可达形态，本文不以它们描述拒绝面。
-  全部 `std` 调用（`std.assert.assert` 除外）仍显式拒绝；混型比较（`String` 与 `Int` 等）
-  同样带位置拒绝。判据 `test_native_string_operation_outside_slice_is_rejected`、
-  `test_native_string_mixed_comparison_is_rejected_with_location`。
+- `String` 支持集之外的字符串操作：`StringGetChar`（`s[i]`）有生产者，带位置拒绝；
+  `StringConcat`/`StringFromInt`/`StringFromFloat` 在当前生产端没有生产者，落到通配
+  拒绝臂——它们不是真实程序的可达形态，本文不以它们描述拒绝面。拼接只接受
+  `String + String`：`-`/`*`/`/`/`%` 没有字符串语义，仍按数值臂带位置拒绝。混型比较
+  （`String` 与 `Int` 等）同样带位置拒绝。判据
+  `test_native_string_operation_outside_slice_is_rejected`、
+  `test_native_string_mixed_comparison_is_rejected_with_location`、
+  `test_native_string_subtract_is_rejected_with_location`。
 - 混型 Int×Float 算术（批次 4.5）：操作数必须同型。VM 在 typecheck 层把 `Int` 提升成
   `f64`（RFC-011b 的 widening），但 IR 不落显式 widening 指令，AOT 侧无法从 IR 判出提升点，
   因此 `Int + Float` 一类带位置拒绝，不猜一种语义（判据
@@ -507,12 +530,13 @@ python scripts/dev/testsuite.py plan
 | 10  | 非捕获闭包                   | 已收口         | `test_native_non_capturing_closure_matches_vm`                                                               | `{fnptr, envptr=null}` 值形状 + 隐藏 env 参数的闭包 ABI；作实参、嵌套调用、四种签名与 VM 同结果 |
 | 11  | curry 非空 env               | 已收口         | `test_native_curry_env_matches_vm`                                                                           | env 按值拷贝进堆环境 + 帧前段 `0..env.len()` 由 env 铺入 + `LoadUpvalue` 按同一布局取字段；`Int`/`Bool`/`Float`/`String` 四种字段、三层 curry 与两个实例互不串味、VM 与 O0/O2 同结果 |
 | 12  | curry 环境回收               | 已收口         | `test_native_curry_env_is_freed_when_closure_dies`、`test_native_curry_env_copy_keeps_environment_alive`、`test_native_curry_env_passed_as_argument_is_not_freed_by_callee` | 运行时对象头 + R1 创建收养 / R2 拷贝 retain / R3 返回转移 / R4 `Drop(Value)` 释放即取走；分配即 1、已覆盖形态恰好回收一次；`Drop(Local)` 只泄漏不提前释放（D3） |
+| 13  | `String` 动态所有权          | 已收口         | `test_native_string_concat_matches_vm`、`test_native_string_concat_of_parameters_matches_vm`、`test_native_string_concat_return_of_borrowed_parameter_matches_vm`、`test_native_string_concat_is_freed_exactly_once` | `String + String` 每次新分配；字面量在只读段带 immortal 哨兵头；拷贝点（含 `LoadUpvalue` 与环境字符串字段）retain、借用 `Ret` 是复制；值路径恰好释放一次，落槽/落全局/进环境字段只泄漏（S3.2 的 D3 边界） |
 
-这十二条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
+这十三条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
 
 可执行账本是机器可读的 `tests/aot-ledger.json`，由 `scripts/ci/check-aot-ledger.py`
 对账并接入 CI 的 LLVM 作业：账本的 target 是集成测试目标
-`native_aot`，十二条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
+`native_aot`，十三条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
 后端单元判据（顺序写与循环重复写合法、单支臂合并只有合成 IR 级证据等）不在账本 target 内，仍见「支持集」小节。
 
 **裁决（2026-11-26）**：
@@ -630,16 +654,29 @@ python scripts/dev/testsuite.py plan
 - `len` 是 UTF-8 字节数，不是码点数。
 - 字符串不以 NUL 结尾，内容可以包含 0 字节；运行时一律按显式长度处理，禁止 `strlen` / `strcmp` / `printf("%s")` 一类以 NUL 为界的调用。该契约的端到端判据是含内嵌 NUL 的常量输出（`test_native_embedded_nul_stdout_matches_vm`）：把 `__yx_rt_print_str` 的 `fwrite(ptr, 1, len)` 换成 `fputs(ptr)` 会让它变红。
 - 含 NUL 的可达形态既有源码里的**裸 NUL 字节**，也有 `\0` / `\u{0}` 两种**转义拼写**：前端 `decode_escape` 的 `0` 臂与 `u{...}` 码点解码都会把它解成真实的 NUL 字节并进入 IR（`string.len("a\u{0}b")` 在 VM 与 AOT 都是 3，输出 `61 00 62 0a`），三种写法的字节由同一条 `{ptr, len}` 物化路径承载，L4 按 IR 事实物化、不区分字面量在源码里怎么拼；判据 `test_native_embedded_nul_stdout_matches_vm` 与 `test_native_embedded_nul_comparison_matches_vm` 用裸字节写法钉该路径（VM 与 AOT 输出同为 `61 00 62 0a`）。
-- 批次 4.1 的字符串只有静态字面量一种来源：LLVM 全局常量，生命期等于进程，**永不释放**，语义是借用视图。
-- 字面量按**裸字节数组**物化（`[N x i8]`，`set_constant`），**不追加 NUL 终止符、不以 NUL 为界**：`{ptr, len}` 的 `len` 是真实字节数，含内嵌 NUL 的常量整段落盘。批次 4.6 修掉的正是 `build_global_string_ptr`（C 字符串通道）在第一个 NUL 处截断、而 `len` 仍按 `str::len()` 计数导致「长度与落盘字节不一致」的既有缺陷；判据 `test_native_embedded_nul_stdout_matches_vm`、`test_native_embedded_nul_comparison_matches_vm`（受控变异：把物化换回 C 字符串通道，两条判据都变红）。
-- 所有权是**编译期事实**：由 IR 的释放计划决定谁在哪个语句边界释放，L4 不重做所有权分析；值里不携带运行时所有权标记。
-- 未来的 owned 字符串在 `ptr` 之前放堆头（引用计数、种类、长度），值形状仍是 `{ ptr, len }`——新增分配不改变任何函数签名。
+- `String` 有两种来源：静态字面量（只读段里的全局常量，生命期等于进程）与 owned
+  字符串（`__yx_rt_str_concat` 的堆分配）。
+- **两种来源都带 32 字节对象头**（S3.2）：头紧贴在载荷之前，值形状仍是
+  `{ ptr, len }`，`retain`/`release` 的句柄恒为 `ptr`。字面量的头在只读段里、
+  计数是 immortal 哨兵 `UINT64_MAX`，两个入口在**任何写之前**短路返回——字面量
+  永不释放，也绝不写只读页。
+- 字面量按**裸字节数组**物化（不追加 NUL 终止符、不以 NUL 为界）：`{ptr, len}`
+  的 `len` 是真实字节数，含内嵌 NUL 的常量整段落盘。批次 4.6 修掉的正是
+  `build_global_string_ptr`（C 字符串通道）在第一个 NUL 处截断、而 `len` 仍按
+  `str::len()` 计数导致「长度与落盘字节不一致」的既有缺陷；判据
+  `test_native_embedded_nul_stdout_matches_vm`、
+  `test_native_embedded_nul_comparison_matches_vm`。
+- 所有权是**编译期事实**：由 IR 的释放计划决定谁在哪个语句边界释放，L4 不重做
+  所有权分析；值里不携带运行时所有权标记。
 - 用户可见的长度有两套口径，不得混用：`StringLength` 指令对 `String` 是字节数（对容器是元素数）；`std.string.len` 与内建 `len` 对 `String` 是码点数。选择由调用方按语义决定，ABI 层不统一。
 
-### 堆对象头与引用计数（S3.1）
+### 堆对象头与引用计数（S3.1 / S3.2）
 
 - 运行时分配的每个堆对象在载荷之前放一个 32 字节头：`refcount`、`kind`、`size` 与一个
-  保留槽。值形状不变——调用方拿到的是载荷指针，头在它前面；保留槽让载荷保持 16 字节对齐。
+  保留槽。值形状不变——调用方拿到的是载荷指针，头在它前面；保留槽让载荷保持 16 字节
+  对齐。`kind` 目前有闭包环境（1）、owned 字符串（2）与字面量（3）三种标签，只作诊断
+  标签；**immortal 的唯一判据是计数哨兵 `UINT64_MAX`**——`retain`/`release` 见到它就
+  在任何写之前返回（字面量的头在只读段里，写它就是崩溃）。
 - `__yx_rt_env_alloc` 返回 refcount = 1 的载荷指针（创建点收养）；`__yx_rt_retain` 取走
   一个引用；`__yx_rt_release` 释放一个引用并在计数归零时 free。两个入口对 null 空转
   （非捕获闭包的 `envptr` 是 null），创建点与释放点因此不必按「是否捕获」分叉。
@@ -648,17 +685,23 @@ python scripts/dev/testsuite.py plan
   - **R1 创建即持有**：`MakeClosure` 分配 env（refcount = 1），写入 dst 是收养，不再 retain。
   - **R2 拷贝即 retain**：`Move`/`Load`/`Store` 把带对象头的值写进新位置前 retain；参数
     绑定（`Local` 目标、`Arg` 来源）是借用，不增加持有者；`Phi` incoming 在边登记时
-    retain。读操作数本身不 retain。
+    retain。读操作数本身不 retain。S3.2 起 `String` 走同一套记账，并补上两个此前没有
+    的持有者：`LoadUpvalue` 读出的字符串（新值持有者）与 `MakeClosure` 的字符串环境
+    字段（环境对象持有者）——不补这两处，源值的 `Drop(Value)` 会让环境字段悬空。
   - **R3 返回即转移**：callee 的 `Ret` 把引用交给 caller，`Call`/`CallDyn` 的 dst 收养。
-    借用的操作数（`Arg`/`Local`）作 `Ret` 时带位置拒绝——交出去的是一个 callee 不拥有的引用。
+    借用操作数分两种口径：闭包值（转移语义）作 `Ret` 时带位置拒绝——交出去的是一个
+    callee 不拥有的引用；`String`（RFC-009 的 Dup 表：`Arc<str>`）作 `Ret` 是**复制**，
+    发射层先 retain 再交出，调用方收养的是它自己的一份引用。
   - **R4 释放即取走**：`Drop(Value)` release 该值持有的引用，并把值从发射层值表取走（IR
-    保证此后不再读；再次读会响亮失败）。`Drop(Local)` 是本片明确不纳入的形态，保持 no-op：
-    局部槽引用只泄漏、不提前释放。
+    保证此后不再读；再次读会响亮失败）。`Drop(Local)`/`Drop(Global)` 是本片明确不纳入的
+    形态，保持 no-op：局部槽与全局槽的引用只泄漏、不提前释放。
 - **测试诊断通道**：`YX_RC_TRACE=1` 时运行时在 stderr 打一行
   `yx-rc: alloc=<n> free=<n> live=<n>`，并对释放后的载荷毒化、对重复释放与已释放对象上的
   retain 报错退出；未置位时零输出。该通道只服务判据，不改变 stdout 与退出码，不是对外契约。
-- **覆盖边界**：本片只分配闭包环境。字符串仍是静态字面量借用；容器仍被拒绝；`Drop(Local)`、
-  dead def、phi-only、wrapped 与 `Ret` 锚定的保守缺口仍只泄漏、不提前释放。
+- **覆盖边界**：分配面覆盖闭包环境与 owned 字符串。容器仍被拒绝；`Drop(Local)`、
+  `Drop(Global)`、闭包环境里的字符串字段、dead def、phi-only、wrapped 与 `Ret` 锚定的
+  保守缺口仍只泄漏、不提前释放。字符串回收的声明因此是「值路径上恰好释放一次，其余
+  绝不提前释放」——不是「所有字符串都会回收」。
 
 ### 闭包值（批次 5.1 阶段一 / S6.2a 捕获）
 
@@ -713,6 +756,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_print_bool`    | `void(i64, i64)`          | `true`/`false` 输出；第二参数非 0 时追加 `\n`      |
 | `__yx_rt_print_str`     | `void(i8*, i64, i64)`     | 按显式长度输出原始 UTF-8 字节；第三参数非 0 时追加 `\n` |
 | `__yx_rt_str_len_codepoints` | `i64(i8*, i64)`      | 码点数（`std.string.len` 的口径）                  |
+| `__yx_rt_str_concat`   | `ptr(i8*, i64, i8*, i64)` | owned 字符串拼接：新分配带头对象，返回载荷指针；**永远新分配**（空操作数也不复用操作数指针，否则释放结果会把操作数的缓冲区一起 free 掉）；分配失败写 stderr 并退出 1 |
 | `__yx_rt_env_alloc`    | `ptr(i64)`               | 带头分配，返回 refcount = 1 的载荷指针；失败写 stderr 并退出 1 |
 | `__yx_rt_retain`       | `void(ptr)`             | 取走一个引用（对象头 refcount +1）；null 空转      |
 | `__yx_rt_release`      | `void(ptr)`             | 释放一个引用（计数归零时 free）；null 空转         |
@@ -720,7 +764,12 @@ python scripts/dev/testsuite.py plan
 - `String` 的六个比较算子都落到这两个入口：`Eq`/`Ne` 用 `__yx_rt_str_eq` 的结果与 0 比较，
   `Lt`/`Le`/`Gt`/`Ge` 用 `__yx_rt_str_cmp` 的结果与 0 比较。
 - 语义是**内容**比较：比较只读 `{ptr, len}` 指向的字节，不看地址。
-- 静态字面量落在可合并的 `.rodata.str1.1` 段（`SHF_MERGE | SHF_STRINGS`），由**链接器**把内容相同的字面量合并成同一地址：O0 的对象文件里仍是各自独立的一份（`yx.string.N` 各占不同偏移），O2 的 IR 优化会先折叠掉一部分，两种优化级最终都只剩一个地址。因此「内容相等而指针不等」在批次 4.1 没有可观察用例；拥有所有权的字符串切片才会产生两个内容相同、地址不同的值，届时该性质由用例直接观察。
+- 指针身份在语言层**不可观察**：S3.2 起字面量各自是带 32 字节对象头的只读全局
+  （头必须紧贴载荷，因此不再是可合并的 `.rodata.str1.1` 字符串常量），owned 字符串
+  更是每次拼接各自分配——两个内容相同的 `String` 可以有两个地址。判等与顺序一律走
+  运行时按内容比较的入口（`__yx_rt_str_eq`/`__yx_rt_str_cmp`），判据
+  `test_native_string_equality_matches_vm` 与
+  `test_native_string_phi_merge_compares_by_content`。
 - `Int` 与 `Bool` 的比较仍由 LLVM `icmp` 直接发射，不经过运行时；`Float` 比较用 `fcmp`，
   `Ne` 取无序 `UNE`，其余取 ordered 谓词，以便 `NaN` 与任何值（含自身）比较都「不等于」、
   四种序比较全假——与 VM 的 Rust `f64` 比较逐项一致。
@@ -744,7 +793,7 @@ python scripts/dev/testsuite.py plan
 - **闭包**：`{ fnptr, envptr }` 与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。环境释放由 S3.1 落地；`spawn` 捕获的环境布局仍未落定（属 S9，当前 `Spawn` 指令本身被拒绝）。
 - **FFI**：独立的 C ABI 转换层，按目标 ABI 编组；不把 Rust 枚举或闭包布局当 C 布局。当前 VM 的 C 机制只实现 `() -> i32` 且库需预加载，真实签名在 VM 侧没有等价 oracle。
 - **并作**：先顺序执行——空闭包列表的 `Spawn` 是退化指令（与 VM 的 Embedded 模式同语义），目标是消费 `ExecutionPlan` 的单线程执行器；线程调度器单独裁决。
-- **所有权与释放**：闭包环境的引用计数回收已由 S3.1 落地（见「堆对象头与引用计数」）；owned 字符串的释放方与释放点、`Drop(Local)` 的槽位语义、容器与 `spawn` 捕获环境的释放仍未落定。字符串在这些事实补齐之前保持「静态字面量永不释放」的借用视图，AOT 不为它声明资源已按约定释放。
+- **所有权与释放**：闭包环境（S3.1）与 owned 字符串（S3.2）的引用计数回收已落地（见「堆对象头与引用计数」）；`Drop(Local)` 的槽位语义、容器与 `spawn` 捕获环境的释放仍未落定。字符串的回收声明限定在值路径（落具名槽 / 全局槽 / 闭包环境字段的引用只泄漏、不提前释放），AOT 不为这些形态声明资源已按约定释放。
 
 ### 与其它文档的关系
 

@@ -66,13 +66,36 @@ impl ScalarType {
         }
     }
 }
-/// 本片带堆对象头的值类型：S3.1 只有闭包环境参与引用计数（`String` 仍是
-/// 静态字面量借用，D5 后置；容器不在支持集内）。
+/// 带对象头的值的所有权口径（S3.2 起两轴）：是否参与引用计数，以及**借用
+/// 操作数被返回**时是复制还是拒绝。
 ///
 /// 这条判定是「拷贝是否 retain / Drop 是否 release / 借用 Ret 是否拒绝」的
 /// 唯一类型口径，分析层与发射层共用，不在两处各写一份。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OwnedValueRule {
+    /// 无堆资源：拷贝与返回都是值复制，不记账。
+    None,
+    /// 引用计数 + **复制语义**（RFC-009 的 Dup 表：String 是 Arc<str>，clone 即
+    /// 计数 +1）。借用操作数作 Ret 是复制：发射层先 retain 再交出。
+    Shared,
+    /// 引用计数 + **转移语义**（闭包值，S3.1 边界的既有口径）。借用操作数作
+    /// Ret 拒绝——交出去的是 callee 不拥有的引用（R3）。
+    TransferOnly,
+}
+
+pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
+    match ty {
+        ScalarType::String => OwnedValueRule::Shared,
+        ScalarType::Closure => OwnedValueRule::TransferOnly,
+        _ => OwnedValueRule::None,
+    }
+}
+
+/// 该值是否带对象头（拷贝要 retain、Drop(Value) 要 release）。
+///
+/// 由 `owned_value_rule` 派生，不另写一份类型名单。
 pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
-    matches!(ty, ScalarType::Closure)
+    owned_value_rule(ty) != OwnedValueRule::None
 }
 
 /// 单个 `std` 内建在 L4 侧的原型：每个参数位置允许的标量集合 + 返回标量类型。
@@ -959,15 +982,33 @@ fn analyze_stream(
                 let ty = read(src, &result)?;
                 write(dst, ty, &mut result, globals)?;
             }
-            Instruction::Add { dst, lhs, rhs, .. }
-            | Instruction::Sub { dst, lhs, rhs, .. }
+            Instruction::Add { dst, lhs, rhs, .. } => {
+                // `+` 有三条同型语义：Int 受检整数、Float IEEE 浮点、String 拼接。
+                // String×String 是**新建字符串**（VM 的 `exec_binary_op` 的
+                // `(String, String)` 分支先拷左再 push 右），发射层走运行时
+                // `__yx_rt_str_concat`；不是原地追加，也不是指针复用。
+                let left = read(lhs, &result)?;
+                let right = read(rhs, &result)?;
+                let ty = match (left, right) {
+                    (ScalarType::Int, ScalarType::Int) => ScalarType::Int,
+                    (ScalarType::Float, ScalarType::Float) => ScalarType::Float,
+                    (ScalarType::String, ScalarType::String) => ScalarType::String,
+                    _ => {
+                        return Err(unsupported(format!(
+                            "arithmetic requires two Int, two Float or two String operands, got {left:?} and {right:?}; mixed Int/Float carries no widening instruction in IR"
+                        )));
+                    }
+                };
+                write(dst, ty, &mut result, globals)?;
+            }
+            Instruction::Sub { dst, lhs, rhs, .. }
             | Instruction::Mul { dst, lhs, rhs, .. }
             | Instruction::Div { dst, lhs, rhs, .. }
             | Instruction::Mod { dst, lhs, rhs, .. } => {
-                // 同一对操作数必须同型：Int×Int 走受检整数路径，Float×Float 走
-                // IEEE 浮点路径（`%` 是 floor 取模，与 VM 同语义）。混型不猜——
+                // 减法/乘法/除法/取模只有数值语义：同一对操作数必须同为 Int 或
+                // 同为 Float（`%` 是 floor 取模，与 VM 同语义）。混型不猜——
                 // typecheck 层把 Int 提升成 f64 但不落显式 widening 指令，AOT
-                // 侧不能从 IR 判出提升点，因此带位置拒绝。
+                // 侧不能从 IR 判出提升点，因此带位置拒绝。String 不在此列。
                 let left = read(lhs, &result)?;
                 let right = read(rhs, &result)?;
                 let ty = match (left, right) {
@@ -975,7 +1016,7 @@ fn analyze_stream(
                     (ScalarType::Float, ScalarType::Float) => ScalarType::Float,
                     _ => {
                         return Err(unsupported(format!(
-                            "arithmetic requires two Int or two Float operands, got {left:?} and {right:?}; mixed Int/Float carries no widening instruction in IR"
+                            "arithmetic requires two Int or two Float operands, got {left:?} and {right:?}; mixed numeric operands carry no widening instruction in IR"
                         )));
                     }
                 };
@@ -1140,13 +1181,17 @@ fn analyze_stream(
                             "return type {actual:?} does not match {return_type:?}"
                         )));
                     }
-                    // R3：返回是转移——只有拥有引用的 SSA 值能交出引用。借用的
-                    // `Arg`/`Local` 交出去会让调用方收养一个 callee 不拥有的引用，
-                    // 随后 caller 的 Drop 就会提前释放（D 类）。本片对带对象头的
-                    // 类型（Closure）带位置拒绝；标量借用（如 `Ret %0` 的 Int）
-                    // 不在所有权面内，保持既有语义。
-                    if owns_heap_object(actual)
-                        && matches!(value, Operand::Arg(_) | Operand::Local(_))
+                    // R3：带对象头的值分两种口径（见 `OwnedValueRule`）：
+                    //
+                    // - Shared（String，RFC-009 Dup）：借用操作数作返回是**复制**，
+                    //   发射层先 retain 再交出——调用方收养的是它自己的那份引用；
+                    // - TransferOnly（闭包值）：借用操作数交出去会让调用方收养一个
+                    //   callee 不拥有的引用，随后 caller 的 Drop 提前释放（D 类），
+                    //   带位置拒绝。
+                    //
+                    // 标量借用（如 `Ret %0` 的 Int）不在所有权面内，保持既有语义。
+                    if owned_value_rule(actual) == OwnedValueRule::TransferOnly
+                        && !matches!(value, Operand::Value(_))
                     {
                         return Err(unsupported(format!(
                             "returning the borrowed operand {value:?} of type {actual:?} would transfer a reference the callee does not own; only an owning SSA value can be returned (R3)"
