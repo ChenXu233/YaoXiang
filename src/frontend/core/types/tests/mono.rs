@@ -1120,14 +1120,18 @@ fn test_generic_instance_is_constraint_matches_constraint_fields() {
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // `render_type_names` 用名义遍历收集「同一条诊断里同名不同身份」的集合：集合成员
-// 只应取决于身份。若名义遍历经 `type_children` 走进结构体实参（S3 一度如此），
-// 内层同名类型就会把外层逼成限定名，判定随实例化实参变化。
+// 只应取决于**渲染到的身份**。构造上必须用**同裸名、不同身份**的两个类型——
+// `top = b.B` 与 `outer = a.A(c.B)`（c ≠ b）：
+// - 名义遍历**不**进结构体实参 ⇒ 集合 = {b.B, a.A}，裸名 `B` 只出现一次 ⇒ `top` 渲染裸名 `B`；
+// - 若退回经 `type_children` 遍历实参 ⇒ 集合 = {b.B, a.A, c.B}，`B` 对应两个身份 ⇒
+//   `top` 被限定成 `b.B`（`rendered[0]` 变 `"b.B"`，本用例断言随即变红）。
+// 也就是说这条断言对「遍历 args / 不遍历」两种实现给出不同结果，是真判据而不是同义反复。
 
 #[test]
 fn test_render_type_names_conflict_set_ignores_struct_args() {
     use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
 
-    // Arrange — 两个名义结构体：`a = b.B`，`b = a.A(b.B)`（把 b.B 藏在 b.A 的实参里）
+    // Arrange — 同裸名 B 的两个**不同身份**：b.B（顶层）与 c.B（藏在 a.A 的实参里）
     let empty = || {
         std::sync::Arc::new(StructBody::new(
             Vec::new(),
@@ -1136,32 +1140,38 @@ fn test_render_type_names_conflict_set_ignores_struct_args() {
             Vec::new(),
         ))
     };
-    let inner_b = StructType::new(
+    let b_in_b = StructType::new(
         Nominal::item("b", "B").expect("合法模块名"),
+        Vec::new(),
+        empty(),
+        Shape::Nominal,
+    );
+    let b_in_c = StructType::new(
+        Nominal::item("c", "B").expect("合法模块名"),
         Vec::new(),
         empty(),
         Shape::Nominal,
     );
     let outer_a = StructType::new(
         Nominal::item("a", "A").expect("合法模块名"),
-        vec![MonoType::Struct(inner_b.clone())],
+        vec![MonoType::Struct(b_in_c)],
         empty(),
         Shape::Nominal,
     );
-    let bare_b = MonoType::Struct(inner_b);
+    let top = MonoType::Struct(b_in_b);
     let outer = MonoType::Struct(outer_a);
 
     // Act
-    let rendered = crate::frontend::core::types::mono::render_type_names(&[&bare_b, &outer]);
+    let rendered = crate::frontend::core::types::mono::render_type_names(&[&top, &outer]);
 
-    // Assert ①：`B` 只有一种身份 ⇒ 保持裸名（实参里的同名不再制造冲突）
+    // Assert ①：顶层 `B` 仍裸名 —— 实参里的 c.B 不得计入冲突集
     assert_eq!(
         rendered[0], "B",
-        "同名冲突集不得受结构体实参影响：实参里的 b.B 与顶层的 b.B 是同一个身份，不该逼出限定名"
+        "名义遍历不得走进结构体实参：c.B 与 b.B 同名不同身份，一并收集会把顶层逼成 b.B"
     );
     // Assert ②：外层仍按自己的身份渲染
     assert_eq!(rendered[1], "A", "外层身份渲染不受影响");
-    // Assert ③：结构遍历仍然进 args（两份契约的差别就在这一条）
+    // Assert ③：结构遍历仍进 args（两份契约的差别就在这一条）
     assert_eq!(
         outer.type_children().len(),
         1,

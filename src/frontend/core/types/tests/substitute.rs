@@ -191,20 +191,19 @@ fn test_resolve_nominal_identities_keeps_existing_identity() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// rewrite_struct_fields：定义体路径的现状契约（WBS 4.9.11 字段重写收敛）
+// rewrite_struct_fields：Synthetic 内联记录的重写臂（WBS 4.9.11 字段重写收敛）
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// `rewrite_struct_fields` 在表示层改造之前**不是**「只被实例调用」：注册表 / 作用域里的
-// 定义体会经 6 条路径进入（call/method.rs:48、call/method.rs:58-59、
-// dispatch.rs:548-549、existential.rs:96-97、call/mod.rs:1860-1862、
-// environment.rs:869）。本用例钉住**今天的契约**：定义体形态进来时 f 逐字段作用、
-// name/methods/interfaces 原样；表示层那一笔先把这 6 条路径改走 body+args 装配，再同笔
-// 把该臂改成 no-op + 断言——届时本用例改为「定义体不得进入」的负向判据，是显式的、
-// 同笔的测试改写，而不是运行期误炸。
+// 本用例只覆盖 **`Shape::Synthetic`**（就地合成的内联记录：匿名记录、`NamedStruct` 注解
+// 物化）——这一臂今天确实逐字段重建，`f` 逐字段作用其上。
+//
+// **定义体臂不再由本用例覆盖**：`Shape::Nominal` 且 `args` 为空时它是 no-op + 恒等断言，
+// 判据在 `test_rewrite_struct_fields_preserves_shape_params_args` 的 Assert ②
+// （字段不被改写 + `Arc::ptr_eq` 复用同一份 body）。
 
 #[test]
-fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
-    // Arrange — 定义体形态：flat 名 + 字段是未替换的 TypeRef（注册表里登记的就是这样）
+fn test_rewrite_struct_fields_rebuilds_synthetic_record() {
+    // Arrange — Synthetic 内联记录：字段是未解析的 TypeRef（注解物化 / 匿名记录就是这样）
     let def_body = crate::frontend::core::types::StructType::new(
         Nominal::flat("P").expect("合法裸名"),
         Vec::new(),
@@ -234,11 +233,11 @@ fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
         },
     );
 
-    // Assert ①：字段被 f 改写（定义体今天确实被重写，不是 no-op）
+    // Assert ①：字段被 f 改写（Synthetic 臂是重建，不是 no-op）
     assert_eq!(
         out.instantiated_fields()[0].ty,
         MonoType::Int(64),
-        "定义体形态的字段必须被 f 改写：表示层改造之前这是现状契约，改成 no-op 即行为变更"
+        "Synthetic 内联记录必须重建字段表：f 要逐字段作用其上"
     );
     // Assert ②：name/methods/interfaces 原样（与旧手写臂同口径）
     assert_eq!(

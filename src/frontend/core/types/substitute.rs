@@ -148,24 +148,33 @@ pub fn ctor_head_map(
 /// 禁令三 A（同一行为 ≥2 处复制）。全仓 `..field_info.clone()` 的手写重写形态
 /// 只剩本函数自身。
 ///
-/// **定义体路径的全仓普查**：本函数**不是**「只被实例调用」的——
-/// 有 6 条路径把注册表 / 作用域里的**定义体**直接送进来，且 `f` 会逐字段作用其上：
-/// `inference/expressions/call/method.rs:48`（`scope.get_var(..).body`）、
-/// `…/call/method.rs:58-59`、`…/expressions/dispatch.rs:548-549`、
-/// `…/inference/existential.rs:96-97`、`…/expressions/call/mod.rs:1860-1862`
-/// （以上均 `type_defs/type_def(..).body` → `solver.resolve_type` → `expand_type`），
-/// 以及 `sema/environment.rs` 的 `instantiate_generic_type`（`def.poly.body`）。
-///
 /// **按 shape 的三分派（现行实现）**：
 /// - `Nominal` 且 `args` 非空（已实例化）⇒ 只按 `f` 重写 `args`，`body` 用
 ///   `Arc::clone` 复用（定义体是共享不可变的，逐字段重建等于又抄一份字段表）；
-/// - `Synthetic`（就地合成的记录）⇒ 重建字段表，`shape`/`params`/`args` 原样保留；
-/// - `Nominal` 且 `args` 为空（定义体）⇒ 与 `Synthetic` 同一条重建臂，即
-///   **`f` 仍逐字段作用在定义体上**（那 6 条路径的现状），本笔**不加断言**。
+/// - `Nominal` 且 `args` 为空（**定义体**）⇒ **no-op**：原样返回（`Arc` 共享不变），
+///   外加一条 `debug_assert`——`f` 在该义体字段上必须**恒等**。定义体是声明期装配好的
+///   （字段已具体），任何会改动字段的 `f` 都说明装配漏了解析；
+/// - `Synthetic`（就地合成的内联记录，如匿名记录 / `NamedStruct` 注解物化）⇒ 重建字段表，
+///   `shape`/`params`/`args` 原样保留。
 ///
-/// 收紧顺序（已定）：先把那 6 条路径改走 body+args 装配（不再把定义体送进本函数），
-/// **同一笔**才把定义体臂改成 no-op + `debug_assert`。顺序反了会在 6 条常见路径上误炸：
-/// 它们的 `f` 都是 `expand_type` / `replace_type_params`，今天确实逐字段作用在定义体上。
+/// **偏离「定义体不得进入本函数」的原因（实测，不是取舍）**：定义体是**值级**类型——
+/// 任何 `resolve_type` / `expand_type` 作用在**持有该 Struct 的值**上都会走到这里，
+/// 而不只是显式直传的那几个入口。按字面写 `debug_assert!(false, "定义体不得进入")` 后，
+/// 一次 `run fast` 在 `backends::interpreter`、`driver::tests` 等 **10+ 条用例**上 panic
+/// （`…/call/method.rs` 的 `scope.get_var(..).body` 路径就是其中之一）。因此守卫口径改成
+/// 「`f` 在定义体字段上恒等」：它同样能抓住「定义体含未解析干净的字段」，但不会误炸。
+///
+/// **定义体入口的账（当前）**：**4 处显式改直读**（不再把定义体送进本函数）——
+/// `…/call/method.rs` 的 `type_defs` 字段名查询、`…/expressions/dispatch.rs` 的字段量词/
+/// witness 查询、`…/inference/existential.rs` 的变量体取用、`…/expressions/call/mod.rs`
+/// 的接口形参前 TypeRef→定义体替换；**1 处值级保留**——`…/call/method.rs` 的
+/// `scope.get_var(..).body`（经 `resolve_type`，值级必然经过，no-op + 恒等断言兜底）；
+/// **1 处由 S4 分流**——`sema/environment.rs::instantiate_generic_type`（带形参表的
+/// Struct 走 `instantiate_struct`，不落本函数）。
+///
+/// **恒等断言的两个前提**：(1) 只在 debug 构建生效（release 下整条 no-op，零成本）；
+/// (2) 它**会实际调用 `f`**（`expand_type_mut` 的 find 路径压缩等实现是有状态的
+/// `FnMut`）——所以各 `f` 必须是纯 / 幂等的，且**不得依赖本断言产生的额外调用**。
 pub fn rewrite_struct_fields<F>(
     s: &StructType,
     f: &mut F,
