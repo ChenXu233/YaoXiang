@@ -9,9 +9,21 @@
 //! - 3.5.2 显式类型实参：`Holder(Box, Int)(Box(1))` 与 `probe(Box, Int)(7)`
 //!
 //! 本节此前只有文档注释、**零个用例**（等于没有覆盖）：`(T: Type) -> Type` 的头部重绑
-//! 是哪一行实现的、去掉会不会红，都无从核。现在按「结构层判据」补齐——头部重绑的
-//! 唯一实现在 `types::substitute::ctor_head_map` + `substitute_ctor_heads`，
-//! 由 `apply_params` 的第 4 步调用；用例直接钉住这三位一体。
+//! 是哪一行实现的、去掉会不会红，都无从核。现在按「结构层判据」补齐。
+//!
+//! **头部重绑的真实覆盖面（以 `git grep substitute_ctor_heads` 为准，不是「唯一一处」）**：
+//! 规则实现是 `types::substitute::ctor_head_map`（形参名 × 实参 → 名字表，唯一的
+//! 「形参有序表」形态）+ `substitute_ctor_heads`（应用）；生产调用点共 **5 处**：
+//! 1. `types/mono.rs::apply_params` 第 4 步——本文件前两条用例的直击目标；
+//! 2. `sema/environment.rs::replace_type_params`——函数体 / 非 Struct 体的头部重绑；
+//! 3. `sema/inference/expressions/mod.rs::substitute_type_params_with_vars`——输入是**绑定表**
+//!    （不是形参有序表），自己 `ctor_head_name` 逐个生成，形态不同；
+//! 4. `sema/inference/expressions/call/mod.rs` 的 `ctor_heads`——除改名还要按
+//!    `is_ctor_reference` 分配类型变量槽，形态不同；
+//! 5. `middle/passes/mono` 的 IR 侧特化——S2b 修复轮已收敛到 `ctor_head_map`。
+//!
+//! 「唯一实现」只对**规则**成立（`ctor_head_map`），不对**调用点**成立：`types/tests/` 里
+//! **没有** `substitute_ctor_heads` 的直测，本文件是本仓库唯一直接钉住第 4 步的用例。
 
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::mono::{
@@ -129,29 +141,52 @@ fn test_ctor_head_map_binds_only_bare_ctor_names() {
 }
 
 #[test]
-fn test_apply_params_const_slot_binds_like_type_slot() {
-    // Arrange — const 槽与 type 槽同列同序：`Wrap: (N: Int) -> Type = { v: N }`
-    // 只是表示层事实（N 出现在字段类型里属于构造性写法，用于钉住「两段同法绑定」）
+fn test_apply_params_mixed_type_and_const_segments_bind_by_position() {
+    // Arrange — 形参表 = [Type T, Const N]（type 段在前、const 段在后），
+    // 两个字段分别引用 T 与 N；实参 = [Int(64), Int(32)]（同序）。
+    // 段界由 params 决定（与 `environment.rs` 的 `type_args ++ const_args` 同源），
+    // 因此这条用例既能证「两段同法绑定」，也能证「段序不许接反」。
     let body = StructBody::new(
-        vec![ParamSlot::Const("N".to_string())],
-        vec![StructFieldInfo {
-            name: "v".to_string(),
-            ty: MonoType::TypeRef(Nominal::flat("N").expect("合法裸名")),
-            quantity: None,
-            is_mut: false,
-            has_default: false,
-        }],
+        vec![
+            ParamSlot::Type("T".to_string()),
+            ParamSlot::Const("N".to_string()),
+        ],
+        vec![
+            StructFieldInfo {
+                name: "t_field".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+            StructFieldInfo {
+                name: "n_field".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("N").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+        ],
         HashMap::new(),
         vec![],
     );
 
     // Act
-    let fields = crate::frontend::core::types::mono::apply_params(&body, &[MonoType::Int(32)]);
+    let fields = crate::frontend::core::types::mono::apply_params(
+        &body,
+        &[MonoType::Int(64), MonoType::Int(32)],
+    );
 
-    // Assert — const 槽同样进绑定表（不另设分支），按名替换生效
+    // Assert ①：type 段拿到第 1 个实参（Int(64)）
     assert_eq!(
         fields[0].ty,
+        MonoType::Int(64),
+        "type 段必须绑第 1 个实参：段序接反（先绑 const 段）会让 T 拿到 Int(32)"
+    );
+    // Assert ②：const 段拿到第 2 个实参（Int(32)）——两段同法绑定、不另设分支
+    assert_eq!(
+        fields[1].ty,
         MonoType::Int(32),
-        "const 槽与 type 槽同法绑定：分两套口径会让段界漂移"
+        "const 段必须绑第 2 个实参：分两套口径或段序接反都会让 N 拿错值"
     );
 }
