@@ -105,8 +105,17 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
 
 /// 构造器变量在**应用头部**的重绑表：类型形参名 → 实参的构造器名。
 ///
-/// 全仓唯一实现（此前内联在 `sema/environment.rs::replace_type_params`）：
-/// 头部改名只有一处判据，`apply_params` 的第 4 步与 `replace_type_params` 共用。
+/// 全仓唯一实现：头部改名只有一处判据，`apply_params` 第 4 步、`replace_type_params`、
+/// 以及 `middle/passes/mono` 的 IR 侧特化共用它。
+///
+/// **输入是「形参名表 × 实参表」**（按位对应）。仓库里另有两处**形态不同**的头部改名，
+/// 不是本函数的漏收，列在这里以免下次又被当成重复实现：
+/// - `sema/inference/expressions/mod.rs::substitute_type_params_with_vars`：输入是
+///   **绑定表**（`HashMap<参数名, 已绑定类型>`，由推断产出），没有「形参名有序表」这一维；
+///   它按绑定值逐个 `ctor_head_name` 生成同形状的表，语义不同（顺序无关、只对已绑定项生效）。
+/// - `sema/inference/expressions/call/mod.rs` 的 `ctor_heads`：除名字映射外还要用
+///   `is_ctor_reference` 判定「该实参占不占类型变量槽」并推进 `slot_cursor`（跳槽），
+///   是「槽位分配 + 头部改名」两件事，收敛进来会把槽位分配拖进本函数。
 pub fn ctor_head_map(
     type_param_names: &[String],
     args: &[MonoType],

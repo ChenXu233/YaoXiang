@@ -1847,15 +1847,15 @@ impl StructType {
     }
 }
 
-/// 按定义体与实参装配一次出现（D64 的 apply_params）。
+/// 按定义体与实参装配一次出现（D64 的 `apply_params`）。
 ///
-/// 四步同序（本笔只落 1–3；**第 4 步尚未搬移**）：
-/// 1. 定义体（params 非空、args 空）⇒ **恒等臂**，原样返回 fields（未实例化的声明）；
-/// 2. type 段：params 的 Type 槽按位绑定到对应实参，再按名替换字段类型里的 `TypeRef`；
-/// 3. const 段：Const 槽**同样**进绑定表并参与按名替换（不另设分支）——const 实参通常不出现在字段类型里，
-///    故字符面上多为恒等；但它与 type 段同列同序，segment 边界由 params 决定，替换口径必须一致。
-/// 4. **ctor-head 重绑**：仍留在 `sema/environment.rs` 的 `instantiate_generic_type`（约 943–962 行），
-///    由 S2b 下沉到类型层并与本函数同序调用；在此之前本函数**不包含**这一步。
+/// **四步全部在本函数内**（第 4 步 ctor-head 已落地），顺序即实现顺序：
+/// 1. 定义体（`params` 非空、`args` 空）⇒ **恒等臂**，原样返回 fields（未实例化的声明）；
+/// 2. type 段：`params` 的 `Type` 槽按位绑定到对应实参，再按名替换字段类型里的 `TypeRef`；
+/// 3. const 段：`Const` 槽**同样**进绑定表并参与按名替换（不另设分支）——const 实参通常不出现在
+///    字段类型里，故字符面上多为恒等；但它与 type 段同列同序，段界由 `params` 决定，替换口径必须一致；
+/// 4. **ctor-head 重绑**：`F(A)` 的 F 按 `ctor_head_map` 换成实参的构造器名（`Vec`/`Box`）。
+///    判据全部在类型层：`ctor_head_map` + `substitute_ctor_heads`，本函数只负责按序调用。
 pub fn apply_params(
     body: &StructBody,
     args: &[MonoType],
