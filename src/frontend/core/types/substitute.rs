@@ -346,16 +346,27 @@ pub fn resolve_nominal_identities(
         MonoType::Struct(s) => {
             let rewritten =
                 rewrite_struct_fields(s, &mut |t| resolve_nominal_identities(t, resolve));
-            MonoType::Struct(StructType::new(
-                resolve_face(&rewritten.identity),
-                rewritten.args.clone(),
+            // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
+            let resolved_interfaces: Vec<Nominal> =
+                rewritten.interfaces().iter().map(resolve_face).collect();
+            // **共享不被顺手打断**：只有当接口表真的变了（或字段表被改写需要新 body）才重建；
+            // 否则 `Arc::clone` 复用同一份定义体——身份/实参的改写不构成重建 body 的理由。
+            let body = if resolved_interfaces == *rewritten.interfaces()
+                && Arc::ptr_eq(&rewritten.body, &s.body)
+            {
+                Arc::clone(&s.body)
+            } else {
                 Arc::new(crate::frontend::core::types::mono::StructBody::new(
                     rewritten.body.params.clone(),
                     rewritten.body.fields.clone(),
                     rewritten.body.methods.clone(),
-                    // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
-                    rewritten.interfaces().iter().map(resolve_face).collect(),
-                )),
+                    resolved_interfaces,
+                ))
+            };
+            MonoType::Struct(StructType::new(
+                resolve_face(&rewritten.identity),
+                rewritten.args.clone(),
+                body,
                 rewritten.shape,
             ))
         }

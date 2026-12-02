@@ -519,3 +519,69 @@ fn test_shared_body_is_not_mutated_in_place() {
     );
     assert_eq!(inst.interfaces().len(), 1, "分叉后实例自己的接口表可见");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 生产实例化路径共享 `def.poly.body`（S4 装配单例的钉子）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 声明期把形参表装进**一份** body，generic_def 与 types/vars 共用它；实例化走
+// `instantiate_struct`（`Arc::clone`）⇒ 实例、def、登记槽三者同一份定义体。
+// 这条用例直接调 `instantiate_generic_type`（生产入口），断言 `Arc::ptr_eq`。
+
+#[test]
+fn test_instantiate_generic_type_shares_def_body() {
+    use crate::frontend::core::sema::environment::{GenericTypeDef, TypeEnvironment};
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+    use crate::frontend::core::types::PolyType;
+
+    // Arrange — 声明期装配：`Pair: (T: Type) -> Type = { x: T }`，body 带形参表
+    let body = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        vec![],
+    ));
+    let decl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::clone(&body),
+        Shape::Nominal,
+    );
+    let def = GenericTypeDef {
+        poly: PolyType {
+            type_binders: vec![crate::frontend::core::types::TypeVar::new(0)],
+            const_binders: Vec::new(),
+            body: MonoType::Struct(decl.clone()),
+        },
+        type_param_names: vec!["T".to_string()],
+    };
+
+    // Act — 走生产实例化入口
+    let inst = TypeEnvironment::instantiate_generic_type(&def, &[MonoType::Int(64)])
+        .expect("Pair(Int) 必须能实例化");
+
+    // Assert — 实例与 def 共用同一份定义体；字段按 args 现算
+    match &inst.ty {
+        MonoType::Struct(s) => {
+            assert!(
+                std::sync::Arc::ptr_eq(&s.body, &body),
+                "实例必须共享 def.poly.body 那一份定义体（S4 装配单例）：另造一份等于每调用一张字段表"
+            );
+            assert_eq!(s.args, vec![MonoType::Int(64)], "实参记在出现处");
+            assert_eq!(
+                s.instantiated_fields()[0].ty,
+                MonoType::Int(64),
+                "字段按 args 现算"
+            );
+        }
+        other => panic!("Pair(Int) 应实例化成 Struct，实际是 {other:?}"),
+    }
+}
