@@ -114,8 +114,10 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       `test_native_string_concat_is_freed_exactly_once`、
       `test_native_string_concat_in_closure_env_is_not_freed`、
       `test_native_string_concat_local_slot_is_leaked_not_released`、
-      `test_native_string_copy_and_borrowed_return_survive_release`；账本条目
-      `string-ownership`。
+      `test_native_string_copy_and_borrowed_return_survive_release`；
+      `test_native_string_concat_empty_operand_is_a_new_allocation` 用表达式形态 +
+      `YX_RC_TRACE` 钉住「concat 永远新分配」（空操作数也不别名操作数指针）。
+      账本条目 `string-ownership`。
 
   **批次 4 前置（阻塞，2026-11-28 登记）**：
 

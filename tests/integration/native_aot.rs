@@ -2380,6 +2380,43 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_concat_empty_operand_is_a_new_allocation() {
+        // Arrange：concat **永远新分配**——空操作数也不返回操作数指针。判据必须
+        // 用表达式形态（结果不落具名槽）：落槽会把槽位的 retain 叠上去，掩盖
+        // 「结果与操作数是同一个分配」造成的双重释放。变异「rhs 为空时直接返回
+        // lhs 指针」在本判据下必红（trace 报 release of a released object）。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(((\"a\" + \"b\") + \"\") == \"ab\", \"empty operand must not alias the owned buffer\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let traces = native_owned_rc_traces(source, "string_concat_empty_operand");
+
+        // Assert
+        // 内层与外层各一个新分配：alloc == free == 2、live == 0。别名会让两次
+        // 释放指向同一块内存，原生进程在 trace 通道直接以 double release 退出。
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert_eq!(
+                alloc, 2,
+                "each concat allocates a fresh object, including the empty-operand one ({optimize})"
+            );
+            assert_eq!(
+                free, 2,
+                "both allocations are released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                live, 0,
+                "no string may stay live after the program ends ({optimize})"
+            );
+        }
+    }
+
+    #[test]
     fn test_native_string_concat_phi_merge_compares_by_content() {
         // Arrange：两条分支各自交出字符串、汇合值经 Phi 与字面量按**内容**判等
         // （不是指针身份）；同时钉住 Phi incoming 的 retain 与汇合值的释放。

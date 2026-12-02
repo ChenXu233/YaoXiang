@@ -98,7 +98,8 @@
         "native_aot::enabled::test_native_string_concat_matches_vm",
         "native_aot::enabled::test_native_string_concat_of_parameters_matches_vm",
         "native_aot::enabled::test_native_string_concat_return_of_borrowed_parameter_matches_vm",
-        "native_aot::enabled::test_native_string_concat_is_freed_exactly_once"
+        "native_aot::enabled::test_native_string_concat_is_freed_exactly_once",
+        "native_aot::enabled::test_native_string_concat_empty_operand_is_a_new_allocation"
       ]
     }
   ]
