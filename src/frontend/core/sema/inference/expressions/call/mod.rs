@@ -1869,9 +1869,9 @@ impl<'a> ExpressionInferrer<'a> {
                         if let MonoType::TypeRef(name) = &resolved_param {
                             if !is_iface_param {
                                 match self.type_def(name).map(|p| &p.body) {
-                                    Some(def_ty) => {
-                                        resolved_param = self.solver.resolve_type(def_ty)
-                                    }
+                                    // 定义体直接取用（S5）：字段由 `instantiated_fields()` 现算，
+                                    // 不再把定义体送进字段重写入口。
+                                    Some(def_ty) => resolved_param = def_ty.clone(),
                                     // 平路径未知名（类型参数/幻名）沿用旧口径：跳过结构比较。
                                     None if name.module().is_empty() => continue,
                                     // **已声明类型**（身份非空）但本单元没有定义体：

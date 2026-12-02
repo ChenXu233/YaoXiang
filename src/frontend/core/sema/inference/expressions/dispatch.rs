@@ -548,43 +548,44 @@ impl<'a> ExpressionInferrer<'a> {
                     }
                     MonoType::TypeRef(ref type_name) => {
                         // Try to resolve TypeRef → Struct via type_defs for field lookup
-                        if let Some(def_ty) = self.type_def(type_name).map(|p| &p.body) {
-                            let def_ty = self.solver.resolve_type(def_ty);
-                            if let MonoType::Struct(ref struct_type) = def_ty {
-                                for field_info in struct_type.instantiated_fields() {
-                                    if &field_info.name == field {
-                                        // 6.9.5-B.1b：注解类型通常是 TypeRef，经
-                                        // type_defs 解析后才看得到字段量词；witness
-                                        // 字段同样在值级拒绝。
-                                        if field_info.is_witness() {
-                                            return Err(
-                                                ErrorCodeDefinition::witness_field_not_readable(
-                                                    struct_type.identity.bare(),
-                                                    field,
-                                                )
-                                                .at(*span)
-                                                .build(),
-                                            );
-                                        }
-                                        return Ok(field_info.ty.clone());
+                        // 定义体直接读（S5）：字段名/量词由 `instantiated_fields()` 现算，
+                        // 不再把定义体送进字段重写入口。
+                        if let Some(MonoType::Struct(struct_type)) =
+                            self.type_def(type_name).map(|p| &p.body)
+                        {
+                            for field_info in struct_type.instantiated_fields() {
+                                if &field_info.name == field {
+                                    // 6.9.5-B.1b：注解类型通常是 TypeRef，经
+                                    // type_defs 解析后才看得到字段量词；witness
+                                    // 字段同样在值级拒绝。
+                                    if field_info.is_witness() {
+                                        return Err(
+                                            ErrorCodeDefinition::witness_field_not_readable(
+                                                struct_type.identity.bare(),
+                                                field,
+                                            )
+                                            .at(*span)
+                                            .build(),
+                                        );
                                     }
+                                    return Ok(field_info.ty.clone());
                                 }
-                                // Field not found in resolved struct — try method lookup
-                                // 方法身份由导入面解析（D-5）：拼字符串不再产生身份，无身份即不查表
-                                if let Some(key) =
-                                    self.receiver_method_key(obj, &struct_type.identity, field)
-                                {
-                                    if let Some(method_ty) = self.method_bindings.get(&key) {
-                                        self.last_method_binding_key = Some(key);
-                                        return Ok(method_ty.clone());
-                                    }
-                                }
-                                return Err(ErrorCodeDefinition::field_not_found(
-                                    field,
-                                    struct_type.identity.bare(),
-                                )
-                                .build());
                             }
+                            // Field not found in resolved struct — try method lookup
+                            // 方法身份由导入面解析（D-5）：拼字符串不再产生身份，无身份即不查表
+                            if let Some(key) =
+                                self.receiver_method_key(obj, &struct_type.identity, field)
+                            {
+                                if let Some(method_ty) = self.method_bindings.get(&key) {
+                                    self.last_method_binding_key = Some(key);
+                                    return Ok(method_ty.clone());
+                                }
+                            }
+                            return Err(ErrorCodeDefinition::field_not_found(
+                                field,
+                                struct_type.identity.bare(),
+                            )
+                            .build());
                         }
                         // Try method lookup on TypeRef (generic type or forward reference)
                         // 方法身份由导入面解析（D-5）：拼字符串不再产生身份，无身份即不查表

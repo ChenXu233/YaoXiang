@@ -94,7 +94,8 @@ fn leaf_concrete_type(
         },
         Expr::Var(name, _) => {
             let poly = scope.get_var(name)?;
-            Some(solver.resolve_type(&poly.body))
+            // 定义体直接返回（S5）：不把定义体送进字段重写入口。
+            Some(poly.body.clone())
         }
         _ => None,
     }

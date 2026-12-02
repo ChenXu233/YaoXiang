@@ -1491,7 +1491,7 @@ test_substitute_generic_params_matching	src/frontend/core/types/tests/substitute
 test_resolve_nominal_identities_promotes_flat_names_through_resolver	src/frontend/core/types/tests/substitute.rs	matchesx2 assertx2 expectx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_resolve_nominal_identities_keeps_existing_identity	src/frontend/core/types/tests/substitute.rs	assert_eqx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_rewrite_struct_fields_rewrites_definition_body_shape	src/frontend/core/types/tests/substitute.rs	assert_eqx3 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_rewrite_struct_fields_preserves_shape_params_args	src/frontend/core/types/tests/substitute.rs	assert_eqx5 assertx1 expectx4	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_rewrite_struct_fields_preserves_shape_params_args	src/frontend/core/types/tests/substitute.rs	assert_eqx5 assertx2 expectx3	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_instantiate_struct_exposes_substituted_fields	src/frontend/core/types/tests/substitute.rs	assert_eqx5 assertx1 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_instance_fields_follow_resolved_type_var	src/frontend/core/types/tests/substitute.rs	assert_eqx2 matchesx1 assertx2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_shared_body_is_not_mutated_in_place	src/frontend/core/types/tests/substitute.rs	assert_eqx1 assertx1 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判

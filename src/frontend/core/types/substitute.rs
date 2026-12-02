@@ -182,9 +182,23 @@ where
             s.shape,
         );
     }
-    // 其余两臂（Synthetic / 未实例化的声明体）：重建字段表，
-    // **shape、body.params、args 原样保留**——params 是形参表，与字段重写无关；
-    // 丢了它，S2b 的声明装配完成后这里会把形参静默清空。
+    // **定义体臂（Nominal 且 args 为空）**：定义体是注册表里那一份共享不可变体，
+    // 不在这里逐字段重写——需要「这一次出现」的字段请走 `instantiated_fields()`。
+    // 6 条曾把定义体送进来的路径（method/dispatch/existential/call/mod 的两处、
+    // environment 的 `replace_type_params` 入口）已改为直接用定义体（S5）。
+    if s.shape == Shape::Nominal {
+        // 守卫口径 = 「f 在这些字段上确实是恒等的」：这才是它能安全 no-op 的前提。
+        // 定义体是声明期装配好的（字段已具体），任何会改动字段的 f 都说明装配漏了解析。
+        debug_assert!(
+            s.instantiated_fields()
+                .iter()
+                .all(|field| f(&field.ty) == field.ty),
+            "定义体字段必须已具体：若 f 会改动它们，说明定义体未在声明期解析干净"
+        );
+        return s.clone();
+    }
+    // Synthetic：重建字段表，**shape、body.params、args 原样保留**——
+    // params 是形参表，与字段重写无关；丢了它会让后续装配把形参静默清空。
     StructType::new(
         s.identity.clone(),
         s.args.clone(),

@@ -307,7 +307,8 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
         "shape 必须原样保留，不得降级为 Synthetic"
     );
 
-    // Assert ②：未实例化的定义体走重建臂，但 **params 与 shape 都要保留**
+    // Assert ②：**定义体臂是 no-op**（S5）——字段不重写、params/shape/body 原样保留。
+    // 前提是定义体字段在声明期已具体（否则 `rewrite_struct_fields` 的 debug 守卫会喊）。
     let decl = crate::frontend::core::types::StructType::new(
         Nominal::flat("P").expect("合法裸名"),
         Vec::new(),
@@ -315,7 +316,7 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
             vec![ParamSlot::Type("T".to_string())],
             vec![crate::frontend::core::types::mono::StructFieldInfo {
                 name: "x".to_string(),
-                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                ty: MonoType::Int(64),
                 quantity: None,
                 is_mut: false,
                 has_default: false,
@@ -325,21 +326,26 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
         )),
         Shape::Nominal,
     );
+    // f 在定义体字段上是恒等的（这正是 no-op 的前提；否则 debug 守卫会喊）。
     let out2 =
         crate::frontend::core::types::substitute::rewrite_struct_fields(&decl, &mut |t| match t {
-            MonoType::TypeRef(n) if n.bare() == "T" => MonoType::Int(64),
+            MonoType::TypeRef(n) if n.bare() == "T" => MonoType::Int(32),
             other => other.clone(),
         });
     assert_eq!(
         out2.body.params.len(),
         1,
-        "重建字段表时不得丢形参：params 丢了，S2b 的 apply_params 会静默退化成恒等"
+        "定义体臂不得丢形参：params 丢了，apply_params 会静默退化成恒等"
     );
-    assert_eq!(out2.shape, Shape::Nominal, "定义体重建臂同样保留 shape");
+    assert_eq!(out2.shape, Shape::Nominal, "定义体臂保留 shape");
     assert_eq!(
-        out2.body.fields[0].ty,
+        out2.instantiated_fields()[0].ty,
         MonoType::Int(64),
-        "重建臂仍逐字段应用 f"
+        "定义体臂是 no-op：字段不得被 f 改写（否则每次 expand 都会重造一份字段表）"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&out2.body, &decl.body),
+        "定义体臂必须复用同一份 body（Arc::ptr_eq）"
     );
 }
 
