@@ -721,8 +721,8 @@ impl MonoType {
     /// 约束类型 = 接口，定义为所有字段都是函数类型的记录类型
     pub fn is_constraint(&self) -> bool {
         match self {
-            // 结构体类型：检查所有字段是否都是函数类型
-            MonoType::Struct(s) => s.body.is_constraint,
+            // 结构体类型：判据单源在 `StructType::is_constraint`（与 `constraint_fields` 同源）。
+            MonoType::Struct(s) => s.is_constraint(),
             // TypeRef 指向的可能是约束类型（需要结合类型环境判断）
             // 这里返回 false，具体判断在类型检查时结合环境确定
             MonoType::TypeRef(_) => false,
@@ -979,8 +979,17 @@ impl MonoType {
     ///
     /// 覆盖 `MonoType` 自身的**类型子树**（`Generic`/`Fn`/`Ref`/`Union`/…，
     /// 即“类型逐层增长”这一增长向量的载体）：原生栈用量与嵌套深度无关。
-    /// `Struct`/`Enum` 携带的复合载荷（字段类型表、方法 IR）与其余无类型
-    /// 子节点的变体仍走派生克隆——它们不是本路径的深度增长源。
+    ///
+    /// 与 `type_children` / `rebuild_with_children` 三者是**同一份契约**：
+    /// `type_children` 交出子节点、`rebuild_with_children` 按同样的顺序装回去、
+    /// 本函数就是「后序：递归子节点 → 重建本节点」的显式栈版本。因此：
+    /// - `Struct` 的类型子节点**只有 `args`**（实例化实参）——字段表已不在 `StructType`
+    ///   上（`4.9.11` 起字段表在共享的 `Arc<StructBody>` 里，结构内联只剩身份+实参），
+    ///   所以它既不是深度增长源，也不该出现在本路径里；`rebuild_with_children` 的 Struct 臂
+    ///   重建 args 并 `Arc::clone` body；
+    /// - `Enum` 仍**没有**类型子节点（变体只有名字，载荷类型不在 `EnumType` 上），
+    ///   与 `type_children` 的 `Vec::new()` 一致；
+    /// - 其余无类型子节点的变体同样走派生克隆——它们不是本路径的深度增长源。
     pub fn clone_deep(&self) -> MonoType {
         /// 后序重建帧：节点 + 其类型子节点 + 进度 + 已完成的子克隆
         struct Frame<'a> {
@@ -1824,6 +1833,22 @@ impl StructType {
     /// 就地改写它）。零参/定义体走 `apply_params` 的恒等臂，不复制语义。
     pub fn instantiated_fields(&self) -> Vec<StructFieldInfo> {
         apply_params(&self.body, &self.args)
+    }
+
+    /// 是否约束类型（接口）：**代入后**字段全是函数类型。
+    ///
+    /// 判据与 `MonoType::constraint_fields` 同源（都看 `instantiated_fields()`），
+    /// 这样实例（`args` 非空）才会按**代入后的**字段判断——只看定义体会把
+    /// `Pair(T) = { f: T }` 实例成 `Pair((Int) -> Int)` 的接口判成非接口。
+    /// 零参/定义体走 `body.is_constraint`（构造时按同一规则算好的缓存值，省一次代入）。
+    pub fn is_constraint(&self) -> bool {
+        if self.args.is_empty() {
+            self.body.is_constraint
+        } else {
+            self.instantiated_fields()
+                .iter()
+                .all(|field| matches!(field.ty, MonoType::Fn { .. }))
+        }
     }
 
     /// 方法表（属于身份，实例共享）。

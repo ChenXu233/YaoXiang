@@ -1055,3 +1055,62 @@ fn test_witness_record_eq_distinguishes_quantity_and_hash_stays_consistent() {
     assert!(same, "同 name/fields/quantity 的记录必须相等");
     assert!(hash_same, "Eq 相等 ⇒ Hash 必须相等（B.1a 的契约不得回退）");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 泛型实例的约束判据：is_constraint 与 constraint_fields 必须同源（代入后判断）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `Pair(T) = { f: T }` 实例化成 `Pair((Int) -> Int)` 之后就是接口形态。4.9.11 的 S3 曾
+// 一度让 `is_constraint` 只看定义体（`T` 不是函数类型）⇒ 这类实例被误判成非接口，
+// 而 `constraint_fields` 却按代入后的字段返回了一条 —— 两个读数打架。
+
+#[test]
+fn test_generic_instance_is_constraint_matches_constraint_fields() {
+    use crate::frontend::core::types::identity::Nominal;
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — `Pair(T) = { f: T }`，实参是函数类型
+    let tmpl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(StructBody::new(
+            vec![ParamSlot::Type("T".to_string())],
+            vec![StructFieldInfo {
+                name: "f".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Nominal,
+    );
+    let fn_ty = MonoType::Fn {
+        params: vec![MonoType::Int(64)],
+        return_type: Box::new(MonoType::Int(64)),
+    };
+    let inst =
+        crate::frontend::core::types::mono::instantiate_struct(&tmpl, std::slice::from_ref(&fn_ty));
+    let as_mono = MonoType::Struct(inst);
+
+    // Act
+    let is_constraint = as_mono.is_constraint();
+    let fields = as_mono.constraint_fields();
+
+    // Assert ①：实例是接口形态（代入后字段是 Fn）
+    assert!(
+        is_constraint,
+        "Pair((Int) -> Int) 的字段代入后是函数类型 ⇒ is_constraint 必须为真"
+    );
+    // Assert ②：两个读数一致（同一来源：instantiated_fields）
+    assert_eq!(
+        fields.len(),
+        1,
+        "constraint_fields 必须按代入后的字段给出要求项：与 is_constraint 同源"
+    );
+    assert_eq!(fields[0].0, "f", "要求项的名字来自字段表");
+}

@@ -891,6 +891,14 @@ impl TypeEnvironment {
                 // `params` 由 `def.type_param_names ++ def.poly.const_binders` 单一权威构造；
                 // 段序/个数由该构造与函数入口的 `args.len()` 校验决定，函数内没有可失败的不变量
                 // ——因此这里不设断言（曾有的「逐段核对」也是恒真，删掉省得误以为是守卫）。
+                //
+                // **共享缺口（如实标注，S4 消除）**：这层 `with_params` 是**每次实例化新建**的
+                // body——字段表用 `instantiated_fields()` 展开后存进去，等于「每调用一份字段表」。
+                // 因此「实例与声明体共享同一个 `Arc<StructBody>`」只在**直接调
+                // `instantiate_struct(声明体, args)`** 时成立；走生产实例化路径时，实例共享的
+                // 是这里的**临时体**，不是注册表里 `def.poly.body` 那一份。
+                // S4（声明期装配单例：把 params 装进注册表那一份 Arc）落地后，这个临时体整段删掉，
+                // 并补一条 `Arc::ptr_eq(实例.body, def.poly.body)` 的测试钉住。
                 let with_params = StructType::new(
                     s.identity.clone(),
                     s.args.clone(),
