@@ -146,11 +146,16 @@ impl AstToIrGenerator {
         env_count: usize,
     ) {
         for (i, param) in env_params.iter().enumerate() {
-            self.register_local(&param.name, i);
+            // #609：curry 层的形参类型同样随绑定走（声明注解是本层唯一来源）。
+            self.register_local_with_type(&param.name, i, param.ty.clone().map(MonoType::from));
             self.note_slot_quantity(&param.name, param.quantity);
         }
         for (i, param) in layer_params.iter().enumerate() {
-            self.register_local(&param.name, env_count + i);
+            self.register_local_with_type(
+                &param.name,
+                env_count + i,
+                param.ty.clone().map(MonoType::from),
+            );
             self.note_slot_quantity(&param.name, param.quantity);
         }
     }

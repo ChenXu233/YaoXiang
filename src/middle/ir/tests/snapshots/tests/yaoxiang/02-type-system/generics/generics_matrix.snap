@@ -263,13 +263,12 @@ module
     locals_total=4
     values_total=4
     value v0: TypeRef("?") @block0
-    value v1: TypeRef("T") @block0
-    value v2: TypeRef("T") @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- int(1)
     Add v1 <- v2, v3
-    Drop v2
     Ret v1
   init (locals=0)
     Call %0 <- string("main") [] (def=d6)

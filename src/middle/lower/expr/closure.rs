@@ -24,13 +24,21 @@ struct LambdaBodyIR {
 impl AstToIrGenerator {
     /// 生成 Lambda 函数体 IR
     ///
-    /// 返回闭包函数体的指令列表和局部变量信息
+    /// 返回闭包函数体的指令列表和局部变量信息。
+    ///
+    /// `param_types`：本层形参的 IR 类型（与 [`FunctionIR::params`] 同一份，帧布局
+    /// 与形参个数靠它对齐；缺声明时是 `Int(64)` 占位）。`param_slot_types`：逐位的
+    /// **声明类型**（`None` = 只有占位、没有类型事实）——体里的 `Var` 读取靠它回查
+    /// （#609：sema 的局部类型表按名键控，同名参数跨函数串型）。
+    #[allow(clippy::too_many_arguments)]
     fn generate_lambda_body_ir(
         &mut self,
         params: &[ast::Param],
         body: &ast::Block,
         constants: &mut Vec<ConstValue>,
         env: &SynthEnv,
+        param_types: &[MonoType],
+        param_slot_types: &[Option<MonoType>],
     ) -> Result<LambdaBodyIR, Diagnostic> {
         let env_count = env.slot_count();
         let named_env_base = env.named_slot_base();
@@ -52,7 +60,15 @@ impl AstToIrGenerator {
         // `env_count + i`，**无需** LoadArg——那会与已铺好的槽位错位。
         // 捕获变量经词法 upvalue 绑定走 LoadUpvalue。
         for (i, param) in params.iter().enumerate() {
-            frame.register_local(&param.name, env_count + i);
+            // #609：形参的声明类型随绑定登记——体内 `Var` 的类型查询优先取它，
+            // 不落到按名键控的 sema 局部类型表（同名参数跨函数串型）。
+            // 类型来源与 `FunctionIR.params` 同源（sema 同一 PlanId 的 lambda 结果
+            // 类型 / 外层声明 / 作者标注）；没有来源的位登记 `None`（不猜）。
+            frame.register_local_with_type(
+                &param.name,
+                env_count + i,
+                param_slot_types.get(i).cloned().flatten(),
+            );
         }
         // 匿名绑定 / 闭包的形参就是声明（绑定注解 / 返回位内层 Fn）本身，无需补位。
 
@@ -118,16 +134,10 @@ impl AstToIrGenerator {
         // 退出作用域
         frame.exit_scope();
 
-        // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
-        let param_types: Vec<MonoType> = params
-            .iter()
-            .map(|p| {
-                p.ty.clone()
-                    .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
-            })
-            .collect();
-        let body = frame.finalize_code_body(instructions, &param_types)?;
+        // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表。
+        // 形参签名取**调用点解析的那一份**（与 `FunctionIR.params` 同源），
+        // 不在这里按注解二次推导。
+        let body = frame.finalize_code_body(instructions, param_types)?;
 
         Ok(LambdaBodyIR {
             blocks: body.blocks,
@@ -216,34 +226,34 @@ impl AstToIrGenerator {
             }
         }
 
-        // 5. 生成闭包函数体 IR
-        // 类似于 generate_function_ir 的逻辑，但针对 Lambda
-        let closure_body = self.generate_lambda_body_ir(params, body, constants, &env)?;
+        // 4. 形参类型与**声明来源**（#609）：sema 的 lambda 结果类型（同一 PlanId 的
+        //    已收敛事实）→ 外层声明的返回位 Fn → 作者标注 → `Int(64)` 占位。占位只
+        //    服务帧布局（WBS 2.1.2），不作为类型事实登记给形参绑定——
+        //    `param_slot_types` 里的 `None` 就是「没有来源」，不猜。
+        let declared = self.closure_decl_params.clone();
+        let mut param_types: Vec<MonoType> = Vec::with_capacity(params.len());
+        let mut param_slot_types: Vec<Option<MonoType>> = Vec::with_capacity(params.len());
+        for (i, p) in params.iter().enumerate() {
+            let declared_ty = signature
+                .as_ref()
+                .and_then(|(ps, _)| ps.get(i).cloned())
+                .or_else(|| (declared.len() == params.len()).then(|| declared[i].1.clone()))
+                .or_else(|| p.ty.clone().map(MonoType::from));
+            param_types.push(declared_ty.clone().unwrap_or(MonoType::Int(64)));
+            param_slot_types.push(declared_ty);
+        }
+
+        // 5. 生成闭包函数体 IR（形参签名与 `FunctionIR.params` 同源传下去）
+        let closure_body = self.generate_lambda_body_ir(
+            params,
+            body,
+            constants,
+            &env,
+            &param_types,
+            &param_slot_types,
+        )?;
 
         // 6. 创建闭包函数 IR
-        // WBS 2.1.2 实测缺陷修复：无注解参数此前被 filter_map 丢弃，
-        // params 长度与帧布局错位（参数槽仍在 env_count+i 占位，元数据却空）。
-        // 对齐 generate_method_ir:1749 惯例：无注解参数填 Int(64) 占位。
-        // 形参类型：外层声明若在返回位给了完整 Fn（括号返回 / 闭包包装形态），
-        // 按它渲染（与 typecheck 的声明驱动同一来源）；否则按作者标注；再否则 Int64
-        // 占位（WBS 2.1.2：长度必须与帧布局一致）。
-        let declared = &self.closure_decl_params;
-        let param_types: Vec<MonoType> = params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                if let Some((ps, _)) = &signature {
-                    if let Some(ty) = ps.get(i) {
-                        return ty.clone();
-                    }
-                }
-                if declared.len() == params.len() {
-                    return declared[i].1.clone();
-                }
-                p.ty.clone().map(|t| t.into()).unwrap_or(MonoType::Int(64))
-            })
-            .collect();
-
         let closure_func = FunctionIR {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
             name: closure_name.clone(),

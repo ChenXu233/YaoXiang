@@ -43,11 +43,26 @@ impl AstToIrGenerator {
         tlog!(debug, MSG::IrGenExitScope, &self.symbols.len().to_string());
     }
 
-    /// 注册局部变量
+    /// 注册局部变量（**没有**声明类型事实的绑定：赋值得到的具名局部 / 模式绑定 /
+    /// 循环变量）。形参走 [`Self::register_local_with_type`]。
     pub(in crate::middle) fn register_local(
         &mut self,
         name: &str,
         local_idx: usize,
+    ) {
+        self.register_local_with_type(name, local_idx, None);
+    }
+
+    /// 注册局部变量并随绑定记下**声明类型**（#609：形参 / curry 层参数的唯一登记点）。
+    ///
+    /// 只收**标量**声明类型（判据见 [`is_declared_type_fact`]）：显式未知、未收敛
+    /// 推断变量与非标量声明都不写进绑定——「不知道」在 IR 里只有一种形态，绑定的
+    /// 类型事实不写半成品，也不接管 sema 的解析结果。
+    pub(in crate::middle) fn register_local_with_type(
+        &mut self,
+        name: &str,
+        local_idx: usize,
+        declared_type: Option<MonoType>,
     ) {
         tlog!(
             debug,
@@ -60,6 +75,7 @@ impl AstToIrGenerator {
                 name.to_string(),
                 SymbolEntry {
                     location: BindingLocation::Local(local_idx),
+                    declared_type: declared_type.filter(is_declared_type_fact),
                 },
             );
         }
@@ -119,6 +135,8 @@ impl AstToIrGenerator {
                 name.to_string(),
                 SymbolEntry {
                     location: BindingLocation::Upvalue(upvalue_idx),
+                    // upvalue 的捕获值类型由创建点决定，本帧没有它的声明事实。
+                    declared_type: None,
                 },
             );
         }
@@ -133,6 +151,23 @@ impl AstToIrGenerator {
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).map(|entry| entry.location))
+    }
+
+    /// 当前词法链上该名字绑定的**声明类型**（#609）。
+    ///
+    /// 只认随绑定登记的**标量**类型事实（形参 / curry 层参数）：标量参数的类型就是
+    /// 注解本身，而同名标量参数在 sema 的按名键控局部类型表里会互相覆盖（#609）。
+    /// 非标量声明不进本表——那些位仍由 sema 的解析结果决定；`None` 只表示「本帧
+    /// 没有可登记的标量事实」，调用方按既有来源处理。
+    pub(in crate::middle) fn binding_declared_type(
+        &self,
+        name: &str,
+    ) -> Option<MonoType> {
+        self.symbols
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .and_then(|entry| entry.declared_type.clone())
     }
 
     /// 查找局部变量。最近绑定是 upvalue 时不得穿透到外层同名局部槽。
@@ -452,6 +487,22 @@ impl AstToIrGenerator {
 
 fn is_unknown_value_type(ty: &MonoType) -> bool {
     matches!(ty, MonoType::TypeRef(name) if name == UNKNOWN_VALUE_TYPE)
+}
+
+/// 能写进**绑定声明类型**的确定类型判据：只收标量（`Int` / `Float` / `Bool` / `Char`）。
+///
+/// 为什么只收标量：标量参数的类型**就是注解本身**，没有泛型实参 / 可变性 / 细化等
+/// 推断空间；而 sema 的局部类型表按名字键控、跨函数合并，同名标量参数会互相覆盖
+/// （#609 的根因）。非标量声明可能比 sema 解析后的类型更粗——`N` 这类待实例化的
+/// 类型名、`&mut T` 的自动借用、细化类型的基类——那些位仍以 sema 的解析结果为准，
+/// 本条判据不接管。
+fn is_declared_type_fact(ty: &MonoType) -> bool {
+    !is_unknown_value_type(ty)
+        && !crate::frontend::core::types::substitute::contains_type_vars(ty)
+        && matches!(
+            ty,
+            MonoType::Int(_) | MonoType::Float(_) | MonoType::Bool | MonoType::Char
+        )
 }
 
 fn string_type() -> MonoType {

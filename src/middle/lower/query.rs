@@ -347,6 +347,22 @@ impl AstToIrGenerator {
         params: &[ast::Param],
         type_annotation: Option<&ast::Type>,
     ) -> Vec<MonoType> {
+        self.impl_param_declared_types(params, type_annotation)
+            .into_iter()
+            .map(|ty| ty.unwrap_or(MonoType::Int(64)))
+            .collect()
+    }
+
+    /// 实现头形参的**声明类型**（逐位）：作者标注 → 声明同类位 → `None`。
+    ///
+    /// `None` 是「声明没给类型」，与 `Int(64)` 占位是两件事：占位只为帧布局与
+    /// 形参个数服务（WBS 2.1.2），不得当作类型事实写进值表或绑定（#609）。
+    /// 本函数是 [`Self::impl_param_types`] 的唯一来源，也是形参绑定声明类型的来源。
+    pub(in crate::middle) fn impl_param_declared_types(
+        &self,
+        params: &[ast::Param],
+        type_annotation: Option<&ast::Type>,
+    ) -> Vec<Option<MonoType>> {
         let declared = self.declaration_runtime_param_slots(type_annotation, params.len());
         params
             .iter()
@@ -355,7 +371,6 @@ impl AstToIrGenerator {
                 p.ty.clone()
                     .or_else(|| declared.get(i).and_then(|d| d.ty.clone()))
                     .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
             })
             .collect()
     }
@@ -420,6 +435,14 @@ impl AstToIrGenerator {
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
+                // 形参绑定的**声明类型**优先（#609）：sema 的 `local_var_types` 按
+                // 名字键控、跨函数合并，同名参数会串型——同一模块里
+                // `fdiv: (x: Float)` 与 `(x: Int) => x + 1` 并存时，两边的 `x` 都会
+                // 拿到对方的类型（值表与指令结果不符）。声明类型随绑定走（作用域链
+                // 遮蔽隔离），是当前帧的同一份事实。
+                if let Some(ty) = self.binding_declared_type(name) {
+                    return Some(ty);
+                }
                 if let Some(mono_type) = self
                     .type_result
                     .as_ref()

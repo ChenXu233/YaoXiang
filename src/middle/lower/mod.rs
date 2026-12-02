@@ -86,6 +86,15 @@ pub(super) enum BindingLocation {
 #[derive(Debug, Clone)]
 pub(super) struct SymbolEntry {
     location: BindingLocation,
+    /// 该绑定的**声明类型**（#609）：只有形参 / curry 层参数在登记时带类型，
+    /// 其余绑定（赋值得来的具名局部）为 `None`——它们的类型事实归 sema。
+    ///
+    /// 为什么随绑定走：形参的类型只有两个来源（声明注解、sema 的表达式结果类型
+    /// 表）。sema 的 `local_var_types` 按**名字**键控且跨函数合并，同名参数会
+    /// 串型——实测同一模块里 `fdiv: (x: Float)` 与 `(x: Int) => x + 1` 并存时，
+    /// `x` 在两边都会拿到对方的类型（值表与指令结果不符，AOT 按 ValueId 拒绝）。
+    /// 声明类型是**当前帧**的事实，随作用域链遮蔽，不会串到别的函数。
+    declared_type: Option<MonoType>,
 }
 
 /// AST 到 IR 的生成器
