@@ -58,22 +58,21 @@ pub struct TypeCheckResult {
     /// RFC-010 和类型的类型参数名（类型名 → [T, E]，声明序）——ir_gen
     /// 载荷类型替换用（变体 params 里的 TypeRef(名) 按位绑定 scrutinee 实参）
     pub sum_type_param_names: HashMap<crate::frontend::core::types::identity::Nominal, Vec<String>>,
-    /// 类型身份 → 本地键（[`crate::frontend::core::sema::TypeEnvironment`]
-    /// 派生索引的只读快照；唯一写者是 `TypeEnvironment::add_type`）。
+    /// 本地键（写名）→ 类型身份：与 [`crate::frontend::core::sema::TypeEnvironment`]
+    /// 的身份索引**同笔**写入（唯一写者 `TypeEnvironment::add_type`），结果构造处平移。
     ///
-    /// 跨阶段消费者（lower）据它把「本地键表」投影成**身份可查**的视图：
-    /// 同一编译集里的同名类型（a.T / b.T）因此各按自己的身份取字段/变体，
-    /// 不从名字串反解模块（D64；§2.5 执行口径「身份不得从名字串反解」）。
-    pub type_identity_index: HashMap<crate::frontend::core::types::identity::Nominal, String>,
-    /// 本地键（写名）→ 类型身份：与 [`Self::type_identity_index`] 同一份事实的
-    /// **正向**投影；由 `TypeEnvironment::add_type` 与索引**同笔**写入，
-    /// 结果构造处平移（单源：唯一写者 add_type）。
-    ///
-    /// 两向都保留的原因：索引（身份→本地键）只留第一个写名；别名 + 定义名
-    /// 双登记时第二个写名在索引里没有条目。lower 按写名取身份只查这张表，
+    /// 跨阶段消费者 = lower（`lower/mod.rs` 的写名→身份边界实现与守卫测试）。
+    /// 反向（身份→写名）的派生快照已随 4.9.12 收口删除：lower 只按写名取身份，
     /// 不得遍历索引按 value 反查（O(n) 且丢多写名）。
     pub type_identity_by_local_key:
         HashMap<String, crate::frontend::core::types::identity::Nominal>,
+    /// 类型身份 → 本地键（写名）：[`crate::frontend::core::sema::TypeEnvironment`]
+    /// 派生索引的只读快照（唯一写者 `TypeEnvironment::add_type`）。
+    ///
+    /// **生产跨阶段消费者为零**——lower 只读正向表 [`Self::type_identity_by_local_key`]；
+    /// 现存读取点是 sema 测试（`tests/std_type_identity.rs`）的身份登记断言。
+    /// 该字段按非义务登记（`driver::obligations::NON_OBLIGATION_FIELDS`）闭合字段普查。
+    pub type_identity_index: HashMap<crate::frontend::core::types::identity::Nominal, String>,
     /// RFC-011b 运算符派发点（span 键控；ir_gen 据此把原生指令换为方法调用）
     pub operator_dispatches: Vec<super::operator_interfaces::OperatorDispatch>,
     /// RFC-011a §3：重载决议表（**调用点 `PlanId` 键控**，RFC-039 D20/WBS 4.5.2；

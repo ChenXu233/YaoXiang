@@ -102,12 +102,15 @@ impl<'a> ExpressionInferrer<'a> {
                     .expect("type name must be bare and non-empty"),
                 args: vec![MonoType::Int(64)],
             }),
-            (l, r) => Err(ErrorCodeDefinition::type_mismatch(
-                "Int range bounds",
-                &format!("{l}..{r}"),
-            )
-            .at(span)
-            .build()),
+            (l, r) => Err({
+                let names = crate::frontend::core::types::mono::render_type_names(&[&l, &r]);
+                ErrorCodeDefinition::type_mismatch(
+                    "Int range bounds",
+                    &format!("{}..{}", names[0], names[1]),
+                )
+                .at(span)
+                .build()
+            }),
         }
     }
     /// 带期望类型的表达式推断：只有匿名 lambda 消费期望——被调签名的

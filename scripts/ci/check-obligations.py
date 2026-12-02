@@ -17,14 +17,9 @@ check-obligations.py —— 义务字段静态门禁（WBS 9.2 / 02-stage-contra
      反向 containment（F2）：TypeCheckResult 的字段集必须恰好等于「INVENTORY ∪
      NON_OBLIGATION_FIELDS（显式登记，含理由）」——两端都不许有未登记字段，
      并通过「字段数 − 义务数 − 非义务数 = 0」的差值显式输出。
-     F1 锚点校验：登记理由与证据指针里的 file:line 必须可复核（文件存在、
-     行号在册、锚点后紧跟的符号必须真的出现在被锚文件里）——防「指针悄悄
-     指到不存在的符号」这种纯文本锚点的陈旧形态。
-     F4 表格锚点：02 §义务字段表的「定义行」列必须等于 types.rs 的字段声明行
-     （表注约定），防两组行号各自为政。
-     F5 范围锚点：02 正文里凡以完整路径写的 types.rs:A-B 一律视为结构体范围，
-     必须等于实际结构体范围——新增字段/注释都会推移它，机械对账不到就会静默漂移。
-     要引用字段的注释块（子区间）请省略路径前缀（写「同文件 `:47-51`」）。
+     判据只锚结构性事实（字段集合 / 交付标记 / 真实读取），不锚 file:line：
+     行号锚点在换一个正确实现（插入注释、字段或下一行代码）后必然红，按
+     coding-rules 7.1 属「冻实现选择」，2026-12-01 一并退役（F1 / F4 / F5 已删）。
   2. 读出证据：非红名单义务必须在声明的消费者文件里有真读取
        （成员访问 .字段名；注释、测试代码、字符串不算）
        —— 这是「定义 + 写入 + 真消费」的 9.2 判据强化版
@@ -34,8 +29,8 @@ check-obligations.py —— 义务字段静态门禁（WBS 9.2 / 02-stage-contra
   4. 红名单陈旧检测：红名单义务必须在 sema 树 + 本清单之外零真读取；
        每条必须带 WBS 任务 id 与「消费者为零」的证据指针
        （唯一允许的清单外读取点是 obligations.rs 自己的空义务探针 is_produced）
-  5. 反例自检（--selftest）：自带七类夹具（幽灵义务 / 正例·红名单为空 / 清单滞后 /
-     结构体滞后 / 红名单陈旧 / 未登记字段 / 锚点失效）各按预期红绿
+  5. 反例自检（--selftest）：自带六类夹具（幽灵义务 / 正例·红名单为空 / 清单滞后 /
+     结构体滞后 / 红名单陈旧 / 未登记字段）各按预期红绿
 
 退出码：0 = 门禁通过（红名单条目按登记原样输出，不静默）；
         1 = 违反判据；2 = 脚本自身无法完成对账
@@ -241,71 +236,8 @@ CONT_ANCHOR_RE = re.compile(r'(?<![\w./:-]):(\d+)(?:-(\d+))?(?![\d-])')
 FILE_MENTION_RE = re.compile(r'([A-Za-z0-9_./-]+\.(?:rs|py|md|json|toml|yx))')
 
 
-def resolve_anchor_path(root, rel):
-    """把锚点里的路径解析到仓库内：先原样、再 src/ 下、最后按唯一基名。"""
-    parts = [os.path.join(root, rel), os.path.join(root, 'src', rel)]
-    for cand in parts:
-        for probe in (cand, cand + '.txt'):
-            if os.path.isfile(probe):
-                return probe
-    base = os.path.basename(rel)
-    found = []
-    src_root = os.path.join(root, 'src')
-    for dirpath, dirnames, filenames in os.walk(src_root):
-        dirnames[:] = [d for d in dirnames if d not in ('.git', 'target')]
-        if base in filenames:
-            found.append(os.path.join(dirpath, base))
-            if len(found) > 1:
-                return None
-        elif base + '.txt' in filenames:
-            found.append(os.path.join(dirpath, base + '.txt'))
-            if len(found) > 1:
-                return None
-    return found[0] if found else None
 
 
-def verify_anchors(root, text, label):
-    """F1：登记/证据里的 file:line 锚点必须可复核——文件存在、行号在册、
-    锚点后紧跟的符号（若有）必须在被锚文件里出现。"""
-    violations = []
-    matched_spans = []
-    anchors = []
-    for m in ANCHOR_RE.finditer(text):
-        anchors.append((m.group(1), int(m.group(2)),
-                        int(m.group(3)) if m.group(3) else None, m.group(4)))
-        matched_spans.append((m.start(), m.end()))
-    for m in CONT_ANCHOR_RE.finditer(text):
-        if any(lo <= m.start() < hi for lo, hi in matched_spans):
-            continue
-        mentions = FILE_MENTION_RE.findall(text[:m.start()])
-        if not mentions:
-            continue
-        anchors.append((mentions[-1], int(m.group(1)),
-                        int(m.group(2)) if m.group(2) else None, None))
-    for rel, line, end_line, symbol in anchors:
-        where = '%s: %s:%d' % (label, rel, line)
-        path = resolve_anchor_path(root, rel)
-        if path is None:
-            violations.append('%s 的锚点文件无法定位（%s）' % (where, rel))
-            continue
-        try:
-            body = io.open(path, encoding='utf-8', errors='replace').read()
-        except IOError:
-            violations.append('%s 的锚点文件读不出（%s）' % (where, path))
-            continue
-        total = body.count(chr(10)) + 1
-        if line < 1 or line > total:
-            violations.append('%s 行号越界（该文件共 %d 行）' % (where, total))
-            continue
-        if end_line is not None and (end_line < line or end_line > total):
-            violations.append('%s 区间终点越界（该文件共 %d 行）' % (where, total))
-            continue
-        if symbol:
-            tail = re.split(r'[.:]', symbol)[-1]
-            if tail and tail not in body:
-                violations.append('%s 的锚点符号 %s 不在该文件里（F1 符号锚）'
-                                  % (where, symbol))
-    return violations
 
 
 def parse_ir_generation_delivered(text):
@@ -323,18 +255,20 @@ def parse_struct_fields(text, struct_name):
         return None
     fields = set()
     for line in m.group(1).splitlines():
-        fm = re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?([a-z_][a-z0-9_]*)\s*:', line)
+        # 只认字段声明行：缩进恰 4 空格（续行 8 空格起的类型体如 `crate::…` 不算字段），
+        # 且冒号后不得紧跟冒号（排除把 `crate::path` 误读成字段 `crate`）。
+        fm = re.match(r' {4}(?:pub(?:\([^)]*\))?\s+)?([a-z_][a-z0-9_]*)\s*:(?!:)', line)
         if fm:
             fields.add(fm.group(1))
     return fields
 
 
 def parse_doc_table(text):
-    """解析 02-stage-contract §义务字段表：字段名 → 定义行 + 表头声明的条数。
+    """解析 02-stage-contract §义务字段表：字段名集合 + 表头声明的条数。
 
     表头（### 义务字段：N 个…）自己声明了条数——把它与 INVENTORY 对账，
     这样「三处一起漏改」也会红（只对字段名集合做不到这一点）。
-    定义行按表注约定取**字段声明行**（含行号时一并返回，供 F4 对账）。
+    表行只认字段名（该表不记录行号：行号锚点按 coding-rules 7.1 已退役）。
     """
     bt = chr(96)
     m = re.search(r'^### 义务字段：\s*(\d+)\s*个.*?$(.*?)^###', text, re.S | re.M)
@@ -343,40 +277,14 @@ def parse_doc_table(text):
     declared = int(m.group(1))
     rows = {}
     for line in m.group(2).splitlines():
-        rm = re.match(r'\|\s*' + bt + r'([a-z_][a-z0-9_]*)' + bt + r'\s*\|\s*' +
-                      bt + r'(\d+)' + bt + r'\s*\|', line)
+        rm = re.match(r'\|\s*' + bt + r'([a-z_][a-z0-9_]*)' + bt + r'\s*\|', line)
         if rm:
-            rows[rm.group(1)] = int(rm.group(2))
+            rows[rm.group(1)] = None
     return rows, declared
 
 
-def parse_struct_span(text, struct_name):
-    """结构体的行范围（start, end）——F5 的基准。"""
-    lines = text.splitlines()
-    start = None
-    depth = 0
-    for idx, line in enumerate(lines):
-        if start is None:
-            if re.match(r'\s*pub struct ' + re.escape(struct_name) + r'\s*\{', line):
-                start = idx + 1
-                depth = line.count('{') - line.count('}')
-                if depth <= 0:
-                    return start, idx + 1
-            continue
-        depth += line.count('{') - line.count('}')
-        if depth <= 0:
-            return start, idx + 1
-    return None
 
 
-def parse_decl_lines(text):
-    """types.rs 的字段声明行：字段名 → 行号（F4 的基准）。"""
-    decls = {}
-    for idx, line in enumerate(text.splitlines()):
-        dm = re.match(r'\s*pub(?:\(super\))?\s+([a-z_][a-z0-9_]*)\s*:', line)
-        if dm:
-            decls.setdefault(dm.group(1), idx + 1)
-    return decls
 
 
 def reads_field(text, field):
@@ -449,7 +357,6 @@ def check(root, verbose=False):
     if not entries:
         violations.append('INVENTORY 为空')
 
-    struct_decls = parse_decl_lines(read(types_path))
     struct_fields = parse_struct_fields(read(types_path), 'TypeCheckResult')
     if struct_fields is None:
         violations.append('无法解析 %s 的 TypeCheckResult 结构体' % TYPES)
@@ -477,36 +384,6 @@ def check(root, verbose=False):
         if e['consumer'] not in DELIVERY_STAGES:
             violations.append('字段 %s 的消费者阶段 %s 不是交付阶段之一 %s'
                               % (f, e['consumer'], list(DELIVERY_STAGES)))
-
-    # F1（门禁加固）：登记与证据里的锚点必须可复核
-    for entry in non_obligation:
-        violations.extend(verify_anchors(
-            root, entry['reason'], '非义务登记 %s 的理由' % entry['field']))
-    for e in entries:
-        if e['evidence']:
-            violations.extend(verify_anchors(
-                root, e['evidence'], '义务 %s 的证据指针' % e['field']))
-
-    # F5（范围锚点）：02 里写的 TypeCheckResult 行范围必须等于实际范围
-    span = parse_struct_span(read(types_path), 'TypeCheckResult')
-    if span:
-        # 只认完整路径形态的结构体范围（`src/frontend/core/sema/types.rs:A-B`）——
-        # 正文里裸写 `types.rs:47-48` 这类「某字段注释块」的行号不属本判据
-        for sm in re.finditer(r'core/sema/types\.rs:(\d+)-(\d+)', read(contract_path)):
-            if (int(sm.group(1)), int(sm.group(2))) != span:
-                violations.append('02 里写的 struct 范围 types.rs:%s-%s 与实际 %d-%d 不一致（F5）'
-                                  % (sm.group(1), sm.group(2), span[0], span[1]))
-
-    # F4（表格锚点）：02 §义务字段表的「定义行」必须等于类型声明行
-    if doc_rows:
-        for field, doc_line in sorted(doc_rows.items()):
-            actual = struct_decls.get(field)
-            if actual is None:
-                continue
-            if actual != doc_line:
-                violations.append('02 §义务字段表 %s 的定义行写 %d，实际声明在 %s:%d'
-                                  '（表注约定：字段声明行）'
-                                  % (field, doc_line, TYPES, actual))
 
     # 判据 1 的反向 containment：结构体字段必须全部登记（义务清单或非义务登记）
     inventory_fields = set(fields)
@@ -637,7 +514,6 @@ def selftest():
       stale-struct        清单删了代码还在（INVENTORY 少登记，结构体与文档表仍在）→ 必红
       stale-red-list      红名单字段长出消费者（陈旧登记）→ 必红
       unregistered-field  结构体新增字段既不在义务清单也不在非义务登记 → 必红
-      stale-anchor        登记理由里的 file:line 锚点失效（符号不存在 / 行号越界）→ 必红
     """
     base = os.path.join(ROOT, 'tests', 'baselines', 'obligations-gate')
     fixtures = (
@@ -647,7 +523,6 @@ def selftest():
         ('stale-struct', True),
         ('stale-red-list', True),
         ('unregistered-field', True),
-        ('stale-anchor', True),
     )
     ok = True
     for name, want_red in fixtures:
@@ -666,8 +541,8 @@ def selftest():
     if not ok:
         print('自检失败：探测器判据不可信（反例未红 或 正例未绿）')
         return 1
-    print('自检通过：七类夹具（幽灵义务 / 正例·红名单为空 / 清单滞后 / 结构体滞后 / '
-          '红名单陈旧 / 未登记字段 / 锚点失效）行为符合预期')
+    print('自检通过：六类夹具（幽灵义务 / 正例·红名单为空 / 清单滞后 / 结构体滞后 / '
+          '红名单陈旧 / 未登记字段）行为符合预期')
     return 0
 
 

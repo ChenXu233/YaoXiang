@@ -118,11 +118,12 @@ impl<'a> ExpressionInferrer<'a> {
                 self.type_defs,
                 self.dep_env,
             ) {
-                return Err(failure.or_site(
-                    ErrorCodeDefinition::type_mismatch(&format!("{}", pty), &format!("{}", aty))
+                return Err(failure.or_site({
+                    let names = crate::frontend::core::types::mono::render_type_names(&[pty, aty]);
+                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
                         .at(span)
-                        .build(),
-                ));
+                        .build()
+                }));
             }
         }
         Ok(self.resolve_identity(MonoType::Generic {
@@ -1361,14 +1362,15 @@ impl<'a> ExpressionInferrer<'a> {
                                 self.type_defs,
                                 self.dep_env,
                             ) {
-                                return Err(failure.or_site(
-                                    ErrorCodeDefinition::type_mismatch(
-                                        &format!("{}", subst),
-                                        &format!("{}", arg_ty),
-                                    )
-                                    .at(span)
-                                    .build(),
-                                ));
+                                return Err(failure.or_site({
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            &subst, arg_ty,
+                                        ]);
+                                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                        .at(span)
+                                        .build()
+                                }));
                             }
                         }
                         let type_args: Vec<MonoType> = generic_def
@@ -1881,25 +1883,27 @@ impl<'a> ExpressionInferrer<'a> {
                             if is_iface_param {
                                 if let MonoType::Struct(s) = self.solver.resolve_type(&actual_arg) {
                                     if let MonoType::TypeRef(iface) = &resolved_param {
-                                        return Err(
+                                        return Err({
+                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.name, iface]);
                                             ErrorCodeDefinition::type_does_not_implement_interface(
-                                                s.name.bare(),
-                                                iface.bare(),
+                                                &names[0], &names[1],
                                             )
                                             .at(span)
-                                            .build(),
-                                        );
+                                            .build()
+                                        });
                                     }
                                 }
                             }
-                            return Err(failure.or_site(
-                                ErrorCodeDefinition::type_mismatch(
-                                    &format!("{}", resolved_param),
-                                    &format!("{}", arg_ty),
-                                )
-                                .at(span)
-                                .build(),
-                            ));
+                            return Err(failure.or_site({
+                                let names =
+                                    crate::frontend::core::types::mono::render_type_names(&[
+                                        &resolved_param,
+                                        arg_ty,
+                                    ]);
+                                ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                    .at(span)
+                                    .build()
+                            }));
                         }
                         if is_iface_param {
                             // 具体值进入存在类型形参位 → 检查实现并记录包装点

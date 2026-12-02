@@ -168,7 +168,7 @@ jobs:
           if-no-files-found: ignore
 
   concepts:
-    name: Concept Gates (禁令一-三, report-only)
+    name: Concept Gates (禁令二/三, strict)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -178,16 +178,13 @@ jobs:
         with:
           python-version: '3.13'
 
-      # P0 引入（09-execution-wbs 0.2.1-0.2.3）：报告禁令一/三/二的现存命中，不阻断。
-      # P9 统一转硬：届时三个脚本均改为 --strict。
-      - name: Check concept duplication (report-only)
-        run: python3 scripts/ci/check-concepts.py
+      # 2026-12-02 收口（09-execution-wbs P9）：判据只看结构性事实，两条转硬。
+      # check-concepts.py 撤出 CI（启发式判据假红率高，见 9.9）——保留为本地工具。
+      - name: Check entry fan-out (strict)
+        run: python3 scripts/ci/check-fanout.py --strict
 
-      - name: Check entry fan-out (report-only)
-        run: python3 scripts/ci/check-fanout.py
-
-      - name: Check module boundaries (report-only)
-        run: python3 scripts/ci/check-boundary.py
+      - name: Check module boundaries (strict)
+        run: python3 scripts/ci/check-boundary.py --strict
 
   # P4 引入（09-execution-wbs 9.2，唯一归属）：义务字段静态门禁。
   # 判据不止「定义 + 写入但无第三文件读取」——交付标记是声明，必须与
@@ -283,10 +280,8 @@ jobs:
       - name: IR snapshot drift
         run: bash scripts/ci/check-snapshot-drift.sh
 
-      # P2 引入（09-execution-wbs 9.6）：全语料 verify_loose + verify_ssa 跑绿
-      # （P7 批 a/b 门禁），两条判据测试各含真实执行断言。
-      - name: IR verifier on corpus
-        run: bash scripts/ci/check-ir-verifier.sh
+      # 9.6（check-ir-verifier.sh）2026-12-02 退役：它跑的就是 lib 测试
+      # test_verify_loose_corpus_green，上面 Run tests 已覆盖，重复执行无新增信息。
 
       # AOT-3.4：七条最小等价账本必须逐条真实存在且执行，不得空转。
       - name: AOT seven-entry equivalence ledger

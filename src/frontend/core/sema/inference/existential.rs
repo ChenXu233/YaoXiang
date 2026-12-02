@@ -141,14 +141,14 @@ fn walk(
                         interface: iface.clone().bare().to_string(),
                     });
                 } else {
-                    errors.push(
-                        ErrorCodeDefinition::type_does_not_implement_interface(
-                            s.name.bare(),
-                            iface.bare(),
-                        )
-                        .at(span)
-                        .build(),
-                    );
+                    errors.push({
+                        let names = crate::frontend::core::types::mono::render_nominal_names(&[
+                            &s.name, iface,
+                        ]);
+                        ErrorCodeDefinition::type_does_not_implement_interface(&names[0], &names[1])
+                            .at(span)
+                            .build()
+                    });
                 }
             }
             // else: TypeVar/Any/未知形态——编译期无法定向，运行时守卫兜底

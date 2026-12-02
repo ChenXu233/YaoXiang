@@ -225,28 +225,28 @@ RFC-027 的三个单测（`src/frontend/core/sema/tests/rfc027_phase25_proof_fn.
 
 ### 义务字段：16 个「产出即契约」的字段，零机制保证
 
-`src/frontend/core/sema/types.rs:16-107` 的 `TypeCheckResult` 中，有 **16 个字段**的文档注释明确写着「由 X 阶段产出 → Y 阶段消费」，即它们本质上是**跨阶段义务**：
+`src/frontend/core/sema/types.rs` 的 `TypeCheckResult` 中，有 **16 个字段**的文档注释明确写着「由 X 阶段产出 → Y 阶段消费」，即它们本质上是**跨阶段义务**：
 
-| 字段 | 定义行 | 产出方 → 消费方 |
-| --- | --- | --- |
+| 字段 | 产出方 → 消费方 |
+| --- | --- |
+| `proof_calls` | typecheck → **proof_execution** |
+| `release_plan` | ownership → IR 生成（**`PlanId` 键控**：`ir_gen.rs:360` 读（`type_result.release_plan.clone()`）、`:3103` 用（`ReleasePlan::consume`）；结算完成标记 `:1095`） |
+| `escaped_refs` | ownership → IR 生成 |
+| `instantiation_requests` | typecheck → 单态化（`pipeline.rs:381`） |
+| `existential_coercions` | typecheck → IR 生成 |
+| `implementation_proofs` | typecheck → IR 生成 |
+| `sum_types` | typecheck → IR 生成 |
+| `sum_type_param_names` | typecheck → IR 生成 |
+| `type_identity_by_local_key` | typecheck → lower（写名 → **类型身份**；lower 的写名边界实现与守卫测试读它，D64 §2.5「身份不得从名字串反解」） |
+| `operator_dispatches` | typecheck → IR 生成（span 键控） |
+| `overload_resolutions` | typecheck → IR 生成（**`PlanId` 键控**——调用点身份：产出 `inference/expressions.rs:4550`、消费 `ir_gen.rs:7697` / `:7772`（`OverloadResolutions::get`）；结算完成标记 `:1097`） |
+| `try_expr_impls` | typecheck → IR 生成（span 键控：实现**类型身份** + 成功载荷 + 残余载荷，三样同出 `query_try_impl` 一次结算；IR 据此命名四方法并落它们的结果类型） |
+| `match_scrutinee_types` | typecheck → IR 生成（span 键控） |
+| `module_namespaces` | typecheck → IR 生成 |
+| `record_models` | typecheck（声明期一遍）→ IR 生成（量词传播；B.2 起 witness 字段的 `TypeDeclField.quantity` 与构造参数/默认值填充都从这张表读） |
+| `expr_result_types` | typecheck → IR 生成（**`PlanId` 键控**——调用点身份：产出 `inference/expressions/expr.rs` 的 Call 臂，消费 `lower/query.rs::expr_value_type`；导出点收敛，未收敛条目不导出） |
 
-> **取行约定**：定义行 = `types.rs` 里该字段的**声明行**（`pub` / `pub(super)` 那一行），不是 doc 注释首行——同一字段的注释块可能多行，声明行才是唯一可锚定的位置。本表上方那句里的**结构体范围**（`src/frontend/core/sema/types.rs:16-107`）随结构体行号浮动，由门禁 **F5** 机械对账（写错即红）；定义行列由 **F4** 对账。
-| `proof_calls` | `36` | typecheck → **proof_execution** |
-| `release_plan` | `38` | ownership → IR 生成（**`PlanId` 键控**：`ir_gen.rs:360` 读（`type_result.release_plan.clone()`）、`:3103` 用（`ReleasePlan::consume`）；结算完成标记 `:1095`） |
-| `escaped_refs` | `40` | ownership → IR 生成 |
-| `instantiation_requests` | `42` | typecheck → 单态化（`pipeline.rs:381`） |
-| `existential_coercions` | `44` | typecheck → IR 生成 |
-| `implementation_proofs` | `46` | typecheck → IR 生成 |
-| `sum_types` | `54` | typecheck → IR 生成 |
-| `sum_type_param_names` | `57` | typecheck → IR 生成 |
-| `operator_dispatches` | `66` | typecheck → IR 生成（span 键控） |
-| `overload_resolutions` | `69` | typecheck → IR 生成（**`PlanId` 键控**——调用点身份：产出 `inference/expressions.rs:4550`、消费 `ir_gen.rs:7697` / `:7772`（`OverloadResolutions::get`）；结算完成标记 `:1097`） |
-| `try_expr_impls` | `74` | typecheck → IR 生成（span 键控：实现**类型身份** + 成功载荷 + 残余载荷，三样同出 `query_try_impl` 一次结算；IR 据此命名四方法并落它们的结果类型） |
-| `match_scrutinee_types` | `78` | typecheck → IR 生成（span 键控） |
-| `module_namespaces` | `81` | typecheck → IR 生成 |
-| `record_models` | `88` | typecheck（声明期一遍）→ IR 生成（量词传播；B.2 起 witness 字段的 `TypeDeclField.quantity` 与构造参数/默认值填充都从这张表读） |
-| `type_identity_index` | `64` | typecheck → IR 生成（**`Nominal` 键控**——类型身份：`Nominal → 写名`，lower 的构造调用身份、字段表与「写名 → 身份」反查都从这份派生索引读，D64 §2.5「身份不得从名字串反解」） |
-| `expr_result_types` | `106` | typecheck → IR 生成（**`PlanId` 键控**——调用点身份：产出 `inference/expressions/expr.rs` 的 Call 臂，消费 `lower/query.rs::expr_value_type`；导出点收敛，未收敛条目不导出） |
+> **取行约定**：本表只登记字段名与「产出方 → 消费方」；不做行号锚定——行号在换一个正确实现（插入注释或字段）后必然漂移，按 [coding-rules](../coding-rules.md) 7.1 属「冻实现选择」，对应的 F4 / F5 锚点门禁已于 2026-12-01 退役。
 
 **改判记录（3.4.9，2026-10-13 用户裁决甲）**：原第 14 行 `interface_impl_registry`（types.rs:49）已**改判为树内事实**——它按设计由 typecheck 在相位消费、跨阶段零读取，不是义务：
 

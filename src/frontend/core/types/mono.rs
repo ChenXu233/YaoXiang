@@ -762,6 +762,18 @@ impl MonoType {
     /// 改为工作列表后原生栈用量与类型嵌套深度**无关**，输出逐字节不变
     /// （渲染语义见下方各分支，与递归版一一对应）。
     pub fn type_name(&self) -> String {
+        self.render_with(&NamePolicy::Bare)
+    }
+
+    /// [`Self::type_name`] 的**唯一实现**：同一渲染 walk，名义头按 `policy` 取显示串。
+    ///
+    /// `Bare` 与历史输出逐字节相同（`type_name` / `Display` / IR 键 / 快照全走它）；
+    /// `Qualify` 只服务诊断渲染集合（D64 显示口径补条款：同名不同身份改用限定名），
+    /// 返回值只用于消息文案，不参与任何语义判定。
+    fn render_with(
+        &self,
+        policy: &NamePolicy<'_>,
+    ) -> String {
         /// 渲染任务：节点 / 常量片段 / 已渲染片段
         enum Task<'a> {
             Node(&'a MonoType),
@@ -807,8 +819,8 @@ impl MonoType {
                 MonoType::Char => out.push_str("char"),
                 MonoType::Generic { name, .. } if name == "String" => out.push_str("string"),
                 MonoType::Generic { name, .. } if name == "Bytes" => out.push_str("bytes"),
-                MonoType::Struct(s) => out.push_str(s.name.bare()),
-                MonoType::Enum(e) => out.push_str(e.name.bare()),
+                MonoType::Struct(s) => push_nominal(&mut out, &s.name, policy),
+                MonoType::Enum(e) => push_nominal(&mut out, &e.name, policy),
                 MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
                     out.push('(');
                     stack.push(Task::Lit(")"));
@@ -844,7 +856,7 @@ impl MonoType {
                     push_joined(&mut stack, ", ", &children);
                 }
                 MonoType::TypeVar(v) => out.push_str(&format!("{}", v)),
-                MonoType::TypeRef(name) => out.push_str(name.bare()),
+                MonoType::TypeRef(name) => push_nominal(&mut out, name, policy),
                 MonoType::Generic { name, args } if name == "Range" && !args.is_empty() => {
                     // 渲染只消费 walker 序列的首实参
                     let children = ty.type_children();
@@ -877,7 +889,7 @@ impl MonoType {
                     stack.push(Task::Node(children[0]));
                 }
                 MonoType::Generic { name, .. } => {
-                    out.push_str(name.bare());
+                    push_nominal(&mut out, name, policy);
                     out.push('(');
                     stack.push(Task::Lit(")"));
                     push_joined(&mut stack, ", ", &ty.type_children());
@@ -1091,6 +1103,56 @@ impl MonoType {
         }
     }
 
+    /// 本节点直接承载的名义头（渲染面「有名头部」的唯一枚举）。
+    ///
+    /// 无兜底臂：新增 `MonoType` 变体时编译器在此指路——承载新名义头的变体必须
+    /// 先登记，`render_with` 的显示臂与 [`Self::for_each_nominal`] 才会一致。
+    fn nominal_head(&self) -> Option<&Nominal> {
+        match self {
+            MonoType::Struct(s) => Some(&s.name),
+            MonoType::Enum(e) => Some(&e.name),
+            MonoType::TypeRef(name) => Some(name),
+            MonoType::Generic { name, .. } => Some(name),
+            MonoType::Never
+            | MonoType::Void
+            | MonoType::Bool
+            | MonoType::Int(_)
+            | MonoType::Float(_)
+            | MonoType::Char
+            | MonoType::Fn { .. }
+            | MonoType::TypeVar(_)
+            | MonoType::Union(_)
+            | MonoType::Intersection(_)
+            | MonoType::Ref { .. }
+            | MonoType::AssocType { .. }
+            | MonoType::MetaType { .. }
+            | MonoType::Literal { .. }
+            | MonoType::Refined { .. }
+            | MonoType::DepFn { .. }
+            | MonoType::LibraryRef { .. }
+            | MonoType::ExternRef { .. } => None,
+        }
+    }
+
+    /// 递归遍历类型树里的**全部名义头**（诊断冲突判定用）。
+    ///
+    /// 子节点枚举复用 [`Self::type_children`]（结构遍历的唯一定义），本函数只补
+    /// 「哪些变体直接承载名义头」这一份事实（见 [`Self::nominal_head`]）。显式栈
+    /// 驱动，原生栈用量与类型嵌套深度无关（与 `type_name` / `clone_deep` 同纪律，
+    /// WBS 3.10.1 / issue #447）。
+    fn for_each_nominal<'a>(
+        &'a self,
+        f: &mut dyn FnMut(&'a Nominal),
+    ) {
+        let mut stack: Vec<&'a MonoType> = vec![self];
+        while let Some(ty) = stack.pop() {
+            if let Some(name) = ty.nominal_head() {
+                f(name);
+            }
+            stack.extend(ty.type_children());
+        }
+    }
+
     /// 如果是 TypeVar 变体，返回内部 TypeVar
     pub fn type_var(&self) -> Option<TypeVar> {
         match self {
@@ -1214,6 +1276,92 @@ impl MonoType {
             other => other.clone(),
         }
     }
+}
+
+/// 名义头的显示策略：类型渲染唯一实现 [`MonoType::type_name`] 的参数化点。
+///
+/// `Bare` 是默认口径（IR 键 / 快照 / `Display` / `Debug` 全部走它）；`Qualify`
+/// 只在诊断渲染集合里按「裸名冲突」判定把参与冲突的身份改成
+/// [`Nominal::project`] 的点号限定形态。
+enum NamePolicy<'a> {
+    Bare,
+    Qualify(&'a dyn Fn(&Nominal) -> bool),
+}
+
+/// 单个名义头的显示：`Bare` 与不冲突的身份输出裸名（逐字节同历史）；
+/// 冲突身份用 `DefPath::project` 的**唯一**限定投影。
+fn push_nominal(
+    out: &mut String,
+    name: &Nominal,
+    policy: &NamePolicy<'_>,
+) {
+    match policy {
+        NamePolicy::Bare => out.push_str(name.bare()),
+        NamePolicy::Qualify(conflict) => {
+            if (*conflict)(name) {
+                out.push_str(&name.project());
+            } else {
+                out.push_str(name.bare());
+            }
+        }
+    }
+}
+
+/// 一条诊断所提及的类型集合的显示名（D64 显示口径补条款 / 方案 B）。
+///
+/// 默认裸名；**同一条诊断**所提及的类型树（递归含嵌套）里，同一裸名对应两个
+/// 及以上不同身份（`Nominal` 的 module + bare，投影口径见 `DefPath::project`）
+/// 时，该裸名的全部出现一律改用限定名。内建 / 幻名 / 未声明名字的 `module` 为
+/// 空串，其投影等于裸名，因此保持裸名；单文件形态若类型带单元模块键（CLI
+/// check 的单元键 = 文件 stem），与其他身份同名时同样按本口径限定——判据只看
+/// 身份集合，不看编译形态。
+///
+/// 只产出显示串，不参与任何语义判定；`Display` / `Debug` / `type_name()` 的
+/// 默认口径不变。
+pub fn render_type_names(types: &[&MonoType]) -> Vec<String> {
+    let mut heads: Vec<&Nominal> = Vec::new();
+    for ty in types {
+        ty.for_each_nominal(&mut |name| heads.push(name));
+    }
+    let conflict = conflict_bare_names(heads.into_iter());
+    let policy = NamePolicy::Qualify(&|name: &Nominal| conflict.contains(name.bare()));
+    types.iter().map(|ty| ty.render_with(&policy)).collect()
+}
+
+/// 只有名义头的诊断槽位（如 E1101 的 type / interface 两槽）的同口径渲染。
+pub fn render_nominal_names(nominals: &[&Nominal]) -> Vec<String> {
+    let conflict = conflict_bare_names(nominals.iter().copied());
+    nominals
+        .iter()
+        .map(|name| {
+            if conflict.contains(name.bare()) {
+                name.project()
+            } else {
+                name.bare().to_string()
+            }
+        })
+        .collect()
+}
+
+/// 「裸名 → 身份投影集合」：投影数 ≥ 2 的裸名即同名不同身份（冲突名集）。
+///
+/// 用 `BTreeMap` / `BTreeSet` 保证输出只依赖输入集合（同输入同结果）。
+fn conflict_bare_names<'a>(
+    nominals: impl Iterator<Item = &'a Nominal>
+) -> std::collections::BTreeSet<String> {
+    let mut groups: std::collections::BTreeMap<&str, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for name in nominals {
+        groups
+            .entry(name.bare())
+            .or_default()
+            .insert(name.project());
+    }
+    groups
+        .into_iter()
+        .filter(|(_, identities)| identities.len() >= 2)
+        .map(|(bare, _)| bare.to_string())
+        .collect()
 }
 
 impl fmt::Display for MonoType {

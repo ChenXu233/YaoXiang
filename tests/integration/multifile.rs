@@ -449,6 +449,181 @@ main = () => {
         err.contains("E1002"),
         "assignment across distinct same-named types must be E1002, got:\n{err}"
     );
+    // 显示口径（D64 补条款 / 方案 B）：同一条诊断里同名不同身份 ⇒ 参与冲突的
+    // 名字一律限定到定义模块（`DefPath::project` 点号形态），不得再输出两个
+    // 不可区分的 `Temp`。
+    assert!(
+        err.contains("b.Temp") && err.contains("c.Temp"),
+        "same-named distinct types must be qualified in the diagnostic (D64), got:\n{err}"
+    );
+}
+
+/// 显示口径（D64 补条款 / 方案 B）的 API 契约：只限定冲突裸名，默认口径不变。
+///
+/// 直接驱动 `MonoType::type_name()` 与 `render_type_names`——渲染唯一实现的两个
+/// 出口；`type_name()` 被 IR 键 / 单态化 / 快照消费，必须逐字节保持裸名。
+/// 用例属渲染契约而非端到端语义，家目录放本文件以复用同名类型语境；
+/// `src/frontend/core/types/tests/` 不在本任务 inScope（契约范围外）。
+#[test]
+fn test_render_type_names_qualifies_only_conflicting_bare_names() {
+    use yaoxiang::frontend::core::types::identity::Nominal;
+    use yaoxiang::frontend::core::types::mono::{render_type_names, MonoType};
+
+    // Arrange：同名不同模块（两个身份）、同名同身份、无模块平路径。
+    let a_t = MonoType::TypeRef(Nominal::item("a", "T").expect("a.T 合法"));
+    let b_t = MonoType::TypeRef(Nominal::item("b", "T").expect("b.T 合法"));
+    let flat_t = MonoType::TypeRef(Nominal::flat("T").expect("平路径合法"));
+
+    // Assert：默认口径不变；冲突集合内全部限定；同身份重复不触发；平路径保持裸名。
+    assert_eq!(
+        a_t.type_name(),
+        "T",
+        "type_name 默认口径必须仍是裸名（IR 键 / 快照依赖）"
+    );
+    assert_eq!(
+        b_t.type_name(),
+        "T",
+        "type_name 默认口径必须仍是裸名（IR 键 / 快照依赖）"
+    );
+    assert_eq!(
+        render_type_names(&[&a_t, &b_t]),
+        vec!["a.T".to_string(), "b.T".to_string()],
+        "同名不同身份必须限定（D64 显示口径）"
+    );
+    assert_eq!(
+        render_type_names(&[&a_t, &a_t]),
+        vec!["T".to_string(), "T".to_string()],
+        "同一身份重复出现不构成冲突，保持裸名"
+    );
+    assert_eq!(
+        render_type_names(&[&flat_t, &a_t]),
+        vec!["T".to_string(), "a.T".to_string()],
+        "平路径（内建 / 幻名 / 未声明）投影即裸名，只有模块身份限定"
+    );
+}
+
+/// 递归口径：冲突判定覆盖嵌套实参（`List(a.T)` vs `List(b.T)`），不只顶层头。
+#[test]
+fn test_render_type_names_recurses_into_nested_arguments() {
+    use yaoxiang::frontend::core::types::identity::Nominal;
+    use yaoxiang::frontend::core::types::mono::{render_type_names, MonoType};
+
+    // Arrange
+    let list_of = |module: &str| MonoType::Generic {
+        name: Nominal::flat("List").expect("List 平路径合法"),
+        args: vec![MonoType::TypeRef(
+            Nominal::item(module, "T").expect("T 合法"),
+        )],
+    };
+    let a = list_of("a");
+    let b = list_of("b");
+
+    // Act
+    let names = render_type_names(&[&a, &b]);
+
+    // Assert：嵌套名义名参与冲突判定并各自限定；容器名（平路径）保持裸名。
+    assert_eq!(
+        names,
+        vec!["List(a.T)".to_string(), "List(b.T)".to_string()],
+        "嵌套实参同名不同身份必须限定，容器名保持裸名"
+    );
+}
+
+/// 递归口径端到端：`x: List(a.T) = mk()` 的 E1002 两侧嵌套实参必须限定。
+#[test]
+fn test_multifile_same_named_type_nested_in_list_is_qualified_in_diagnostic() {
+    // Arrange：a.T 与 b.T 同名不同身份；诊断两侧都提到嵌套实参 `T`——
+    // 容器不同（Dict vs Vec）先触发 E1002，递归口径还必须区分两个嵌套 `T`。
+    let a = r#"
+T: Type = { v: Float }
+"#;
+    let b = r#"
+T: Type = { v: Float }
+
+mk: () -> List(T) = () => {
+    return []
+}
+"#;
+    let main = r#"
+use a.{T}
+use b.{T as TB, mk}
+
+x: Dict(String, T) = mk()
+
+main = () => {}
+"#;
+
+    // Act
+    let err = run_project(&[("a.yx", a), ("b.yx", b), ("main.yx", main)], "main.yx")
+        .expect_err("Dict(string, a.T) vs Vec(b.T) must stay distinct (E1002)");
+
+    // Assert：嵌套实参按定义模块限定（递归口径），容器名保持裸名。
+    assert!(
+        err.contains("Dict(string, a.T)") && err.contains("Vec(b.T)"),
+        "nested same-named arguments must be qualified (recursive display policy), got:\n{err}"
+    );
+}
+
+/// F1（repair round 2）：E1011（实现形参标注）与 E1099（接口方法签名）的
+/// expected/found 都是双类型参数，必须一次性走冲突限定渲染——跨单元同名
+/// `a.T` vs `b.T` 在消息里各带限定名，而不是两个不可区分的 `T`。
+#[test]
+fn test_multifile_same_named_type_param_and_signature_diagnostics_are_qualified() {
+    // Arrange：两个模块各定义同名 T；main 用别名引入另一个 T，分别制造
+    // E1011（声明形参 T vs 实现形参 TB）与 E1099（接口签名 T vs 实现签名 TB）。
+    let a = "T: Type = { v: Float }\n";
+    let b = "T: Type = { w: Int }\n";
+    let param_mismatch = r#"
+use a.{T}
+use b.{T as TB}
+
+f: (x: T) -> Int = (x: TB) => {
+    return 0
+}
+
+main = () => {}
+"#;
+    let signature_mismatch = r#"
+use a.{T}
+use b.{T as TB}
+
+Animal: (Self: Type) -> Type = {
+    speak: (self: Self) -> T,
+}
+Dog: Type = {
+    name: String,
+    Animal(Dog),
+}
+Dog.speak: (self: Dog) -> TB = {
+    return TB(2)
+}
+
+main = () => {}
+"#;
+
+    // Act
+    let e1011 = run_project(
+        &[("a.yx", a), ("b.yx", b), ("main.yx", param_mismatch)],
+        "main.yx",
+    )
+    .expect_err("跨单元同名形参标注必须报 E1011");
+    let e1099 = run_project(
+        &[("a.yx", a), ("b.yx", b), ("main.yx", signature_mismatch)],
+        "main.yx",
+    )
+    .expect_err("跨单元同名接口方法签名必须报 E1099");
+
+    // Assert：E1011 的 expected/found 各自限定；E1099 签名内的嵌套名同样限定。
+    assert!(
+        e1011.contains("E1011") && e1011.contains("a.T") && e1011.contains("b.T"),
+        "E1011 两侧同名类型必须限定显示（D64 显示口径），got:\n{e1011}"
+    );
+    assert!(
+        e1099.contains("E1099")
+            && e1099.contains("fn(Dog) -> a.T")
+            && e1099.contains("fn(Dog) -> b.T"),
+        "E1099 签名内嵌套同名类型必须限定显示（D64 显示口径），got:\n{e1099}"
+    );
 }
 
 #[test]

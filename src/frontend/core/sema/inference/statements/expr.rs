@@ -209,19 +209,23 @@ impl StatementChecker {
                             } else {
                                 "E1002.binop_mismatch.help"
                             };
-                            Err(Box::new(
+                            Err(Box::new({
+                                let names =
+                                    crate::frontend::core::types::mono::render_type_names(&[
+                                        &l, &r,
+                                    ]);
                                 ErrorCodeDefinition::type_mismatch(
                                     // 接受集文面与 infer_binary 同源（issue #509
                                     // 残留③，expressions::E1002_ARITH_EXPECTED）
                                     super::super::expressions::E1002_ARITH_EXPECTED,
-                                    &format!("{l} 与 {r}"),
+                                    &format!("{} 与 {}", names[0], names[1]),
                                 )
                                 .at(*span)
-                                .param("l", format!("{l}"))
-                                .param("r", format!("{r}"))
+                                .param("l", names[0].clone())
+                                .param("r", names[1].clone())
                                 .with_help_key(help_key)
-                                .build(),
-                            ))
+                                .build()
+                            }))
                         }
                     }
                     // #300 I 项：Range 已移到 ExpressionInferrer::infer_range_expr
