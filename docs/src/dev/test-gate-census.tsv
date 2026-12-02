@@ -944,6 +944,10 @@ test_match_arm_guard_does_not_borrow_outer_fact	src/frontend/core/sema/tests/gam
 test_match_arm_shadow_restores_after_arm	src/frontend/core/sema/tests/gamma_equality_bridge.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_match_arm_own_assert_fact_provides_evidence	src/frontend/core/sema/tests/gamma_equality_bridge.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_nested_match_arm_shadow_does_not_restore_outer_fact	src/frontend/core/sema/tests/gamma_equality_bridge.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_instantiate_struct_rebinds_ctor_variable_head	src/frontend/core/sema/tests/hkt.rs	assert_eqx2 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_instantiate_struct_keeps_head_when_arg_is_not_ctor	src/frontend/core/sema/tests/hkt.rs	assert_eqx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ctor_head_map_binds_only_bare_ctor_names	src/frontend/core/sema/tests/hkt.rs	assert_eqx2 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_apply_params_const_slot_binds_like_type_slot	src/frontend/core/sema/tests/hkt.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_judgement_metrics_over_corpus	src/frontend/core/sema/tests/judgement_metrics.rs	assert_eqx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_named_args_positional_only_still_binds_in_order	src/frontend/core/sema/tests/named_args.rs	helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_named_args_named_only_binds_by_name_regardless_of_order	src/frontend/core/sema/tests/named_args.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
