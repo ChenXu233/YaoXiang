@@ -1114,3 +1114,57 @@ fn test_generic_instance_is_constraint_matches_constraint_fields() {
     );
     assert_eq!(fields[0].0, "f", "要求项的名字来自字段表");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 两份遍历契约：结构体实参进结构遍历，但**不进名义冲突集**（诊断面）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `render_type_names` 用名义遍历收集「同一条诊断里同名不同身份」的集合：集合成员
+// 只应取决于身份。若名义遍历经 `type_children` 走进结构体实参（S3 一度如此），
+// 内层同名类型就会把外层逼成限定名，判定随实例化实参变化。
+
+#[test]
+fn test_render_type_names_conflict_set_ignores_struct_args() {
+    use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
+
+    // Arrange — 两个名义结构体：`a = b.B`，`b = a.A(b.B)`（把 b.B 藏在 b.A 的实参里）
+    let empty = || {
+        std::sync::Arc::new(StructBody::new(
+            Vec::new(),
+            Vec::new(),
+            HashMap::new(),
+            Vec::new(),
+        ))
+    };
+    let inner_b = StructType::new(
+        Nominal::item("b", "B").expect("合法模块名"),
+        Vec::new(),
+        empty(),
+        Shape::Nominal,
+    );
+    let outer_a = StructType::new(
+        Nominal::item("a", "A").expect("合法模块名"),
+        vec![MonoType::Struct(inner_b.clone())],
+        empty(),
+        Shape::Nominal,
+    );
+    let bare_b = MonoType::Struct(inner_b);
+    let outer = MonoType::Struct(outer_a);
+
+    // Act
+    let rendered = crate::frontend::core::types::mono::render_type_names(&[&bare_b, &outer]);
+
+    // Assert ①：`B` 只有一种身份 ⇒ 保持裸名（实参里的同名不再制造冲突）
+    assert_eq!(
+        rendered[0], "B",
+        "同名冲突集不得受结构体实参影响：实参里的 b.B 与顶层的 b.B 是同一个身份，不该逼出限定名"
+    );
+    // Assert ②：外层仍按自己的身份渲染
+    assert_eq!(rendered[1], "A", "外层身份渲染不受影响");
+    // Assert ③：结构遍历仍然进 args（两份契约的差别就在这一条）
+    assert_eq!(
+        outer.type_children().len(),
+        1,
+        "结构遍历必须保留结构体实参：这份契约给 clone_deep / 哈希面用"
+    );
+}
