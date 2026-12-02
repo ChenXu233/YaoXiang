@@ -593,21 +593,11 @@ fn substitute_return_type(
                 .collect(),
             return_type: Box::new(substitute_return_type(return_type, substitutions)),
         },
-        MonoType::Struct(s) => MonoType::Struct(crate::frontend::core::types::StructType {
-            name: s.name.clone(),
-            fields: s
-                .fields
-                .iter()
-                .map(
-                    |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                        ty: substitute_return_type(&field_info.ty, substitutions),
-                        ..field_info.clone()
-                    },
-                )
-                .collect(),
-            methods: s.methods.clone(),
-            interfaces: s.interfaces.clone(),
-        }),
+        MonoType::Struct(s) => MonoType::Struct(
+            crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                substitute_return_type(t, substitutions)
+            }),
+        ),
         MonoType::Enum(e) => MonoType::Enum(e.clone()),
         MonoType::Generic { name, args } if name == "Range" && args.len() == 1 => {
             MonoType::Generic {

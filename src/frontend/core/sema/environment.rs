@@ -978,24 +978,11 @@ impl TypeEnvironment {
                 }
                 ty.clone()
             }
-            MonoType::Struct(s) => {
-                let new_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = s
-                    .fields
-                    .iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::replace_type_params_walk(&field_info.ty, param_names, args),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: s.name.clone(),
-                    fields: new_fields,
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
-            }
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    Self::replace_type_params_walk(t, param_names, args)
+                }),
+            ),
             MonoType::Fn {
                 params,
                 return_type,

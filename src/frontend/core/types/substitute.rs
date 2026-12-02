@@ -101,6 +101,42 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
     }
 }
 
+/// 结构体**字段类型重写**的唯一实现（4.9.11 P0-a）。
+///
+/// 此前同一条行为在 9 处各写一遍（本文件 146/251/471、`types/solver.rs` 240/394、
+/// `sema/environment.rs` 992、`sema/passes/overload.rs` 596、
+/// `sema/inference/expressions/mod.rs` 806/896）：每一处都「保 name/methods/interfaces，
+/// 只把 `f` 作用在字段类型上」——命中 coding-rules 禁令三 A（同一行为 ≥2 处复制）。
+///
+/// **P0-b 的分派规则**（P0-b 引入 `shape`/`args` 后由本函数承载全集）：
+/// - `Synthetic` ⇒ 重建 body（`f` 作用在字段类型上，即本函数当前唯一形态）；
+/// - `Nominal` 且 `args` 非空 ⇒ 只重写 `args`，body 不变（本函数不适用）；
+/// - `Nominal` 且 `args` 为空（定义体）⇒ no-op + 断言（不得被调用）。
+///
+/// 当前表示（P0-b 之前）无 `shape`/`args`，故本笔只落第一臂；另两臂在 P0-b 同笔接上，
+/// 调用面不动 —— 这是「先收敛重复、再换表示」的分期边界。
+pub fn rewrite_struct_fields<F>(
+    s: &StructType,
+    f: &mut F,
+) -> StructType
+where
+    F: FnMut(&MonoType) -> MonoType,
+{
+    StructType {
+        name: s.name.clone(),
+        fields: s
+            .fields
+            .iter()
+            .map(|field_info| StructFieldInfo {
+                ty: f(&field_info.ty),
+                ..field_info.clone()
+            })
+            .collect(),
+        methods: s.methods.clone(),
+        interfaces: s.interfaces.clone(),
+    }
+}
+
 /// 构造器变量在**应用头部**的替换：把 `F(A)` 的头部名按 `head_map`
 ///（构造器参数名 → 实参构造器名）改写为真实构造器。
 ///
@@ -143,17 +179,9 @@ pub fn substitute_ctor_heads(
                 .collect(),
             return_type: Box::new(substitute_ctor_heads(return_type, head_map)),
         },
-        MonoType::Struct(s) => MonoType::Struct(StructType {
-            fields: s
-                .fields
-                .iter()
-                .map(|field_info| StructFieldInfo {
-                    ty: substitute_ctor_heads(&field_info.ty, head_map),
-                    ..field_info.clone()
-                })
-                .collect(),
-            ..s.clone()
-        }),
+        MonoType::Struct(s) => MonoType::Struct(rewrite_struct_fields(s, &mut |t| {
+            substitute_ctor_heads(t, head_map)
+        })),
         MonoType::Ref { mutable, inner } => MonoType::Ref {
             mutable: *mutable,
             inner: Box::new(substitute_ctor_heads(inner, head_map)),
@@ -248,20 +276,16 @@ pub fn resolve_nominal_identities(
                 .map(|a| resolve_nominal_identities(a, resolve))
                 .collect(),
         },
-        MonoType::Struct(s) => MonoType::Struct(StructType {
-            name: resolve_face(&s.name),
-            fields: s
-                .fields
-                .iter()
-                .map(|field_info| StructFieldInfo {
-                    ty: resolve_nominal_identities(&field_info.ty, resolve),
-                    ..field_info.clone()
-                })
-                .collect(),
-            // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
-            interfaces: s.interfaces.iter().map(resolve_face).collect(),
-            ..s.clone()
-        }),
+        MonoType::Struct(s) => {
+            let rewritten =
+                rewrite_struct_fields(s, &mut |t| resolve_nominal_identities(t, resolve));
+            MonoType::Struct(StructType {
+                name: resolve_face(&rewritten.name),
+                // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
+                interfaces: rewritten.interfaces.iter().map(resolve_face).collect(),
+                ..rewritten
+            })
+        }
         MonoType::Enum(e) => MonoType::Enum(EnumType {
             name: resolve_face(&e.name),
             ..e.clone()
@@ -457,23 +481,9 @@ impl Substituter {
                 }
             }
             MonoType::Struct(struct_type) => {
-                let new_fields = struct_type
-                    .fields
-                    .iter()
-                    .map(|field_info| {
-                        let field_ty = self.substitute_internal(&field_info.ty, lookup);
-                        StructFieldInfo {
-                            ty: field_ty,
-                            ..field_info.clone()
-                        }
-                    })
-                    .collect();
-                MonoType::Struct(StructType {
-                    name: struct_type.name.clone(),
-                    fields: new_fields,
-                    methods: struct_type.methods.clone(),
-                    interfaces: struct_type.interfaces.clone(),
-                })
+                MonoType::Struct(rewrite_struct_fields(struct_type, &mut |t| {
+                    self.substitute_internal(t, lookup)
+                }))
             }
             MonoType::Enum(e) => MonoType::Enum(EnumType {
                 name: e.name.clone(),

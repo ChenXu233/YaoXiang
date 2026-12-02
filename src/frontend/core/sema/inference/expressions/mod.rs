@@ -803,19 +803,11 @@ pub(super) fn expand_ctor_applications(
                 args: expanded_args,
             }
         }
-        MonoType::Struct(s) => MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            fields: s
-                .fields
-                .iter()
-                .map(
-                    |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                        ty: expand_ctor_applications(&field_info.ty, defs),
-                        ..field_info.clone()
-                    },
-                )
-                .collect(),
-            ..s.clone()
-        }),
+        MonoType::Struct(s) => MonoType::Struct(
+            crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                expand_ctor_applications(t, defs)
+            }),
+        ),
         MonoType::Fn {
             params,
             return_type,
@@ -893,19 +885,11 @@ fn substitute_type_params_with_vars_walk(
             .get(name.bare())
             .cloned()
             .unwrap_or_else(|| ty.clone()),
-        MonoType::Struct(s) => MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            fields: s
-                .fields
-                .iter()
-                .map(
-                    |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                        ty: substitute_type_params_with_vars_walk(&field_info.ty, param_vars),
-                        ..field_info.clone()
-                    },
-                )
-                .collect(),
-            ..s.clone()
-        }),
+        MonoType::Struct(s) => MonoType::Struct(
+            crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                substitute_type_params_with_vars_walk(t, param_vars)
+            }),
+        ),
         MonoType::Generic { name, args } => MonoType::Generic {
             name: name.clone(),
             args: args

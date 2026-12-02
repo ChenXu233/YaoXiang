@@ -5,9 +5,7 @@
 
 use crate::frontend::core::types::constraint::TypeConstraint;
 use crate::frontend::core::types::error::TypeConstraintError;
-use crate::frontend::core::types::mono::{
-    EnumType, MonoType, StructFieldInfo, StructType, TypeBinding,
-};
+use crate::frontend::core::types::mono::{EnumType, MonoType, TypeBinding};
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use crate::util::span::Span;
 use std::collections::HashMap;
@@ -237,19 +235,11 @@ impl TypeConstraintSolver {
             MonoType::TypeRef(name) => self
                 .resolve_builtin_type_ref(name.bare())
                 .unwrap_or_else(|| ty.clone()),
-            MonoType::Struct(s) => MonoType::Struct(StructType {
-                name: s.name.clone(),
-                fields: s
-                    .fields
-                    .iter()
-                    .map(|field_info| StructFieldInfo {
-                        ty: self.expand_type(&field_info.ty),
-                        ..field_info.clone()
-                    })
-                    .collect(),
-                methods: s.methods.clone(),
-                interfaces: s.interfaces.clone(),
-            }),
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    self.expand_type(t)
+                }),
+            ),
             MonoType::Enum(e) => MonoType::Enum(EnumType {
                 name: e.name.clone(),
                 variants: e.variants.clone(),
@@ -391,19 +381,11 @@ impl TypeConstraintSolver {
             MonoType::TypeRef(name) => self
                 .resolve_builtin_type_ref(name.bare())
                 .unwrap_or_else(|| ty.clone()),
-            MonoType::Struct(s) => MonoType::Struct(StructType {
-                name: s.name.clone(),
-                fields: s
-                    .fields
-                    .iter()
-                    .map(|field_info| StructFieldInfo {
-                        ty: self.expand_type_mut(&field_info.ty),
-                        ..field_info.clone()
-                    })
-                    .collect(),
-                methods: s.methods.clone(),
-                interfaces: s.interfaces.clone(),
-            }),
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    self.expand_type_mut(t)
+                }),
+            ),
             MonoType::Enum(e) => MonoType::Enum(EnumType {
                 name: e.name.clone(),
                 variants: e.variants.clone(),
