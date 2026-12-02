@@ -2816,7 +2816,8 @@ impl TypeChecker {
                         s.methods().clone(),
                         s.interfaces().clone(),
                     )),
-                    Shape::Synthetic,
+                    // 声明路径：body 随后由 add_type 登记进注册表，可按 args 实例化。
+                    Shape::Nominal,
                 ))
             }
             _ => poly.body.clone(),

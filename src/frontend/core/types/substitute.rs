@@ -140,11 +140,23 @@ pub fn rewrite_struct_fields<F>(
 where
     F: FnMut(&MonoType) -> MonoType,
 {
+    // 已实例化（Nominal 且 args 非空）：定义体是共享的、不可变 ⇒ 只按 f 重写 args。
+    if s.shape == Shape::Nominal && !s.args.is_empty() {
+        return StructType::new(
+            s.identity.clone(),
+            s.args.iter().map(&mut *f).collect(),
+            Arc::clone(&s.body),
+            s.shape,
+        );
+    }
+    // 其余两臂（Synthetic / 未实例化的声明体）：重建字段表，
+    // **shape、body.params、args 原样保留**——params 是形参表，与字段重写无关；
+    // 丢了它，S2b 的声明装配完成后这里会把形参静默清空。
     StructType::new(
         s.identity.clone(),
-        Vec::new(),
+        s.args.clone(),
         Arc::new(StructBody::new(
-            Vec::new(),
+            s.body.params.clone(),
             s.fields()
                 .iter()
                 .map(|field_info| StructFieldInfo {
@@ -155,7 +167,7 @@ where
             s.methods().clone(),
             s.interfaces().clone(),
         )),
-        Shape::Synthetic,
+        s.shape,
     )
 }
 
