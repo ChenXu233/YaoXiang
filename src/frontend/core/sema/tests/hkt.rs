@@ -76,7 +76,7 @@ fn test_instantiate_struct_rebinds_ctor_variable_head() {
     let inst = instantiate_struct(&tmpl, &[ctor_arg("Vec")]);
 
     // Assert — 头部 F 换成构造器名 Vec，实参 Int 保留
-    match &inst.fields()[0].ty {
+    match &inst.instantiated_fields()[0].ty {
         MonoType::Generic { name, args } => {
             assert_eq!(
                 name.bare(),
@@ -98,7 +98,7 @@ fn test_instantiate_struct_keeps_head_when_arg_is_not_ctor() {
     let inst = instantiate_struct(&tmpl, &[MonoType::Int(64)]);
 
     // Assert — 头部不被压成 `Int`：`ctor_head_name` 只认平路径的构造器名
-    match &inst.fields()[0].ty {
+    match &inst.instantiated_fields()[0].ty {
         MonoType::Generic { name, .. } => assert_eq!(
             name.bare(),
             "F",

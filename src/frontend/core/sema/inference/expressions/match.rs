@@ -476,7 +476,7 @@ impl<'a> ExpressionInferrer<'a> {
                     }
                 };
                 // 声明字段必须被完整覆盖（`..` 略名尚未支持）；未知字段拒绝
-                for field_info in struct_ty.fields() {
+                for field_info in struct_ty.instantiated_fields() {
                     let fname = &field_info.name;
                     let fty = &field_info.ty;
                     let matched: Vec<&(String, bool, Box<Pattern>)> =
@@ -496,7 +496,11 @@ impl<'a> ExpressionInferrer<'a> {
                     self.check_pattern(&matched[0].2, fty, binds, span)?;
                 }
                 for (fname, _, _) in fields {
-                    if !struct_ty.fields().iter().any(|f| &f.name == fname) {
+                    if !struct_ty
+                        .instantiated_fields()
+                        .iter()
+                        .any(|f| &f.name == fname)
+                    {
                         return Err(ErrorCodeDefinition::field_not_found(fname, name)
                             .at(span)
                             .build());

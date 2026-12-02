@@ -700,7 +700,7 @@ impl StatementChecker {
                                     s_init.identity == s_ann.identity
                                         && self.generic_type_defs.contains_key(&s_init.identity)
                                         && s_init
-                                            .fields()
+                                            .instantiated_fields()
                                             .iter()
                                             .any(|field| contains_unresolved_param(&field.ty))
                                 }

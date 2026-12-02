@@ -55,7 +55,7 @@ impl<'a> ExpressionInferrer<'a> {
         let (type_name, has_field) = match &resolved {
             MonoType::Struct(s) => (
                 s.identity.clone(),
-                s.fields().iter().any(|f| &f.name == field),
+                s.instantiated_fields().iter().any(|f| &f.name == field),
             ),
             MonoType::TypeRef(n) => {
                 if let Some(def_ty) = self.type_defs.get(n.bare()).map(|p| &p.body) {
@@ -63,7 +63,7 @@ impl<'a> ExpressionInferrer<'a> {
                     if let MonoType::Struct(s) = def_ty {
                         (
                             s.identity.clone(),
-                            s.fields().iter().any(|fi| &fi.name == field),
+                            s.instantiated_fields().iter().any(|fi| &fi.name == field),
                         )
                     } else {
                         (n.clone(), false)

@@ -81,7 +81,7 @@ pub(in crate::frontend::core::sema::inference) fn contains_unresolved_param(t: &
     match t {
         MonoType::TypeRef(_) | MonoType::TypeVar(_) => true,
         MonoType::Struct(s) => s
-            .fields()
+            .instantiated_fields()
             .iter()
             .any(|field| contains_unresolved_param(&field.ty)),
         MonoType::Generic { args, .. } => args.iter().any(contains_unresolved_param),

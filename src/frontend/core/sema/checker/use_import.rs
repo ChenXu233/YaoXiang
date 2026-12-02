@@ -302,11 +302,25 @@ impl TypeChecker {
                     if let crate::frontend::core::types::mono::MonoType::Struct(structure) =
                         &mut poly.body
                     {
-                        for (index, field) in structure.fields_mut().iter_mut().enumerate() {
+                        // 装配期写点：字段表按 args 现算 ⇒ 改完重建一份 body（共享时 Arc::make_mut 分叉），
+                        // 不再有『就地改定义体』的通道。
+                        let mut fields = structure.instantiated_fields();
+                        for (index, field) in fields.iter_mut().enumerate() {
                             if model.is_witness(index) {
                                 field.quantity = Some(crate::ast::Quantity::Zero);
                             }
                         }
+                        *structure = crate::frontend::core::types::mono::StructType::new(
+                            structure.identity.clone(),
+                            structure.args.clone(),
+                            Arc::new(StructBody::new(
+                                structure.body.params.clone(),
+                                fields,
+                                structure.body.methods.clone(),
+                                structure.body.interfaces.clone(),
+                            )),
+                            structure.shape,
+                        );
                     }
                 }
             }

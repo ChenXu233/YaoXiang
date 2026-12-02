@@ -399,17 +399,27 @@ pub fn apply_quantities(
         return body;
     };
     match body {
-        MonoType::Struct(mut structure) if structure.identity == model.name => {
-            if structure.fields().len() == model.fields.len() {
-                for (field, classified) in
-                    structure.fields_mut().iter_mut().zip(model.fields.iter())
-                {
+        MonoType::Struct(structure) if structure.identity == model.name => {
+            let mut fields = structure.instantiated_fields();
+            if fields.len() == model.fields.len() {
+                for (field, classified) in fields.iter_mut().zip(model.fields.iter()) {
                     field.quantity = classified.quantity;
                     // admission：值类型 = 命题的 base（自引用精化不是值类型）
                     field.ty = classified.ty.clone();
                 }
             }
-            MonoType::Struct(structure)
+            // 装配期写点：字段表按 args 现算 ⇒ 改完重建 body（不再就地改定义体）。
+            MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+                structure.identity.clone(),
+                structure.args.clone(),
+                std::sync::Arc::new(crate::frontend::core::types::mono::StructBody::new(
+                    structure.body.params.clone(),
+                    fields,
+                    structure.body.methods.clone(),
+                    structure.body.interfaces.clone(),
+                )),
+                structure.shape,
+            ))
         }
         other => other,
     }

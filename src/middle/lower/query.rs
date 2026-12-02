@@ -1396,7 +1396,7 @@ impl AstToIrGenerator {
     /// mono.rs `MonoType::is_constraint` 的 Struct 臂本地镜像（该方法在
     /// MonoType 上，这里只有 &StructType）
     fn is_constraint_struct(s: &crate::frontend::core::types::mono::StructType) -> bool {
-        s.fields()
+        s.instantiated_fields()
             .iter()
             .all(|f| matches!(f.ty, MonoType::Fn { .. }))
     }

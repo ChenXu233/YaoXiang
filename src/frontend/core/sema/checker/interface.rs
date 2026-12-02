@@ -100,7 +100,7 @@ impl TypeChecker {
         env.generic_def(head)
             .map(|d| match &d.poly.body {
                 MonoType::Struct(s) => s
-                    .fields()
+                    .instantiated_fields()
                     .iter()
                     .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
                     .map(|f| f.name.clone())
@@ -301,7 +301,11 @@ impl TypeChecker {
         // §1.2 命名空间共享：接口方法名与实现类型已有字段同名 → 冲突
         let impl_field_names: Vec<String> = match self.env.types.get(impl_type) {
             Some(poly) => match &poly.body {
-                MonoType::Struct(s) => s.fields().iter().map(|f| f.name.clone()).collect(),
+                MonoType::Struct(s) => s
+                    .instantiated_fields()
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect(),
                 _ => Vec::new(),
             },
             None => Vec::new(),

@@ -888,29 +888,15 @@ impl TypeEnvironment {
                             .map(|b| ParamSlot::Const(b.name.clone())),
                     )
                     .collect();
-                // 逐段核对名字，而不是只核对长度：长度是构造时算出来的（恒真）。
-                // 真正会错位的是「type 段名字与 type_param_names 不同序」或
-                // 「const 段名字与 const_binders 不同序」——那会让 args 绑到错的形参上。
-                // 与函数入口的 args.len() 硬校验分工：那里管「个数对不对」并报诊断，
-                // 这里管「段序对不对」（构造不变量，debug 期炸）。
-                debug_assert!(
-                    params.len() == type_arg_count + const_arg_count
-                        && params[..type_arg_count]
-                            .iter()
-                            .zip(def.type_param_names.iter())
-                            .all(|(slot, name)| matches!(slot, ParamSlot::Type(n) if n == name))
-                        && params[type_arg_count..]
-                            .iter()
-                            .zip(def.poly.const_binders.iter())
-                            .all(|(slot, b)| matches!(slot, ParamSlot::Const(n) if n == &b.name)),
-                    "形参表必须逐段等于 type_param_names + const_binders（同序）"
-                );
+                // `params` 由 `def.type_param_names ++ def.poly.const_binders` 单一权威构造；
+                // 段序/个数由该构造与函数入口的 `args.len()` 校验决定，函数内没有可失败的不变量
+                // ——因此这里不设断言（曾有的「逐段核对」也是恒真，删掉省得误以为是守卫）。
                 let with_params = StructType::new(
                     s.identity.clone(),
                     s.args.clone(),
                     std::sync::Arc::new(StructBody::new(
                         params,
-                        s.fields().clone(),
+                        s.instantiated_fields().clone(),
                         s.methods().clone(),
                         s.interfaces().clone(),
                     )),

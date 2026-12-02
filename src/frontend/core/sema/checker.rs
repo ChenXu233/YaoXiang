@@ -2554,7 +2554,7 @@ impl TypeChecker {
                     .generic_def(head)
                     .map(|d| match &d.poly.body {
                         MonoType::Struct(s) => s
-                            .fields()
+                            .instantiated_fields()
                             .iter()
                             .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
                             .map(|f| f.name.clone())
@@ -2812,7 +2812,7 @@ impl TypeChecker {
                     Vec::new(),
                     Arc::new(StructBody::new(
                         Vec::new(),
-                        s.fields().clone(),
+                        s.instantiated_fields().clone(),
                         s.methods().clone(),
                         s.interfaces().clone(),
                     )),

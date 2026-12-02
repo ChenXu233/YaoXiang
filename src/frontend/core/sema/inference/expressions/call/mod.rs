@@ -1082,7 +1082,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // 超参/争槽全部交共享判据（与普通构造同一入口），逐字段类型
                         // 检查同源（`check_ctor_field_type`，Vec 字面量豁免只留一处）。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.fields()
+                            st.instantiated_fields()
                                 .iter()
                                 .filter(|field| {
                                     !crate::frontend::core::types::mono::quantity_is_witness(
@@ -1300,9 +1300,9 @@ impl<'a> ExpressionInferrer<'a> {
                     // #287：arity = 构造参数数（有默认值字段可省略），
                     // 类型参数从字段值类型推断。
                     {
-                        let total = struct_body.fields().len();
+                        let total = struct_body.instantiated_fields().len();
                         let required = struct_body
-                            .fields()
+                            .instantiated_fields()
                             .iter()
                             .filter(|f| !f.has_default)
                             .count();
@@ -1324,7 +1324,8 @@ impl<'a> ExpressionInferrer<'a> {
                         // 头部位置匹配（WBS 3.5.1）：声明体里的 `F(A)`，F 是构造器
                         // 参数名——F 只能绑定实参**类型的头部构造器**（`[1,2]` 的
                         // `Vec`、`Box(1)` 的 `Box`），不参与普通变量位匹配。
-                        for (i, field_info) in struct_body.fields().iter().enumerate() {
+                        for (i, field_info) in struct_body.instantiated_fields().iter().enumerate()
+                        {
                             let field_ty = &field_info.ty;
                             if i >= provided {
                                 break;
@@ -1339,7 +1340,8 @@ impl<'a> ExpressionInferrer<'a> {
                                 &mut param_vars,
                             );
                         }
-                        for (i, field_info) in struct_body.fields().iter().enumerate() {
+                        for (i, field_info) in struct_body.instantiated_fields().iter().enumerate()
+                        {
                             let field_ty = &field_info.ty;
                             if i >= provided {
                                 break;
@@ -1491,9 +1493,9 @@ impl<'a> ExpressionInferrer<'a> {
                             Some(MonoType::Struct(_))
                         );
                         if !is_declared_record {
-                            let total = st.fields().len();
+                            let total = st.instantiated_fields().len();
                             let required = st
-                                .fields()
+                                .instantiated_fields()
                                 .iter()
                                 .filter(|field| !field.has_default)
                                 .count();
@@ -1523,7 +1525,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // bespoke 计数退场）。逐字段类型检查是 D59 C 类修复：此前
                         // Point("a", 2) 编译期通过、运行期才静默给错答案。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.fields()
+                            st.instantiated_fields()
                                 .iter()
                                 .filter(|field| {
                                     !crate::frontend::core::types::mono::quantity_is_witness(

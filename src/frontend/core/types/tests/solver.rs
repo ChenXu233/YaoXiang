@@ -658,7 +658,7 @@ fn test_expand_mut_struct_with_bound_var() {
     ));
     let resolved = solver.resolve(&s);
     assert!(
-        matches!(resolved, MonoType::Struct(ref ss) if ss.fields()[0].ty == MonoType::Float(64)),
+        matches!(resolved, MonoType::Struct(ref ss) if ss.instantiated_fields()[0].ty == MonoType::Float(64)),
         "展开必须把字段位里的绑定变量抵到底层类型"
     );
 }

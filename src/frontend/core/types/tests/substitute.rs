@@ -236,7 +236,7 @@ fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
 
     // Assert ①：字段被 f 改写（定义体今天确实被重写，不是 no-op）
     assert_eq!(
-        out.fields()[0].ty,
+        out.instantiated_fields()[0].ty,
         MonoType::Int(64),
         "定义体形态的字段必须被 f 改写：表示层改造之前这是现状契约，改成 no-op 即行为变更"
     );
@@ -391,12 +391,12 @@ fn test_instantiate_struct_exposes_substituted_fields() {
 
     // Assert ①：`fields()` 读到的是**代入后**的字段，不是模板字段
     assert_eq!(
-        inst.fields()[0].ty,
+        inst.instantiated_fields()[0].ty,
         MonoType::make_string(),
         "实例的 fields() 必须看到代入后的字段：挂模板定义体会让读者看到 TypeRef(\"T\")"
     );
     assert_eq!(
-        inst.fields()[1].ty,
+        inst.instantiated_fields()[1].ty,
         MonoType::Int(64),
         "与形参无关的字段原样保留"
     );
@@ -406,9 +406,116 @@ fn test_instantiate_struct_exposes_substituted_fields() {
         vec![MonoType::make_string()],
         "实参必须记在实例上"
     );
+    // Assert ③：实例与模板**共享同一个定义体**——这是 4.9.11 的核心（字段表只有一份）；
+    // 形参表当然还在模板体里，代入是读取时算的，不是改写 body。
     assert!(
-        inst.body.params.is_empty(),
-        "实例 body 的形参表应为空：代入已完成，留着会让 apply_params 再代一次"
+        std::sync::Arc::ptr_eq(&inst.body, &tmpl.body),
+        "实例必须共享模板定义体（Arc::ptr_eq）：另造一份 body 等于又抄一张字段表"
+    );
+    assert_eq!(
+        inst.body.params.len(),
+        1,
+        "共享体里形参表仍在：代入由 apply_params 在读取时完成"
     );
     assert_eq!(inst.shape, Shape::Nominal, "shape 原样保留");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 实例字段随 args 走：body 共享、args 变，字段必须跟着变（TypeVar 解析后的口径）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 这是「共享模板 body + instantiated_fields()」的核心不变量：字段表不在实例上落副本，
+// 所以类型变量被推断解出（args 从 TypeVar 换成具体类型）之后，读到的字段自动跟随；
+// 反之若实例自带一份 body，解出的实参就再也进不到字段里。
+
+#[test]
+fn test_instance_fields_follow_resolved_type_var() {
+    use crate::frontend::core::types::mono::{ParamSlot, Shape, StructBody, StructType};
+
+    // Arrange — 模板 `Pair: (T: Type) -> Type = { x: T }`
+    let body = StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![crate::frontend::core::types::mono::StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        vec![],
+    );
+    let tmpl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(body),
+        Shape::Nominal,
+    );
+
+    // Act ①：先用类型变量实例化（推断尚未解出）
+    let tv = MonoType::TypeVar(TypeVar::new(7));
+    let pending =
+        crate::frontend::core::types::mono::instantiate_struct(&tmpl, std::slice::from_ref(&tv));
+
+    // Assert ①：字段读到的是 `T := TypeVar(7)`
+    assert_eq!(
+        pending.instantiated_fields()[0].ty,
+        tv,
+        "未解出的类型变量也要代入：字段跟随 args，而不是模板里的 TypeRef(\"T\")"
+    );
+
+    // Act ②：推断解出 `T := Int(64)`——只换 args，body 仍是同一份
+    let resolved =
+        crate::frontend::core::types::mono::instantiate_struct(&tmpl, &[MonoType::Int(64)]);
+
+    // Assert ②：字段跟着解出的实参走
+    assert_eq!(
+        resolved.instantiated_fields()[0].ty,
+        MonoType::Int(64),
+        "args 解出后字段必须跟随：实例自带 body 就做不到这一点"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&resolved.body, &tmpl.body),
+        "解析前后共享的是同一个模板体（Arc::ptr_eq）"
+    );
+    // Assert ③：先前那个未解出的实例不受影响（读时算，各自独立）
+    assert!(
+        matches!(pending.instantiated_fields()[0].ty, MonoType::TypeVar(_)),
+        "两个实例共享 body 但 args 不同，字段读数必须各自独立"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 共享 body 不被就地改写：装配期写点要分叉（Arc::make_mut）
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_shared_body_is_not_mutated_in_place() {
+    use crate::frontend::core::types::mono::{ParamSlot, Shape, StructBody, StructType};
+
+    // Arrange — 一个零参模板，实例与之共享 body
+    let tmpl = StructType::new(
+        Nominal::flat("Plain").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(StructBody::new(
+            vec![ParamSlot::Type("T".to_string())],
+            Vec::new(),
+            HashMap::new(),
+            Vec::new(),
+        )),
+        Shape::Nominal,
+    );
+    let mut inst =
+        crate::frontend::core::types::mono::instantiate_struct(&tmpl, &[MonoType::Int(64)]);
+
+    // Act — 通过可变访问器往接口表里塞一个名字（装配期写点的形态）
+    inst.interfaces_mut()
+        .push(Nominal::flat("Clone").expect("合法裸名"));
+
+    // Assert — 模板体未被污染（Arc::make_mut 分叉），实例自己的可见
+    assert!(
+        tmpl.interfaces().is_empty(),
+        "共享体的可变访问必须分叉：就地改写会把模板的接口表一起改掉"
+    );
+    assert_eq!(inst.interfaces().len(), 1, "分叉后实例自己的接口表可见");
 }
