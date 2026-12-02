@@ -342,3 +342,73 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
         "重建臂仍逐字段应用 f"
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// instantiate_struct：实例的 fields() 必须看到**已代入**的字段
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `fields()` 是 S2a 的临时读口，没有 args 可算；因此实例必须自带代入后的 body。
+// 若实例仍挂模板定义体，读者会看到 `TypeRef("T")` 这种模板字段——那正是 4.9.11 要消灭的
+// 「每处出现带一份字段表」以外的另一种错：看到的是**别人的**字段表。
+
+#[test]
+fn test_instantiate_struct_exposes_substituted_fields() {
+    use crate::frontend::core::types::mono::{
+        instantiate_struct, ParamSlot, Shape, StructBody, StructType,
+    };
+
+    // Arrange — 模板：`Pair: (T: Type) -> Type = { x: T, y: Int }`
+    let tmpl_body = StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![
+            crate::frontend::core::types::mono::StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+            crate::frontend::core::types::mono::StructFieldInfo {
+                name: "y".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+        ],
+        HashMap::new(),
+        vec![],
+    );
+    let tmpl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(tmpl_body),
+        Shape::Nominal,
+    );
+
+    // Act — `Pair(String)`
+    let inst = instantiate_struct(&tmpl, &[MonoType::make_string()]);
+
+    // Assert ①：`fields()` 读到的是**代入后**的字段，不是模板字段
+    assert_eq!(
+        inst.fields()[0].ty,
+        MonoType::make_string(),
+        "实例的 fields() 必须看到代入后的字段：挂模板定义体会让读者看到 TypeRef(\"T\")"
+    );
+    assert_eq!(
+        inst.fields()[1].ty,
+        MonoType::Int(64),
+        "与形参无关的字段原样保留"
+    );
+    // Assert ②：args 记在出现处，实例 body 的形参表已清空（代入已完成）
+    assert_eq!(
+        inst.args,
+        vec![MonoType::make_string()],
+        "实参必须记在实例上"
+    );
+    assert!(
+        inst.body.params.is_empty(),
+        "实例 body 的形参表应为空：代入已完成，留着会让 apply_params 再代一次"
+    );
+    assert_eq!(inst.shape, Shape::Nominal, "shape 原样保留");
+}

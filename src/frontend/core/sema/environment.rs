@@ -866,7 +866,50 @@ impl TypeEnvironment {
         let type_args = &args[..type_arg_count];
         let const_args = &args[type_arg_count..];
 
-        let body = Self::replace_type_params(&def.poly.body, &def.type_param_names, type_args);
+        // 实例化：类型体是 Struct 时走类型层的 `instantiate_struct`（type 段 + const 段同序、
+        // 第 4 步 ctor-head 重绑已下沉到 `apply_params`）；其余形态（如和类型的 Generic 模板）
+        // 仍走按名替换——它们没有字段表可代入。
+        let body = match &def.poly.body {
+            crate::frontend::core::types::MonoType::Struct(s) => {
+                use crate::frontend::core::types::mono::{ParamSlot, StructBody, StructType};
+                // 形参表的权威来源是 `GenericTypeDef`：type 段 = type_param_names，
+                // const 段 = const_binders，与实参同序（段界由它决定）。声明路径暂时还
+                // 不带形参表（在注册点重建 body 会覆盖 proof-fn 的合法覆盖窗口，留给 S4
+                // 与装配顺序同笔），故在这里按需装一次。
+                let params: Vec<ParamSlot> = def
+                    .type_param_names
+                    .iter()
+                    .cloned()
+                    .map(ParamSlot::Type)
+                    .chain(
+                        def.poly
+                            .const_binders
+                            .iter()
+                            .map(|b| ParamSlot::Const(b.name.clone())),
+                    )
+                    .collect();
+                debug_assert_eq!(
+                    params.len(),
+                    type_arg_count + const_arg_count,
+                    "形参表必须恰好是 type 段 + const 段（与实参同序）"
+                );
+                let with_params = StructType::new(
+                    s.identity.clone(),
+                    s.args.clone(),
+                    std::sync::Arc::new(StructBody::new(
+                        params,
+                        s.fields().clone(),
+                        s.methods().clone(),
+                        s.interfaces().clone(),
+                    )),
+                    s.shape,
+                );
+                crate::frontend::core::types::MonoType::Struct(
+                    crate::frontend::core::types::mono::instantiate_struct(&with_params, args),
+                )
+            }
+            other => Self::replace_type_params(other, &def.type_param_names, type_args),
+        };
 
         // const 验证（Layer 1 + Layer 2）
         if !const_args.is_empty() {
@@ -948,15 +991,7 @@ impl TypeEnvironment {
         // 构造器变量（高阶类型参数）在**应用头部**：`F(A)` 的 F 绑定实参表
         // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换
         // （WBS 3.5.1「合一器在头部位置匹配构造器变量」）。
-        let head_map: HashMap<String, String> = param_names
-            .iter()
-            .enumerate()
-            .filter_map(|(i, n)| {
-                args.get(i)
-                    .and_then(crate::frontend::core::types::substitute::ctor_head_name)
-                    .map(|head| (n.clone(), head))
-            })
-            .collect();
+        let head_map = crate::frontend::core::types::substitute::ctor_head_map(param_names, args);
         let walked = Self::replace_type_params_walk(ty, param_names, args);
         crate::frontend::core::types::substitute::substitute_ctor_heads(&walked, &head_map)
     }

@@ -1871,16 +1871,52 @@ pub fn apply_params(
             }
         }
     }
+    // 第 4 步：构造器变量在**应用头部**的重绑（从 `sema/environment.rs` 下沉）。
+    // `F(A)` 的 F 绑到对应位实参的构造器名（`Vec`/`Box`），不是同位类型替换。
+    let type_names: Vec<String> = body
+        .params
+        .iter()
+        .filter_map(|slot| match slot {
+            ParamSlot::Type(name) => Some(name.clone()),
+            ParamSlot::Const(_) => None,
+        })
+        .collect();
+    let head_map = crate::frontend::core::types::substitute::ctor_head_map(&type_names, args);
     body.fields
         .iter()
         .map(|field| StructFieldInfo {
-            ty: substitute_param_names(&field.ty, &bindings),
+            ty: crate::frontend::core::types::substitute::substitute_ctor_heads(
+                &substitute_param_names(&field.ty, &bindings),
+                &head_map,
+            ),
             name: field.name.clone(),
             quantity: field.quantity,
             is_mut: field.is_mut,
             has_default: field.has_default,
         })
         .collect()
+}
+
+/// 把一次实例化落成 `StructType`：`args` 记在出现处，定义体代入成**已实例化的字段表**。
+///
+/// 为什么实例带自己的 body：`fields()` 是 S2a 的临时读口，它没有 args 可算；若实例仍挂着
+/// 模板定义体，读者会看到模板字段（`TypeRef("T")`）而不是实参代入后的结果。
+/// S3 删掉读口、改由 `apply_params(body, args)` 现算之后，这里的 body 就可以只留一份。
+pub fn instantiate_struct(
+    s: &StructType,
+    args: &[MonoType],
+) -> StructType {
+    StructType::new(
+        s.identity.clone(),
+        args.to_vec(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            apply_params(&s.body, args),
+            s.body.methods.clone(),
+            s.body.interfaces.clone(),
+        )),
+        s.shape,
+    )
 }
 
 /// 形参名 → 实参的逐层替换（只替换表里登记的名字，其余原样）。
