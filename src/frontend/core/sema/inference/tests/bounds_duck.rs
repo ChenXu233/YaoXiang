@@ -40,7 +40,7 @@ fn create_interface(
         )
         .collect();
     MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
             .expect("type name must be bare and non-empty"),
         fields,
         methods: HashMap::new(),
@@ -72,7 +72,7 @@ fn create_struct(
     }
     (
         MonoType::Struct(StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+            identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
                 .expect("type name must be bare and non-empty"),
             fields: struct_fields,
             methods: HashMap::new(),

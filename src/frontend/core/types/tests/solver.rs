@@ -25,7 +25,7 @@ fn struct_ty(
     fields: Vec<(&str, MonoType)>,
 ) -> MonoType {
     MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
             .expect("type name must be bare and non-empty"),
         fields: fields
             .into_iter()
@@ -67,7 +67,7 @@ fn assert_contains_var_positive(
 ) {
     // Struct field
     let s = MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("W")))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&("W")))
             .expect("type name must be bare and non-empty"),
         fields: vec![crate::frontend::core::types::mono::StructFieldInfo {
             name: "v".to_string(),
@@ -630,7 +630,7 @@ fn test_expand_mut_struct_with_bound_var() {
     let v = solver.new_var().type_var().unwrap();
     let _ = solver.bind(v, &MonoType::Float(64));
     let s = MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("P")))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&("P")))
             .expect("type name must be bare and non-empty"),
         fields: vec![crate::frontend::core::types::mono::StructFieldInfo {
             name: "x".to_string(),

@@ -182,7 +182,7 @@ pub fn resolve_written_in(
 /// 两处不允许各自再写一遍同样的 match。
 pub fn identity_from_poly(poly: &PolyType) -> Option<Nominal> {
     match &poly.body {
-        MonoType::Struct(s) if !s.name.module().is_empty() => Some(s.name.clone()),
+        MonoType::Struct(s) if !s.identity.module().is_empty() => Some(s.identity.clone()),
         MonoType::Enum(en) if !en.name.module().is_empty() => Some(en.name.clone()),
         _ => None,
     }

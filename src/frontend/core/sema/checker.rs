@@ -2802,9 +2802,11 @@ impl TypeChecker {
             &crate::frontend::core::types::identity::DefPath::item(&own_module, name),
         );
         let poly = PolyType::mono(match &poly.body {
-            MonoType::Struct(s) if s.name.bare().is_empty() || s.name.module().is_empty() => {
+            MonoType::Struct(s)
+                if s.identity.bare().is_empty() || s.identity.module().is_empty() =>
+            {
                 MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: identity.clone().unwrap_or_else(|| s.name.clone()),
+                    identity: identity.clone().unwrap_or_else(|| s.identity.clone()),
                     fields: s.fields.clone(),
                     methods: s.methods.clone(),
                     interfaces: s.interfaces.clone(),

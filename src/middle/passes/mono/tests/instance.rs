@@ -246,7 +246,7 @@ fn pinned_cases() -> Vec<(&'static str, MonoType)> {
         (
             "struct",
             MonoType::Struct(StructType {
-                name: Nominal::flat(AsRef::<str>::as_ref(&("Point")))
+                identity: Nominal::flat(AsRef::<str>::as_ref(&("Point")))
                     .expect("type name must be bare and non-empty"),
                 fields: vec![StructFieldInfo {
                     name: "x".to_string(),

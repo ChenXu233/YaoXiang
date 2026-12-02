@@ -101,7 +101,8 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
     }
 }
 
-/// 结构体**字段类型重写**的唯一实现（4.9.11 P0-a；计数按 t12 f1 校正为 11 处）。
+/// 结构体**字段类型重写**的唯一实现（WBS 4.9.11；11 处同名实现按 coding-rules
+/// 禁令三 A 收敛到此处）。
 ///
 /// 此前同一条行为在 11 处各写一遍（本文件 191/290/493、`types/solver.rs` 239/385、
 /// `sema/environment.rs` 982/1040、`sema/passes/overload.rs` 597、
@@ -111,7 +112,7 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
 /// 禁令三 A（同一行为 ≥2 处复制）。全仓 `..field_info.clone()` 的手写重写形态
 /// 只剩本函数自身。
 ///
-/// **定义体路径（t12 f2 的全仓普查）**：本函数今天**不是**「只被实例调用」的——
+/// **定义体路径的全仓普查**：本函数今天**不是**「只被实例调用」的——
 /// 有 6 条路径把注册表 / 作用域里的**定义体**直接送进来，且 `f` 会逐字段作用其上：
 /// `inference/expressions/call/method.rs:48`（`scope.get_var(..).body`）、
 /// `…/call/method.rs:58-59`、`…/expressions/dispatch.rs:548-549`、
@@ -119,15 +120,17 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
 /// （以上均 `type_defs/type_def(..).body` → `solver.resolve_type` → `expand_type`），
 /// 以及 `sema/environment.rs:869`（`def.poly.body` → `replace_type_params`）。
 ///
-/// **P0-b 的分派规则**（本笔只落「字段重写」这一臂；表示尚无 `shape`/`args`）：
+/// **表示层改造后的分派规则**（本笔只落「字段重写」这一臂；当前表示尚无
+/// `shape`/`args`）：
 /// - `Synthetic` ⇒ 重建 body（`f` 作用在字段类型上，即本函数当前形态）；
 /// - `Nominal` 且 `args` 非空 ⇒ 只重写 `args`，body 不变（本函数不适用）；
-/// - `Nominal` 且 `args` 为空（定义体）⇒ **P0-b 之前合法且 `f` 逐字段作用于 fields**
+/// - `Nominal` 且 `args` 为空（定义体）⇒ **改造之前合法且 `f` 逐字段作用于 fields**
 ///   （即上面的 6 条路径，本笔维持现状、**不加任何断言**）。
 ///
-/// 定案（t14，二选一取后者）：P0-b **先**把那 6 条路径改走 body+args 装配（不再把定义体
+/// 定案（二选一取后者）：表示层那一笔**先**把那 6 条路径改走 body+args 装配（不再把定义体
 /// 送进本函数），**同一笔**才把该臂收紧为 no-op + `debug_assert`。顺序反了会在 6 条常见
-/// 路径上误炸——这正是 t12 f2 指出的问题。
+/// 路径上误炸：这 6 条路径的 f 都是 expand_type / replace_type_params，今天确实逐字段
+/// 作用在定义体上（见上面的文件:行），断言会立刻命中。
 pub fn rewrite_struct_fields<F>(
     s: &StructType,
     f: &mut F,
@@ -136,7 +139,7 @@ where
     F: FnMut(&MonoType) -> MonoType,
 {
     StructType {
-        name: s.name.clone(),
+        identity: s.identity.clone(),
         fields: s
             .fields
             .iter()
@@ -293,7 +296,7 @@ pub fn resolve_nominal_identities(
             let rewritten =
                 rewrite_struct_fields(s, &mut |t| resolve_nominal_identities(t, resolve));
             MonoType::Struct(StructType {
-                name: resolve_face(&rewritten.name),
+                identity: resolve_face(&rewritten.identity),
                 // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
                 interfaces: rewritten.interfaces.iter().map(resolve_face).collect(),
                 ..rewritten

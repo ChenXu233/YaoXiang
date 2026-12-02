@@ -56,7 +56,7 @@ impl StdModule for ResultModule {
             crate::frontend::core::types::eval::dependent_types::SortSpace::Data,
             AssociatedTypeDef::Direct(MonoType::Struct(
                 crate::frontend::core::types::mono::StructType {
-                    name: Nominal::flat(AsRef::<str>::as_ref(&("Error")))
+                    identity: Nominal::flat(AsRef::<str>::as_ref(&("Error")))
                         .expect("type name must be bare and non-empty"),
                     fields: vec![
                         // 类型族结果记录：旧表示为空默认值向量（required=0），逐字段保持。

@@ -40,7 +40,7 @@ fn get_type_fallback_string(mono_type: &MonoType) -> String {
         MonoType::Int(_) => "int".to_string(),
         MonoType::Float(_) => "float".to_string(),
         MonoType::Char => "char".to_string(),
-        MonoType::Struct(s) => s.name.bare().to_string(),
+        MonoType::Struct(s) => s.identity.bare().to_string(),
         MonoType::Enum(e) => e.name.bare().to_string(),
         MonoType::Generic { name, .. } => match name.as_str() {
             "Tuple" => "tuple".to_string(),
@@ -1030,7 +1030,7 @@ impl AstToIrGenerator {
                                 Some(name.clone())
                             }
                             crate::frontend::core::types::MonoType::Struct(s) => {
-                                Some(s.name.clone())
+                                Some(s.identity.clone())
                             }
                             crate::frontend::core::types::MonoType::TypeRef(n) => Some(n.clone()),
                             _ => None,

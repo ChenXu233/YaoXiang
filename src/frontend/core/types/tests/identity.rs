@@ -49,7 +49,7 @@ fn test_nominal_debug_matches_string_debug() {
     let nominal = Nominal::flat("Point").expect("合法裸名");
     let module_scoped = Nominal::item("a", "Point").expect("合法模块键 + 裸名");
     let struct_ty = MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("P")))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&("P")))
             .expect("type name must be bare and non-empty"),
         fields: vec![StructFieldInfo {
             name: "x".to_string(),
@@ -148,7 +148,7 @@ fn test_type_path_hash_matches_string_hash() {
 fn test_mono_type_debug_goldens_literal() {
     // Arrange：每类各一例，名字用 flat 载体（与今天裸名同值）。
     let struct_ty = MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("P")))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&("P")))
             .expect("type name must be bare and non-empty"),
         fields: vec![StructFieldInfo {
             name: "x".to_string(),

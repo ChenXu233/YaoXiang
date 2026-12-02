@@ -140,7 +140,7 @@ impl StatementChecker {
         }
 
         MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+            identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
                 .expect("type name must be bare and non-empty"),
             fields,
             methods: HashMap::new(),

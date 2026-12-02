@@ -502,7 +502,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 // 一律拒绝（E1114）；类型级投影留 B.3。
                                 if field_info.is_witness() {
                                     return Err(ErrorCodeDefinition::witness_field_not_readable(
-                                        struct_type.name.bare(),
+                                        struct_type.identity.bare(),
                                         field,
                                     )
                                     .at(*span)
@@ -513,7 +513,9 @@ impl<'a> ExpressionInferrer<'a> {
                         }
                         // Field not found in struct — try method lookup
                         // 方法身份由导入面解析（D-5）：拼字符串不再产生身份，无身份即不查表
-                        if let Some(key) = self.receiver_method_key(obj, &struct_type.name, field) {
+                        if let Some(key) =
+                            self.receiver_method_key(obj, &struct_type.identity, field)
+                        {
                             if let Some(method_ty) = self.method_bindings.get(&key) {
                                 self.last_method_binding_key = Some(key);
                                 return Ok(method_ty.clone());
@@ -523,7 +525,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // 报 E1043（模块语义 + 可用导出清单），不得借道 E1042。
                         if self
                             .module_aliases
-                            .is_some_and(|aliases| aliases.contains(struct_type.name.bare()))
+                            .is_some_and(|aliases| aliases.contains(struct_type.identity.bare()))
                         {
                             let available = struct_type
                                 .fields
@@ -532,16 +534,17 @@ impl<'a> ExpressionInferrer<'a> {
                                 .collect::<Vec<_>>()
                                 .join(", ");
                             return Err(ErrorCodeDefinition::module_has_no_export(
-                                struct_type.name.bare(),
+                                struct_type.identity.bare(),
                                 field,
                                 &available,
                             )
                             .build());
                         }
-                        Err(
-                            ErrorCodeDefinition::field_not_found(field, struct_type.name.bare())
-                                .build(),
+                        Err(ErrorCodeDefinition::field_not_found(
+                            field,
+                            struct_type.identity.bare(),
                         )
+                        .build())
                     }
                     MonoType::TypeRef(ref type_name) => {
                         // Try to resolve TypeRef → Struct via type_defs for field lookup
@@ -556,7 +559,7 @@ impl<'a> ExpressionInferrer<'a> {
                                         if field_info.is_witness() {
                                             return Err(
                                                 ErrorCodeDefinition::witness_field_not_readable(
-                                                    struct_type.name.bare(),
+                                                    struct_type.identity.bare(),
                                                     field,
                                                 )
                                                 .at(*span)
@@ -569,7 +572,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 // Field not found in resolved struct — try method lookup
                                 // 方法身份由导入面解析（D-5）：拼字符串不再产生身份，无身份即不查表
                                 if let Some(key) =
-                                    self.receiver_method_key(obj, &struct_type.name, field)
+                                    self.receiver_method_key(obj, &struct_type.identity, field)
                                 {
                                     if let Some(method_ty) = self.method_bindings.get(&key) {
                                         self.last_method_binding_key = Some(key);
@@ -578,7 +581,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 }
                                 return Err(ErrorCodeDefinition::field_not_found(
                                     field,
-                                    struct_type.name.bare(),
+                                    struct_type.identity.bare(),
                                 )
                                 .build());
                             }

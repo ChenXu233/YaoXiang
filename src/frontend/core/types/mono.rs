@@ -819,7 +819,7 @@ impl MonoType {
                 MonoType::Char => out.push_str("char"),
                 MonoType::Generic { name, .. } if name == "String" => out.push_str("string"),
                 MonoType::Generic { name, .. } if name == "Bytes" => out.push_str("bytes"),
-                MonoType::Struct(s) => push_nominal(&mut out, &s.name, policy),
+                MonoType::Struct(s) => push_nominal(&mut out, &s.identity, policy),
                 MonoType::Enum(e) => push_nominal(&mut out, &e.name, policy),
                 MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
                     out.push('(');
@@ -1109,7 +1109,7 @@ impl MonoType {
     /// 先登记，`render_with` 的显示臂与 [`Self::for_each_nominal`] 才会一致。
     fn nominal_head(&self) -> Option<&Nominal> {
         match self {
-            MonoType::Struct(s) => Some(&s.name),
+            MonoType::Struct(s) => Some(&s.identity),
             MonoType::Enum(e) => Some(&e.name),
             MonoType::TypeRef(name) => Some(name),
             MonoType::Generic { name, .. } => Some(name),
@@ -1417,7 +1417,7 @@ impl From<ast::Type> for MonoType {
                     }
                 }
                 MonoType::Struct(StructType {
-                    name: Nominal::anonymous(),
+                    identity: Nominal::anonymous(),
                     fields,
                     methods: HashMap::new(),
                     interfaces,
@@ -1470,7 +1470,7 @@ impl From<ast::Type> for MonoType {
             // 不产生默认值本身，故每个字段的默认值标记与旧空向量在可达面等价
             //（证据见提交信息的报告）。
             ast::Type::NamedStruct { name, fields, .. } => MonoType::Struct(StructType {
-                name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+                identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
                     .expect("type name must be bare and non-empty"),
                 fields: fields
                     .into_iter()
@@ -1723,7 +1723,8 @@ pub struct StructFieldInfo {
 
 #[derive(Clone)]
 pub struct StructType {
-    pub name: Nominal,
+    /// 类型身份（D64：规范路径的唯一编码；module 为空串表示内建/平路径/合成名）。
+    pub identity: Nominal,
     pub fields: Vec<StructFieldInfo>,
     /// 方法表：方法名 -> 方法类型
     pub methods: HashMap<String, PolyType>,
@@ -1777,7 +1778,7 @@ impl fmt::Debug for StructType {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         f.debug_struct("StructType")
-            .field("name", &self.name)
+            .field("name", &self.identity)
             .field("fields", &LegacyFieldList(&self.fields))
             .field("methods", &self.methods)
             .field("interfaces", &self.interfaces)
@@ -1891,7 +1892,7 @@ impl PartialEq for StructType {
         &self,
         other: &Self,
     ) -> bool {
-        self.name == other.name && self.fields == other.fields
+        self.identity == other.identity && self.fields == other.fields
     }
 }
 
@@ -1902,7 +1903,7 @@ impl Hash for StructType {
         &self,
         state: &mut H,
     ) {
-        self.name.hash(state);
+        self.identity.hash(state);
         self.fields.hash(state);
     }
 }

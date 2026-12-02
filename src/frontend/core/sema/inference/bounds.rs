@@ -163,7 +163,7 @@ impl BoundsChecker {
         }
 
         let type_name = match ty {
-            MonoType::Struct(s) => Some(s.name.clone()),
+            MonoType::Struct(s) => Some(s.identity.clone()),
             MonoType::TypeRef(name) => Some(name.clone()),
             _ => None,
         };

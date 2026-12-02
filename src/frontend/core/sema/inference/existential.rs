@@ -143,7 +143,8 @@ fn walk(
                 } else {
                     errors.push({
                         let names = crate::frontend::core::types::mono::render_nominal_names(&[
-                            &s.name, iface,
+                            &s.identity,
+                            iface,
                         ]);
                         ErrorCodeDefinition::type_does_not_implement_interface(&names[0], &names[1])
                             .at(span)

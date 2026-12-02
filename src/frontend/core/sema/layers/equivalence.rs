@@ -114,7 +114,7 @@ pub fn is_subtype(
             satisfies_constraint(sub, sup, env)
         }
         (MonoType::Struct(a), MonoType::Struct(b)) => {
-            if a.name != b.name || a.fields.len() != b.fields.len() {
+            if a.identity != b.identity || a.fields.len() != b.fields.len() {
                 return false;
             }
             a.fields

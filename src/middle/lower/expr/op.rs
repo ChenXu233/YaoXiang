@@ -133,7 +133,7 @@ impl AstToIrGenerator {
                 }
                 match ty {
                     crate::frontend::core::types::MonoType::Generic { name, .. } => Some(name),
-                    crate::frontend::core::types::MonoType::Struct(s) => Some(s.name),
+                    crate::frontend::core::types::MonoType::Struct(s) => Some(s.identity),
                     crate::frontend::core::types::MonoType::TypeRef(n) => Some(n),
                     _ => None,
                 }

@@ -510,7 +510,7 @@ fn test_folded_type_codes_are_distinct_and_lossy() {
         (
             "Struct",
             MonoType::Struct(crate::frontend::core::sema::StructType {
-                name: Nominal::flat("P").expect("测试类型名必须是裸名且非空"),
+                identity: Nominal::flat("P").expect("测试类型名必须是裸名且非空"),
                 fields: Vec::new(),
                 methods: std::collections::HashMap::new(),
                 interfaces: Vec::new(),

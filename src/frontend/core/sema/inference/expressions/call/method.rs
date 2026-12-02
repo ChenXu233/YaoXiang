@@ -53,12 +53,18 @@ impl<'a> ExpressionInferrer<'a> {
 
         // 结构字段优先（同推断臂顺序）：同名函数字段是记录形态调用，非方法绑定
         let (type_name, has_field) = match &resolved {
-            MonoType::Struct(s) => (s.name.clone(), s.fields.iter().any(|f| &f.name == field)),
+            MonoType::Struct(s) => (
+                s.identity.clone(),
+                s.fields.iter().any(|f| &f.name == field),
+            ),
             MonoType::TypeRef(n) => {
                 if let Some(def_ty) = self.type_defs.get(n.bare()).map(|p| &p.body) {
                     let def_ty = self.solver.resolve_type(def_ty);
                     if let MonoType::Struct(s) = def_ty {
-                        (s.name.clone(), s.fields.iter().any(|fi| &fi.name == field))
+                        (
+                            s.identity.clone(),
+                            s.fields.iter().any(|fi| &fi.name == field),
+                        )
                     } else {
                         (n.clone(), false)
                     }
@@ -92,7 +98,7 @@ impl<'a> ExpressionInferrer<'a> {
             recv = *inner;
         }
         let recv_name = match self.solver.resolve_type(&recv) {
-            MonoType::Struct(s) => s.name.clone(),
+            MonoType::Struct(s) => s.identity.clone(),
             MonoType::TypeRef(n) => n.clone(),
             MonoType::Generic { name, .. } => name.clone(),
             _ => return None,

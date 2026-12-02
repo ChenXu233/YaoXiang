@@ -559,7 +559,7 @@ impl StatementChecker {
                 // 展开不改变报错文本：诊断引用的是 ann_ty / init_ty 原始形态。
                 let init_is_concrete_app_of_ann_record = match (&resolved_init, &resolved_ann) {
                     (MonoType::Generic { name, args }, MonoType::Struct(s_ann)) => {
-                        s_ann.name == *name
+                        s_ann.identity == *name
                             && args.iter().all(|t| {
                                 let rt = self.solver.resolve_type(t);
                                 !contains_unresolved_param(&rt)
@@ -626,7 +626,7 @@ impl StatementChecker {
                                 {
                                     if self.generic_type_defs.contains_key(iface) {
                                         return Err(Box::new({
-                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.name, iface]);
+                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.identity, iface]);
                                             ErrorCodeDefinition::type_does_not_implement_interface(
                                                 &names[0], &names[1],
                                             )
@@ -697,8 +697,8 @@ impl StatementChecker {
                             // 实参已确定具体类型而 unify 失败 = 真不匹配，不得豁免。
                             let is_generic_constructor = match (&resolved_init, &resolved_ann) {
                                 (MonoType::Struct(s_init), MonoType::Struct(s_ann)) => {
-                                    s_init.name == s_ann.name
-                                        && self.generic_type_defs.contains_key(&s_init.name)
+                                    s_init.identity == s_ann.identity
+                                        && self.generic_type_defs.contains_key(&s_init.identity)
                                         && s_init
                                             .fields
                                             .iter()

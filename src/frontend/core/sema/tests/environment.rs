@@ -182,7 +182,7 @@ fn test_instantiate_generic_type_non_literal_arg_rejected_by_layer1() {
 fn struct_poly(name: Nominal) -> PolyType {
     PolyType::mono(MonoType::Struct(
         crate::frontend::core::types::mono::StructType {
-            name,
+            identity: name,
             fields: Vec::new(),
             methods: std::collections::HashMap::new(),
             interfaces: Vec::new(),
@@ -295,7 +295,7 @@ fn generic_def_for(identity: Nominal) -> crate::frontend::core::sema::environmen
             type_binders: Vec::new(),
             const_binders: Vec::new(),
             body: MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                name: identity,
+                identity,
                 fields: Vec::new(),
                 methods: std::collections::HashMap::new(),
                 interfaces: Vec::new(),

@@ -283,7 +283,7 @@ impl OverloadResolver {
 
         // 结构体匹配（检查名称）
         if let (MonoType::Struct(p), MonoType::Struct(a)) = (param, arg) {
-            if p.name == a.name {
+            if p.identity == a.identity {
                 return 0.9;
             }
         }

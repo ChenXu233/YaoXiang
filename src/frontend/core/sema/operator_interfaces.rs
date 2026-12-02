@@ -343,7 +343,7 @@ pub type TryExprImpls = Vec<(crate::util::span::Span, TryExprInfo)>;
 /// 名义头提取：Struct/TypeRef/Generic 取名字；内建标量无名字返回 None。
 fn type_head_name(ty: &MonoType) -> Option<&str> {
     match ty {
-        MonoType::Struct(s) => Some(s.name.bare()),
+        MonoType::Struct(s) => Some(s.identity.bare()),
         MonoType::TypeRef(n) => Some(n.bare()),
         MonoType::Generic { name, .. } => Some(name.bare()),
         _ => None,
@@ -360,7 +360,7 @@ fn empty_struct(
     fields: Vec<(String, MonoType)>,
 ) -> StructType {
     StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
             .expect("type name must be bare and non-empty"),
         fields: fields
             .into_iter()
@@ -390,9 +390,9 @@ pub fn args_compatible(
 ) -> bool {
     use MonoType::*;
     match (a, b) {
-        (Struct(x), Struct(y)) => x.name == y.name,
+        (Struct(x), Struct(y)) => x.identity == y.identity,
         (TypeRef(x), TypeRef(y)) => x == y,
-        (Struct(x), TypeRef(y)) | (TypeRef(y), Struct(x)) => x.name == *y,
+        (Struct(x), TypeRef(y)) | (TypeRef(y), Struct(x)) => x.identity == *y,
         (Generic { name: xn, args: xa }, Generic { name: yn, args: ya }) => {
             xn == yn
                 && xa.len() == ya.len()
@@ -441,7 +441,7 @@ pub fn query_try_impl(
 ) -> Option<(String, MonoType, MonoType)> {
     let impl_name: &str = match scrutinee {
         MonoType::Generic { name, .. } => name.as_str(),
-        MonoType::Struct(s) => s.name.as_str(),
+        MonoType::Struct(s) => s.identity.as_str(),
         MonoType::TypeRef(n) => n.as_str(),
         _ => return None,
     };
@@ -635,7 +635,7 @@ pub fn operator_method_dispatch_name(
         cur = inner;
     }
     let identity = match cur {
-        MonoType::Struct(s) => Some(&s.name),
+        MonoType::Struct(s) => Some(&s.identity),
         MonoType::Enum(e) => Some(&e.name),
         MonoType::Generic { name, .. } => Some(name),
         MonoType::TypeRef(name) => Some(name),

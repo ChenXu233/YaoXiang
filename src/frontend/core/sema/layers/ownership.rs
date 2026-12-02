@@ -1592,7 +1592,7 @@ impl OwnershipChecker {
             };
         }
         let type_name = match &cur {
-            crate::frontend::core::types::MonoType::Struct(st) => st.name.clone(),
+            crate::frontend::core::types::MonoType::Struct(st) => st.identity.clone(),
             crate::frontend::core::types::MonoType::TypeRef(n) => n.clone(),
             _ => return None,
         };

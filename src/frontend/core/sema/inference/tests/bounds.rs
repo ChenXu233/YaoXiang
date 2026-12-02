@@ -23,7 +23,7 @@ fn record(
     defaults: Vec<bool>,
 ) -> MonoType {
     MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
             .expect("type name must be bare and non-empty"),
         fields: fields
             .into_iter()

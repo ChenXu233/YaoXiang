@@ -1331,7 +1331,7 @@ mod tests {
         name: &str,
     ) -> PolyType {
         PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            name: Nominal::item(module, name).expect("identity must be valid"),
+            identity: Nominal::item(module, name).expect("identity must be valid"),
             fields: Vec::new(),
             methods: HashMap::new(),
             interfaces: Vec::new(),
@@ -1367,7 +1367,7 @@ mod tests {
         env.add_type(
             "Flat".to_string(),
             PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                name: Nominal::flat("Flat").expect("flat identity must be valid"),
+                identity: Nominal::flat("Flat").expect("flat identity must be valid"),
                 fields: Vec::new(),
                 methods: HashMap::new(),
                 interfaces: Vec::new(),
@@ -1429,7 +1429,7 @@ mod tests {
         env.add_type(
             "Local".to_string(),
             PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                name: Nominal::flat("Local").expect("flat identity must be valid"),
+                identity: Nominal::flat("Local").expect("flat identity must be valid"),
                 fields: Vec::new(),
                 methods: HashMap::new(),
                 interfaces: Vec::new(),

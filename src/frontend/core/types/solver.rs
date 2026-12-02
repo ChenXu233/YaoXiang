@@ -610,7 +610,7 @@ impl TypeConstraintSolver {
 
             // 结构体类型 unify
             (MonoType::Struct(s1), MonoType::Struct(s2)) => {
-                if s1.name != s2.name || s1.fields.len() != s2.fields.len() {
+                if s1.identity != s2.identity || s1.fields.len() != s2.fields.len() {
                     return Err({
                         let names =
                             crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
@@ -736,7 +736,7 @@ impl TypeConstraintSolver {
             // 结构化子类型：Struct 声明实现了 TypeRef 接口，或类型名匹配
             (MonoType::Struct(s), MonoType::TypeRef(name))
             | (MonoType::TypeRef(name), MonoType::Struct(s)) => {
-                if s.interfaces.contains(name) || s.name == *name {
+                if s.interfaces.contains(name) || s.identity == *name {
                     Ok(())
                 } else {
                     Err({
@@ -760,7 +760,7 @@ impl TypeConstraintSolver {
             // **空实参**：真泛型实例 `Maybe(Int)` 不与声明形态互相吞并；不用裸名相等。
             (MonoType::Struct(s), MonoType::Generic { name, args })
             | (MonoType::Generic { name, args }, MonoType::Struct(s))
-                if args.is_empty() && s.name == *name =>
+                if args.is_empty() && s.identity == *name =>
             {
                 Ok(())
             }

@@ -342,7 +342,7 @@ pub fn add_native_function_types(
     env.add_var(
         "Native".to_string(),
         PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&("Native")))
+            identity: Nominal::flat(AsRef::<str>::as_ref(&("Native")))
                 .expect("type name must be bare and non-empty"),
             fields: vec![
                 crate::frontend::core::types::mono::StructFieldInfo {

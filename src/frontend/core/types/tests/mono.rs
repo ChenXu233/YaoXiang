@@ -271,7 +271,7 @@ fn test_from_ast_type_named_struct() {
         )],
     };
     let mono: MonoType = ast_ty.into();
-    assert!(matches!(mono, MonoType::Struct(s) if s.name == "Point"));
+    assert!(matches!(mono, MonoType::Struct(s) if s.identity == "Point"));
 }
 
 #[test]
@@ -790,7 +790,7 @@ fn record_with(
     fields: Vec<(&str, MonoType, bool, bool)>,
 ) -> StructType {
     StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
             .expect("type name must be bare and non-empty"),
         fields: fields
             .into_iter()
@@ -933,7 +933,7 @@ fn record_with_quantities(
     fields: Vec<(&str, Option<ast::Quantity>)>,
 ) -> StructType {
     StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
             .expect("type name must be bare and non-empty"),
         fields: fields
             .into_iter()

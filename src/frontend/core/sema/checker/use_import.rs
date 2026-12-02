@@ -59,7 +59,7 @@ impl TypeChecker {
             });
         }
         let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(module_alias)))
+            identity: Nominal::flat(AsRef::<str>::as_ref(&(module_alias)))
                 .expect("type name must be bare and non-empty"),
             fields,
             methods: HashMap::new(),
@@ -114,7 +114,7 @@ impl TypeChecker {
                     }
                 }
                 let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: Nominal::flat(AsRef::<str>::as_ref(&(export.name.clone())))
+                    identity: Nominal::flat(AsRef::<str>::as_ref(&(export.name.clone())))
                         .expect("type name must be bare and non-empty"),
                     fields,
                     methods: HashMap::new(),

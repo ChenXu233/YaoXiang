@@ -268,7 +268,7 @@ impl<'a> ExpressionInferrer<'a> {
                 if type_params.iter().any(|p| p == name) {
                     bindings.insert(
                         name.clone().bare().to_string(),
-                        MonoType::TypeRef(st.name.clone()),
+                        MonoType::TypeRef(st.identity.clone()),
                     );
                 }
             }

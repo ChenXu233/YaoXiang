@@ -253,7 +253,7 @@ impl TypeChecker {
         // （native 登记走 register_native_entries，不经此检查。）
         if super::super::operator_interfaces::spec(interface_name).is_some() {
             let self_head = args.first().and_then(|a| match a {
-                MonoType::Struct(s) => Some(s.name.clone()),
+                MonoType::Struct(s) => Some(s.identity.clone()),
                 MonoType::TypeRef(n) => Some(n.clone()),
                 MonoType::Generic { name, .. } => Some(name.clone()),
                 // 内建标量经 from_builtin_name 物化（Add(Int,..) 的 Int → Int(64)）

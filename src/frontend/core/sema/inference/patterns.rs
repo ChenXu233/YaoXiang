@@ -86,7 +86,7 @@ impl PatternInferrer {
                     });
                 }
                 Ok(MonoType::Struct(crate::frontend::core::types::StructType {
-                    name: Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
+                    identity: Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
                         .expect("type name must be bare and non-empty"),
                     fields: field_infos,
                     methods: std::collections::HashMap::new(),

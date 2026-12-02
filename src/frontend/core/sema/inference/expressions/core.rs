@@ -370,7 +370,7 @@ impl<'a> ExpressionInferrer<'a> {
         name: &str,
         body: &MonoType,
     ) -> bool {
-        matches!(body, MonoType::Struct(s) if s.name == name)
+        matches!(body, MonoType::Struct(s) if s.identity == name)
     }
 
     /// 用实际类型 `actual` 解出 `shape` 里未绑定的 `TypeRef` 类型参数，返回替换后的类型。

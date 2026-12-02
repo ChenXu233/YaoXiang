@@ -1481,7 +1481,9 @@ impl<'a> ExpressionInferrer<'a> {
                         // 形态），它们没有记录模型——保留旧的 arity 宽容，不把
                         // 「命名空间值被调用」误判成记录构造的字段类型错。
                         let is_declared_record = matches!(
-                            self.type_defs.get(st.name.bare()).map(|poly| &poly.body),
+                            self.type_defs
+                                .get(st.identity.bare())
+                                .map(|poly| &poly.body),
                             Some(MonoType::Struct(_))
                         );
                         if !is_declared_record {
@@ -1490,7 +1492,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 st.fields.iter().filter(|field| !field.has_default).count();
                             if named_args.is_empty() && (provided < required || provided > total) {
                                 return Err(ErrorCodeDefinition::argument_count_mismatch(
-                                    st.name.bare(),
+                                    st.identity.bare(),
                                     total,
                                     provided,
                                 )
@@ -1528,7 +1530,7 @@ impl<'a> ExpressionInferrer<'a> {
                         let optional: Vec<bool> =
                             data_fields.iter().map(|field| field.has_default).collect();
                         let positions = Self::bind_record_ctor_args(
-                            st.name.bare(),
+                            st.identity.bare(),
                             &param_names,
                             &optional,
                             args,
@@ -1884,7 +1886,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 if let MonoType::Struct(s) = self.solver.resolve_type(&actual_arg) {
                                     if let MonoType::TypeRef(iface) = &resolved_param {
                                         return Err({
-                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.name, iface]);
+                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.identity, iface]);
                                             ErrorCodeDefinition::type_does_not_implement_interface(
                                                 &names[0], &names[1],
                                             )

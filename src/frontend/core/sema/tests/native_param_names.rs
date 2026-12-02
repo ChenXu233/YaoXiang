@@ -43,7 +43,7 @@ fn host_checker() -> TypeChecker {
     checker.env().add_var(
         "host".to_string(),
         PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&("host")))
+            identity: Nominal::flat(AsRef::<str>::as_ref(&("host")))
                 .expect("type name must be bare and non-empty"),
             fields: vec![
                 crate::frontend::core::types::mono::StructFieldInfo {
