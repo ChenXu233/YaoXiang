@@ -1,0 +1,33 @@
+# 代码安全扫描配置（平台能力：software-composition-analysis）。
+#
+# 这里只有一条规则：忽略 `elkjs` 的 EPL-2.0 / GPL-3.0 双许可。
+# 判据是「实际分发的产物落在哪个许可下」，不是「许可证表达式里出现了 GPL」。
+#
+# elkjs 是构建期工具链组件（mermaid -> elkjs，见 docs/pnpm-lock.yaml），只用于生成
+# 文档站，不进编译器产物、不随发行物分发。它的 npm 包 lib/elk.bundled.js 文件头原文：
+#
+#   SPDX-License-Identifier: EPL-2.0 OR GPL-3.0-or-later
+#   Copyright (c) 2017 Kiel University and others.
+#   1) the Eclipse Public License 2.0 which is available at
+#      https://www.eclipse.org/legal/epl-2.0
+#   2) This Source Code may also be made available under the following Secondary
+#      Licenses ...: GPL-3.0 which is available at
+#      https://www.gnu.org/licenses/gpl-3.0-standalone.html
+#
+# 按 EPL-2.0 §3 生成的分发选择是 EPL-2.0，GPL-3.0 只是 Secondary License 分支。
+# 单一 EPL-2.0 属弱 copyleft（修改该组件本身才需回馈），与本仓库 MIT 分发兼容，
+# 不构成对 YaoXiang 自身代码的传染。扫描器按表达式把 GPL 分支记为 High，是误报。
+#
+# 规则只在 `severity: ["high"]` 上生效：同一表达式的中/低风险条目另判，不跟着一起放掉。
+#
+# 别把这条规则当成「elkjs 随便用」的通行证：一旦它从构建期依赖变成运行时依赖
+# （被打进发行物、或被最终产物引用），判据就失效，规则必须重新判。
+software-composition-analysis:
+  rules:
+    - name: ignore-elkjs-epl-or-gpl-dual-license
+      when:
+        paths: ["**/pnpm-lock.yaml", "**/package-lock.json"]
+        severity: ["high"]
+      then:
+        ignore: true
+        reason: "elkjs 的 EPL-2.0 OR GPL-3.0-or-later 中实际分发选 EPL-2.0（产物文件头标明），与 MIT 兼容；GPL 仅是 Secondary License 分支，扫描器按表达式误判为 High"

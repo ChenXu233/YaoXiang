@@ -103,6 +103,99 @@ dev:
               *)          echo "本轮跳过 Issue 镜像（scope=${MIRROR_SCOPE}）" ;;
             esac
 
+# License 扫描流水线（与上面的镜像无关，不碰 git）。
+#
+# 入口挂在 `"**"`（所有分支）：`dev` 只是本仓的开发分支，不是任何分支的兜底；真正
+# 兜底的 `$` 是「原样合并进顶层」的位置，不适合放整套流水线。同时也做不成 include
+# 模板——分支键的值一边是数组、一边是对象时，主配置那一段会被整段顶掉（实测）。
+#
+# 扫描参数走 env 间接一层：cnbcool/sca-license 按字面量校验 scanMode / publish，
+# 写成 ${X:-默认值} 会被判为非法值（实测），默认值只能落在 env 里。
+#
+# 门禁判据（打开 failOnSeverity 之前必须满足）。
+#   阈值只能来自「哪些许可与 MIT 分发不兼容」这个事实，不能来自某次扫描的数字——
+#   拿一次结果定阈值，等于让今天的状态决定标准，明天更差也会被认作正常。
+#   在逐条明细落地、并按上面这条判据判过之前不设门禁：先上 high 大概率是让一条
+#   实际走宽松分支的表达式挡住所有 PR。打开门禁的路径（顺序不可倒）：
+#     1. 跑全量（下面 api_trigger）拿到逐条清单，构建日志或报告附件都行；
+#     2. 逐条判「是否与 MIT 分发不兼容」，判据写进 Issue #16；
+#     3. 真有不兼容的 → 在对应 job 的 env 里给 FAIL_ON 一个值（如 high）；
+#        若都能证明实际走的是宽松分支 → 改用 .cnb/security/code_scan_config.yml 的
+#        rules 按 license 忽略，而不是把门禁调成 medium/low（调低阈值 ≠ 消误报）。
+"**":
+  # 可重跑：CNB 内置仓库扫描只报告、不拦截，也不给逐条清单（概览接口只有计数），
+  # 这条流水线负责产出「到底哪一条高危」。
+  api_trigger:
+    - name: license-scan
+      env:
+        SCAN_MODE: full
+        PUBLISH: "true"
+      stages:
+        - name: license-scan
+          image: cnbcool/sca-license:latest
+          timeout: 30m
+          settings:
+            scanMode: ${SCAN_MODE}
+            publish: ${PUBLISH}
+            failOnSeverity: ${FAIL_ON}
+          exports:
+            gate: LICENSE_GATE
+            high.count: LICENSE_HIGH
+            medium.count: LICENSE_MEDIUM
+            low.count: LICENSE_LOW
+            reporter: LICENSE_REPORT_URL
+
+  # 主干留一份自己的证据：PR 的 diff 模式要拿主干上的记录做对照。
+  push:
+    - name: license-scan-on-main
+      env:
+        SCAN_MODE: full
+        PUBLISH: "true"
+      stages:
+        - name: license-scan
+          image: cnbcool/sca-license:latest
+          timeout: 30m
+          settings:
+            scanMode: ${SCAN_MODE}
+            publish: ${PUBLISH}
+            failOnSeverity: ${FAIL_ON}
+          exports:
+            gate: LICENSE_GATE
+            high.count: LICENSE_HIGH
+            medium.count: LICENSE_MEDIUM
+            low.count: LICENSE_LOW
+            reporter: LICENSE_REPORT_URL
+
+  # 扫描配置自检：.cnb/security/code_scan_config.yml 写错会让平台扫描静默沿用默认值，
+  # 所以配置改动走 PR 时必须先过 validate，不能等平台侧自己发现。
+  pull_request.target:
+    - name: validate-code-scan-config
+      stages:
+        - name: validate
+          image: cnbcool/code-security-config
+          timeout: 5m
+          args:
+            - validate
+
+    # PR 只做增量：这次改了哪些组件、引进了哪些新许可。
+    - name: license-scan-on-pr
+      env:
+        SCAN_MODE: diff
+        PUBLISH: "false"
+      stages:
+        - name: license-scan
+          image: cnbcool/sca-license:latest
+          timeout: 30m
+          settings:
+            scanMode: ${SCAN_MODE}
+            publish: ${PUBLISH}
+            failOnSeverity: ${FAIL_ON}
+          exports:
+            gate: LICENSE_GATE
+            high.count: LICENSE_HIGH
+            medium.count: LICENSE_MEDIUM
+            low.count: LICENSE_LOW
+            reporter: LICENSE_REPORT_URL
 # 目标 main 的合并请求：同样即时镜像。
 # CNB 按**目标分支**取 PR 事件的配置，main 上没有这一段时，打向 main 的 PR 不产生
 # 任何构建——只能等每日兜底，最长晚 24 小时。与 dev 段的差别只在触发条件，阶段相同。
