@@ -8,8 +8,10 @@
 use crate::frontend::core::sema::environment::TypeEnvironment;
 use crate::frontend::core::sema::inference::bounds::BoundsChecker;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{MonoType, StructType};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// 创建一个简单的函数类型
 fn fn_type(
@@ -39,13 +41,12 @@ fn create_interface(
             },
         )
         .collect();
-    MonoType::Struct(StructType {
-        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields,
-        methods: HashMap::new(),
-        interfaces: vec![],
-    })
+    MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(Vec::new(), fields, HashMap::new(), vec![])),
+        Shape::Synthetic,
+    ))
 }
 
 /// 创建一个结构体类型
@@ -71,13 +72,18 @@ fn create_struct(
         env.add_method_binding(name, method_name, method_type);
     }
     (
-        MonoType::Struct(StructType {
-            identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        MonoType::Struct(StructType::new(
+            Nominal::flat(AsRef::<str>::as_ref(&(name)))
                 .expect("type name must be bare and non-empty"),
-            fields: struct_fields,
-            methods: HashMap::new(),
-            interfaces: vec![],
-        }),
+            Vec::new(),
+            Arc::new(StructBody::new(
+                Vec::new(),
+                struct_fields,
+                HashMap::new(),
+                vec![],
+            )),
+            Shape::Synthetic,
+        )),
         env,
     )
 }

@@ -689,7 +689,7 @@ impl StatementChecker {
                             // Unify failed — check structural subtyping (interface assignment)
                             let is_structural_subtype = matches!(
                                 (&resolved_init, &resolved_ann),
-                                (MonoType::Struct(s), MonoType::TypeRef(iface)) if s.interfaces.contains(iface)
+                                (MonoType::Struct(s), MonoType::TypeRef(iface)) if s.interfaces().contains(iface)
                             );
                             // 泛型类型构造：当 init 是泛型结构体（含 TypeRef 字段）且
                             // annotation 是实例化后的结构体时，跳过 unify 直接使用 annotation 类型
@@ -700,7 +700,7 @@ impl StatementChecker {
                                     s_init.identity == s_ann.identity
                                         && self.generic_type_defs.contains_key(&s_init.identity)
                                         && s_init
-                                            .fields
+                                            .fields()
                                             .iter()
                                             .any(|field| contains_unresolved_param(&field.ty))
                                 }

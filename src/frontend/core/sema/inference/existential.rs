@@ -135,7 +135,7 @@ fn walk(
                 return; // 无法定位的表达式（If/Match 等）留给运行时守卫兜底
             }
             if let Some(MonoType::Struct(s)) = leaf_concrete_type(solver, scope, expr) {
-                if s.interfaces.iter().any(|i| i == iface) {
+                if s.interfaces().iter().any(|i| i == iface) {
                     out.push(ExistentialCoercion {
                         span,
                         interface: iface.clone().bare().to_string(),

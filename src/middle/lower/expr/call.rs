@@ -22,7 +22,7 @@ use crate::util::span::Span;
 fn type_implements_stringable(mono_type: &MonoType) -> bool {
     match mono_type {
         // 具体类型：检查方法表中是否有 to_string
-        MonoType::Struct(struct_type) => struct_type.methods.contains_key("to_string"),
+        MonoType::Struct(struct_type) => struct_type.methods().contains_key("to_string"),
         // 基础类型默认都有字符串表示
         MonoType::Int(_) | MonoType::Float(_) | MonoType::Bool | MonoType::Char => true,
         // #299：String/Bytes 现为 Generic，属可字符串化基础类型

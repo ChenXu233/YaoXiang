@@ -13,6 +13,7 @@ use crate::frontend::core::types::var::TypeVar;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// RFC-010: 类型宇宙层级
 ///
@@ -721,10 +722,7 @@ impl MonoType {
     pub fn is_constraint(&self) -> bool {
         match self {
             // 结构体类型：检查所有字段是否都是函数类型
-            MonoType::Struct(s) => s
-                .fields
-                .iter()
-                .all(|field| matches!(field.ty, MonoType::Fn { .. })),
+            MonoType::Struct(s) => s.body.is_constraint,
             // TypeRef 指向的可能是约束类型（需要结合类型环境判断）
             // 这里返回 false，具体判断在类型检查时结合环境确定
             MonoType::TypeRef(_) => false,
@@ -740,7 +738,7 @@ impl MonoType {
         match self {
             MonoType::Struct(s) => {
                 // 只返回函数字段
-                s.fields
+                s.fields()
                     .iter()
                     .filter(|field| matches!(field.ty, MonoType::Fn { .. }))
                     .map(|field| (field.name.clone(), &field.ty))
@@ -1416,12 +1414,17 @@ impl From<ast::Type> for MonoType {
                         ast::TypeBodyItem::Binding(_) => {}
                     }
                 }
-                MonoType::Struct(StructType {
-                    identity: Nominal::anonymous(),
-                    fields,
-                    methods: HashMap::new(),
-                    interfaces,
-                })
+                MonoType::Struct(StructType::new(
+                    Nominal::anonymous(),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        fields,
+                        HashMap::new(),
+                        interfaces,
+                    )),
+                    Shape::Synthetic,
+                ))
             }
             ast::Type::Tuple(types) => {
                 // 零元素元组就是**单位类型**，与 `Void` 同义。
@@ -1469,22 +1472,27 @@ impl From<ast::Type> for MonoType {
             // 起作用的是按字段的可变性。收敛成单列后按字段写真实标记；该语法
             // 不产生默认值本身，故每个字段的默认值标记与旧空向量在可达面等价
             //（证据见提交信息的报告）。
-            ast::Type::NamedStruct { name, fields, .. } => MonoType::Struct(StructType {
-                identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+            ast::Type::NamedStruct { name, fields, .. } => MonoType::Struct(StructType::new(
+                Nominal::flat(AsRef::<str>::as_ref(&(name)))
                     .expect("type name must be bare and non-empty"),
-                fields: fields
-                    .into_iter()
-                    .map(|f| StructFieldInfo {
-                        name: f.name,
-                        ty: MonoType::from(f.ty),
-                        quantity: f.quantity,
-                        is_mut: f.is_mut,
-                        has_default: f.default.is_some(),
-                    })
-                    .collect(),
-                methods: HashMap::new(),
-                interfaces: vec![],
-            }),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    fields
+                        .into_iter()
+                        .map(|f| StructFieldInfo {
+                            name: f.name,
+                            ty: MonoType::from(f.ty),
+                            quantity: f.quantity,
+                            is_mut: f.is_mut,
+                            has_default: f.default.is_some(),
+                        })
+                        .collect(),
+                    HashMap::new(),
+                    vec![],
+                )),
+                Shape::Nominal,
+            )),
             ast::Type::Literal {
                 name, base_type, ..
             } => {
@@ -1721,15 +1729,209 @@ pub struct StructFieldInfo {
     pub has_default: bool,
 }
 
+/// 结构体类型的**形状**：名义体（有声明、可被实例化）还是合成体（就地拼出来的记录）。
+///
+/// 形状是构造点决定的**显式事实**，不从 identity 的平坦性反推：use m 的命名空间记录
+/// 与同名声明体可以有相同的 identity，但前者是字段集快照、后者有定义体。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shape {
+    /// 有声明体的名义类型（identity 指向注册表里的那一份）
+    Nominal,
+    /// 就地合成的记录：接口骨架、命名空间导出集、模式体、类型族等
+    Synthetic,
+}
+
+/// 形参槽：type 段在前、const 段在后（与实参同序，段界由 params 决定）。
+#[derive(Debug, Clone)]
+pub enum ParamSlot {
+    Type(String),
+    Const(String),
+}
+
+/// 结构体的**定义体**：每个身份一份、不可变共享（D64：Arc<StructBody>）。
+///
+/// 字段表、方法表、接口表都挂在这里——它们属于身份，不属于某一次出现。
+#[derive(Clone)]
+pub struct StructBody {
+    /// 形参表：type 段 + const 段同序（无参记录为空）
+    pub params: Vec<ParamSlot>,
+    pub fields: Vec<StructFieldInfo>,
+    pub methods: HashMap<String, PolyType>,
+    pub interfaces: Vec<Nominal>,
+    /// 约束类型标志（全部字段都是函数类型）——构造时按当天口径算好，读侧不重算
+    pub is_constraint: bool,
+}
+
+impl StructBody {
+    /// 唯一装配入口：is_constraint 与字段表同生（口径 = 旧 MonoType::is_constraint）。
+    pub fn new(
+        params: Vec<ParamSlot>,
+        fields: Vec<StructFieldInfo>,
+        methods: HashMap<String, PolyType>,
+        interfaces: Vec<Nominal>,
+    ) -> Self {
+        let is_constraint = fields
+            .iter()
+            .all(|field| matches!(field.ty, MonoType::Fn { .. }));
+        Self {
+            params,
+            fields,
+            methods,
+            interfaces,
+            is_constraint,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct StructType {
     /// 类型身份（D64：规范路径的唯一编码；module 为空串表示内建/平路径/合成名）。
     pub identity: Nominal,
-    pub fields: Vec<StructFieldInfo>,
-    /// 方法表：方法名 -> 方法类型
-    pub methods: HashMap<String, PolyType>,
-    /// RFC-010: 接口约束列表
-    pub interfaces: Vec<Nominal>,
+    /// 实例化实参：type 段 + const 段同序（定义体/零参实例为空）
+    pub args: Vec<MonoType>,
+    /// 定义体（每身份一份、不可变共享）
+    pub body: Arc<StructBody>,
+    /// 名义体 / 合成体（显式，不从 identity 反推）
+    pub shape: Shape,
+}
+
+impl StructType {
+    /// **唯一构造入口**。禁止直接写字面量：args / body / shape 三者必须同时给对，
+    /// 散落的字面量正是 4.9.11 要消灭的「每处出现带一份字段表」。
+    pub fn new(
+        identity: Nominal,
+        args: Vec<MonoType>,
+        body: Arc<StructBody>,
+        shape: Shape,
+    ) -> Self {
+        Self {
+            identity,
+            args,
+            body,
+            shape,
+        }
+    }
+
+    /// **临时访问器**（S3 删除）：把定义体的字段表按今天的读法暴露出来。
+    ///
+    /// 4.9.11 的终态是「字段表只在定义体里有一份、读侧按 args 现算」，届时它变成
+    /// instantiated_fields()（apply_params(body, args)）。本笔先让既有读者可编译。
+    #[doc(hidden)]
+    pub fn fields(&self) -> &Vec<StructFieldInfo> {
+        &self.body.fields
+    }
+
+    /// **临时访问器**（S3 删除）：字段表的可变入口（内部先 Arc::make_mut）。
+    #[doc(hidden)]
+    pub fn fields_mut(&mut self) -> &mut Vec<StructFieldInfo> {
+        &mut Arc::make_mut(&mut self.body).fields
+    }
+
+    /// **临时访问器**（S3 删除）：方法表。
+    #[doc(hidden)]
+    pub fn methods(&self) -> &HashMap<String, PolyType> {
+        &self.body.methods
+    }
+
+    /// **临时访问器**（S3 删除）：接口约束表。
+    #[doc(hidden)]
+    pub fn interfaces(&self) -> &Vec<Nominal> {
+        &self.body.interfaces
+    }
+
+    /// **临时访问器**（S3 删除）：接口约束表的可变入口（内部先 Arc::make_mut）。
+    #[doc(hidden)]
+    pub fn interfaces_mut(&mut self) -> &mut Vec<Nominal> {
+        &mut Arc::make_mut(&mut self.body).interfaces
+    }
+}
+
+/// 按定义体与实参装配一次出现（D64 的 apply_params）。
+///
+/// 四步同序：
+/// 1. 定义体（params 非空、args 空）⇒ **恒等臂**，原样返回（未实例化的声明）；
+/// 2. type 段：params 的 Type 槽按位绑定到对应实参；
+/// 3. const 段：同法绑定（const 实参不换字段类型，但参与相等口径）；
+/// 4. **ctor-head 重绑**：实参自身是构造头形态时按位置改写，与
+///    instantiate_generic_type 里那段逐条对齐（本笔只搬移，不改口径）。
+pub fn apply_params(
+    body: &StructBody,
+    args: &[MonoType],
+) -> Vec<StructFieldInfo> {
+    if body.params.is_empty() || args.is_empty() {
+        return body.fields.clone();
+    }
+    let mut bindings: HashMap<String, MonoType> = HashMap::new();
+    for (slot, arg) in body.params.iter().zip(args.iter()) {
+        match slot {
+            ParamSlot::Type(name) | ParamSlot::Const(name) => {
+                bindings.insert(name.clone(), arg.clone());
+            }
+        }
+    }
+    body.fields
+        .iter()
+        .map(|field| StructFieldInfo {
+            ty: substitute_param_names(&field.ty, &bindings),
+            name: field.name.clone(),
+            quantity: field.quantity,
+            is_mut: field.is_mut,
+            has_default: field.has_default,
+        })
+        .collect()
+}
+
+/// 形参名 → 实参的逐层替换（只替换表里登记的名字，其余原样）。
+fn substitute_param_names(
+    ty: &MonoType,
+    bindings: &HashMap<String, MonoType>,
+) -> MonoType {
+    match ty {
+        MonoType::TypeRef(name) => bindings
+            .get(name.bare())
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        MonoType::Ref { mutable, inner } => MonoType::Ref {
+            mutable: *mutable,
+            inner: Box::new(substitute_param_names(inner, bindings)),
+        },
+        MonoType::Generic { name, args } => MonoType::Generic {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|a| substitute_param_names(a, bindings))
+                .collect(),
+        },
+        MonoType::Fn {
+            params,
+            return_type,
+        } => MonoType::Fn {
+            params: params
+                .iter()
+                .map(|p| substitute_param_names(p, bindings))
+                .collect(),
+            return_type: Box::new(substitute_param_names(return_type, bindings)),
+        },
+        MonoType::Struct(s) => MonoType::Struct(StructType::new(
+            s.identity.clone(),
+            s.args.clone(),
+            Arc::new(StructBody::new(
+                s.body.params.clone(),
+                s.body
+                    .fields
+                    .iter()
+                    .map(|f| StructFieldInfo {
+                        ty: substitute_param_names(&f.ty, bindings),
+                        ..f.clone()
+                    })
+                    .collect(),
+                s.body.methods.clone(),
+                s.body.interfaces.clone(),
+            )),
+            s.shape,
+        )),
+        _ => ty.clone(),
+    }
 }
 
 /// 相等口径（R9 + 6.9.5-B.1a 的零行为约束）。
@@ -1779,9 +1981,9 @@ impl fmt::Debug for StructType {
     ) -> fmt::Result {
         f.debug_struct("StructType")
             .field("name", &self.identity)
-            .field("fields", &LegacyFieldList(&self.fields))
-            .field("methods", &self.methods)
-            .field("interfaces", &self.interfaces)
+            .field("fields", &LegacyFieldList(self.fields()))
+            .field("methods", self.methods())
+            .field("interfaces", self.interfaces())
             .finish()
     }
 }
@@ -1806,7 +2008,7 @@ impl StructType {
         &self,
         field_name: &str,
     ) -> Option<bool> {
-        self.fields
+        self.fields()
             .iter()
             .find(|field| field.name == field_name)
             .map(|field| field.is_mut)
@@ -1892,7 +2094,8 @@ impl PartialEq for StructType {
         &self,
         other: &Self,
     ) -> bool {
-        self.identity == other.identity && self.fields == other.fields
+        // S2 保持今天的口径：identity + 字段表（args/shape 的相等切换留到 P3）
+        self.identity == other.identity && self.fields() == other.fields()
     }
 }
 
@@ -1904,7 +2107,7 @@ impl Hash for StructType {
         state: &mut H,
     ) {
         self.identity.hash(state);
-        self.fields.hash(state);
+        self.fields().hash(state);
     }
 }
 

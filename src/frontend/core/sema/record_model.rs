@@ -400,8 +400,10 @@ pub fn apply_quantities(
     };
     match body {
         MonoType::Struct(mut structure) if structure.identity == model.name => {
-            if structure.fields.len() == model.fields.len() {
-                for (field, classified) in structure.fields.iter_mut().zip(model.fields.iter()) {
+            if structure.fields().len() == model.fields.len() {
+                for (field, classified) in
+                    structure.fields_mut().iter_mut().zip(model.fields.iter())
+                {
                     field.quantity = classified.quantity;
                     // admission：值类型 = 命题的 base（自引用精化不是值类型）
                     field.ty = classified.ty.clone();

@@ -17,8 +17,9 @@
 use std::collections::HashMap;
 
 use crate::ast::BinOp;
-use crate::frontend::core::types::mono::StructType;
+use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
 use crate::frontend::core::types::{MonoType, PolyType, TypeVar};
+use std::sync::Arc;
 
 use super::environment::{GenericTypeDef, InterfaceImplEntry, TypeEnvironment};
 use crate::frontend::core::types::identity::Nominal;
@@ -359,24 +360,28 @@ fn empty_struct(
     name: &str,
     fields: Vec<(String, MonoType)>,
 ) -> StructType {
-    StructType {
-        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields: fields
-            .into_iter()
-            .map(
-                |(fname, fty)| crate::frontend::core::types::mono::StructFieldInfo {
-                    name: fname,
-                    ty: fty,
-                    quantity: None,
-                    is_mut: false,
-                    has_default: true,
-                },
-            )
-            .collect(),
-        methods: HashMap::new(),
-        interfaces: Vec::new(),
-    }
+    StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            fields
+                .into_iter()
+                .map(
+                    |(fname, fty)| crate::frontend::core::types::mono::StructFieldInfo {
+                        name: fname,
+                        ty: fty,
+                        quantity: None,
+                        is_mut: false,
+                        has_default: true,
+                    },
+                )
+                .collect(),
+            HashMap::new(),
+            Vec::new(),
+        )),
+        Shape::Synthetic,
+    )
 }
 
 /// 实参相容性判定（stage 1：条目实参均为具体类型，纯结构比较，不动 solver）。
@@ -485,7 +490,7 @@ fn bind_pattern_args(
         }
         (MonoType::Ref { inner, .. }, _) => bind_pattern_args(inner, actual, subst),
         (MonoType::Struct(s), MonoType::Struct(sa)) => {
-            for (sf, af) in s.fields.iter().zip(sa.fields.iter()) {
+            for (sf, af) in s.fields().iter().zip(sa.fields().iter()) {
                 bind_pattern_args(&sf.ty, &af.ty, subst);
             }
         }

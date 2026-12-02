@@ -541,7 +541,7 @@ impl<'a> ExpressionInferrer<'a> {
             | MonoType::Void
             | MonoType::Never => Ok(()),
             MonoType::Struct(s) => {
-                for field_info in &s.fields {
+                for field_info in s.fields() {
                     self.struct_comparable(&field_info.ty, depth + 1)
                         .map_err(|d| format!("{}: {}", field_info.name, d))?;
                 }

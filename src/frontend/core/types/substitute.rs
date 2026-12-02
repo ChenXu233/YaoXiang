@@ -4,8 +4,10 @@
 
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::mono::StructFieldInfo;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{EnumType, MonoType, StructType, TypeVar};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// 类型替换映射（使用类型变量索引）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -138,19 +140,23 @@ pub fn rewrite_struct_fields<F>(
 where
     F: FnMut(&MonoType) -> MonoType,
 {
-    StructType {
-        identity: s.identity.clone(),
-        fields: s
-            .fields
-            .iter()
-            .map(|field_info| StructFieldInfo {
-                ty: f(&field_info.ty),
-                ..field_info.clone()
-            })
-            .collect(),
-        methods: s.methods.clone(),
-        interfaces: s.interfaces.clone(),
-    }
+    StructType::new(
+        s.identity.clone(),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            s.fields()
+                .iter()
+                .map(|field_info| StructFieldInfo {
+                    ty: f(&field_info.ty),
+                    ..field_info.clone()
+                })
+                .collect(),
+            s.methods().clone(),
+            s.interfaces().clone(),
+        )),
+        Shape::Synthetic,
+    )
 }
 
 /// 构造器变量在**应用头部**的替换：把 `F(A)` 的头部名按 `head_map`
@@ -295,12 +301,18 @@ pub fn resolve_nominal_identities(
         MonoType::Struct(s) => {
             let rewritten =
                 rewrite_struct_fields(s, &mut |t| resolve_nominal_identities(t, resolve));
-            MonoType::Struct(StructType {
-                identity: resolve_face(&rewritten.identity),
-                // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
-                interfaces: rewritten.interfaces.iter().map(resolve_face).collect(),
-                ..rewritten
-            })
+            MonoType::Struct(StructType::new(
+                resolve_face(&rewritten.identity),
+                rewritten.args.clone(),
+                Arc::new(crate::frontend::core::types::mono::StructBody::new(
+                    rewritten.body.params.clone(),
+                    rewritten.body.fields.clone(),
+                    rewritten.body.methods.clone(),
+                    // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
+                    rewritten.interfaces().iter().map(resolve_face).collect(),
+                )),
+                rewritten.shape,
+            ))
         }
         MonoType::Enum(e) => MonoType::Enum(EnumType {
             name: resolve_face(&e.name),
@@ -550,7 +562,7 @@ pub fn contains_type_vars(ty: &MonoType) -> bool {
             ..
         } => params.iter().any(contains_type_vars) || contains_type_vars(return_type),
         MonoType::Struct(struct_type) => struct_type
-            .fields
+            .fields()
             .iter()
             .any(|field| contains_type_vars(&field.ty)),
         MonoType::Union(types) | MonoType::Intersection(types) => {

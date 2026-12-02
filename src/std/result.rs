@@ -18,8 +18,10 @@ use crate::backends::common::{HeapValue, RuntimeValue};
 use crate::backends::ExecutorError;
 use crate::frontend::core::types::eval::dependent_types::AssociatedTypeDef;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::MonoType;
 use crate::std::{NativeContext, NativeExport, StdModule, TypeFamilyExport};
+use std::sync::Arc;
 
 /// 运行时错误值码注册表（码 → 默认语义）。
 ///
@@ -55,29 +57,34 @@ impl StdModule for ResultModule {
             vec![],
             crate::frontend::core::types::eval::dependent_types::SortSpace::Data,
             AssociatedTypeDef::Direct(MonoType::Struct(
-                crate::frontend::core::types::mono::StructType {
-                    identity: Nominal::flat(AsRef::<str>::as_ref(&("Error")))
+                crate::frontend::core::types::mono::StructType::new(
+                    Nominal::flat(AsRef::<str>::as_ref(&("Error")))
                         .expect("type name must be bare and non-empty"),
-                    fields: vec![
-                        // 类型族结果记录：旧表示为空默认值向量（required=0），逐字段保持。
-                        crate::frontend::core::types::mono::StructFieldInfo {
-                            name: "code".to_string(),
-                            ty: MonoType::make_string(),
-                            quantity: None,
-                            is_mut: false,
-                            has_default: true,
-                        },
-                        crate::frontend::core::types::mono::StructFieldInfo {
-                            name: "message".to_string(),
-                            ty: MonoType::make_string(),
-                            quantity: None,
-                            is_mut: false,
-                            has_default: true,
-                        },
-                    ],
-                    methods: std::collections::HashMap::new(),
-                    interfaces: vec![],
-                },
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        vec![
+                            // 类型族结果记录：旧表示为空默认值向量（required=0），逐字段保持。
+                            crate::frontend::core::types::mono::StructFieldInfo {
+                                name: "code".to_string(),
+                                ty: MonoType::make_string(),
+                                quantity: None,
+                                is_mut: false,
+                                has_default: true,
+                            },
+                            crate::frontend::core::types::mono::StructFieldInfo {
+                                name: "message".to_string(),
+                                ty: MonoType::make_string(),
+                                quantity: None,
+                                is_mut: false,
+                                has_default: true,
+                            },
+                        ],
+                        std::collections::HashMap::new(),
+                        vec![],
+                    )),
+                    Shape::Synthetic,
+                ),
             )),
         )]
     }

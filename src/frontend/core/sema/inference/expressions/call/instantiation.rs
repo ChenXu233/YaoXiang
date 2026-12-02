@@ -78,7 +78,7 @@ impl<'a> ExpressionInferrer<'a> {
             }
             MonoType::Ref { inner, .. } => Self::collect_type_var_indices(inner, out),
             MonoType::Struct(s) => {
-                for field_info in &s.fields {
+                for field_info in s.fields() {
                     Self::collect_type_var_indices(&field_info.ty, out);
                 }
             }

@@ -1324,18 +1324,27 @@ impl TypeEnvironment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend::core::types::mono::{Shape, StructBody};
+    use std::sync::Arc;
 
     /// 造一个带模块化顶层身份的 PolyType（Struct{m.name = item(module, name)}）。
     fn struct_poly(
         module: &str,
         name: &str,
     ) -> PolyType {
-        PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            identity: Nominal::item(module, name).expect("identity must be valid"),
-            fields: Vec::new(),
-            methods: HashMap::new(),
-            interfaces: Vec::new(),
-        }))
+        PolyType::mono(MonoType::Struct(
+            crate::frontend::core::types::StructType::new(
+                Nominal::item(module, name).expect("identity must be valid"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            ),
+        ))
     }
 
     #[test]
@@ -1366,12 +1375,19 @@ mod tests {
         env.add_type("Second".to_string(), struct_poly("m", "T"));
         env.add_type(
             "Flat".to_string(),
-            PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                identity: Nominal::flat("Flat").expect("flat identity must be valid"),
-                fields: Vec::new(),
-                methods: HashMap::new(),
-                interfaces: Vec::new(),
-            })),
+            PolyType::mono(MonoType::Struct(
+                crate::frontend::core::types::StructType::new(
+                    Nominal::flat("Flat").expect("flat identity must be valid"),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        Vec::new(),
+                        HashMap::new(),
+                        Vec::new(),
+                    )),
+                    Shape::Synthetic,
+                ),
+            )),
         );
         // Act
         let identity = Nominal::item("m", "T").expect("identity must be valid");
@@ -1428,12 +1444,19 @@ mod tests {
         let mut env = TypeEnvironment::default();
         env.add_type(
             "Local".to_string(),
-            PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                identity: Nominal::flat("Local").expect("flat identity must be valid"),
-                fields: Vec::new(),
-                methods: HashMap::new(),
-                interfaces: Vec::new(),
-            })),
+            PolyType::mono(MonoType::Struct(
+                crate::frontend::core::types::StructType::new(
+                    Nominal::flat("Local").expect("flat identity must be valid"),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        Vec::new(),
+                        HashMap::new(),
+                        Vec::new(),
+                    )),
+                    Shape::Synthetic,
+                ),
+            )),
         );
         env.add_type("Temp".to_string(), struct_poly("a", "T"));
         env.add_type("Temp".to_string(), struct_poly("b", "T"));

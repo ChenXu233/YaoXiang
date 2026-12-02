@@ -9,7 +9,9 @@
 use crate::ast::Module;
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ============ 子模块声明 ============
 
@@ -341,41 +343,48 @@ pub fn add_native_function_types(
     // 从 Var("Native") 开始构建路径，因此"Native"必须在作用域中且类型为 Struct（有字段）。
     env.add_var(
         "Native".to_string(),
-        PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            identity: Nominal::flat(AsRef::<str>::as_ref(&("Native")))
-                .expect("type name must be bare and non-empty"),
-            fields: vec![
-                crate::frontend::core::types::mono::StructFieldInfo {
-                    name: "c".to_string(),
-                    ty: MonoType::Fn {
-                        params: vec![MonoType::make_string()],
-                        return_type: Box::new(MonoType::LibraryRef {
-                            mechanism: "c".to_string(),
-                            lib: String::new(),
-                        }),
-                    },
-                    quantity: None,
-                    is_mut: false,
-                    has_default: false,
-                },
-                crate::frontend::core::types::mono::StructFieldInfo {
-                    name: "rs".to_string(),
-                    ty: MonoType::Fn {
-                        params: vec![MonoType::make_string()],
-                        return_type: Box::new(MonoType::ExternRef {
-                            mechanism: "rs".to_string(),
-                            lib: String::new(),
-                            symbol: String::new(),
-                        }),
-                    },
-                    quantity: None,
-                    is_mut: false,
-                    has_default: false,
-                },
-            ],
-            methods: std::collections::HashMap::new(),
-            interfaces: Vec::new(),
-        })),
+        PolyType::mono(MonoType::Struct(
+            crate::frontend::core::types::StructType::new(
+                Nominal::flat(AsRef::<str>::as_ref(&("Native")))
+                    .expect("type name must be bare and non-empty"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    vec![
+                        crate::frontend::core::types::mono::StructFieldInfo {
+                            name: "c".to_string(),
+                            ty: MonoType::Fn {
+                                params: vec![MonoType::make_string()],
+                                return_type: Box::new(MonoType::LibraryRef {
+                                    mechanism: "c".to_string(),
+                                    lib: String::new(),
+                                }),
+                            },
+                            quantity: None,
+                            is_mut: false,
+                            has_default: false,
+                        },
+                        crate::frontend::core::types::mono::StructFieldInfo {
+                            name: "rs".to_string(),
+                            ty: MonoType::Fn {
+                                params: vec![MonoType::make_string()],
+                                return_type: Box::new(MonoType::ExternRef {
+                                    mechanism: "rs".to_string(),
+                                    lib: String::new(),
+                                    symbol: String::new(),
+                                }),
+                            },
+                            quantity: None,
+                            is_mut: false,
+                            has_default: false,
+                        },
+                    ],
+                    std::collections::HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            ),
+        )),
     );
 
     // 同时将这些 native 函数注册为变量，使其可在类型推断时查找

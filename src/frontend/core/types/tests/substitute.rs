@@ -4,9 +4,11 @@
 //! Substituter: substitute 经过所有容器类型 (Struct, Tuple, Dict, Set, Enum, Range, Arc, Weak, Union, Intersection, AssocType, Fn, Option, Result)
 
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::substitute::contains_type_vars;
 use crate::frontend::core::types::{MonoType, Substituter, Substitution, TypeVar};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 借用位的「含类型变量」判据（WBS 6.8.3 病灶 M2 的**承重判据**，单元级）
@@ -203,18 +205,23 @@ fn test_resolve_nominal_identities_keeps_existing_identity() {
 #[test]
 fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
     // Arrange — 定义体形态：flat 名 + 字段是未替换的 TypeRef（注册表里登记的就是这样）
-    let def_body = crate::frontend::core::types::StructType {
-        identity: Nominal::flat("P").expect("合法裸名"),
-        fields: vec![crate::frontend::core::types::mono::StructFieldInfo {
-            name: "x".to_string(),
-            ty: MonoType::TypeRef(Nominal::flat("Int").expect("合法裸名")),
-            quantity: None,
-            is_mut: false,
-            has_default: false,
-        }],
-        methods: HashMap::new(),
-        interfaces: vec![],
-    };
+    let def_body = crate::frontend::core::types::StructType::new(
+        Nominal::flat("P").expect("合法裸名"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![crate::frontend::core::types::mono::StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("Int").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    );
 
     // Act — f 取内置名解析（与 `resolve_type_refs`/`expand_type` 的 TypeRef 臂同型）
     let out = crate::frontend::core::types::substitute::rewrite_struct_fields(
@@ -229,7 +236,7 @@ fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
 
     // Assert ①：字段被 f 改写（定义体今天确实被重写，不是 no-op）
     assert_eq!(
-        out.fields[0].ty,
+        out.fields()[0].ty,
         MonoType::Int(64),
         "定义体形态的字段必须被 f 改写：表示层改造之前这是现状契约，改成 no-op 即行为变更"
     );
@@ -239,7 +246,8 @@ fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
         "rewrite_struct_fields 不得改写 name：身份位由 resolve_nominal_identities 单独负责"
     );
     assert_eq!(
-        out.interfaces, def_body.interfaces,
+        out.interfaces(),
+        def_body.interfaces(),
         "rewrite_struct_fields 不得改写 interfaces：接口实现名是名义名位"
     );
 }

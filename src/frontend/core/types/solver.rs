@@ -610,14 +610,14 @@ impl TypeConstraintSolver {
 
             // 结构体类型 unify
             (MonoType::Struct(s1), MonoType::Struct(s2)) => {
-                if s1.identity != s2.identity || s1.fields.len() != s2.fields.len() {
+                if s1.identity != s2.identity || s1.fields().len() != s2.fields().len() {
                     return Err({
                         let names =
                             crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
                         ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
                     });
                 }
-                for (f1, f2) in s1.fields.iter().zip(s2.fields.iter()) {
+                for (f1, f2) in s1.fields().iter().zip(s2.fields().iter()) {
                     // 可变性参与统一（旧实现显式比较与字段等长的可变性向量；收敛成
                     // 单列后按字段比，零行为——两侧同源构造时逐位取值不变）。
                     if f1.name != f2.name || f1.is_mut != f2.is_mut {
@@ -736,7 +736,7 @@ impl TypeConstraintSolver {
             // 结构化子类型：Struct 声明实现了 TypeRef 接口，或类型名匹配
             (MonoType::Struct(s), MonoType::TypeRef(name))
             | (MonoType::TypeRef(name), MonoType::Struct(s)) => {
-                if s.interfaces.contains(name) || s.identity == *name {
+                if s.interfaces().contains(name) || s.identity == *name {
                     Ok(())
                 } else {
                     Err({
@@ -784,7 +784,7 @@ impl TypeConstraintSolver {
     ) -> bool {
         match ty {
             MonoType::TypeVar(v) => f(*v),
-            MonoType::Struct(s) => s.fields.iter().any(|field| self.visit_vars(&field.ty, f)),
+            MonoType::Struct(s) => s.fields().iter().any(|field| self.visit_vars(&field.ty, f)),
             MonoType::Enum(_) => false, // 枚举变体名不包含类型变量
             MonoType::Fn {
                 params,

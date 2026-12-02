@@ -21,8 +21,10 @@ use crate::frontend::core::sema::environment::ExportParamInfo;
 use crate::frontend::core::sema::probe::TypeLevelNamespace;
 use crate::frontend::core::sema::{MonoType, PolyType};
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::module::registry::ModuleRegistry;
 use crate::middle::lower::AstToIrGenerator;
+use std::sync::Arc;
 
 /// 宿主嵌入形态同 `Native`：命名空间根是 **Struct 变量**（FieldAccess 可解析），
 /// 成员是两个经 `add_native_signature`（**签名串**入参）注册的 native 函数。
@@ -42,28 +44,35 @@ fn host_checker() -> TypeChecker {
     };
     checker.env().add_var(
         "host".to_string(),
-        PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            identity: Nominal::flat(AsRef::<str>::as_ref(&("host")))
-                .expect("type name must be bare and non-empty"),
-            fields: vec![
-                crate::frontend::core::types::mono::StructFieldInfo {
-                    name: "add".to_string(),
-                    ty: add_ty,
-                    quantity: None,
-                    is_mut: false,
-                    has_default: false,
-                },
-                crate::frontend::core::types::mono::StructFieldInfo {
-                    name: "flag".to_string(),
-                    ty: flag_ty,
-                    quantity: None,
-                    is_mut: false,
-                    has_default: false,
-                },
-            ],
-            methods: std::collections::HashMap::new(),
-            interfaces: Vec::new(),
-        })),
+        PolyType::mono(MonoType::Struct(
+            crate::frontend::core::types::StructType::new(
+                Nominal::flat(AsRef::<str>::as_ref(&("host")))
+                    .expect("type name must be bare and non-empty"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    vec![
+                        crate::frontend::core::types::mono::StructFieldInfo {
+                            name: "add".to_string(),
+                            ty: add_ty,
+                            quantity: None,
+                            is_mut: false,
+                            has_default: false,
+                        },
+                        crate::frontend::core::types::mono::StructFieldInfo {
+                            name: "flag".to_string(),
+                            ty: flag_ty,
+                            quantity: None,
+                            is_mut: false,
+                            has_default: false,
+                        },
+                    ],
+                    std::collections::HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            ),
+        )),
     );
     checker
         .env()

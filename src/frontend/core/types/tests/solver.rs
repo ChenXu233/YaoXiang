@@ -12,9 +12,11 @@
 //! §3.8: 泛型实例化
 
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{MonoType, StructType, TypeConstraintSolver, UniverseLevel};
 use crate::util::diagnostic::push_current_span;
 use crate::util::span::Span;
+use std::sync::Arc;
 
 fn s() -> TypeConstraintSolver {
     TypeConstraintSolver::new()
@@ -24,24 +26,28 @@ fn struct_ty(
     name: &str,
     fields: Vec<(&str, MonoType)>,
 ) -> MonoType {
-    MonoType::Struct(StructType {
-        identity: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields: fields
-            .into_iter()
-            .map(
-                |(n, t)| crate::frontend::core::types::mono::StructFieldInfo {
-                    name: n.to_string(),
-                    ty: t,
-                    quantity: None,
-                    is_mut: false,
-                    has_default: false,
-                },
-            )
-            .collect(),
-        methods: std::collections::HashMap::new(),
-        interfaces: vec![],
-    })
+    MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            fields
+                .into_iter()
+                .map(
+                    |(n, t)| crate::frontend::core::types::mono::StructFieldInfo {
+                        name: n.to_string(),
+                        ty: t,
+                        quantity: None,
+                        is_mut: false,
+                        has_default: false,
+                    },
+                )
+                .collect(),
+            std::collections::HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ))
 }
 
 // §3.2: 原类型统一
@@ -66,19 +72,23 @@ fn assert_contains_var_positive(
     v: crate::frontend::core::types::TypeVar,
 ) {
     // Struct field
-    let s = MonoType::Struct(StructType {
-        identity: Nominal::flat(AsRef::<str>::as_ref(&("W")))
-            .expect("type name must be bare and non-empty"),
-        fields: vec![crate::frontend::core::types::mono::StructFieldInfo {
-            name: "v".to_string(),
-            ty: MonoType::TypeVar(v),
-            quantity: None,
-            is_mut: false,
-            has_default: false,
-        }],
-        methods: std::collections::HashMap::new(),
-        interfaces: vec![],
-    });
+    let s = MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&("W"))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![crate::frontend::core::types::mono::StructFieldInfo {
+                name: "v".to_string(),
+                ty: MonoType::TypeVar(v),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            std::collections::HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ));
     assert!(solver.contains_var(&s, v));
     // Union
     let u = MonoType::Union(vec![MonoType::TypeVar(v)]);
@@ -629,22 +639,26 @@ fn test_expand_mut_struct_with_bound_var() {
     let mut solver = s();
     let v = solver.new_var().type_var().unwrap();
     let _ = solver.bind(v, &MonoType::Float(64));
-    let s = MonoType::Struct(StructType {
-        identity: Nominal::flat(AsRef::<str>::as_ref(&("P")))
-            .expect("type name must be bare and non-empty"),
-        fields: vec![crate::frontend::core::types::mono::StructFieldInfo {
-            name: "x".to_string(),
-            ty: MonoType::TypeVar(v),
-            quantity: None,
-            is_mut: false,
-            has_default: false,
-        }],
-        methods: std::collections::HashMap::new(),
-        interfaces: vec![],
-    });
+    let s = MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&("P"))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![crate::frontend::core::types::mono::StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::TypeVar(v),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            std::collections::HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ));
     let resolved = solver.resolve(&s);
     assert!(
-        matches!(resolved, MonoType::Struct(ref ss) if ss.fields[0].ty == MonoType::Float(64)),
+        matches!(resolved, MonoType::Struct(ref ss) if ss.fields()[0].ty == MonoType::Float(64)),
         "展开必须把字段位里的绑定变量抵到底层类型"
     );
 }
