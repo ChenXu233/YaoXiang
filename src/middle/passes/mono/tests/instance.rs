@@ -5,12 +5,14 @@
 
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::middle::passes::mono::instance::{
     GenericFunctionId, InstantiationRequest, SpecializationKey,
 };
 use crate::util::span::Span;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 #[test]
 fn test_specialization_key_deduplication() {
@@ -245,19 +247,24 @@ fn pinned_cases() -> Vec<(&'static str, MonoType)> {
         ),
         (
             "struct",
-            MonoType::Struct(StructType {
-                name: Nominal::flat(AsRef::<str>::as_ref(&("Point")))
+            MonoType::Struct(StructType::new(
+                Nominal::flat(AsRef::<str>::as_ref(&("Point")))
                     .expect("type name must be bare and non-empty"),
-                fields: vec![StructFieldInfo {
-                    name: "x".to_string(),
-                    ty: MonoType::Int(64),
-                    quantity: None,
-                    is_mut: false,
-                    has_default: false,
-                }],
-                methods: HashMap::new(),
-                interfaces: vec![],
-            }),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    vec![StructFieldInfo {
+                        name: "x".to_string(),
+                        ty: MonoType::Int(64),
+                        quantity: None,
+                        is_mut: false,
+                        has_default: false,
+                    }],
+                    HashMap::new(),
+                    vec![],
+                )),
+                Shape::Synthetic,
+            )),
         ),
         (
             "enum",

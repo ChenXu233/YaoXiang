@@ -91,7 +91,7 @@ impl<'a> ExpressionInferrer<'a> {
         // impl_type 是定义侧裸名）。三样同出 `query_try_impl` 的一次结算。
         let impl_identity = match &resolved {
             MonoType::Generic { name, .. } => Some(name.clone()),
-            MonoType::Struct(s) => Some(s.name.clone()),
+            MonoType::Struct(s) => Some(s.identity.clone()),
             MonoType::TypeRef(n) => Some(n.clone()),
             _ => None,
         }

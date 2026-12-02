@@ -6,8 +6,10 @@
 
 use crate::ast;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
 use crate::frontend::core::types::MonoType;
 use crate::util::diagnostic::Result;
+use std::sync::Arc;
 
 /// 模式匹配推断器
 pub struct PatternInferrer {
@@ -85,13 +87,18 @@ impl PatternInferrer {
                         has_default: false,
                     });
                 }
-                Ok(MonoType::Struct(crate::frontend::core::types::StructType {
-                    name: Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
+                Ok(MonoType::Struct(StructType::new(
+                    Nominal::flat(AsRef::<str>::as_ref(&(name.clone())))
                         .expect("type name must be bare and non-empty"),
-                    fields: field_infos,
-                    methods: std::collections::HashMap::new(),
-                    interfaces: vec![],
-                }))
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        field_infos,
+                        std::collections::HashMap::new(),
+                        vec![],
+                    )),
+                    Shape::Synthetic,
+                )))
             }
             ast::Pattern::Or(patterns) => {
                 // OR模式：所有分支必须有相同类型，取第一个

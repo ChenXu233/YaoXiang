@@ -51,7 +51,7 @@ pub(super) fn mono_type_is_witness_bearing(
         current = *inner;
     }
     match current {
-        MonoType::Struct(struct_type) => is_witness_bearing(&struct_type.fields),
+        MonoType::Struct(struct_type) => is_witness_bearing(struct_type.fields()),
         MonoType::TypeRef(name) => {
             // 名义类型 → 本地表键（身份索引；平路径回落裸名）——与其余消费者
             // 同一口径（D64）；带模块却无索引项 = 查不到，不按裸名猜。
@@ -66,7 +66,7 @@ pub(super) fn mono_type_is_witness_bearing(
                 .and_then(|key| type_defs.get(key))
                 .map(|poly| &poly.body)
             {
-                Some(MonoType::Struct(struct_type)) => is_witness_bearing(&struct_type.fields),
+                Some(MonoType::Struct(struct_type)) => is_witness_bearing(struct_type.fields()),
                 _ => false,
             }
         }

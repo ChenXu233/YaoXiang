@@ -78,7 +78,7 @@ impl<'a> ExpressionInferrer<'a> {
             }
             MonoType::Ref { inner, .. } => Self::collect_type_var_indices(inner, out),
             MonoType::Struct(s) => {
-                for field_info in &s.fields {
+                for field_info in s.fields() {
                     Self::collect_type_var_indices(&field_info.ty, out);
                 }
             }
@@ -268,7 +268,7 @@ impl<'a> ExpressionInferrer<'a> {
                 if type_params.iter().any(|p| p == name) {
                     bindings.insert(
                         name.clone().bare().to_string(),
-                        MonoType::TypeRef(st.name.clone()),
+                        MonoType::TypeRef(st.identity.clone()),
                     );
                 }
             }
@@ -336,20 +336,11 @@ impl<'a> ExpressionInferrer<'a> {
                     .collect(),
                 return_type: Box::new(Self::substitute_type_refs(return_type, subst)),
             },
-            MonoType::Struct(st) => {
-                let mut st = st.clone();
-                st.fields = st
-                    .fields
-                    .into_iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::substitute_type_refs(&field_info.ty, subst),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(st)
-            }
+            MonoType::Struct(st) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(st, &mut |t| {
+                    Self::substitute_type_refs(t, subst)
+                }),
+            ),
             _ => ty.clone(),
         }
     }

@@ -985,6 +985,10 @@ test_match_arm_guard_does_not_borrow_outer_fact	src/frontend/core/sema/tests/gam
 test_match_arm_shadow_restores_after_arm	src/frontend/core/sema/tests/gamma_equality_bridge.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_match_arm_own_assert_fact_provides_evidence	src/frontend/core/sema/tests/gamma_equality_bridge.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_nested_match_arm_shadow_does_not_restore_outer_fact	src/frontend/core/sema/tests/gamma_equality_bridge.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_instantiate_struct_rebinds_ctor_variable_head	src/frontend/core/sema/tests/hkt.rs	assert_eqx2 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_instantiate_struct_keeps_head_when_arg_is_not_ctor	src/frontend/core/sema/tests/hkt.rs	assert_eqx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ctor_head_map_binds_only_bare_ctor_names	src/frontend/core/sema/tests/hkt.rs	assert_eqx2 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_apply_params_const_slot_binds_like_type_slot	src/frontend/core/sema/tests/hkt.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_judgement_metrics_over_corpus	src/frontend/core/sema/tests/judgement_metrics.rs	assert_eqx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_named_args_positional_only_still_binds_in_order	src/frontend/core/sema/tests/named_args.rs	helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_named_args_named_only_binds_by_name_regardless_of_order	src/frontend/core/sema/tests/named_args.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1526,6 +1530,9 @@ test_substitute_with_map_no_match	src/frontend/core/types/tests/substitute.rs	as
 test_substitute_generic_params_matching	src/frontend/core/types/tests/substitute.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_resolve_nominal_identities_promotes_flat_names_through_resolver	src/frontend/core/types/tests/substitute.rs	matchesx2 assertx2 expectx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_resolve_nominal_identities_keeps_existing_identity	src/frontend/core/types/tests/substitute.rs	assert_eqx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_rewrite_struct_fields_rewrites_definition_body_shape	src/frontend/core/types/tests/substitute.rs	assert_eqx3 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_rewrite_struct_fields_preserves_shape_params_args	src/frontend/core/types/tests/substitute.rs	assert_eqx5 assertx1 expectx4	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_instantiate_struct_exposes_substituted_fields	src/frontend/core/types/tests/substitute.rs	assert_eqx4 assertx1 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_term_env_rejects_runtime_name	src/frontend/core/types/tests/terms.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_normalize_symbolic_failure_carries_name	src/frontend/core/types/tests/terms.rs	assert_eqx1 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_normalize_budget_exhaustion_is_unproven	src/frontend/core/types/tests/terms.rs	assert_eqx1 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核

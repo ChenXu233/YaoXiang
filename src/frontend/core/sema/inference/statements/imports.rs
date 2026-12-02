@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use super::use_item_locals;
 use super::{SemanticImportEvent, StatementChecker};
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
+use std::sync::Arc;
 
 impl StatementChecker {
     /// #321 W1003：变量成功解析时调用——命中监视集的名字记为对应导入已使用
@@ -139,13 +141,13 @@ impl StatementChecker {
             });
         }
 
-        MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+        MonoType::Struct(StructType::new(
+            Nominal::flat(AsRef::<str>::as_ref(&(name)))
                 .expect("type name must be bare and non-empty"),
-            fields,
-            methods: HashMap::new(),
-            interfaces: vec![],
-        })
+            Vec::new(),
+            Arc::new(StructBody::new(Vec::new(), fields, HashMap::new(), vec![])),
+            Shape::Synthetic,
+        ))
     }
     /// 导入面 `PolyType` 的重建（#539/#558 判据单源）：q=0 binder 非空才包
     /// `new_with_const`，与本地声明面 `check_fn_stmt` 的登记形态逐字一致。

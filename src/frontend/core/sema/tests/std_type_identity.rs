@@ -86,7 +86,7 @@ fn export_nominal(
         .as_ref()
         .unwrap_or_else(|| panic!("{unit}.{name} 是已声明类型，导出载荷必须带类型表示"));
     match ty {
-        MonoType::Struct(s) => s.name.clone(),
+        MonoType::Struct(s) => s.identity.clone(),
         MonoType::Enum(e) => e.name.clone(),
         other => panic!("{unit}.{name} 的导出载荷必须是名义头（Struct/Enum），实际：{other:?}"),
     }

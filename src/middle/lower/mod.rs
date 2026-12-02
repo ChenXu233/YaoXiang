@@ -546,7 +546,7 @@ impl AstToIrGenerator {
     pub(super) fn mono_nominal(ty: &MonoType) -> Option<&Nominal> {
         match ty {
             MonoType::TypeRef(n) => Some(n),
-            MonoType::Struct(s) => Some(&s.name),
+            MonoType::Struct(s) => Some(&s.identity),
             MonoType::Enum(e) => Some(&e.name),
             MonoType::Generic { name, .. } => Some(name),
             MonoType::Ref { inner, .. } => Self::mono_nominal(inner),

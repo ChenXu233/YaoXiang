@@ -262,7 +262,7 @@ fn type_name_hash<H: Hasher>(
             MonoType::Int(n) => format!("int{}", n).hash(state),
             MonoType::Float(n) => format!("float{}", n).hash(state),
             MonoType::Char => "char".hash(state),
-            MonoType::Struct(s) => s.name.hash(state),
+            MonoType::Struct(s) => s.identity.hash(state),
             MonoType::Enum(e) => e.name.hash(state),
             // 哈希面不消费任何类型子节点（只写标签）——与渲染面消费全集不同
             MonoType::Fn { .. } => "fn".hash(state),

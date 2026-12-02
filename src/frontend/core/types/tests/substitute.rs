@@ -4,9 +4,11 @@
 //! Substituter: substitute 经过所有容器类型 (Struct, Tuple, Dict, Set, Enum, Range, Arc, Weak, Union, Intersection, AssocType, Fn, Option, Result)
 
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::substitute::contains_type_vars;
 use crate::frontend::core::types::{MonoType, Substituter, Substitution, TypeVar};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 借用位的「含类型变量」判据（WBS 6.8.3 病灶 M2 的**承重判据**，单元级）
@@ -186,4 +188,227 @@ fn test_resolve_nominal_identities_keeps_existing_identity() {
         MonoType::TypeRef(existing),
         "identity must be idempotent under the resolver"
     );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// rewrite_struct_fields：定义体路径的现状契约（WBS 4.9.11 字段重写收敛）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `rewrite_struct_fields` 在表示层改造之前**不是**「只被实例调用」：注册表 / 作用域里的
+// 定义体会经 6 条路径进入（call/method.rs:48、call/method.rs:58-59、
+// dispatch.rs:548-549、existential.rs:96-97、call/mod.rs:1860-1862、
+// environment.rs:869）。本用例钉住**今天的契约**：定义体形态进来时 f 逐字段作用、
+// name/methods/interfaces 原样；表示层那一笔先把这 6 条路径改走 body+args 装配，再同笔
+// 把该臂改成 no-op + 断言——届时本用例改为「定义体不得进入」的负向判据，是显式的、
+// 同笔的测试改写，而不是运行期误炸。
+
+#[test]
+fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
+    // Arrange — 定义体形态：flat 名 + 字段是未替换的 TypeRef（注册表里登记的就是这样）
+    let def_body = crate::frontend::core::types::StructType::new(
+        Nominal::flat("P").expect("合法裸名"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![crate::frontend::core::types::mono::StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("Int").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    );
+
+    // Act — f 取内置名解析（与 `resolve_type_refs`/`expand_type` 的 TypeRef 臂同型）
+    let out = crate::frontend::core::types::substitute::rewrite_struct_fields(
+        &def_body,
+        &mut |t| match t {
+            MonoType::TypeRef(n) => {
+                MonoType::from_builtin_name(n.bare()).unwrap_or_else(|| t.clone())
+            }
+            other => other.clone(),
+        },
+    );
+
+    // Assert ①：字段被 f 改写（定义体今天确实被重写，不是 no-op）
+    assert_eq!(
+        out.fields()[0].ty,
+        MonoType::Int(64),
+        "定义体形态的字段必须被 f 改写：表示层改造之前这是现状契约，改成 no-op 即行为变更"
+    );
+    // Assert ②：name/methods/interfaces 原样（与旧手写臂同口径）
+    assert_eq!(
+        out.identity, def_body.identity,
+        "rewrite_struct_fields 不得改写 name：身份位由 resolve_nominal_identities 单独负责"
+    );
+    assert_eq!(
+        out.interfaces(),
+        def_body.interfaces(),
+        "rewrite_struct_fields 不得改写 interfaces：接口实现名是名义名位"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// rewrite_struct_fields：shape / params / args 必须原样保留（S2b 的形参不被清空）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 字段重写只关心「字段类型里的出现」；形参表属于定义体、实参属于这一次出现。
+// 若重建 body 时把 params 置空，S2b 的声明装配完成后，任何流经本函数的定义体都会
+// 静默丢掉形参，`apply_params` 随即退化成恒等臂。
+
+#[test]
+fn test_rewrite_struct_fields_preserves_shape_params_args() {
+    use crate::frontend::core::types::mono::{ParamSlot, Shape};
+
+    // Arrange — 形参表非空、args 非空、shape = Nominal 的实例
+    let body = crate::frontend::core::types::mono::StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![crate::frontend::core::types::mono::StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        vec![],
+    );
+    let inst = crate::frontend::core::types::StructType::new(
+        Nominal::flat("P").expect("合法裸名"),
+        vec![MonoType::Int(64)],
+        std::sync::Arc::new(body),
+        Shape::Nominal,
+    );
+
+    // Act — f 把 `T` 换成 `Int(64)`（与 expand_type 的 TypeRef 臂同型）
+    let out =
+        crate::frontend::core::types::substitute::rewrite_struct_fields(&inst, &mut |t| match t {
+            MonoType::TypeRef(n) if n.bare() == "T" => MonoType::Int(64),
+            other => other.clone(),
+        });
+
+    // Assert ①：已实例化（Nominal + 非空 args）只重写 args，定义体共享不动
+    assert_eq!(
+        out.args,
+        vec![MonoType::Int(64)],
+        "Nominal 实例臂只重写 args：定义体是共享的，不得逐字段重建"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&out.body, &inst.body),
+        "Nominal 实例臂必须复用同一份定义体（Arc::ptr_eq），否则等于又抄一份字段表"
+    );
+    assert_eq!(
+        out.shape,
+        Shape::Nominal,
+        "shape 必须原样保留，不得降级为 Synthetic"
+    );
+
+    // Assert ②：未实例化的定义体走重建臂，但 **params 与 shape 都要保留**
+    let decl = crate::frontend::core::types::StructType::new(
+        Nominal::flat("P").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(crate::frontend::core::types::mono::StructBody::new(
+            vec![ParamSlot::Type("T".to_string())],
+            vec![crate::frontend::core::types::mono::StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Nominal,
+    );
+    let out2 =
+        crate::frontend::core::types::substitute::rewrite_struct_fields(&decl, &mut |t| match t {
+            MonoType::TypeRef(n) if n.bare() == "T" => MonoType::Int(64),
+            other => other.clone(),
+        });
+    assert_eq!(
+        out2.body.params.len(),
+        1,
+        "重建字段表时不得丢形参：params 丢了，S2b 的 apply_params 会静默退化成恒等"
+    );
+    assert_eq!(out2.shape, Shape::Nominal, "定义体重建臂同样保留 shape");
+    assert_eq!(
+        out2.body.fields[0].ty,
+        MonoType::Int(64),
+        "重建臂仍逐字段应用 f"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// instantiate_struct：实例的 fields() 必须看到**已代入**的字段
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `fields()` 是 S2a 的临时读口，没有 args 可算；因此实例必须自带代入后的 body。
+// 若实例仍挂模板定义体，读者会看到 `TypeRef("T")` 这种模板字段——那正是 4.9.11 要消灭的
+// 「每处出现带一份字段表」以外的另一种错：看到的是**别人的**字段表。
+
+#[test]
+fn test_instantiate_struct_exposes_substituted_fields() {
+    use crate::frontend::core::types::mono::{
+        instantiate_struct, ParamSlot, Shape, StructBody, StructType,
+    };
+
+    // Arrange — 模板：`Pair: (T: Type) -> Type = { x: T, y: Int }`
+    let tmpl_body = StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![
+            crate::frontend::core::types::mono::StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+            crate::frontend::core::types::mono::StructFieldInfo {
+                name: "y".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+        ],
+        HashMap::new(),
+        vec![],
+    );
+    let tmpl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(tmpl_body),
+        Shape::Nominal,
+    );
+
+    // Act — `Pair(String)`
+    let inst = instantiate_struct(&tmpl, &[MonoType::make_string()]);
+
+    // Assert ①：`fields()` 读到的是**代入后**的字段，不是模板字段
+    assert_eq!(
+        inst.fields()[0].ty,
+        MonoType::make_string(),
+        "实例的 fields() 必须看到代入后的字段：挂模板定义体会让读者看到 TypeRef(\"T\")"
+    );
+    assert_eq!(
+        inst.fields()[1].ty,
+        MonoType::Int(64),
+        "与形参无关的字段原样保留"
+    );
+    // Assert ②：args 记在出现处，实例 body 的形参表已清空（代入已完成）
+    assert_eq!(
+        inst.args,
+        vec![MonoType::make_string()],
+        "实参必须记在实例上"
+    );
+    assert!(
+        inst.body.params.is_empty(),
+        "实例 body 的形参表应为空：代入已完成，留着会让 apply_params 再代一次"
+    );
+    assert_eq!(inst.shape, Shape::Nominal, "shape 原样保留");
 }

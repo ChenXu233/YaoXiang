@@ -819,7 +819,7 @@ impl AstToIrGenerator {
     fn mono_type_to_struct_name(mono_type: &MonoType) -> Option<String> {
         match mono_type {
             MonoType::TypeRef(name) => Some(name.clone().bare().to_string()),
-            MonoType::Struct(st) => Some(st.name.clone().bare().to_string()),
+            MonoType::Struct(st) => Some(st.identity.clone().bare().to_string()),
             // RFC-011 §4.2：泛型类型实例（`ValList(Int)`）— 方法绑定注册在类型名上
             // （`ValList.push`），故用 Generic 的名字取绑定；不给名字则方法调用
             // 落到 native 查找（`m.push` → “Native function not found”）。
@@ -1456,8 +1456,10 @@ impl AstToIrGenerator {
     ) -> Option<String> {
         match ty {
             MonoType::TypeRef(n) => self.interface_from_name(n.bare()),
-            MonoType::Struct(s) if !s.name.bare().is_empty() && Self::is_constraint_struct(s) => {
-                self.interface_from_name(s.name.bare())
+            MonoType::Struct(s)
+                if !s.identity.bare().is_empty() && Self::is_constraint_struct(s) =>
+            {
+                self.interface_from_name(s.identity.bare())
             }
             _ => None,
         }
@@ -1478,7 +1480,9 @@ impl AstToIrGenerator {
     /// mono.rs `MonoType::is_constraint` 的 Struct 臂本地镜像（该方法在
     /// MonoType 上，这里只有 &StructType）
     fn is_constraint_struct(s: &crate::frontend::core::types::mono::StructType) -> bool {
-        s.fields.iter().all(|f| matches!(f.ty, MonoType::Fn { .. }))
+        s.fields()
+            .iter()
+            .all(|f| matches!(f.ty, MonoType::Fn { .. }))
     }
 
     /// span → 接口名查表

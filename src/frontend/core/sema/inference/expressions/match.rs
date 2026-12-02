@@ -55,7 +55,9 @@ impl<'a> ExpressionInferrer<'a> {
             MonoType::Generic { name, .. } if self.sum_variants(name).is_some() => {
                 Some(name.clone())
             }
-            MonoType::Struct(st) if self.sum_variants(&st.name).is_some() => Some(st.name.clone()),
+            MonoType::Struct(st) if self.sum_variants(&st.identity).is_some() => {
+                Some(st.identity.clone())
+            }
             // 非泛型和类型的方法体（`self: &Maybe`）：Ref 剥离后是 TypeRef，
             // 名义命中 sum_types 即和类型（经类型镜像复核）
             MonoType::TypeRef(n) => {
@@ -63,8 +65,8 @@ impl<'a> ExpressionInferrer<'a> {
                     Some(n.clone())
                 } else {
                     match self.type_def(n).map(|p| &p.body) {
-                        Some(MonoType::Struct(st)) if self.sum_variants(&st.name).is_some() => {
-                            Some(st.name.clone())
+                        Some(MonoType::Struct(st)) if self.sum_variants(&st.identity).is_some() => {
+                            Some(st.identity.clone())
                         }
                         _ => None,
                     }
@@ -455,7 +457,7 @@ impl<'a> ExpressionInferrer<'a> {
             Pattern::Struct { name, fields } => {
                 // 解析结构体类型：Struct 直接用；TypeRef 经类型镜像复核
                 let struct_ty: crate::frontend::core::types::mono::StructType = match &resolved {
-                    MonoType::Struct(s) if &s.name == name => s.clone(),
+                    MonoType::Struct(s) if &s.identity == name => s.clone(),
                     MonoType::TypeRef(n) if n == name => match self.type_def(n).map(|p| &p.body) {
                         Some(MonoType::Struct(s)) => s.clone(),
                         _ => {
@@ -474,7 +476,7 @@ impl<'a> ExpressionInferrer<'a> {
                     }
                 };
                 // 声明字段必须被完整覆盖（`..` 略名尚未支持）；未知字段拒绝
-                for field_info in &struct_ty.fields {
+                for field_info in struct_ty.fields() {
                     let fname = &field_info.name;
                     let fty = &field_info.ty;
                     let matched: Vec<&(String, bool, Box<Pattern>)> =
@@ -494,7 +496,7 @@ impl<'a> ExpressionInferrer<'a> {
                     self.check_pattern(&matched[0].2, fty, binds, span)?;
                 }
                 for (fname, _, _) in fields {
-                    if !struct_ty.fields.iter().any(|f| &f.name == fname) {
+                    if !struct_ty.fields().iter().any(|f| &f.name == fname) {
                         return Err(ErrorCodeDefinition::field_not_found(fname, name)
                             .at(span)
                             .build());
@@ -519,9 +521,9 @@ impl<'a> ExpressionInferrer<'a> {
                             args.clone(),
                         )
                     }
-                    MonoType::Struct(s) if self.sum_variants(&s.name).is_some() => (
-                        s.name.clone(),
-                        self.sum_variants(&s.name).cloned().unwrap_or_default(),
+                    MonoType::Struct(s) if self.sum_variants(&s.identity).is_some() => (
+                        s.identity.clone(),
+                        self.sum_variants(&s.identity).cloned().unwrap_or_default(),
                         Vec::new(),
                         Vec::new(),
                     ),

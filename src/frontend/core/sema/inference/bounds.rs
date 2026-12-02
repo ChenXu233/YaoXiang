@@ -163,14 +163,14 @@ impl BoundsChecker {
         }
 
         let type_name = match ty {
-            MonoType::Struct(s) => Some(s.name.clone()),
+            MonoType::Struct(s) => Some(s.identity.clone()),
             MonoType::TypeRef(name) => Some(name.clone()),
             _ => None,
         };
 
         let type_fn_fields: Vec<(String, &MonoType)> = match ty {
             MonoType::Struct(s) => s
-                .fields
+                .fields()
                 .iter()
                 .filter(|field| matches!(field.ty, MonoType::Fn { .. }))
                 .map(|field| (field.name.clone(), &field.ty))

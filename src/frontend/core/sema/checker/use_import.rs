@@ -13,6 +13,8 @@
 //! `import_used` / `module_namespaces` / `env`），不新增字段、不新增判据。
 
 use super::*;
+use crate::frontend::core::types::mono::{Shape, StructBody};
+use std::sync::Arc;
 
 impl TypeChecker {
     /// 将模块注册为 Struct 类型（包含所有导出作为字段）
@@ -58,13 +60,13 @@ impl TypeChecker {
                 has_default: true,
             });
         }
-        let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(module_alias)))
+        let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+            Nominal::flat(AsRef::<str>::as_ref(&(module_alias)))
                 .expect("type name must be bare and non-empty"),
-            fields,
-            methods: HashMap::new(),
-            interfaces: vec![],
-        });
+            Vec::new(),
+            Arc::new(StructBody::new(Vec::new(), fields, HashMap::new(), vec![])),
+            Shape::Synthetic,
+        ));
         self.env.module_aliases.insert(module_alias.to_string());
         self.env
             .add_var(module_alias.to_string(), PolyType::mono(module_ty));
@@ -113,13 +115,14 @@ impl TypeChecker {
                         }
                     }
                 }
-                let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: Nominal::flat(AsRef::<str>::as_ref(&(export.name.clone())))
-                        .expect("type name must be bare and non-empty"),
-                    fields,
-                    methods: HashMap::new(),
-                    interfaces: vec![],
-                });
+                let module_ty =
+                    MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+                        Nominal::flat(AsRef::<str>::as_ref(&(export.name.clone())))
+                            .expect("type name must be bare and non-empty"),
+                        Vec::new(),
+                        Arc::new(StructBody::new(Vec::new(), fields, HashMap::new(), vec![])),
+                        Shape::Synthetic,
+                    ));
                 // 分组导入的子模块命名空间（`use std.{result}` 后 `result.nope`）
                 // 同样按模块语义报 E1043。
                 self.env.module_aliases.insert(register_name.clone());
@@ -299,7 +302,7 @@ impl TypeChecker {
                     if let crate::frontend::core::types::mono::MonoType::Struct(structure) =
                         &mut poly.body
                     {
-                        for (index, field) in structure.fields.iter_mut().enumerate() {
+                        for (index, field) in structure.fields_mut().iter_mut().enumerate() {
                             if model.is_witness(index) {
                                 field.quantity = Some(crate::ast::Quantity::Zero);
                             }

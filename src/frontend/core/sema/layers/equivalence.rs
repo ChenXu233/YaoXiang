@@ -114,12 +114,12 @@ pub fn is_subtype(
             satisfies_constraint(sub, sup, env)
         }
         (MonoType::Struct(a), MonoType::Struct(b)) => {
-            if a.name != b.name || a.fields.len() != b.fields.len() {
+            if a.identity != b.identity || a.fields().len() != b.fields().len() {
                 return false;
             }
-            a.fields
+            a.fields()
                 .iter()
-                .zip(b.fields.iter())
+                .zip(b.fields().iter())
                 .all(|(af, bf)| af.name == bf.name && is_subtype(&af.ty, &bf.ty, env))
         }
         // 6.8.7：单值类型 <: 基类型（`int64::3 <: int64`）。递归到底层基类型再判，
@@ -141,12 +141,12 @@ fn satisfies_constraint(
     _env: Option<&TypeEnvironment>,
 ) -> bool {
     let constraint_fields = match constraint {
-        MonoType::Struct(s) => &s.fields,
+        MonoType::Struct(s) => s.fields(),
         _ => return false,
     };
     let sub_fn_fields: Vec<&crate::frontend::core::types::mono::StructFieldInfo> = match sub {
         MonoType::Struct(s) => s
-            .fields
+            .fields()
             .iter()
             .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
             .collect(),

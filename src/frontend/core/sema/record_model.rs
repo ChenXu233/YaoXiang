@@ -147,7 +147,7 @@ pub(crate) fn resolve_record_model<'a>(
     match ty {
         MonoType::Refined { base, .. } => resolve_record_model(types, models, base),
         MonoType::Ref { inner, .. } => resolve_record_model(types, models, inner),
-        MonoType::Struct(structure) => model_for_nominal(types, models, &structure.name),
+        MonoType::Struct(structure) => model_for_nominal(types, models, &structure.identity),
         MonoType::TypeRef(name) => model_for_nominal(types, models, name),
         MonoType::Generic { name, .. } => model_for_nominal(types, models, name),
         _ => None,
@@ -399,9 +399,11 @@ pub fn apply_quantities(
         return body;
     };
     match body {
-        MonoType::Struct(mut structure) if structure.name == model.name => {
-            if structure.fields.len() == model.fields.len() {
-                for (field, classified) in structure.fields.iter_mut().zip(model.fields.iter()) {
+        MonoType::Struct(mut structure) if structure.identity == model.name => {
+            if structure.fields().len() == model.fields.len() {
+                for (field, classified) in
+                    structure.fields_mut().iter_mut().zip(model.fields.iter())
+                {
                     field.quantity = classified.quantity;
                     // admission：值类型 = 命题的 base（自引用精化不是值类型）
                     field.ty = classified.ty.clone();

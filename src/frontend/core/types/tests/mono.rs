@@ -6,10 +6,12 @@
 use crate::ast;
 use crate::frontend::core::lexer::tokens::Literal;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::EnumType;
 use crate::frontend::core::types::{MonoType, PolyType, StructType, TypeVar};
 use crate::util::span::Span;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 借用形 ↔ 值形的同形态判据（WBS 6.8.3 病灶 B 的**承重判据**，单元级）
@@ -237,7 +239,7 @@ fn test_from_ast_type_struct() {
     let mono: MonoType = ast_ty.into();
     assert!(matches!(mono, MonoType::Struct(_)));
     if let MonoType::Struct(s) = mono {
-        assert_eq!(s.fields.len(), 2);
+        assert_eq!(s.fields().len(), 2);
     }
 }
 
@@ -254,7 +256,7 @@ fn test_from_ast_type_struct_with_defaults() {
     };
     let mono: MonoType = ast_ty.into();
     assert!(
-        matches!(mono, MonoType::Struct(s) if s.fields.len() == 1 && s.fields[0].has_default),
+        matches!(mono, MonoType::Struct(s) if s.fields().len() == 1 && s.fields()[0].has_default),
         "有默认值的字段必须在单列表示里带上 has_default"
     );
 }
@@ -271,7 +273,7 @@ fn test_from_ast_type_named_struct() {
         )],
     };
     let mono: MonoType = ast_ty.into();
-    assert!(matches!(mono, MonoType::Struct(s) if s.name == "Point"));
+    assert!(matches!(mono, MonoType::Struct(s) if s.identity == "Point"));
 }
 
 #[test]
@@ -789,24 +791,28 @@ fn record_with(
     name: &str,
     fields: Vec<(&str, MonoType, bool, bool)>,
 ) -> StructType {
-    StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields: fields
-            .into_iter()
-            .map(|(n, t, is_mut, has_default)| {
-                crate::frontend::core::types::mono::StructFieldInfo {
-                    name: n.to_string(),
-                    ty: t,
-                    quantity: None,
-                    is_mut,
-                    has_default,
-                }
-            })
-            .collect(),
-        methods: HashMap::new(),
-        interfaces: vec![],
-    }
+    StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            fields
+                .into_iter()
+                .map(|(n, t, is_mut, has_default)| {
+                    crate::frontend::core::types::mono::StructFieldInfo {
+                        name: n.to_string(),
+                        ty: t,
+                        quantity: None,
+                        is_mut,
+                        has_default,
+                    }
+                })
+                .collect(),
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    )
 }
 
 fn hash_of(st: &StructType) -> u64 {
@@ -913,13 +919,14 @@ fn test_struct_field_quantity_survives_ast_to_mono() {
     let MonoType::Struct(record) = mono else {
         panic!("记录类型必须降级成 Struct");
     };
-    assert_eq!(record.fields.len(), 2, "字段数必须保持");
+    assert_eq!(record.fields().len(), 2, "字段数必须保持");
     assert_eq!(
-        record.fields[0].quantity, None,
+        record.fields()[0].quantity,
+        None,
         "data 字段的量词读数必须是 None"
     );
     assert_eq!(
-        record.fields[1].quantity,
+        record.fields()[1].quantity,
         Some(crate::ast::Quantity::Zero),
         "witness 字段的量词读数必须穿到单态表示（否则 B.2 没有输入）"
     );
@@ -932,24 +939,28 @@ fn record_with_quantities(
     name: &str,
     fields: Vec<(&str, Option<ast::Quantity>)>,
 ) -> StructType {
-    StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields: fields
-            .into_iter()
-            .map(
-                |(field_name, quantity)| crate::frontend::core::types::mono::StructFieldInfo {
-                    name: field_name.to_string(),
-                    ty: MonoType::Int(64),
-                    quantity,
-                    is_mut: false,
-                    has_default: false,
-                },
-            )
-            .collect(),
-        methods: HashMap::new(),
-        interfaces: vec![],
-    }
+    StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            fields
+                .into_iter()
+                .map(
+                    |(field_name, quantity)| crate::frontend::core::types::mono::StructFieldInfo {
+                        name: field_name.to_string(),
+                        ty: MonoType::Int(64),
+                        quantity,
+                        is_mut: false,
+                        has_default: false,
+                    },
+                )
+                .collect(),
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    )
 }
 
 /// T02：声明序索引必须按「跳过 witness」换算成运行期数据索引。
@@ -965,7 +976,7 @@ fn test_runtime_field_index_maps_data_positions_after_witness() {
             ("q", Some(ast::Quantity::Zero)),
         ],
     );
-    let quantities = || record.fields.iter().map(|field| field.quantity);
+    let quantities = || record.fields().iter().map(|field| field.quantity);
 
     // Act + Assert — 每个声明序下标单独求值（判定函数是纯函数，无副作用）
     let indices: Vec<Option<usize>> = (0..5)
@@ -990,7 +1001,7 @@ fn test_runtime_field_count_excludes_witness() {
 
     // Act
     let count = crate::frontend::core::types::mono::runtime_field_count(
-        record.fields.iter().map(|field| field.quantity),
+        record.fields().iter().map(|field| field.quantity),
     );
 
     // Assert
@@ -1006,8 +1017,8 @@ fn test_struct_type_is_witness_bearing_reads_quantity() {
     let data = record_with_quantities("Box", vec![("v", None), ("w", None)]);
 
     // Act
-    let witness_bearing = crate::frontend::core::types::mono::is_witness_bearing(&witness.fields);
-    let data_bearing = crate::frontend::core::types::mono::is_witness_bearing(&data.fields);
+    let witness_bearing = crate::frontend::core::types::mono::is_witness_bearing(witness.fields());
+    let data_bearing = crate::frontend::core::types::mono::is_witness_bearing(data.fields());
 
     // Assert
     assert!(witness_bearing, "含 q=0 字段的记录必须是 witness-bearing");

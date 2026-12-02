@@ -1441,7 +1441,7 @@ impl OwnershipChecker {
         match ty {
             MonoType::Struct(st) => {
                 if st
-                    .fields
+                    .fields()
                     .iter()
                     .all(|field| self.is_copyable_field(&field.ty, depth - 1))
                 {
@@ -1571,7 +1571,7 @@ impl OwnershipChecker {
         for fname in &path {
             cur = match &cur {
                 crate::frontend::core::types::MonoType::Struct(st) => st
-                    .fields
+                    .fields()
                     .iter()
                     .find(|field| &field.name == fname)
                     .map(|field| field.ty.clone())?,
@@ -1581,7 +1581,7 @@ impl OwnershipChecker {
                     let body = poly.body.clone();
                     match &body {
                         crate::frontend::core::types::MonoType::Struct(st) => st
-                            .fields
+                            .fields()
                             .iter()
                             .find(|field| &field.name == fname)
                             .map(|field| field.ty.clone())?,
@@ -1592,7 +1592,7 @@ impl OwnershipChecker {
             };
         }
         let type_name = match &cur {
-            crate::frontend::core::types::MonoType::Struct(st) => st.name.clone(),
+            crate::frontend::core::types::MonoType::Struct(st) => st.identity.clone(),
             crate::frontend::core::types::MonoType::TypeRef(n) => n.clone(),
             _ => return None,
         };

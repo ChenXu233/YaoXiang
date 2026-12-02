@@ -1082,7 +1082,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // 超参/争槽全部交共享判据（与普通构造同一入口），逐字段类型
                         // 检查同源（`check_ctor_field_type`，Vec 字面量豁免只留一处）。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.fields
+                            st.fields()
                                 .iter()
                                 .filter(|field| {
                                     !crate::frontend::core::types::mono::quantity_is_witness(
@@ -1300,8 +1300,12 @@ impl<'a> ExpressionInferrer<'a> {
                     // #287：arity = 构造参数数（有默认值字段可省略），
                     // 类型参数从字段值类型推断。
                     {
-                        let total = struct_body.fields.len();
-                        let required = struct_body.fields.iter().filter(|f| !f.has_default).count();
+                        let total = struct_body.fields().len();
+                        let required = struct_body
+                            .fields()
+                            .iter()
+                            .filter(|f| !f.has_default)
+                            .count();
                         let provided = arg_types.len();
                         if provided < required || provided > total {
                             return Err(ErrorCodeDefinition::argument_count_mismatch(
@@ -1320,7 +1324,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // 头部位置匹配（WBS 3.5.1）：声明体里的 `F(A)`，F 是构造器
                         // 参数名——F 只能绑定实参**类型的头部构造器**（`[1,2]` 的
                         // `Vec`、`Box(1)` 的 `Box`），不参与普通变量位匹配。
-                        for (i, field_info) in struct_body.fields.iter().enumerate() {
+                        for (i, field_info) in struct_body.fields().iter().enumerate() {
                             let field_ty = &field_info.ty;
                             if i >= provided {
                                 break;
@@ -1335,7 +1339,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 &mut param_vars,
                             );
                         }
-                        for (i, field_info) in struct_body.fields.iter().enumerate() {
+                        for (i, field_info) in struct_body.fields().iter().enumerate() {
                             let field_ty = &field_info.ty;
                             if i >= provided {
                                 break;
@@ -1481,16 +1485,21 @@ impl<'a> ExpressionInferrer<'a> {
                         // 形态），它们没有记录模型——保留旧的 arity 宽容，不把
                         // 「命名空间值被调用」误判成记录构造的字段类型错。
                         let is_declared_record = matches!(
-                            self.type_defs.get(st.name.bare()).map(|poly| &poly.body),
+                            self.type_defs
+                                .get(st.identity.bare())
+                                .map(|poly| &poly.body),
                             Some(MonoType::Struct(_))
                         );
                         if !is_declared_record {
-                            let total = st.fields.len();
-                            let required =
-                                st.fields.iter().filter(|field| !field.has_default).count();
+                            let total = st.fields().len();
+                            let required = st
+                                .fields()
+                                .iter()
+                                .filter(|field| !field.has_default)
+                                .count();
                             if named_args.is_empty() && (provided < required || provided > total) {
                                 return Err(ErrorCodeDefinition::argument_count_mismatch(
-                                    st.name.bare(),
+                                    st.identity.bare(),
                                     total,
                                     provided,
                                 )
@@ -1514,7 +1523,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // bespoke 计数退场）。逐字段类型检查是 D59 C 类修复：此前
                         // Point("a", 2) 编译期通过、运行期才静默给错答案。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.fields
+                            st.fields()
                                 .iter()
                                 .filter(|field| {
                                     !crate::frontend::core::types::mono::quantity_is_witness(
@@ -1528,7 +1537,7 @@ impl<'a> ExpressionInferrer<'a> {
                         let optional: Vec<bool> =
                             data_fields.iter().map(|field| field.has_default).collect();
                         let positions = Self::bind_record_ctor_args(
-                            st.name.bare(),
+                            st.identity.bare(),
                             &param_names,
                             &optional,
                             args,
@@ -1884,7 +1893,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 if let MonoType::Struct(s) = self.solver.resolve_type(&actual_arg) {
                                     if let MonoType::TypeRef(iface) = &resolved_param {
                                         return Err({
-                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.name, iface]);
+                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.identity, iface]);
                                             ErrorCodeDefinition::type_does_not_implement_interface(
                                                 &names[0], &names[1],
                                             )

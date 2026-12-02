@@ -6,7 +6,9 @@
 
 use crate::frontend::core::sema::environment::TypeEnvironment;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{MonoType, PolyType};
+use std::sync::Arc;
 
 // Happy path 测试
 
@@ -181,12 +183,17 @@ fn test_instantiate_generic_type_non_literal_arg_rejected_by_layer1() {
 /// 构造名义头为给定身份的结构体类型（身份登记要求 Struct/Enum 顶层）。
 fn struct_poly(name: Nominal) -> PolyType {
     PolyType::mono(MonoType::Struct(
-        crate::frontend::core::types::mono::StructType {
+        crate::frontend::core::types::mono::StructType::new(
             name,
-            fields: Vec::new(),
-            methods: std::collections::HashMap::new(),
-            interfaces: Vec::new(),
-        },
+            Vec::new(),
+            Arc::new(StructBody::new(
+                Vec::new(),
+                Vec::new(),
+                std::collections::HashMap::new(),
+                Vec::new(),
+            )),
+            Shape::Synthetic,
+        ),
     ))
 }
 
@@ -294,12 +301,17 @@ fn generic_def_for(identity: Nominal) -> crate::frontend::core::sema::environmen
         poly: PolyType {
             type_binders: Vec::new(),
             const_binders: Vec::new(),
-            body: MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                name: identity,
-                fields: Vec::new(),
-                methods: std::collections::HashMap::new(),
-                interfaces: Vec::new(),
-            }),
+            body: MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+                identity,
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    Vec::new(),
+                    std::collections::HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            )),
         },
         type_param_names: vec!["T".to_string()],
     }

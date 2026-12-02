@@ -100,7 +100,7 @@ impl TypeChecker {
         env.generic_def(head)
             .map(|d| match &d.poly.body {
                 MonoType::Struct(s) => s
-                    .fields
+                    .fields()
                     .iter()
                     .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
                     .map(|f| f.name.clone())
@@ -253,7 +253,7 @@ impl TypeChecker {
         // （native 登记走 register_native_entries，不经此检查。）
         if super::super::operator_interfaces::spec(interface_name).is_some() {
             let self_head = args.first().and_then(|a| match a {
-                MonoType::Struct(s) => Some(s.name.clone()),
+                MonoType::Struct(s) => Some(s.identity.clone()),
                 MonoType::TypeRef(n) => Some(n.clone()),
                 MonoType::Generic { name, .. } => Some(name.clone()),
                 // 内建标量经 from_builtin_name 物化（Add(Int,..) 的 Int → Int(64)）
@@ -301,7 +301,7 @@ impl TypeChecker {
         // §1.2 命名空间共享：接口方法名与实现类型已有字段同名 → 冲突
         let impl_field_names: Vec<String> = match self.env.types.get(impl_type) {
             Some(poly) => match &poly.body {
-                MonoType::Struct(s) => s.fields.iter().map(|f| f.name.clone()).collect(),
+                MonoType::Struct(s) => s.fields().iter().map(|f| f.name.clone()).collect(),
                 _ => Vec::new(),
             },
             None => Vec::new(),
@@ -415,8 +415,8 @@ impl TypeChecker {
                         Nominal::flat(AsRef::<str>::as_ref(&(interface_name)))
                             .expect("type name must be bare and non-empty")
                     });
-                if !s.interfaces.iter().any(|i| i == &iface_identity) {
-                    s.interfaces.push(iface_identity);
+                if !s.interfaces().iter().any(|i| i == &iface_identity) {
+                    s.interfaces_mut().push(iface_identity);
                     let updated = PolyType {
                         type_binders: poly.type_binders.clone(),
                         const_binders: poly.const_binders.clone(),

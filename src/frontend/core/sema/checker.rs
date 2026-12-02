@@ -20,8 +20,10 @@ use crate::frontend::core::types::const_data::{
 };
 use crate::frontend::core::types::eval::const_eval::{convert_expr_to_const_expr, ConstFunction};
 use crate::frontend::core::types::eval::dependent_types::{DependentTypeEnv, SortSpace};
+use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
 use crate::frontend::core::types::{MonoType, PolyType, TraitTable};
 use crate::std::StdModule;
+use std::sync::Arc;
 
 use super::environment::ImplementationProof;
 use super::environment::TypeEnvironment;
@@ -2561,7 +2563,7 @@ impl TypeChecker {
                     .generic_def(head)
                     .map(|d| match &d.poly.body {
                         MonoType::Struct(s) => s
-                            .fields
+                            .fields()
                             .iter()
                             .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
                             .map(|f| f.name.clone())
@@ -2811,13 +2813,21 @@ impl TypeChecker {
             &crate::frontend::core::types::identity::DefPath::item(&own_module, name),
         );
         let poly = PolyType::mono(match &poly.body {
-            MonoType::Struct(s) if s.name.bare().is_empty() || s.name.module().is_empty() => {
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: identity.clone().unwrap_or_else(|| s.name.clone()),
-                    fields: s.fields.clone(),
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
+            MonoType::Struct(s)
+                if s.identity.bare().is_empty() || s.identity.module().is_empty() =>
+            {
+                MonoType::Struct(StructType::new(
+                    identity.clone().unwrap_or_else(|| s.identity.clone()),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        s.fields().clone(),
+                        s.methods().clone(),
+                        s.interfaces().clone(),
+                    )),
+                    // 声明路径：body 随后由 add_type 登记进注册表，可按 args 实例化。
+                    Shape::Nominal,
+                ))
             }
             _ => poly.body.clone(),
         });

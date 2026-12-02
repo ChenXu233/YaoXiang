@@ -431,12 +431,12 @@ impl<'a> ExpressionInferrer<'a> {
 
         // 同名记录 → 结构推导（递归字段，&mut 拒绝）
         if let (Some(ls), Some(rs)) = (&l_record, &r_record) {
-            if ls.name == rs.name {
+            if ls.identity == rs.identity {
                 match self.struct_comparable(&MonoType::Struct(ls.clone()), 0) {
                     Ok(()) => return Ok(MonoType::Bool),
                     Err(field_desc) => {
                         return Err(ErrorCodeDefinition::type_does_not_implement_interface(
-                            &format!("{}（字段 {} 不可比较）", ls.name, field_desc),
+                            &format!("{}（字段 {} 不可比较）", ls.identity, field_desc),
                             ops::EQUAL_INTERFACE,
                         )
                         .at(span)
@@ -450,7 +450,7 @@ impl<'a> ExpressionInferrer<'a> {
         let name = l_record
             .as_ref()
             .or(r_record.as_ref())
-            .map(|s| s.name.clone())
+            .map(|s| s.identity.clone())
             .unwrap_or_else(|| {
                 Nominal::flat(AsRef::<str>::as_ref(&("Struct")))
                     .expect("type name must be bare and non-empty")
@@ -479,8 +479,8 @@ impl<'a> ExpressionInferrer<'a> {
             MonoType::Generic { name, .. } if self.sum_variants(name).is_some() => {
                 Some(name.clone().bare().to_string())
             }
-            MonoType::Struct(s) if self.sum_variants(&s.name).is_some() => {
-                Some(s.name.clone().bare().to_string())
+            MonoType::Struct(s) if self.sum_variants(&s.identity).is_some() => {
+                Some(s.identity.clone().bare().to_string())
             }
             MonoType::TypeRef(n) => {
                 if self.sum_variants(n).is_some() {
@@ -488,8 +488,8 @@ impl<'a> ExpressionInferrer<'a> {
                 } else {
                     // 注解形态经类型镜像复核（与 match 的和类型判定同款）
                     match self.type_def(n).map(|p| &p.body) {
-                        Some(MonoType::Struct(st)) if self.sum_variants(&st.name).is_some() => {
-                            Some(st.name.bare().to_string())
+                        Some(MonoType::Struct(st)) if self.sum_variants(&st.identity).is_some() => {
+                            Some(st.identity.bare().to_string())
                         }
                         _ => None,
                     }
@@ -541,7 +541,7 @@ impl<'a> ExpressionInferrer<'a> {
             | MonoType::Void
             | MonoType::Never => Ok(()),
             MonoType::Struct(s) => {
-                for field_info in &s.fields {
+                for field_info in s.fields() {
                     self.struct_comparable(&field_info.ty, depth + 1)
                         .map_err(|d| format!("{}: {}", field_info.name, d))?;
                 }

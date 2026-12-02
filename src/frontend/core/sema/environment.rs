@@ -866,7 +866,62 @@ impl TypeEnvironment {
         let type_args = &args[..type_arg_count];
         let const_args = &args[type_arg_count..];
 
-        let body = Self::replace_type_params(&def.poly.body, &def.type_param_names, type_args);
+        // 实例化：类型体是 Struct 时走类型层的 `instantiate_struct`（type 段 + const 段同序、
+        // 第 4 步 ctor-head 重绑已下沉到 `apply_params`）；其余形态（如和类型的 Generic 模板）
+        // 仍走按名替换——它们没有字段表可代入。
+        let body = match &def.poly.body {
+            crate::frontend::core::types::MonoType::Struct(s) => {
+                use crate::frontend::core::types::mono::{ParamSlot, StructBody, StructType};
+                // 形参表的权威来源是 `GenericTypeDef`：type 段 = type_param_names，
+                // const 段 = const_binders，与实参同序（段界由它决定）。声明路径暂时还
+                // 不带形参表（在注册点重建 body 会覆盖 proof-fn 的合法覆盖窗口，留给 S4
+                // 与装配顺序同笔），故在这里按需装一次。
+                let params: Vec<ParamSlot> = def
+                    .type_param_names
+                    .iter()
+                    .cloned()
+                    .map(ParamSlot::Type)
+                    .chain(
+                        def.poly
+                            .const_binders
+                            .iter()
+                            .map(|b| ParamSlot::Const(b.name.clone())),
+                    )
+                    .collect();
+                // 逐段核对名字，而不是只核对长度：长度是构造时算出来的（恒真）。
+                // 真正会错位的是「type 段名字与 type_param_names 不同序」或
+                // 「const 段名字与 const_binders 不同序」——那会让 args 绑到错的形参上。
+                // 与函数入口的 args.len() 硬校验分工：那里管「个数对不对」并报诊断，
+                // 这里管「段序对不对」（构造不变量，debug 期炸）。
+                debug_assert!(
+                    params.len() == type_arg_count + const_arg_count
+                        && params[..type_arg_count]
+                            .iter()
+                            .zip(def.type_param_names.iter())
+                            .all(|(slot, name)| matches!(slot, ParamSlot::Type(n) if n == name))
+                        && params[type_arg_count..]
+                            .iter()
+                            .zip(def.poly.const_binders.iter())
+                            .all(|(slot, b)| matches!(slot, ParamSlot::Const(n) if n == &b.name)),
+                    "形参表必须逐段等于 type_param_names + const_binders（同序）"
+                );
+                let with_params = StructType::new(
+                    s.identity.clone(),
+                    s.args.clone(),
+                    std::sync::Arc::new(StructBody::new(
+                        params,
+                        s.fields().clone(),
+                        s.methods().clone(),
+                        s.interfaces().clone(),
+                    )),
+                    s.shape,
+                );
+                crate::frontend::core::types::MonoType::Struct(
+                    crate::frontend::core::types::mono::instantiate_struct(&with_params, args),
+                )
+            }
+            other => Self::replace_type_params(other, &def.type_param_names, type_args),
+        };
 
         // const 验证（Layer 1 + Layer 2）
         if !const_args.is_empty() {
@@ -948,15 +1003,7 @@ impl TypeEnvironment {
         // 构造器变量（高阶类型参数）在**应用头部**：`F(A)` 的 F 绑定实参表
         // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换
         // （WBS 3.5.1「合一器在头部位置匹配构造器变量」）。
-        let head_map: HashMap<String, String> = param_names
-            .iter()
-            .enumerate()
-            .filter_map(|(i, n)| {
-                args.get(i)
-                    .and_then(crate::frontend::core::types::substitute::ctor_head_name)
-                    .map(|head| (n.clone(), head))
-            })
-            .collect();
+        let head_map = crate::frontend::core::types::substitute::ctor_head_map(param_names, args);
         let walked = Self::replace_type_params_walk(ty, param_names, args);
         crate::frontend::core::types::substitute::substitute_ctor_heads(&walked, &head_map)
     }
@@ -978,24 +1025,11 @@ impl TypeEnvironment {
                 }
                 ty.clone()
             }
-            MonoType::Struct(s) => {
-                let new_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = s
-                    .fields
-                    .iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::replace_type_params_walk(&field_info.ty, param_names, args),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: s.name.clone(),
-                    fields: new_fields,
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
-            }
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    Self::replace_type_params_walk(t, param_names, args)
+                }),
+            ),
             MonoType::Fn {
                 params,
                 return_type,
@@ -1049,24 +1083,11 @@ impl TypeEnvironment {
             MonoType::TypeRef(name) => {
                 MonoType::from_builtin_name(name.bare()).unwrap_or_else(|| ty.clone())
             }
-            MonoType::Struct(s) => {
-                let new_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = s
-                    .fields
-                    .iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::resolve_type_refs(&field_info.ty),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: s.name.clone(),
-                    fields: new_fields,
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
-            }
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    Self::resolve_type_refs(t)
+                }),
+            ),
             MonoType::Generic { name, args } => {
                 let new_args = args.iter().map(Self::resolve_type_refs).collect();
                 MonoType::Generic {
@@ -1350,18 +1371,27 @@ impl TypeEnvironment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend::core::types::mono::{Shape, StructBody};
+    use std::sync::Arc;
 
     /// 造一个带模块化顶层身份的 PolyType（Struct{m.name = item(module, name)}）。
     fn struct_poly(
         module: &str,
         name: &str,
     ) -> PolyType {
-        PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            name: Nominal::item(module, name).expect("identity must be valid"),
-            fields: Vec::new(),
-            methods: HashMap::new(),
-            interfaces: Vec::new(),
-        }))
+        PolyType::mono(MonoType::Struct(
+            crate::frontend::core::types::StructType::new(
+                Nominal::item(module, name).expect("identity must be valid"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            ),
+        ))
     }
 
     #[test]
@@ -1392,12 +1422,19 @@ mod tests {
         env.add_type("Second".to_string(), struct_poly("m", "T"));
         env.add_type(
             "Flat".to_string(),
-            PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                name: Nominal::flat("Flat").expect("flat identity must be valid"),
-                fields: Vec::new(),
-                methods: HashMap::new(),
-                interfaces: Vec::new(),
-            })),
+            PolyType::mono(MonoType::Struct(
+                crate::frontend::core::types::StructType::new(
+                    Nominal::flat("Flat").expect("flat identity must be valid"),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        Vec::new(),
+                        HashMap::new(),
+                        Vec::new(),
+                    )),
+                    Shape::Synthetic,
+                ),
+            )),
         );
         // Act
         let identity = Nominal::item("m", "T").expect("identity must be valid");
@@ -1454,12 +1491,19 @@ mod tests {
         let mut env = TypeEnvironment::default();
         env.add_type(
             "Local".to_string(),
-            PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                name: Nominal::flat("Local").expect("flat identity must be valid"),
-                fields: Vec::new(),
-                methods: HashMap::new(),
-                interfaces: Vec::new(),
-            })),
+            PolyType::mono(MonoType::Struct(
+                crate::frontend::core::types::StructType::new(
+                    Nominal::flat("Local").expect("flat identity must be valid"),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        Vec::new(),
+                        HashMap::new(),
+                        Vec::new(),
+                    )),
+                    Shape::Synthetic,
+                ),
+            )),
         );
         env.add_type("Temp".to_string(), struct_poly("a", "T"));
         env.add_type("Temp".to_string(), struct_poly("b", "T"));
