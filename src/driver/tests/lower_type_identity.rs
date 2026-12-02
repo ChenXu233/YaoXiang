@@ -122,29 +122,46 @@ fn test_phantom_positive_control_same_arg_still_assignable() {
     );
 }
 
-// 说明：const 形参只出现在 `Assert(...)` 里的形态（`_assert_n: Assert(N > 0)`）今天走不到
-// 本判据——带 Assert 字段的类型体在实例化后不是 Struct（实测该夹具先报 E1053
-// 「非结构体字段访问」），属既有前端限制、不在 4.9.11 P3 范围内。这里用「const 形参
-// 未被任何字段使用」的等价形态钉住同一件事：const 实参参与相等。
-const WRAP_UNUSED_CONST: &str = "use std.assert\n\nWrap: (N: Int) -> Type = {\n    x: Int,\n}\n";
+// Assert-only 夹具：const 形参 `N` **只**出现在 `Assert(N > 0)` 里（不进任何字段类型），
+// 所以两个实例的字段表逐字节相同——互赋是否被拒只取决于 const 实参。
+//
+// 复核曾对「该形态不可达」提出质疑，probe 结果：**可达**。早先观察到的 E1053 来自用例自己的
+// 字段访问（`b: Wrap(2)` 后取 `b.x`），不是实例化产物；改为函数形参互赋后只报 E1002
+// （`Expected type 'Wrap(int64::1)', found type 'Wrap(int64::2)'`），见本笔提交信息里的 probe。
+const WRAP_ASSERT_ONLY: &str =
+    "use std.assert\n\nWrap: (N: Int) -> Type = {\n    _assert_n: Assert(N > 0),\n    x: Int,\n}\n";
 
 #[test]
-fn test_unused_const_arg_instances_are_not_assignable() {
-    // Arrange - const 实参只出现在 Assert 里（未进字段类型）；两个不同实参互赋
+fn test_assert_only_const_arg_instances_are_not_assignable() {
+    // Arrange — const 形参只出现在 Assert 里；两个不同实参的实例经函数形参互赋。
     // 只做赋值（不取字段）：本用例只钉「互赋是否被拒」，与字段访问面无关。
-    let main = "use lib.{Wrap}\n\nmain: () -> Void = {\n    a: Wrap(1) = Wrap(1)\n    b: Wrap(2) = a\n    assert.assert(true, \"assignment must be rejected above\")\n}\n\nmain()\n";
+    // 用函数形参做互赋（不经构造器调用）：判据只关于「Wrap(2) 能否当 Wrap(1) 传」。
+    let main = "use lib.{Wrap}\n\ntake1: (a: Wrap(1)) -> Void = (a) => {}\n\ntake2: (b: Wrap(2)) -> Void = (b) => {\n    take1(b)\n}\n\nmain: () -> Void = {}\n\nmain()\n";
     let (_dir, entry) = super::check_rootless_mono::make_rootless_project(&[
-        ("lib.yx", WRAP_UNUSED_CONST),
+        ("lib.yx", WRAP_ASSERT_ONLY),
         ("main.yx", main),
     ]);
 
     // Act
     let outcome = super::check_rootless_mono::run_check(&entry).expect("driver run failed");
-    let codes = super::check_rootless_mono::check_codes(&outcome, "main.yx");
 
-    // Assert - 未被字段使用的 const 实参同样是这次出现的一部分
+    // Assert ①：夹具本身合法——两个文件都不得有 E1094（const 参数未被类型位置引用）
+    // 或 E1053（非结构体字段访问）：否则本用例证明的不是相等口径。
+    let lib_codes = super::check_rootless_mono::check_codes(&outcome, "lib.yx");
+    let main_codes = super::check_rootless_mono::check_codes(&outcome, "main.yx");
+    for (file, file_codes) in [("lib.yx", &lib_codes), ("main.yx", &main_codes)] {
+        assert!(
+            !file_codes.iter().any(|c| c == "E1094"),
+            "{file} 不得有 E1094（const 形参必须在类型位置被引用，夹具才合法）: {file_codes:?}"
+        );
+        assert!(
+            !file_codes.iter().any(|c| c == "E1053"),
+            "{file} 不得有 E1053（否则说明该形态根本不是 Struct 互赋判等）: {file_codes:?}"
+        );
+    }
+    // Assert ②：const 实参不同的实例互赋必须报类型不符
     assert!(
-        codes.iter().any(|c| c == "E1002"),
-        "Wrap(1) 与 Wrap(2) 的 const 实参不同 ⇒ 不同实例，互赋必须报类型不符（旧口径下二者字段相同、判等）: {codes:?}"
+        main_codes.iter().any(|c| c == "E1002"),
+        "Wrap(1) 与 Wrap(2) 的 const 实参不同 ⇒ 不同实例，互赋必须报类型不符: {main_codes:?}"
     );
 }

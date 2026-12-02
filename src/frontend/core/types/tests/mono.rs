@@ -1279,3 +1279,131 @@ fn test_struct_eq_nominal_compares_args_not_fields() {
     // 正控：同实参 ⇒ 相等
     assert_eq!(int_inst, int_inst2, "同实参的两个出现必须相等");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：Nominal 判等**忽略字段表**（P3 的目的），且 Hash 同口径
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 同 identity、同 args、**不同 body.fields** 的两个 Nominal：字段表不再参与相等，
+// 二者必须相等、且哈希相同。这条与 `test_struct_eq_nominal_compares_args_not_fields`
+// （args 不同 ⇒ 不等）互补：一个钉「字段被忽略」，一个钉「实参被计入」。
+
+#[test]
+fn test_struct_eq_nominal_ignores_field_table() {
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — 同一 identity、同一 args，两份 body 的字段表不同（一份 x:Int，一份 y:String）
+    let field = |name: &str, ty: MonoType| StructFieldInfo {
+        name: name.to_string(),
+        ty,
+        quantity: None,
+        is_mut: false,
+        has_default: false,
+    };
+    let body_a = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![field("x", MonoType::Int(64))],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let body_b = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![field("y", MonoType::make_string())],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let mk = |body: std::sync::Arc<StructBody>| {
+        StructType::new(
+            Nominal::flat("Same").expect("合法裸名"),
+            vec![MonoType::Int(64)],
+            body,
+            Shape::Nominal,
+        )
+    };
+    let a = mk(body_a);
+    let b = mk(body_b);
+
+    // Act + Assert ①：字段表不同但 Nominal 相等（字段被忽略）
+    assert_eq!(
+        a, b,
+        "Nominal 的相等只看 shape + identity + args：字段表不同不得影响判等（P3 的目的）"
+    );
+    // Assert ②：Hash 同口径（相等 ⇒ 哈希必须相等）
+    use std::hash::{Hash, Hasher};
+    let hash_of = |t: &StructType| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.hash(&mut h);
+        h.finish()
+    };
+    assert_eq!(
+        hash_of(&a),
+        hash_of(&b),
+        "Hash 必须与 Eq 同口径：字段表不参与"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：const 实参（Literal）参与 Nominal 判等与哈希
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 与「type 实参」互补：`Wrap(1)` 与 `Wrap(2)` 的实参是 `Literal(1)` / `Literal(2)`，
+// 同 identity、同 body ⇒ 旧口径判等，新口径必须不等且哈希不同。
+
+#[test]
+fn test_struct_eq_nominal_compares_const_args() {
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — const 形参未被字段使用（幽灵 const 实参）
+    let body = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Const("N".to_string())],
+        vec![StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::Int(64),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let literal = |v: i128| MonoType::Literal {
+        name: "Int".to_string(),
+        base_type: Box::new(MonoType::Int(64)),
+        value: crate::frontend::core::types::ConstValue::Int(v),
+    };
+    let mk = |v: i128| {
+        StructType::new(
+            Nominal::flat("Wrap").expect("合法裸名"),
+            vec![literal(v)],
+            std::sync::Arc::clone(&body),
+            Shape::Nominal,
+        )
+    };
+    let one = mk(1);
+    let two = mk(2);
+    let one_again = mk(1);
+
+    // Act + Assert ①：const 实参不同 ⇒ 不等
+    assert_ne!(
+        one, two,
+        "Wrap(1) 与 Wrap(2) 的 const 实参不同就必须不等（形参未被字段使用也不例外）"
+    );
+    // Assert ②：同 const 实参 ⇒ 相等（正控）
+    assert_eq!(one, one_again, "同 const 实参的两个出现必须相等");
+    // Assert ③：哈希同样区分 const 实参
+    use std::hash::{Hash, Hasher};
+    let hash_of = |t: &StructType| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.hash(&mut h);
+        h.finish()
+    };
+    assert_ne!(
+        hash_of(&one),
+        hash_of(&two),
+        "Hash 必须像 Eq 一样区分 const 实参"
+    );
+}
