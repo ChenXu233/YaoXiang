@@ -69,3 +69,82 @@ fn test_multifile_same_named_sum_variants_use_definition() {
         "b.Color.green 必须命中 b 的变体序（rb=3），实际全局值：{values:?}"
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：相等口径切到「shape ∧ identity ∧ 实参」——幽灵实参参与判等
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `Phantom(T) = { x: Int }` 的形参**不出现**在任何字段里（幽灵实参）。旧口径
+// `identity + 字段表` 下 `Phantom(Int)` 与 `Phantom(String)` 相等 ⇒ 互赋静默通过；
+// 新口径比 `args` ⇒ 必须报 E1002。这三条用例是该翻转的判据（含正控与 const 形态）。
+
+const PHANTOM_UNUSED: &str = "use std.assert\n\nPhantom: (T: Type) -> Type = { x: Int }\n";
+
+#[test]
+fn test_phantom_type_arg_instances_are_not_assignable() {
+    // Arrange - 形参 T 未被字段使用；两个不同实参的实例互赋
+    let main = "use lib.{Phantom}\n\nmain: () -> Void = {\n    a: Phantom(Int) = Phantom(1)\n    b: Phantom(String) = a\n    assert.assert(b.x == 1, \"unreachable when rejected\")\n}\n\nmain()\n";
+    let (_dir, entry) = super::check_rootless_mono::make_rootless_project(&[
+        ("lib.yx", PHANTOM_UNUSED),
+        ("main.yx", main),
+    ]);
+
+    // Act
+    let outcome = super::check_rootless_mono::run_check(&entry).expect("driver run failed");
+    let codes = super::check_rootless_mono::check_codes(&outcome, "main.yx");
+
+    // Assert - 幽灵实参不同 ⇒ 不同实例，互赋必须报类型不符
+    assert!(
+        codes.iter().any(|c| c == "E1002"),
+        "Phantom(Int) 与 Phantom(String) 的实参不同，形参未被字段使用也不得判等（旧口径会把它们判成同一类型）: {codes:?}"
+    );
+}
+
+const PHANTOM_USED: &str = "use std.assert\n\nPhantom2: (T: Type) -> Type = { x: T }\n";
+
+#[test]
+fn test_phantom_positive_control_same_arg_still_assignable() {
+    // Arrange - 正控：同一实参的两个实例互赋（口径切换不得把合法赋值打红）
+    let main = "use lib.{Phantom2}\n\nmain: () -> Void = {\n    a: Phantom2(Int) = Phantom2(1)\n    b: Phantom2(Int) = a\n    assert.assert(b.x == 1, \"same-arg assignment must stay accepted\")\n}\n\nmain()\n";
+    let (_dir, entry) = super::check_rootless_mono::make_rootless_project(&[
+        ("lib.yx", PHANTOM_USED),
+        ("main.yx", main),
+    ]);
+
+    // Act
+    let outcome = super::check_rootless_mono::run_check(&entry).expect("driver run failed");
+    let codes = super::check_rootless_mono::check_codes(&outcome, "main.yx");
+
+    // Assert - 同一实参 ⇒ 同一实例，不得误报
+    assert!(
+        !codes.iter().any(|c| c == "E1002"),
+        "同实参实例互赋必须继续通过（正控）: {codes:?}"
+    );
+}
+
+// 说明：const 形参只出现在 `Assert(...)` 里的形态（`_assert_n: Assert(N > 0)`）今天走不到
+// 本判据——带 Assert 字段的类型体在实例化后不是 Struct（实测该夹具先报 E1053
+// 「非结构体字段访问」），属既有前端限制、不在 4.9.11 P3 范围内。这里用「const 形参
+// 未被任何字段使用」的等价形态钉住同一件事：const 实参参与相等。
+const WRAP_UNUSED_CONST: &str = "use std.assert\n\nWrap: (N: Int) -> Type = {\n    x: Int,\n}\n";
+
+#[test]
+fn test_unused_const_arg_instances_are_not_assignable() {
+    // Arrange - const 实参只出现在 Assert 里（未进字段类型）；两个不同实参互赋
+    // 只做赋值（不取字段）：本用例只钉「互赋是否被拒」，与字段访问面无关。
+    let main = "use lib.{Wrap}\n\nmain: () -> Void = {\n    a: Wrap(1) = Wrap(1)\n    b: Wrap(2) = a\n    assert.assert(true, \"assignment must be rejected above\")\n}\n\nmain()\n";
+    let (_dir, entry) = super::check_rootless_mono::make_rootless_project(&[
+        ("lib.yx", WRAP_UNUSED_CONST),
+        ("main.yx", main),
+    ]);
+
+    // Act
+    let outcome = super::check_rootless_mono::run_check(&entry).expect("driver run failed");
+    let codes = super::check_rootless_mono::check_codes(&outcome, "main.yx");
+
+    // Assert - 未被字段使用的 const 实参同样是这次出现的一部分
+    assert!(
+        codes.iter().any(|c| c == "E1002"),
+        "Wrap(1) 与 Wrap(2) 的 const 实参不同 ⇒ 不同实例，互赋必须报类型不符（旧口径下二者字段相同、判等）: {codes:?}"
+    );
+}

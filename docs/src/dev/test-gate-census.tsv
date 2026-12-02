@@ -164,6 +164,9 @@ test_multifile_benign_import_cycle_message_predicts_no_runtime_failure	src/drive
 test_multifile_acyclic_imports_emit_no_w1007	src/driver/tests/import_cycle.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_multifile_same_named_struct_field_index_uses_definition	src/driver/tests/lower_type_identity.rs	assertx3 is_nonex1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_multifile_same_named_sum_variants_use_definition	src/driver/tests/lower_type_identity.rs	assertx3 is_nonex1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_phantom_type_arg_instances_are_not_assignable	src/driver/tests/lower_type_identity.rs	assertx1 expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_phantom_positive_control_same_arg_still_assignable	src/driver/tests/lower_type_identity.rs	assertx1 expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unused_const_arg_instances_are_not_assignable	src/driver/tests/lower_type_identity.rs	assertx1 expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lsp_semantic_db_kept_when_target_has_type_error	src/driver/tests/lsp_semantic_db.rs	assertx2 expectx3	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_check_with_versionless_manifest_reports_e3024_and_drops_w1002	src/driver/tests/manifest_error.rs	expectx1 helperx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_check_with_invalid_toml_manifest_reports_e3024_and_drops_w1002	src/driver/tests/manifest_error.rs	expectx1 helperx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -1453,6 +1456,8 @@ test_struct_type_is_witness_bearing_reads_quantity	src/frontend/core/types/tests
 test_witness_record_eq_distinguishes_quantity_and_hash_stays_consistent	src/frontend/core/types/tests/mono.rs	assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_instance_is_constraint_matches_constraint_fields	src/frontend/core/types/tests/mono.rs	assert_eqx2 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_render_type_names_conflict_set_ignores_struct_args	src/frontend/core/types/tests/mono.rs	assert_eqx3 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_struct_eq_nominal_and_synthetic_are_never_equal	src/frontend/core/types/tests/mono.rs	assert_eqx1 assert_nex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_struct_eq_nominal_compares_args_not_fields	src/frontend/core/types/tests/mono.rs	assert_eqx1 assert_nex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unify_primitives	src/frontend/core/types/tests/solver.rs	assertx9 is_okx9 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unify_int_width_mismatch	src/frontend/core/types/tests/solver.rs	assertx2 is_errx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unify_struct_different_field_type	src/frontend/core/types/tests/solver.rs	assertx1 is_errx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

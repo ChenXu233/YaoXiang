@@ -610,9 +610,29 @@ impl TypeConstraintSolver {
 
             // 结构体类型 unify
             (MonoType::Struct(s1), MonoType::Struct(s2)) => {
-                if s1.identity != s2.identity
-                    || s1.instantiated_fields().len() != s2.instantiated_fields().len()
-                {
+                if s1.identity != s2.identity {
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
+                }
+                // v4 r1：**两侧都是实例** ⇒ identity + args 逐位；
+                // 任一侧是匿名记录 / 定义体（模板）⇒ 退回 identity + 字段逐字段。
+                if s1.is_instance() && s2.is_instance() {
+                    if s1.args.len() != s2.args.len() {
+                        return Err({
+                            let names =
+                                crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                        });
+                    }
+                    for (arg1, arg2) in s1.args.iter().zip(s2.args.iter()) {
+                        self.unify(arg1, arg2)?;
+                    }
+                    return Ok(());
+                }
+                if s1.instantiated_fields().len() != s2.instantiated_fields().len() {
                     return Err({
                         let names =
                             crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);

@@ -1853,6 +1853,14 @@ impl StructType {
         apply_params(&self.body, &self.args)
     }
 
+    /// 是不是「实例」（身份 + 实参的一次出现）。
+    ///
+    /// v4 r1 的三形态判据之一：统一 / 子类型分派时，**两侧都是实例**才按 args 逐位比；
+    /// 任一侧是匿名记录或定义体（模板）就退回 identity + 字段逐字段。
+    pub fn is_instance(&self) -> bool {
+        self.shape == Shape::Nominal && !self.args.is_empty()
+    }
+
     /// 是否约束类型（接口）：**代入后**字段全是函数类型。
     ///
     /// 判据与 `MonoType::constraint_fields` 同源（都看 `instantiated_fields()`），
@@ -2159,14 +2167,29 @@ impl StructFieldInfo {
 pub fn is_witness_bearing(fields: &[StructFieldInfo]) -> bool {
     quantities_are_witness_bearing(fields.iter().map(|field| field.quantity))
 }
-// 为 StructType 实现自定义的 Hash 和 Eq
+// 4.9.11 P3：`StructType` 的相等 / 哈希切到「shape ∧ identity ∧ 实参」。
+//
+// 判据（v4 已批）：
+// - shape 不等 ⇒ **直接不等**（`Nominal` 与 `Synthetic` 是两种东西，不互相比较）；
+// - identity 不等 ⇒ 不等；
+// - `Nominal`：比**实例化实参**（不再 materialize 字段表——这就是本项的目的：
+//   字段表只在定义体里有一份，名义相等不再看它）；
+// - `Synthetic`（匿名记录 / 注解物化）：仍按**字段**比较——它是结构内联的，没有身份可依。
+//
+// 幽灵实参因此翻转（D59 A 类）：`Phantom(T) = { x: Int }` 的 `Phantom(Int)` 与
+// `Phantom(String)` 改后**不等**——形参虽未被字段使用，实参仍是这次出现的一部分。
 impl PartialEq for StructType {
     fn eq(
         &self,
         other: &Self,
     ) -> bool {
-        // S2 保持今天的口径：identity + 字段表（args/shape 的相等切换留到 P3）
-        self.identity == other.identity && self.instantiated_fields() == other.instantiated_fields()
+        if self.shape != other.shape || self.identity != other.identity {
+            return false;
+        }
+        match self.shape {
+            Shape::Nominal => self.args == other.args,
+            Shape::Synthetic => self.instantiated_fields() == other.instantiated_fields(),
+        }
     }
 }
 
@@ -2177,8 +2200,13 @@ impl Hash for StructType {
         &self,
         state: &mut H,
     ) {
+        // 与 `PartialEq` 同口径：先 shape、再 identity，再按同一分支写 args 或 fields。
+        self.shape.hash(state);
         self.identity.hash(state);
-        self.instantiated_fields().hash(state);
+        match self.shape {
+            Shape::Nominal => self.args.hash(state),
+            Shape::Synthetic => self.instantiated_fields().hash(state),
+        }
     }
 }
 
