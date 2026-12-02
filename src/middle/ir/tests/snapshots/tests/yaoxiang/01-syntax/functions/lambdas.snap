@@ -26,7 +26,7 @@ module
     value v18: Int(64) @block0
     value v19: Int(64) @block0
     value v20: Int(64) @block0
-    value v21: TypeRef("?") @block0
+    value v21: Fn { params: [Int(64), Int(64)], return_type: Int(64) } @block0
     value v22: Generic { name: "String", args: [] } @block0
     value v23: Never @block0
     value v24: Bool @block0
@@ -34,7 +34,7 @@ module
     value v26: Int(64) @block0
     value v27: Int(64) @block0
     value v28: Int(64) @block0
-    value v29: TypeRef("?") @block0
+    value v29: Fn { params: [Int(64), Int(64)], return_type: Int(64) } @block0
     value v30: Generic { name: "String", args: [] } @block0
     MakeClosure %0 <- double env=[] (def=d0)
     Load v4 <- int(21)
@@ -60,6 +60,7 @@ module
     Load v20 <- int(20)
     Load v21 <- %2
     CallDyn v17 <- v21 [v19, v20]
+    Drop v21
     Load v18 <- int(20)
     Eq v16 <- v17, v18
     Load v22 <- string("max(10, 20) == 20")
@@ -69,6 +70,7 @@ module
     Load v28 <- int(5)
     Load v29 <- %2
     CallDyn v25 <- v29 [v27, v28]
+    Drop v29
     Load v26 <- int(30)
     Eq v24 <- v25, v26
     Load v30 <- string("max(30, 5) == 30")

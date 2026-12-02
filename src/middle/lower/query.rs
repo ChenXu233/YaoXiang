@@ -356,8 +356,8 @@ impl AstToIrGenerator {
     /// 实现头形参的**声明类型**（逐位）：作者标注 → 声明同类位 → `None`。
     ///
     /// `None` 是「声明没给类型」，与 `Int(64)` 占位是两件事：占位只为帧布局与
-    /// 形参个数服务（WBS 2.1.2），不能当作类型事实写进值表（#600）。本函数是
-    /// [`Self::impl_param_types`] 的单一来源。
+    /// 形参个数服务（WBS 2.1.2），不得当作类型事实写进值表或绑定（#609）。
+    /// 本函数是 [`Self::impl_param_types`] 的唯一来源，也是形参绑定声明类型的来源。
     pub(in crate::middle) fn impl_param_declared_types(
         &self,
         params: &[ast::Param],
@@ -480,7 +480,12 @@ impl AstToIrGenerator {
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
-                // sema 已收敛的局部类型是权威（原有行为）。
+                // 形参绑定的**标量声明类型**优先（#609）：sema 的 `local_var_types` 按
+                // 名字键控、跨函数合并，同名标量参数会串型；声明类型随绑定走，是
+                // 当前帧的同一份事实。绑定未登记标量事实时回落到 sema。
+                if let Some(ty) = self.symbol_declared_type(name) {
+                    return Some(ty);
+                }
                 if let Some(mono_type) = self
                     .type_result
                     .as_ref()
@@ -490,10 +495,9 @@ impl AstToIrGenerator {
                         return Some(mono_type.clone());
                     }
                 }
-                // #600：闭包体 / curry 层的形参与 upvalue 类型由 lowering 的声明事实
-                // 给出（sema 的局部类型表按名键控，推断形参常停在类型变量上）。按
-                // 绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型。
-                if let Some(ty) = self.binding_declared_type(name) {
+                // #600：形参槽 / upvalue 的声明事实——sema 未给出可写进值表的类型
+                // 时回退（例如闭包形参在 sema 仍停在类型变量上）。
+                if let Some(ty) = self.frame_binding_declared_type(name) {
                     return Some(ty);
                 }
                 // #599：局部 lambda 绑定物化后的函数值类型（sema 未收敛时取用；
@@ -503,13 +507,6 @@ impl AstToIrGenerator {
                         return Some(ty.clone());
                     }
                     _ => {}
-                }
-                if let Some(mono_type) = self
-                    .type_result
-                    .as_ref()
-                    .and_then(|tr| tr.local_var_types.get(name))
-                {
-                    return Some(mono_type.clone());
                 }
                 self.lookup_var_type(name).map(|poly| poly.body.clone())
             }
@@ -985,7 +982,7 @@ impl AstToIrGenerator {
     /// 获取表达式的实际类型名称（用于错误消息）
     ///
     /// 通过查询类型检查结果获取表达式的真正类型，而不是仅描述 AST 节点结构。
-    /// 例如对于变量 `nums`，返回 `List<int64>` 而非 `变量 \`nums\``。
+    /// 例如对于变量 `nums`，返回 `List<int64>` 而非 `变量 `nums``。
     pub(in crate::middle) fn get_expr_type_name(
         &self,
         expr: &ast::Expr,

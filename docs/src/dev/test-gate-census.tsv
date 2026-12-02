@@ -1635,7 +1635,7 @@ test_alias_disproved_keeps_unify_diagnostic	src/frontend/tests/equivalence_judge
 test_literal_arith_in_type_position_same_as_literal	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_decl_ladder_stays_accepted	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_cycle_reports_e4023_with_proposition_and_position	src/frontend/tests/equivalence_judgement.rs	assert_eqx2 assertx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_same_named_fn_params_do_not_share_name_projection	src/frontend/tests/fn_param_identity.rs	assert_eqx2 assertx2 is_nonex2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_do_not_share_name_projection	src/frontend/tests/fn_param_identity.rs	assert_eqx2 assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_same_named_fn_params_keep_own_call_dyn_types	src/frontend/tests/fn_param_identity.rs	assert_eqx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_unique_fn_param_name_keeps_local_type	src/frontend/tests/fn_param_identity.rs	assert_eqx2 helperx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_same_named_fn_params_run_same_on_both_runtime_modes	src/frontend/tests/fn_param_identity.rs	assertx1 is_okx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -1772,6 +1772,8 @@ test_lowered_while_body_has_real_block_successors	src/middle/ir/tests/blocks.rs	
 test_ssa_phi_on_lowered_blocks_reports_real_predecessor_count	src/middle/ir/tests/blocks.rs	assertx2 expectx2 match_panicx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 assign_defs_gives_every_function_def_and_resolves_static_calls	src/middle/ir/tests/def_assign.rs	assert_eqx1 assertx1 is_somex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_call_result_types_land_in_value_table_for_source_call_sites	src/middle/ir/tests/expr_result_types.rs	assert_eqx2 matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_float_param_type_stays_float_when_closure_shares_param_name	src/middle/ir/tests/float_closure.rs	assert_eqx2 matchesx1 helperx1 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_closure_param_type_stays_int_when_float_function_shares_param_name	src/middle/ir/tests/float_closure.rs	assert_eqx1 matchesx1 helperx1 match_panicx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_generic_params_includes_const_param_referenced_only_in_return_type	src/middle/ir/tests/generic_params.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_params_excludes_const_param_never_referenced_in_types	src/middle/ir/tests/generic_params.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_params_excludes_predicate_application_arguments	src/middle/ir/tests/generic_params.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

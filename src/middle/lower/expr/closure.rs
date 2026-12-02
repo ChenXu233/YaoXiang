@@ -27,11 +27,10 @@ impl AstToIrGenerator {
     ///
     /// 返回闭包函数体的指令列表和局部变量信息。
     ///
-    /// `param_types`：本层形参的 IR 类型（与 [`FunctionIR::params`] 同一份，帧布局与
-    /// 形参个数靠它对齐；缺声明时是 `Int(64)` 占位）。`param_slot_types`：逐位的
+    /// `param_types`：本层形参的 IR 类型（与 [`FunctionIR::params`] 同一份，帧布局
+    /// 与形参个数靠它对齐；缺声明时是 `Int(64)` 占位）。`param_slot_types`：逐位的
     /// **声明类型**（`None` = 只有占位、没有类型事实）——体里的 `Var` 读取靠它回查
-    /// （#600：sema 的局部类型表按名键控、推断形参停在类型变量上）。`upvalue_types`：
-    /// 环境操作数在创建点已定型的那些（upvalue 序号 → 类型）。
+    /// （#609：sema 的局部类型表按名键控，同名参数跨函数串型）。
     #[allow(clippy::too_many_arguments)]
     fn generate_lambda_body_ir(
         &mut self,
@@ -69,8 +68,11 @@ impl AstToIrGenerator {
         // 捕获变量经词法 upvalue 绑定走 LoadUpvalue。
         for (i, param) in params.iter().enumerate() {
             let slot = env_count + i;
-            frame.register_local(&param.name, slot);
-            // #600：形参的声明类型落到槽位事实（占位不入值表）。
+            frame.register_local_with_type(
+                &param.name,
+                slot,
+                param_slot_types.get(i).cloned().flatten(),
+            );
             if let Some(ty) = param_slot_types.get(i).cloned().flatten() {
                 frame.note_slot_type(slot, ty);
             }
@@ -140,8 +142,8 @@ impl AstToIrGenerator {
         frame.exit_scope();
 
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表。
-        // 形参签名取**调用点解析的那一份**（声明 / sema lambda 类型 / 占位），
-        // 与 FunctionIR.params 同源——不再在这里按注解二次推导（#600 的一致性前提）。
+        // 形参签名取**调用点解析的那一份**（与 `FunctionIR.params` 同源），
+        // 不在这里按注解二次推导。
         let body = frame.finalize_code_body(instructions, param_types)?;
 
         Ok(LambdaBodyIR {

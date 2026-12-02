@@ -153,7 +153,8 @@ impl AstToIrGenerator {
         env_count: usize,
     ) {
         for (i, param) in env_params.iter().enumerate() {
-            self.register_local(&param.name, i);
+            // #609：curry 层的形参类型同样随绑定走（声明注解是本层唯一来源）。
+            self.register_local_with_type(&param.name, i, param.ty.clone().map(MonoType::from));
             self.note_slot_quantity(&param.name, param.quantity);
             if let Some(ty) = param.ty.clone().map(MonoType::from) {
                 self.note_slot_type(i, ty);
@@ -161,7 +162,7 @@ impl AstToIrGenerator {
         }
         for (i, param) in layer_params.iter().enumerate() {
             let slot = env_count + i;
-            self.register_local(&param.name, slot);
+            self.register_local_with_type(&param.name, slot, param.ty.clone().map(MonoType::from));
             self.note_slot_quantity(&param.name, param.quantity);
             // #600：层形参的声明类型落到槽位事实（占位不入值表）——最内层体里
             // 对形参的读取、以及从该层捕获的 upvalue 都由此定型。
