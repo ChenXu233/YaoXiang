@@ -1036,24 +1036,11 @@ impl TypeEnvironment {
             MonoType::TypeRef(name) => {
                 MonoType::from_builtin_name(name.bare()).unwrap_or_else(|| ty.clone())
             }
-            MonoType::Struct(s) => {
-                let new_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = s
-                    .fields
-                    .iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::resolve_type_refs(&field_info.ty),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: s.name.clone(),
-                    fields: new_fields,
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
-            }
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    Self::resolve_type_refs(t)
+                }),
+            ),
             MonoType::Generic { name, args } => {
                 let new_args = args.iter().map(Self::resolve_type_refs).collect();
                 MonoType::Generic {

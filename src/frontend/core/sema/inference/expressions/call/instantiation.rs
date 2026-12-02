@@ -336,20 +336,11 @@ impl<'a> ExpressionInferrer<'a> {
                     .collect(),
                 return_type: Box::new(Self::substitute_type_refs(return_type, subst)),
             },
-            MonoType::Struct(st) => {
-                let mut st = st.clone();
-                st.fields = st
-                    .fields
-                    .into_iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::substitute_type_refs(&field_info.ty, subst),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(st)
-            }
+            MonoType::Struct(st) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(st, &mut |t| {
+                    Self::substitute_type_refs(t, subst)
+                }),
+            ),
             _ => ty.clone(),
         }
     }
