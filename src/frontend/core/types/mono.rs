@@ -734,14 +734,15 @@ impl MonoType {
 
     /// 获取约束的所有要求字段
     /// 返回字段名和类型的列表
-    pub fn constraint_fields(&self) -> Vec<(String, &MonoType)> {
+    pub fn constraint_fields(&self) -> Vec<(String, MonoType)> {
         match self {
             MonoType::Struct(s) => {
-                // 只返回函数字段
-                s.fields()
-                    .iter()
+                // 只返回函数字段。字段表按 args 现算 ⇒ 必须交出 owned 值，
+                // 否则借用的是本次调用的临时 Vec。
+                s.instantiated_fields()
+                    .into_iter()
                     .filter(|field| matches!(field.ty, MonoType::Fn { .. }))
-                    .map(|field| (field.name.clone(), &field.ty))
+                    .map(|field| (field.name, field.ty))
                     .collect()
             }
             _ => Vec::new(),
@@ -1055,13 +1056,15 @@ impl MonoType {
     /// 其复合载荷走派生克隆（issue #447）。
     pub fn type_children(&self) -> Vec<&MonoType> {
         match self {
+            // 结构体的复合载荷是**实例化实参**：字段表属于定义体（Arc 共享、不可变），
+            // 不是本变体持有的子节点；args 是这一次出现自己的东西，必须进遍历。
+            MonoType::Struct(s) => s.args.iter().collect(),
             MonoType::Never
             | MonoType::Void
             | MonoType::Bool
             | MonoType::Int(_)
             | MonoType::Float(_)
             | MonoType::Char
-            | MonoType::Struct(_)
             | MonoType::Enum(_)
             | MonoType::TypeVar(_)
             | MonoType::TypeRef(_)
@@ -1813,35 +1816,27 @@ impl StructType {
         }
     }
 
-    /// **临时访问器**（S3 删除）：把定义体的字段表按今天的读法暴露出来。
+    /// **字段表读数**：按这次的 `args` 从定义体现算（D64）。
     ///
-    /// 4.9.11 的终态是「字段表只在定义体里有一份、读侧按 args 现算」，届时它变成
-    /// instantiated_fields()（apply_params(body, args)）。本笔先让既有读者可编译。
-    #[doc(hidden)]
-    pub fn fields(&self) -> &Vec<StructFieldInfo> {
-        &self.body.fields
+    /// 字段表只在定义体里存**一份**；实例与定义体共享同一个 `Arc<StructBody>`，
+    /// 「这一处长什么样」由 `apply_params(body, args)` 决定。返回 owned Vec 是
+    /// 有意的：调用方拿到的是**这一次出现**的字段表，拿不到定义体本身（也就无法
+    /// 就地改写它）。零参/定义体走 `apply_params` 的恒等臂，不复制语义。
+    pub fn instantiated_fields(&self) -> Vec<StructFieldInfo> {
+        apply_params(&self.body, &self.args)
     }
 
-    /// **临时访问器**（S3 删除）：字段表的可变入口（内部先 Arc::make_mut）。
-    #[doc(hidden)]
-    pub fn fields_mut(&mut self) -> &mut Vec<StructFieldInfo> {
-        &mut Arc::make_mut(&mut self.body).fields
-    }
-
-    /// **临时访问器**（S3 删除）：方法表。
-    #[doc(hidden)]
+    /// 方法表（属于身份，实例共享）。
     pub fn methods(&self) -> &HashMap<String, PolyType> {
         &self.body.methods
     }
 
-    /// **临时访问器**（S3 删除）：接口约束表。
-    #[doc(hidden)]
+    /// 接口约束表（属于身份，实例共享）。
     pub fn interfaces(&self) -> &Vec<Nominal> {
         &self.body.interfaces
     }
 
-    /// **临时访问器**（S3 删除）：接口约束表的可变入口（内部先 Arc::make_mut）。
-    #[doc(hidden)]
+    /// 接口约束表的可变入口（装配期用：内部 `Arc::make_mut`，共享时自动分叉）。
     pub fn interfaces_mut(&mut self) -> &mut Vec<Nominal> {
         &mut Arc::make_mut(&mut self.body).interfaces
     }
@@ -1897,11 +1892,11 @@ pub fn apply_params(
         .collect()
 }
 
-/// 把一次实例化落成 `StructType`：`args` 记在出现处，定义体代入成**已实例化的字段表**。
+/// 把一次实例化落成 `StructType`：`args` 记在出现处，**定义体共享**（`Arc::clone`）。
 ///
-/// 为什么实例带自己的 body：`fields()` 是 S2a 的临时读口，它没有 args 可算；若实例仍挂着
-/// 模板定义体，读者会看到模板字段（`TypeRef("T")`）而不是实参代入后的结果。
-/// S3 删掉读口、改由 `apply_params(body, args)` 现算之后，这里的 body 就可以只留一份。
+/// 字段表**不再**随实例落一份：`instantiated_fields()` 用 `apply_params(body, args)` 现算，
+/// 所以实例与声明体指向同一个 `Arc<StructBody>`（可 `Arc::ptr_eq` 核）。这样「每处出现带一份
+/// 字段表」才真正消失；代价是每次读字段表要算一次（`Eq`/`Hash`/`Debug` 因此各多一次分配，
 pub fn instantiate_struct(
     s: &StructType,
     args: &[MonoType],
@@ -1909,12 +1904,7 @@ pub fn instantiate_struct(
     StructType::new(
         s.identity.clone(),
         args.to_vec(),
-        Arc::new(StructBody::new(
-            Vec::new(),
-            apply_params(&s.body, args),
-            s.body.methods.clone(),
-            s.body.interfaces.clone(),
-        )),
+        Arc::clone(&s.body),
         s.shape,
     )
 }
@@ -2019,7 +2009,7 @@ impl fmt::Debug for StructType {
     ) -> fmt::Result {
         f.debug_struct("StructType")
             .field("name", &self.identity)
-            .field("fields", &LegacyFieldList(self.fields()))
+            .field("fields", &LegacyFieldList(&self.instantiated_fields()))
             .field("methods", self.methods())
             .field("interfaces", self.interfaces())
             .finish()
@@ -2046,7 +2036,7 @@ impl StructType {
         &self,
         field_name: &str,
     ) -> Option<bool> {
-        self.fields()
+        self.instantiated_fields()
             .iter()
             .find(|field| field.name == field_name)
             .map(|field| field.is_mut)
@@ -2133,7 +2123,7 @@ impl PartialEq for StructType {
         other: &Self,
     ) -> bool {
         // S2 保持今天的口径：identity + 字段表（args/shape 的相等切换留到 P3）
-        self.identity == other.identity && self.fields() == other.fields()
+        self.identity == other.identity && self.instantiated_fields() == other.instantiated_fields()
     }
 }
 
@@ -2145,7 +2135,7 @@ impl Hash for StructType {
         state: &mut H,
     ) {
         self.identity.hash(state);
-        self.fields().hash(state);
+        self.instantiated_fields().hash(state);
     }
 }
 
@@ -2238,6 +2228,13 @@ fn rebuild_with_children(
             name: name.clone(),
             args: it.collect(),
         },
+        // 与 `type_children` 对称：Struct 的子节点只有 args，body 走 `Arc` 共享。
+        MonoType::Struct(s) => MonoType::Struct(StructType::new(
+            s.identity.clone(),
+            it.collect(),
+            Arc::clone(&s.body),
+            s.shape,
+        )),
         MonoType::Fn { params, .. } => {
             let n = params.len();
             let params = it.by_ref().take(n).collect();

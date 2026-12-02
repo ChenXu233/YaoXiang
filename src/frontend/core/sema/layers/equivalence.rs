@@ -114,12 +114,14 @@ pub fn is_subtype(
             satisfies_constraint(sub, sup, env)
         }
         (MonoType::Struct(a), MonoType::Struct(b)) => {
-            if a.identity != b.identity || a.fields().len() != b.fields().len() {
+            if a.identity != b.identity
+                || a.instantiated_fields().len() != b.instantiated_fields().len()
+            {
                 return false;
             }
-            a.fields()
+            a.instantiated_fields()
                 .iter()
-                .zip(b.fields().iter())
+                .zip(b.instantiated_fields().iter())
                 .all(|(af, bf)| af.name == bf.name && is_subtype(&af.ty, &bf.ty, env))
         }
         // 6.8.7：单值类型 <: 基类型（`int64::3 <: int64`）。递归到底层基类型再判，
@@ -141,17 +143,18 @@ fn satisfies_constraint(
     _env: Option<&TypeEnvironment>,
 ) -> bool {
     let constraint_fields = match constraint {
-        MonoType::Struct(s) => s.fields(),
+        MonoType::Struct(s) => s.instantiated_fields(),
         _ => return false,
     };
-    let sub_fn_fields: Vec<&crate::frontend::core::types::mono::StructFieldInfo> = match sub {
-        MonoType::Struct(s) => s
-            .fields()
-            .iter()
-            .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
-            .collect(),
+    // 字段表按 args 现算 ⇒ 先落地 owned Vec，再在其上取引用。
+    let sub_fields = match sub {
+        MonoType::Struct(s) => s.instantiated_fields(),
         _ => return false,
     };
+    let sub_fn_fields: Vec<&crate::frontend::core::types::mono::StructFieldInfo> = sub_fields
+        .iter()
+        .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
+        .collect();
     for constraint_field in constraint_fields {
         let field_name = &constraint_field.name;
         let constraint_fn = &constraint_field.ty;

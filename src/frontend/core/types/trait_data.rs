@@ -189,7 +189,10 @@ impl TraitTable {
             }
 
             // 结构体：所有字段都满足
-            MonoType::Struct(s) => s.fields().iter().all(|f| self.satisfies(trait_name, &f.ty)),
+            MonoType::Struct(s) => s
+                .instantiated_fields()
+                .iter()
+                .all(|f| self.satisfies(trait_name, &f.ty)),
 
             // 枚举：变体仅含名称（无关联数据），视为满足
             MonoType::Enum(_) => true,
@@ -253,7 +256,7 @@ impl TraitTable {
         struct_ty: &crate::frontend::core::types::mono::StructType,
     ) -> bool {
         struct_ty
-            .fields()
+            .instantiated_fields()
             .iter()
             .all(|f| self.satisfies(trait_name, &f.ty))
     }

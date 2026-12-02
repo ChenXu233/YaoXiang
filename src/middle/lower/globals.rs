@@ -358,7 +358,8 @@ impl AstToIrGenerator {
                 span: frame.cur_span,
             });
 
-            frame.register_local(&param.name, i);
+            // #609：声明类型随形参绑定登记（体内 `Var` 的类型查询优先取它）。
+            frame.register_local_with_type(&param.name, i, param.ty.clone().map(MonoType::from));
         }
 
         // 记录局部变量起始位置

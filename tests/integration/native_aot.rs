@@ -3331,6 +3331,29 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_float_return_and_closure_same_module_matches_vm() {
+        // Arrange：#609 的最小形态——同一模块里既有 Float 返回位函数，又有闭包体。
+        // 修复前 L3 值表按同名形参串型（fdiv 的 x 与闭包形参同名），AOT 按
+        // ValueId 类型不符带位置拒绝；修复后值表与指令结果一致，可直接编译。
+        let source = concat!(
+            "use std.assert\n",
+            "fdiv: (x: Float) -> Float = { x / 2.0 }\n",
+            "main: () -> Void = {\n",
+            "    bump: (Int) -> Int = (x) => x + 1\n",
+            "    assert.assert(fdiv(4.0) == 2.0, \"float function in same module\")\n",
+            "    assert.assert(bump(1) == 2, \"closure in same module\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "float_return_and_closure");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
     fn test_native_curry_env_matches_vm() {
         // Arrange：curry 生成的非空 env——包装层把本层形参按值拷贝进堆环境，
         // 闭包层经隐藏 env 指针铺帧前段（env 槽在前、IR 形参在后）并读捕获值。
@@ -3370,10 +3393,8 @@ mod enabled {
             "main()\n",
         );
 
-        // Float 的 env 字段单独一个模块：同一模块里既有 Float 返回位的函数、又有闭包体
-        // 时，L3 的值表会给出与指令结果不符的值类型（最小复现是「Float 函数 + 一个
-        // lambda」，与 curry 无关），AOT 按 ValueId 类型不符带位置拒绝。该缺口归 L3，
-        // 不在本片修；这里用独立模块钉住 Float env 字段本身。
+        // Float 的 env 字段单独一个模块，隔离 env 字段判据；同模块形态由
+        // `test_native_float_return_and_closure_same_module_matches_vm` 覆盖（#609）。
         let float_source = concat!(
             "use std.assert\n",
             "use std.string\n",

@@ -496,7 +496,7 @@ impl<'a> ExpressionInferrer<'a> {
                         }
                     }
                     MonoType::Struct(struct_type) => {
-                        for field_info in struct_type.fields() {
+                        for field_info in struct_type.instantiated_fields() {
                             if &field_info.name == field {
                                 // 6.9.5-B.1b：witness 字段无运行期数据槽，值级读取
                                 // 一律拒绝（E1114）；类型级投影留 B.3。
@@ -528,7 +528,7 @@ impl<'a> ExpressionInferrer<'a> {
                             .is_some_and(|aliases| aliases.contains(struct_type.identity.bare()))
                         {
                             let available = struct_type
-                                .fields()
+                                .instantiated_fields()
                                 .iter()
                                 .map(|f| f.name.as_str())
                                 .collect::<Vec<_>>()
@@ -551,7 +551,7 @@ impl<'a> ExpressionInferrer<'a> {
                         if let Some(def_ty) = self.type_def(type_name).map(|p| &p.body) {
                             let def_ty = self.solver.resolve_type(def_ty);
                             if let MonoType::Struct(ref struct_type) = def_ty {
-                                for field_info in struct_type.fields() {
+                                for field_info in struct_type.instantiated_fields() {
                                     if &field_info.name == field {
                                         // 6.9.5-B.1b：注解类型通常是 TypeRef，经
                                         // type_defs 解析后才看得到字段量词；witness

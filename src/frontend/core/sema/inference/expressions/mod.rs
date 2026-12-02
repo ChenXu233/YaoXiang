@@ -742,7 +742,7 @@ fn body_uses_ctor_head(
                 || args.iter().any(|a| body_uses_ctor_head(a, type_params))
         }
         MonoType::Struct(s) => s
-            .fields()
+            .instantiated_fields()
             .iter()
             .any(|f| body_uses_ctor_head(&f.ty, type_params)),
         MonoType::Fn {

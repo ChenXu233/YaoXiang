@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod corpus;
 pub mod def_assign;
 pub mod expr_result_types;
+pub mod float_closure;
 pub mod fn_param_slots;
 pub mod generic_params;
 pub mod ir;

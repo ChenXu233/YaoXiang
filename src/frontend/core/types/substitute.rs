@@ -105,8 +105,13 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
 
 /// 构造器变量在**应用头部**的重绑表：类型形参名 → 实参的构造器名。
 ///
-/// 全仓唯一实现：头部改名只有一处判据，`apply_params` 第 4 步、`replace_type_params`、
-/// 以及 `middle/passes/mono` 的 IR 侧特化共用它。
+/// **「唯一」只对规则形态成立，不对调用点成立**：`ctor_head_map` 是「形参有序表 × 实参」
+/// 这一形态的唯一实现；生产调用点共 5 处，逐个列出（`git grep substitute_ctor_heads`）：
+/// 1. `types/mono.rs::apply_params` 第 4 步；
+/// 2. `sema/environment.rs::replace_type_params`；
+/// 3. `sema/inference/expressions/mod.rs::substitute_type_params_with_vars`（输入是绑定表，见下）；
+/// 4. `sema/inference/expressions/call/mod.rs` 的 `ctor_heads`（含槽位分配，见下）；
+/// 5. `middle/passes/mono` 的 IR 侧特化。
 ///
 /// **输入是「形参名表 × 实参表」**（按位对应）。仓库里另有两处**形态不同**的头部改名，
 /// 不是本函数的漏收，列在这里以免下次又被当成重复实现：
@@ -185,7 +190,7 @@ where
         s.args.clone(),
         Arc::new(StructBody::new(
             s.body.params.clone(),
-            s.fields()
+            s.instantiated_fields()
                 .iter()
                 .map(|field_info| StructFieldInfo {
                     ty: f(&field_info.ty),
@@ -602,7 +607,7 @@ pub fn contains_type_vars(ty: &MonoType) -> bool {
             ..
         } => params.iter().any(contains_type_vars) || contains_type_vars(return_type),
         MonoType::Struct(struct_type) => struct_type
-            .fields()
+            .instantiated_fields()
             .iter()
             .any(|field| contains_type_vars(&field.ty)),
         MonoType::Union(types) | MonoType::Intersection(types) => {

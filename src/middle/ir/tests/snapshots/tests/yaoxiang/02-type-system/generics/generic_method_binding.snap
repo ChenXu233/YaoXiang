@@ -48,7 +48,7 @@ module
     value v0: TypeRef("?") @block0
     value v1: TypeRef("?") @block0
     value v2: Ref { mutable: true, inner: Generic { name: "MyList", args: [TypeRef("T")] } } @block0
-    value v3: TypeRef("?") @block0
+    value v3: Int(64) @block0
     Load v2 <- %0
     LoadField v1 <- v2.0
     Load v3 <- %1

@@ -490,7 +490,11 @@ fn bind_pattern_args(
         }
         (MonoType::Ref { inner, .. }, _) => bind_pattern_args(inner, actual, subst),
         (MonoType::Struct(s), MonoType::Struct(sa)) => {
-            for (sf, af) in s.fields().iter().zip(sa.fields().iter()) {
+            for (sf, af) in s
+                .instantiated_fields()
+                .iter()
+                .zip(sa.instantiated_fields().iter())
+            {
                 bind_pattern_args(&sf.ty, &af.ty, subst);
             }
         }
