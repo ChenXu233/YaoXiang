@@ -204,14 +204,14 @@
   "src/dev/architecture/03-type-unification.md:en": "801d7af1dc1becdbf5d437483e3174bc",
   "src/dev/architecture/08-maintenance-mechanism.md:en": "91d5ee6fc38652ea393bbb46c03b6c95",
   "src/dev/architecture/index.md:en": "3a51c707e6d53d748eeefaa2ffbe0b27",
-  "src/dev/architecture/09-execution-wbs.md:en": "ca3f546d9de7056ff903eb732cfe6ea3",
+  "src/dev/architecture/09-execution-wbs.md:en": "9b9d24e98d50560b941d3d87321d78f5",
   "src/dev/HOWTO.md:en": "be0d3956f28ab744d63a6a6019e26e9f",
   "src/dev/coding-rules.md:en": "305d7ed721a95ec7dd626ff5b932f120",
   "src/dev/docs-rules.md:en": "c98f7ad61f703a7370b43678c846d86a",
   "src/explanation/index.md:en": "3dc95c6110cb38d3635600268ffe904a",
   "src/rfc/accepted/039-compiler-architecture.md:en": "6a4a500e7c6faba581e83ac2a6fd40b7",
   "src/rfc/accepted/027a-termination-explicit-measure.md:en": "fe67f308209f9a47a64c5fcf08be3425",
-  "src/dev/test-gate-census.md:en": "d5aa5c27e24cef37d58a6cd573268ed5",
+  "src/dev/test-gate-census.md:en": "83cdb5ae80dda660129eeaf3a9e0b988",
   "src/dev/design/llvm-aot-execution.md:en": "1c726a0529565ac770b9b73e243b9801",
   "src/rfc/draft/018-llvm-aot-compiler.md:en": "16e54d338d4d142493cb2de6758289d5"
 }
