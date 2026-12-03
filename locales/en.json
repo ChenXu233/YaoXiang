@@ -1258,7 +1258,7 @@
     "title": "Bare name collides with exports of multiple standard library units",
     "message": "'{name}' is exported by multiple standard library units ({units}); a bare name cannot determine the call target",
     "template": "'{name}' is exported by multiple standard library units ({units}); a bare name cannot determine the call target",
-    "help": "The same short name is exported by several standard library units, so there is no default target (previously repeated compilations of the same source picked one at random). Disambiguate explicitly, either way: import the item from one of the listed units (a `use` item import) and keep using the bare name, or write the call by its qualified name (unit name, a dot, then the item name); the possible units are listed in this error.",
+    "help": "The same short name is exported by multiple standard library crates, with no default target (previously, compiling the same source code multiple times would randomly select a target). To disambiguate explicitly, choose one of the listed crates and import the item using the `use` item import form, then continue using the bare name; or write the call with a qualified name (crate name, dot, followed by the item name). The candidate crates are those listed in this error.",
     "example": "main: () -> Int = () => {\n    s = concat(\"foo\", \"bar\")\n    print(s)\n    0\n}\nmain()",
     "error_output": "error[E1116]: Bare name collides with exports of multiple standard library units\n --> example.yx:2:9\n  |\n2 |     s = concat(\"foo\", \"bar\")\n  |         ^^^^^^ 'concat' is exported by multiple standard library units (std.string, std.list); a bare name cannot determine the call target"
   },
