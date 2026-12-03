@@ -3055,14 +3055,84 @@ impl TypeChecker {
             let type_binders: Vec<TypeVar> =
                 (0..type_param_names.len()).map(TypeVar::new).collect();
 
+            // S4 装配单例：把形参表（type 段 + const 段，与实参同序）装进**一份** body，
+            // 让 generic_def 与 types/vars 登记共用同一个 `Arc<StructBody>`。
+            //
+            // 窗口化回写：只在槽里仍是**我们刚登记的那份 body**（`Arc::ptr_eq`）时才替换。
+            // 2900 一带的 proof-fn 会把同一槽合法覆盖成函数类型——那种覆盖必须原样保留，
+            // 否则「谓词类型」会被声明体顶掉（这正是上一轮尝试炸掉 20+ 条 proof 用例的原因）。
+            let assembled = match &poly.body {
+                MonoType::Struct(s) => {
+                    let params: Vec<crate::frontend::core::types::mono::ParamSlot> =
+                        type_param_names
+                            .iter()
+                            .cloned()
+                            .map(crate::frontend::core::types::mono::ParamSlot::Type)
+                            .chain(const_binders.iter().map(|b| {
+                                crate::frontend::core::types::mono::ParamSlot::Const(b.name.clone())
+                            }))
+                            .collect();
+                    if params.is_empty() {
+                        None
+                    } else {
+                        Some(StructType::new(
+                            s.identity.clone(),
+                            s.args.clone(),
+                            Arc::new(StructBody::new(
+                                params,
+                                s.instantiated_fields(),
+                                s.methods().clone(),
+                                s.interfaces().clone(),
+                            )),
+                            s.shape,
+                        ))
+                    }
+                }
+                _ => None,
+            };
+            let def_body = match (&assembled, &poly.body) {
+                (Some(a), _) => MonoType::Struct(a.clone()),
+                (None, b) => b.clone(),
+            };
+            if let Some(a) = &assembled {
+                let orig = match &poly.body {
+                    MonoType::Struct(s) => Arc::clone(&s.body),
+                    _ => unreachable!("assembled 只可能来自 Struct"),
+                };
+                if let Some(slot) = self.env.types.get_mut(name) {
+                    if let MonoType::Struct(cur) = &mut slot.body {
+                        if Arc::ptr_eq(&cur.body, &orig) {
+                            *cur = a.clone();
+                        }
+                    }
+                }
+                if let Some(slot) = self.env.vars.get_mut(name) {
+                    if let MonoType::Struct(cur) = &mut slot.body {
+                        if Arc::ptr_eq(&cur.body, &orig) {
+                            *cur = a.clone();
+                        }
+                    }
+                }
+            }
             let def = GenericTypeDef {
                 poly: PolyType {
                     type_binders,
                     const_binders,
-                    body: poly.body.clone(),
+                    body: def_body,
                 },
                 type_param_names,
             };
+            // 装配后 generic_def 与（未被覆盖的）登记槽共用同一份 body。
+            if let MonoType::Struct(def_s) = &def.poly.body {
+                if let Some(reg) = self.env.types.get(name) {
+                    if let MonoType::Struct(reg_s) = &reg.body {
+                        debug_assert!(
+                            Arc::ptr_eq(&def_s.body, &reg_s.body),
+                            "装配后 generic_def 必须与 types 登记共用同一个 Arc<StructBody>"
+                        );
+                    }
+                }
+            }
             self.env.add_generic_type_def(name.to_string(), def);
         }
 

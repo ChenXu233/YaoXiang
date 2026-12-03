@@ -114,9 +114,18 @@ pub fn is_subtype(
             satisfies_constraint(sub, sup, env)
         }
         (MonoType::Struct(a), MonoType::Struct(b)) => {
-            if a.identity != b.identity
-                || a.instantiated_fields().len() != b.instantiated_fields().len()
-            {
+            if a.identity != b.identity {
+                return false;
+            }
+            // v4 r1：两侧都是实例 ⇒ identity + args 逐位；否则退回字段逐字段。
+            if a.is_instance() && b.is_instance() {
+                return a.args.len() == b.args.len()
+                    && a.args
+                        .iter()
+                        .zip(b.args.iter())
+                        .all(|(arg_a, arg_b)| is_subtype(arg_a, arg_b, env));
+            }
+            if a.instantiated_fields().len() != b.instantiated_fields().len() {
                 return false;
             }
             a.instantiated_fields()

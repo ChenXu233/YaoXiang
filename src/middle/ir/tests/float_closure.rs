@@ -145,7 +145,7 @@ fn assert_value_table_matches_instruction_results(ir: &ModuleIR) {
     let mismatches: Vec<String> = ir
         .functions
         .iter()
-        .flat_map(|function| value_type_mismatches(function))
+        .flat_map(value_type_mismatches)
         .collect();
     assert!(
         mismatches.is_empty(),

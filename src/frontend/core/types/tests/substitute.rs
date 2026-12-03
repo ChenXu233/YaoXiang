@@ -191,20 +191,19 @@ fn test_resolve_nominal_identities_keeps_existing_identity() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// rewrite_struct_fields：定义体路径的现状契约（WBS 4.9.11 字段重写收敛）
+// rewrite_struct_fields：Synthetic 内联记录的重写臂（WBS 4.9.11 字段重写收敛）
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// `rewrite_struct_fields` 在表示层改造之前**不是**「只被实例调用」：注册表 / 作用域里的
-// 定义体会经 6 条路径进入（call/method.rs:48、call/method.rs:58-59、
-// dispatch.rs:548-549、existential.rs:96-97、call/mod.rs:1860-1862、
-// environment.rs:869）。本用例钉住**今天的契约**：定义体形态进来时 f 逐字段作用、
-// name/methods/interfaces 原样；表示层那一笔先把这 6 条路径改走 body+args 装配，再同笔
-// 把该臂改成 no-op + 断言——届时本用例改为「定义体不得进入」的负向判据，是显式的、
-// 同笔的测试改写，而不是运行期误炸。
+// 本用例只覆盖 **`Shape::Synthetic`**（就地合成的内联记录：匿名记录、`NamedStruct` 注解
+// 物化）——这一臂今天确实逐字段重建，`f` 逐字段作用其上。
+//
+// **定义体臂不再由本用例覆盖**：`Shape::Nominal` 且 `args` 为空时它是 no-op + 恒等断言，
+// 判据在 `test_rewrite_struct_fields_preserves_shape_params_args` 的 Assert ②
+// （字段不被改写 + `Arc::ptr_eq` 复用同一份 body）。
 
 #[test]
-fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
-    // Arrange — 定义体形态：flat 名 + 字段是未替换的 TypeRef（注册表里登记的就是这样）
+fn test_rewrite_struct_fields_rebuilds_synthetic_record() {
+    // Arrange — Synthetic 内联记录：字段是未解析的 TypeRef（注解物化 / 匿名记录就是这样）
     let def_body = crate::frontend::core::types::StructType::new(
         Nominal::flat("P").expect("合法裸名"),
         Vec::new(),
@@ -234,11 +233,11 @@ fn test_rewrite_struct_fields_rewrites_definition_body_shape() {
         },
     );
 
-    // Assert ①：字段被 f 改写（定义体今天确实被重写，不是 no-op）
+    // Assert ①：字段被 f 改写（Synthetic 臂是重建，不是 no-op）
     assert_eq!(
         out.instantiated_fields()[0].ty,
         MonoType::Int(64),
-        "定义体形态的字段必须被 f 改写：表示层改造之前这是现状契约，改成 no-op 即行为变更"
+        "Synthetic 内联记录必须重建字段表：f 要逐字段作用其上"
     );
     // Assert ②：name/methods/interfaces 原样（与旧手写臂同口径）
     assert_eq!(
@@ -307,7 +306,8 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
         "shape 必须原样保留，不得降级为 Synthetic"
     );
 
-    // Assert ②：未实例化的定义体走重建臂，但 **params 与 shape 都要保留**
+    // Assert ②：**定义体臂是 no-op**（S5）——字段不重写、params/shape/body 原样保留。
+    // 前提是定义体字段在声明期已具体（否则 `rewrite_struct_fields` 的 debug 守卫会喊）。
     let decl = crate::frontend::core::types::StructType::new(
         Nominal::flat("P").expect("合法裸名"),
         Vec::new(),
@@ -315,7 +315,7 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
             vec![ParamSlot::Type("T".to_string())],
             vec![crate::frontend::core::types::mono::StructFieldInfo {
                 name: "x".to_string(),
-                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                ty: MonoType::Int(64),
                 quantity: None,
                 is_mut: false,
                 has_default: false,
@@ -325,21 +325,26 @@ fn test_rewrite_struct_fields_preserves_shape_params_args() {
         )),
         Shape::Nominal,
     );
+    // f 在定义体字段上是恒等的（这正是 no-op 的前提；否则 debug 守卫会喊）。
     let out2 =
         crate::frontend::core::types::substitute::rewrite_struct_fields(&decl, &mut |t| match t {
-            MonoType::TypeRef(n) if n.bare() == "T" => MonoType::Int(64),
+            MonoType::TypeRef(n) if n.bare() == "T" => MonoType::Int(32),
             other => other.clone(),
         });
     assert_eq!(
         out2.body.params.len(),
         1,
-        "重建字段表时不得丢形参：params 丢了，S2b 的 apply_params 会静默退化成恒等"
+        "定义体臂不得丢形参：params 丢了，apply_params 会静默退化成恒等"
     );
-    assert_eq!(out2.shape, Shape::Nominal, "定义体重建臂同样保留 shape");
+    assert_eq!(out2.shape, Shape::Nominal, "定义体臂保留 shape");
     assert_eq!(
-        out2.body.fields[0].ty,
+        out2.instantiated_fields()[0].ty,
         MonoType::Int(64),
-        "重建臂仍逐字段应用 f"
+        "定义体臂是 no-op：字段不得被 f 改写（否则每次 expand 都会重造一份字段表）"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&out2.body, &decl.body),
+        "定义体臂必须复用同一份 body（Arc::ptr_eq）"
     );
 }
 
@@ -518,4 +523,70 @@ fn test_shared_body_is_not_mutated_in_place() {
         "共享体的可变访问必须分叉：就地改写会把模板的接口表一起改掉"
     );
     assert_eq!(inst.interfaces().len(), 1, "分叉后实例自己的接口表可见");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 生产实例化路径共享 `def.poly.body`（S4 装配单例的钉子）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 声明期把形参表装进**一份** body，generic_def 与 types/vars 共用它；实例化走
+// `instantiate_struct`（`Arc::clone`）⇒ 实例、def、登记槽三者同一份定义体。
+// 这条用例直接调 `instantiate_generic_type`（生产入口），断言 `Arc::ptr_eq`。
+
+#[test]
+fn test_instantiate_generic_type_shares_def_body() {
+    use crate::frontend::core::sema::environment::{GenericTypeDef, TypeEnvironment};
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+    use crate::frontend::core::types::PolyType;
+
+    // Arrange — 声明期装配：`Pair: (T: Type) -> Type = { x: T }`，body 带形参表
+    let body = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        vec![],
+    ));
+    let decl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::clone(&body),
+        Shape::Nominal,
+    );
+    let def = GenericTypeDef {
+        poly: PolyType {
+            type_binders: vec![crate::frontend::core::types::TypeVar::new(0)],
+            const_binders: Vec::new(),
+            body: MonoType::Struct(decl.clone()),
+        },
+        type_param_names: vec!["T".to_string()],
+    };
+
+    // Act — 走生产实例化入口
+    let inst = TypeEnvironment::instantiate_generic_type(&def, &[MonoType::Int(64)])
+        .expect("Pair(Int) 必须能实例化");
+
+    // Assert — 实例与 def 共用同一份定义体；字段按 args 现算
+    match &inst.ty {
+        MonoType::Struct(s) => {
+            assert!(
+                std::sync::Arc::ptr_eq(&s.body, &body),
+                "实例必须共享 def.poly.body 那一份定义体（S4 装配单例）：另造一份等于每调用一张字段表"
+            );
+            assert_eq!(s.args, vec![MonoType::Int(64)], "实参记在出现处");
+            assert_eq!(
+                s.instantiated_fields()[0].ty,
+                MonoType::Int(64),
+                "字段按 args 现算"
+            );
+        }
+        other => panic!("Pair(Int) 应实例化成 Struct，实际是 {other:?}"),
+    }
 }

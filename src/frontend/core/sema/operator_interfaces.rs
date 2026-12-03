@@ -490,12 +490,21 @@ fn bind_pattern_args(
         }
         (MonoType::Ref { inner, .. }, _) => bind_pattern_args(inner, actual, subst),
         (MonoType::Struct(s), MonoType::Struct(sa)) => {
-            for (sf, af) in s
-                .instantiated_fields()
-                .iter()
-                .zip(sa.instantiated_fields().iter())
-            {
-                bind_pattern_args(&sf.ty, &af.ty, subst);
+            // v4 r1：模板侧与 scrutinee 侧**都是实例** ⇒ 按 args 逐位绑定
+            //（模板形参通常就摆在实参位，如 `Index(Box(T), Int, T)`）；
+            // 否则退回字段结构对齐（定义体/匿名记录的形参在字段里）。
+            if s.is_instance() && sa.is_instance() {
+                for (shape_arg, actual_arg) in s.args.iter().zip(sa.args.iter()) {
+                    bind_pattern_args(shape_arg, actual_arg, subst);
+                }
+            } else {
+                for (sf, af) in s
+                    .instantiated_fields()
+                    .iter()
+                    .zip(sa.instantiated_fields().iter())
+                {
+                    bind_pattern_args(&sf.ty, &af.ty, subst);
+                }
             }
         }
         _ => {}

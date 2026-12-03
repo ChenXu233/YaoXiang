@@ -610,9 +610,35 @@ impl TypeConstraintSolver {
 
             // 结构体类型 unify
             (MonoType::Struct(s1), MonoType::Struct(s2)) => {
-                if s1.identity != s2.identity
-                    || s1.instantiated_fields().len() != s2.instantiated_fields().len()
-                {
+                if s1.identity != s2.identity {
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
+                }
+                // v4 r1：**两侧都是实例** ⇒ identity + args 逐位；
+                // 任一侧是匿名记录 / 定义体（模板）⇒ 退回 identity + 字段逐字段。
+                //
+                // **注意：unify 不比 shape**（与 `StructType::eq` 不同口径）。统一是「这个值能不能
+                // 当作那个类型用」：一 Nominal 一 Synthetic 且 identity 相同时，落到下面的字段分支
+                // 逐字段判——这正是 use_import 的命名空间记录（Synthetic 快照）能与声明体互认的原因。
+                // 而 `Eq` 是**类型身份判等**（缓存键 / 集合成员）：混合形态直接不等。两者都是有意为之，
+                // 不要为了「口径一致」把 shape 判等搬进 unify。
+                if s1.is_instance() && s2.is_instance() {
+                    if s1.args.len() != s2.args.len() {
+                        return Err({
+                            let names =
+                                crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                        });
+                    }
+                    for (arg1, arg2) in s1.args.iter().zip(s2.args.iter()) {
+                        self.unify(arg1, arg2)?;
+                    }
+                    return Ok(());
+                }
+                if s1.instantiated_fields().len() != s2.instantiated_fields().len() {
                     return Err({
                         let names =
                             crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);

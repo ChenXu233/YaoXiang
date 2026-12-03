@@ -1055,3 +1055,359 @@ fn test_witness_record_eq_distinguishes_quantity_and_hash_stays_consistent() {
     assert!(same, "同 name/fields/quantity 的记录必须相等");
     assert!(hash_same, "Eq 相等 ⇒ Hash 必须相等（B.1a 的契约不得回退）");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 泛型实例的约束判据：is_constraint 与 constraint_fields 必须同源（代入后判断）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `Pair(T) = { f: T }` 实例化成 `Pair((Int) -> Int)` 之后就是接口形态。4.9.11 的 S3 曾
+// 一度让 `is_constraint` 只看定义体（`T` 不是函数类型）⇒ 这类实例被误判成非接口，
+// 而 `constraint_fields` 却按代入后的字段返回了一条 —— 两个读数打架。
+
+#[test]
+fn test_generic_instance_is_constraint_matches_constraint_fields() {
+    use crate::frontend::core::types::identity::Nominal;
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — `Pair(T) = { f: T }`，实参是函数类型
+    let tmpl = StructType::new(
+        Nominal::flat("Pair").expect("合法裸名"),
+        Vec::new(),
+        std::sync::Arc::new(StructBody::new(
+            vec![ParamSlot::Type("T".to_string())],
+            vec![StructFieldInfo {
+                name: "f".to_string(),
+                ty: MonoType::TypeRef(Nominal::flat("T").expect("合法裸名")),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Nominal,
+    );
+    let fn_ty = MonoType::Fn {
+        params: vec![MonoType::Int(64)],
+        return_type: Box::new(MonoType::Int(64)),
+    };
+    let inst =
+        crate::frontend::core::types::mono::instantiate_struct(&tmpl, std::slice::from_ref(&fn_ty));
+    let as_mono = MonoType::Struct(inst);
+
+    // Act
+    let is_constraint = as_mono.is_constraint();
+    let fields = as_mono.constraint_fields();
+
+    // Assert ①：实例是接口形态（代入后字段是 Fn）
+    assert!(
+        is_constraint,
+        "Pair((Int) -> Int) 的字段代入后是函数类型 ⇒ is_constraint 必须为真"
+    );
+    // Assert ②：两个读数一致（同一来源：instantiated_fields）
+    assert_eq!(
+        fields.len(),
+        1,
+        "constraint_fields 必须按代入后的字段给出要求项：与 is_constraint 同源"
+    );
+    assert_eq!(fields[0].0, "f", "要求项的名字来自字段表");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 两份遍历契约：结构体实参进结构遍历，但**不进名义冲突集**（诊断面）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `render_type_names` 用名义遍历收集「同一条诊断里同名不同身份」的集合：集合成员
+// 只应取决于**渲染到的身份**。构造上必须用**同裸名、不同身份**的两个类型——
+// `top = b.B` 与 `outer = a.A(c.B)`（c ≠ b）：
+// - 名义遍历**不**进结构体实参 ⇒ 集合 = {b.B, a.A}，裸名 `B` 只出现一次 ⇒ `top` 渲染裸名 `B`；
+// - 若退回经 `type_children` 遍历实参 ⇒ 集合 = {b.B, a.A, c.B}，`B` 对应两个身份 ⇒
+//   `top` 被限定成 `b.B`（`rendered[0]` 变 `"b.B"`，本用例断言随即变红）。
+// 也就是说这条断言对「遍历 args / 不遍历」两种实现给出不同结果，是真判据而不是同义反复。
+
+#[test]
+fn test_render_type_names_conflict_set_ignores_struct_args() {
+    use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
+
+    // Arrange — 同裸名 B 的两个**不同身份**：b.B（顶层）与 c.B（藏在 a.A 的实参里）
+    let empty = || {
+        std::sync::Arc::new(StructBody::new(
+            Vec::new(),
+            Vec::new(),
+            HashMap::new(),
+            Vec::new(),
+        ))
+    };
+    let b_in_b = StructType::new(
+        Nominal::item("b", "B").expect("合法模块名"),
+        Vec::new(),
+        empty(),
+        Shape::Nominal,
+    );
+    let b_in_c = StructType::new(
+        Nominal::item("c", "B").expect("合法模块名"),
+        Vec::new(),
+        empty(),
+        Shape::Nominal,
+    );
+    let outer_a = StructType::new(
+        Nominal::item("a", "A").expect("合法模块名"),
+        vec![MonoType::Struct(b_in_c)],
+        empty(),
+        Shape::Nominal,
+    );
+    let top = MonoType::Struct(b_in_b);
+    let outer = MonoType::Struct(outer_a);
+
+    // Act
+    let rendered = crate::frontend::core::types::mono::render_type_names(&[&top, &outer]);
+
+    // Assert ①：顶层 `B` 仍裸名 —— 实参里的 c.B 不得计入冲突集
+    assert_eq!(
+        rendered[0], "B",
+        "名义遍历不得走进结构体实参：c.B 与 b.B 同名不同身份，一并收集会把顶层逼成 b.B"
+    );
+    // Assert ②：外层仍按自己的身份渲染
+    assert_eq!(rendered[1], "A", "外层身份渲染不受影响");
+    // Assert ③：结构遍历仍进 args（两份契约的差别就在这一条）
+    assert_eq!(
+        outer.type_children().len(),
+        1,
+        "结构遍历必须保留结构体实参：这份契约给 clone_deep / 哈希面用"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：shape 不等的结构体**永不相等**（混合形态直接不等）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 同 identity、同字段，一个 `Nominal`（有定义体）一个 `Synthetic`（就地合成的字段集快照）
+// ——它们不是同一种东西：前者身份指向注册表，后者是一份快照。判等必须先把 shape 比掉。
+
+#[test]
+fn test_struct_eq_nominal_and_synthetic_are_never_equal() {
+    use crate::frontend::core::types::mono::{Shape, StructBody, StructFieldInfo, StructType};
+
+    // Arrange — 同 identity、同字段，仅 shape 不同
+    let body = || {
+        std::sync::Arc::new(StructBody::new(
+            Vec::new(),
+            vec![StructFieldInfo {
+                name: "v".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            HashMap::new(),
+            Vec::new(),
+        ))
+    };
+    let nominal = StructType::new(
+        Nominal::flat("S").expect("合法裸名"),
+        Vec::new(),
+        body(),
+        Shape::Nominal,
+    );
+    let synthetic = StructType::new(
+        Nominal::flat("S").expect("合法裸名"),
+        Vec::new(),
+        body(),
+        Shape::Synthetic,
+    );
+
+    // Act + Assert — 混合形态必须不等（去 shape 判等时本断言变红）
+    assert_ne!(
+        nominal, synthetic,
+        "Nominal 与 Synthetic 是同 identity 的两种东西：判等必须先比 shape"
+    );
+    // 同形态同字段 ⇒ 相等（正控：shape 判等没有把同形态一并打掉）
+    let nominal2 = StructType::new(
+        Nominal::flat("S").expect("合法裸名"),
+        Vec::new(),
+        body(),
+        Shape::Nominal,
+    );
+    assert_eq!(nominal, nominal2, "同 shape、同 identity、同实参必须相等");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：幽灵实参参与名义相等（`Nominal` 分支比 args，不比字段表）
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `Phantom(T) = { x: Int }` 的形参不出现于任何字段。旧口径（identity + 字段表）下
+// `Phantom(Int)` 与 `Phantom(String)` 相等；新口径比 args ⇒ 不等。
+
+#[test]
+fn test_struct_eq_nominal_compares_args_not_fields() {
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — 同一份定义体（形参未用于字段），两次不同实参的出现
+    let body = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::Int(64),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let mk = |arg: MonoType| {
+        StructType::new(
+            Nominal::flat("Phantom").expect("合法裸名"),
+            vec![arg],
+            std::sync::Arc::clone(&body),
+            Shape::Nominal,
+        )
+    };
+    let int_inst = mk(MonoType::Int(64));
+    let string_inst = mk(MonoType::make_string());
+    let int_inst2 = mk(MonoType::Int(64));
+
+    // Act + Assert — 幽灵实参不同 ⇒ 不等（旧口径按字段比会判等）
+    assert_ne!(
+        int_inst, string_inst,
+        "Phantom(Int) 与 Phantom(String) 的实参不同就必须不等：形参未被字段使用不改变它是这次出现的一部分"
+    );
+    // 正控：同实参 ⇒ 相等
+    assert_eq!(int_inst, int_inst2, "同实参的两个出现必须相等");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：Nominal 判等**忽略字段表**（P3 的目的），且 Hash 同口径
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 同 identity、同 args、**不同 body.fields** 的两个 Nominal：字段表不再参与相等，
+// 二者必须相等、且哈希相同。这条与 `test_struct_eq_nominal_compares_args_not_fields`
+// （args 不同 ⇒ 不等）互补：一个钉「字段被忽略」，一个钉「实参被计入」。
+
+#[test]
+fn test_struct_eq_nominal_ignores_field_table() {
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — 同一 identity、同一 args，两份 body 的字段表不同（一份 x:Int，一份 y:String）
+    let field = |name: &str, ty: MonoType| StructFieldInfo {
+        name: name.to_string(),
+        ty,
+        quantity: None,
+        is_mut: false,
+        has_default: false,
+    };
+    let body_a = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![field("x", MonoType::Int(64))],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let body_b = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Type("T".to_string())],
+        vec![field("y", MonoType::make_string())],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let mk = |body: std::sync::Arc<StructBody>| {
+        StructType::new(
+            Nominal::flat("Same").expect("合法裸名"),
+            vec![MonoType::Int(64)],
+            body,
+            Shape::Nominal,
+        )
+    };
+    let a = mk(body_a);
+    let b = mk(body_b);
+
+    // Act + Assert ①：字段表不同但 Nominal 相等（字段被忽略）
+    assert_eq!(
+        a, b,
+        "Nominal 的相等只看 shape + identity + args：字段表不同不得影响判等（P3 的目的）"
+    );
+    // Assert ②：Hash 同口径（相等 ⇒ 哈希必须相等）
+    use std::hash::{Hash, Hasher};
+    let hash_of = |t: &StructType| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.hash(&mut h);
+        h.finish()
+    };
+    assert_eq!(
+        hash_of(&a),
+        hash_of(&b),
+        "Hash 必须与 Eq 同口径：字段表不参与"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4.9.11 P3：const 实参（Literal）参与 Nominal 判等与哈希
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 与「type 实参」互补：`Wrap(1)` 与 `Wrap(2)` 的实参是 `Literal(1)` / `Literal(2)`，
+// 同 identity、同 body ⇒ 旧口径判等，新口径必须不等且哈希不同。
+//
+// const 段专属 trial：把 Eq 的 Nominal 分支改成「只比 type 段、跳过 const 段」⇒ 本用例与
+// `test_assert_only_const_arg_instances_are_not_assignable` 均红；trial ①（Eq 退回 identity+字段）
+// 也会顺带让它红——两条各覆盖一个失败模式。
+
+#[test]
+fn test_struct_eq_nominal_compares_const_args() {
+    use crate::frontend::core::types::mono::{
+        ParamSlot, Shape, StructBody, StructFieldInfo, StructType,
+    };
+
+    // Arrange — const 形参未被字段使用（幽灵 const 实参）
+    let body = std::sync::Arc::new(StructBody::new(
+        vec![ParamSlot::Const("N".to_string())],
+        vec![StructFieldInfo {
+            name: "x".to_string(),
+            ty: MonoType::Int(64),
+            quantity: None,
+            is_mut: false,
+            has_default: false,
+        }],
+        HashMap::new(),
+        Vec::new(),
+    ));
+    let literal = |v: i128| MonoType::Literal {
+        name: "Int".to_string(),
+        base_type: Box::new(MonoType::Int(64)),
+        value: crate::frontend::core::types::ConstValue::Int(v),
+    };
+    let mk = |v: i128| {
+        StructType::new(
+            Nominal::flat("Wrap").expect("合法裸名"),
+            vec![literal(v)],
+            std::sync::Arc::clone(&body),
+            Shape::Nominal,
+        )
+    };
+    let one = mk(1);
+    let two = mk(2);
+    let one_again = mk(1);
+
+    // Act + Assert ①：const 实参不同 ⇒ 不等
+    assert_ne!(
+        one, two,
+        "Wrap(1) 与 Wrap(2) 的 const 实参不同就必须不等（形参未被字段使用也不例外）"
+    );
+    // Assert ②：同 const 实参 ⇒ 相等（正控）
+    assert_eq!(one, one_again, "同 const 实参的两个出现必须相等");
+    // Assert ③：哈希同样区分 const 实参
+    use std::hash::{Hash, Hasher};
+    let hash_of = |t: &StructType| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.hash(&mut h);
+        h.finish()
+    };
+    assert_ne!(
+        hash_of(&one),
+        hash_of(&two),
+        "Hash 必须像 Eq 一样区分 const 实参"
+    );
+}

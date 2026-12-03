@@ -870,42 +870,16 @@ impl TypeEnvironment {
         // 第 4 步 ctor-head 重绑已下沉到 `apply_params`）；其余形态（如和类型的 Generic 模板）
         // 仍走按名替换——它们没有字段表可代入。
         let body = match &def.poly.body {
-            crate::frontend::core::types::MonoType::Struct(s) => {
-                use crate::frontend::core::types::mono::{ParamSlot, StructBody, StructType};
-                // 形参表的权威来源是 `GenericTypeDef`：type 段 = type_param_names，
-                // const 段 = const_binders，与实参同序（段界由它决定）。声明路径暂时还
-                // 不带形参表（在注册点重建 body 会覆盖 proof-fn 的合法覆盖窗口，留给 S4
-                // 与装配顺序同笔），故在这里按需装一次。
-                let params: Vec<ParamSlot> = def
-                    .type_param_names
-                    .iter()
-                    .cloned()
-                    .map(ParamSlot::Type)
-                    .chain(
-                        def.poly
-                            .const_binders
-                            .iter()
-                            .map(|b| ParamSlot::Const(b.name.clone())),
-                    )
-                    .collect();
-                // `params` 由 `def.type_param_names ++ def.poly.const_binders` 单一权威构造；
-                // 段序/个数由该构造与函数入口的 `args.len()` 校验决定，函数内没有可失败的不变量
-                // ——因此这里不设断言（曾有的「逐段核对」也是恒真，删掉省得误以为是守卫）。
-                let with_params = StructType::new(
-                    s.identity.clone(),
-                    s.args.clone(),
-                    std::sync::Arc::new(StructBody::new(
-                        params,
-                        s.instantiated_fields().clone(),
-                        s.methods().clone(),
-                        s.interfaces().clone(),
-                    )),
-                    s.shape,
-                );
+            crate::frontend::core::types::MonoType::Struct(s) if !s.body.params.is_empty() => {
+                // 声明期已装配形参表（S4 装配单例）⇒ 直接按 args 实例化：
+                // `instantiate_struct` 用 `Arc::clone(&s.body)`，所以实例与 `def.poly.body`
+                // **共用同一份定义体**（`Arc::ptr_eq` 可核）——不再每调用造一份字段表。
                 crate::frontend::core::types::MonoType::Struct(
-                    crate::frontend::core::types::mono::instantiate_struct(&with_params, args),
+                    crate::frontend::core::types::mono::instantiate_struct(s, args),
                 )
             }
+            // 未装配形参表的 Struct（如运算符接口骨架里预置的模板）没有字段表可代入，
+            // 沿用按名替换，避免退化成「不代入」。
             other => Self::replace_type_params(other, &def.type_param_names, type_args),
         };
 

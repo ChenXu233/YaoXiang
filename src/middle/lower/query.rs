@@ -480,9 +480,9 @@ impl AstToIrGenerator {
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
-                // 形参绑定的**声明类型**优先（#609）：sema 的 `local_var_types` 按
-                // 名字键控、跨函数合并，同名参数会串型；声明类型随绑定走，是当前帧
-                // 的同一份事实。绑定未登记标量事实时回落到 sema。
+                // 形参绑定的**标量声明类型**优先（#609）：sema 的 `local_var_types` 按
+                // 名字键控、跨函数合并，同名标量参数会串型；声明类型随绑定走，是
+                // 当前帧的同一份事实。绑定未登记标量事实时回落到 sema。
                 if let Some(ty) = self.symbol_declared_type(name) {
                     return Some(ty);
                 }
@@ -1453,9 +1453,7 @@ impl AstToIrGenerator {
     ) -> Option<String> {
         match ty {
             MonoType::TypeRef(n) => self.interface_from_name(n.bare()),
-            MonoType::Struct(s)
-                if !s.identity.bare().is_empty() && Self::is_constraint_struct(s) =>
-            {
+            MonoType::Struct(s) if !s.identity.bare().is_empty() && s.is_constraint() => {
                 self.interface_from_name(s.identity.bare())
             }
             _ => None,
@@ -1469,17 +1467,9 @@ impl AstToIrGenerator {
     ) -> Option<String> {
         let body = self.type_result.as_ref()?.bindings.get(name)?.body.clone();
         match body {
-            MonoType::Struct(s) if Self::is_constraint_struct(&s) => Some(name.to_string()),
+            MonoType::Struct(s) if s.is_constraint() => Some(name.to_string()),
             _ => None,
         }
-    }
-
-    /// mono.rs `MonoType::is_constraint` 的 Struct 臂本地镜像（该方法在
-    /// MonoType 上，这里只有 &StructType）
-    fn is_constraint_struct(s: &crate::frontend::core::types::mono::StructType) -> bool {
-        s.instantiated_fields()
-            .iter()
-            .all(|f| matches!(f.ty, MonoType::Fn { .. }))
     }
 
     /// span → 接口名查表
