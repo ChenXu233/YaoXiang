@@ -92,6 +92,7 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       `test_native_curry_env_copy_keeps_environment_alive`、
       `test_native_curry_env_passed_as_argument_is_not_freed_by_callee`、
       `test_native_curry_env_local_slot_is_leaked_not_released`、
+      `test_native_closure_phi_edge_retain_is_released_exactly_once`、
       `test_native_rc_trace_is_silent_without_env_var`；后端单元判据
       `test_native_drop_of_argument_operand_is_rejected`、
       `test_native_drop_of_constant_operand_is_rejected`、
@@ -687,7 +688,13 @@ python scripts/dev/testsuite.py plan
   - **R1 创建即持有**：`MakeClosure` 分配 env（refcount = 1），写入 dst 是收养，不再 retain。
   - **R2 拷贝即 retain**：`Move`/`Load`/`Store` 把带对象头的值写进新位置前 retain；参数
     绑定（`Local` 目标、`Arg` 来源）是借用，不增加持有者；`Phi` incoming 在边登记时
-    retain。读操作数本身不 retain。S3.2 起 `String` 走同一套记账，并补上两个此前没有
+    retain，插入点在前驱块的**终结指令之前**（基本块不允许终结指令之后再出现指令，
+    否则模块 `verify` 失败）。Closure 型 Phi 在真实 Driver 没有生产者（闭包值要么落
+    局部槽、要么作为实参/返回值转移），边 retain 的顺序与计数由合成 IR 判据
+    `test_native_closure_phi_edge_retain_is_released_exactly_once` 钉住：两条 incoming
+    各走一次边，alloc = free = 2、live = 0；删掉边 retain 会让源定义的 `Drop` 变成
+    重复释放，retain 落到终结指令之后则整个模块非法。读操作数本身不 retain。S3.2 起
+    `String` 走同一套记账，并补上两个此前没有
     的持有者：`LoadUpvalue` 读出的字符串（新值持有者）与 `MakeClosure` 的字符串环境
     字段（环境对象持有者）——不补这两处，源值的 `Drop(Value)` 会让环境字段悬空。
   - **R3 返回即转移**：callee 的 `Ret` 把引用交给 caller，`Call`/`CallDyn` 的 dst 收养。

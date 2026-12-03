@@ -1845,8 +1845,17 @@ impl<'ctx> Emitter<'ctx> {
         let predecessor_label = blocks[from_ordinal].label;
         // 调用点已经发射完本块的终结指令；Phi incoming 的 retain 是前驱出口的
         // 最后一次拷贝，必须排在终结指令**之前**——块内出现「终结指令之后的
-        // 指令」是无效 IR（LLVM verifier 会拒绝整个模块）。
-        let terminator = from.get_terminator();
+        // 指令」是无效 IR（LLVM verifier 会拒绝整个模块）。这里一次性把插入点
+        // 移到终结指令之前：边物化发射的每条指令（当前只有 retain）都落在它前面，
+        // 不依赖调用点先发终结指令这一实现顺序。
+        let terminator = from.get_terminator().ok_or_else(|| {
+            anyhow!(
+                "basic block {} reached Phi edge materialization without a terminator; \
+                 an edge retain emitted after the terminator would be invalid IR",
+                predecessor_label
+            )
+        })?;
+        self.builder.position_before(&terminator);
         for successor_label in &blocks[from_ordinal].successors {
             let Some(&to_ordinal) = label_to_ordinal.get(successor_label) else {
                 bail!("phi edge target block label {successor_label} does not exist")
@@ -1895,9 +1904,7 @@ impl<'ctx> Emitter<'ctx> {
                     })?,
                 };
                 if retain_incoming {
-                    if let Some(terminator) = terminator {
-                        self.builder.position_before(&terminator);
-                    }
+                    // 插入点已在块首移到终结指令之前（见函数头注释）。
                     self.retain_owned_value(Value {
                         ty: phi_slot.ty,
                         repr: Some(repr),

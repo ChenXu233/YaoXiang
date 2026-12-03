@@ -3493,6 +3493,206 @@ mod enabled {
         }
     }
 
+    /// 合成 IR：Closure 型 Phi 的边拷贝（R2）与边 retain 的发射位置。
+    ///
+    /// 性质：`Phi` 的 incoming 是前驱出口的一次**拷贝**，带对象头的值必须在边上取走
+    /// 一个引用；这条 retain 属于前驱块，必须排在**终结指令之前**——LLVM 不允许基本块
+    /// 在终结指令之后再出现指令，排在之后会让整个模块 `verify` 失败。合并值与源定义
+    /// 是两个独立的持有者，各 `Drop` 一次后计数归零。
+    ///
+    /// 为什么必须成立：与实现选择无关——基本块形态与「每个持有者恰好 release 一次」
+    /// 都由 `Phi` 的边语义直接推出。两个变异各自破坏其中一条：retain 落到终结指令
+    /// 之后 → 模块非法；删掉边 retain → 合并值的 `Drop` 释放了源定义仍持有的引用，
+    /// 源定义的 `Drop` 变成重复释放（trace 通道报错退出）。
+    ///
+    /// 为什么这是最便宜的观察点：真实 Driver 不生产 Closure 型 Phi（闭包值要么落
+    /// 局部槽、要么作为实参/返回值转移），这条路径只能由合成 IR 制造；合成 IR 直接
+    /// 驱动 `compile_ir_to_executable`，把判据钉在 L4 的发射顺序与运行时记账上。
+    fn closure_phi_module() -> ModuleIR {
+        let closure_type = || yaoxiang::frontend::core::sema::MonoType::Fn {
+            params: vec![],
+            return_type: Box::new(yaoxiang::frontend::core::sema::MonoType::Int(64)),
+        };
+        let layer = FunctionIR {
+            name: "phi_layer".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Int(64),
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::LoadUpvalue {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            upvalue_idx: 0,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(yaoxiang::middle::ir::ir::ValueId(0))),
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![LocalSlot::temp(
+                    yaoxiang::frontend::core::sema::MonoType::Int(64),
+                )],
+                values: vec![yaoxiang::middle::ir::ir::ValueInfo {
+                    ty: yaoxiang::frontend::core::sema::MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                }],
+                value_slots: vec![],
+            },
+        };
+        // 块布局：0 建闭包后按条件分两条边，1/2 只落边，3 汇合并释放。
+        // `Jmp`/`JmpIfNot` 的 target 是展平指令下标：块 2 的首条指令是第 3 条，
+        // 块 3 的首条指令是第 4 条。
+        let function = FunctionIR {
+            name: "phi_closure".to_string(),
+            def: None,
+            params: vec![yaoxiang::frontend::core::sema::MonoType::Bool],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![
+                    BasicBlock {
+                        label: 0,
+                        instructions: vec![
+                            Instruction::MakeClosure {
+                                dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                                func: "phi_layer".to_string(),
+                                def: None,
+                                env: vec![Operand::Const(ConstValue::Int(7))],
+                                span: Span::dummy(),
+                            },
+                            Instruction::JmpIfNot {
+                                cond: Operand::Arg(0),
+                                target: 3,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![1, 2],
+                    },
+                    BasicBlock {
+                        label: 1,
+                        instructions: vec![Instruction::Jmp {
+                            target: 4,
+                            span: Span::dummy(),
+                        }],
+                        successors: vec![3],
+                    },
+                    BasicBlock {
+                        label: 2,
+                        instructions: vec![Instruction::Jmp {
+                            target: 4,
+                            span: Span::dummy(),
+                        }],
+                        successors: vec![3],
+                    },
+                    BasicBlock {
+                        label: 3,
+                        instructions: vec![
+                            Instruction::Phi {
+                                dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                                incoming: vec![
+                                    (1, Operand::Value(yaoxiang::middle::ir::ir::ValueId(0))),
+                                    (2, Operand::Value(yaoxiang::middle::ir::ir::ValueId(0))),
+                                ],
+                                span: Span::dummy(),
+                            },
+                            Instruction::Drop {
+                                src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                                span: Span::dummy(),
+                            },
+                            Instruction::Drop {
+                                src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                                span: Span::dummy(),
+                            },
+                            Instruction::Ret {
+                                value: None,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![],
+                    },
+                ],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: closure_type(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: closure_type(),
+                        debug_name: None,
+                        defining_block: 3,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.functions.push(function);
+        module.functions.push(layer);
+        // 两条 incoming 各走一次：一次走块 1 的边，一次走块 2 的边。
+        for arm in [true, false] {
+            module.init.push(Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("phi_closure".to_string())),
+                args: vec![Operand::Const(ConstValue::Bool(arm))],
+                def: None,
+                span: Span::dummy(),
+            });
+        }
+        module
+    }
+
+    #[test]
+    fn test_native_closure_phi_edge_retain_is_released_exactly_once() {
+        // Arrange：每次调用分配一个环境；边 retain 让合并值持有第二份引用，
+        // 合并值与源定义各 Drop 一次，两次调用合计 alloc = free = 2、live = 0。
+        let module = closure_phi_module();
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "closure_phi", optimize);
+            let output = run_native_with_rc_trace(&executable);
+
+            // Assert
+            let stage = if optimize { "O2" } else { "O0" };
+            assert!(
+                output.status.success(),
+                "closure Phi fixture must run ({stage}); a missing edge retain turns the \
+                 source definition's Drop into a double release: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                trace.alloc, 2,
+                "each call allocates exactly one closure environment ({stage}): \
+                 alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.free, 2,
+                "the edge copy and the source definition release the environment exactly \
+                 once each ({stage}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "no closure environment may stay live after the program ends ({stage}): \
+                 alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+        }
+    }
+
     #[test]
     fn test_native_curry_env_local_slot_is_leaked_not_released() {
         // Arrange：局部槽绑定是 D3 明确不纳入的形态（`Drop(Local)` 保持 no-op）。

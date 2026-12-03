@@ -2850,6 +2850,7 @@ test_native_curry_env_matches_vm	tests/integration/native_aot.rs	helperx15	证�
 test_native_curry_env_is_freed_when_closure_dies	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_passed_as_argument_is_not_freed_by_callee	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_copy_keeps_environment_alive	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_phi_edge_retain_is_released_exactly_once	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_local_slot_is_leaked_not_released	tests/integration/native_aot.rs	assert_eqx1 assertx2 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_rc_trace_is_silent_without_env_var	tests/integration/native_aot.rs	assertx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_function_env_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
