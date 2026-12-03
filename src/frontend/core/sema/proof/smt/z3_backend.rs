@@ -85,6 +85,32 @@ impl std::fmt::Display for Z3Error {
     }
 }
 
+/// Z3 错误处理器——替换**默认**实现。
+///
+/// 默认实现在出错时 `printf` 后 `exit(1)`：一条 ill-sorted 命令就能杀死整个
+/// 编译器进程（WBS 3.19 的进程级崩溃面）。装上本 sink 后，出错的 API 调用按
+/// Z3 约定返回 0/null 并把错误码留在 context 里，[`Z3Backend::execute`] 在每个
+/// 关键调用后检查 `Z3_get_error_code` 并降级为 `SMTResult::Unknown`。
+///
+/// 刻意不打印：编译器的 stdout/stderr 有稳定的诊断格式，Z3 的裸报文不是诊断；
+/// 错误码随 Unknown 的 reason 走既有保守路径（E2031 / NotProved）。
+extern "C" fn z3_error_sink(
+    _ctx: super::z3_ffi::Z3_context,
+    _code: i32,
+) {
+}
+
+/// Z3 拒绝调用的失败说明（进 `SMTResult::Unknown` 的 reason）。
+///
+/// `code == Z3_OK` 表示「调用返回了空句柄但没给错误码」——同样按未知降级。
+fn z3_failure(code: i32) -> String {
+    if code == super::z3_ffi::Z3_OK {
+        "Z3 返回空句柄且未给错误码：命令无法构造，按未知降级".to_string()
+    } else {
+        format!("Z3 内部错误（error code {code}）：求解器拒绝该命令序列（排序或参数不合法），按未知降级")
+    }
+}
+
 impl Z3Backend {
     /// 创建 Z3 实例。整个编译过程只调用一次。
     pub fn new() -> Result<Self, Z3Error> {
@@ -96,6 +122,10 @@ impl Z3Backend {
             if ctx.is_null() {
                 return Err(Z3Error::InitFailed("Z3_mk_context returned null".into()));
             }
+
+            // WBS 3.19：默认错误处理器在出错时 printf + exit(1)——整台编译器
+            // 随一条 ill-sorted 命令终止。换成 sink 后错误变成可检查的 error code。
+            super::z3_ffi::Z3_set_error_handler(ctx, Some(z3_error_sink));
 
             Ok(Z3Backend {
                 ctx,
@@ -140,61 +170,11 @@ impl Z3Backend {
                 );
             }
 
-            // 遍历命令
-            for cmd in commands {
-                match cmd {
-                    SMTCommand::DeclareConst(_name, _sort) => {
-                        // 常量在后续 assert 中引用时自然声明
-                    }
-                    SMTCommand::Assert(expr) => {
-                        let z3_expr = expr_to_z3(self.ctx, expr);
-                        super::z3_ffi::Z3_solver_assert(self.ctx, solver, z3_expr);
-                    }
-                    SMTCommand::CheckSat | SMTCommand::GetModel => {
-                        // 在循环结束后统一处理
-                    }
-                }
-            }
-
-            // 执行 check-sat
-            let z3_result = super::z3_ffi::Z3_solver_check(self.ctx, solver);
-
-            let smt_result = match z3_result {
-                super::z3_ffi::Z3_L_FALSE => {
-                    // unsat → 目标在假设下成立
-                    SMTResult::Unsat
-                }
-                super::z3_ffi::Z3_L_TRUE => {
-                    // sat → 存在反例，解析 model
-                    let model = super::z3_ffi::Z3_solver_get_model(self.ctx, solver);
-                    let assignments = if !model.is_null() {
-                        super::z3_ffi::Z3_model_inc_ref(self.ctx, model);
-                        let assignments = parse_model(self.ctx, model);
-                        super::z3_ffi::Z3_model_dec_ref(self.ctx, model);
-                        assignments
-                    } else {
-                        vec![]
-                    };
-                    SMTResult::Sat {
-                        model: SMTModel { assignments },
-                    }
-                }
-                super::z3_ffi::Z3_L_UNDEF => {
-                    let reason = super::z3_ffi::Z3_solver_get_reason_unknown(self.ctx, solver);
-                    let reason_str = if !reason.is_null() {
-                        c_str_to_string(reason)
-                    } else {
-                        "timeout or incomplete theory".into()
-                    };
-                    SMTResult::Unknown { reason: reason_str }
-                }
-                _ => SMTResult::Unknown {
-                    reason: "unexpected Z3 result code".into(),
-                },
-            };
-
+            let outcome = self.execute(solver, commands);
             super::z3_ffi::Z3_solver_dec_ref(self.ctx, solver);
-            smt_result
+            // 任何 Z3 拒绝都按**未知**降级（Solver 契约：未知一律保守方向），
+            // 绝不让错误冒泡成进程终止（WBS 3.19）
+            outcome.unwrap_or_else(|failure| SMTResult::Unknown { reason: failure })
         };
 
         // 写入缓存（触顶整体清空，见 CACHE_CAP）——仅确定性结果可入
@@ -206,6 +186,106 @@ impl Z3Backend {
             cache.insert(cache_key, result.clone());
         }
         result
+    }
+
+    /// 在给定 solver 上执行命令序列。
+    ///
+    /// `Err(失败说明)` = 某次 Z3 调用被拒绝（排序/参数不合法等），调用方据此
+    /// 降级为 `SMTResult::Unknown`。这是 WBS 3.19 的硬屏障：Z3 默认错误处理器
+    /// 会 `exit(1)`，装了 sink 之后错误才成为可检查的 error code。
+    ///
+    /// 每个关键调用后都查 `Z3_get_error_code`（该 API 读后复位）：一旦非
+    /// `Z3_OK` 立即停止——不把空句柄继续喂给下一个 Z3 调用。
+    ///
+    /// # Safety
+    /// 只由 `solve` 在 `unsafe` 块内调用；Z3 context 由外层 `Mutex` 串行化。
+    unsafe fn execute(
+        &self,
+        solver: super::z3_ffi::Z3_solver,
+        commands: &[SMTCommand],
+    ) -> Result<SMTResult, String> {
+        let ctx = self.ctx;
+
+        // 1. 声明常量：排序来自 `DeclareConst`（不再空实现）。同一张表随后交给
+        //    `expr_to_z3`，Bool 变量才不会退化成 Int 常量。
+        let mut sorts: HashMap<String, SMTSort> = HashMap::new();
+        for cmd in commands {
+            if let SMTCommand::DeclareConst(name, sort) = cmd {
+                sorts.insert(name.clone(), sort.clone());
+            }
+        }
+        for (name, sort) in &sorts {
+            let sym = super::z3_ffi::Z3_mk_string_symbol(
+                ctx,
+                CString::new(name.as_str()).unwrap().as_ptr(),
+            );
+            let ast = super::z3_ffi::Z3_mk_const(ctx, sym, sort_to_z3(ctx, sort));
+            let code = super::z3_ffi::Z3_get_error_code(ctx);
+            if code != super::z3_ffi::Z3_OK {
+                return Err(z3_failure(code));
+            }
+            if ast.is_null() {
+                return Err(z3_failure(super::z3_ffi::Z3_OK));
+            }
+        }
+
+        // 2. 断言（假设 + 目标取反）
+        for cmd in commands {
+            let SMTCommand::Assert(expr) = cmd else {
+                continue;
+            };
+            let z3_expr = expr_to_z3(ctx, expr, &sorts);
+            let code = super::z3_ffi::Z3_get_error_code(ctx);
+            if code != super::z3_ffi::Z3_OK {
+                return Err(z3_failure(code));
+            }
+            if z3_expr.is_null() {
+                return Err(z3_failure(super::z3_ffi::Z3_OK));
+            }
+            super::z3_ffi::Z3_solver_assert(ctx, solver, z3_expr);
+            let code = super::z3_ffi::Z3_get_error_code(ctx);
+            if code != super::z3_ffi::Z3_OK {
+                return Err(z3_failure(code));
+            }
+        }
+
+        // 3. check-sat
+        let z3_result = super::z3_ffi::Z3_solver_check(ctx, solver);
+        let code = super::z3_ffi::Z3_get_error_code(ctx);
+        if code != super::z3_ffi::Z3_OK {
+            return Err(z3_failure(code));
+        }
+
+        Ok(match z3_result {
+            super::z3_ffi::Z3_L_FALSE => SMTResult::Unsat,
+            super::z3_ffi::Z3_L_TRUE => {
+                // sat → 存在反例，解析 model
+                let model = super::z3_ffi::Z3_solver_get_model(ctx, solver);
+                let assignments = if !model.is_null() {
+                    super::z3_ffi::Z3_model_inc_ref(ctx, model);
+                    let assignments = parse_model(ctx, model);
+                    super::z3_ffi::Z3_model_dec_ref(ctx, model);
+                    assignments
+                } else {
+                    vec![]
+                };
+                SMTResult::Sat {
+                    model: SMTModel { assignments },
+                }
+            }
+            super::z3_ffi::Z3_L_UNDEF => {
+                let reason = super::z3_ffi::Z3_solver_get_reason_unknown(ctx, solver);
+                let reason_str = if !reason.is_null() {
+                    c_str_to_string(reason)
+                } else {
+                    "timeout or incomplete theory".into()
+                };
+                SMTResult::Unknown { reason: reason_str }
+            }
+            _ => SMTResult::Unknown {
+                reason: "unexpected Z3 result code".into(),
+            },
+        })
     }
 }
 
@@ -272,6 +352,7 @@ fn is_decimal_integer(s: &str) -> bool {
 unsafe fn expr_to_z3(
     ctx: super::z3_ffi::Z3_context,
     expr: &SMTExpr,
+    sorts: &HashMap<String, SMTSort>,
 ) -> super::z3_ffi::Z3_ast {
     match expr {
         SMTExpr::Atom(s) => {
@@ -290,18 +371,22 @@ unsafe fn expr_to_z3(
             } else if s == "false" {
                 super::z3_ffi::Z3_mk_false(ctx)
             } else {
-                // 变量引用：默认 Int 类型
+                // 变量引用：排序取自 `DeclareConst` 那张表（WBS 3.19）。
+                // 未声明者按 Int 兜底（内联查询/独立后端的既有口径）；
+                // 声明为 Bool 的变量必须建成 Bool 常量——否则 `not`/`assert`
+                // 收到 Int 实参，Z3 会拒绝该命令。
+                let sort = sorts.get(s).cloned().unwrap_or(SMTSort::Int);
                 let sym = super::z3_ffi::Z3_mk_string_symbol(
                     ctx,
                     CString::new(s.as_str()).unwrap().as_ptr(),
                 );
-                super::z3_ffi::Z3_mk_const(ctx, sym, super::z3_ffi::Z3_mk_int_sort(ctx))
+                super::z3_ffi::Z3_mk_const(ctx, sym, sort_to_z3(ctx, &sort))
             }
         }
         SMTExpr::App(op, args) => {
             // 使用 Z3 内置操作创建表达式
             let z3_args: Vec<super::z3_ffi::Z3_ast> =
-                args.iter().map(|a| expr_to_z3(ctx, a)).collect();
+                args.iter().map(|a| expr_to_z3(ctx, a, sorts)).collect();
             let int_sort = super::z3_ffi::Z3_mk_int_sort(ctx);
 
             match op.as_str() {
@@ -372,7 +457,7 @@ unsafe fn expr_to_z3(
             }
         }
         SMTExpr::Forall { vars, body } => {
-            let z3_body = expr_to_z3(ctx, body);
+            let z3_body = expr_to_z3(ctx, body, sorts);
             let bound: Vec<super::z3_ffi::Z3_app> = vars
                 .iter()
                 .map(|(name, sort)| {
@@ -396,7 +481,7 @@ unsafe fn expr_to_z3(
             )
         }
         SMTExpr::Exists { vars, body } => {
-            let z3_body = expr_to_z3(ctx, body);
+            let z3_body = expr_to_z3(ctx, body, sorts);
             let bound: Vec<super::z3_ffi::Z3_app> = vars
                 .iter()
                 .map(|(name, sort)| {

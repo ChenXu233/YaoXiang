@@ -287,3 +287,106 @@ fn test_check_predicate_neg_overflow_constraint_proved_after_smt_literal_faithfu
         "取负溢出极端形态在 SMT 字面量保真修复后应按真实整数语义判 Proved，实际: {result:?}"
     );
 }
+
+// ============ WBS 3.19：Bool 守卫与 Bool 等式不得让 Z3 杀死进程 ============
+//
+// 病史门（WBS 3.19，来源 = 4.4.2 施工期探针 + 独立复现）：精化谓词的 SMT 翻译把
+// Bool 变量建成 Int 常量（`expr_to_z3` 的 Atom 分支 + `infer_var_sorts` 的
+// NamedVar 默认 Int），Bool 字面量却建成 true/false；一旦该变量进入 `not(...)`
+// 或作为断言，Z3 的默认错误处理器打印 `Error: Sort mismatch ...` /
+// `Error: invalid argument` 后 **exit(1)**——整台编译器无诊断终止。
+// 三条判据分别钉：否定守卫、裸守卫、Bool 等式反例模型。
+
+/// WBS 3.19 判据①（`if !b` 守卫形态）：Bool 变量经 `!b` 注入假设栈后，
+/// 与 Int 约束同场判定不得终止进程。
+///
+/// 修前：b 被记成 Int、`not(b)` 触发 Z3 `Sort mismatch` → 进程 exit(1)，
+/// 测试二进制直接死掉（无任何断言机会）；修后：b 按 Bool 建常量，假设不蕴含
+/// 目标 → sat → Disproved（保守判向）。
+#[test]
+fn test_bool_guard_negated_variable_judged_without_process_abort() {
+    // Arrange — 假设 !b（b: Bool 的守卫），目标 x >= 0（无绑定、无精确匹配 → 必进 SMT）
+    let refined = refined_int(cmp_const("x", BinOp::Ge, 0));
+    let guard = ConstExpr::UnOp {
+        op: UnOp::Not,
+        expr: Box::new(ConstExpr::NamedVar("b".into())),
+    };
+    let env = TypeEnvironment::new();
+    let mut ctx = ProofContext::new(&env);
+    ctx.assumptions.inject(guard);
+
+    // Act
+    let result = check_predicate(&ctx, &refined, &HashMap::new());
+
+    // Assert — !b 与 x 无关 ⇒ 存在反例；关键是进程活着走到断言
+    assert!(
+        matches!(result, Err(ProofFailure::Disproved(_))),
+        "!b 守卫不蕴含 x >= 0，应以 Disproved 结束而非让 Z3 错误终止进程；实际: {result:?}"
+    );
+}
+
+/// WBS 3.19 判据②（裸 `if b` 守卫形态）：Bool 变量作为**整条假设**时同理。
+///
+/// 修前：`assert(b)` 收到 Int 常量 → Z3 `Error: invalid argument` → 进程 exit(1)；
+/// 修后：b 是 Bool 常量，断言良构 → 目标未被蕴含 → Disproved。
+#[test]
+fn test_bool_guard_bare_variable_judged_without_process_abort() {
+    // Arrange
+    let refined = refined_int(cmp_const("x", BinOp::Ge, 0));
+    let env = TypeEnvironment::new();
+    let mut ctx = ProofContext::new(&env);
+    ctx.assumptions.inject(ConstExpr::NamedVar("b".into()));
+
+    // Act
+    let result = check_predicate(&ctx, &refined, &HashMap::new());
+
+    // Assert
+    assert!(
+        matches!(result, Err(ProofFailure::Disproved(_))),
+        "b 守卫不蕴含 x >= 0，应以 Disproved 结束而非让 Z3 错误终止进程；实际: {result:?}"
+    );
+}
+
+/// WBS 3.19 判据③（Bool 等式形态）：`b: Bool` 与 Bool 字面量的等式必须按 Bool
+/// 判定，反例模型也是 Bool 值。
+///
+/// 修前：b 建成 Int，`(= b true)` 是混合排序等式——Z3 4.16 容忍并给出整数模型
+/// （实测 `b = 1`）：判向「碰巧」正确，但反例不是良构的 Bool 赋值，等式语义
+/// 实际未被判定。修后：b 是 Bool，模型赋值必为 `true`/`false`。
+#[test]
+fn test_bool_equality_disproof_model_is_bool_sorted() {
+    use crate::frontend::core::types::const_data::ConstValue;
+
+    // Arrange — 假设 b == true，目标 b == false（目标取反与假设可同真 ⇒ sat）
+    let eq = |right: ConstValue| ConstExpr::BinOp {
+        op: BinOp::Eq,
+        left: Box::new(ConstExpr::NamedVar("b".into())),
+        right: Box::new(ConstExpr::Lit(right)),
+    };
+    let refined = MonoType::Refined {
+        base: Box::new(MonoType::Bool),
+        constraint: eq(ConstValue::Bool(false)),
+    };
+    let env = TypeEnvironment::new();
+    let mut ctx = ProofContext::new(&env);
+    ctx.assumptions.inject(eq(ConstValue::Bool(true)));
+
+    // Act
+    let result = check_predicate(&ctx, &refined, &HashMap::new());
+
+    // Assert — 判向是 Disproved，且反例里 b 的取值是 Bool 字面量
+    match result {
+        Err(ProofFailure::Disproved(model)) => {
+            let value = model
+                .assignments
+                .iter()
+                .find(|(k, _)| k == "b")
+                .map(|(_, v)| v.as_str());
+            assert!(
+                matches!(value, Some("true") | Some("false")),
+                "Bool 变量的反例赋值必须是 true/false（混合排序模型 b = 1 非良构、等式未真判）；实际: {model:?}"
+            );
+        }
+        other => panic!("b == true 不蕴含 b == false，应判 Disproved；实际: {other:?}"),
+    }
+}

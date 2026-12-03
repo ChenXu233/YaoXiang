@@ -186,14 +186,11 @@ fn try_implication(
     constraint: &ConstExpr,
     bindings: &HashMap<String, ConstValue>,
 ) -> Option<ProofResult> {
-    // 收集约束和假设中所有变量的 SMT 排序
-    let mut var_sorts = translate::infer_var_sorts(constraint, bindings);
     let assumptions = ctx.assumptions.current();
-    for assumption in &assumptions {
-        for (k, v) in translate::infer_var_sorts(assumption, bindings) {
-            var_sorts.entry(k).or_insert(v);
-        }
-    }
+    // 排序的事实源在 translate_constraint：假设侧的变量由它按同一位置规则补全
+    // （D3：调用方不再重算一份）。WBS 3.19 的 `!b` / 裸 `b` 守卫正是死在
+    // 「调用方只给约束侧排序、假设里的 Bool 变量缺席 → 后端按 Int 建常量」。
+    let var_sorts = translate::infer_var_sorts(constraint, bindings);
 
     // 不可翻译（F10）：不送空表给求解器——与「假设不蕴含」同向升级（None）
     let commands = translate::translate_constraint(constraint, &assumptions, &var_sorts)?;

@@ -62,6 +62,9 @@ pub const Z3_L_FALSE: i32 = -1;
 pub const Z3_L_UNDEF: i32 = 0;
 pub const Z3_L_TRUE: i32 = 1;
 
+/// 无错误（z3_api.h `Z3_error_code` 的 `Z3_OK`；与 `Z3_L_*` 同以 `i32` 表示）
+pub const Z3_OK: i32 = 0;
+
 // ============ 生命周期 ============
 
 extern "C" {
@@ -74,6 +77,15 @@ extern "C" {
         param_id: Z3_string,
         param_value: Z3_string,
     );
+    /// 替换错误处理器。Z3 默认实现在出错时 `printf` 后 `exit(1)`——一个
+    /// ill-sorted 命令即可杀死宿主进程（WBS 3.19）；装 sink 后出错的 API
+    /// 按 Z3 约定返回 0/null 并记录 error code，由调用方检查降级。
+    pub fn Z3_set_error_handler(
+        c: Z3_context,
+        h: Option<extern "C" fn(Z3_context, i32)>,
+    );
+    /// 读取**并复位**最后一次 API 调用的错误码（z3_api.h 语义：读后归 `Z3_OK`）
+    pub fn Z3_get_error_code(c: Z3_context) -> i32;
 }
 
 // ============ Solver ============

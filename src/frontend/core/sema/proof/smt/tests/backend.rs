@@ -310,3 +310,33 @@ fn test_smt_negative_small_literal_comparison_regression() {
         result
     );
 }
+
+/// WBS 3.19 判据④（后端硬屏障）：**非 Bool 断言**不得杀死进程。
+///
+/// 病史：Z3 的默认错误处理器对不合法命令打印 `Error: invalid argument` 后
+/// exit(1)——Rust 侧没有任何 catch 机会，编译器与测试进程同时死亡。本锚直接
+/// 构造 `Assert(Atom(w))` 而 `w` 声明为 Int（SMT-LIB 的 assert 只接受
+/// Bool），钉住「任何 ill-sorted 命令都降级为 Unknown」这一 Solver 契约
+/// （RFC-027 §8：未知一律保守方向）。
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_ill_sorted_assert_degrades_to_unknown_not_process_exit() {
+    // Arrange — w 声明为 Int，却被当作命题断言：排序不合法的命令序列
+    let commands = vec![
+        SMTCommand::DeclareConst("w".into(), SMTSort::Int),
+        SMTCommand::Assert(SMTExpr::Atom("w".into())),
+        SMTCommand::CheckSat,
+    ];
+    let Some(solver) = default_solver() else {
+        return;
+    };
+
+    // Act — 修前此调用让 Z3 打印 Error 并 exit(1)，测试进程直接死掉
+    let result = solver.solve(&commands, 1000);
+
+    // Assert
+    assert!(
+        matches!(result, SMTResult::Unknown { .. }),
+        "非 Bool 断言必须降级为 Unknown（保守方向）而不是终止进程；实际: {result:?}"
+    );
+}
