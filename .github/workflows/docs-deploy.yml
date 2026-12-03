@@ -31,10 +31,10 @@ jobs:
     name: Build Docs
     needs: build-wasm
     runs-on: ubuntu-latest
+    # 部署已拆到 deploy-pages job：构建 job 只需读仓库，Pages 写权限与 OIDC
+    # 只在真正发起部署的那个 job 上开（最小权限面）
     permissions:
       contents: read
-      pages: write
-      id-token: write
     # ponytail: 只关 CI 的 24h 发布窗口检查；本地 pnpm-workspace.yaml 保持默认保护。
     # pnpm 11 默认 minimumReleaseAge=1440min，新包(<24h)直接拒装。
     # 必须置在 job 级：`pnpm run docs:build` 自身会触发 pnpm 依赖状态检查（再走一次
@@ -84,5 +84,48 @@ jobs:
         with:
           path: docs/src/.vitepress/dist
 
+  deploy-pages:
+    name: Deploy Pages
+    needs: build-docs
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # 不挂 environment: github-pages。该环境是启用 Pages 时自动建的，现存的部署分支策略
+    # 只允许 main，而本 workflow 也部署 dev——挂上环境后 dev 的部署会被策略拦下。
+    # 要让部署进环境（拿到站点 URL、走环境保护规则），先把 dev 加进该环境的分支策略。
+    # 这里各治一种互相独立的失败形态：
+    # ① 同一仓库同一时刻只允许一个 Pages deployment：并发推送时后到的 run 收到
+    #    HTTP 400「Deployment request failed ... due to in progress deployment」。
+    #    本组不带 ${{ github.ref }}——main 与 dev 部署到同一个站点，带 ref 等于分两条队、照撞。
+    # ② artifact 上传成功后短时间内对 deploy-pages 不可见：首次查询拿到空清单或取不到元数据。
+    #    实测 0.34 s 内即发生（run 47117051483：13:39:44.318 上传完成，13:39:44.857 查询落空），
+    #    上游 actions/deploy-pages#451 自 2026-10-07 起未修——失败后退避重试；
+    #    上游修复 actions/deploy-pages#455 发版后删除重试，只留单次 deploy。
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
       - name: Deploy to GitHub Pages
+        id: deploy-1
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait for Pages artifact visibility (retry 1)
+        if: steps.deploy-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages (retry 1)
+        id: deploy-2
+        if: steps.deploy-1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait for Pages artifact visibility (retry 2)
+        if: steps.deploy-2.outcome == 'failure'
+        run: sleep 45
+
+      - name: Deploy to GitHub Pages (retry 2)
+        id: deploy-3
+        if: steps.deploy-2.outcome == 'failure'
         uses: actions/deploy-pages@v5
