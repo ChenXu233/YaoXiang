@@ -3725,3 +3725,6 @@ mod record_model;
 mod refinement;
 mod semantic_tokens;
 mod use_import;
+
+#[cfg(test)]
+mod tests;

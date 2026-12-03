@@ -26,7 +26,7 @@
 //!
 //! 红名单条目（[`Obligation::red_list`]）是已核实的「跨阶段消费者为零」字段：
 //! 它们没有可交付点，**不进用户可见诊断流**（裁定丙），其「不静默」由三处承担：
-//! 1. **审计面**：[`DriverOutcome.obligations.findings`] 每次运行带出（含 WBS id 与证据）；
+//! 1. **审计面**：`DriverOutcome.obligations.findings` 每次运行带出（含 WBS id 与证据）；
 //! 2. **静态门禁**：`scripts/ci/check-obligations.py`（WBS 9.2）逐条对账 + **陈旧检测**
 //!    （红名单字段长出消费者即红）+ `--selftest` 反例/正例夹具（含 stale-red-list 形态）；
 //! 3. **文档注记**：02-stage-contract §2 实施修订注记逐条登记。

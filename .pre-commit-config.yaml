@@ -63,6 +63,8 @@ repos:
         always_run: false
         stages: [pre-commit]
 
+      # rustdoc 门禁（WBS 0.2.7）：intra-doc 链接不可解析或公开文档链到私有项时
+      # lib.rs / main.rs 的 crate 级 deny 让本步失败；与 CI Check 步同口径。
       - id: cargo-doc
         name: cargo doc
         entry: cargo doc --no-deps
@@ -95,12 +97,13 @@ repos:
 
       - id: test-gate-census
         name: 测试门禁普查表与当前树一致
-        # 普查表是生成物：改了测试（增删改名、断言变化）就必须同提交再生，
-        # 否则 docs/src/dev/test-gate-census.tsv 与当前树脱节而无人发现。
-        # 本页 .md 是手写摘要、脚本不写也没有门禁读它——新增测试后仍需手工对账合计。
+        # 普查表与分布页都是生成物：改了测试（增删改名、断言变化）就必须同提交再生，
+        # 否则 test-gate-census.tsv / test-gate-census.md 与当前树脱节而无人发现。
+        # 分布页的数字由脚本写模式再生，--check 逐项校验 TSV 与分布页并据此返回 1；
+        # 触发面含两份生成物本身——只改分布页的手工编辑同样会被拦下。
         entry: python scripts/dev/test-gate-census.py --check
         language: system
-        files: '^(src/.*\.rs|tests/.*\.rs|benches/.*\.rs|tools/.*\.rs|docs/src/dev/test-gate-census\.tsv)$'
+        files: '^(src/.*\.rs|tests/.*\.rs|benches/.*\.rs|tools/.*\.rs|docs/src/dev/test-gate-census\.(tsv|md))$'
         pass_filenames: false
         stages: [pre-commit]
 

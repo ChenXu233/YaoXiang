@@ -132,7 +132,7 @@ pub fn default_std_interface_dir() -> Option<std::path::PathBuf> {
 /// 1. 项目目录/.yaoxiang/vendor/std/`<name>`.yx（项目覆盖）
 /// 2. exe 相对 ../lib/yaoxiang/std/`<name>`.yx（发行包内置；便携解压、
 ///    `~/.yaoxiang/versions/<ver>/`、deb 平装三种渠道同构命中）
-/// 3. `~/.yaoxiang/std/`<name>`.yx（全局回退）
+/// 3. `~/.yaoxiang/std/<name>.yx`（全局回退）
 ///
 /// ```
 /// use yaoxiang::std::gen_interfaces::find_std_interface_file;

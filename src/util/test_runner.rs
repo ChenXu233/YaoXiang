@@ -52,7 +52,7 @@ use crate::util::test_markers::{Expectation, TestFileSpec};
 pub struct TestOptions {
     /// 显式路径（优先于配置发现，RFC-036 §5；此模式不读配置）
     pub paths: Vec<PathBuf>,
-    /// `--filter <NAME>`：文件名包含 <NAME> 才执行
+    /// `--filter <NAME>`：文件名包含 `<NAME>` 才执行
     pub filter: Option<String>,
     /// `--fail-fast`：首个失败文件后停止
     pub fail_fast: bool,

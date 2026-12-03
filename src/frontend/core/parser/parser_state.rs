@@ -174,7 +174,7 @@ impl<'a> ParserState<'a> {
 
     /// 名字定种：本遍已声明的谓词优先，其余交注入探针。
     ///
-    /// parser 只能看到**本遍已解析**的声明（[`Self::declare_predicate`]），
+    /// parser 只能看到**本遍已解析**的声明（`Self::declare_predicate`），
     /// 环境侧的谓词名由探针提供——两者都不是「类型层」本身的定义。
     pub fn kind_of(
         &self,

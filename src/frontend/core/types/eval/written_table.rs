@@ -12,13 +12,13 @@
 //! 三件事实、一处存储，**不存在第二份 String 键表**：
 //! - `entries`：身份 → 类型（同名不同模块各占一条）；
 //! - `identities`：**写名** → 身份（定义名与别名双登记；纯平坦名不登记，
-//!   [`Self::resolve_written`] 对它们返回 `Nominal::flat(写名)`）；
+//!   [`TypeTable::resolve_written`] 对它们返回 `Nominal::flat(写名)`）；
 //! - `index`：身份 → **首个**本地键（§7.1 派生索引；与 `entries` 同由
-//!   [`Self::insert`] / [`Self::extend_from`] 这一条写路径维护，平路径身份不入索引）。
+//!   [`TypeTable::insert`] / [`TypeTable::extend_from`] 这一条写路径维护，平路径身份不入索引）。
 //!
 //! 对外只有两个查询面：
-//! - [`Self::get`]（写名入口，内部经 [`Self::resolve_written`] 解析一次）；
-//! - [`Self::get_by_identity`]（身份入口，直接命中）。
+//! - [`TypeTable::get`]（写名入口，内部经 [`TypeTable::resolve_written`] 解析一次）；
+//! - [`TypeTable::get_by_identity`]（身份入口，直接命中）。
 
 use std::collections::HashMap;
 
@@ -43,7 +43,7 @@ impl TypeTable {
     /// 写名 → 身份：**薄包装**——规则本体是类型层自由函数
     /// [`resolve_written_in`]（该函数的判据与边界条件写在那里，此处不复述第二遍）；
     /// 本方法只把表内正向映射交给它，因此 sema 侧
-    /// [`TypeEnvironment::resolve_written`] 与本层都只经这一条链。
+    /// `TypeEnvironment::resolve_written` 与本层都只经这一条链。
     pub fn resolve_written(
         &self,
         written: &str,

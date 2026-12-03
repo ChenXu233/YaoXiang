@@ -379,6 +379,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/token_view_pattern.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["42"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/tree_structure.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["30"]}}
 {"expectation":"behavior","file":"tests/yaoxiang-multifile/alias-import-positional-method-args/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang-multifile/constrained-generic-cross-unit-type/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-file-method/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"check":{"diagnostics":[],"exit":0},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3005-mono-max-depth/main.yx"}
 {"check":{"diagnostics":[["E3020","",0],["W1001","tests/yaoxiang-multifile/e3020-missing-main-binding/main.yx",11]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3020-missing-main-binding/main.yx"}

@@ -81,6 +81,7 @@ test_capture_stack_empty_after_normal_return	src/backends/interpreter/executor/t
 test_countdown_recursion_at_limit_reports_e6004_with_real_limit	src/backends/interpreter/executor/tests/stack_guard.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_standard_task_error_keeps_division_by_zero_code	src/backends/interpreter/executor/tests/task_error_fidelity.rs	matchesx1 assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_standard_task_error_keeps_stack_overflow_limit	src/backends/interpreter/executor/tests/task_error_fidelity.rs	matchesx1 assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_standard_task_inherits_parent_stack_limit	src/backends/interpreter/executor/tests/task_error_fidelity.rs	matchesx1 assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_run_bytecode_file_roundtrip	src/backends/interpreter/tests/bytecode_load.rs	expectx5	均不通过	体内无任何断言（含委托断言助手、match+panic 形态）、也无 should_panic——证明门机器可判	退役候选
 test_run_bytecode_file_roundtrip_with_method_vtable	src/backends/interpreter/tests/bytecode_load.rs	expectx2 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_run_bytecode_file_invalid_magic	src/backends/interpreter/tests/bytecode_load.rs	assertx1 expectx3	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
@@ -647,6 +648,7 @@ test_adjacent_statements_with_semicolon_parse	src/frontend/core/parser/tests/syn
 test_lambda_bare_and_paren_forms_parse	src/frontend/core/parser/tests/syntax_surface.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_parser_module_declarations_resolve_to_existing_files	src/frontend/core/parser/tests/wiring.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_parser_module_tree_has_no_orphan_rust_files	src/frontend/core/parser/tests/wiring.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_semantic_tokens_declared_table_is_shared_across_branches	src/frontend/core/sema/checker/tests/semantic_tokens.rs	assert_eqx1 assertx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_type_identity_index_and_entry_share_one_write_path	src/frontend/core/sema/environment.rs	assert_eqx1 assertx1 is_somex1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_type_identity_index_first_registration_wins	src/frontend/core/sema/environment.rs	assert_eqx2 assertx1 is_somex2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_type_identity_forward_map_registers_alias_and_definition_keys	src/frontend/core/sema/environment.rs	assert_eqx3 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判

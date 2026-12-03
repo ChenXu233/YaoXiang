@@ -6,6 +6,8 @@
 //! - 修复前：`execute_scheduled_task_from_data` 先 `format!("{e}")` 成字符串，
 //!   接收方统一 `ExecutorError::runtime(...)` ⇒ 一律落 E6007（码丢失）。
 //! - 错误码定义见 `src/util/diagnostic/codes/e6xxx.rs`。
+//! - WBS 3.12：任务解释器继承父 `ExecutorConfig`——任务内 E6004 的 `limit` 等于宿主
+//!   配置的 `max_stack_depth`（修复前恒为默认 1024，宿主自定义值被静默忽略）。
 
 use crate::backends::common::RuntimeValue;
 use crate::backends::interpreter::executor::Interpreter;
@@ -164,7 +166,7 @@ fn test_standard_task_error_keeps_division_by_zero_code() {
 
 #[test]
 fn test_standard_task_error_keeps_stack_overflow_limit() {
-    // Arrange — 任务内的解释器按默认上限 1024 建（`Interpreter::for_task`）；
+    // Arrange — 父配置为默认上限 1024，任务解释器继承之（WBS 3.12）；
     // 入口递归 2000 层 ⇒ 在任务内触发 E6004（Embedded 蹦床，不耗原生栈）。
     let mut interp = standard_interpreter(1024);
     let image = std::sync::Arc::get_mut(&mut interp.image).expect("image 独占");
@@ -182,5 +184,32 @@ fn test_standard_task_error_keeps_stack_overflow_limit() {
     assert!(
         matches!(&err, ExecutorError::StackOverflow { limit: 1024, .. }),
         "任务内栈超限必须保真为 StackOverflow{{limit: 1024}}，实际 {err:?}"
+    );
+}
+
+/// WBS 3.12：宿主自定义 `max_stack_depth` 必须传播到任务解释器。
+///
+/// 修复前任务解释器恒按 `ExecutorConfig::default()`（1024）建，父配置 64 被静默
+/// 忽略；修复后任务内超限报 `E6004 limit=64`。默认配置的回归由上方
+/// `test_standard_task_error_keeps_stack_overflow_limit`（父 1024 ⇒ 任务 1024）守。
+#[test]
+fn test_standard_task_inherits_parent_stack_limit() {
+    // Arrange — 父执行器上限 64；任务内递归 2000 层（同时超过 64 与 1024）
+    let mut interp = standard_interpreter(64);
+    let image = std::sync::Arc::get_mut(&mut interp.image).expect("image 独占");
+    image.constants.push(ConstValue::Int(0));
+    image.constants.push(ConstValue::Int(1));
+    image.functions_by_id.push(countdown_function());
+    let func = interp.image.functions_by_id[0].clone();
+
+    // Act
+    let err = interp
+        .execute_function(&func, &[RuntimeValue::Int(2000)])
+        .expect_err("深度超限必须报 E6004");
+
+    // Assert — 上限取自父配置（64），不是任务解释器的默认值（1024）
+    assert!(
+        matches!(&err, ExecutorError::StackOverflow { limit: 64, .. }),
+        "任务内栈超限必须继承父配置上限 64，实际 {err:?}"
     );
 }

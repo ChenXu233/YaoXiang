@@ -15,6 +15,11 @@
 //! - `cli`: CLI-only dependencies (REPL, LSP, hot-reload)
 
 #![doc(html_root_url = "https://docs.rs/yaoxiang")]
+// rustdoc 门禁（WBS 0.2.7）：intra-doc 链接必须可解析、公开文档不得链到私有项。
+// pre-commit 的 `cargo doc --no-deps` 与 CI 的 Check 步共用这一口径；
+// 等效于 `RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links"`。
+#![deny(rustdoc::broken_intra_doc_links)]
+#![deny(rustdoc::private_intra_doc_links)]
 #![warn(rust_2018_idioms)]
 // ponytail: RuntimeValue 含 Arc<Mutex> 但作为 dict key 是有意设计（按值 Hash/Eq），
 // clippy 的 mutable_key_type 对本 crate 全是误报。

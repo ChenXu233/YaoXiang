@@ -232,7 +232,7 @@ impl ImportFace {
     /// 由 (模块键, 定义名) 直取方法路径（L3-1b S1）：身份化后的唯一入口。
     ///
     /// 模块为空（flat/单文件/幻名）时与裸名路径逐字等价，由调用方决定是否回落；
-    /// 解析实现复用 [`Self::method_key_at`]，不另写一套。
+    /// 解析实现复用 `Self::method_key_at`，不另写一套。
     pub fn method_key_for_nominal(
         &self,
         nominal: &Nominal,

@@ -81,7 +81,7 @@ impl ParserState<'_> {
     /// 本函数；pratt 内不经本函数的递归面只有模式汇点（`parse_pattern` 的
     /// 字段臂自递归）——它与类型汇点（`parse_type_annotation` /
     /// `parse_fn_type_with_names`）同机制过同一计数器，见
-    /// [`MAX_PARSE_DEPTH`](crate::frontend::core::parser::parser_state::MAX_PARSE_DEPTH)。
+    /// `MAX_PARSE_DEPTH`。
     /// 超限在闸值处发射 E0019 并以 `None` 逐层弹出。
     pub fn parse_expression_internal(
         &mut self,

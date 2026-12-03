@@ -173,7 +173,7 @@ impl FlowSensitiveGamma {
     /// - 只看 visible()：边界外的事实不入体。
     /// - **绑定校验（F-1）**：`resolve` 把名字解析到此刻最内层绑定的身份（调用方
     ///   传 [`scope_binding_key`]，与值环境同一条链）；快照不是当前绑定的事实不产值
-    ///   ——见 [`bindings_are_current`]。这是本方法成为**生产唯一读取口**的原因：
+    ///   ——见 `bindings_are_current`。这是本方法成为**生产唯一读取口**的原因：
     ///   无 resolve 的读法无法区分「同名的另一次绑定」。
     pub fn const_equalities_resolved(
         &self,

@@ -439,7 +439,7 @@ fn format_signature_param_ty(
 /// 括号内按名渲染要从剩余参数取），按 `params.len()` 切出首组；否则
 /// （非 curried）首组即全部 `decl_params`。
 ///
-/// 形参项的渲染走 [`render_param`]：D53 之后裸类型项是**未命名带型参数**
+/// 形参项的渲染走 `render_param`：D53 之后裸类型项是**未命名带型参数**
 ///（名字槽空串、`ty` 有值），必须只渲染类型——空名字槽写成 `: Int` 会产出
 /// 无法再解析的源码。
 pub fn format_fn_signature(

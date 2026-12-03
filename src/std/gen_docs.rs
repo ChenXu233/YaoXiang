@@ -13,7 +13,7 @@
 //!
 //! 标记形态：
 //!
-//! ```text
+//! ````text
 //! <!-- stdlib:table:string start -->
 //! | 函数 | 签名 |
 //! | ---- | ---- |
@@ -25,7 +25,7 @@
 //! split: (s: &String, sep: &String) -> List(String)
 //! ```
 //! <!-- stdlib:sig:string.split end -->
-//! ```
+//! ````
 
 use std::path::Path;
 
