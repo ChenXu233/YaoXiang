@@ -50,15 +50,54 @@ pub fn binary_name() -> String {
     path
 }
 
+/// 工程入口的执行目录：父目录含 `yaoxiang.toml` 时返回该目录（散测试返回 `None`）。
+///
+/// 编译器按 **cwd** 读清单（`[mono]` 上限与入口契约同源，见 #471 / #520）。项目夹具
+/// 若沿用调用者的 cwd，夹具自己的清单会被静默忽略——同一夹具在探针里（按目录执行）
+/// 报错、在本运行器里却跑绿。散测试不受影响：无清单的目录仍按调用者的 cwd 执行。
+fn project_dir(file: &Path) -> Option<&Path> {
+    let parent = file.parent()?;
+    if parent
+        .join(yaoxiang::package::manifest::MANIFEST_FILE)
+        .is_file()
+    {
+        Some(parent)
+    } else {
+        None
+    }
+}
+
+/// 子进程的工作目录与入口参数：工程入口切到夹具目录并以**绝对路径**传文件
+/// （相对路径在切换后不再指向原文件），散测试保持调用者 cwd 与相对路径不变。
+fn working_dir_and_file(file: &Path) -> (Option<PathBuf>, PathBuf) {
+    match project_dir(file) {
+        Some(dir) => {
+            let absolute = if file.is_absolute() {
+                file.to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(file))
+                    .unwrap_or_else(|_| file.to_path_buf())
+            };
+            (Some(dir.to_path_buf()), absolute)
+        }
+        None => (None, file.to_path_buf()),
+    }
+}
+
 /// `check` 子进程（编译期判定步）。file 可以是单文件，也可以是项目入口
-/// （项目内文件自动走多文件编排路径，RFC-029）。
+/// （项目内文件自动走多文件编排路径，RFC-029；项目入口以夹具目录为 cwd）。
 pub fn spawn_check(
     binary: &str,
     file: &Path,
 ) -> Output {
-    Command::new(binary)
-        .arg("check")
-        .arg(file)
+    let (dir, target) = working_dir_and_file(file);
+    let mut command = Command::new(binary);
+    command.arg("check").arg(target);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command
         .output()
         .unwrap_or_else(|e| panic!("Failed to run {binary} check for {}: {e}", file.display()))
 }
@@ -69,12 +108,16 @@ pub fn spawn_run(
     file: &Path,
     mode: Option<&String>,
 ) -> Output {
+    let (dir, target) = working_dir_and_file(file);
     let mut command = Command::new(binary);
     command.arg("run");
     if let Some(mode) = mode {
         command.arg("--runtime").arg(mode);
     }
-    command.arg(file);
+    command.arg(target);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
     command
         .output()
         .unwrap_or_else(|e| panic!("Failed to run {binary} for {}: {e}", file.display()))

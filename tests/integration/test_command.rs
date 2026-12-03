@@ -1031,3 +1031,46 @@ main = () => {
         "汇总应计数失败占比:\n{stdout}"
     );
 }
+
+/// `[mono] max_depth = 1` 工程夹具（`// expect: compile-error E3005`）。
+const NESTED_MONO_DEPTH_PROJECT: &str = r#"
+// expect: compile-error E3005
+f1: (T1: Type) -> (x: T1) -> T1 = (x) => { f2(x) }
+f2: (T2: Type) -> (x: T2) -> T2 = (x) => { f3(x) }
+f3: (T3: Type) -> (x: T3) -> T3 = (x) => { f4(x) }
+f4: (T4: Type) -> (x: T4) -> T4 = (x) => { f5(x) }
+f5: (T5: Type) -> (x: T5) -> T5 = (x) => { x }
+main = () => { f1(1) }
+"#;
+
+/// 工程夹具的执行 cwd 是**夹具目录**，不是调用者的 cwd——清单里的 `[mono] max_depth`
+/// 必须生效。
+///
+/// 病史：2026-12-03 把 E3005 夹具（`[mono] max_depth = 1` + 两层特化链）并入
+/// `tests/yaoxiang-multifile/` 时暴露——运行器沿用调用者 cwd，夹具清单被静默忽略，
+/// check 通过而 `// expect: compile-error E3005` 失败。
+#[test]
+fn test_test_command_project_fixture_uses_its_own_manifest() {
+    // Arrange - 嵌套工程：清单只在夹具目录内，根目录没有 manifest
+    let dir = TempDir::new().expect("tempdir");
+    let project = dir.path().join("tests").join("nested");
+    write_file(
+        dir.path(),
+        "tests/nested/yaoxiang.toml",
+        "[package]\nname = \"nested\"\nversion = \"0.1.0\"\n\n[mono]\nmax_depth = 1\n",
+    );
+    write_file(&project, "main.yx", NESTED_MONO_DEPTH_PROJECT);
+
+    // Act
+    let (code, stdout, _) = run_test_cmd(&[], dir.path());
+
+    // Assert - 清单生效 ⇒ check 报 E3005，expect 判据接住并记 PASS
+    assert_eq!(
+        code, 0,
+        "工程夹具应读自身清单（E3005 被判据接住），输出:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("PASS"),
+        "预期编译失败应记 PASS（cwd 未切到夹具目录时 check 会通过 ⇒ FAIL），输出:\n{stdout}"
+    );
+}

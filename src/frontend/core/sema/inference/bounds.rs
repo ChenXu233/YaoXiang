@@ -47,19 +47,6 @@ impl BoundsChecker {
         }
     }
 
-    /// 设置 trait 表
-    pub fn set_trait_table(
-        &mut self,
-        table: TraitTable,
-    ) {
-        self.trait_table = table;
-    }
-
-    /// 获取 trait 表引用
-    pub fn trait_table(&self) -> &TraitTable {
-        &self.trait_table
-    }
-
     /// 检查特质边界
     pub fn check_trait_bounds(
         &self,

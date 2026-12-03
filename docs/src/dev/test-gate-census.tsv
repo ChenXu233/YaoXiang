@@ -781,6 +781,9 @@ test_proof_fn_call_folds_unary_negated_literal_args	src/frontend/core/sema/layer
 test_proof_fn_call_folds_i64_min_negated_literal	src/frontend/core/sema/layers/tests/predicate.rs	matchesx1 assertx1 helperx1 match_panicx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_proof_fn_call_unary_neg_of_i128_min_stays_unfoldable	src/frontend/core/sema/layers/tests/predicate.rs	matchesx1 assertx2 helperx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_check_predicate_neg_overflow_constraint_proved_after_smt_literal_faithfulness	src/frontend/core/sema/layers/tests/predicate.rs	assertx1 is_nonex1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_bool_guard_negated_variable_judged_without_process_abort	src/frontend/core/sema/layers/tests/predicate.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_bool_guard_bare_variable_judged_without_process_abort	src/frontend/core/sema/layers/tests/predicate.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_bool_equality_disproof_model_is_bool_sorted	src/frontend/core/sema/layers/tests/predicate.rs	matchesx1 assertx1 helperx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_while_increment_to_bound_terminates	src/frontend/core/sema/layers/tests/termination.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_while_constant_condition_fails	src/frontend/core/sema/layers/tests/termination.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bare_while_without_refinement_generates_no_obligation	src/frontend/core/sema/layers/tests/termination.rs	assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -847,6 +850,7 @@ test_smt_i128_min_plus_one_literal_comparison_marks_true_constraint_unsat	src/fr
 test_smt_literal_beyond_i32_is_not_truncated_in_implication	src/frontend/core/sema/proof/smt/tests/backend.rs	matchesx1 assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_smt_unary_minus_marks_false_constraint_sat	src/frontend/core/sema/proof/smt/tests/backend.rs	matchesx1 assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_smt_negative_small_literal_comparison_regression	src/frontend/core/sema/proof/smt/tests/backend.rs	matchesx1 assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_ill_sorted_assert_degrades_to_unknown_not_process_exit	src/frontend/core/sema/proof/smt/tests/backend.rs	matchesx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_cache_eviction_clears_at_cap	src/frontend/core/sema/proof/smt/tests/cache_bound.rs	assert_eqx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unknown_result_is_never_cached	src/frontend/core/sema/proof/smt/tests/cache_bound.rs	assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_z3_backend_always_available	src/frontend/core/sema/proof/smt/tests/feature_gate.rs	（无断言）	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2916,6 +2920,7 @@ test_test_command_config_parallel_enables_parallel	tests/integration/test_comman
 test_test_command_suite_all_pass_exits_zero	tests/integration/test_command.rs	assert_eqx1 assertx1 expectx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_test_command_broken_tool_test_config_fails_with_config_error	tests/integration/test_command.rs	assert_nex1 assertx3 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_test_command_suite_failure_collects_per_test_detail	tests/integration/test_command.rs	assert_eqx1 assertx2 expectx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_test_command_project_fixture_uses_its_own_manifest	tests/integration/test_command.rs	assert_eqx1 assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_move_basic	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_borrow_immutable	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_borrow_mutable	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

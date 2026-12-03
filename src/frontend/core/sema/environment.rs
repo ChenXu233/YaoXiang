@@ -644,22 +644,6 @@ impl TypeEnvironment {
         self.types.resolve_written(written)
     }
 
-    /// 按**身份**取类型定义（键即身份，不需要写名解析）。
-    pub fn get_type_by_identity(
-        &self,
-        identity: &Nominal,
-    ) -> Option<&PolyType> {
-        self.types.get_by_identity(identity)
-    }
-
-    /// 按写名取可变表项（键经唯一解析点）。
-    pub fn get_type_mut(
-        &mut self,
-        name: &str,
-    ) -> Option<&mut PolyType> {
-        self.types.get_mut(name)
-    }
-
     /// §7.1 派生索引（身份 → 首个本地键）；与表项同源、同一写路径。
     pub fn type_identity_index(&self) -> &HashMap<Nominal, String> {
         self.types.index()

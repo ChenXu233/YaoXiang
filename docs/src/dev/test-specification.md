@@ -694,18 +694,19 @@ E3 代码生成、E4 泛型、E5 模块。族→类别的权威源是 `src/util/
 `ErrorCategory`；`run` 只报 E6–E8（运行时 / I/O / 内部）不构成违反。
 
 判据由 `python scripts/ci/check-soundness.py` 执行。它已于 2026-11-06 **翻闸（阻塞）**：
-`pre-commit` 在暂存区含语料 `.yx` 或项目形态夹具时以 `--strict` 跑它，有分叉即 exit 1、
-阻塞提交。`--report-only` 保留为**手工排查**形态（任何情况 exit 0），不进任何门禁；翻闸后
-临时放过只能走 coding-rules 第五部分（`// reason:` + 豁免计数进门禁报告），**不得**把钩子
-改回 report-only。翻闸判据（三类已知分叉归零 + 变异自证 + 耗时预算）与实测数字写在脚本头部
-注释里。
+`pre-commit` 在暂存区含语料 `.yx` 时以 `--strict` 跑它，CI 的 Test job 每次推送也跑，
+有分叉即 exit 1。`--report-only` 保留为**手工排查**形态（任何情况 exit 0），不进任何门禁；
+翻闸后临时放过只能走 coding-rules 第五部分（`// reason:` + 豁免计数进门禁报告），**不得**
+把钩子改回 report-only。翻闸判据（三类已知分叉归零 + 变异自证 + 耗时预算）与实测数字写在
+脚本头部注释里。
 
-判据面分两层：**项目形态**在 `tests/project-corpus/`（含 `yaoxiang.toml` 的项目夹具，
-E3022 / E3020 / E3005 各一套），**单文件语料**是上列三处。项目形态层只由本探针消费，
-不进语料差分基线、也不被 `yx_multifile_runner` 收集——写进行为语料等于把违规录成
-期望行为。三套对应的实现缺陷已在 2026-11-06 修复（E3005：`[mono]` 贯通到 check 链；
-E3020 / E3022：入口契约判定补进 check），它们从「分叉」转为「check 与 run 同口径」的
-回归守卫——任一处判据被退回，check 会掉回 0 而 run 仍报同一个码，探针即重新报分叉。
+判据面 = 上列三处语料，与语料差分基线的记录集同源。三套 E3 判据面
+（`tests/yaoxiang-multifile/` 下的 `e3005-mono-max-depth`、`e3020-missing-main-binding`、
+`e3022-entry-signature`）以 `// expect: compile-error E30XX` 入库：对应的实现缺陷已在
+2026-11-06 修复（E3005：`[mono]` 贯通到 check 链；E3020 / E3022：入口契约判定补进 check），
+三者的「成功」形态就是编译失败，因此写成编译期拒绝是记录契约而不是记录违规。回归守卫两条：
+check 侧判据被退回时，`yx_multifile_runner` 的 expect 判据转红，探针同时把 run 仍报同一个码
+记成「check 通过 ⇒ run 报 E0–E5」的一处分叉。
 
 ---
 

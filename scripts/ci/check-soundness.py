@@ -3,10 +3,10 @@
 
 判据（宽口径 E0–E5）
 --------------------
-判据面 = **先项目形态、后单文件语料**：
-  * 项目形态：`tests/project-corpus/<case>/`（含 `yaoxiang.toml`，入口 `main.yx`）——
-    三类已知分叉（E3022 / E3020 / E3005）的入库判据面；这些目录**不进**语料差分基线；
-  * 单文件/既有语料：`tests/yaoxiang`、`src/std/tests`、`tests/yaoxiang-multifile`。
+判据面 = 三处语料，与语料差分基线的记录集同源：
+  * `tests/yaoxiang`（语言可用性语料）、`src/std/tests`（库测试）；
+  * `tests/yaoxiang-multifile/<case>/main.yx`（项目夹具入口；E3005 / E3020 / E3022
+    三条 `// expect: compile-error` 的健全性判据面就在这一层）。
 对每条语料在**其所在目录**为 cwd 跑 `check`：
   * `check` 退出码非 0 ⇒ 该语料不进判据面（负控面：编译期已经报错，run 的行为不在
     本探针判定范围），只计入「check 未通过」；
@@ -28,13 +28,15 @@ E2=Semantic、E3=Codegen、E4=Generic、E5=Module、E6=Runtime、E7=Io、E8=Inte
 3. **诊断可能挂在别的文件上**：`check` 在项目内按 project root 归组，错误位置不一定是
    被指定的那个文件。故整段 stdout+stderr 全扫，不按文件名过滤。
 
-当前状态：已翻闸（pre-commit 阻塞；2026-11-06）
-------------------------------------------------
+当前状态：已翻闸（pre-commit 与 CI 阻塞；2026-11-06）
+----------------------------------------------------
 三种形态：
-  * `--strict`：**门禁形态**（pre-commit entry 用它），分叉 > 0 即 exit 1，环境问题 exit 3；
+  * `--strict`：**门禁形态**（pre-commit entry 与 CI Test job 用它），分叉 > 0 即 exit 1，
+    环境问题 exit 3；
   * 默认（无参数）：手工排查形态，分叉只打印、exit 0；环境问题仍 exit 3；
   * `--report-only`：应急排查形态，连环境问题也不阻塞（exit 恒 0）——**不进任何门禁**。
-pre-commit 里挂的是 `--strict`，只在暂存区含语料 `.yx` 或项目形态夹具时触发（≈30 s）。
+pre-commit 里挂的是 `--strict`，只在暂存区含语料 `.yx` 时触发（实测 415 条 ≈ 35 s）；
+CI 的 Test job 每次推送都跑（`Soundness probe` 步）。
 翻闸后**任何**让 check/run 分叉的改动都会阻塞提交；确有正当理由的临时放过走
 coding-rules 第五部分（`// reason:` + 豁免计数进门禁报告），**不得**把 entry 改回 report-only。
 
@@ -47,10 +49,10 @@ coding-rules 第五部分（`// reason:` + 豁免计数进门禁报告），**�
    **进度（2026-11-06）**：三类全修——E3005（`[mono]` 贯通到 check 链）、E3020 /
    E3022（入口契约判定补进 check），语料上的分叉已归零（实测 0 处）；三套夹具转为
    「check 与 run 同口径」的回归守卫（任一处判据被退回 ⇒ 探针重新报出分叉）。
-   这三类的入库判据面是 `tests/project-corpus/` 下的三套项目夹具，探针默认就纳入；
-   **单文件语料（今天的 375 条）上这三类一个都没有**（实测 0），故项目形态必须单独
-   成层——不得把它们塞进 `tests/yaoxiang`（会被 corpus_probe 收进差分基线，把违规
-   录成期望行为）；
+   这三类的入库判据面是三套项目夹具（`tests/yaoxiang-multifile/e3005-*`、
+   `e3020-*`、`e3022-*`，2026-12-03 由已退役的 `tests/project-corpus/` 迁入），
+   以 `// expect: compile-error` 入库：check 侧判据被退回时，`yx_multifile_runner`
+   的 expect 判据与本探针同时转红；
 2. 变异自证：去掉 `src/driver/program.rs` 的 `CHECK_STAGES` 里的 `Stage::Typecheck`
    并重编 `cargo build --bin yaoxiang-rs`，本探针必须报出分叉；还原后归零、补丁前后
    blob 一致；
@@ -59,7 +61,7 @@ coding-rules 第五部分（`// reason:` + 豁免计数进门禁报告），**�
 用法
 ----
     python scripts/ci/check-soundness.py                 # 手工排查（默认），分叉只打印 exit 0
-    python scripts/ci/check-soundness.py --strict        # 门禁形态（pre-commit 用它）：有分叉即 exit 1
+    python scripts/ci/check-soundness.py --strict        # 门禁形态（pre-commit 与 CI 用它）：有分叉即 exit 1
     python scripts/ci/check-soundness.py --json          # 机器可读摘要
     python scripts/ci/check-soundness.py --bin <path>    # 指定 CLI 二进制（变异自证用）
     python scripts/ci/check-soundness.py --root <path>   # 指定仓库根
@@ -85,15 +87,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 BIN_NAME = "yaoxiang-rs"
 
-# 项目形态判据面（先跑）：tests/project-corpus/<case>/ 下含 yaoxiang.toml 的项目，
-# 入口约定 main.yx（与 tests/yaoxiang-multifile 同一套约定）。这三套复现的是
-# 「check 放过、run 才报」的分叉（E3022 / E3020 / E3005），**不进语料差分基线**
-# （corpus_probe 不扫这个目录），也不被 yx_multifile_runner 收集。
-PROJECT_CORPUS_ROOTS: tuple[tuple[str, str], ...] = (
-    ("tests/project-corpus", "**/main.yx"),
-)
-
-# 单文件/既有语料（后跑）：三处，合计 = 语料差分基线的记录数
+# 判据面：三处，合计 = 语料差分基线的记录数（tests/yaoxiang + src/std/tests +
+# tests/yaoxiang-multifile 的入口 main.yx）。
 CORPUS_ROOTS: tuple[tuple[str, str], ...] = (
     ("tests/yaoxiang", "**/*.yx"),
     ("src/std/tests", "**/*.yx"),
@@ -170,19 +165,6 @@ def discover_corpus(root: Path, extra_roots: list[str]) -> list[tuple[str, Path]
     「项目形态的场景」喂给探针做复现/自证，**不改官方语料**。
     """
     found: list[tuple[str, Path]] = []
-    for label, pattern in PROJECT_CORPUS_ROOTS:
-        base = root / label
-        if not base.is_dir():
-            raise ToolError(f"项目形态判据面不存在：{base}（缺了它三类已知分叉就没有入库判据面）")
-        paths = sorted(base.glob(pattern))
-        if not paths:
-            raise ToolError(f"{base} 下没有 {pattern}：判据面会「绿但空」")
-        for path in paths:
-            if not (path.parent / "yaoxiang.toml").is_file():
-                raise ToolError(
-                    f"{path} 缺同级 yaoxiang.toml：项目形态夹具必须是含 manifest 的一级子目录"
-                )
-        found.extend((label, path) for path in paths)
     for label, pattern in CORPUS_ROOTS:
         base = root / label
         if not base.is_dir():
@@ -268,7 +250,7 @@ def summarize(records: list[dict], categories: dict[str, tuple[str, ...]]) -> di
     runtime_only = [r for r in passed if r["codes"] and not r["divergences"]]
     silent_failure = [r for r in passed if r["run_exit"] not in (0, None) and not r["codes"]]
     labels: list[str] = []
-    for label, _ in PROJECT_CORPUS_ROOTS + CORPUS_ROOTS:
+    for label, _ in CORPUS_ROOTS:
         if label not in labels:
             labels.append(label)
     for record in records:  # --corpus 传入的额外根
