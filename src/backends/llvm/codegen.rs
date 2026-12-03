@@ -431,7 +431,15 @@ impl<'ctx> Emitter<'ctx> {
             )?;
         }
 
-        let mut flat_index = 0usize;
+        // 扁平指令下标与 `analysis.release_drops` 同一坐标：按块起点一次算好，
+        // 块内按 offset 递增。不能只靠一个运行计数器——不可达填充块的
+        // `unreachable` 与终结指令后的提前 break 会让计数器与 IR 下标漂移。
+        let mut block_starts = Vec::with_capacity(blocks.len());
+        let mut flat = 0usize;
+        for block in blocks {
+            block_starts.push(flat);
+            flat += block.instructions.len();
+        }
         for (ordinal, block) in blocks.iter().enumerate() {
             self.builder.position_at_end(llvm_blocks[ordinal]);
             let mut terminated = false;
@@ -446,15 +454,15 @@ impl<'ctx> Emitter<'ctx> {
                 llvm(self.builder.build_unreachable())?;
                 continue;
             }
-            for instruction in &block.instructions {
+            for (offset, instruction) in block.instructions.iter().enumerate() {
+                let instruction_index = block_starts[ordinal] + offset;
                 if let Some(file_ids) = init_file_ids {
-                    if let Some(file_id) = file_ids.get(flat_index) {
+                    if let Some(file_id) = file_ids.get(instruction_index) {
                         if let Some(file) = self.source_files.get(*file_id) {
                             self.current_source = file.clone();
                         }
                     }
                 }
-                flat_index += 1;
                 match instruction {
                     Instruction::Phi { .. } => {}
                     Instruction::Jmp { target, .. } => {
@@ -517,6 +525,7 @@ impl<'ctx> Emitter<'ctx> {
                             &mut values,
                             signature,
                             instruction,
+                            instruction_index,
                             analysis,
                             env_pointer,
                         )?;
@@ -558,12 +567,14 @@ impl<'ctx> Emitter<'ctx> {
 
     /// 发射一条指令。返回 `(是否终结当前块, 新的发射出口块)`：受检移位会把
     /// 当前块切成 ok/fail/rest 三段，出口块随之改变（见 `emit_checked_shift`）。
+    #[allow(clippy::too_many_arguments)]
     fn emit_instruction(
         &mut self,
         locals: &mut HashMap<usize, Slot<'ctx>>,
         values: &mut HashMap<u32, Value<'ctx>>,
         signature: &OwnedSignature,
         instruction: &Instruction,
+        instruction_index: usize,
         analysis: &FunctionAnalysis,
         env_pointer: Option<PointerValue<'ctx>>,
     ) -> Result<(bool, Option<LlvmBlock<'ctx>>)> {
@@ -575,8 +586,9 @@ impl<'ctx> Emitter<'ctx> {
                 let value = self.read(&*locals, values, src, analysis)?;
                 // R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
                 // 参数绑定（`Store`/`Load`/`Move` 的 `Local <- Arg` 形态）是借用——
-                // 实参的引用属于调用方，callee 的帧槽不增加持有者；D3 不释放局部槽，
-                // 在这里 retain 只会把调用方最后一次 release 变成泄漏。
+                // 实参的引用属于调用方，callee 的帧槽不增加持有者；帧前段槽被
+                // 局部槽释放点判据排除（参数借入），在这里 retain 只会把调用方
+                // 最后一次 release 变成泄漏。
                 let parameter_binding =
                     matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
                 if !parameter_binding {
@@ -1193,12 +1205,27 @@ impl<'ctx> Emitter<'ctx> {
                             values.remove(&id.0);
                         }
                     }
-                    // Drop(Local)：局部槽引用在本片只泄漏、不提前释放（D3）。
-                    // 槽位不参与引用计数，也不写零——「取走+写零」的槽位语义
-                    // 要等 Drop(Local) 纳入支持集（后续切片）。
+                    // Drop(Local)：只有分析层的可证性判据（出口块 + 块内其后无
+                    // 同槽使用 + 具名自有槽 + 必须已定义 + 带对象头）选中的下标
+                    // 才是释放点——读当前槽值 → release → 把槽写零。写零是兜底：
+                    // 判据保证释放后没有可达读取；若后续切片放宽判据，零值让违反
+                    // 变成确定性失败（空串/空句柄）而不是悬垂指针的 UAF。
+                    // 未通过判据的 Drop(Local) 维持 no-op：继续泄漏，不提前释放。
+                    Operand::Local(slot) => {
+                        if analysis.release_drops.contains(&instruction_index) {
+                            let slot_state = locals.get(slot).copied().ok_or_else(|| {
+                                anyhow!(
+                                    "release point names Local({slot}) without an entry-block alloca"
+                                )
+                            })?;
+                            let value = self.load_slot(slot_state)?;
+                            self.release_owned_value(value)?;
+                            self.zero_local_slot(slot_state)?;
+                        }
+                    }
                     // Drop(Global)：全局闭包值本就在拒绝面内；字符串全局的 Drop
-                    // 同样只泄漏、不释放，与 Drop(Local) 同一口径。
-                    Operand::Local(_) | Operand::Global(_) => {}
+                    // 同样只泄漏、不释放，与未通过判据的 Drop(Local) 同一口径。
+                    Operand::Global(_) => {}
                     other => bail!(
                         "Drop of a borrowed operand reached LLVM emission: {other:?}; analysis rejects Arg/Const operands"
                     ),
@@ -1497,11 +1524,32 @@ impl<'ctx> Emitter<'ctx> {
         Ok(())
     }
 
+    /// 局部槽释放后的写零兜底：把槽重新写成零值（String 为 `{null, 0}`、
+    /// Closure 为 `{null, null}`）。释放点判据保证之后没有可达读取；写零让
+    /// 「读已释放槽位」从悬垂指针的 UAF 退化成确定性的空值，而不是静默错值。
+    fn zero_local_slot(
+        &mut self,
+        slot: Slot<'ctx>,
+    ) -> Result<()> {
+        let Some(pointer) = slot.pointer else {
+            bail!(
+                "release point names a {:?} slot with no LLVM storage",
+                slot.ty
+            );
+        };
+        let Some(llvm_ty) = llvm_type(self.context, slot.ty) else {
+            bail!("release point names a {:?} slot with no LLVM form", slot.ty);
+        };
+        llvm(self.builder.build_store(pointer, llvm_ty.const_zero()))?;
+        Ok(())
+    }
+
     /// 把 `MakeClosure.env` 的操作数**按值拷贝**进堆环境，返回 env 指针。
     ///
     /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装 + 对象头 refcount=1）。
-    /// 释放由 R1–R4 的 retain/release 在 `Drop(Value)` 点处理；D3 未纳入 `Drop(Local)`，
-    /// 局部槽引用会泄漏但不提前释放（设计文档「闭包环境（curry）」）。
+    /// 释放由 R1–R4 的 retain/release 处理：`Drop(Value)` 一律 release，
+    /// `Drop(Local)` 只在分析层选中的释放点 release（S3.3 第一片）；其余局部槽
+    /// 引用继续泄漏但不提前释放。
     fn allocate_closure_env(
         &mut self,
         func: &str,

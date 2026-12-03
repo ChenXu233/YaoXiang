@@ -2497,10 +2497,9 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_string_concat_local_slot_is_leaked_not_released() {
-        // Arrange：落具名槽的 owned 字符串**只泄漏、不提前释放**（S3.2 的 D3
-        // 边界，与 S3.1 的 Drop(Local) 同一口径）。这是边界探针：将来把
-        // Drop(Local) 纳入回收时它会变红，届时按新口径改写判据，不是放宽。
+    fn test_native_string_concat_local_slot_is_released_exactly_once() {
+        // Arrange：owned 字符串落具名槽，在出口块的最后一次使用之后由
+        // `Drop(Local)` 释放（S3.3 第一片）。判据是「恰好一次」，不再接受泄漏。
         let source = concat!(
             "use std.io\n",
             "main: () -> Void = {\n",
@@ -2511,10 +2510,81 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_leaks(source, "string_concat_local_leak", 1);
+        assert_native_owned_rc_balanced(source, "string_concat_local_release");
 
         // Assert
-        // alloc == 1、free == 0、live == 1：槽位引用泄漏，但程序行为与 VM 一致。
+        // alloc == free == 1、live == 0，且 VM/O0/O2 的退出码与 stdout 一致。
+    }
+
+    #[test]
+    fn test_native_local_slot_in_loop_body_still_leaks() {
+        // Arrange：循环体内的局部槽「每轮重写」且 Drop 在非出口块——出口块判据
+        // 之外，必须维持 no-op。判据是边界另一侧：不提前释放、不悬垂；三轮回
+        // 合恰好三次分配、零次释放。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    mut i = 0\n",
+            "    while i < 3 {\n",
+            "        s = \"a\" + \"b\"\n",
+            "        io.println(s)\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_leaks(source, "loop_local_leak", 3);
+
+        // Assert
+        // alloc == 3、free == 0、live == 3：非出口块的局部槽仍只泄漏。
+    }
+
+    #[test]
+    fn test_native_local_drop_before_later_read_is_not_released() {
+        // Arrange：`s` 的第一次消费者之后有一条 `Drop(Local)`，但同一出口块内
+        // 后面还读同一槽（string_index 的形态）。该 Drop 必须维持 no-op——释放
+        // 或写零都会让第二次读看到空串；只有最后一次 Drop 是释放点。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    s = \"a\" + \"b\"\n",
+            "    assert.assert(string.len(s) == 2, \"first use\")\n",
+            "    assert.assert(string.len(s) == 2, \"second use\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_balanced(source, "local_drop_before_read");
+
+        // Assert
+        // alloc == free == 1、live == 0，且 VM/O0/O2 的退出码与 stdout 一致。
+    }
+
+    #[test]
+    fn test_native_string_literal_local_slot_is_not_zeroed() {
+        // Arrange：字面量槽在第一次消费之后有一条 `Drop(Local)`，但同块后面又读。
+        // 字面量的 release 是 immortal 空转，但**写零**会改变行为：第二个断言
+        // 会读到空串。判据钉住「写零只发生在释放点」。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    s = \"héllo\"\n",
+            "    assert.assert(string.len(s) == 5, \"len counts code points, not bytes\")\n",
+            "    assert.assert(s == \"héllo\", \"literal slot stays readable\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "literal_local_not_zeroed");
+
+        // Assert
+        // assert_native_matches_vm 已断言 VM 与 O0/O2 的退出码与 stdout 一致。
     }
 
     /// 合成 IR：owned 字符串在**拷贝**与**借用返回**之后的生命周期。
@@ -3694,10 +3764,9 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_curry_env_local_slot_is_leaked_not_released() {
-        // Arrange：局部槽绑定是 D3 明确不纳入的形态（`Drop(Local)` 保持 no-op）。
-        // 判据是「只泄漏、不提前释放」：两次调用都读到各自的环境值，进程成功，
-        // 且 trace 显示仍有 live 环境（槽引用没有被当成本片的所有权）。
+    fn test_native_curry_env_local_slot_is_released_exactly_once() {
+        // Arrange：curry 值落具名局部槽，槽在出口块最后一次使用之后由
+        // `Drop(Local)` 释放（S3.3 第一片）；两次调用必须都读到各自的环境值。
         let source = concat!(
             "use std.assert\n",
             "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
@@ -3710,26 +3779,23 @@ mod enabled {
         );
 
         // Act
-        for optimize in [false, true] {
-            let (_dir, _source, executable) = build(source, "curry_env_local_leak", optimize);
-            let output = run_native_with_rc_trace(&executable);
+        let traces = native_owned_rc_traces(source, "curry_env_local_release");
 
-            // Assert
-            assert!(
-                output.status.success(),
-                "local curry binding failed (optimize={optimize}): {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let trace = parse_rc_trace(&output.stderr);
-            assert!(
-                trace.alloc >= 1 && trace.free < trace.alloc,
-                "Drop(Local) is outside this slice: the slot reference leaks instead of releasing early (optimize={optimize}): alloc={} free={}",
-                trace.alloc, trace.free
+        // Assert
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert_eq!(
+                alloc, 1,
+                "the local curry binding allocates exactly one environment ({optimize})"
             );
             assert_eq!(
-                trace.live,
-                trace.alloc - trace.free,
-                "every live environment is exactly a leaked slot reference (optimize={optimize})"
+                free, 1,
+                "the env is released exactly once at the exit-block Drop(Local) ({optimize}): \
+                 alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                live, 0,
+                "no environment may stay live after the program ends ({optimize})"
             );
         }
     }

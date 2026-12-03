@@ -5,9 +5,11 @@
 //! 批次 4.1 起覆盖 `String` 六种比较的接受集与混型拒绝边界（依据设计文档
 //! 「运行时 ABI 约定（首版）」与「支持集」）；S6.2a 起覆盖 curry 生成的非空
 //! `MakeClosure.env` 布局（Int/Bool/Float/String、多站点一致）与 upvalue 指令的
-//! 只读边界。目录模块按 test-specification 1.1/1.4 声明。
+//! 只读边界。S3.3 起覆盖局部槽释放点的可证性判据（出口块、块内其后无同槽
+//! 使用、具名自有槽、必须已定义、带对象头）。目录模块按 test-specification
+//! 1.1/1.4 声明。
 
-use crate::backends::llvm::analysis::{analyze_module, ScalarType};
+use crate::backends::llvm::analysis::{analyze_module, ModuleAnalysis, ScalarType};
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
 use crate::middle::ir::ir::{
@@ -1928,5 +1930,308 @@ fn test_native_string_return_of_borrowed_local_is_accepted() {
         analysis.signatures["f"].return_type,
         ScalarType::String,
         "the borrowed String return must keep its String type"
+    );
+}
+
+/// 具名局部槽：只有 `name=Some` 的槽可能是局部释放点（Q2）。
+fn named_local(
+    name: &str,
+    ty: MonoType,
+) -> LocalSlot {
+    LocalSlot {
+        name: Some(name.to_string()),
+        ty,
+        scope_depth: 0,
+        quantity: None,
+        origin: None,
+    }
+}
+
+/// 单块函数 + 自定义槽位表（`base_function` 的 locals 是空表）。
+fn function_with_locals(
+    return_type: MonoType,
+    locals: Vec<LocalSlot>,
+    values: Vec<ValueInfo>,
+    instructions: Vec<Instruction>,
+) -> FunctionIR {
+    let mut function = base_function(return_type, values, instructions);
+    if let FunctionBody::Code { locals: slots, .. } = &mut function.body {
+        *slots = locals;
+    }
+    function
+}
+
+/// 分析结果里的局部槽释放点（扁平指令下标，升序）。
+fn release_drops(analysis: &ModuleAnalysis) -> Vec<usize> {
+    let mut drops: Vec<usize> = analysis.functions["f"]
+        .release_drops
+        .iter()
+        .copied()
+        .collect();
+    drops.sort_unstable();
+    drops
+}
+
+#[test]
+fn test_native_exit_block_string_local_drop_is_release_point() {
+    // Arrange：单块函数就是出口块；具名 String 槽在最后一次使用之后被 Drop。
+    let function = function_with_locals(
+        MonoType::Void,
+        vec![named_local("s", string_mono())],
+        vec![string_value_info(0)],
+        vec![
+            load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+            load_local(0, Operand::Value(ValueId(0))),
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(4, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "release_exit.yx")
+        .expect("an exit-block Drop(Local) on a named String slot is inside the support set");
+
+    // Assert
+    assert_eq!(
+        release_drops(&analysis),
+        vec![2],
+        "the exit-block Drop(Local) of a named String slot must be the release point"
+    );
+}
+
+#[test]
+fn test_native_drop_then_local_read_is_not_release_point() {
+    // Arrange：Drop 之后同块又读同一槽——释放会让读点看到已释放值，判据必须否决。
+    let function = function_with_locals(
+        MonoType::Void,
+        vec![named_local("s", string_mono())],
+        vec![string_value_info(0), string_value_info(0)],
+        vec![
+            load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+            load_local(0, Operand::Value(ValueId(0))),
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(4, 5),
+            },
+            load_value(1, Operand::Local(0)),
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "drop_then_read.yx")
+        .expect("a local read after Drop is inside the analysis support set");
+
+    // Assert
+    assert!(
+        release_drops(&analysis).is_empty(),
+        "a Drop followed by a same-slot read must not become a release point"
+    );
+}
+
+#[test]
+fn test_native_double_local_drop_releases_only_last() {
+    // Arrange：同一出口块内同一槽有两条 Drop——只有最后一条没有后续使用。
+    let function = function_with_locals(
+        MonoType::Void,
+        vec![named_local("s", string_mono())],
+        vec![string_value_info(0)],
+        vec![
+            load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+            load_local(0, Operand::Value(ValueId(0))),
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(4, 5),
+            },
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(4, 9),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "double_drop.yx")
+        .expect("two Drop(Local) instructions of the same slot are valid IR");
+
+    // Assert
+    assert_eq!(
+        release_drops(&analysis),
+        vec![3],
+        "only the last same-slot Drop may release; releasing both would double free"
+    );
+}
+
+#[test]
+fn test_native_non_exit_block_local_drop_is_not_release_point() {
+    // Arrange：块 0 以 Jmp 结束（有后继），Drop 在块 0——释放后还有可达指令。
+    let function = FunctionIR {
+        name: "f".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Void,
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+                        load_local(0, Operand::Value(ValueId(0))),
+                        Instruction::Drop {
+                            src: Operand::Local(0),
+                            span: at(4, 5),
+                        },
+                        Instruction::Jmp {
+                            target: 4,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![1],
+                },
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![Instruction::Ret {
+                        value: None,
+                        span: Span::dummy(),
+                    }],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![named_local("s", string_mono())],
+            values: vec![string_value_info(0)],
+            value_slots: vec![],
+        },
+    };
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "drop_non_exit.yx")
+        .expect("a Drop in a block with a successor is valid IR");
+
+    // Assert
+    assert!(
+        release_drops(&analysis).is_empty(),
+        "a Drop(Local) in a non-exit block must stay a no-op (the slot may still be read)"
+    );
+}
+
+#[test]
+fn test_native_parameter_slot_drop_is_not_release_point() {
+    // Arrange：形参槽（帧前段）是调用方借入的引用；释放会与调用方构成双重释放。
+    let mut function = function_with_locals(
+        MonoType::Void,
+        vec![named_local("s", string_mono())],
+        vec![],
+        vec![
+            load_local(0, Operand::Arg(0)),
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(5, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    function.params = vec![string_mono()];
+    let module = curry_module(function);
+
+    // Act
+    let analysis =
+        analyze_module(&module, "drop_param.yx").expect("a Drop of the parameter slot is valid IR");
+
+    // Assert
+    assert!(
+        release_drops(&analysis).is_empty(),
+        "the frame-prefix parameter slot is borrowed and must not be released"
+    );
+}
+
+#[test]
+fn test_native_unnamed_temp_drop_is_not_release_point() {
+    // Arrange：无名临时槽不承载源码变量，没有「槽位自有」证明。
+    let function = function_with_locals(
+        MonoType::Void,
+        vec![LocalSlot::temp(string_mono())],
+        vec![string_value_info(0)],
+        vec![
+            load_value(0, Operand::Const(ConstValue::String("a".to_string()))),
+            load_local(0, Operand::Value(ValueId(0))),
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(4, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "drop_temp.yx")
+        .expect("a Drop of an unnamed temp slot is valid IR");
+
+    // Assert
+    assert!(
+        release_drops(&analysis).is_empty(),
+        "an unnamed temp slot must not become a release point"
+    );
+}
+
+#[test]
+fn test_native_int_local_drop_is_not_release_point() {
+    // Arrange：Int 槽没有 LLVM 释放形态（无对象头），Drop 必须保持 no-op。
+    let function = function_with_locals(
+        MonoType::Void,
+        vec![named_local("n", MonoType::Int(64))],
+        vec![ValueInfo {
+            ty: MonoType::Int(64),
+            debug_name: None,
+            defining_block: 0,
+        }],
+        vec![
+            load_value(0, Operand::Const(ConstValue::Int(1))),
+            load_local(0, Operand::Value(ValueId(0))),
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: at(4, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis =
+        analyze_module(&module, "drop_int.yx").expect("a Drop of an Int local is valid IR");
+
+    // Assert
+    assert!(
+        release_drops(&analysis).is_empty(),
+        "a scalar local has no heap object to release"
     );
 }

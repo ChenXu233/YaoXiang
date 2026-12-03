@@ -206,6 +206,11 @@ pub(super) struct FunctionAnalysis {
     /// 此列，仍按「一个槽一种类型」校验。
     pub(super) temp_locals: HashSet<usize>,
     pub(super) values: Vec<MonoType>,
+    /// 本函数里判定为**局部槽释放点**的扁平指令下标（S3.3 第一片）：
+    /// `Drop(Local)` 通过 `classify_local_release_drops` 的可证性判据时才在这里。
+    /// 发射层只对这些下标执行 release + 写零；其余 `Drop(Local)` 保持 no-op
+    /// （继续泄漏，不提前释放）。
+    pub(super) release_drops: HashSet<usize>,
 }
 
 impl FunctionAnalysis {
@@ -364,7 +369,7 @@ pub(super) fn analyze_module(
                 | Instruction::Phi { .. }
         )
     });
-    let init = analyze_stream(
+    let mut init = analyze_stream(
         module,
         &analysis.signatures,
         &analysis.definitions,
@@ -384,6 +389,20 @@ pub(super) fn analyze_module(
         &module.source_files,
         &module.init_file_ids,
     )?;
+    // 模块 init 没有分块入口：整条 init 序列就是一个出口块。局部槽释放点的
+    // 可证性判据与函数体同一份（含控制流的 init 在分析与发射层另有拒绝/直线
+    // 规则，不在本判据里重做）。
+    let init_block = BasicBlock {
+        label: 0,
+        instructions: module.init.clone(),
+        successors: Vec::new(),
+    };
+    init.release_drops = classify_local_release_drops(
+        std::slice::from_ref(&init_block),
+        0,
+        &module.init_locals,
+        &init.locals,
+    );
     analysis
         .functions
         .insert("__yx_module_init".to_string(), init);
@@ -442,13 +461,14 @@ pub(super) fn analyze_module(
             let block_starts = block_starts(blocks);
             let function_source = function_source(module, &function.name, source_name);
             let signature = &analysis.signatures[&function.name];
+            let frame_prefix_len = signature.frame_prefix_len();
             check_local_read_definitions(
                 blocks,
                 &function.name,
                 function_source,
-                signature.frame_prefix_len(),
+                frame_prefix_len,
             )?;
-            let body = analyze_stream(
+            let mut body = analyze_stream(
                 module,
                 &analysis.signatures,
                 &analysis.definitions,
@@ -468,6 +488,8 @@ pub(super) fn analyze_module(
                 &module.source_files,
                 &[],
             )?;
+            body.release_drops =
+                classify_local_release_drops(blocks, frame_prefix_len, locals, &body.locals);
             analysis.functions.insert(function.name.clone(), body);
             analyzed_names.insert(function.name.clone());
             progressed = true;
@@ -541,25 +563,26 @@ fn reject_unused_script_main(
     );
 }
 
-/// 汇合读的 L4 自有判据（批次 3.5 收窄后的形态边界）。
+/// `Local` 槽位的 must-defined 事实：自建可达块 CFG、前驱表与 must 不动点。
 ///
-/// 发射层把 `Local` 的 alloca 统一提升到入口块，因此「同一 `Local` 在多个前驱块
-/// 写、汇合后读」不再需要每个 alloca 各占一个支配点，本判据不再以批次 3.5 拒绝
-/// 这类程序。仍不支持的是**读点在某条可达路径上根本没有写**：VM 的帧槽默认值是
-/// Void，带类型的 alloca 无法物化这个默认值，发射 `load` 会读到未初始化内存。
-///
-/// 判据保持 L4 自有（自建可达块 CFG、前驱表与 must-def 不动点），不提升到 L3、
-/// 不重建 SSA——它只判支持集并给出带位置的拒绝。`Phi` 的 incoming 在前驱出口处
-/// 读取，故按前驱的 must-out 逐条判。
-fn check_local_read_definitions(
+/// 「读点/释放点在所有可达路径上都已写」只有这一份实现——L4 的读定义判据
+/// （`check_local_read_definitions`）与局部槽释放点的可证性判据
+/// （`classify_local_release_drops`）共用，不在两处各算一份 must-def。
+struct LocalDefinite {
+    /// 从入口块可达的块。
+    reachable: Vec<bool>,
+    /// 进入块时在**所有**可达路径上都已经写过的槽位。
+    must_in: Vec<HashSet<usize>>,
+    /// 块出口处的 must-defined 集合（`must_in ∪ written_at`）。
+    must_out: Vec<HashSet<usize>>,
+    /// 块 label → 布局下标。
+    index_by_label: HashMap<usize, usize>,
+}
+
+fn local_definite(
     blocks: &[BasicBlock],
-    function_name: &str,
-    source_name: &str,
     entry_slots: usize,
-) -> Result<()> {
-    if blocks.len() < 2 {
-        return Ok(());
-    }
+) -> LocalDefinite {
     let index_by_label: HashMap<usize, usize> = blocks
         .iter()
         .enumerate()
@@ -655,6 +678,107 @@ fn check_local_read_definitions(
         .map(|index| must_in[index].union(&written_at[index]).copied().collect())
         .collect();
 
+    LocalDefinite {
+        reachable,
+        must_in,
+        must_out,
+        index_by_label,
+    }
+}
+
+/// `Drop(Local n)` 是**释放点**的可证性判据（S3.3 第一片，L4 自有）。
+///
+/// 只有同时满足下列五条的 `Drop(Local)` 才记为释放点：
+///
+/// - Q0 **可达 + 出口块**：块从入口可达且没有后继，drop 之后没有任何可达指令；
+/// - Q1 **块内其后无同槽使用**：同一块内 drop 之后不再出现 `Local(n)`（含另一条
+///   `Drop`）——只有该槽的最后一次使用才可能是释放点，否则同一个槽会被释放两次；
+/// - Q2 **槽位自有**：`n` 是具名槽（`LocalSlot.name`）且不在帧前段（参数/env 槽是
+///   调用方借入的引用，释放会与调用方的 `Drop` 构成双重释放）；
+/// - Q3 **必须已定义**：drop 点在每条路径上都已经写过该槽。具名槽另由
+///   `verify_ssa` 的 use-before-def 判据兜底；这里保留同一事实的本地检查，
+///   不依赖远处的不变量；
+/// - Q4 **类型带对象头**：String / Closure 才有 LLVM 释放形态，其余类型没有可释放
+///   的对象。
+///
+/// 其余 `Drop(Local)` 维持 no-op：本片宁可继续泄漏，也不做不可证的提前释放。
+/// 判据只过滤 IR 已有的 Drop 事实，不新增释放点。
+fn classify_local_release_drops(
+    blocks: &[BasicBlock],
+    entry_slots: usize,
+    declared_locals: &[LocalSlot],
+    local_types: &HashMap<usize, ScalarType>,
+) -> HashSet<usize> {
+    if blocks.is_empty() {
+        return HashSet::new();
+    }
+    let definite = local_definite(blocks, entry_slots);
+    let starts = block_starts(blocks);
+    let mut qualified = HashSet::new();
+    for (block_index, block) in blocks.iter().enumerate() {
+        if !definite.reachable[block_index] || !block.successors.is_empty() {
+            continue;
+        }
+        let mut defined = definite.must_in[block_index].clone();
+        for (offset, instruction) in block.instructions.iter().enumerate() {
+            if let Instruction::Drop {
+                src: Operand::Local(slot),
+                ..
+            } = instruction
+            {
+                let slot = *slot;
+                let named = declared_locals
+                    .get(slot)
+                    .is_some_and(|entry| entry.name.is_some());
+                let own_slot = slot >= entry_slots;
+                let owns = local_types
+                    .get(&slot)
+                    .copied()
+                    .is_some_and(owns_heap_object);
+                let later_use = block.instructions[offset + 1..].iter().any(|later| {
+                    later
+                        .use_operands()
+                        .into_iter()
+                        .any(|operand| matches!(operand, Operand::Local(other) if *other == slot))
+                });
+                if named && own_slot && owns && defined.contains(&slot) && !later_use {
+                    qualified.insert(starts[block_index] + offset);
+                }
+            }
+            for operand in instruction.def_operands() {
+                if let Operand::Local(slot) = operand {
+                    defined.insert(*slot);
+                }
+            }
+        }
+    }
+    qualified
+}
+/// 汇合读的 L4 自有判据（批次 3.5 收窄后的形态边界）。
+///
+/// 发射层把 `Local` 的 alloca 统一提升到入口块，因此「同一 `Local` 在多个前驱块
+/// 写、汇合后读」不再需要每个 alloca 各占一个支配点，本判据不再以批次 3.5 拒绝
+/// 这类程序。仍不支持的是**读点在某条可达路径上根本没有写**：VM 的帧槽默认值是
+/// Void，带类型的 alloca 无法物化这个默认值，发射 `load` 会读到未初始化内存。
+///
+/// 判据保持 L4 自有（自建可达块 CFG、前驱表与 must-def 不动点），不提升到 L3、
+/// 不重建 SSA——它只判支持集并给出带位置的拒绝。`Phi` 的 incoming 在前驱出口处
+/// 读取，故按前驱的 must-out 逐条判。
+fn check_local_read_definitions(
+    blocks: &[BasicBlock],
+    function_name: &str,
+    source_name: &str,
+    entry_slots: usize,
+) -> Result<()> {
+    if blocks.len() < 2 {
+        return Ok(());
+    }
+    let LocalDefinite {
+        reachable,
+        must_in,
+        must_out,
+        index_by_label,
+    } = local_definite(blocks, entry_slots);
     let reject = |slot: usize, span: Span| -> Result<()> {
         Err(anyhow!(
             "native AOT unsupported input at {source_name}:{}:{} in {function_name}: Local({slot}) is read on a path where it is never written; AOT does not materialize the VM frame-slot default (Void)",
@@ -1200,10 +1324,11 @@ fn analyze_stream(
                 }
             }
             Instruction::Drop { src, .. } => {
-                // Drop 消费一个拥有堆资源的定义：本片只有 `Drop(Value)` 会真正
-                // release（R4），`Drop(Local)` 是局部槽引用（D3 不纳入，只泄漏、
-                // 不提前释放）。`Arg`/`Const` 是借用操作数，没有生产者；把它们
-                // 当拥有值释放会释放一个不存在的引用——带位置拒绝，不静默。
+                // Drop 消费一个拥有堆资源的定义：`Drop(Value)` 一律 release（R4）；
+                // `Drop(Local)` 只有落在 `release_drops`（可证性判据过滤后的释放点）
+                // 时才由发射层 release + 写零，其余保持 no-op、继续泄漏——不提前
+                // 释放。`Arg`/`Const` 是借用操作数，没有生产者；把它们当拥有值释放
+                // 会释放一个不存在的引用——带位置拒绝，不静默。
                 match src {
                     Operand::Arg(_) | Operand::Const(_) => {
                         return Err(unsupported(format!(
