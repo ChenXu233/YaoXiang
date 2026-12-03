@@ -444,3 +444,83 @@ fn test_closure_capture_early_error_does_not_leak() {
         "错误后的 n 必须仍按普通局部槽 {local} 读取：{instructions:?}"
     );
 }
+
+/// 未注解局部 lambda 绑定：调用从按名 `Call` 改走 `CallDyn`（#599）后，
+/// 两个执行模式都必须给出同样的成功结果。
+///
+/// 门依据（coding-rules 第七部分）：**病史门**——AOT 批次 5.1 的实测红态即
+/// `f = (x: Int) => x + 1; f(2)` 被提升成 `Void` 返回且调用是按名 `Call`。
+/// **条款门**：RFC-010a 规则①（函数体的值 = 尾表达式）。
+#[test]
+fn test_local_lambda_binding_calls_match_across_runtime_modes() {
+    // Arrange — 直接调用 / 作实参 / 嵌套调用三种形态同源同一份函数值。
+    let source = r#"use std.assert
+apply: (h: (x: Int) -> Int, x: Int) -> Int = h(x)
+main: () -> Void = {
+    f = (x: Int) => x + 1
+    g = (x: Int) => x * 2
+    assert.assert(f(2) == 3, "local lambda call")
+    assert.assert(apply(f, 4) == 5, "local lambda value as argument")
+    assert.assert(f(g(3)) == 7, "nested local lambda calls")
+}
+main()
+"#;
+
+    // Act
+    let outcomes: Vec<_> = [
+        crate::backends::runtime::RuntimeMode::Embedded,
+        crate::backends::runtime::RuntimeMode::Standard,
+    ]
+    .into_iter()
+    .map(|mode| (mode, run_source_with_mode(source, mode)))
+    .collect();
+
+    // Assert — 函数值物化不给 VM 引入行为差异：两种模式都必须跑通断言。
+    for (mode, outcome) in outcomes {
+        assert!(
+            outcome.is_ok(),
+            "{mode:?} 的局部 lambda 绑定调用必须成功（返回位 Int + CallDyn）：{outcome:?}"
+        );
+    }
+}
+/// #600 判据：返回闭包的调用在两种执行模式下行为一致。
+///
+/// 门依据（coding-rules 第七部分）：**病史门**——`make: () -> ((Int) -> Int)` 的
+/// 闭包体值类型此前是显式未知（AOT 拒绝），VM 侧同样依赖「体尾表达式有类型」这一
+/// 事实；**条款门**：RFC-010a 规则①（函数体的值 = 尾表达式）。本判据守「类型补齐
+/// 不改变运行结果」：同一份源码在 Embedded 与 Standard 两个执行模式下都跑通断言。
+#[test]
+fn test_returned_closure_calls_match_across_runtime_modes() {
+    // Arrange：括号返回 / curry 链 / 两层返回 / 捕获函数形参四种形态同源。
+    let source = r#"use std.assert
+make: () -> ((Int) -> Int) = () => (x) => x + 1
+chain: () -> (Int) -> Int = { (x) => x + 1 }
+nested: () -> ((Int) -> ((Int) -> Int)) = () => (x) => (y) => x + y
+make_adder: (n: Int) -> ((Int) -> Int) = (x) => x + n
+main: () -> Void = {
+    assert.assert(make()(2) == 3, "returned closure")
+    assert.assert(chain()(2) == 3, "curry-chain returned closure")
+    assert.assert(nested()(2)(3) == 5, "nested returned closure")
+    add5 = make_adder(5)
+    assert.assert(add5(3) == 8, "captured function param")
+}
+main()
+"#;
+
+    // Act
+    let outcomes: Vec<_> = [
+        crate::backends::runtime::RuntimeMode::Embedded,
+        crate::backends::runtime::RuntimeMode::Standard,
+    ]
+    .into_iter()
+    .map(|mode| (mode, run_source_with_mode(source, mode)))
+    .collect();
+
+    // Assert — 类型补齐不给 VM 引入行为差异：两种模式都必须跑通断言。
+    for (mode, outcome) in outcomes {
+        assert!(
+            outcome.is_ok(),
+            "{mode:?} 的返回闭包调用必须成功（闭包体尾类型补齐 + CallDyn）：{outcome:?}"
+        );
+    }
+}

@@ -429,9 +429,7 @@ impl StatementChecker {
             }
 
             // 退出函数作用域前，保存所有变量（解决退出作用域后变量丢失的问题）
-            for (name, poly) in self.scope.vars() {
-                self.function_local_vars.insert(name, poly);
-            }
+            self.function_local_vars.extend(self.scope.var_bindings());
 
             // 6.9.4 P5：退出函数体的 Γ 证据边界（与上方 enter_barrier 成对；
             // 两条退出路径都不能漏，否则体内事实泄漏成体外证据）
@@ -478,9 +476,7 @@ impl StatementChecker {
             }
 
             // 退出函数作用域前，保存所有变量（解决退出作用域后变量丢失的问题）
-            for (name, poly) in self.scope.vars() {
-                self.function_local_vars.insert(name, poly);
-            }
+            self.function_local_vars.extend(self.scope.var_bindings());
 
             // 6.9.4 P5：退出函数体的 Γ 证据边界（与上方 enter_barrier 成对；
             // 两条退出路径都不能漏，否则体内事实泄漏成体外证据）

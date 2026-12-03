@@ -170,8 +170,14 @@ pub struct StatementChecker {
     collected_errors: Vec<Diagnostic>,
     /// 是否启用错误收集模式（收集所有错误而非短路返回）
     collect_all_errors: bool,
-    /// 保存函数体的变量（在退出函数作用域后保留）
-    function_local_vars: HashMap<String, PolyType>,
+    /// 保存函数体的变量（在退出函数作用域后保留）——**绑定身份键控**（#601）。
+    ///
+    /// 每条 = (定义位置 + 名字, 类型)，插入序保留：不同函数 / 块里的同名绑定各是
+    /// 各的条目，按名合并只在导出边界（[`Self::vars`]）做。合并规则：同名身份
+    /// 之间类型一致才放行；类型不同且**全是函数值类型**（调用契约）的名字从投影
+    /// 剔除（AOT 报 `CallDyn expects [String], got [Int]` 的根因，issue #601）；
+    /// 其余冲突保留旧口径（最后写入者），不改变既有合法程序的类型事实。
+    function_local_vars: Vec<((crate::util::span::Span, String), PolyType)>,
     /// 当前函数的 Result 错误类型栈（用于 `?` 运算符约束）
     result_err_stack: Vec<Option<MonoType>>,
     /// 当前函数的预期返回类型（用于 return 语句的类型检查）
@@ -373,7 +379,7 @@ impl StatementChecker {
             unsafe_depth: 0,
             collected_errors: Vec::new(),
             collect_all_errors: false,
-            function_local_vars: HashMap::new(),
+            function_local_vars: Vec::new(),
             result_err_stack: Vec::new(),
             current_fn_param_constraints: None,
             method_overloads: std::collections::HashMap::new(),
@@ -853,18 +859,64 @@ impl StatementChecker {
     ) -> Option<&PolyType> {
         self.scope.get_var(name)
     }
+
     /// 获取所有变量（从所有作用域，内层覆盖外层）
     /// 包含函数体变量（在退出作用域后保留）
+    ///
+    /// **名字投影**（#601）：按绑定身份收齐后再合并——同名身份之间类型一致的
+    /// 才放行；类型不同且全是函数值类型的名字从投影剔除（见
+    /// [`Self::ambiguous_local_names`]），其余冲突保留旧口径（最后写入者）。
     pub fn vars(&self) -> HashMap<String, PolyType> {
-        let mut result = self.scope.vars();
-        // 合并退出作用域前保存的变量
-        for (name, poly) in &self.function_local_vars {
-            if !result.contains_key(name) {
-                result.insert(name.clone(), poly.clone());
+        self.merged_local_vars().0
+    }
+
+    /// 名字投影里**身份冲突**的名字集合（#601）：这些名字在不同函数 / 块里是
+    /// 不同绑定、类型也不同，名字投影无法给出唯一答案——导出边界据此跳过它们。
+    pub fn ambiguous_local_names(&self) -> std::collections::HashSet<String> {
+        self.merged_local_vars().1
+    }
+
+    /// 名字投影的唯一实现：`(可导出名字表, 冲突名字集合)`。
+    ///
+    /// 起点是当前存活作用域链（模块级局部，旧口径：内层覆盖外层，先到先得）。
+    /// 再并入函数退出前的**身份表**，按名分组：
+    /// - 同名的各身份类型**相等** → 放行（名字与身份无关，投影安全）；
+    /// - 类型不同且**全是函数值类型** → 该名字从投影剔除并记入冲突集：函数值类型
+    ///   是调用契约，顶错会让下游 `CallDyn` / AOT 用另一个函数的签名（#601）；
+    /// - 其余类型不同 → 保留旧口径（**最后写入者**），不改变既有合法程序的类型事实。
+    ///
+    /// 一致判定用**相等**（未经统一求解）：类型变量 / 未收敛推断类型不相等，宁可
+    /// 按旧口径或剔除，也不把两个身份硬说成同一类型。
+    fn merged_local_vars(&self) -> (HashMap<String, PolyType>, std::collections::HashSet<String>) {
+        let mut exported = self.scope.vars();
+        // 已退出函数作用域的绑定按名分组（Vec 保留插入序，末位 = 最后写入者）。
+        let mut saved: HashMap<&str, Vec<&PolyType>> = HashMap::new();
+        for ((_, name), poly) in &self.function_local_vars {
+            if exported.contains_key(name) {
+                continue;
+            }
+            saved.entry(name.as_str()).or_default().push(poly);
+        }
+        let mut ambiguous = std::collections::HashSet::new();
+        for (name, polys) in saved {
+            let first = &polys[0].body;
+            let consistent = polys.iter().all(|poly| &poly.body == first);
+            if consistent {
+                exported.insert(name.to_string(), polys[0].clone());
+                continue;
+            }
+            let all_fn = polys
+                .iter()
+                .all(|poly| matches!(poly.body, MonoType::Fn { .. }));
+            if all_fn {
+                ambiguous.insert(name.to_string());
+            } else if let Some(last) = polys.last() {
+                exported.insert(name.to_string(), (*last).clone());
             }
         }
-        result
+        (exported, ambiguous)
     }
+
     /// 三链模型的全局绑定（模块级变量）——checker 收集 bindings 用（#295）
     pub fn scope_globals(&self) -> &std::collections::HashMap<String, VarInfo> {
         self.scope.globals()

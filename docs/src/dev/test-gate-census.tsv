@@ -1635,6 +1635,10 @@ test_alias_disproved_keeps_unify_diagnostic	src/frontend/tests/equivalence_judge
 test_literal_arith_in_type_position_same_as_literal	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_decl_ladder_stays_accepted	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_cycle_reports_e4023_with_proposition_and_position	src/frontend/tests/equivalence_judgement.rs	assert_eqx2 assertx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_do_not_share_name_projection	src/frontend/tests/fn_param_identity.rs	assert_eqx2 assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_keep_own_call_dyn_types	src/frontend/tests/fn_param_identity.rs	assert_eqx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_unique_fn_param_name_keeps_local_type	src/frontend/tests/fn_param_identity.rs	assert_eqx2 helperx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_same_named_fn_params_run_same_on_both_runtime_modes	src/frontend/tests/fn_param_identity.rs	assertx1 is_okx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_proof_fn_param_refinement_obligation_is_reported	src/frontend/tests/proof_execution.rs	assert_eqx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_plain_fn_param_refinement_obligation_is_reported	src/frontend/tests/proof_execution.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_proof_fn_false_message_renders_constraint_from_locales	src/frontend/tests/proof_execution.rs	assert_eqx1 assertx2 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -1768,6 +1772,8 @@ test_lowered_while_body_has_real_block_successors	src/middle/ir/tests/blocks.rs	
 test_ssa_phi_on_lowered_blocks_reports_real_predecessor_count	src/middle/ir/tests/blocks.rs	assertx2 expectx2 match_panicx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 assign_defs_gives_every_function_def_and_resolves_static_calls	src/middle/ir/tests/def_assign.rs	assert_eqx1 assertx1 is_somex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_call_result_types_land_in_value_table_for_source_call_sites	src/middle/ir/tests/expr_result_types.rs	assert_eqx2 matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_float_param_type_stays_float_when_closure_shares_param_name	src/middle/ir/tests/float_closure.rs	assert_eqx2 matchesx1 helperx1 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_closure_param_type_stays_int_when_float_function_shares_param_name	src/middle/ir/tests/float_closure.rs	assert_eqx1 matchesx1 helperx1 match_panicx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_generic_params_includes_const_param_referenced_only_in_return_type	src/middle/ir/tests/generic_params.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_params_excludes_const_param_never_referenced_in_types	src/middle/ir/tests/generic_params.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_params_excludes_predicate_application_arguments	src/middle/ir/tests/generic_params.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1777,6 +1783,10 @@ test_phi_for_each_operand_mut_writes_through	src/middle/ir/tests/ir.rs	assert_eq
 test_code_body_values_start_empty	src/middle/ir/tests/ir.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_code_body_values_mut_writes_through	src/middle/ir/tests/ir.rs	assert_eqx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_value_info_construction_preserves_fields	src/middle/ir/tests/ir.rs	assert_eqx2 matchesx1 assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_local_lambda_binding_call_is_call_dyn_with_fn_value	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx2 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_local_lambda_binding_value_passes_as_fn_argument	src/middle/ir/tests/local_lambda_value.rs	assert_eqx2 helperx1 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_lambda_binding_nested_call_keeps_call_dyn_and_fn_types	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_lambda_binding_inside_lambda_body_is_materialized	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 named_locals_carry_source_name	src/middle/ir/tests/local_slots.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 parameters_carry_source_name	src/middle/ir/tests/local_slots.rs	assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 temporaries_stay_anonymous	src/middle/ir/tests/local_slots.rs	assertx1 is_nonex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1800,6 +1810,11 @@ test_imported_record_constructor_layout_matches_definition	src/middle/ir/tests/r
 test_release_plan_consumption_is_direct_drive	src/middle/ir/tests/release_plan_spans.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_release_plan_nested_block_scope_drop_is_emitted	src/middle/ir/tests/release_plan_spans.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_release_plan_spans_consumed	src/middle/ir/tests/release_plan_spans.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_closure_body_tail_expression_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx6 assertx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_bare_chain_returned_closure_value_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx5 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_curried_returned_closure_wrapper_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx4 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_nested_returned_closure_body_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx5 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_closure_captured_param_typed	src/middle/ir/tests/returned_closure_body.rs	assert_eqx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_snapshots_stable	src/middle/ir/tests/snapshot.rs	assert_eqx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_update_ir_snapshots_via_env_guard	src/middle/ir/tests/snapshot.rs	assertx3 is_somex1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_span_stripped_makes_identical_output	src/middle/ir/tests/snapshot.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1862,6 +1877,8 @@ test_lambda_free_variable_collector_uses_local_binding	src/middle/lower/expr/tes
 test_list_comprehension_free_variable_collector_captures_outer_value	src/middle/lower/expr/tests/closure.rs	assert_eqx1 matchesx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_nested_spawn_captures_through_outer_upvalue	src/middle/lower/expr/tests/closure.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_closure_capture_early_error_does_not_leak	src/middle/lower/expr/tests/closure.rs	matchesx2 assertx4 is_okx1 is_errx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_lambda_binding_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_closure_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_corpus_over_budget_forms_fit_after_allocation	src/middle/lower/tests/budget.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_struct_table_keys_same_named_definitions_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_struct_table_dedupes_repeated_registration_of_same_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

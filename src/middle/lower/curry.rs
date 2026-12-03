@@ -83,12 +83,19 @@ impl AstToIrGenerator {
                     if next_is_paren {
                         cursor = start;
                     }
-
                     if !is_type_layer {
                         layers.push(CurryLayer {
                             params: layer_params,
                             return_type: ret_type,
                         });
+                    }
+                    // 零参值层（外层没有运行期形参）的返回位就是**函数值本身**：
+                    // 链条在此收束，与括号返回同义。否则会多造一层零参函数层——
+                    // `make: () -> (Int) -> Int = { (x) => x + 1 }` 的 `make()` 只消耗到
+                    // 包装层、拿到的是闭包而非结果，`make()(2)` 在 VM 里把函数与 Int
+                    // 比较（#600）。只看**最外层**：链中间的零参层仍按柯里逐层消耗。
+                    if !is_type_layer && runtime_param_count == 0 && layers.len() == 1 {
+                        break;
                     }
                     if next_is_paren {
                         break;
@@ -146,17 +153,53 @@ impl AstToIrGenerator {
         env_count: usize,
     ) {
         for (i, param) in env_params.iter().enumerate() {
-            self.register_local(&param.name, i);
+            // #609：curry 层的形参类型同样随绑定走（声明注解是本层唯一来源）。
+            self.register_local_with_type(&param.name, i, param.ty.clone().map(MonoType::from));
             self.note_slot_quantity(&param.name, param.quantity);
+            if let Some(ty) = param.ty.clone().map(MonoType::from) {
+                self.note_slot_type(i, ty);
+            }
         }
         for (i, param) in layer_params.iter().enumerate() {
-            self.register_local(&param.name, env_count + i);
+            let slot = env_count + i;
+            self.register_local_with_type(&param.name, slot, param.ty.clone().map(MonoType::from));
             self.note_slot_quantity(&param.name, param.quantity);
+            // #600：层形参的声明类型落到槽位事实（占位不入值表）——最内层体里
+            // 对形参的读取、以及从该层捕获的 upvalue 都由此定型。
+            if let Some(ty) = param.ty.clone().map(MonoType::from) {
+                self.note_slot_type(slot, ty);
+            }
+        }
+    }
+
+    /// 一层 curry 的**形参 IR 类型表**：作者标注 → `Int(64)` 占位（WBS 2.1.2——
+    /// 长度必须与帧布局一致）。中间层、最内层与包装层返回值的 Fn 类型**共用**这一份，
+    /// 于是 `MakeClosure` dst 的类型与下一层 FunctionIR 的签名逐项相等（#600）。
+    fn curry_layer_param_types(layer: &CurryLayer) -> Vec<MonoType> {
+        layer
+            .params
+            .iter()
+            .map(|p| {
+                p.ty.clone()
+                    .map(MonoType::from)
+                    .unwrap_or(MonoType::Int(64))
+            })
+            .collect()
+    }
+
+    /// 一层 curry 的**函数值类型**（下一层返回位用）：与该层 FunctionIR 的
+    /// `params` / `return_type` 同一份推导。
+    ///
+    /// #600 用它给包装层 `MakeClosure` 的 dst 定型——与下一层真实生成的签名逐项
+    /// 一致，`CallDyn` 的被调值因此可核对。
+    fn curry_layer_fn_type(layer: &CurryLayer) -> MonoType {
+        MonoType::Fn {
+            params: Self::curry_layer_param_types(layer),
+            return_type: Box::new(layer.return_type.clone().into()),
         }
     }
 
     /// 生成 curry 中间层的 FunctionIR
-    ///
     /// 中间层职责：LoadArg 本层参数 → MakeClosure 包装下一层 → Ret(闭包)
     #[allow(clippy::too_many_arguments)]
     fn generate_curry_intermediate_func(
@@ -167,6 +210,7 @@ impl AstToIrGenerator {
         next_func_name: &str,
         constants: &mut Vec<ConstValue>,
         generic_params: Option<Vec<String>>,
+        returned_fn_type: Option<MonoType>,
     ) -> Result<FunctionIR, Diagnostic> {
         let _ = constants; // 中间层不生成常量
         let mut instructions = Vec::new();
@@ -183,6 +227,12 @@ impl AstToIrGenerator {
         self.next_temp = env_count + param_count;
         self.temp_high_water = env_count + param_count;
         let closure_dst = self.next_temp_reg();
+        // #600：返回的闭包值类型 = 该层的 `Fn`（下一层的形参与返回位），与下一层
+        // FunctionIR 同一份口径。此前 dst 落在显式未知——AOT 在包装层的
+        // `MakeClosure` 上按「不支持类型」拒绝（issue #600 的根因面）。
+        if let Some(fn_type) = returned_fn_type {
+            self.note_value_type(&closure_dst, fn_type);
+        }
         instructions.push(Instruction::MakeClosure {
             dst: closure_dst.clone(),
             func: next_func_name.to_string(),
@@ -199,15 +249,7 @@ impl AstToIrGenerator {
 
         // 5. 构建 FunctionIR
         // WBS 2.1.2：同上——无注解参数占位而非丢弃
-        let param_types: Vec<MonoType> = layer
-            .params
-            .iter()
-            .map(|p| {
-                p.ty.clone()
-                    .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
-            })
-            .collect();
+        let param_types = Self::curry_layer_param_types(layer);
         let return_type: MonoType = layer.return_type.clone().into();
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
         let body = self.finalize_code_body(instructions, &param_types)?;
@@ -312,15 +354,7 @@ impl AstToIrGenerator {
         }
 
         // WBS 2.1.2：同上——无注解参数占位而非丢弃
-        let param_types: Vec<MonoType> = layer
-            .params
-            .iter()
-            .map(|p| {
-                p.ty.clone()
-                    .map(MonoType::from)
-                    .unwrap_or(MonoType::Int(64))
-            })
-            .collect();
+        let param_types = Self::curry_layer_param_types(layer);
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
         let body = frame.finalize_code_body(instructions, &param_types)?;
 
@@ -416,6 +450,9 @@ impl AstToIrGenerator {
                 )?
             } else {
                 let next_name = format!("__{}_l{}", name, i);
+                // #600：返回的闭包值类型取下一层的签名（与该层 FunctionIR 的
+                // params/return_type 同一份推导）。
+                let returned_fn_type = layers.get(i + 1).map(Self::curry_layer_fn_type);
                 frame.generate_curry_intermediate_func(
                     &func_name,
                     layer,
@@ -423,6 +460,7 @@ impl AstToIrGenerator {
                     &next_name,
                     constants,
                     layer_generic_params,
+                    returned_fn_type,
                 )?
             };
             frame.exit_scope();
