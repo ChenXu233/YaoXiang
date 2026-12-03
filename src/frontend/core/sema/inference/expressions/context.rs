@@ -421,13 +421,6 @@ impl<'a> ExpressionInferrer<'a> {
     ) {
         self.scope.add_param(name, poly, is_mut, definition_span);
     }
-    /// 检查变量是否存在于任何作用域中
-    pub fn var_exists_in_any_scope(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.scope.var_in_any_scope(name)
-    }
     /// 尝试添加变量到当前作用域
     ///
     /// `span` 转发给 `definition_span`（#433/D55）：for/推导式等表达层级
@@ -442,23 +435,12 @@ impl<'a> ExpressionInferrer<'a> {
         self.scope.add_var(name, poly, is_mut, span);
         Ok(())
     }
-    /// 检查变量是否存在于当前作用域
-    pub fn var_exists_in_current_scope(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.scope.var_in_current_scope(name)
-    }
     /// 获取变量（从最内层作用域开始查找）
     pub fn get_var(
         &self,
         name: &str,
     ) -> Option<&PolyType> {
         self.scope.get_var(name)
-    }
-    /// 获取所有变量（从所有作用域）
-    pub fn get_all_vars(&self) -> HashMap<String, PolyType> {
-        self.scope.vars()
     }
     /// 变量赋值操作 - 统一处理变量赋值并写回 scope
     ///

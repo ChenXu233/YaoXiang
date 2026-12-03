@@ -449,24 +449,12 @@ impl StatementChecker {
     ) {
         self.type_identity_index = index;
     }
-    /// 只读派生索引（S4 查询用；macro 直接借字段）。
-    #[allow(dead_code)]
-    pub fn type_identity_index(&self) -> &HashMap<Nominal, String> {
-        &self.type_identity_index
-    }
     /// 设置类型定义表
     pub fn set_type_defs(
         &mut self,
         defs: TypeTable,
     ) {
         self.type_defs = defs;
-    }
-    /// 设置 Trait 表
-    pub fn set_trait_table(
-        &mut self,
-        trait_table: TraitTable,
-    ) {
-        self.trait_table = trait_table;
     }
     /// 解析 TypeRef 为实际的类型定义
     ///
@@ -670,21 +658,9 @@ impl StatementChecker {
     ) {
         self.collect_all_errors = collect;
     }
-    /// 获取是否启用了错误收集模式
-    pub fn is_collect_all_errors(&self) -> bool {
-        self.collect_all_errors
-    }
-    /// 获取累积的错误
-    pub fn collected_errors(&self) -> &[Diagnostic] {
-        &self.collected_errors
-    }
     /// 取出所有累积的错误（消耗）
     pub fn drain_collected_errors(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.collected_errors)
-    }
-    /// 检查是否有累积的错误
-    pub fn has_collected_errors(&self) -> bool {
-        !self.collected_errors.is_empty()
     }
     /// 收集错误（在收集模式下添加到列表，否则忽略）
     fn collect_error(
@@ -920,20 +896,6 @@ impl StatementChecker {
     /// 三链模型的全局绑定（模块级变量）——checker 收集 bindings 用（#295）
     pub fn scope_globals(&self) -> &std::collections::HashMap<String, VarInfo> {
         self.scope.globals()
-    }
-    /// 检查变量是否存在于任何作用域中
-    pub fn var_exists_in_any_scope(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.scope.var_in_any_scope(name)
-    }
-    /// 检查变量是否存在于当前作用域
-    pub fn var_exists_in_current_scope(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.scope.var_in_current_scope(name)
     }
     /// 变量赋值操作 - 统一处理所有作用域的变量赋值
     ///
