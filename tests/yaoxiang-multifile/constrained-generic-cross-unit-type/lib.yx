@@ -1,0 +1,11 @@
+// lib.yx —— 类型定义在被导入单元：Vec3 + Add 实现
+Vec3: Type = {
+    x: Float,
+    y: Float,
+    z: Float,
+    Add(Vec3, Vec3, Vec3),
+}
+
+Vec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {
+    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)
+}

@@ -1109,6 +1109,19 @@ impl AstToIrGenerator {
                                 .iter()
                                 .position(|(_, field)| &field.name == name)
                             {
+                                // 重复槽守卫（WBS 7d 遗留）：类型检查已按 E1111 拒绝
+                                // 「同一字段既收位置实参又收命名实参」（共享判据
+                                // `arg_binding::bind_args_to_params` 规则③）。走到这里 =
+                                // 两侧判定不一致——与下方缺省值兜底同族，响亮失败，
+                                // 不得让命名实参静默顶掉位置实参。
+                                if final_args[idx].is_some() {
+                                    return Err(ErrorCodeDefinition::ir_internal_error(&format!(
+                                        "结构体 {} 的字段 {} 同时收到位置实参与命名实参——类型检查与 lowering 判定不一致",
+                                        name, data_fields[idx].1.name
+                                    ))
+                                    .at(call.span())
+                                    .build());
+                                }
                                 final_args[idx] = Some(reg.clone());
                             }
                         }

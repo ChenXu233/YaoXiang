@@ -198,7 +198,14 @@ impl Interpreter {
     ///
     /// FFI 注册表按任务新建（它是可变状态，且 `FfiRegistry::with_std` 只注册标准库
     /// 原生函数——任务内调用原生函数沿此路径解析）。
-    pub(super) fn for_task(image: Arc<Image>) -> Self {
+    ///
+    /// `config` 由**父执行器**传入（WBS 3.12）：任务内的 E6004 上限与宿主配置同源，
+    /// 不再恒取 `ExecutorConfig::default()`（那会让宿主自定义的 `max_stack_depth`
+    /// 在任务内被静默忽略）。
+    pub(super) fn for_task(
+        image: Arc<Image>,
+        config: ExecutorConfig,
+    ) -> Self {
         let rt = Runtime::new(RuntimeConfig::default()).unwrap();
 
         Self {
@@ -207,7 +214,7 @@ impl Interpreter {
             call_stack: Vec::with_capacity(DEFAULT_MAX_STACK_DEPTH),
             state: ExecutionState::default(),
             global_slots: Vec::new(),
-            config: ExecutorConfig::default(),
+            config,
             breakpoints: HashMap::new(),
             ffi: FfiRegistry::with_std(),
             runtime_config: RuntimeConfig::default(),
@@ -551,8 +558,11 @@ impl Interpreter {
         // 只读镜像经 Arc 共享给任务闭包：零拷贝、零 unsafe。
         // （旧实现用 SendPtr 裸指针 + 任务内深拷贝整份函数表。）
         let image = Arc::clone(&self.image);
+        // 任务解释器继承父执行器配置（WBS 3.12）：配置是父执行器的只读快照，
+        // 逐任务克隆一份即可；任务内的栈守卫上限因此与宿主配置同源。
+        let task_config = self.config.clone();
         let task_fn: crate::backends::runtime::TaskFn = Box::new(move |_spawn_handle| {
-            let mut task_interp = Interpreter::for_task(image);
+            let mut task_interp = Interpreter::for_task(image, task_config);
             task_interp.execute_scheduled_task_from_data(task)
         });
 

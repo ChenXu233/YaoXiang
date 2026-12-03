@@ -46,6 +46,7 @@ P4「统一 Driver」是全计划最大风险点，本层是 P4 唯一可执行�
 | use-type-and-function | 跨文件 use 导入类型 + 函数调用（RFC-029） | 行为 |
 | use-constant | 跨文件常量导入与求值 | 行为 |
 | cross-file-method | 跨文件方法调用（type_bindings 预注册） | 行为 |
+| constrained-generic-cross-unit-type | 约束泛型的类型实参定义在**别的单元**（泛型与类型不同模块）：`T.add` 派发名按类型身份投影为 `lib.Vec3.add`，运行期不再 E6006（WBS 3.18.1） | 行为 |
 | subdirectory-module | 子目录模块解析（`use util.math.{double}`） | 行为 |
 | type-error-in-lib | 被引用模块内的错误沿 use 图传导（E1001） | compile-error |
 | proof-obligation-honored | 多文件路径证明义务被执行（RFC-027 §4.2，P3 漏洞修复） | compile-error |

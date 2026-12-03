@@ -1,0 +1,21 @@
+// constrained-generic-cross-unit-type/main.yx
+// 覆盖: 约束泛型运算符派发跨模块类型身份（WBS 3.18.1）
+// 验证: 类型在 lib 单元、约束泛型 sum 在 main 单元（泛型与类型定义不同单元）；
+//       sum(1, 2) 派发 Int.add（FFI 原生背书）、sum(a, b) 派发 lib.Vec3.add
+//       （派发名按类型身份投影，不按泛型所属单元猜前缀）；运行期不再 E6006
+// 状态: ✅ 可运行
+
+use std.assert
+use lib.{Vec3}
+
+sum: (T: Add) -> (a: T, b: T) -> T = a + b
+
+main: () -> Void = {
+    i = sum(1, 2)
+    assert.assert(i == 3, "constrained generic over Int")
+
+    a = Vec3(1.0, 2.0, 3.0)
+    b = Vec3(4.0, 5.0, 6.0)
+    v = sum(a, b)
+    assert.assert(v.x == 5.0, "constrained generic over lib.Vec3")
+}

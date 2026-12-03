@@ -31,7 +31,7 @@ fn corpus_files(
 }
 
 /// 全量语料编译一次，打印判定点量测。
-// cost: peak=1GiB time=180s mode=manual source=extrapolated@corpus-348-compile-run
+// cost: peak=50MiB time=83s mode=manual source=measured@2026-12-03
 #[test]
 #[ignore = "cost: 全量语料编译（约 2-3 分钟），仅人工量测契约第 4 条的数字"]
 fn test_judgement_metrics_over_corpus() {
