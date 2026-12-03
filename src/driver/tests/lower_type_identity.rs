@@ -122,8 +122,9 @@ fn test_phantom_positive_control_same_arg_still_assignable() {
     );
 }
 
-// Assert-only 夹具：const 形参 `N` **只**出现在 `Assert(N > 0)` 里（不进任何字段类型），
-// 所以两个实例的字段表逐字节相同——互赋是否被拒只取决于 const 实参。
+// Assert-only 夹具：const 形参 `N` 在 **AST 类型位置**出现在 `Assert(N > 0)` 里（因此过 E1094），
+// 但实例化后该字段的 MonoType 是 `<const-expr>` 占位 —— 两个实例的字段表逐字节相同，
+// 互赋是否被拒只取决于 const 实参。
 //
 // 复核曾对「该形态不可达」提出质疑，probe 结果：**可达**。早先观察到的 E1053 来自用例自己的
 // 字段访问（`b: Wrap(2)` 后取 `b.x`），不是实例化产物；改为函数形参互赋后只报 E1002

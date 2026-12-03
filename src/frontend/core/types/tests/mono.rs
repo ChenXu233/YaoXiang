@@ -1350,6 +1350,10 @@ fn test_struct_eq_nominal_ignores_field_table() {
 //
 // 与「type 实参」互补：`Wrap(1)` 与 `Wrap(2)` 的实参是 `Literal(1)` / `Literal(2)`，
 // 同 identity、同 body ⇒ 旧口径判等，新口径必须不等且哈希不同。
+//
+// const 段专属 trial：把 Eq 的 Nominal 分支改成「只比 type 段、跳过 const 段」⇒ 本用例与
+// `test_assert_only_const_arg_instances_are_not_assignable` 均红；trial ①（Eq 退回 identity+字段）
+// 也会顺带让它红——两条各覆盖一个失败模式。
 
 #[test]
 fn test_struct_eq_nominal_compares_const_args() {
