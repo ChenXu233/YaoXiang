@@ -92,22 +92,30 @@ impl std::fmt::Display for Z3Error {
 /// Z3 约定返回 0/null 并把错误码留在 context 里，[`Z3Backend::execute`] 在每个
 /// 关键调用后检查 `Z3_get_error_code` 并降级为 `SMTResult::Unknown`。
 ///
-/// 刻意不打印：编译器的 stdout/stderr 有稳定的诊断格式，Z3 的裸报文不是诊断；
-/// 错误码随 Unknown 的 reason 走既有保守路径（E2031 / NotProved）。
+/// 刻意不打印：编译器的 stdout/stderr 有稳定的诊断格式，Z3 的裸报文不是诊断。
+/// 错误码只进 `tracing::debug!`（排障用），用户可见的 `Unknown.reason` 由
+/// [`z3_failure`] 给出用户域措辞——该串会经 `UnprovenReason::BeyondKernel`
+/// 落到 E4023 的 `{reason}` 槽。
 extern "C" fn z3_error_sink(
     _ctx: super::z3_ffi::Z3_context,
     _code: i32,
 ) {
 }
 
-/// Z3 拒绝调用的失败说明（进 `SMTResult::Unknown` 的 reason）。
+/// Z3 拒绝调用时的**用户域**失败说明（进 `SMTResult::Unknown` 的 reason）。
 ///
-/// `code == Z3_OK` 表示「调用返回了空句柄但没给错误码」——同样按未知降级。
+/// 该串会经 `UnprovenReason::BeyondKernel` 进入 E4023 的 `{reason}` 槽，是
+/// **用户可见文案**（`verdict.rs`：BeyondKernel 的载荷由构造方给出用户域措辞），
+/// 因此不带错误码、不描述求解器内部机理；错误码交给 `tracing::debug!` 留给排障。
+///
+/// `code == Z3_OK` 表示「调用返回了空句柄但没给错误码」——同样按未知处理。
 fn z3_failure(code: i32) -> String {
     if code == super::z3_ffi::Z3_OK {
-        "Z3 返回空句柄且未给错误码：命令无法构造，按未知降级".to_string()
+        tracing::debug!("Z3 未给错误码但返回空句柄：命令无法构造，按未知降级");
+        "求解器未能构造该查询，按未知处理".to_string()
     } else {
-        format!("Z3 内部错误（error code {code}）：求解器拒绝该命令序列（排序或参数不合法），按未知降级")
+        tracing::debug!("Z3 拒绝命令（error code {code}）：按未知降级");
+        "求解器无法处理该查询（内部排序或参数不合法），按未知处理".to_string()
     }
 }
 
@@ -194,8 +202,11 @@ impl Z3Backend {
     /// 降级为 `SMTResult::Unknown`。这是 WBS 3.19 的硬屏障：Z3 默认错误处理器
     /// 会 `exit(1)`，装了 sink 之后错误才成为可检查的 error code。
     ///
-    /// 每个关键调用后都查 `Z3_get_error_code`（该 API 读后复位）：一旦非
-    /// `Z3_OK` 立即停止——不把空句柄继续喂给下一个 Z3 调用。
+    /// 每个关键调用后都查 `Z3_get_error_code`：它读的是**最后一次 API 调用**
+    /// 的错误码，而 Z3 在**每个 API 入口**复位错误状态（`Z3_get_error_code`
+    /// 本身不复位）——所以检查必须**紧跟被检查的那次调用**，中间不插入任何
+    /// Z3 调用，否则读到的是「最近一次调用没有错误」。一旦非 `Z3_OK` 立即
+    /// 停止：不把空句柄继续喂给下一个 Z3 调用。
     ///
     /// # Safety
     /// 只由 `solve` 在 `unsafe` 块内调用；Z3 context 由外层 `Mutex` 串行化。
@@ -205,6 +216,10 @@ impl Z3Backend {
         commands: &[SMTCommand],
     ) -> Result<SMTResult, String> {
         let ctx = self.ctx;
+
+        // 检查点约定（全函数适用）：`Z3_get_error_code` 读的是**最后一次 API
+        // 调用**的错误码，Z3 只在 API 入口复位错误状态（该函数自己不复位）——
+        // 每个检查点都必须紧跟它要检查的那次调用，中间不插入任何 Z3 调用。
 
         // 1. 声明常量：排序来自 `DeclareConst`（不再空实现）。同一张表随后交给
         //    `expr_to_z3`，Bool 变量才不会退化成 Int 常量。
@@ -229,7 +244,8 @@ impl Z3Backend {
             }
         }
 
-        // 2. 断言（假设 + 目标取反）
+        // 2. 断言（假设 + 目标取反）。两次检查各自紧跟 `expr_to_z3` 与
+        //    `Z3_solver_assert`（检查点约定见上方）。
         for cmd in commands {
             let SMTCommand::Assert(expr) = cmd else {
                 continue;
@@ -249,7 +265,7 @@ impl Z3Backend {
             }
         }
 
-        // 3. check-sat
+        // 3. check-sat（检查紧跟该调用，见上方检查点约定）
         let z3_result = super::z3_ffi::Z3_solver_check(ctx, solver);
         let code = super::z3_ffi::Z3_get_error_code(ctx);
         if code != super::z3_ffi::Z3_OK {

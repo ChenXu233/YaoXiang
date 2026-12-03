@@ -84,7 +84,10 @@ extern "C" {
         c: Z3_context,
         h: Option<extern "C" fn(Z3_context, i32)>,
     );
-    /// 读取**并复位**最后一次 API 调用的错误码（z3_api.h 语义：读后归 `Z3_OK`）
+    /// 读取**最后一次 API 调用**的错误码。Z3 在**每个 API 入口**复位错误状态
+    /// （`Z3_get_error_code` 本身不复位，实测 Z3 4.16.0 连读三次返回同一码），
+    /// 故检查必须**紧跟被检查的那次调用**——中间任何一次 Z3 调用都会把上一次的
+    /// 错误码冲掉，读到的是「最近一次调用没有错误」。
     pub fn Z3_get_error_code(c: Z3_context) -> i32;
 }
 
