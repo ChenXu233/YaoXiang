@@ -60,6 +60,11 @@ jobs:
       - name: Build check
         run: cargo check --all-features
 
+      # rustdoc 门禁（WBS 0.2.7）：crate 级 deny 在 lib.rs / main.rs，故本步不需要
+      # RUSTDOCFLAGS——与本地 pre-commit 的 `cargo doc --no-deps` 同一口径。
+      - name: Rustdoc intra-doc link gate
+        run: cargo doc --no-deps
+
       # tools/type-tables 在根 Cargo.toml 的 workspace.exclude 里，`cargo test --all`
       # 覆盖不到它；而它正是 T1/T2 类型表门禁的实现本体。这里显式跑它的 27 条
       # 单元测试——否则「门禁程序自己算得对不对」没有任何自动判据（2026-11-01 实例：

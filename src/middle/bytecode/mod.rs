@@ -797,7 +797,7 @@ pub struct BytecodeModule {
 /// # 字段与 .42（v5）的对应关系
 ///
 /// - `name` / `ty`：随 `.42` 全局表落盘（表序即槽位号）。`ty` 与
-///   `BytecodeFunction.params` / `return_type` **同载体**（都是 [`MonoType`]，6.2 载体统一）；
+///   `BytecodeFunction.params` / `return_type` **同载体**（都是 `MonoType`，6.2 载体统一）；
 ///   `.42` 写侧把它编成类型号（`file::mono_type_id`），读侧解回 `MonoType`
 ///   （`file::type_id_to_monotype`）——消费端因此不需要再认识「类型号」这个概念，
 ///   也不会把它误当 `type_table` 下标。

@@ -217,7 +217,7 @@ fn fn_signatures_match(
 ///   （否则任何经本函数的使用者都会静默丢信息）。
 ///
 /// 失败侧一律 `Unproven`（归约失败是「此刻算不出」，不是「算出不等」），
-/// 映射见 [`eval_error_to_failure`]——**单一**映射，没有第二处。
+/// 映射见 `eval_error_to_failure`——**单一**映射，没有第二处。
 pub fn normalize_type(
     ty: &MonoType,
     ctx: &DefeqContext<'_>,

@@ -16,7 +16,7 @@
 //!
 //! 本模块还是**「名是不是谓词」声明级判定的判定口**（WBS 3.20.9 / #522）：
 //! [`TypeLevelNamespace`] 把谓词名从检查期状态（`predicate_defs` 表 / `env.vars`）
-//! 提升为声明面扫描的事实，[`predicate_decl_shape`] 是声明形态匹配的全仓单点
+//! 提升为声明面扫描的事实，`predicate_decl_shape` 是声明形态匹配的全仓单点
 //! （第零遍登记与 namespace scan 共用）。
 
 // 依赖倒置：L3 实现 L2 定义的判定接口（TypeEnvProbe），读的是接口契约而不是

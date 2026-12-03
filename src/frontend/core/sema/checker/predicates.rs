@@ -146,7 +146,7 @@ impl TypeChecker {
 
     /// 解析类型标注：如果是编译期谓词调用，正格化为 Refined（#263：非法用法写诊断汇入 diags，不静默）
     ///
-    /// Generic("Positive", [arg]) -> 尝试 PredicateResolver::try_resolve
+    /// `Generic("Positive", [arg])` -> 尝试 PredicateResolver::try_resolve
     /// 如果不是已知的编译期谓词，检查是否是证明函数
     /// 唯一有上下文的类型转换入口（L3-1b1a）：委托 ImportFace 单点实现。
     pub fn mono_from_annotation(

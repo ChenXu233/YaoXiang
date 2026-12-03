@@ -560,7 +560,7 @@ impl MonoType {
         }
     }
 
-    /// 取泛型参数（List→[T], Dict→[K,V]），非泛型类型返回 None
+    /// 取泛型参数（List→`[T]`, Dict→`[K,V]`），非泛型类型返回 None
     pub fn generic_args(&self) -> Option<&[MonoType]> {
         match self {
             MonoType::Generic { args, .. } => Some(args),
@@ -1065,7 +1065,7 @@ impl MonoType {
     /// 1. **结构遍历**（本函数）：把类型当成树来看，`Struct` 贡献它的**实例化实参**
     ///    （`args`）——那是这一次出现自己的东西，字段表属于共享定义体（`Arc` 共享、
     ///    不可变），不在这里。消费者：`clone_deep` / `rebuild_with_children` / 哈希面。
-    /// 2. **名义遍历**（[`Self::nominal_children`]）：只收「名义头」这一层事实，
+    /// 2. **名义遍历**（`Self::nominal_children`）：只收「名义头」这一层事实，
     ///    `Struct` / `Enum` **不贡献任何子节点**（身份即全部；实参不是名义头）。
     ///    消费者：`for_each_nominal`（诊断冲突集）、`render_with`（显示）。
     ///
@@ -1779,7 +1779,7 @@ pub enum ParamSlot {
     Const(String),
 }
 
-/// 结构体的**定义体**：每个身份一份、不可变共享（D64：Arc<StructBody>）。
+/// 结构体的**定义体**：每个身份一份、不可变共享（D64：`Arc<StructBody>`）。
 ///
 /// 字段表、方法表、接口表都挂在这里——它们属于身份，不属于某一次出现。
 #[derive(Clone)]

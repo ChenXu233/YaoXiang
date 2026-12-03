@@ -375,7 +375,7 @@ pub fn shared_solver_cache_stats() -> Option<(u64, u64)> {
 /// 与 [`shared_solver_thread_consumer_stats`] 的差别：本函数是**进程累计**
 /// 口径（含其他线程的贡献），后者是**当前线程**口径。#514 起 4.4.2 判据的
 /// 读数走线程口径（进程口径的差分窗口会被并发落账劈开，见
-/// [`THREAD_CONSUMER_STATS`] 注释）；本函数保留为进程累计口径的读取口，
+/// `THREAD_CONSUMER_STATS` 注释）；本函数保留为进程累计口径的读取口，
 /// 当前全仓零调用。
 ///
 /// 读取面契约：调用方**只有** `proof/smt/tests/shared.rs`，生产代码不得
@@ -390,7 +390,7 @@ pub fn shared_solver_consumer_stats(consumer: SolverConsumer) -> ConsumerStats {
 /// 当前线程的观测镜像累计值（WBS 4.4.2；issue #514 的并发安全读数通道）。
 ///
 /// 与 [`shared_solver_consumer_stats`] 的差别：这里只累计**当前线程**经
-/// 共享口发生的获取（镜像见 [`THREAD_CONSUMER_STATS`]）。在执行编译的
+/// 共享口发生的获取（镜像见 `THREAD_CONSUMER_STATS`）。在执行编译的
 /// 线程内对「编译前 / 编译后」各取一次、做差，即得**本次编译**的精确
 /// 增量；进程累计口径下并发其他线程的落账会进入差分窗口，线程口径不会。
 ///

@@ -19,7 +19,7 @@ use crate::frontend::core::types::const_data::{BinOp, ConstExpr, ConstValue, UnO
 ///
 /// # 排序事实源（WBS 3.19）
 ///
-/// 排序取自 [`infer_sorts_in_expr`] 的**位置语义**——目标与假设同在那棵树上，
+/// 排序取自 `infer_sorts_in_expr` 的**位置语义**——目标与假设同在那棵树上，
 /// 本函数因此对两侧一视同仁地补全缺失排序（`var_sorts` 里已登记者不覆盖）。
 /// 这样后端拿到的 `DeclareConst` 与 `Atom` 不会各自猜排序：Bool 变量按 Bool
 /// 建常量，`not`/`assert` 的实参才可能是 Bool。目标或任一假设**不是命题**时
@@ -29,7 +29,7 @@ use crate::frontend::core::types::const_data::{BinOp, ConstExpr, ConstValue, UnO
 /// - `Some(commands)`：完整命令序列（declare-const + assert + 目标取反 + check-sat +
 ///   get-model）——**永不为空**（最少 CheckSat + GetModel 两条）；
 /// - `None`：约束或任一假设**不可翻译**（位运算 / Float 字面量 / FieldPath /
-///   非命题目标等，见 [`translate_expr`] 与 [`infer_sorts_in_expr`]）。
+///   非命题目标等，见 `translate_expr` 与 `infer_sorts_in_expr`）。
 ///
 /// 调用方必须把 `None` 当「**无法判断**」（Unproven / 升级），**不得**把空断言集
 /// 交给求解器：空集 check-sat 恒 `sat`，会被读成反例（F10，提交信息）。
@@ -147,7 +147,7 @@ pub(crate) fn translate_expr(expr: &ConstExpr) -> Option<SMTExpr> {
 
 /// 从约束表达式与绑定推断变量 SMT 排序。
 ///
-/// 排序的事实源是**表达式的位置语义**（见 [`infer_sorts_in_expr`]），不是一张
+/// 排序的事实源是**表达式的位置语义**（见 `infer_sorts_in_expr`），不是一张
 /// 独立的排序表：翻译点与推断点看同一棵树、得同一答案。绑定只补树里没出现的
 /// 变量（值自身的类型：Bool → Bool，其余按 Int，与既有口径一致）。
 pub fn infer_var_sorts(

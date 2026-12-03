@@ -67,7 +67,7 @@ pub fn parse_type_annotation_required(state: &mut ParserState<'_>) -> Option<Typ
 /// 解析递归深度闸的**类型汇点**（issue #540 修复轮）：Ptr/Ref/泛型构造/
 /// 具名 struct/函数类型/元组/类型体各臂的自递归与互递归都回入本函数，
 /// 全部经同一 enter/exit 计数（与语句/表达式两汇点同机制、同一
-/// [`MAX_PARSE_DEPTH`](crate::frontend::core::parser::parser_state::MAX_PARSE_DEPTH)
+/// `MAX_PARSE_DEPTH`
 /// 常数，不另设第二套计数）。实测登记（1MB 参照线程，debug 构建）：
 /// 类型递归崩溃起点 struct 386 / generic 595 / Ptr 928 / Ref 930 / Fn 930
 /// 层——全部 ≤ 闸值 1024，按「类型闸值 ≥ 实测崩溃起点」判据并入单闸；

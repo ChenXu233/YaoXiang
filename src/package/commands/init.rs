@@ -130,7 +130,7 @@ pub fn exec(
 /// 项目名取当前目录名；`yaoxiang.toml` 已存在 ⇒ `PackageError::ProjectExists`；
 /// 已存在的模板文件（`src/main.yx`、`.gitignore` 等）跳过而不覆盖。
 ///
-/// 行为等价于 [`exec_here_in`]`(&std::env::current_dir()?, options)`——把「在哪个目录」
+/// 行为等价于 `exec_here_in(&std::env::current_dir()?, options)`——把「在哪个目录」
 /// 变成参数之后，测试不再需要改进程级 cwd（`std::env::set_current_dir` 是全进程共享的，
 /// 并行测试下会把同进程其它线程的 `current_dir()` 指到临时目录）。
 pub fn exec_here(options: &InitOptions) -> PackageResult<()> {

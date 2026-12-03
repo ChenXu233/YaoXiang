@@ -136,7 +136,7 @@ pub enum BaseKind {
 /// 注入侧只做**整组同序追加**。
 ///
 /// 混编 IR 名不再单列一张平行表：`#序` 是**定义侧混编后缀**，由候选组内序
-/// （[`TypeEnvironment::method_ir_name`]）在需要时拼出，消费端用
+/// （[`method_ir_name`]）在需要时拼出，消费端用
 /// [`method_ordinal`] 从同一后缀读回序位。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MethodOverloadCandidates {
@@ -237,8 +237,8 @@ pub struct TypeEnvironment {
     /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间，WBS 4.9.12）。
     ///
     /// 这是**名字集合**，不是类型表、也不是身份索引：§7.1 问的是「写出来的这个
-    /// **名字**是否解析到已声明类型」，其消费者 @BT@classify_generic_params@BT@ 的
-    /// @BT@is_type_name@BT@ 是纯函数、只持有字符串。唯一写者是 [@BT@Self::add_type@BT@]
+    /// **名字**是否解析到已声明类型」，其消费者 `classify_generic_params` 的
+    /// `is_type_name` 是纯函数、只持有字符串。唯一写者是 [`Self::add_type`]
     /// （与类型表同笔）；类型表的键此后改身份时，本集合仍留在写名域——两件事
     /// 同源（同一次登记）不同域（名字 vs 身份）。
     pub declared_type_names: HashSet<String>,
@@ -633,7 +633,7 @@ impl TypeEnvironment {
 
     /// 写名 → 类型身份：**sema 内唯一解析点**（WBS 4.9.12）。
     ///
-    /// 判据唯一实现在**类型层**自由函数 [`resolve_written_in`]（本函数经
+    /// 判据唯一实现在**类型层**自由函数 `resolve_written_in`（本函数经
     /// [`TypeTable::resolve_written`] 转调，L3 的 `written_identity` 也转调同一函数）：
     /// 导入面登记过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不从名字串
     /// 反解模块（D64 / SPEC §2.5）。
@@ -1237,7 +1237,7 @@ impl TypeEnvironment {
     /// 注册 native 函数签名（宿主嵌入 / 手注 FFI 路径）。
     ///
     /// 入参是**签名串**——与 stdlib 导出注册（`add_native_function_types`）同源：
-    /// 同一个串既解析出函数类型，又经 [`signature::export_signature_param_info`]
+    /// 同一个串既解析出函数类型，又经 `signature::export_signature_param_info`
     /// 灌装「形参名 + 必需下限」表。命名实参的按名绑定、未知名/重复命名判定、
     /// 「可选位允许缺席」都只从那张表取（`arg_binding::bind_args_to_params` 是判据
     /// 唯一实现），本函数**不得**自己解析形参名。

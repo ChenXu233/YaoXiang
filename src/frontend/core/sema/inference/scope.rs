@@ -770,7 +770,7 @@ impl ScopeManager {
     /// 「未知变量」同码同文案的 E1001。编译期名（类型参数）不挡。
     ///
     /// 这是**读值**口径（表达式求值 / 语句读）。声明与赋值判定另走
-    /// 屏障无关的 [`Self::get_var_info_unbarriered`]，见其注释。
+    /// 屏障无关的 `Self::get_var_info_unbarriered`，见其注释。
     pub fn get_var_info(
         &self,
         name: &str,
