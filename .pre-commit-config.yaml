@@ -125,12 +125,12 @@ repos:
         # entry 由 --report-only 换成 --strict（有分叉即 exit 1，阻塞提交）；
         # --report-only 保留为手工排查形态，不进任何门禁。
         # 临时放过走 coding-rules 第五部分（// reason: + 计数进门禁报告），不得改回 report-only。
-        # 只在暂存区含语料 .yx 或项目形态夹具时触发：378 条 × 2 次 CLI ≈ 30 s。
-        # 项目形态层（tests/project-corpus/）必须一并匹配——它是本探针唯一的真实判据面，
-        # 漏匹配就等于「改夹具时门禁不跑」，同一类洞会在新层复现。
+        # 只在暂存区含语料 .yx 时触发：415 条 × 2 次 CLI ≈ 35 s；CI 的 Test job 每次推送也跑。
+        # 项目夹具层（tests/yaoxiang-multifile/，含 E3005 / E3020 / E3022 三条健全性判据面）
+        # 必须一并匹配——它是本探针唯一的真实判据面，漏匹配就等于「改夹具时门禁不跑」。
         entry: python scripts/ci/check-soundness.py --strict
         language: system
-        files: '^(tests/yaoxiang/.*\.yx|src/std/tests/.*\.yx|tests/yaoxiang-multifile/.*\.yx|tests/project-corpus/.*)$'
+        files: '^(tests/yaoxiang/.*\.yx|src/std/tests/.*\.yx|tests/yaoxiang-multifile/.*\.yx)$'
         pass_filenames: false
         stages: [pre-commit]
         verbose: true

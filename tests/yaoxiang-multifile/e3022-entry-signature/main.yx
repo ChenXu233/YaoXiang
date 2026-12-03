@@ -1,0 +1,11 @@
+// e3022-entry-signature —— 项目夹具（健全性判据面；2026-12-03 由 tests/project-corpus 迁入）
+// 覆盖: test-specification 规则 9.3 —— check 通过 ⇒ run 不得报 E0–E5 同族错误
+// 证的是: 入口签名契约对 check 与 run 是同一份——两条路径都必须报带参 main
+// 现状（2026-11-06 修复后）: check 退出 1、run 退出 1，同为 E3022
+// 期望: check 退出 1 且报 E3022。回归守卫两条：check 侧不再判入口签名时本夹具的
+//       expect 判据转红；同一回归下 run 仍报 E3022，check-soundness 的负控面再记一处分叉。
+// 错误码: E3022（Codegen 族 E3）Entry 'main' signature mismatch
+// expect: compile-error E3022
+main = (a: Int) => {
+    a
+}

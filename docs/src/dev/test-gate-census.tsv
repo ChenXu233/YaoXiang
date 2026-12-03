@@ -2752,6 +2752,7 @@ test_test_command_config_parallel_enables_parallel	tests/integration/test_comman
 test_test_command_suite_all_pass_exits_zero	tests/integration/test_command.rs	assert_eqx1 assertx1 expectx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_test_command_broken_tool_test_config_fails_with_config_error	tests/integration/test_command.rs	assert_nex1 assertx3 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_test_command_suite_failure_collects_per_test_detail	tests/integration/test_command.rs	assert_eqx1 assertx2 expectx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_test_command_project_fixture_uses_its_own_manifest	tests/integration/test_command.rs	assert_eqx1 assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_move_basic	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_borrow_immutable	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_borrow_mutable	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

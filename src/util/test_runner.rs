@@ -414,12 +414,51 @@ fn spawn_failure(
     }
 }
 
+/// 工程入口的执行目录：父目录含 `yaoxiang.toml` 时返回该目录（散测试返回 `None`）。
+///
+/// 编译器按 **cwd** 读清单（`[mono]` 上限与入口契约同源，见 #471 / #520）。工程入口
+/// 若沿用调用者的 cwd，夹具自己的清单会被静默忽略——同一夹具在 `yaoxiang test` 里
+/// 跑绿、在按目录执行的健全性探针里报错。散测试不受影响：无清单的目录仍按调用者的
+/// cwd 执行（RFC-036 §5：工程目录只把约定入口纳入发现）。
+fn project_dir(file: &Path) -> Option<&Path> {
+    let parent = file.parent()?;
+    if parent.join(MANIFEST_FILE).is_file() {
+        Some(parent)
+    } else {
+        None
+    }
+}
+
+/// 子进程的工作目录与入口参数：工程入口切到夹具目录并以**绝对路径**传文件
+/// （相对路径在切换后不再指向原文件），散测试保持调用者 cwd 与相对路径不变。
+fn working_dir_and_file(file: &Path) -> (Option<PathBuf>, PathBuf) {
+    match project_dir(file) {
+        Some(dir) => {
+            let absolute = if file.is_absolute() {
+                file.to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(file))
+                    .unwrap_or_else(|_| file.to_path_buf())
+            };
+            (Some(dir.to_path_buf()), absolute)
+        }
+        None => (None, file.to_path_buf()),
+    }
+}
+
 /// `check` 单文件（编译期判定步）。
 fn spawn_check(
     exe: &Path,
     file: &Path,
 ) -> std::io::Result<std::process::Output> {
-    Command::new(exe).arg("check").arg(file).output()
+    let (dir, target) = working_dir_and_file(file);
+    let mut command = Command::new(exe);
+    command.arg("check").arg(target);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command.output()
 }
 
 /// `run` 单文件（行为/运行期判定步；`// mode:` 透传 `--runtime`）。
@@ -429,12 +468,16 @@ fn spawn_run(
     file: &Path,
     mode: Option<&String>,
 ) -> std::io::Result<std::process::Output> {
+    let (dir, target) = working_dir_and_file(file);
     let mut command = Command::new(exe);
     command.arg("run");
     if let Some(mode) = mode {
         command.arg("--runtime").arg(mode);
     }
-    command.arg(file);
+    command.arg(target);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
     command.output()
 }
 

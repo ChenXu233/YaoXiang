@@ -346,6 +346,19 @@ jobs:
               raise SystemExit(1)
           EOF
 
+      # 默认发现（无显式路径，patterns = tests/**/*.yx）是贡献者本地跑的那条命令。
+      # 上面两步只覆盖显式给路径的两层语料；默认发现被项目夹具拖红时 CI 看不见——
+      # 2026-12-03 前实测 `yaoxiang-rs test --parallel` 就是 390 passed / 2 failed。
+      - name: YaoXiang test suite (default discovery)
+        run: target/debug/yaoxiang-rs test --parallel
+
+      # 健全性探针（WBS 0.6.3 / test-specification 规则 9.3）：check 通过 ⇒ run 不得报
+      # E0–E5 同族错误。tests/yaoxiang-multifile/ 里 E3005 / E3020 / E3022 三条
+      # 判据面只由它消费；此前只挂 pre-commit，CI 与本地钩子口径脱节（直接推送 /
+      # 机器人提交无人校验）。
+      - name: Soundness probe (check ⇒ run same error family)
+        run: python3 scripts/ci/check-soundness.py --strict
+
   test-msrv:
     name: MSRV Check
     runs-on: ubuntu-latest
