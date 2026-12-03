@@ -5,7 +5,9 @@ use std::hash::{Hash, Hasher};
 
 use crate::frontend::core::types::identity::{DefPath, Nominal, TypePath};
 use crate::frontend::core::types::mono::StructFieldInfo;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{EnumType, MonoType, StructType};
+use std::sync::Arc;
 
 /// 守卫：带点裸名、空名一律拒绝。
 #[test]
@@ -48,19 +50,23 @@ fn test_nominal_debug_matches_string_debug() {
     // Arrange：同一裸名分别以 Nominal 与 String 承载；另建四类今天的 MonoType 值。
     let nominal = Nominal::flat("Point").expect("合法裸名");
     let module_scoped = Nominal::item("a", "Point").expect("合法模块键 + 裸名");
-    let struct_ty = MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("P")))
-            .expect("type name must be bare and non-empty"),
-        fields: vec![StructFieldInfo {
-            name: "x".to_string(),
-            ty: MonoType::Int(64),
-            quantity: None,
-            is_mut: false,
-            has_default: false,
-        }],
-        methods: Default::default(),
-        interfaces: vec![],
-    });
+    let struct_ty = MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&("P"))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            Default::default(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ));
     let enum_ty = MonoType::Enum(EnumType {
         name: Nominal::flat(AsRef::<str>::as_ref(&("Color")))
             .expect("type name must be bare and non-empty"),
@@ -147,19 +153,23 @@ fn test_type_path_hash_matches_string_hash() {
 #[test]
 fn test_mono_type_debug_goldens_literal() {
     // Arrange：每类各一例，名字用 flat 载体（与今天裸名同值）。
-    let struct_ty = MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("P")))
-            .expect("type name must be bare and non-empty"),
-        fields: vec![StructFieldInfo {
-            name: "x".to_string(),
-            ty: MonoType::Int(64),
-            quantity: None,
-            is_mut: false,
-            has_default: false,
-        }],
-        methods: Default::default(),
-        interfaces: vec![],
-    });
+    let struct_ty = MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&("P"))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            }],
+            Default::default(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ));
     let enum_ty = MonoType::Enum(EnumType {
         name: Nominal::flat(AsRef::<str>::as_ref(&("Color")))
             .expect("type name must be bare and non-empty"),

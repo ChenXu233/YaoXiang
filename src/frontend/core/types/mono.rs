@@ -13,6 +13,7 @@ use crate::frontend::core::types::var::TypeVar;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// RFC-010: 类型宇宙层级
 ///
@@ -720,11 +721,8 @@ impl MonoType {
     /// 约束类型 = 接口，定义为所有字段都是函数类型的记录类型
     pub fn is_constraint(&self) -> bool {
         match self {
-            // 结构体类型：检查所有字段是否都是函数类型
-            MonoType::Struct(s) => s
-                .fields
-                .iter()
-                .all(|field| matches!(field.ty, MonoType::Fn { .. })),
+            // 结构体类型：判据单源在 `StructType::is_constraint`（与 `constraint_fields` 同源）。
+            MonoType::Struct(s) => s.is_constraint(),
             // TypeRef 指向的可能是约束类型（需要结合类型环境判断）
             // 这里返回 false，具体判断在类型检查时结合环境确定
             MonoType::TypeRef(_) => false,
@@ -736,14 +734,15 @@ impl MonoType {
 
     /// 获取约束的所有要求字段
     /// 返回字段名和类型的列表
-    pub fn constraint_fields(&self) -> Vec<(String, &MonoType)> {
+    pub fn constraint_fields(&self) -> Vec<(String, MonoType)> {
         match self {
             MonoType::Struct(s) => {
-                // 只返回函数字段
-                s.fields
-                    .iter()
+                // 只返回函数字段。字段表按 args 现算 ⇒ 必须交出 owned 值，
+                // 否则借用的是本次调用的临时 Vec。
+                s.instantiated_fields()
+                    .into_iter()
                     .filter(|field| matches!(field.ty, MonoType::Fn { .. }))
-                    .map(|field| (field.name.clone(), &field.ty))
+                    .map(|field| (field.name, field.ty))
                     .collect()
             }
             _ => Vec::new(),
@@ -762,6 +761,18 @@ impl MonoType {
     /// 改为工作列表后原生栈用量与类型嵌套深度**无关**，输出逐字节不变
     /// （渲染语义见下方各分支，与递归版一一对应）。
     pub fn type_name(&self) -> String {
+        self.render_with(&NamePolicy::Bare)
+    }
+
+    /// [`Self::type_name`] 的**唯一实现**：同一渲染 walk，名义头按 `policy` 取显示串。
+    ///
+    /// `Bare` 与历史输出逐字节相同（`type_name` / `Display` / IR 键 / 快照全走它）；
+    /// `Qualify` 只服务诊断渲染集合（D64 显示口径补条款：同名不同身份改用限定名），
+    /// 返回值只用于消息文案，不参与任何语义判定。
+    fn render_with(
+        &self,
+        policy: &NamePolicy<'_>,
+    ) -> String {
         /// 渲染任务：节点 / 常量片段 / 已渲染片段
         enum Task<'a> {
             Node(&'a MonoType),
@@ -770,7 +781,7 @@ impl MonoType {
         }
 
         /// 逆序压入「子节点 + 分隔符」，使弹出顺序 = 书写顺序。
-        /// `children` 来自 [`MonoType::type_children`]（书写序）。
+        /// `children` 来自 [`MonoType::nominal_children`]（书写序；显示面不展开结构体实参）。
         fn push_joined<'a>(
             stack: &mut Vec<Task<'a>>,
             sep: &'static str,
@@ -807,25 +818,25 @@ impl MonoType {
                 MonoType::Char => out.push_str("char"),
                 MonoType::Generic { name, .. } if name == "String" => out.push_str("string"),
                 MonoType::Generic { name, .. } if name == "Bytes" => out.push_str("bytes"),
-                MonoType::Struct(s) => out.push_str(s.name.bare()),
-                MonoType::Enum(e) => out.push_str(e.name.bare()),
+                MonoType::Struct(s) => push_nominal(&mut out, &s.identity, policy),
+                MonoType::Enum(e) => push_nominal(&mut out, &e.name, policy),
                 MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
                     out.push('(');
                     stack.push(Task::Lit(")"));
-                    push_joined(&mut stack, ", ", &ty.type_children());
+                    push_joined(&mut stack, ", ", &ty.nominal_children());
                 }
                 MonoType::Generic { name, args } if name == "Tuple" && args.is_empty() => {
                     out.push_str("()");
                 }
                 MonoType::Generic { name, args } if name == "Option" && !args.is_empty() => {
                     // 渲染只消费 walker 序列的首实参（其余实参不参与渲染）
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     stack.push(Task::Lit("?"));
                     stack.push(Task::Node(children[0]));
                 }
                 MonoType::Generic { name, args } if name == "Result" && args.len() == 2 => {
                     // 渲染消费 walker 序列前缀 2（恰为全集）
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     out.push_str("Result(");
                     stack.push(Task::Lit(")"));
                     stack.push(Task::Node(children[1]));
@@ -835,7 +846,7 @@ impl MonoType {
                 MonoType::Fn { .. } => {
                     out.push_str("fn(");
                     // walker 序列 = 参数类型在前、return_type 恒最后
-                    let mut children = ty.type_children();
+                    let mut children = ty.nominal_children();
                     let return_type = children
                         .pop()
                         .expect("Fn 的 walker 序列恒以 return_type 收尾");
@@ -844,10 +855,10 @@ impl MonoType {
                     push_joined(&mut stack, ", ", &children);
                 }
                 MonoType::TypeVar(v) => out.push_str(&format!("{}", v)),
-                MonoType::TypeRef(name) => out.push_str(name.bare()),
+                MonoType::TypeRef(name) => push_nominal(&mut out, name, policy),
                 MonoType::Generic { name, args } if name == "Range" && !args.is_empty() => {
                     // 渲染只消费 walker 序列的首实参
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     out.push_str("Range(");
                     stack.push(Task::Lit(")"));
                     stack.push(Task::Node(children[0]));
@@ -855,42 +866,42 @@ impl MonoType {
                 MonoType::Union(_) => {
                     out.push('(');
                     stack.push(Task::Lit(")"));
-                    push_joined(&mut stack, " | ", &ty.type_children());
+                    push_joined(&mut stack, " | ", &ty.nominal_children());
                 }
                 MonoType::Intersection(_) => {
                     out.push('(');
                     stack.push(Task::Lit(")"));
-                    push_joined(&mut stack, " & ", &ty.type_children());
+                    push_joined(&mut stack, " & ", &ty.nominal_children());
                 }
                 MonoType::Generic { name, args } if name == "Arc" && !args.is_empty() => {
                     // 渲染只消费 walker 序列的首实参
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     out.push_str("Arc(");
                     stack.push(Task::Lit(")"));
                     stack.push(Task::Node(children[0]));
                 }
                 MonoType::Generic { name, args } if name == "Weak" && !args.is_empty() => {
                     // 渲染只消费 walker 序列的首实参
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     out.push_str("Weak(");
                     stack.push(Task::Lit(")"));
                     stack.push(Task::Node(children[0]));
                 }
                 MonoType::Generic { name, .. } => {
-                    out.push_str(name.bare());
+                    push_nominal(&mut out, name, policy);
                     out.push('(');
                     stack.push(Task::Lit(")"));
-                    push_joined(&mut stack, ", ", &ty.type_children());
+                    push_joined(&mut stack, ", ", &ty.nominal_children());
                 }
                 MonoType::Ref { mutable, .. } => {
                     out.push_str(if *mutable { "&mut " } else { "&" });
                     // walker 序列 = [inner]
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     stack.push(Task::Node(children[0]));
                 }
                 MonoType::AssocType { assoc_name, .. } => {
                     // walker 序列 = host_type 恒首、assoc_args 随后
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     let (host_type, assoc_args) = children
                         .split_first()
                         .expect("AssocType 的 walker 序列恒以 host_type 开头");
@@ -905,7 +916,7 @@ impl MonoType {
                 }
                 MonoType::Literal { value, .. } => {
                     // walker 序列 = [base_type]
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     // 书写顺序：base::value；逆序压入 ⇒ 弹出即书写顺序
                     stack.push(Task::Text(format!("::{}", value)));
                     stack.push(Task::Node(children[0]));
@@ -920,7 +931,7 @@ impl MonoType {
                 }
                 MonoType::Refined { constraint, .. } => {
                     // walker 序列 = [base]
-                    let children = ty.type_children();
+                    let children = ty.nominal_children();
                     stack.push(Task::Lit("}"));
                     stack.push(Task::Text(format!("{}", constraint)));
                     stack.push(Task::Lit(" {"));
@@ -929,7 +940,7 @@ impl MonoType {
                 MonoType::DepFn { params, .. } => {
                     out.push('(');
                     // walker 序列 = 参数类型在前、return_type 恒最后
-                    let mut children = ty.type_children();
+                    let mut children = ty.nominal_children();
                     let return_type = children
                         .pop()
                         .expect("DepFn 的 walker 序列恒以 return_type 收尾");
@@ -968,8 +979,17 @@ impl MonoType {
     ///
     /// 覆盖 `MonoType` 自身的**类型子树**（`Generic`/`Fn`/`Ref`/`Union`/…，
     /// 即“类型逐层增长”这一增长向量的载体）：原生栈用量与嵌套深度无关。
-    /// `Struct`/`Enum` 携带的复合载荷（字段类型表、方法 IR）与其余无类型
-    /// 子节点的变体仍走派生克隆——它们不是本路径的深度增长源。
+    ///
+    /// 与 `type_children` / `rebuild_with_children` 三者是**同一份契约**：
+    /// `type_children` 交出子节点、`rebuild_with_children` 按同样的顺序装回去、
+    /// 本函数就是「后序：递归子节点 → 重建本节点」的显式栈版本。因此：
+    /// - `Struct` 的类型子节点**只有 `args`**（实例化实参）——字段表已不在 `StructType`
+    ///   上（`4.9.11` 起字段表在共享的 `Arc<StructBody>` 里，结构内联只剩身份+实参），
+    ///   所以它既不是深度增长源，也不该出现在本路径里；`rebuild_with_children` 的 Struct 臂
+    ///   重建 args 并 `Arc::clone` body；
+    /// - `Enum` 仍**没有**类型子节点（变体只有名字，载荷类型不在 `EnumType` 上），
+    ///   与 `type_children` 的 `Vec::new()` 一致；
+    /// - 其余无类型子节点的变体同样走派生克隆——它们不是本路径的深度增长源。
     pub fn clone_deep(&self) -> MonoType {
         /// 后序重建帧：节点 + 其类型子节点 + 进度 + 已完成的子克隆
         struct Frame<'a> {
@@ -1040,18 +1060,27 @@ impl MonoType {
     /// - `Literal`：`base_type`；`Refined`：`base`；`Ref`：`inner`；
     /// - `Generic` / `Union` / `Intersection` / `MetaType`：全部实参按序。
     ///
-    /// `Struct` / `Enum` 返回空表：它们不是「类型逐层增长」的载体——`MonoType`
-    /// 载在 `StructType` / `EnumType` 的字段表里，不是本变体直接持有的子节点，
-    /// 其复合载荷走派生克隆（issue #447）。
+    /// # 两份遍历契约（不要混用）
+    ///
+    /// 1. **结构遍历**（本函数）：把类型当成树来看，`Struct` 贡献它的**实例化实参**
+    ///    （`args`）——那是这一次出现自己的东西，字段表属于共享定义体（`Arc` 共享、
+    ///    不可变），不在这里。消费者：`clone_deep` / `rebuild_with_children` / 哈希面。
+    /// 2. **名义遍历**（[`Self::nominal_children`]）：只收「名义头」这一层事实，
+    ///    `Struct` / `Enum` **不贡献任何子节点**（身份即全部；实参不是名义头）。
+    ///    消费者：`for_each_nominal`（诊断冲突集）、`render_with`（显示）。
+    ///
+    /// 为什么必须分开：`Struct` 一旦贡献 args，同名的内层类型就会挤进诊断冲突集，
+    /// 让「两个同名不同身份」的判定随实例化实参变化——而冲突集的成员只应取决于身份。
     pub fn type_children(&self) -> Vec<&MonoType> {
         match self {
+            // 结构遍历：`Struct` 的子节点是 `args`（见上方两份契约）。
+            MonoType::Struct(s) => s.args.iter().collect(),
             MonoType::Never
             | MonoType::Void
             | MonoType::Bool
             | MonoType::Int(_)
             | MonoType::Float(_)
             | MonoType::Char
-            | MonoType::Struct(_)
             | MonoType::Enum(_)
             | MonoType::TypeVar(_)
             | MonoType::TypeRef(_)
@@ -1088,6 +1117,67 @@ impl MonoType {
                 children.push(return_type);
                 children
             }
+        }
+    }
+
+    /// 本节点直接承载的名义头（渲染面「有名头部」的唯一枚举）。
+    ///
+    /// 无兜底臂：新增 `MonoType` 变体时编译器在此指路——承载新名义头的变体必须
+    /// 先登记，`render_with` 的显示臂与 [`Self::for_each_nominal`] 才会一致。
+    fn nominal_head(&self) -> Option<&Nominal> {
+        match self {
+            MonoType::Struct(s) => Some(&s.identity),
+            MonoType::Enum(e) => Some(&e.name),
+            MonoType::TypeRef(name) => Some(name),
+            MonoType::Generic { name, .. } => Some(name),
+            MonoType::Never
+            | MonoType::Void
+            | MonoType::Bool
+            | MonoType::Int(_)
+            | MonoType::Float(_)
+            | MonoType::Char
+            | MonoType::Fn { .. }
+            | MonoType::TypeVar(_)
+            | MonoType::Union(_)
+            | MonoType::Intersection(_)
+            | MonoType::Ref { .. }
+            | MonoType::AssocType { .. }
+            | MonoType::MetaType { .. }
+            | MonoType::Literal { .. }
+            | MonoType::Refined { .. }
+            | MonoType::DepFn { .. }
+            | MonoType::LibraryRef { .. }
+            | MonoType::ExternRef { .. } => None,
+        }
+    }
+
+    /// 名义遍历的子节点：`Struct` / `Enum` **不贡献子节点**（身份即全部），
+    /// 其余变体与结构遍历同序（见 [`Self::type_children`] 顶部的「两份遍历契约」）。
+    ///
+    /// 与 `type_children` 的差别只有一条：结构体的 `args` 不进名义面。
+    fn nominal_children(&self) -> Vec<&MonoType> {
+        match self {
+            MonoType::Struct(_) | MonoType::Enum(_) => Vec::new(),
+            other => other.type_children(),
+        }
+    }
+
+    /// 递归遍历类型树里的**全部名义头**（诊断冲突判定用）。
+    ///
+    /// 子节点枚举走 [`Self::nominal_children`]（**名义遍历**契约）：结构体/枚举
+    /// 不展开，因此同名冲突集的成员只取决于身份，不随实例化实参变化。
+    /// 「哪些变体直接承载名义头」这一份事实见 [`Self::nominal_head`]。显式栈
+    /// 驱动，原生栈用量与类型嵌套深度无关（WBS 3.10.1 / issue #447）。
+    fn for_each_nominal<'a>(
+        &'a self,
+        f: &mut dyn FnMut(&'a Nominal),
+    ) {
+        let mut stack: Vec<&'a MonoType> = vec![self];
+        while let Some(ty) = stack.pop() {
+            if let Some(name) = ty.nominal_head() {
+                f(name);
+            }
+            stack.extend(ty.nominal_children());
         }
     }
 
@@ -1216,6 +1306,92 @@ impl MonoType {
     }
 }
 
+/// 名义头的显示策略：类型渲染唯一实现 [`MonoType::type_name`] 的参数化点。
+///
+/// `Bare` 是默认口径（IR 键 / 快照 / `Display` / `Debug` 全部走它）；`Qualify`
+/// 只在诊断渲染集合里按「裸名冲突」判定把参与冲突的身份改成
+/// [`Nominal::project`] 的点号限定形态。
+enum NamePolicy<'a> {
+    Bare,
+    Qualify(&'a dyn Fn(&Nominal) -> bool),
+}
+
+/// 单个名义头的显示：`Bare` 与不冲突的身份输出裸名（逐字节同历史）；
+/// 冲突身份用 `DefPath::project` 的**唯一**限定投影。
+fn push_nominal(
+    out: &mut String,
+    name: &Nominal,
+    policy: &NamePolicy<'_>,
+) {
+    match policy {
+        NamePolicy::Bare => out.push_str(name.bare()),
+        NamePolicy::Qualify(conflict) => {
+            if (*conflict)(name) {
+                out.push_str(&name.project());
+            } else {
+                out.push_str(name.bare());
+            }
+        }
+    }
+}
+
+/// 一条诊断所提及的类型集合的显示名（D64 显示口径补条款 / 方案 B）。
+///
+/// 默认裸名；**同一条诊断**所提及的类型树（递归含嵌套）里，同一裸名对应两个
+/// 及以上不同身份（`Nominal` 的 module + bare，投影口径见 `DefPath::project`）
+/// 时，该裸名的全部出现一律改用限定名。内建 / 幻名 / 未声明名字的 `module` 为
+/// 空串，其投影等于裸名，因此保持裸名；单文件形态若类型带单元模块键（CLI
+/// check 的单元键 = 文件 stem），与其他身份同名时同样按本口径限定——判据只看
+/// 身份集合，不看编译形态。
+///
+/// 只产出显示串，不参与任何语义判定；`Display` / `Debug` / `type_name()` 的
+/// 默认口径不变。
+pub fn render_type_names(types: &[&MonoType]) -> Vec<String> {
+    let mut heads: Vec<&Nominal> = Vec::new();
+    for ty in types {
+        ty.for_each_nominal(&mut |name| heads.push(name));
+    }
+    let conflict = conflict_bare_names(heads.into_iter());
+    let policy = NamePolicy::Qualify(&|name: &Nominal| conflict.contains(name.bare()));
+    types.iter().map(|ty| ty.render_with(&policy)).collect()
+}
+
+/// 只有名义头的诊断槽位（如 E1101 的 type / interface 两槽）的同口径渲染。
+pub fn render_nominal_names(nominals: &[&Nominal]) -> Vec<String> {
+    let conflict = conflict_bare_names(nominals.iter().copied());
+    nominals
+        .iter()
+        .map(|name| {
+            if conflict.contains(name.bare()) {
+                name.project()
+            } else {
+                name.bare().to_string()
+            }
+        })
+        .collect()
+}
+
+/// 「裸名 → 身份投影集合」：投影数 ≥ 2 的裸名即同名不同身份（冲突名集）。
+///
+/// 用 `BTreeMap` / `BTreeSet` 保证输出只依赖输入集合（同输入同结果）。
+fn conflict_bare_names<'a>(
+    nominals: impl Iterator<Item = &'a Nominal>
+) -> std::collections::BTreeSet<String> {
+    let mut groups: std::collections::BTreeMap<&str, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for name in nominals {
+        groups
+            .entry(name.bare())
+            .or_default()
+            .insert(name.project());
+    }
+    groups
+        .into_iter()
+        .filter(|(_, identities)| identities.len() >= 2)
+        .map(|(bare, _)| bare.to_string())
+        .collect()
+}
+
 impl fmt::Display for MonoType {
     fn fmt(
         &self,
@@ -1268,12 +1444,17 @@ impl From<ast::Type> for MonoType {
                         ast::TypeBodyItem::Binding(_) => {}
                     }
                 }
-                MonoType::Struct(StructType {
-                    name: Nominal::anonymous(),
-                    fields,
-                    methods: HashMap::new(),
-                    interfaces,
-                })
+                MonoType::Struct(StructType::new(
+                    Nominal::anonymous(),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        fields,
+                        HashMap::new(),
+                        interfaces,
+                    )),
+                    Shape::Synthetic,
+                ))
             }
             ast::Type::Tuple(types) => {
                 // 零元素元组就是**单位类型**，与 `Void` 同义。
@@ -1321,22 +1502,28 @@ impl From<ast::Type> for MonoType {
             // 起作用的是按字段的可变性。收敛成单列后按字段写真实标记；该语法
             // 不产生默认值本身，故每个字段的默认值标记与旧空向量在可达面等价
             //（证据见提交信息的报告）。
-            ast::Type::NamedStruct { name, fields, .. } => MonoType::Struct(StructType {
-                name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
+            ast::Type::NamedStruct { name, fields, .. } => MonoType::Struct(StructType::new(
+                Nominal::flat(AsRef::<str>::as_ref(&(name)))
                     .expect("type name must be bare and non-empty"),
-                fields: fields
-                    .into_iter()
-                    .map(|f| StructFieldInfo {
-                        name: f.name,
-                        ty: MonoType::from(f.ty),
-                        quantity: f.quantity,
-                        is_mut: f.is_mut,
-                        has_default: f.default.is_some(),
-                    })
-                    .collect(),
-                methods: HashMap::new(),
-                interfaces: vec![],
-            }),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    fields
+                        .into_iter()
+                        .map(|f| StructFieldInfo {
+                            name: f.name,
+                            ty: MonoType::from(f.ty),
+                            quantity: f.quantity,
+                            is_mut: f.is_mut,
+                            has_default: f.default.is_some(),
+                        })
+                        .collect(),
+                    HashMap::new(),
+                    vec![],
+                )),
+                // 注解物化：每次出现就地造一份字段表快照，不指向注册表里的声明体。
+                Shape::Synthetic,
+            )),
             ast::Type::Literal {
                 name, base_type, ..
             } => {
@@ -1573,14 +1760,257 @@ pub struct StructFieldInfo {
     pub has_default: bool,
 }
 
+/// 结构体类型的**形状**：名义体（有声明、可被实例化）还是合成体（就地拼出来的记录）。
+///
+/// 形状是构造点决定的**显式事实**，不从 identity 的平坦性反推：use m 的命名空间记录
+/// 与同名声明体可以有相同的 identity，但前者是字段集快照、后者有定义体。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shape {
+    /// 有声明体的名义类型（identity 指向注册表里的那一份）
+    Nominal,
+    /// 就地合成的记录：接口骨架、命名空间导出集、模式体、类型族等
+    Synthetic,
+}
+
+/// 形参槽：type 段在前、const 段在后（与实参同序，段界由 params 决定）。
+#[derive(Debug, Clone)]
+pub enum ParamSlot {
+    Type(String),
+    Const(String),
+}
+
+/// 结构体的**定义体**：每个身份一份、不可变共享（D64：Arc<StructBody>）。
+///
+/// 字段表、方法表、接口表都挂在这里——它们属于身份，不属于某一次出现。
+#[derive(Clone)]
+pub struct StructBody {
+    /// 形参表：type 段 + const 段同序（无参记录为空）
+    pub params: Vec<ParamSlot>,
+    pub fields: Vec<StructFieldInfo>,
+    pub methods: HashMap<String, PolyType>,
+    pub interfaces: Vec<Nominal>,
+    /// 约束类型标志（全部字段都是函数类型）——构造时按当天口径算好，读侧不重算
+    pub is_constraint: bool,
+}
+
+impl StructBody {
+    /// 唯一装配入口：is_constraint 与字段表同生（口径 = 旧 MonoType::is_constraint）。
+    pub fn new(
+        params: Vec<ParamSlot>,
+        fields: Vec<StructFieldInfo>,
+        methods: HashMap<String, PolyType>,
+        interfaces: Vec<Nominal>,
+    ) -> Self {
+        let is_constraint = fields
+            .iter()
+            .all(|field| matches!(field.ty, MonoType::Fn { .. }));
+        Self {
+            params,
+            fields,
+            methods,
+            interfaces,
+            is_constraint,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct StructType {
-    pub name: Nominal,
-    pub fields: Vec<StructFieldInfo>,
-    /// 方法表：方法名 -> 方法类型
-    pub methods: HashMap<String, PolyType>,
-    /// RFC-010: 接口约束列表
-    pub interfaces: Vec<Nominal>,
+    /// 类型身份（D64：规范路径的唯一编码；module 为空串表示内建/平路径/合成名）。
+    pub identity: Nominal,
+    /// 实例化实参：type 段 + const 段同序（定义体/零参实例为空）
+    pub args: Vec<MonoType>,
+    /// 定义体（每身份一份、不可变共享）
+    pub body: Arc<StructBody>,
+    /// 名义体 / 合成体（显式，不从 identity 反推）
+    pub shape: Shape,
+}
+
+impl StructType {
+    /// **唯一构造入口**。禁止直接写字面量：args / body / shape 三者必须同时给对，
+    /// 散落的字面量正是 4.9.11 要消灭的「每处出现带一份字段表」。
+    pub fn new(
+        identity: Nominal,
+        args: Vec<MonoType>,
+        body: Arc<StructBody>,
+        shape: Shape,
+    ) -> Self {
+        Self {
+            identity,
+            args,
+            body,
+            shape,
+        }
+    }
+
+    /// **字段表读数**：按这次的 `args` 从定义体现算（D64）。
+    ///
+    /// 字段表只在定义体里存**一份**；实例与定义体共享同一个 `Arc<StructBody>`，
+    /// 「这一处长什么样」由 `apply_params(body, args)` 决定。返回 owned Vec 是
+    /// 有意的：调用方拿到的是**这一次出现**的字段表，拿不到定义体本身（也就无法
+    /// 就地改写它）。零参/定义体走 `apply_params` 的恒等臂，不复制语义。
+    pub fn instantiated_fields(&self) -> Vec<StructFieldInfo> {
+        apply_params(&self.body, &self.args)
+    }
+
+    /// 是不是「实例」（身份 + 实参的一次出现）。
+    ///
+    /// v4 r1 的三形态判据之一：统一 / 子类型分派时，**两侧都是实例**才按 args 逐位比；
+    /// 任一侧是匿名记录或定义体（模板）就退回 identity + 字段逐字段。
+    pub fn is_instance(&self) -> bool {
+        self.shape == Shape::Nominal && !self.args.is_empty()
+    }
+
+    /// 是否约束类型（接口）：**代入后**字段全是函数类型。
+    ///
+    /// 判据与 `MonoType::constraint_fields` 同源（都看 `instantiated_fields()`），
+    /// 这样实例（`args` 非空）才会按**代入后的**字段判断——只看定义体会把
+    /// `Pair(T) = { f: T }` 实例成 `Pair((Int) -> Int)` 的接口判成非接口。
+    /// 零参/定义体走 `body.is_constraint`（构造时按同一规则算好的缓存值，省一次代入）。
+    pub fn is_constraint(&self) -> bool {
+        if self.args.is_empty() {
+            self.body.is_constraint
+        } else {
+            self.instantiated_fields()
+                .iter()
+                .all(|field| matches!(field.ty, MonoType::Fn { .. }))
+        }
+    }
+
+    /// 方法表（属于身份，实例共享）。
+    pub fn methods(&self) -> &HashMap<String, PolyType> {
+        &self.body.methods
+    }
+
+    /// 接口约束表（属于身份，实例共享）。
+    pub fn interfaces(&self) -> &Vec<Nominal> {
+        &self.body.interfaces
+    }
+
+    /// 接口约束表的可变入口（装配期用：内部 `Arc::make_mut`，共享时自动分叉）。
+    pub fn interfaces_mut(&mut self) -> &mut Vec<Nominal> {
+        &mut Arc::make_mut(&mut self.body).interfaces
+    }
+}
+
+/// 按定义体与实参装配一次出现（D64 的 `apply_params`）。
+///
+/// **四步全部在本函数内**（第 4 步 ctor-head 已落地），顺序即实现顺序：
+/// 1. 定义体（`params` 非空、`args` 空）⇒ **恒等臂**，原样返回 fields（未实例化的声明）；
+/// 2. type 段：`params` 的 `Type` 槽按位绑定到对应实参，再按名替换字段类型里的 `TypeRef`；
+/// 3. const 段：`Const` 槽**同样**进绑定表并参与按名替换（不另设分支）——const 实参通常不出现在
+///    字段类型里，故字符面上多为恒等；但它与 type 段同列同序，段界由 `params` 决定，替换口径必须一致；
+/// 4. **ctor-head 重绑**：`F(A)` 的 F 按 `ctor_head_map` 换成实参的构造器名（`Vec`/`Box`）。
+///    判据全部在类型层：`ctor_head_map` + `substitute_ctor_heads`，本函数只负责按序调用。
+pub fn apply_params(
+    body: &StructBody,
+    args: &[MonoType],
+) -> Vec<StructFieldInfo> {
+    if body.params.is_empty() || args.is_empty() {
+        return body.fields.clone();
+    }
+    let mut bindings: HashMap<String, MonoType> = HashMap::new();
+    for (slot, arg) in body.params.iter().zip(args.iter()) {
+        match slot {
+            ParamSlot::Type(name) | ParamSlot::Const(name) => {
+                bindings.insert(name.clone(), arg.clone());
+            }
+        }
+    }
+    // 第 4 步：构造器变量在**应用头部**的重绑（从 `sema/environment.rs` 下沉）。
+    // `F(A)` 的 F 绑到对应位实参的构造器名（`Vec`/`Box`），不是同位类型替换。
+    let type_names: Vec<String> = body
+        .params
+        .iter()
+        .filter_map(|slot| match slot {
+            ParamSlot::Type(name) => Some(name.clone()),
+            ParamSlot::Const(_) => None,
+        })
+        .collect();
+    let head_map = crate::frontend::core::types::substitute::ctor_head_map(&type_names, args);
+    body.fields
+        .iter()
+        .map(|field| StructFieldInfo {
+            ty: crate::frontend::core::types::substitute::substitute_ctor_heads(
+                &substitute_param_names(&field.ty, &bindings),
+                &head_map,
+            ),
+            name: field.name.clone(),
+            quantity: field.quantity,
+            is_mut: field.is_mut,
+            has_default: field.has_default,
+        })
+        .collect()
+}
+
+/// 把一次实例化落成 `StructType`：`args` 记在出现处，**定义体共享**（`Arc::clone`）。
+///
+/// 字段表**不再**随实例落一份：`instantiated_fields()` 用 `apply_params(body, args)` 现算，
+/// 所以实例与声明体指向同一个 `Arc<StructBody>`（可 `Arc::ptr_eq` 核）。这样「每处出现带一份
+/// 字段表」才真正消失；代价是每次读字段表要算一次（`Eq`/`Hash`/`Debug` 因此各多一次分配，
+pub fn instantiate_struct(
+    s: &StructType,
+    args: &[MonoType],
+) -> StructType {
+    StructType::new(
+        s.identity.clone(),
+        args.to_vec(),
+        Arc::clone(&s.body),
+        s.shape,
+    )
+}
+
+/// 形参名 → 实参的逐层替换（只替换表里登记的名字，其余原样）。
+fn substitute_param_names(
+    ty: &MonoType,
+    bindings: &HashMap<String, MonoType>,
+) -> MonoType {
+    match ty {
+        MonoType::TypeRef(name) => bindings
+            .get(name.bare())
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        MonoType::Ref { mutable, inner } => MonoType::Ref {
+            mutable: *mutable,
+            inner: Box::new(substitute_param_names(inner, bindings)),
+        },
+        MonoType::Generic { name, args } => MonoType::Generic {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|a| substitute_param_names(a, bindings))
+                .collect(),
+        },
+        MonoType::Fn {
+            params,
+            return_type,
+        } => MonoType::Fn {
+            params: params
+                .iter()
+                .map(|p| substitute_param_names(p, bindings))
+                .collect(),
+            return_type: Box::new(substitute_param_names(return_type, bindings)),
+        },
+        MonoType::Struct(s) => MonoType::Struct(StructType::new(
+            s.identity.clone(),
+            s.args.clone(),
+            Arc::new(StructBody::new(
+                s.body.params.clone(),
+                s.body
+                    .fields
+                    .iter()
+                    .map(|f| StructFieldInfo {
+                        ty: substitute_param_names(&f.ty, bindings),
+                        ..f.clone()
+                    })
+                    .collect(),
+                s.body.methods.clone(),
+                s.body.interfaces.clone(),
+            )),
+            s.shape,
+        )),
+        _ => ty.clone(),
+    }
 }
 
 /// 相等口径（R9 + 6.9.5-B.1a 的零行为约束）。
@@ -1629,10 +2059,10 @@ impl fmt::Debug for StructType {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         f.debug_struct("StructType")
-            .field("name", &self.name)
-            .field("fields", &LegacyFieldList(&self.fields))
-            .field("methods", &self.methods)
-            .field("interfaces", &self.interfaces)
+            .field("name", &self.identity)
+            .field("fields", &LegacyFieldList(&self.instantiated_fields()))
+            .field("methods", self.methods())
+            .field("interfaces", self.interfaces())
             .finish()
     }
 }
@@ -1657,7 +2087,7 @@ impl StructType {
         &self,
         field_name: &str,
     ) -> Option<bool> {
-        self.fields
+        self.instantiated_fields()
             .iter()
             .find(|field| field.name == field_name)
             .map(|field| field.is_mut)
@@ -1737,13 +2167,29 @@ impl StructFieldInfo {
 pub fn is_witness_bearing(fields: &[StructFieldInfo]) -> bool {
     quantities_are_witness_bearing(fields.iter().map(|field| field.quantity))
 }
-// 为 StructType 实现自定义的 Hash 和 Eq
+// 4.9.11 P3：`StructType` 的相等 / 哈希切到「shape ∧ identity ∧ 实参」。
+//
+// 判据（v4 已批）：
+// - shape 不等 ⇒ **直接不等**（`Nominal` 与 `Synthetic` 是两种东西，不互相比较）；
+// - identity 不等 ⇒ 不等；
+// - `Nominal`：比**实例化实参**（不再 materialize 字段表——这就是本项的目的：
+//   字段表只在定义体里有一份，名义相等不再看它）；
+// - `Synthetic`（匿名记录 / 注解物化）：仍按**字段**比较——它是结构内联的，没有身份可依。
+//
+// 幽灵实参因此翻转（D59 A 类）：`Phantom(T) = { x: Int }` 的 `Phantom(Int)` 与
+// `Phantom(String)` 改后**不等**——形参虽未被字段使用，实参仍是这次出现的一部分。
 impl PartialEq for StructType {
     fn eq(
         &self,
         other: &Self,
     ) -> bool {
-        self.name == other.name && self.fields == other.fields
+        if self.shape != other.shape || self.identity != other.identity {
+            return false;
+        }
+        match self.shape {
+            Shape::Nominal => self.args == other.args,
+            Shape::Synthetic => self.instantiated_fields() == other.instantiated_fields(),
+        }
     }
 }
 
@@ -1754,8 +2200,13 @@ impl Hash for StructType {
         &self,
         state: &mut H,
     ) {
-        self.name.hash(state);
-        self.fields.hash(state);
+        // 与 `PartialEq` 同口径：先 shape、再 identity，再按同一分支写 args 或 fields。
+        self.shape.hash(state);
+        self.identity.hash(state);
+        match self.shape {
+            Shape::Nominal => self.args.hash(state),
+            Shape::Synthetic => self.instantiated_fields().hash(state),
+        }
     }
 }
 
@@ -1848,6 +2299,13 @@ fn rebuild_with_children(
             name: name.clone(),
             args: it.collect(),
         },
+        // 与 `type_children` 对称：Struct 的子节点只有 args，body 走 `Arc` 共享。
+        MonoType::Struct(s) => MonoType::Struct(StructType::new(
+            s.identity.clone(),
+            it.collect(),
+            Arc::clone(&s.body),
+            s.shape,
+        )),
         MonoType::Fn { params, .. } => {
             let n = params.len();
             let params = it.by_ref().take(n).collect();

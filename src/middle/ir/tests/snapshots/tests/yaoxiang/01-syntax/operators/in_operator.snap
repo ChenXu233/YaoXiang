@@ -96,8 +96,10 @@ module
     Load v9 <- int(2)
     StoreIndex v3[v9] <- v8
     Contains v1 <- v2 in v3
+    Drop v3
     Load v10 <- string("list in")
     Call v0 <- string("std.assert.assert") [v1, v10] (def=d0)
+    Drop v10
     Load v14 <- int(9)
     AllocArray v15 size=int(3), elem=int(1)
     Load v16 <- int(1)
@@ -110,32 +112,44 @@ module
     Load v21 <- int(2)
     StoreIndex v15[v21] <- v20
     Contains v13 <- v14 in v15
+    Drop v15
     Not v12 <- v13
     Load v22 <- string("list not in")
     Call v11 <- string("std.assert.assert") [v12, v22] (def=d0)
+    Drop v22
     Load v25 <- string("a")
     Load v27 <- string("a")
     Load v28 <- int(1)
     NewDict v26 <- keys=[v27] values=[v28]
+    Drop v27
     Contains v24 <- v25 in v26
+    Drop v25
+    Drop v26
     Load v29 <- string("dict key in")
     Call v23 <- string("std.assert.assert") [v24, v29] (def=d0)
+    Drop v29
     Load v33 <- string("x")
     Load v35 <- string("a")
     Load v36 <- int(1)
     NewDict v34 <- keys=[v35] values=[v36]
+    Drop v35
     Contains v32 <- v33 in v34
+    Drop v33
+    Drop v34
     Not v31 <- v32
     Load v37 <- string("dict key not in")
     Call v30 <- string("std.assert.assert") [v31, v37] (def=d0)
+    Drop v37
     Load v40 <- int(2)
     Load v42 <- int(1)
     Load v43 <- int(2)
     Load v44 <- int(3)
     NewTuple v41 <- [v42, v43, v44]
     Contains v39 <- v40 in v41
+    Drop v41
     Load v45 <- string("tuple in")
     Call v38 <- string("std.assert.assert") [v39, v45] (def=d0)
+    Drop v45
     Load v48 <- int(5)
     Load v50 <- int(1)
     Load v51 <- int(10)
@@ -145,12 +159,14 @@ module
     VariantTag v53 <- v47 : Result
     Load v54 <- int(0)
     Eq v55 <- v53, v54
-    JmpIfNot v55 -> instr(64)
+    JmpIfNot v55 -> instr(78)
     VariantPayload v47 <- v47 : Result
-    Jmp -> instr(65)
+    Jmp -> instr(80)
     Call _ <- string("std.range.abort_invalid_step") [v49] (def=d2)
+    Drop v49
     Load v56 <- string("range in")
     Call v46 <- string("std.assert.assert") [v47, v56] (def=d0)
+    Drop v56
     Load v60 <- int(11)
     Load v62 <- int(1)
     Load v63 <- int(10)
@@ -160,31 +176,36 @@ module
     VariantTag v65 <- v59 : Result
     Load v66 <- int(0)
     Eq v67 <- v65, v66
-    JmpIfNot v67 -> instr(79)
+    JmpIfNot v67 -> instr(95)
     VariantPayload v59 <- v59 : Result
-    Jmp -> instr(80)
+    Jmp -> instr(97)
     Call _ <- string("std.range.abort_invalid_step") [v61] (def=d2)
+    Drop v61
     Not v58 <- v59
     Load v68 <- string("range not in")
     Call v57 <- string("std.assert.assert") [v58, v68] (def=d0)
+    Drop v68
     Load v70 <- int(5)
     AllocArray v71 size=int(1), elem=int(1)
     Load v72 <- int(5)
     Load v73 <- int(0)
     StoreIndex v71[v73] <- v72
     Contains v69 <- v70 in v71
-    JmpIfNot v69 -> instr(97)
+    Drop v71
+    JmpIfNot v69 -> instr(117)
     Load v74 <- int(3)
     AllocArray v75 size=int(1), elem=int(1)
     Load v76 <- int(3)
     Load v77 <- int(0)
     StoreIndex v75[v77] <- v76
     Contains %0 <- v74 in v75
-    Jmp -> instr(98)
+    Drop v75
+    Jmp -> instr(118)
     Load %0 <- bool(false)
     Load v79 <- %0
     Load v80 <- string("in composes with &&")
     Call v78 <- string("std.assert.assert") [v79, v80] (def=d0)
+    Drop v80
     Drop %0
     Ret v78
   init (locals=0)

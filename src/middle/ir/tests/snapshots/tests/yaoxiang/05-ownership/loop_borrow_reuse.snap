@@ -46,25 +46,30 @@ module
     Load v4 <- %1
     Load v5 <- int(5)
     Lt v3 <- v4, v5
-    JmpIfNot v3 -> instr(16)
+    JmpIfNot v3 -> instr(17)
     Load v6 <- %1
     Load v7 <- int(1)
     Add %1 <- v6, v7
     Load v8 <- %0
     Call v2 <- string("good_seq") [v8] (def=d1)
+    Drop v8
     Drop %0
     Jmp -> instr(5)
     Load v10 <- %0
     LoadField v9 <- v10.1
+    Drop v10
     Move %2 <- v9
     Load v12 <- %2
     Load v13 <- %2
     Load v14 <- string("unknown")
     Call v15 <- string("std.io.format_fallback") [v13, v14] (def=d2)
+    Drop v14
     Call v11 <- string("std.io.print") [v15] (def=d3)
+    Drop v15
     Drop %0
     Load v17 <- string("loop_borrow_reuse_ok")
     Call v16 <- string("std.io.print") [v17] (def=d3)
+    Drop v17
     Drop %0
     Drop %1
     Drop %2

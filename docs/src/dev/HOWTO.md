@@ -103,8 +103,8 @@ doctest（`cargo test --doc`）与语料差分不在 `run fast` 的覆盖面内�
 
 ```bash
 python scripts/ci/check-docs-truth.py
-python scripts/ci/check-boundary.py
-python scripts/ci/check-fanout.py
+python scripts/ci/check-boundary.py --strict
+python scripts/ci/check-fanout.py --strict
 python scripts/ci/check-docs-refs.py
 ```
 

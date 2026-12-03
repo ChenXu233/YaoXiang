@@ -6,7 +6,7 @@ check-boundary.py —— 禁令二判据 C（边界侵蚀）门禁
 规则本体：docs/src/dev/coding-rules.md 第一部分·禁令二判据 C
 层定义与依赖方向：docs/src/dev/architecture/01-routing.md §依赖方向规范（唯一权威）
 任务来源：docs/src/dev/architecture/09-execution-wbs.md §P0 任务 0.2.3
-引入阶段：P0（report-only，默认退出码恒 0）；P9 统一转硬（CI 改为 --strict）。
+引入阶段：P0；2026-12-02 转硬——CI 以 --strict 运行（默认仍为 report-only，供本地排查）。
 
 检查项（对应 01 §依赖方向规范的七行规则）：
   B1 禁止 include!               现状 0 处（WBS 5.1 已消除：checker.rs 改真 `mod`）

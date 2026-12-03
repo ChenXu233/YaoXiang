@@ -91,9 +91,9 @@ module
     Call v8 <- string("std.time.format_time") [v10, v11] (def=d3)
     Drop v11
     Load v9 <- string("")
+    Ne v7 <- v8, v9
     Drop v8
     Drop v9
-    Ne v7 <- v8, v9
     Load v12 <- string("now() flows into format_time")
     Call v6 <- string("std.assert.assert") [v7, v12] (def=d2)
     Drop v12
@@ -113,9 +113,9 @@ module
     Call v22 <- string("std.time.format_time") [v24, v25] (def=d3)
     Drop v25
     Load v23 <- string("2024-01-15")
+    Eq v21 <- v22, v23
     Drop v22
     Drop v23
-    Eq v21 <- v22, v23
     Load v26 <- string("roundtrip")
     Call v20 <- string("std.assert.assert") [v21, v26] (def=d2)
     Drop v26
@@ -129,9 +129,9 @@ module
     Call v31 <- string("std.time.format_time") [v33, v34] (def=d3)
     Drop v34
     Load v32 <- string("10:30:00")
+    Eq v30 <- v31, v32
     Drop v31
     Drop v32
-    Eq v30 <- v31, v32
     Load v35 <- string("ISO with fmt")
     Call v29 <- string("std.assert.assert") [v30, v35] (def=d2)
     Drop v35
@@ -140,9 +140,9 @@ module
     Call v38 <- string("std.time.format_time") [v40, v41] (def=d3)
     Drop v41
     Load v39 <- string("1970-01-01")
+    Eq v37 <- v38, v39
     Drop v38
     Drop v39
-    Eq v37 <- v38, v39
     Load v42 <- string("epoch")
     Call v36 <- string("std.assert.assert") [v37, v42] (def=d2)
     Drop v42
@@ -151,9 +151,9 @@ module
     Call v45 <- string("std.time.format_time") [v47, v48] (def=d3)
     Drop v48
     Load v46 <- string("2000-02-29")
+    Eq v44 <- v45, v46
     Drop v45
     Drop v46
-    Eq v44 <- v45, v46
     Load v49 <- string("leap day")
     Call v43 <- string("std.assert.assert") [v44, v49] (def=d2)
     Drop v49
@@ -162,9 +162,9 @@ module
     Call v52 <- string("std.time.format_time") [v54, v55] (def=d3)
     Drop v55
     Load v53 <- string("2024-01-15")
+    Eq v51 <- v52, v53
     Drop v52
     Drop v53
-    Eq v51 <- v52, v53
     Load v56 <- string("2024")
     Call v50 <- string("std.assert.assert") [v51, v56] (def=d2)
     Drop v56
@@ -173,9 +173,9 @@ module
     Call v59 <- string("std.time.format_time") [v61, v62] (def=d3)
     Drop v62
     Load v60 <- string("2025-01-01")
+    Eq v58 <- v59, v60
     Drop v59
     Drop v60
-    Eq v58 <- v59, v60
     Load v63 <- string("2025")
     Call v57 <- string("std.assert.assert") [v58, v63] (def=d2)
     Drop v63
@@ -184,9 +184,9 @@ module
     Call v66 <- string("std.time.format_time") [v68, v69] (def=d3)
     Drop v69
     Load v67 <- string("2020-03-01")
+    Eq v65 <- v66, v67
     Drop v66
     Drop v67
-    Eq v65 <- v66, v67
     Load v70 <- string("2020")
     Call v64 <- string("std.assert.assert") [v65, v70] (def=d2)
     Drop v70

@@ -505,13 +505,19 @@ impl AstToIrGenerator {
         // 作者标注优先、缺标注取声明同类位；IR 只渲染不判定——parser 已不再
         // 往实现头填声明类型）。
         let declared = self.declaration_runtime_param_slots(Some(method_type), params.len());
+        // 形参的声明类型（逐位）：随绑定登记，体内 `Var` 的类型查询优先取用（#609）。
+        let param_decl_types = self.impl_param_declared_types(params, Some(method_type));
         let param_types = self.impl_param_types(params, Some(method_type));
         // 槽位取**调用点实参序列**里的下标：绑定第 i 位 ≠ 运行期第 i 位
         //（见 `impl_head_runtime_indices`）。
         let runtime_indices = self.impl_head_runtime_indices(Some(method_type));
         for (i, param) in params.iter().enumerate() {
-            // 注册参数到符号表
-            self.register_local(&param.name, runtime_indices.get(i).copied().unwrap_or(i));
+            // 注册参数到符号表（连同声明类型）
+            self.register_local_with_type(
+                &param.name,
+                runtime_indices.get(i).copied().unwrap_or(i),
+                param_decl_types.get(i).cloned().flatten(),
+            );
         }
         // 量词事实（q=0 槽位）随声明一起落到形参槽位，供擦除前识别。
         self.note_param_quantities(params, &declared);
@@ -656,6 +662,10 @@ impl AstToIrGenerator {
         //（见 `impl_head_runtime_indices`）——`f: (N: Int, M: N) -> Int = (m) => m`
         // 的 `m` 是绑定第 0 位、运行期第 1 位。
         let runtime_indices = self.impl_head_runtime_indices(type_annotation);
+        // 形参的**声明类型**（逐位；`None` = 没有声明事实，`Int(64)` 只是帧布局占位）：
+        // 随形参绑定登记，供体内 `Var` 的类型查询优先取用（#609）；
+        // 同时落到本帧形参槽的类型账（#600），供闭包捕获/upvalue 定型。
+        let param_decl_types = self.impl_param_declared_types(params, type_annotation);
         // 记录局部变量起始位置（在参数之后）
         // 帧宽只看**实际用到的**槽位：`take(params.len())` 保证「声明比实现头多」的形态
         // 不会凭空加宽（`locals_total` 因此与改动前一致）。
@@ -685,7 +695,14 @@ impl AstToIrGenerator {
                 span: frame.cur_span,
             });
 
-            frame.register_local(&param.name, slot);
+            frame.register_local_with_type(
+                &param.name,
+                slot,
+                param_decl_types.get(i).cloned().flatten(),
+            );
+            if let Some(ty) = param_decl_types.get(i).cloned().flatten() {
+                frame.note_slot_type(slot, ty);
+            }
         }
         // 量词事实（q=0 槽位）随声明一起落到形参槽位，供擦除前识别。
         let declared = frame.declaration_runtime_param_slots(type_annotation, params.len());
@@ -783,8 +800,12 @@ impl AstToIrGenerator {
 
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表。
         // 函数体形态共用 finalize_code_body（7b.4）；形参类型须先算出来（它就是
-        // 值类型推导的形参签名来源）。
-        let param_types = frame.impl_param_types(params, type_annotation);
+        // 值类型推导的形参签名来源）。声明类型表在体生成前已算出（#600），这里只把
+        // 「没有声明类型」的位补成 Int 占位——与 [`Self::impl_param_types`] 同一口径。
+        let param_types: Vec<MonoType> = param_decl_types
+            .iter()
+            .map(|ty| ty.clone().unwrap_or(MonoType::Int(64)))
+            .collect();
         let body = frame.finalize_code_body(instructions, &param_types)?;
 
         // 还原闭包定型上下文（避免串到下一个函数）——非寄存器状态，仍手工配对
@@ -1020,7 +1041,23 @@ impl AstToIrGenerator {
                         }
                     };
                     match func_result {
-                        Ok(Some(func_ir)) => {
+                        Ok(Some(mut func_ir)) => {
+                            // #599：**未注解的局部 lambda 绑定是函数值绑定**——
+                            // `f = (x: Int) => x + 1` 的名字类型是 `Fn{形参, 返回位}`，
+                            // 调用点按函数值间接调用。提升照旧（函数体 / 递归 /
+                            // VM 静态调用形态不变），返回位与函数值由物化点补齐
+                            //（见 `expr/closure.rs` 的 `materialize_local_lambda_binding`）；
+                            // 带注解的绑定由注解给出返回位，保持静态 `Call` 契约。
+                            if type_annotation.is_none()
+                                && matches!(value.as_deref(), Some(Expr::Lambda { .. }))
+                            {
+                                self.materialize_local_lambda_binding(
+                                    &name,
+                                    &mut func_ir,
+                                    instructions,
+                                    *span,
+                                );
+                            }
                             self.nested_functions.push(func_ir);
                         }
                         Ok(None) => {}

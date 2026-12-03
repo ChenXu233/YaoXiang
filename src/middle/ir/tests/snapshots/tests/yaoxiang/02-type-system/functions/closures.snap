@@ -177,9 +177,9 @@ module
     Call v58 <- string("std.list.filter") [v59, v60] (def=d4)
     Drop v59
     Drop v60
-    Drop v58
     MakeClosure v61 <- closure_4 env=[] (def=d8)
     Call %7 <- string("std.list.map") [v58, v61] (def=d1)
+    Drop v58
     Drop v61
     Drop %6
     Load v63 <- bool(true)
@@ -200,8 +200,8 @@ module
     locals_total=4
     values_total=4
     value v0: TypeRef("?") @block0
-    value v1: TypeRef("?") @block0
-    value v2: TypeRef("?") @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- int(2)
@@ -213,9 +213,9 @@ module
     values_total=6
     value v0: TypeRef("?") @block0
     value v1: Bool @block0
-    value v2: TypeRef("?") @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
-    value v4: TypeRef("?") @block0
+    value v4: Int(64) @block0
     value v5: Int(64) @block0
     Load v4 <- %0
     Load v5 <- int(2)
@@ -229,9 +229,9 @@ module
     locals_total=5
     values_total=4
     value v0: TypeRef("?") @block0
-    value v1: TypeRef("?") @block0
-    value v2: TypeRef("?") @block0
-    value v3: TypeRef("?") @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- %1
     Add v1 <- v2, v3
@@ -242,7 +242,7 @@ module
     values_total=4
     value v0: TypeRef("?") @block0
     value v1: Bool @block0
-    value v2: TypeRef("?") @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- int(2)
@@ -253,8 +253,8 @@ module
     locals_total=4
     values_total=4
     value v0: TypeRef("?") @block0
-    value v1: TypeRef("?") @block0
-    value v2: TypeRef("?") @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- int(10)

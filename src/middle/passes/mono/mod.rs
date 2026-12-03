@@ -1304,16 +1304,8 @@ impl Monomorphizer {
         // 构造器（`apply(Box, Int)` 的 `Box`）。判据与 typecheck 侧同源
         // （`types::substitute::ctor_head_name` / `substitute_ctor_heads`）：
         // 普通类型参数不会出现在应用头部，故按名替换只命中构造器变量。
-        let head_map: std::collections::HashMap<String, String> = type_params
-            .iter()
-            .enumerate()
-            .filter_map(|(i, name)| {
-                type_args
-                    .get(i)
-                    .and_then(crate::frontend::core::types::substitute::ctor_head_name)
-                    .map(|head| (name.clone(), head))
-            })
-            .collect();
+        let head_map =
+            crate::frontend::core::types::substitute::ctor_head_map(type_params, &type_args);
         // 声明名 → 类型实参（按声明序）：IR 里由 **AST 直译**的类型仍带声明名
         // （`(x: F(A))` 的 `A` 是 `TypeRef("A")`，未经 solver 替换），只做
         // TypeVar 位替换会把它留成悬空的名字。名字是声明侧与实例化的唯一对应。

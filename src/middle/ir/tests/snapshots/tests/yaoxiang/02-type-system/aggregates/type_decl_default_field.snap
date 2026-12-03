@@ -50,8 +50,8 @@ module
     LoadField v10 <- v12.1
     Drop v12
     Load v11 <- string("default")
-    Drop v11
     Eq v9 <- v10, v11
+    Drop v11
     Load v13 <- string("默认值字段应初始化为 default")
     Call v8 <- string("std.assert.assert") [v9, v13] (def=d1)
     Drop v13
@@ -71,8 +71,8 @@ module
     LoadField v24 <- v26.1
     Drop v26
     Load v25 <- string("custom")
-    Drop v25
     Eq v23 <- v24, v25
+    Drop v25
     Load v27 <- string("显式实参应覆盖默认值")
     Call v22 <- string("std.assert.assert") [v23, v27] (def=d1)
     Drop v27

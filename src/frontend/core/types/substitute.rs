@@ -4,8 +4,10 @@
 
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::mono::StructFieldInfo;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{EnumType, MonoType, StructType, TypeVar};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// 类型替换映射（使用类型变量索引）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -101,6 +103,130 @@ pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
     }
 }
 
+/// 构造器变量在**应用头部**的重绑表：类型形参名 → 实参的构造器名。
+///
+/// **「唯一」只对规则形态成立，不对调用点成立**：`ctor_head_map` 是「形参有序表 × 实参」
+/// 这一形态的唯一实现；生产调用点共 5 处，逐个列出（`git grep substitute_ctor_heads`）：
+/// 1. `types/mono.rs::apply_params` 第 4 步；
+/// 2. `sema/environment.rs::replace_type_params`；
+/// 3. `sema/inference/expressions/mod.rs::substitute_type_params_with_vars`（输入是绑定表，见下）；
+/// 4. `sema/inference/expressions/call/mod.rs` 的 `ctor_heads`（含槽位分配，见下）；
+/// 5. `middle/passes/mono` 的 IR 侧特化。
+///
+/// **输入是「形参名表 × 实参表」**（按位对应）。仓库里另有两处**形态不同**的头部改名，
+/// 不是本函数的漏收，列在这里以免下次又被当成重复实现：
+/// - `sema/inference/expressions/mod.rs::substitute_type_params_with_vars`：输入是
+///   **绑定表**（`HashMap<参数名, 已绑定类型>`，由推断产出），没有「形参名有序表」这一维；
+///   它按绑定值逐个 `ctor_head_name` 生成同形状的表，语义不同（顺序无关、只对已绑定项生效）。
+/// - `sema/inference/expressions/call/mod.rs` 的 `ctor_heads`：除名字映射外还要用
+///   `is_ctor_reference` 判定「该实参占不占类型变量槽」并推进 `slot_cursor`（跳槽），
+///   是「槽位分配 + 头部改名」两件事，收敛进来会把槽位分配拖进本函数。
+pub fn ctor_head_map(
+    type_param_names: &[String],
+    args: &[MonoType],
+) -> std::collections::HashMap<String, String> {
+    type_param_names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            args.get(i)
+                .and_then(ctor_head_name)
+                .map(|head| (n.clone(), head))
+        })
+        .collect()
+}
+
+/// 结构体**字段类型重写**的唯一实现（WBS 4.9.11；11 处同名实现按 coding-rules
+/// 禁令三 A 收敛到此处）。
+///
+/// 此前同一条行为在 11 处各写一遍（本文件的 `Substituter` / `substitute_ctor_heads` /
+/// 名义身份解析、`types/solver.rs` 的 `expand_type`/`expand_type_mut`、
+/// `sema/environment.rs` 的 `replace_type_params_walk`/`resolve_type_refs`、
+/// `sema/passes/overload.rs` 的返回值代换、`sema/inference/expressions/mod.rs` 的两处遍历、
+/// `.../call/instantiation.rs` 的 `substitute_type_refs`）：每一处都
+/// 「保 identity/methods/interfaces、只把 `f` 作用在字段类型上」——命中 coding-rules
+/// 禁令三 A（同一行为 ≥2 处复制）。全仓 `..field_info.clone()` 的手写重写形态
+/// 只剩本函数自身。
+///
+/// **按 shape 的三分派（现行实现）**：
+/// - `Nominal` 且 `args` 非空（已实例化）⇒ 只按 `f` 重写 `args`，`body` 用
+///   `Arc::clone` 复用（定义体是共享不可变的，逐字段重建等于又抄一份字段表）；
+/// - `Nominal` 且 `args` 为空（**定义体**）⇒ **no-op**：原样返回（`Arc` 共享不变），
+///   外加一条 `debug_assert`——`f` 在该义体字段上必须**恒等**。定义体是声明期装配好的
+///   （字段已具体），任何会改动字段的 `f` 都说明装配漏了解析；
+/// - `Synthetic`（就地合成的内联记录，如匿名记录 / `NamedStruct` 注解物化）⇒ 重建字段表，
+///   `shape`/`params`/`args` 原样保留。
+///
+/// **偏离「定义体不得进入本函数」的原因（实测，不是取舍）**：定义体是**值级**类型——
+/// 任何 `resolve_type` / `expand_type` 作用在**持有该 Struct 的值**上都会走到这里，
+/// 而不只是显式直传的那几个入口。按字面写 `debug_assert!(false, "定义体不得进入")` 后，
+/// 一次 `run fast` 在 `backends::interpreter`、`driver::tests` 等 **10+ 条用例**上 panic
+/// （`…/call/method.rs` 的 `scope.get_var(..).body` 路径就是其中之一）。因此守卫口径改成
+/// 「`f` 在定义体字段上恒等」：它同样能抓住「定义体含未解析干净的字段」，但不会误炸。
+///
+/// **定义体入口的账（当前）**：**4 处显式改直读**（不再把定义体送进本函数）——
+/// `…/call/method.rs` 的 `type_defs` 字段名查询、`…/expressions/dispatch.rs` 的字段量词/
+/// witness 查询、`…/inference/existential.rs` 的变量体取用、`…/expressions/call/mod.rs`
+/// 的接口形参前 TypeRef→定义体替换；**1 处值级保留**——`…/call/method.rs` 的
+/// `scope.get_var(..).body`（经 `resolve_type`，值级必然经过，no-op + 恒等断言兜底）；
+/// **1 处由 S4 分流**——`sema/environment.rs::instantiate_generic_type`（带形参表的
+/// Struct 走 `instantiate_struct`，不落本函数）。
+///
+/// **恒等断言的两个前提**：(1) 只在 debug 构建生效（release 下整条 no-op，零成本）；
+/// (2) 它**会实际调用 `f`**（`expand_type_mut` 的 find 路径压缩等实现是有状态的
+/// `FnMut`）——所以各 `f` 必须是纯 / 幂等的，且**不得依赖本断言产生的额外调用**。
+pub fn rewrite_struct_fields<F>(
+    s: &StructType,
+    f: &mut F,
+) -> StructType
+where
+    F: FnMut(&MonoType) -> MonoType,
+{
+    // 已实例化（Nominal 且 args 非空）：定义体是共享的、不可变 ⇒ 只按 f 重写 args。
+    if s.shape == Shape::Nominal && !s.args.is_empty() {
+        return StructType::new(
+            s.identity.clone(),
+            s.args.iter().map(&mut *f).collect(),
+            Arc::clone(&s.body),
+            s.shape,
+        );
+    }
+    // **定义体臂（Nominal 且 args 为空）**：定义体是注册表里那一份共享不可变体，
+    // 不在这里逐字段重写——需要「这一次出现」的字段请走 `instantiated_fields()`。
+    // 6 条曾把定义体送进来的路径（method/dispatch/existential/call/mod 的两处、
+    // environment 的 `replace_type_params` 入口）已改为直接用定义体（S5）。
+    if s.shape == Shape::Nominal {
+        // 守卫口径 = 「f 在这些字段上确实是恒等的」：这才是它能安全 no-op 的前提。
+        // 定义体是声明期装配好的（字段已具体），任何会改动字段的 f 都说明装配漏了解析。
+        debug_assert!(
+            s.instantiated_fields()
+                .iter()
+                .all(|field| f(&field.ty) == field.ty),
+            "定义体字段必须已具体：若 f 会改动它们，说明定义体未在声明期解析干净"
+        );
+        return s.clone();
+    }
+    // Synthetic：重建字段表，**shape、body.params、args 原样保留**——
+    // params 是形参表，与字段重写无关；丢了它会让后续装配把形参静默清空。
+    StructType::new(
+        s.identity.clone(),
+        s.args.clone(),
+        Arc::new(StructBody::new(
+            s.body.params.clone(),
+            s.instantiated_fields()
+                .iter()
+                .map(|field_info| StructFieldInfo {
+                    ty: f(&field_info.ty),
+                    ..field_info.clone()
+                })
+                .collect(),
+            s.methods().clone(),
+            s.interfaces().clone(),
+        )),
+        s.shape,
+    )
+}
+
 /// 构造器变量在**应用头部**的替换：把 `F(A)` 的头部名按 `head_map`
 ///（构造器参数名 → 实参构造器名）改写为真实构造器。
 ///
@@ -143,17 +269,9 @@ pub fn substitute_ctor_heads(
                 .collect(),
             return_type: Box::new(substitute_ctor_heads(return_type, head_map)),
         },
-        MonoType::Struct(s) => MonoType::Struct(StructType {
-            fields: s
-                .fields
-                .iter()
-                .map(|field_info| StructFieldInfo {
-                    ty: substitute_ctor_heads(&field_info.ty, head_map),
-                    ..field_info.clone()
-                })
-                .collect(),
-            ..s.clone()
-        }),
+        MonoType::Struct(s) => MonoType::Struct(rewrite_struct_fields(s, &mut |t| {
+            substitute_ctor_heads(t, head_map)
+        })),
         MonoType::Ref { mutable, inner } => MonoType::Ref {
             mutable: *mutable,
             inner: Box::new(substitute_ctor_heads(inner, head_map)),
@@ -248,20 +366,33 @@ pub fn resolve_nominal_identities(
                 .map(|a| resolve_nominal_identities(a, resolve))
                 .collect(),
         },
-        MonoType::Struct(s) => MonoType::Struct(StructType {
-            name: resolve_face(&s.name),
-            fields: s
-                .fields
-                .iter()
-                .map(|field_info| StructFieldInfo {
-                    ty: resolve_nominal_identities(&field_info.ty, resolve),
-                    ..field_info.clone()
-                })
-                .collect(),
+        MonoType::Struct(s) => {
+            let rewritten =
+                rewrite_struct_fields(s, &mut |t| resolve_nominal_identities(t, resolve));
             // 接口实现名是名义名位（语义与 TypeRef 引用体同）。
-            interfaces: s.interfaces.iter().map(resolve_face).collect(),
-            ..s.clone()
-        }),
+            let resolved_interfaces: Vec<Nominal> =
+                rewritten.interfaces().iter().map(resolve_face).collect();
+            // **共享不被顺手打断**：只有当接口表真的变了（或字段表被改写需要新 body）才重建；
+            // 否则 `Arc::clone` 复用同一份定义体——身份/实参的改写不构成重建 body 的理由。
+            let body = if resolved_interfaces == *rewritten.interfaces()
+                && Arc::ptr_eq(&rewritten.body, &s.body)
+            {
+                Arc::clone(&s.body)
+            } else {
+                Arc::new(crate::frontend::core::types::mono::StructBody::new(
+                    rewritten.body.params.clone(),
+                    rewritten.body.fields.clone(),
+                    rewritten.body.methods.clone(),
+                    resolved_interfaces,
+                ))
+            };
+            MonoType::Struct(StructType::new(
+                resolve_face(&rewritten.identity),
+                rewritten.args.clone(),
+                body,
+                rewritten.shape,
+            ))
+        }
         MonoType::Enum(e) => MonoType::Enum(EnumType {
             name: resolve_face(&e.name),
             ..e.clone()
@@ -457,23 +588,9 @@ impl Substituter {
                 }
             }
             MonoType::Struct(struct_type) => {
-                let new_fields = struct_type
-                    .fields
-                    .iter()
-                    .map(|field_info| {
-                        let field_ty = self.substitute_internal(&field_info.ty, lookup);
-                        StructFieldInfo {
-                            ty: field_ty,
-                            ..field_info.clone()
-                        }
-                    })
-                    .collect();
-                MonoType::Struct(StructType {
-                    name: struct_type.name.clone(),
-                    fields: new_fields,
-                    methods: struct_type.methods.clone(),
-                    interfaces: struct_type.interfaces.clone(),
-                })
+                MonoType::Struct(rewrite_struct_fields(struct_type, &mut |t| {
+                    self.substitute_internal(t, lookup)
+                }))
             }
             MonoType::Enum(e) => MonoType::Enum(EnumType {
                 name: e.name.clone(),
@@ -524,7 +641,7 @@ pub fn contains_type_vars(ty: &MonoType) -> bool {
             ..
         } => params.iter().any(contains_type_vars) || contains_type_vars(return_type),
         MonoType::Struct(struct_type) => struct_type
-            .fields
+            .instantiated_fields()
             .iter()
             .any(|field| contains_type_vars(&field.ty)),
         MonoType::Union(types) | MonoType::Intersection(types) => {

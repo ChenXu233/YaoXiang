@@ -4,7 +4,7 @@ module
     slot[0] N : Int(64) @depth1
     locals_total=2
     values_total=1
-    value v0: TypeRef("?") @block0
+    value v0: Fn { params: [TypeRef("N")], return_type: Int(64) } @block0
     MakeClosure v0 <- __factorial_l0 env=[%0] (def=d0)
     Ret v0
   fn main() -> Void
@@ -59,7 +59,7 @@ module
     JmpIfNot v3 -> instr(8)
     Load v4 <- int(1)
     Move v0 <- v4
-    Jmp -> instr(20)
+    Jmp -> instr(21)
     Load v6 <- %0
     Load v9 <- %0
     Load v10 <- int(1)
@@ -69,9 +69,10 @@ module
     Sub v12 <- v13, v14
     Call v11 <- string("factorial") [v12] (def=d1)
     CallDyn v7 <- v11 [v8]
+    Drop v11
     Mul v5 <- v6, v7
     Move v0 <- v5
-    Jmp -> instr(20)
+    Jmp -> instr(21)
     Ret v0
     Ret v0
   init (locals=0)

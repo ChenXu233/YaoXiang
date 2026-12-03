@@ -92,19 +92,22 @@ module
     VariantTag v2 <- v1 : Animal$Group
     Load v3 <- int(0)
     Eq v4 <- v2, v3
-    JmpIfNot v4 -> instr(9)
+    JmpIfNot v4 -> instr(10)
     VariantPayload v5 <- v1 : Animal$Group
+    Drop v1
     Call v0 <- string("Cat.speak") [v5] (def=d0)
-    Jmp -> instr(18)
+    Jmp -> instr(21)
     Load v6 <- int(1)
     Eq v7 <- v2, v6
-    JmpIfNot v7 -> instr(15)
+    JmpIfNot v7 -> instr(17)
     VariantPayload v8 <- v1 : Animal$Group
+    Drop v1
     Call v0 <- string("Dog.speak") [v8] (def=d1)
-    Jmp -> instr(18)
+    Jmp -> instr(21)
     Load v9 <- bool(false)
     Load v10 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call v0 <- string("std.assert.assert") [v9, v10] (def=d2)
+    Drop v10
     Ret v0
     Ret v0
   fn main() -> Void
@@ -236,157 +239,199 @@ module
     Load v2 <- string("Rex")
     Load v3 <- int(3)
     Call v1 <- string("Dog") [v2, v3] (def=d3)
+    Drop v2
     CreateVariant v0 <- Animal$Group::1 v1
+    Drop v1
     Load v4 <- int(0)
     StoreIndex %0[v4] <- v0
+    Drop v0
     Load v7 <- int(9)
     Call v6 <- string("Cat") [v7] (def=d4)
     CreateVariant v5 <- Animal$Group::0 v6
+    Drop v6
     Load v8 <- int(1)
     StoreIndex %0[v8] <- v5
+    Drop v5
     Load v10 <- %0
     Load v11 <- int(0)
     LoadIndex v9 <- v10[v11]
+    Drop v10
     VariantTag v12 <- v9 : Animal$Group
     Load v13 <- int(0)
     Eq v14 <- v12, v13
-    JmpIfNot v14 -> instr(22)
+    JmpIfNot v14 -> instr(28)
     VariantPayload v15 <- v9 : Animal$Group
     Call %1 <- string("Cat.speak") [v15] (def=d0)
-    Jmp -> instr(31)
+    Jmp -> instr(38)
     Load v16 <- int(1)
     Eq v17 <- v12, v16
-    JmpIfNot v17 -> instr(28)
+    JmpIfNot v17 -> instr(34)
     VariantPayload v18 <- v9 : Animal$Group
     Call %1 <- string("Dog.speak") [v18] (def=d1)
-    Jmp -> instr(31)
+    Jmp -> instr(38)
     Load v19 <- bool(false)
     Load v20 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call %1 <- string("std.assert.assert") [v19, v20] (def=d2)
+    Drop v20
     Load v23 <- %1
     Load v24 <- string("Woof")
     Eq v22 <- v23, v24
+    Drop v23
+    Drop v24
     Load v25 <- string("Dog element dispatches speak -> Woof")
     Call v21 <- string("std.assert.assert") [v22, v25] (def=d2)
+    Drop v25
     Load v27 <- %0
     Load v28 <- int(1)
     LoadIndex v26 <- v27[v28]
+    Drop v27
     VariantTag v29 <- v26 : Animal$Group
     Load v30 <- int(0)
     Eq v31 <- v29, v30
-    JmpIfNot v31 -> instr(46)
+    JmpIfNot v31 -> instr(57)
     VariantPayload v32 <- v26 : Animal$Group
     Call %2 <- string("Cat.speak") [v32] (def=d0)
-    Jmp -> instr(55)
+    Jmp -> instr(67)
     Load v33 <- int(1)
     Eq v34 <- v29, v33
-    JmpIfNot v34 -> instr(52)
+    JmpIfNot v34 -> instr(63)
     VariantPayload v35 <- v26 : Animal$Group
     Call %2 <- string("Dog.speak") [v35] (def=d1)
-    Jmp -> instr(55)
+    Jmp -> instr(67)
     Load v36 <- bool(false)
     Load v37 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call %2 <- string("std.assert.assert") [v36, v37] (def=d2)
+    Drop v37
     Load v40 <- %2
     Load v41 <- string("Meow")
     Eq v39 <- v40, v41
+    Drop v40
+    Drop v41
     Load v42 <- string("Cat element dispatches speak -> Meow")
     Call v38 <- string("std.assert.assert") [v39, v42] (def=d2)
+    Drop v42
     Load v44 <- %0
     Load v45 <- int(1)
     LoadIndex v43 <- v44[v45]
+    Drop v44
     Load v46 <- int(1)
     VariantTag v47 <- v43 : Animal$Group
     Load v48 <- int(0)
     Eq v49 <- v47, v48
-    JmpIfNot v49 -> instr(71)
+    JmpIfNot v49 -> instr(87)
     VariantPayload v50 <- v43 : Animal$Group
     Call %3 <- string("Cat.age_up") [v50, v46] (def=d5)
-    Jmp -> instr(80)
+    Jmp -> instr(97)
     Load v51 <- int(1)
     Eq v52 <- v47, v51
-    JmpIfNot v52 -> instr(77)
+    JmpIfNot v52 -> instr(93)
     VariantPayload v53 <- v43 : Animal$Group
     Call %3 <- string("Dog.age_up") [v53, v46] (def=d6)
-    Jmp -> instr(80)
+    Jmp -> instr(97)
     Load v54 <- bool(false)
     Load v55 <- string("interface dispatch: unknown variant tag for Animal::age_up")
     Call %3 <- string("std.assert.assert") [v54, v55] (def=d2)
+    Drop v55
     Load v58 <- %3
     Load v59 <- int(28)
     Eq v57 <- v58, v59
     Load v60 <- string("Cat age_up(1) dispatches with argument (27+1)")
     Call v56 <- string("std.assert.assert") [v57, v60] (def=d2)
+    Drop v60
     Load v61 <- %0
     Load v62 <- int(0)
     LoadIndex %4 <- v61[v62]
+    Drop v61
     Load v67 <- %4
     VariantTag v68 <- v67 : Animal$Group
     Load v69 <- int(0)
     Eq v70 <- v68, v69
-    JmpIfNot v70 -> instr(96)
+    JmpIfNot v70 -> instr(116)
     VariantPayload v71 <- v67 : Animal$Group
+    Drop v67
     Call v65 <- string("Cat.speak") [v71] (def=d0)
-    Jmp -> instr(105)
+    Jmp -> instr(127)
     Load v72 <- int(1)
     Eq v73 <- v68, v72
-    JmpIfNot v73 -> instr(102)
+    JmpIfNot v73 -> instr(123)
     VariantPayload v74 <- v67 : Animal$Group
+    Drop v67
     Call v65 <- string("Dog.speak") [v74] (def=d1)
-    Jmp -> instr(105)
+    Jmp -> instr(127)
     Load v75 <- bool(false)
     Load v76 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call v65 <- string("std.assert.assert") [v75, v76] (def=d2)
+    Drop v76
     Load v66 <- string("Woof")
     Eq v64 <- v65, v66
+    Drop v65
+    Drop v66
     Load v77 <- string("two-step element dispatch")
     Call v63 <- string("std.assert.assert") [v64, v77] (def=d2)
+    Drop v77
     Load v83 <- %0
     Load v84 <- int(0)
     LoadIndex v82 <- v83[v84]
+    Drop v83
     Call v80 <- string("describe") [v82] (def=d7)
     Load v81 <- string("Woof")
     Eq v79 <- v80, v81
+    Drop v80
+    Drop v81
     Load v85 <- string("fn param polymorphism (Dog)")
     Call v78 <- string("std.assert.assert") [v79, v85] (def=d2)
+    Drop v85
     Load v91 <- %0
     Load v92 <- int(1)
     LoadIndex v90 <- v91[v92]
+    Drop v91
     Call v88 <- string("describe") [v90] (def=d7)
     Load v89 <- string("Meow")
     Eq v87 <- v88, v89
+    Drop v88
+    Drop v89
     Load v93 <- string("fn param polymorphism (Cat)")
     Call v86 <- string("std.assert.assert") [v87, v93] (def=d2)
+    Drop v93
     Load v94 <- %0
     Load v97 <- string("Bella")
     Load v98 <- int(5)
     Call v96 <- string("Dog") [v97, v98] (def=d3)
+    Drop v97
     CreateVariant v95 <- Animal$Group::1 v96
+    Drop v96
     Call %5 <- string("std.list.append") [v94, v95] (def=d8)
+    Drop v94
+    Drop v95
     Drop %0
     Load v104 <- %5
     Load v105 <- int(2)
     LoadIndex v103 <- v104[v105]
+    Drop v104
     VariantTag v106 <- v103 : Animal$Group
     Load v107 <- int(0)
     Eq v108 <- v106, v107
-    JmpIfNot v108 -> instr(142)
+    JmpIfNot v108 -> instr(180)
     VariantPayload v109 <- v103 : Animal$Group
     Call v101 <- string("Cat.speak") [v109] (def=d0)
-    Jmp -> instr(151)
+    Jmp -> instr(190)
     Load v110 <- int(1)
     Eq v111 <- v106, v110
-    JmpIfNot v111 -> instr(148)
+    JmpIfNot v111 -> instr(186)
     VariantPayload v112 <- v103 : Animal$Group
     Call v101 <- string("Dog.speak") [v112] (def=d1)
-    Jmp -> instr(151)
+    Jmp -> instr(190)
     Load v113 <- bool(false)
     Load v114 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call v101 <- string("std.assert.assert") [v113, v114] (def=d2)
+    Drop v114
     Load v102 <- string("Woof")
     Eq v100 <- v101, v102
+    Drop v101
+    Drop v102
     Load v115 <- string("append implements-member then dispatch")
     Call v99 <- string("std.assert.assert") [v100, v115] (def=d2)
+    Drop v115
     Drop %3
     Drop %0
     Drop %5

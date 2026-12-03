@@ -286,8 +286,8 @@ module
     Load v38 <- %3
     Call v37 <- string("std.result.unwrap") [v38] (def=d4)
     Drop v38
-    Drop v37
     Call %4 <- string("std.json.stringify") [v37] (def=d6)
+    Drop v37
     Drop %3
     Load v41 <- %4
     Load v42 <- %1
@@ -457,238 +457,323 @@ module
     Load v1 <- int(34)
     Call v0 <- string("std.string.from_char_code") [v1] (def=d3)
     Call %0 <- string("std.result.unwrap") [v0] (def=d4)
+    Drop v0
     Load v3 <- int(92)
     Call v2 <- string("std.string.from_char_code") [v3] (def=d3)
     Call %1 <- string("std.result.unwrap") [v2] (def=d4)
+    Drop v2
     Load v5 <- int(117)
     Call v4 <- string("std.string.from_char_code") [v5] (def=d3)
     Call %2 <- string("std.result.unwrap") [v4] (def=d4)
+    Drop v4
     Load v7 <- int(100)
     Call v6 <- string("std.string.from_char_code") [v7] (def=d3)
     Call %3 <- string("std.result.unwrap") [v6] (def=d4)
+    Drop v6
     Load v9 <- int(56)
     Call v8 <- string("std.string.from_char_code") [v9] (def=d3)
     Call %4 <- string("std.result.unwrap") [v8] (def=d4)
+    Drop v8
     Load v11 <- int(51)
     Call v10 <- string("std.string.from_char_code") [v11] (def=d3)
     Call %5 <- string("std.result.unwrap") [v10] (def=d4)
+    Drop v10
     Load v13 <- int(101)
     Call v12 <- string("std.string.from_char_code") [v13] (def=d3)
     Call %6 <- string("std.result.unwrap") [v12] (def=d4)
+    Drop v12
     Load v15 <- int(48)
     Call v14 <- string("std.string.from_char_code") [v15] (def=d3)
     Call %7 <- string("std.result.unwrap") [v14] (def=d4)
+    Drop v14
     Load v17 <- int(57)
     Call v16 <- string("std.string.from_char_code") [v17] (def=d3)
     Call %8 <- string("std.result.unwrap") [v16] (def=d4)
+    Drop v16
     Load v18 <- %1
     Load v19 <- %2
     Call %9 <- string("std.string.concat") [v18, v19] (def=d5)
+    Drop v18
+    Drop v19
     Drop %1
     Drop %2
     Load v20 <- %9
     Load v21 <- %3
     Call %9 <- string("std.string.concat") [v20, v21] (def=d5)
+    Drop v20
+    Drop v21
     Drop %3
     Drop %9
     Load v22 <- %9
     Load v23 <- %4
     Call %9 <- string("std.string.concat") [v22, v23] (def=d5)
+    Drop v22
+    Drop v23
     Drop %4
     Drop %9
     Load v24 <- %9
     Load v25 <- %5
     Call %9 <- string("std.string.concat") [v24, v25] (def=d5)
+    Drop v24
+    Drop v25
     Drop %5
     Drop %9
     Load v26 <- %9
     Load v27 <- %3
     Call %9 <- string("std.string.concat") [v26, v27] (def=d5)
+    Drop v26
+    Drop v27
     Drop %3
     Drop %9
     Load v28 <- %1
     Load v29 <- %2
     Call %10 <- string("std.string.concat") [v28, v29] (def=d5)
+    Drop v28
+    Drop v29
     Drop %1
     Drop %2
     Load v30 <- %10
     Load v31 <- %3
     Call %10 <- string("std.string.concat") [v30, v31] (def=d5)
+    Drop v30
+    Drop v31
     Drop %3
     Drop %10
     Load v32 <- %10
     Load v33 <- %6
     Call %10 <- string("std.string.concat") [v32, v33] (def=d5)
+    Drop v32
+    Drop v33
     Drop %6
     Drop %10
     Load v34 <- %10
     Load v35 <- %7
     Call %10 <- string("std.string.concat") [v34, v35] (def=d5)
+    Drop v34
+    Drop v35
     Drop %7
     Drop %10
     Load v36 <- %10
     Load v37 <- %7
     Call %10 <- string("std.string.concat") [v36, v37] (def=d5)
+    Drop v36
+    Drop v37
     Drop %7
     Drop %10
     Load v38 <- %1
     Load v39 <- %2
     Call %11 <- string("std.string.concat") [v38, v39] (def=d5)
+    Drop v38
+    Drop v39
     Drop %1
     Drop %2
     Load v40 <- %11
     Load v41 <- %7
     Call %11 <- string("std.string.concat") [v40, v41] (def=d5)
+    Drop v40
+    Drop v41
     Drop %11
     Drop %7
     Load v42 <- %11
     Load v43 <- %7
     Call %11 <- string("std.string.concat") [v42, v43] (def=d5)
+    Drop v42
+    Drop v43
     Drop %11
     Drop %7
     Load v44 <- %11
     Load v45 <- %6
     Call %11 <- string("std.string.concat") [v44, v45] (def=d5)
+    Drop v44
+    Drop v45
     Drop %11
     Drop %6
     Load v46 <- %11
     Load v47 <- %8
     Call %11 <- string("std.string.concat") [v46, v47] (def=d5)
+    Drop v46
+    Drop v47
     Drop %11
     Drop %8
     Load v48 <- %1
     Load v49 <- %2
     Call %12 <- string("std.string.concat") [v48, v49] (def=d5)
+    Drop v48
+    Drop v49
     Drop %1
     Drop %2
     Load v50 <- %12
     Load v51 <- %7
     Call %12 <- string("std.string.concat") [v50, v51] (def=d5)
+    Drop v50
+    Drop v51
     Drop %7
     Drop %12
     Load v52 <- %12
     Load v53 <- %7
     Call %12 <- string("std.string.concat") [v52, v53] (def=d5)
+    Drop v52
+    Drop v53
     Drop %7
     Drop %12
     Load v54 <- %12
     Load v55 <- %5
     Call %12 <- string("std.string.concat") [v54, v55] (def=d5)
+    Drop v54
+    Drop v55
     Drop %5
     Drop %12
     Load v56 <- %12
     Load v57 <- %8
     Call %12 <- string("std.string.concat") [v56, v57] (def=d5)
+    Drop v56
+    Drop v57
     Drop %8
     Drop %12
     Load v58 <- %0
     Load v59 <- %11
     Call %13 <- string("std.string.concat") [v58, v59] (def=d5)
+    Drop v58
+    Drop v59
     Drop %11
     Drop %0
     Load v60 <- %13
     Load v61 <- %9
     Call %13 <- string("std.string.concat") [v60, v61] (def=d5)
+    Drop v60
+    Drop v61
     Drop %9
     Drop %13
     Load v62 <- %13
     Load v63 <- %10
     Call %13 <- string("std.string.concat") [v62, v63] (def=d5)
+    Drop v62
+    Drop v63
     Drop %10
     Drop %13
     Load v64 <- %13
     Load v65 <- %12
     Call %13 <- string("std.string.concat") [v64, v65] (def=d5)
+    Drop v64
+    Drop v65
     Drop %12
     Drop %13
     Load v66 <- %13
     Load v67 <- %0
     Call %13 <- string("std.string.concat") [v66, v67] (def=d5)
+    Drop v66
+    Drop v67
     Drop %0
     Drop %13
     Load v68 <- %13
     Call %14 <- string("std.json.parse") [v68] (def=d0)
+    Drop v68
     Drop %13
     Load v71 <- %14
     Call v70 <- string("std.result.is_ok") [v71] (def=d1)
+    Drop v71
     Load v72 <- string("unicode escapes parse ok")
     Call v69 <- string("std.assert.assert") [v70, v72] (def=d2)
+    Drop v72
     Drop %14
     Load v73 <- %14
     Call %15 <- string("std.result.unwrap") [v73] (def=d4)
+    Drop v73
     Drop %14
     Load %16 <- void
     Load v74 <- %15
     VariantTag v75 <- v74 : Json
     Load v76 <- int(3)
     Eq v77 <- v75, v76
-    JmpIfNot v77 -> instr(174)
+    JmpIfNot v77 -> instr(239)
     VariantPayload v78 <- v74 : Json
+    Drop v74
     Move %17 <- v78
     Load v79 <- %17
     Move %16 <- v79
-    Jmp -> instr(177)
+    Drop v79
+    Jmp -> instr(243)
     Load v80 <- string("")
     Move %16 <- v80
-    Jmp -> instr(177)
+    Drop v80
+    Jmp -> instr(243)
     Load v83 <- %16
     Load v84 <- string("")
     Ne v82 <- v83, v84
+    Drop v83
+    Drop v84
     Load v85 <- string("string variant payload extracted")
     Call v81 <- string("std.assert.assert") [v82, v85] (def=d2)
+    Drop v85
     Load v87 <- %16
     Load v88 <- int(0)
     Load v89 <- int(1)
     Call v86 <- string("std.string.substring") [v87, v88, v89] (def=d8)
+    Drop v87
     Load v90 <- int(0)
     Call %18 <- string("std.string.char_code") [v86, v90] (def=d9)
+    Drop v86
     Drop %16
     Load v93 <- %18
     Load v94 <- int(233)
     Eq v92 <- v93, v94
     Load v95 <- string("BMP escape decodes to U+00E9")
     Call v91 <- string("std.assert.assert") [v92, v95] (def=d2)
+    Drop v95
     Load v97 <- %16
     Load v98 <- int(1)
     Load v99 <- int(2)
     Call v96 <- string("std.string.substring") [v97, v98, v99] (def=d8)
+    Drop v97
     Load v100 <- int(0)
     Call %19 <- string("std.string.char_code") [v96, v100] (def=d9)
+    Drop v96
     Drop %16
     Load v103 <- %19
     Load v104 <- int(128512)
     Eq v102 <- v103, v104
     Load v105 <- string("surrogate pair combines to U+1F600")
     Call v101 <- string("std.assert.assert") [v102, v105] (def=d2)
+    Drop v105
     Load v107 <- %16
     Load v108 <- int(2)
     Load v109 <- int(3)
     Call v106 <- string("std.string.substring") [v107, v108, v109] (def=d8)
+    Drop v107
     Load v110 <- int(0)
     Call %20 <- string("std.string.char_code") [v106, v110] (def=d9)
+    Drop v106
     Drop %16
     Load v113 <- %20
     Load v114 <- int(57)
     Eq v112 <- v113, v114
     Load v115 <- string("trailing 9 survives")
     Call v111 <- string("std.assert.assert") [v112, v115] (def=d2)
+    Drop v115
     Load v116 <- %0
     Load v117 <- %9
     Call %21 <- string("std.string.concat") [v116, v117] (def=d5)
+    Drop v116
+    Drop v117
     Drop %9
     Drop %0
     Load v118 <- %21
     Load v119 <- %0
     Call %21 <- string("std.string.concat") [v118, v119] (def=d5)
+    Drop v118
+    Drop v119
     Drop %21
     Drop %0
     Load v120 <- %21
     Call %22 <- string("std.json.parse") [v120] (def=d0)
+    Drop v120
     Drop %21
     Load v123 <- %22
     Call v122 <- string("std.result.is_err") [v123] (def=d10)
+    Drop v123
     Load v124 <- string("lone high surrogate rejected")
     Call v121 <- string("std.assert.assert") [v122, v124] (def=d2)
+    Drop v124
     Drop %11
     Drop %1
     Drop %18
@@ -844,8 +929,8 @@ module
     Load v6 <- %0
     Call v5 <- string("std.result.unwrap") [v6] (def=d4)
     Drop v6
-    Drop v5
     Call %1 <- string("std.json.stringify") [v5] (def=d6)
+    Drop v5
     Drop %0
     Load v7 <- %1
     Call %2 <- string("std.json.parse") [v7] (def=d0)
@@ -861,8 +946,8 @@ module
     Load v13 <- %2
     Call v12 <- string("std.result.unwrap") [v13] (def=d4)
     Drop v13
-    Drop v12
     Call %3 <- string("std.json.stringify") [v12] (def=d6)
+    Drop v12
     Drop %2
     Load v16 <- %1
     Load v17 <- %3
@@ -875,8 +960,8 @@ module
     Load v20 <- %0
     Call v19 <- string("std.result.unwrap") [v20] (def=d4)
     Drop v20
-    Drop v19
     Call %4 <- string("std.json.pretty") [v19] (def=d13)
+    Drop v19
     Drop %0
     Load v23 <- %4
     Load v24 <- string("\n")

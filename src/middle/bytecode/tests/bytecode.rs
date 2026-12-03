@@ -9,10 +9,12 @@
 
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::middle::bytecode::file::BytecodeInstruction;
 use crate::middle::bytecode::opcode;
 use crate::middle::bytecode::{BytecodeInstr, BytecodeModule, Label, Reg};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // -- 辅助函数与测试数据表（规则 5.3：辅助函数集中在文件顶部）--
 
@@ -59,28 +61,33 @@ fn build_and_decode_typed(
 
 /// Helper: Point 结构体类型（字段 x/y: i64）——解码保真测试夹具。
 fn point_struct_type() -> MonoType {
-    MonoType::Struct(crate::frontend::core::sema::StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&("Point")))
+    MonoType::Struct(crate::frontend::core::sema::StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&("Point")))
             .expect("type name must be bare and non-empty"),
-        fields: vec![
-            crate::frontend::core::types::mono::StructFieldInfo {
-                name: "x".to_string(),
-                ty: MonoType::Int(64),
-                quantity: None,
-                is_mut: false,
-                has_default: false,
-            },
-            crate::frontend::core::types::mono::StructFieldInfo {
-                name: "y".to_string(),
-                ty: MonoType::Int(64),
-                quantity: None,
-                is_mut: false,
-                has_default: false,
-            },
-        ],
-        methods: HashMap::new(),
-        interfaces: vec![],
-    })
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            vec![
+                crate::frontend::core::types::mono::StructFieldInfo {
+                    name: "x".to_string(),
+                    ty: MonoType::Int(64),
+                    quantity: None,
+                    is_mut: false,
+                    has_default: false,
+                },
+                crate::frontend::core::types::mono::StructFieldInfo {
+                    name: "y".to_string(),
+                    ty: MonoType::Int(64),
+                    quantity: None,
+                    is_mut: false,
+                    has_default: false,
+                },
+            ],
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ))
 }
 
 /// Helper: assert that the single decoded instruction is `Borrow`

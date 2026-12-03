@@ -137,17 +137,40 @@ pub struct RecordModel {
 ///
 /// 判定面与声明面共用同一解析（禁令一 B 的可见性判据：两个调用点）。
 pub(crate) fn resolve_record_model<'a>(
-    models: &'a std::collections::HashMap<String, RecordModel>,
+    types: &crate::frontend::core::types::eval::written_table::TypeTable,
+    models: &'a std::collections::HashMap<
+        crate::frontend::core::types::identity::Nominal,
+        RecordModel,
+    >,
     ty: &MonoType,
 ) -> Option<&'a RecordModel> {
     match ty {
-        MonoType::Refined { base, .. } => resolve_record_model(models, base),
-        MonoType::Ref { inner, .. } => resolve_record_model(models, inner),
-        MonoType::Struct(structure) => models.get(structure.name.bare()),
-        MonoType::TypeRef(name) => models.get(name.bare()),
-        MonoType::Generic { name, .. } => models.get(name.bare()),
+        MonoType::Refined { base, .. } => resolve_record_model(types, models, base),
+        MonoType::Ref { inner, .. } => resolve_record_model(types, models, inner),
+        MonoType::Struct(structure) => model_for_nominal(types, models, &structure.identity),
+        MonoType::TypeRef(name) => model_for_nominal(types, models, name),
+        MonoType::Generic { name, .. } => model_for_nominal(types, models, name),
         _ => None,
     }
+}
+
+/// 名义类型 → 记录模型（**唯一口径**）：模块化身份直接按身份查；**平坦**名义
+/// 是写名，经类型表的唯一解析点 TypeTable::resolve_written 换成身份再查（注释里
+/// 写的 Box 因此落到定义身份 b.Box，不按裸名猜模块）。
+fn model_for_nominal<'a>(
+    types: &crate::frontend::core::types::eval::written_table::TypeTable,
+    models: &'a std::collections::HashMap<
+        crate::frontend::core::types::identity::Nominal,
+        RecordModel,
+    >,
+    nominal: &crate::frontend::core::types::identity::Nominal,
+) -> Option<&'a RecordModel> {
+    let key = if nominal.module().is_empty() {
+        types.resolve_written(nominal.bare())?
+    } else {
+        nominal.clone()
+    };
+    models.get(&key)
 }
 
 /// 判定面 admission：`Refined { base: R, constraint: FieldPath { base: NamedVar, field: f } }`
@@ -156,7 +179,11 @@ pub(crate) fn resolve_record_model<'a>(
 /// **不判 base 名与实参名的一致性**（判定面拿不到应用实参；那一半在应用面
 /// `field_path_base_matches`，提交信息）。
 pub(crate) fn witness_premise_admitted(
-    models: &std::collections::HashMap<String, RecordModel>,
+    types: &crate::frontend::core::types::eval::written_table::TypeTable,
+    models: &std::collections::HashMap<
+        crate::frontend::core::types::identity::Nominal,
+        RecordModel,
+    >,
     refined: &MonoType,
 ) -> bool {
     let MonoType::Refined { base, constraint } = refined else {
@@ -172,7 +199,7 @@ pub(crate) fn witness_premise_admitted(
     if !matches!(path_base.as_ref(), ConstExpr::NamedVar(_)) {
         return false;
     }
-    let Some(model) = resolve_record_model(models, base) else {
+    let Some(model) = resolve_record_model(types, models, base) else {
         return false;
     };
     let Some(index) = model.field_index(field) else {
@@ -372,15 +399,27 @@ pub fn apply_quantities(
         return body;
     };
     match body {
-        MonoType::Struct(mut structure) if structure.name == model.name => {
-            if structure.fields.len() == model.fields.len() {
-                for (field, classified) in structure.fields.iter_mut().zip(model.fields.iter()) {
+        MonoType::Struct(structure) if structure.identity == model.name => {
+            let mut fields = structure.instantiated_fields();
+            if fields.len() == model.fields.len() {
+                for (field, classified) in fields.iter_mut().zip(model.fields.iter()) {
                     field.quantity = classified.quantity;
                     // admission：值类型 = 命题的 base（自引用精化不是值类型）
                     field.ty = classified.ty.clone();
                 }
             }
-            MonoType::Struct(structure)
+            // 装配期写点：字段表按 args 现算 ⇒ 改完重建 body（不再就地改定义体）。
+            MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+                structure.identity.clone(),
+                structure.args.clone(),
+                std::sync::Arc::new(crate::frontend::core::types::mono::StructBody::new(
+                    structure.body.params.clone(),
+                    fields,
+                    structure.body.methods.clone(),
+                    structure.body.interfaces.clone(),
+                )),
+                structure.shape,
+            ))
         }
         other => other,
     }

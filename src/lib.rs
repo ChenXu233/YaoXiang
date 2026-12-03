@@ -636,7 +636,18 @@ fn dump_type_detail(ty: &crate::frontend::core::sema::MonoType) -> String {
                 dump_type_detail(return_type)
             )
         }
-        _ => todo!(),
+        // FFI 描述类型没有运行期表示，但 dump 是给人看的诊断面：
+        // 打印其编译期身份而不是 panic（同 Display 实现的形状）。
+        crate::frontend::core::sema::MonoType::LibraryRef { mechanism, lib } => {
+            format!("LibraryRef({mechanism}, \"{lib}\")")
+        }
+        crate::frontend::core::sema::MonoType::ExternRef {
+            mechanism,
+            lib,
+            symbol,
+        } => {
+            format!("ExternRef({mechanism}, \"{lib}\", \"{symbol}\")")
+        }
     }
 }
 
@@ -650,8 +661,8 @@ fn dump_const_detail(constant: &crate::middle::ir::ir::ConstValue) -> &'static s
         crate::middle::ir::ir::ConstValue::String(_) => "String",
         crate::middle::ir::ir::ConstValue::Bytes(_) => "bytes",
         crate::middle::ir::ir::ConstValue::NativeFn(_) => "nativefn",
-        crate::middle::ir::ir::ConstValue::LibraryRef { .. }
-        | crate::middle::ir::ir::ConstValue::ExternRef { .. } => todo!(),
+        crate::middle::ir::ir::ConstValue::LibraryRef { .. } => "libraryref",
+        crate::middle::ir::ir::ConstValue::ExternRef { .. } => "externref",
     }
 }
 

@@ -19,7 +19,7 @@
 //! 6.9.3b 删除了 `structurally_equal`——它是派生 `PartialEq` 的**第二份**结构
 //! 等价，且 `Refined` 臂只比 `base`（不同谓词判 true ⇒ 假等价，t47 E3）。
 
-use std::collections::HashMap;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 
 use crate::frontend::core::sema::environment::TypeEnvironment;
 
@@ -29,7 +29,7 @@ use super::super::proof::verdict::{
 };
 use crate::frontend::core::sema::proof::budget::BudgetTracker;
 use crate::frontend::core::types::eval::evaluator::{EvalError, Evaluator};
-use crate::frontend::core::types::mono::{MonoType, PolyType};
+use crate::frontend::core::types::mono::MonoType;
 
 /// 判等内核的最小环境（6.9.3c）：**不包含** `ProofContext.assumptions`。
 ///
@@ -43,7 +43,7 @@ pub struct DefeqContext<'a> {
     /// 只收「表」：判等只需要名字到体的映射，收窄后调用方既可以传
     /// `TypeEnvironment.types`（证明管道），也可以传体检查器已注入的同一张表
     /// （判定点），不需要把整个环境搬进来。
-    pub types: &'a HashMap<String, PolyType>,
+    pub types: &'a TypeTable,
     /// 本次判定的预算（**每次判定**一份，见 `BudgetTracker::for_judgment`）
     pub budget: &'a BudgetTracker,
     /// 依赖类型环境（类型族实例化用）
@@ -114,12 +114,23 @@ pub fn is_subtype(
             satisfies_constraint(sub, sup, env)
         }
         (MonoType::Struct(a), MonoType::Struct(b)) => {
-            if a.name != b.name || a.fields.len() != b.fields.len() {
+            if a.identity != b.identity {
                 return false;
             }
-            a.fields
+            // v4 r1：两侧都是实例 ⇒ identity + args 逐位；否则退回字段逐字段。
+            if a.is_instance() && b.is_instance() {
+                return a.args.len() == b.args.len()
+                    && a.args
+                        .iter()
+                        .zip(b.args.iter())
+                        .all(|(arg_a, arg_b)| is_subtype(arg_a, arg_b, env));
+            }
+            if a.instantiated_fields().len() != b.instantiated_fields().len() {
+                return false;
+            }
+            a.instantiated_fields()
                 .iter()
-                .zip(b.fields.iter())
+                .zip(b.instantiated_fields().iter())
                 .all(|(af, bf)| af.name == bf.name && is_subtype(&af.ty, &bf.ty, env))
         }
         // 6.8.7：单值类型 <: 基类型（`int64::3 <: int64`）。递归到底层基类型再判，
@@ -141,17 +152,18 @@ fn satisfies_constraint(
     _env: Option<&TypeEnvironment>,
 ) -> bool {
     let constraint_fields = match constraint {
-        MonoType::Struct(s) => &s.fields,
+        MonoType::Struct(s) => s.instantiated_fields(),
         _ => return false,
     };
-    let sub_fn_fields: Vec<&crate::frontend::core::types::mono::StructFieldInfo> = match sub {
-        MonoType::Struct(s) => s
-            .fields
-            .iter()
-            .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
-            .collect(),
+    // 字段表按 args 现算 ⇒ 先落地 owned Vec，再在其上取引用。
+    let sub_fields = match sub {
+        MonoType::Struct(s) => s.instantiated_fields(),
         _ => return false,
     };
+    let sub_fn_fields: Vec<&crate::frontend::core::types::mono::StructFieldInfo> = sub_fields
+        .iter()
+        .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
+        .collect();
     for constraint_field in constraint_fields {
         let field_name = &constraint_field.name;
         let constraint_fn = &constraint_field.ty;
@@ -387,8 +399,13 @@ pub fn defeq(
     }
 }
 
-/// 检查类型等式（`defeq` 的兼容入口；生产暂无调用者，见 t47 E2）。
-pub fn check_type_equivalence(
+/// 检查类型等式（`defeq` 的兼容入口；生产暂无调用者，见 06 清理清单 B4）。
+///
+/// 可见性收窄到 crate 内（P10 S5）后，非测试构建里它仍无调用者——这是**设计如此**：
+/// 它是给未来阶段切换用的命名门面，`defeq` 才是唯一判定实现。用 `allow(dead_code)`
+/// 显式承载这个状态，而不是让它长期靠 `pub` 躲过编译器。
+#[allow(dead_code)]
+pub(crate) fn check_type_equivalence(
     ctx: &ProofContext<'_>,
     lhs: &MonoType,
     rhs: &MonoType,

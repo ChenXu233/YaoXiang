@@ -75,6 +75,28 @@ P4「统一 Driver」是全计划最大风险点，本层是 P4 唯一可执行�
 | record-evidence-import-unused | 只导入/传递、不构造 ⇒ 0 诊断 | 行为 |
 | record-evidence-witness-premise | 导入记录 + B.3 类型级 `b.w` 前提 admission 正控 | 行为 |
 | record-evidence-witness-premise-value-err | 导入记录值级读 `b.w` ⇒ E1114 | compile-error |
+| e3005-mono-max-depth | `[mono] max_depth = 1`：check 与 run 同读一份配置，两条路径都报 E3005（健全性判据面，WBS 0.6.3） | compile-error |
+| e3020-missing-main-binding | 有 manifest 但既无 `[run] main` 也无 main 绑定：check 与 run 同报 E3020（健全性判据面） | compile-error |
+| e3022-entry-signature | bin 项目 `main` 带参：check 与 run 同报 E3022（健全性判据面） | compile-error |
+
+## 健全性判据面（check 与 run 同口径）
+
+判据 = check 通过之后，run 不得报出与编译期同族的错误（E0–E5），见
+[test-specification 规则 9.3](../../docs/src/dev/test-specification.md)。
+
+`e3005-*`、`e3020-*`、`e3022-*` 三条在 2026-11-06 由「check 放过、run 才报」修成
+「两条路径同一个码」，2026-12-03 从已退役的 `tests/project-corpus/` 迁入本层。三者以
+`// expect: compile-error E30XX` 入库——它们的「成功」形态就是编译失败（带参 `main`、
+无入口绑定、超出特化深度），写成无 expect 的行为测试等于要求编译器接受非法程序。
+
+回归守卫两条：check 侧判据若被退回，
+
+1. 本层运行器（`cargo test --test yx_multifile_runner`）的 expect 判据转红
+   （预期编译失败，但 check 通过）；
+2. `scripts/ci/check-soundness.py` 把该夹具转回判定面，run 仍报同一码即记
+   「check 通过 ⇒ run 报 E0–E5」的一处分叉。
+
+探针在 `pre-commit`（暂存区含 `.yx` 时）与 CI 的 Test job 都跑 `--strict`。
 
 ## 计划扩展（登记用，落地时勾掉）
 

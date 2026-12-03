@@ -39,7 +39,7 @@ WBS 0.6 的「大清理」前置：把全仓 #[test] 按三扇门（条款 / 病
 用法
 ----
     python scripts/dev/test-gate-census.py                # 打印摘要 + 写 TSV
-    python scripts/dev/test-gate-census.py --check        # 只比较已入库 TSV 是否最新
+    python scripts/dev/test-gate-census.py --check        # 比较已入库 TSV 与 md 分布页是否最新
     python scripts/dev/test-gate-census.py --selftest     # 正/反例自检（不扫仓库）
     python scripts/dev/test-gate-census.py --stdout       # 只输出 TSV 到 stdout
 
@@ -53,6 +53,7 @@ import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TSV_PATH = os.path.join(REPO_ROOT, "docs", "src", "dev", "test-gate-census.tsv")
+MD_PATH = os.path.join(REPO_ROOT, "docs", "src", "dev", "test-gate-census.md")
 SCAN_ROOTS = ("src", "tests", "benches", "tools")
 
 # 条款门（0.6-10 收紧）：只看**可核条目**——节号形态 §<数字>。
@@ -716,6 +717,94 @@ def selftest():
     return 0 if ok else 1
 
 
+def md_expected(rows):
+    """从判定行算出 md 分布页要写的数字（唯一来源 = TSV 行）。"""
+    from collections import Counter
+
+    gate = Counter(r["gate"] for r in rows)
+    disp = Counter(r["action"] for r in rows)
+    proof = [r for r in rows if r["gate"] == "证明"]
+    spec = sum(1 for r in proof if r["basis"].startswith("spec-shaped"))
+    return {
+        "total": len(rows),
+        "files": len({r["file"] for r in rows}),
+        "clause": gate["条款"],
+        "history": gate["病史"],
+        "proof": gate["证明"],
+        "pending": gate["待判"],
+        "none": gate["均不通过"],
+        "keep": disp["留"],
+        "verify": disp["待核"],
+        "pending_disp": disp["待判"],
+        "retire": disp["退役候选"],
+        "spec": spec,
+        "anchor": len(proof) - spec,
+        "clause_files": len({r["file"] for r in rows if r["gate"] == "条款"}),
+    }
+
+
+def render_md(text, m):
+    """把分布/合计数字写进 md；每个模式必须恰好命中一次（结构漂移即报错）。"""
+    import re
+
+    def one(pattern, replacement):
+        nonlocal text
+        new, n = re.subn(pattern, replacement, text, count=1)
+        if n != 1:
+            raise SystemExit(f"[census] markdown 模式未命中：{pattern}")
+        text = new
+
+    def sign(v):
+        return f"+{v}" if v >= 0 else f"−{abs(v)}"
+
+    one(r"\| \*\*合计\*\* \| \*\*\d+\*\*（\d+ 个文件） \|",
+        f"| **合计** | **{m['total']}**（{m['files']} 个文件） |")
+    one(r"\| 条款（有可核条目） \| \d+ \|", f"| 条款（有可核条目） | {m['clause']} |")
+    one(r"\| 病史 \| \d+ \|", f"| 病史 | {m['history']} |")
+    one(r"\| 证明（spec-shaped 判据面 / 现状锚） \| \d+ \|",
+        f"| 证明（spec-shaped 判据面 / 现状锚） | {m['proof']} |")
+    one(r"\| 待判（两门皆不过，证明门待人工） \| \d+ \|",
+        f"| 待判（两门皆不过，证明门待人工） | {m['pending']} |")
+    one(r"\| 均不通过（体内无任何断言） \| \d+ \|",
+        f"| 均不通过（体内无任何断言） | {m['none']} |")
+    one(r"\| 留 \| \*\*\d+\*\* \| 737（[+−]\d+） \|",
+        f"| 留 | **{m['keep']}** | 737（{sign(m['keep'] - 737)}） |")
+    one(r"\| 待核 \| \d+ \| 1054（[+−]\d+） \|",
+        f"| 待核 | {m['verify']} | 1054（{sign(m['verify'] - 1054)}） |")
+    one(r"\| 待判 \| \d+ \| 203（[+−]\d+） \|",
+        f"| 待判 | {m['pending_disp']} | 203（{sign(m['pending_disp'] - 203)}） |")
+    one(r"\| 退役候选 \| \d+ \| 61（[+−]\d+） \|",
+        f"| 退役候选 | {m['retire']} | 61（{sign(m['retire'] - 61)}） |")
+    one(r"\| \*\*合计\*\* \| \*\*\d+\*\* \| 2055（[+−]\d+） \|",
+        f"| **合计** | **{m['total']}** | 2055（{sign(m['total'] - 2055)}） |")
+    one(r"留的结构：\d+ = 证明门 \d+（spec-shaped 判据面 \d+ \+ 现状锚 \d+）\+ 病史门 \d+。",
+        f"留的结构：{m['keep']} = 证明门 {m['proof']}（spec-shaped 判据面 {m['spec']} + 现状锚 {m['anchor']}）+ 病史门 {m['history']}。")
+    one(r"文件口径：\d+ 个测试文件里，\*\*条款门\*\*覆盖 \*\*\d+ 个\*\*。",
+        f"文件口径：{m['files']} 个测试文件里，**条款门**覆盖 **{m['clause_files']} 个**。")
+    one(r"\| `docs/src/dev/test-gate-census.tsv` \| 逐条判定表（\d+ 行 \+ 表头），与本页同目录 \|",
+        f"| `docs/src/dev/test-gate-census.tsv` | 逐条判定表（{m['total']} 行 + 表头），与本页同目录 |")
+    return text
+
+
+def sync_md(rows, check):
+    """把 md 分布页与 TSV 对齐；check=True 时只比较，不写。"""
+    if not os.path.isfile(MD_PATH):
+        print(f"[census] 分布页不存在：{rel(MD_PATH)}", file=sys.stderr)
+        return 1
+    current = read_text(MD_PATH)
+    expected = render_md(current, md_expected(rows))
+    if expected == current:
+        print(f"[census] 分布页最新：{rel(MD_PATH)}")
+        return 0
+    if check:
+        print("[census] 分布页与 TSV 不一致，请重跑生成", file=sys.stderr)
+        return 1
+    with io.open(MD_PATH, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(expected)
+    print(f"[census] 分布页已对齐：{rel(MD_PATH)}")
+    return 0
+
+
 def main(argv=None):
     force_utf8_stdio()
     parser = argparse.ArgumentParser(description="测试三扇门普查（coding-rules 第七部分）")
@@ -745,13 +834,13 @@ def main(argv=None):
             print("[census] TSV 与当前树不一致，请重跑生成", file=sys.stderr)
             return 1
         print(f"[census] TSV 最新：{rel(TSV_PATH)}（{len(rows)} 条）")
-        return 0
+        return sync_md(rows, check=True)
 
     with io.open(TSV_PATH, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(tsv)
     print(summarize(rows))
     print(f"[census] 已写入 {rel(TSV_PATH)}")
-    return 0
+    return sync_md(rows, check=False)
 
 
 if __name__ == "__main__":

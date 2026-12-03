@@ -1,233 +1,237 @@
 ---
 title: 'RFC-020: Dynamic Modules and FFI Integration'
 status: 'Deprecated'
-author: 'Chen Xu'
+author: 'Chenxu'
 created: '2026-03-14'
 updated: '2026-06-05 (Deprecated)'
 ---
 
 # RFC-020: Dynamic Modules and FFI Integration
 
-> **⚠️ Deprecated**: This document has been deprecated, and its content has been merged into
+> **⚠️ Deprecated**: This document has been deprecated, and its contents have been merged into
 > [RFC-026: FFI Core Mechanism](../accepted/026-ffi-core-mechanism.md).
 
 > **References**:
 >
-> - [RFC-001: Concurrent Model and Error Handling System](001-concurrent-model-error-handling.md)
+> - [RFC-001: Spawn Model and Error Handling System](001-concurrent-model-error-handling.md)
 > - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](../accepted/008-runtime-concurrency-model.md)
-> - [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../accepted/018-llvm-aot-compiler.md)
-> - [RFC-021: Library-driven FFI Extension and Cross-language Call Support](021-library-driven-ffi-extension.md)
+> - [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../draft/018-llvm-aot-compiler.md)
+> - [RFC-021: Library-Driven FFI Extension and Cross-Language Call Support](021-library-driven-ffi-extension.md)
 
-## Summary
+## Abstract
 
-This document builds upon RFC-001, 008, and 018 to further refine and extend YaoXiang's concurrency
-model, addressing practical scenarios such as **dynamic module loading**, **Foreign Function
-Interface (FFI)**, and **more refined scheduling optimization**. The core design includes:
+Building on RFC-001, RFC-008, and RFC-018, this document further refines and extends YaoXiang's
+concurrency model to address practical scenarios involving **dynamic module loading**, the **foreign
+function interface (FFI)**, and **more fine-grained scheduling optimizations**. The core designs
+include:
 
-1. **Dynamic module metadata contract**: Provides compile-time dependency descriptions for dynamic
-   libraries written in the same language, enabling the main program to statically construct a DAG
-   while maintaining transparent concurrency.
-2. **FFI scheduling semantics**: External functions default to `@block` nodes in the DAG, and can be
-   integrated into parallel scheduling through annotations (FFI toolchain details in
-   [RFC-021](021-library-driven-ffi-extension.md)).
-3. **Context-based optimization**: Replacing static threshold fallback, the compiler intelligently
-   decides whether to inline or schedule as a separate node based on the function's actual role in
-   the DAG (number of consumers, side effects, etc.).
-4. **Merging control flow with DAG**: Through Phi nodes and dynamic unrolling, dynamic structures
-   like `if` and `loop` are naturally integrated into the data flow graph.
-5. **Runtime scheduler memory and performance optimization**: Specifies node lifecycle management,
-   arena allocation, lock-free queues, and other low-cost abstraction implementations.
+1. **Dynamic Module Metadata Contract**: Provides compile-time dependency descriptions for dynamic
+   libraries written in the same language, allowing the main program to construct the DAG statically
+   while preserving transparent concurrency.
+2. **FFI Scheduling Semantics**: External functions default to `@block` nodes in the DAG and can
+   participate in parallel scheduling through annotations. See
+   [RFC-021](021-library-driven-ffi-extension.md) for the FFI toolchain.
+3. **Call-Context-Based Optimization**: Replaces static-threshold fallback with intelligent compiler
+   decisions based on a function's actual role in the DAG, such as its number of consumers and side
+   effects, to determine whether it should be inlined or scheduled as an independent node.
+4. **Control Flow and DAG Merging Mechanism**: Naturally integrates dynamic structures such as `if`
+   and `loop` into the dataflow graph through Phi nodes and dynamic expansion.
+5. **Runtime Scheduler Memory and Performance Optimizations**: Defines low-overhead abstractions for
+   node lifecycle management, arena allocation, lock-free queues, and related mechanisms.
 
-This document aims to refine the language specification, ensuring that YaoXiang's concurrency model
-can both handle static whole-program analysis and flexibly deal with dynamism and external
-interaction, while maintaining high performance and developer experience.
+This document aims to refine the language specification so that YaoXiang's concurrency model can
+support static whole-program analysis while flexibly handling dynamic behavior and external
+interactions, all while maintaining high performance and a good developer experience.
 
 ## Motivation
 
-### Limitations of Existing Design
+### Shortcomings of the Existing Design
 
-RFC-001/008/018 build an elegant transparent concurrency model, but still have blind spots when
-facing real-world requirements:
+RFC-001, RFC-008, and RFC-018 established an elegant transparent concurrency model, but gaps remain
+when addressing real-world requirements:
 
-- **Dynamic modules**: When programs support plugins or dynamically linked libraries, the main
-  program cannot obtain the call relationships and dependencies inside the module at compile time,
-  resulting in the failure of global DAG construction.
-- **FFI calls**: External functions (e.g., C libraries) are completely a black box, potentially
-  containing concurrency, blocking, or side effects internally. Treating them as ordinary nodes
-  directly would break concurrency safety.
-- **Small function scheduling overhead**: The "L1 automatic fallback" proposed in RFC-001 uses a
-  static threshold (instruction count <50), and this implicit rule makes it hard for developers to
-  predict behavior and cannot adapt to complex call contexts.
-- **Fusion of control flow and DAG**: The representation of dynamic structures like `if` and `loop`
-  in the DAG is not yet clear, which may affect the accuracy of dependency analysis.
-- **Runtime overhead control**: As the number of DAG nodes increases, the scheduler's memory
-  management and performance optimization need explicit design to avoid becoming a bottleneck.
+- **Dynamic Modules**: When a program supports plugins or dynamically linked libraries, the main
+  program cannot determine the call relationships and dependencies within a module at compile time,
+  preventing construction of the global DAG.
+- **FFI Calls**: External functions, such as those in C libraries, are entirely opaque. Their
+  internals may contain concurrency, blocking operations, or side effects, so treating them as
+  ordinary nodes would compromise concurrency safety.
+- **Scheduling Overhead for Small Functions**: The “L1 automatic fallback” proposed in RFC-001 uses
+  a static threshold (`instruction count <50`). This implicit rule makes behavior difficult for
+  developers to predict and cannot adapt to complex call contexts.
+- **Integration of Control Flow and the DAG**: The representation of dynamic structures such as `if`
+  and `loop` in the DAG remains unclear and may affect the accuracy of dependency analysis.
+- **Runtime Overhead Control**: As the number of DAG nodes grows, scheduler memory management and
+  performance optimization require explicit designs to avoid becoming bottlenecks.
 
 ### Goals
 
-- Maintain the core philosophy of transparent concurrency while providing clear, safe, and
+- Preserve the core philosophy of transparent concurrency while providing clear, safe, and
   progressive support for dynamic modules and FFI.
-- Transform scheduling optimization from "implicit global rules" to "context-based intelligent
-  decisions", improving predictability and performance.
-- Refine the DAG's representation of dynamic control flow, ensuring all program structures can be
-  naturally integrated into the data flow model.
-- Specify the scheduler's memory management and performance optimization strategies to achieve
-  low-cost abstractions.
+- Shift scheduling optimization from an “implicit global rule” to “intelligent context-based
+  decisions,” improving predictability and performance.
+- Refine the DAG's representation of dynamic control flow so that all program structures can
+  integrate naturally into the dataflow model.
+- Define scheduler memory-management and performance-optimization strategies that provide
+  low-overhead abstractions.
 
 ## Proposal
 
 ### 1. Dynamic Module Metadata Contract
 
-#### 1.1 Contract Content
+#### 1.1 Contract Contents
 
-Each dynamic library compiled with YaoXiang (`.yxo` / platform-specific dynamic library) must be
-accompanied by a **metadata description file** (`.yxmeta`) containing:
+Every dynamic library compiled with YaoXiang (`.yxo` or a platform-specific dynamic library) must
+include a **metadata description file** (`.yxmeta`) containing:
 
-- **Exported function list**: The complete type signature of each function (parameters, return
-  values, resource markers).
-- **Side effect markers**: Compiler-inferred `@pure` / `@io` (developers can also explicitly
-  override).
-- **Resource dependencies**: Whether each parameter is a resource type (e.g., `File`), and whether
-  the return value contains new resources.
-- **Call graph summary** (optional): IDs of other exported functions this function may call, used
-  for cross-module circular dependency detection.
-- **Ownership information**: Ownership semantics of parameters (borrow/move), ownership of return
-  value.
-- **Concurrency safety**: Auto-inferred result of satisfying `Send`/`Sync`.
+- **Exported Function List**: The complete type signature of each function, including parameters,
+  return values, and resource tags.
+- **Side-Effect Markers**: Compiler-inferred `@pure` / `@io` markers, which developers may also
+  override explicitly.
+- **Resource Dependencies**: Whether each parameter is a resource type, such as `File`, and whether
+  the return value contains a new resource.
+- **Call Graph Summary** (optional): IDs of other exported functions that the function may call,
+  used to detect cyclic dependencies across modules.
+- **Ownership Information**: Parameter ownership semantics, such as borrow or move, and ownership of
+  return values.
+- **Concurrency Safety**: Automatically inferred results indicating whether `Send` / `Sync`
+  requirements are satisfied.
 
-The metadata format uses binary or structured text (e.g., MessagePack) to ensure parsing efficiency.
+The metadata format may be binary or structured text, such as MessagePack, to ensure efficient
+parsing.
 
-#### 1.2 Compile-time Processing
+#### 1.2 Compile-Time Processing
 
-When the main program is compiled, encountering calls to dynamic module functions:
+When the main program encounters a call to a dynamic module function during compilation:
 
 1. Read the corresponding module's `.yxmeta` file.
-2. Create **placeholder nodes** in the global DAG, recording the input/output dependencies, side
-   effect markers, etc. obtained from the metadata.
-3. Placeholder nodes participate in dependency analysis like ordinary nodes, and the scheduler can
-   plan execution order in advance.
+2. Create a **placeholder node** in the global DAG and record its input/output dependencies,
+   side-effect markers, and other metadata.
+3. The placeholder node participates in dependency analysis like an ordinary node, allowing the
+   scheduler to plan its execution order ahead of time.
 
 #### 1.3 Runtime Binding
 
 When a dynamic module is loaded:
 
-- The runtime verifies that the actual function signature matches the metadata (preventing version
-  mismatches).
-- Binds the placeholder node to the actual function pointer.
+- The runtime verifies that the actual function signature matches the metadata to prevent version
+  mismatches.
+- The placeholder nodes are bound to the actual function pointers.
 
-**Regarding subgraph scheduling semantics**: If the dynamic module has its own independent sub-DAG
-(e.g., the module itself contains concurrent logic), this subgraph will execute as an **independent
-scheduling unit**. Its boundaries are defined by the module's exported functions: when an exported
-function is called, the subgraph starts executing as a whole until the function returns. The
-scheduling of nodes inside the subgraph is handled by the subgraph's own scheduler (the module can
-continue to use the standard scheduler internally), but the interaction between the subgraph and the
-main DAG is limited to input/output data flow—the placeholder node in the main DAG only cares about
-the start and end of the subgraph and does not intervene in its internal scheduling. This design
-ensures module encapsulation while maintaining the static completeness of the main DAG.
+**Subgraph Scheduling Semantics**: If a dynamic module contains an independent sub-DAG—for example,
+when the module itself contains concurrent logic—the subgraph executes as an **independent
+scheduling unit**. Its boundary is defined by the module's exported functions: when an exported
+function is called, the subgraph begins executing as a whole and continues until the function
+returns. Scheduling of nodes within the subgraph is handled by the subgraph's own scheduler; the
+module may continue to use the standard scheduler. However, interaction between the subgraph and the
+main DAG is limited to input/output data flow. The placeholder node in the main DAG only tracks the
+start and end of the subgraph and does not participate in its internal scheduling. This design
+preserves module encapsulation while keeping the main DAG statically complete.
 
 #### 1.4 Safety Guarantees
 
-- If a dynamic module violates the contract (e.g., claims `@pure` but modifies global state), the
-  consequences are borne by the developer (similar to FFI's unsafe boundary). However, since it's
-  the same language, runtime checks (e.g., memory isolation) can enhance security, but at the cost
-  of increased overhead.
-- Cross-module circular dependencies: If module A calls B, and B calls A, and the call relationships
-  have been declared in the metadata, the compiler can detect and report an error; if not declared,
-  deadlocks may occur at runtime, which the scheduler detects and panics on.
+- If a dynamic module violates the contract—for example, claiming `@pure` while modifying global
+  state—the consequences are the developer's responsibility, similar to an unsafe FFI boundary.
+  Because the module uses the same language, safety could be enhanced through runtime checks, such
+  as memory isolation, but this would add overhead.
+- Cross-module cyclic dependencies: If module A calls B and B calls A, and the metadata declares
+  these call relationships, the compiler can detect and report an error. If they are not declared, a
+  deadlock may occur at runtime, which the scheduler detects and panics on.
 
-### 2. FFI Scheduling Semantics in DAG
+### 2. FFI Scheduling Semantics in the DAG
 
-The complete FFI toolchain support (dynamic library loading, binding generation, type conversion,
-memory ownership) is defined by [RFC-021](021-library-driven-ffi-extension.md). This section only
-describes the behavior of FFI calls in DAG scheduling.
+Full FFI toolchain support, including dynamic library loading, binding generation, type conversion,
+and memory ownership, is defined by [RFC-021](021-library-driven-ffi-extension.md). This section
+describes only the behavior of FFI calls during DAG scheduling.
 
 #### 2.1 Default Scheduling Behavior
 
-External functions (declared via `native("symbol")`) default to **`@block` nodes** in the DAG:
+External functions declared through `native(“symbol”)` default to **`@block` nodes** in the DAG:
 
-- Do not participate in DAG parallel scheduling, executed synchronously directly on the current
+- They do not participate in parallel DAG scheduling and execute synchronously on the current
   thread.
-- The scheduler does not intervene in internal concurrency during execution.
-- The return value is available, but the call itself does not generate dependency edges.
+- The scheduler does not interfere with any concurrency internal to them while they execute.
+- Their return values are available, but the call itself does not produce a dependency edge.
 
 #### 2.2 Optional Concurrency Annotations
 
-Developers can use annotations to make FFI calls participate in DAG scheduling (see
-[RFC-021 §2.2](021-library-driven-ffi-extension.md)):
+Developers can use annotations to integrate FFI calls into DAG scheduling. See
+[RFC-021 §2.2](021-library-driven-ffi-extension.md) for details:
 
-- `@pure`: Treated as a regular DAG node, can run in parallel with other nodes without dependencies.
-- `@io`: Participates in resource dependency analysis, automatically serializing multiple calls to
-  the same resource.
+- `@pure`: Treated as an ordinary DAG node and able to execute in parallel with nodes that have no
+  dependencies.
+- `@io`: Participates in resource dependency analysis, with multiple calls to the same resource
+  automatically serialized.
 
 #### 2.3 Impact on the Scheduler
 
-FFI nodes use the same `TaskNode` structure as ordinary nodes in the scheduler, the only difference
-being that `effect` is marked as `Block`. The scheduler skips parallel scheduling when encountering
-a `Block` node and executes it synchronously directly.
+FFI nodes use the same `TaskNode` structure as ordinary nodes. The only difference is that their
+`effect` marker is set to `Block`. When the scheduler encounters a `Block` node, it skips parallel
+scheduling and executes the node synchronously.
 
-### 3. Context-based Optimization
+### 3. Call-Context-Based Optimization
 
-Replacing the "L1 automatic fallback" static threshold in RFC-001 with **the compiler making
-intelligent decisions based on each call site's actual context in the DAG**.
+The static threshold used by RFC-001's “L1 automatic fallback” is replaced by **intelligent compiler
+decisions based on the actual context of each call site in the DAG**.
 
-#### 3.1 Decision Basis for Optimization
+#### 3.1 Optimization Decision Criteria
 
 The compiler analyzes each function call node:
 
-- **Number of consumers**: How many downstream nodes use the result of this node. If it is 1, it
-  qualifies as an inline candidate; if greater than 1, it must remain as a separate node for result
-  sharing.
-- **Side effects**: If the node has `@io` side effects, it must remain as a separate node to ensure
+- **Number of Consumers**: How many downstream nodes use the node's result. A value of 1 makes the
+  node an inline candidate. A value greater than 1 requires it to remain an independent node so that
+  the result can be shared.
+- **Side Effects**: A node with `@io` side effects must remain an independent node to preserve
   ordering.
-- **Computation estimate**: Heuristics like instruction count can still be referenced, but not as a
-  hard threshold, only for inline benefit assessment.
-- **Resource dependencies**: If the node involves resource variables (e.g., `File`), and the
-  resource variable is passed between upstream and downstream, inlining may break the dependency
-  chain, requiring caution.
+- **Computation Estimate**: Heuristics such as instruction count may still be used, but they are not
+  hard thresholds and are considered only when evaluating the benefit of inlining.
+- **Resource Dependencies**: If a node involves a resource variable, such as `File`, and that
+  resource is passed between upstream and downstream nodes, inlining may break the dependency chain
+  and must be handled carefully.
 
-#### 3.2 Inline Operation
+#### 3.2 Inlining Operation
 
 If the decision is to inline:
 
-- Embed the node's computation logic directly into the code of its only downstream node.
-- Remove the node from the DAG, its inputs become the inputs of the downstream node directly.
-- In final code generation, inlined functions do not generate independent scheduling units.
+- Embed the node's computation logic directly into the code of its sole downstream node.
+- Remove the node from the DAG, making its inputs direct inputs of the downstream node.
+- During final code generation, an inlined function does not produce an independent scheduling unit.
 
-#### 3.3 Inline Limitations
+#### 3.3 Inlining Restrictions
 
-- Recursive functions or calls within loop bodies are usually not inlined, to prevent infinite
+- Recursive functions and calls within loops are generally not inlined, preventing unbounded
   expansion.
-- Functions across module boundaries (dynamic modules, FFI) are not inlined.
-- Developers can use the `@noinline` annotation to forcibly prohibit inlining, or `@forceinline` to
-  hint the compiler to attempt inlining.
+- Functions crossing module boundaries, including dynamic modules and FFI, are not inlined.
+- Developers can prohibit inlining with the `@noinline` annotation or hint that the compiler should
+  attempt to inline with `@forceinline`.
 
 #### 3.4 Observability
 
-The compiler should generate optimization reports (can be enabled via `--emit-optimization-report`),
-containing the following information:
+The compiler should generate an optimization report, which can be enabled with
+`--emit-optimization-report`, containing the following information:
 
-- **Each inline point**: List the inlined function name, call location, and inline reason (e.g.,
-  "sole consumer and pure function").
-- **Reasons for remaining as separate nodes**: e.g., "multiple consumers", "contains side effects",
-  "cross-module call", etc.
-- **Decision statistics**: Total number of inlines, number of remaining nodes, helping developers
-  evaluate optimization effects.
+- **Each Inline Site**: The name of the inlined function, its call site, and the reason for
+  inlining, such as “single consumer and pure function.”
+- **Reasons for Retaining an Independent Node**: For example, “multiple consumers,” “contains side
+  effects,” or “cross-module call.”
+- **Decision Statistics**: The total number of inlined functions and retained nodes, helping
+  developers evaluate the optimization's effectiveness.
 
-The report output format can be text or JSON, for easy tool parsing.
+The report may be output as text or JSON to facilitate parsing by tools.
 
-### 4. Merging Control Flow with DAG
+### 4. Merging Control Flow with the DAG
 
-#### 4.1 Handling Conditional Branches (if)
+#### 4.1 Conditional Branches (`if`)
 
-Introduce **Phi nodes** (borrowing from SSA form) to represent branch merge points:
+**Phi nodes**, inspired by SSA form, are introduced to represent branch merge points:
 
-- At compile time, build for each `if` expression:
-  - Two branch sub-DAGs (corresponding to `then` and `else` respectively).
-  - A Phi node, whose inputs include the condition variable and the outputs of both branches.
-- Phi node semantics: When the condition variable is ready, the output of the corresponding branch
-  is selected as its own output based on the condition value.
-- At runtime, the Phi node depends on the condition variable; once the condition is ready, it
-  dynamically adds itself to the downstream list of the selected branch and waits for that branch's
+- At compile time, each `if` expression produces:
+  - Two branch sub-DAGs, corresponding to the `then` and `else` branches respectively.
+  - A Phi node whose inputs include the condition variable and the outputs of both branches.
+- Phi node semantics: Once the condition variable is ready, the Phi node selects the output of the
+  corresponding branch according to the condition value and uses it as its own output.
+- At runtime, the Phi node depends on the condition variable. Once the condition is ready, it
+  dynamically adds itself to the selected branch's downstream list and waits for that branch's
   result.
 
 Example DAG:
@@ -239,92 +243,97 @@ Example DAG:
        \    /
         Phi
          |
-      subsequent nodes
+      后续节点
 ```
 
-#### 4.2 Handling Loops (loop/while)
+#### 4.2 Loops (`loop`/`while`)
 
-Loops are treated as sub-DAGs with feedback edges, **unrolled on demand** at runtime:
+A loop is treated as a sub-DAG with feedback edges and is **expanded on demand** at runtime:
 
-- At compile time, identify the loop body and build a **loop template** containing:
-  - Condition node.
-  - Loop body sub-DAG.
+- At compile time, the compiler identifies the loop body and constructs a **loop template**
+  containing:
+  - The condition node.
+  - The loop-body sub-DAG.
   - State variables passed between iterations.
-- At runtime, when a loop result is needed (e.g., using the accumulated value after the loop ends),
-  the scheduler starts dynamically unrolling iterations:
-  1. First, schedule the condition node. If true, instantiate the first iteration's sub-DAG, with
-     inputs including the initial state and external variables.
-  2. After the iteration completes, a new state is produced, and the condition node is scheduled
-     again (depending on the new state) to decide whether to continue.
-  3. Repeat until the condition is false; the last iteration's output is the loop result.
+- At runtime, when the loop result is needed—for example, when an accumulated value is used after
+  the loop—the scheduler begins dynamically expanding iterations:
+  1. Schedule the condition node for the first time. If it evaluates to true, instantiate the
+     sub-DAG for the first iteration, with inputs including the initial state and external
+     variables.
+  2. After the iteration completes, produce a new state and schedule the condition node again, now
+     depending on the new state, to determine whether execution should continue.
+  3. Repeat until the condition becomes false. The output of the final iteration is the loop result.
 
-**Complex example: Loop condition depends on updates inside the loop body**
+**Complex Example: The Loop Condition Depends on an Update Inside the Loop Body**
 
 ```yaoxiang
 let mut x = 0
 while x < 10 {
-    x = compute(x)  // x is updated inside the loop body
+    x = compute(x)  // x is updated inside the loop
 }
 ```
 
-In this pattern, the condition node `x < 10` depends on `x` updated after each iteration. The DAG
-representation is as follows:
+In this pattern, the condition node `x < 10` depends on the `x` updated after each iteration. The
+DAG is represented as follows:
 
-- The loop template contains the state variable `x`, with an initial value of 0.
-- Each iteration: first execute the condition node (depending on the current `x`), if true, execute
-  `x = compute(x)` and produce a new `x`, then re-enter the condition node.
-- At runtime, dynamically unroll according to the above flow until the condition is false.
+- The loop template contains the state variable `x`, whose initial value is 0.
+- During each iteration, the condition node is executed first, depending on the current `x`. If it
+  evaluates to true, `x = compute(x)` is executed to produce a new `x`, after which execution
+  returns to the condition node.
+- At runtime, the loop is dynamically expanded according to this process until the condition becomes
+  false.
 
-Dependencies between iterations are naturally formed through state variables as data flow;
-iterations with dependencies are automatically serialized, while iterations without dependencies can
-run in parallel (e.g., `map`).
+Dependencies between iterations naturally form a dataflow through state variables. Iterations with
+dependencies are automatically serialized, while iterations without dependencies can execute in
+parallel, such as with `map`.
 
 #### 4.3 Special Handling of Infinite Loops
 
-A single infinite loop is executed synchronously directly as the main DAG (no scheduling overhead);
-multiple infinite loops are executed as background DAGs, concurrently executed via scheduler time
-slicing.
+A single infinite loop executes synchronously directly within the main DAG, with no scheduling
+overhead. Multiple infinite loops run as background DAGs, concurrently time-sliced by the scheduler.
 
-### 5. Runtime Scheduler Memory and Performance Optimization
+### 5. Runtime Scheduler Memory and Performance Optimizations
 
 #### 5.1 Node Lifecycle Management
 
-- Each node maintains a **reference count** (atomic variable), representing the number of consumers
-  that depend on its result.
-- After a node completes execution and passes the result to all downstream consumers, the reference
-  count reaches zero, and the node's memory can be released.
-- The result value itself also uses reference counting (`Arc<T>`), but can be optimized: if the
-  result is used by only one consumer, ownership is moved directly to avoid counting overhead.
+- Each node maintains a **reference count** backed by an atomic variable, representing the number of
+  consumers that depend on its result.
+- After a node finishes executing and passes its result to all downstream nodes, its reference count
+  reaches zero and its memory can be released.
+- The result value itself also uses reference counting (`Arc<T>`), but this can be optimized: if the
+  result is used by only one consumer, ownership can be moved directly, avoiding reference-counting
+  overhead.
 
 #### 5.2 Arena Memory Allocation
 
-For large numbers of dynamically generated short-lived nodes (e.g., loop iterations), use an **arena
-allocator**:
+For large numbers of dynamically generated, short-lived nodes, such as loop iterations, an **arena
+allocator** is used:
 
-- Allocate a memory arena for one loop unrolling.
-- Nodes within the arena are allocated contiguously, released in bulk, reducing fragmentation and
-  release overhead.
-- When the arena ends, all node memory is reclaimed at once.
+- Allocate a memory region for each loop expansion.
+- Allocate nodes within the region contiguously and release them as a whole, reducing fragmentation
+  and deallocation overhead.
+- Reclaim all node memory at once when the region ends.
 
-#### 5.3 Lock-free Data Structures
+#### 5.3 Lock-Free Data Structures
 
-- Dependency counter: Use `AtomicUsize`, atomically decremented via `fetch_sub`.
-- Ready queue: Use Chase-Lev double-ended queue (per-thread local queue + work stealing), reducing
-  lock contention.
-- Downstream list: Read-only after creation, avoiding concurrent modification.
+- Dependency counter: Use `AtomicUsize` and decrement it atomically through `fetch_sub`.
+- Ready queue: Use a Chase-Lev deque, consisting of a per-thread local queue and work stealing, to
+  reduce lock contention.
+- Downstream lists: Make them read-only after creation to avoid concurrent modification.
 
 #### 5.4 Adaptive Scheduling
 
-- If there is only one infinite loop in the system, execute it synchronously directly, with zero
-  scheduling overhead.
-- Dynamically adjust parallelism based on task granularity and system load (e.g., adjust the number
-  of worker threads by monitoring queue length).
+- If the system contains only one infinite loop, execute it synchronously for zero scheduling
+  overhead.
+- Dynamically adjust the degree of parallelism based on task granularity and system load, for
+  example by adjusting the number of worker threads according to queue length.
 
-#### 5.5 Low-cost Abstraction Principle
+#### 5.5 Low-Overhead Abstraction Principle
 
-All scheduling overhead is proportional to the number of tasks; the additional overhead per task
-(creation, enqueue, dependency handling) is controlled at the tens of nanoseconds level. For
-extremely fine-grained tasks, avoid scheduling through inlining optimization (see Section 3).
+All scheduling overhead should be proportional to the number of tasks, with the additional overhead
+of each task—creation, enqueueing, and dependency handling—kept to tens of nanoseconds. For
+extremely fine-grained tasks, inline optimization, as described in Section 3, avoids scheduling
+overhead.
 
 ## Detailed Design
 
@@ -341,14 +350,14 @@ struct FuncMeta {
     name: String,
     signature: TypeSignature,
     effects: EffectTag,      // Pure | IO | Block
-    resource_params: Vec<usize>, // Parameter index list, indicating which parameters are resource types
+    resource_params: Vec<usize>, // List of parameter indices indicating which parameters are resource types
     calls: Vec<String>,       // Names of other exported functions called (optional)
     ownership: OwnershipInfo,
-    send_sync: SendSync,      // Whether Send/Sync is satisfied
+    send_sync: SendSync,      // Whether Send/Sync requirements are satisfied
 }
 ```
 
-### 6.2 Scheduler Core Data Structures
+### 6.2 Core Scheduler Data Structures
 
 ```rust
 struct TaskNode {
@@ -370,17 +379,18 @@ struct Scheduler {
 }
 ```
 
-### 6.3 Context-based Optimization Analysis
+### 6.3 Context-Based Optimization Analysis
 
 The compiler performs the following steps at the MIR layer:
 
-1. Build a global call graph and data dependency graph.
-2. For each function call node, calculate its out-degree (number of consumers).
-3. If out-degree is 1, and the function has no side effects (`@pure`), and is non-recursive, mark it
-   as an "inlinable candidate".
-4. Combine heuristics (e.g., instruction count) to evaluate inline benefits, deciding whether to
-   inline.
-5. When inlining, embed the call node's code into its downstream, updating dependency relationships.
+1. Construct the global call graph and data dependency graph.
+2. For each function call node, calculate its out-degree, or number of consumers.
+3. If the out-degree is 1, the function is side-effect-free (`@pure`), and it is not recursive, mark
+   it as an “inline candidate.”
+4. Combine heuristics, such as instruction count, to evaluate the benefit of inlining and decide
+   whether to inline it.
+5. When inlining, embed the call node's code into its downstream node and update the dependency
+   relationships.
 
 ### 6.4 Control Flow Node Representation
 
@@ -393,102 +403,103 @@ enum NodeKind {
 }
 ```
 
-When dynamically unrolled at runtime, `LoopTemplate` generates a series of `Normal` node instances.
+During runtime dynamic expansion, `LoopTemplate` generates a sequence of `Normal` node instances.
 
 ## Trade-offs
 
 ### Advantages
 
-- **Safe integration of dynamic modules**: The metadata contract allows dynamic libraries to
-  seamlessly share the concurrency model with the main program while maintaining the integrity of
-  the static DAG.
-- **Progressive FFI integration**: Developers can gradually add annotations to external functions,
-  transitioning from safe degradation to efficient concurrency.
-- **Predictable optimization**: Context-based decisions replace implicit thresholds, behavior is
-  transparent, and developers can understand optimizations through tools.
-- **Natural integration of control flow**: Phi nodes and dynamic unrolling allow the DAG to
-  represent all program structures without special syntax.
-- **Performance scalability**: Designs such as arena allocation and lock-free queues ensure the
+- **Safe Integration of Dynamic Modules**: The metadata contract allows dynamic libraries to share
+  the concurrency model seamlessly with the main program while preserving the integrity of the
+  static DAG.
+- **Progressive FFI Integration**: Developers can gradually annotate external functions,
+  transitioning from safe fallback to efficient concurrent execution.
+- **Predictable Optimization**: Context-based decisions replace implicit thresholds, making behavior
+  transparent and allowing developers to understand optimizations through tools.
+- **Natural Control Flow Integration**: Phi nodes and dynamic expansion allow the DAG to represent
+  all program structures without requiring special syntax.
+- **Scalable Performance**: Designs such as arena allocation and lock-free queues ensure that the
   scheduler can handle large-scale concurrency.
 
 ### Disadvantages
 
-- **Metadata contract increases compile complexity**: Need to generate and parse metadata for
-  dynamic libraries, toolchain support required.
-- **FFI annotation correctness depends on developer**: Incorrect annotations may lead to data races,
-  which need to be mitigated through documentation and tool hints.
-- **Context optimization analysis is time-consuming**: Global analysis may increase compile time,
-  but can be mitigated through incremental compilation.
-- **Dynamic unrolling increases runtime overhead**: Loop unrolling requires dynamically creating
-  nodes, but arena allocation can mitigate this.
+- **The Metadata Contract Increases Compilation Complexity**: Dynamic libraries require metadata
+  generation and parsing, so the toolchain must support both.
+- **FFI Annotations Depend on Developer Correctness**: Incorrect annotations may cause data races,
+  which must be mitigated through documentation and tooling.
+- **Context Optimization Analysis Takes Time**: Global analysis may increase compilation time,
+  although incremental compilation can mitigate this.
+- **Dynamic Expansion Adds Runtime Overhead**: Loop expansion requires dynamically creating nodes,
+  although arena allocation can reduce this cost.
 
 ## Implementation Strategy
 
-### Phase Division (with Priority Suggestions)
+### Phase Breakdown (with Suggested Priorities)
 
-> **Implementation priority suggestion**: It is not necessary to pursue perfect implementation in
-> the early stage. Simple solutions can be adopted first to make the system run, and then gradually
-> optimized. For example:
+> **Implementation priority recommendation**: The initial implementation need not be perfect. A
+> simple approach may first be adopted to get the system running, followed by incremental
+> optimization. For example:
 >
 > - Reference counting can directly use `Arc`.
-> - Lock-free queues can use mature libraries (e.g., crossbeam's deque).
-> - Arena allocation can first use a simple bump allocator, with further optimization later.
+> - A mature library can be used for the lock-free queue, such as the deque in crossbeam.
+> - Arena allocation can initially use a simple bump allocator and be optimized later.
 
 #### Phase 1: Basic Support (v0.7)
 
-- [ ] Implement FFI default degradation to `@block`.
-- [ ] Add `@pure`, `@io` annotations for FFI use.
-- [ ] Implement resource wrapper types (e.g., `File`) and their basic methods.
+- [ ] Make FFI default to `@block`.
+- [ ] Add `@pure` and `@io` annotations for FFI.
+- [ ] Implement resource wrapper types, such as `File`, and their basic methods.
 
 #### Phase 2: Dynamic Module Metadata (v0.8)
 
-- [ ] Design metadata format, modify the compiler to generate `.yxmeta` for dynamic libraries.
-- [ ] Implement the main program reading metadata at compile time and creating placeholder nodes.
-- [ ] Implement runtime binding mechanism.
+- [ ] Design the metadata format and modify the compiler to generate `.yxmeta` files for dynamic
+      libraries.
+- [ ] Read metadata at main-program compile time and create placeholder nodes.
+- [ ] Implement the runtime binding mechanism.
 
 #### Phase 3: Context Optimization (v0.9)
 
-- [ ] Implement call graph analysis, calculate node out-degree.
-- [ ] Add inline decision and code generation support.
-- [ ] Implement optimization report output (including inline points, reasons, etc.).
+- [ ] Implement call graph analysis and calculate node out-degrees.
+- [ ] Add inline decision-making and code generation support.
+- [ ] Implement optimization report output, including inline sites and reasons.
 
-#### Phase 4: Control Flow DAG Fusion (v0.10)
+#### Phase 4: Control Flow DAG Integration (v0.10)
 
-- [ ] Implement compile-time representation of Phi nodes and conditional branches.
-- [ ] Implement loop templates and dynamic unrolling runtime.
-- [ ] Refine background scheduling of infinite loops.
+- [ ] Implement Phi nodes and the compile-time representation of conditional branches.
+- [ ] Implement loop templates and the runtime for dynamic expansion.
+- [ ] Complete background scheduling for infinite loops.
 
 #### Phase 5: Performance Optimization (v1.0)
 
-- [ ] Implement arena allocator.
+- [ ] Implement the arena allocator.
 - [ ] Optimize lock-free queues and work stealing.
-- [ ] Benchmarking and tuning.
+- [ ] Perform benchmarking and tuning.
 
-## Relationship with Other RFCs
+## Relationship to Other RFCs
 
-- **RFC-001**: Extends side effect handling and concurrency levels, replacing automatic fallback
-  with context optimization.
-- **RFC-008**: Supplements runtime support for dynamic modules and FFI, maintaining scheduler
-  decoupling design.
-- **RFC-018**: Refines DAG construction and scheduler implementation, adding Phi nodes and dynamic
-  unrolling.
+- **RFC-001**: Extends side-effect handling and concurrency layers, replacing automatic fallback
+  with context-based optimization.
+- **RFC-008**: Adds runtime support for dynamic modules and FFI while preserving the
+  scheduler-decoupling design.
+- **RFC-018**: Elaborates DAG construction and scheduler implementation, adding Phi nodes and
+  dynamic expansion.
 
-## Appendix: Design Decision Records
+## Appendix: Design Decision Record
 
-| Topic                                              | Decision                                                           | Date       | Recorder |
-| -------------------------------------------------- | ------------------------------------------------------------------ | ---------- | -------- |
-| Dynamic modules provide metadata contract          | Adopt metadata file + runtime binding                              | 2026-03-14 | Chen Xu  |
-| FFI default degradation to @block                  | Yes, developers can annotate progressively                         | 2026-03-14 | Chen Xu  |
-| Context optimization replaces static threshold     | Intelligent decision based on out-degree, side effects, etc.       | 2026-03-14 | Chen Xu  |
-| Introduce Phi nodes to handle conditional branches | Borrow from SSA, dynamic branch selection                          | 2026-03-14 | Chen Xu  |
-| Loop dynamic unrolling                             | Instantiate iterations on demand, support dependency serialization | 2026-03-14 | Chen Xu  |
-| Arena allocation for short-lived nodes             | Improve memory efficiency and cache locality                       | 2026-03-14 | Chen Xu  |
+| Decision                                        | Decision                                                                   | Date       | Author |
+| ----------------------------------------------- | -------------------------------------------------------------------------- | ---------- | ------ |
+| Dynamic modules provide a metadata contract     | Adopt metadata files and runtime binding                                   | 2026-03-14 | Chenxu |
+| FFI defaults to `@block`                        | Yes; developers can add annotations incrementally                          | 2026-03-14 | Chenxu |
+| Context optimization replaces static thresholds | Intelligent decisions based on out-degree, side effects, and other factors | 2026-03-14 | Chenxu |
+| Introduce Phi nodes for conditional branches    | Draw on SSA and dynamically select a branch                                | 2026-03-14 | Chenxu |
+| Dynamic loop expansion                          | Instantiate iterations on demand, supporting dependency serialization      | 2026-03-14 | Chenxu |
+| Use arena allocation for short-lived nodes      | Improve memory efficiency and cache locality                               | 2026-03-14 | Chenxu |
 
 ## References
 
-- [RFC-001: Concurrent Model and Error Handling System](001-concurrent-model-error-handling.md)
+- [RFC-001: Spawn Model and Error Handling System](001-concurrent-model-error-handling.md)
 - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](../accepted/008-runtime-concurrency-model.md)
-- [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../accepted/018-llvm-aot-compiler.md)
-- [RFC-021: Library-driven FFI Extension and Cross-language Call Support](021-library-driven-ffi-extension.md)
-- [SSA Form and Phi Functions](https://en.wikipedia.org/wiki/Static_single_assignment_form)
-- [Chase-Lev Double-ended Queue](https://en.wikipedia.org/wiki/Double-ended_queue#Chase-Lev_deque)
+- [RFC-018: LLVM AOT Compiler and L3 Transparent Concurrency Design](../draft/018-llvm-aot-compiler.md)
+- [RFC-021: Library-Driven FFI Extension and Cross-Language Call Support](021-library-driven-ffi-extension.md)
+- [SSA Form and Phi Function](https://en.wikipedia.org/wiki/Static_single_assignment_form)
+- [Chase-Lev Deque](https://en.wikipedia.org/wiki/Double-ended_queue#Chase-Lev_deque)

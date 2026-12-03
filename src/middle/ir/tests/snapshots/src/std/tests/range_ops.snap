@@ -226,53 +226,66 @@ module
     Eq v7 <- v5, v6
     JmpIfNot v7 -> instr(14)
     VariantPayload v4 <- v4 : Result
-    Jmp -> instr(15)
+    Jmp -> instr(16)
     Call _ <- string("std.range.abort_invalid_step") [v3] (def=d1)
+    Drop v3
     Call v8 <- string("std.range.has_next") [v4] (def=d2)
-    JmpIfNot v8 -> instr(28)
+    JmpIfNot v8 -> instr(30)
     Call v9 <- string("std.range.next") [v4] (def=d3)
     Store %3 <- v9
+    Drop v9
     Load v11 <- %2
     Load v12 <- int(0)
     Eq v10 <- v11, v12
-    JmpIfNot v10 -> instr(24)
+    JmpIfNot v10 -> instr(26)
     Load %1 <- %3
     Load v13 <- %2
     Load v14 <- int(1)
     Add %2 <- v13, v14
-    Jmp -> instr(15)
+    Jmp -> instr(16)
     Load v17 <- %1
     Load v18 <- int(1)
     Eq v16 <- v17, v18
     Load v19 <- string("first element is 1")
     Call v15 <- string("std.assert.assert") [v16, v19] (def=d4)
+    Drop v19
     Load v22 <- %2
     Load v23 <- int(5)
     Eq v21 <- v22, v23
     Load v24 <- string("iterates 1..5")
     Call v20 <- string("std.assert.assert") [v21, v24] (def=d4)
+    Drop v24
     Load v27 <- int(1)
     Load v28 <- int(3)
     Load v29 <- int(1)
     NewRange v26 <- v27, v28, v29
     Call v25 <- string("std.range.iter") [v26] (def=d0)
+    Drop v26
     Call %4 <- string("std.result.unwrap") [v25] (def=d5)
+    Drop v25
     Load v32 <- %4
     Call v31 <- string("std.range.has_next") [v32] (def=d2)
+    Drop v32
     Load v33 <- string("fresh iterator has next")
     Call v30 <- string("std.assert.assert") [v31, v33] (def=d4)
+    Drop v33
     Load v36 <- int(1)
     Load v37 <- int(3)
     Load v38 <- int(1)
     NewRange v35 <- v36, v37, v38
     Call v34 <- string("std.range.iter") [v35] (def=d0)
+    Drop v35
     Call %5 <- string("std.result.unwrap") [v34] (def=d5)
+    Drop v34
     Load v43 <- %5
     Call v41 <- string("std.range.next") [v43] (def=d3)
+    Drop v43
     Load v42 <- int(1)
     Eq v40 <- v41, v42
+    Drop v41
     Load v44 <- string("next yields first element")
     Call v39 <- string("std.assert.assert") [v40, v44] (def=d4)
+    Drop v44
     Drop %5
     Load v47 <- int(3)
     Load v48 <- int(0)
@@ -280,63 +293,85 @@ module
     Neg v49 <- v50
     NewRange v46 <- v47, v48, v49
     Call v45 <- string("std.range.iter") [v46] (def=d0)
+    Drop v46
     Call %6 <- string("std.result.unwrap") [v45] (def=d5)
+    Drop v45
     Load v55 <- %6
     Call v53 <- string("std.range.next") [v55] (def=d3)
+    Drop v55
     Load v54 <- int(3)
     Eq v52 <- v53, v54
+    Drop v53
     Load v56 <- string("descending first is 3")
     Call v51 <- string("std.assert.assert") [v52, v56] (def=d4)
+    Drop v56
     Drop %6
     Load v61 <- %6
     Call v59 <- string("std.range.next") [v61] (def=d3)
+    Drop v61
     Load v60 <- int(2)
     Eq v58 <- v59, v60
+    Drop v59
     Load v62 <- string("descending next is 2")
     Call v57 <- string("std.assert.assert") [v58, v62] (def=d4)
+    Drop v62
     Drop %6
     Load v65 <- %6
     Call v64 <- string("std.range.has_next") [v65] (def=d2)
+    Drop v65
     Load v66 <- string("descending still has 1")
     Call v63 <- string("std.assert.assert") [v64, v66] (def=d4)
+    Drop v66
     Load v71 <- int(1)
     Load v72 <- int(10)
     Load v73 <- int(1)
     NewRange v70 <- v71, v72, v73
     Load v74 <- int(5)
     Call v69 <- string("std.range.contains") [v70, v74] (def=d6)
+    Drop v70
     Call v68 <- string("std.result.unwrap") [v69] (def=d5)
+    Drop v69
     Load v75 <- string("5 in 1..10")
     Call v67 <- string("std.assert.assert") [v68, v75] (def=d4)
+    Drop v75
     Load v81 <- int(1)
     Load v82 <- int(10)
     Load v83 <- int(1)
     NewRange v80 <- v81, v82, v83
     Load v84 <- int(10)
     Call v79 <- string("std.range.contains") [v80, v84] (def=d6)
+    Drop v80
     Call v78 <- string("std.result.unwrap") [v79] (def=d5)
+    Drop v79
     Not v77 <- v78
     Load v85 <- string("end excluded")
     Call v76 <- string("std.assert.assert") [v77, v85] (def=d4)
+    Drop v85
     Load v90 <- int(0)
     Load v91 <- int(10)
     Load v92 <- int(2)
     NewRange v89 <- v90, v91, v92
     Load v93 <- int(4)
     Call v88 <- string("std.range.contains") [v89, v93] (def=d6)
+    Drop v89
     Call v87 <- string("std.result.unwrap") [v88] (def=d5)
+    Drop v88
     Load v94 <- string("aligned element")
     Call v86 <- string("std.assert.assert") [v87, v94] (def=d4)
+    Drop v94
     Load v100 <- int(0)
     Load v101 <- int(10)
     Load v102 <- int(2)
     NewRange v99 <- v100, v101, v102
     Load v103 <- int(3)
     Call v98 <- string("std.range.contains") [v99, v103] (def=d6)
+    Drop v99
     Call v97 <- string("std.result.unwrap") [v98] (def=d5)
+    Drop v98
     Not v96 <- v97
     Load v104 <- string("unaligned element")
     Call v95 <- string("std.assert.assert") [v96, v104] (def=d4)
+    Drop v104
     Load v109 <- int(10)
     Load v110 <- int(0)
     Load v112 <- int(2)
@@ -344,9 +379,12 @@ module
     NewRange v108 <- v109, v110, v111
     Load v113 <- int(6)
     Call v107 <- string("std.range.contains") [v108, v113] (def=d6)
+    Drop v108
     Call v106 <- string("std.result.unwrap") [v107] (def=d5)
+    Drop v107
     Load v114 <- string("descending aligned")
     Call v105 <- string("std.assert.assert") [v106, v114] (def=d4)
+    Drop v114
     Load v120 <- int(10)
     Load v121 <- int(0)
     Load v123 <- int(2)
@@ -354,88 +392,123 @@ module
     NewRange v119 <- v120, v121, v122
     Load v124 <- int(5)
     Call v118 <- string("std.range.contains") [v119, v124] (def=d6)
+    Drop v119
     Call v117 <- string("std.result.unwrap") [v118] (def=d5)
+    Drop v118
     Not v116 <- v117
     Load v125 <- string("descending unaligned")
     Call v115 <- string("std.assert.assert") [v116, v125] (def=d4)
+    Drop v125
     Load v129 <- %0
     Call v128 <- string("std.range.iter") [v129] (def=d0)
+    Drop v129
     Call v127 <- string("std.result.unwrap") [v128] (def=d5)
+    Drop v128
     MakeClosure v130 <- closure_0 env=[] (def=d7)
     Call v126 <- string("std.range.map") [v127, v130] (def=d8)
+    Drop v127
     Call %7 <- string("std.range.collect") [v126] (def=d9)
+    Drop v126
     Load v135 <- %7
     StringLength v133 <- v135
+    Drop v135
     Load v134 <- int(5)
     Eq v132 <- v133, v134
     Load v136 <- string("map+collect length")
     Call v131 <- string("std.assert.assert") [v132, v136] (def=d4)
+    Drop v136
     Load v141 <- %7
     Load v142 <- int(0)
     LoadIndex v139 <- v141[v142]
+    Drop v141
     Load v140 <- int(2)
     Eq v138 <- v139, v140
     Load v143 <- string("map first = 2")
     Call v137 <- string("std.assert.assert") [v138, v143] (def=d4)
+    Drop v143
     Load v148 <- %7
     Load v149 <- int(4)
     LoadIndex v146 <- v148[v149]
+    Drop v148
     Load v147 <- int(10)
     Eq v145 <- v146, v147
     Load v150 <- string("map last = 10")
     Call v144 <- string("std.assert.assert") [v145, v150] (def=d4)
+    Drop v150
     Load v154 <- %0
     Call v153 <- string("std.range.iter") [v154] (def=d0)
+    Drop v154
     Call v152 <- string("std.result.unwrap") [v153] (def=d5)
+    Drop v153
     MakeClosure v155 <- closure_1 env=[] (def=d10)
     Call v151 <- string("std.range.filter") [v152, v155] (def=d11)
+    Drop v152
     Call %8 <- string("std.range.collect") [v151] (def=d9)
+    Drop v151
     Load v160 <- %8
     StringLength v158 <- v160
+    Drop v160
     Load v159 <- int(2)
     Eq v157 <- v158, v159
     Load v161 <- string("filter keeps 4,5")
     Call v156 <- string("std.assert.assert") [v157, v161] (def=d4)
+    Drop v161
     Load v166 <- %8
     Load v167 <- int(0)
     LoadIndex v164 <- v166[v167]
+    Drop v166
     Load v165 <- int(4)
     Eq v163 <- v164, v165
     Load v168 <- string("filter first = 4")
     Call v162 <- string("std.assert.assert") [v163, v168] (def=d4)
+    Drop v168
     Load v173 <- %0
     Call v172 <- string("std.range.iter") [v173] (def=d0)
+    Drop v173
     Call v171 <- string("std.result.unwrap") [v172] (def=d5)
+    Drop v172
     MakeClosure v174 <- closure_2 env=[] (def=d12)
     Call v170 <- string("std.range.filter") [v171, v174] (def=d11)
+    Drop v171
     MakeClosure v175 <- closure_3 env=[] (def=d13)
     Call v169 <- string("std.range.map") [v170, v175] (def=d8)
+    Drop v170
     Call %9 <- string("std.range.collect") [v169] (def=d9)
+    Drop v169
     Load v180 <- %9
     Load v181 <- int(0)
     LoadIndex v178 <- v180[v181]
+    Drop v180
     Load v179 <- int(20)
     Eq v177 <- v178, v179
     Load v182 <- string("chain even*10 first")
     Call v176 <- string("std.assert.assert") [v177, v182] (def=d4)
+    Drop v182
     Load v187 <- %9
     Load v188 <- int(1)
     LoadIndex v185 <- v187[v188]
+    Drop v187
     Load v186 <- int(40)
     Eq v184 <- v185, v186
     Load v189 <- string("chain even*10 second")
     Call v183 <- string("std.assert.assert") [v184, v189] (def=d4)
+    Drop v189
     Load v192 <- %0
     Call v191 <- string("std.range.iter") [v192] (def=d0)
+    Drop v192
     Call v190 <- string("std.result.unwrap") [v191] (def=d5)
+    Drop v191
     Load v193 <- int(0)
     MakeClosure v194 <- closure_4 env=[] (def=d14)
     Call %10 <- string("std.range.reduce") [v190, v193, v194] (def=d15)
+    Drop v190
     Load v197 <- %10
     Load v198 <- int(15)
     Eq v196 <- v197, v198
+    Drop v197
     Load v199 <- string("reduce sum 1..5 = 15")
     Call v195 <- string("std.assert.assert") [v196, v199] (def=d4)
+    Drop v199
     Drop %8
     Drop %9
     Drop %2

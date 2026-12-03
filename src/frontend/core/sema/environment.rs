@@ -2,7 +2,7 @@
 //!
 //! 管理类型检查过程中的所有状态信息
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::frontend::core::types::eval::const_eval::ConstFunction;
 use crate::frontend::core::types::identity::DefPath;
@@ -12,6 +12,7 @@ use super::import_face::ImportFace;
 use super::passes::overload;
 use super::types::ImportInfo;
 use crate::frontend::core::sema::proof::verdict::ProofFailure;
+use crate::frontend::core::types::eval::written_table::{identity_from_poly, TypeTable};
 use crate::frontend::core::types::identity::Nominal;
 
 /// 类型错误收集器
@@ -229,7 +230,18 @@ impl MethodOverloadCandidates {
 #[derive(Debug, Default)]
 pub struct TypeEnvironment {
     pub vars: HashMap<String, PolyType>,
-    pub types: HashMap<String, PolyType>,
+    /// 类型表（**键 = 类型身份**，WBS 4.9.12 表键归一；形状见 [`TypeTable`]）。
+    ///
+    /// 写名入口 `get` 经唯一解析点 `resolve_written`；身份入口 `get_by_identity`。
+    pub types: TypeTable,
+    /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间，WBS 4.9.12）。
+    ///
+    /// 这是**名字集合**，不是类型表、也不是身份索引：§7.1 问的是「写出来的这个
+    /// **名字**是否解析到已声明类型」，其消费者 @BT@classify_generic_params@BT@ 的
+    /// @BT@is_type_name@BT@ 是纯函数、只持有字符串。唯一写者是 [@BT@Self::add_type@BT@]
+    /// （与类型表同笔）；类型表的键此后改身份时，本集合仍留在写名域——两件事
+    /// 同源（同一次登记）不同域（名字 vs 身份）。
+    pub declared_type_names: HashSet<String>,
     pub solver: TypeConstraintSolver,
     pub errors: TypeErrorCollector,
     /// 导入追踪 - 模块导入信息
@@ -272,10 +284,11 @@ pub struct TypeEnvironment {
     /// RFC-011b: 接口实现登记表（接口名 → 实例化条目，带类型实参维度）。
     /// 运算符查询与约束求解的唯一判据；不经普通名字解析（§名字与登记）。
     pub interface_impl_registry: HashMap<String, Vec<InterfaceImplEntry>>,
-    /// RFC-010: 记录式和类型登记表（类型名 → 变体定义表，声明序）。
+    /// RFC-010: 记录式和类型登记表（**键 = 类型身份**，变体定义表，声明序；WBS 4.9.12）。
     /// 判定规则见 RFC-010「记录式和类型的变体构造（权威定义）」：
     /// 字段全为函数且返回自身 → 判定，全部函数字段升格为变体构造器。
-    pub sum_types: HashMap<String, Vec<SumVariantDef>>,
+    /// 写名查询走 [`Self::sum_type`] / [`Self::has_sum_type`]（唯一解析点）。
+    pub sum_types: HashMap<Nominal, Vec<SumVariantDef>>,
     /// 模块名称
     pub module_name: String,
     /// 重载候选存储: 函数名 -> 多个重载版本
@@ -301,6 +314,16 @@ pub struct TypeEnvironment {
     /// `signature::export_signature_param_info`）——命名实参在原生导出上的按名绑定、
     /// 未知名/重复命名判定、以及「可选位允许缺席」都只从这张表取，调用点不各算一份。
     pub native_param_names: HashMap<String, ExportParamInfo>,
+    /// 裸名歧义的标准库短名表（issue #577，用户裁决乙案）：短名 → 导出该短名的
+    /// Std 单元全路径列表（`std.string`、`std.list`）。**仅收被 ≥2 个 Std 单元
+    /// 同时导出**的 Function/Constant 短名，由 [`crate::frontend::core::sema::add_native_function_types`]
+    /// 在同一次调用内先枚举后注册（登记-消费唯一生产端；不是注册循环的同一次
+    /// 遍历——枚举按 `export.name` × 模块路径分组先完成，注册循环随后逐导出
+    /// 查表跳过短名键）。这些短名**不注册**短名键
+    /// （native_signatures / native_arity / native_param_names 三表对齐跳过）——
+    /// 没有权威赢家就不该有静默赢家；裸名引用在 Var 臂查不到条目时按本表发
+    /// E1116（显式消歧），单一导出与全限定名键不受影响。
+    pub ambiguous_std_short_names: HashMap<String, Vec<String>>,
     /// 模块注册表 - 提供统一的模块查询接口
     pub module_registry: crate::frontend::module::registry::ModuleRegistry,
     /// 已注册为「模块 Struct」的别名集合（#396：register_module_as_struct 与
@@ -310,30 +333,25 @@ pub struct TypeEnvironment {
     /// Const 函数表 - 存储编译期常量函数
     /// 用于值依赖类型的编译期求值
     pub const_functions: HashMap<String, ConstFunction>,
-    /// 泛型类型定义模板表
+    /// 泛型类型定义模板表（**键 = 类型身份**，WBS 4.9.12 表键归一）
     /// 存储泛型类型构造器的模板，用于 List(Int) → { data: Array(Int), length: Int } 的展开
-    pub generic_type_defs: HashMap<String, GenericTypeDef>,
+    ///
+    /// 查询走 [`Self::generic_def`] / [`Self::has_generic_def`]（写名经唯一解析点
+    /// `resolve_written`）；需要身份直查的消费者用 `generic_type_defs.get(&nominal)`。
+    pub generic_type_defs: HashMap<Nominal, GenericTypeDef>,
     /// 编译期谓词定义表
     /// 存储已注册的编译期谓词模板，供 PredicateResolver 使用
     pub predicate_defs:
         HashMap<String, crate::frontend::core::sema::predicate_resolver::PredicateDef>,
-    /// 依赖记录 Σ 的记录模型（类型名 → 模型）。B.2 声明期一遍的**唯一写入点**；
-    /// 消费面 = 构造义务（refined walk）与 IR 量词传播（经 `TypeCheckResult`）。
-    pub record_models: HashMap<String, crate::frontend::core::sema::record_model::RecordModel>,
-    /// `env.types` 的派生索引：类型身份（模块+定义名）→ 本地表键。
-    ///
-    /// **派生缓存、不是第二权威**（与 `SymbolTable` 的 `names`/`by_projection` 同形态）：
-    /// 唯一写者是 [`Self::add_type`]（随同笔登记，首登记为准）；本批（L3-1b S3）
-    /// 只建立写入与穿透，不接任何查询，消费者仍读 `types` 的本地键。
-    type_identity_index: HashMap<Nominal, String>,
-    /// 本地表键（写名）→ 类型身份：与 [`Self::type_identity_index`] **同笔**写入
-    /// （唯一写者仍是 [`Self::add_type`]，首登记为准）。
-    ///
-    /// 为什么需要两向：索引只留「身份 → 第一个写名」；别名 + 定义名双登记
-    /// （`use a.{Temp}` + `use a.{Temp as TempB}`）时第二个写名在索引里没有
-    /// 条目。消费者（lower）按写名取身份必须查这张**正向**表，才不会有
-    /// 「第二键落空 → 回落平路径/裸名」的静默面（D64：身份已存在不得回退）。
-    local_type_identities: HashMap<String, Nominal>,
+    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**；WBS 4.9.12）。B.2 声明期一遍的
+    /// **唯一写入点**；消费面 = 构造义务（refined walk）与 IR 量词传播（经
+    /// `TypeCheckResult`）。写名查询走 [`Self::record_model`]（唯一解析点）。
+    pub record_models: HashMap<Nominal, crate::frontend::core::sema::record_model::RecordModel>,
+    // 派生索引（身份 → 首个本地键）与写名正向映射都由 [`TypeTable`] 持有：
+    // 表项、正向映射、索引三者同一对象、同一写路径（insert / extend_from），
+    // 不存在「表项进了表、索引没跟上」的中间态。
+    // 写名 → 身份的正向映射由 [`TypeTable`] 持有（与表项同一份存储，
+    // 见 `types.identities()`）：解析规则只有一处实现，这里不留副本。
 }
 
 impl TypeEnvironment {
@@ -516,12 +534,12 @@ impl TypeEnvironment {
         self.method_overloads.get(key)
     }
 
-    /// RFC-010: 类型名是否为已判定的和类型
+    /// RFC-010: 写名是否为已判定的和类型（写名经唯一解析点）。
     pub fn is_sum_type(
         &self,
         name: &str,
     ) -> bool {
-        self.sum_types.contains_key(name)
+        self.has_sum_type(name)
     }
 
     /// RFC-011b: 登记接口实现（完全同参的重复条目去重）
@@ -587,34 +605,25 @@ impl TypeEnvironment {
         &mut self.solver
     }
 
-    /// 添加类型定义
+    /// 添加类型定义（**唯一逐条写入口**；批量预载走 [`TypeTable::extend_from`]）。
+    ///
+    /// 同一次登记产生三件事实，域各不相同：类型表（键 = 身份）、写名正向映射与
+    /// §7.1 派生索引（后两者由 [`TypeTable`] 与表项同笔维护）、§7.1 名字集合
+    /// （写名域，供纯函数分类器问答）。调用方不直接改这些表。
     pub fn add_type(
         &mut self,
         name: String,
         poly: PolyType,
     ) {
-        // 派生索引的唯一写者：从 poly 顶层 Struct/Enum 的模块化身份登记；
-        // flat（单文件/内建/幻名）不入索引；重复身份首登记为准。
-        let identity = match &poly.body {
-            MonoType::Struct(s) if !s.name.module().is_empty() => Some(s.name.clone()),
-            MonoType::Enum(en) if !en.name.module().is_empty() => Some(en.name.clone()),
-            _ => None,
-        };
-        if let Some(identity) = identity {
-            // 两向同笔：身份→首个本地键（索引）、本地键→身份（正向表）。
-            // 正向表按**写名**各记一条，别名与定义名双登记因此都有条目；
-            // 同一本地键重复登记首登记为准（与索引同口径）。
-            self.type_identity_index
-                .entry(identity.clone())
-                .or_insert_with(|| name.clone());
-            self.local_type_identities
-                .entry(name.clone())
-                .or_insert(identity);
-        }
+        self.declared_type_names.insert(name.clone());
+        // 表项、写名正向映射、§7.1 派生索引三件事实由 [`TypeTable::insert`] 同笔
+        // 维护（同一对象、同一写路径）：flat（单文件/内建/幻名）不入索引，重复身份
+        // 首登记为准。本函数与 [`TypeTable::extend_from`]（批量预载）是仅有的两条
+        // 登记路径，二者维护的是同一组派生事实。
         self.types.insert(name, poly);
     }
 
-    /// 获取类型定义
+    /// 获取类型定义（写名入口：内部经 [`Self::resolve_written`] 取键）
     pub fn get_type(
         &self,
         name: &str,
@@ -622,17 +631,30 @@ impl TypeEnvironment {
         self.types.get(name)
     }
 
-    /// `env.types` 的派生索引（身份→本地键）；穿透到子检查器与消费者查询。
-    pub fn type_identity_index(&self) -> &HashMap<Nominal, String> {
-        &self.type_identity_index
+    /// 写名 → 类型身份：**sema 内唯一解析点**（WBS 4.9.12）。
+    ///
+    /// 判据唯一实现在**类型层**自由函数 [`resolve_written_in`]（本函数经
+    /// [`TypeTable::resolve_written`] 转调，L3 的 `written_identity` 也转调同一函数）：
+    /// 导入面登记过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不从名字串
+    /// 反解模块（D64 / SPEC §2.5）。
+    pub fn resolve_written(
+        &self,
+        written: &str,
+    ) -> Option<Nominal> {
+        self.types.resolve_written(written)
     }
 
-    /// `env.types` 的正向派生表（本地键/写名 → 身份）；与
-    /// [`Self::type_identity_index`] 同笔写入（唯一写者 [`Self::add_type`]）。
+    /// §7.1 派生索引（身份 → 首个本地键）；与表项同源、同一写路径。
+    pub fn type_identity_index(&self) -> &HashMap<Nominal, String> {
+        self.types.index()
+    }
+
+    /// 写名正向映射（写名 → 身份）；与表项、身份索引同在一个 [`TypeTable`] 中，
+    /// 由同一写路径（[`TypeTable::insert`] / [`TypeTable::extend_from`]）维护。
     /// 消费者按写名取身份只读这张表：索引只留首个写名，别名的第二个写名
     /// 在索引里没有条目（读索引会落空后错误回退）。
     pub fn type_identity_by_local_key(&self) -> &HashMap<String, Nominal> {
-        &self.local_type_identities
+        self.types.identities()
     }
 
     /// 名义类型 → 本地表键（身份→本地键；平路径裸名即键）。
@@ -645,7 +667,7 @@ impl TypeEnvironment {
         if nominal.module().is_empty() {
             return Some(nominal.bare());
         }
-        self.type_identity_index.get(nominal).map(String::as_str)
+        self.types.index().get(nominal).map(String::as_str)
     }
 
     /// 名义类型 → `env.types` 表项（L3-1b 消费入口）。
@@ -653,17 +675,45 @@ impl TypeEnvironment {
         &self,
         nominal: &Nominal,
     ) -> Option<&PolyType> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.types.get(key))
+        self.types.get_by_identity(nominal)
     }
 
-    /// 名义类型 → 和类型变体表（本地键由 [`Self::local_type_key`] 同一索引给出）。
+    /// 写名 → 和类型变体表（写名经唯一解析点）。
+    pub fn sum_type(
+        &self,
+        written: &str,
+    ) -> Option<&Vec<SumVariantDef>> {
+        self.types
+            .resolve_written(written)
+            .and_then(|identity| self.sum_types.get(&identity))
+    }
+
+    /// 写名是否登记为已判定的和类型（等价于 [`Self::sum_type`] 命中）。
+    pub fn has_sum_type(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.sum_type(written).is_some()
+    }
+
+    /// 登记和类型变体表（写名 → 身份 → 表项；唯一写入口）。
+    pub fn add_sum_type(
+        &mut self,
+        written: String,
+        variants: Vec<SumVariantDef>,
+    ) {
+        let key = self
+            .resolve_written(&written)
+            .expect("已声明类型的写名必须是合法裸名");
+        self.sum_types.insert(key, variants);
+    }
+
+    /// 名义类型 → 和类型变体表（键即身份，直接命中）。
     pub fn sum_type_by_nominal(
         &self,
         nominal: &Nominal,
     ) -> Option<&Vec<SumVariantDef>> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.sum_types.get(key))
+        self.sum_types.get(nominal)
     }
 
     /// 名义类型 → 泛型类型定义模板（同一本地键口径）。
@@ -671,17 +721,37 @@ impl TypeEnvironment {
         &self,
         nominal: &Nominal,
     ) -> Option<&GenericTypeDef> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.generic_type_defs.get(key))
+        self.generic_type_defs.get(nominal)
     }
 
-    /// 名义类型 → 记录模型（同一本地键口径）。
+    /// 写名 → 记录模型（写名经唯一解析点）。
+    pub fn record_model(
+        &self,
+        written: &str,
+    ) -> Option<&crate::frontend::core::sema::record_model::RecordModel> {
+        self.types
+            .resolve_written(written)
+            .and_then(|identity| self.record_models.get(&identity))
+    }
+
+    /// 登记记录模型（写名 → 身份 → 表项；唯一写入口）。
+    pub fn add_record_model(
+        &mut self,
+        written: &str,
+        model: crate::frontend::core::sema::record_model::RecordModel,
+    ) {
+        let key = self
+            .resolve_written(written)
+            .expect("已声明类型的写名必须是合法裸名");
+        self.record_models.insert(key, model);
+    }
+
+    /// 名义类型 → 记录模型（键即身份，直接命中）。
     pub fn record_model_by_nominal(
         &self,
         nominal: &Nominal,
     ) -> Option<&crate::frontend::core::sema::record_model::RecordModel> {
-        self.local_type_key(nominal)
-            .and_then(|key| self.record_models.get(key))
+        self.record_models.get(nominal)
     }
 
     /// 写出类型名 → 类型身份（导入面唯一解析；未声明名返回 None）。
@@ -699,7 +769,7 @@ impl TypeEnvironment {
         &self,
         name: &str,
     ) -> BaseKind {
-        if self.types.contains_key(name) {
+        if self.types.contains_written(name) {
             BaseKind::TypeSpace
         } else if self.vars.contains_key(name) {
             BaseKind::ValueSpace
@@ -716,7 +786,40 @@ impl TypeEnvironment {
         name: String,
         def: GenericTypeDef,
     ) {
-        self.generic_type_defs.insert(name, def);
+        // 键 = 身份（与类型表、身份索引三笔同源）：定义体自带模块化名义头时用
+        // 它自己（**注解实例化**的来源，D64）；否则回写名解析——平坦名回退也由
+        // 那唯一一处规则（resolve_written）决定，这里不再写第二份 flat 回退。
+        let key = identity_from_poly(&def.poly)
+            .or_else(|| self.resolve_written(&name))
+            .expect("泛型类型定义的写名必须是合法裸名");
+        self.generic_type_defs.insert(key, def);
+    }
+
+    /// 写名 → 泛型模板（写名经唯一解析点；标量表与模板表同一身份口径）。
+    pub fn generic_def(
+        &self,
+        written: &str,
+    ) -> Option<&GenericTypeDef> {
+        self.types
+            .resolve_written(written)
+            .and_then(|key| self.generic_type_defs.get(&key))
+    }
+
+    /// 写名 → 泛型模板（可变；声明期归一化 body 用）。
+    pub fn generic_def_mut(
+        &mut self,
+        written: &str,
+    ) -> Option<&mut GenericTypeDef> {
+        let key = self.types.resolve_written(written)?;
+        self.generic_type_defs.get_mut(&key)
+    }
+
+    /// 写名是否登记为泛型构造器（等价于 `generic_def(w).is_some()`）。
+    pub fn has_generic_def(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.generic_def(written).is_some()
     }
 
     /// 实例化泛型类型（静态方法，StatementChecker 也可调用）
@@ -747,7 +850,22 @@ impl TypeEnvironment {
         let type_args = &args[..type_arg_count];
         let const_args = &args[type_arg_count..];
 
-        let body = Self::replace_type_params(&def.poly.body, &def.type_param_names, type_args);
+        // 实例化：类型体是 Struct 时走类型层的 `instantiate_struct`（type 段 + const 段同序、
+        // 第 4 步 ctor-head 重绑已下沉到 `apply_params`）；其余形态（如和类型的 Generic 模板）
+        // 仍走按名替换——它们没有字段表可代入。
+        let body = match &def.poly.body {
+            crate::frontend::core::types::MonoType::Struct(s) if !s.body.params.is_empty() => {
+                // 声明期已装配形参表（S4 装配单例）⇒ 直接按 args 实例化：
+                // `instantiate_struct` 用 `Arc::clone(&s.body)`，所以实例与 `def.poly.body`
+                // **共用同一份定义体**（`Arc::ptr_eq` 可核）——不再每调用造一份字段表。
+                crate::frontend::core::types::MonoType::Struct(
+                    crate::frontend::core::types::mono::instantiate_struct(s, args),
+                )
+            }
+            // 未装配形参表的 Struct（如运算符接口骨架里预置的模板）没有字段表可代入，
+            // 沿用按名替换，避免退化成「不代入」。
+            other => Self::replace_type_params(other, &def.type_param_names, type_args),
+        };
 
         // const 验证（Layer 1 + Layer 2）
         if !const_args.is_empty() {
@@ -810,7 +928,7 @@ impl TypeEnvironment {
         name: &str,
         args: &[MonoType],
     ) -> Result<InstantiatedGeneric, crate::util::diagnostic::Diagnostic> {
-        let def = self.generic_type_defs.get(name).ok_or_else(|| {
+        let def = self.generic_def(name).ok_or_else(|| {
             crate::util::diagnostic::ErrorCodeDefinition::unknown_type(name).build()
         })?;
         Self::instantiate_generic_type(def, args)
@@ -829,15 +947,7 @@ impl TypeEnvironment {
         // 构造器变量（高阶类型参数）在**应用头部**：`F(A)` 的 F 绑定实参表
         // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换
         // （WBS 3.5.1「合一器在头部位置匹配构造器变量」）。
-        let head_map: HashMap<String, String> = param_names
-            .iter()
-            .enumerate()
-            .filter_map(|(i, n)| {
-                args.get(i)
-                    .and_then(crate::frontend::core::types::substitute::ctor_head_name)
-                    .map(|head| (n.clone(), head))
-            })
-            .collect();
+        let head_map = crate::frontend::core::types::substitute::ctor_head_map(param_names, args);
         let walked = Self::replace_type_params_walk(ty, param_names, args);
         crate::frontend::core::types::substitute::substitute_ctor_heads(&walked, &head_map)
     }
@@ -859,24 +969,11 @@ impl TypeEnvironment {
                 }
                 ty.clone()
             }
-            MonoType::Struct(s) => {
-                let new_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = s
-                    .fields
-                    .iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::replace_type_params_walk(&field_info.ty, param_names, args),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: s.name.clone(),
-                    fields: new_fields,
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
-            }
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    Self::replace_type_params_walk(t, param_names, args)
+                }),
+            ),
             MonoType::Fn {
                 params,
                 return_type,
@@ -930,24 +1027,11 @@ impl TypeEnvironment {
             MonoType::TypeRef(name) => {
                 MonoType::from_builtin_name(name.bare()).unwrap_or_else(|| ty.clone())
             }
-            MonoType::Struct(s) => {
-                let new_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = s
-                    .fields
-                    .iter()
-                    .map(
-                        |field_info| crate::frontend::core::types::mono::StructFieldInfo {
-                            ty: Self::resolve_type_refs(&field_info.ty),
-                            ..field_info.clone()
-                        },
-                    )
-                    .collect();
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: s.name.clone(),
-                    fields: new_fields,
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
-            }
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    Self::resolve_type_refs(t)
+                }),
+            ),
             MonoType::Generic { name, args } => {
                 let new_args = args.iter().map(Self::resolve_type_refs).collect();
                 MonoType::Generic {
@@ -1067,7 +1151,7 @@ impl TypeEnvironment {
         if Self::is_compiler_container_type(name) {
             return true;
         }
-        if self.types.contains_key(name) || self.generic_type_defs.contains_key(name) {
+        if self.types.contains_written(name) || self.has_generic_def(name) {
             return true;
         }
         if self.has_trait(name) {
@@ -1231,32 +1315,46 @@ impl TypeEnvironment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend::core::types::mono::{Shape, StructBody};
+    use std::sync::Arc;
 
     /// 造一个带模块化顶层身份的 PolyType（Struct{m.name = item(module, name)}）。
     fn struct_poly(
         module: &str,
         name: &str,
     ) -> PolyType {
-        PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-            name: Nominal::item(module, name).expect("identity must be valid"),
-            fields: Vec::new(),
-            methods: HashMap::new(),
-            interfaces: Vec::new(),
-        }))
+        PolyType::mono(MonoType::Struct(
+            crate::frontend::core::types::StructType::new(
+                Nominal::item(module, name).expect("identity must be valid"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            ),
+        ))
     }
 
     #[test]
-    fn test_type_identity_index_is_only_written_by_add_type() {
-        // Arrange：绕过 add_type，直接向 types 写一条带身份的定义
+    fn test_type_identity_index_and_entry_share_one_write_path() {
+        // Arrange：类型表是唯一登记面（索引已移入表内，没有可旁路的第二条写路径）
         let mut env = TypeEnvironment::default();
+        let identity = Nominal::item("m", "Bypass").expect("identity must be valid");
         let poly = struct_poly("m", "Bypass");
+        // Act：表内插入
         env.types.insert("Bypass".to_string(), poly);
-        // Act
-        let index = env.type_identity_index();
-        // Assert：派生索引没有被旁路写入（唯一写者是 add_type）
+        // Assert：表项与派生索引同笔生成（不存在「表项进了表、索引没跟上」的中间态）
         assert!(
-            index.is_empty(),
-            "direct types.insert must not populate the derived identity index"
+            env.types.get_by_identity(&identity).is_some(),
+            "entry must be keyed by the declared identity"
+        );
+        assert_eq!(
+            env.type_identity_index().get(&identity),
+            Some(&"Bypass".to_string()),
+            "derived identity index must be written on the same path as the entry"
         );
     }
 
@@ -1268,12 +1366,19 @@ mod tests {
         env.add_type("Second".to_string(), struct_poly("m", "T"));
         env.add_type(
             "Flat".to_string(),
-            PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                name: Nominal::flat("Flat").expect("flat identity must be valid"),
-                fields: Vec::new(),
-                methods: HashMap::new(),
-                interfaces: Vec::new(),
-            })),
+            PolyType::mono(MonoType::Struct(
+                crate::frontend::core::types::StructType::new(
+                    Nominal::flat("Flat").expect("flat identity must be valid"),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        Vec::new(),
+                        HashMap::new(),
+                        Vec::new(),
+                    )),
+                    Shape::Synthetic,
+                ),
+            )),
         );
         // Act
         let identity = Nominal::item("m", "T").expect("identity must be valid");
@@ -1330,12 +1435,19 @@ mod tests {
         let mut env = TypeEnvironment::default();
         env.add_type(
             "Local".to_string(),
-            PolyType::mono(MonoType::Struct(crate::frontend::core::types::StructType {
-                name: Nominal::flat("Local").expect("flat identity must be valid"),
-                fields: Vec::new(),
-                methods: HashMap::new(),
-                interfaces: Vec::new(),
-            })),
+            PolyType::mono(MonoType::Struct(
+                crate::frontend::core::types::StructType::new(
+                    Nominal::flat("Local").expect("flat identity must be valid"),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        Vec::new(),
+                        HashMap::new(),
+                        Vec::new(),
+                    )),
+                    Shape::Synthetic,
+                ),
+            )),
         );
         env.add_type("Temp".to_string(), struct_poly("a", "T"));
         env.add_type("Temp".to_string(), struct_poly("b", "T"));

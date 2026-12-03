@@ -149,18 +149,20 @@ fn test_tampered_payload_fingerprint_reports_e5002_and_skips_model() {
         diagnostic.message
     );
     assert!(
-        !result.record_models.contains_key("Box") && result.record_models.is_empty(),
+        result.record_models.is_empty(),
         "指纹不符的模型不得注册；实际键: {:?}",
         result.record_models.keys().collect::<Vec<_>>()
     );
 }
 
-// ── T16：导入模型的双键同源 ───────────────────────────────────────────
+// ── T16：导入模型的双写名 → 同一身份 ─────────────────────────────────
 
-/// T16：`register_type_payload` 后 `record_models` 同时有**本地名**与**定义名**
-/// 两键，且两键同源（同一模型 clone）；`TypeCheckResult.record_models` 含导入模型。
+/// T16（WBS 4.9.12 口径更新）：`record_models` 按**身份**键控后，本地名与定义名
+/// 两个写名通过正向映射指向**同一身份**，表里只留一条模型；旧断言「两键各存一份
+/// 同名 clone」钉的是名字键时代的设计（D64 要禁的「名字当身份」），已由 WBS 4.9.12
+/// 表键归一取代——本条按 D59 就地更新判据，不再要求两键各存一份。
 #[test]
-fn test_imported_record_model_has_local_and_definition_keys() {
+fn test_imported_record_model_single_identity_two_write_names() {
     // Arrange — 别名导入：本地名 B、定义名 Box
     let module = lib_module(LIB_BOX);
 
@@ -177,30 +179,38 @@ fn test_imported_record_model_has_local_and_definition_keys() {
         "别名导入正控必须零诊断；实际: {:?}",
         result.diagnostics
     );
-    let local = result
-        .record_models
+    let local_identity = result
+        .type_identity_by_local_key
         .get("B")
-        .expect("本地名 B 必须有导入模型");
-    let defined = result
-        .record_models
+        .expect("本地名 B 必须有身份条目")
+        .clone();
+    let defined_identity = result
+        .type_identity_by_local_key
         .get("Box")
-        .expect("定义名 Box 必须有同源模型（H4 双键）");
-    assert!(
-        local.from_payload && defined.from_payload,
-        "双键都必须标记 from_payload"
-    );
+        .expect("定义名 Box 必须有身份条目")
+        .clone();
     assert_eq!(
-        local.name, "Box",
+        local_identity, defined_identity,
+        "两个写名必须解析到同一身份（同源）"
+    );
+    let model = result
+        .record_models
+        .get(&local_identity)
+        .expect("导入模型必须按身份可查");
+    assert_eq!(
+        result.record_models.len(),
+        1,
+        "同一身份只允许一条模型（不再按名字存两份）；实际键: {:?}",
+        result.record_models.keys().collect::<Vec<_>>()
+    );
+    assert!(model.from_payload, "导入模型必须标记 from_payload");
+    assert_eq!(
+        model.name, "Box",
         "导入模型名保持导出方定义名（M08 反向锚）"
     );
-    assert_eq!(
-        local.canonical_text(),
-        defined.canonical_text(),
-        "两键必须同源（同一模型 clone，不得各存一份）"
-    );
-    assert_eq!(local.fields.len(), 3, "恢复的模型字段数必须与导出方一致");
+    assert_eq!(model.fields.len(), 3, "恢复的模型字段数必须与导出方一致");
     assert!(
-        local.is_witness(1),
+        model.is_witness(1),
         "w 必须是 witness 字段（量词随模型恢复）"
     );
 }

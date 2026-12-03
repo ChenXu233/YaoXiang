@@ -20,6 +20,7 @@ module
     Ret v3
     Load v6 <- string("non-positive")
     CreateVariant v5 <- Result::1 v6
+    Drop v6
     Ret v5
     Ret v5
   fn main() -> Void

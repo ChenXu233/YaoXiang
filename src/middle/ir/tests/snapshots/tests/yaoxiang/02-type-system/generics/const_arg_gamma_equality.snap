@@ -4,7 +4,7 @@ module
     slot[0] N : Int(64) @depth1
     locals_total=2
     values_total=1
-    value v0: TypeRef("?") @block0
+    value v0: Fn { params: [TypeRef("N")], return_type: Int(64) } @block0
     MakeClosure v0 <- __f_l0 env=[%0] (def=d0)
     Ret v0
   fn guarded(Int(64)) -> Int(64)
@@ -24,13 +24,14 @@ module
     Load v2 <- %0
     Load v3 <- int(42)
     Eq v1 <- v2, v3
-    JmpIfNot v1 -> instr(11)
+    JmpIfNot v1 -> instr(12)
     Load v5 <- int(42)
     Load v7 <- %0
     Call v6 <- string("f") [v7] (def=d1)
     CallDyn v4 <- v6 [v5]
+    Drop v6
     Move v0 <- v4
-    Jmp -> instr(13)
+    Jmp -> instr(14)
     Load v8 <- int(0)
     Move v0 <- v8
     Ret v0
@@ -51,13 +52,14 @@ module
     Load v2 <- int(42)
     Load v3 <- %0
     Eq v1 <- v2, v3
-    JmpIfNot v1 -> instr(11)
+    JmpIfNot v1 -> instr(12)
     Load v5 <- int(42)
     Load v7 <- %0
     Call v6 <- string("f") [v7] (def=d1)
     CallDyn v4 <- v6 [v5]
+    Drop v6
     Move v0 <- v4
-    Jmp -> instr(13)
+    Jmp -> instr(14)
     Load v8 <- int(0)
     Move v0 <- v8
     Ret v0
@@ -89,13 +91,14 @@ module
     Eq v1 <- v5, v6
     Jmp -> instr(11)
     Load v1 <- bool(false)
-    JmpIfNot v1 -> instr(18)
+    JmpIfNot v1 -> instr(19)
     Load v8 <- int(7)
     Load v10 <- %1
     Call v9 <- string("f") [v10] (def=d1)
     CallDyn v7 <- v9 [v8]
+    Drop v9
     Move v0 <- v7
-    Jmp -> instr(20)
+    Jmp -> instr(21)
     Load v11 <- int(0)
     Move v0 <- v11
     Ret v0

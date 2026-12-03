@@ -37,6 +37,15 @@ DIR_TO_STATUS = {v: k for k, v in STATUS_DIR_MAP.items()}
 REQUIRED_FIELDS = ['title', 'author', 'created', 'updated']
 TRACKING_FIELDS = ['issue', 'issues_impl', 'pr_impl']
 
+# impl_status 词表（D36：TRACKING.md 的「实现状态」列）。未登记的取值按原样显示并给 WARNING。
+IMPL_STATUS_LABELS = {
+    'complete': '已完成',
+    'partial': '部分完成',
+    'in-progress': '进行中',
+    'not-started': '未开始',
+    'none': '无实现计划',
+}
+
 # 2026-07-03 之后创建的 RFC 必须填写 issue 字段
 CUTOFF_DATE = date(2026, 7, 3)
 
@@ -178,6 +187,15 @@ def validate_rfc(frontmatter, filepath, dirname):
             msg = f"{filepath}: 缺少必填字段 '{field}'"
             errors.append(('WARNING', msg))
 
+    # impl_status 只允许词表内的取值（D36 的实现状态列来源）
+    impl_status = frontmatter.get('impl_status')
+    if impl_status and impl_status not in IMPL_STATUS_LABELS:
+        msg = (
+            f"{filepath}: 'impl_status' 取值 '{impl_status}' 不在词表内"
+            f"（{' / '.join(IMPL_STATUS_LABELS)}）"
+        )
+        errors.append(('WARNING', msg))
+
     # 检查创建日期以决定 issue 验证严格程度
     created_str = frontmatter.get('created', '')
     try:
@@ -261,6 +279,7 @@ def scan_rfcs(rfc_root=None):
                 'created': frontmatter.get('created', ''),
                 'updated': frontmatter.get('updated', ''),
                 'issue': frontmatter.get('issue', ''),
+                'impl_status': frontmatter.get('impl_status', ''),
                 'issues_impl': frontmatter.get('issues_impl', []),
                 'pr_impl': frontmatter.get('pr_impl', []),
                 'docs_impl': frontmatter.get('docs_impl', []),
@@ -272,6 +291,17 @@ def scan_rfcs(rfc_root=None):
 
 
 # ── 生成 TRACKING.md ────────────────────────────────────────────────────
+
+def render_impl_status(value):
+    """把 frontmatter 的 impl_status 渲染成表格单元格。
+
+    空值渲染为 `--`（未登记）；词表内的取值翻成中文；未知取值原样输出，
+    让拼写错误在表里可见（同时由 validate_rfc 给 WARNING）。
+    """
+    if not value:
+        return '--'
+    return IMPL_STATUS_LABELS.get(value, str(value))
+
 
 def generate_tracking_md(records):
     """从 RFC 记录列表生成 TRACKING.md 内容。
@@ -288,8 +318,8 @@ def generate_tracking_md(records):
     lines = []
     lines.append("# RFC 追踪表")
     lines.append("")
-    lines.append("| 编号 | 标题 | 状态 | 文件 | Issue | 实现 Issues | 实现 PRs | 文档 PRs |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| 编号 | 标题 | 状态 | 实现状态 | 文件 | Issue | 实现 Issues | 实现 PRs | 文档 PRs |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 
     for r in records:
         filename = r['filename']
@@ -297,16 +327,17 @@ def generate_tracking_md(records):
         state = r['state']
 
         issue = str(r['issue']) if r['issue'] else '--'
+        impl_status = render_impl_status(r.get('impl_status', ''))
 
         issues_impl = ', '.join(r['issues_impl']) if r['issues_impl'] else '--'
         pr_impl = ', '.join(r['pr_impl']) if r['pr_impl'] else '--'
         docs_impl = ', '.join(r['docs_impl']) if r['docs_impl'] else '--'
 
         relpath = r.get('relpath', filename)
-        lines.append(f"| {filename} | {title} | {state} | {relpath} | {issue} | {issues_impl} | {pr_impl} | {docs_impl} |")
+        lines.append(f"| {filename} | {title} | {state} | {impl_status} | {relpath} | {issue} | {issues_impl} | {pr_impl} | {docs_impl} |")
 
     lines.append("")
-    lines.append("> 此文件由 check-rfc-tracking.py 自动生成，请勿手动修改。")
+    lines.append("> 此文件由 check_tracking.py 自动生成，请勿手动修改。")
     lines.append("")
 
     return '\n'.join(lines)

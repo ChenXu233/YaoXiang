@@ -49,7 +49,7 @@
 
 更危险的是：这一类错误在"规范化快照"下**也可能测不出来**——如果快照工具把临时寄存器号 normalize 掉（这是常规做法），那么"第 3 个实参本该用第 5 个寄存器"这类错误在快照里是**完全相同**的。
 
-**缺陷类 3（已消除）：span 键控的跨层契约静默失效。** `ReleasePlan` 曾以 `Span` 为键（`layers/ownership.rs:31` 产出），经 `checker.rs:1440` 传递，最终由 `ir_gen` 的 `self.release_plan.get(&stmt.span)` 匹配并发射 `Instruction::Drop`；两侧 span 计算方式任何一处不一致 → **Drop 指令静默消失，无任何错误**。`overload_resolutions` 同属这一形态。**2026-10-13（RFC-039 D20 / WBS 4.5）**：两条契约均改为 `PlanId` **结构身份键**（消费唯一入口 `ReleasePlan::consume` / `OverloadResolutions::get`，读与记账同一次调用；差集非空即 E 级 `W1090`），本类缺陷归零——落地形态与判据见 [02](02-stage-contract.md) §2 修订注记。
+**缺陷类 3（已消除）：span 键控的跨层契约静默失效。** `ReleasePlan` 曾以 `Span` 为键（`layers/ownership.rs:31` 产出），经 `checker.rs:1440` 传递，最终由 `ir_gen` 的 `self.release_plan.get(&stmt.span)` 匹配并发射 `Instruction::Drop`；两侧 span 计算方式任何一处不一致 → **Drop 指令静默消失，无任何错误**。`overload_resolutions` 同属这一形态。**2026-10-13（RFC-039 D20 / WBS 4.5）**：两条契约均改为 `PlanId` **结构身份键**（消费唯一入口 `ReleasePlan::consume` / `OverloadResolutions::get`，读与记账同一次调用；差集非空即 E 级 `W1090`），本类缺陷归零——落地形态与判据见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」。
 
 > **`method_def_ordinals` 不是 span 键控**：它是 `HashMap<String, usize>`（`ir_gen.rs:224`，key 为无模块限定的 `"Type.method"`）——其风险性质不同（定义序/重名失配而非 span 失配），且 SSA 化不解决它（处置见 [04](04-ssa.md) 机制三）。因此 span 键控契约是 **2 个**（`ReleasePlan` / `overload_resolutions`）。### 现有测试资产
 
@@ -193,7 +193,7 @@ RFC-039 的重构契约是**分级等价（C1–C6）+ 专设的语义修正通�
 | --- | --- | --- | --- |
 | **A 静默失败** | 该报的错误被吞掉 | `Unproven` 空臂、求解器缺失静默、`unwrap_or_default` 降级 | 3.3 / 3.4.1（W1063）/ 3.4.2（W1081） |
 | **B 静默错配** | 键失配 / 平行表示二选一 / span 键控错位 | span 键静默丢 Drop、同义概念两份表示 | 3.4.5 / D20 / D57 |
-| **C 未定义行为与资源失控** | 崩溃、爆栈、未初始化槽位、字节码版本不符 | 病态泛型递归（编译期爆栈）、`.42` 两处硬编码丢弃（第三处为死字段误报） | 3.4.8 ①/② / D52 |
+| **C 未定义行为与资源失控** | 崩溃、爆栈、未初始化槽位、字节码版本不符、静默给错答案 | 病态泛型递归（编译期爆栈）、`.42` 两处硬编码丢弃（第三处为死字段误报）、裸名歧义随机派发给错值（3.8.2） | 3.4.8 ①/② / D52 |
 
 **指不到条款、或旧行为本已合规而现有行为要变 → D/E/F 三类仍必须先经用户裁决**（见仓库根 `AGENTS.md`「请求用户裁决时（强制）」）：
 
@@ -218,9 +218,9 @@ RFC-039 的重构契约是**分级等价（C1–C6）+ 专设的语义修正通�
 | 检查 | 触发 | 失败条件 |
 | --- | --- | --- |
 | `check-snapshot-drift.sh` | C1/C3/C5 类改动 | 快照文件有 diff 而提交信息未含 `snapshot-update` 标记 |
-| `check-ir-verifier.sh` | 全部 IR 改动 | `verify()` 对全语料返回非空 |
+| ~~`check-ir-verifier.sh`~~（2026-12-02 退役） | 全部 IR 改动 | 判据已由测试套的 `test_verify_loose_corpus_green` 承担（`cargo test --lib` 即执行）；脚本重复执行退役 |
 | `check-corpus-parity.py` | C2/C4/C5 类改动 | 语料差分非空 |
-| `check-stage-contract.py` | 全部 | `Program::stages()` 与 `Stage::ALL` 不匹配 |
+| ~~`check-stage-contract.py`~~（不建） | 全部 | 判据由 `src/driver/tests/stage.rs` 的 Rust 测试承担，不设独立脚本 |
 | `check-perf-regression.sh` | 触及编译管线或执行路径的改动（P4/P6/P7/P8） | 性能基线回归 >10% 且 PR 无说明 |
 
 ### 与各附属文档的绑定

@@ -118,11 +118,12 @@ impl<'a> ExpressionInferrer<'a> {
                 self.type_defs,
                 self.dep_env,
             ) {
-                return Err(failure.or_site(
-                    ErrorCodeDefinition::type_mismatch(&format!("{}", pty), &format!("{}", aty))
+                return Err(failure.or_site({
+                    let names = crate::frontend::core::types::mono::render_type_names(&[pty, aty]);
+                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
                         .at(span)
-                        .build(),
-                ));
+                        .build()
+                }));
             }
         }
         Ok(self.resolve_identity(MonoType::Generic {
@@ -170,7 +171,7 @@ impl<'a> ExpressionInferrer<'a> {
                 base_expr.as_ref()
             };
             if let crate::ast::Expr::Var(type_name, _) = inner {
-                if self.sum_types.contains_key(type_name) {
+                if self.has_sum_type(type_name) {
                     let concrete = match base_expr.as_ref() {
                         crate::ast::Expr::Var(_, _) => Vec::new(),
                         _ => {
@@ -424,8 +425,8 @@ impl<'a> ExpressionInferrer<'a> {
                                         args: vec![],
                                     });
                                 }
-                                if self.generic_type_defs.contains_key(n)
-                                    || self.type_defs.contains_key(n)
+                                if self.generic_def_by_written(n).is_some()
+                                    || self.type_defs.contains_written(n)
                                 {
                                     return Some(MonoType::TypeRef(n_nominal));
                                 }
@@ -1071,7 +1072,7 @@ impl<'a> ExpressionInferrer<'a> {
         } = func
         {
             if let crate::ast::Expr::Var(inner_name, _) = &**inner_func {
-                if self.generic_type_defs.contains_key(inner_name) {
+                if self.generic_def_by_written(inner_name).is_some() {
                     if let MonoType::Struct(st) = &func_ty {
                         // 空构造 X(参数)()：字段取默认值/零值（RFC §9.3 模式），合法
                         if arg_types.is_empty() && named_args.is_empty() {
@@ -1081,7 +1082,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // 超参/争槽全部交共享判据（与普通构造同一入口），逐字段类型
                         // 检查同源（`check_ctor_field_type`，Vec 字面量豁免只留一处）。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.fields
+                            st.instantiated_fields()
                                 .iter()
                                 .filter(|field| {
                                     !crate::frontend::core::types::mono::quantity_is_witness(
@@ -1138,7 +1139,7 @@ impl<'a> ExpressionInferrer<'a> {
         //   - 完全匹配不上 → 构造参数（自动生成的构造函数）：位置式按字段顺序填，
         //     类型参数从元素类型自动解包；const 位无法自动解包时报错。
         if let crate::ast::Expr::Var(ref fn_name, _) = *func {
-            if let Some(generic_def) = self.generic_type_defs.get(fn_name).cloned() {
+            if let Some(generic_def) = self.generic_def_by_written(fn_name).cloned() {
                 // 构造/实例化用的记录体取自**声明模板**而不是 func_ty：泛型类型
                 // 构造器名在值位置的类型已是类型级函数 (T: Type) -> Type（见 Var 臂
                 // 的 type_ctor_value_type），记录体只有声明模板一处。
@@ -1299,8 +1300,12 @@ impl<'a> ExpressionInferrer<'a> {
                     // #287：arity = 构造参数数（有默认值字段可省略），
                     // 类型参数从字段值类型推断。
                     {
-                        let total = struct_body.fields.len();
-                        let required = struct_body.fields.iter().filter(|f| !f.has_default).count();
+                        let total = struct_body.instantiated_fields().len();
+                        let required = struct_body
+                            .instantiated_fields()
+                            .iter()
+                            .filter(|f| !f.has_default)
+                            .count();
                         let provided = arg_types.len();
                         if provided < required || provided > total {
                             return Err(ErrorCodeDefinition::argument_count_mismatch(
@@ -1319,7 +1324,8 @@ impl<'a> ExpressionInferrer<'a> {
                         // 头部位置匹配（WBS 3.5.1）：声明体里的 `F(A)`，F 是构造器
                         // 参数名——F 只能绑定实参**类型的头部构造器**（`[1,2]` 的
                         // `Vec`、`Box(1)` 的 `Box`），不参与普通变量位匹配。
-                        for (i, field_info) in struct_body.fields.iter().enumerate() {
+                        for (i, field_info) in struct_body.instantiated_fields().iter().enumerate()
+                        {
                             let field_ty = &field_info.ty;
                             if i >= provided {
                                 break;
@@ -1334,7 +1340,8 @@ impl<'a> ExpressionInferrer<'a> {
                                 &mut param_vars,
                             );
                         }
-                        for (i, field_info) in struct_body.fields.iter().enumerate() {
+                        for (i, field_info) in struct_body.instantiated_fields().iter().enumerate()
+                        {
                             let field_ty = &field_info.ty;
                             if i >= provided {
                                 break;
@@ -1361,14 +1368,15 @@ impl<'a> ExpressionInferrer<'a> {
                                 self.type_defs,
                                 self.dep_env,
                             ) {
-                                return Err(failure.or_site(
-                                    ErrorCodeDefinition::type_mismatch(
-                                        &format!("{}", subst),
-                                        &format!("{}", arg_ty),
-                                    )
-                                    .at(span)
-                                    .build(),
-                                ));
+                                return Err(failure.or_site({
+                                    let names =
+                                        crate::frontend::core::types::mono::render_type_names(&[
+                                            &subst, arg_ty,
+                                        ]);
+                                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                        .at(span)
+                                        .build()
+                                }));
                             }
                         }
                         let type_args: Vec<MonoType> = generic_def
@@ -1456,7 +1464,7 @@ impl<'a> ExpressionInferrer<'a> {
         // 不适用字段计数（RFC-011），在 match 前拦下。
         if let crate::ast::Expr::Var(ref fn_name, _) = *func {
             // 豁免：泛型类型构造器（List(1,2,3) 值构造是 RFC-011 语义，非字段计数）。
-            if !self.generic_type_defs.contains_key(fn_name) {
+            if self.generic_def_by_written(fn_name).is_none() {
                 let provided = arg_types.len();
                 // #387：native arity 从整族豁免收紧为按签名 `?`/`...` 解析的
                 // [min, max] 区间。表区间与签名参数数矛盾视为用户同名遮蔽，
@@ -1479,16 +1487,21 @@ impl<'a> ExpressionInferrer<'a> {
                         // 形态），它们没有记录模型——保留旧的 arity 宽容，不把
                         // 「命名空间值被调用」误判成记录构造的字段类型错。
                         let is_declared_record = matches!(
-                            self.type_defs.get(st.name.bare()).map(|poly| &poly.body),
+                            self.type_defs
+                                .get(st.identity.bare())
+                                .map(|poly| &poly.body),
                             Some(MonoType::Struct(_))
                         );
                         if !is_declared_record {
-                            let total = st.fields.len();
-                            let required =
-                                st.fields.iter().filter(|field| !field.has_default).count();
+                            let total = st.instantiated_fields().len();
+                            let required = st
+                                .instantiated_fields()
+                                .iter()
+                                .filter(|field| !field.has_default)
+                                .count();
                             if named_args.is_empty() && (provided < required || provided > total) {
                                 return Err(ErrorCodeDefinition::argument_count_mismatch(
-                                    st.name.bare(),
+                                    st.identity.bare(),
                                     total,
                                     provided,
                                 )
@@ -1512,7 +1525,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // bespoke 计数退场）。逐字段类型检查是 D59 C 类修复：此前
                         // Point("a", 2) 编译期通过、运行期才静默给错答案。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.fields
+                            st.instantiated_fields()
                                 .iter()
                                 .filter(|field| {
                                     !crate::frontend::core::types::mono::quantity_is_witness(
@@ -1526,7 +1539,7 @@ impl<'a> ExpressionInferrer<'a> {
                         let optional: Vec<bool> =
                             data_fields.iter().map(|field| field.has_default).collect();
                         let positions = Self::bind_record_ctor_args(
-                            st.name.bare(),
+                            st.identity.bare(),
                             &param_names,
                             &optional,
                             args,
@@ -1849,16 +1862,16 @@ impl<'a> ExpressionInferrer<'a> {
                         let is_iface_param = matches!(
                             &resolved_param,
                             MonoType::TypeRef(n)
-                                if self.generic_type_defs.contains_key(n.bare())
+                                if self.generic_type_defs.contains_key(n)
                         );
                         // TypeRef: 先 solver.resolve 解析内置类型（Int/Float 等），
                         // 再 type_defs 解析用户自定义类型；都不匹配则跳过
                         if let MonoType::TypeRef(name) = &resolved_param {
                             if !is_iface_param {
                                 match self.type_def(name).map(|p| &p.body) {
-                                    Some(def_ty) => {
-                                        resolved_param = self.solver.resolve_type(def_ty)
-                                    }
+                                    // 定义体直接取用（S5）：字段由 `instantiated_fields()` 现算，
+                                    // 不再把定义体送进字段重写入口。
+                                    Some(def_ty) => resolved_param = def_ty.clone(),
                                     // 平路径未知名（类型参数/幻名）沿用旧口径：跳过结构比较。
                                     None if name.module().is_empty() => continue,
                                     // **已声明类型**（身份非空）但本单元没有定义体：
@@ -1881,25 +1894,27 @@ impl<'a> ExpressionInferrer<'a> {
                             if is_iface_param {
                                 if let MonoType::Struct(s) = self.solver.resolve_type(&actual_arg) {
                                     if let MonoType::TypeRef(iface) = &resolved_param {
-                                        return Err(
+                                        return Err({
+                                            let names = crate::frontend::core::types::mono::render_nominal_names(&[&s.identity, iface]);
                                             ErrorCodeDefinition::type_does_not_implement_interface(
-                                                s.name.bare(),
-                                                iface.bare(),
+                                                &names[0], &names[1],
                                             )
                                             .at(span)
-                                            .build(),
-                                        );
+                                            .build()
+                                        });
                                     }
                                 }
                             }
-                            return Err(failure.or_site(
-                                ErrorCodeDefinition::type_mismatch(
-                                    &format!("{}", resolved_param),
-                                    &format!("{}", arg_ty),
-                                )
-                                .at(span)
-                                .build(),
-                            ));
+                            return Err(failure.or_site({
+                                let names =
+                                    crate::frontend::core::types::mono::render_type_names(&[
+                                        &resolved_param,
+                                        arg_ty,
+                                    ]);
+                                ErrorCodeDefinition::type_mismatch(&names[0], &names[1])
+                                    .at(span)
+                                    .build()
+                            }));
                         }
                         if is_iface_param {
                             // 具体值进入存在类型形参位 → 检查实现并记录包装点

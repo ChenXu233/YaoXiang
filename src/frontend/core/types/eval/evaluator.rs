@@ -5,6 +5,7 @@
 //! - ConstExpr 求值（编译期常量表达式）
 //! - β-归约（类型级函数应用）
 
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use std::collections::{HashMap, HashSet};
 
 use super::dependent_types::DependentTypeEnv;
@@ -13,7 +14,6 @@ use super::TypeLevelResult;
 use crate::frontend::core::sema::proof::budget::BudgetTracker;
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::Nominal;
-use crate::frontend::core::types::mono::PolyType;
 use crate::frontend::core::types::{ConstValue, MonoType};
 
 /// 类型求值错误
@@ -61,7 +61,7 @@ pub struct Evaluator<'a> {
     /// 这一件事（此前唯一的 env 用法就是 `env.types.get`），收窄后归约层不再
     /// 依赖 sema 的环境类型，判定点可以直接把体检查器手里那张已注入的同一张表
     /// 传进来（6.9.3d / RFC-027 §12）。
-    types: &'a HashMap<String, PolyType>,
+    types: &'a TypeTable,
 
     /// 求解预算追踪器
     budget: &'a BudgetTracker,
@@ -78,7 +78,7 @@ pub struct Evaluator<'a> {
 impl<'a> Evaluator<'a> {
     /// 创建新的求值器
     pub fn new(
-        types: &'a HashMap<String, PolyType>,
+        types: &'a TypeTable,
         budget: &'a BudgetTracker,
         dep_env: &'a DependentTypeEnv,
     ) -> Self {
@@ -99,7 +99,7 @@ impl<'a> Evaluator<'a> {
 
     /// 创建带配置的求值器
     pub fn with_config(
-        types: &'a HashMap<String, PolyType>,
+        types: &'a TypeTable,
         budget: &'a BudgetTracker,
         config: EvalConfig,
         dep_env: &'a DependentTypeEnv,

@@ -58,8 +58,8 @@ module
     Load v13 <- %2
     Call v12 <- string("std.net.url_encode") [v13] (def=d0)
     Drop v13
-    Drop v12
     Call %3 <- string("std.net.url_decode") [v12] (def=d2)
+    Drop v12
     Drop %2
     Load v16 <- %3
     Load v17 <- %2

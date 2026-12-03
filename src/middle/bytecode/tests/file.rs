@@ -15,6 +15,7 @@
 
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::middle::bytecode::file::{
     mono_type_id, type_id_to_monotype, BytecodeFile, BytecodeInstruction, CodeSection,
     DebugSection, FileHeader, FunctionCode,
@@ -24,6 +25,7 @@ use crate::middle::bytecode::GlobalInfo;
 use crate::util::span::{DebugSpan, Position, SourceMap, Span};
 use std::collections::HashMap;
 use std::io;
+use std::sync::Arc;
 
 // ── 辅助函数（规则 5.3：集中在文件顶部）──────────────
 
@@ -509,12 +511,17 @@ fn test_folded_type_codes_are_distinct_and_lossy() {
     let folds: &[(&str, MonoType, u32)] = &[
         (
             "Struct",
-            MonoType::Struct(crate::frontend::core::sema::StructType {
-                name: Nominal::flat("P").expect("测试类型名必须是裸名且非空"),
-                fields: Vec::new(),
-                methods: std::collections::HashMap::new(),
-                interfaces: Vec::new(),
-            }),
+            MonoType::Struct(crate::frontend::core::sema::StructType::new(
+                Nominal::flat("P").expect("测试类型名必须是裸名且非空"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    Vec::new(),
+                    std::collections::HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Synthetic,
+            )),
             20,
         ),
         (

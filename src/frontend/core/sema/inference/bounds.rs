@@ -47,19 +47,6 @@ impl BoundsChecker {
         }
     }
 
-    /// 设置 trait 表
-    pub fn set_trait_table(
-        &mut self,
-        table: TraitTable,
-    ) {
-        self.trait_table = table;
-    }
-
-    /// 获取 trait 表引用
-    pub fn trait_table(&self) -> &TraitTable {
-        &self.trait_table
-    }
-
     /// 检查特质边界
     pub fn check_trait_bounds(
         &self,
@@ -163,20 +150,21 @@ impl BoundsChecker {
         }
 
         let type_name = match ty {
-            MonoType::Struct(s) => Some(s.name.clone()),
+            MonoType::Struct(s) => Some(s.identity.clone()),
             MonoType::TypeRef(name) => Some(name.clone()),
             _ => None,
         };
 
-        let type_fn_fields: Vec<(String, &MonoType)> = match ty {
-            MonoType::Struct(s) => s
-                .fields
-                .iter()
-                .filter(|field| matches!(field.ty, MonoType::Fn { .. }))
-                .map(|field| (field.name.clone(), &field.ty))
-                .collect(),
+        // 字段表按 args 现算 ⇒ 先落地 owned Vec，再在其上取引用（否则借用临时值）。
+        let ty_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> = match ty {
+            MonoType::Struct(s) => s.instantiated_fields(),
             _ => Vec::new(),
         };
+        let type_fn_fields: Vec<(String, &MonoType)> = ty_fields
+            .iter()
+            .filter(|field| matches!(field.ty, MonoType::Fn { .. }))
+            .map(|field| (field.name.clone(), &field.ty))
+            .collect();
 
         // 查找方法绑定：按身份表的**归属段**筛——`DefPath.owner` 就是方法所属
         // 类型的裸名，字符串前缀拼接不再需要（WBS 4.9.10 D-1）
@@ -194,10 +182,10 @@ impl BoundsChecker {
         let mut missing_fields = Vec::new();
         let mut mismatched_fields = Vec::new();
 
-        for (field_name, constraint_fn) in constraint_fields {
-            let type_fn = type_fn_fields.iter().find(|(name, _)| name == &field_name);
+        for (field_name, constraint_fn) in &constraint_fields {
+            let type_fn = type_fn_fields.iter().find(|(name, _)| name == field_name);
             let method_fn = if type_fn.is_none() {
-                method_bindings.iter().find(|(name, _)| name == &field_name)
+                method_bindings.iter().find(|(name, _)| name == field_name)
             } else {
                 None
             };

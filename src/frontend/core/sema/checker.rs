@@ -2,6 +2,7 @@
 //!
 //! 包含 TypeChecker 的完整实现
 
+use crate::frontend::core::types::eval::written_table::TypeTable;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{classify_generic_params, Expr, GenericParamKind, Module, TypeBodyItem};
@@ -19,8 +20,10 @@ use crate::frontend::core::types::const_data::{
 };
 use crate::frontend::core::types::eval::const_eval::{convert_expr_to_const_expr, ConstFunction};
 use crate::frontend::core::types::eval::dependent_types::{DependentTypeEnv, SortSpace};
+use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
 use crate::frontend::core::types::{MonoType, PolyType, TraitTable};
 use crate::std::StdModule;
+use std::sync::Arc;
 
 use super::environment::ImplementationProof;
 use super::environment::TypeEnvironment;
@@ -85,7 +88,7 @@ pub struct TypeChecker {
     /// MonoType 转换会丢弃 Expr/Binding 项，故单独留存）。
     type_definition_bodies: HashMap<String, Vec<crate::ast::TypeBodyItem>>,
     /// RFC-011a: 类型体中的接口实例化待决记录（阶段 2 延迟完整性检查）。
-    pending_interface_instantiations: Vec<PendingInterfaceInstantiation>,
+    pending_interface_instantiations: Vec<interface::PendingInterfaceInstantiation>,
     /// RFC-011a §3: 已声明方法签名 (类型名, 方法名) -> 签名。
     /// 同签名重复声明 = 覆盖 → E1100；不同签名 = 重载 → 放行。
     declared_methods: HashMap<(String, String), MonoType>,
@@ -150,87 +153,6 @@ pub struct CallSiteSlots {
     pub const_params: Vec<String>,
 }
 
-/// B.2b 的 kind oracle：记录模型模板面用环境事实定种，调用面用 AST 定种。
-///
-/// proof family = 谓词应用 / 谓词定义 / Proof 空间类型族；data family = 已声明
-/// 类型 / 泛型类型定义 / Data 空间类型族。未解析的名字保持 Unknown，由调用点
-/// 的 E2031 或 kind 检查决定，不在这里猜。
-#[derive(Clone, Copy)]
-pub(super) enum RecordKindOracle<'a> {
-    Environment {
-        types: &'a HashMap<String, PolyType>,
-        generic_type_defs: &'a HashMap<String, super::environment::GenericTypeDef>,
-        predicate_defs: &'a HashMap<String, super::predicate_resolver::PredicateDef>,
-        namespace_predicates: &'a HashSet<String>,
-        dep_env: &'a DependentTypeEnv,
-    },
-}
-
-impl<'a> RecordKindOracle<'a> {
-    /// 定种一个族实参名；未解析的名字为 Unknown。
-    fn space_of(
-        &self,
-        name: &str,
-    ) -> RecordParamSpace {
-        let (types, generic_type_defs, predicate_defs, predicates, dep_env) = match self {
-            Self::Environment {
-                types,
-                generic_type_defs,
-                predicate_defs,
-                namespace_predicates,
-                dep_env,
-            } => (
-                *types,
-                *generic_type_defs,
-                *predicate_defs,
-                *namespace_predicates,
-                Some(*dep_env),
-            ),
-        };
-        if predicates.contains(name)
-            || predicate_defs.contains_key(name)
-            || dep_env
-                .and_then(|env| env.type_family_space(name))
-                .is_some_and(|space| space == SortSpace::Proof)
-        {
-            return RecordParamSpace::Proof;
-        }
-        if types.contains_key(name)
-            || generic_type_defs.contains_key(name)
-            || MonoType::from_builtin_name(name).is_some()
-            || dep_env
-                .and_then(|env| env.type_family_space(name))
-                .is_some_and(|space| space == SortSpace::Data)
-        {
-            return RecordParamSpace::Data;
-        }
-        RecordParamSpace::Unknown
-    }
-
-    /// proof family 模板位是否绑定了 data family（kind 不符）；命中返回该实参名。
-    ///
-    /// `actuals` 与 `model.type_params` 逐位对齐；`None` 表示该位实参不是可解析
-    /// 的类型族名（字面量 / 复合表达式），不做 kind 判定。
-    fn family_kind_error(
-        &self,
-        model: &RecordModel,
-        actuals: &[Option<String>],
-    ) -> Option<String> {
-        for (index, param) in model.type_params.iter().enumerate() {
-            if !matches!(param.kind, RecordTypeParamKind::Family { .. }) {
-                continue;
-            }
-            let Some(actual) = actuals.get(index).and_then(Option::as_deref) else {
-                continue;
-            };
-            if self.space_of(actual) == RecordParamSpace::Data {
-                return Some(actual.to_string());
-            }
-        }
-        None
-    }
-}
-
 /// 类型族 kind 不符统一走 E1002（D1）：两槽填**类型形态**而不是成品散文，
 /// 用户可见句子全部由 locales 渲染（发射点不硬编任一语言的文案）。
 fn record_family_kind_error(found: &str) -> DiagnosticBuilder {
@@ -247,6 +169,53 @@ fn record_uninstantiated_obligation(
     constraint: &str,
 ) -> DiagnosticBuilder {
     ErrorCodeDefinition::refined_unproven(record, field, constraint)
+}
+
+/// StatementChecker 构造差集参数（WBS 5.4.1：两处构造点的注入清单合一）。
+///
+/// 两处构造点（`init_body_checker` 主构造点、`body_checker_mut` 懒构造点）
+/// 经 [`TypeChecker::build_statement_checker`] 走同一构造；共同注入面（8 张
+/// 表，实参表达式逐字同源）在构造点内部一次登记，本结构承载两份清单的
+/// **差集**——主构造点传实值，懒构造点传 `None`/`false`（= 改前懒构造点
+/// 不注入、字段停在 `new()` 缺省的现状，含其已知缺陷行为；缺陷证据与修复
+/// 路径见 `body_checker_mut` 懒构造分支的注释）。与既有 `SpawnCollectCtx`/
+/// `TokenCollectCtx` 参数对象同型，但承载的是**拥有权**构造实参而非遍历期
+/// 借用上下文；字段与 [`inference::StatementChecker`] 的 `set_*` 一一对应
+/// （除 `collect_all` 对应 `set_collect_all_errors` 的条件调用）。
+struct StatementCheckerBuildCtx {
+    /// 收集模式（LSP 全量诊断）；懒构造点恒 `false`——现状即不注入
+    collect_all: bool,
+    /// RFC-014：vendor 根目录（缺依赖包 E5001 追加 install 提示）
+    vendor_root: Option<std::path::PathBuf>,
+    /// 泛型类型定义模板表（内建容器 Vec/Array、运算接口与 Try 由
+    /// `TypeChecker::new` 登记；用户项由 pass1 登记）
+    generic_type_defs: Option<HashMap<Nominal, super::environment::GenericTypeDef>>,
+    /// 方法绑定表（方法身份 → MonoType，D-1/D-2）
+    method_bindings: Option<HashMap<crate::frontend::core::types::identity::DefPath, MonoType>>,
+    /// 方法重载候选表（RFC-011a §3；#452：候选组连声明期形参名一起注入）
+    method_overloads: Option<
+        HashMap<
+            crate::frontend::core::types::identity::DefPath,
+            super::environment::MethodOverloadCandidates,
+        >,
+    >,
+    /// 接口实现登记表（RFC-011b；`finalize_interface_instantiations` 落用户项）
+    interface_impl_registry: Option<HashMap<String, Vec<super::environment::InterfaceImplEntry>>>,
+    /// 和类型登记表（RFC-010）
+    sum_types: Option<HashMap<Nominal, Vec<super::environment::SumVariantDef>>>,
+    /// 类型定义表（TypeRef → Struct 解析；判等 δ 展开表同源——6.9.3d）
+    type_defs: Option<TypeTable>,
+    /// 类型身份派生索引（身份 → 本地键）
+    type_identity_index: Option<HashMap<Nominal, String>>,
+    /// 证明函数基类型表（RFC-027 Phase 2.5；主构造点从 `env.vars` 派生）
+    proof_fn_bases: Option<HashMap<String, MonoType>>,
+    /// 谓词排除判据单一事实源（类型级命名空间谓词名，3.20.8/3.20.9——#522）
+    predicate_names: Option<HashSet<String>>,
+    /// 类型命名空间（`env.types` 键集，SPEC §7.1）
+    type_names: Option<HashSet<String>>,
+    /// W1003 模块级导入名监视集（`set_import_watch` 是 extend 语义；
+    /// 本注入点无既有消费次序可观察——变量登记族不经监视集读）
+    import_watch: Option<HashMap<String, String>>,
 }
 
 /// 取顶层语句的函数**名与签名**（值/HOF 绑定也算函数）。
@@ -306,14 +275,6 @@ impl TypeChecker {
         };
         Some((name.clone(), sig))
     }
-}
-
-/// RFC-011a: 类型体应用项 `Animal(Dog)` 的待决接口实例化。
-struct PendingInterfaceInstantiation {
-    impl_type: String,
-    interface_name: String,
-    args: Vec<crate::ast::Type>,
-    span: crate::util::span::Span,
 }
 
 impl TypeChecker {
@@ -693,10 +654,7 @@ impl TypeChecker {
                             .unwrap_or_default();
                         let generic_params = crate::ast::classify_generic_params(
                             &params,
-                            &|n| {
-                                self.env.has_trait(n)
-                                    || super::operator_interfaces::spec(n).is_some()
-                            },
+                            &|n| super::probe::is_trait_bound_name(n, |x| self.env.has_trait(x)),
                             &super::probe::SemanticProbe,
                         );
                         // Const 候选过 RFC-011 §4.1 两步判定的第二步（精筛）：
@@ -750,58 +708,103 @@ impl TypeChecker {
         self.flush_pending_body_bindings();
     }
 
-    /// 构建并安装函数体检查器（check_module_impl 与 #397 导出面收割共用）。
+    /// StatementChecker 唯一构造点（WBS 5.4.1）：两处构造点共用的注入清单。
     ///
-    /// 除检查器本体的各张表注入外，同步三样东西：
-    /// ① `env.vars`（native 短名标注为「导入」，避免 E2010 误报）；
-    /// ② T3 顶层值绑定占位（前向引用名字可见，pass3/收割执行到时覆盖）；
-    /// ③ W1003 模块级导入名监视集。
-    fn init_body_checker(
+    /// 共同注入面（改前两构造点逐字重复的 8 张表）在此一次登记；差集注入面
+    /// 由 [`StatementCheckerBuildCtx`] 显式承载——主构造点传实值，懒构造点传
+    /// `None`/`false`（= 改前懒构造点不注入、字段停在 `new()` 缺省的现状）。
+    /// 除 `set_import_watch`（extend 语义）外各 setter 均为字段赋值，注入
+    /// 次序不构成观察面。
+    fn build_statement_checker(
         &mut self,
-        collect_all: bool,
-    ) {
-        let trait_table = self.env.trait_table.clone();
+        ctx: StatementCheckerBuildCtx,
+    ) -> inference::StatementChecker {
         // 6.9.4 P6（**唯一行为翻转点**）：生产 Γ 从 None 变 Some——分支守卫与裸
-        // `assert` 的常量等式事实自此进入 q=0 槽的证据判定（此前单测可达、用户不可达）。
+        // `assert` 的常量等式事实自此进入 q=0 槽的证据判定（此前单测可达、
+        // 用户不可达）。两构造点同源（改前 init_body_checker 与 body_checker_mut
+        // 的构造实参逐字相同）。
+        let trait_table = self.env.trait_table.clone();
         let mut body_checker = inference::StatementChecker::new(
             self.env.solver(),
             Some(crate::frontend::core::sema::proof::assumptions::FlowSensitiveGamma::new()),
             self.dependent_type_env.clone(),
             trait_table,
         );
-        // 设置 native 函数签名表
-        body_checker.set_native_signatures(self.env.native_signatures.clone());
-        // #387：native arity 区间表随签名表同源传递
-        body_checker.set_native_arities(self.env.native_arity.clone());
-        // #454：native 形参名随签名表同源传递（命名实参按名绑定的唯一来源）
-        body_checker.set_native_param_names(self.env.native_param_names.clone());
-        // E1113（6.9.2-B）：调用点形参名表随签名面同源注入（见字段文档）
-        body_checker.set_declared_call_site_params(self.declared_call_site_params.clone());
-        // 设置模块注册表，支持函数体/块作用域 use
-        body_checker.set_module_registry(self.env.module_registry.clone());
-        // #396：模块别名集合——模块成员缺失报 E1043 而非 E1042
-        body_checker.set_module_aliases(self.env.module_aliases.clone());
-        // RFC-014：vendor 根注入——缺依赖包的 E5001 追加 install 提示
-        if let Some(vendor_root) = self.vendor_root.clone() {
-            body_checker.set_vendor_root(vendor_root);
-        }
-        // 设置泛型类型定义模板表
-        body_checker.set_generic_type_defs(self.env.generic_type_defs.clone());
+        // —— 共同注入面 ——
         // 方法身份的解析表（D-5）：表达式推断器的唯一身份入口
         body_checker.set_import_face(self.env.import_face.clone());
-        // 设置方法绑定表与方法重载候选表（键都是方法身份，D-1/D-2）
-        body_checker.set_method_bindings(self.env.method_bindings.clone());
-        // #452：候选组连声明期形参名一起注入——漏一处会让决议段静默退回「不按名匹配」
-        body_checker.set_method_overloads(self.env.method_overloads.clone());
-        // RFC-011b: 接口实现登记表（finalize_interface_instantiations 已落表）
-        body_checker.set_interface_impl_registry(self.env.interface_impl_registry.clone());
-        body_checker.set_sum_types(self.env.sum_types.clone());
-        // 设置类型定义表（用于 TypeRef → Struct 解析）
-        // 与 `env.types` **同型**（6.9.3d）：判等判定点的 δ 展开表直接复用这张注入表，
-        // 不再在此剥成 `MonoType` 体——那样判等还得另造一张同内容表。
-        let type_defs: HashMap<String, PolyType> = self.env.types.clone();
-        body_checker.set_type_defs(type_defs);
-        body_checker.set_type_identity_index(self.env.type_identity_index().clone());
+        // native 函数签名表；#577 裸名歧义短名表（Var 臂 E1116 判据）；
+        // #387 arity 区间表；#454 形参名表（命名实参按名绑定的唯一来源）——
+        // 四表随 `add_native_function_types` 同源灌装，随签名面同源传递
+        body_checker.set_native_signatures(self.env.native_signatures.clone());
+        body_checker.set_ambiguous_std_short_names(self.env.ambiguous_std_short_names.clone());
+        body_checker.set_native_arities(self.env.native_arity.clone());
+        body_checker.set_native_param_names(self.env.native_param_names.clone());
+        // E1113（6.9.2-B）：调用点形参名表随签名面同源注入
+        body_checker.set_declared_call_site_params(self.declared_call_site_params.clone());
+        // 模块注册表（函数体/块作用域 use）；#396 模块别名集合——
+        // 模块成员缺失报 E1043 而非 E1042
+        body_checker.set_module_registry(self.env.module_registry.clone());
+        body_checker.set_module_aliases(self.env.module_aliases.clone());
+        // —— 差集注入面（显式参数；None = 不注入，字段停在 `new()` 缺省）——
+        if let Some(vendor_root) = ctx.vendor_root {
+            // RFC-014：vendor 根注入——缺依赖包的 E5001 追加 install 提示
+            body_checker.set_vendor_root(vendor_root);
+        }
+        if let Some(defs) = ctx.generic_type_defs {
+            body_checker.set_generic_type_defs(defs);
+        }
+        if let Some(bindings) = ctx.method_bindings {
+            // 方法绑定表与方法重载候选表（键都是方法身份，D-1/D-2）
+            body_checker.set_method_bindings(bindings);
+        }
+        if let Some(overloads) = ctx.method_overloads {
+            body_checker.set_method_overloads(overloads);
+        }
+        if let Some(registry) = ctx.interface_impl_registry {
+            // RFC-011b: 接口实现登记表（finalize_interface_instantiations 已落表）
+            body_checker.set_interface_impl_registry(registry);
+        }
+        if let Some(sum_types) = ctx.sum_types {
+            body_checker.set_sum_types(sum_types);
+        }
+        if let Some(type_defs) = ctx.type_defs {
+            body_checker.set_type_defs(type_defs);
+        }
+        if let Some(index) = ctx.type_identity_index {
+            body_checker.set_type_identity_index(index);
+        }
+        if let Some(bases) = ctx.proof_fn_bases {
+            body_checker.set_proof_fn_bases(bases);
+        }
+        if let Some(names) = ctx.predicate_names {
+            body_checker.set_predicate_names(names);
+        }
+        if let Some(names) = ctx.type_names {
+            body_checker.set_type_names(names);
+        }
+        if let Some(watch) = ctx.import_watch {
+            // #321 W1003：模块级导入名监视集（函数体级 use 由
+            // process_use_stmt 自行登记）；extend 语义
+            body_checker.set_import_watch(watch);
+        }
+        if ctx.collect_all {
+            body_checker.set_collect_all_errors(true);
+        }
+        body_checker
+    }
+
+    /// 构建并安装函数体检查器（check_module_impl 与 #397 导出面收割共用）。
+    ///
+    /// 检查器本体经 [`Self::build_statement_checker`] 单点构造（差集 13 表
+    /// 全量传实值）；本函数在其上同步两样东西：
+    /// ① `env.vars`（native 短名标注为「导入」，避免 E2010 误报）；
+    /// ② T3 顶层值绑定占位（前向引用名字可见，pass3/收割执行到时覆盖）。
+    /// （W1003 模块级导入名监视集随构造差集注入面传入。）
+    fn init_body_checker(
+        &mut self,
+        collect_all: bool,
+    ) {
         // 双表分工（3.20.8 收单点，3.20.9 起来源换声明级——#522）：
         //
         // 1. `proof_fn_bases`——证明函数基类型表（RFC-027 Phase 2.5）：
@@ -836,9 +839,7 @@ impl TypeChecker {
                 None
             })
             .collect();
-        body_checker.set_proof_fn_bases(proof_fn_bases);
         let predicate_names: HashSet<String> = self.type_level_namespace.predicates.clone();
-        body_checker.set_predicate_names(predicate_names);
         // SPEC §7.1：「被引用按命名空间解析」——类型命名空间与谓词集同一注入点，
         // 供唯一分类器回答「名字是类型还是编译期值参数」。注入面是 `env.types`
         // （本单元可见的**已声明类型**：用户声明类型 + use 导入的类型导出）；内置标量名
@@ -846,12 +847,25 @@ impl TypeChecker {
         // 故不在注入面内——**本表不含内置名**是事实，不是遗漏（SPEC §7.1 第 2 条的
         // 字面口径；放宽的代价与未裁决点见 `const_param::used_as_const_in_annotation`）。
         // 同一集合就是 checker 三面 `is_declared_type_name` 的回答——四处同源。
-        let type_names: HashSet<String> = self.env.types.keys().cloned().collect();
-        body_checker.set_type_names(type_names);
-        // 如果启用收集模式，设置收集所有错误
-        if collect_all {
-            body_checker.set_collect_all_errors(true);
-        }
+        let type_names: HashSet<String> = self.env.declared_type_names.clone();
+        let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
+            collect_all,
+            vendor_root: self.vendor_root.clone(),
+            generic_type_defs: Some(self.env.generic_type_defs.clone()),
+            method_bindings: Some(self.env.method_bindings.clone()),
+            method_overloads: Some(self.env.method_overloads.clone()),
+            interface_impl_registry: Some(self.env.interface_impl_registry.clone()),
+            sum_types: Some(self.env.sum_types.clone()),
+            // 类型定义表与 `env.types` **同型**（6.9.3d）：判等判定点的 δ 展开
+            // 表直接复用这张注入表，不再剥成 `MonoType` 体——那样判等还得
+            // 另造一张同内容表。
+            type_defs: Some(self.env.types.clone()),
+            type_identity_index: Some(self.env.type_identity_index().clone()),
+            proof_fn_bases: Some(proof_fn_bases),
+            predicate_names: Some(predicate_names),
+            type_names: Some(type_names),
+            import_watch: Some(self.import_watch.clone()),
+        });
         *self.body_checker_mut() = body_checker;
 
         // 将环境中的变量同步到 body_checker。
@@ -866,7 +880,14 @@ impl TypeChecker {
         let use_local_names: Vec<String> =
             self.imported_names.iter().map(|(n, _)| n.clone()).collect();
         for (name, poly) in self.env.vars.clone() {
-            let is_native = self.env.native_signatures.contains_key(&name);
+            // #577：native 短名的全集 = native_signatures 短名键 ∪ 歧义短名表——
+            // 后者是本循环「注册过短名但被 #577 跳过三表」的那部分（std.list.next
+            // 等）。判定必须并上它：std 单元体内对同名顶层函数绑定的赋值目标
+            // （list.yx reduce 的 `next = f(acc, ..)`）依赖 imported 旗标豁免
+            // E2010（见上注释）——只查 native_signatures 会因跳过注册而把这类
+            // 条目误标成本文件绑定，改判重赋值报 E2010（std 嵌入单元全红）。
+            let is_native = self.env.native_signatures.contains_key(&name)
+                || self.env.ambiguous_std_short_names.contains_key(&name);
             if is_native || use_local_names.iter().any(|n| n == &name) {
                 self.body_checker_mut().add_imported_var(name, poly);
             } else {
@@ -885,11 +906,6 @@ impl TypeChecker {
         for (name, poly) in self.early_value_bindings.clone() {
             self.body_checker_mut().add_forward_declared_var(name, poly);
         }
-
-        // #321 W1003：模块级导入名监视集注入（函数体级 use 由 process_use_stmt 自行登记）
-        let module_import_watch = self.import_watch.clone();
-        self.body_checker_mut()
-            .set_import_watch(module_import_watch);
     }
 
     /// #397：导出面收割——对无标注的顶层值绑定跑与 pass3 相同的语句检查，
@@ -1314,9 +1330,18 @@ impl TypeChecker {
             //
             // 按语句位置排序后覆盖写入：同名变量取**最后**一条（即最内层/最强制的
             // 那次声明），与词法遮蔽的直觉一致。
+            //
+            // #601：**函数值类型的身份冲突**名字不导出——它们在别的函数 / 块里是
+            // 不同绑定、签名也不同，名字投影给不出唯一答案；lower 侧按各自的函数
+            // 形参槽 / 表达式事实取类型（不拿一个函数的签名顶另一个函数的同名参数）。
+            // 其余同名冲突仍按旧口径（最后写入者），不改变既有合法程序的类型事实。
+            let ambiguous = bc.ambiguous_local_names();
             let mut ledger_entries: Vec<_> = bc.var_type_ledger().iter().collect();
             ledger_entries.sort_by_key(|((stmt_key, _), _)| *stmt_key);
             for ((_stmt_key, name), poly) in ledger_entries {
+                if ambiguous.contains(name) {
+                    continue;
+                }
                 local_var_types
                     .entry(name.clone())
                     .or_insert_with(|| poly.body.clone());
@@ -1435,16 +1460,18 @@ impl TypeChecker {
             operator_dispatches,
             implementation_proofs: self.env.implementation_proofs.clone(),
             interface_impl_registry: self.env.interface_impl_registry.clone(),
-            type_identity_index: self.env.type_identity_index().clone(),
-            type_identity_by_local_key: self.env.type_identity_by_local_key().clone(),
             sum_types: self.env.sum_types.clone(),
+            // 和类型参数名表：与 sum_types 同键（类型身份）。模板表已是身份键控，
+            // 因此直接按身份过滤，不再经本地键往返（WBS 4.9.12 T2e）。
             sum_type_param_names: self
                 .env
                 .generic_type_defs
                 .iter()
-                .filter(|(name, _)| self.env.sum_types.contains_key(*name))
-                .map(|(name, d)| (name.clone(), d.type_param_names.clone()))
+                .filter(|(identity, _)| self.env.sum_types.contains_key(*identity))
+                .map(|(identity, def)| (identity.clone(), def.type_param_names.clone()))
                 .collect(),
+            type_identity_by_local_key: self.env.type_identity_by_local_key().clone(),
+            type_identity_index: self.env.type_identity_index().clone(),
             module_namespaces: std::mem::take(&mut self.module_namespaces),
             method_def_ir_names: std::mem::take(&mut self.method_def_ir_names),
             record_models: self.env.record_models.clone(),
@@ -1492,30 +1519,31 @@ impl TypeChecker {
     /// 获取 body_checker 的可变引用
     fn body_checker_mut(&mut self) -> &mut inference::StatementChecker {
         if self.body_checker.is_none() {
-            let trait_table = self.env.trait_table.clone();
-            // 6.9.4 P6（唯一行为翻转点的第二处）：与 `init_body_checker` 同源，
-            // 漏一处会让该入口下 Γ 仍为 None（证据判定退回单测可达）。
-            let mut body_checker = inference::StatementChecker::new(
-                self.env.solver(),
-                Some(crate::frontend::core::sema::proof::assumptions::FlowSensitiveGamma::new()),
-                self.dependent_type_env.clone(),
-                trait_table,
-            );
-            // 方法身份的解析表（D-5）：与主入口同一张表
-            body_checker.set_import_face(self.env.import_face.clone());
-            // 设置 native 函数签名表
-            body_checker.set_native_signatures(self.env.native_signatures.clone());
-            // #387：native arity 区间表随签名表同源传递
-            body_checker.set_native_arities(self.env.native_arity.clone());
-            // #454：native 形参名随签名表同源传递（命名实参按名绑定的唯一来源）
-            body_checker.set_native_param_names(self.env.native_param_names.clone());
-            // E1113（6.9.2-B）：调用点形参名表随签名面同源注入——漏一处会让证据检查
-            // 静默退回「无事实、不判」，那正是本码要消灭的静默通道。
-            body_checker.set_declared_call_site_params(self.declared_call_site_params.clone());
-            // 设置模块注册表，支持函数体/块作用域 use
-            body_checker.set_module_registry(self.env.module_registry.clone());
-            // #396：模块别名集合——模块成员缺失报 E1043 而非 E1042
-            body_checker.set_module_aliases(self.env.module_aliases.clone());
+            // 懒构造点：不经 check_module/harvest 的 check_stmt 直达入口
+            //（仓库内幸存消费者 = tests/ambiguous_std_short_names.rs 的裸名
+            // 歧名钉测试）。差集 13 表传 `None`/`false` = 改前现状：字段停在
+            // `new()` 缺省。已核实的缺口（行为缺陷，另行处置）：类型/方法/
+            // 运算条目表在此入口缺失——同一源码
+            // `use std.result; main: () -> Void = { r = Result(Int, String).ok(5) }`
+            // 经 `check_module` 全绿，经本入口逐条 `check_stmt` 报
+            // E1001 "Unknown variable: 'Result'"（`Result` 只在主路径 pass2 的
+            // use 合并后才进 `env.types`，且差集表在此不注入）。修复 = 翻转本
+            // 调用点实参（env 侧 use 合并需一并评估），不存在第二份清单需要同步。
+            let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
+                collect_all: false,
+                vendor_root: None,
+                generic_type_defs: None,
+                method_bindings: None,
+                method_overloads: None,
+                interface_impl_registry: None,
+                sum_types: None,
+                type_defs: None,
+                type_identity_index: None,
+                proof_fn_bases: None,
+                predicate_names: None,
+                type_names: None,
+                import_watch: None,
+            });
             self.body_checker = Some(body_checker);
         }
         self.body_checker.as_mut().unwrap()
@@ -1813,9 +1841,7 @@ impl TypeChecker {
                     &signature,
                     // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
                     // 约束求解在实例化点查接口实现登记表
-                    &|name| {
-                        self.env.has_trait(name) || super::operator_interfaces::spec(name).is_some()
-                    },
+                    &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
                     // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
                     &super::probe::SemanticProbe,
                 );
@@ -2478,31 +2504,6 @@ impl TypeChecker {
         }
     }
 
-    /// RFC-011a 阶段1: 判断类型体应用项是否为接口实例化形态——
-    /// head 命中已注册类型构造器（generic_type_defs）且实参全为类型形态。
-    fn is_interface_application(
-        &self,
-        ty: &crate::ast::Type,
-    ) -> bool {
-        use crate::ast::Type;
-        if let Type::Generic {
-            name: head, args, ..
-        } = ty
-        {
-            let all_type_args = args.iter().all(|a| {
-                matches!(
-                    a,
-                    Type::Name { .. }
-                        | Type::Generic { .. }
-                        | Type::MetaType { .. }
-                        | Type::Ref { .. }
-                )
-            });
-            return all_type_args && self.env.generic_type_defs.contains_key(head);
-        }
-        false
-    }
-
     /// RFC-011a: 类型实参是否引用给定参数名（抽象引用 → 继承链接，不记待决实例化）
     fn type_arg_references(
         ty: &crate::ast::Type,
@@ -2517,26 +2518,6 @@ impl TypeChecker {
         }
     }
 
-    /// RFC-011a 阶段2: 接口实例化完整性检查（须在 pass2 与类型体绑定登记之后调用）。
-    /// 五步流程（§1）：识别（pass1 已记录）→ Self 替换展开 → 签名匹配 →
-    /// 通过则登记 ImplementationProof → 失败报编译错误。
-    pub fn finalize_interface_instantiations(&mut self) {
-        let pending = std::mem::take(&mut self.pending_interface_instantiations);
-        for inst in pending {
-            let args: Vec<MonoType> = inst
-                .args
-                .iter()
-                .map(|a| self.mono_from_annotation(&a.clone()))
-                .collect();
-            let _ = self.check_interface_instantiation(
-                &inst.impl_type,
-                &inst.interface_name,
-                &args,
-                inst.span,
-            );
-        }
-    }
-
     /// 构造类型定义导出载荷（跨模块类型传播）。
     ///
     /// 在**签名收集期**的 checker env 上读取三张表：泛型模板、和类型变体、
@@ -2546,54 +2527,14 @@ impl TypeChecker {
     /// 模块自身的 finalize 职责）——分发查询只匹配 impl_type + args，导入方
     /// 据此恢复登记表即可。三张表全空的普通记录类型返回 None（导出退化为
     /// 既有 mono_type 快照，零开销）。
-    /// 类型表达式是否引用指定类型名（模板 Self 位判定：
-    /// `Index(Box(T), Int, T)` 的 `Box(T)` 引用 Box 自身）
-    fn type_mentions_type(
-        ty: &crate::ast::Type,
-        name: &str,
-    ) -> bool {
-        use crate::ast::Type;
-        match ty {
-            Type::Name { name: n, .. } => n == name,
-            Type::Generic { name: n, args, .. } => {
-                n == name || args.iter().any(|a| Self::type_mentions_type(a, name))
-            }
-            Type::Ref { inner, .. } => Self::type_mentions_type(inner, name),
-            _ => false,
-        }
-    }
-
-    /// 模板条目的成员名：编译器侧规格接口取固定方法名，用户接口取
-    /// 声明体的函数字段名（best-effort——完整性检查在方法定义处另行把关）
-    fn interface_template_methods(
-        head: &str,
-        env: &TypeEnvironment,
-    ) -> Vec<String> {
-        if let Some(spec) = super::operator_interfaces::spec(head) {
-            return vec![spec.method.to_string()];
-        }
-        env.generic_type_defs
-            .get(head)
-            .map(|d| match &d.poly.body {
-                MonoType::Struct(s) => s
-                    .fields
-                    .iter()
-                    .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
-                    .map(|f| f.name.clone())
-                    .collect(),
-                _ => Vec::new(),
-            })
-            .unwrap_or_default()
-    }
-
     pub fn type_def_export_payload(
         &self,
         name: &str,
         definition: &crate::ast::Type,
     ) -> Option<crate::frontend::module::TypeDefPayload> {
         use crate::ast::{Type, TypeBodyItem};
-        let type_def = self.env.generic_type_defs.get(name).cloned();
-        let sum_variants = self.env.sum_types.get(name).cloned().unwrap_or_default();
+        let type_def = self.env.generic_def(name).cloned();
+        let sum_variants = self.env.sum_type(name).cloned().unwrap_or_default();
         let mut interface_impls: Vec<(String, super::environment::InterfaceImplEntry)> = Vec::new();
         if let Type::Struct { body } = definition {
             for item in body {
@@ -2619,11 +2560,10 @@ impl TypeChecker {
                 // 仍由定义方 finalize 负责，分发查询只匹配 impl_type + args
                 let methods = self
                     .env
-                    .generic_type_defs
-                    .get(head)
+                    .generic_def(head)
                     .map(|d| match &d.poly.body {
                         MonoType::Struct(s) => s
-                            .fields
+                            .instantiated_fields()
                             .iter()
                             .filter(|f| matches!(f.ty, MonoType::Fn { .. }))
                             .map(|f| f.name.clone())
@@ -2645,8 +2585,7 @@ impl TypeChecker {
         // B.4 §三.2：仅含证据字段或自引用精化字段的记录携带模型；纯数据记录 None。
         let carrier = self
             .env
-            .record_models
-            .get(name)
+            .record_model(name)
             .filter(|model| model.has_evidence() || !model.admission_fields.is_empty())
             .cloned();
         if type_def.is_none()
@@ -2779,819 +2718,6 @@ impl TypeChecker {
         )))
     }
 
-    /// RFC-011a: 展开接口成员列表（递归支持接口继承，Self 延迟替换）。
-    /// 返回 (方法名, 替换后签名)；同名成员后者覆盖前者。
-    fn expand_interface_members(
-        &mut self,
-        interface_name: &str,
-        args: &[MonoType],
-        visiting: &mut Vec<String>,
-        span: crate::util::span::Span,
-    ) -> Result<Vec<(String, MonoType)>, ()> {
-        use crate::ast::Type;
-        if visiting.iter().any(|v| v == interface_name) {
-            // 循环继承：终止该分支展开
-            return Ok(Vec::new());
-        }
-        visiting.push(interface_name.to_string());
-
-        // RFC-011b 阶段 2: Try 接口（四成员）编译器侧展开
-        if interface_name == super::operator_interfaces::TRY_NAME {
-            if args.len() != 3 {
-                self.add_error(
-                    ErrorCodeDefinition::interface_arity_mismatch(interface_name, 3, args.len())
-                        .at(span)
-                        .build(),
-                );
-                return Err(());
-            }
-            visiting.pop();
-            return Ok(super::operator_interfaces::expand_try_members(args));
-        }
-
-        // RFC-011b: 七个运算符接口走编译器侧规格（成员签名模板），
-        // 不依赖用户源码声明体；其余接口照旧从 generic_type_defs + 声明体展开
-        if let Some(spec) = super::operator_interfaces::spec(interface_name) {
-            let param_names: Vec<String> = spec.params.iter().map(|s| s.to_string()).collect();
-            if param_names.len() != args.len() {
-                self.add_error(
-                    ErrorCodeDefinition::interface_arity_mismatch(
-                        interface_name,
-                        param_names.len(),
-                        args.len(),
-                    )
-                    .at(span)
-                    .build(),
-                );
-                return Err(());
-            }
-            let sig = super::operator_interfaces::member_signature(spec);
-            let substituted = TypeEnvironment::replace_type_params(&sig, &param_names, args);
-            visiting.pop();
-            return Ok(vec![(spec.method.to_string(), substituted)]);
-        }
-
-        let Some(param_names) = self
-            .env
-            .generic_type_defs
-            .get(interface_name)
-            .map(|d| d.type_param_names.clone())
-        else {
-            self.add_error(
-                ErrorCodeDefinition::unknown_interface(interface_name)
-                    .at(span)
-                    .build(),
-            );
-            return Err(());
-        };
-        if param_names.len() != args.len() {
-            self.add_error(
-                ErrorCodeDefinition::interface_arity_mismatch(
-                    interface_name,
-                    param_names.len(),
-                    args.len(),
-                )
-                .at(span)
-                .build(),
-            );
-            return Err(());
-        }
-        let Some(body) = self.type_definition_bodies.get(interface_name).cloned() else {
-            visiting.pop();
-            return Ok(Vec::new());
-        };
-
-        let mut members: Vec<(String, MonoType)> = Vec::new();
-        for item in &body {
-            match item {
-                TypeBodyItem::Field(f) => {
-                    let ty = self.mono_from_annotation(&f.ty.clone());
-                    let ty = TypeEnvironment::replace_type_params(&ty, &param_names, args);
-                    if !matches!(ty, MonoType::Fn { .. }) {
-                        // RFC-011a §1: 接口成员必须是方法（函数类型字段）
-                        self.add_error(
-                            ErrorCodeDefinition::interface_method_mismatch(
-                                interface_name,
-                                &f.name,
-                                "函数类型",
-                                &ty.to_string(),
-                            )
-                            .at(span)
-                            .build(),
-                        );
-                        return Err(());
-                    }
-                    members.push((f.name.clone(), ty));
-                }
-                TypeBodyItem::Expr(Type::Generic {
-                    name: head,
-                    args: nested_args,
-                    ..
-                }) => {
-                    // 接口继承：先替换当前接口类型参数再递归展开（Self 延迟替换）
-                    let nested: Vec<MonoType> = nested_args
-                        .iter()
-                        .map(|a| {
-                            let m = self.mono_from_annotation(&a.clone());
-                            TypeEnvironment::replace_type_params(&m, &param_names, args)
-                        })
-                        .collect();
-                    match self.expand_interface_members(head, &nested, visiting, span) {
-                        Ok(sub) => members.extend(sub),
-                        Err(()) => return Err(()),
-                    }
-                }
-                _ => {}
-            }
-        }
-        visiting.pop();
-        Ok(members)
-    }
-
-    /// RFC-011a 阶段2: 对单个接口实例化做完整性检查并登记实现证明。
-    fn check_interface_instantiation(
-        &mut self,
-        impl_type: &str,
-        interface_name: &str,
-        args: &[MonoType],
-        span: crate::util::span::Span,
-    ) -> Result<(), ()> {
-        // RFC-011b 孤儿规则：实现跟随类型的定义模块。类型体内实例化的
-        // impl_type 恒为外层类型，执法落点因此在 Self 位——运算符接口
-        // `Add(X, R, O)` 的 X 必须与声明类型名义相同，用户无法借自己
-        // 类型体的实例化给内建类型（Int/List 等）当 Self 补运算符。
-        // （native 登记走 register_native_entries，不经此检查。）
-        if super::operator_interfaces::spec(interface_name).is_some() {
-            let self_head = args.first().and_then(|a| match a {
-                MonoType::Struct(s) => Some(s.name.clone()),
-                MonoType::TypeRef(n) => Some(n.clone()),
-                MonoType::Generic { name, .. } => Some(name.clone()),
-                // 内建标量经 from_builtin_name 物化（Add(Int,..) 的 Int → Int(64)）
-                MonoType::Int(_) => Some(
-                    Nominal::flat(AsRef::<str>::as_ref(&("Int")))
-                        .expect("type name must be bare and non-empty"),
-                ),
-                MonoType::Float(_) => Some(
-                    Nominal::flat(AsRef::<str>::as_ref(&("Float")))
-                        .expect("type name must be bare and non-empty"),
-                ),
-                MonoType::Bool => Some(
-                    Nominal::flat(AsRef::<str>::as_ref(&("Bool")))
-                        .expect("type name must be bare and non-empty"),
-                ),
-                MonoType::Char => Some(
-                    Nominal::flat(AsRef::<str>::as_ref(&("Char")))
-                        .expect("type name must be bare and non-empty"),
-                ),
-                MonoType::Void => Some(
-                    Nominal::flat(AsRef::<str>::as_ref(&("Void")))
-                        .expect("type name must be bare and non-empty"),
-                ),
-                _ => None,
-            });
-            if self_head.as_ref().map(|n| n.bare()) != Some(impl_type) {
-                let shown = self_head.unwrap_or_else(|| {
-                    Nominal::flat(AsRef::<str>::as_ref(&("?")))
-                        .expect("type name must be bare and non-empty")
-                });
-                self.add_error(
-                    ErrorCodeDefinition::interface_impl_outside_defining_module(
-                        shown.bare(),
-                        interface_name,
-                    )
-                    .at(span)
-                    .build(),
-                );
-                return Err(());
-            }
-        }
-        let mut visiting = Vec::new();
-        let members = self.expand_interface_members(interface_name, args, &mut visiting, span)?;
-
-        // §1.2 命名空间共享：接口方法名与实现类型已有字段同名 → 冲突
-        let impl_field_names: Vec<String> = match self.env.types.get(impl_type) {
-            Some(poly) => match &poly.body {
-                MonoType::Struct(s) => s.fields.iter().map(|f| f.name.clone()).collect(),
-                _ => Vec::new(),
-            },
-            None => Vec::new(),
-        };
-        for (member, _) in &members {
-            if impl_field_names.contains(member) {
-                self.add_error(
-                    ErrorCodeDefinition::interface_member_conflict(impl_type, member)
-                        .at(span)
-                        .build(),
-                );
-                return Err(());
-            }
-        }
-
-        // 完整性检查：每个接口成员须有同名实现且 Self 替换后签名一致。
-        // RFC-011b: 按重载候选集匹配——同名方法存在多个签名（实例化级重载）
-        // 时任一匹配即可；method_bindings 单值表会互相覆盖，不可用。
-        let mut methods: Vec<String> = Vec::new();
-        for (member, expected) in &members {
-            // 键由 env 单点解析（D-5）：接口成员是方法身份，不是拼出来的字符串
-            let candidates = self
-                .env
-                .resolve_method_key(impl_type, member)
-                .and_then(|key| self.env.get_method_overloads(&key).cloned())
-                .unwrap_or_default();
-            if candidates.is_empty() {
-                self.add_error(
-                    ErrorCodeDefinition::interface_method_missing(
-                        impl_type,
-                        interface_name,
-                        member,
-                    )
-                    .at(span)
-                    .build(),
-                );
-                return Err(());
-            }
-            // impl 签名中的 Self 是 impl 类型的别名（RFC-011a §3）——
-            // 两侧用同一实参替换后再比较，impl 写 &Self 或 &Dog 均匹配
-            let mut matched = false;
-            let mut last_found = None;
-            for candidate in &candidates {
-                let found =
-                    TypeEnvironment::replace_type_params(candidate, &["Self".to_string()], args);
-                if &found == expected {
-                    matched = true;
-                    break;
-                }
-                last_found = Some(found);
-            }
-            if !matched {
-                let found = last_found.unwrap_or_else(|| candidates[0].clone());
-                self.add_error(
-                    ErrorCodeDefinition::interface_method_mismatch(
-                        impl_type,
-                        member,
-                        &expected.to_string(),
-                        &found.to_string(),
-                    )
-                    .at(span)
-                    .build(),
-                );
-                return Err(());
-            }
-            methods.push(member.clone());
-        }
-
-        // 通过 → 生成实现证明（纯编译期概念，运行时擦除，§5.3/§6.4）
-        self.env.implementation_proofs.push(ImplementationProof {
-            type_name: impl_type.to_string(),
-            interface_name: interface_name.to_string(),
-            methods: methods.clone(),
-        });
-
-        // RFC-011b: 写入接口实现登记表（带类型实参维度）——
-        // 运算符查询与约束求解的唯一判据，与 proof 同步落表
-        self.env.add_interface_impl(
-            interface_name,
-            super::environment::InterfaceImplEntry {
-                impl_type: impl_type.to_string(),
-                args: args.to_vec(),
-                methods,
-                native: false,
-            },
-        );
-
-        // 接口名追加进实现类型的 interfaces 面（LSP/阶段3 类型收集消费）。
-        // types 与 vars 必须同步：构造器调用（Dog("Rex")）返回的是 vars 里的
-        // StructType，只改 types 会让 structured-subtyping 臂（solver.rs:626）
-        // 拿到空 interfaces，List(Animal)/标量存在类型赋值全部 E1002。
-        let poly = self.env.types.get(impl_type);
-        if let Some(poly) = poly {
-            if let MonoType::Struct(s) = &poly.body {
-                let mut s = s.clone();
-                // 接口名是名义名位（D64）：与注解里的接口写法同一解析器升格为身份
-                // （本单元声明的接口 = 本单元模块键；native 接口/幻名保持平路径）。
-                // 只压平路径会让 Animal(Dog) 的实现面与 a: Animal 的注解面分属
-                // 两种编码，结构化子型/存在类型成员判定判异（E1101）。
-                let iface_identity = self
-                    .env
-                    .import_face
-                    .type_identity(
-                        crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(
-                            interface_name,
-                        ),
-                    )
-                    .unwrap_or_else(|| {
-                        Nominal::flat(AsRef::<str>::as_ref(&(interface_name)))
-                            .expect("type name must be bare and non-empty")
-                    });
-                if !s.interfaces.iter().any(|i| i == &iface_identity) {
-                    s.interfaces.push(iface_identity);
-                    let updated = PolyType {
-                        type_binders: poly.type_binders.clone(),
-                        const_binders: poly.const_binders.clone(),
-                        body: MonoType::Struct(s),
-                    };
-                    self.env
-                        .types
-                        .insert(impl_type.to_string(), updated.clone());
-                    self.env.vars.insert(impl_type.to_string(), updated);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// RFC-004: 将 `Type.method = fn[pos]` 形态的绑定登记到 method_bindings。
-    /// 函数尚未注册（前向引用）时静默跳过——与既有宽松行为一致。
-    fn register_external_method_binding(
-        &mut self,
-        type_name: &str,
-        method_name: &str,
-        func_name: &str,
-        positions: &[i64],
-        span: crate::util::span::Span,
-    ) {
-        let found = self.env.get_var(func_name).map(|poly| poly.body.clone());
-        let Some(fn_ty) = found else {
-            return;
-        };
-        // #321 W1003：类型体外部绑定解析的导入函数视为已使用（pass2 解析）
-        self.note_import_use(func_name);
-        let total = self.binding_position_total(func_name, &fn_ty);
-        if let Some(positions) = self.normalize_binding_positions(positions, total, span) {
-            let method_ty = Self::method_type_after_binding(&fn_ty, &positions);
-            self.env
-                .add_method_binding(type_name, method_name, method_ty.clone());
-            // E1113（6.9.2-B / issue #553 形态③）：类型体外部绑定的槽位事实
-            self.register_external_method_slots(type_name, method_name, func_name, &positions);
-            // RFC-011b: 绑定形态同样进重载候选表（接口完整性检查按候选集匹配）。
-            // #452：外部绑定的形参名在 typecheck 侧拿不到（被绑函数只留签名、
-            // 不留名字），留空 = 调用点不按名匹配（不冒充「名字已核对」）。
-            // 外部绑定不生成方法体 IR，没有定义身份可登记——只维护调用侧候选表。
-            let _ = self.env.add_method_overload_with_params(
-                type_name,
-                method_name,
-                method_ty,
-                Vec::new(),
-            );
-        }
-    }
-
-    /// RFC-004 绑定位置范围判定的元数基数（#563 甲案：total=0 窗口的事实源修正）。
-    ///
-    /// 被绑函数的 MonoType 参数个数在 RFC-007 无标注形参（`ty: None`，如
-    /// `(Int, Int) -> Int` 的匿名风格）下会被签名登记期的 `filter_map(|p| p.ty)`
-    /// 丢弃而虚减为 0——该 0 不是真零元，此时以 `declared_call_site_params`
-    /// 的声明序值形参名表（**同一注解 AST** 的 `runtime_value_params`，签名
-    /// 收集阶段登记于此——collect_function_signature，宿主循环即 pass2）为
-    /// 元数事实源。仍取到 0 = 真零元 / 非 Fn 值 / 元数未知，交
-    /// `normalize_binding_positions` 的窗口收口臂判 E1064。
-    fn binding_position_total(
-        &self,
-        func_name: &str,
-        mono_body: &MonoType,
-    ) -> usize {
-        let mono_total = match mono_body {
-            MonoType::Fn { params, .. } => params.len(),
-            _ => 0,
-        };
-        if mono_total > 0 {
-            return mono_total;
-        }
-        self.declared_call_site_params
-            .get(func_name)
-            .map(|slots| slots.names.len())
-            .unwrap_or(0)
-    }
-
-    /// E1113（6.9.2-B / issue #553 形态③）：外部绑定方法的**槽位事实**登记。
-    ///
-    /// 两条方法绑定登记口——顶层 `Type.method = f[pos]`（`collect_function_signature`
-    /// 的 Assign 臂）与类型体 External/DefaultExternal（`register_external_method_
-    /// binding`）——此前只登记 `method_bindings`，调用点槽位查表缺项 ⇒ 静默不判。
-    /// 本帮助函数把事实补进 `declared_call_site_params`：键与 `add_method_binding`
-    /// 同一构造（`{type}.{method}`），`names` 直读被绑函数**签名收集期已登记**的
-    /// 槽位条目、q=0 子集直读其 `PolyType::const_binders`（定义方已登记形态直读，
-    /// 不从签名形态反推——#539 同纪律），判定函数零改动。
-    ///
-    /// 名字集合同步 `method_type_after_binding` 的挖位规则：单位绑定保留全签名
-    /// （实例占住被绑位——接收者位由判定侧 `recv_offset` 对齐 `method_binding_
-    /// call_key` 的接收者校验），多位绑定挖掉被绑位。q=0 名单与名字集合求交
-    /// （被绑位恰是 q=0 槽的多位绑定语义归 6.6.x 绑定面，不在此猜）。
-    /// 被绑函数无 q=0 事实（`const_binders` 空）时不登记——空 `const_params`
-    /// 条目在判定侧恒 `NotTarget`，登记了也无行为面。条目按**首登记为准**
-    ///（`or_insert`，与方法声明口 #538 的登记同口径：重载方法不互相覆盖槽位事实）。
-    fn register_external_method_slots(
-        &mut self,
-        type_name: &str,
-        method_name: &str,
-        func_name: &str,
-        positions: &[i64],
-    ) {
-        let Some(slots) = self.declared_call_site_params.get(func_name) else {
-            return;
-        };
-        let Some(poly) = self.env.get_var(func_name) else {
-            return;
-        };
-        let q0_names: Vec<String> = poly.const_binders.iter().map(|b| b.name.clone()).collect();
-        if q0_names.is_empty() {
-            return;
-        }
-        let names: Vec<String> = if positions.len() <= 1 {
-            slots.names.clone()
-        } else {
-            slots
-                .names
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !positions.contains(&(*i as i64)))
-                .map(|(_, n)| n.clone())
-                .collect()
-        };
-        let const_params: Vec<String> =
-            q0_names.into_iter().filter(|n| names.contains(n)).collect();
-        if const_params.is_empty() {
-            return;
-        }
-        // 键 = 方法身份的投影（与 `add_method_binding` 同一解析入口）
-        let Some(key) = self.env.resolve_method_key(type_name, method_name) else {
-            return;
-        };
-        self.declared_call_site_params
-            .entry(key.project())
-            .or_insert(CallSiteSlots {
-                names,
-                const_params,
-            });
-    }
-
-    /// 将模块注册为 Struct 类型（包含所有导出作为字段）
-    /// native/未知导出的宽松类型占位（fresh var -> Void）。
-    ///
-    /// ponytail: std native FFI 边界本就丢类型精度，用宽松占位是诚实的永久状态，
-    /// 不是临时 hack。用户模块走 export.mono_type 的完整真实类型。
-    fn loose_native_type(&mut self) -> MonoType {
-        MonoType::Fn {
-            params: vec![self.env.solver().new_var()],
-            return_type: Box::new(MonoType::Void),
-        }
-    }
-
-    /// 导出的注册类型：有真实类型用真实的（用户模块），否则走宽松占位（native）。
-    fn export_register_type(
-        &mut self,
-        export: &crate::frontend::module::Export,
-    ) -> MonoType {
-        export
-            .mono_type
-            .clone()
-            .unwrap_or_else(|| self.loose_native_type())
-    }
-
-    fn register_module_as_struct(
-        &mut self,
-        _module_path: &str,
-        module_alias: &str,
-        module: &crate::frontend::module::ModuleInfo,
-    ) {
-        let mut fields = Vec::new();
-        for export in module.exports.values() {
-            let field_ty = self.export_register_type(export);
-            // 命名空间成员不是构造参数：旧表示用**空**默认值向量表达（required=0，
-            // 任意实参数被接受）。单列无法表达长度不匹配，故逐字段写 `has_default`
-            // 以保持旧 arity 行为（零行为；见提交信息的报告）。
-            fields.push(crate::frontend::core::types::mono::StructFieldInfo {
-                name: export.name.clone(),
-                ty: field_ty,
-                quantity: None,
-                is_mut: false,
-                has_default: true,
-            });
-        }
-        let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType {
-            name: Nominal::flat(AsRef::<str>::as_ref(&(module_alias)))
-                .expect("type name must be bare and non-empty"),
-            fields,
-            methods: HashMap::new(),
-            interfaces: vec![],
-        });
-        self.env.module_aliases.insert(module_alias.to_string());
-        self.env
-            .add_var(module_alias.to_string(), PolyType::mono(module_ty));
-    }
-
-    /// 注册单个导出
-    /// - `use_alias`: 是否使用别名模式，为 true 时注册名为 prefix，否则为 export.name
-    fn register_use_export(
-        &mut self,
-        prefix: &str,
-        export: &crate::frontend::module::Export,
-        use_alias: bool,
-        span: crate::util::span::Span,
-    ) {
-        let register_name = if use_alias {
-            prefix.to_string()
-        } else {
-            export.name.clone()
-        };
-
-        match export.kind {
-            crate::frontend::module::ExportKind::SubModule => {
-                // 子模块作为命名空间
-                let sub_module_path = export.full_path.clone();
-                let mut fields = Vec::new();
-                let mut payload_type_exports = Vec::new();
-                if let Some(sub_module) = self.env.module_registry.get(&sub_module_path).cloned() {
-                    for sub_export in sub_module.exports.values() {
-                        let field_ty = self.export_register_type(sub_export);
-                        // 同命名空间口径（旧表示为空默认值向量 ⇒ required=0）。
-                        fields.push(crate::frontend::core::types::mono::StructFieldInfo {
-                            name: sub_export.name.clone(),
-                            ty: field_ty,
-                            quantity: None,
-                            is_mut: false,
-                            has_default: true,
-                        });
-                        // 分组 use（`use std.{result}`）与整模块 use 同权：子模块内
-                        // 带载荷的 Type 导出按裸名补镜像——裸名构造
-                        // （`Result(Int, String)`）与 match 变体解构的变体集
-                        // （sum_types）都依赖这份注册，与整模块导入臂同一规则。
-                        if matches!(sub_export.kind, crate::frontend::module::ExportKind::Type)
-                            && sub_export.type_payload.is_some()
-                        {
-                            payload_type_exports.push(sub_export.clone());
-                        }
-                    }
-                }
-                let module_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: Nominal::flat(AsRef::<str>::as_ref(&(export.name.clone())))
-                        .expect("type name must be bare and non-empty"),
-                    fields,
-                    methods: HashMap::new(),
-                    interfaces: vec![],
-                });
-                // 分组导入的子模块命名空间（`use std.{result}` 后 `result.nope`）
-                // 同样按模块语义报 E1043。
-                self.env.module_aliases.insert(register_name.clone());
-                self.env.add_var(register_name, PolyType::mono(module_ty));
-                for sub_export in &payload_type_exports {
-                    self.register_use_export(&sub_export.name, sub_export, false, span);
-                }
-            }
-            crate::frontend::module::ExportKind::Type => {
-                // 类型导出：镜像本地类型定义，同时注册到类型空间与值空间，
-                // 使构造（Point(...)）与字段访问（p.x）能解析结构体。
-                // 类型空间已有同名（native 类型家族经 with_std 预载，如 std.result
-                // 的 Error）时不得用宽松类型覆盖值空间——否则该名字在值位置
-                // 不再解析为类型名，和类型实参报 E1002。
-                if self.env.get_var(&register_name).is_some()
-                    || self.env.types.contains_key(&register_name)
-                {
-                    return;
-                }
-                // 量词必须随导入类型表示一起落地（在 add_type/add_var **之前**）：
-                // Registry 签名可能丢字段量词，构造 arity 与字段访问读的是这里。
-                let ty = self.export_register_type(export);
-                let ty = match export
-                    .type_payload
-                    .as_ref()
-                    .and_then(|p| p.record_model.as_ref())
-                {
-                    Some(model) => {
-                        crate::frontend::core::sema::record_model::apply_quantities(ty, Some(model))
-                    }
-                    None => ty,
-                };
-                let poly = PolyType::mono(ty);
-                self.env.add_type(register_name.clone(), poly.clone());
-                // 定义名同源镜像：IR/构造 arity 按定义名查（B.4 §五.4）。
-                if let Some(model) = export
-                    .type_payload
-                    .as_ref()
-                    .and_then(|payload| payload.record_model.as_ref())
-                {
-                    if model.name != register_name {
-                        self.env.add_type(model.name.clone(), poly.clone());
-                    }
-                }
-                // #524 甲案：谓词 def 随导出携带、按 use 门控在此并入导入方
-                // `env.predicate_defs`（模板面：正格化 `IsPositive(N)` → `N > 0`），
-                // 并同构登记 proof-fn 形态变量（剥基类型面：`proof_fn_bases` 的
-                // 判据源）——两样与本地面 `add_type_definition` 的登记产物完全
-                // 同权（vars 最终值同为 Fn 形态，Struct poly 只留类型空间）。
-                // 门控即调用面：本函数只被 use 语句选中的导出调用，未导入的
-                // 谓词不进表 ⇒ 解析失败（正确行为，2026-11-03 用户裁决）。
-                if let Some(def) = &export.predicate_def {
-                    // 模板面（#524 甲案，语义不变）：def 按 use 门控并入
-                    // `env.predicate_defs`——正格化（`try_resolve` 阶段 1 /
-                    // `refine_predicate_from_ast_args` 臂 1）的唯一模板源。
-                    self.env
-                        .predicate_defs
-                        .insert(register_name.clone(), def.clone());
-                }
-                if let Some(params) = &export.proof_fn_params {
-                    // #527/#551：单参数与多参数谓词**同通道**——形参清单随导出
-                    // 携带（定义方 vars 的已登记形态直读，`orchestrator::
-                    // extract_module_info`）。经形态构造单源 `proof_fn_type`
-                    // 重建**与本地面 `add_type_definition`（RFC-027 Phase 2.5
-                    // 分支）完全同构**的 proof-fn 形态变量——「导入谓词与本地面
-                    // 同权」（#524 甲案）在全部 proof-fn 形态成立。
-                    // #551 前单参数形态曾按 `def.param_type` 重建：无标注形参时
-                    // `collect_predicate_defs` 的 Int(64) 默认值会造出本地面没有
-                    // 的形参表（本地面 Phase 2.5 臂丢弃无标注形参）——两臂构造
-                    // 的 Fn 形态分歧，本地拒绝、导入放行。
-                    // **不并入 `env.predicate_defs`**（上面的 def 臂才是模板面
-                    // 入口）：多参数谓词在本地面的第零遍同样不登记——导入面
-                    // 照抄即同权，E1093 设计面不扩权（多参数的元数检查走
-                    // `lookup_proof_fn_base_type` 按全形参判）。
-                    self.env.add_var(
-                        register_name.clone(),
-                        PolyType::mono(
-                            crate::frontend::core::sema::predicate_resolver::PredicateDef::proof_fn_type(
-                                params,
-                            ),
-                        ),
-                    );
-                } else if let Some(def) = &export.predicate_def {
-                    // 兜底（#524 原构造）：vars 直读拿不到形态的路径（导出面
-                    // 未走 `extract_module_info` 的构造点——现网导出面全部经它
-                    // 或显式双 None，常态不达）按 def.param_type 重建。
-                    // 第三类（不达本臂，列于此防误读）：Assign 形态谓词的
-                    // Function/Constant 导出——kind 非 Type 不进 Type 臂，
-                    // `proof_fn_params` 恒 None，其 proof-fn 形态变量由导出
-                    // `mono_type` 直读携带（下方 `_ =>` 臂 `export_register_type`
-                    // 原样入值空间），def 并入模板面即同权，无需重建。
-                    self.env
-                        .add_var(
-                            register_name.clone(),
-                            PolyType::mono(crate::frontend::core::sema::predicate_resolver::PredicateDef::proof_fn_type(
-                                std::slice::from_ref(&def.param_type),
-                            )),
-                        );
-                } else {
-                    self.env.add_var(register_name.clone(), poly);
-                }
-                // 跨模块类型传播：恢复定义方三张表（泛型模板 / 和类型变体 /
-                // 接口实现登记）——变体构造、match 变体解构、`?` 与运算符
-                // 分发的唯一判据都在这三张表里
-                self.register_type_payload(&register_name, export, span);
-            }
-            _ => {
-                // 如果变量已存在（比如已经是 Struct 类型），则跳过
-                if self.env.get_var(&register_name).is_some() {
-                    return;
-                }
-                let ty = self.export_register_type(export);
-                self.env.add_var(register_name.clone(), PolyType::mono(ty));
-                // #524 甲案：Assign 形态谓词（Function 导出，mono_type 已是
-                // proof-fn 形态）只差约束体模板——def 同样按 use 门控并入，
-                // 模板面与 TypeDefinition 形态同权，不降级为不透明 Call。
-                if let Some(def) = &export.predicate_def {
-                    self.env.predicate_defs.insert(register_name, def.clone());
-                }
-            }
-        }
-    }
-
-    /// 跨模块类型传播：把类型导出载荷写入导入方 env 的三张表
-    /// （`generic_type_defs` / `sum_types` / `interface_impl_registry`）。
-    /// 无载荷（普通记录类型导出、native 导出）为空操作。
-    fn register_type_payload(
-        &mut self,
-        name: &str,
-        export: &crate::frontend::module::Export,
-        span: crate::util::span::Span,
-    ) {
-        let Some(payload) = &export.type_payload else {
-            return;
-        };
-        // B.4 §五.1①：完整性校验——重算模型指纹，不符即硬错误且不注册。
-        if let Some(model) = &payload.record_model {
-            if model.signature_hash() != payload.signature_hash {
-                self.add_error(
-                    crate::util::diagnostic::ErrorCodeDefinition::import_error(
-                        &export.full_path,
-                        "证据载荷指纹不一致",
-                    )
-                    .at(span)
-                    .build(),
-                );
-                return;
-            }
-        }
-        if let Some(def) = &payload.type_def {
-            self.env.add_generic_type_def(name.to_string(), def.clone());
-        }
-        if !payload.sum_variants.is_empty() {
-            self.env
-                .sum_types
-                .insert(name.to_string(), payload.sum_variants.clone());
-        }
-        for (interface_name, entry) in &payload.interface_impls {
-            self.env.add_interface_impl(interface_name, entry.clone());
-        }
-        // B.4 §五.1②：恢复记录模型（本地名键 + 定义名同源双键）。
-        if let Some(model) = &payload.record_model {
-            let mut imported = model.clone();
-            imported.from_payload = true;
-            self.env
-                .record_models
-                .insert(name.to_string(), imported.clone());
-            if name != model.name {
-                self.env
-                    .record_models
-                    .entry(model.name.clone())
-                    .or_insert(imported);
-            }
-            // 量词同源（B.2/B.4）：导入类型表示可能来自 Registry 签名（字段
-            // quantity 未随模型携带）；用刚恢复的模型把 witness 量词写回
-            // `types`/`vars` 的同名 Struct，构造 arity 与字段访问共享这一份。
-            for key in [name, model.name.as_str()] {
-                for poly in [self.env.types.get_mut(key), self.env.vars.get_mut(key)]
-                    .into_iter()
-                    .flatten()
-                {
-                    if let crate::frontend::core::types::mono::MonoType::Struct(structure) =
-                        &mut poly.body
-                    {
-                        for (index, field) in structure.fields.iter_mut().enumerate() {
-                            if model.is_witness(index) {
-                                field.quantity = Some(crate::ast::Quantity::Zero);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// #321 W1003：登记导入的本地名（pass2 use elaboration 处调用；
-    /// 重复登记由发射处按名去重，首次出现的位置优先呈现）
-    fn record_import_name(
-        &mut self,
-        name: &str,
-        span: crate::util::span::Span,
-    ) {
-        self.imported_names.push((name.to_string(), span));
-        self.import_watch.insert(name.to_string(), name.to_string());
-    }
-
-    /// #321 W1003：整体导入（`use std.io` / `use std.io as i`）的成员监视——
-    /// 导出成员名（print 等）解析命中同样使模块别名视为已使用，
-    /// 覆盖"导入模块后裸调导出函数"的常见形态（native 注册路径）。
-    fn watch_import_members(
-        &mut self,
-        alias: &str,
-        module: &crate::frontend::module::ModuleInfo,
-    ) {
-        for name in module.exports.keys() {
-            self.import_watch.insert(name.clone(), alias.to_string());
-        }
-    }
-
-    /// #321 W1003：pass2 解析点命中监视集时标记对应导入已使用
-    fn note_import_use(
-        &mut self,
-        name: &str,
-    ) {
-        if let Some(report_as) = self.import_watch.get(name) {
-            let report_as = report_as.clone();
-            self.import_used.insert(report_as);
-        }
-    }
-
-    /// #321 W1003：汇总未使用导入（模块级 + 函数体级），产出 Warning 诊断。
-    ///
-    /// 使用判定三层并集：① 表达式解析（body_checker 导入监视集命中，作用域
-    /// 感知）；② pass2 解析点（外部绑定等）；③ 语法级兜底
-    /// [`DeadCodeAnalyzer::collect_ident_refs`]——match 模式、spawn 体、类型
-    /// 注解等 Var 推断臂看不到的引用位置，宁多收（漏报方向）不漏收（误报方向）。
-    /// 诊断进 TypeCheckResult.warnings 通道——混入 diagnostics 会被管线按错误
-    /// 计数，破坏非阻断契约。
-    fn collect_unused_import_warnings(
-        &mut self,
-        module: &crate::ast::Module,
-    ) -> Vec<Diagnostic> {
-        let (body_imports, used_refs) = match self.body_checker.as_mut() {
-            Some(bc) => bc.drain_import_tracking(),
-            None => (Vec::new(), HashSet::new()),
-        };
-        let mut used = used_refs;
-        // pass2 解析点（外部绑定等）标记的已使用名与 body 侧并集
-        used.extend(std::mem::take(&mut self.import_used));
-        // 语法级兜底：模式/类型注解/spawn 体等位置的标识符引用
-        used.extend(super::passes::dead_code::DeadCodeAnalyzer::collect_ident_refs(module));
-        let mut seen = HashSet::new();
-        let mut warnings = Vec::new();
-        for (name, span) in self.imported_names.iter().chain(body_imports.iter()) {
-            if used.contains(name) || !seen.insert(name.clone()) {
-                continue;
-            }
-            warnings.push(ErrorCodeDefinition::unused_import(name).at(*span).build());
-        }
-        warnings
-    }
-
     /// 添加类型定义
     fn add_type_definition(
         &mut self,
@@ -3608,7 +2734,7 @@ impl TypeChecker {
             &signature,
             // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
             // 约束求解在实例化点查接口实现登记表
-            &|name| self.env.has_trait(name) || super::operator_interfaces::spec(name).is_some(),
+            &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
             // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
             &super::probe::SemanticProbe,
         );
@@ -3687,13 +2813,21 @@ impl TypeChecker {
             &crate::frontend::core::types::identity::DefPath::item(&own_module, name),
         );
         let poly = PolyType::mono(match &poly.body {
-            MonoType::Struct(s) if s.name.bare().is_empty() || s.name.module().is_empty() => {
-                MonoType::Struct(crate::frontend::core::types::mono::StructType {
-                    name: identity.clone().unwrap_or_else(|| s.name.clone()),
-                    fields: s.fields.clone(),
-                    methods: s.methods.clone(),
-                    interfaces: s.interfaces.clone(),
-                })
+            MonoType::Struct(s)
+                if s.identity.bare().is_empty() || s.identity.module().is_empty() =>
+            {
+                MonoType::Struct(StructType::new(
+                    identity.clone().unwrap_or_else(|| s.identity.clone()),
+                    Vec::new(),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        s.instantiated_fields().clone(),
+                        s.methods().clone(),
+                        s.interfaces().clone(),
+                    )),
+                    // 声明路径：body 随后由 add_type 登记进注册表，可按 args 实例化。
+                    Shape::Nominal,
+                ))
             }
             _ => poly.body.clone(),
         });
@@ -3701,10 +2835,11 @@ impl TypeChecker {
             poly.body.clone(),
             record_model.as_ref(),
         ));
-        if let Some(model) = record_model {
-            self.env.record_models.insert(name.to_string(), model);
-        }
         self.env.add_type(name.to_string(), poly.clone());
+        // 记录模型的键 = 类型身份：必须在 add_type 之后登记（先有身份条目才解析得出）。
+        if let Some(model) = record_model {
+            self.env.add_record_model(name, model);
+        }
         // 同时注册到 vars，使类型名可以在表达式中使用（如 Point(1.0, 2.0) 构造器调用）
         self.env.add_var(name.to_string(), poly.clone());
 
@@ -3820,7 +2955,7 @@ impl TypeChecker {
                                 .is_some_and(|a| Self::type_mentions_type(a, name));
                             if !abstract_ref {
                                 self.pending_interface_instantiations.push(
-                                    PendingInterfaceInstantiation {
+                                    interface::PendingInterfaceInstantiation {
                                         impl_type: name.to_string(),
                                         interface_name: head.clone(),
                                         args: args.clone(),
@@ -3920,29 +3055,99 @@ impl TypeChecker {
             let type_binders: Vec<TypeVar> =
                 (0..type_param_names.len()).map(TypeVar::new).collect();
 
+            // S4 装配单例：把形参表（type 段 + const 段，与实参同序）装进**一份** body，
+            // 让 generic_def 与 types/vars 登记共用同一个 `Arc<StructBody>`。
+            //
+            // 窗口化回写：只在槽里仍是**我们刚登记的那份 body**（`Arc::ptr_eq`）时才替换。
+            // 2900 一带的 proof-fn 会把同一槽合法覆盖成函数类型——那种覆盖必须原样保留，
+            // 否则「谓词类型」会被声明体顶掉（这正是上一轮尝试炸掉 20+ 条 proof 用例的原因）。
+            let assembled = match &poly.body {
+                MonoType::Struct(s) => {
+                    let params: Vec<crate::frontend::core::types::mono::ParamSlot> =
+                        type_param_names
+                            .iter()
+                            .cloned()
+                            .map(crate::frontend::core::types::mono::ParamSlot::Type)
+                            .chain(const_binders.iter().map(|b| {
+                                crate::frontend::core::types::mono::ParamSlot::Const(b.name.clone())
+                            }))
+                            .collect();
+                    if params.is_empty() {
+                        None
+                    } else {
+                        Some(StructType::new(
+                            s.identity.clone(),
+                            s.args.clone(),
+                            Arc::new(StructBody::new(
+                                params,
+                                s.instantiated_fields(),
+                                s.methods().clone(),
+                                s.interfaces().clone(),
+                            )),
+                            s.shape,
+                        ))
+                    }
+                }
+                _ => None,
+            };
+            let def_body = match (&assembled, &poly.body) {
+                (Some(a), _) => MonoType::Struct(a.clone()),
+                (None, b) => b.clone(),
+            };
+            if let Some(a) = &assembled {
+                let orig = match &poly.body {
+                    MonoType::Struct(s) => Arc::clone(&s.body),
+                    _ => unreachable!("assembled 只可能来自 Struct"),
+                };
+                if let Some(slot) = self.env.types.get_mut(name) {
+                    if let MonoType::Struct(cur) = &mut slot.body {
+                        if Arc::ptr_eq(&cur.body, &orig) {
+                            *cur = a.clone();
+                        }
+                    }
+                }
+                if let Some(slot) = self.env.vars.get_mut(name) {
+                    if let MonoType::Struct(cur) = &mut slot.body {
+                        if Arc::ptr_eq(&cur.body, &orig) {
+                            *cur = a.clone();
+                        }
+                    }
+                }
+            }
             let def = GenericTypeDef {
                 poly: PolyType {
                     type_binders,
                     const_binders,
-                    body: poly.body.clone(),
+                    body: def_body,
                 },
                 type_param_names,
             };
+            // 装配后 generic_def 与（未被覆盖的）登记槽共用同一份 body。
+            if let MonoType::Struct(def_s) = &def.poly.body {
+                if let Some(reg) = self.env.types.get(name) {
+                    if let MonoType::Struct(reg_s) = &reg.body {
+                        debug_assert!(
+                            Arc::ptr_eq(&def_s.body, &reg_s.body),
+                            "装配后 generic_def 必须与 types 登记共用同一个 Arc<StructBody>"
+                        );
+                    }
+                }
+            }
             self.env.add_generic_type_def(name.to_string(), def);
         }
 
         // 自动为 Record 类型派生标准库 traits（evidence 字段不参与派生，SPEC §11.2）
-        let derive_model = self.env.record_models.get(name).cloned();
+        let derive_model = self.env.record_model(name).cloned();
         self.auto_derive_traits(name, definition, derive_model.as_ref());
 
         // RFC-010: 记录式和类型判定（全有或全无，见「变体构造（权威定义）」节）
         if let Some(variants) = self.detect_sum_type(name, &param_names, definition) {
-            self.env.sum_types.insert(name.to_string(), variants);
+            self.env.add_sum_type(name.to_string(), variants);
             // 和类型的泛型模板 body 归一化为 Generic 自身形态：值表示是
             // tagged union，不是函数字段 Struct——保留定义体会让注解实例化
             // `Option(Arc(Int))` 展开成构造器字段 Struct，与 Enum 值形态
             // 冲突（坑⑦，预置登记时代同一约定）。非泛型和类型无模板，跳过。
-            if let Some(def) = self.env.generic_type_defs.get_mut(name) {
+            if let Some(def) = self.env.generic_def_mut(name) {
                 def.poly.body = MonoType::Generic {
                     // 身份与定义侧同一事实（D64）：模板头是**注解实例化**的来源，
                     // 平路径头会让 `Result(T, E)` 注解与变体构造产物分属两种身份。
@@ -4170,94 +3375,7 @@ impl TypeChecker {
         HashSet::new()
     }
 
-    fn add_use_module_root(
-        &self,
-        imported_module_roots: &mut HashSet<String>,
-        path: &str,
-        items: &Option<Vec<crate::ast::SpannedIdent>>,
-        alias: &Option<Vec<crate::ast::SpannedIdent>>,
-    ) {
-        if items.is_some() {
-            return;
-        }
-
-        if self.env.module_registry.has_module(path) {
-            if let Some(aliases) = alias {
-                if aliases.len() == 1 {
-                    imported_module_roots.insert(aliases[0].name.clone());
-                    return;
-                }
-            }
-
-            if let Some(last) = path.split('.').next_back() {
-                if !last.is_empty() {
-                    imported_module_roots.insert(last.to_string());
-                }
-            }
-            return;
-        }
-
-        // use std.io.print / use std.io.print as p 属于符号导入，不是命名空间根
-        if let Some(dot_pos) = path.rfind('.') {
-            let module_path = &path[..dot_pos];
-            if self.env.module_registry.has_module(module_path) {
-                return;
-            }
-        }
-
-        // 回退策略：未知路径按旧行为处理
-        if let Some(aliases) = alias {
-            if aliases.len() == 1 {
-                imported_module_roots.insert(aliases[0].name.clone());
-                return;
-            }
-        }
-        if let Some(last) = path.split('.').next_back() {
-            if !last.is_empty() {
-                imported_module_roots.insert(last.to_string());
-            }
-        }
-    }
     // ============ RFC-027 阶段 1：编译期谓词集成 ============
-
-    /// 判定一个类型应用名是否解析为**编译期谓词**（RFC-027 §6.9 / RFC-027a）。
-    ///
-    /// 谓词应用的实参位是编译期表达式（值），不是类型引用——`Terminates(b)` 的
-    /// `b`、`IsPositive(n)` 的 `n` 都是值。这些位置不得参与 const 泛型用途分析。
-    ///
-    /// 判据（WBS 3.20.9 / #522 起）：**声明级事实**——注入的类型级命名空间
-    /// （[`super::probe::TypeLevelNamespace`]，内置谓词名 ∪ 全部可见单元的
-    /// 谓词声明名）。此前的检查期三臂判定（内置名 / `env.predicate_defs` /
-    /// `env.get_var` 的 MetaType 返回）整体退役：Registry 阶段（`collect_signatures`）
-    /// 不跑第零遍且导入未并，三臂对谓词判假 ⇒ 谓词应用实参位被误计 const
-    /// 用途 ⇒ E1012 假拒绝（#522）。`env.predicate_defs` 表本身保留——
-    /// 它是约束求解 / 常量求值的消费面，退役的只是本判定对它的读取。
-    fn is_predicate_application(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.type_level_namespace.predicates.contains(name)
-    }
-
-    /// 「名字是否解析到**已声明类型**」——SPEC type-system §7.1 第 2 条的字面口径：
-    /// 已声明类型 = `env.types`（本地类型定义 + `use` 导入的类型导出）。
-    ///
-    /// 这是 const 用途精筛 `is_type_name` 的**唯一注入实现**：Registry 面 / 签名面 /
-    /// 构造器面三处共用本方法，函数体面注入 `StatementChecker::type_names`
-    /// （checker.rs 从同一个 `env.types` 取的键集）——四处回答同一问题，与唯一分类器
-    /// `classify_compile_time_value_params` 的 `ParamClassifier::is_type_name` 同源。
-    ///
-    /// **不是** `TypeEnvironment::resolves_type_name`：后者回答「这名字能不能当
-    /// 类型标注用」（含内置名 / 编译器容器 / 接口名 / std 导出类型），是另一个问题；
-    /// 拿它当「形参名是否被类型遮蔽」判据会让 `(Bool: Int) -> Vec(Bool)` 这类病态
-    /// 形态在 sema 面放行、却在 IR 面仍按编译期值参数出 IR（6.8.10 裁决：按 SPEC
-    /// 字面取窄口径）。
-    fn is_declared_type_name(
-        &self,
-        name: &str,
-    ) -> bool {
-        self.env.types.contains_key(name)
-    }
 
     /// 把 `Terminates` 精化的占位 base 换成**新类型变量**（RFC-027a）。
     ///
@@ -4323,7 +3441,7 @@ impl TypeChecker {
         if actuals.len() != model.type_params.len() {
             return;
         }
-        let oracle = RecordKindOracle::Environment {
+        let oracle = predicates::RecordKindOracle::Environment {
             types: &self.env.types,
             generic_type_defs: &self.env.generic_type_defs,
             predicate_defs: &self.env.predicate_defs,
@@ -4332,131 +3450,6 @@ impl TypeChecker {
         };
         if let Some(actual) = oracle.family_kind_error(model, &actuals) {
             diags.push(record_family_kind_error(&actual).build());
-        }
-    }
-
-    /// 解析类型标注：如果是编译期谓词调用，正格化为 Refined（#263：非法用法写诊断汇入 diags，不静默）
-    ///
-    /// Generic("Positive", [arg]) -> 尝试 PredicateResolver::try_resolve
-    /// 如果不是已知的编译期谓词，检查是否是证明函数
-    /// 唯一有上下文的类型转换入口（L3-1b1a）：委托 ImportFace 单点实现。
-    pub fn mono_from_annotation(
-        &self,
-        ty: &crate::ast::Type,
-    ) -> MonoType {
-        self.env.import_face.mono_from_annotation(ty)
-    }
-
-    fn resolve_type_annotation(
-        &self,
-        ty: &MonoType,
-        diags: &mut Vec<Diagnostic>,
-    ) -> MonoType {
-        self.check_record_family_kind_annotation(ty, diags);
-        match ty {
-            MonoType::Generic { name, args } if !args.is_empty() => {
-                // RFC-027a：`Terminates(m)` —— 终止测度标注（一元形态）。
-                //
-                // `Terminates` 本身不是类型，而是**内置谓词**（RFC-027 §6.9，与
-                // `Int`/`Never` 同属核心原语）：它把测度 `m` 绑定到所在类型位标注的
-                // 那段计算上，声明该计算终止。故正格化为 `Refined`，基类型取
-                // **`Void`**——测度是编译期见证，随 witness 擦除，不参与运行时类型。
-                //
-                // 为何是 `Void` 而非 `Int`：测度返回类型不受限（RFC-027a §非目标：
-                // 不强制自然数），且 `Terminates` 标注的计算**不产出值**
-                // （函数形态下它就是函数自身的终止性声明）。取 `Int` 会让
-                // `gcd(...) -> Terminates(b)` 的函数返回类型错变成 Int。
-                //
-                // 归档到 `Refined` 的收益：`resolves_type_name` 不必再特判，
-                // 且下游已有「`Refined` 取 `base` 做 unify」的成熟路径
-                // （inference/statements.rs），无需新机制。
-                if is_builtin_predicate_name(name.bare()) {
-                    if args.len() != 1 {
-                        // 元数不对：二元形态（`Terminates(fn_ty, m)`）尚未实现
-                        // （见 RFC-027a D1 park），多余实参不得静默忽略。
-                        // 复用 E1093（精化类型实参个数不匹配）——同为「精化谓词
-                        // 实参数量不对」类，不新增码位。
-                        diags.push(
-                            ErrorCodeDefinition::refined_arity_mismatch(
-                                "Terminates",
-                                1,
-                                args.len(),
-                            )
-                            .build(),
-                        );
-                        return ty.clone();
-                    }
-                    // 测度实参转 `ConstExpr`（与证明函数路径同一转换）
-                    let const_args: Option<Vec<ConstExpr>> = args
-                        .iter()
-                        .map(|a| self.mono_type_to_const_expr(a))
-                        .collect();
-                    let Some(const_args) = const_args else {
-                        // 实参形态不可转换（如嵌套泛型）——与证明函数路径同码 #263
-                        diags
-                            .push(ErrorCodeDefinition::refined_arg_not_const("Terminates").build());
-                        return ty.clone();
-                    };
-                    return MonoType::Refined {
-                        // 占位 base：`Terminates(b)` 写在返回位时**没有**声明值类型
-                        //（测度只是终止性见证，不约束返回值——RFC-027 §6.9：
-                        // `Terminates(m)` 精化的是「该计算的值类型」自身）。
-                        // 调用方（`collect_function_signature`）会把此占位 base
-                        // 换成新类型变量，使其可与函数体的真实返回类型统一。
-                        base: Box::new(MonoType::Void),
-                        constraint: ConstExpr::Call {
-                            func: "Terminates".into(),
-                            args: const_args,
-                        },
-                    };
-                }
-                // 尝试原有 PredicateResolver（三值结果，#263）
-                match PredicateResolver::try_resolve(&self.env, name.bare(), args) {
-                    Some(Ok(refined)) => return refined,
-                    Some(Err(err)) => {
-                        // #263：已注册谓词非法用法——汇入诊断，绝不静默放行
-                        diags.push(Self::refined_usage_diagnostic(name.bare(), &err));
-                        return ty.clone();
-                    }
-                    None => {} // 不是谓词——继续证明函数路径
-                }
-                // Phase 2.5: 检查是否是证明函数（源码定义的返回 Type 的函数）
-                match self.lookup_proof_fn_base_type(name.bare(), args) {
-                    Some(Ok(base)) => {
-                        // 将参数转换为 ConstExpr
-                        let const_args: Option<Vec<ConstExpr>> = args
-                            .iter()
-                            .map(|a| self.mono_type_to_const_expr(a))
-                            .collect();
-                        match const_args {
-                            Some(const_args) => {
-                                let constraint = ConstExpr::Call {
-                                    func: name.bare().to_string(),
-                                    args: const_args,
-                                };
-                                MonoType::Refined {
-                                    base: Box::new(base),
-                                    constraint,
-                                }
-                            }
-                            None => {
-                                // #263：证明函数实参形态不可转换——约束无法生成，汇入诊断（E1092）
-                                diags.push(
-                                    ErrorCodeDefinition::refined_arg_not_const(name.bare()).build(),
-                                );
-                                ty.clone()
-                            }
-                        }
-                    }
-                    Some(Err(err)) => {
-                        // #263：证明函数实参个数不匹配——汇入诊断（E1093）
-                        diags.push(Self::refined_usage_diagnostic(name.bare(), &err));
-                        ty.clone()
-                    }
-                    None => ty.clone(), // 非证明函数——保持原样
-                }
-            }
-            _ => ty.clone(),
         }
     }
 
@@ -4517,6 +3510,7 @@ impl TypeChecker {
             };
             let base_is_param = matches!(base.as_ref(), ConstExpr::NamedVar(n) if n == &param_name);
             let Some(model) = crate::frontend::core::sema::record_model::resolve_record_model(
+                &self.env.types,
                 &self.env.record_models,
                 &param_type,
             )
@@ -4630,89 +3624,6 @@ impl TypeChecker {
         names
     }
 
-    /// 递归收集单条语句中的精化变量名（含函数体内的嵌套绑定）
-    fn collect_refined_var_names_in_stmt(
-        &self,
-        stmt: &crate::ast::Stmt,
-        names: &mut std::collections::HashSet<String>,
-    ) {
-        use crate::ast::{Expr, StmtKind};
-
-        // 轻量解析：只关心「注解是否解析为 Refined」，诊断丢弃（另一遍会报）
-        let mut sink = Vec::new();
-
-        match &stmt.kind {
-            StmtKind::Assign {
-                target,
-                type_annotation: Some(type_ann),
-                value,
-                ..
-            } => {
-                if let Expr::Var(name, _) = target.as_ref() {
-                    let mono_ty = self.mono_from_annotation(&type_ann.clone());
-                    let resolved = self.resolve_type_annotation(&mono_ty, &mut sink);
-                    if matches!(resolved, MonoType::Refined { .. }) {
-                        names.insert(name.clone());
-                    }
-                }
-                // 函数体内的嵌套精化绑定同样计入
-                if let Some(expr) = value.as_deref() {
-                    self.collect_refined_var_names_in_expr(expr, names);
-                }
-            }
-            StmtKind::Expr(expr) => self.collect_refined_var_names_in_expr(expr, names),
-            StmtKind::If {
-                then_branch,
-                else_if_branches,
-                else_branch,
-                ..
-            } => {
-                for s in &then_branch.stmts {
-                    self.collect_refined_var_names_in_stmt(s, names);
-                }
-                for (_, body) in else_if_branches {
-                    for s in &body.stmts {
-                        self.collect_refined_var_names_in_stmt(s, names);
-                    }
-                }
-                if let Some(eb) = else_branch {
-                    for s in &eb.stmts {
-                        self.collect_refined_var_names_in_stmt(s, names);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// 递归收集表达式内的精化绑定（块/循环体/函数体）
-    fn collect_refined_var_names_in_expr(
-        &self,
-        expr: &crate::ast::Expr,
-        names: &mut std::collections::HashSet<String>,
-    ) {
-        use crate::ast::Expr;
-
-        match expr {
-            Expr::Block(block) => {
-                for s in &block.stmts {
-                    self.collect_refined_var_names_in_stmt(s, names);
-                }
-            }
-            Expr::While { body, .. } | Expr::For { body, .. } => {
-                for s in &body.stmts {
-                    self.collect_refined_var_names_in_stmt(s, names);
-                }
-            }
-            Expr::Lambda { body, .. } => {
-                for s in &body.stmts {
-                    self.collect_refined_var_names_in_stmt(s, names);
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// 收集全模块的**显式测度**表：被标注的绑定/函数名 → 测度表达式（RFC-027a §2）。
     ///
     /// 从 **AST** 提取而不从已解析的 `MonoType` 取：`MonoType::from` 是有损
@@ -4793,126 +3704,6 @@ impl TypeChecker {
         }
         measures
     }
-
-    /// 递归收集单条语句中的显式测度（含函数体内的嵌套绑定）
-    fn collect_termination_measures_in_stmt(
-        &self,
-        stmt: &crate::ast::Stmt,
-        measures: &mut std::collections::HashMap<
-            String,
-            crate::frontend::core::types::const_data::ConstExpr,
-        >,
-    ) {
-        use crate::ast::{Expr, StmtKind, Type};
-
-        match &stmt.kind {
-            StmtKind::Assign {
-                target,
-                type_annotation: Some(type_ann),
-                value,
-                ..
-            } => {
-                if let Expr::Var(name, _) = target.as_ref() {
-                    // 函数签名形态：测度在返回类型位
-                    let annotated = match type_ann {
-                        Type::Fn { return_type, .. } => return_type.as_ref(),
-                        other => other,
-                    };
-                    if let Some(measure) = Self::terminates_measure(annotated) {
-                        measures.insert(name.clone(), measure);
-                    }
-                }
-                // 函数体内的嵌套绑定同样计入
-                if let Some(expr) = value.as_deref() {
-                    self.collect_termination_measures_in_expr(expr, measures);
-                }
-            }
-            StmtKind::Expr(expr) => self.collect_termination_measures_in_expr(expr, measures),
-            StmtKind::If {
-                then_branch,
-                else_if_branches,
-                else_branch,
-                ..
-            } => {
-                for s in &then_branch.stmts {
-                    self.collect_termination_measures_in_stmt(s, measures);
-                }
-                for (_, body) in else_if_branches {
-                    for s in &body.stmts {
-                        self.collect_termination_measures_in_stmt(s, measures);
-                    }
-                }
-                if let Some(eb) = else_branch {
-                    for s in &eb.stmts {
-                        self.collect_termination_measures_in_stmt(s, measures);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// 递归收集表达式内的显式测度（块/循环体/函数体）
-    fn collect_termination_measures_in_expr(
-        &self,
-        expr: &crate::ast::Expr,
-        measures: &mut std::collections::HashMap<
-            String,
-            crate::frontend::core::types::const_data::ConstExpr,
-        >,
-    ) {
-        use crate::ast::Expr;
-
-        match expr {
-            Expr::Block(block) => {
-                for s in &block.stmts {
-                    self.collect_termination_measures_in_stmt(s, measures);
-                }
-            }
-            Expr::While { body, .. } | Expr::For { body, .. } => {
-                for s in &body.stmts {
-                    self.collect_termination_measures_in_stmt(s, measures);
-                }
-            }
-            Expr::Lambda { body, .. } => {
-                for s in &body.stmts {
-                    self.collect_termination_measures_in_stmt(s, measures);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// 从类型注解中取出 `Terminates(m)` 的测度表达式 `m`（RFC-027a §2）。
-    ///
-    /// 只认一元形态；非 `Terminates` 或元数不符返回 `None`（元数错误由
-    /// `resolve_type_annotation` 报 E1093，此处不重复报）。
-    ///
-    /// 测度实参在 AST 里两种形态（探针实测）：
-    /// - `Type::Name` —— 单变量测度（`Terminates(b)`）
-    /// - `Type::ConstExpr` —— 表达式测度（`Terminates(n - i)`）
-    ///
-    /// `Type::Generic` 形态（`Terminates(f(n))`，解析器读作类型应用）不是测度
-    /// 表达式，需要 const fn 求值才能定值，暂不支持——返回 `None` 而非猜一个值。
-    fn terminates_measure(
-        ty: &crate::ast::Type
-    ) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
-        use crate::ast::Type;
-        use crate::frontend::core::types::const_data::ConstExpr;
-        use crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr;
-
-        let Type::Generic { name, args, .. } = ty else {
-            return None;
-        };
-        if name != "Terminates" || args.len() != 1 {
-            return None;
-        }
-        match &args[0] {
-            Type::Name { name, .. } => Some(ConstExpr::NamedVar(name.clone())),
-            Type::ConstExpr(expr) => convert_expr_to_const_expr(expr),
-            _ => None,
-        }
-    }
 }
 
 /// 提取绑定值的函数体（判定已由调用方完成，这里只取形态）：
@@ -4928,6 +3719,9 @@ pub(crate) fn extract_fn_body(value: Option<&crate::ast::Expr>) -> Option<&crate
 }
 
 mod annotations;
+mod interface;
+mod predicates;
 mod record_model;
 mod refinement;
 mod semantic_tokens;
+mod use_import;

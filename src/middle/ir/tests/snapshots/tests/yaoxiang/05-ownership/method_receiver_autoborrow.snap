@@ -120,78 +120,95 @@ module
     Load v4 <- int(10)
     Load v5 <- int(20)
     Call v2 <- string("Point.shift") [v3, v4, v5] (def=d1)
+    Drop v3
     Drop %0
     Load v11 <- %0
     LoadField v9 <- v11.0
+    Drop v11
     Load v10 <- int(11)
     Eq v8 <- v9, v10
-    JmpIfNot v8 -> instr(18)
+    JmpIfNot v8 -> instr(21)
     Load v14 <- %0
     LoadField v12 <- v14.1
+    Drop v14
     Load v13 <- int(22)
     Eq v7 <- v12, v13
-    Jmp -> instr(19)
+    Jmp -> instr(22)
     Load v7 <- bool(false)
     Load v15 <- string("&mut 接收者写回源对象")
     Call v6 <- string("std.assert.assert") [v7, v15] (def=d2)
+    Drop v15
     Load v17 <- %0
     Load v18 <- int(1)
     Load v19 <- int(1)
     Call v16 <- string("Point.shift") [v17, v18, v19] (def=d1)
+    Drop v17
     Drop %0
     Load v25 <- %0
     LoadField v23 <- v25.0
+    Drop v25
     Load v24 <- int(12)
     Eq v22 <- v23, v24
-    JmpIfNot v22 -> instr(36)
+    JmpIfNot v22 -> instr(43)
     Load v28 <- %0
     LoadField v26 <- v28.1
+    Drop v28
     Load v27 <- int(23)
     Eq v21 <- v26, v27
-    Jmp -> instr(37)
+    Jmp -> instr(44)
     Load v21 <- bool(false)
     Load v29 <- string("连续 &mut 接收者顺序复用")
     Call v20 <- string("std.assert.assert") [v21, v29] (def=d2)
+    Drop v29
     Load v30 <- int(3)
     Load v31 <- int(4)
     Call %1 <- string("Point") [v30, v31] (def=d0)
     Load v32 <- %1
     Call %2 <- string("Point.sum") [v32] (def=d3)
+    Drop v32
     Drop %1
     Load v34 <- %1
     Load v35 <- int(1)
     Load v36 <- int(1)
     Call v33 <- string("Point.shift") [v34, v35, v36] (def=d1)
+    Drop v34
     Drop %1
     Load v37 <- %1
     Call %3 <- string("Point.sum") [v37] (def=d3)
+    Drop v37
     Drop %1
     Load v40 <- %2
     Load v41 <- int(7)
     Eq v39 <- v40, v41
     Load v42 <- string("变更前读 == 7")
     Call v38 <- string("std.assert.assert") [v39, v42] (def=d2)
+    Drop v42
     Load v45 <- %3
     Load v46 <- int(9)
     Eq v44 <- v45, v46
     Load v47 <- string("变更后读 == 9")
     Call v43 <- string("std.assert.assert") [v44, v47] (def=d2)
+    Drop v47
     Load v49 <- %1
     LoadField v48 <- v49.1
+    Drop v49
     Move %4 <- v48
     Load v52 <- %4
     Load v53 <- int(5)
     Eq v51 <- v52, v53
     Load v54 <- string("var 绑定读令牌活跃")
     Call v50 <- string("std.assert.assert") [v51, v54] (def=d2)
+    Drop v54
     Load v55 <- %1
     Call %5 <- string("Point.sum") [v55] (def=d3)
+    Drop v55
     Drop %1
     Load v58 <- %5
     Load v59 <- int(9)
     Eq v57 <- v58, v59
     Load v60 <- string("读接收者与活跃 var 绑定借用共存")
     Call v56 <- string("std.assert.assert") [v57, v60] (def=d2)
+    Drop v60
     Drop %0
     Drop %1
     Drop %2

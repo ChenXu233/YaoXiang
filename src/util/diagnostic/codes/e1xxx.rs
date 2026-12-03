@@ -166,4 +166,28 @@ define_codes!(E1XXX, {
     // 在无 witness 的记录上本来就合法，本码只对 witness-bearing 记录生效；B.2 起
     // 声明期分类产出 witness，本码用户可达。
     ("E1115", TypeCheck, false, witness_record_immutable(type_: &str) => .param("type", type_)),
+    // E1116 裸名与多个标准库单元的导出同名（issue #577，用户裁决乙案；与 #477
+    // 「用户定义优先 + 显式限定消歧」同一哲学——std vs std 的同名短名没有权威
+    // 赢家）。旧行为是「check 绿、run 二义」：check 面按静态序赢家（几乎恒为
+    // std.list）的签名检查通过，lower 侧 short_to_qualified_map 按注册表
+    // HashMap 迭代序随机覆盖，同一源码多次编译运行随机派发到不同单元——实参
+    // 兼容时静默给错值（exit 0），不兼容时运行期 E6007（exit 1）。修前实测
+    // 裸名 concat 20 连跑 = 12 红（E6007 indexing not supported，派到
+    // std.list.concat 对 String 做列表索引）+ 8 绿（派到 std.string.concat）。
+    // 编译期拒绝、强制显式消歧；发射点 = check 面 Var 臂单点（歧义短名的短名
+    // 键注册在生产端跳过——生产端一次调用内先枚举后注册、三表对齐，全限定名
+    // 键与单一导出不受影响）。
+    // 分组键 = export.name（与 lower 侧 short_to_qualified_map 的实际键同源，
+    // registry.std_code_exports() 单一迭代源），单元归属 = 模块路径。交集合
+    // （ModuleRegistry.with_std()，2026-11-29）：concat / contains / filter /
+    // get / has_next / is_empty / iter / len / map / new / next / reduce /
+    // reverse / set / sleep 共 15 名；其中 contains / is_empty / len 为三单元
+    // 交集。to_string **不在**交集合：它只由 std.convert 一个单元以裸名导出；
+    // `int.to_string` / `float.to_string` 等是点式 FFI 导出的**整名**（export!
+    // 第一参数，src/std/convert.rs），其 full_path 前缀是 FFI 名片段不是模块
+    // ——按 full_path 末段反推会把它们拆成裸名 to_string、误判 11 单元歧名
+    // （歧义枚举曾因按末段分组犯过这个假阳性：裸名 to_string 本确定解析到
+    // std.convert.to_string，不得拒）。`x.to_string()` 方法形态不经裸名
+    // 臂，不受影响；只拦裸名引用。
+    ("E1116", TypeCheck, false, ambiguous_std_export(name: &str, units: &str) => .param("name", name) .param("units", units)),
 });

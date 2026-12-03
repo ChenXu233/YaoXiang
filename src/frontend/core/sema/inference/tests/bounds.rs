@@ -11,8 +11,10 @@ use crate::frontend::core::sema::inference::bounds::BoundsChecker;
 use crate::frontend::core::sema::proof::verdict::ProofResultExt;
 use crate::frontend::core::types::const_data::ConstVarDef;
 use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::mono::{Shape, StructBody};
 use crate::frontend::core::types::{MonoType, StructType, TraitTable};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// 记录类型夹具：`methods`/`interfaces` 为空；可变性/默认值按位传入
 /// （测试夹具与被测事实无关，保持既有调用点形状）。
@@ -22,25 +24,29 @@ fn record(
     mutability: Vec<bool>,
     defaults: Vec<bool>,
 ) -> MonoType {
-    MonoType::Struct(StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields: fields
-            .into_iter()
-            .enumerate()
-            .map(
-                |(i, (n, t))| crate::frontend::core::types::mono::StructFieldInfo {
-                    name: n.to_string(),
-                    ty: t,
-                    quantity: None,
-                    is_mut: mutability.get(i).copied().unwrap_or(false),
-                    has_default: defaults.get(i).copied().unwrap_or(false),
-                },
-            )
-            .collect(),
-        methods: HashMap::new(),
-        interfaces: vec![],
-    })
+    MonoType::Struct(StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            fields
+                .into_iter()
+                .enumerate()
+                .map(
+                    |(i, (n, t))| crate::frontend::core::types::mono::StructFieldInfo {
+                        name: n.to_string(),
+                        ty: t,
+                        quantity: None,
+                        is_mut: mutability.get(i).copied().unwrap_or(false),
+                        has_default: defaults.get(i).copied().unwrap_or(false),
+                    },
+                )
+                .collect(),
+            HashMap::new(),
+            vec![],
+        )),
+        Shape::Synthetic,
+    ))
 }
 
 /// 函数类型 `(params) -> ret`。

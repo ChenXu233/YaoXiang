@@ -17,8 +17,9 @@
 use std::collections::HashMap;
 
 use crate::ast::BinOp;
-use crate::frontend::core::types::mono::StructType;
+use crate::frontend::core::types::mono::{Shape, StructBody, StructType};
 use crate::frontend::core::types::{MonoType, PolyType, TypeVar};
+use std::sync::Arc;
 
 use super::environment::{GenericTypeDef, InterfaceImplEntry, TypeEnvironment};
 use crate::frontend::core::types::identity::Nominal;
@@ -128,7 +129,7 @@ pub fn register_try_interface_def(env: &mut TypeEnvironment) {
         .collect();
     let body = MonoType::Struct(empty_struct(TRY_NAME, fields));
     let type_binders: Vec<TypeVar> = (0..3).map(TypeVar::new).collect();
-    env.generic_type_defs.insert(
+    env.add_generic_type_def(
         TRY_NAME.to_string(),
         GenericTypeDef {
             poly: PolyType::new(type_binders, body),
@@ -215,7 +216,7 @@ pub fn register_interface_defs(env: &mut TypeEnvironment) {
             vec![(spec.method.to_string(), member_signature(spec))],
         ));
         let type_binders = (0..spec.params.len()).map(TypeVar::new).collect();
-        env.generic_type_defs.insert(
+        env.add_generic_type_def(
             spec.name.to_string(),
             GenericTypeDef {
                 poly: PolyType::new(type_binders, body),
@@ -343,7 +344,7 @@ pub type TryExprImpls = Vec<(crate::util::span::Span, TryExprInfo)>;
 /// 名义头提取：Struct/TypeRef/Generic 取名字；内建标量无名字返回 None。
 fn type_head_name(ty: &MonoType) -> Option<&str> {
     match ty {
-        MonoType::Struct(s) => Some(s.name.bare()),
+        MonoType::Struct(s) => Some(s.identity.bare()),
         MonoType::TypeRef(n) => Some(n.bare()),
         MonoType::Generic { name, .. } => Some(name.bare()),
         _ => None,
@@ -359,24 +360,28 @@ fn empty_struct(
     name: &str,
     fields: Vec<(String, MonoType)>,
 ) -> StructType {
-    StructType {
-        name: Nominal::flat(AsRef::<str>::as_ref(&(name)))
-            .expect("type name must be bare and non-empty"),
-        fields: fields
-            .into_iter()
-            .map(
-                |(fname, fty)| crate::frontend::core::types::mono::StructFieldInfo {
-                    name: fname,
-                    ty: fty,
-                    quantity: None,
-                    is_mut: false,
-                    has_default: true,
-                },
-            )
-            .collect(),
-        methods: HashMap::new(),
-        interfaces: Vec::new(),
-    }
+    StructType::new(
+        Nominal::flat(AsRef::<str>::as_ref(&(name))).expect("type name must be bare and non-empty"),
+        Vec::new(),
+        Arc::new(StructBody::new(
+            Vec::new(),
+            fields
+                .into_iter()
+                .map(
+                    |(fname, fty)| crate::frontend::core::types::mono::StructFieldInfo {
+                        name: fname,
+                        ty: fty,
+                        quantity: None,
+                        is_mut: false,
+                        has_default: true,
+                    },
+                )
+                .collect(),
+            HashMap::new(),
+            Vec::new(),
+        )),
+        Shape::Synthetic,
+    )
 }
 
 /// 实参相容性判定（stage 1：条目实参均为具体类型，纯结构比较，不动 solver）。
@@ -390,9 +395,9 @@ pub fn args_compatible(
 ) -> bool {
     use MonoType::*;
     match (a, b) {
-        (Struct(x), Struct(y)) => x.name == y.name,
+        (Struct(x), Struct(y)) => x.identity == y.identity,
         (TypeRef(x), TypeRef(y)) => x == y,
-        (Struct(x), TypeRef(y)) | (TypeRef(y), Struct(x)) => x.name == *y,
+        (Struct(x), TypeRef(y)) | (TypeRef(y), Struct(x)) => x.identity == *y,
         (Generic { name: xn, args: xa }, Generic { name: yn, args: ya }) => {
             xn == yn
                 && xa.len() == ya.len()
@@ -441,7 +446,7 @@ pub fn query_try_impl(
 ) -> Option<(String, MonoType, MonoType)> {
     let impl_name: &str = match scrutinee {
         MonoType::Generic { name, .. } => name.as_str(),
-        MonoType::Struct(s) => s.name.as_str(),
+        MonoType::Struct(s) => s.identity.as_str(),
         MonoType::TypeRef(n) => n.as_str(),
         _ => return None,
     };
@@ -485,8 +490,21 @@ fn bind_pattern_args(
         }
         (MonoType::Ref { inner, .. }, _) => bind_pattern_args(inner, actual, subst),
         (MonoType::Struct(s), MonoType::Struct(sa)) => {
-            for (sf, af) in s.fields.iter().zip(sa.fields.iter()) {
-                bind_pattern_args(&sf.ty, &af.ty, subst);
+            // v4 r1：模板侧与 scrutinee 侧**都是实例** ⇒ 按 args 逐位绑定
+            //（模板形参通常就摆在实参位，如 `Index(Box(T), Int, T)`）；
+            // 否则退回字段结构对齐（定义体/匿名记录的形参在字段里）。
+            if s.is_instance() && sa.is_instance() {
+                for (shape_arg, actual_arg) in s.args.iter().zip(sa.args.iter()) {
+                    bind_pattern_args(shape_arg, actual_arg, subst);
+                }
+            } else {
+                for (sf, af) in s
+                    .instantiated_fields()
+                    .iter()
+                    .zip(sa.instantiated_fields().iter())
+                {
+                    bind_pattern_args(&sf.ty, &af.ty, subst);
+                }
             }
         }
         _ => {}
@@ -502,7 +520,7 @@ fn bind_pattern_args(
 /// Self 形状实例化 unify 绑参。
 pub fn query_operator_template(
     registry: &HashMap<String, Vec<InterfaceImplEntry>>,
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     solver: &mut crate::frontend::core::types::solver::TypeConstraintSolver,
     interface: &str,
     prefix: &[MonoType],
@@ -538,7 +556,7 @@ pub fn query_operator_template(
 ///（Self 位跳过——已由形状对齐验证）。
 pub fn query_exact_template(
     registry: &HashMap<String, Vec<InterfaceImplEntry>>,
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     solver: &mut crate::frontend::core::types::solver::TypeConstraintSolver,
     interface: &str,
     prefix: &[MonoType],
@@ -571,7 +589,7 @@ pub fn query_exact_template(
 /// 两种 scrutinee 形态：Generic（同形按位绑定）、裸 Struct（构造器/注解
 /// 的代入产物——实例化 Self 形状后 Struct-unify 绑参）。
 fn bind_template_self(
-    generic_type_defs: &HashMap<String, GenericTypeDef>,
+    generic_type_defs: &HashMap<Nominal, GenericTypeDef>,
     solver: &mut crate::frontend::core::types::solver::TypeConstraintSolver,
     self_shape: &MonoType,
     scrutinee: &MonoType,
@@ -580,7 +598,7 @@ fn bind_template_self(
     let MonoType::Generic { name, args } = self_shape else {
         return None;
     };
-    let def = generic_type_defs.get(name.bare())?.clone();
+    let def = generic_type_defs.get(name)?.clone();
     let mut subst: HashMap<String, MonoType> = HashMap::new();
     match scrutinee {
         MonoType::Generic { name: n2, args: a2 } if n2 == name && a2.len() == args.len() => {
@@ -635,7 +653,7 @@ pub fn operator_method_dispatch_name(
         cur = inner;
     }
     let identity = match cur {
-        MonoType::Struct(s) => Some(&s.name),
+        MonoType::Struct(s) => Some(&s.identity),
         MonoType::Enum(e) => Some(&e.name),
         MonoType::Generic { name, .. } => Some(name),
         MonoType::TypeRef(name) => Some(name),
@@ -803,10 +821,7 @@ mod tests {
         for name in [
             "Add", "Subtract", "Multiply", "Divide", "Modulo", "Equal", "Index",
         ] {
-            assert!(
-                env.generic_type_defs.contains_key(name),
-                "{name} 应注册为接口构造器"
-            );
+            assert!(env.has_generic_def(name), "{name} 应注册为接口构造器");
         }
     }
 }

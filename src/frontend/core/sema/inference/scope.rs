@@ -924,6 +924,36 @@ impl ScopeManager {
         result
     }
 
+    /// 非全局绑定的**绑定身份**视图（#601）。
+    ///
+    /// 身份 = 定义位置 + 名字（[`VarInfo::definition_span`] 与语义定义事件同源）：
+    /// 不同函数 / 不同块里的同名绑定各是各的条目。按名合并的旧视图
+    /// （[`Self::vars`]）因此不再唯一——跨函数同名不同签名的类型事实要在
+    /// 身份层面保留，不能由「最后写赢」的名字表顶替。
+    ///
+    /// 顺序按定义位置升序（源码顺序）：调用方按「最后写入者」合并时结果确定，
+    /// 不受 HashMap 迭代序影响。
+    pub fn var_bindings(&self) -> Vec<((crate::util::span::Span, String), PolyType)> {
+        let mut result: HashMap<(crate::util::span::Span, String), PolyType> = HashMap::new();
+        for scope in &self.param_scopes {
+            for (name, info) in scope {
+                result.insert((info.definition_span, name.clone()), info.poly.clone());
+            }
+        }
+        for scope in &self.local_scopes {
+            for (name, info) in scope {
+                result.insert((info.definition_span, name.clone()), info.poly.clone());
+            }
+        }
+        let mut ordered: Vec<_> = result.into_iter().collect();
+        ordered.sort_by(|((left, left_name), _), ((right, right_name), _)| {
+            left.start
+                .offset
+                .cmp(&right.start.offset)
+                .then_with(|| left_name.cmp(right_name))
+        });
+        ordered
+    }
     /// 全局绑定（模块级变量/函数名/类型名）的只读访问
     pub fn globals(&self) -> &HashMap<String, VarInfo> {
         &self.globals

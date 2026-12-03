@@ -145,9 +145,9 @@ module
     Load v43 <- %7
     Add v41 <- v42, v43
     Drop v42
-    Drop v41
     Drop v43
     Call v37 <- string("std.assert.assert") [v38, v41] (def=d2)
+    Drop v41
     Load v45 <- %6
     Call v44 <- string("std.os.close") [v45] (def=d7)
     Drop v45

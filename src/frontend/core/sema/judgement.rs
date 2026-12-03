@@ -20,13 +20,13 @@
 //! 依赖类型环境，而且它本身被 `TypeEnvironment` 拥有（自引用，类型上取不到那些
 //! 输入）。判等只在**这一处**发生，其余 `unify` 调用点保持结构比较语义。
 
-use std::collections::HashMap;
+use crate::frontend::core::types::eval::written_table::TypeTable;
 
 use crate::frontend::core::sema::layers::equivalence::{defeq, DefeqContext};
 use crate::frontend::core::sema::proof::budget::BudgetTracker;
 use crate::frontend::core::sema::proof::verdict::{ProofFailure, UnprovenSubject};
 use crate::frontend::core::types::eval::dependent_types::DependentTypeEnv;
-use crate::frontend::core::types::mono::{MonoType, PolyType};
+use crate::frontend::core::types::mono::MonoType;
 use crate::frontend::core::types::solver::TypeConstraintSolver;
 use crate::util::diagnostic::Diagnostic;
 use crate::util::span::Span;
@@ -77,7 +77,7 @@ pub fn decide(
     lhs: &MonoType,
     rhs: &MonoType,
     span: Option<Span>,
-    types: &HashMap<String, PolyType>,
+    types: &TypeTable,
     dep_env: Option<&DependentTypeEnv>,
 ) -> Result<(), JudgementFailure> {
     // 一次判定一份预算（RFC-027 §8；`BudgetTracker::for_judgment` 是唯一工厂）。
@@ -94,7 +94,7 @@ pub(super) fn decide_with_budget(
     lhs: &MonoType,
     rhs: &MonoType,
     span: Option<Span>,
-    types: &HashMap<String, PolyType>,
+    types: &TypeTable,
     dep_env: Option<&DependentTypeEnv>,
     budget: &BudgetTracker,
 ) -> Result<(), JudgementFailure> {

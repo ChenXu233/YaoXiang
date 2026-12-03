@@ -23,11 +23,13 @@ module
     Load v0 <- %1
     Load v1 <- int(0)
     Call %2 <- string("Box") [v0, v1] (def=d0)
+    Drop v0
     Load v3 <- %2
     LoadField v2 <- v3.0
     Load v4 <- int(0)
     Load v5 <- %0
     StoreIndex v2[v4] <- v5
+    Drop v5
     Load v6 <- %2
     Load v7 <- int(1)
     StoreField v6.1 <- v7 (type=None, name=Some("n"))
@@ -94,8 +96,8 @@ module
     Load v7 <- %0
     Move v6 <- v7
     Drop v7
-    Drop v6
     Call v4 <- string("count") [v6] (def=d2)
+    Drop v6
     Load v5 <- int(1)
     Eq v3 <- v4, v5
     Load v8 <- string("generic return keeps concrete type")
@@ -116,8 +118,8 @@ module
     Move v15 <- v16
     Drop v16
     MakeClosure v17 <- closure_0 env=[] (def=d4)
-    Drop v15
     Call %2 <- string("apply_to") [v15, v17] (def=d5)
+    Drop v15
     Drop v17
     Drop %1
     Load v22 <- %2

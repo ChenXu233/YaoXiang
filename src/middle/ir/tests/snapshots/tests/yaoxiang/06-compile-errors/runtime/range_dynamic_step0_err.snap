@@ -32,17 +32,20 @@ module
     Eq v8 <- v6, v7
     JmpIfNot v8 -> instr(13)
     VariantPayload v5 <- v5 : Result
-    Jmp -> instr(14)
+    Jmp -> instr(15)
     Call _ <- string("std.range.abort_invalid_step") [v4] (def=d1)
+    Drop v4
     Call v9 <- string("std.range.has_next") [v5] (def=d2)
-    JmpIfNot v9 -> instr(23)
+    JmpIfNot v9 -> instr(26)
     Call v10 <- string("std.range.next") [v5] (def=d3)
     Store %2 <- v10
+    Drop v10
     Load v12 <- %2
     Load v13 <- %2
     Call v14 <- string("int.to_string") [v13] (def=d4)
     Call v11 <- string("std.io.print") [v14] (def=d5)
-    Jmp -> instr(14)
+    Drop v14
+    Jmp -> instr(15)
     Drop %0
     Drop %1
     Ret

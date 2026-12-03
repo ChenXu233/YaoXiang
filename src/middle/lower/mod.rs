@@ -10,6 +10,9 @@
 //! - `globals.rs` / `module_ir.rs` / `const_eval.rs`：全局定义、模块装配与常量求值族（7.0.2）；
 //! - `curry.rs`：柯里化族（7.0.3）；
 //! - `expr/`：表达式 lowering（入口/总派发 + 按方法簇分的子模块，7.0.3）；
+//! - `liveness.rs` / `regalloc.rs`：块级布局与活跃性事实的唯一实现，以及按活跃
+//!   区间复用值槽的线性扫描分配器（7b.4）；
+//! - `release.rs`：值释放事实（`Drop(Value)`，#591）；
 //! - `synth.rs`：L3/L4 唯一 AST 合成边界与显式闭包环境（7c.1）。
 //!
 //! 结构体字段与方法的可见性（`pub(super)` / `pub(in crate::lower)` /
@@ -20,11 +23,12 @@ mod const_eval;
 mod curry;
 mod expr;
 mod globals;
+pub(in crate::middle) mod liveness;
 mod loops;
 mod module_ir;
 mod query;
 mod regalloc;
-mod release;
+pub(in crate::middle) mod release;
 mod scope;
 mod stmt;
 mod synth;
@@ -43,6 +47,30 @@ use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
 use std::collections::HashMap;
 
+/// 写名 → 类型身份：L3 边界上的**转调点**（WBS 4.9.12 表键归一）。
+///
+/// 规则本体是类型层自由函数 `resolve_written_in`（L2，全仓唯一实现）：
+/// 正向映射有该写名 ⇒ 用它的身份（别名与定义名两个写名都有条目）；无条目
+/// （平坦名/内建/幻名/泛型形参名）⇒ `Nominal::flat(写名)`；`Nominal::flat` 只收
+/// 非空、不含点的裸名，所以含点写名与空名不是类型写名（返回 None）。
+///
+/// 本函数只做两件事：把 `Option<&TypeCheckResult>` 解成「正向映射」这一个输入
+/// （构造期拿不到 `self`），再无输入时按平坦名收尾；判据本身不在这里重写。
+/// 消费点：[AstToIrGenerator::nominal_for_written]（全部查询点委托它）与构造期的
+/// 和类型变体投影（本文件）。
+fn written_identity(
+    type_result: Option<&TypeCheckResult>,
+    written: &str,
+) -> Option<Nominal> {
+    match type_result {
+        Some(result) => crate::frontend::core::types::eval::written_table::resolve_written_in(
+            &result.type_identity_by_local_key,
+            written,
+        ),
+        None => Nominal::flat(written),
+    }
+}
+
 /// 词法绑定的运行时位置。
 #[derive(Debug, Clone, Copy)]
 pub(super) enum BindingLocation {
@@ -58,6 +86,15 @@ pub(super) enum BindingLocation {
 #[derive(Debug, Clone)]
 pub(super) struct SymbolEntry {
     location: BindingLocation,
+    /// 该绑定的**声明类型**（#609）：只有形参 / curry 层参数在登记时带类型，
+    /// 其余绑定（赋值得来的具名局部）为 `None`——它们的类型事实归 sema。
+    ///
+    /// 为什么随绑定走：形参的类型只有两个来源（声明注解、sema 的表达式结果类型
+    /// 表）。sema 的 `local_var_types` 按**名字**键控且跨函数合并，同名参数会
+    /// 串型——实测同一模块里 `fdiv: (x: Float)` 与 `(x: Int) => x + 1` 并存时，
+    /// `x` 在两边都会拿到对方的类型（值表与指令结果不符，AOT 按 ValueId 拒绝）。
+    /// 声明类型是**当前帧**的事实，随作用域链遮蔽，不会串到别的函数。
+    declared_type: Option<MonoType>,
 }
 
 /// AST 到 IR 的生成器
@@ -81,25 +118,58 @@ pub struct AstToIrGenerator {
     /// 局部变量类型追踪（用于错误消息中显示实际类型）
     pub(super) local_var_types: HashMap<String, String>,
 
+    /// 局部 lambda 绑定物化后的**函数值类型**（绑定名 → `Fn { params, return_type }`，#599）。
+    ///
+    /// 未注解的局部 lambda 绑定 `f = (x: Int) => x + 1` 是函数值绑定：名字的
+    /// 静态类型是 `Fn{形参, 返回位}`。lower 仍把 lambda 体提升成具名函数（递归
+    /// 与 VM 静态调用形态不变），同时把函数值物化进该绑定的局部槽（`MakeClosure`）
+    /// ——调用点因此按函数值间接调用（`CallDyn`）。本表是该值的类型事实，形参与
+    /// 返回位都取自被提升函数自身（`FunctionIR.params/return_type`），不是第二次推断。
+    ///
+    /// 消费点在 `expr_value_type` 的 `Var` 臂：sema 的 `local_var_types` 按名键控，
+    /// 未注解 lambda 的返回位停在类型变量上（值表不写未收敛类型），命中本表即取这里
+    /// 的具体 `Fn`——`CallDyn` 的被调值必须是函数值类型（AOT 逐项核对形参与返回位）。
+    /// 与 sema 的局部类型表一样以名字为键：同名局部跨函数会互相覆盖，属 #601 的
+    /// 同一类缺口，不在本条判据内。
+    pub(super) local_fn_value_types: HashMap<String, MonoType>,
+
+    /// **当前函数体帧内形参槽**的声明类型（槽号 → `MonoType`，#600）。
+    ///
+    /// 闭包体 / 函数体的形参类型有两个来源：声明（注解 / 返回位内层 Fn）与 sema 的
+    /// lambda 结果类型（`expr_result_types`）。两者都在 lowering 手上，但 sema 的
+    /// `local_var_types` 按**名字**键控，且推断形参常停在类型变量上——体里对形参的
+    /// `Var` 读取因此落显式未知（AOT「closure body value type is explicit unknown」）。
+    /// 本表按**槽号**存放 lowering 已知的形参声明类型；`expr_value_type` 的 `Var` 臂
+    /// 在 sema 未收敛时按绑定位置回查，同名遮蔽不会串型。
+    ///
+    /// 形参之外具名槽不登记（局部变量类型归 sema）；帧边界随 `NestedBodyGuard`
+    /// 保存/恢复。
+    pub(super) frame_slot_types: HashMap<usize, MonoType>,
+
+    /// **当前函数体帧**的 upvalue 序号 → 捕获值类型（#600）。
+    ///
+    /// 闭包的环境操作数（`MakeClosure.env`）在创建点可以定型（值的值表类型 /
+    /// 外层帧的形参槽类型 / 常量）；体里的 `LoadUpvalue` 因此有类型事实可依。
+    /// 未定型的捕获不登记——「不知道」不写成 `TypeRef("?")` 以外的形态。
+    pub(super) frame_upvalue_types: HashMap<usize, MonoType>,
+
     /// FFI 库绑定
     pub(super) ffi_libs: Vec<crate::middle::ir::ir::FfiLibBinding>,
     /// FFI 绑定 — 不透明类型或外部函数
     pub(super) ffi_bindings: Vec<crate::middle::ir::ir::FfiBinding>,
     /// 下一个库 ID
     pub(super) next_lib_id: usize,
-    /// 结构体定义映射（写名/裸名 -> 字段列表）——构造器默认值、绑定重排、
-    /// AST 模式名等「只有写名」的查询用它。
-    pub(super) struct_definitions: HashMap<String, Vec<crate::ast::StructField>>,
-    /// 结构体定义的**身份视图**（派生缓存）：Nominal → 字段列表。
+    /// 结构体定义映射：**类型身份 → 字段列表**（WBS 4.9.12 表键归一）。
     ///
-    /// 与 [Self::struct_definitions] 同笔写入（唯一写入口
-    /// [Self::register_struct_definition]），内容逐字段相同、键多一层身份——
-    /// 不是第二权威。类型身份已知的查询（字段索引）走这张表，同一编译集里的
-    /// 同名类型（a.T / b.T）因此不再落到同一条目上（D64）。
-    pub(super) struct_definitions_by_identity:
+    /// 同一编译集里的同名类型（a.T / b.T）各占一条；平路径形态（单文件单元
+    /// 声明、内建、幻名）的键是 `Nominal::flat(名)`。逐条登记的唯一写入口
+    /// [Self::register_struct_definition]；写名只经 [Self::nominal_for_written]
+    /// 这一个边界函数变成身份（lower 内部不再有第二套写名解析）。
+    pub(super) struct_definitions:
         HashMap<crate::frontend::core::types::identity::Nominal, Vec<crate::ast::StructField>>,
-    /// RFC-010 和类型的类型参数名（载荷类型替换用，见 sum_type_variants）
-    pub(super) sum_type_param_names: HashMap<String, Vec<String>>,
+    /// RFC-010 和类型的类型参数名（载荷类型替换用；**键 = 类型身份**）
+    pub(super) sum_type_param_names:
+        HashMap<crate::frontend::core::types::identity::Nominal, Vec<String>>,
     /// 本模块声明的**全部**类型名（含泛型类型定义）。
     ///
     /// 类型声明（含泛型，`E: (T: Type) -> Type = ..`）一律走 TypeDecl 函数路径；
@@ -237,15 +307,12 @@ pub struct AstToIrGenerator {
     /// 消费——按定义遍历序二次推导的可变计数器已删。
     pub(super) method_def_ir_names: HashMap<PlanId, String>,
 
-    /// RFC-010: 和类型变体名表（类型名 → 变体名列表，声明序）。
-    /// 变体构造调用（形态检测命中）据此取变体序号。
-    pub(super) sum_type_variants: HashMap<String, Vec<(String, Vec<MonoType>)>>,
-    /// 和类型变体的**身份视图**（派生缓存）：Nominal → 变体表。
+    /// RFC-010: 和类型变体表（**键 = 类型身份**，变体名列表，声明序）。
     ///
-    /// 来源与 [Self::sum_type_variants] 同一份 `TypeCheckResult`：本地键经
-    /// [`crate::frontend::core::sema::types::TypeCheckResult::type_identity_index`]
-    /// 反查身份后同笔登记，不是第二权威。按类型身份匹配变体序（match/模式）
-    /// 走这张表，同名和类型不再串味（D64）。
+    /// 变体构造调用（形态检测命中）与 match/模式都按身份取变体序：同名和类型
+    /// （a.Color / b.Color）各用自己声明的变体序（D64）。写名在**边界**经
+    /// [`Self::nominal_for_written`]（唯一解析点）换成身份后再查这张表；
+    /// 表内不再有名字键兼容视图（WBS 4.9.12 T2e 已删）。
     pub(super) sum_variants_by_identity:
         HashMap<crate::frontend::core::types::identity::Nominal, Vec<(String, Vec<MonoType>)>>,
     /// RFC-011a §6.2: 编译期类型收集——接口 → 实现类型列表（ImplementationProof
@@ -359,11 +426,13 @@ impl AstToIrGenerator {
             next_temp: 0,
             temp_high_water: 0,
             local_var_types: HashMap::new(),
+            local_fn_value_types: HashMap::new(),
+            frame_slot_types: HashMap::new(),
+            frame_upvalue_types: HashMap::new(),
             ffi_libs: Vec::new(),
             ffi_bindings: Vec::new(),
             next_lib_id: 0,
             struct_definitions: HashMap::new(),
-            struct_definitions_by_identity: HashMap::new(),
 
             declared_type_names: std::collections::HashSet::new(),
             declared_fn_names: std::collections::HashSet::new(),
@@ -404,54 +473,21 @@ impl AstToIrGenerator {
                 .collect(),
             overload_resolutions: type_result.overload_resolutions.clone(),
             method_def_ir_names: type_result.method_def_ir_names.clone(),
-            sum_type_variants: type_result
+            // 和类型变体表：运输面已按身份键控，直接建身份视图（不投影名字键）。
+            sum_variants_by_identity: type_result
                 .sum_types
                 .iter()
-                .map(|(n, vs)| {
+                .map(|(identity, variants)| {
                     (
-                        n.clone(),
-                        vs.iter()
+                        identity.clone(),
+                        variants
+                            .iter()
                             .map(|v| (v.name.clone(), v.params.clone()))
                             .collect::<Vec<(String, Vec<MonoType>)>>(),
                     )
                 })
                 .collect(),
-            // 同一份 sum_types 的身份视图：本地键 → 身份查 typecheck 同笔携带的
-            // **正向**映射（别名与定义名都有条目）；不切名字、不猜模块。
-            sum_variants_by_identity: {
-                let mut by_identity = HashMap::new();
-                for (local, variants) in &type_result.sum_types {
-                    // 身份来源：模块化身份走正向映射；**平坦名**（单文件/内建/幻名）
-                    // 不参与身份（映射只收带模块身份）——其身份就是本地键的平路径，
-                    // 与 local_type_key 同口径。
-                    let identity = match type_result.type_identity_by_local_key.get(local) {
-                        Some(identity) => identity.clone(),
-                        None => {
-                            let Some(flat) = Nominal::flat(local) else {
-                                debug_assert!(
-                                    false,
-                                    "和类型本地键 '{local}' 既无身份条目、也不是平坦名"
-                                );
-                                continue;
-                            };
-                            flat
-                        }
-                    };
-                    // 一身份多本地键（别名 + 定义名双登记）：变体表同源，首个为准。
-                    by_identity.entry(identity).or_insert_with(|| {
-                        variants
-                            .iter()
-                            .map(|v| (v.name.clone(), v.params.clone()))
-                            .collect::<Vec<(String, Vec<MonoType>)>>()
-                    });
-                }
-                by_identity
-            },
-            sum_type_param_names: type_result
-                .sum_type_param_names
-                .iter()
-                .map(|(n, ps)| (n.clone(), ps.clone()))
-                .collect(),
+            sum_type_param_names: type_result.sum_type_param_names.clone(),
             interface_variants: {
                 let mut map: HashMap<String, Vec<String>> = HashMap::new();
                 for proof in &type_result.implementation_proofs {
@@ -496,9 +532,10 @@ impl AstToIrGenerator {
 
     /// 登记类型定义的结构体字段（**唯一写入口**）。
     ///
-    /// 两张视图同笔写：裸名表服务「只有写名」的查询（构造器默认值、绑定重排、
-    /// AST 模式名），身份表服务「身份已知」的查询（字段索引）——同一份字段
-    /// 内容、键多一层身份，不是第二权威（D64 §2.5 执行口径）。
+    /// 键就是类型身份（WBS 4.9.12）：同名的两个定义各占一条，平路径形态的键是
+    /// 平坦名。同一身份的重复登记覆盖同一格（不产生第二格，别名写名因此不会
+    /// 各自占一条）；「只有写名」的查询先经 [Self::nominal_for_written] 这唯一
+    /// 一处边界解析（D64 §2.5「身份不得从名字串反解」）。
     pub(super) fn register_struct_definition(
         &mut self,
         identity: Nominal,
@@ -508,12 +545,7 @@ impl AstToIrGenerator {
             !identity.bare().is_empty(),
             "结构体定义必须有非空类型名（匿名结构不进这张表）"
         );
-        // 先写身份视图（权威读者），再写裸名视图（写名兼容视图）——两笔同源，
-        // 任何新增写入都必须经本函数，绕写会让身份视图与裸名视图分叉。
-        self.struct_definitions_by_identity
-            .insert(identity.clone(), fields.clone());
-        self.struct_definitions
-            .insert(identity.bare().to_string(), fields);
+        self.struct_definitions.insert(identity, fields);
     }
 
     /// 名义头的统一取法：TypeRef/Struct/Enum/Generic 四形态 + Ref 穿透。
@@ -523,7 +555,7 @@ impl AstToIrGenerator {
     pub(super) fn mono_nominal(ty: &MonoType) -> Option<&Nominal> {
         match ty {
             MonoType::TypeRef(n) => Some(n),
-            MonoType::Struct(s) => Some(&s.name),
+            MonoType::Struct(s) => Some(&s.identity),
             MonoType::Enum(e) => Some(&e.name),
             MonoType::Generic { name, .. } => Some(name),
             MonoType::Ref { inner, .. } => Self::mono_nominal(inner),
@@ -531,21 +563,25 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 按身份取结构体字段表（身份视图；命中的就是该定义自己的字段序）。
-    pub(super) fn struct_fields_by_identity(
+    /// 按身份取结构体字段表（命中的就是该定义自己的字段序）。
+    pub(super) fn struct_fields(
         &self,
         identity: &Nominal,
     ) -> Option<&Vec<crate::ast::StructField>> {
-        self.struct_definitions_by_identity.get(identity)
+        self.struct_definitions.get(identity)
     }
 
-    /// 写名（本地键）→ 类型身份：构造调用在「无调用点结果类型表」的树上用它取
-    /// 字段表。
+    /// **原始**正向读数：写名在 typecheck 正向表里的身份条目（无平坦回退）。
     ///
-    /// 来源是 typecheck 在 [`crate::frontend::core::sema::TypeCheckResult`] 里
-    /// **同笔携带**的正向映射（`type_identity_by_local_key`，扫 `env.types` 产出，
-    /// 别名与定义名两个写名都有条目）；不遍历索引按 value 反查、不用写名猜模块。
-    pub(super) fn identity_for_written(
+    /// 这不是写名→键的解析入口（规则本体是类型层 `resolve_written_in`，
+    /// 本层只经 [`written_identity`] 转调）：本访问器
+    /// 回答「该写名有没有一条模块化身份登记」，只服务边界实现与守卫测试（平坦名
+    /// 返回 None 是判据本身）；生产查询一律走 [`Self::nominal_for_written`]。
+    ///
+    /// `cfg(test)`：生产侧已无消费者（查询全部经 [`Self::nominal_for_written`]），
+    /// 保留它是为了让守卫测试直接断言「平坦名没有身份条目」这一事实。
+    #[cfg(test)]
+    fn identity_for_written(
         &self,
         written: &str,
     ) -> Option<Nominal> {
@@ -556,20 +592,29 @@ impl AstToIrGenerator {
             .cloned()
     }
 
-    /// 按身份取和类型变体表；平路径身份（单文件/本地键同名）才回退本地键。
-    /// 带模块的身份**不得**回退裸名——那正是同名串味（D64）。
+    /// 写名 → 表的**键**（分析边界的薄包装；规则本体 = 类型层 `resolve_written_in`，
+    /// 经 [`written_identity`] 转调）。
+    ///
+    /// 查询点因此只问「这个写名的键是什么」，不再各自拼名字；含点写名/空名不是
+    /// 类型写名（返回 None，与 `Nominal::flat` 的合法性判据同一处）。
+    pub(super) fn nominal_for_written(
+        &self,
+        written: &str,
+    ) -> Option<Nominal> {
+        written_identity(self.type_result.as_deref(), written)
+    }
+
+    /// 按**登记身份**取和类型变体表（**唯一入口**）。
+    ///
+    /// 表键 = 类型身份，这里只按身份命中：找不到就是没有——不回退名字、不按裸名
+    /// 猜模块。平坦名义（整模块导入的 scrutinee 以 `flat(裸名)` 到达）是**写名**，
+    /// 由调用方在边界先经 [`Self::nominal_for_written`]（唯一解析点）换成登记身份，
+    /// 再与 [`Self::sum_type_param_names`] 用**同一个**身份查。
     pub(super) fn sum_variants_for(
         &self,
         identity: &Nominal,
     ) -> Option<&Vec<(String, Vec<MonoType>)>> {
-        if let Some(variants) = self.sum_variants_by_identity.get(identity) {
-            return Some(variants);
-        }
-        if identity.module().is_empty() {
-            self.sum_type_variants.get(identity.bare())
-        } else {
-            None
-        }
+        self.sum_variants_by_identity.get(identity)
     }
 }
 

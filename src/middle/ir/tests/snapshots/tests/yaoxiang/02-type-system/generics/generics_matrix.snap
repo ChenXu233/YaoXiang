@@ -20,8 +20,12 @@ module
     Load v3 <- %0
     Load v4 <- %1
     CallDyn v2 <- v4 [v3]
+    Drop v3
+    Drop v4
     Load v5 <- %1
     CallDyn v1 <- v5 [v2]
+    Drop v2
+    Drop v5
     Ret v1
     Ret
   fn identity(TypeRef("T")) -> TypeRef("T")
@@ -141,8 +145,8 @@ module
     LoadField v10 <- v12.1
     Drop v12
     Load v11 <- string("one")
-    Drop v11
     Eq v9 <- v10, v11
+    Drop v11
     Load v13 <- string("Entry(Int, String).value == one")
     Call v8 <- string("std.assert.assert") [v9, v13] (def=d1)
     Drop v13
@@ -154,8 +158,8 @@ module
     LoadField v18 <- v20.0
     Drop v20
     Load v19 <- string("flag")
-    Drop v19
     Eq v17 <- v18, v19
+    Drop v19
     Load v21 <- string("Entry(String, Bool).key")
     Call v16 <- string("std.assert.assert") [v17, v21] (def=d1)
     Drop v21
@@ -236,9 +240,9 @@ module
     Call v73 <- string("identity") [v75] (def=d5)
     Drop v75
     Load v74 <- string("s")
+    Eq v72 <- v73, v74
     Drop v73
     Drop v74
-    Eq v72 <- v73, v74
     Load v76 <- string("identity String")
     Call v71 <- string("std.assert.assert") [v72, v76] (def=d1)
     Drop v76
@@ -259,13 +263,12 @@ module
     locals_total=4
     values_total=4
     value v0: TypeRef("?") @block0
-    value v1: TypeRef("T") @block0
-    value v2: TypeRef("T") @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- int(1)
     Add v1 <- v2, v3
-    Drop v2
     Ret v1
   init (locals=0)
     Call %0 <- string("main") [] (def=d6)

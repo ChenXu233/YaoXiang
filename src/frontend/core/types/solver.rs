@@ -5,9 +5,7 @@
 
 use crate::frontend::core::types::constraint::TypeConstraint;
 use crate::frontend::core::types::error::TypeConstraintError;
-use crate::frontend::core::types::mono::{
-    EnumType, MonoType, StructFieldInfo, StructType, TypeBinding,
-};
+use crate::frontend::core::types::mono::{EnumType, MonoType, TypeBinding};
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use crate::util::span::Span;
 use std::collections::HashMap;
@@ -140,11 +138,13 @@ impl TypeConstraintSolver {
 
         // 完整 occurs check：禁止无限类型（包括嵌套出现）
         if self.contains_var(&ty, resolved_var) {
-            return Err(ErrorCodeDefinition::type_mismatch(
-                &MonoType::TypeVar(resolved_var).type_name(),
-                &ty.type_name(),
-            )
-            .build());
+            return Err({
+                let names = crate::frontend::core::types::mono::render_type_names(&[
+                    &MonoType::TypeVar(resolved_var),
+                    &ty,
+                ]);
+                ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+            });
         }
 
         // 绑定（唯一写点）：覆盖前把旧值记进日志，供 journal_rollback 还原。
@@ -166,10 +166,12 @@ impl TypeConstraintSolver {
                 if existing == ty {
                     Ok(())
                 } else {
-                    Err(
-                        ErrorCodeDefinition::type_mismatch(&existing.type_name(), &ty.type_name())
-                            .build(),
-                    )
+                    Err({
+                        let names = crate::frontend::core::types::mono::render_type_names(&[
+                            &existing, &ty,
+                        ]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    })
                 }
             }
             // Link 与越界都不该在 find 之后出现；保持既有「静默 Ok」形态。
@@ -233,19 +235,11 @@ impl TypeConstraintSolver {
             MonoType::TypeRef(name) => self
                 .resolve_builtin_type_ref(name.bare())
                 .unwrap_or_else(|| ty.clone()),
-            MonoType::Struct(s) => MonoType::Struct(StructType {
-                name: s.name.clone(),
-                fields: s
-                    .fields
-                    .iter()
-                    .map(|field_info| StructFieldInfo {
-                        ty: self.expand_type(&field_info.ty),
-                        ..field_info.clone()
-                    })
-                    .collect(),
-                methods: s.methods.clone(),
-                interfaces: s.interfaces.clone(),
-            }),
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    self.expand_type(t)
+                }),
+            ),
             MonoType::Enum(e) => MonoType::Enum(EnumType {
                 name: e.name.clone(),
                 variants: e.variants.clone(),
@@ -387,19 +381,11 @@ impl TypeConstraintSolver {
             MonoType::TypeRef(name) => self
                 .resolve_builtin_type_ref(name.bare())
                 .unwrap_or_else(|| ty.clone()),
-            MonoType::Struct(s) => MonoType::Struct(StructType {
-                name: s.name.clone(),
-                fields: s
-                    .fields
-                    .iter()
-                    .map(|field_info| StructFieldInfo {
-                        ty: self.expand_type_mut(&field_info.ty),
-                        ..field_info.clone()
-                    })
-                    .collect(),
-                methods: s.methods.clone(),
-                interfaces: s.interfaces.clone(),
-            }),
+            MonoType::Struct(s) => MonoType::Struct(
+                crate::frontend::core::types::substitute::rewrite_struct_fields(s, &mut |t| {
+                    self.expand_type_mut(t)
+                }),
+            ),
             MonoType::Enum(e) => MonoType::Enum(EnumType {
                 name: e.name.clone(),
                 variants: e.variants.clone(),
@@ -554,18 +540,18 @@ impl TypeConstraintSolver {
                 },
             ) => {
                 if l1 != l2 {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 if p1.len() != p2.len() {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 for (a, b) in p1.iter().zip(p2.iter()) {
                     self.unify(a, b)?;
@@ -588,10 +574,11 @@ impl TypeConstraintSolver {
                 if v1 == v2 {
                     Ok(())
                 } else {
-                    Err(
-                        ErrorCodeDefinition::type_mismatch(&t1.type_name(), &t2.type_name())
-                            .build(),
-                    )
+                    Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    })
                 }
             }
 
@@ -607,11 +594,11 @@ impl TypeConstraintSolver {
                 },
             ) => {
                 if p1.len() != p2.len() {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 // unify 参数和返回类型
                 for (p1, p2) in p1.iter().zip(p2.iter()) {
@@ -623,22 +610,54 @@ impl TypeConstraintSolver {
 
             // 结构体类型 unify
             (MonoType::Struct(s1), MonoType::Struct(s2)) => {
-                if s1.name != s2.name || s1.fields.len() != s2.fields.len() {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                if s1.identity != s2.identity {
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
-                for (f1, f2) in s1.fields.iter().zip(s2.fields.iter()) {
+                // v4 r1：**两侧都是实例** ⇒ identity + args 逐位；
+                // 任一侧是匿名记录 / 定义体（模板）⇒ 退回 identity + 字段逐字段。
+                //
+                // **注意：unify 不比 shape**（与 `StructType::eq` 不同口径）。统一是「这个值能不能
+                // 当作那个类型用」：一 Nominal 一 Synthetic 且 identity 相同时，落到下面的字段分支
+                // 逐字段判——这正是 use_import 的命名空间记录（Synthetic 快照）能与声明体互认的原因。
+                // 而 `Eq` 是**类型身份判等**（缓存键 / 集合成员）：混合形态直接不等。两者都是有意为之，
+                // 不要为了「口径一致」把 shape 判等搬进 unify。
+                if s1.is_instance() && s2.is_instance() {
+                    if s1.args.len() != s2.args.len() {
+                        return Err({
+                            let names =
+                                crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                        });
+                    }
+                    for (arg1, arg2) in s1.args.iter().zip(s2.args.iter()) {
+                        self.unify(arg1, arg2)?;
+                    }
+                    return Ok(());
+                }
+                if s1.instantiated_fields().len() != s2.instantiated_fields().len() {
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
+                }
+                for (f1, f2) in s1
+                    .instantiated_fields()
+                    .iter()
+                    .zip(s2.instantiated_fields().iter())
+                {
                     // 可变性参与统一（旧实现显式比较与字段等长的可变性向量；收敛成
                     // 单列后按字段比，零行为——两侧同源构造时逐位取值不变）。
                     if f1.name != f2.name || f1.is_mut != f2.is_mut {
-                        return Err(ErrorCodeDefinition::type_mismatch(
-                            &t1.type_name(),
-                            &t2.type_name(),
-                        )
-                        .build());
+                        return Err({
+                            let names =
+                                crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                            ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                        });
                     }
                     self.unify(&f1.ty, &f2.ty)?;
                 }
@@ -648,11 +667,11 @@ impl TypeConstraintSolver {
             // 枚举类型 unify
             (MonoType::Enum(e1), MonoType::Enum(e2)) => {
                 if e1.name != e2.name || e1.variants != e2.variants {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 Ok(())
             }
@@ -663,11 +682,11 @@ impl TypeConstraintSolver {
                 MonoType::Generic { name: n2, args: a2 },
             ) => {
                 if n1 != n2 || a1.len() != a2.len() {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 for (arg1, arg2) in a1.iter().zip(a2.iter()) {
                     self.unify(arg1, arg2)?;
@@ -682,11 +701,11 @@ impl TypeConstraintSolver {
             // 即：检查 T3 是否是联合类型的超类型，或者 T3 是否兼容联合的每个成员
             (MonoType::Union(types1), MonoType::Union(types2)) => {
                 if !self.unify_unordered(types1, types2) {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 Ok(())
             }
@@ -699,18 +718,21 @@ impl TypeConstraintSolver {
                     }
                     self.bindings = snapshot.clone();
                 }
-                Err(ErrorCodeDefinition::type_mismatch(&t1.type_name(), &t2.type_name()).build())
+                Err({
+                    let names = crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                    ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                })
             }
 
             // 交集类型 unify：T1 & T2 == T3 分解为 (T1 == T3) & (T2 == T3)
             // 即：检查 T3 是否同时满足 T1 和 T2 的约束
             (MonoType::Intersection(types1), MonoType::Intersection(types2)) => {
                 if !self.unify_unordered(types1, types2) {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 Ok(())
             }
@@ -734,11 +756,11 @@ impl TypeConstraintSolver {
                 },
             ) => {
                 if m1 != m2 {
-                    return Err(ErrorCodeDefinition::type_mismatch(
-                        &t1.type_name(),
-                        &t2.type_name(),
-                    )
-                    .build());
+                    return Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    });
                 }
                 self.unify(i1, i2)
             }
@@ -746,18 +768,40 @@ impl TypeConstraintSolver {
             // 结构化子类型：Struct 声明实现了 TypeRef 接口，或类型名匹配
             (MonoType::Struct(s), MonoType::TypeRef(name))
             | (MonoType::TypeRef(name), MonoType::Struct(s)) => {
-                if s.interfaces.contains(name) || s.name == *name {
+                if s.interfaces().contains(name) || s.identity == *name {
                     Ok(())
                 } else {
-                    Err(
-                        ErrorCodeDefinition::type_mismatch(&t1.type_name(), &t2.type_name())
-                            .build(),
-                    )
+                    Err({
+                        let names =
+                            crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                        ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+                    })
                 }
             }
 
+            // 记录式和类型的**两种表示**等价（RFC-010 §「记录式和类型的变体构造（权威
+            // 定义）」）：声明面 `Maybe: Type = { some: (Int) -> Maybe, .. }` 经 δ 展开
+            // 是记录形态 `Struct{Maybe, [some, none]}`（同节「判定规则：全有或全无」把
+            // 全函数字段、返回自身的记录**判定为和类型**），而变体构造值
+            // `Maybe.some(7)` 的推断类型是零实参构造 `Generic{Maybe, []}`（同节
+            // 「推断：类型自足」：`Result(Int, String).ok : (Int) -> Result(Int, String)`）。
+            // 两者是**同一名义类型**的两种表示，在此汇合；缺失本臂时形参注解位与构造
+            // 值互不相等，合法程序被报 E1002（WBS 3.20.37）。
+            //
+            // 判据按**类型身份**（`s.name == *name`，`Nominal` 的 Eq 含模块键，D64）且
+            // **空实参**：真泛型实例 `Maybe(Int)` 不与声明形态互相吞并；不用裸名相等。
+            (MonoType::Struct(s), MonoType::Generic { name, args })
+            | (MonoType::Generic { name, args }, MonoType::Struct(s))
+                if args.is_empty() && s.identity == *name =>
+            {
+                Ok(())
+            }
+
             // 不兼容类型
-            _ => Err(ErrorCodeDefinition::type_mismatch(&t1.type_name(), &t2.type_name()).build()),
+            _ => Err({
+                let names = crate::frontend::core::types::mono::render_type_names(&[&t1, &t2]);
+                ErrorCodeDefinition::type_mismatch(&names[0], &names[1]).build()
+            }),
         }
     }
 
@@ -772,7 +816,10 @@ impl TypeConstraintSolver {
     ) -> bool {
         match ty {
             MonoType::TypeVar(v) => f(*v),
-            MonoType::Struct(s) => s.fields.iter().any(|field| self.visit_vars(&field.ty, f)),
+            MonoType::Struct(s) => s
+                .instantiated_fields()
+                .iter()
+                .any(|field| self.visit_vars(&field.ty, f)),
             MonoType::Enum(_) => false, // 枚举变体名不包含类型变量
             MonoType::Fn {
                 params,

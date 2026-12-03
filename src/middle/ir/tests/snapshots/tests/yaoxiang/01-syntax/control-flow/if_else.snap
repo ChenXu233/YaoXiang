@@ -52,63 +52,75 @@ module
     Load v3 <- %0
     Load v4 <- string("true_branch")
     Eq v2 <- v3, v4
+    Drop v3
+    Drop v4
     Load v5 <- string("if true branch")
     Call v1 <- string("std.assert.assert") [v2, v5] (def=d0)
+    Drop v5
     Load %1 <- string("")
     Load v6 <- bool(false)
-    JmpIfNot v6 -> instr(14)
+    JmpIfNot v6 -> instr(17)
     Load %1 <- string("should_not_print")
-    Jmp -> instr(15)
+    Jmp -> instr(18)
     Load %1 <- string("false_branch")
     Load v9 <- %1
     Load v10 <- string("false_branch")
     Eq v8 <- v9, v10
+    Drop v9
+    Drop v10
     Load v11 <- string("if-else branch")
     Call v7 <- string("std.assert.assert") [v8, v11] (def=d0)
+    Drop v11
     Load %2 <- int(85)
     Load %3 <- string("")
     Load v13 <- %2
     Load v14 <- int(90)
     Ge v12 <- v13, v14
-    JmpIfNot v12 -> instr(28)
+    JmpIfNot v12 -> instr(34)
     Load %3 <- string("A")
-    Jmp -> instr(41)
+    Jmp -> instr(47)
     Load v16 <- %2
     Load v17 <- int(80)
     Ge v15 <- v16, v17
-    JmpIfNot v15 -> instr(34)
+    JmpIfNot v15 -> instr(40)
     Load %3 <- string("B")
-    Jmp -> instr(41)
+    Jmp -> instr(47)
     Load v19 <- %2
     Load v20 <- int(70)
     Ge v18 <- v19, v20
-    JmpIfNot v18 -> instr(40)
+    JmpIfNot v18 -> instr(46)
     Load %3 <- string("C")
-    Jmp -> instr(41)
+    Jmp -> instr(47)
     Load %3 <- string("D")
     Load v23 <- %3
     Load v24 <- string("B")
     Eq v22 <- v23, v24
+    Drop v23
+    Drop v24
     Load v25 <- string("grade B for score 85")
     Call v21 <- string("std.assert.assert") [v22, v25] (def=d0)
+    Drop v25
     Load %4 <- int(42)
     Load %5 <- string("")
     Load v27 <- %4
     Load v28 <- int(0)
     Gt v26 <- v27, v28
-    JmpIfNot v26 -> instr(59)
+    JmpIfNot v26 -> instr(68)
     Load v30 <- %4
     Load v31 <- int(100)
     Gt v29 <- v30, v31
-    JmpIfNot v29 -> instr(58)
+    JmpIfNot v29 -> instr(67)
     Load %5 <- string("large")
-    Jmp -> instr(59)
+    Jmp -> instr(68)
     Load %5 <- string("small")
     Load v34 <- %5
     Load v35 <- string("small")
     Eq v33 <- v34, v35
+    Drop v34
+    Drop v35
     Load v36 <- string("nested if small")
     Call v32 <- string("std.assert.assert") [v33, v36] (def=d0)
+    Drop v36
     Drop %3
     Drop %0
     Drop %1
