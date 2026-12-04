@@ -123,7 +123,7 @@ main: () -> Void = {
 | `set.to_string`    | `(self) -> String` |
 | `range.to_string`  | `(self) -> String` |
 
-这些绑定供运行时的 `Stringable` 分派使用，日常代码直接用 [`convert.to_string`](#to_string) 即可。
+这些绑定供运行时的 `Stringable` 分派使用，日常代码直接用 [`convert.to_string`](#to-string) 即可。
 
 > `Set` 类型已在语言层除名，`set.to_string` 保留为兼容占位。
 

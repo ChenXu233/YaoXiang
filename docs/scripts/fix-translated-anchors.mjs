@@ -88,31 +88,30 @@ export function normalizeKey(text) {
 
 /** zh 侧：标题归一化键 → 序号（用于把 `#中文锚点` 对回标题）。 */
 function zhIndexByTitle(zhMarkdown) {
-  const map = new Map();
+  const hits = new Map();
   parseHeadings(zhMarkdown).forEach((row, index) => {
-    const key = normalizeKey(titleText(row.title));
-    if (!map.has(key)) map.set(key, index);
-    if (row.id && !map.has(row.id)) map.set(row.id, index);
+    for (const key of [normalizeKey(titleText(row.title)), row.id && normalizeKey(row.id)]) {
+      if (!key) continue;
+      const list = hits.get(key) ?? [];
+      if (!list.includes(index)) list.push(index);
+      hits.set(key, list);
+    }
   });
+  // 归一化键**不唯一**就不猜（`a_b` 与 `ab` 会撞键）：这类锚点逐条报出交人工。
+  const map = new Map();
+  for (const [key, list] of hits) if (list.length === 1) map.set(key, list[0]);
   return map;
 }
 
 /** en 侧**已解析得到**的锚点集合（近似 VitePress 自动 slug：首尾连字符两种变体都收，
  *  目的是「别去动本来就能跳的链接」——宁可多判一个可解析，也不误改）。 */
 function resolvableIds(enMarkdown) {
-  const ids = new Set();
+  const keys = new Set();
   for (const row of parseHeadings(enMarkdown)) {
-    if (row.id) ids.add(row.id);
-    const base = row.title
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^\p{Letter}\p{Number}\s-]/gu, '')
-      .toLowerCase();
-    for (const variant of [base.trim(), base]) {
-      ids.add(variant.replace(/\s+/g, '-'));
-    }
+    keys.add(normalizeKey(titleText(row.title)));
+    if (row.id) keys.add(normalizeKey(row.id));
   }
-  return ids;
+  return keys;
 }
 
 /**
@@ -161,14 +160,11 @@ export function fixFile(zhMarkdown, enMarkdown) {
   for (const m of enMarkdown.matchAll(INLINE_ANCHOR)) {
     const anchor = m[1];
     if (plan.has(anchor)) continue;
-    if (resolvable.has(anchor)) continue; // en 页本来就跳得到
-    // 只处理**带非 ASCII 字符**的锚点：那是「zh slug 被原样搬进 en」的确证形状。
-    // 纯 ASCII 锚点解析不到时，成因可能是 VitePress slug（下划线/标点）或 zh 源码
-    // 自己的失效链接——不在 #576 的判据内，逐条报出交人工，不猜。
-    if (!/[^\x00-\x7f]/.test(anchor)) {
-      skipped.push({ anchor, why: '纯 ASCII 锚点：成因不在「翻译搬运 zh slug」判据内' });
-      continue;
-    }
+    if (resolvable.has(normalizeKey(anchor))) continue; // en 页本来就跳得到
+    // 判据：锚点在 **zh 页**能对到某个标题（含显式 id），但在 en 页对不到——
+    // 那它就是「被原样搬运的 zh 锚点」，可修。zh 页也对不到的（zh 源码自己的
+    // 失效链接）不猜，逐条报出交人工。ASCII 与中文锚点同判：`#_1-设置-…`
+    // 这类 ASCII 锚点同样是中文标题的产物。
     const index = zhIndex.get(normalizeKey(anchor));
     if (index === undefined) {
       // zh 侧也没有对应标题：不是翻译漂移（是 zh 源码自己的失效锚点），不猜

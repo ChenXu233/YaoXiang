@@ -62,9 +62,9 @@ now: () -> Int
 
 返回：`Int` 时间戳（**秒**），即 Unix epoch 起的秒数（`src/std/time.rs:238-244` 直接
 `RuntimeValue::Int`）——返回值**就是** `Int`：可直接参与算术与比较，也可直接传给
-[`format_time`](#format_time) 与全部 `datetime_*` 访问器。
+[`format_time`](#format-time) 与全部 `datetime_*` 访问器。
 
-需要毫秒精度用 [`timestamp_ms`](#timestamp_ms)。
+需要毫秒精度用 [`timestamp_ms`](#timestamp-ms)。
 
 ```yaoxiang
 use std.assert
@@ -168,7 +168,7 @@ format_time: (dt: Int, fmt: String) -> String
 - `dt` —— Unix 时间戳（**秒**），必须是 `Int`
 - `fmt` —— 格式串
 
-> [`now`](#now) 与 [`parse_time`](#parse_time) 的返回值就是 `Int`，直接传入
+> [`now`](#now) 与 [`parse_time`](#parse-time) 的返回值就是 `Int`，直接传入
 > **不会**报 `E1002`。
 
 支持的占位符：
@@ -223,9 +223,9 @@ parse_time: (fmt: String, s: String) -> Int
 - `s` —— 待解析字符串
 
 返回：`Int` 时间戳（**秒**；见 [`now`](#now)），
-可直接用于算术、[`format_time`](#format_time) 与全部 `datetime_*` 访问器。
+可直接用于算术、[`format_time`](#format-time) 与全部 `datetime_*` 访问器。
 
-`fmt` 认得的指示符与 [`format_time`](#format_time) 一一对应：`%Y` `%m` `%d` `%H` `%M`
+`fmt` 认得的指示符与 [`format_time`](#format-time) 一一对应：`%Y` `%m` `%d` `%H` `%M`
 `%S`，以及组合形 `%F`（`%Y-%m-%d`）与 `%T`（`%H:%M:%S`）。**未出现的字段默认
 1 月 1 日 0 时 0 分 0 秒**——`parse_time("%Y", "2024")` 得到的是 `2024-01-01T00:00:00Z`。
 
@@ -268,7 +268,7 @@ main: () -> Void = {
 | `datetime_to_string`    | `(dt: Int) -> String` | ISO 8601 形态字符串 |
 
 `now()` / `parse_time()` 的返回值是 `Int` 时间戳——可直接传入这些访问器，
-也可直接用于 [`format_time`](#format_time)。拆解按 **UTC**
+也可直接用于 [`format_time`](#format-time)。拆解按 **UTC**
 （`src/std/time.rs:123-178` 纯算术，不含本地时区偏移）：
 
 ```yaoxiang

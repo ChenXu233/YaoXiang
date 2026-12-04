@@ -40,7 +40,7 @@ Error: Failed to install dependencies
 ::: warning 本地路径依赖目前不可用
 `yx add --path` 能把依赖写进 `yaoxiang.toml` 与 `yaoxiang.lock`，但不会把包放进 vendor 目录，随后 `use <包名>` 会报 E5001。
 
-**本地多包请改用[工作空间](#工作空间)**——它是为此场景设计的，功能完整。该问题已单独记录。
+**本地多包请改用[工作空间](#从零开始-本地多包)**——它是为此场景设计的，功能完整。该问题已单独记录。
 :::
 
 ## 从零开始：本地多包
@@ -403,7 +403,7 @@ yx add mylib --git https://github.com/org/repo --version "^0.1.0"
 
 ### `registry source not implemented`
 
-依赖是裸包名。改用 `--git` 指定 Git 来源，见[依赖外部仓库](#从零开始依赖外部仓库)。
+依赖是裸包名。改用 `--git` 指定 Git 来源，见[依赖外部仓库](#从零开始-依赖外部仓库)。
 
 ### E5001: module not found
 

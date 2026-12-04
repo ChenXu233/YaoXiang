@@ -157,7 +157,7 @@ next: (it: &Iterator(Any)) -> Any
 返回：当前元素；迭代结束时返回 `Void`。
 
 > **借用**迭代器（签名有 `&`，`src/std/range.rs:46`），不消耗它。
-> 这与 [`has_next`](#has_next) 相反，也与 [`std.list`](list) 侧的
+> 这与 [`has_next`](#has-next) 相反，也与 [`std.list`](list) 侧的
 > 「两个方法都借用」相反。
 
 ```yaoxiang
@@ -242,7 +242,7 @@ main: () -> Void = {
 ## 适配器
 
 `map` 与 `filter` 返回**惰性**适配器——它们不立即计算，需由 [`collect`](#collect) /
-[`reduce`](#reduce) / [`for_each`](#for_each) / `for ... in` 消费后才产生结果。
+[`reduce`](#reduce) / [`for_each`](#for-each) / `for ... in` 消费后才产生结果。
 
 ### map
 

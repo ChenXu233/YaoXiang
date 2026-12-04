@@ -14,9 +14,9 @@
 - [版本管理](#版本管理)
 - [消息规范](#消息规范)
 - [语言规范](#语言规范)
-- [🔖 发版提交](#-发版提交)
+- [🔖 发版提交](#release-commit)
 - [示例](#示例)
-- [使用 Commit Template](#使用-commit-template)
+- [使用 Commit Template](#_1-设置-commit-template)
 - [常见问题](#常见问题)
 
 ---
@@ -400,7 +400,7 @@ SessionREPL 在多行模式下未正确注册补全器，
 
 ---
 
-## 🔖 发版提交
+## 🔖 发版提交 {#release-commit}
 
 当本次提交为**发版（Release）**时，必须遵循以下规范：
 
