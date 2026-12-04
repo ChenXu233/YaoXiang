@@ -759,7 +759,7 @@ python scripts/dev/testsuite.py plan
   `test_native_curry_env_copy_keeps_environment_alive`、
   `test_native_curry_env_passed_as_argument_is_not_freed_by_callee`（alloc == free）；
   `test_native_curry_env_local_slot_is_released_exactly_once`（具名局部槽恰好释放一次）、
-  `test_native_local_slot_in_loop_body_is_released_each_iteration`（非出口块边界的未修分支探针）；
+  `test_native_local_slot_in_loop_body_is_released_each_iteration`（循环体逐迭代释放；与仍泄漏的 env 字段/全局槽路径作对照）；
   `test_native_expression_lambda_load_upvalue_matches_vm` 钉住同一通道的 `LoadUpvalue` 读值。
 
 ### 比较、浮点与控制台入口（批次 4.1 / 4.5 / 4.6 已实现）
