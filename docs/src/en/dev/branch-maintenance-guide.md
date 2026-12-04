@@ -7,18 +7,18 @@
 
 ## 📋 Table of Contents
 
-- [Branch Type Conventions](#分支类型规范)
-- [Naming Rules](#命名规则)
-- [Branch Lifecycle](#分支生命周期)
-- [Workflow](#工作流程)
-- [Worktree Parallel Workbench](#worktree-并行工作台)
-- [Branch Protection Strategy](#分支保护策略)
-- [Best Practices](#最佳实践)
-- [FAQ](#常见问题)
+- [Branch Type Conventions](#branch-type-conventions)
+- [Naming Rules](#naming-rules)
+- [Branch Lifecycle](#branch-lifecycle)
+- [Workflow](#workflow)
+- [Worktree Parallel Workbench](#worktree-parallel-workbench)
+- [Branch Protection Strategy](#branch-protection-strategy)
+- [Best Practices](#best-practices)
+- [FAQ](#faq)
 
 ---
 
-## 🏷️ Branch Type Conventions
+## 🏷️ Branch Type Conventions {#branch-type-conventions}
 
 ### Core Branches
 
@@ -47,7 +47,7 @@
 
 ---
 
-## 📝 Naming Rules
+## 📝 Naming Rules {#naming-rules}
 
 ### Basic Naming Format
 
@@ -89,7 +89,7 @@ feature/ADD_NEW_FEATURE_WITH_LOTS_OF_DETAILS_THAT_IS_TOO_LONG  # Too long
 
 ---
 
-## 🔄 Branch Lifecycle
+## 🔄 Branch Lifecycle {#branch-lifecycle}
 
 ### Branch Creation
 
@@ -146,7 +146,7 @@ git branch --merged dev | grep feature | xargs -n 1 git branch -d
 
 ---
 
-## 🚀 Workflow
+## 🚀 Workflow {#workflow}
 
 ### Feature Development Workflow
 
@@ -225,7 +225,7 @@ graph TD
 
 ---
 
-## 🗂️ Worktree Parallel Workbench
+## 🗂️ Worktree Parallel Workbench {#worktree-parallel-workbench}
 
 > Use case: an individual needs to work in parallel on multiple tasks that "must use a branch" while
 > keeping the `dev` working directory stable. By convention, one worktree serves as a personal
@@ -310,7 +310,7 @@ process above.
 
 ---
 
-## 🛡️ Branch Protection Strategy
+## 🛡️ Branch Protection Strategy {#branch-protection-strategy}
 
 ### Primary Branch Protection
 
@@ -340,7 +340,7 @@ process above.
 
 ---
 
-## ✅ Best Practices
+## ✅ Best Practices {#best-practices}
 
 ### 1. Branch Management
 
@@ -379,7 +379,7 @@ Follow the [Commit Convention](commit-convention.md):
 
 ---
 
-## ❓ FAQ
+## ❓ FAQ {#faq}
 
 ### Q1: How do I choose a branch type?
 

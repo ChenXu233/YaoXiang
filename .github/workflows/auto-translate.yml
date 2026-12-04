@@ -65,6 +65,13 @@ jobs:
         run: npx vpi gen
         working-directory: docs
 
+      # issue #576：翻译要求「relative links 逐字节不变」，行内锚点 `](...)#标题`
+      # 也在此列——en 镜像会带着 zh 的中文锚点，而标题已译成英文，锚点系统性
+      # 失效。修复必须在翻译之后跑（手工改 en 会被下一轮 gen 覆盖）。
+      - name: Fix inline anchors in translated pages
+        run: node scripts/fix-translated-anchors.mjs
+        working-directory: docs
+
       - name: Clean up orphaned translations
         run: node scripts/cleanup-translations.mjs
         working-directory: docs

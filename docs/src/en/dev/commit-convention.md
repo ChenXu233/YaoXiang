@@ -15,7 +15,7 @@ the commit history clear, readable, and easy to understand.
 - [Version Management](#version-management)
 - [Message Specification](#message-specification)
 - [Language Requirements](#language-requirements)
-- [🔖 Release Commit](#-发版提交)
+- [🔖 Release Commit](#release-commit)
 - [Examples](#examples)
 - [Using the Commit Template](#使用-commit-template)
 - [FAQ](#faq)
@@ -429,7 +429,7 @@ SessionREPL 在多行模式下未正确注册补全器，
 
 ---
 
-## 🔖 Release Commit
+## 🔖 Release Commit {#release-commit}
 
 When a commit is a **release**, it must follow the conventions below:
 
