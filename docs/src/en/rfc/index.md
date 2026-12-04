@@ -88,7 +88,7 @@ title: 'RFC Index'
 | RFC-010b   | [RFC-010b: Pattern Matching Completeness (Variant Decomposition and Exhaustiveness)](accepted/010b-pattern-matching-completeness.md)       | 晨煦      | 2026-09-03 | Accepted         |
 | RFC-029f   | [RFC-029f: Compilation Target Roles and Import Surface Semantics](accepted/029f-target-semantics.md)                                       | 晨煦      | 2026-09-12 | Accepted         |
 | RFC-029g   | [RFC-029g: Removal of the pub Keyword and Automatic Binding](accepted/029g-remove-pub-and-auto-bind.md)                                    | 晨煦      | 2026-10-02 | Accepted         |
-| RFC-039    | [RFC-039: Compiler Architecture Refactoring (Master Plan)](accepted/039-compiler-architecture.md)                                          | ChenXu233 | 2026-10-03 | Accepted         |
+| RFC-039    | [RFC-039: Compiler Architecture](accepted/039-compiler-architecture.md)                                          | ChenXu233 | 2026-10-03 | Accepted         |
 
 ---
 
