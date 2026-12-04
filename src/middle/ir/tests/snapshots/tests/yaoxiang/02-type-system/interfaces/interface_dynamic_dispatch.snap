@@ -414,7 +414,6 @@ module
     Call %5 <- string("std.list.append") [v94, v95] (def=d8)
     Drop v94
     Drop v95
-    Drop %0
     Load v104 <- %5
     Load v105 <- int(2)
     LoadIndex v103 <- v104[v105]
@@ -422,16 +421,16 @@ module
     VariantTag v106 <- v103 : Animal$Group
     Load v107 <- int(0)
     Eq v108 <- v106, v107
-    JmpIfNot v108 -> instr(181)
+    JmpIfNot v108 -> instr(180)
     VariantPayload v109 <- v103 : Animal$Group
     Call v101 <- string("Cat.speak") [v109] (def=d0)
-    Jmp -> instr(191)
+    Jmp -> instr(190)
     Load v110 <- int(1)
     Eq v111 <- v106, v110
-    JmpIfNot v111 -> instr(187)
+    JmpIfNot v111 -> instr(186)
     VariantPayload v112 <- v103 : Animal$Group
     Call v118 <- string("Dog.speak") [v112] (def=d1)
-    Jmp -> instr(191)
+    Jmp -> instr(190)
     Load v113 <- bool(false)
     Load v114 <- string("interface dispatch: unknown variant tag for Animal::speak")
     Call v119 <- string("std.assert.assert") [v113, v114] (def=d2)

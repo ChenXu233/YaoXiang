@@ -74,7 +74,7 @@ module
     Load v5 <- %2
     Load v6 <- int(3)
     Lt v4 <- v5, v6
-    JmpIfNot v4 -> instr(40)
+    JmpIfNot v4 -> instr(39)
     Load v7 <- %1
     LoadField %4 <- v7.0
     Load v10 <- %4
@@ -92,13 +92,12 @@ module
     Load v19 <- %2
     Load v20 <- int(3)
     Eq v18 <- v19, v20
-    JmpIfNot v18 -> instr(37)
+    JmpIfNot v18 -> instr(36)
     Load v22 <- %0
     Call v21 <- string("bump") [v22] (def=d2)
     Drop v22
-    Drop %0
     Move v17 <- v21
-    Jmp -> instr(37)
+    Jmp -> instr(36)
     Load v34 <- void
     Drop %4
     Jmp -> instr(9)

@@ -80,13 +80,14 @@ module
     Drop v6
     Phi v43 <- [1: v42, 2: v10, 4: v43]
     Call v14 <- string("std.range.has_next") [v43] (def=d3)
-    JmpIfNot v14 -> instr(35)
+    JmpIfNot v14 -> instr(36)
     Call v15 <- string("std.range.next") [v43] (def=d4)
     Store %3 <- v15
     Drop v15
     Load v16 <- %2
     Load v17 <- %3
     Add %2 <- v16, v17
+    Drop %3
     Jmp -> instr(25)
     Load v20 <- %2
     Load v21 <- int(4950)
@@ -112,13 +113,14 @@ module
     Call v32 <- string("std.list.iter") [v31] (def=d5)
     Drop v31
     Call v33 <- string("std.list.has_next") [v32] (def=d6)
-    JmpIfNot v33 -> instr(66)
+    JmpIfNot v33 -> instr(68)
     Call v34 <- string("std.list.next") [v32] (def=d7)
     Store %6 <- v34
     Load v35 <- %4
     Load v36 <- %6
     Add %4 <- v35, v36
-    Jmp -> instr(58)
+    Drop %6
+    Jmp -> instr(59)
     Load v39 <- %4
     Load v40 <- int(100)
     Eq v38 <- v39, v40

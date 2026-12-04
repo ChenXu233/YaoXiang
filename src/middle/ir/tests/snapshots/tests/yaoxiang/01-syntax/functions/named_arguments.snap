@@ -207,7 +207,6 @@ module
     Load v48 <- string("named: qualified list.push len")
     Call v43 <- string("std.assert.assert") [v44, v48] (def=d1)
     Drop v48
-    Drop %1
     Load v53 <- %1
     Load v54 <- int(2)
     Call v51 <- string("std.list.get") [v53, v54] (def=d5)
@@ -216,7 +215,6 @@ module
     Load v55 <- string("named: qualified list.push value")
     Call v49 <- string("std.assert.assert") [v50, v55] (def=d1)
     Drop v55
-    Drop %1
     Load v56 <- string("明天下午 3 点开会")
     Load v57 <- string("alice@example.com")
     Load v58 <- string("会议通知")

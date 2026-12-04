@@ -26,7 +26,6 @@ module
     Load v3 <- int(1)
     StoreField v2.1 <- v3 (type=None, name=Some("n"))
     Drop v2
-    Drop %2
     Load v4 <- %2
     Ret v4
     Ret v4

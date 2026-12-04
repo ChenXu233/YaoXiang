@@ -117,7 +117,7 @@ impl AstToIrGenerator {
                 || crate::frontend::core::spawn::analysis::is_spawn_tail_expr(body, i)
             {
                 self.generate_local_stmt_ir(stmt, instructions, constants)?;
-                // NLL Release: 语句边界消费释放计划（RFC-039 D20）
+                // Release: 语句边界消费释放计划（RFC-039 D20）
                 self.emit_release_drops(stmt.plan_id, instructions);
             }
         }

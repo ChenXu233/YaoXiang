@@ -15,6 +15,7 @@ pub mod generic_params;
 pub mod ir;
 pub mod ir_build;
 pub mod local_lambda_value;
+pub mod local_release;
 pub mod local_slots;
 pub mod method_def_names;
 pub mod namespace_scope;

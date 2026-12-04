@@ -39,11 +39,9 @@ module
     Load v3 <- %0
     Call v2 <- string("Point.shift") [v3] (def=d1)
     Drop v3
-    Drop %0
     Load v5 <- %0
     Call v4 <- string("Point.shift") [v5] (def=d1)
     Drop v5
-    Drop %0
     Load v10 <- %0
     LoadField v8 <- v10.0
     Drop v10

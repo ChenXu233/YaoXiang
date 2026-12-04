@@ -43,7 +43,6 @@ module
     Call %1 <- string("std.fs.write_file") [v0, v1] (def=d0)
     Drop v0
     Drop v1
-    Drop %0
     Load v3 <- %1
     Load v4 <- string("write_file ok")
     Call v2 <- string("std.assert.assert") [v3, v4] (def=d1)
@@ -54,7 +53,6 @@ module
     Load v8 <- string("file exists after write")
     Call v5 <- string("std.assert.assert") [v6, v8] (def=d1)
     Drop v8
-    Drop %0
     Load v13 <- %0
     Call v11 <- string("std.fs.read_file") [v13] (def=d3)
     Drop v13
@@ -65,13 +63,11 @@ module
     Load v14 <- string("read_file roundtrip")
     Call v9 <- string("std.assert.assert") [v10, v14] (def=d1)
     Drop v14
-    Drop %0
     Load v16 <- %0
     Load v17 <- string(" world")
     Call v15 <- string("std.fs.append_file") [v16, v17] (def=d4)
     Drop v16
     Drop v17
-    Drop %0
     Load v22 <- %0
     Call v20 <- string("std.fs.read_file") [v22] (def=d3)
     Drop v22
@@ -82,14 +78,12 @@ module
     Load v23 <- string("append_file roundtrip")
     Call v18 <- string("std.assert.assert") [v19, v23] (def=d1)
     Drop v23
-    Drop %0
     Load v26 <- %0
     Call v25 <- string("std.fs.remove") [v26] (def=d5)
     Drop v26
     Load v27 <- string("remove roundtrip file")
     Call v24 <- string("std.assert.assert") [v25, v27] (def=d1)
     Drop v27
-    Drop %0
     Load v31 <- %0
     Call v30 <- string("std.fs.exists") [v31] (def=d2)
     Drop v31
@@ -131,14 +125,12 @@ module
     Call v0 <- string("std.fs.write_file") [v1, v2] (def=d0)
     Drop v1
     Drop v2
-    Drop %0
     Load v5 <- %0
     Call v4 <- string("std.fs.is_file") [v5] (def=d6)
     Drop v5
     Load v6 <- string("is_file on file")
     Call v3 <- string("std.assert.assert") [v4, v6] (def=d1)
     Drop v6
-    Drop %0
     Load v10 <- %0
     Call v9 <- string("std.fs.is_dir") [v10] (def=d7)
     Drop v10
@@ -146,7 +138,6 @@ module
     Load v11 <- string("is_dir false on file")
     Call v7 <- string("std.assert.assert") [v8, v11] (def=d1)
     Drop v11
-    Drop %0
     Load v15 <- string("__yx_fs_ops_missing.xyz")
     Call v14 <- string("std.fs.exists") [v15] (def=d2)
     Drop v15
@@ -328,37 +319,31 @@ module
     Load v27 <- string("mkdir single level")
     Call v24 <- string("std.assert.assert") [v25, v27] (def=d1)
     Drop v27
-    Drop %0
     Load v30 <- %1
     Call v29 <- string("std.fs.mkdir_all") [v30] (def=d10)
     Drop v30
     Load v31 <- string("mkdir_all recursive")
     Call v28 <- string("std.assert.assert") [v29, v31] (def=d1)
     Drop v31
-    Drop %1
     Load v34 <- %1
     Call v33 <- string("std.fs.is_dir") [v34] (def=d7)
     Drop v34
     Load v35 <- string("nested dir exists")
     Call v32 <- string("std.assert.assert") [v33, v35] (def=d1)
     Drop v35
-    Drop %1
     Load v36 <- %1
     Load v37 <- string("leaf.txt")
     Call %2 <- string("std.fs.path_join") [v36, v37] (def=d11)
     Drop v36
     Drop v37
-    Drop %1
     Load v39 <- %2
     Load v40 <- string("leaf")
     Call v38 <- string("std.fs.write_file") [v39, v40] (def=d0)
     Drop v39
     Drop v40
-    Drop %2
     Load v41 <- %0
     Call %3 <- string("std.fs.read_dir") [v41] (def=d12)
     Drop v41
-    Drop %0
     Load v46 <- %3
     Call v44 <- string("std.list.len") [v46] (def=d13)
     Drop v46
@@ -367,7 +352,6 @@ module
     Load v47 <- string("read_dir on empty dir")
     Call v42 <- string("std.assert.assert") [v43, v47] (def=d1)
     Drop v47
-    Drop %3
     Load v48 <- %0
     Load v49 <- string("/sep.txt")
     Add %4 <- v48, v49
@@ -378,11 +362,9 @@ module
     Call v50 <- string("std.fs.write_file") [v51, v52] (def=d0)
     Drop v51
     Drop v52
-    Drop %4
     Load v53 <- %0
     Call %5 <- string("std.fs.read_dir") [v53] (def=d12)
     Drop v53
-    Drop %0
     Load v58 <- %5
     Call v56 <- string("std.list.len") [v58] (def=d13)
     Drop v58
@@ -391,7 +373,6 @@ module
     Load v59 <- string("read_dir sees one entry")
     Call v54 <- string("std.assert.assert") [v55, v59] (def=d1)
     Drop v59
-    Drop %5
     Load v64 <- %5
     Load v65 <- int(0)
     Call v62 <- string("std.list.get") [v64, v65] (def=d14)
@@ -403,7 +384,6 @@ module
     Load v66 <- string("entry name only")
     Call v60 <- string("std.assert.assert") [v61, v66] (def=d1)
     Drop v66
-    Drop %5
     Load v67 <- string("__yx_fs_ops_nested")
     Call %6 <- string("std.fs.walk") [v67] (def=d15)
     Drop v67
@@ -415,13 +395,11 @@ module
     Load v73 <- string("walk: two dirs + one leaf")
     Call v68 <- string("std.assert.assert") [v69, v73] (def=d1)
     Drop v73
-    Drop %6
     Load v74 <- %6
     MakeClosure v75 <- closure_0 env=[] (def=d16)
     Call %7 <- string("std.list.map") [v74, v75] (def=d17)
     Drop v74
     Drop v75
-    Drop %6
     Load v78 <- %7
     Load v79 <- string("leaf.txt")
     Call v77 <- string("std.list.contains") [v78, v79] (def=d18)
@@ -430,35 +408,30 @@ module
     Load v80 <- string("walk lists leaf")
     Call v76 <- string("std.assert.assert") [v77, v80] (def=d1)
     Drop v80
-    Drop %7
     Load v83 <- %4
     Call v82 <- string("std.fs.remove") [v83] (def=d5)
     Drop v83
     Load v84 <- string("remove inner file")
     Call v81 <- string("std.assert.assert") [v82, v84] (def=d1)
     Drop v84
-    Drop %4
     Load v87 <- %0
     Call v86 <- string("std.fs.rmdir") [v87] (def=d8)
     Drop v87
     Load v88 <- string("rmdir empty dir")
     Call v85 <- string("std.assert.assert") [v86, v88] (def=d1)
     Drop v88
-    Drop %0
     Load v91 <- %2
     Call v90 <- string("std.fs.remove") [v91] (def=d5)
     Drop v91
     Load v92 <- string("remove leaf")
     Call v89 <- string("std.assert.assert") [v90, v92] (def=d1)
     Drop v92
-    Drop %2
     Load v95 <- %1
     Call v94 <- string("std.fs.rmdir") [v95] (def=d8)
     Drop v95
     Load v96 <- string("rmdir nested b")
     Call v93 <- string("std.assert.assert") [v94, v96] (def=d1)
     Drop v96
-    Drop %1
     Load v99 <- string("__yx_fs_ops_nested/a")
     Call v98 <- string("std.fs.rmdir") [v99] (def=d8)
     Drop v99
@@ -529,7 +502,6 @@ module
     Call v0 <- string("std.fs.write_file") [v1, v2] (def=d0)
     Drop v1
     Drop v2
-    Drop %0
     Load v5 <- %0
     Load v6 <- %1
     Call v4 <- string("std.fs.copy") [v5, v6] (def=d19)
@@ -538,8 +510,6 @@ module
     Load v7 <- string("copy ok")
     Call v3 <- string("std.assert.assert") [v4, v7] (def=d1)
     Drop v7
-    Drop %1
-    Drop %0
     Load v12 <- %1
     Call v10 <- string("std.fs.read_file") [v12] (def=d3)
     Drop v12
@@ -550,7 +520,6 @@ module
     Load v13 <- string("copy preserves content")
     Call v8 <- string("std.assert.assert") [v9, v13] (def=d1)
     Drop v13
-    Drop %1
     Load %2 <- string("__yx_fs_ops_moved.txt")
     Load v16 <- %1
     Load v17 <- %2
@@ -560,15 +529,12 @@ module
     Load v18 <- string("rename ok")
     Call v14 <- string("std.assert.assert") [v15, v18] (def=d1)
     Drop v18
-    Drop %1
-    Drop %2
     Load v21 <- %2
     Call v20 <- string("std.fs.exists") [v21] (def=d2)
     Drop v21
     Load v22 <- string("rename target exists")
     Call v19 <- string("std.assert.assert") [v20, v22] (def=d1)
     Drop v22
-    Drop %2
     Load v26 <- %1
     Call v25 <- string("std.fs.exists") [v26] (def=d2)
     Drop v26
@@ -576,14 +542,12 @@ module
     Load v27 <- string("rename source gone")
     Call v23 <- string("std.assert.assert") [v24, v27] (def=d1)
     Drop v27
-    Drop %1
     Load v30 <- %0
     Call v29 <- string("std.fs.remove") [v30] (def=d5)
     Drop v30
     Load v31 <- string("copy_move cleanup src")
     Call v28 <- string("std.assert.assert") [v29, v31] (def=d1)
     Drop v31
-    Drop %0
     Load v34 <- %2
     Call v33 <- string("std.fs.remove") [v34] (def=d5)
     Drop v34
@@ -650,15 +614,12 @@ module
     Call v0 <- string("std.fs.write_file") [v1, v2] (def=d0)
     Drop v1
     Drop v2
-    Drop %0
     Load v4 <- %1
     Call v3 <- string("std.fs.mkdir") [v4] (def=d9)
     Drop v4
-    Drop %1
     Load v5 <- %0
     Call %2 <- string("std.fs.stat") [v5] (def=d21)
     Drop v5
-    Drop %0
     Load v6 <- %2
     Load v7 <- string("size")
     LoadIndex %3 <- v6[v7]
@@ -693,7 +654,6 @@ module
     Load v24 <- %1
     Call %6 <- string("std.fs.stat") [v24] (def=d21)
     Drop v24
-    Drop %1
     Load v25 <- %6
     Load v26 <- string("is_dir")
     LoadIndex %7 <- v25[v26]
@@ -709,7 +669,6 @@ module
     Load v33 <- string("meta cleanup file")
     Call v30 <- string("std.assert.assert") [v31, v33] (def=d1)
     Drop v33
-    Drop %0
     Load v36 <- %1
     Call v35 <- string("std.fs.rmdir") [v36] (def=d8)
     Drop v36
@@ -773,7 +732,6 @@ module
     Load v4 <- string("mkdtemp creates dir")
     Call v1 <- string("std.assert.assert") [v2, v4] (def=d1)
     Drop v4
-    Drop %0
     Load v5 <- string("yx_fs_ops_")
     Call %1 <- string("std.fs.tmpfile") [v5] (def=d23)
     Drop v5
@@ -783,13 +741,11 @@ module
     Load v9 <- string("tmpfile creates file")
     Call v6 <- string("std.assert.assert") [v7, v9] (def=d1)
     Drop v9
-    Drop %1
     Load v11 <- %1
     Load v12 <- string("scratch")
     Call v10 <- string("std.fs.write_file") [v11, v12] (def=d0)
     Drop v11
     Drop v12
-    Drop %1
     Load v17 <- %1
     Call v15 <- string("std.fs.read_file") [v17] (def=d3)
     Drop v17
@@ -800,7 +756,6 @@ module
     Load v18 <- string("tmpfile writable")
     Call v13 <- string("std.assert.assert") [v14, v18] (def=d1)
     Drop v18
-    Drop %1
     Call %2 <- string("std.fs.temp_dir") [] (def=d24)
     Load v23 <- %2
     Call v21 <- string("std.string.len") [v23] (def=d25)
@@ -810,14 +765,12 @@ module
     Load v24 <- string("temp_dir non-empty")
     Call v19 <- string("std.assert.assert") [v20, v24] (def=d1)
     Drop v24
-    Drop %2
     Load v27 <- %1
     Call v26 <- string("std.fs.remove") [v27] (def=d5)
     Drop v27
     Load v28 <- string("remove temp file")
     Call v25 <- string("std.assert.assert") [v26, v28] (def=d1)
     Drop v28
-    Drop %1
     Load v31 <- %0
     Call v30 <- string("std.fs.rmdir") [v31] (def=d8)
     Drop v31
@@ -953,7 +906,6 @@ module
     Load v42 <- string("path_join keeps rel")
     Call v38 <- string("std.assert.assert") [v39, v42] (def=d1)
     Drop v42
-    Drop %0
     Load v45 <- %0
     Load v46 <- string("dir")
     Call v44 <- string("std.string.starts_with") [v45, v46] (def=d30)

@@ -40,7 +40,7 @@ module
     Drop v4
     Phi v16 <- [1: v15, 2: v5, 4: v16]
     Call v9 <- string("std.range.has_next") [v16] (def=d2)
-    JmpIfNot v9 -> instr(28)
+    JmpIfNot v9 -> instr(29)
     Call v10 <- string("std.range.next") [v16] (def=d3)
     Store %2 <- v10
     Drop v10
@@ -49,6 +49,7 @@ module
     Call v14 <- string("int.to_string") [v13] (def=d4)
     Call v11 <- string("std.io.print") [v14] (def=d5)
     Drop v14
+    Drop %2
     Jmp -> instr(16)
     Drop %0
     Drop %1

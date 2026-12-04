@@ -34,7 +34,6 @@ module
     Load v4 <- %1
     Call %2 <- string("Window") [v3, v4] (def=d1)
     Drop v3
-    Drop %0
     Load v6 <- bool(true)
     Load v7 <- string("view x accessed")
     Call v5 <- string("std.assert.assert") [v6, v7] (def=d2)

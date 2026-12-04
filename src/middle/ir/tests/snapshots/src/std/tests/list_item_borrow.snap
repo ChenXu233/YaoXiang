@@ -65,8 +65,6 @@ module
     Load v10 <- string("contains str item")
     Call v6 <- string("std.assert.assert") [v7, v10] (def=d1)
     Drop v10
-    Drop %1
-    Drop %0
     Load v13 <- %1
     Load v14 <- string("b")
     Eq v12 <- v13, v14
@@ -85,8 +83,6 @@ module
     Load v22 <- string("find_index str item")
     Call v16 <- string("std.assert.assert") [v17, v22] (def=d1)
     Drop v22
-    Drop %1
-    Drop %0
     Load v25 <- %1
     Load v26 <- string("b")
     Eq v24 <- v25, v26
@@ -103,8 +99,6 @@ module
     Load v32 <- string("xs reusable across calls")
     Call v28 <- string("std.assert.assert") [v29, v32] (def=d1)
     Drop v32
-    Drop %1
-    Drop %0
     Load v37 <- %0
     Call v35 <- string("std.list.len") [v37] (def=d3)
     Drop v37

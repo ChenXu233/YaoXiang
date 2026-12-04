@@ -780,6 +780,8 @@ test_check_ownership_entry_proves_valid_module	src/frontend/core/sema/layers/tes
 test_check_ownership_entry_shares_guards_cleared	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_e2e_move_not_leak_from_unreachable_branch	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_e2e_move_conservative_at_merge	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_e2e_for_loop_var_rebound_each_iteration_no_stale_move	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_e2e_move_across_statements_still_rejected	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_e2e_move_in_loop_body_persists	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_e2e_branch_local_var_dropped_at_merge	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_smt_cut_guarded_write_proves_loop_exit	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
@@ -1248,12 +1250,12 @@ test_relation_call_arg_binding_position_open_constraint_is_not_checked	src/front
 test_unary_call_arg_open_constraint_still_reports_e4018	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_nested_call_form_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_curried_declaration_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_relation_call_arg_module_constant_free_var_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_module_constant_free_var_is_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_positional_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_named_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_named_reordered_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_violation_reported	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_param_constraint_on_module_constant_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_param_constraint_on_module_constant_is_judged	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_binder_argument_expression_substituted_proves_clean	src/frontend/core/sema/tests/rfc027_return_refinement.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_binder_substitutes_only_declared_name	src/frontend/core/sema/tests/rfc027_return_refinement.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bare_return_refinement_checked_over_params_reports_e4018	src/frontend/core/sema/tests/rfc027_return_refinement.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1841,6 +1843,13 @@ test_local_lambda_binding_call_is_call_dyn_with_fn_value	src/middle/ir/tests/loc
 test_local_lambda_binding_value_passes_as_fn_argument	src/middle/ir/tests/local_lambda_value.rs	assert_eqx2 helperx1 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_local_lambda_binding_nested_call_keeps_call_dyn_and_fn_types	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_local_lambda_binding_inside_lambda_body_is_materialized	src/middle/ir/tests/local_lambda_value.rs	assert_eqx3 assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_borrowed_argument_does_not_split_release	src/middle/ir/tests/local_release.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_borrowed_argument_in_loop_has_no_read_after_drop	src/middle/ir/tests/local_release.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_for_iteration_binding_dropped_inside_loop	src/middle/ir/tests/local_release.rs	assert_eqx2 matchesx1 assertx1 expectx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_if_join_drop_after_merge	src/middle/ir/tests/local_release.rs	assert_eqx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_sibling_scopes_get_own_slots	src/middle/ir/tests/local_release.rs	assert_eqx2 expectx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_parameter_is_not_dropped	src/middle/ir/tests/local_release.rs	assertx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_release_corpus_no_slot_released_twice	src/middle/ir/tests/local_release.rs	assertx3 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 named_locals_carry_source_name	src/middle/ir/tests/local_slots.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 parameters_carry_source_name	src/middle/ir/tests/local_slots.rs	assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 temporaries_stay_anonymous	src/middle/ir/tests/local_slots.rs	assertx1 is_nonex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留

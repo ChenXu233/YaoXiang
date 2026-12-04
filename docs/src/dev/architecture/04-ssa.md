@@ -169,7 +169,7 @@ let final_args: Vec<Operand> = arg_regs.clone();
 if let Some(vars) = self.release_plan.get(&stmt.span) {
 ```
 
-`if let Some` —— **查不到就是查不到，没有 else 分支、没有断言、没有计数**。两侧 span 计算方式任何一处不一致 → **Drop 指令静默消失，零错误**。精化类型（refinement type）的 Drop 序列是本项目所有权语义的核心载体（`ownership.rs:26-32` 自述「NLL 精确释放计划」），而它的落地曾是静默的。
+`if let Some` —— **查不到就是查不到，没有 else 分支、没有断言、没有计数**。两侧 span 计算方式任何一处不一致 → **Drop 指令静默消失，零错误**。精化类型（refinement type）的 Drop 序列是本项目所有权语义的核心载体（`ReleasePlan` 就是它的落地载体），而它的落地曾是静默的。
 
 `7420` / `7493` 同款形态（`if let Some(mangled) = self.overload_resolutions.get(span)`），后果是重载决议回退到默认绑定。
 
@@ -345,6 +345,22 @@ pub struct ValueInfo {
 **落地实测（7b.4）**：两条原越界语料（354 / 323 单调槽）分配后帧槽 **15 / 24**（值 344 / 304），其余语料 403/403 行为等价；E3014 自此只表示「分配后帧槽 >255」。块级布局与活跃性事实已抽到 `src/middle/lower/liveness.rs`（值槽分配与值释放事实共用），回边形态以 `wrapped` 集合外露。`Phi` 生产批仍须先复测 `defining_block`（与回边形态同列前置）。**溢出处理**：`u8`/255 仍由预算闸当错误处理——本文不解决「大函数寄存器不够」（那是 `compile_pattern` 递归深度的下游后果）。
 
 `Cargo.toml:37-39` 的 dev-dependencies 仅 `criterion` / `proptest`；`[dependencies]` 中无 regalloc / petgraph / graphlib——引入任一 crate 都是新增依赖面。
+
+### 局部释放事实（#614）
+
+**事实口径**：`Instruction::Drop { src: Operand::Local(slot) }` 表示「该局部槽的持有者此后不再读它」，是**一次释放事实**，不是「槽上那个对象此刻被销毁」。解释器的 `DROP` 是 no-op（`src/backends/interpreter/executor/ops/control.rs` 的 Nop 组），故对 VM 语料零影响；AOT 消费它时按自己的所有权模型处理（释放该槽当前对象 + 写零），前提正是「同一槽在 Drop 之后不再被读」。
+
+**释放点判据**（`src/frontend/core/sema/layers/ownership.rs` 的 `build_release_plan`）：每个局部绑定在整份 IR 里**只有一条**释放事实——
+
+- 普通绑定：它声明所在作用域的**出口**——`walk_stmts` 退出作用域时把 `VarOp::Drop` 归到该作用域最后一条语句的 `PlanId` 上（RFC-009 §RAII「作用域结束自动释放」）；
+- `for` 迭代变量：**当次迭代的末尾**（SPEC syntax §3.9.1「每次迭代结束后，当次迭代创建的绑定会被销毁」）——`walk_for` 把 Declare 与 Drop 都放在回边之内；循环体为空时退回 `For` 语句自身的边界；
+- 形参不进计划（由调用方释放）；已 move 的绑定不进计划（所有权已转移）。
+
+**借用令牌的消费者不是释放边界**：自动借用（`&T` 实参）会为实参变量建一个瞬态读令牌、并在该调用节点登记一个消费者。修前 `build_release_plan` 把「令牌最后一个消费者所在语句」也当成释放边界，于是每传一次借用就释放一次。令牌活性只服务借用冲突判定（E2018/E2014），不参与所有权释放。
+
+**不在产出面的绑定形态**：解构赋值（`a, b = ...`）与 `spawn for` 的迭代变量当前没有释放事实，按泄漏处理——它们此前也没有（不是 #614 引入的缺口）。
+
+**落地实测（#614）**：语料 233 份快照的 `Drop %N` 1156 → 802（函数体 1147 → 793，模块 init 段 9 条不变）；被发 ≥2 条的槽 199 → 0，单槽最多 15 → 1；整份 IR 每槽恰好一条释放事实。IR 快照 78 个文件再生；`test_release_plan_spans_consumed` 差集仍为空（D41/W1090）。判据见 `src/middle/ir/tests/local_release.rs`。
 
 ### 值释放事实（#591）
 

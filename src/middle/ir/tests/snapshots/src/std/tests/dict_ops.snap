@@ -123,13 +123,11 @@ module
     Load v2 <- int(1)
     Call %1 <- string("std.dict.set") [v0, v1, v2] (def=d1)
     Drop v1
-    Drop %0
     Load v3 <- %1
     Load v4 <- string("b")
     Load v5 <- int(2)
     Call %2 <- string("std.dict.set") [v3, v4, v5] (def=d1)
     Drop v4
-    Drop %1
     Load v10 <- %2
     Load v11 <- string("a")
     Call v8 <- string("std.dict.get") [v10, v11] (def=d2)
@@ -140,7 +138,6 @@ module
     Load v12 <- string("get a == 1")
     Call v6 <- string("std.assert.assert") [v7, v12] (def=d3)
     Drop v12
-    Drop %2
     Load v17 <- %2
     Load v18 <- string("b")
     Call v15 <- string("std.dict.get") [v17, v18] (def=d2)
@@ -151,7 +148,6 @@ module
     Load v19 <- string("get b == 2")
     Call v13 <- string("std.assert.assert") [v14, v19] (def=d3)
     Drop v19
-    Drop %2
     Load v22 <- %2
     Load v23 <- string("a")
     Call v21 <- string("std.dict.has") [v22, v23] (def=d4)
@@ -159,7 +155,6 @@ module
     Load v24 <- string("has a")
     Call v20 <- string("std.assert.assert") [v21, v24] (def=d3)
     Drop v24
-    Drop %2
     Load v28 <- %2
     Load v29 <- string("zzz")
     Call v27 <- string("std.dict.has") [v28, v29] (def=d4)
@@ -168,7 +163,6 @@ module
     Load v30 <- string("not has zzz")
     Call v25 <- string("std.assert.assert") [v26, v30] (def=d3)
     Drop v30
-    Drop %2
     Load v35 <- %2
     Call v33 <- string("std.dict.len") [v35] (def=d5)
     Load v34 <- int(2)
@@ -176,7 +170,6 @@ module
     Load v36 <- string("len == 2")
     Call v31 <- string("std.assert.assert") [v32, v36] (def=d3)
     Drop v36
-    Drop %2
     Load v41 <- %2
     Call v39 <- string("std.dict.len") [v41] (def=d5)
     Load v40 <- int(2)
@@ -184,20 +177,16 @@ module
     Load v42 <- string("len reusable")
     Call v37 <- string("std.assert.assert") [v38, v42] (def=d3)
     Drop v42
-    Drop %2
     Load v46 <- %2
     Call v45 <- string("std.dict.is_empty") [v46] (def=d6)
     Not v44 <- v45
     Load v47 <- string("not empty")
     Call v43 <- string("std.assert.assert") [v44, v47] (def=d3)
     Drop v47
-    Drop %2
     Load v48 <- %2
     Call %3 <- string("std.dict.keys") [v48] (def=d7)
-    Drop %2
     Load v49 <- %2
     Call %4 <- string("std.dict.values") [v49] (def=d8)
-    Drop %2
     Load v54 <- %2
     Call v52 <- string("std.dict.len") [v54] (def=d5)
     Load v53 <- int(2)
@@ -205,7 +194,6 @@ module
     Load v55 <- string("dict reusable after keys/values")
     Call v50 <- string("std.assert.assert") [v51, v55] (def=d3)
     Drop v55
-    Drop %2
     Call v57 <- string("std.dict.new") [] (def=d0)
     Load v58 <- string("x")
     Load v59 <- int(10)
@@ -227,7 +215,6 @@ module
     Load v70 <- string("merge x == 10")
     Call v64 <- string("std.assert.assert") [v65, v70] (def=d3)
     Drop v70
-    Drop %5
     Load v75 <- %5
     Load v76 <- string("y")
     Call v73 <- string("std.dict.get") [v75, v76] (def=d2)
@@ -238,7 +225,6 @@ module
     Load v77 <- string("merge y == 20")
     Call v71 <- string("std.assert.assert") [v72, v77] (def=d3)
     Drop v77
-    Drop %5
     Load v81 <- %2
     Load v82 <- string("nope")
     Call v80 <- string("std.dict.has") [v81, v82] (def=d4)
@@ -247,12 +233,11 @@ module
     Load v83 <- string("not has nope")
     Call v78 <- string("std.assert.assert") [v79, v83] (def=d3)
     Drop v83
-    Drop %2
     Load v85 <- %2
     Load v86 <- string("a")
     Call v84 <- string("std.dict.has") [v85, v86] (def=d4)
     Drop v86
-    JmpIfNot v84 -> instr(147)
+    JmpIfNot v84 -> instr(131)
     Load v91 <- %2
     Load v92 <- string("a")
     Call v89 <- string("std.dict.get") [v91, v92] (def=d2)
@@ -263,8 +248,6 @@ module
     Load v93 <- string("guarded get a == 1")
     Call v87 <- string("std.assert.assert") [v88, v93] (def=d3)
     Drop v93
-    Drop %2
-    Drop %2
     Load v98 <- %2
     Call v96 <- string("std.dict.len") [v98] (def=d5)
     Load v97 <- int(2)
@@ -272,7 +255,6 @@ module
     Load v99 <- string("dict intact after missing-get check")
     Call v94 <- string("std.assert.assert") [v95, v99] (def=d3)
     Drop v99
-    Drop %2
     Load v100 <- %2
     Load v101 <- string("a")
     Call %6 <- string("std.dict.delete") [v100, v101] (def=d10)

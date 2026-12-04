@@ -231,11 +231,11 @@
   },
   "E1015": {
     "title": "参数重复指定",
-    "message": "同一形参被位置实参与命名实参同时指定",
+    "message": "同一形参被命名实参重复指定",
     "template": "函数 '{func}' 的参数 '{name}' 被重复指定",
-    "help": "每个参数只能传一次：去掉多余的命名实参或位置实参",
-    "example": "add(1, a = 2);",
-    "error_output": "error[E1015]: 参数重复指定\n --> example.yx:1:1\n  |\n1 | add(1, a = 2);\n  |          ^ 函数 'add' 的参数 'a' 被重复指定"
+    "help": "每个形参只能命名一次：删掉重复的命名实参",
+    "example": "add(a = 1, a = 2);",
+    "error_output": "error[E1015]: 参数重复指定\n --> example.yx:1:1\n  |\n1 | add(a = 1, a = 2);\n  | ^ 函数 'add' 的参数 'a' 被重复指定"
   },
   "E1020": {
     "title": "无法推断类型",

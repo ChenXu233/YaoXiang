@@ -53,8 +53,6 @@ module
     Call %2 <- string("sum_values") [v4, v5] (def=d1)
     Drop v4
     Drop v5
-    Drop %0
-    Drop %1
     Load v8 <- %2
     Load v9 <- int(30)
     Eq v7 <- v8, v9

@@ -77,7 +77,6 @@ module
     Call %1 <- string("std.list.map") [v12, v13] (def=d2)
     Drop v12
     Drop v13
-    Drop %0
     Load v18 <- %1
     Load v19 <- int(0)
     LoadIndex v16 <- v18[v19]

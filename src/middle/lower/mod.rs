@@ -256,7 +256,7 @@ pub struct AstToIrGenerator {
     pub(super) constraint_var_concrete_types: HashMap<String, String>,
     /// RFC-004: 匿名函数绑定生成的独立 FunctionIR 列表
     pub(super) anon_function_irs: Vec<FunctionIR>,
-    /// NLL 精确释放计划（所有权检查器产出；RFC-039 D20 / WBS 4.5.1）。
+    /// 局部释放计划（所有权检查器产出；RFC-039 D20 / WBS 4.5.1 / #614）。
     ///
     /// 键 = 释放边界所在语句的 PlanId——本生成器在语句边界经
     /// [`ReleasePlan::consume`] 取条目（取即记账），故计划本体同时携带

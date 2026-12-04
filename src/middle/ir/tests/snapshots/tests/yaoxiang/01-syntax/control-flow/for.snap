@@ -37,12 +37,13 @@ module
     Call v7 <- string("std.list.iter") [v6] (def=d0)
     Drop v6
     Call v8 <- string("std.list.has_next") [v7] (def=d1)
-    JmpIfNot v8 -> instr(22)
+    JmpIfNot v8 -> instr(23)
     Call v9 <- string("std.list.next") [v7] (def=d2)
     Store %2 <- v9
     Load v10 <- %1
     Load v11 <- %2
     Add %1 <- v10, v11
+    Drop %2
     Jmp -> instr(14)
     Load v14 <- %1
     Load v15 <- int(60)

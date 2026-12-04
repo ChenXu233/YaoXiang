@@ -34,7 +34,7 @@ pub struct TypeCheckResult {
     /// 泄漏计数回落），全私有需改写 11 处 struct 字面量（Rust 字面量要求
     /// 含 base 填充在内的全字段可见），churn 与收益不匹配。
     pub(super) proof_calls: Vec<ProofFunctionCall>,
-    /// NLL 精确释放计划（所有权检查阶段产出 → IR 生成阶段消费）
+    /// 局部释放计划（所有权检查阶段产出 → IR 生成阶段消费；一个局部槽一条释放事实）
     pub release_plan: crate::frontend::core::sema::layers::ownership::ReleasePlan,
     /// ref 逃逸分析结果（跨 spawn 使用的 ref 变量 → 选 Arc）
     pub escaped_refs: HashSet<String>,

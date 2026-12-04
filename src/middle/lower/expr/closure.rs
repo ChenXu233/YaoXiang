@@ -120,7 +120,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // NLL Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（RFC-039 D20）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }

@@ -19,7 +19,7 @@ define_codes!(E1XXX, {
     ("E1013", TypeCheck, false, function_not_found(func: &str) => .param("func", func)),
     // E1014 命名参数名未知（与调用者写的名字不在形参表里）
     ("E1014", TypeCheck, false, unknown_argument(func: &str, name: &str, params: &str) => .param("func", func) .param("name", name) .param("params", params)),
-    // E1015 同一形参被位置实参与命名实参同时指定（或命名两次）
+    // E1015 同一形参被命名实参重复指定（位置+命名争同一槽位、命名后接位置走 E1111）
     ("E1015", TypeCheck, false, duplicate_argument(func: &str, name: &str) => .param("func", func) .param("name", name)),
     // E1020 无法推断类型
     ("E1020", TypeCheck, false, cannot_infer_type(expr: &str) => .param("expr", expr)),

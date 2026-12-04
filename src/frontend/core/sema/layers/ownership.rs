@@ -25,12 +25,23 @@ use crate::frontend::core::sema::proof::smt::translate::translate_constraint;
 
 // ── ReleasePlan ───────────────────────────────────────────
 
-/// NLL 精确释放计划（RFC-039 D20 / WBS 4.5.1）
+/// 局部释放计划（RFC-039 D20 / WBS 4.5.1；#614）
 ///
 /// key = **释放边界所在语句的 [`PlanId`]**——解析期分配、随 AST 节点走的
 /// 结构身份，不再是「最后使用位置的 Span」这种跨层各自持有的位置量：
 /// 产出侧（本模块）与消费侧（IR 生成）读的是同一个节点上的同一个值。
 /// value = 在该语句边界需要 Drop 的变量名列表（LIFO 顺序，子先父后）。
+///
+/// **一个局部槽只有一条释放事实**：释放边界 = 变量声明作用域的出口
+/// （RFC-009 §RAII「作用域结束自动释放」）。for 迭代变量逐迭代销毁
+/// （SPEC syntax §3.9.1），边界记在循环体最后一条语句上；空循环体退回
+/// For 语句自身的边界。
+///
+/// 借用令牌的**消费者节点不是释放边界**：令牌是借用，最后消费者之后变量
+/// 本身通常仍活着；按它发 Drop 会让「每传一次 `&T` 实参」都成一个释放点。
+/// 修前语料实测：同一槽被发 ≥2 条 `Drop(Local)` 的槽 199 个（最多 15 条）、
+/// 释放后同槽读 215 处（复现命令见 `middle/ir/tests/local_release.rs` 模块头）。
+/// 令牌活性只服务借用冲突判定（E2018/E2014），不参与所有权释放。
 ///
 /// 消费侧在语句边界经 [`Self::consume`] 取条目——取即记账；结算侧读
 /// [`Self::unconsumed`]，非空即响亮（义务账本 W1090，D41）。
@@ -962,8 +973,6 @@ pub struct OwnershipChecker {
     current_span: Span,
     /// 当前 walk 到的语句的释放计划身份（释放边界的归属；嵌套语句走完恢复外层）
     current_plan_id: PlanId,
-    /// CFG 节点 → 该节点所属语句的释放计划身份（build_release_plan 用）
-    node_plan_ids: HashMap<usize, PlanId>,
     /// 作用域栈：每个元素是当前作用域内声明的变量名列表
     /// walk_stmts 进入时 push，退出时 pop 并标记 Alive→Dropped
     scope_vars: Vec<Vec<String>>,
@@ -1029,7 +1038,6 @@ impl OwnershipChecker {
             write_borrow_arg_depth: 0,
             ref_bindings: HashMap::new(),
             last_created_token: None,
-            node_plan_ids: HashMap::new(),
             scope_vars: Vec::new(),
             scope_drops: Vec::new(),
             env: None,
@@ -1059,7 +1067,6 @@ impl OwnershipChecker {
         self.cfg = ControlFlowGraph::new();
         self.var_mutability.clear();
         self.pending_writes.clear();
-        self.node_plan_ids.clear();
         self.scope_vars.clear();
         self.scope_drops.clear();
         self.ref_vars.clear();
@@ -1814,7 +1821,12 @@ impl OwnershipChecker {
 
     /// walk_for：For 循环的控制流构建
     ///
-    /// 迭代变量每次迭代新绑定（语言设计保证），
+    /// 迭代变量每次迭代新绑定（SPEC syntax §3.9.1「每次迭代结束后，当次迭代
+    /// 创建的绑定会被销毁」），故迭代变量的 **Declare 与 Drop 都在回边之内**：
+    /// Declare 落在循环体入口节点（第 2 轮起先重置状态），Drop 落在循环体最后
+    /// 一条语句的边界上（每个槽仍只有一条释放事实，见 `ReleasePlan` 文档）。
+    /// 逐迭代 `break` / `continue` / 提前 `return` 绕过 Drop 只泄漏、不误释放。
+    ///
     /// CFG 循环结构（head → body → back_edge → after_loop）。
     fn walk_for(
         &mut self,
@@ -1824,9 +1836,6 @@ impl OwnershipChecker {
         body: &[Stmt],
     ) -> Vec<ProofResult> {
         let mut results = self.walk_expr(iterable);
-        self.push_var_op(VarOp::Declare {
-            var: var.to_string(),
-        });
         self.var_mutability.insert(var.to_string(), var_mut);
         self.record_binding(var);
 
@@ -1837,10 +1846,25 @@ impl OwnershipChecker {
         let body_start = self.cfg.add_node(None);
         self.cfg.add_edge(head_node, body_start, EdgeKind::Normal);
         self.current_node = body_start;
+        // 每次迭代是新绑定：Declare 必须逐迭代执行，否则第 2 轮起数据流把
+        // 迭代变量当成已 Moved/Dropped（体内重新绑定后的读会误报 E2014/E2020）。
+        self.push_var_op(VarOp::Declare {
+            var: var.to_string(),
+        });
         // #290 F1b：循环体语句不继承入边条件（与 body_start 无条件一致）
         let saved_condition = self.current_condition.take();
         results.extend(self.walk_stmts(body));
         self.current_condition = saved_condition;
+
+        // 迭代变量的释放边界 = 当次迭代的末尾（§3.9.1）。空循环体没有语句
+        // 边界可挂，退回 For 语句自身的边界（IR 在循环出口发射，释放最后
+        // 一次绑定；此前各轮的旧值本就无人释放——槽覆写不释放是另一条事实）。
+        self.push_var_op(VarOp::Drop {
+            var: var.to_string(),
+            plan_id: body
+                .last()
+                .map_or(self.current_plan_id, |stmt| stmt.plan_id),
+        });
 
         self.cfg
             .add_edge(self.current_node, head_node, EdgeKind::BackEdge);
@@ -2324,10 +2348,6 @@ impl OwnershipChecker {
             // Lambda / Lit / FString 等跳过
             _ => vec![],
         };
-        // RFC-039 D20：本节点归属**当前语句**——释放边界落在哪条语句上，
-        // 就由哪条语句的 IR 语句边界消费（取代原先记「最后一个表达式的 span」）
-        self.node_plan_ids
-            .insert(self.current_node, self.current_plan_id);
         result
     }
 
@@ -2392,8 +2412,6 @@ impl OwnershipChecker {
                             }
                         }
                         // 提前返回也要归位：否则内层身份会串给后续语句
-                        self.node_plan_ids
-                            .insert(self.current_node, self.current_plan_id);
                         self.current_plan_id = saved_plan_id;
                         return results;
                     }
@@ -2545,8 +2563,6 @@ impl OwnershipChecker {
 
             _ => vec![],
         };
-        self.node_plan_ids
-            .insert(self.current_node, self.current_plan_id);
         self.current_plan_id = saved_plan_id;
         result
     }
@@ -2676,11 +2692,17 @@ impl OwnershipChecker {
         deepest
     }
 
-    /// 生成 NLL 精确释放计划
+    /// 生成局部释放计划（#614）
     ///
-    /// 两源合并：
-    /// 1. BrandTree 令牌消费者分析（借用变量的最后使用点）
-    /// 2. 作用域退出收集的 Drop 记录（非借用变量的作用域结束点）
+    /// **唯一来源：作用域退出**（RFC-009 §RAII「作用域结束自动释放」）。每个
+    /// 局部变量的释放边界 = 它声明所在作用域的最后一条语句——`walk_stmts`
+    /// 退出作用域时把 `VarOp::Drop` 打到该语句的 CFG 节点上，for 迭代变量
+    /// 由 `walk_for` 打到循环体末尾（SPEC syntax §3.9.1）。
+    ///
+    /// 这里**不再**合并 BrandTree 的令牌消费者：自动借用会为每个 `&T` 实参
+    /// 建一个瞬态读令牌、并在该调用节点登记一个消费者；把它当释放边界等于
+    /// 「每传一次借用就释放一次」（修前语料 199 个槽被发 ≥2 条 `Drop(Local)`、
+    /// 215 处释放后同槽读）。令牌活性只服务借用冲突判定（E2018/E2014）。
     ///
     /// 结果按释放边界所在**语句身份**分组，组内排序：子先父后（品牌树深度大的
     /// 先释放），同深度按变量名升序。
@@ -2696,22 +2718,8 @@ impl OwnershipChecker {
         let param_names: HashSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
         let mut plan_groups: HashMap<PlanId, Vec<&str>> = HashMap::new();
 
-        // 源 1：BrandTree 令牌消费者（最后一个消费点所在语句的身份）
-        for node in self.brand_tree.nodes.values() {
-            if param_names.contains(node.source_var.as_str()) {
-                continue; // 参数由调用方负责释放
-            }
-            if let Some(&max_consumer) = node.consumers.iter().max() {
-                if let Some(&plan_id) = self.node_plan_ids.get(&max_consumer) {
-                    plan_groups
-                        .entry(plan_id)
-                        .or_default()
-                        .push(&node.source_var);
-                }
-            }
-        }
-
-        // 源 2：作用域退出 Drop 记录（覆盖非借用变量）
+        // 唯一来源：作用域退出的 Drop 记录（含 for 迭代变量的逐迭代边界）。
+        // 形参由调用方负责释放，不入计划。
         for (plan_id, var) in &self.scope_drops {
             if !param_names.contains(var.as_str()) {
                 plan_groups.entry(*plan_id).or_default().push(var);

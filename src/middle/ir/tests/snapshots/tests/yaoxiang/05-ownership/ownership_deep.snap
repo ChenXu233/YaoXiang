@@ -159,7 +159,6 @@ module
     Load v8 <- string("原令牌活跃")
     Call v3 <- string("std.assert.assert") [v4, v8] (def=d1)
     Drop v8
-    Drop %0
     Load v13 <- %2
     LoadField v11 <- v13.1
     Load v12 <- int(2)
@@ -183,17 +182,14 @@ module
     Load v24 <- %5
     Call %6 <- string("Point.sum") [v24] (def=d2)
     Drop v24
-    Drop %5
     Load v26 <- %5
     Load v27 <- int(1)
     Load v28 <- int(1)
     Call v25 <- string("Point.shift") [v26, v27, v28] (def=d3)
     Drop v26
-    Drop %5
     Load v29 <- %5
     Call %7 <- string("Point.sum") [v29] (def=d2)
     Drop v29
-    Drop %5
     Load v32 <- %6
     Load v33 <- int(7)
     Eq v31 <- v32, v33
@@ -223,25 +219,23 @@ module
     Load v51 <- int(0)
     Call v48 <- string("Point.shift") [v49, v50, v51] (def=d3)
     Drop v49
-    Drop %9
     Load v53 <- %9
     Load v54 <- int(0)
     Load v55 <- int(1)
     Call v52 <- string("Point.shift") [v53, v54, v55] (def=d3)
     Drop v53
-    Drop %9
     Load v61 <- %9
     LoadField v59 <- v61.0
     Drop v61
     Load v60 <- int(1)
     Eq v58 <- v59, v60
-    JmpIfNot v58 -> instr(97)
+    JmpIfNot v58 -> instr(91)
     Load v64 <- %9
     LoadField v62 <- v64.1
     Drop v64
     Load v63 <- int(1)
     Eq v57 <- v62, v63
-    Jmp -> instr(98)
+    Jmp -> instr(92)
     Load v83 <- bool(false)
     Phi v84 <- [1: v57, 2: v83]
     Load v65 <- string("&mut 顺序调用")
@@ -255,7 +249,6 @@ module
     Drop v69
     Call %11 <- string("Window") [v68] (def=d4)
     Drop v68
-    Drop %10
     Load v75 <- %11
     LoadField v74 <- v75.0
     Drop v75

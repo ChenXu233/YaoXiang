@@ -54,7 +54,6 @@ module
     Load v6 <- int(10)
     StoreField v5.0 <- v6 (type=None, name=Some("x"))
     Drop v5
-    Drop %0
     Load v11 <- %0
     LoadField v9 <- v11.0
     Drop v11
@@ -73,7 +72,6 @@ module
     Drop v16
     Call %2 <- string("Outer") [v15] (def=d4)
     Drop v15
-    Drop %1
     Load v24 <- %2
     LoadField v23 <- v24.0
     Drop v24

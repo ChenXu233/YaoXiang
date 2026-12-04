@@ -84,7 +84,6 @@ module
     Load v18 <- %0
     Call %4 <- string("Box.get") [v18] (def=d3)
     Drop v18
-    Drop %0
     Load v21 <- %4
     Load v22 <- int(42)
     Eq v20 <- v21, v22

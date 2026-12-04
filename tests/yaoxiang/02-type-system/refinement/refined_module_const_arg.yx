@@ -1,0 +1,23 @@
+// 02-type-system/refinement/refined_module_const_arg.yx
+// 覆盖: RFC-027 §3.3/§11 + SPEC type-system.md §7.1「值环境」证据源 ——
+//       形参精化的自由变量是**模块级不可变常量**时，调用点义务照常判定（#557）
+// 验证: `K: Int = 7` 是不可变字面量绑定 ⇒ 编译期值环境里 K ⇒ 7；`f: (p: Eq(K, 7))`
+//       的约束因此闭合为 `Eq(7, 7)` = true，`f(7)` 通过且运行期取值正确。
+//       与 06-compile-errors/refinement/refined_module_const_arg_violates_err.yx 成对：
+//       那份钉住 `Eq(K, 0)` 判伪即 E4018。
+// 状态: ✅ 可运行
+
+use std.assert
+
+Eq: (a: Int, b: Int) -> Type = { a == b }
+
+K: Int = 7
+
+f: (p: Eq(K, 7)) -> Int = (p) => p
+
+main: () -> Void = {
+    x: Int = f(7)
+    assert.assert(x == 7, "f(7) 应返回 7（约束 Eq(7, 7) 为真）")
+}
+
+main()

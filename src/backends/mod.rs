@@ -434,6 +434,10 @@ pub trait DebuggableExecutor: Executor {
 }
 
 /// Configuration for an executor
+///
+/// 配置在**任务派生时整体继承**（`Interpreter::for_task`）：任务解释器与主解释器
+/// 共用同一份配置快照，任务内 E6004 的 `limit` 因此与宿主配置同源（WBS 3.12）。
+/// 派生路径只接收整个结构、不逐字段挑选——新增配置字段默认同样继承。
 #[derive(Debug, Clone)]
 pub struct ExecutorConfig {
     /// Maximum call stack depth
