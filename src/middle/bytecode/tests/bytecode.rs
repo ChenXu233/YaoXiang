@@ -468,10 +468,8 @@ const EXPECTED_UNENCODED: &[&str] = &[
     "RELEASE",
     // 越界检查：有解码 + 执行，ir_gen 不产出
     "BOUNDS_CHECK",
-    // 异常族：只剩 THROW 有解码 + 执行，ir_gen 不产出（RFC-030 的
-    // assert-as-raise 前向预留，P10 S6 单列待裁决）。同族另外两个 opcode 值
-    // 已随 P10 S6 从词表回收（无生产者，回收理由见 opcode.rs 的回收注释）。
-    "THROW",
+    // 异常族：TRY_BEGIN / TRY_END（0xA0/0xA1）与 THROW（0xA2）均从词表回收
+    // （无生产者；assert 走 native E6005，RFC-030 附录 B；理由见 opcode.rs 注释）。
     // 弱引用：有解码 + 执行
     "WEAK_NEW",
     "WEAK_UPGRADE",
@@ -914,7 +912,6 @@ fn test_opcode_table_covers_every_constant_with_expected_size() {
         ("StringGetChar", 5),
         ("StringFromInt", 5),
         ("StringFromFloat", 5),
-        ("Throw", 3),
         ("BoundsCheck", 5),
         ("TypeCheck", 5),
         ("Cast", 5),
@@ -981,11 +978,6 @@ fn test_instruction_size_equals_table_plus_variable_tail() {
             BytecodeInstr::ReturnValue { value: Reg(0) },
             3,
             "ReturnValue = 表 3（固定，无尾部）",
-        ),
-        (
-            BytecodeInstr::Throw { error: Reg(0) },
-            3,
-            "Throw = 表 3（固定，无尾部）",
         ),
         (
             BytecodeInstr::CallStatic {

@@ -269,8 +269,7 @@ impl Interpreter {
             BytecodeInstr::MakeClosure { .. }
             | BytecodeInstr::TypeOf { .. }
             | BytecodeInstr::Cast { .. }
-            | BytecodeInstr::TypeCheck { .. }
-            | BytecodeInstr::Throw { .. } => self.exec_misc(fi, instr),
+            | BytecodeInstr::TypeCheck { .. } => self.exec_misc(fi, instr),
         }
     }
 }

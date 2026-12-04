@@ -517,15 +517,6 @@ pub enum BytecodeInstr {
     },
 
     // =====================
-    // Exception Handling
-    // =====================
-    /// RFC-030 记为「字节码层已有、语言层未暴露」的 assert-as-raise 预留：
-    /// 解码与解释器臂齐备，前端不产出（P10 S6 复核单列待裁决，不随 try 族删除）。
-    Throw {
-        error: Reg,
-    },
-
-    // =====================
     // Debug Operations
     // =====================
     /// Bounds check (only in debug mode)
@@ -642,7 +633,6 @@ impl BytecodeInstr {
             BytecodeInstr::StringGetChar { .. } => opcode::STRING_GET_CHAR,
             BytecodeInstr::StringFromInt { .. } => opcode::STRING_FROM_INT,
             BytecodeInstr::StringFromFloat { .. } => opcode::STRING_FROM_FLOAT,
-            BytecodeInstr::Throw { .. } => opcode::THROW,
             BytecodeInstr::BoundsCheck { .. } => opcode::BOUNDS_CHECK,
             BytecodeInstr::TypeCheck { .. } => opcode::TYPE_CHECK,
             BytecodeInstr::Cast { .. } => opcode::CAST,
@@ -2060,16 +2050,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             decoded_instructions.push(BytecodeInstr::TypeOf {
                                 dst: Reg(instr.operands[0] as u16),
                                 src: Reg(instr.operands[1] as u16),
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::THROW => {
-                        // Throw: error(1)（依据编码器）
-                        if !instr.operands.is_empty() {
-                            decoded_instructions.push(BytecodeInstr::Throw {
-                                error: Reg(instr.operands[0] as u16),
                             });
                         } else {
                             decoded_instructions.push(BytecodeInstr::Nop);
