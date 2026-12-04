@@ -584,9 +584,9 @@ impl<'ctx> Emitter<'ctx> {
                 let value = self.read(&*locals, values, src, analysis)?;
                 // R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
                 // 参数绑定（`Store`/`Load`/`Move` 的 `Local <- Arg` 形态）是借用——
-                // 实参的引用属于调用方，callee 的帧槽不增加持有者；帧前段槽被
-                // 局部槽释放点判据排除（参数借入），在这里 retain 只会把调用方
-                // 最后一次 release 变成泄漏。
+                // 实参的引用属于调用方，callee 的帧槽不增加持有者；帧前段槽由
+                // #614 的 D1（帧前段不释放）在分析层拒绝，在这里 retain 只会把
+                // 调用方最后一次 release 变成泄漏。
                 let parameter_binding =
                     matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
                 if !parameter_binding {
@@ -1522,8 +1522,8 @@ impl<'ctx> Emitter<'ctx> {
     }
 
     /// 局部槽释放后的写零兜底：把槽重新写成零值（String 为 `{null, 0}`、
-    /// Closure 为 `{null, null}`）。释放点判据保证之后没有可达读取；写零让
-    /// 「读已释放槽位」从悬垂指针的 UAF 退化成确定性的空值，而不是静默错值。
+    /// Closure 为 `{null, null}`）。L3 释放事实（每槽一条、之后不读）与 D3 保证
+    /// 之后没有可达读取；写零让「读已释放槽位」从 UAF 退化成确定性的空值。
     fn zero_local_slot(
         &mut self,
         slot: Slot<'ctx>,

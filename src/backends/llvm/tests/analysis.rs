@@ -5,8 +5,8 @@
 //! 批次 4.1 起覆盖 `String` 六种比较的接受集与混型拒绝边界（依据设计文档
 //! 「运行时 ABI 约定（首版）」与「支持集」）；S6.2a 起覆盖 curry 生成的非空
 //! `MakeClosure.env` 布局（Int/Bool/Float/String、多站点一致）与 upvalue 指令的
-//! 只读边界。S3.3 起覆盖局部槽释放点的可证性判据（出口块、块内其后无同槽
-//! 使用、具名自有槽、必须已定义、带对象头）。目录模块按 test-specification
+//! 只读边界。S3.3/#614 起覆盖局部槽释放事实：全释放 + 帧前段/重复 Drop/读后 Drop
+//! 拒绝 + 非出口/无名/Int 可接受。目录模块按 test-specification
 //! 1.1/1.4 声明。
 
 use crate::backends::llvm::analysis::{analyze_module, ScalarType};

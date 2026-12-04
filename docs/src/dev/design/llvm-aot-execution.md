@@ -276,9 +276,9 @@ python scripts/dev/testsuite.py plan
 - `String` 动态所有权（S3.2）：`String + String` 是**新建字符串**（VM 在
   `exec_binary_op` 的 `(String, String)` 分支先拷左再 push 右），AOT 发射运行时
   `__yx_rt_str_concat`；字面量与 owned 字符串都带对象头（见「String 布局」），
-  拷贝点 retain、`Drop(Value)` release。回收边界：值路径恰好释放一次；具名局部槽
-  在出口块且块内其后无同槽使用时由 `Drop(Local)` 释放一次（S3.3），模块级全局槽、
-  闭包环境字段与其余局部槽引用**只泄漏、不提前释放**（判据
+  拷贝点 retain、`Drop(Value)` release。回收边界：值路径恰好释放一次；#614 后
+  带对象头的局部槽在作用域出口由 `Drop(Local)` 释放一次（S3.3），标量槽 no-op；
+  模块级全局槽、闭包环境字段与其它引用**只泄漏、不提前释放**（判据
   `test_native_string_concat_local_slot_is_released_exactly_once`、
   `test_native_string_concat_in_closure_env_is_not_freed`）。
 - 局部槽释放（S3.3 / #614）：`Drop(Local)` 的唯一事实由 L3 保证（每槽恰好一条、作用域出口、之后不再读）；L4 对每条 Drop 的带对象头槽执行「读槽值 → `__yx_rt_release` → 写零」，标量槽 no-op。L4 本地断言：帧前段不释放、同槽重复 Drop 拒绝、Drop 后读拒绝。覆盖：直线 / curry / 循环体 / 作用域退出；边界：参数槽、重复 Drop、读后 Drop 拒绝；模块级全局槽与 env 字段仍只泄漏。判据 `test_native_string_concat_local_slot_is_released_exactly_once`、`test_native_curry_env_local_slot_is_released_exactly_once`、`test_native_local_slot_released_at_scope_exit_after_all_reads`、`test_native_local_slot_in_loop_body_is_released_each_iteration`；后端单元 `test_native_double_local_drop_is_rejected`、`test_native_parameter_slot_drop_is_rejected`、`test_native_drop_then_local_read_is_rejected`。
@@ -713,11 +713,11 @@ python scripts/dev/testsuite.py plan
 - **测试诊断通道**：`YX_RC_TRACE=1` 时运行时在 stderr 打一行
   `yx-rc: alloc=<n> free=<n> live=<n>`，并对释放后的载荷毒化、对重复释放与已释放对象上的
   retain 报错退出；未置位时零输出。该通道只服务判据，不改变 stdout 与退出码，不是对外契约。
-- **覆盖边界**：分配面覆盖闭包环境与 owned 字符串。容器仍被拒绝；未通过释放点判据的
-  `Drop(Local)`（非出口块、块内其后有同槽使用、参数/env 前段、无名临时槽、标量槽）、
-  `Drop(Global)`、闭包环境里的字符串字段、dead def、phi-only、wrapped 与 `Ret` 锚定的
-  保守缺口仍只泄漏、不提前释放。回收声明因此是「可证释放点恰好释放一次，其余绝不提前
-  释放」——不是「所有槽位都会回收」。
+- **覆盖边界**：分配面覆盖闭包环境与 owned 字符串。容器仍被拒绝；#614 后
+  带对象头的局部槽按作用域出口 `Drop(Local)` 回收，帧前段 Drop 由分析层 D1 拒绝、
+  标量槽 no-op；`Drop(Global)`、闭包环境里的字符串字段、dead def、phi-only、wrapped
+  与 `Ret` 锚定的保守缺口仍只泄漏、不提前释放。回收声明是「局部槽按唯一释放事实回收；
+  全局槽、env 字段与容器仍未落定」。
 
 ### 闭包值（批次 5.1 阶段一 / S6.2a 捕获）
 
@@ -746,11 +746,10 @@ python scripts/dev/testsuite.py plan
 - **回收（S3.1）**：环境是带对象头的引用计数对象。创建点收养一个引用
   （refcount = 1），拷贝点 retain，`Drop(Value)` release，计数归零由运行时 free。记账规则
   （R1–R4）见「运行时 ABI 约定（首版）」的「堆对象头与引用计数」。
-- **局部槽回收边界（S3.3）**：`Drop(Local)` 先在分析层过滤——只有可达出口块、块内其后
-  无同槽使用、具名自有槽（非参数/env 前段）、所有路径已定义且类型带对象头时才是释放点
-  （release + 写零）；其余 `Drop(Local)` 保持 no-op。本片因此声明的是「可证释放点恰好
-  释放一次 + 其余绝不提前释放」，不是「所有 curry 环境都会回收」。写零是兜底：判据
-  保证释放后没有可达读取，它把「读已释放槽位」从悬垂指针的 UAF 退化成确定性空值。
+- **局部槽回收边界（S3.3 / #614）**：L3 的唯一释放事实保证每槽恰好一条 `Drop(Local)`、
+  作用域出口、之后任何路径不再读；L4 不再过滤，对带对象头的槽 release + 写零，标量槽
+  no-op；本地断言 D1 帧前段不释放、D2 同槽单 Drop、D3 Drop 后不读。写零是兜底：若上游
+  事实被破坏，读已释放槽位退化成确定性空值而不是悬垂指针的 UAF。
 - **只读**：curry 环境没有写入路径，`StoreUpvalue`/`CloseUpvalue` 带位置拒绝（见拒绝边界）。
 - **与 String 的交叉不变量（D5 后置）**：字符串目录本片仍是静态字面量借用，环境字段按值
   拷贝、不参与计数。owned 字符串落地时，创建环境必须 retain 每个 String 字段、释放环境必须
@@ -811,7 +810,7 @@ python scripts/dev/testsuite.py plan
 - **闭包**：`{ fnptr, envptr }` 与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。环境释放由 S3.1 落地；`spawn` 捕获的环境布局仍未落定（属 S9，当前 `Spawn` 指令本身被拒绝）。
 - **FFI**：独立的 C ABI 转换层，按目标 ABI 编组；不把 Rust 枚举或闭包布局当 C 布局。当前 VM 的 C 机制只实现 `() -> i32` 且库需预加载，真实签名在 VM 侧没有等价 oracle。
 - **并作**：先顺序执行——空闭包列表的 `Spawn` 是退化指令（与 VM 的 Embedded 模式同语义），目标是消费 `ExecutionPlan` 的单线程执行器；线程调度器单独裁决。
-- **所有权与释放**：闭包环境（S3.1）、owned 字符串（S3.2）与可证的具名局部槽（S3.3）已落地（见「堆对象头与引用计数」）；未通过释放点判据的局部槽、全局槽、闭包环境字段、容器与 `spawn` 捕获环境的释放仍未落定。回收声明限定在可证释放点，AOT 不为其余形态声明资源已按约定释放。
+- **所有权与释放**：闭包环境（S3.1）、owned 字符串（S3.2）与按 #614 唯一释放事实回收的局部槽（S3.3）已落地（见「堆对象头与引用计数」）；全局槽、闭包环境字段、容器与 `spawn` 捕获环境的释放仍未落定。AOT 不为其余形态声明资源已按约定释放。
 
 ### 与其它文档的关系
 
