@@ -791,14 +791,18 @@ impl Driver {
             ..
         } = state;
         let mut any_obligation = false;
-        for (i, us) in units.iter_mut().enumerate() {
+        for i in 0..units.len() {
+            // 借分片同时拿到「本单元的 &mut」与「其余单元的 &」：证明函数的定义面
+            // 要跨单元（#552），而交付通道只写本单元。
+            let (left, rest) = units.split_at_mut(i);
+            let (cur, right) = rest.split_at_mut(1);
             let UnitState {
                 type_result,
                 typecheck_failed,
                 check_diagnostics,
                 delivered,
                 ..
-            } = us;
+            } = &mut cur[0];
             let (Some(ast), Some(type_result)) = (&asts[i], type_result.as_ref()) else {
                 continue;
             };
@@ -810,11 +814,41 @@ impl Driver {
             // 交付点是 execute_proof_calls 调用本身——proof_calls() 是
             // TypeCheckResult 对该义务的唯一对外读取路径（types.rs:84）。
             delivered.deliver(Obligation::ProofCalls);
-            let stage_errors = crate::frontend::proof_execution::execute_proof_calls(
-                type_result.proof_calls(),
-                ast,
-                type_result,
-            );
+            // 定义面：本单元在前（本地定义优先，与词法作用域一致），其余单元按
+            // 单元键升序追加（确定性；义务名字来自约束里的裸名，定义可能落在被
+            // 导入的单元——#552）。
+            let stage_errors = {
+                use crate::frontend::proof_execution::ProofDefinitions;
+                let mut definitions: Vec<ProofDefinitions<'_>> =
+                    vec![ProofDefinitions { ast, type_result }];
+                let mut others: Vec<(String, &Module, &TypeCheckResult)> = Vec::new();
+                for (j, other) in left.iter().enumerate() {
+                    if let (Some(other_ast), Some(other_result)) =
+                        (asts[j].as_ref(), other.type_result.as_ref())
+                    {
+                        others.push((program.units[j].key.clone(), other_ast, other_result));
+                    }
+                }
+                for (j, other) in right.iter().enumerate() {
+                    let index = i + 1 + j;
+                    if let (Some(other_ast), Some(other_result)) =
+                        (asts[index].as_ref(), other.type_result.as_ref())
+                    {
+                        others.push((program.units[index].key.clone(), other_ast, other_result));
+                    }
+                }
+                others.sort_by(|a, b| a.0.cmp(&b.0));
+                for (_, other_ast, other_result) in others {
+                    definitions.push(ProofDefinitions {
+                        ast: other_ast,
+                        type_result: other_result,
+                    });
+                }
+                crate::frontend::proof_execution::execute_proof_calls(
+                    type_result.proof_calls(),
+                    &definitions,
+                )
+            };
             if !stage_errors.is_empty() {
                 // Check/Lsp 通道（4.2.2/4.2.3）：proof 失败是逐文件收集
                 // 诊断——不标阶段失败、不中止（CollectAll 语义）

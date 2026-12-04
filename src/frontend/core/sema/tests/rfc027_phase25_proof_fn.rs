@@ -227,7 +227,13 @@ fn test_execute_proof_fn_returns_true_for_valid_input() {
     };
 
     // Act
-    let errors = execute_proof_calls(std::slice::from_ref(&call), &ast, &type_result);
+    let errors = execute_proof_calls(
+        std::slice::from_ref(&call),
+        &[crate::frontend::proof_execution::ProofDefinitions {
+            ast: &ast,
+            type_result: &type_result,
+        }],
+    );
 
     // Assert: IsPositive(5) = 5>0 应证明通过（无错误诊断）
     assert!(

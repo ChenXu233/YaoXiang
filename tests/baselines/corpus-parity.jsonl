@@ -386,6 +386,8 @@
 {"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-file-method/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang-multifile/cross-unit-method-slot-evidence/main.yx",16]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/cross-unit-method-slot-evidence/main.yx"}
 {"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-unit-method-slot-evidence-ok/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-unit-predicate-obligation/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["5"]}}
+{"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/cross-unit-predicate-obligation-violates/main.yx"}
 {"check":{"diagnostics":[],"exit":0},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3005-mono-max-depth/main.yx"}
 {"check":{"diagnostics":[["E3020","",0],["W1001","tests/yaoxiang-multifile/e3020-missing-main-binding/main.yx",11]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3020-missing-main-binding/main.yx"}
 {"check":{"diagnostics":[["E3022","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3022-entry-signature/main.yx"}
