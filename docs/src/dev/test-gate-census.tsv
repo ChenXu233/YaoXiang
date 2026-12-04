@@ -1200,12 +1200,12 @@ test_relation_call_arg_binding_position_open_constraint_is_not_checked	src/front
 test_unary_call_arg_open_constraint_still_reports_e4018	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_nested_call_form_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_curried_declaration_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_relation_call_arg_module_constant_free_var_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_module_constant_free_var_is_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_positional_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_named_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_named_reordered_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_violation_reported	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_param_constraint_on_module_constant_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_param_constraint_on_module_constant_is_judged	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_binder_argument_expression_substituted_proves_clean	src/frontend/core/sema/tests/rfc027_return_refinement.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_binder_substitutes_only_declared_name	src/frontend/core/sema/tests/rfc027_return_refinement.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bare_return_refinement_checked_over_params_reports_e4018	src/frontend/core/sema/tests/rfc027_return_refinement.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

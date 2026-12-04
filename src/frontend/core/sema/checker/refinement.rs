@@ -66,6 +66,10 @@ impl TypeChecker {
         // 整棵声明树一次收齐（调用点不必等声明走过；同名只有一处登记）。
         let mut declared_value_params = std::collections::HashMap::new();
         collect_declared_value_params(&module.items, &mut declared_value_params);
+        // 模块级不可变常量的编译期值：函数体是独立作用域单元，单元自身看不到
+        // 它们（#557）。收集实现单源在 sema::const_env（证明执行同用）。
+        let module_constants =
+            crate::frontend::core::sema::const_env::collect_module_constants(module);
         {
             let mut ctx = RefinedWalkCtx {
                 shared_ctx: &mut shared_ctx,
@@ -75,6 +79,7 @@ impl TypeChecker {
                 fn_return_binder: None,
                 fn_name: None,
                 declared_value_params,
+                module_constants,
             };
             let mut module_unit = RefinedScopeUnit::new();
             self.refined_walk_stmts(&module.items, &mut module_unit, &mut ctx);
@@ -135,12 +140,14 @@ impl TypeChecker {
                         unit.deps.register_refined(name, &resolved_ty);
                         registered.push(name.clone());
                         // 初始校验：bindings 代入 name 自身的初始值（若可折叠）
+                        let value_env =
+                            value_env_with_module_constants(unit, &ctx.module_constants);
                         self.revalidate_refined(
                             name,
                             name,
                             &resolved_ty,
                             (name, init_value.clone()),
-                            &unit.values,
+                            &value_env,
                             ctx,
                         );
                     }
@@ -182,12 +189,14 @@ impl TypeChecker {
                     for dependant in unit.deps.affected_by(name) {
                         let dependant = dependant.to_string();
                         if let Some(refined) = unit.deps.constraint_of(&dependant) {
+                            let value_env =
+                                value_env_with_module_constants(unit, &ctx.module_constants);
                             self.revalidate_refined(
                                 name,
                                 &dependant,
                                 refined,
                                 (name, new_value.clone()),
-                                &unit.values,
+                                &value_env,
                                 ctx,
                             );
                         }
@@ -1493,6 +1502,9 @@ impl TypeChecker {
                 .as_deref()
                 .and_then(|names| names.iter().position(|n| n == free_var))
         };
+        // 已知值环境（模块级常量 + 本作用域字面量）：闭合约束与「自由变量是
+        // 模块常量」两类形态的证据源，两个来源同属 SPEC §7.1 的「值环境」。
+        let value_env = value_env_with_module_constants(unit, &ctx.module_constants);
         for (i, param_ty) in params.iter().enumerate() {
             if !matches!(param_ty, MonoType::Refined { .. }) || constraint_is_terminates(param_ty) {
                 continue;
@@ -1507,23 +1519,35 @@ impl TypeChecker {
             //   槽位，不得用「被约束位 i 的实参」顶替；
             // - ≥2 个：多形参**关系**谓词（`Eq(n, N)`、`SumUpTo(n, s)`），自由
             //   变量是多个声明形参名，逐个按名定位后整体代入；
-            // - 0 个：闭合约束与实参无关（既有边界，不在此判）。
-            let (substituted, subject, evidence_arg) = if free.len() == 1 {
+            // - 0 个：**闭合约束**——与实参无关，成立性只由注解自身决定；它仍是
+            //   调用点义务（§11 CompileTime 档的退化情形：自由变量全部编译期已知，
+            //   零个也属全部），判伪即 E4018、判不出即 E2031，不得静默放行。
+            //
+            // 自由变量的值有两个来源（SPEC §7.1「值环境」证据源）：① 声明形参名 →
+            // 该位实参（符号代入）；② 模块级不可变编译期常量 → 其折叠值。两个都取
+            // 不到 ⇒ 约束是开项，维持既有边界不判（证据面归 6.9.4 的 Γ 等式桥）。
+            let (substituted, subject, evidence_arg) = if free.is_empty() {
+                (
+                    MonoType::Refined {
+                        base: base.clone(),
+                        constraint: constraint.clone(),
+                    },
+                    declared
+                        .as_deref()
+                        .and_then(|names| names.get(i).cloned())
+                        .unwrap_or_default(),
+                    arg_of_slot(i),
+                )
+            } else if free.len() == 1 {
                 // 槽位按 free[0] 的**名字**解析（与多元分支同一判据 `free_slot`）：
                 // 约束属于哪个形参由约束自己写下的名字决定，不由被约束位的位次决定。
                 // 无本模块声明名表（导入函数 / 类型体方法）时退回**位置近似**
                 //（`slot = i`）——「被约束位的 binder 就是本位的形参名」在该形态下
                 // 是未校验的假设，已作为边界登记（见提交信息），本轮不修。
                 let slot = if declared.is_some() {
-                    let Some(slot) = free_slot(&free[0]) else {
-                        continue;
-                    };
-                    slot
+                    free_slot(&free[0])
                 } else {
-                    i
-                };
-                let Some(arg) = arg_of_slot(slot) else {
-                    continue;
+                    Some(i)
                 };
                 // 实参**符号代入**约束（RFC-027 §3.3）：不要求实参可折成常量。
                 //
@@ -1531,10 +1555,23 @@ impl TypeChecker {
                 // 精化类型参数必须提供静态证据」——`f(y)`（y 无界）与 `f(n)`（n 带
                 // 精化标注）正是它的两行范例。符号代入把 `y > 0` / `n > 0` 形式化后
                 // 交判定管道：Γ 里有证据则成立，无则判伪/判不出。
-                let Some(arg_expr) =
+                let from_arg = slot.and_then(arg_of_slot).and_then(|arg| {
                     crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(arg)
-                else {
-                    continue;
+                        .map(|expr| (expr, Some(arg)))
+                });
+                // 形参位取不到值 ⇒ binder 可能是模块级编译期常量（`p: Eq(K, 0)`）：
+                // 其值在「值环境」里，代成字面量后约束闭合（#557）。
+                let (actual_expr, evidence_arg) = match from_arg {
+                    Some(pair) => pair,
+                    None => {
+                        let Some(value) = value_env.get(&free[0]).cloned() else {
+                            continue;
+                        };
+                        (
+                            crate::frontend::core::types::const_data::ConstExpr::Lit(value),
+                            None,
+                        )
+                    }
                 };
                 (
                     MonoType::Refined {
@@ -1543,11 +1580,11 @@ impl TypeChecker {
                             crate::frontend::core::sema::layers::termination::substitute_const_expr(
                                 &constraint,
                                 std::slice::from_ref(&free[0]),
-                                &[arg_expr],
+                                &[actual_expr],
                             ),
                     },
                     free[0].clone(),
-                    Some(arg),
+                    evidence_arg,
                 )
             } else if free.len() >= 2 {
                 // 多形参关系谓词的调用点义务（#532）：`n: Eq(n, N)` 的自由变量是
@@ -1570,15 +1607,20 @@ impl TypeChecker {
                 let mut actuals = Vec::with_capacity(free.len());
                 let mut aligned = true;
                 for name in &free {
-                    let Some(pos) = free_slot(name) else {
-                        aligned = false;
-                        break;
+                    // ① 声明形参名 → 该位实参；② 模块级编译期常量 → 其折叠值；
+                    // ③ 其余（开项）⇒ 保留既有边界，不按猜测的位置造义务。
+                    let actual = match free_slot(name) {
+                        Some(pos) => arg_of_slot(pos).and_then(|a| {
+                            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(
+                                a,
+                            )
+                        }),
+                        None => value_env
+                            .get(name)
+                            .cloned()
+                            .map(crate::frontend::core::types::const_data::ConstExpr::Lit),
                     };
-                    let Some(actual) = arg_of_slot(pos).and_then(|a| {
-                        crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(
-                            a,
-                        )
-                    }) else {
+                    let Some(actual) = actual else {
                         aligned = false;
                         break;
                     };
@@ -1602,7 +1644,7 @@ impl TypeChecker {
                 // 「证不出」不等于「已证伪」——其证据面归 6.9.4 的 Γ 等式桥。
                 if !refined_free_vars(&substituted)
                     .iter()
-                    .all(|v| unit.values.contains_key(v))
+                    .all(|v| value_env.contains_key(v))
                 {
                     continue;
                 }
@@ -1640,7 +1682,7 @@ impl TypeChecker {
             Self::judge_refined_obligation(
                 ctx,
                 &substituted,
-                &unit.values,
+                &value_env,
                 fn_name,
                 &subject,
                 &display,
@@ -1781,6 +1823,24 @@ fn strip_type_parens(ty: &crate::ast::Type) -> &crate::ast::Type {
     }
 }
 
+/// 走查的已知值环境 = 模块级不可变编译期常量 + 本作用域字面量值（**后者优先**）。
+///
+/// 两个来源都是 SPEC `type-system.md` §7.1 声明的证据源「值环境」：前者由
+/// [`crate::frontend::core::sema::const_env::collect_module_constants`] 折叠，
+/// 后者由 [`RefinedScopeUnit::track`] 在声明序上传播。调用点在函数体内时
+/// 单元只有本函数体的绑定——模块级常量必须由本函数补上，否则 `p: Eq(K, 0)`
+/// 的自由变量 K 无值，缺值闸门会把义务整条跳过。
+fn value_env_with_module_constants(
+    unit: &RefinedScopeUnit,
+    module_constants: &HashMap<String, crate::frontend::core::types::ConstValue>,
+) -> HashMap<String, crate::frontend::core::types::ConstValue> {
+    let mut env = module_constants.clone();
+    for (name, value) in &unit.values {
+        env.insert(name.clone(), value.clone());
+    }
+    env
+}
+
 /// 精化走查的共享管道三件套：证明上下文 / 证明调用收集 / 诊断汇。
 /// 走查各环节（初始校验、重验证、分支与循环下钻）都经它流转，
 /// 不再逐层透传散参数。
@@ -1807,6 +1867,13 @@ struct RefinedWalkCtx<'a, 'env> {
     /// 侧只留下自由变量的名字，位次只能回声明 AST 反解（见
     /// [`collect_declared_value_params`]）。缺项 ⇒ 该调用形态保持既有边界。
     declared_value_params: HashMap<String, Vec<String>>,
+    /// **本模块**不可变绑定折叠出的编译期常量值环境（SPEC §7.1「值环境」证据源）。
+    ///
+    /// `RefinedScopeUnit::values` 只覆盖当前作用域的字面量传播：函数体是独立
+    /// 单元，看不到模块级常量。`p: Eq(K, 0)`（K 是模块级 `K: Int = 7`）的自由
+    /// 变量因此在函数体内无值，缺值闸门会把整条义务跳过——这正是 #557 的形态。
+    /// 收集实现单源在 [`crate::frontend::core::sema::const_env`]（证明执行同用）。
+    module_constants: HashMap<String, crate::frontend::core::types::ConstValue>,
 }
 
 /// 分支汇合：仅保留所有路径出口**等值**的变量。

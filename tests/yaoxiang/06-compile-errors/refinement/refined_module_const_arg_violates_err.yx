@@ -1,0 +1,19 @@
+// 06-compile-errors/refinement/refined_module_const_arg_violates_err.yx
+// 覆盖: RFC-027 §11 CompileTime 档 + SPEC type-system.md §7.1「值环境」证据源 ——
+//       形参精化的自由变量是模块级不可变常量时，调用点义务必须判定（#557）
+// 验证: `K: Int = 7` ⇒ 约束 `Eq(K, 0)` 闭合为 `Eq(7, 0)` = false；`f(8)` 的调用点
+//       义务因此判伪，报 E4018。修复前该形态**静默通过**：自由变量不是声明形参名，
+//       缺值闸门把整条义务跳过。
+// 状态: ❌ 应被编译期拒绝
+
+// expect: compile-error E4018
+
+Eq: (a: Int, b: Int) -> Type = { a == b }
+
+K: Int = 7
+
+f: (p: Eq(K, 0)) -> Int = (p) => p
+
+main: () -> Void = {
+    x = f(8)
+}

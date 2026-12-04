@@ -22,6 +22,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ast::Module;
+use crate::frontend::core::sema::const_env::collect_module_constants;
 use crate::frontend::core::sema::proof::dep_graph::constraint_is_terminates;
 use crate::frontend::core::sema::proof::verdict::ProofFunctionCall;
 use crate::frontend::core::sema::TypeCheckResult;
@@ -132,47 +133,6 @@ fn proof_call_key(
     args: &[ConstValue],
 ) -> String {
     format!("{func}:{args:?}")
-}
-
-/// 折叠模块级**不可变绑定**的字面值（`K: Int = 7` → `K ⇒ Int(7)`）。
-///
-/// 嵌套义务（被调证明函数形参精化）的自由变量是**被调方声明作用域**的名字：
-/// 它的形参名（由实参代入）或模块级常量。后者在此求值——按声明序逐条折叠，
-/// 前面的常量供后面的初始化式引用（`K = 7; L = K + 1` ⇒ `L = 8`）。
-/// `mut` 绑定与非字面可折叠值不收（值不固定，义务不闭合——宁可少报不判，
-/// 与 `check_call_arg_refinements` 的缺值闸门同一保守方向）。
-fn collect_module_constants(ast: &Module) -> HashMap<String, ConstValue> {
-    use crate::ast::{Expr, StmtKind};
-
-    let mut constants = HashMap::new();
-    let mut evaluator = crate::frontend::core::types::eval::const_eval::ConstGenericEval::new();
-    for stmt in &ast.items {
-        let StmtKind::Assign {
-            target,
-            value: Some(value),
-            is_mut,
-            ..
-        } = &stmt.kind
-        else {
-            continue;
-        };
-        if *is_mut {
-            continue;
-        }
-        let Expr::Var(name, _) = target.as_ref() else {
-            continue;
-        };
-        let Some(const_expr) =
-            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(value)
-        else {
-            continue;
-        };
-        if let Ok(value) = evaluator.eval(&const_expr) {
-            evaluator.bind_var(name.clone(), value.clone());
-            constants.insert(name.clone(), value);
-        }
-    }
-    constants
 }
 
 /// RFC-027 §3.3 接线：展开**被调证明函数自身的形参精化**（issue #537）。

@@ -1,0 +1,16 @@
+// 06-compile-errors/refinement/refined_closed_arg_violates_err.yx
+// 覆盖: RFC-027 §11 CompileTime 档 —— **零个自由变量**的闭合约束仍是调用点义务
+//       （自由变量全部编译期已知的退化情形），判伪即 E4018（#557）
+// 验证: `f: (p: Eq(7, 0))` 的约束与实参无关且恒假；`f(8)` 必须被拒绝。
+//       修复前该形态**静默通过**：自由变量个数为 0 的分支不判。
+// 状态: ❌ 应被编译期拒绝
+
+// expect: compile-error E4018
+
+Eq: (a: Int, b: Int) -> Type = { a == b }
+
+f: (p: Eq(7, 0)) -> Int = (p) => p
+
+main: () -> Void = {
+    x = f(8)
+}

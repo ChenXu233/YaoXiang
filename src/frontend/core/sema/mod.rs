@@ -21,6 +21,10 @@ pub mod predicate_resolver;
 // 编译期值参数判定（RFC-011 §4.1 两步判定的唯一实现）
 pub mod const_param;
 
+// 模块级编译期常量值环境（RFC-027 §3.3 / SPEC §7.1「值环境」证据源；证明执行与
+// 精化走查共用的唯一收集实现）
+pub mod const_env;
+
 // 导入推断模块
 pub mod inference;
 
