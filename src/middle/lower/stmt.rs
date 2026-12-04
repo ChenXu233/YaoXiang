@@ -298,6 +298,7 @@ impl AstToIrGenerator {
                         &type_name,
                         &name,
                         method_type,
+                        &signature,
                         &params,
                         &body,
                         constants,
@@ -436,6 +437,7 @@ impl AstToIrGenerator {
         type_name: &str,
         method_name: &str,
         method_type: &ast::Type,
+        signature: &[ast::Param],
         params: &[ast::Param],
         body: &[ast::Stmt],
         constants: &mut Vec<ConstValue>,
@@ -485,6 +487,25 @@ impl AstToIrGenerator {
             },
         };
         self.register_type_bindings(type_name, &[binding_entry]);
+
+        // #616：返回位是 `Fn` 的**柯里方法**——层切分与闭包包装交给普通函数的
+        // 同一实现（`generate_curry_function_ir`）。此前方法面恒走「单层函数 +
+        // 实现头当形参」：`Box.get: (self: &Box, N: Int) -> (n: N) -> Int = (n) => n`
+        // 的 `n` 被当成方法自己的形参（落在 `self` 的槽），方法返回接收者本身而非
+        // 闭包，运行期 `b.get(42)(42)` 的 `CallDyn` 拿到非函数值 ⇒ 打印 Void
+        // （类型仍是 Int，故检查全绿）。
+        if matches!(method_type, ast::Type::Fn { return_type, .. }
+            if matches!(return_type.as_ref(), ast::Type::Fn { .. }))
+        {
+            return self.generate_curry_function_ir(
+                &func_name,
+                method_type,
+                signature,
+                body,
+                constants,
+                None,
+            );
+        }
 
         // 解析返回类型
         let return_type = if let ast::Type::Fn { return_type, .. } = method_type {
