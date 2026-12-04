@@ -826,6 +826,84 @@ impl ConstFunction {
     }
 }
 
+/// 类型位的**预定义常量函数应用**求值（SPEC `type-system.md` §7.1 的规范示例）。
+///
+/// 规范里写得很直白：
+///
+/// ```text
+/// arr: Measure(Int, factorial(5))   // 编译器在编译期计算 factorial(5) = 120
+/// ```
+///
+/// 但类型位把 `factorial(5)` 先解析成 `Generic { name: factorial, args: [Literal 5] }`
+/// ——与 `Array(Int, N)` **同一个 AST 形态**，转换层没有语义信息区分「类型构造器应用」
+/// 与「常量函数应用」。本函数是这条判据的**唯一**补救点：
+///
+/// - 名字登记为常量函数（`TypeEnvironment::const_functions`，今天 = 内建 `factorial`
+///   / `fibonacci`）且每个实参都已求值成字面量项 ⇒ 编译期求值，落 `Literal`；
+/// - 任一条件不满足 ⇒ **原样返回**。求值不了是「此刻算不出」，由判等层按 RFC-027
+///   §12.2 决定报什么（`Unproven` 不得渲染成「不等」），本函数不猜。
+pub fn evaluate_const_call_in_type_position(
+    ty: &MonoType,
+    functions: &std::collections::HashMap<String, ConstFunction>,
+) -> MonoType {
+    use crate::frontend::core::types::const_data::ConstExpr;
+    match ty {
+        MonoType::Generic { name, args } => {
+            // 实参先归约（内→外），再判本层是否常量函数应用。
+            let args: Vec<MonoType> = args
+                .iter()
+                .map(|arg| evaluate_const_call_in_type_position(arg, functions))
+                .collect();
+            if functions.contains_key(name.bare()) {
+                let terms: Option<Vec<ConstExpr>> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        MonoType::Literal { value, .. } => Some(ConstExpr::Lit(value.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                if let Some(terms) = terms {
+                    let mut evaluator = ConstGenericEval::new();
+                    for (name, function) in functions {
+                        evaluator.register_function(name.clone(), function.clone());
+                    }
+                    let call = ConstExpr::Call {
+                        func: name.bare().to_string(),
+                        args: terms,
+                    };
+                    if let Ok(value) = evaluator.eval(&call) {
+                        if let Some(literal) = MonoType::literal_of_value(&value) {
+                            return literal;
+                        }
+                    }
+                }
+            }
+            MonoType::Generic {
+                name: name.clone(),
+                args,
+            }
+        }
+        MonoType::Fn {
+            params,
+            return_type,
+        } => MonoType::Fn {
+            params: params
+                .iter()
+                .map(|param| evaluate_const_call_in_type_position(param, functions))
+                .collect(),
+            return_type: Box::new(evaluate_const_call_in_type_position(return_type, functions)),
+        },
+        MonoType::Ref { mutable, inner } => MonoType::Ref {
+            mutable: *mutable,
+            inner: Box::new(evaluate_const_call_in_type_position(inner, functions)),
+        },
+        MonoType::Refined { base, constraint } => MonoType::Refined {
+            base: Box::new(evaluate_const_call_in_type_position(base, functions)),
+            constraint: constraint.clone(),
+        },
+        _ => ty.clone(),
+    }
+}
 /// 预定义的Const函数
 pub mod functions {
     use crate::frontend::core::types::const_data::{BinOp, ConstExpr as CE, ConstValue};

@@ -153,7 +153,14 @@ impl TypeChecker {
         &self,
         ty: &crate::ast::Type,
     ) -> MonoType {
-        self.env.import_face.mono_from_annotation(ty)
+        let mono = self.env.import_face.mono_from_annotation(ty);
+        // SPEC type-system §7.1 的规范示例：类型位的常量函数应用在编译期求值
+        // （`Array(Int, factorial(5))` 的长度槽是 120，不是「名为 factorial 的类型
+        // 构造」）。判据与内建清单在 helper 内单点维护。
+        crate::frontend::core::types::eval::const_eval::evaluate_const_call_in_type_position(
+            &mono,
+            &self.env.const_functions,
+        )
     }
 
     pub(super) fn resolve_type_annotation(

@@ -89,6 +89,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_evidence_forms.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_gamma_equality.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_gamma_equality_shadow_ok.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_type_position_factorial.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_generic_assert.yx","run":{"diagnostics":[["W1002","tests/yaoxiang/02-type-system/generics/const_generic_assert.yx",8]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_generic_instantiate.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_generic_lt_le_bound.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
@@ -248,6 +249,7 @@
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx",17],["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx",30]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx"}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_missing_evidence_err.yx",10]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_missing_evidence_err.yx"}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_pinned_shadowed_err.yx",12]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_pinned_shadowed_err.yx"}
+{"check":{"diagnostics":[["E1002","tests/yaoxiang/06-compile-errors/generics/const_arg_type_position_len_mismatch_err.yx",20]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_type_position_len_mismatch_err.yx"}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_value_env_shadowed_err.yx",13]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_value_env_shadowed_err.yx"}
 {"check":{"diagnostics":[["E1094","tests/yaoxiang/06-compile-errors/generics/fallen_const_type_param_err.yx",9]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/fallen_const_type_param_err.yx"}
 {"check":{"diagnostics":[["E1002","tests/yaoxiang/06-compile-errors/generics/generic_ctor_const_infer_err.yx",15]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/generic_ctor_const_infer_err.yx"}

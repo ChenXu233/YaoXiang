@@ -207,6 +207,8 @@ struct StatementCheckerBuildCtx {
     predicate_names: HashSet<String>,
     /// 类型命名空间（`env.types` 键集，SPEC §7.1）
     type_names: HashSet<String>,
+    /// 预定义常量函数表（`env.const_functions`；类型位常量函数应用的求值判据）
+    const_functions: HashMap<String, crate::frontend::core::types::eval::const_eval::ConstFunction>,
     /// W1003 模块级导入名监视集（`set_import_watch` 是 extend 语义；
     /// 本注入点无既有消费次序可观察——变量登记族不经监视集读）
     import_watch: HashMap<String, String>,
@@ -797,6 +799,7 @@ impl TypeChecker {
         body_checker.set_proof_fn_bases(ctx.proof_fn_bases);
         body_checker.set_predicate_names(ctx.predicate_names);
         body_checker.set_type_names(ctx.type_names);
+        body_checker.set_const_functions(ctx.const_functions);
         // #321 W1003：模块级导入名监视集（函数体级 use 由
         // process_use_stmt 自行登记）；extend 语义
         body_checker.set_import_watch(ctx.import_watch);
@@ -881,6 +884,7 @@ impl TypeChecker {
             proof_fn_bases,
             predicate_names,
             type_names,
+            const_functions: self.env.const_functions.clone(),
             import_watch: self.import_watch.clone(),
         });
         self.body_checker = Some(body_checker);

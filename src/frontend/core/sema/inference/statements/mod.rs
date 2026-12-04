@@ -271,6 +271,14 @@ pub struct StatementChecker {
     /// 见 `const_param::used_as_const_in_annotation` 的口径说明）。不含内置名 / 编译器
     /// 容器 / 接口名 / std 导出类型——那些属 `env.resolves_type_name` 的另一个问题。
     type_names: HashSet<String>,
+    /// 预定义**常量函数**表（`env.const_functions`）。
+    ///
+    /// 用途单点：类型位的常量函数应用在编译期求值（SPEC §7.1 规范示例
+    /// `Array(Int, factorial(5))` ⇒ 长度槽 120）。类型位的 `factorial(5)` 与
+    /// `Array(Int, N)` 是同一个 AST 形态（`Generic`），转换层只能靠这张表判断
+    /// 「这是常量函数应用，不是类型构造」；表由 `init_body_checker` 注入，
+    /// 与 `TypeChecker::mono_from_annotation` 走同一个 helper。
+    const_functions: HashMap<String, crate::frontend::core::types::eval::const_eval::ConstFunction>,
     /// 循环嵌套深度（#311）：语句级 for 由本 walker 递归走体，循环上下文在此追踪。
     /// 委托表达式检查给 ExpressionInferrer 时经 set_loop_depth 传入，保证
     /// E1102（break/continue 循环外）判定跨两个 walker 一致。
@@ -408,6 +416,7 @@ impl StatementChecker {
             proof_fn_bases: HashMap::new(),
             predicate_names: HashSet::new(),
             type_names: HashSet::new(),
+            const_functions: HashMap::new(),
             loop_depth: 0,
             import_watch: HashMap::new(),
             imported_used: HashSet::new(),
@@ -431,7 +440,13 @@ impl StatementChecker {
         &self,
         ty: &crate::ast::Type,
     ) -> MonoType {
-        self.import_face.mono_from_annotation(ty)
+        let mono = self.import_face.mono_from_annotation(ty);
+        // SPEC type-system §7.1：类型位的常量函数应用在编译期求值（与 checker 侧
+        // `TypeChecker::mono_from_annotation` 同一 helper、同一张表）。
+        crate::frontend::core::types::eval::const_eval::evaluate_const_call_in_type_position(
+            &mono,
+            &self.const_functions,
+        )
     }
     /// #321 W1003：取走导入使用跟踪数据（函数体级导入记录 + 已使用名集合）
     pub fn drain_import_tracking(
@@ -587,6 +602,13 @@ impl StatementChecker {
         names: HashSet<String>,
     ) {
         self.type_names = names;
+    }
+    /// 注入预定义常量函数表（类型位常量函数应用的求值判据，SPEC §7.1）。
+    pub fn set_const_functions(
+        &mut self,
+        functions: HashMap<String, crate::frontend::core::types::eval::const_eval::ConstFunction>,
+    ) {
+        self.const_functions = functions;
     }
     /// 尝试实例化泛型类型
     ///
