@@ -1376,7 +1376,11 @@ fn analyze_stream(
             Instruction::Drop { src, .. } => {
                 // Drop 消费一个拥有堆资源的定义：`Drop(Value)` 一律 release（R4）；
                 // `Drop(Local)` 由 #614 的唯一释放事实保证每槽一条、之后不再读，
-                // 发射层对带对象头的槽 release + 写零。`Arg`/`Const` 是借用操作数，
+                // 发射层对带对象头的槽 release + 写零。`Drop(Global)` 与局部槽
+                // 同一形态——读槽值 → release → 写零，标量全局 no-op；本模块只按
+                // 全局的类型事实（`module.globals`）放行，不另立全局释放事实：
+                // lower 今天没有 `Drop(Global)` 生产者，这条消费面由合成 IR 判据
+                // 钉住，不靠生产端。`Arg`/`Const` 是借用操作数，
                 // 没有生产者；把它们当拥有值释放会释放一个不存在的引用——带位置
                 // 拒绝，不静默。
                 match src {

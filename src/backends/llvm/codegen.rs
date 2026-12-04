@@ -81,7 +81,8 @@ struct RuntimeFunctions<'ctx> {
     print_str: FunctionValue<'ctx>,
     /// `i64(i8*, i64)`：码点数（UTF-8，`std.string.len` 的口径）。
     str_len_codepoints: FunctionValue<'ctx>,
-    /// `ptr(i64)`：堆闭包环境的分配入口（带头分配，返回载荷指针；失败即退出）。
+    /// `ptr(i64, ptr)`：堆闭包环境的分配入口（带头分配，返回载荷指针；失败即退出）。
+    /// 第二参数是环境析构（按布局生成的 `void(ptr)`），无字符串字段时为 null。
     env_alloc: FunctionValue<'ctx>,
     /// `void(ptr)`：取走一个引用（对象头 refcount +1）；null 空转。
     retain: FunctionValue<'ctx>,
@@ -103,6 +104,9 @@ pub(super) struct Emitter<'ctx> {
     functions: HashMap<String, FunctionValue<'ctx>>,
     globals: HashMap<usize, PointerValue<'ctx>>,
     runtime: RuntimeFunctions<'ctx>,
+    /// 闭包环境析构：按闭包目标缓存。同一目标的 env 布局由分析层保证唯一
+    /// （多站点逐位一致），因此每个目标至多发射一个析构函数，内部链接。
+    env_destroyers: HashMap<String, PointerValue<'ctx>>,
     string_serial: usize,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
@@ -135,6 +139,7 @@ impl<'ctx> Emitter<'ctx> {
             functions: HashMap::new(),
             globals: HashMap::new(),
             runtime,
+            env_destroyers: HashMap::new(),
             string_serial: 0,
             target_data,
         }
@@ -1220,9 +1225,35 @@ impl<'ctx> Emitter<'ctx> {
                             self.zero_local_slot(slot_state)?;
                         }
                     }
-                    // Drop(Global)：全局闭包值本就在拒绝面内；字符串全局的 Drop
-                    // 同样只泄漏、不释放，与未通过判据的 Drop(Local) 同一口径。
-                    Operand::Global(_) => {}
+                    // Drop(Global)：全局槽与局部槽同一形态——带对象头的槽执行
+                    // 「读槽值 → release → 写零」，标量槽天然 no-op。写零让
+                    // 「读已释放的全局槽」退化成确定性空值（String 是空串、
+                    // 闭包值是 null），而不是悬垂指针。类型判定复用
+                    // `owns_heap_object`：全局边界今天只开到 Int/Bool/String，
+                    // 闭包全局在分析层仍被拒绝，这里不为它另立一份名单。
+                    Operand::Global(index) => {
+                        let ty = self.analysis.globals.get(index).copied().ok_or_else(|| {
+                            anyhow!("global slot {index} has no established type")
+                        })?;
+                        if owns_heap_object(ty) {
+                            let pointer = self.globals.get(index).copied().ok_or_else(|| {
+                                anyhow!(
+                                    "Drop(Global({index})) names a {ty:?} slot with no materialized LLVM pointer; analysis only types declared globals"
+                                )
+                            })?;
+                            let value = self.load_slot(Slot {
+                                ty,
+                                pointer: Some(pointer),
+                            })?;
+                            self.release_owned_value(value)?;
+                            let llvm_ty = llvm_type(self.context, ty).ok_or_else(|| {
+                                anyhow!(
+                                    "Drop(Global({index})) names a {ty:?} slot with no LLVM form"
+                                )
+                            })?;
+                            llvm(self.builder.build_store(pointer, llvm_ty.const_zero()))?;
+                        }
+                    }
                     other => bail!(
                         "Drop of a borrowed operand reached LLVM emission: {other:?}; analysis rejects Arg/Const operands"
                     ),
@@ -1543,9 +1574,12 @@ impl<'ctx> Emitter<'ctx> {
 
     /// 把 `MakeClosure.env` 的操作数**按值拷贝**进堆环境，返回 env 指针。
     ///
-    /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装 + 对象头 refcount=1）。
-    /// 释放由 R1–R4 的 retain/release 处理：`Drop(Value)` 一律 release；
-    /// `Drop(Local)` 按 #614 的唯一释放事实，对带对象头的局部槽 release + 写零。
+    /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装 + 对象头 refcount=1），
+    /// 第二参数是按**同一份布局**生成的环境析构：环境计数归零时由运行时调用，
+    /// 逐个 release 字符串字段（S3.4）。没有字符串字段的布局传 null，运行时
+    /// 析构入口对 null 空转。释放由 R1–R4 的 retain/release 处理：
+    /// `Drop(Value)` 一律 release；`Drop(Local)` 按 #614 的唯一释放事实，对带
+    /// 对象头的局部槽 release + 写零；`Drop(Global)` 读槽值 → release → 写零。
     fn allocate_closure_env(
         &mut self,
         func: &str,
@@ -1568,11 +1602,21 @@ impl<'ctx> Emitter<'ctx> {
             );
         }
         let size = self.closure_env_size(&layout)?;
-        let call = llvm(self.builder.build_call(
-            self.runtime.env_alloc,
-            &[self.context.i64_type().const_int(size, false).into()],
-            "env.alloc",
-        ))?;
+        let destroy = self.ensure_env_destroyer(func, &layout)?;
+        let call = llvm(
+            self.builder.build_call(
+                self.runtime.env_alloc,
+                &[
+                    self.context.i64_type().const_int(size, false).into(),
+                    destroy
+                        .unwrap_or_else(|| {
+                            self.context.ptr_type(AddressSpace::default()).const_null()
+                        })
+                        .into(),
+                ],
+                "env.alloc",
+            ),
+        )?;
         let env_pointer = call
             .try_as_basic_value()
             .basic()
@@ -1593,11 +1637,85 @@ impl<'ctx> Emitter<'ctx> {
                 .ok_or_else(|| anyhow!("closure env operand {index} has no LLVM value"))?;
             llvm(self.builder.build_store(pointer, repr))?;
             // 环境字段是**一份新的持有者**：字符串字段必须 retain，否则源值
-            // Drop 之后环境里的 {ptr, len} 悬空。环境释放时不 release 字段
-            // （本片只泄漏、不提前释放，见设计文档的 S3.2 边界）。
+            // Drop 之后环境里的 {ptr, len} 悬空。这份引用由环境析构在环境计数
+            // 归零时释放（见 `ensure_env_destroyer`），与这里的 retain 配对。
             self.retain_owned_value(value)?;
         }
         Ok(env_pointer)
+    }
+
+    /// 闭包环境的环境析构（S3.4）：按 env 布局生成 `void(ptr)`，只 release
+    /// 字符串字段，逐字段恰好一次；`Int`/`Bool`/`Float` 字段不参与引用计数，
+    /// 析构不碰它们。
+    ///
+    /// 布局里没有字符串字段时返回 `None`——环境分配登记 null 析构，运行时入口
+    /// 对 null 空转。这样「没有字段要释放」不产生一个空函数，也不改变计数。
+    ///
+    /// 缓存键是闭包目标：分析层保证同一目标的全部创建点逐位一致
+    /// （`test_native_closure_env_layout_mismatch_is_rejected`），所以每个目标
+    /// 至多发射一个析构，重复的 `MakeClosure` 站点复用同一份。析构是内部链接
+    /// 的实现细节，不进入对外 ABI。
+    ///
+    /// 发射时机：这里在创建点的发射过程中按需生成，先把 builder 插回点存下来、
+    /// 在析构函数里发射完再原位恢复——闭包环境的创建点因此不必预扫描整个模块。
+    fn ensure_env_destroyer(
+        &mut self,
+        func: &str,
+        layout: &[ScalarType],
+    ) -> Result<Option<PointerValue<'ctx>>> {
+        if !layout.iter().any(|ty| *ty == ScalarType::String) {
+            return Ok(None);
+        }
+        if let Some(destroyer) = self.env_destroyers.get(func) {
+            return Ok(Some(*destroyer));
+        }
+        let pointer_type = self.context.ptr_type(AddressSpace::default());
+        let destroyer = self.module.add_function(
+            &format!("{}.env_destroy", mangle(func)),
+            self.context
+                .void_type()
+                .fn_type(&[pointer_type.into()], false),
+            Some(Linkage::Internal),
+        );
+        let block = self.context.append_basic_block(destroyer, "entry");
+        let resume_at = self.builder.get_insert_block();
+        self.builder.position_at_end(block);
+        let environment = destroyer
+            .get_first_param()
+            .ok_or_else(|| anyhow!("closure env destroyer has no environment parameter"))?
+            .into_pointer_value();
+        for (index, field) in layout.iter().enumerate() {
+            if *field != ScalarType::String {
+                continue;
+            }
+            // 字符串字段是 `{ i8*, i64 }`：句柄是第一个字段（字节首地址），
+            // 与发射层其他取句柄的地方同一形状（`rc_handle`）。
+            let field_pointer = self.env_field_pointer(layout, environment, index)?;
+            let handle_pointer = llvm(self.builder.build_struct_gep(
+                string_type(self.context),
+                field_pointer,
+                0,
+                "env.string.handle",
+            ))?;
+            let handle = llvm(
+                self.builder
+                    .build_load(pointer_type, handle_pointer, "env.string"),
+            )?
+            .into_pointer_value();
+            llvm(self.builder.build_call(
+                self.runtime.release,
+                &[handle.into()],
+                "env.string.release",
+            ))?;
+        }
+        llvm(self.builder.build_return(None))?;
+        if let Some(resume_at) = resume_at {
+            self.builder.position_at_end(resume_at);
+        }
+        let destroyer_pointer = destroyer.as_global_value().as_pointer_value();
+        self.env_destroyers
+            .insert(func.to_string(), destroyer_pointer);
+        Ok(Some(destroyer_pointer))
     }
 
     /// 闭包环境的字节大小：按目标数据布局取 `store size`（不手算字段偏移）。
@@ -2229,10 +2347,11 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
-    // 堆闭包环境：`ptr(i64 bytes)` 的带头分配入口（失败即退出，不返回 null）。
+    // 堆闭包环境：`ptr(i64 bytes, void (*destroy)(void*))` 的带头分配入口
+    // （失败即退出，不返回 null）。第二参数是环境析构，无字符串字段时为 null。
     let env_alloc = module.add_function(
         "__yx_rt_env_alloc",
-        ptr_ty.fn_type(&[i64_ty.into()], false),
+        ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
         None,
     );
     // 对象头引用计数入口：`void(ptr)`，null 空转（非捕获闭包）。

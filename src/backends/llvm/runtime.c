@@ -187,14 +187,20 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
     return remainder;
 }
 
-// ── 堆对象头与引用计数（S3.1）────────────────────────────────────
+// ── 堆对象头与引用计数（S3.1 / S3.4）─────────────────────────────
 //
 // 运行时分配的每个堆对象在载荷之前放一个 32 字节头：引用计数、种类、载荷
-// 字节数与一个保留槽。值形状不变——调用方拿到的是载荷指针，头在它前面；
-// 保留槽让载荷保持 16 字节对齐，供后续容器类型扩展。
+// 字节数与析构函数指针。值形状不变——调用方拿到的是载荷指针，头在它前面；
+// 四个 u64 的定长头让载荷保持 16 字节对齐。
 //
 // `__yx_rt_retain` / `__yx_rt_release` 对 null 空转：非捕获闭包的 envptr
 // 是 null，创建点与释放点不必分叉。release 把计数减到 0 时回收对象。
+//
+// **析构槽（S3.4）**：闭包环境的字符串字段是环境对象持有的引用，环境回收时
+// 必须逐个 release。析构函数由发射层按 env 布局生成、经 `__yx_rt_env_alloc`
+// 的第二参数登记进本槽；非环境对象恒为 NULL。release 只在 ENV 计数**归零**
+// 时、在毒化与 free **之前**调用它——析构要读载荷里的字段，毒化会把字段刷成
+// 0xDD。无字符串字段的环境登记 NULL，析构入口对 NULL 空转。
 //
 // **登记边界**：本运行时分配两种托管对象——闭包环境与 owned 字符串——两者
 // 共用同一套头。字符串字面量也带同一套头（放在只读段里，计数为哨兵，永不
@@ -204,11 +210,14 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
 // 重复释放与已释放对象上的 retain 检测；进程退出时往 stderr 打一行计数。
 // 未置位时零输出、无额外记账，不改变 stdout 与退出码。
 
+typedef void (*YxEnvDestroy)(void *environment);
+
 typedef struct {
     uint64_t refcount;
     uint64_t kind;
     uint64_t size;
-    uint64_t reserved;
+    // 闭包环境的析构函数；owned 字符串与字面量恒为 NULL。
+    YxEnvDestroy destroy;
 } YxObjectHeader;
 
 #define YX_OBJECT_KIND_ENV 1u
@@ -334,6 +343,12 @@ void __yx_rt_release(void *object) {
     if (header->refcount != 0) {
         return;
     }
+    // 析构先于毒化与 free（S3.4）：环境析构读载荷里的字符串字段，毒化会把
+    // 字段刷成 0xDD；析构期间环境自身仍然有效。无字符串字段的环境登记 NULL，
+    // 这里空转——「没有字段要 release」与「没有析构」是同一种形态。
+    if (header->kind == YX_OBJECT_KIND_ENV && header->destroy != NULL) {
+        header->destroy(object);
+    }
     if (yx_rc_trace()) {
         yx_rc_frees += 1;
         yx_rc_untrack(object);
@@ -351,8 +366,13 @@ void __yx_rt_release(void *object) {
 // 创建点收养一个引用（refcount = 1）；拷贝点由编译器发 `__yx_rt_retain`，
 // 释放点唯一来源是 IR 的 `Drop` 事实（`__yx_rt_release`）；最后一次释放由
 // 运行时 free。分配失败必须响亮退出——返回 null 会让后续字段写穿透空指针。
+//
+// 第二参数是**环境析构**（S3.4）：发射层按 env 布局生成一个只 release 字符串
+// 字段的函数（每字段恰好一次），与分配一起登记进对象头。没有字符串字段的
+// 布局传 NULL。析构由 `__yx_rt_release` 在计数归零时调用，创建点与释放点
+// 因此都不必知道布局里有没有堆字段。
 
-void *__yx_rt_env_alloc(uint64_t bytes) {
+void *__yx_rt_env_alloc(uint64_t bytes, YxEnvDestroy destroy) {
     yx_rc_trace();
     const uint64_t payload = bytes == 0 ? 1 : bytes;
     YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
@@ -363,7 +383,7 @@ void *__yx_rt_env_alloc(uint64_t bytes) {
     header->refcount = 1;
     header->kind = YX_OBJECT_KIND_ENV;
     header->size = payload;
-    header->reserved = 0;
+    header->destroy = destroy;
     void *environment = (void *)(header + 1);
     if (yx_rc_trace()) {
         yx_rc_allocs += 1;
@@ -452,7 +472,7 @@ void *__yx_rt_str_concat(
     header->refcount = 1;
     header->kind = YX_OBJECT_KIND_STRING;
     header->size = length;
-    header->reserved = 0;
+    header->destroy = NULL;
     uint8_t *bytes = (uint8_t *)(header + 1);
     if (lhs_len != 0) {
         memcpy(bytes, lhs, (size_t)lhs_len);

@@ -10,7 +10,7 @@ description:
 x86-64 上，把一份真实的 YaoXiang 源程序编译成 ELF 可执行文件。在没有 LLVM 和 YaoXiang
 VM 的同类系统上运行它，既能算对结果，也能在出错时指出源码位置。生成一份 LLVM IR 文本不算完成。
 
-**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）、5.1（非捕获闭包）、S6.2a（curry 生成的非空 env）与 S3.2（`String` 动态所有权第一片）已入库，发布验收未完成。**
+**状态：批次 3 已开工（值证据、无 `Phi` CFG 子集与多文件项目入口），批次 4.1（运行时 ABI 首版与 `String` 判等/顺序）、4.2（`Int` 位运算与受检移位）与 4.4（模块级全局）、4.5（`Float` 标量）、4.6（控制台与 `string.len`）、5.1（非捕获闭包）、S6.2a（curry 生成的非空 env）、S3.1（闭包环境引用计数回收）、S3.2（`String` 动态所有权第一片）、S3.3（局部槽回收）与 S3.4（闭包 env 字段回收与 `Drop(Global)` 消费）已入库，发布验收未完成。**
 [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md)
 已接受 LLVM 提前编译（AOT）的方向，并在附录 B 登记构建产物契约；[跟踪议题 #134](https://github.com/ChenXu233/YaoXiang/issues/134)
 是这项工作的入口。首批实现不占用 [RFC-039 施工表](../architecture/09-execution-wbs.md)
@@ -39,8 +39,8 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       分支与循环已发射（break/continue、嵌套 if/else、嵌套 while、循环内 `Local`、跨块 `Value`
       均与 VM 同结果）；多文件项目入口与文件身份已落地（B-i：库 API 项目入口，CLI 单入口文件）；`Phi`
       与多前驱 `Local`
-      汇合的拒绝边界已由批次 3.5 收口为发射（见“支持集与拒绝边界”）。等价账本的十四条最小集已有可执行门禁（机器可读账本 + 检查器 +
-      CI 作业，见“等价账本（最小集，十四条）”）。判据在 `tests/integration/native_aot.rs` 与
+      汇合的拒绝边界已由批次 3.5 收口为发射（见“支持集与拒绝边界”）。等价账本的十五条最小集已有可执行门禁（机器可读账本 + 检查器 +
+      CI 作业，见“等价账本（最小集，十五条）”）。判据在 `tests/integration/native_aot.rs` 与
       `src/backends/llvm/tests/analysis.rs`。
 - [x] **批次 3.5 `Phi` 与 `Local` 汇合映射**（`17882acb`、`5e26ea2b`）——需要 `Phi`
       的汇合值从能力拒绝改为发射：`Phi` 在块首预建、incoming 按前驱 block label 登记；`Local`
@@ -48,7 +48,7 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       把显式未知 incoming 收紧为按可观察性分派——死合流放行（`undef`
       不可观察），live 合并值带位置拒绝（见“支持集与拒绝
       边界”）；账本 phi-boundary /
-      local-merge-boundary 改 supported（见“支持集与拒绝边界”与“等价账本（最小集，十四条）”）；判据在
+      local-merge-boundary 改 supported（见“支持集与拒绝边界”与“等价账本（最小集，十五条）”）；判据在
       `tests/integration/native_aot.rs` 与 `src/backends/llvm/tests/analysis.rs`。
 - [ ] **批次 4 链接原生运行时，再接 FFI 与并作**——4.1 已收口：运行时 ABI 首版与
       `String` 判等/顺序（见“运行时 ABI 约定（首版）”）；判据
@@ -83,7 +83,7 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       `test_native_closure_env_layout_mismatch_is_rejected`、
       `test_native_closure_env_function_value_is_rejected`。**环境释放由 S3.1 接续**（见
       「闭包环境（curry）」）。容器、资源、FFI 与并作未开始。
-- [x] **S3.1 闭包环境的引用计数回收**——运行时对象头（refcount/kind/size/保留槽）与
+- [x] **S3.1 闭包环境的引用计数回收**——运行时对象头（refcount/kind/size/析构槽）与
       `__yx_rt_retain`/`__yx_rt_release`；`__yx_rt_env_alloc` 改为带头分配并返回载荷指针；
       AOT 侧 R1 创建收养、R2 拷贝 retain、R3 返回转移、R4 `Drop(Value)` 释放即取走；
       `Drop(Local)` 不纳入本片（局部槽引用只泄漏、不提前释放）；借用操作数作 `Drop`/`Ret`
@@ -106,13 +106,13 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
       `Move`/`Load`/`Store`、`Phi` incoming、`LoadUpvalue`、`MakeClosure` 的字符串
       环境字段；借用操作数作 `Ret` 是**复制**（RFC-009 的 Dup 表：`String` 是
       `Arc<str>`，与闭包值的转移/拒绝口径不同）；`Drop(Value)` release。
-      `Drop(Local)`/`Drop(Global)` 与环境字段引用保持「只泄漏、不提前释放」
-      （S3.1 的 D3 边界延伸到 `String`）。判据
+      其余持有者各有独立释放点：局部槽（S3.3 的 `Drop(Local)`）与闭包环境字段
+      （S3.4 的环境析构）；`Drop(Global)` 的消费面在 S3.4 落地，但 lower 没有它的
+      生产者，全局槽回收仍未落定。判据
       `test_native_string_concat_matches_vm`、
       `test_native_string_concat_of_parameters_matches_vm`、
       `test_native_string_concat_return_of_borrowed_parameter_matches_vm`、
       `test_native_string_concat_is_freed_exactly_once`、
-      `test_native_string_concat_in_closure_env_is_not_freed`、
       `test_native_string_copy_and_borrowed_return_survive_release`；
       `test_native_string_concat_empty_operand_is_a_new_allocation` 用表达式形态 +
       `YX_RC_TRACE` 钉住「concat 永远新分配」（空操作数也不别名操作数指针）。
@@ -125,6 +125,45 @@ VM 的同类系统上运行它，既能算对结果，也能在出错时指出�
   - [ ] 调用点结果类型未进入 L3（issue [#593](https://github.com/ChenXu233/YaoXiang/issues/593)）——阻塞 std/`println`、字符串比较参与比较；下游 S3/S4/S5。
   - [ ] 闭包实例化类型未收敛（issue [#590](https://github.com/ChenXu233/YaoXiang/issues/590)）——阻塞闭包/Fn 值；下游 S6。
   - [ ] SSA 临时值释放事实缺失（issue [#591](https://github.com/ChenXu233/YaoXiang/issues/591)）——阻塞所有权/`Drop`/RC、字符串所有权与容器；下游 S3/S7。
+
+- [x] **S3.4 闭包环境字段回收与 `Drop(Global)` 消费**——闭包环境的字符串字段是环境
+      对象持有的引用：创建点 retain（S3.2 起），环境计数归零时由**环境析构**逐字段
+      release 一次。析构由发射层按 env 布局生成——只 release `String` 字段，
+      `Int`/`Bool`/`Float` 字段不参与引用计数、析构不碰它们——并经
+      `__yx_rt_env_alloc` 的第二参数登记进对象头的析构槽。`__yx_rt_release` 只在
+      **ENV 计数归零时、毒化与 free 之前**调用它：析构要读载荷里的字段，毒化会把字段
+      刷成 `0xDD`。没有 `String` 字段的布局登记 null 析构，运行时入口对 null 空转；
+      `__yx_rt_release(NULL)` 与非捕获闭包的 null envptr 仍空转。析构按闭包目标缓存、
+      每个目标只发射一次、内部链接；环境创建点对字符串字段的 retain 与 `LoadUpvalue`
+      的 retain 语义不变（读出的值是新持有者，字段仍是环境持有者）。
+
+      同一片把发射层对 `Drop(Global)` 的处理从静默 no-op 改为消费：带对象头的全局槽
+      执行「读槽值 → `__yx_rt_release` → 槽写零」，标量全局 no-op。写零让「读已释放
+      的全局槽」退化成确定性空值（`String` 是空串），与 `Drop(Local)`（S3.3）同一
+      形态。
+
+      **生产端零站点**：lower 今天不产出 `Drop(Global)`（S3.3 的释放事实只覆盖
+      `Drop(Local)`），本片不新增生产端、不伪造可达性——这条消费面由合成 IR 判据
+      直接驱动发射层。**全局槽回收因此仍不成立**：模块 init 的临时值释放事实缺失
+      （issue [#591](https://github.com/ChenXu233/YaoXiang/issues/591)），init 期产生的
+      owned 字符串只有写入点的 retain、没有对应的 `Drop(Value)`；仅补
+      `Drop(Global)` 的发射消费不能使全局槽路径的 `alloc == free`。全局槽的回收声明
+      等 init 释放事实落地后再登记，本片只声明「`Drop(Global)` 这一形态已被正确消费」。
+
+      判据：集成 `test_native_string_concat_in_closure_env_is_freed_exactly_once`
+      （alloc == free == 2、live == 0，O0/O2）、
+      `test_native_curry_env_string_field_is_released_with_environment`、
+      `test_native_closure_env_with_two_string_fields_is_released_exactly_once`、
+      `test_native_closure_env_scalar_fields_are_not_released`（String 与 Int 混排，
+      析构只碰 String 字段）、
+      `test_native_curry_env_without_string_fields_is_not_released_extra`、
+      `test_native_closure_env_copy_releases_fields_with_last_reference`（合成 IR：
+      字段随最后一个环境引用释放）；`Drop(Global)` 的合成 IR 判据
+      `test_native_global_string_drop_is_released_and_zeroed`（槽写零后读为空串）与
+      `test_native_global_scalar_drop_is_no_op`（`Int`/`Bool` 全局 Drop 不改写
+      槽位；`Float` 全局不在全局边界内，由同一份类型判定覆盖）。账本条目
+      `env-field-release`；`Drop(Global)` 不新增账本条目——没有生产端，登记会变成
+      过度声明。
 
 ### 平台验收
 
@@ -278,10 +317,12 @@ python scripts/dev/testsuite.py plan
   `__yx_rt_str_concat`；字面量与 owned 字符串都带对象头（见「String 布局」），
   拷贝点 retain、`Drop(Value)` release。回收边界：值路径恰好释放一次；#614 后
   带对象头的局部槽在作用域出口由 `Drop(Local)` 释放一次（S3.3），标量槽 no-op；
-  模块级全局槽、闭包环境字段与其它引用**只泄漏、不提前释放**（判据
+  闭包环境字段在环境计数归零时由环境析构释放一次（S3.4）；
+  `Drop(Global)` 对带对象头的全局槽 release + 写零（S3.4），但 lower 没有该
+  形态的生产者，全局槽回收**仍不成立**（见「堆对象头与引用计数」的释放事实）。判据
   `test_native_string_concat_local_slot_is_released_exactly_once`、
-  `test_native_string_concat_in_closure_env_is_not_freed`）。
-- 局部槽释放（S3.3 / #614）：`Drop(Local)` 的唯一事实由 L3 保证（每槽恰好一条、作用域出口、之后不再读）；L4 对每条 Drop 的带对象头槽执行「读槽值 → `__yx_rt_release` → 写零」，标量槽 no-op。L4 本地断言：帧前段不释放、同槽重复 Drop 拒绝、Drop 后读拒绝。覆盖：直线 / curry / 循环体 / 作用域退出；边界：参数槽、重复 Drop、读后 Drop 拒绝；模块级全局槽与 env 字段仍只泄漏。判据 `test_native_string_concat_local_slot_is_released_exactly_once`、`test_native_curry_env_local_slot_is_released_exactly_once`、`test_native_local_slot_released_at_scope_exit_after_all_reads`、`test_native_local_slot_in_loop_body_is_released_each_iteration`；后端单元 `test_native_double_local_drop_is_rejected`、`test_native_parameter_slot_drop_is_rejected`、`test_native_drop_then_local_read_is_rejected`。
+  `test_native_string_concat_in_closure_env_is_freed_exactly_once`。
+- 局部槽释放（S3.3 / #614）：`Drop(Local)` 的唯一事实由 L3 保证（每槽恰好一条、作用域出口、之后不再读）；L4 对每条 Drop 的带对象头槽执行「读槽值 → `__yx_rt_release` → 写零」，标量槽 no-op。L4 本地断言：帧前段不释放、同槽重复 Drop 拒绝、Drop 后读拒绝。覆盖：直线 / curry / 循环体 / 作用域退出；边界：参数槽、重复 Drop、读后 Drop 拒绝；模块级全局槽（`Drop(Global)` 的消费见 S3.4）与 env 字段（S3.4 由环境析构回收）不在本条的释放事实内。判据 `test_native_string_concat_local_slot_is_released_exactly_once`、`test_native_curry_env_local_slot_is_released_exactly_once`、`test_native_local_slot_released_at_scope_exit_after_all_reads`、`test_native_local_slot_in_loop_body_is_released_each_iteration`；后端单元 `test_native_double_local_drop_is_rejected`、`test_native_parameter_slot_drop_is_rejected`、`test_native_drop_then_local_read_is_rejected`。
 - `Int` 位运算与受检移位（批次 4.2）：`And`/`Or`/`Xor` 接受两侧同为 `Int`，按二进制补码
   逐位处理，不做值范围检查；`Shl`/`Shr`/`Sar` 接受两侧同为 `Int`，位移量先截断成 `u32`
   （与 VM 的 `b as u32` 同口径），只有 `< 64` 才发射移位指令，越界进入带位置的运行时失败块
@@ -334,15 +375,20 @@ python scripts/dev/testsuite.py plan
   `test_native_load_upvalue_outside_env_is_rejected`、
   `test_native_closure_env_layout_mismatch_is_rejected`、
   `test_native_closure_env_function_value_is_rejected`。
-- 闭包环境回收（S3.1）：curry 生成的堆环境是带对象头的引用计数对象——创建点收养一个
-  引用，拷贝点 retain，`Drop(Value)` release，计数归零由运行时 free；局部槽的
-  `Drop(Local)` 按 #614 唯一事实在作用域出口释放一次（S3.3），其余引用继续泄漏、不提前释放
-  （见「闭包环境（curry）」）。覆盖：直接调用链 `add(10)(10)`、curry 值作实参（callee
-  借用、caller 释放）、`Move` 后先释放源再用拷贝、具名槽回收；判据
+- 闭包环境回收（S3.1 / S3.4）：curry 生成的堆环境是带对象头的引用计数对象——创建点
+  收养一个引用，拷贝点 retain，`Drop(Value)` release，计数归零由运行时 free；局部槽的
+  `Drop(Local)` 按 #614 唯一事实在作用域出口释放一次（S3.3）；环境持有的字符串字段在
+  计数归零时由环境析构逐字段 release 一次（S3.4，见「闭包环境（curry）」）。覆盖：直接
+  调用链 `add(10)(10)`、curry 值作实参（callee 借用、caller 释放）、`Move` 后先释放源
+  再用拷贝、具名槽回收、String 字段随环境回收（含两个字段与拷贝后最后一个引用）；判据
   `test_native_curry_env_is_freed_when_closure_dies`、
   `test_native_curry_env_copy_keeps_environment_alive`、
   `test_native_curry_env_passed_as_argument_is_not_freed_by_callee`、
-  `test_native_curry_env_local_slot_is_released_exactly_once`，边界探针
+  `test_native_curry_env_local_slot_is_released_exactly_once`、
+  `test_native_curry_env_string_field_is_released_with_environment`、
+  `test_native_closure_env_with_two_string_fields_is_released_exactly_once`、
+  `test_native_curry_env_without_string_fields_is_not_released_extra`、
+  `test_native_closure_env_copy_releases_fields_with_last_reference`，边界探针
   `test_native_local_slot_in_loop_body_is_released_each_iteration`，诊断静默判据
   `test_native_rc_trace_is_silent_without_env_var`。
 - 直线指令；无 `Phi` 的分支和循环（`Jmp`、`JmpIf`、`JmpIfNot` 按 `BasicBlock` 发射），判据为
@@ -521,7 +567,7 @@ python scripts/dev/testsuite.py plan
 - **L4 补证据只有这一个例外**：`std.assert`
   的结果值类型由 L4 分析器拥有；其余显式未知仍按拒绝处理，缺口归 lower 的类型覆盖补齐。
 
-**等价账本（最小集，十四条）**：
+**等价账本（最小集，十五条）**：
 
 | #   | 条目                         | 状态           | 判据                                                                                                         | 守的决策                                                                                                 |
 | --- | ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
@@ -537,21 +583,22 @@ python scripts/dev/testsuite.py plan
 | 10  | 非捕获闭包                   | 已收口         | `test_native_non_capturing_closure_matches_vm`                                                               | `{fnptr, envptr=null}` 值形状 + 隐藏 env 参数的闭包 ABI；作实参、嵌套调用、四种签名与 VM 同结果 |
 | 11  | curry 非空 env               | 已收口         | `test_native_curry_env_matches_vm`                                                                           | env 按值拷贝进堆环境 + 帧前段 `0..env.len()` 由 env 铺入 + `LoadUpvalue` 按同一布局取字段；`Int`/`Bool`/`Float`/`String` 四种字段、三层 curry 与两个实例互不串味、VM 与 O0/O2 同结果 |
 | 12  | curry 环境回收               | 已收口         | `test_native_curry_env_is_freed_when_closure_dies`、`test_native_curry_env_copy_keeps_environment_alive`、`test_native_curry_env_passed_as_argument_is_not_freed_by_callee` | 运行时对象头 + R1 创建收养 / R2 拷贝 retain / R3 返回转移 / R4 `Drop(Value)` 释放即取走；分配即 1、已覆盖形态恰好回收一次；局部槽按 #614 唯一事实在作用域出口释放（S3.3） |
-| 13  | `String` 动态所有权          | 已收口         | `test_native_string_concat_matches_vm`、`test_native_string_concat_of_parameters_matches_vm`、`test_native_string_concat_return_of_borrowed_parameter_matches_vm`、`test_native_string_concat_is_freed_exactly_once` | `String + String` 每次新分配；字面量在只读段带 immortal 哨兵头；拷贝点（含 `LoadUpvalue` 与环境字符串字段）retain、借用 `Ret` 是复制；值路径恰好释放一次；局部槽按 #614 唯一事实在作用域出口释放（S3.3），其余落槽/落全局/进环境字段只泄漏 |
+| 13  | `String` 动态所有权          | 已收口         | `test_native_string_concat_matches_vm`、`test_native_string_concat_of_parameters_matches_vm`、`test_native_string_concat_return_of_borrowed_parameter_matches_vm`、`test_native_string_concat_is_freed_exactly_once` | `String + String` 每次新分配；字面量在只读段带 immortal 哨兵头；拷贝点（含 `LoadUpvalue` 与环境字符串字段）retain、借用 `Ret` 是复制；值路径恰好释放一次；局部槽按 #614 唯一事实在作用域出口释放（S3.3），环境字段按 S3.4 由环境析构释放，全局槽的回收仍未落定 |
 | 14  | 局部槽释放                   | 已收口         | `test_native_string_concat_local_slot_is_released_exactly_once`、`test_native_curry_env_local_slot_is_released_exactly_once`、`test_native_local_slot_released_at_scope_exit_after_all_reads`、`test_native_string_literal_local_slot_is_not_zeroed`、`test_native_local_slot_in_loop_body_is_released_each_iteration` | #614 后 `Drop(Local)` 的唯一事实是每槽恰好一条、作用域出口、之后不再读；L4 不再过滤，对带对象头槽读值 → release → 写零，标量槽 no-op。L4 只断言帧前段不释放、重复 Drop 拒绝、Drop 后读拒绝；写零把「读已释放槽位」从 UAF 退化成确定性空值 |
+| 15  | 闭包 env 字段释放            | 已收口         | `test_native_string_concat_in_closure_env_is_freed_exactly_once`、`test_native_curry_env_string_field_is_released_with_environment`、`test_native_closure_env_with_two_string_fields_is_released_exactly_once`、`test_native_closure_env_scalar_fields_are_not_released`、`test_native_curry_env_without_string_fields_is_not_released_extra`、`test_native_closure_env_copy_releases_fields_with_last_reference` | 环境对象持有字符串字段的一份引用：创建点 retain，计数归零时环境析构逐字段 release 恰好一次（只碰 `String` 字段，标量字段不动），析构在毒化与 free 之前执行；无 `String` 字段的布局登记 null 析构；字段随**最后一个**环境引用释放。alloc == free、live == 0 |
 
-这十四条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
+这十五条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
 
 可执行账本是机器可读的 `tests/aot-ledger.json`，由 `scripts/ci/check-aot-ledger.py`
 对账并接入 CI 的 LLVM 作业：账本的 target 是集成测试目标
-`native_aot`，十四条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
+`native_aot`，十五条的 id 与状态以脚本内嵌期望机械核对，账本只存 id、状态与判据名。**决策文本以本表为唯一来源。**
 后端单元判据（顺序写与循环重复写合法、单支臂合并只有合成 IR 级证据等）不在账本 target 内，仍见「支持集」小节。
 
 **裁决（2026-11-26）**：
 
 - **B-i（入口形态）**：库 API 增加项目/多文件入口，CLI 保持单入口文件。项目 native 构建按编排层的发现、合并与初始化次序执行（见「支持集」）。
 - **D（等价账本口径）**：less is
-  more——账本只保留覆盖关键决策与拒绝边界的必要条目，不以夹具数量防御；账本按上表的十四条最小集给出。
+  more——账本只保留覆盖关键决策与拒绝边界的必要条目，不以夹具数量防御；账本按上表的十五条最小集给出。
 
 ### 0. 值契约闭合（P7 的 SSA 生产端）
 
@@ -678,18 +725,22 @@ python scripts/dev/testsuite.py plan
   可证性过滤、不重做所有权分析；值里不携带运行时所有权标记。
 - 用户可见的长度有两套口径，不得混用：`StringLength` 指令对 `String` 是字节数（对容器是元素数）；`std.string.len` 与内建 `len` 对 `String` 是码点数。选择由调用方按语义决定，ABI 层不统一。
 
-### 堆对象头与引用计数（S3.1 / S3.2 / S3.3）
+### 堆对象头与引用计数（S3.1 / S3.2 / S3.3 / S3.4）
 
-- 运行时分配的每个堆对象在载荷之前放一个 32 字节头：`refcount`、`kind`、`size` 与一个
-  保留槽。值形状不变——调用方拿到的是载荷指针，头在它前面；保留槽让载荷保持 16 字节
-  对齐。`kind` 目前有闭包环境（1）、owned 字符串（2）与字面量（3）三种标签，只作诊断
-  标签；**immortal 的唯一判据是计数哨兵 `UINT64_MAX`**——`retain`/`release` 见到它就
-  在任何写之前返回（字面量的头在只读段里，写它就是崩溃）。
+- 运行时分配的每个堆对象在载荷之前放一个 32 字节头：`refcount`、`kind`、`size` 与
+  析构函数指针。值形状不变——调用方拿到的是载荷指针，头在它前面；四个 u64 的定长头
+  让载荷保持 16 字节对齐。`kind` 目前有闭包环境（1）、owned 字符串（2）与字面量（3）
+  三种标签，只作诊断标签；**immortal 的唯一判据是计数哨兵 `UINT64_MAX`**——
+  `retain`/`release` 见到它就在任何写之前返回（字面量的头在只读段里，写它就是崩溃）。
+  析构槽只有闭包环境非空：发射层按 env 布局生成「逐字段 release 字符串」的函数，
+  与分配一起登记；owned 字符串与字面量登记 NULL，`release` 对 NULL 空转。
 - `__yx_rt_env_alloc` 返回 refcount = 1 的载荷指针（创建点收养）；`__yx_rt_retain` 取走
-  一个引用；`__yx_rt_release` 释放一个引用并在计数归零时 free。两个入口对 null 空转
+  一个引用；`__yx_rt_release` 释放一个引用，并在计数归零时先调用析构、再毒化与 free
+  （析构要读载荷里的字符串字段，毒化会把字段刷成 `0xDD`）。两个入口对 null 空转
   （非捕获闭包的 `envptr` 是 null），创建点与释放点因此不必按「是否捕获」分叉。
-- AOT 侧的所有权消费规则是实现级 ABI 记账；释放点唯一来源仍是 IR 的 `Drop` 事实；
-  #614 后 L4 不再过滤 `Drop(Local)`，也不新增释放点：
+- AOT 侧的所有权消费规则是实现级 ABI 记账；释放点唯一来源仍是 IR 的 `Drop` 事实
+  （S3.4 的环境字段随环境计数归零由析构释放，不新增 IR 释放点）；#614 后 L4 不再过滤
+  `Drop(Local)`，也不新增释放点：
   - **R1 创建即持有**：`MakeClosure` 分配 env（refcount = 1），写入 dst 是收养，不再 retain。
   - **R2 拷贝即 retain**：`Move`/`Load`/`Store` 把带对象头的值写进新位置前 retain；参数
     绑定（`Local` 目标、`Arg` 来源）是借用，不增加持有者；`Phi` incoming 在边登记时
@@ -708,16 +759,21 @@ python scripts/dev/testsuite.py plan
     发射层先 retain 再交出，调用方收养的是它自己的一份引用。
   - **R4 释放即取走**：`Drop(Value)` release 该值持有的引用，并把值从发射层值表取走（IR
     保证此后不再读；再次读会响亮失败）。`Drop(Local)` 按 #614 的唯一事实（每槽恰好一条、
-    作用域出口、之后不再读）对带对象头的槽 release 并写零；`Drop(Global)` 与 env 字段
-    保持 no-op：引用只泄漏、不提前释放。
+    作用域出口、之后不再读）对带对象头的槽 release 并写零（S3.3）；`Drop(Global)` 与局部槽
+    同一形态——读槽值 → release → 槽写零，标量全局 no-op（S3.4）。env 字段不是 `Drop` 的
+    形态：字符串字段由环境析构在环境计数归零时释放（S3.4）。
 - **测试诊断通道**：`YX_RC_TRACE=1` 时运行时在 stderr 打一行
   `yx-rc: alloc=<n> free=<n> live=<n>`，并对释放后的载荷毒化、对重复释放与已释放对象上的
   retain 报错退出；未置位时零输出。该通道只服务判据，不改变 stdout 与退出码，不是对外契约。
 - **覆盖边界**：分配面覆盖闭包环境与 owned 字符串。容器仍被拒绝；#614 后
   带对象头的局部槽按作用域出口 `Drop(Local)` 回收，帧前段 Drop 由分析层 D1 拒绝、
-  标量槽 no-op；`Drop(Global)`、闭包环境里的字符串字段、dead def、phi-only、wrapped
-  与 `Ret` 锚定的保守缺口仍只泄漏、不提前释放。回收声明是「局部槽按唯一释放事实回收；
-  全局槽、env 字段与容器仍未落定」。
+  标量槽 no-op；S3.4 起闭包环境的字符串字段随环境回收，`Drop(Global)` 的消费面也已
+  落地。**全局槽的回收仍不成立**：lower 不产出 `Drop(Global)`（生产端零站点），且模块
+  init 的临时值释放事实缺失（issue [#591](https://github.com/ChenXu233/YaoXiang/issues/591)）
+  ——init 期 owned 字符串只有写入点 retain、没有 `Drop(Value)`；仅补 `Drop(Global)` 的
+  发射消费不能使全局槽路径的 `alloc == free`。dead def、phi-only、wrapped 与 `Ret`
+  锚定的保守缺口仍只泄漏、不提前释放。回收声明是「值路径、局部槽（S3.3）与 env 字段
+  （S3.4）按各自的释放事实回收；全局槽与容器仍未落定」。
 
 ### 闭包值（批次 5.1 阶段一 / S6.2a 捕获）
 
@@ -743,23 +799,35 @@ python scripts/dev/testsuite.py plan
   不手算偏移；模块在发射前就带上目标 triple 与数据布局，两者不会各算一套 ABI。
 - **分配失败**由 `__yx_rt_env_alloc` 直接写 stderr 并以退出码 1 结束——返回 null 会让后续
   字段写穿透空指针，属于静默错值。
-- **回收（S3.1）**：环境是带对象头的引用计数对象。创建点收养一个引用
+- **回收（S3.1 / S3.4）**：环境是带对象头的引用计数对象。创建点收养一个引用
   （refcount = 1），拷贝点 retain，`Drop(Value)` release，计数归零由运行时 free。记账规则
   （R1–R4）见「运行时 ABI 约定（首版）」的「堆对象头与引用计数」。
+- **字段回收（S3.4）**：环境持有的字符串字段是环境对象的一份引用。创建点 store 字段时
+  retain 一次；环境计数归零时运行时先调用**环境析构**（对象头析构槽里的
+  `void(ptr)`），析构对每个 `String` 字段恰好 release 一次，然后才毒化与 free。
+  析构由发射层按 env 布局生成，按闭包目标缓存、每个目标只发射一次、内部链接；没有
+  `String` 字段的布局登记 null 析构，运行时入口对 null 空转。`Int`/`Bool`/`Float`
+  字段不参与引用计数，析构不碰它们。`LoadUpvalue` 读出的值仍是新持有者（retain 不变）。
 - **局部槽回收边界（S3.3 / #614）**：L3 的唯一释放事实保证每槽恰好一条 `Drop(Local)`、
   作用域出口、之后任何路径不再读；L4 不再过滤，对带对象头的槽 release + 写零，标量槽
   no-op；本地断言 D1 帧前段不释放、D2 同槽单 Drop、D3 Drop 后不读。写零是兜底：若上游
   事实被破坏，读已释放槽位退化成确定性空值而不是悬垂指针的 UAF。
 - **只读**：curry 环境没有写入路径，`StoreUpvalue`/`CloseUpvalue` 带位置拒绝（见拒绝边界）。
-- **与 String 的交叉不变量（D5 后置）**：字符串目录本片仍是静态字面量借用，环境字段按值
-  拷贝、不参与计数。owned 字符串落地时，创建环境必须 retain 每个 String 字段、释放环境必须
-  release 它们；不补这两处会让释放后的环境字段悬空。
+- **与 String 的交叉不变量（S3.4 已落地）**：String 字段按值拷贝成借用视图，同时是
+  环境对象持有的一份引用——创建环境 retain 每个 String 字段，环境析构 release 它们，
+  两处必须成对：漏 retain 会让释放后的环境字段悬空，漏 release 会让计数不归零。
+  字面量字段因 immortal 哨兵在两侧空转。
 - 判据：`test_native_curry_env_matches_vm`（VM 与 O0/O2 的退出码与 stdout 逐字节一致）；
   `test_native_curry_env_is_freed_when_closure_dies`、
   `test_native_curry_env_copy_keeps_environment_alive`、
   `test_native_curry_env_passed_as_argument_is_not_freed_by_callee`（alloc == free）；
   `test_native_curry_env_local_slot_is_released_exactly_once`（具名局部槽恰好释放一次）、
-  `test_native_local_slot_in_loop_body_is_released_each_iteration`（循环体逐迭代释放；与仍泄漏的 env 字段/全局槽路径作对照）；
+  `test_native_curry_env_string_field_is_released_with_environment`（String 字段随环境回收）、
+  `test_native_closure_env_with_two_string_fields_is_released_exactly_once`（两个字段各一次）、
+  `test_native_curry_env_without_string_fields_is_not_released_extra`（无字段环境不多释放）、
+  `test_native_closure_env_copy_releases_fields_with_last_reference`（合成 IR：字段随最后一个
+  环境引用释放）、
+  `test_native_local_slot_in_loop_body_is_released_each_iteration`（循环体逐迭代释放；与仍泄漏的全局槽路径作对照）；
   `test_native_expression_lambda_load_upvalue_matches_vm` 钉住同一通道的 `LoadUpvalue` 读值。
 
 ### 比较、浮点与控制台入口（批次 4.1 / 4.5 / 4.6 已实现）
@@ -774,7 +842,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_print_str`     | `void(i8*, i64, i64)`     | 按显式长度输出原始 UTF-8 字节；第三参数非 0 时追加 `\n` |
 | `__yx_rt_str_len_codepoints` | `i64(i8*, i64)`      | 码点数（`std.string.len` 的口径）                  |
 | `__yx_rt_str_concat`   | `ptr(i8*, i64, i8*, i64)` | owned 字符串拼接：新分配带头对象，返回载荷指针；**永远新分配**（空操作数也不复用操作数指针，否则释放结果会把操作数的缓冲区一起 free 掉）；分配失败写 stderr 并退出 1 |
-| `__yx_rt_env_alloc`    | `ptr(i64)`               | 带头分配，返回 refcount = 1 的载荷指针；失败写 stderr 并退出 1 |
+| `__yx_rt_env_alloc`    | `ptr(i64, ptr)`          | 带头分配，返回 refcount = 1 的载荷指针；第二参数是环境析构 `void(ptr)`（按布局只 release 字符串字段，无字符串字段时为 null）；失败写 stderr 并退出 1 |
 | `__yx_rt_retain`       | `void(ptr)`             | 取走一个引用（对象头 refcount +1）；null 空转      |
 | `__yx_rt_release`      | `void(ptr)`             | 释放一个引用（计数归零时 free）；null 空转         |
 
@@ -810,7 +878,7 @@ python scripts/dev/testsuite.py plan
 - **闭包**：`{ fnptr, envptr }` 与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。环境释放由 S3.1 落地；`spawn` 捕获的环境布局仍未落定（属 S9，当前 `Spawn` 指令本身被拒绝）。
 - **FFI**：独立的 C ABI 转换层，按目标 ABI 编组；不把 Rust 枚举或闭包布局当 C 布局。当前 VM 的 C 机制只实现 `() -> i32` 且库需预加载，真实签名在 VM 侧没有等价 oracle。
 - **并作**：先顺序执行——空闭包列表的 `Spawn` 是退化指令（与 VM 的 Embedded 模式同语义），目标是消费 `ExecutionPlan` 的单线程执行器；线程调度器单独裁决。
-- **所有权与释放**：闭包环境（S3.1）、owned 字符串（S3.2）与按 #614 唯一释放事实回收的局部槽（S3.3）已落地（见「堆对象头与引用计数」）；全局槽、闭包环境字段、容器与 `spawn` 捕获环境的释放仍未落定。AOT 不为其余形态声明资源已按约定释放。
+- **所有权与释放**：闭包环境（S3.1）、owned 字符串（S3.2）、按 #614 唯一释放事实回收的局部槽（S3.3）与闭包环境字段（S3.4）已落地；`Drop(Global)` 的发射消费也已落地（S3.4），但 lower 没有生产过程，全局槽回收不成立。全局槽、容器与 `spawn` 捕获环境的释放仍未落定（见「堆对象头与引用计数」）。AOT 不为其余形态声明资源已按约定释放。
 
 ### 与其它文档的关系
 

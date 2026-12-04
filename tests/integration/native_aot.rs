@@ -1086,6 +1086,168 @@ mod enabled {
         module
     }
 
+    /// 合成 IR：**字符串环境字段**在环境拷贝后的生命周期（S3.4）。
+    ///
+    /// 性质：字符串字段是环境对象持有的那份引用；环境析构在**最后一个环境引用**
+    /// 释放时执行，字段随环境回收，程序结束时 alloc == free、live == 0。这条性质
+    /// 与实现选择无关——「每份持有者恰好 release 一次」由引用计数语义直接推出：
+    /// 拷贝使环境计数 +1，源值释放不减少字段引用，字段只在环境计数归零时释放。
+    ///
+    /// 两个变异各自破坏其中一条：环境析构漏掉字段 release → live == 1（泄漏）；
+    /// 字段 release 提前到最后一次环境引用之前 → 层函数读到已释放缓冲区，断言
+    /// 失败或 trace 通道报重复释放。
+    ///
+    /// 真实 Driver 不生产「拷贝闭包值 → 释放源值 → 调用拷贝」这条顺序（闭包值
+    /// 要么直接调用、要么落局部槽），因此用合成 IR 直接驱动
+    /// `compile_ir_to_executable`，把判据钉在环境析构与运行时记账上。
+    fn closure_string_env_copy_module() -> ModuleIR {
+        let string_type = || yaoxiang::frontend::core::sema::MonoType::Generic {
+            name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                .expect("String is a valid bare type name"),
+            args: Vec::new(),
+        };
+        let layer = FunctionIR {
+            name: "string_copy_layer".to_string(),
+            def: None,
+            params: vec![],
+            return_type: string_type(),
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::LoadUpvalue {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            upvalue_idx: 0,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(yaoxiang::middle::ir::ir::ValueId(0))),
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![string_value_info(0)],
+                value_slots: vec![],
+            },
+        };
+        let function = FunctionIR {
+            name: "string_env_copy".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        // owned 字符串：环境字段的那一份引用由创建点 retain。
+                        Instruction::Add {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            lhs: Operand::Const(ConstValue::String("a".to_string())),
+                            rhs: Operand::Const(ConstValue::String("b".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::MakeClosure {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            func: "string_copy_layer".to_string(),
+                            def: None,
+                            env: vec![Operand::Value(yaoxiang::middle::ir::ir::ValueId(0))],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Move {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(2)),
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            span: Span::dummy(),
+                        },
+                        // 先释放源字符串与源闭包：环境仍持有字符串的一份引用，
+                        // 拷贝（ValueId(2)）持有环境的第二份引用。
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::CallDyn {
+                            dst: Some(Operand::Value(yaoxiang::middle::ir::ir::ValueId(3))),
+                            func: Operand::Value(yaoxiang::middle::ir::ir::ValueId(2)),
+                            args: vec![],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(4)),
+                            lhs: Operand::Value(yaoxiang::middle::ir::ir::ValueId(3)),
+                            rhs: Operand::Const(ConstValue::String("ab".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(yaoxiang::middle::ir::ir::ValueId(4)),
+                                Operand::Const(ConstValue::String(
+                                    "the captured string survives the copy".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(3)),
+                            span: Span::dummy(),
+                        },
+                        // 最后一个环境引用：环境回收时析构释放字符串字段。
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(2)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    string_value_info(0),
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: yaoxiang::frontend::core::sema::MonoType::Fn {
+                            params: vec![],
+                            return_type: Box::new(string_type()),
+                        },
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    yaoxiang::middle::ir::ir::ValueInfo {
+                        ty: yaoxiang::frontend::core::sema::MonoType::Fn {
+                            params: vec![],
+                            return_type: Box::new(string_type()),
+                        },
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    string_value_info(0),
+                    bool_value_info(0),
+                ],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.entry_function = Some("string_env_copy".to_string());
+        module.functions.push(function);
+        module.functions.push(layer);
+        module
+    }
+
     fn value_module() -> ModuleIR {
         let function = FunctionIR {
             name: "value_destination".to_string(),
@@ -2436,10 +2598,11 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_string_concat_in_closure_env_is_not_freed() {
+    fn test_native_string_concat_in_closure_env_is_freed_exactly_once() {
         // Arrange：表达式 lambda 捕获一个 **owned** 字符串——创建点必须 retain
         // 环境字段、LoadUpvalue 必须 retain 读出的值。任一处漏 retain，源值释放
         // 后环境字段（或读出值）就悬空，trace 通道会报重复释放或读到毒化字节。
+        // S3.4 起环境析构在环境计数归零时 release 字符串字段，字段不再泄漏。
         let source = concat!(
             "use std.assert\n",
             "capture: (t: String) -> String = ((n: Int) => t)(0)\n",
@@ -2453,8 +2616,8 @@ mod enabled {
         let traces = native_owned_rc_traces(source, "string_concat_env");
 
         // Assert
-        // 设计预期：concat 分配 1 个对象、闭包环境分配 1 个；环境由 Drop(Value)
-        // 释放一次，环境里的字符串引用按 S3.2 边界只泄漏——alloc=2、free=1、live=1。
+        // 两个分配恰好回收两次：拼接对象由持有者的 Drop 释放，环境对象由
+        // Drop(Value) 释放、环境里的字符串字段由环境析构释放（逐字段一次）。
         for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
             let optimize = ["O0", "O2"][index];
             assert_eq!(
@@ -2462,14 +2625,80 @@ mod enabled {
                 "owned string + closure env are the only allocations ({optimize})"
             );
             assert_eq!(
-                free, 1,
-                "the closure environment is released exactly once; the captured string reference leaks by design ({optimize}): alloc={alloc} free={free} live={live}"
+                free, 2,
+                "the closure environment and its captured string reference are each released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
             );
             assert_eq!(
-                live, 1,
-                "exactly one captured reference stays live and addressable ({optimize})"
+                live, 0,
+                "no captured reference may stay live after the program ends ({optimize})"
             );
         }
+    }
+
+    #[test]
+    fn test_native_closure_env_with_two_string_fields_is_released_exactly_once() {
+        // Arrange：一个表达式 lambda 同时捕获两个 **owned** 字符串——环境布局里
+        // 有两个 String 字段（S3.4 的多字段形态）。环境析构逐字段 release 恰好
+        // 一次：漏一个会留下一个 live 引用，释放两次会让 trace 通道以重复释放退出。
+        let source = concat!(
+            "use std.assert\n",
+            "join: (a: String, b: String) -> String = ((n: Int) => a + b)(0)\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(join(\"a\" + \"b\", \"c\" + \"d\") == \"abcd\", \"two captured strings\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_balanced(source, "closure_env_two_strings");
+
+        // Assert
+        // 断言 alloc == free、live == 0：两个环境字段各自 release 恰好一次。
+    }
+
+    #[test]
+    fn test_native_closure_env_scalar_fields_are_not_released() {
+        // Arrange：环境布局里 String 与 Int 字段混排——析构只 release String 字段，
+        // 标量字段不参与引用计数、不被当作句柄。把 Int 字段当句柄释放会读到一个
+        // 非指针值，trace 通道随即崩溃或报错退出。两个创建站点复用同一闭包目标。
+        let source = concat!(
+            "use std.assert\n",
+            "mixed: (a: String, n: Int) -> String = ((m: Int) => { x = n; a })(0)\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(mixed(\"a\" + \"b\", 1) == \"ab\", \"String field with an Int field\")\n",
+            "    assert.assert(mixed(\"c\" + \"d\", 2) == \"cd\", \"second instance\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_balanced(source, "closure_env_mixed_fields");
+
+        // Assert
+        // 断言 alloc == free、live == 0：每次调用的 String 字段各释放一次，Int 字段不动。
+    }
+
+    #[test]
+    fn test_native_curry_env_string_field_is_released_with_environment() {
+        // Arrange：curry 包装层把 String 形参按值捕获进堆环境（S6.2a），环境析构
+        // 在环境计数归零时 release 该字段（S3.4）。实参用 owned 字符串：字面量是
+        // immortal，测不出字段回收；owned 字符串的引用计数归零才走 free。两个创建
+        // 站点复用同一闭包目标，析构按目标缓存、只发射一次。
+        let source = concat!(
+            "use std.assert\n",
+            "prefix: (p: String) -> (n: Int) -> String = { p }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(prefix(\"a\" + \"b\")(0) == \"ab\", \"owned string captured by a curry env\")\n",
+            "    assert.assert(prefix(\"c\" + \"d\")(1) == \"cd\", \"second creation site reuses the environment destroyer\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_balanced(source, "curry_env_string_field");
+
+        // Assert
+        // 断言 alloc == free、live == 0：拼接对象与该环境字段随最后一个引用回收。
     }
 
     #[test]
@@ -3179,6 +3408,209 @@ mod enabled {
         module
     }
 
+    /// 合成 IR：模块级 String 全局槽的 `Drop(Global)`（S3.4 的发射消费面）。
+    ///
+    /// 性质：String 全局槽与局部槽同一形态——Drop 读槽值 → release → 写零。写零
+    /// 之后读该槽得到空串（`{null, 0}`），`__yx_rt_str_eq` 对长度为 0 的两侧
+    /// 返回相等且不解引用空指针。两条变异各破坏一半：少了 release 时 alloc == 1、
+    /// free == 0（live == 1）；少了写零时释放后的缓冲区被 trace 通道毒化，记录
+    /// 长度仍是 2，与空串比较失败。
+    ///
+    /// 为什么是合成 IR：lower 今天没有 `Drop(Global)` 生产者（零站点），生产端
+    /// 不在本片；发射层的消费面只能由合成 IR 直接驱动。
+    fn string_global_drop_module() -> ModuleIR {
+        let mut module = ModuleIR::default();
+        module.globals.push(GlobalSlot {
+            name: "g".to_string(),
+            ty: yaoxiang::frontend::core::sema::MonoType::Generic {
+                name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                    .expect("String is a valid bare type name"),
+                args: Vec::new(),
+            },
+            index: 0,
+        });
+        module.functions.push(FunctionIR {
+            name: "string_global_drop_probe".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Add {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            lhs: Operand::Const(ConstValue::String("a".to_string())),
+                            rhs: Operand::Const(ConstValue::String("b".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Store {
+                            dst: Operand::Global(0),
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        // 写入点 retain 过一份引用，这里释放源值自己的那一份。
+                        Instruction::Drop {
+                            src: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Global(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            lhs: Operand::Global(0),
+                            rhs: Operand::Const(ConstValue::String(String::new())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                                Operand::Const(ConstValue::String(
+                                    "a dropped String global reads as the empty string".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![string_value_info(0), bool_value_info(0)],
+                value_slots: vec![],
+            },
+        });
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("string_global_drop_probe".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+        module
+    }
+
+    /// 合成 IR：标量全局槽的 `Drop(Global)` 是 no-op（S3.4）。
+    ///
+    /// 性质：`Int`/`Bool` 没有对象头，Drop 既不 release 也不改写槽位——Drop 之后
+    /// 读到的仍是原值。`Float` 全局不在全局边界内（分析层按批次 4.5 的边界拒绝），
+    /// 与 Int/Bool 同一份类型判定 `owns_heap_object`：标量一律 no-op，不为 Float
+    /// 另立一条路径。
+    fn scalar_global_drop_module() -> ModuleIR {
+        let mut module = ModuleIR::default();
+        module.globals.push(GlobalSlot {
+            name: "i".to_string(),
+            ty: yaoxiang::frontend::core::sema::MonoType::Int(64),
+            index: 0,
+        });
+        module.globals.push(GlobalSlot {
+            name: "b".to_string(),
+            ty: yaoxiang::frontend::core::sema::MonoType::Bool,
+            index: 1,
+        });
+        module.functions.push(FunctionIR {
+            name: "scalar_global_drop_probe".to_string(),
+            def: None,
+            params: vec![],
+            return_type: yaoxiang::frontend::core::sema::MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Drop {
+                            src: Operand::Global(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Global(1),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                            lhs: Operand::Global(0),
+                            rhs: Operand::Const(ConstValue::Int(7)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(yaoxiang::middle::ir::ir::ValueId(0)),
+                                Operand::Const(ConstValue::String(
+                                    "an Int global keeps its value across Drop(Global)".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                            lhs: Operand::Global(1),
+                            rhs: Operand::Const(ConstValue::Bool(true)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(yaoxiang::middle::ir::ir::ValueId(1)),
+                                Operand::Const(ConstValue::String(
+                                    "a Bool global keeps its value across Drop(Global)".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![bool_value_info(0), bool_value_info(0)],
+                value_slots: vec![],
+            },
+        });
+        module.init.push(Instruction::Store {
+            dst: Operand::Global(0),
+            src: Operand::Const(ConstValue::Int(7)),
+            span: Span::dummy(),
+        });
+        module.init.push(Instruction::Store {
+            dst: Operand::Global(1),
+            src: Operand::Const(ConstValue::Bool(true)),
+            span: Span::dummy(),
+        });
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("scalar_global_drop_probe".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+        module
+    }
+
     #[test]
     fn test_native_void_slot_reads_are_explicit() {
         // Arrange：Void 全局与 Void 局部各读一次；两处都不再有「缺指针 → Void」兜底。
@@ -3209,6 +3641,61 @@ mod enabled {
             assert!(
                 output.status.success(),
                 "a declared Int global must read back its stored value (O{}): {}",
+                u8::from(optimize),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_global_string_drop_is_released_and_zeroed() {
+        // Arrange：合成 IR——owned 字符串写进模块级 String 全局槽，Drop(Global)
+        // 读槽 → release → 写零；随后读该槽与空串比较（槽被写零的直接观察点）。
+        let module = string_global_drop_module();
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "string_global_drop", optimize);
+            let output = run_native_with_rc_trace(&executable);
+
+            // Assert
+            assert!(
+                output.status.success(),
+                "String global Drop(Global) fixture failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                trace.alloc, 1,
+                "the owned string written into the global is the only allocation (optimize={optimize})"
+            );
+            assert_eq!(
+                trace.free, 1,
+                "Drop(Global) releases the slot's reference exactly once (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "the dropped global must not stay live after the program ends (optimize={optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_global_scalar_drop_is_no_op() {
+        // Arrange：合成 IR——Int 与 Bool 全局槽各一条 Drop(Global)：标量没有对象头，
+        // Drop 不改写槽位；Drop 之后读到的仍是 init 写入的原值。
+        let module = scalar_global_drop_module();
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "scalar_global_drop", optimize);
+            let output = run_native(&executable);
+
+            // Assert
+            assert!(
+                output.status.success(),
+                "scalar global Drop(Global) must be a no-op (O{}): {}",
                 u8::from(optimize),
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -3481,6 +3968,30 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_curry_env_without_string_fields_is_not_released_extra() {
+        // Arrange：同一程序里既有 Int-only 环境、又有 String 字段环境。前者没有
+        // 字段要 release（环境登记 null 析构），后者的析构恰好释放一个字符串。
+        // 若 Int 环境也走字段释放，或析构被调用两次，trace 通道会以重复释放 /
+        // 释放已释放对象的非零退出码结束。
+        let source = concat!(
+            "use std.assert\n",
+            "add: (a: Int) -> (b: Int) -> Int = { a + b }\n",
+            "prefix: (p: String) -> (n: Int) -> String = { p }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(add(10)(10) == 20, \"Int-only environment\")\n",
+            "    assert.assert(prefix(\"a\" + \"b\")(0) == \"ab\", \"String-field environment\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_balanced(source, "curry_env_without_string_fields");
+
+        // Assert
+        // 断言 alloc == free、live == 0：Int 环境的标量字段不参与计数。
+    }
+
+    #[test]
     fn test_native_curry_env_passed_as_argument_is_not_freed_by_callee() {
         // Arrange：实参借用——callee 的形参绑定（`Load Local <- Arg`）不 retain，
         // callee 内 Load 一次 retain、Drop 一次 release；caller 在调用后 Drop 自己
@@ -3533,6 +4044,40 @@ mod enabled {
             assert_eq!(
                 trace.live, 0,
                 "the environment must not stay live after the program ends (optimize={optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_closure_env_copy_releases_fields_with_last_reference() {
+        // Arrange：合成 IR——字符串字段随环境拷贝转移，源字符串与源闭包先被释放，
+        // 拷贝仍能读到捕获值；最后一个环境引用释放时析构回收字段。
+        let module = closure_string_env_copy_module();
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "closure_string_env_copy", optimize);
+            let output = run_native_with_rc_trace(&executable);
+
+            // Assert
+            assert!(
+                output.status.success(),
+                "closure string env copy fixture failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                trace.alloc, 2,
+                "one owned string + one environment are created (optimize={optimize})"
+            );
+            assert_eq!(
+                trace.free, 2,
+                "the captured field is released with the last environment reference (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "the captured field must not stay live after the program ends (optimize={optimize})"
             );
         }
     }

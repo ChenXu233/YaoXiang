@@ -2850,7 +2850,10 @@ test_native_string_concat_is_freed_exactly_once	tests/integration/native_aot.rs	
 test_native_string_concat_empty_operand_is_a_new_allocation	tests/integration/native_aot.rs	assert_eqx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_concat_phi_merge_compares_by_content	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_concat_through_global_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
-test_native_string_concat_in_closure_env_is_not_freed	tests/integration/native_aot.rs	assert_eqx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_in_closure_env_is_freed_exactly_once	tests/integration/native_aot.rs	assert_eqx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_env_with_two_string_fields_is_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_env_scalar_fields_are_not_released	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_string_field_is_released_with_environment	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_concat_local_slot_is_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_local_slot_in_loop_body_is_released_each_iteration	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_local_slot_released_at_scope_exit_after_all_reads	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
@@ -2865,6 +2868,8 @@ test_native_sar_instruction_uses_arithmetic_shift	tests/integration/native_aot.r
 test_native_shr_instruction_uses_logical_shift	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_void_slot_reads_are_explicit	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_declared_int_global_read_is_materialized	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_global_string_drop_is_released_and_zeroed	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_global_scalar_drop_is_no_op	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_undeclared_global_read_is_rejected	tests/integration/native_aot.rs	assertx2 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_non_capturing_closure_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_local_lambda_binding_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
@@ -2873,8 +2878,10 @@ test_native_same_named_fn_params_match_vm	tests/integration/native_aot.rs	helper
 test_native_float_return_and_closure_same_module_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_matches_vm	tests/integration/native_aot.rs	helperx15	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_is_freed_when_closure_dies	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_without_string_fields_is_not_released_extra	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_passed_as_argument_is_not_freed_by_callee	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_copy_keeps_environment_alive	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_env_copy_releases_fields_with_last_reference	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_closure_phi_edge_retain_is_released_exactly_once	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_curry_env_local_slot_is_released_exactly_once	tests/integration/native_aot.rs	assert_eqx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_rc_trace_is_silent_without_env_var	tests/integration/native_aot.rs	assertx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
