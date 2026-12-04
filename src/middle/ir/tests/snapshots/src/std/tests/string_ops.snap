@@ -367,7 +367,6 @@ module
     Load v5 <- string("trim")
     Call v0 <- string("std.assert.assert") [v1, v5] (def=d1)
     Drop v5
-    Drop %0
     Load v10 <- string("abc")
     Call v8 <- string("std.string.upper") [v10] (def=d2)
     Drop v10
@@ -550,7 +549,6 @@ module
     Load v119 <- string("parse_int ok")
     Call v116 <- string("std.assert.assert") [v117, v119] (def=d1)
     Drop v119
-    Drop %4
     Load v120 <- string("not_a_number")
     Call %5 <- string("std.string.parse_int") [v120] (def=d17)
     Drop v120
@@ -560,7 +558,6 @@ module
     Load v124 <- string("parse_int err on invalid")
     Call v121 <- string("std.assert.assert") [v122, v124] (def=d1)
     Drop v124
-    Drop %5
     Load v125 <- string("xxx")
     Call %6 <- string("std.string.parse_float") [v125] (def=d20)
     Drop v125
@@ -570,7 +567,6 @@ module
     Load v129 <- string("parse_float err on invalid")
     Call v126 <- string("std.assert.assert") [v127, v129] (def=d1)
     Drop v129
-    Drop %6
     Load v134 <- string("A")
     Load v135 <- int(0)
     Call v132 <- string("std.string.char_code") [v134, v135] (def=d21)
@@ -699,7 +695,6 @@ module
     Load v223 <- string("from_char_code ok")
     Call v220 <- string("std.assert.assert") [v221, v223] (def=d1)
     Drop v223
-    Drop %8
     Load v228 <- %8
     Call v226 <- string("std.result.unwrap") [v228] (def=d23)
     Drop v228
@@ -710,7 +705,6 @@ module
     Load v229 <- string("from_char_code roundtrip ASCII")
     Call v224 <- string("std.assert.assert") [v225, v229] (def=d1)
     Drop v229
-    Drop %8
     Load v230 <- int(128512)
     Call %9 <- string("std.string.from_char_code") [v230] (def=d22)
     Load v233 <- %9
@@ -719,7 +713,6 @@ module
     Load v234 <- string("from_char_code astral ok")
     Call v231 <- string("std.assert.assert") [v232, v234] (def=d1)
     Drop v234
-    Drop %9
     Load v240 <- %9
     Call v239 <- string("std.result.unwrap") [v240] (def=d23)
     Drop v240
@@ -731,7 +724,6 @@ module
     Load v242 <- string("astral roundtrip")
     Call v235 <- string("std.assert.assert") [v236, v242] (def=d1)
     Drop v242
-    Drop %9
     Load v247 <- int(1)
     Neg v246 <- v247
     Call v245 <- string("std.string.from_char_code") [v246] (def=d22)

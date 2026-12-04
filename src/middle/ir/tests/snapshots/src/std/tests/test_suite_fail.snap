@@ -33,7 +33,6 @@ module
     Load v4 <- %0
     Call %1 <- string("std.list.pop") [v4] (def=d1)
     Drop v4
-    Drop %0
     Load v7 <- %1
     StringLength v6 <- v7
     Drop v7

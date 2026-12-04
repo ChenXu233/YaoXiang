@@ -59,35 +59,15 @@ const PRE_FIX_EXAMINED: usize = 173;
 
 /// 逐文件走真实生成序列，返回 (产出键数, 未被消费的产出键)。
 ///
-/// 返回 None 的三类情形（合同不适用，非判据失败）：生成前置阶段（lex/parse/
-/// sema/ir_gen）失败；文件无释放义务（产出键集为空——不构成本判据证据）。
+/// 生成序列的唯一实现见 [`super::support::compile_corpus`]（本文件与 IR 侧
+/// 其它语料判据共用）。返回 None 的两类情形（合同不适用，非判据失败）：生成
+/// 前置阶段失败；文件无释放义务（产出键集为空——不构成本判据证据）。
 fn produced_vs_unconsumed(path: &Path) -> Option<(usize, Vec<PlanId>)> {
-    let source = std::fs::read_to_string(path).ok()?;
-    let tokens = tokenize(&source).ok()?;
-    let parsed = parse(&tokens);
-    if parsed.has_errors {
-        return None;
-    }
-    let mut checker = TypeChecker::new(&path.display().to_string());
-    let type_result = checker.check_module(
-        &parsed.module,
-        &TypeLevelNamespace::scan_one(&parsed.module),
-    );
-    if !type_result.diagnostics.is_empty() {
-        return None;
-    }
+    let (type_result, _ir) = super::support::compile_corpus(path)?;
     let produced = type_result.release_plan.drops.len();
     if produced == 0 {
         return None;
     }
-    let mut generator = AstToIrGenerator::new_with_type_result(
-        &type_result,
-        ModuleRegistry::with_std(),
-        None,
-        TypeLevelNamespace::scan_one(&parsed.module),
-    );
-    generator.generate_module_ir(&parsed.module).ok()?;
-    drop(generator);
     // 消费台账与计划同体（生成器持有的是克隆，账是同一个）——直接读计划自己的两侧事实
     let unconsumed = type_result.release_plan.unconsumed();
     Some((produced, unconsumed))

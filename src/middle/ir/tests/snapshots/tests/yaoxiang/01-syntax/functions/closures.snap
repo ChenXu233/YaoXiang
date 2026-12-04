@@ -157,7 +157,6 @@ module
     Call %1 <- string("std.list.map") [v10, v11] (def=d1)
     Drop v10
     Drop v11
-    Drop %0
     Load v16 <- %1
     Load v17 <- int(0)
     LoadIndex v14 <- v16[v17]
@@ -224,7 +223,6 @@ module
     Call %3 <- string("std.list.filter") [v57, v58] (def=d4)
     Drop v57
     Drop v58
-    Drop %2
     Load v63 <- %3
     Load v64 <- int(0)
     LoadIndex v61 <- v63[v64]
@@ -265,7 +263,6 @@ module
     Call %5 <- string("std.list.reduce") [v83, v84, v85] (def=d6)
     Drop v83
     Drop v84
-    Drop %4
     Load v88 <- %5
     Load v89 <- int(15)
     Eq v87 <- v88, v89
@@ -297,7 +294,6 @@ module
     Call %7 <- string("std.list.map") [v101, v104] (def=d1)
     Drop v101
     Drop v104
-    Drop %6
     Load v109 <- %7
     Load v110 <- int(0)
     LoadIndex v107 <- v109[v110]

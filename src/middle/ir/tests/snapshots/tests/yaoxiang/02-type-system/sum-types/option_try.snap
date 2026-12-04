@@ -85,13 +85,12 @@ module
     Drop v3
     Call %2 <- string("bump") [v2] (def=d4)
     Drop v2
-    Drop %0
     Load v4 <- void
     Load v5 <- %2
     VariantTag v6 <- v5 : Option
     Load v7 <- int(0)
     Eq v8 <- v6, v7
-    JmpIfNot v8 -> instr(27)
+    JmpIfNot v8 -> instr(26)
     VariantPayload v9 <- v5 : Option
     Drop v5
     Move %3 <- v9
@@ -102,30 +101,29 @@ module
     Call v10 <- string("std.assert.assert") [v11, v14] (def=d5)
     Drop v14
     Move v4 <- v10
-    Jmp -> instr(38)
+    Jmp -> instr(37)
     VariantTag v15 <- v5 : Option
     Drop v5
     Load v16 <- int(1)
     Eq v17 <- v15, v16
-    JmpIfNot v17 -> instr(38)
+    JmpIfNot v17 -> instr(37)
     Load v19 <- bool(false)
     Load v20 <- string("? must not turn some into none")
     Call v18 <- string("std.assert.assert") [v19, v20] (def=d5)
     Drop v20
     Move v4 <- v18
-    Jmp -> instr(38)
+    Jmp -> instr(37)
     Load v22 <- %1
     Move v21 <- v22
     Drop v22
     Call %4 <- string("bump") [v21] (def=d4)
     Drop v21
-    Drop %1
     Load v23 <- void
     Load v24 <- %4
     VariantTag v25 <- v24 : Option
     Load v26 <- int(0)
     Eq v27 <- v25, v26
-    JmpIfNot v27 -> instr(58)
+    JmpIfNot v27 -> instr(56)
     VariantPayload v28 <- v24 : Option
     Drop v24
     Load v30 <- bool(false)
@@ -133,18 +131,18 @@ module
     Call v29 <- string("std.assert.assert") [v30, v31] (def=d5)
     Drop v31
     Move v23 <- v29
-    Jmp -> instr(69)
+    Jmp -> instr(67)
     VariantTag v32 <- v24 : Option
     Drop v24
     Load v33 <- int(1)
     Eq v34 <- v32, v33
-    JmpIfNot v34 -> instr(69)
+    JmpIfNot v34 -> instr(67)
     Load v36 <- bool(true)
     Load v37 <- string("? propagates none")
     Call v35 <- string("std.assert.assert") [v36, v37] (def=d5)
     Drop v37
     Move v23 <- v35
-    Jmp -> instr(69)
+    Jmp -> instr(67)
     Drop %2
     Drop %1
     Drop %4

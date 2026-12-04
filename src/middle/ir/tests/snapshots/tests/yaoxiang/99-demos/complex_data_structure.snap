@@ -62,8 +62,6 @@ module
     Call %3 <- string("sum_nodes") [v6, v7] (def=d1)
     Drop v6
     Drop v7
-    Drop %0
-    Drop %1
     Load v8 <- %3
     Load v10 <- %2
     LoadField v9 <- v10.0

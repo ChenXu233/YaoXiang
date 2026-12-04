@@ -51,8 +51,6 @@ module
     Call %2 <- string("distance") [v4, v5] (def=d1)
     Drop v4
     Drop v5
-    Drop %0
-    Drop %1
     Load v7 <- bool(true)
     Load v8 <- string("auto borrow distance computed")
     Call v6 <- string("std.assert.assert") [v7, v8] (def=d2)

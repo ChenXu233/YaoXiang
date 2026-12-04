@@ -576,7 +576,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // NLL Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（RFC-039 D20）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }
@@ -769,7 +769,7 @@ impl AstToIrGenerator {
                 &frame.symbols.len().to_string()
             );
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // NLL Release: 在语句边界消费释放计划并插入 Drop 指令
+            // Release: 在语句边界消费释放计划并插入 Drop 指令
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             tlog!(
                 debug,
@@ -1466,7 +1466,7 @@ impl AstToIrGenerator {
             }
             // 其他情况正常生成语句
             self.generate_local_stmt_ir(stmt, instructions, constants)?;
-            // NLL Release: 块内每条语句边界都消费释放计划（RFC-039 D20）——
+            // Release: 块内每条语句边界都消费释放计划（RFC-039 D20）——
             // 嵌套块（if/for/while/块表达式的体）的语句也各有自己的条目，
             // 作用域退出的 Drop 就归属在块的最后一条语句上
             self.emit_release_drops(stmt.plan_id, instructions);

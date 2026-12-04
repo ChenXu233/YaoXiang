@@ -284,7 +284,6 @@ module
     Drop v80
     Call %10 <- string("Window") [v79] (def=d6)
     Drop v79
-    Drop %0
     Load %11 <- %10
     Load v86 <- %11
     LoadField v85 <- v86.0

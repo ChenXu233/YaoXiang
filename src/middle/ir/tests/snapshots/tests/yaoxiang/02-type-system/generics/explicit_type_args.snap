@@ -198,7 +198,6 @@ module
     Load v64 <- string("std.list.* survives monomorphization")
     Call v59 <- string("std.assert.assert") [v60, v64] (def=d2)
     Drop v64
-    Drop %7
     Load v65 <- string("x")
     Call %8 <- string("mk(string)") [v65] (def=_)
     Drop v65

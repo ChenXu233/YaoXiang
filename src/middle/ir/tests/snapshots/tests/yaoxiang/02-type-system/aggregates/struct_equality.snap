@@ -201,7 +201,6 @@ module
     Load v63 <- string("contains finds struct")
     Call v57 <- string("std.assert.assert") [v58, v63] (def=d1)
     Drop v63
-    Drop %7
     Load v67 <- %7
     Load v69 <- float(4621256167635550208)
     Load v70 <- float(4621256167635550208)

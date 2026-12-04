@@ -89,7 +89,6 @@ module
     Load v30 <- string("list to_string non-empty")
     Call v25 <- string("std.assert.assert") [v26, v30] (def=d1)
     Drop v30
-    Drop %0
     Call %1 <- string("std.convert.to_string") [v31] (def=d0)
     Load v36 <- %1
     Call v34 <- string("std.string.len") [v36] (def=d2)

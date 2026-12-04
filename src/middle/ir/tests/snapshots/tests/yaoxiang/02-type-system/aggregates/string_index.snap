@@ -70,7 +70,6 @@ module
     Load v5 <- string("len counts code points, not bytes")
     Call v0 <- string("std.assert.assert") [v1, v5] (def=d1)
     Drop v5
-    Drop %0
     Load v10 <- %0
     Load v11 <- int(0)
     StringGetChar v8 <- v10[v11]
@@ -114,7 +113,6 @@ module
     Load v33 <- string("index_of scalar index")
     Call v27 <- string("std.assert.assert") [v28, v33] (def=d1)
     Drop v33
-    Drop %0
     Load v38 <- %0
     Load v40 <- %0
     Load v41 <- string("é")
@@ -130,7 +128,6 @@ module
     Load v42 <- string("index_of feeds s[i]")
     Call v34 <- string("std.assert.assert") [v35, v42] (def=d1)
     Drop v42
-    Drop %0
     Load v47 <- %0
     Load v48 <- int(1)
     Load v49 <- int(3)
@@ -143,7 +140,6 @@ module
     Load v50 <- string("index_of feeds substring")
     Call v43 <- string("std.assert.assert") [v44, v50] (def=d1)
     Drop v50
-    Drop %0
     Load v55 <- %0
     Load v56 <- int(1)
     Call v53 <- string("std.string.char_code") [v55, v56] (def=d4)

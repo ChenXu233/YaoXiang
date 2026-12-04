@@ -52,11 +52,9 @@ module
     Call v2 <- string("Point.draw") [v3, v4] (def=d1)
     Drop v3
     Drop v4
-    Drop %0
     Load v5 <- %0
     Call %1 <- string("Point.serialize") [v5] (def=d2)
     Drop v5
-    Drop %0
     Load v8 <- %1
     Load v9 <- string("point")
     Eq v7 <- v8, v9
@@ -68,7 +66,6 @@ module
     Load v11 <- %0
     Call %2 <- string("Point.get_x") [v11] (def=d4)
     Drop v11
-    Drop %0
     Load v14 <- %2
     Load v15 <- float(4607182418800017408)
     Eq v13 <- v14, v15

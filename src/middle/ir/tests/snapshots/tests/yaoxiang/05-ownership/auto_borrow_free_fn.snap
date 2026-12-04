@@ -71,11 +71,9 @@ module
     Load v2 <- %0
     Call %1 <- string("manhattan") [v2] (def=d1)
     Drop v2
-    Drop %0
     Load v3 <- %0
     Call %2 <- string("manhattan") [v3] (def=d1)
     Drop v3
-    Drop %0
     Load v6 <- %1
     Load v7 <- int(7)
     Eq v5 <- v6, v7
@@ -109,19 +107,17 @@ module
     Load v26 <- %3
     Call %4 <- string("std.list.len") [v26] (def=d3)
     Drop v26
-    Drop %3
     Load v27 <- %3
     Call %5 <- string("std.list.len") [v27] (def=d3)
     Drop v27
-    Drop %3
     Load v31 <- %4
     Load v32 <- int(3)
     Eq v30 <- v31, v32
-    JmpIfNot v30 -> instr(57)
+    JmpIfNot v30 -> instr(53)
     Load v33 <- %5
     Load v34 <- int(3)
     Eq v29 <- v33, v34
-    Jmp -> instr(58)
+    Jmp -> instr(54)
     Load v29 <- bool(false)
     Load v35 <- string("std read fn reuses xs")
     Call v28 <- string("std.assert.assert") [v29, v35] (def=d2)

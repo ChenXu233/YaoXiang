@@ -177,13 +177,14 @@ module
     Call _ <- string("std.range.abort_invalid_step") [v20] (def=d1)
     Drop v20
     Call v25 <- string("std.range.has_next") [v21] (def=d4)
-    JmpIfNot v25 -> instr(53)
+    JmpIfNot v25 -> instr(54)
     Call v26 <- string("std.range.next") [v21] (def=d5)
     Store %2 <- v26
     Drop v26
     Load v27 <- %1
     Load v28 <- int(1)
     Add %1 <- v27, v28
+    Drop %2
     Jmp -> instr(44)
     Load v31 <- %1
     Load v32 <- int(9)
@@ -200,20 +201,21 @@ module
     VariantTag v39 <- v38 : Result
     Load v40 <- int(0)
     Eq v41 <- v39, v40
-    JmpIfNot v41 -> instr(71)
+    JmpIfNot v41 -> instr(72)
     VariantPayload v38 <- v38 : Result
-    Jmp -> instr(73)
+    Jmp -> instr(74)
     Call _ <- string("std.range.abort_invalid_step") [v34] (def=d1)
     Drop v34
     Call v42 <- string("std.range.has_next") [v38] (def=d4)
-    JmpIfNot v42 -> instr(82)
+    JmpIfNot v42 -> instr(84)
     Call v43 <- string("std.range.next") [v38] (def=d5)
     Store %4 <- v43
     Drop v43
     Load v44 <- %3
     Load v45 <- int(1)
     Add %3 <- v44, v45
-    Jmp -> instr(73)
+    Drop %4
+    Jmp -> instr(74)
     Load v48 <- %3
     Load v49 <- int(5)
     Eq v47 <- v48, v49
@@ -229,9 +231,9 @@ module
     VariantTag v58 <- v52 : Result
     Load v59 <- int(0)
     Eq v60 <- v58, v59
-    JmpIfNot v60 -> instr(100)
+    JmpIfNot v60 -> instr(102)
     VariantPayload v52 <- v52 : Result
-    Jmp -> instr(102)
+    Jmp -> instr(104)
     Call _ <- string("std.range.abort_invalid_step") [v54] (def=d1)
     Drop v54
     Load v61 <- string("4 is aligned")
@@ -246,9 +248,9 @@ module
     VariantTag v70 <- v64 : Result
     Load v71 <- int(0)
     Eq v72 <- v70, v71
-    JmpIfNot v72 -> instr(117)
+    JmpIfNot v72 -> instr(119)
     VariantPayload v64 <- v64 : Result
-    Jmp -> instr(119)
+    Jmp -> instr(121)
     Call _ <- string("std.range.abort_invalid_step") [v66] (def=d1)
     Drop v66
     Not v63 <- v64
@@ -265,20 +267,21 @@ module
     VariantTag v80 <- v79 : Result
     Load v81 <- int(0)
     Eq v82 <- v80, v81
-    JmpIfNot v82 -> instr(136)
+    JmpIfNot v82 -> instr(138)
     VariantPayload v79 <- v79 : Result
-    Jmp -> instr(138)
+    Jmp -> instr(140)
     Call _ <- string("std.range.abort_invalid_step") [v74] (def=d1)
     Drop v74
     Call v83 <- string("std.range.has_next") [v79] (def=d4)
-    JmpIfNot v83 -> instr(147)
+    JmpIfNot v83 -> instr(150)
     Call v84 <- string("std.range.next") [v79] (def=d5)
     Store %6 <- v84
     Drop v84
     Load v85 <- %5
     Load v86 <- int(1)
     Add %5 <- v85, v86
-    Jmp -> instr(138)
+    Drop %6
+    Jmp -> instr(140)
     Load v89 <- %5
     Load v90 <- int(5)
     Eq v88 <- v89, v90
@@ -295,20 +298,21 @@ module
     VariantTag v97 <- v96 : Result
     Load v98 <- int(0)
     Eq v99 <- v97, v98
-    JmpIfNot v99 -> instr(166)
+    JmpIfNot v99 -> instr(169)
     VariantPayload v96 <- v96 : Result
-    Jmp -> instr(168)
+    Jmp -> instr(171)
     Call _ <- string("std.range.abort_invalid_step") [v92] (def=d1)
     Drop v92
     Call v100 <- string("std.range.has_next") [v96] (def=d4)
-    JmpIfNot v100 -> instr(177)
+    JmpIfNot v100 -> instr(181)
     Call v101 <- string("std.range.next") [v96] (def=d5)
     Store %9 <- v101
     Drop v101
     Load v102 <- %8
     Load v103 <- int(1)
     Add %8 <- v102, v103
-    Jmp -> instr(168)
+    Drop %9
+    Jmp -> instr(171)
     Load v106 <- %8
     Load v107 <- int(3)
     Eq v105 <- v106, v107
@@ -324,9 +328,9 @@ module
     VariantTag v116 <- v110 : Result
     Load v117 <- int(0)
     Eq v118 <- v116, v117
-    JmpIfNot v118 -> instr(195)
+    JmpIfNot v118 -> instr(199)
     VariantPayload v110 <- v110 : Result
-    Jmp -> instr(197)
+    Jmp -> instr(201)
     Call _ <- string("std.range.abort_invalid_step") [v112] (def=d1)
     Drop v112
     Load v119 <- string("6 in stepped range with var step")
