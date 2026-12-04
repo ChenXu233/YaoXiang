@@ -639,8 +639,6 @@ test_decide_true_mismatch_stays_mismatch	src/frontend/core/sema/inference/tests/
 test_decide_unproven_reports_e4023_with_proposition	src/frontend/core/sema/inference/tests/judgement.rs	assert_eqx1 matchesx1 assertx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_decide_budget_exhaustion_reports_e4023	src/frontend/core/sema/inference/tests/judgement.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_decide_open_side_skips_defeq	src/frontend/core/sema/inference/tests/judgement.rs	matchesx2 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_pattern_infer_wildcard	src/frontend/core/sema/inference/tests/patterns.rs	matchesx1 assertx1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_pattern_infer_int_literal	src/frontend/core/sema/inference/tests/patterns.rs	assert_eqx1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_scope_manager_creation	src/frontend/core/sema/inference/tests/scope.rs	（无断言）	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_scope_manager_add_var	src/frontend/core/sema/inference/tests/scope.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_scope_manager_get_var	src/frontend/core/sema/inference/tests/scope.rs	assert_eqx1 assertx1 is_somex1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

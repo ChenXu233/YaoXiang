@@ -261,7 +261,7 @@ src/
 | **表达式形式** | — | `ast.rs` 加 `Expr` 变体 + `nud.rs`/`led.rs` | `inference/expressions.rs` 加 infer 方法 | `lower/exprs/` 加模块 | `opcode.rs` 或复用 | — |
 | **语句形式** | — | `ast.rs` 加 `StmtKind` 变体 + `statements/` | `inference/statements.rs` | `lower/` | 同上 | — |
 | **类型构造** | — | `ast.rs` 的 `Type`（见 03） | `types/mono.rs` + `solver.rs` | `FunctionCode.params` 类型 | 序列化 | RFC-011 |
-| **模式形式** | — | `pratt/` 的 `parse_pattern` + `expr_to_pattern` | `inference/patterns.rs` | `lower/` 的 `compile_pattern` | `opcode.rs` | RFC-010b |
+| **模式形式** | — | `pratt/` 的 `parse_pattern` + `expr_to_pattern` | `inference/expressions/match.rs`（`check_pattern` 族；独立推断器已随 #596 删除） | `lower/` 的 `compile_pattern` | `opcode.rs` | RFC-010b |
 | **诊断码** | — | — | — | — | — | `codes/eNxxx.rs` + `locales/zh.json` + **RFC-013 码表**（`build.rs` 门禁会自动校验） |
 | **警告（W 前缀）** | — | — | — | — | — | 同上；注意不计入错误数 |
 

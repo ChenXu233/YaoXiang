@@ -8,7 +8,6 @@
 //! 子模块测试：
 //! - expressions: 表达式推断
 //! - statements: 语句检查
-//! - patterns: 模式匹配
 //! - bounds: 类型边界
 //! - scope: 作用域
 
@@ -17,6 +16,5 @@ mod bounds;
 mod bounds_duck;
 mod expressions;
 mod judgement;
-mod patterns;
 mod scope;
 mod statements;

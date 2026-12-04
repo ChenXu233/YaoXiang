@@ -175,7 +175,7 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 | E5 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行死代码（见 B6）。**随 05-frontend-paradigm.md 一起删** |
 | E6 | `docs/src/.vitepress/config.js:259-268` | "工具设计"侧边栏显式列出 `check/diagnostic-system`、`check/cross-file-analysis`、`check/incremental-checking`。**若执行 C1-C3 的文档删除，此处必须同步清理**，否则文档站出现 404 链接。**已清理（caebf3f）**：实际行为 `:413-414`，侧边栏现仅余 `check 命令` 与 `诊断系统` |
 | E7 | 双 `ConstValue`：`src/frontend/core/types/const_data.rs:14-30` × `src/middle/core/ir.rs:738-755` | 5 个变体同名（`Int` / `Bool` / `Float` / `LibraryRef` / `ExternRef`），但 **`Float` 位宽不一致（f32 × f64）**；无 `From` / `TryFrom`，转换手写散落调用点（`const_eval.rs` / `ir_gen.rs`）。`const_data.rs:44` `kind()` 对 `LibraryRef` / `ExternRef` 是活 `todo!()`。**处置：合并为一份 + 显式转换 + `todo!()` 改降级输出，归 P10（E 类局部清理项）**。2026-10-06 P0 门禁登记（判据 A，J=0.56） |
-| E8 | `Literal` 下游映射同义重复（禁令三 A） | `Literal → MonoType` 同款臂 ≥3 处（`inference/expressions.rs`、`checker.rs`、`inference/patterns.rs` 的 `Literal::Int(_) => MonoType::Int(64)` 等）；`Literal → ir::ConstValue`（`ir_gen.rs` 19 处手写）与 `Literal → const_data::ConstValue`（`const_eval.rs` 4 处手写），无共享转换点。**处置：typecheck 侧 3 处提到共享层，归 P6；`ir_gen` / `const_eval` 侧随 E7 的 `ConstValue` 合并于 P10 一并收口**。2026-10-06 P0 门禁登记 |
+| E8 | `Literal` 下游映射同义重复（禁令三 A） | `Literal → MonoType` 同款臂 ≥3 处（`inference/expressions.rs`、`checker.rs`、以及已删除的 `inference/patterns.rs`——第三处随 #596 删除孤儿模块消失）；`Literal → ir::ConstValue`（`ir_gen.rs` 19 处手写）与 `Literal → const_data::ConstValue`（`const_eval.rs` 4 处手写），无共享转换点。**处置：typecheck 侧 3 处提到共享层，归 P6；`ir_gen` / `const_eval` 侧随 E7 的 `ConstValue` 合并于 P10 一并收口**。2026-10-06 P0 门禁登记 |
 
 ### 数据丢失：两处，不是三处
 
