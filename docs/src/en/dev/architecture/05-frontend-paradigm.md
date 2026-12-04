@@ -1,7 +1,7 @@
 # Frontend Paradigm: Lexing and Parsing
 
 > **Companion design document**. This article is a companion to
-> [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md). The
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). The
 > four-layer model, acceptance-criteria tiers, and implementation-phase ordering are covered in the
 > main RFC-039 text; see the [index for this directory](index.md) for the positioning of each
 > companion document.
@@ -951,7 +951,7 @@ Precedence Table.”
 
 > **All open questions originally listed in this section have been resolved.** The item-by-item
 > decisions are recorded in
-> [RFC-039 Decision Registry](../../rfc/accepted/039-compiler-architecture.md) (D1–D50). **This
+> [RFC-039 Decision Registry](../../rfc/accepted/039-compiler-architecture.md) (D1–D64). **This
 > article leaves no pending items.**
 
 ## Verification Record
@@ -1044,7 +1044,7 @@ The main text marks each of the following as “unverified”:
 
 ### Main RFC Text and Related Proposals
 
-- [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md) —
+- [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md) —
   Governing framework; four-layer model, terminology, functional routing tables A/B/C
 - [RFC-013 Error-Code Specification](../../rfc/accepted/013-error-code-specification.md) —
   Build-time gate for error codes; the enforcement model borrowed by this article

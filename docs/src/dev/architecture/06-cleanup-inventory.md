@@ -1,6 +1,6 @@
 # 死代码与空头设计清理
 
-> **附属设计文档**。本文是 [RFC-039 编译器架构重构](../../rfc/accepted/039-compiler-architecture.md) 的附属文档。四层模型、验收判据分级与执行阶段顺序见 RFC-039 正文;各附属文档的定位见 [本目录索引](index.md)。
+> **附属设计文档**。本文是 [RFC-039 编译器架构](../../rfc/accepted/039-compiler-architecture.md) 的附属文档。四层模型、验收判据分级与执行阶段顺序见 RFC-039 正文;各附属文档的定位见 [本目录索引](index.md)。
 
 ## 定位与范围
 
@@ -193,8 +193,8 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 
 | # | 对象 | 处置 |
 | --- | --- | --- |
-| F1 | `src/frontend/core/typecheck/checker/semantic_tokens.rs`（**已处置（P5 5.1）**：当时 1547 行、现 1553 行且为真 `mod`） | **不是死代码**，当时是 `checker.rs` 末尾经 `include!` 拼入的（全仓唯一一处 `include!`），该文件**没有被声明为任何模块**（`grep 'mod semantic_tokens'` 全仓零命中），第一行直接是 `impl TypeChecker {`，无自己的 `use` 头，`checker/` 目录下只有它一个文件。后果：没有模块身份、可见性隔离失效、rust-analyzer 跳转与符号搜索失效、工具链把它算作 `checker.rs` 的一部分。当时 `checker` 模块真实体量是 5618+1547 ≈ 7165 行（现 `checker.rs` 4167 行 + `checker/` 三个子模块 1553/1107/470 行）。**改法：改为真 `mod`**（已由 [09](09-execution-wbs.md) §P5 5.1 于 2026-10-26 完成，`check-boundary` 的 B1 库存清零），不是删除 |
-| F2 | wasm 属性（同一行内的 `#[cfg(... wasm32 ...)]`，正反都计）：现树 `src/` **29** 个文件出现 `wasm32` 字面量、**22** 个带实际属性、**7** 个仅提及；`orchestrator.rs` **10** 条（4 正 + 6 反） | **不是死代码。** wasm 目标由**独立 shim crate** 承载：`wasm/Cargo.toml:10-11` `crate-type = ["cdylib"]`、`:18` `wasm-bindgen = "0.2"`、`:17` 依赖主 crate；根 `Cargo.toml:3` 的 `exclude = ["wasm", ...]` 正说明它是独立 crate。只看根 `Cargo.toml:31` 的 `crate-type = ["rlib"]` 会误判这些分支为防御性死代码——**该推断不成立**。CI 的 wasm 构建在 `.github/workflows/_build-wasm.yml:30`（`targets: wasm32-unknown-unknown`）+ `:77`（`cd wasm && wasm-pack build --target web`），调用方 `dist-release.yml:271` / `docs-deploy.yml:25` / `nightly.yml:112`。**这些分支是承重的**：它们决定 `wasm/src/lib.rs`（现 **152** 行）在 wasm 目标下能调用主 crate 的哪些 API（`src/lib.rs:151` / `:170` / `:187` 把 `run_file` / `run_project` / `build_bytecode` 整体门控掉）。**清理范围已判定**：4 条 wasm 臂在 playground 场景运行期不可达、但编译期承重（调用点未门控）；6 条 `not(wasm32)` 臂在 native 三条阶段表承重 ⇒ **没有可直接删除的低风险项**——逐条判定与证据见下节「F2 判定」（决议 D35：删不可达者、保留可达者，归 P10） |
+| F1 | `src/frontend/core/typecheck/checker/semantic_tokens.rs`（**已是真 `mod`**：1553 行） | **不是死代码**，当时是 `checker.rs` 末尾经 `include!` 拼入的（全仓唯一一处 `include!`），该文件**没有被声明为任何模块**（`grep 'mod semantic_tokens'` 全仓零命中），第一行直接是 `impl TypeChecker {`，无自己的 `use` 头，`checker/` 目录下只有它一个文件。后果：没有模块身份、可见性隔离失效、rust-analyzer 跳转与符号搜索失效、工具链把它算作 `checker.rs` 的一部分。当时 `checker` 模块真实体量是 5618+1547 ≈ 7165 行（现 `checker.rs` 4167 行 + `checker/` 三个子模块 1553/1107/470 行）。**改法：改为真 `mod`**（`check-boundary` 的 B1 库存清零），不是删除 |
+| F2 | wasm 属性（同一行内的 `#[cfg(... wasm32 ...)]`，正反都计）：现树 `src/` **29** 个文件出现 `wasm32` 字面量、**22** 个带实际属性、**7** 个仅提及；`orchestrator.rs` **10** 条（4 正 + 6 反） | **不是死代码。** wasm 目标由**独立 shim crate** 承载：`wasm/Cargo.toml:10-11` `crate-type = ["cdylib"]`、`:18` `wasm-bindgen = "0.2"`、`:17` 依赖主 crate；根 `Cargo.toml:3` 的 `exclude = ["wasm", ...]` 正说明它是独立 crate。只看根 `Cargo.toml:31` 的 `crate-type = ["rlib"]` 会误判这些分支为防御性死代码——**该推断不成立**。CI 的 wasm 构建在 `.github/workflows/_build-wasm.yml:30`（`targets: wasm32-unknown-unknown`）+ `:77`（`cd wasm && wasm-pack build --target web`），调用方 `dist-release.yml:271` / `docs-deploy.yml:25` / `nightly.yml:112`。**这些分支是承重的**：它们决定 `wasm/src/lib.rs`（现 **152** 行）在 wasm 目标下能调用主 crate 的哪些 API（`src/lib.rs:151` / `:170` / `:187` 把 `run_file` / `run_project` / `build_bytecode` 整体门控掉）。**清理范围已判定**：4 条 wasm 臂在 playground 场景运行期不可达、但编译期承重（调用点未门控）；6 条 `not(wasm32)` 臂在 native 三条阶段表承重 ⇒ **没有可直接删除的低风险项**——逐条判定与证据见下节「F2 判定」（决议 D35：删不可达者、保留可达者） |
 | F3 | `docs/src/rfc/TRACKING.md` 的列结构 | **已落地（444a9771a）**：`TRACKING.md` 增「实现状态」列，由 `check_tracking.py` 从 frontmatter 的 `impl_status` 生成（词表 5 值，缺省 `--`，未知值原样显示并 WARNING）。原证据： 只有「状态」列（文档状态），**没有「实现状态」列**——它**无法表达**"RFC 标记为完成但代码没有"这个错误。全仓只有 5/52 份 RFC 有 `impl_status` 字段（`027` in-progress、`017`/`014`/`014b` complete、`review/027a` partial）。**26 份 accepted RFC 完全不记录实现状态**，包括 009、009a、013、018、038 |
 | F4 | `src/frontend/core/typecheck/layers/README.md` | **已处置（4.4.1）**：README 现描述的是 `checker.rs::check_module_impl` 的实际调用序（精化走查 `predicate` → `termination` → `ownership` → 类型约束求解），括号内行号按现树取、定位以函数名/驱动点为锚；不再声明「下层失败上层不跑」（实际无 short-circuit）；`equivalence` 按其真实身份描述为「共享类型比较工具 + 仅测试使用的证明入口」。本行只作已处置登记，不再指向旧行范围 |
 | F5 | `docs/src/rfc/index.md` | `:79` 把 RFC-026a 放在"已接受RFC"表格里但状态列写"审核中RFC"；`:48-49` 的"审核中RFC"小节只列 032 和 027a，漏 026a。与 `TRACKING.md` 的 3 条 review 不一致 |
@@ -301,7 +301,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 
 ## G. 门禁与判据发现登记（2026-10-06 起随各阶段施工续登）
 
-`scripts/ci/check-concepts.py`（[09](09-execution-wbs.md) §P0 0.2.1，禁令一 A/B/C/D）于 2026-10-06 首跑。按"门禁只报疑似、由人裁决"的分工（[08](08-maintenance-mechanism.md) §已知局限），本节登记裁决结果与处置归属。未展开的命中（判据 A 违规层 25 对、判据 B 全部疑似项）随对应阶段施工时逐对复核。
+`scripts/ci/check-concepts.py`（禁令一 A/B/C/D）于 2026-10-06 首跑。按"门禁只报疑似、由人裁决"的分工（[08](08-maintenance-mechanism.md) §已知局限），本节登记裁决结果与处置归属。未展开的命中（判据 A 违规层 25 对、判据 B 全部疑似项）随对应阶段施工时逐对复核。
 
 | # | 对象 | 裁决 | 处置归属 |
 | --- | --- | --- | --- |
@@ -362,7 +362,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | **产不出值的 opcode / 指令** | **补构造点或删 opcode** | B8（`TailCall`）、B9（`Switch`，opcode 往返测试已以 `WHITELIST=["SWITCH"]` 显式登记）。B10 已按 D33 修复完成（2026-11-14：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息），移出本待办。剩余项三选一，不能维持现状；D32/D33/D34 已裁决，随 `.42` 升版一并处理 |
 | **数据丢失缺陷** | ~~独立 issue~~ **P7 批 e（D52）** | E 节两处真丢失 + 一处误报（`exception_handlers` 为死字段，**已删除（6753bbe，P10 S6.1）**） |
 | **无模块身份但有效** | **改造不删除** | F1（`semantic_tokens.rs`）改 `include!` → 真 `mod`（见 `02`） |
-| **需要决策的** | **列为开放问题** | F2 的 wasm32 清理登记为 [09](09-execution-wbs.md) §P10 **S7**（wasm32 门控 project-mode 子树，2026-10-18 用户裁决 B），2026-11-30 量测结案为**不实施**（收益上限 0.42%，不抵 31 处调用点加 cfg 的代价；三条未核实已补齐，见「F2 判定」§六）；层序修正会暴露新诊断 |
+| **需要决策的** | **列为开放问题** | F2 的 wasm32 清理经 2026-11-30 量测结案为**不实施**（收益上限 0.42%，不抵 31 处调用点加 cfg 的代价；三条未核实已补齐，见「F2 判定」§六）；层序修正会暴露新诊断 |
 
 ### 未采纳的方向
 
@@ -382,7 +382,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | S4 | RFC 状态修正（C4/C5/F3——`TRACKING.md` 加「实现状态」列） | `python scripts/rfc/check_tracking.py` 通过（`TRACKING.md` 会自动重新生成，**不手改**） |
 | S5 | `pub` 项降可见性（B2/B4） | 编译器能指出真正的死代码 |
 | S6 | opcode 产不出值项决策落地（B8/B9/F8 待做，按 D32/D33/D34 执行；**B10 已完成**） | 删 `Switch` / `TailCall` 死路径；F8 门禁落地；B10 已完成（2026-11-14，WBS 3.20.29：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息） |
-| S7 | `include!` 改造（F1，施工步骤归 [09](09-execution-wbs.md) §P5 5.1）+ 层序修正（F4，归 P4 的 4.4.1） | 见 `02-stage-contract.md` |
+| S7 | `include!` 改造（F1）+ 层序修正（F4） | 见 `02-stage-contract.md` |
 
 **S1 必须最先做，且必须预留缺陷修复时间。** 它的价值不是"清理"，而是**让 CI 重新获得 1005 行 / 78 个从未运行过的测试**——在此之前，任何关于测试覆盖率的判断都建立在虚假数字上。
 
@@ -395,7 +395,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 - **`pub` 项在 Rust 中不触发 `dead_code` 警告**，因此零调用的 `pub` 类型（B2、B4）不会被编译器自动发现，只能靠搜索。
 - **删除 RFC-023 的半截残留**（B1）能兑现"闭包已从语言中删除"这个决策；**修正状态失真**（C4/C5/F3）能让 `TRACKING.md` 恢复参考价值。
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D50）。**本文不留任何待定项。**
+> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 参见
 

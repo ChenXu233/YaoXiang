@@ -152,19 +152,13 @@ One commit = one understandable reason + one independently revertible unit.
   multiple gate sources must be committed together with their corresponding code. **Exception**: The
   error-code reference page is a build-time artifact and is not committed (see [HOWTO](HOWTO.md)
   “Pre-commit Validation”); commits that change diagnostic codes do not include the generated page.
-- **Wrap-up documentation is committed last**: WBS check-offs, records, and registration pointers
+- **Wrap-up documentation is committed last**: Task status, records, and registration pointers
   should be bundled into the final commit of that push; do not create a separate commit for a single
-  check-off or registration entry.
-- **The WBS records plans only**: A wrap-up row should contain only the “task ID + status + short
-  hash of the pushed implementation commit” (see the
-  [registration convention in 09](architecture/09-execution-wbs.md)); fixes and acceptance criteria
-  belong in the commit message, while cross-batch decisions belong in the RFC decision record and
-  issue.
-- **Implementation commits must carry all required information**: For commits implementing RFC-039
-  (implementation/fix/contract/wrap-up), the body must clearly state what changed, why, the
-  acceptance criteria, and the measured gate metrics, and the subject or body must include the WBS
-  task ID (such as `（7b.4）`)—the WBS retains only one ID, and the entire batch can be traced with
-  `git log --grep '<任务 id>'`.
+  registration entry.
+- **Commits must carry all required information**: The body must clearly state what changed, why,
+  the acceptance criteria, and the measured gate metrics. Construction task IDs in historical
+  commits and code comments (such as `（7b.4）`) are trace keys; locate them with
+  `git log --grep '<task id>'`. The plan table itself is not part of the repository documentation.
 - **Obtain commit hashes after pushing**: `pull --rebase` rewrites local hashes, so commits
   referenced in documentation must come from the remote after being pushed. Therefore, the wrap-up
   row is written only after the implementation commit has been pushed; the wrap-up commit itself

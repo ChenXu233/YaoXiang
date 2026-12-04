@@ -1,7 +1,7 @@
 # Compilation-Stage Contract and Obligation Ledger
 
 > **Companion design document**. This document accompanies
-> [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md). See
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). See
 > the main text of RFC-039 for the four-layer model, acceptance-criteria grading, and
 > execution-stage order; see [the index for this directory](index.md) for the role of each companion
 > document.
@@ -45,15 +45,13 @@ diagnostic is produced.
 - Convergence of the three parallel type representations → `03-type-unification.md`; SSA conversion
   → `04-ssa.md`; frontend paradigm → `05-frontend-paradigm.md`
 - Dead-code and wasm branch-reachability cleanup → `06-cleanup-inventory.md`
-- The global execution order for P1–P10 and the G1–G10 acceptance gates → the main text of RFC-039
+- The four-layer model and decision registry → the main text of RFC-039
 
 ### Division of Responsibility with RFC-039
 
-RFC-039 explains **why** the refactoring is needed and **in what order** it should be performed.
-This document defines L1's **concrete shape**, a **file-by-file change list**, and the
-**implementation stages within this document** (corresponding to P3 “Fix Correctness Gaps” and P4
-“Stage Contracts and Unified Driver” in RFC-039's global sequence). If this document conflicts with
-RFC-039, RFC-039 takes precedence.
+RFC-039 defines the four-layer architecture and the decisions. This document defines L1's stage
+contract and a file-by-file change list. If this document conflicts with RFC-039, RFC-039 takes
+precedence.
 
 The equivalence criteria are implemented under category **C2 (orchestration changes)** from the
 [equivalence-criteria document](07-equivalence-oracle.md): the diagnostic sets of all entry points
@@ -563,8 +561,7 @@ Therefore:
 That is: **the existence of `wasm/` changes “proof_execution has only one consumer” into “it has
 three,” but all three are on the single-file side.** When the unified Driver was implemented, this
 path was already covered by `ProgramKind::WasmPlayground` (`src/driver/program.rs:31`, sharing the
-same single-file stage table as `SingleFile`, `:135`); the implementation record appears in row
-**4.2.8** of `09-execution-wbs.md` (`wasm` now uses `ProgramKind::WasmPlayground`, `:274`).
+same single-file stage table as `SingleFile`, `:135`).
 
 (Cleanup scope—which of the 10 wasm attributes in `orchestrator.rs` (4 positive + 6 negative) are
 unreachable in playground scenarios—is assigned to the “F2 determination” subsection of
@@ -998,7 +995,7 @@ only records conclusions and does not change code)
 | t3 F1 / t4 R2 | Red-list evidence is a plain-text pointer and becomes silently stale if the replacement consumer is removed                                                                                      | **Landed:** gate F1 anchor validation (file locatable + registered line + symbol anchor, `scripts/ci/check-obligations.py:251`); counterexample fixtures in `tests/baselines/obligations-gate/stale-anchor/`                                                                       |
 | t3 F2 / t4 R3 | Gate criterion 1 lacks reverse containment; a newly added field silently passes when registration is forgotten                                                                                   | **Landed:** F2 explicitly outputs the difference (`:577`) + F4 definition-line reconciliation (`:455`) + F5 scope reconciliation; counterexample fixture `unregistered-field/`                                                                                                     |
 | t4 R4         | The W-only versus E-level convention is unregistered                                                                                                                                             | **Landed:** sections III and VII of this document + RFC-013 “Emission channel” + W1090 help text and `error_output` samples in all six `locales/*.json` files                                                                                                                      |
-| t7 F5         | Dead-code analysis miscounts references to overloaded methods (a legal overload is falsely reported as `W1005`)                                                                                  | **Converted to issue `#450`**, assigned to WBS **4.9 Correct Implementation of the Reference Pool** (registered in row 4.9 of `docs/src/dev/architecture/09-execution-wbs.md`); outside this secondary task                                                                        |
+| t7 F5         | Dead-code analysis miscounts references to overloaded methods (a legal overload is falsely reported as `W1005`)                                                                                  | **Converted to issue `#450`** (Correct Implementation of the Reference Pool); outside this document's scope                                                                        |
 | t11 F7        | Under the gate's `--root` mode, F1 does not cover anchor promises in module-header prose comments                                                                                                | **Known boundary** (see 8.4)                                                                                                                                                                                                                                                       |
 | t11 F8        | Verifier-tool self-record: mutation-driven runs once mistakenly wrote to the main repository (`git restore` immediately removed them, and the affected round's output was invalidated and rerun) | Informational (not a deliverable defect)                                                                                                                                                                                                                                           |
 | t11 F9        | A main-repository intermediate state (unstaged files making this document's table header differ from `INVENTORY`) causes the gate to fail                                                        | Informational / resolved: the frozen commit is self-consistent and passes; “an intermediate state fails when committed directly” is precisely the intended behavior of F2/F4                                                                                                       |
@@ -1064,7 +1061,7 @@ was discarded, and resolution fell back to the last binding in definition order)
 the same program produces a compile-time `error [W1090] ... produced key was not consumed`. The fix
 chosen is **loud failure** rather than “put the resolved name into a call with named arguments”: the
 latter would lose the named argument and merely replace one silent failure with another
-(terminal-state semantics are described in [09](./09-execution-wbs.md) §3.14 / issue #452). In
+(terminal-state semantics are described in issue #452). In
 addition, `Drop` instructions are a no-op in the interpreter
 (`src/backends/interpreter/executor/ops/control.rs`; the wildcard arm only calls `advance()`), so
 migrating release-plan keys does not change runtime behavior—the empty differential over 342 corpus
@@ -1816,19 +1813,18 @@ This design additionally eliminates two classes of cracks:
 
 > **All open questions originally listed in this section have been decided.** See the
 > [RFC-039 decision registry](../../rfc/accepted/039-compiler-architecture.md) for the individual
-> decisions (D1–D50). **This document retains no unresolved items.**
+> decisions (D1–D64). **This document retains no unresolved items.**
 
 ## See Also
 
-- [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md) —
-  Four-layer model, routing tables A/B/C, G1–G10 acceptance gates, P1–P10 execution order
+- [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md) —
+  Four-layer model, stage contract, criteria tiers, and decision registry D1–D64
 - [01-routing.md](01-routing.md) — Stage tables and dependency-direction rules,
   `scripts/ci/check-module-boundary.py`
 - [03-type-unification.md](03-type-unification.md) — Convergence of the three parallel type
   representations (this document introduces no fourth)
 - [06-cleanup-inventory.md](06-cleanup-inventory.md) — wasm branch-reachability cleanup;
-  `checker/semantic_tokens.rs`'s `include!` refactoring (construction steps assigned to
-  [09](09-execution-wbs.md) §P5 5.1)
+  `checker/semantic_tokens.rs`'s `include!` refactoring
 - [07-equivalence-oracle.md](07-equivalence-oracle.md) — C1–C6 grading, three criterion layers, the
   `test_multifile_proof_obligation_not_dropped` vulnerability criterion
 - [RFC-027 Compile-Time Evaluation and Types](../../rfc/accepted/027-compile-time-evaluation-types.md)

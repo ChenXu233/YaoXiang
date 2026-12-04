@@ -1,7 +1,7 @@
-//! 解释器深度守卫可达性测试 — WBS 3.9.1（09-execution-wbs.md）
+//! 解释器深度守卫可达性测试
 //!
 //! 规范锚点：
-//! - `docs/src/dev/architecture/09-execution-wbs.md` §3.9.1：解释器调用深度守卫必须可达
+//! - 判据：解释器调用深度守卫必须可达
 //!   ——深度超限必然产生 E6004（含真实 limit），而非耗尽进程原生栈崩溃；
 //!   良构程序的对外行为不变。
 //! - E6004 定义：`src/util/diagnostic/codes/e6xxx.rs`（`stack_overflow(limit)`），

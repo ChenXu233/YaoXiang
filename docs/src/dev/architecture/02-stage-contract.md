@@ -1,6 +1,6 @@
 # 编译阶段契约与义务账本
 
-> **附属设计文档**。本文是 [RFC-039 编译器架构重构](../../rfc/accepted/039-compiler-architecture.md) 的附属文档。四层模型、验收判据分级与执行阶段顺序见 RFC-039 正文;各附属文档的定位见 [本目录索引](index.md)。
+> **附属设计文档**。本文是 [RFC-039 编译器架构](../../rfc/accepted/039-compiler-architecture.md) 的附属文档。四层模型、验收判据分级与执行阶段顺序见 RFC-039 正文;各附属文档的定位见 [本目录索引](index.md)。
 
 ## 定位与范围
 
@@ -26,11 +26,11 @@
 - 等价性判据（C1-C6 分级、三层判据）→ `07-equivalence-oracle.md`
 - 三套平行类型表示的收敛 → `03-type-unification.md`；SSA 化 → `04-ssa.md`；前端范式 → `05-frontend-paradigm.md`
 - 死代码与 wasm 分支可达性清理 → `06-cleanup-inventory.md`
-- P1-P10 的全局执行顺序与 G1-G10 验收门禁 → RFC-039 正文
+- 四层模型与决议登记 → RFC-039 正文
 
 ### 与 RFC-039 的分工
 
-RFC-039 给出**为什么**重构与**按什么顺序**做；本文给出 L1 的**具体形态**、**逐文件改动清单**与**本文内部的实施阶段**（对应 RFC-039 全局序列的 P3「修正确性漏洞」与 P4「阶段契约与统一 Driver」）。凡本文与 RFC-039 冲突处，以 RFC-039 为准。
+RFC-039 给出四层架构与决议；本文给出 L1 的阶段契约形态与逐文件改动清单。凡本文与 RFC-039 冲突处，以 RFC-039 为准。
 
 等价性判据按 [等价性判据文档](07-equivalence-oracle.md) 的 **C2（编排变更）**类别执行：各入口的诊断集相同 + 语料行为相同。
 
@@ -380,9 +380,9 @@ wasm 目标**已建成并在 CI 中构建**，`cdylib` 不在主 crate 而在独
 | `check`（`check_project`） | **否** |
 | LSP 项目内（`analyze_source_in_project`） | **否** |
 
-即：**`wasm/` 的存在使得"proof_execution 只有一个消费者"变成了"有三个"**，但这三个全在单文件路径一侧。统一 Driver 时这条路径已由 `ProgramKind::WasmPlayground` 覆盖（`src/driver/program.rs:31`，与 `SingleFile` 共用同一条单文件阶段表，`:135`）；落地记录见 `09-execution-wbs.md` 的 **4.2.8** 行（`wasm` 改走 `ProgramKind::WasmPlayground`，`:274`）。
+即：**`wasm/` 的存在使得"proof_execution 只有一个消费者"变成了"有三个"**，但这三个全在单文件路径一侧。这条路径由 `ProgramKind::WasmPlayground` 覆盖（`src/driver/program.rs:31`，与 `SingleFile` 共用同一条单文件阶段表，`:135`）。
 
-（清理范围——`orchestrator.rs` 的 10 条 wasm 属性（4 正 + 6 反）中哪些在 playground 场景下不可达——归 `06-cleanup-inventory.md` 的「F2 判定」小节：4 条 wasm 臂在 playground 运行期不可达但编译期承重、6 条 `not(wasm32)` 臂在 native 三条阶段表承重，无可直接删除的低风险项。RFC-039 开放问题中「建 wasm 目标，还是删这些分支」一条**已经过期**：目标已建成。）
+（清理范围——`orchestrator.rs` 的 10 条 wasm 属性（4 正 + 6 反）中哪些在 playground 场景下不可达——归 `06-cleanup-inventory.md` 的「F2 判定」小节：4 条 wasm 臂在 playground 运行期不可达但编译期承重、6 条 `not(wasm32)` 臂在 native 三条阶段表承重，无可直接删除的低风险项。wasm 目标已建成，这些分支不是开放问题。）
 
 ---
 
@@ -673,7 +673,7 @@ impl Obligations {
 | t3 F1 / t4 R2 | 红名单 evidence 是纯文本指针，替代消费者被摘除时会静默陈旧 | **已落地**：门禁 F1 锚点校验（文件可定位 + 行号在册 + 符号锚，`scripts/ci/check-obligations.py:251`）；反例夹具 `tests/baselines/obligations-gate/stale-anchor/` |
 | t3 F2 / t4 R3 | 门禁判据 1 缺反向 containment，新增字段忘登记时静默 PASS | **已落地**：F2 差值显式输出（`:577`）+ F4 定义行对账（`:455`）+ F5 范围对账；反例夹具 `unregistered-field/` |
 | t4 R4 | W-only 与升 E 的口径未登记 | **已落地**：本节第三 / 七段 + RFC-013「发射通道」+ 六语言 `locales/*.json` 的 W1090 help 与 error_output 样例 |
-| t7 F5 | 死代码分析对重载方法引用计数失真（合法重载仍被误报 `W1005`） | **已转 issue `#450`**，归属 WBS **4.9 引用池正确实现**（登记见 `docs/src/dev/architecture/09-execution-wbs.md` 的 4.9 行）——非本二级任务 |
+| t7 F5 | 死代码分析对重载方法引用计数失真（合法重载仍被误报 `W1005`） | **已转 issue `#450`**（引用池正确实现），非本文范围 |
 | t11 F7 | 门禁 `--root` 模式下 F1 不覆盖模块头散文注释里的锚点承诺 | **已知边界**（见 8.4） |
 | t11 F8 | 验证方工具侧自记：变异驱动曾误写主仓（即时 `git restore` 清除、受影响轮次输出作废重跑） | **信息项**（非交付物缺陷） |
 | t11 F9 | 主仓中间态（未暂存文件使本文表头与 `INVENTORY` 不同步）触发门禁红 | **信息项 / 已消解**：冻结提交自洽 PASS；「中间态直接提交会红门禁」正是 F2/F4 的设计意图 |
@@ -717,7 +717,7 @@ impl Obligations {
 **三、D59 分类依据（C 类，先红后绿）**：`Type.method(位置实参, 名字 = 值)` 这一形态在改动前是**静默给错答案**
 （实测：`r: Int = t.pick(1, a = 2)` 编译干净、运行输出 `1` 而非 `20`——决议出的候选被丢弃、回落到定义序最后的绑定）；
 改动后同一程序编译期 `error [W1090] ... 产出键未被消费`。修法取**响亮**而非「把决议名塞进带命名实参的调用」：
-后者会丢命名实参，等于换一种静默（终态语义见 [09](./09-execution-wbs.md) §3.14 / issue #452）。
+后者会丢命名实参，等于换一种静默（终态语义见 issue #452）。
 另：`Drop` 指令在解释器是 no-op（`src/backends/interpreter/executor/ops/control.rs` 通配臂仅 `advance()`），
 故释放计划的键迁移不改运行行为——语料 342 条差分空是这一点的实证。
 
@@ -1255,14 +1255,14 @@ pub enum Aggregation {
 - **SMT 后端改单例后的线程安全未定**。`backend.rs:13-19` 已说明 `Solver` 只 `Send` 不 `Sync`，`Z3Backend` 的缓存是 `RefCell`；改成跨编译单元共享的单例后需确认访问路径全部经 `Mutex`。
 - **阶段并行化未评估**。多文件 typecheck 天然可并行，但并行会**掩盖顺序依赖缺陷**（如 termination 与 ownership 的实际顺序依赖）。应在等价性判据稳定后再开。
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D50）。**本文不留任何待定项。**
+> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 参见
 
-- [RFC-039 编译器架构重构](../../rfc/accepted/039-compiler-architecture.md) — 四层模型、路由表 A/B/C、G1-G10 验收门禁、P1-P10 执行顺序
+- [RFC-039 编译器架构](../../rfc/accepted/039-compiler-architecture.md) — 四层模型、阶段契约、判据分级、决议登记 D1–D64
 - [01-routing.md](01-routing.md) — 阶段表与依赖方向规范、`scripts/ci/check-module-boundary.py`
 - [03-type-unification.md](03-type-unification.md) — 三套平行类型表示的收敛（本文不引入第四套）
-- [06-cleanup-inventory.md](06-cleanup-inventory.md) — wasm 分支可达性清理；`checker/semantic_tokens.rs` 的 `include!` 改造（施工步骤归 [09](09-execution-wbs.md) §P5 5.1）
+- [06-cleanup-inventory.md](06-cleanup-inventory.md) — wasm 分支可达性清理；`checker/semantic_tokens.rs` 的 `include!` 改造
 - [07-equivalence-oracle.md](07-equivalence-oracle.md) — C1-C6 分级、三层判据、`test_multifile_proof_obligation_not_dropped` 漏洞判据
 - [RFC-027 编译期求值与类型](../../rfc/accepted/027-compile-time-evaluation-types.md) — Phase 2.5 证明函数执行的设计来源
 - [RFC-013 错误码规范](../../rfc/accepted/013-error-code-specification.md) — `build.rs:19-55` 门禁的对照码表

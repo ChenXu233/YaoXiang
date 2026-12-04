@@ -294,8 +294,8 @@ diagnostic; moreover, the **argument evaluation order** (source order) diverges 
 “missing slot” cases, not “duplicate slots”**—named arguments in struct construction can still
 silently overwrite positional arguments (this branch is reachable only in the “type checking has
 reported an error, but IR is still generated” state; on the type-checking side, rule ③ of the shared
-criterion `bind_record_ctor_args` already rejects this with E1111). This gap is recorded in the “7d
-Legacy” section of [09](09-execution-wbs.md) and is not closed with 7d.
+criterion `bind_record_ctor_args` already rejects this with E1111). This gap still requires a
+separate fix and is not closed with 7d.
 
 ### Defect Class 3: Silent Failure of Span-Keyed Cross-Layer Contracts (**Eliminated**, 2026-10-13 / RFC-039 D20, WBS 4.5)
 
@@ -1314,7 +1314,7 @@ of `verify(&ModuleIR)`. **Therefore, D and this article are not alternatives; D 
 
 > **All open questions originally listed in this section have been adjudicated.** The item-by-item
 > decisions are recorded in
-> [RFC-039 Decision Register](../../rfc/accepted/039-compiler-architecture.md) (D1–D50). **This
+> [RFC-039 Decision Register](../../rfc/accepted/039-compiler-architecture.md) (D1–D64). **This
 > article leaves no pending items.**
 
 ## See Also

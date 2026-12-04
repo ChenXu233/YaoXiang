@@ -147,7 +147,7 @@ pub enum Obligation {
 /// （清账任务的 WBS id + 零消费者证据指针）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RedListEntry {
-    /// 负责清账的 WBS 任务 id（09-execution-wbs.md 的行）
+    /// 负责清账的任务 id（施工期任务号，`git log --grep` 可追溯）
     pub wbs: &'static str,
     /// 「消费者为零」的直接证据指针（可复核的命令 / file:line）
     pub evidence: &'static str,

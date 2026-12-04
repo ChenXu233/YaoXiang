@@ -1,7 +1,7 @@
 # Unified Type Representation
 
 > **Companion design document**. This article is a companion to
-> [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md). The
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). The
 > four-layer model, tiered acceptance criteria, and execution-stage ordering are defined in the main
 > body of RFC-039; the positioning of each companion document is described in the
 > [directory index](index.md).
@@ -309,8 +309,8 @@ list of 13 above:
 | `Sum`       | `467`, `632`                  |
 | `AssocType` | `456`, `623`                  |
 
-**When 6.3 removes these five variants, it must rewrite all 10 points in the same batch** (already
-registered in 6.3.2 in 09); otherwise, the corresponding arms will no longer compile. **Implemented
+**When 6.3 removes these five variants, it must rewrite all 10 points in the same batch**;
+otherwise, the corresponding arms will no longer compile. **Implemented
 (WBS 6.3.2, 2026-10-29)**: all 10 points were removed; see the commit message for task 6.3 for the
 disposition table.
 
@@ -365,8 +365,7 @@ the complete set handled by `from_builtin_name`, and no mechanism guarantees tha
 synchronized. Item 4 is a fourth copy used for LSP syntax highlighting and hover, likewise without
 validation; T2’s comparison scope includes it.
 
-Items 5-7 were first registered by `check-concepts.py` (P0, [09](09-execution-wbs.md) §0.2.1) on
-2026-10-06: item 5 is a second type-name synonym table; items 6 and 7 share the same root as items
+Items 5-7 were first registered by `check-concepts.py` on 2026-10-06: item 5 is a second type-name synonym table; items 6 and 7 share the same root as items
 1-4 (string-keyed tables mapping built-in names to semantics / IDs), although their purposes differ
 and they drift with the same risk. The same gate also found 11 string dispatches of built-in
 container names on the typecheck / eval / middle sides (`"List" | "Vec" | "Array"` ×4,
@@ -778,8 +777,7 @@ the subset definition for const parameters is validated by the T2 gate (see 5.7)
 > `tests/yaoxiang/99-demos/compare_rust_side_by_side.yx:17`, `-> f64`). Therefore, there are still
 > **0 actual type positions**; the remaining matches were adjudicated individually as string
 > literals / comments / the `std.string` module name and namespace access / a `Json` variant name /
-> a `void` literal, and **none is a type annotation**. See the 6.1.1 row in
-> [09](09-execution-wbs.md) for the retest command. The conclusion is consistent with 6.0: 6.1’s
+> a `void` literal, and **none is a type annotation**. The conclusion is consistent with 6.0: 6.1’s
 > name normalization **does not change diagnostic locations in any corpus**, and **there is no need
 > to regenerate the baseline**.
 
@@ -1361,7 +1359,7 @@ delivered, it should explicitly be defined as a subset of this approach and incl
 ### Open Questions
 
 > **All open questions originally listed in this section have been adjudicated.** See the
-> [RFC-039 decision register](../../rfc/accepted/039-compiler-architecture.md) (D1-D50) for the
+> [RFC-039 decision register](../../rfc/accepted/039-compiler-architecture.md) (D1-D64) for the
 > individual decisions. **This article leaves no pending items.**
 
 ## See Also

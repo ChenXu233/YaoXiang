@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-corpus-parity: 语料差分门禁（09-execution-wbs 9.7，P2 引入）
+"""check-corpus-parity: 语料差分门禁
 
 逐文件比对两份 corpus_probe JSONL 记录：
 - 诊断列表（code + span.file + span.line 逐条）

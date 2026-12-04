@@ -49,9 +49,8 @@ performance promises.
 | Relationship with P7         | Validate the toolchain first on a determinable subset; defer production control-flow translation until shared types and SSA are available. The cost is that the prototype explicitly rejects some valid programs.                                                                                                                      | Waiting for all of P7 avoids temporary adaptations, but defers linking and release risks until support is expanded. Do not restore the entire type system and SSA within the LLVM backend: that would create a second set of semantics.  |
 
 Maintainers must first confirm the initial scope, CLI contract, and cross-task prerequisites, then
-register the work under the RFC-018 tracking item. This does not consume any numbers from the
-[RFC-039 work breakdown](../architecture/09-execution-wbs.md). The batch names below describe
-dependencies only; they do not indicate approval or completion.
+register the work under the RFC-018 tracking item. The batch names below describe dependencies
+only; they do not indicate approval or completion.
 
 ### Review Before Registering the Initial Tasks
 

@@ -1,6 +1,6 @@
 # 反例/正例夹具（check-obligations.py 自检用）
 
-本目录是 `scripts/ci/check-obligations.py`（WBS 9.2 义务字段静态门禁）
+本目录是 `scripts/ci/check-obligations.py`（义务字段静态门禁）
 自带的**七类夹具**：门禁必须对六个反例判红、对正例判绿
 （`python scripts/ci/check-obligations.py --selftest`）。没有这些夹具，
 「门禁能抓到零消费字段 / 清单不同步」就只是实现者的自述。

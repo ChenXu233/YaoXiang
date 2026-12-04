@@ -115,22 +115,17 @@ and `Void` in the same arm.
 
 **There is only one spelling**. `Int` is not `int`; `Int64` is not `int64`/`i64`; `String` is not
 `string`/`str`; `Bool` is not `bool`; `Void` is not `void`; `Never` is not `never`; `Float` is not
-`float`/`f64`; `Char` is not `char`; and `Bytes` is not `bytes`. The implementation once contained
-22 such lowercase or abbreviated spellings, all of which were removed in **WBS 6.1.2 (finalized
-2026-10-27)**: using a noncanonical spelling in a type position always produces an unknown-type
-error and is never silently resolved as a user-defined type.
+`float`/`f64`; `Char` is not `char`; and `Bytes` is not `bytes`. Using a noncanonical spelling in
+a type position always produces an unknown-type error and is never silently resolved as a
+user-defined type.
 
 > **`DateTime` is not a built-in name**. The `now` / `parse_time` functions in `std.time` return an
-> `Int` timestamp (fixed together with #338); the parser table's **temporary compatibility alias**
-> was moved out in **P10 S11** (issue
-> [#513](https://github.com/ChenXu233/YaoXiang/issues/513))—stdlib signature strings now directly
-> use `Int`, and a bare `DateTime` annotation produces the same unknown-type error as any other
-> unknown type name.
+> `Int` timestamp; stdlib signature strings directly use `Int`, and a bare `DateTime` annotation
+> produces the same unknown-type error as any other unknown type name.
 
 > **There are no unsigned integer types**. `Uint` (and `Int128`) are not available type
-> names—`MonoType` has no unsigned variant, and the LSP type-name list and the `sizeof` name table
-> each previously contained one residual entry, both removed in WBS 6.1.2. When unsigned semantics
-> are needed, use `Int` together with a lower-bound convention.
+> names—`MonoType` has no unsigned variant. When unsigned semantics are needed, use `Int` together
+> with a lower-bound convention.
 
 ### 2.2 Never and Void: ⊥ and ⊤
 
@@ -395,7 +390,7 @@ b = Box(3, 5)       // arity = 2 (v, z); at runtime only v=3 and z=5 exist; w is
 >
 > **Implementation status**: Evidence classification for non-generic records (proof space → position
 > → category), construction-site proof obligations and data-field arity, and propagation of
-> quantifiers to IR through the record model have been implemented (WBS 6.9.5 B.2a); generic
+> quantifiers to IR through the record model have been implemented; generic
 > records, const parameters, and instantiation classification for proof families have also been
 > implemented (B.2b): constructor arguments count only data fields, while evidence for evidence
 > fields is synthesized and classified automatically at the construction site—disproof reports
@@ -466,8 +461,8 @@ based on the syntactic form of the value (lambda / block / expression / named-fu
   `return x` are two AST forms) does not match the declared return position, **E1012** is reported,
   with the location pointing to the **annotation**.
 
-> **Implementation status**: The binding-period comparison for `Fn` annotations has been implemented
-> (WBS 6.8.2, 2026-11-02): positional parameter alignment (parser and typecheck use **the same
+> **Implementation status**: The binding-period comparison for `Fn` annotations has been implemented:
+> positional parameter alignment (parser and typecheck use **the same
 > alignment rule**: the first N positions of the value-level signature) / implementation-header
 > annotation comparison (E1011, the author's annotation is retained and an inconsistency with the
 > declaration is an error) / uniform exit checking (E1012) / registration form taken from the
@@ -945,10 +940,10 @@ E1115). Both terms refer to the same category.
 > category), construction-site proof obligations (evidence synthesized automatically and submitted
 > to the sole decision unit; the current decision tiers are direct evaluation / exact Γ / proof
 > functions, with SMT not serving as a proof source), propagation of quantifiers to IR through the
-> record model, and user-reachable E4018 / E2031 / E1114 / E1115 have been implemented (WBS 6.9.5
-> B.2a); generic records, const parameters, and instantiation classification for proof families have
-> also been implemented (B.2b). Quantity representation, runtime erasure, and the 5A criterion
-> itself belong to an earlier round (WBS 6.9.5 B.1). Type-level `b.w` (B.3) has been implemented
+> record model, and user-reachable E4018 / E2031 / E1114 / E1115 have been implemented; generic
+> records, const parameters, and instantiation classification for proof families have also been
+> implemented (B.2b). Quantity representation, runtime erasure, and the 5A criterion itself were
+> completed in an earlier round. Type-level `b.w` (B.3) has been implemented
 > (admission form, D2 decision A); cross-module export (B.4) has been implemented (V1
 > re-verification only + per-library fingerprint comparison; translation/bridging awaits the §4.1
 > kernel). The `evidence_ref` / `certificate_ref` slots **are not added with B.3**; B.4 follows D1
@@ -1158,7 +1153,7 @@ x = b.w        // ❌ Value-level read of a witness field → E1114
 
 > **Design basis**: [RFC-027 §14.5](../../rfc/accepted/027-compile-time-evaluation-types.md) (term
 > form for type-level use, and replacement of the 4A “no user syntax at the type level” provision).
-> The syntax and parsing of type-level field paths have been implemented (WBS 6.9.5 B.3): type
+> The syntax and parsing of type-level field paths have been implemented: type
 > positions accept a single-level `ident.ident`; value-level reads still report E1114.
 
 #### 8.3.6 Immutability, Erasure, and Diagnostic Codes

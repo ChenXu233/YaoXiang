@@ -1,16 +1,15 @@
 ---
-title: 'Three-Gate Test Census (Prerequisite for the 0.6 Major Cleanup)'
+title: 'Three-Gate Test Census'
 description:
   'Mechanically classify every test in the repository according to the three gates in Part Seven of
   coding-rules, and provide a retirement-candidate list along with retirement records for each batch'
 ---
 
-# Three-Gate Test Census (Prerequisite for the 0.6 Major Cleanup)
+# Three-Gate Test Census
 
-Prerequisite material for WBS 0.6 “Major Cleanup”: mechanically classify every `#[test]` in the
-repository according to the **three gates (clauses / incident history / proof)** in
-[Part Seven of coding-rules](./coding-rules.md), and produce a repeatable item-by-item decision
-table. The clause-gate sample audit (40 entries) once measured the proportion of tests that “cited a
+This page mechanically classifies every `#[test]` in the repository according to the **three gates
+(clauses / incident history / proof)** in [Part Seven of coding-rules](./coding-rules.md), and
+produces a repeatable item-by-item decision table. The clause-gate sample audit (40 entries) once measured the proportion of tests that “cited a
 clause but whose assertions were not supported by it” and, on that basis, **tightened the
 criteria**. That audit was repealed and deleted in 0.6-19. **This page and the generator itself are
 read-only and do not modify tests**; test retirement is performed in batches (one commit per batch,

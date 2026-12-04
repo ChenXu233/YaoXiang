@@ -5,7 +5,7 @@
 >
 > - Changing code → [coding-rules.md](coding-rules.md) (three prohibitions + D0–D4, the precise
 >   normative rules) and [RFC-039 decision registry](../rfc/accepted/039-compiler-architecture.md)
->   (D1–D52)
+>   (D1–D64)
 > - Changing documentation → [docs-rules.md](docs-rules.md) (Diátaxis classification rules +
 >   wiki-style prose conventions)
 >
@@ -28,20 +28,18 @@ documented, and does it need to be updated?"
 
 ## 1. Changing Code
 
-### Which Stage Are You In?
+### Which Layer Does Your Change Belong To?
 
-The implementation work plan is [09-execution-wbs.md](architecture/09-execution-wbs.md). **First
-locate your level-3 task entry** (such as 4.2.7) and confirm:
-
-- Whether its prerequisites are complete
-- Which acceptance-criterion level applies, C1–C6 (the criteria are defined in
-  [07](architecture/07-equivalence-oracle.md))
-- Whether it is marked as an "exclusive commit"
+Read the four-layer model and decision registry in
+[RFC-039](../rfc/accepted/039-compiler-architecture.md) first, and identify the layer and contract
+the change belongs to. Then use [07](architecture/07-equivalence-oracle.md) to determine which of
+the C1–C6 levels applies. For a cross-layer change or one that alters an external contract, confirm
+the decision basis first; if you cannot write it down, stop and fill it in.
 
 ### Pre-Work Self-Check (Complete Every Item Before Writing Code)
 
-- [ ] I read the original level-3 entry for this task in [09](architecture/09-execution-wbs.md),
-      rather than only its title
+- [ ] I read the architecture document and RFC decision for this change, rather than only its
+      title
 - [ ] I read the **actual context** of the code being changed (I opened the file instead of
       imagining it from the task description)
 - [ ] I know this task's acceptance-criterion level (C1 zero-diff / C2 diagnostic set / C3
@@ -81,8 +79,8 @@ locate your level-3 task entry** (such as 4.2.7) and confirm:
       plan to update the IR snapshots and corpus differential baselines **in the same commit** (see
       the common-commands section of AGENTS.md), and manually review both diffs—parallel stream #385
       once missed a snapshot update and was blocked by the gate (precedent: dabdfd96)
-- [ ] If the task says "red before green" (such as 2.4.1 and 8.8.1), I confirmed that the red
-      criterion already exists and is currently red
+- [ ] If the change is an A/B/C category under D59, I confirmed that the red criterion already
+      exists and is currently red
 - [ ] I have not prepared to "delete failing tests" or "relax the criteria" merely to pass
       acceptance—failure to satisfy them is an implementation defect and must be reported
       truthfully, not a reason to relax them (D24/no C5′ exists)
@@ -111,19 +109,16 @@ incident table in [08](architecture/08-maintenance-mechanism.md)).
   references, you may not modify it. Use line numbers from the current repository; documentation
   line numbers drift.
 - **Do not leave deferred implementation remnants**: core functionality must not contain `todo!()` /
-  `Vec::new() // Not implemented yet` / "a separate issue to fix later". If you find one, fix it or
-  register it as a task in the current phase—do not introduce new deferred work (D52 precedent: both
-  genuine omissions in `.42` have been incorporated into P7; re-reviewing the third,
-  `exception_handlers`, identified a false positive—a dead field that **has already been deleted
-  with P10 S6.1 (6753bbe)**).
+  `Vec::new() // Not implemented yet` / "a separate issue to fix later". If you find one, fix it; do
+  not introduce new deferred work. In `.42`, the two genuine omissions, `upvalue_count` and
+  `globals`, must be persisted; `exception_handlers` is a dead field and is not written.
 - **Verify required items line by line**: when a task says "verification is required line by line;
-  equivalence must not be assumed" (such as 4.2.7 and 6.1.3), record the verification conclusion in
-  the PR description.
-- **Deleting tests to turn the build green is a violation**: the DoD requires the test count at the
-  end of each phase to be no lower than it was at the beginning.
+  equivalence must not be assumed", record the verification conclusion in the PR description.
+- **Deleting tests to turn the build green is a violation**: the test count after the commit must
+  not be lower than before it.
 - **Do not manually check mechanical issues already covered by tools**: fmt / clippy / `build.rs`
-  gates / `scripts/ci/check-*.py` from P0 onward. Review should focus only on what machines cannot
-  check (responsibility determination and D3).
+  gates / `scripts/ci/check-*.py`. Review should focus only on what machines cannot check
+  (responsibility determination and D3).
 
 ### What to Do When You Are Blocked
 
@@ -131,7 +126,7 @@ incident table in [08](architecture/08-maintenance-mechanism.md)).
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
 | The acceptance criteria cannot pass                     | Report truthfully and fix the implementation; if you suspect the criterion is wrong, return to [07](architecture/07-equivalence-oracle.md) and propose changing it | Add a whitelist or exemption to the criterion              |
 | You discover that a design premise is invalid           | Return to the [RFC-039 decision registry](../rfc/accepted/039-compiler-architecture.md), change the decision, and explain why                                      | Quietly work around the decision                           |
-| The task is larger than expected                        | Break the level-3 task into smaller tasks in [09](architecture/09-execution-wbs.md)                                                                                | Put multiple acceptance criteria into one oversized commit |
+| The task is larger than expected                        | Split it into independently verifiable steps, one criterion per step                                                                                               | Put multiple acceptance criteria into one oversized commit |
 | You find a contradiction between documentation and code | Trust the code first, then fix the documentation (precedent: the layer order in `layers/README.md` was reversed, D7)                                               | Write code according to incorrect documentation            |
 
 ### Pre-Commit Validation (Changing Code)
@@ -279,11 +274,9 @@ the `status` output into the task output. For parameters, see
 - [08-maintenance-mechanism.md](architecture/08-maintenance-mechanism.md) — historical incident
   table, external references, and rationale for rejected proposals (diagnostic records, not rule
   sources)
-- [09-execution-wbs.md](architecture/09-execution-wbs.md) — level-3 task table, dependencies, and
-  parallel groups
 - [07-equivalence-oracle.md](architecture/07-equivalence-oracle.md) — definitions of the C1–C6
   criteria
 - [01-routing.md](architecture/01-routing.md) — authoritative responsibility-category definitions
   and target directory structure
 - [RFC-039](../rfc/accepted/039-compiler-architecture.md) — overarching design and decision registry
-  D1–D52
+  D1–D64

@@ -2,9 +2,7 @@
 
 > **规则本体已迁移（2026-10-05）**：三条禁令、D0–D4、红线、review 清单的**精确规则描述**见 [coding-rules.md](../coding-rules.md)——那是长期有效的唯一权威。本文保留为 **2026-10 诊断与决策记录**：事故证据、行号、外部惯例参照、被否方案的论证，随 RFC-039 同生共死。执行时请引用 coding-rules.md，不要引用本文作为规则来源。
 
-> **附属设计文档**。本文是 [RFC-039 编译器架构重构](../../rfc/accepted/039-compiler-architecture.md) 的附属文档，对应 **P0 阶段**。
->
-> 本文与 [09-execution-wbs.md](09-execution-wbs.md) 配套：P0 产出的规程约束 P1–P10 的每一个施工阶段；本阶段不产出任何编译器代码。
+> **附属设计文档**。本文是 [RFC-039 编译器架构](../../rfc/accepted/039-compiler-architecture.md) 的附属文档，记录仓库维护机制与判定依据，不产出编译器代码。
 
 ## 定位与范围
 
@@ -230,14 +228,13 @@ D4 判据 A 需要"这个模块已有哪些职责类别"这一事实。做法：
 - **职责判定不可机器化**：禁令二 A 是人工判断。这意味着**它只能靠 review 执行，无法靠 CI 强制**——这是本机制最大的软肋。缓解：把职责清单写进 `01-routing.md` 使其可核对；`check-boundary.py` 兜住机械部分（跨层依赖 / `include!` / `pub(crate)` 泄漏）。
 - **门禁可能被绕过**：`// reason:` 注释是合法逃逸口。缓解：豁免数量本身进 `check-boundary.py` 的报告。
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D50）。**本文不留任何待定项。**
+> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 参见
 
 - [01-routing.md](01-routing.md) — **职责类别的权威定义**（目录职责与边界不变量表）、依赖方向规范、目标目录结构、路由表 C
 - [02-stage-contract.md](02-stage-contract.md) — `Stage` 声明式表（D0/D3-2 的落点）
 - [06-cleanup-inventory.md](06-cleanup-inventory.md) — 本规程要清理的历史事故
-- [09-execution-wbs.md](09-execution-wbs.md) — P0 的三级任务拆解
 - [RFC-009a 借用证明管线](../../rfc/accepted/009a-borrow-proof-pipeline.md)
 - [RFC-013 错误码规范](../../rfc/accepted/013-error-code-specification.md) — 现有门禁的规范来源
 - `build.rs:19-55` — 本仓已有的 `panic!` 级门禁范例，D0/D0 门禁模式的直接依据

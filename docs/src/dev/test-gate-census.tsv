@@ -74,7 +74,7 @@ test_not_false_returns_true	src/backends/interpreter/executor/tests/logical_not.
 test_capture_stack_single_frame_not_duplicated	src/backends/interpreter/executor/tests/stack_frames.rs	assert_eqx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_nested_call_reports_full_chain	src/backends/interpreter/executor/tests/stack_frames.rs	assert_eqx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_empty_after_normal_return	src/backends/interpreter/executor/tests/stack_frames.rs	assertx1 unwrapx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_countdown_recursion_at_limit_reports_e6004_with_real_limit	src/backends/interpreter/executor/tests/stack_guard.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_countdown_recursion_at_limit_reports_e6004_with_real_limit	src/backends/interpreter/executor/tests/stack_guard.rs	matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_standard_task_error_keeps_division_by_zero_code	src/backends/interpreter/executor/tests/task_error_fidelity.rs	matchesx1 assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_standard_task_error_keeps_stack_overflow_limit	src/backends/interpreter/executor/tests/task_error_fidelity.rs	matchesx1 assertx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_standard_task_inherits_parent_stack_limit	src/backends/interpreter/executor/tests/task_error_fidelity.rs	matchesx1 assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留

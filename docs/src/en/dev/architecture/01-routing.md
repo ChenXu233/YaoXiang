@@ -1,7 +1,7 @@
 # Feature Routing and Dependency Standards
 
 > **Companion design document**. This document is a companion to
-> [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md). It
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). It
 > defines the **module boundaries, dependency directions, target directory structure, feature
 > routing tables, and anti-regression mechanisms** within the four-layer model.
 >

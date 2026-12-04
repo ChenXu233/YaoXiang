@@ -8,11 +8,8 @@
 > enforcing these rules, cite coding-rules.md, not this document as the source of the rules.
 
 > **Ancillary design document**. This document accompanies
-> [RFC-039 Compiler Architecture Restructuring](../../rfc/accepted/039-compiler-architecture.md) and
-> corresponds to the **P0 phase**.
->
-> This document is paired with [09-execution-wbs.md](09-execution-wbs.md): the procedures produced
-> in P0 constrain every implementation phase from P1–P10; this phase produces no compiler code.
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). It records the
+> repository maintenance mechanism and its decision basis; it produces no compiler code.
 
 ## Purpose and Scope
 
@@ -341,7 +338,7 @@ criteria were designed incorrectly and the gate is a false gate.
 
 > **All open questions originally listed in this section have been adjudicated.** The item-by-item
 > decisions are recorded in the
-> [RFC-039 Decision Registry](../../rfc/accepted/039-compiler-architecture.md) (D1–D50). **No
+> [RFC-039 Decision Registry](../../rfc/accepted/039-compiler-architecture.md) (D1–D64). **No
 > pending items remain in this document.**
 
 ## See Also
@@ -353,7 +350,6 @@ criteria were designed incorrectly and the gate is a false gate.
   D0/D3-2)
 - [06-cleanup-inventory.md](06-cleanup-inventory.md) — Historical incidents to be cleaned up by this
   procedure
-- [09-execution-wbs.md](09-execution-wbs.md) — Three-level task breakdown for P0
 - [RFC-009a Borrow Proof Pipeline](../../rfc/accepted/009a-borrow-proof-pipeline.md)
 - [RFC-013 Error Code Specification](../../rfc/accepted/013-error-code-specification.md) — Normative
   source for the existing gates

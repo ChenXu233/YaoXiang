@@ -5,7 +5,6 @@ check-concepts.py —— 禁令一（不得生造）门禁：平行表示 / 消�
 
 规则本体：docs/src/dev/coding-rules.md 第一部分·禁令一（判据 A/B/C/D）
 相似度阈值：RFC-039 决议登记 D43（判据 A 用 Jaccard ≥ 0.5）
-任务来源：docs/src/dev/architecture/09-execution-wbs.md §P0 任务 0.2.1
 引入阶段：P0；2026-12-02 撤出 CI——启发式判据的假红率高（当前 101 处命中含设计内
 形态），转硬只能靠白名单＝冻结实现；保留为本地工具，重构复盘时人工运行。
 

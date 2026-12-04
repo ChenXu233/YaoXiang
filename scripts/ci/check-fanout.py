@@ -5,8 +5,7 @@ check-fanout.py —— 禁令三（该重构不补丁）门禁：同义重复 / 
 
 规则本体：docs/src/dev/coding-rules.md 第一部分·禁令三（判据 A/B/C）
   判据 C 原文：「新增"第 N 个入口 / 表项"而非登记进声明式阶段表 → 违规」。
-入口清单权威：RFC-039 §1.1（5 个手工接线入口的 11 处不一致）
-任务来源：docs/src/dev/architecture/09-execution-wbs.md §P0 任务 0.2.2
+入口清单权威：02-stage-contract §目标设计 1（`ProgramKind` 与 `Stage` 枚举）
 引入阶段：P0；2026-12-02 转硬——CI 以 --strict 运行（默认仍为 report-only，供本地排查）。
 
 判据实现：
@@ -104,8 +103,7 @@ C 判据的重定基（2026-10-26）。
   依据（均为仓库内可解析出处）：docs/src/dev/coding-rules.md 禁令三判据 C
   「新增"第 N 个入口 / 表项"而非登记进声明式阶段表 → 违规」、
   docs/src/dev/architecture/02-stage-contract.md §目标设计 1、
-  src/driver/stage.rs 的 Stage::Parsing 文档注释、
-  docs/src/dev/architecture/09-execution-wbs.md 的 9.12 行。
+  src/driver/stage.rs 的 Stage::Parsing 文档注释。
   旧标定（2026-10-06）是照 P4「统一 Driver」**之前**「六条路径各自手工接线」的
   现状写死的，注释里那句「P4 统一 Driver 后本表随库存一起删除」一直没有兑现，
   于是它把 Driver 自己的阶段表判成了违规。--strict 的 9 处按位置实测：8 处在

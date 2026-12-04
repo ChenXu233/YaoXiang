@@ -73,10 +73,10 @@
 
 > These are all 15 built-in type names (`()` is the type notation for `Void`). See
 > [Language Spec §2.1](language-spec/type-system.md) for the authoritative table and spelling rules:
-> **only this uppercase spelling is valid**. Aliases such as `int` / `i64` / `str` / `bool` were
-> removed in WBS 6.1.2. `DateTime` is not a built-in name—the `now` / `parse_time` functions in
-> `std.time` return an `Int` timestamp (the temporary compatibility alias was removed in P10 S11 /
-> issue #513: using a bare `DateTime` in an annotation produces an unknown-type error).
+> **only this uppercase spelling is valid**. Spellings such as `int` / `i64` / `str` / `bool` are
+> not type names. `DateTime` is not a built-in name—the `now` / `parse_time` functions in `std.time`
+> return an `Int` timestamp (using a bare `DateTime` in an annotation produces an unknown-type
+> error).
 
 ### Composite Types
 

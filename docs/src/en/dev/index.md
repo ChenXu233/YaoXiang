@@ -23,8 +23,7 @@ Not sure which category you fall into? Read step 0 of HOWTO first; it will deter
 
 [architecture/](./architecture/) contains the supporting design documents for the RFC-039
 refactoring: 01 Feature Routing, 02 Phase Contracts, 03 Type Representation, 04 SSA, 05 Frontend
-Paradigm, 06 Cleanup Checklist, 07 Equivalence Criteria, 08 Maintenance Mechanism, 09 Work Breakdown
-Structure (WBS).
+Paradigm, 06 Cleanup Checklist, 07 Equivalence Criteria, and 08 Maintenance Mechanism.
 
 ## Tool Design Specifications
 

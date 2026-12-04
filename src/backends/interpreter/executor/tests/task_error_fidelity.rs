@@ -1,7 +1,7 @@
 //! 任务错误码保真测试 — WBS 3.11.1 / issue #448（src/backends/runtime 通道变更的解释器侧判据）
 //!
 //! 规范锚点：
-//! - `docs/src/dev/architecture/09-execution-wbs.md` §3.11.1：Standard 运行时下
+//! - Standard 运行时下
 //!   任务内部错误必须**按值**跨任务边界（结构化错误），码身份保真；
 //! - 修复前：`execute_scheduled_task_from_data` 先 `format!("{e}")` 成字符串，
 //!   接收方统一 `ExecutorError::runtime(...)` ⇒ 一律落 E6007（码丢失）。

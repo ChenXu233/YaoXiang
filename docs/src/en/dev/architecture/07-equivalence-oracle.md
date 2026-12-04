@@ -1,7 +1,7 @@
 # Equivalence Criteria for Refactoring
 
 > **Companion design document**. This document accompanies
-> [RFC-039 Compiler Architecture Refactoring](../../rfc/accepted/039-compiler-architecture.md). The
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). The
 > four-layer model, acceptance-criterion tiering, and execution-phase ordering are covered in the
 > main RFC-039 text; see the [index for this directory](index.md) for the positioning of each
 > companion document.
@@ -402,7 +402,7 @@ one-time investment.
 
 > **All open questions originally listed in this section have been adjudicated.** Individual
 > decisions are recorded in the
-> [RFC-039 decision registry](../../rfc/accepted/039-compiler-architecture.md) (D1–D50). **No
+> [RFC-039 decision registry](../../rfc/accepted/039-compiler-architecture.md) (D1–D64). **No
 > pending items remain in this document.**
 
 ## See Also
