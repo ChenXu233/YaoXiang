@@ -525,7 +525,6 @@ impl<'ctx> Emitter<'ctx> {
                             &mut values,
                             signature,
                             instruction,
-                            instruction_index,
                             analysis,
                             env_pointer,
                         )?;
@@ -574,7 +573,6 @@ impl<'ctx> Emitter<'ctx> {
         values: &mut HashMap<u32, Value<'ctx>>,
         signature: &OwnedSignature,
         instruction: &Instruction,
-        instruction_index: usize,
         analysis: &FunctionAnalysis,
         env_pointer: Option<PointerValue<'ctx>>,
     ) -> Result<(bool, Option<LlvmBlock<'ctx>>)> {

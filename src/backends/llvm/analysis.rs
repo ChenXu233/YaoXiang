@@ -370,7 +370,7 @@ pub(super) fn analyze_module(
                 | Instruction::Phi { .. }
         )
     });
-    let mut init = analyze_stream(
+    let init = analyze_stream(
         module,
         &analysis.signatures,
         &analysis.definitions,
@@ -469,7 +469,7 @@ pub(super) fn analyze_module(
                 function_source,
                 frame_prefix_len,
             )?;
-            let mut body = analyze_stream(
+            let body = analyze_stream(
                 module,
                 &analysis.signatures,
                 &analysis.definitions,

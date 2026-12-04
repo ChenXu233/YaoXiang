@@ -241,30 +241,6 @@ mod enabled {
         }
     }
 
-    /// 断言 owned 字符串的引用**只泄漏、不提前释放**（S3.2 的 D3 边界）：
-    /// `expected_allocs` 份引用全部保持存活，一份都不释放、也不悬空。
-    fn assert_native_owned_rc_leaks(
-        source: &str,
-        stem: &str,
-        expected_allocs: u64,
-    ) {
-        let traces = native_owned_rc_traces(source, stem);
-        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
-            let optimize = ["O0", "O2"][index];
-            assert_eq!(
-                alloc, expected_allocs,
-                "fixture {stem} allocates exactly {expected_allocs} owned string(s) ({optimize})"
-            );
-            assert_eq!(
-                free, 0,
-                "local slots must leak, never release early ({optimize}): alloc={alloc} free={free}"
-            );
-            assert_eq!(
-                live, alloc,
-                "every leaked reference stays live and addressable ({optimize})"
-            );
-        }
-    }
     fn repo_project(name: &str) -> (PathBuf, PathBuf) {
         let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests")

@@ -9,7 +9,7 @@
 //! 使用、具名自有槽、必须已定义、带对象头）。目录模块按 test-specification
 //! 1.1/1.4 声明。
 
-use crate::backends::llvm::analysis::{analyze_module, ModuleAnalysis, ScalarType};
+use crate::backends::llvm::analysis::{analyze_module, ScalarType};
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
 use crate::middle::ir::ir::{
@@ -166,10 +166,12 @@ fn fn_type(
 /// 以 curry 包装层为模块入口的模块：可达性从 `entry_function` 出发，
 /// init 里不必凑出与形参对齐的调用实参（本组判据只跑分析层）。
 fn curry_module(creator: FunctionIR) -> ModuleIR {
-    let mut module = ModuleIR::default();
-    module.entry_function = Some(creator.name.clone());
-    module.functions.push(creator);
-    module
+    let name = creator.name.clone();
+    ModuleIR {
+        entry_function: Some(name),
+        functions: vec![creator],
+        ..Default::default()
+    }
 }
 
 /// 帧前段的槽位表：`env` 槽 + 形参槽。`verify_ssa` 的槽位越界判据要求
@@ -2019,6 +2021,7 @@ fn test_native_drop_then_local_read_is_rejected() {
 
     // Act
     let error = analyze_module(&module, "drop_then_read.yx")
+        .map(|_| ())
         .expect_err("a local read after Drop violates the #614 release fact");
 
     // Assert
@@ -2056,6 +2059,7 @@ fn test_native_double_local_drop_is_rejected() {
 
     // Act
     let error = analyze_module(&module, "double_drop.yx")
+        .map(|_| ())
         .expect_err("two Drop(Local) instructions of the same slot violate the release fact");
 
     // Assert
@@ -2144,6 +2148,7 @@ fn test_native_parameter_slot_drop_is_rejected() {
 
     // Act
     let error = analyze_module(&module, "drop_param.yx")
+        .map(|_| ())
         .expect_err("a Drop of the frame-prefix parameter slot must be rejected");
 
     // Assert
