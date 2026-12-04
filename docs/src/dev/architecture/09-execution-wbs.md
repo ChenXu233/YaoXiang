@@ -173,6 +173,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 
 - [x] **3.24 模式匹配补全余项（RFC-010b 范围）**（1 个三级任务；issue [#405](https://github.com/ChenXu233/YaoXiang/issues/405)；归属阶段：P3；是否阻塞主线：否）
 - [x] **3.23 清单解析失败 / 缺必填字段的静默退化**（1 个三级任务；issue [#503](https://github.com/ChenXu233/YaoXiang/issues/503)；归属阶段：P3；是否阻塞主线：否）
+- [x] **3.25 词法错误归因：`\x` 非法形态被「空字符字面量」覆盖**（1 个三级任务；D4；2026-11-24 登记，用户裁决「另立 P3 任务修」；归属阶段：P3；是否阻塞主线：否）✅ 2026-12-04
 
 > **批次（2026-10-14 裁决）**：3.13 / 3.14 / 3.15 / 3.16 四个小项**相关性大**（方法绑定、决议、推断入口同属一条路径；3.16 是同一套「命名实参」判据的另一载体——stdlib 原生导出），**合并为一支团队处理**——团队范围由「一个二级任务」放宽为「一组相关小项批次」；批次构成、理由与偏差须随该队收口登记。
 
@@ -276,7 +277,7 @@ P10 其余清理与状态修正 06 §S2/S3/S4/S5/S6
 | | 3.24.5 W 码逐条抑制——check 命令 `--allow`（issue [#499](https://github.com/ChenXu233/YaoXiang/issues/499)） | src/main.rs、src/util/diagnostic/command.rs、src/util/diagnostic/mod.rs、src/util/diagnostic/tests/mod_tests.rs | 3.24.4 | — |
 | | 3.24.6 fn[pos] 超界位置字面量编译期拒绝——静默截断与取负 panic 收口（issue [#563](https://github.com/ChenXu233/YaoXiang/issues/563)） | src/ast/mod.rs、src/ast/tests/binding_positions.rs、src/frontend/core/parser/statements/types.rs、src/frontend/core/parser/statements/tests/types.rs | 3.24.5 | — |
 | 3.25 词法错误归因：`\x` 非法形态被「空字符字面量」覆盖（D4；**2026-11-24 登记**，来源 = 8.8 修复轮复审 R3 的 D4（见任务 8.8 的提交信息）；用户裁决「另立 P3 任务修」） | 3.25.1 见下 | 见 3.25.1 行 | — | **终态判据**：见 3.25.1 |
-| | 3.25.1 `'\x1'` 的错误归因：`decode_hex_byte` 已发 `InvalidEscape`，随后 `scan_char` 的「空字符字面量」把它覆盖成 `InvalidToken{message: "Empty character literal"}` ⇒ 同一非法形态在字符串位报 E0012、在字符位报「空字符」 | `src/frontend/core/lexer/literals.rs`（`scan_char` / `decode_hex_byte`） | — | D59 **C 类**（静默给错错误码）：先红后绿——红态 = `'\x1'` 报 `InvalidToken/"Empty character literal"`（实测，见任务 8.8 的提交信息）；绿态 = 仍以 `InvalidEscape`（E0012）报出且位置指向 `\x`；不改变「原先成功」程序（`'\x1'` 本就失败）；不改码表（InvalidEscape 仍映射 E0012） |
+| | 3.25.1 `'\x1'` 的错误归因：`decode_hex_byte` 已发 `InvalidEscape`，随后 `scan_char` 的「空字符字面量」把它覆盖成 `InvalidToken{message: "Empty character literal"}` ⇒ 同一非法形态在字符串位报 E0012、在字符位报「空字符」 | `src/frontend/core/lexer/literals.rs`（`scan_char` / `decode_hex_byte`） | — | D59 **C 类**（静默给错错误码）：先红后绿——红态 = `'\x1'` 报 `InvalidToken/"Empty character literal"`（实测，见任务 8.8 的提交信息）；绿态 = 仍以 `InvalidEscape`（E0012）报出且位置指向 `\x`；不改变「原先成功」程序（`'\x1'` 本就失败）；不改码表（InvalidEscape 仍映射 E0012）。**✅ 2026-12-04 完成**：`scan_char` 收尾不再用「空字符字面量」覆盖已发出的 `InvalidEscape`（有错时原样保留，交词法出口按 E0012 报出）；`InvalidEscape` 的 span 统一为「反斜杠 → 当前消费位置」，字符串 / 字符 / f-string 同口径，诊断指向 `\x` 本体；判据 `src/frontend/core/lexer/tests/literals.rs::test_char_hex_escape_decodes_two_digits_and_rejects_one` 由「只断言拒绝」升级为断言 `InvalidEscape` 变体 + `sequence` + 起始列（红态实测：修前 `'\x1'` 报 `E0012 Invalid syntax: Empty character literal`，位置落在字面量而非转义本体）；码表与语料基线不变（`E0012` 与行号不变），IR 快照零漂移 |
 
 **验收**：漏洞判据转绿，且**故意撤掉修复必须重新变红**。**风险**：多文件路径新增 E4018 是破坏性变更。
 

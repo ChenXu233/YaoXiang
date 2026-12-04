@@ -437,15 +437,27 @@ fn test_char_hex_escape_decodes_two_digits_and_rejects_one() {
     let ok = tokenize(ok_source);
     let bad = tokenize(bad_source);
 
-    // Assert：合法形态解码成字符；非法形态必须被拒绝（不得静默产出字符 token）。
-    // 现树对非法形态以 Empty character literal 收尾、未保留 InvalidEscape（E0012）——
-    // 诊断保真偏差已登记（09a §P8 8.8 实录），此断言只守「必须拒绝」这条性质。
+    // Assert：合法形态解码成字符；非法形态必须以 InvalidEscape（E0012）拒绝，
+    // 且诊断位置指向转义本体（\\x1 的反斜杠列），不得被「空字符字面量」覆盖
+    // （WBS 3.25.1：旧实现同一非法形态在字符串位报 E0012、在字符位报「空字符」）。
     assert!(
         matches!(&ok, Ok(tokens) if matches!(tokens[0].kind, TokenKind::CharLiteral('A'))),
         "证明门（C5）：'\\x41' 应解码为字符 A，实际 {ok:?}"
     );
-    assert!(
-        bad.is_err(),
-        "证明门（C5）：不足两位的 \\x 转义必须拒绝，实际 {bad:?}"
-    );
+    match bad {
+        Err(LexError::InvalidEscape { sequence, span }) => {
+            assert_eq!(
+                sequence, "\\x1",
+                "证明门（C5）：不足两位的 \\x 转义必须以 InvalidEscape 携带实际序列，实际 {sequence:?}"
+            );
+            assert_eq!(
+                span.start.column, 2,
+                "证明门（C5）：InvalidEscape 的位置必须指向转义起始（'\\x1' 的反斜杠在第 2 列），实际 {:?}",
+                span.start
+            );
+        }
+        other => panic!(
+            "证明门（C5）：不足两位的 \\x 转义必须以 E0012（InvalidEscape）拒绝，不得被「空字符字面量」覆盖；实际 {other:?}"
+        ),
+    }
 }

@@ -325,7 +325,7 @@ test_leading_dot_exponent_without_digits_rejected	src/frontend/core/lexer/tests/
 test_string_hex_escape_requires_two_digits	src/frontend/core/lexer/tests/literals.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_string_unicode_escape_requires_braced_codepoint	src/frontend/core/lexer/tests/literals.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_string_unknown_escape_rejected	src/frontend/core/lexer/tests/literals.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_char_hex_escape_decodes_two_digits_and_rejects_one	src/frontend/core/lexer/tests/literals.rs	matchesx2 assertx2 is_errx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_char_hex_escape_decodes_two_digits_and_rejects_one	src/frontend/core/lexer/tests/literals.rs	assert_eqx2 matchesx2 assertx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_syntax_tokenization	src/frontend/core/lexer/tests/rfc010_lexer.rs	matchesx3 assertx3 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_pub_tokenizes_as_identifier_after_rfc029g	src/frontend/core/lexer/tests/rfc029g_lexer.rs	matchesx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_binding_validator	src/frontend/core/lexer/tests/symbols.rs	assertx4 is_okx1 is_errx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
