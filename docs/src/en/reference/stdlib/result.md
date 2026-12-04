@@ -1,14 +1,14 @@
 ---
 title: 'std.result'
-description: 'Result and Error construction and unwrapping'
+description: 'Construction and unwrapping of Result and Error'
 ---
 
 # std.result
 
-Unwrapping of `Result(T, E)` and field access of the `Error` carrier. `Result` itself is a
-record-style sum type exported by `std.result` (RFC-010): use **variant construction syntax** to
-build, `match` variant patterns to destructure, and the `?` operator for propagation, driven by the
-`Try` interface (see below).
+Unwrapping `Result(T, E)` and accessing the fields of the `Error` carrier. `Result` itself is a
+record-style sum type exported by `std.result` (RFC-010): construction uses **variant construction
+syntax**, and destructuring uses `match` variant patterns. `?` propagation is driven by the `Try`
+interface (see below).
 
 ```yaoxiang
 use std.result
@@ -17,31 +17,33 @@ r = Result(Int, String).ok(5)
 e = Result(Int, String).err("boom")
 ```
 
-> **This module is a "dual-implementation" merge surface**: the `Result` type and the four `Try`
-> methods come from the pure-yx `src/std/result.yx`, while the 8 utilities `is_ok` / `is_err` /
-> `unwrap` / `unwrap_or` / `unwrap_err` / `code` / `message` / `error` come from the native
-> `src/std/result.rs`. Both register on the same export surface
-> (`src/frontend/module/registry.rs:315-334` explicitly does a union merge, with yx taking
-> precedence on name conflicts), so a single `use std.result` gives you all 9 bindings. However,
-> **module-level `Try` methods are not visible** — `result.is_failure(...)` reports `E1042`; the
-> four `Try` methods can only be accessed through method-call syntax `r.is_failure()`.
+> **This module is the merge point for the “dual implementations”**: the `Result` type and the four
+> `Try` methods come from the pure yx implementation in `src/std/result.yx`; the eight utilities
+> `is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err` / `code` / `message` / `error` come
+> from the native implementation in `src/std/result.rs`. Both are registered on the same export
+> surface (`src/frontend/module/registry.rs:315-334` explicitly performs a union merge, with yx
+> taking precedence in the event of a name conflict), so a single `use std.result` provides access
+> to all 9 bindings. However, **module-level `Try` methods are not
+> visible**—`result.is_failure(...)` reports `E1042`. The four `Try` methods can only be accessed
+> using method-call syntax: `r.is_failure()`.
 
 ## Runtime representation
 
-| Value                     | Representation                        |
-| ------------------------- | ------------------------------------- |
-| `Result(T, E).ok(value)`  | Enum variant, carrying `value`        |
-| `Result(T, E).err(error)` | Enum variant, carrying `error`        |
-| `Error`                   | Struct, with fields `(code, message)` |
+| Value                     | Representation                       |
+| ------------------------- | ------------------------------------ |
+| `Result(T, E).ok(value)`  | Enum variant carrying `value`        |
+| `Result(T, E).err(error)` | Enum variant carrying `error`        |
+| `Error`                   | Struct with fields `(code, message)` |
 
-`Error.code` is the `E6xxx` / `E7xxx` range registered code from RFC-013 (a cross-version stable
-contract); `Error.message` is the human-readable description.
+`Error.code` is the registered code in RFC-013's `E6xxx` / `E7xxx` range (a stable contract across
+versions), while `Error.message` is a human-readable description.
 
 ## Try interface (`?` propagation)
 
-`Result` instantiates the `Try(Result(T, E), T, E)` four-method interface inside its type body
-(`src/std/result.yx:22`), and the `?` operator is driven by it. These methods can also be called
-explicitly, but **only via method syntax** (module-level `result.is_failure(...)` reports `E1042`):
+`Result` instantiates the four-method interface `Try(Result(T, E), T, E)` in its type body
+(`src/std/result.yx:22`), and the `?` operator operates accordingly. These methods can also be
+called explicitly, but **only using method syntax** (module-level `result.is_failure(...)` reports
+`E1042`):
 
 | Method                       | Signature                                         |
 | ---------------------------- | ------------------------------------------------- |
@@ -50,14 +52,14 @@ explicitly, but **only via method syntax** (module-level `result.is_failure(...)
 | `r.residual()`               | `(T: Type, E: Type)(self: &Result(T, E)) -> E`    |
 | `Result(T, E).from_error(e)` | `(T: Type, E: Type)(e: E) -> Result(T, E)`        |
 
-Unlike [`std.option`](option), `?` propagation on `Result` **is available**:
+Unlike [`std.option`](option), `?` propagation on `Result` is **available**:
 
 ```yaoxiang
 use std.result
 use std.string
 
 parse_then_add_one: (String) -> Result(Int, Error) = (s) => {
-    n = string.parse_int(s)?      // Err propagates as-is
+    n = string.parse_int(s)?      // Propagate Err unchanged
     return Result(Int, Error).ok(n + 1)
 }
 
@@ -66,7 +68,7 @@ main: () -> Void = {
 }
 ```
 
-> **No `map` / `map_err`**: the 8 native exports in this module (`src/std/result.rs:71-126`) do not
+> **No `map` / `map_err`**: the module's eight native exports (`src/std/result.rs:71-126`) do not
 > include these two names; `result.map(...)` reports
 > `E1042 field 'map' not found in struct 'result'`. To transform a success value, use `match`
 > variant destructuring.
@@ -86,9 +88,7 @@ main: () -> Void = {
 | `message`    | `(self: &Error) -> String`                                 |
 | `error`      | `(code: &String, message: &String) -> Error`               |
 
-<!-- stdlib:table:result end -->
-
-## Predicates
+<!-- stdlib:table:result end -->## Result checks
 
 ### is_ok
 
@@ -100,7 +100,7 @@ is_ok: (T: Type, E: Type)(self: &Result(T, E)) -> Bool
 
 <!-- stdlib:sig:result.is_ok end -->
 
-Whether it is the success variant. Read-only borrow; `self` can be reused repeatedly.
+Whether it is the success variant. Read-only borrow; `self` may be reused.
 
 ```yaoxiang
 use std.assert
@@ -109,7 +109,7 @@ use std.result
 main: () -> Void = {
     r = Result(Int, String).ok(1)
     assert(result.is_ok(r))
-    assert(result.is_ok(r))      // reusable
+    assert(result.is_ok(r))      // Reusable
 }
 ```
 
@@ -147,12 +147,12 @@ unwrap: (T: Type, E: Type)(self: &Result(T, E)) -> T
 
 <!-- stdlib:sig:result.unwrap end -->
 
-Extract the success value.
+Extracts the success value.
 
-Returns: the value carried by the `Ok` variant. Error: calling on an `Err` value throws `E6007`,
-with the message **including the original error code and description**, in the form
-`unwrap called on Err value (E6010: parse_int: ...)`, so you can see the failure reason without
-first calling `unwrap_err`.
+Returns: The value carried by the `Ok` variant. Error: Calling it on an `Err` value raises `E6007`,
+and the message **includes the original error code and description**, in the form
+`unwrap called on Err value (E6010: parse_int: ...)`. Therefore, there is no need to call
+`unwrap_err` first to see the reason for the failure.
 
 ```yaoxiang
 use std.assert
@@ -175,9 +175,9 @@ unwrap_or: (T: Type, E: Type)(self: &Result(T, E), default: T) -> T
 
 <!-- stdlib:sig:result.unwrap_or end -->
 
-Extract the success value, or return `default` on `Err`.
+Extracts the success value, or returns `default` for `Err`.
 
-- `default` — fallback value when `Err`
+- `default` — The fallback value used for `Err`
 
 ```yaoxiang
 use std.assert
@@ -203,9 +203,9 @@ unwrap_err: (T: Type, E: Type)(self: &Result(T, E)) -> E
 
 <!-- stdlib:sig:result.unwrap_err end -->
 
-Extract the error value.
+Extracts the error value.
 
-Returns: the value carried by the `Err` variant. Error: calling on an `Ok` value throws `E6007`.
+Returns: The value carried by the `Err` variant. Error: Calling it on an `Ok` value raises `E6007`.
 
 ```yaoxiang
 use std.assert
@@ -231,10 +231,10 @@ code: (self: &Error) -> String
 
 <!-- stdlib:sig:result.code end -->
 
-Reads the error code string, e.g. `"E6010"`.
+Reads the error code string, such as `"E6010"`.
 
-> The signature type is `Error`, but the runtime error carrier is a struct with fields
-> `(code, message)`. Call directly on an `Error` value.
+> The signature type is `Error`, but the runtime error carrier is a struct whose fields are
+> `(code, message)`. Invoke it directly on an `Error` value.
 
 ```yaoxiang
 use std.assert
@@ -284,21 +284,21 @@ error: (code: &String, message: &String) -> Error
 
 <!-- stdlib:sig:result.error end -->
 
-Constructs an `Error` value. This is the **only channel** for constructing `Error` at the pure-yx
-level — the `Error` type family only registers a type identity and has no value-space constructor,
-so writing `Error("E…", msg)` in yx will report `E3006` at the IR layer
+Constructs an `Error` value. This is the **only channel** for constructing an `Error` value at the
+pure yx layer—the `Error` type family registers only its type identity and has no value-space
+constructor, so writing `Error("E…", msg)` in yx reports `E3006` at the IR layer
 (`src/std/result.rs:117-124`).
 
-- `code` — error code string (the `E6xxx` / `E7xxx` range registered codes from RFC-013)
-- `message` — human-readable description
+- `code` — Error code string (a registered code in RFC-013's `E6xxx` / `E7xxx` range)
+- `message` — Human-readable description
 
-Returns: a newly created `Error` value, which can be read directly by [`code`](#code) /
-[`message`](#message), or used as the payload of `Result.err(...)`.
+Returns: A newly created `Error` value that can be passed directly to [`code`](#code) /
+[`message`](#message) for reading, or used as the payload for `Result.err(...)`.
 
-> **The code table is registration-based**: the `RUNTIME_ERROR_CODES` in `src/std/result.rs:26-32`
-> only lists 5 registered codes (`E6009` / `E6010` / `E6011` / `E6012` / `E6013`). Self-made codes
-> (e.g. `"E9999"`) can flow within a program, but `yx explain` will not find documentation for them
-> — use them only within your own defined subdomain.
+> **The code table is registry-based**: `RUNTIME_ERROR_CODES` in `src/std/result.rs:26-32` lists
+> only the five registered codes (`E6009` / `E6010` / `E6011` / `E6012` / `E6013`). Custom codes
+> such as `"E9999"` can circulate within a program, but `yx explain` cannot find documentation for
+> them—use them only within your own agreed sub-domain.
 
 ```yaoxiang
 use std.assert
@@ -317,8 +317,8 @@ main: () -> Void = {
 
 ## Related
 
-- [`std.string`](string#parse_int) — parsing functions that produce `Result`
-- [`std.range`](range#iter) — returns `Err` with `E6009` when `step=0`
-- [`std.option`](option) — `Option(T)`; its `?` propagation is currently **unavailable**, see the
-  "Known Gaps" section on that page
-- [Error code reference](../error-code/) — runtime error value codes like `E6010` / `E6011`
+- [`std.string`](string#parse_int) — Parsing functions that produce a `Result`
+- [`std.range`](range#iter) — Returns an `Err` carrying `E6009` when `step=0`
+- [`std.option`](option) — `Option(T)`; its `?` propagation is currently **unavailable**. See “Known
+  Gaps” on that page
+- [Error code reference](../error-code/) — Runtime error codes such as `E6010` / `E6011`

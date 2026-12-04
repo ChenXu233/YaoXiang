@@ -11,29 +11,29 @@ The type conversion module currently provides conversion of values to `String`.
 use std.convert
 ```
 
-## Conversion Rules
+## Conversion rules
 
 `to_string` formats a value according to its runtime representation:
 
-| Type     | Output Form                           | Example                           |
-| -------- | ------------------------------------- | --------------------------------- |
-| `Void`   | `void`                                | `void`                            |
-| `Bool`   | `true` / `false`                      | `true`                            |
-| `Int`    | Decimal                               | `42`                              |
-| `Float`  | See below                             | `3.14` / `2.0`                    |
-| `Char`   | The character itself                  | `a`                               |
-| `String` | Original content (**without quotes**) | `hello`                           |
-| `List`   | `[element, ...]`                      | `[1, 2, 3]`                       |
-| `Dict`   | `{k: v, ...}`                         | `{a: 1}`                          |
-| `Tuple`  | `(element, ...)`                      | `(1, hello)`                      |
-| `Array`  | `[element, ...]`                      | `[1, 2]`                          |
-| `Range`  | `start..end`                          | `1..5` (omitted when `step` is 1) |
-| `Bytes`  | `bytes[length]`                       | `bytes[3]`                        |
+| Type     | Output form                           | Example                             |
+| -------- | ------------------------------------- | ----------------------------------- |
+| `Void`   | `void`                                | `void`                              |
+| `Bool`   | `true` / `false`                      | `true`                              |
+| `Int`    | Decimal                               | `42`                                |
+| `Float`  | See below                             | `3.14` / `2.0`                      |
+| `Char`   | The character itself                  | `a`                                 |
+| `String` | Original content (**without quotes**) | `hello`                             |
+| `List`   | `[element, ...]`                      | `[1, 2, 3]`                         |
+| `Dict`   | `{k: v, ...}`                         | `{a: 1}`                            |
+| `Tuple`  | `(element, ...)`                      | `(1, hello)`                        |
+| `Array`  | `[element, ...]`                      | `[1, 2]`                            |
+| `Range`  | `start..end`                          | `1..5` (omitted when the step is 1) |
+| `Bytes`  | `bytes[length]`                       | `bytes[3]`                          |
 
-Integer-valued `Float`s are given one digit after the decimal point (`2.0` rather than `2`), making
-it easy to distinguish `Int` from `Float`.
+An integral `Float` is rendered with one decimal place (`2.0` rather than `2`), making it easy to
+distinguish `Int` from `Float`.
 
-## Function Overview
+## Function overview
 
 <!-- stdlib:table:convert start -->
 
@@ -51,9 +51,7 @@ it easy to distinguish `Int` from `Float`.
 | `set.to_string`    | `(self) -> String`  |
 | `range.to_string`  | `(self) -> String`  |
 
-<!-- stdlib:table:convert end -->
-
-## Functions
+<!-- stdlib:table:convert end -->## Functions
 
 ### to_string
 
@@ -69,7 +67,7 @@ Converts any value to its string representation.
 
 - `value` — a value of any type
 
-Returns: the formatted string. If the argument is missing, it returns `"()"`.
+Returns: the formatted string. If the argument is omitted, it returns `"()"`.
 
 ```yaoxiang
 use std.assert
@@ -82,7 +80,7 @@ main: () -> Void = {
 }
 ```
 
-Strings themselves are not enclosed in quotation marks:
+Strings themselves are not quoted:
 
 ```yaoxiang
 use std.assert
@@ -93,7 +91,7 @@ main: () -> Void = {
 }
 ```
 
-Composite types are expanded recursively (the format is not asserted, to avoid brittleness):
+Composite types are expanded recursively (the format is not asserted to avoid brittleness):
 
 ```yaoxiang
 use std.assert
@@ -109,12 +107,12 @@ main: () -> Void = {
 }
 ```
 
-### Type-Specific Method Form
+### Type-method form
 
-In addition to the general-purpose `convert.to_string`, the module also exports the following
-same-named functions bound to individual types, with behavior identical to `convert.to_string`:
+In addition to the generic `convert.to_string`, the module exports the following same-named,
+type-bound functions, whose behavior is exactly the same:
 
-| Export Name        | Signature          |
+| Export name        | Signature          |
 | ------------------ | ------------------ |
 | `int.to_string`    | `(self) -> String` |
 | `float.to_string`  | `(self) -> String` |
@@ -127,13 +125,13 @@ same-named functions bound to individual types, with behavior identical to `conv
 | `set.to_string`    | `(self) -> String` |
 | `range.to_string`  | `(self) -> String` |
 
-These bindings are used for runtime `Stringable` dispatch. In everyday code, use
+These bindings are used for runtime `Stringable` dispatch. In ordinary code, use
 [`convert.to_string`](#to-string) directly.
 
-> The `Set` type is no longer supported at the language level; `set.to_string` is retained as a
+> The `Set` type has been removed at the language level; `set.to_string` is retained as a
 > compatibility placeholder.
 
 ## Related
 
-- [`std.io`](io) — The internal formatting of `print` / `println` follows the same set of rules
-- [`std.string`](string) — String operations
+- [`std.io`](io) — internal formatting for `print` / `println` follows the same rules
+- [`std.string`](string) — string operations
