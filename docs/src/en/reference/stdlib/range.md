@@ -13,17 +13,18 @@ use std.range
 
 ## Range Literals
 
-| Syntax    | Meaning                   |
+| Form      | Meaning                   |
 | --------- | ------------------------- |
 | `a..b`    | From `a` to `b`, step `1` |
 | `a..b..s` | From `a` to `b`, step `s` |
 
-Ranges **exclude the end value** (half-open). The step may be negative, meaning descending.
+Ranges **exclude the ending value** (closed on the left and open on the right). The step may be
+negative, indicating a descending range.
 
 ## Iterator Protocol
 
-[`iter`](#iter) returns a `Result`—when the step is `0` it goes through the error path (`E6009`), so
-you must `unwrap` or handle it explicitly:
+[`iter`](#iter) returns a `Result`—a step of `0` takes the error path (`E6009`), so you must either
+`unwrap` it or handle the error explicitly:
 
 ```yaoxiang
 use std.assert
@@ -36,12 +37,12 @@ main: () -> Void = {
 }
 ```
 
-> **The two sides take opposite forms**: `has_next` has a signature **without `&`**
-> (`src/std/range.rs:40`), consuming the iterator by value, so each check requires a fresh `iter`;
-> `next` has a signature **with `&`** (`src/std/range.rs:46`), borrowing. [`std.list`](list) is
-> exactly the opposite—both of its methods borrow (`&Iter(T)` / `&mut Iter(T)`), so a single
-> iterator can be advanced repeatedly. Copying the pattern from one side to the other will not
-> match.
+> **The two forms are opposites**: the signature of `has_next` has **no `&`**
+> (`src/std/range.rs:40`) and consumes the iterator by value, so every check requires a new `iter`;
+> the signature of `next` **has `&`** (`src/std/range.rs:46`) and borrows it. [`std.list`](list) is
+> exactly the opposite—both of its methods borrow (`&Iter(T)` / `&mut Iter(T)`), so the same
+> iterator can be used to retrieve elements repeatedly. Copying either form to the other will cause
+> a mismatch.
 
 ```yaoxiang
 use std.assert
@@ -49,7 +50,7 @@ use std.range
 use std.result
 
 main: () -> Void = {
-    // has_next has no &: create a new iterator each time
+    // has_next has no &: each check creates a new iterator
     a = result.unwrap(range.iter(1..3))
     assert(range.has_next(a))
 
@@ -58,7 +59,7 @@ main: () -> Void = {
 }
 ```
 
-For everyday traversal, use `for ... in` directly:
+For routine iteration, use `for ... in` directly:
 
 ```yaoxiang
 use std.assert
@@ -73,7 +74,7 @@ main: () -> Void = {
 }
 ```
 
-## Function List
+## Function Overview
 
 <!-- stdlib:table:range start -->
 
@@ -102,12 +103,12 @@ iter: (r: Range(Int)) -> Result(Iterator(Any), Error)
 
 <!-- stdlib:sig:range.iter end -->
 
-Create an iterator from a range.
+Creates an iterator from a range.
 
-- `r` — a range, e.g. `1..6` or `3..0..-1`
+- `r` — the range, such as `1..6` or `3..0..-1`
 
-Returns: on success `Result.ok(iterator)`; when the step is `0` it returns `Result.err` with `code`
-`E6009`.
+Returns: `Result.ok(iterator)` on success; if the step is `0`, it returns `Result.err` with `code`
+set to `E6009`.
 
 ```yaoxiang
 use std.assert
@@ -130,10 +131,10 @@ has_next: (it: Iterator(Any)) -> Bool
 
 <!-- stdlib:sig:range.has_next end -->
 
-Whether there are still unconsumed elements.
+Whether any unconsumed elements remain.
 
-> **Consumes** the iterator by value (the signature has no `&`)—after one check the original
-> iterator is invalidated, so you must call [`iter`](#iter) again next time.
+> **Consumes the iterator by value** (the signature has no `&`)—after one check, the original
+> iterator is invalid, so the next check requires a new [`iter`](#iter).
 
 ```yaoxiang
 use std.assert
@@ -156,13 +157,13 @@ next: (it: &Iterator(Any)) -> Any
 
 <!-- stdlib:sig:range.next end -->
 
-Take the current element and advance the internal cursor by one.
+Takes the current element and advances the internal cursor by one position.
 
-Returns: the current element; returns `Void` when iteration ends.
+Returns: the current element; `Void` when iteration ends.
 
-> **Borrows** the iterator (the signature has `&`, `src/std/range.rs:46`); it does not consume it.
-> This is the opposite of [`has_next`](#has_next), and also opposite to [`std.list`](list), where
-> "both methods borrow."
+> **Borrows** the iterator (the signature has `&`, `src/std/range.rs:46`) rather than consuming it.
+> This is the opposite of [`has_next`](#has-next), and also the opposite of [`std.list`](list),
+> where “both methods borrow.”
 
 ```yaoxiang
 use std.assert
@@ -175,7 +176,7 @@ main: () -> Void = {
 }
 ```
 
-Descending ranges are also supported:
+Descending ranges are supported as well:
 
 ```yaoxiang
 use std.assert
@@ -198,13 +199,13 @@ contains: (r: Range(Int), x: Int) -> Result(Bool, Error)
 
 <!-- stdlib:sig:range.contains end -->
 
-Check whether `x` falls within the range.
+Determines whether `x` falls within the range.
 
 - `r` — the range
-- `x` — the value to check
+- `x` — the value to test
 
-Returns: `Result.ok(Bool)`. The end value is **open** (not included); when a step is given, only
-values aligned with the step match.
+Returns: `Result.ok(Bool)`. The end value is **exclusive** (not included); when a step is specified,
+only elements aligned with the step match.
 
 ```yaoxiang
 use std.assert
@@ -213,10 +214,10 @@ use std.result
 
 main: () -> Void = {
     assert(result.unwrap(range.contains(1..10, 5)))
-    assert(!result.unwrap(range.contains(1..10, 10)))     // end value excluded
+    assert(!result.unwrap(range.contains(1..10, 10)))     // End value is excluded
 
-    assert(result.unwrap(range.contains(0..10..2, 4)))    // aligned with step
-    assert(!result.unwrap(range.contains(0..10..2, 3)))   // not aligned
+    assert(result.unwrap(range.contains(0..10..2, 4)))    // Aligned with the step
+    assert(!result.unwrap(range.contains(0..10..2, 3)))   // Not aligned
 }
 ```
 
@@ -230,25 +231,25 @@ abort_invalid_step: (r: Range(Int)) -> Any
 
 <!-- stdlib:sig:range.abort_invalid_step end -->
 
-Abort hook for an invalid step, invoked by `for ... in` when it consumes a range with step `0`.
+An abort hook for an invalid step, called when `for ... in` consumes a range with a step of `0`.
 
-**Always** throws `E6007` with the message `Range step must be non-zero (for/in consumption)`.
-Normal code does not need to call it directly.
+**Always** throws `E6007`, with the message `Range step must be non-zero (for/in consumption)`.
+Normal code does not need to call this directly.
 
 ```yaoxiang
 use std.range
 
 main: () -> Void = {
-    // Calling iter directly returns Err; this hook is not needed
+    // Using iter directly returns Err; this hook is unnecessary
     r = range.iter(1..3)
 }
 ```
 
 ## Adapters
 
-`map` and `filter` return **lazy** adapters—they do not compute immediately, and must be consumed by
-[`collect`](#collect) / [`reduce`](#reduce) / [`for_each`](#for_each) / `for ... in` to produce
-results.
+`map` and `filter` return **lazy** adapters—they do not compute immediately; they produce results
+only after being consumed by [`collect`](#collect) / [`reduce`](#reduce) / [`for_each`](#for-each) /
+`for ... in`.
 
 ### map
 
@@ -260,7 +261,7 @@ map: (it: Iterator(Any), f: (Any) -> Any) -> Iterator(Any)
 
 <!-- stdlib:sig:range.map end -->
 
-Apply `f` to every element, returning a new lazy iterator.
+Applies `f` to each element and returns a new lazy iterator.
 
 ```yaoxiang
 use std.assert
@@ -285,7 +286,7 @@ filter: (it: Iterator(Any), p: (Any) -> Bool) -> Iterator(Any)
 
 <!-- stdlib:sig:range.filter end -->
 
-Keep elements for which `p` is true, returning a new lazy iterator.
+Keeps elements for which `p` is true and returns a new lazy iterator.
 
 ```yaoxiang
 use std.assert
@@ -311,7 +312,7 @@ use std.result
 main: () -> Void = {
     r = 1..6
     chained = range.collect(range.map(range.filter(result.unwrap(range.iter(r)), x => x % 2 == 0), x => x * 10))
-    // Value semantics: `chained` is consumed by index access, bind each element to a local
+    // Value semantics: indexing consumes `chained`; bind each element to a local variable one at a time
     first = chained[0]
     second = chained[1]
     assert(first == 20)
@@ -329,7 +330,7 @@ collect: (it: Iterator(Any)) -> Vec(Any)
 
 <!-- stdlib:sig:range.collect end -->
 
-Consume the iterator and gather all elements into a `List`.
+Consumes the iterator and collects all elements into a `List`.
 
 ```yaoxiang
 use std.assert
@@ -353,14 +354,14 @@ reduce: (it: Iterator(Any), init: Any, f: (Any, Any) -> Any) -> Any
 
 <!-- stdlib:sig:range.reduce end -->
 
-Consume the iterator and fold.
+Consumes the iterator and folds it.
 
 - `it` — the iterator
 - `init` — the initial accumulator value
 - `f` — the reduction function `(accumulator, element) -> new accumulator`
 
-> Note the parameter order differs from [`std.list.reduce`](list#reduce): this module is
-> `(iterator, initial, function)`, while `std.list` is `(list, function, initial)`.
+> Note that the argument order differs from [`std.list.reduce`](list#reduce): this module uses
+> `(iterator, initial value, function)`, whereas `std.list` uses `(list, function, initial value)`.
 
 ```yaoxiang
 use std.assert
@@ -383,7 +384,7 @@ for_each: (it: Iterator(Any), f: (Any) -> Void) -> Void
 
 <!-- stdlib:sig:range.for_each end -->
 
-Run `f` on every element, used for side effects.
+Executes `f` for each element, for its side effects.
 
 ```yaoxiang
 use std.assert
@@ -391,17 +392,17 @@ use std.range
 use std.result
 
 main: () -> Void = {
-    // prints 1, 2, 3
+    // Prints 1, 2, and 3
     range.for_each(result.unwrap(range.iter(1..4)), x => println(x))
     assert(true)
 }
 ```
 
-> Closures currently **cannot capture and mutate** outer `mut` variables, so using `for_each` to
-> accumulate will not work (it reports `E1001`)—use [`reduce`](#reduce) for accumulation.
+> Closures currently **cannot capture and mutate** an outer `mut` variable, so using `for_each` for
+> accumulation does not work (it reports `E1001`)—use [`reduce`](#reduce) for accumulation.
 
 ## Related
 
 - [`std.list`](list) — lists and their iterators
-- [`std.result`](result) — unwrapping the return value of `iter` / `contains`
+- [`std.result`](result) — unwrapping the return values of `iter` / `contains`
 - [Error code reference](../error-code/) — `E6009` invalid step
