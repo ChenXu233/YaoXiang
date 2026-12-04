@@ -172,51 +172,44 @@ fn record_uninstantiated_obligation(
     ErrorCodeDefinition::refined_unproven(record, field, constraint)
 }
 
-/// StatementChecker 构造差集参数（WBS 5.4.1：两处构造点的注入清单合一）。
+/// StatementChecker 构造参数（WBS 5.4.1 参数对象化；#598 起**唯一构造点**）。
 ///
-/// 两处构造点（`init_body_checker` 主构造点、`body_checker_mut` 懒构造点）
-/// 经 [`TypeChecker::build_statement_checker`] 走同一构造；共同注入面（8 张
-/// 表，实参表达式逐字同源）在构造点内部一次登记，本结构承载两份清单的
-/// **差集**——主构造点传实值，懒构造点传 `None`/`false`（= 改前懒构造点
-/// 不注入、字段停在 `new()` 缺省的现状，含其已知缺陷行为；缺陷证据与修复
-/// 路径见 `body_checker_mut` 懒构造分支的注释）。与既有 `SpawnCollectCtx`/
-/// `TokenCollectCtx` 参数对象同型，但承载的是**拥有权**构造实参而非遍历期
-/// 借用上下文；字段与 [`inference::StatementChecker`] 的 `set_*` 一一对应
-/// （除 `collect_all` 对应 `set_collect_all_errors` 的条件调用）。
+/// 字段与 [`inference::StatementChecker`] 的 `set_*` 一一对应（除 `collect_all`
+/// 对应 `set_collect_all_errors` 的条件调用）。**全部注入字段必填**：删掉懒构造点
+/// 后只剩一个构造调用方（`init_body_checker`），再保留 `Option` 包裹就留下了
+/// 「传 None 即静默不注入」的第二形态——那正是 #598 的缺陷形状。
 struct StatementCheckerBuildCtx {
-    /// 收集模式（LSP 全量诊断）；懒构造点恒 `false`——现状即不注入
+    /// 收集模式（LSP 全量诊断）
     collect_all: bool,
-    /// RFC-014：vendor 根目录（缺依赖包 E5001 追加 install 提示）
+    /// RFC-014：vendor 根目录（缺依赖包 E5001 追加 install 提示）；无项目根时为空
     vendor_root: Option<std::path::PathBuf>,
     /// 泛型类型定义模板表（内建容器 Vec/Array、运算接口与 Try 由
     /// `TypeChecker::new` 登记；用户项由 pass1 登记）
-    generic_type_defs: Option<HashMap<Nominal, super::environment::GenericTypeDef>>,
+    generic_type_defs: HashMap<Nominal, super::environment::GenericTypeDef>,
     /// 方法绑定表（方法身份 → MonoType，D-1/D-2）
-    method_bindings: Option<HashMap<crate::frontend::core::types::identity::DefPath, MonoType>>,
+    method_bindings: HashMap<crate::frontend::core::types::identity::DefPath, MonoType>,
     /// 方法重载候选表（RFC-011a §3；#452：候选组连声明期形参名一起注入）
-    method_overloads: Option<
-        HashMap<
-            crate::frontend::core::types::identity::DefPath,
-            super::environment::MethodOverloadCandidates,
-        >,
+    method_overloads: HashMap<
+        crate::frontend::core::types::identity::DefPath,
+        super::environment::MethodOverloadCandidates,
     >,
     /// 接口实现登记表（RFC-011b；`finalize_interface_instantiations` 落用户项）
-    interface_impl_registry: Option<HashMap<String, Vec<super::environment::InterfaceImplEntry>>>,
+    interface_impl_registry: HashMap<String, Vec<super::environment::InterfaceImplEntry>>,
     /// 和类型登记表（RFC-010）
-    sum_types: Option<HashMap<Nominal, Vec<super::environment::SumVariantDef>>>,
+    sum_types: HashMap<Nominal, Vec<super::environment::SumVariantDef>>,
     /// 类型定义表（TypeRef → Struct 解析；判等 δ 展开表同源——6.9.3d）
-    type_defs: Option<TypeTable>,
+    type_defs: TypeTable,
     /// 类型身份派生索引（身份 → 本地键）
-    type_identity_index: Option<HashMap<Nominal, String>>,
-    /// 证明函数基类型表（RFC-027 Phase 2.5；主构造点从 `env.vars` 派生）
-    proof_fn_bases: Option<HashMap<String, MonoType>>,
+    type_identity_index: HashMap<Nominal, String>,
+    /// 证明函数基类型表（RFC-027 Phase 2.5；从 `env.vars` 派生）
+    proof_fn_bases: HashMap<String, MonoType>,
     /// 谓词排除判据单一事实源（类型级命名空间谓词名，3.20.8/3.20.9——#522）
-    predicate_names: Option<HashSet<String>>,
+    predicate_names: HashSet<String>,
     /// 类型命名空间（`env.types` 键集，SPEC §7.1）
-    type_names: Option<HashSet<String>>,
+    type_names: HashSet<String>,
     /// W1003 模块级导入名监视集（`set_import_watch` 是 extend 语义；
     /// 本注入点无既有消费次序可观察——变量登记族不经监视集读）
-    import_watch: Option<HashMap<String, String>>,
+    import_watch: HashMap<String, String>,
 }
 
 /// 取顶层语句的函数**名与签名**（值/HOF 绑定也算函数）。
@@ -787,48 +780,26 @@ impl TypeChecker {
         // 模块成员缺失报 E1043 而非 E1042
         body_checker.set_module_registry(self.env.module_registry.clone());
         body_checker.set_module_aliases(self.env.module_aliases.clone());
-        // —— 差集注入面（显式参数；None = 不注入，字段停在 `new()` 缺省）——
+        // —— 单构造点的全量注入面（#598：不再有「传 None 即不注入」的第二种形态）——
         if let Some(vendor_root) = ctx.vendor_root {
             // RFC-014：vendor 根注入——缺依赖包的 E5001 追加 install 提示
             body_checker.set_vendor_root(vendor_root);
         }
-        if let Some(defs) = ctx.generic_type_defs {
-            body_checker.set_generic_type_defs(defs);
-        }
-        if let Some(bindings) = ctx.method_bindings {
-            // 方法绑定表与方法重载候选表（键都是方法身份，D-1/D-2）
-            body_checker.set_method_bindings(bindings);
-        }
-        if let Some(overloads) = ctx.method_overloads {
-            body_checker.set_method_overloads(overloads);
-        }
-        if let Some(registry) = ctx.interface_impl_registry {
-            // RFC-011b: 接口实现登记表（finalize_interface_instantiations 已落表）
-            body_checker.set_interface_impl_registry(registry);
-        }
-        if let Some(sum_types) = ctx.sum_types {
-            body_checker.set_sum_types(sum_types);
-        }
-        if let Some(type_defs) = ctx.type_defs {
-            body_checker.set_type_defs(type_defs);
-        }
-        if let Some(index) = ctx.type_identity_index {
-            body_checker.set_type_identity_index(index);
-        }
-        if let Some(bases) = ctx.proof_fn_bases {
-            body_checker.set_proof_fn_bases(bases);
-        }
-        if let Some(names) = ctx.predicate_names {
-            body_checker.set_predicate_names(names);
-        }
-        if let Some(names) = ctx.type_names {
-            body_checker.set_type_names(names);
-        }
-        if let Some(watch) = ctx.import_watch {
-            // #321 W1003：模块级导入名监视集（函数体级 use 由
-            // process_use_stmt 自行登记）；extend 语义
-            body_checker.set_import_watch(watch);
-        }
+        body_checker.set_generic_type_defs(ctx.generic_type_defs);
+        // 方法绑定表与方法重载候选表（键都是方法身份，D-1/D-2）
+        body_checker.set_method_bindings(ctx.method_bindings);
+        body_checker.set_method_overloads(ctx.method_overloads);
+        // RFC-011b: 接口实现登记表（finalize_interface_instantiations 已落表）
+        body_checker.set_interface_impl_registry(ctx.interface_impl_registry);
+        body_checker.set_sum_types(ctx.sum_types);
+        body_checker.set_type_defs(ctx.type_defs);
+        body_checker.set_type_identity_index(ctx.type_identity_index);
+        body_checker.set_proof_fn_bases(ctx.proof_fn_bases);
+        body_checker.set_predicate_names(ctx.predicate_names);
+        body_checker.set_type_names(ctx.type_names);
+        // #321 W1003：模块级导入名监视集（函数体级 use 由
+        // process_use_stmt 自行登记）；extend 语义
+        body_checker.set_import_watch(ctx.import_watch);
         if ctx.collect_all {
             body_checker.set_collect_all_errors(true);
         }
@@ -837,12 +808,17 @@ impl TypeChecker {
 
     /// 构建并安装函数体检查器（check_module_impl 与 #397 导出面收割共用）。
     ///
+    /// **契约（#598）**：它是 `StatementChecker` 的**唯一安装点**——不存在
+    /// 「懒构造」第二入口。直接调 [`Self::check_stmt`] 的调用方必须先调本函数，
+    /// 否则 panic（未初始化不是可恢复的用户错误）。`pub(crate)` 的第二个用途是
+    /// 单元测试的直构入口（`sema/tests` 与 `inference/tests` 的语句面用例）。
+    ///
     /// 检查器本体经 [`Self::build_statement_checker`] 单点构造（差集 13 表
     /// 全量传实值）；本函数在其上同步两样东西：
     /// ① `env.vars`（native 短名标注为「导入」，避免 E2010 误报）；
     /// ② T3 顶层值绑定占位（前向引用名字可见，pass3/收割执行到时覆盖）。
     /// （W1003 模块级导入名监视集随构造差集注入面传入。）
-    fn init_body_checker(
+    pub(crate) fn init_body_checker(
         &mut self,
         collect_all: bool,
     ) {
@@ -892,22 +868,22 @@ impl TypeChecker {
         let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
             collect_all,
             vendor_root: self.vendor_root.clone(),
-            generic_type_defs: Some(self.env.generic_type_defs.clone()),
-            method_bindings: Some(self.env.method_bindings.clone()),
-            method_overloads: Some(self.env.method_overloads.clone()),
-            interface_impl_registry: Some(self.env.interface_impl_registry.clone()),
-            sum_types: Some(self.env.sum_types.clone()),
+            generic_type_defs: self.env.generic_type_defs.clone(),
+            method_bindings: self.env.method_bindings.clone(),
+            method_overloads: self.env.method_overloads.clone(),
+            interface_impl_registry: self.env.interface_impl_registry.clone(),
+            sum_types: self.env.sum_types.clone(),
             // 类型定义表与 `env.types` **同型**（6.9.3d）：判等判定点的 δ 展开
             // 表直接复用这张注入表，不再剥成 `MonoType` 体——那样判等还得
             // 另造一张同内容表。
-            type_defs: Some(self.env.types.clone()),
-            type_identity_index: Some(self.env.type_identity_index().clone()),
-            proof_fn_bases: Some(proof_fn_bases),
-            predicate_names: Some(predicate_names),
-            type_names: Some(type_names),
-            import_watch: Some(self.import_watch.clone()),
+            type_defs: self.env.types.clone(),
+            type_identity_index: self.env.type_identity_index().clone(),
+            proof_fn_bases,
+            predicate_names,
+            type_names,
+            import_watch: self.import_watch.clone(),
         });
-        *self.body_checker_mut() = body_checker;
+        self.body_checker = Some(body_checker);
 
         // 将环境中的变量同步到 body_checker。
         //
@@ -1557,37 +1533,18 @@ impl TypeChecker {
         }
     }
 
-    /// 获取 body_checker 的可变引用
+    /// 取 body_checker 的可变引用。
+    ///
+    /// **契约（#598）**：调用前必须已经 [`Self::init_body_checker`]。此前这里有一个
+    /// 「懒构造」第二入口：只注入 8 张共同表、差集 13 表传 None——同一份检查器有两条
+    /// 构造路径、两张必须同步的清单（WBS 5.4 收敛后差集已显式化为 13 个 Option 参数，
+    /// 但懒构造点仍逐字传 None）。生产不可达（唯一幸存入口是 `pub check_stmt` 直调），
+    /// 却要永久维护第二份清单，且两条路径对同一源码给不同诊断（类型/方法/运算条目表
+    /// 在懒路径缺失）。已删除：安装点唯一（`init_body_checker`），未初始化即内部缺陷。
     fn body_checker_mut(&mut self) -> &mut inference::StatementChecker {
-        if self.body_checker.is_none() {
-            // 懒构造点：不经 check_module/harvest 的 check_stmt 直达入口
-            //（仓库内幸存消费者 = tests/ambiguous_std_short_names.rs 的裸名
-            // 歧名钉测试）。差集 13 表传 `None`/`false` = 改前现状：字段停在
-            // `new()` 缺省。已核实的缺口（行为缺陷，另行处置）：类型/方法/
-            // 运算条目表在此入口缺失——同一源码
-            // `use std.result; main: () -> Void = { r = Result(Int, String).ok(5) }`
-            // 经 `check_module` 全绿，经本入口逐条 `check_stmt` 报
-            // E1001 "Unknown variable: 'Result'"（`Result` 只在主路径 pass2 的
-            // use 合并后才进 `env.types`，且差集表在此不注入）。修复 = 翻转本
-            // 调用点实参（env 侧 use 合并需一并评估），不存在第二份清单需要同步。
-            let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
-                collect_all: false,
-                vendor_root: None,
-                generic_type_defs: None,
-                method_bindings: None,
-                method_overloads: None,
-                interface_impl_registry: None,
-                sum_types: None,
-                type_defs: None,
-                type_identity_index: None,
-                proof_fn_bases: None,
-                predicate_names: None,
-                type_names: None,
-                import_watch: None,
-            });
-            self.body_checker = Some(body_checker);
-        }
-        self.body_checker.as_mut().unwrap()
+        self.body_checker
+            .as_mut()
+            .expect("body_checker 未初始化：check_stmt 须在 init_body_checker 之后调用（#598）")
     }
 
     /// 收集函数签名（第一遍扫描）

@@ -12,7 +12,7 @@
 //! - 消费端：两个 Var 臂——顶层语句 RHS 的 `check_expr` 臂与函数体表达式
 //!   推断的 `infer_expr` 臂（Call 的 func 位经 `infer_call_expr` 到达）——
 //!   裸名查不到条目且命中歧义表 ⇒ E1116。两条注入链各自补齐：
-//!   `init_body_checker` 与懒构造 `body_checker_mut`。
+//!   `init_body_checker`（#598 起唯一安装点；懒构造第二入口已删除）。
 //!
 //! 本文件测试**直驱**生产端：`TypeChecker::new` 内部跑真实
 //! `add_native_function_types`（checker.rs 注册段），不手工构造歧义表。
@@ -22,8 +22,9 @@
 //! 2. 裸名引用歧义短名报 E1116（消费端行为，顶层 RHS 臂）；
 //! 3. 函数体内 Call 形态报 E1116（消费端行为，infer_expr 臂——locales
 //!    E1116 example 的形态）；
-//! 4. 懒构造入口（不经 `check_module` 的 `check_stmt`）报 E1116 而非 E1001
-//!    （F2：懒构造注入点与 init_body_checker 对齐）；
+//! 4. 直接 `check_stmt` 入口（先 `init_body_checker`、不经 `check_module`）
+//!    报 E1116 而非 E1001（F2 的注入点判据；#598 删除懒构造后仍成立——
+//!    安装点唯一，直调入口必须先 init）；
 //! 5. 防误伤：use 项导入 / 本地同名定义 / 单一导出短名 / 限定名调用全部放行。
 
 use crate::frontend::core::lexer::tokenize;
@@ -147,12 +148,13 @@ fn test_ambiguous_call_in_function_body_reports_e1116_via_infer_expr() {
 }
 
 #[test]
-fn test_lazily_constructed_body_checker_reports_e1116_for_ambiguous_bare_name() {
-    // Arrange：裸名歧义短名的顶层值引用；不经 check_module，直接 check_stmt——
-    // body_checker 由懒构造点（body_checker_mut）现场构建，该构造点漏注入
-    // 会让歧名报 E1001 而非 E1116（码义错），本条钉住注入点对齐
+fn test_direct_check_stmt_entry_reports_e1116_for_ambiguous_bare_name() {
+    // Arrange：裸名歧义短名的顶层值引用；不经 check_module，先 init_body_checker
+    // 再逐条 check_stmt——#598 起安装点唯一（删掉了只注入 8 张表的懒构造第二
+    // 入口），漏注入会让歧名报 E1001 而非 E1116（码义错），本条钉住注入点对齐
     let module = parse_module(&bare_reference("concat"));
     let mut checker = TypeChecker::new("ambiguous-std-probe");
+    checker.init_body_checker(false);
 
     // Act：逐条顶层语句检查（与 check_module pass3 同形态），收集诊断码
     let mut codes = Vec::new();
@@ -162,14 +164,14 @@ fn test_lazily_constructed_body_checker_reports_e1116_for_ambiguous_bare_name() 
         }
     }
 
-    // Assert：懒构造入口与 init_body_checker 同判——E1116，不得是未知变量
+    // Assert：直调入口与 check_module 同判——E1116，不得是未知变量
     assert!(
         codes.iter().any(|c| c == "E1116"),
-        "懒构造入口的裸名歧名引用必须报 E1116（歧义表随懒构造同源注入），实际诊断: {codes:?}"
+        "直接 check_stmt 入口的裸名歧名引用必须报 E1116（歧义表随唯一安装点注入），实际诊断: {codes:?}"
     );
     assert!(
         !codes.iter().any(|c| c == "E1001" || c == "E1027"),
-        "懒构造入口不得把歧名报成未知变量（码义必须精确），实际诊断: {codes:?}"
+        "直接 check_stmt 入口不得把歧名报成未知变量（码义必须精确），实际诊断: {codes:?}"
     );
 }
 
