@@ -1,0 +1,3 @@
+Box: Type = { v: Int }
+
+Box.get: (self: &Box, N: Int) -> (n: N) -> Int = (n) => n

@@ -159,6 +159,11 @@ pub(in crate::driver) struct State {
     /// Registry 产物（跨文件方法调用解析，RFC-029）。键是方法身份（WBS 4.9.10 D-1）
     pub(in crate::driver) method_bindings:
         Option<HashMap<crate::frontend::core::types::identity::DefPath, MonoType>>,
+    /// Registry 产物：方法面的**调用点槽位事实**（issue #568），与
+    /// `method_bindings` 同一可见面、同一趟 Registry 臂产出。Typecheck 臂按单元
+    /// 注入 checker（E1113 的槽位判据）。
+    pub(in crate::driver) method_call_site_slots:
+        Option<HashMap<String, crate::frontend::core::sema::checker::CallSiteSlots>>,
     /// GlobalSlotAlloc 产物（限定名 → 绝对槽位号）
     pub(in crate::driver) global_layout: Option<Vec<(String, usize)>>,
     /// GlobalSlotAlloc 产物（各文件槽位基址）
@@ -259,6 +264,7 @@ impl State {
             vendor_root: None,
             registry: shared_registry,
             method_bindings: None,
+            method_call_site_slots: None,
             global_layout: None,
             slot_bases: Vec::new(),
             merged_ir: None,

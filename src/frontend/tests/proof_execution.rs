@@ -157,7 +157,14 @@ fn test_proof_fn_execution_failure_message_renders_wrapper_from_locales() {
     };
 
     // Act
-    let errors = execute_proof_calls(std::slice::from_ref(&call), &ast, &Default::default());
+    let type_result = Default::default();
+    let errors = execute_proof_calls(
+        std::slice::from_ref(&call),
+        &[crate::frontend::proof_execution::ProofDefinitions {
+            ast: &ast,
+            type_result: &type_result,
+        }],
+    );
 
     // Assert
     assert_eq!(

@@ -57,11 +57,12 @@ pub struct TypeChecker {
     /// `declared_fn_type_params` 同一次 walk（Registry 的签名收集），故正文
     /// 检查时全模块函数（含前向声明）都已在表内。
     ///
-    /// 缺项 = 事实不足（未走签名收集的直构场景；方法面的**跨模块方法导入**
-    /// ——#553 face ④ / #539 轴，方法槽位尚无跨界载体）：调用点因此**不判**
-    /// E1113，也不得按位置猜——宁可少报，不可错猜。导入**函数**面的事实已随
-    /// Export 跨界携带（#539：`Export::const_binders` + `Export::call_site_params`，
-    /// 导入方 `import_binding` 按本表同构登记），不再属于缺项。
+    /// 缺项 = 事实不足（未走签名收集的直构场景）：调用点因此**不判** E1113，
+    /// 也不得按位置猜——宁可少报，不可错猜。跨模块两条面都已随导出携带：
+    /// **函数**面经 Export::const_binders + Export::call_site_params（#539，
+    /// 导入方 import_binding 按本表同构登记）；**方法**面经
+    /// ModuleInfo::method_call_site_slots（#568，与 method_bindings 同一可见面，
+    /// 导入方 inject_method_call_site_slots 按首登记为准注入）。
     ///
     /// 键覆盖两个被调面：函数名（`f`）与方法键（`Box.get`，issue #538——方法
     /// 注册与函数签名收集同一次 walk，方法键与 `method_bindings` 的查找键同一
@@ -316,10 +317,18 @@ impl TypeChecker {
             dependent_type_env.register_effect_spec(spec);
         }
 
+        // 方法面的调用点槽位事实（#568）：与上面 all_method_bindings 同一可见面。
+        // 单文件模式下只有 std 模块有方法条目；多文件模式由 driver 按注册表快照
+        // 注入（inject_method_call_site_slots），两处同一判据。
+        let mut declared_call_site_params = HashMap::new();
+        for (key, slots) in env.module_registry.all_method_call_site_slots() {
+            declared_call_site_params.entry(key).or_insert(slots);
+        }
+
         Self {
             env,
             declared_fn_type_params: HashMap::new(),
-            declared_call_site_params: HashMap::new(),
+            declared_call_site_params,
             body_checker: None,
             vendor_root: None,
             semantic_db: semantic_db::SemanticDB::new(),
@@ -486,6 +495,38 @@ impl TypeChecker {
         name: &str,
     ) -> Option<CallSiteSlots> {
         self.declared_call_site_params.get(name).cloned()
+    }
+
+    /// 方法面的**调用点槽位事实**出口（#568）：方法身份投影 → 槽位表。
+    ///
+    /// 只导出**方法条目**：方法集合以 env.method_bindings 的键为权威（方法身份
+    /// 的单一登记口），再按同一投影回查槽位表——不按字符串拆名、不新增平行表。
+    /// 消费面 = Registry 的方法可见面（ModuleInfo::method_call_site_slots →
+    /// 导入方 inject_method_call_site_slots）。
+    pub fn method_call_site_slots(&self) -> HashMap<String, CallSiteSlots> {
+        self.env
+            .method_bindings
+            .keys()
+            .filter_map(|key| {
+                let projected = key.project();
+                self.declared_call_site_params
+                    .get(&projected)
+                    .map(|slots| (projected, slots.clone()))
+            })
+            .collect()
+    }
+
+    /// 导入方注入方法面的调用点槽位事实（#568）。
+    ///
+    /// 可见面与 method_bindings 相同（注册表全部模块）；条目按**首登记为准**
+    /// （与本地声明口 or_insert 同口径：重载方法不互相覆盖槽位事实）。
+    pub fn inject_method_call_site_slots(
+        &mut self,
+        facts: HashMap<String, CallSiteSlots>,
+    ) {
+        for (key, slots) in facts {
+            self.declared_call_site_params.entry(key).or_insert(slots);
+        }
     }
 
     pub fn env(&mut self) -> &mut TypeEnvironment {

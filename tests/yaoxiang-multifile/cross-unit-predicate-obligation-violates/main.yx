@@ -1,0 +1,14 @@
+// cross-unit-predicate-obligation-violates —— 项目夹具（契约语料；issue #552）
+// 覆盖: RFC-027 §2/§3/§12.1（调用点代入 + δ/β 归约）；与上一条夹具成对
+// 证的是: 修复「跨模块定义可达」**不得吞掉求值判据**——约束 3 == 1 * 2 为假，
+//         仍必须报 E4018（修复前也是 E4018，但报的是「证明函数未在 AST 中找到」）。
+// 期望: check 退出 1 且报 E4018。
+// 错误码: E4018（精化谓词被证伪）
+// expect: compile-error E4018
+use lib.{SumUpTo}
+
+y: SumUpTo(1, 3) = 5
+
+main: () -> Void = {
+    x: Int = y
+}
