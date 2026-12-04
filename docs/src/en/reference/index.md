@@ -1,15 +1,16 @@
 # YaoXiang Reference Documentation
 
-> YaoXiang is currently at the **experimental validation stage** (for the current version, see
+> YaoXiang is currently in the **experimental validation stage** (for the current version, see
 > [Language Specification Overview](language-spec/index.md)). The standard library and APIs are
-> being gradually improved.
+> being gradually refined.
 >
-> The standard library's **authoritative module-by-module reference** is available in the
-> [Standard Library Reference](stdlib/index.md). This page serves only as an entry index.
+> The **authoritative module-by-module reference** for the standard library is available in the
+> [Standard Library Reference](stdlib/index.md). This page serves only as an entry-point index.
 
 ## Reference Entry Points
 
-- [Error Code Reference](error-code/index.md) - Overview of diagnostic codes and categorized lookup
+- [Error Code Reference](error-code/index.md) - Overview of diagnostic codes and category-based
+  lookup
 - [Warning Codes](warning-code/warning-codes.md)
 - [Package Management](package/index.md) - Manifests, lockfiles, and commands
 - [Tool Commands](check-command.md) / [format](format-command.md) / [test](test-command.md)
@@ -17,7 +18,7 @@
 ## Language Specification
 
 - [Language Specification Overview](language-spec/index.md)
-- [Syntax Specification](language-spec/syntax.md) - Lexical structure, grammar rules, and operator
+- [Syntax Specification](language-spec/syntax.md) - Lexical structure, syntax rules, and operator
   precedence
 - [Type System](language-spec/type-system.md) - Primitive types, composite types, generics, and
   traits
@@ -25,7 +26,7 @@
 - [Concurrency Model](language-spec/concurrency.md) - Asynchronous programming, concurrency
   primitives, and the memory model
 - [FFI](language-spec/ffi.md) - Foreign function interface
-- [Standard Library](language-spec/stdlib.md) - Standard library overview
+- [Standard Library](language-spec/stdlib.md) - Overview of the standard library
 
 ## Current Status
 
@@ -39,7 +40,7 @@
 | `std.math`       | ✅ Implemented | Mathematical functions             | [math](stdlib/math.md)             |
 | `std.net`        | ✅ Implemented | Network operations (ureq + rustls) | [net](stdlib/net.md)               |
 | `std.concurrent` | ✅ Implemented | Concurrency primitives             | [concurrent](stdlib/concurrent.md) |
-| `std.os`         | ✅ Implemented | Operating system interface         | [os](stdlib/os.md)                 |
+| `std.os`         | ✅ Implemented | Operating system interfaces        | [os](stdlib/os.md)                 |
 | `std.fs`         | ✅ Implemented | File system                        | [fs](stdlib/fs.md)                 |
 | `std.time`       | ✅ Implemented | Time and date                      | [time](stdlib/time.md)             |
 | `std.convert`    | ✅ Implemented | Type conversion                    | [convert](stdlib/convert.md)       |
@@ -47,17 +48,17 @@
 | `std.assert`     | ✅ Implemented | Assertions                         | [assert](stdlib/assert.md)         |
 | `std.weak`       | ✅ Implemented | Weak references                    | [weak](stdlib/weak.md)             |
 
-> In its early stages, `std.net` was a “placeholder implementation that sent no requests.” It has
-> now been changed to a real implementation (#56).
+> In its early stages, `std.net` was a “placeholder implementation that did not send requests.” It
+> has now been changed to a real implementation (#56).
 
 ## Built-in Types
 
 ### Primitive Types
 
-| Type      | Description                         | Example         |
+| Type      | Description                         | Examples        |
 | --------- | ----------------------------------- | --------------- |
-| `Never`   | Zero constructors (diverges)        | —               |
-| `Void`    | Null value/no return value          | `()`            |
+| `Never`   | Zero constructor (divergence)       | —               |
+| `Void`    | No value / no return value          | `()`            |
 | `Bool`    | Boolean value                       | `true`, `false` |
 | `Int`     | Integer (= `Int64`)                 | `42`, `-10`     |
 | `Int8`    | 8-bit integer                       | `1`             |
@@ -71,32 +72,32 @@
 | `String`  | String                              | `"hello"`       |
 | `Bytes`   | Raw bytes                           | —               |
 
-> These are all 15 built-in type names (`()` is the type notation for `Void`). See
-> [Language Spec §2.1](language-spec/type-system.md) for the authoritative table and spelling rules:
-> **only this uppercase spelling is valid**. Spellings such as `int` / `i64` / `str` / `bool` are
-> not type names. `DateTime` is not a built-in name—the `now` / `parse_time` functions in `std.time`
-> return an `Int` timestamp (using a bare `DateTime` in an annotation produces an unknown-type
-> error).
+> These are all 15 built-in type names (`()` is how the `Void` type is written). See the
+> authoritative table and spelling rules in
+> [Language Specification §2.1](language-spec/type-system.md): **only the capitalized spelling is
+> valid**. Names such as `int` / `i64` / `str` / `bool` are not type names. `DateTime` is not a
+> built-in name—`now` / `parse_time` in `std.time` return an `Int` timestamp (writing a bare
+> `DateTime` annotation produces an unknown-type error).
 
 ### Composite Types
 
-| Type                 | Description                     | Example        |
+| Type                 | Description                     | Examples       |
 | -------------------- | ------------------------------- | -------------- |
 | `Tuple(T1, T2, ...)` | Tuple of heterogeneous elements | `(1, "hello")` |
 | `(Args) -> Ret`      | Function type                   | `(Int) -> Int` |
 
 > #299: Container types (`List(T)` / `Vec(T)` / `Array(T, N)` / `Dict(K, V)`) are not built-in
-> primitives. They are generic type constructors, treated the same as user-defined generics and
-> processed through a unified generic instantiation path. Literal syntax (`[...]` / `{...}`) is
-> retained in the core, with its interpretation determined by contextual inference. Set has been
-> removed (#300). See the [Language Specification](language-spec/syntax.md).
+> primitives—they are generic type constructors, treated the same as user-defined generics and
+> processed through a unified generic instantiation path. Literal syntax (`[...]` / `{...}`) remains
+> in the core, with its destination determined by contextual inference. Set has been removed (#300);
+> see the [Language Specification](language-spec/syntax.md).
 >
 > The three container concepts are distinguished by where their length information resides:
 > `Array(T, N)` stores its length in the type (fixed-length), `Vec(T)` stores its length as a
-> runtime value (raw buffer primitive), and `List(T)` is a standard library type
-> (`{ data: Vec(T), length: Int }`; all strategy resides in the library).
+> runtime value (raw-buffer primitive), and `List(T)` is a standard library type
+> (`{ data: Vec(T), length: Int }`, with all policies implemented in the library).
 
-### User-Defined Types
+### User-defined Types
 
 ```yaoxiang
 // Record type (struct)
@@ -114,30 +115,30 @@ Callable: Type = { call: (String) -> Void }
 ### Output
 
 ```yaoxiang
-print(value)           // Prints without a newline
-println(value)         // Prints with a newline
+print(value)           // Print without a newline
+println(value)         // Print with a newline
 ```
 
-### Conversions
+### Conversion
 
 ```yaoxiang
-to_string(value)       // Converts to a string
-to_int(value)          // Converts to an integer
-to_float(value)        // Converts to a floating-point number
+to_string(value)       // Convert to a string
+to_int(value)          // Convert to an integer
+to_float(value)        // Convert to a floating-point number
 ```
 
 ### Type Checking
 
 ```yaoxiang
-typeof(value)         // Returns the type name
-is_type(value, type)  // Checks the type
+typeof(value)         // Return the type name
+is_type(value, type)  // Check the type
 ```
 
 ## Keywords
 
 | Keyword                   | Description            |
 | ------------------------- | ---------------------- |
-| `Type`                    | Meta type              |
+| `Type`                    | Meta-type              |
 | `spawn`                   | Marks a spawn function |
 | `spawn for`               | Parallel loop          |
 | `spawn {}`                | Spawn block            |
@@ -145,12 +146,12 @@ is_type(value, type)  // Checks the type
 | `match`                   | Pattern matching       |
 | `while` / `for`           | Loops                  |
 | `return`                  | Return value           |
-| `ref`                     | Creates a reference    |
+| `ref`                     | Create a reference     |
 | `mut`                     | Mutable marker         |
 
 ## Syntax Quick Reference
 
-### Variable Declarations
+### Variable Declaration
 
 ```yaoxiang
 // Immutable variable (default)
@@ -162,7 +163,7 @@ mut count: Int = 0
 count = count + 1
 ```
 
-### Function Definitions
+### Function Definition
 
 ```yaoxiang
 // Regular function
@@ -178,7 +179,7 @@ identity: [T](x: T) -> T = x
 ### Control Flow
 
 ```yaoxiang
-// Conditional
+// Condition
 if x > 0 {
     print("positive")
 } else if x < 0 {
@@ -208,18 +209,18 @@ data = fetch_file(path)?
 
 ## Operator Precedence
 
-| Precedence | Operator                                                                                                                                                                                                 |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Highest    | `( )` Function call                                                                                                                                                                                      |
-|            | `.` Field access                                                                                                                                                                                         |
-|            | `[ ]` Indexing                                                                                                                                                                                           |
-|            | `unary -` Unary minus                                                                                                                                                                                    |
-|            | `* / %` Multiplication, division, modulo                                                                                                                                                                 |
-|            | (Operator precedence and associativity are fixed by the language; the semantics of `+ - * / %`, `== !=`, and `[]` may be type-overloaded through the corresponding implementation interface (RFC-011b).) |
-|            | `+ -` Addition and subtraction                                                                                                                                                                           |
-|            | `== != < > <= >=` Comparison                                                                                                                                                                             |
-|            | `and or` Logical operations                                                                                                                                                                              |
-| Lowest     | `=` Assignment                                                                                                                                                                                           |
+| Precedence | Operator                                                                                                                                                                                            |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Highest    | `( )` function call                                                                                                                                                                                 |
+|            | `.` field access                                                                                                                                                                                    |
+|            | `[ ]` indexing                                                                                                                                                                                      |
+|            | `unary -` unary minus                                                                                                                                                                               |
+|            | `* / %` multiplication, division, modulo                                                                                                                                                            |
+|            | (Operator precedence and associativity are fixed by the language; the semantics of `+ - * / %`, `== !=`, and `[]` can be type-overloaded by the corresponding implementation interfaces (RFC-011b)) |
+|            | `+ -` addition and subtraction                                                                                                                                                                      |
+|            | `== != < > <= >=` comparison                                                                                                                                                                        |
+|            | `and or` logical operations                                                                                                                                                                         |
+| Lowest     | `=` assignment                                                                                                                                                                                      |
 
 ## Standard Library Usage Examples
 
@@ -230,10 +231,10 @@ use std.io.{print, println}
 // List operations
 use std.list.{list_push, list_pop, list_len}
 
-// Mathematical functions
+// Math functions
 use std.math.{sqrt, sin, cos, PI}
 
-// Usage
+// Use
 println("Hello, YaoXiang!")
 result = sqrt(16.0)  // 4.0
 ```
@@ -241,13 +242,13 @@ result = sqrt(16.0)  // 4.0
 ## Command-Line Tools
 
 ```bash
-# Run a script
+# Run the script
 yx run hello.yx
 
 # Build bytecode
 yx build hello.yx -o hello.42
 
-# Execute in the interpreter
+# Interpret and execute
 yx eval 'println("Hello")'
 
 # View help
@@ -276,14 +277,14 @@ main: () -> Void = {
 ## Related Resources
 
 - [Tutorial](../tutorial/) - Learn YaoXiang
-- [Design Documents](../explanation/) - Language design decisions
+- [Design Documentation](../explanation/) - Language design decisions
 - [GitHub](https://github.com/ChenXu233/YaoXiang)
 
-## Contribution Guidelines
+## Contributing Guidelines
 
 The standard library is under construction, and contributions are welcome!
 
-1. Choose a module (such as `std.io`, `std.net`)
+1. Choose a module (such as `std.io` or `std.net`)
 2. Implement functions in `src/std/`
 3. Add documentation comments
 4. Submit a PR
