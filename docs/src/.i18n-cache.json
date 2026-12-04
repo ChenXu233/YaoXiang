@@ -198,7 +198,7 @@
   "src/dev/architecture/01-routing.md:en": "972da4f238dd91b16183a320e690fbea",
   "src/dev/architecture/02-stage-contract.md:en": "a59ad549146fc22344747ae0d505a9cb",
   "src/dev/architecture/06-cleanup-inventory.md:en": "15e13dadd2b51b43f0c69a7eeb6663dc",
-  "src/dev/architecture/04-ssa.md:en": "f2c3eb9710807306f79a2e81d98be44c",
+  "src/dev/architecture/04-ssa.md:en": "0d14c0442244e96d45a95927145bb58c",
   "src/dev/architecture/05-frontend-paradigm.md:en": "2efec7edeb587c1a91936fd7971116f5",
   "src/dev/architecture/07-equivalence-oracle.md:en": "0bb6f57be7dbcd7448a0291dc154dca1",
   "src/dev/architecture/03-type-unification.md:en": "801d7af1dc1becdbf5d437483e3174bc",
@@ -211,7 +211,7 @@
   "src/explanation/index.md:en": "3dc95c6110cb38d3635600268ffe904a",
   "src/rfc/accepted/039-compiler-architecture.md:en": "6a4a500e7c6faba581e83ac2a6fd40b7",
   "src/rfc/accepted/027a-termination-explicit-measure.md:en": "fe67f308209f9a47a64c5fcf08be3425",
-  "src/dev/test-gate-census.md:en": "dee3697784bd7dc62008d007aa301a1d",
+  "src/dev/test-gate-census.md:en": "d509ce8d0a895eaf0bcc43382cd57494",
   "src/dev/design/llvm-aot-execution.md:en": "1c726a0529565ac770b9b73e243b9801",
   "src/rfc/draft/018-llvm-aot-compiler.md:en": "16e54d338d4d142493cb2de6758289d5"
 }
