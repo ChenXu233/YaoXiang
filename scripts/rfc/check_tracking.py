@@ -388,7 +388,9 @@ def main():
 
     md_content = generate_tracking_md(records)
     try:
-        with open(TRACKING_FILE, 'w', encoding='utf-8') as f:
+        # newline='\n'：生成物在 .gitattributes 里要求 eol=lf；Windows 文本模式的
+        # 默认 CRLF 会让 TRACKING.md 在每个本地运行后变成「内容相同但工作树脏」。
+        with open(TRACKING_FILE, 'w', encoding='utf-8', newline='\n') as f:
             f.write(md_content)
         print(f"\n[INFO] 已生成 {TRACKING_FILE}")
     except (IOError, OSError) as e:
