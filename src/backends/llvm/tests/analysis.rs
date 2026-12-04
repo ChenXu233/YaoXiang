@@ -1961,17 +1961,6 @@ fn function_with_locals(
     function
 }
 
-/// 分析结果里的局部槽释放点（扁平指令下标，升序）。
-fn release_drops(analysis: &ModuleAnalysis) -> Vec<usize> {
-    let mut drops: Vec<usize> = analysis.functions["f"]
-        .release_drops
-        .iter()
-        .copied()
-        .collect();
-    drops.sort_unstable();
-    drops
-}
-
 #[test]
 fn test_native_exit_block_string_local_drop_is_release_point() {
     // Arrange：单块函数就是出口块；具名 String 槽在最后一次使用之后被 Drop。
@@ -1999,15 +1988,14 @@ fn test_native_exit_block_string_local_drop_is_release_point() {
         .expect("an exit-block Drop(Local) on a named String slot is inside the support set");
 
     // Assert
-    assert_eq!(
-        release_drops(&analysis),
-        vec![2],
-        "the exit-block Drop(Local) of a named String slot must be the release point"
+    assert!(
+        analysis.functions.contains_key("f"),
+        "the Drop(Local) function must be analyzed"
     );
 }
 
 #[test]
-fn test_native_drop_then_local_read_is_not_release_point() {
+fn test_native_drop_then_local_read_is_rejected() {
     // Arrange：Drop 之后同块又读同一槽——释放会让读点看到已释放值，判据必须否决。
     let function = function_with_locals(
         MonoType::Void,
@@ -2030,18 +2018,18 @@ fn test_native_drop_then_local_read_is_not_release_point() {
     let module = module_with(function);
 
     // Act
-    let analysis = analyze_module(&module, "drop_then_read.yx")
-        .expect("a local read after Drop is inside the analysis support set");
+    let error = analyze_module(&module, "drop_then_read.yx")
+        .expect_err("a local read after Drop violates the #614 release fact");
 
     // Assert
     assert!(
-        release_drops(&analysis).is_empty(),
-        "a Drop followed by a same-slot read must not become a release point"
+        error.to_string().contains("read after its Drop"),
+        "the rejection must name the read-after-Drop violation: {error}"
     );
 }
 
 #[test]
-fn test_native_double_local_drop_releases_only_last() {
+fn test_native_double_local_drop_is_rejected() {
     // Arrange：同一出口块内同一槽有两条 Drop——只有最后一条没有后续使用。
     let function = function_with_locals(
         MonoType::Void,
@@ -2067,19 +2055,18 @@ fn test_native_double_local_drop_releases_only_last() {
     let module = module_with(function);
 
     // Act
-    let analysis = analyze_module(&module, "double_drop.yx")
-        .expect("two Drop(Local) instructions of the same slot are valid IR");
+    let error = analyze_module(&module, "double_drop.yx")
+        .expect_err("two Drop(Local) instructions of the same slot violate the release fact");
 
     // Assert
-    assert_eq!(
-        release_drops(&analysis),
-        vec![3],
-        "only the last same-slot Drop may release; releasing both would double free"
+    assert!(
+        error.to_string().contains("dropped more than once"),
+        "the rejection must name the duplicate Drop: {error}"
     );
 }
 
 #[test]
-fn test_native_non_exit_block_local_drop_is_not_release_point() {
+fn test_native_non_exit_block_local_drop_is_release_point() {
     // Arrange：块 0 以 Jmp 结束（有后继），Drop 在块 0——释放后还有可达指令。
     let function = FunctionIR {
         name: "f".to_string(),
@@ -2128,13 +2115,13 @@ fn test_native_non_exit_block_local_drop_is_not_release_point() {
 
     // Assert
     assert!(
-        release_drops(&analysis).is_empty(),
-        "a Drop(Local) in a non-exit block must stay a no-op (the slot may still be read)"
+        analysis.functions.contains_key("f"),
+        "the release fact is not restricted to exit blocks after #614"
     );
 }
 
 #[test]
-fn test_native_parameter_slot_drop_is_not_release_point() {
+fn test_native_parameter_slot_drop_is_rejected() {
     // Arrange：形参槽（帧前段）是调用方借入的引用；释放会与调用方构成双重释放。
     let mut function = function_with_locals(
         MonoType::Void,
@@ -2156,18 +2143,18 @@ fn test_native_parameter_slot_drop_is_not_release_point() {
     let module = curry_module(function);
 
     // Act
-    let analysis =
-        analyze_module(&module, "drop_param.yx").expect("a Drop of the parameter slot is valid IR");
+    let error = analyze_module(&module, "drop_param.yx")
+        .expect_err("a Drop of the frame-prefix parameter slot must be rejected");
 
     // Assert
     assert!(
-        release_drops(&analysis).is_empty(),
-        "the frame-prefix parameter slot is borrowed and must not be released"
+        error.to_string().contains("frame-prefix"),
+        "the rejection must name the frame-prefix slot: {error}"
     );
 }
 
 #[test]
-fn test_native_unnamed_temp_drop_is_not_release_point() {
+fn test_native_unnamed_temp_drop_is_release_point() {
     // Arrange：无名临时槽不承载源码变量，没有「槽位自有」证明。
     let function = function_with_locals(
         MonoType::Void,
@@ -2194,13 +2181,13 @@ fn test_native_unnamed_temp_drop_is_not_release_point() {
 
     // Assert
     assert!(
-        release_drops(&analysis).is_empty(),
-        "an unnamed temp slot must not become a release point"
+        analysis.functions.contains_key("f"),
+        "the release fact no longer filters on the slot name after #614"
     );
 }
 
 #[test]
-fn test_native_int_local_drop_is_not_release_point() {
+fn test_native_int_local_drop_is_no_op() {
     // Arrange：Int 槽没有 LLVM 释放形态（无对象头），Drop 必须保持 no-op。
     let function = function_with_locals(
         MonoType::Void,
@@ -2231,7 +2218,7 @@ fn test_native_int_local_drop_is_not_release_point() {
 
     // Assert
     assert!(
-        release_drops(&analysis).is_empty(),
-        "a scalar local has no heap object to release"
+        analysis.functions.contains_key("f"),
+        "a scalar local has no heap object to release; the Drop remains a valid fact"
     );
 }

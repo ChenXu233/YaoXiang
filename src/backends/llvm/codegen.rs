@@ -431,9 +431,9 @@ impl<'ctx> Emitter<'ctx> {
             )?;
         }
 
-        // 扁平指令下标与 `analysis.release_drops` 同一坐标：按块起点一次算好，
-        // 块内按 offset 递增。不能只靠一个运行计数器——不可达填充块的
-        // `unreachable` 与终结指令后的提前 break 会让计数器与 IR 下标漂移。
+        // 扁平指令下标：按块起点一次算好，块内按 offset 递增。不能只靠一个运行
+        // 计数器——不可达填充块的 `unreachable` 与终结指令后的提前 break 会让
+        // 计数器与 IR 下标漂移。
         let mut block_starts = Vec::with_capacity(blocks.len());
         let mut flat = 0usize;
         for block in blocks {
@@ -1205,19 +1205,18 @@ impl<'ctx> Emitter<'ctx> {
                             values.remove(&id.0);
                         }
                     }
-                    // Drop(Local)：只有分析层的可证性判据（出口块 + 块内其后无
-                    // 同槽使用 + 具名自有槽 + 必须已定义 + 带对象头）选中的下标
-                    // 才是释放点——读当前槽值 → release → 把槽写零。写零是兜底：
-                    // 判据保证释放后没有可达读取；若后续切片放宽判据，零值让违反
-                    // 变成确定性失败（空串/空句柄）而不是悬垂指针的 UAF。
-                    // 未通过判据的 Drop(Local) 维持 no-op：继续泄漏，不提前释放。
+                    // Drop(Local)：L3 释放事实的唯一来源（#614）保证每槽恰好一条、
+                    // 之后任何路径都不再读；L4 只断言上游契约，发射层对带对象头的
+                    // 槽执行「读槽值 → release → 写零」。写零是兜底：若上游事实被
+                    // 破坏，读已释放槽退化为确定性空值而不是悬垂指针的 UAF。
+                    // 标量/无对象头槽没有 LLVM 释放形态，天然 no-op。
                     Operand::Local(slot) => {
-                        if analysis.release_drops.contains(&instruction_index) {
-                            let slot_state = locals.get(slot).copied().ok_or_else(|| {
-                                anyhow!(
-                                    "release point names Local({slot}) without an entry-block alloca"
-                                )
-                            })?;
+                        let slot_state = locals.get(slot).copied().ok_or_else(|| {
+                            anyhow!(
+                                "Drop(Local({slot})) has no entry-block alloca; the local release fact must target a declared local"
+                            )
+                        })?;
+                        if owns_heap_object(slot_state.ty) {
                             let value = self.load_slot(slot_state)?;
                             self.release_owned_value(value)?;
                             self.zero_local_slot(slot_state)?;
@@ -1547,9 +1546,8 @@ impl<'ctx> Emitter<'ctx> {
     /// 把 `MakeClosure.env` 的操作数**按值拷贝**进堆环境，返回 env 指针。
     ///
     /// 分配走运行时 `__yx_rt_env_alloc`（`malloc` 包装 + 对象头 refcount=1）。
-    /// 释放由 R1–R4 的 retain/release 处理：`Drop(Value)` 一律 release，
-    /// `Drop(Local)` 只在分析层选中的释放点 release（S3.3 第一片）；其余局部槽
-    /// 引用继续泄漏但不提前释放。
+    /// 释放由 R1–R4 的 retain/release 处理：`Drop(Value)` 一律 release；
+    /// `Drop(Local)` 按 #614 的唯一释放事实，对带对象头的局部槽 release + 写零。
     fn allocate_closure_env(
         &mut self,
         func: &str,

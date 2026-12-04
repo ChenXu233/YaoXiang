@@ -2517,10 +2517,9 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_local_slot_in_loop_body_still_leaks() {
-        // Arrange：循环体内的局部槽「每轮重写」且 Drop 在非出口块——出口块判据
-        // 之外，必须维持 no-op。判据是边界另一侧：不提前释放、不悬垂；三轮回
-        // 合恰好三次分配、零次释放。
+    fn test_native_local_slot_in_loop_body_is_released_each_iteration() {
+        // Arrange：#614 把 for/while 体内局部槽的释放点放在当次迭代作用域出口；
+        // 三轮回合各分配一次、各释放一次，不再泄漏。
         let source = concat!(
             "use std.io\n",
             "main: () -> Void = {\n",
@@ -2535,17 +2534,16 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_leaks(source, "loop_local_leak", 3);
+        assert_native_owned_rc_balanced(source, "loop_local_release");
 
         // Assert
-        // alloc == 3、free == 0、live == 3：非出口块的局部槽仍只泄漏。
+        // alloc == free == 3、live == 0：每轮局部槽恰好回收一次。
     }
 
     #[test]
-    fn test_native_local_drop_before_later_read_is_not_released() {
-        // Arrange：`s` 的第一次消费者之后有一条 `Drop(Local)`，但同一出口块内
-        // 后面还读同一槽（string_index 的形态）。该 Drop 必须维持 no-op——释放
-        // 或写零都会让第二次读看到空串；只有最后一次 Drop 是释放点。
+    fn test_native_local_slot_released_at_scope_exit_after_all_reads() {
+        // Arrange：#614 的释放点在作用域出口，两次读都在 Drop 之前；释放/写零
+        // 不得影响第二次读。
         let source = concat!(
             "use std.assert\n",
             "use std.string\n",
@@ -2558,10 +2556,10 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "local_drop_before_read");
+        assert_native_owned_rc_balanced(source, "local_release_after_reads");
 
         // Assert
-        // alloc == free == 1、live == 0，且 VM/O0/O2 的退出码与 stdout 一致。
+        // alloc == free == 1、live == 0，且两次读都在释放点之前。
     }
 
     #[test]

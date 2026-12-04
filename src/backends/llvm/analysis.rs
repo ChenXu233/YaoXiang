@@ -9,6 +9,12 @@
 //! 使用点（不可观察）时放行，live 合并值则带位置显式拒绝——不把不可证明的 VM
 //! 帧槽默认值物化成 `undef`。`Local` 的多前驱写—汇合读由发射层把 alloca 提升
 //! 到入口块实现，本模块只保留「读点在某条路径上没有写」这一真正不支持的形态。
+//!
+//! 局部槽释放（S3.3 / #614）：释放事实的唯一来源是 L3——每个局部槽恰好一条
+//! `Drop(Local)`、边界在变量作用域出口（for 迭代变量归当次迭代末尾）、之后任何
+//! 路径都不再读同槽。L4 因此不再按「出口块 / 块内其后无同槽使用 / 具名」过滤；
+//! 本模块只断言这三条上游事实（`check_local_release_facts`），发射层对每条
+//! `Drop(Local)` 按槽类型执行 release + 写零（标量槽天然 no-op）。
 
 use std::collections::{HashMap, HashSet};
 
@@ -206,11 +212,6 @@ pub(super) struct FunctionAnalysis {
     /// 此列，仍按「一个槽一种类型」校验。
     pub(super) temp_locals: HashSet<usize>,
     pub(super) values: Vec<MonoType>,
-    /// 本函数里判定为**局部槽释放点**的扁平指令下标（S3.3 第一片）：
-    /// `Drop(Local)` 通过 `classify_local_release_drops` 的可证性判据时才在这里。
-    /// 发射层只对这些下标执行 release + 写零；其余 `Drop(Local)` 保持 no-op
-    /// （继续泄漏，不提前释放）。
-    pub(super) release_drops: HashSet<usize>,
 }
 
 impl FunctionAnalysis {
@@ -389,20 +390,20 @@ pub(super) fn analyze_module(
         &module.source_files,
         &module.init_file_ids,
     )?;
-    // 模块 init 没有分块入口：整条 init 序列就是一个出口块。局部槽释放点的
-    // 可证性判据与函数体同一份（含控制流的 init 在分析与发射层另有拒绝/直线
-    // 规则，不在本判据里重做）。
+    // 模块 init 没有分块入口：整条 init 序列就是一块。局部槽释放事实的本地断言
+    // 与函数体同一份（含控制流的 init 在分析与发射层另有拒绝/直线规则，不在本
+    // 断言里重做）。
     let init_block = BasicBlock {
         label: 0,
         instructions: module.init.clone(),
         successors: Vec::new(),
     };
-    init.release_drops = classify_local_release_drops(
+    check_local_release_facts(
         std::slice::from_ref(&init_block),
         0,
-        &module.init_locals,
-        &init.locals,
-    );
+        "__yx_module_init",
+        source_name,
+    )?;
     analysis
         .functions
         .insert("__yx_module_init".to_string(), init);
@@ -488,8 +489,7 @@ pub(super) fn analyze_module(
                 &module.source_files,
                 &[],
             )?;
-            body.release_drops =
-                classify_local_release_drops(blocks, frame_prefix_len, locals, &body.locals);
+            check_local_release_facts(blocks, frame_prefix_len, &function.name, function_source)?;
             analysis.functions.insert(function.name.clone(), body);
             analyzed_names.insert(function.name.clone());
             progressed = true;
@@ -565,9 +565,10 @@ fn reject_unused_script_main(
 
 /// `Local` 槽位的 must-defined 事实：自建可达块 CFG、前驱表与 must 不动点。
 ///
-/// 「读点/释放点在所有可达路径上都已写」只有这一份实现——L4 的读定义判据
-/// （`check_local_read_definitions`）与局部槽释放点的可证性判据
-/// （`classify_local_release_drops`）共用，不在两处各算一份 must-def。
+/// 「读点在所有可达路径上都已写」只有这一份实现——L4 的读定义判据
+/// （`check_local_read_definitions`）消费它，不在两处各算一份 must-def。
+/// 局部槽释放事实（`check_local_release_facts`）不重算 must-def：`Drop` 的 src
+/// 就是使用点，读定义判据已经覆盖。
 struct LocalDefinite {
     /// 从入口块可达的块。
     reachable: Vec<bool>,
@@ -686,73 +687,122 @@ fn local_definite(
     }
 }
 
-/// `Drop(Local n)` 是**释放点**的可证性判据（S3.3 第一片，L4 自有）。
+/// 局部槽释放事实（S3.3 / #614）在 L4 的**本地断言**。
 ///
-/// 只有同时满足下列五条的 `Drop(Local)` 才记为释放点：
+/// 释放事实的唯一来源是 L3（`src/middle/lower/release.rs` 与 ownership 的作用域
+/// 退出记录）：每个局部槽恰好一条 `Drop(Local)`，边界是「变量声明作用域的出口」
+/// （for 迭代变量归当次迭代末尾，SPEC syntax §3.9.1），且该 Drop 之后同槽在任何
+/// 执行路径上都不再被读（重定义 = 新绑定，截断）。因此 L4 **不再过滤**：不再
+/// 要求「出口块」「块内其后无同槽使用」「具名」这些曾经用来缩小可证集的条件——
+/// 每条 `Drop(Local)` 都是释放点。发射层只按槽类型决定形态：带对象头的槽
+/// （String / 闭包值）执行「读槽值 → `__yx_rt_release` → 槽写零」；标量槽没有
+/// LLVM 释放形态，天然 no-op。
 ///
-/// - Q0 **可达 + 出口块**：块从入口可达且没有后继，drop 之后没有任何可达指令；
-/// - Q1 **块内其后无同槽使用**：同一块内 drop 之后不再出现 `Local(n)`（含另一条
-///   `Drop`）——只有该槽的最后一次使用才可能是释放点，否则同一个槽会被释放两次；
-/// - Q2 **槽位自有**：`n` 是具名槽（`LocalSlot.name`）且不在帧前段（参数/env 槽是
-///   调用方借入的引用，释放会与调用方的 `Drop` 构成双重释放）；
-/// - Q3 **必须已定义**：drop 点在每条路径上都已经写过该槽。具名槽另由
-///   `verify_ssa` 的 use-before-def 判据兜底；这里保留同一事实的本地检查，
-///   不依赖远处的不变量；
-/// - Q4 **类型带对象头**：String / Closure 才有 LLVM 释放形态，其余类型没有可释放
-///   的对象。
+/// 这里只保留三条**上游契约的本地断言**，违反即带位置拒绝（不静默降级）：
 ///
-/// 其余 `Drop(Local)` 维持 no-op：本片宁可继续泄漏，也不做不可证的提前释放。
-/// 判据只过滤 IR 已有的 Drop 事实，不新增释放点。
-fn classify_local_release_drops(
+/// - D1 **帧前段不释放**：形参槽与 env 槽是调用方借入的引用，L3 不为它们发
+///   `Drop`；出现即拒绝——释放会与调用方的 `Drop` 构成双重释放；
+/// - D2 **一次释放事实**：同一槽至多一条 `Drop`，第二条即重复释放；
+/// - D3 **释放后不读**：Drop 之后同槽在重定义之前不得再被读。
+///
+/// 「drop 点在所有路径上都已写过该槽」不在这里判：`Drop` 的 src 是使用点，
+/// `check_local_read_definitions` 的 must-def 判据已经覆盖它。
+fn check_local_release_facts(
     blocks: &[BasicBlock],
-    entry_slots: usize,
-    declared_locals: &[LocalSlot],
-    local_types: &HashMap<usize, ScalarType>,
-) -> HashSet<usize> {
+    frame_prefix_len: usize,
+    function_name: &str,
+    source_name: &str,
+) -> Result<()> {
     if blocks.is_empty() {
-        return HashSet::new();
+        return Ok(());
     }
-    let definite = local_definite(blocks, entry_slots);
-    let starts = block_starts(blocks);
-    let mut qualified = HashSet::new();
+    let reject = |span: Span, detail: String| -> Result<()> {
+        Err(anyhow!(
+            "native AOT unsupported input at {source_name}:{}:{} in {function_name}: {detail}",
+            span.start.line,
+            span.start.column
+        ))
+    };
+    let index_by_label: HashMap<usize, usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| (block.label, index))
+        .collect();
+    let mut sites: Vec<(usize, usize, usize)> = Vec::new();
+    let mut first_drop: HashMap<usize, Span> = HashMap::new();
     for (block_index, block) in blocks.iter().enumerate() {
-        if !definite.reachable[block_index] || !block.successors.is_empty() {
-            continue;
-        }
-        let mut defined = definite.must_in[block_index].clone();
         for (offset, instruction) in block.instructions.iter().enumerate() {
-            if let Instruction::Drop {
+            let Instruction::Drop {
                 src: Operand::Local(slot),
-                ..
+                span,
             } = instruction
-            {
-                let slot = *slot;
-                let named = declared_locals
-                    .get(slot)
-                    .is_some_and(|entry| entry.name.is_some());
-                let own_slot = slot >= entry_slots;
-                let owns = local_types
-                    .get(&slot)
-                    .copied()
-                    .is_some_and(owns_heap_object);
-                let later_use = block.instructions[offset + 1..].iter().any(|later| {
-                    later
-                        .use_operands()
-                        .into_iter()
-                        .any(|operand| matches!(operand, Operand::Local(other) if *other == slot))
-                });
-                if named && own_slot && owns && defined.contains(&slot) && !later_use {
-                    qualified.insert(starts[block_index] + offset);
-                }
+            else {
+                continue;
+            };
+            let slot = *slot;
+            if slot < frame_prefix_len {
+                return reject(
+                    *span,
+                    format!(
+                        "Drop(Local({slot})) targets a frame-prefix slot (parameter or closure environment); the frame prefix holds references borrowed from the caller, and the local release fact never releases them"
+                    ),
+                );
             }
-            for operand in instruction.def_operands() {
-                if let Operand::Local(slot) = operand {
-                    defined.insert(*slot);
-                }
+            if let Some(first) = first_drop.insert(slot, *span) {
+                return reject(
+                    *span,
+                    format!(
+                        "Local({slot}) is dropped more than once (the first Drop is at line {}); the local release fact allows exactly one Drop per slot, and a second release would double free",
+                        first.start.line
+                    ),
+                );
             }
+            sites.push((block_index, offset, slot));
         }
     }
-    qualified
+    // D3：沿 CFG 找「释放之后读同槽」。重定义 = 新绑定，本路径从此与本条释放无关
+    // （循环体逐迭代回收就靠这条：回边回到循环头时先重写槽位）。
+    for (block_index, offset, slot) in sites {
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let mut pending: Vec<(usize, usize)> = vec![(block_index, offset + 1)];
+        while let Some((current, instruction_index)) = pending.pop() {
+            if !seen.insert((current, instruction_index)) {
+                continue;
+            }
+            let Some(block) = blocks.get(current) else {
+                continue;
+            };
+            let Some(instruction) = block.instructions.get(instruction_index) else {
+                for successor in &block.successors {
+                    if let Some(&next) = index_by_label.get(successor) {
+                        pending.push((next, 0));
+                    }
+                }
+                continue;
+            };
+            if instruction
+                .def_operands()
+                .iter()
+                .any(|operand| matches!(operand, Operand::Local(written) if *written == slot))
+            {
+                continue;
+            }
+            if instruction
+                .use_operands()
+                .iter()
+                .any(|operand| matches!(operand, Operand::Local(read) if *read == slot))
+            {
+                return reject(
+                    instruction.span(),
+                    format!(
+                        "Local({slot}) is read after its Drop; the local release fact guarantees that no execution path reads a released slot before its next definition (the emitter also zeroes the slot on release)"
+                    ),
+                );
+            }
+            pending.push((current, instruction_index + 1));
+        }
+    }
+    Ok(())
 }
 /// 汇合读的 L4 自有判据（批次 3.5 收窄后的形态边界）。
 ///
@@ -1325,10 +1375,10 @@ fn analyze_stream(
             }
             Instruction::Drop { src, .. } => {
                 // Drop 消费一个拥有堆资源的定义：`Drop(Value)` 一律 release（R4）；
-                // `Drop(Local)` 只有落在 `release_drops`（可证性判据过滤后的释放点）
-                // 时才由发射层 release + 写零，其余保持 no-op、继续泄漏——不提前
-                // 释放。`Arg`/`Const` 是借用操作数，没有生产者；把它们当拥有值释放
-                // 会释放一个不存在的引用——带位置拒绝，不静默。
+                // `Drop(Local)` 由 #614 的唯一释放事实保证每槽一条、之后不再读，
+                // 发射层对带对象头的槽 release + 写零。`Arg`/`Const` 是借用操作数，
+                // 没有生产者；把它们当拥有值释放会释放一个不存在的引用——带位置
+                // 拒绝，不静默。
                 match src {
                     Operand::Arg(_) | Operand::Const(_) => {
                         return Err(unsupported(format!(

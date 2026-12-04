@@ -108,9 +108,9 @@
       "tests": [
         "native_aot::enabled::test_native_string_concat_local_slot_is_released_exactly_once",
         "native_aot::enabled::test_native_curry_env_local_slot_is_released_exactly_once",
-        "native_aot::enabled::test_native_local_drop_before_later_read_is_not_released",
+        "native_aot::enabled::test_native_local_slot_released_at_scope_exit_after_all_reads",
         "native_aot::enabled::test_native_string_literal_local_slot_is_not_zeroed",
-        "native_aot::enabled::test_native_local_slot_in_loop_body_still_leaks"
+        "native_aot::enabled::test_native_local_slot_in_loop_body_is_released_each_iteration"
       ]
     }
   ]
