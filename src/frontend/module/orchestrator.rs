@@ -1110,6 +1110,9 @@ pub(crate) fn extract_module_info(
         .method_overload_snapshot()
         .into_iter()
         .collect();
+    // issue #568：方法面的调用点槽位事实与 method_bindings 同源导出
+    // （方法集合以 env.method_bindings 的键为权威，槽位表按同一投影回查）。
+    info.method_call_site_slots = checker.method_call_site_slots();
 
     for stmt in &ast.items {
         match &stmt.kind {

@@ -189,6 +189,22 @@ impl ModuleRegistry {
         bindings
     }
 
+    /// 全部模块的**方法调用点槽位事实**（issue #568）：与
+    /// [`Self::all_method_bindings`] 同一可见面（方法按身份可见，不做 use 门控——
+    /// 与既有方法解析一致）。键是方法身份投影，条目按首登记为准（重载方法不
+    /// 互相覆盖槽位事实）。
+    pub fn all_method_call_site_slots(
+        &self
+    ) -> HashMap<String, crate::frontend::core::sema::checker::CallSiteSlots> {
+        let mut slots = HashMap::new();
+        for module in self.modules.values() {
+            for (key, entry) in &module.method_call_site_slots {
+                slots.entry(key.clone()).or_insert_with(|| entry.clone());
+            }
+        }
+        slots
+    }
+
     /// 跨单元方法候选的**注入面**（WBS 4.9.10 D-1）：注册表全部模块**除本单元**。
     ///
     /// 键是方法身份，同名类型分属两个单元也各有路径 ⇒ 不需要按名字裁剪作用域

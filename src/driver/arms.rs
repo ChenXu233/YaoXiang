@@ -315,6 +315,7 @@ impl Driver {
             units,
             registry,
             method_bindings,
+            method_call_site_slots,
             vendor_root,
             failure,
             failed_stages,
@@ -358,6 +359,11 @@ impl Driver {
             checker.env().qualify_methods = true;
             if let Some(method_bindings) = method_bindings {
                 checker.env().method_bindings = method_bindings.clone();
+            }
+            // issue #568：跨单元方法的槽位事实与 method_bindings 同一可见面注入
+            // （E1113 的 q=0 槽判据按方法身份投影查表）。
+            if let Some(slots) = method_call_site_slots {
+                checker.inject_method_call_site_slots(slots.clone());
             }
             // WBS 4.9.10 D-1：跨单元方法调用的**重载候选**注入面 = 注册表全部模块
             // 除本单元。键是方法身份，同名类型分属两单元也各有路径 ⇒ 不再需要按
@@ -1423,6 +1429,9 @@ impl Driver {
             registry.register(info);
         }
         state.method_bindings = Some(registry.all_method_bindings());
+        // issue #568：方法面的调用点槽位事实与 method_bindings 同源快照——
+        // 二者可见面必须一致，否则「方法类型可见但槽位事实缺失」会让 E1113 静默。
+        state.method_call_site_slots = Some(registry.all_method_call_site_slots());
         state.registry = Some(registry);
     }
 

@@ -232,6 +232,15 @@ pub struct ModuleInfo {
     /// `method_bindings` 同一处导出；std 模块的构造路径不填此表（候选面
     /// 当前只覆盖用户单元，WBS 4.9.7 的登记边界）。
     pub method_overloads: HashMap<DefPath, MethodOverloadCandidates>,
+    /// 方法面的**调用点槽位事实**（方法身份投影 → 槽位表；issue #568）。
+    ///
+    /// method_bindings 携带方法类型跨界，但调用点的 E1113 判定还要槽位事实
+    /// （checker 的 declared_call_site_params）——该表此前只在本单元登记，
+    /// 导入方调用跨模块方法时查不到键 ⇒ 整段判定 NotTarget，运行期值填 q=0
+    /// 槽静默通过。可见面与 method_bindings 同一份（注册表全部模块）；
+    /// 键是方法身份的投影（DefPath::project，与槽位表同一构造，不拆名）。
+    pub method_call_site_slots:
+        HashMap<String, crate::frontend::core::sema::checker::CallSiteSlots>,
     /// **纯 yx 实现**的导出名集（RFC-036 §4）：该模块里由嵌入 YaoXiang 源
     /// （`crate::std::yx_sources` 的 `STD_YX_FILES`）**定义**的导出。
     ///
@@ -265,6 +274,7 @@ impl ModuleInfo {
             yx_defined_exports: HashSet::new(),
             method_bindings: HashMap::new(),
             method_overloads: HashMap::new(),
+            method_call_site_slots: HashMap::new(),
             submodules: Vec::new(),
             definition_file: None,
         }

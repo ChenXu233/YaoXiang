@@ -1,0 +1,5 @@
+// 跨单元方法槽位事实的**定义侧**：Box.get 的 q=0 槽（N）由 (n: N) 的类型位
+// 引用决定（SPEC §7.1 量词读数）。
+Box: Type = { v: Int }
+
+Box.get: (self: &Box, N: Int) -> (n: N) -> Int = (n) => n
