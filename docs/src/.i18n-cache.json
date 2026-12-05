@@ -195,7 +195,7 @@
   "src/explanation/index.md:en": "3dc95c6110cb38d3635600268ffe904a",
   "src/rfc/accepted/039-compiler-architecture.md:en": "a3639937af914d29861ccb5ee45bcbb1",
   "src/rfc/accepted/027a-termination-explicit-measure.md:en": "5ee2612ad28609e798bee954eaba07c9",
-  "src/dev/test-gate-census.md:en": "6327032bce9149c89eee51f5fc0dfc0c",
+  "src/dev/test-gate-census.md:en": "0c2d8d2bb0612854f3c615023c6d51bc",
   "src/dev/design/llvm-aot-execution.md:en": "2ea83e4e75716b2d8c66d8fddf77d129",
   "src/rfc/draft/018-llvm-aot-compiler.md:en": "c321be41b3c09d0b32ac795522d4cc9e",
   "src/explanation/manifesto-wtf.md:en": "971f80caec5f3948e1aee61efce43add",
