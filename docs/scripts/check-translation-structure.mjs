@@ -63,14 +63,18 @@ export function structureDrift(zhMarkdown, enMarkdown) {
       }
     }
   }
+  // 围栏只看「数量一致 + 开合字符一致」：**长度允许不同**——把一段内含代码块的
+  // 示例包起来时，用四个反引号是 Markdown 的正确写法（嵌套围栏），不是结构漂移。
+  // （2026-12-05 核实：`commit-convention` 的 en 曾因此被误判，实际是 zh 少了两个
+  //  闭合围栏。）
   const zhFences = fenceMarkers(zhMarkdown);
   const enFences = fenceMarkers(enMarkdown);
   if (zhFences.length !== enFences.length) {
     drift.push(`围栏标记数 zh ${zhFences.length} / en ${enFences.length}`);
   } else {
     for (let i = 0; i < zhFences.length; i += 1) {
-      if (zhFences[i][0] !== enFences[i][0] || zhFences[i].length !== enFences[i].length) {
-        drift.push(`第 ${i} 个围栏标记 zh '${zhFences[i]}' / en '${enFences[i]}'`);
+      if (zhFences[i][0] !== enFences[i][0]) {
+        drift.push(`第 ${i} 个围栏开合字符 zh '${zhFences[i][0]}' / en '${enFences[i][0]}'`);
         break;
       }
     }

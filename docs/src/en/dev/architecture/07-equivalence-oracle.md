@@ -92,7 +92,7 @@ Keys.”
 > address it (see the disposition in [04](04-ssa.md), mechanism three). Therefore, there are **2**
 > span-keyed contracts (`ReleasePlan` / `overload_resolutions`).
 
-### Existing Test Assets
+**Existing Test Assets**
 
 The good news is that the raw materials for the criteria are sufficient:
 
@@ -157,6 +157,8 @@ program behavior + satisfaction of invariants.”
 > If testing reveals that a change cannot preserve the current diagnostics, the correct action is to
 > **truthfully report that finding and reassess the design** (including “maintain the status quo”),
 > **not to modify the criteria**.
+
+### Three Tiers of Criteria
 
 #### Layer 1: IR Static Verifier (Covers All Categories)
 

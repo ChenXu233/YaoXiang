@@ -444,10 +444,9 @@ SessionREPL 在多行模式下未正确注册补全器，
 ## 📦 新增文件
 
 - `<文件路径>` - <文件说明>
+```
 
 ---
-
-
 
 ### 发版要求
 
@@ -504,6 +503,8 @@ SessionREPL 在多行模式下未正确注册补全器，
 
 - :wrench: chore(build): bump rand, hashbrown, tempfile, ron, clap, owo-colors
 - :white_check_mark: test(typecheck): 补充 scope VarInfo 可变性测试
+
+```
 
 ### 参考模板
 

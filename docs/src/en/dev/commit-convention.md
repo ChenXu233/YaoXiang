@@ -7,22 +7,22 @@ the commit history clear, readable, and easy to understand.
 
 ## Table of Contents
 
-- [Commit Format](#提交格式)
-- [Commit Types](#提交类型)
-- [Commit Granularity](#提交粒度)
-- [Complete Emoji Reference](#完整-emoji-参考)
-- [Scope](#作用域)
-- [Version Management](#版本管理)
+- [Commit Format](#commit-format)
+- [Commit Types](#commit-types)
+- [Commit Granularity](#commit-granularity)
+- [Complete Emoji Reference](#complete-emoji-reference)
+- [Scope](#scope)
+- [Version Management](#version-management)
 - [Message Guidelines](#消息规范)
-- [Language Guidelines](#语言规范)
+- [Language Guidelines](#language-guidelines)
 - [🔖 Release Commit](#release-commit)
-- [Examples](#示例)
-- [Using the Commit Template](#_1-设置-commit-template)
-- [FAQ](#常见问题)
+- [Examples](#examples)
+- [Using the Commit Template](#1-set-up-the-commit-template)
+- [FAQ](#faq)
 
 ---
 
-## Commit Format
+## Commit Format {#commit-format}
 
 **Extremely important!!!!!! Do not forget!!!** All commit messages must follow the following format:
 
@@ -52,7 +52,7 @@ the commit history clear, readable, and easy to understand.
 
 ---
 
-## Commit Types
+## Commit Types {#commit-types}
 
 | Emoji code              | type     | Description                                |
 | ----------------------- | -------- | ------------------------------------------ |
@@ -69,7 +69,7 @@ the commit history clear, readable, and easy to understand.
 
 ---
 
-## Complete Emoji Reference
+## Complete Emoji Reference {#complete-emoji-reference}
 
 The following is the complete emoji list aligned with the gitmoji project. Select the appropriate
 emoji based on the commit content:
@@ -138,7 +138,7 @@ emoji based on the commit content:
 
 ---
 
-## Commit Granularity
+## Commit Granularity {#commit-granularity}
 
 One commit = one understandable reason + one independently revertible unit.
 
@@ -176,7 +176,7 @@ intact.
 
 ---
 
-## Scope
+## Scope {#scope}
 
 Scopes are based on the repository directory structure, and **the following defined scopes must be
 used**:
@@ -247,7 +247,7 @@ used**:
 
 ## Message Guidelines
 
-### Version Management
+### Version Management {#version-management}
 
 The version number is defined in the `version` field of `Cargo.toml` in the project root:
 
@@ -307,7 +307,7 @@ process:
 
 ## Message Guidelines
 
-### Language Guidelines
+### Language Guidelines {#language-guidelines}
 
 **Chinese commit messages are recommended** to keep team communication consistent.
 
@@ -334,7 +334,7 @@ process:
 
 ---
 
-## Examples
+## Examples {#examples}
 
 ### ✨ feat - New Feature
 
@@ -539,7 +539,7 @@ For the release document format, follow the template in [`release.md`](release.m
 
 ---
 
-### 1. Set Up the Commit Template
+### 1. Set Up the Commit Template {#1-set-up-the-commit-template}
 
 ```bash
 # Run from the project root
@@ -572,7 +572,7 @@ The `.gitmessage.txt` file in the project root should have the following format:
 
 ---
 
-## FAQ
+## FAQ {#faq}
 
 ### Q: How do I choose a commit type?
 
@@ -594,7 +594,7 @@ The `.gitmessage.txt` file in the project root should have the following format:
 
 - [Conventional Commits](https://www.conventionalcommits.org/)
 - [gitmoji](https://gitmoji.carloscuesta.me/)
-- [Complete Emoji List](#完整-emoji-参考)
+- [Complete Emoji List](#complete-emoji-reference)
 - [release.md](release.md) - Release template
 
 ---
