@@ -1,11 +1,11 @@
-# Commit Guidelines
+# Commit Guide
 
 This document defines the Git commit conventions for the YaoXiang project, with the goal of keeping
 the commit history clear, readable, and easy to understand.
 
 ---
 
-## Table of Contents
+## Contents
 
 - [Commit Format](#commit-format)
 - [Commit Types](#commit-types)
@@ -13,18 +13,18 @@ the commit history clear, readable, and easy to understand.
 - [Complete Emoji Reference](#complete-emoji-reference)
 - [Scope](#scope)
 - [Version Management](#version-management)
-- [Message Guidelines](#消息规范)
-- [Language Guidelines](#language-guidelines)
+- [Message Conventions](#message-conventions)
+- [Language Conventions](#language-conventions)
 - [🔖 Release Commit](#release-commit)
 - [Examples](#examples)
-- [Using the Commit Template](#1-set-up-the-commit-template)
+- [Using a Commit Template](#_1-set-up-the-commit-template)
 - [FAQ](#faq)
 
 ---
 
-## Commit Format {#commit-format}
+## Commit Format
 
-**Extremely important!!!!!! Do not forget!!!** All commit messages must follow the following format:
+**Extremely important!!!!!! Do not forget!!!** All commit messages must follow this format:
 
 ```
 :emoji代码: type(scope): 主题（中文）
@@ -34,222 +34,221 @@ the commit history clear, readable, and easy to understand.
 [可选的页脚]
 ```
 
-> ⚠️ **Important**: You must use an **emoji code** (such as `:sparkles:`) rather than entering emoji
-> characters directly.
+> ⚠️ **Important**: You must use the **emoji code** (such as `:sparkles:`) rather than typing the
+> emoji character directly.
 >
-> **Chinese commit messages are recommended** to keep team communication consistent.
+> **Using Chinese commit messages is recommended** to keep team communication consistent.
 
 ### Components
 
-| Part       | Description                                            | Required |
-| ---------- | ------------------------------------------------------ | -------- |
-| emoji code | Emoji identifier for the commit type                   | ✅       |
-| type       | Commit type                                            | ✅       |
-| scope      | Area affected                                          | ✅       |
-| subject    | Brief description (in Chinese, 50 characters or fewer) | ✅       |
-| body       | Detailed explanation (optional)                        | ❌       |
-| footer     | Breaking changes or issue closures (optional)          | ❌       |
+| Part       | Description                                                | Required |
+| ---------- | ---------------------------------------------------------- | -------- |
+| emoji code | Emoji identifier for the commit type                       | ✅       |
+| type       | Commit type                                                | ✅       |
+| scope      | Area affected                                              | ✅       |
+| subject    | Brief description (in Chinese, no more than 50 characters) | ✅       |
+| body       | Detailed explanation (optional)                            | ❌       |
+| footer     | Breaking changes or issue closure (optional)               | ❌       |
 
 ---
 
-## Commit Types {#commit-types}
+## Commit Types
 
-| Emoji code              | type     | Description                                |
-| ----------------------- | -------- | ------------------------------------------ |
-| :sparkles:              | feat     | New feature                                |
-| :bug:                   | fix      | Fix a bug                                  |
-| :memo:                  | docs     | Documentation-only changes                 |
-| :lipstick:              | style    | Code formatting (does not affect behavior) |
-| :recycle:               | refactor | Refactor code                              |
-| :zap:                   | perf     | Performance optimization                   |
-| :white_check_mark:      | test     | Add or modify tests                        |
-| :wrench:                | chore    | Changes to build tools or utilities        |
-| :building_construction: | build    | Build system changes                       |
-| :rocket:                | ci       | CI configuration changes                   |
-
----
-
-## Complete Emoji Reference {#complete-emoji-reference}
-
-The following is the complete emoji list aligned with the gitmoji project. Select the appropriate
-emoji based on the commit content:
-
-| Emoji | Emoji code                    | Commit description                      |
-| :---- | :---------------------------- | :-------------------------------------- |
-| 🎨    | `:art:`                       | Improve code structure/formatting       |
-| ⚡️    | `:zap:` / `:racehorse:`       | Improve performance                     |
-| 🔥    | `:fire:`                      | Remove code or files                    |
-| 🐛    | `:bug:`                       | Fix a bug                               |
-| 🚑    | `:ambulance:`                 | Important patch                         |
-| ✨    | `:sparkles:`                  | Introduce a new feature                 |
-| 📝    | `:memo:`                      | Write documentation                     |
-| 🚀    | `:rocket:`                    | Deploy functionality                    |
-| 💄    | `:lipstick:`                  | Update the UI and style files           |
-| 🎉    | `:tada:`                      | Initial commit                          |
-| ✅    | `:white_check_mark:`          | Add tests                               |
-| 🔒    | `:lock:`                      | Fix a security issue                    |
-| 🍎    | `:apple:`                     | Fix content on macOS                    |
-| 🐧    | `:penguin:`                   | Fix content on Linux                    |
-| 🏁    | `:checkered_flag:`            | Fix content on Windows                  |
-| 🤖    | `:robot:`                     | Fix something on Android                |
-| 🍏    | `:green_apple:`               | Solve certain issues on iOS             |
-| 🔖    | `:bookmark:`                  | Release/version tag                     |
-| 🚨    | `:rotating_light:`            | Remove linter warnings                  |
-| 🚧    | `:construction:`              | Work in progress                        |
-| 💚    | `:green_heart:`               | Fix CI build issues                     |
-| ⬇️    | `:arrow_down:`                | Downgrade dependencies                  |
-| ⬆️    | `:arrow_up:`                  | Upgrade dependencies                    |
-| 📌    | `:pushpin:`                   | Pin dependencies to a specific version  |
-| 👷    | `:construction_worker:`       | Add a CI build system                   |
-| 📈    | `:chart_with_upwards_trend:`  | Add analytics or tracking code          |
-| ♻️    | `:recycle:`                   | Refactor code                           |
-| 🔨    | `:hammer:`                    | Major refactoring                       |
-| ➖    | `:heavy_minus_sign:`          | Remove a dependency                     |
-| 🐳    | `:whale:`                     | Docker-related work                     |
-| ➕    | `:heavy_plus_sign:`           | Add a dependency                        |
-| 🔧    | `:wrench:`                    | Modify configuration files              |
-| 🌐    | `:globe_with_meridians:`      | Internationalization and localization   |
-| ✏️    | `:pencil2:`                   | Fix a typo                              |
-| 💩    | `:hankey:`                    | Write bad code that needs improvement   |
-| ⏪️    | `:rewind:`                    | Revert changes                          |
-| 🔀    | `:twisted_rightwards_arrows:` | Merge branches                          |
-| 📦    | `:package:`                   | Update compiled files or packages       |
-| 👽    | `:alien:`                     | Update code due to external API changes |
-| 🚚    | `:truck:`                     | Move or rename files                    |
-| 📄    | `:page_facing_up:`            | Add or update the license               |
-| 💥    | `:boom:`                      | Introduce breaking changes              |
-| 🍱    | `:bento:`                     | Add or update assets                    |
-| 👌    | `:ok_hand:`                   | Update code due to code review changes  |
-| ♿️    | `:wheelchair:`                | Improve accessibility                   |
-| 💡    | `:bulb:`                      | Document source code                    |
-| 🍻    | `:beers:`                     | Write code drunk                        |
-| 💬    | `:speech_balloon:`            | Update text and literals                |
-| 🗃️    | `:card_file_box:`             | Make database-related changes           |
-| 🔊    | `:loud_sound:`                | Add logs                                |
-| 🔇    | `:mute:`                      | Remove logs                             |
-| 👥    | `:busts_in_silhouette:`       | Add contributors                        |
-| 🚸    | `:children_crossing:`         | Improve user experience/usability       |
-| 🏗️    | `:building_construction:`     | Make architectural changes              |
-| 📱    | `:iphone:`                    | Work on responsive design               |
-| 🤡    | `:clown_face:`                | Mock things                             |
-| 🥚    | `:egg:`                       | Add an Easter egg                       |
-| 🙈    | `:see_no_evil:`               | Add or update the .gitignore file       |
-| 📸    | `:camera_flash:`              | Add or update snapshots                 |
+| emoji code              | type     | Description                             |
+| ----------------------- | -------- | --------------------------------------- |
+| :sparkles:              | feat     | New feature                             |
+| :bug:                   | fix      | Fix a bug                               |
+| :memo:                  | docs     | Documentation changes only              |
+| :lipstick:              | style    | Code formatting (no functional changes) |
+| :recycle:               | refactor | Refactor code                           |
+| :zap:                   | perf     | Performance optimization                |
+| :white_check_mark:      | test     | Add or modify tests                     |
+| :wrench:                | chore    | Build tool or auxiliary tool changes    |
+| :building_construction: | build    | Build system changes                    |
+| :rocket:                | ci       | CI configuration changes                |
 
 ---
 
-## Commit Granularity {#commit-granularity}
+## Complete Emoji Reference
+
+The following is the complete emoji list consistent with the gitmoji project. Choose an appropriate
+emoji based on the commit:
+
+| emoji | emoji code                    | commit description                               |
+| :---- | :---------------------------- | :----------------------------------------------- |
+| 🎨    | `:art:`                       | Improve code structure/formatting                |
+| ⚡️    | `:zap:` / `:racehorse:`       | Improve performance                              |
+| 🔥    | `:fire:`                      | Remove code or files                             |
+| 🐛    | `:bug:`                       | Fix a bug                                        |
+| 🚑    | `:ambulance:`                 | Critical patch                                   |
+| ✨    | `:sparkles:`                  | Introduce a new feature                          |
+| 📝    | `:memo:`                      | Write documentation                              |
+| 🚀    | `:rocket:`                    | Deploy functionality                             |
+| 💄    | `:lipstick:`                  | Update the UI and style files                    |
+| 🎉    | `:tada:`                      | Initial commit                                   |
+| ✅    | `:white_check_mark:`          | Add tests                                        |
+| 🔒    | `:lock:`                      | Fix security issues                              |
+| 🍎    | `:apple:`                     | Fix macOS-specific issues                        |
+| 🐧    | `:penguin:`                   | Fix Linux-specific issues                        |
+| 🏁    | `:checkered_flag:`            | Fix Windows-specific issues                      |
+| 🤖    | `:robot:`                     | Fix certain Android issues                       |
+| 🍏    | `:green_apple:`               | Solve certain issues on iOS                      |
+| 🔖    | `:bookmark:`                  | Release/version tag                              |
+| 🚨    | `:rotating_light:`            | Remove linter warnings                           |
+| 🚧    | `:construction:`              | Work in progress                                 |
+| 💚    | `:green_heart:`               | Fix CI build issues                              |
+| ⬇️    | `:arrow_down:`                | Downgrade dependencies                           |
+| ⬆️    | `:arrow_up:`                  | Upgrade dependencies                             |
+| 📌    | `:pushpin:`                   | Pin dependencies to specific versions            |
+| 👷    | `:construction_worker:`       | Add a CI build system                            |
+| 📈    | `:chart_with_upwards_trend:`  | Add analytics or tracking code                   |
+| ♻️    | `:recycle:`                   | Refactor code                                    |
+| 🔨    | `:hammer:`                    | Major refactoring                                |
+| ➖    | `:heavy_minus_sign:`          | Remove a dependency                              |
+| 🐳    | `:whale:`                     | Docker-related work                              |
+| ➕    | `:heavy_plus_sign:`           | Add a dependency                                 |
+| 🔧    | `:wrench:`                    | Modify configuration files                       |
+| 🌐    | `:globe_with_meridians:`      | Internationalization and localization            |
+| ✏️    | `:pencil2:`                   | Fix typos                                        |
+| 💩    | `:hankey:`                    | Write error-handling code that needs improvement |
+| ⏪️    | `:rewind:`                    | Revert changes                                   |
+| 🔀    | `:twisted_rightwards_arrows:` | Merge branches                                   |
+| 📦    | `:package:`                   | Update compiled files or packages                |
+| 👽    | `:alien:`                     | Update code due to external API changes          |
+| 🚚    | `:truck:`                     | Move or rename files                             |
+| 📄    | `:page_facing_up:`            | Add or update licenses                           |
+| 💥    | `:boom:`                      | Introduce breaking changes                       |
+| 🍱    | `:bento:`                     | Add or update assets                             |
+| 👌    | `:ok_hand:`                   | Update code due to code review changes           |
+| ♿️    | `:wheelchair:`                | Improve accessibility                            |
+| 💡    | `:bulb:`                      | Document source code                             |
+| 🍻    | `:beers:`                     | Write code in a drunken stupor                   |
+| 💬    | `:speech_balloon:`            | Update text and literals                         |
+| 🗃️    | `:card_file_box:`             | Perform database-related changes                 |
+| 🔊    | `:loud_sound:`                | Add logs                                         |
+| 🔇    | `:mute:`                      | Remove logs                                      |
+| 👥    | `:busts_in_silhouette:`       | Add contributors                                 |
+| 🚸    | `:children_crossing:`         | Improve user experience/usability                |
+| 🏗️    | `:building_construction:`     | Make architectural changes                       |
+| 📱    | `:iphone:`                    | Work on responsive design                        |
+| 🤡    | `:clown_face:`                | Mock things                                      |
+| 🥚    | `:egg:`                       | Add an Easter egg                                |
+| 🙈    | `:see_no_evil:`               | Add or update the .gitignore file                |
+| 📸    | `:camera_flash:`              | Add or update snapshots                          |
+
+---
+
+## Commit Granularity
 
 One commit = one understandable reason + one independently revertible unit.
 
-- **No bookkeeping-only commits**: Changes carrying no substantive information—such as only checking
-  boxes, incrementing or decrementing numbers or counts, or fixing typos—should be folded into the
-  adjacent feature commit or wrap-up commit rather than submitted separately.
-- **Substantive documentation follows the work**: Corrections to RFCs / specifications / contract
-  descriptions should be committed together with their corresponding code changes.
-- **Generated artifacts follow the code**: Documentation regenerated by generators should be folded
-  into the feature commit to which it belongs; documentation tables reconciled against multiple
-  sources by the gate must be committed together with their corresponding code. **Exception**: The
-  error-code reference page is a build-time artifact and is not committed to the repository (see
-  [HOWTO](HOWTO.md) “Pre-release Validation”); therefore, a commit that changes diagnostic codes
-  does not include the generated page.
-- **Wrap-up documentation is committed last**: Task status, records, and registry pointers are
-  bundled into the final commit for that push; do not create a separate commit just for one
+- **No bookkeeping-only commits**: Changes with no substantive information, such as checkboxes,
+  number/count increments or decrements, and typos, should be folded into an adjacent feature commit
+  or wrap-up commit rather than pushed separately.
+- **Substantive documentation ships with the corresponding round**: Corrections to an RFC,
+  specification, or contract description are committed together with their code changes.
+- **Generated artifacts ship with the code**: Documentation regenerated by a generator is included
+  in the feature commit to which it belongs; documentation tables reconciled against multiple gate
+  sources must be committed together with their code. **Exception**: The error-code reference page
+  is a build-time artifact and is not checked in (see [HOWTO](HOWTO.md) “Pre-release Verification”);
+  commits that change diagnostic codes do not include the generated page.
+- **Wrap-up documentation lands last**: Task statuses, records, and registry pointers are bundled
+  into the final commit for that push; do not create a separate commit just to perform one
   registration.
-- **Make each commit self-contained**: In the body, explain what changed, why, the criteria, and the
-  measured gate metrics. Task IDs in historical commits and code comments (such as `（7b.4）`) serve
-  as traceability keys; use `git log --grep '<任务号>'` to locate them. The plan table itself is not
-  included in the repository documentation.
-- **Obtain commit IDs after pushing**: `pull --rebase` rewrites local hashes, so a commit referenced
-  in documentation must come from the remote after the push. Therefore, the wrap-up entry is written
-  only after the implementation commit has been pushed; the wrap-up commit itself does not contain a
-  commit ID.
+- **Each commit carries all required information**: Use the body to explain what changed, why it
+  changed, the acceptance criteria, and the measured gate numbers. Task IDs in historical commits
+  and code comments (such as `（7b.4）`) are trace keys and can be located with
+  `git log --grep '<任务号>'`; the plan table itself is not included in the repository
+  documentation.
+- **Obtain commit hashes after pushing**: `pull --rebase` rewrites local hashes, so a commit
+  referenced in documentation must come from the remote after the push. Therefore, the wrap-up entry
+  is written only after the implementation commit has been pushed; the wrap-up commit itself does
+  not carry a hash.
 
 ### Commit Window
 
-`pre-commit` stashes all unstaged changes before running the hooks and restores them when it
-finishes (logs `Stashing unstaged files to …` / `Restored changes from …`). While a commit is in
-progress, others reading the working tree may see the false impression that “only staged files
-remain”; during this period, measure only against the frozen SHA and do not inspect the working
-tree. After each commit is complete, use `git status` to verify that the remaining changes are
-intact.
+Before running its hooks, `pre-commit` stashes all unstaged changes and restores them when finished
+(logs: `Stashing unstaged files to …` / `Restored changes from …`). While a commit is in progress,
+other people reading the working tree will see the false impression that only staged files remain:
+during this period, measure only against the frozen sha and do not read the working tree; after each
+commit is completed, use `git status` to verify that all remaining changes are intact.
 
 ---
 
-## Scope {#scope}
+## Scope
 
-Scopes are based on the repository directory structure, and **the following defined scopes must be
-used**:
+Scopes are based on the repository directory structure, and you **must use the following defined
+scopes**:
 
 ### Top-Level Modules
 
-| Scope       | Corresponding Directory              | Description                                                                                   |
-| ----------- | ------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `frontend`  | `src/frontend/`                      | Front end: lexical analysis, syntax parsing, type checking                                    |
-| `middle`    | `src/middle/`                        | Middle layer: IR, optimization, monomorphization                                              |
-| `backends`  | `src/backends/`                      | Backends: interpreter, runtime, REPL                                                          |
-| `std`       | `src/std/`                           | Standard library                                                                              |
-| `formatter` | `src/formatter/`                     | Code formatter                                                                                |
-| `lsp`       | `src/lsp/`                           | Language Server Protocol                                                                      |
-| `package`   | `src/package/`                       | Package manager                                                                               |
-| `util`      | `src/util/`                          | Utility library: diagnostics, caching, i18n                                                   |
-| `proof`     | `src/frontend/core/typecheck/proof/` | Proof and verification support (promoted to a top-level domain in the final state of RFC-039) |
-| `driver`    | `src/driver/`                        | L1 orchestration layer: unified Driver and stage contracts (established in RFC-039 P4)        |
+| Scope       | Corresponding Directory              | Description                                                                            |
+| ----------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
+| `frontend`  | `src/frontend/`                      | Front end: lexing, parsing, and type checking                                          |
+| `middle`    | `src/middle/`                        | Middle layer: IR, optimization, and monomorphization                                   |
+| `backends`  | `src/backends/`                      | Back end: interpreter, runtime, and REPL                                               |
+| `std`       | `src/std/`                           | Standard library                                                                       |
+| `formatter` | `src/formatter/`                     | Code formatter                                                                         |
+| `lsp`       | `src/lsp/`                           | Language Server Protocol                                                               |
+| `package`   | `src/package/`                       | Package manager                                                                        |
+| `util`      | `src/util/`                          | Utilities: diagnostics, caching, and i18n                                              |
+| `proof`     | `src/frontend/core/typecheck/proof/` | Proof and verification support (RFC-039 final state promoted to a top-level domain)    |
+| `driver`    | `src/driver/`                        | L1 orchestration layer: unified Driver and stage contracts (established by RFC-039 P4) |
 
 ### Front-End Submodules
 
 | Scope       | Corresponding Directory        | Description             |
 | ----------- | ------------------------------ | ----------------------- |
 | `parser`    | `src/frontend/core/parser/`    | Syntax parser           |
-| `lexer`     | `src/frontend/core/lexer/`     | Lexical analyzer        |
+| `lexer`     | `src/frontend/core/lexer/`     | Lexer                   |
 | `typecheck` | `src/frontend/core/typecheck/` | Type checker            |
 | `types`     | `src/frontend/core/types/`     | Type system definitions |
 
 ### Middle-Layer Submodules
 
-| Scope          | Corresponding Directory       | Description                                                                        |
-| -------------- | ----------------------------- | ---------------------------------------------------------------------------------- |
-| `codegen`      | `src/middle/passes/codegen/`  | Code generation (bytecode)                                                         |
-| `monomorphize` | `src/middle/passes/mono/`     | Monomorphization processing (the directory rename follows the RFC-039 P6 decision) |
-| `lifetime`     | `src/middle/passes/lifetime/` | Lifetime analysis                                                                  |
+| Scope          | Corresponding Directory       | Description                                                                    |
+| -------------- | ----------------------------- | ------------------------------------------------------------------------------ |
+| `codegen`      | `src/middle/passes/codegen/`  | Code generation (bytecode)                                                     |
+| `monomorphize` | `src/middle/passes/mono/`     | Monomorphization processing (directory rename follows the RFC-039 P6 decision) |
+| `lifetime`     | `src/middle/passes/lifetime/` | Lifetime analysis                                                              |
 
-### Backend Submodules
+### Back-End Submodules
 
 | Scope     | Corresponding Directory | Description                   |
 | --------- | ----------------------- | ----------------------------- |
-| `repl`    | `src/repl/`             | Interactive REPL command line |
+| `repl`    | `src/repl/`             | REPL interactive command line |
 | `runtime` | `src/backends/runtime/` | Runtime execution engine      |
 
 ### Documentation Scopes
 
-| Scope    | Description                                           |
-| -------- | ----------------------------------------------------- |
-| `docs`   | General documentation updates                         |
-| `design` | Language design specifications (docs/src/dev/design/) |
-| `plan`   | Implementation plan documents                         |
-| `rfc`    | RFC documents (docs/src/rfc/)                         |
+| Scope    | Description                                          |
+| -------- | ---------------------------------------------------- |
+| `docs`   | General documentation updates                        |
+| `design` | Language design specification (docs/src/dev/design/) |
+| `plan`   | Implementation plan documentation                    |
+| `rfc`    | RFC documentation (docs/src/rfc/)                    |
 
 ### Other Scopes
 
-| Scope      | Description                                                      |
-| ---------- | ---------------------------------------------------------------- |
-| `build`    | Build system and Cargo configuration                             |
-| `ci`       | CI/CD configuration (GitHub Actions)                             |
-| `test`     | Test-related changes                                             |
-| `release`  | Release-related changes                                          |
-| `meta`     | Project meta-configuration (.claude, .gitignore, etc.)           |
-| `deps`     | Dependency upgrades (following the dependabot naming convention) |
-| `examples` | Examples directory `examples/`                                   |
-| `vscode`   | VS Code extension `vscode-extension/`                            |
-| `benches`  | Benchmarks `benches/`                                            |
+| Scope      | Description                                                |
+| ---------- | ---------------------------------------------------------- |
+| `build`    | Build system and Cargo configuration                       |
+| `ci`       | CI/CD configuration (GitHub Actions)                       |
+| `test`     | Testing-related changes                                    |
+| `release`  | Release-related changes                                    |
+| `meta`     | Project meta-configuration (.claude, .gitignore, etc.)     |
+| `deps`     | Dependency upgrades (same naming convention as dependabot) |
+| `examples` | Examples directory `examples/`                             |
+| `vscode`   | VS Code extension `vscode-extension/`                      |
+| `benches`  | Benchmarks `benches/`                                      |
 
 ---
 
-## Message Guidelines
+## Message Conventions
 
-### Version Management {#version-management}
+### Version Management
 
-The version number is defined in the `version` field of `Cargo.toml` in the project root:
+The version number is defined in the `version` field of `Cargo.toml` at the project root:
 
 ```toml
 [package]
@@ -258,22 +257,22 @@ version = "0.7.2"
 
 Semantic versioning `MAJOR.MINOR.PATCH` is used:
 
-| Version type | Description                                | Example       |
+| Version Type | Description                                | Example       |
 | ------------ | ------------------------------------------ | ------------- |
 | **major**    | Major update with incompatible API changes | 0.7.2 → 1.0.0 |
-| **minor**    | New features, backward compatible          | 0.7.2 → 0.8.0 |
-| **patch**    | Bug fixes, backward compatible             | 0.7.2 → 0.7.3 |
+| **minor**    | New features with backward compatibility   | 0.7.2 → 0.8.0 |
+| **patch**    | Bug fixes with backward compatibility      | 0.7.2 → 0.7.3 |
 
-> ⚠️ When releasing, **update the version number in `Cargo.toml` on the dev branch**, then merge it
-> into main through a PR; CI will automatically create the tag and Release. **Do not push the tag
+> ⚠️ When releasing, **update the version number in `Cargo.toml` on the dev branch**, merge it into
+> main through a PR, after which CI automatically creates the tag and Release. **Do not push the tag
 > manually**, otherwise CI will skip the release process.
 
 ---
 
 ## CI Release Process
 
-Releases are completed automatically by GitHub Actions (`dist-release.yml`) using the following
-process:
+Releases are completed automatically by GitHub Actions (`dist-release.yml`). The process is as
+follows:
 
 ```
 1. 在 dev 分支上更新 Cargo.toml 的 version 字段
@@ -296,45 +295,45 @@ process:
 
 ### Key Rules
 
-| Rule                                                   | Description                                                                                                                                                                                        |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Do not push tags manually**                          | Releases rely only on the gate decision after pushing to main; a manually pushed tag will not trigger a release. To publish again, use workflow_dispatch in `dist-release.yml` to specify the tag. |
-| **Bump the version on dev**                            | The release commit is completed on dev and merged into main through a PR.                                                                                                                          |
-| **The release commit contains the complete changelog** | The commit message must contain all changes in this release because it is the source of the PR description.                                                                                        |
-| **Do not merge main back into dev**                    | After the PR is merged, dev syncs automatically; no reverse merge is needed.                                                                                                                       |
+| Rule                                           | Description                                                                                                                                                                                        |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Do not push tags manually**                  | Releases rely only on the gate decision after pushing to main; a manually pushed tag will not trigger a release (for a re-release, use the `dist-release.yml` workflow_dispatch and specify a tag) |
+| **Bump versions on dev**                       | Release commits are completed on dev and merged into main through a PR                                                                                                                             |
+| **Release commits include the full changelog** | The commit message must describe every change in the release because it serves as the source for the PR description                                                                                |
+| **Do not merge main back into dev**            | Dev is synchronized automatically after a PR is merged, so no reverse merge is needed                                                                                                              |
 
 ---
 
-## Message Guidelines
+## Message Conventions
 
-### Language Guidelines {#language-guidelines}
+### Language Conventions
 
-**Chinese commit messages are recommended** to keep team communication consistent.
+**Using Chinese commit messages is recommended** to keep team communication consistent.
 
-- Use Chinese in the Subject, keeping it concise and clear
-- The Body may provide a detailed explanation in Chinese
+- Use Chinese for the Subject; keep it concise and clear
+- The Body may provide detailed explanations in Chinese
 - English may be retained for special technical terms
 
-### Subject (Summary)
+### Subject (Subject Line)
 
-- Use Chinese, keeping it concise and clear
-- No more than 50 characters
+- Use Chinese and keep it concise and clear
+- No longer than 50 characters
 - Do not end with a period
 
-### Body
+### Body (Body)
 
-- Explain in detail why and how the change was made
+- Explain in detail why and how the changes were made
 - No more than 72 characters per line
-- Use - or * to list points
+- Use - or * to list key points
 
-### Footer
+### Footer (Footer)
 
 - **Breaking changes**: Begin with `BREAKING CHANGE:`
-- **Close an Issue**: Use `关闭 #123` or `修复 #456`
+- **Close issues**: Use `关闭 #123` or `修复 #456`
 
 ---
 
-## Examples {#examples}
+## Examples
 
 ### ✨ feat - New Feature
 
@@ -386,7 +385,7 @@ SessionREPL 在多行模式下未正确注册补全器，
 避免恶意构造的类型表达式导致栈溢出。
 ```
 
-### ✅ test - Tests
+### ✅ test - Testing
 
 ```
 :white_check_mark: test(typecheck): 补充 scope VarInfo 可变性测试
@@ -471,16 +470,17 @@ When the current commit is a **release**, it must follow the conventions below:
 ## 📦 新增文件
 
 - `<文件路径>` - <文件说明>
+```
 
 ---
-```
 
 ### Release Requirements
 
-1. **Message header**: Must use the `:bookmark:` + `V<version number>` format
+1. **Message header**: Must use the `:bookmark:` + `V<version>` format
 2. **Version number**: Must follow the semantic versioning specification
-3. **Content completeness**: Must include descriptions of **all commits** since the previous release
-4. **Categorize by type**: Organize entries by type, such as `feat`, `fix`, `refactor`, and `chore`
+3. **Content completeness**: Must describe **all commits** since the previous release
+4. **Categorization by type**: Organize the content by types such as `feat`, `fix`, `refactor`, and
+   `chore`
 
 ### Release Example
 
@@ -535,25 +535,25 @@ When the current commit is a **release**, it must follow the conventions below:
 
 ### Reference Template
 
-For the release document format, follow the template in [`release.md`](release.md).
+For the release document format, refer to the template in [`release.md`](release.md).
 
 ---
 
-### 1. Set Up the Commit Template {#1-set-up-the-commit-template}
+### 1. Set Up the Commit Template
 
 ```bash
-# Run from the project root
+# Run in the project root
 git config commit.template .gitmessage.txt
 ```
 
 ### 2. Template File
 
-The `.gitmessage.txt` file in the project root should have the following format:
+The `.gitmessage.txt` file at the project root should have the following format:
 
 ```
 # emoji code type(scope): subject (Chinese)
 #
-# Body (optional)
+# Body content (optional)
 #
 # Footer (optional)
 #
@@ -564,7 +564,7 @@ The `.gitmessage.txt` file in the project root should have the following format:
 #         build, ci, test, release, meta, deps, examples, vscode, benches
 #
 # Example:
-# ✨ feat(db): Add bulk deletion of to-dos
+# ✨ feat(db): Add batch deletion for to-do items
 # 🐛 fix(provider): Fix timer resumption in the background
 #
 # Release format: 🔖 V1.0.0: Release title
@@ -572,20 +572,20 @@ The `.gitmessage.txt` file in the project root should have the following format:
 
 ---
 
-## FAQ {#faq}
+## FAQ
 
 ### Q: How do I choose a commit type?
 
 - **feat**: User-visible feature changes
-- **fix**: Fixes to issues reported by users
-- **docs**: README, comments, and other documentation
+- **fix**: Fixes for issues reported by users
+- **docs**: Documentation such as READMEs and comments
 - **chore**: Dependency updates and configuration files
 - **refactor**: Code optimizations that do not change behavior
 
-### Q: When should I split a commit?
+### Q: When should I split commits?
 
-- Each commit should do **only one thing**
-- Commit related functionality together and keep unrelated changes separate
+- Each commit should do **one thing**
+- Commit related functionality together and separate unrelated changes
 - Follow the Atomic Commits principle
 
 ---
@@ -599,5 +599,5 @@ The `.gitmessage.txt` file in the project root should have the following format:
 
 ---
 
-> 💡 **Tip**: Keep commits atomic and descriptions clear to make code review and tracing more
-> efficient!
+> 💡 **Tip**: Keep commits atomic and descriptions clear to make code review and historical tracing
+> more efficient!
