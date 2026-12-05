@@ -3,7 +3,7 @@
 //! 规范来源：
 //! - RFC-011a §3：同名方法重载的定义序混编（首定义裸名，后续 `#N`），调用点决议按名派发
 //! - 方法定义序：`method_def_ordinals` 归 04（P7 批 c）
-//! - `docs/src/dev/architecture/04-ssa.md` §span 键控的额外机制「机制三」：
+//! - `docs/src/dev/architecture/03-ir-and-criteria.md` §span 键控的额外机制「机制三」：
 //!   定义名由 typecheck 一次性产出、IR 生成只查不改
 //!
 //! 判据：方法声明的混编名按**声明身份**（语句 `PlanId`）从

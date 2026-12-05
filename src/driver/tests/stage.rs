@@ -1,4 +1,4 @@
-//! Stage 测试 — 基于 02-stage-contract §目标设计 1 / RFC-039 L1
+//! Stage 测试 — 基于 01-architecture §阶段模型 / RFC-039 L1
 //!
 //! §1: Stage 为编译期可穷举枚举（12 变体），Stage::ALL 按数据依赖拓扑序
 //! §1: StageScope 把「逐模块 vs 项目级」变成类型事实

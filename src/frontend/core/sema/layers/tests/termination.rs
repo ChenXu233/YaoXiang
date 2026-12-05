@@ -877,7 +877,7 @@ fn measure_n_minus_i() -> crate::frontend::core::types::const_data::ConstExpr {
 }
 
 // ==================== Unjudged 义务计数（求解器缺失的静默通道）====================
-// 规范来源：RFC-027a §义务生成 + 02-stage-contract §41-52「失败不产生信号」类缺陷。
+// 规范来源：RFC-027a §义务生成 + 01-architecture §义务账本。
 // T4 现状「只判定并记录，不发射诊断」——count_unjudged_obligations 是信号取出口，
 // 计数 > 0 时 checker 发射 W1081。
 

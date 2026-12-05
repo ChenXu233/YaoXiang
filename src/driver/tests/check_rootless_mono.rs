@@ -1,4 +1,4 @@
-//! rootless 多文件 check 的单态化命名同源钉测试 — 基于 02-stage-contract §3 注记 #14 第③点
+//! rootless 多文件 check 的单态化命名同源钉测试 — 基于 01-architecture §阶段模型
 //!
 //! 形态：**无项目根**（standalone / Script 语义）的多文件 check。3.4.8 ③ 回归
 //! 修复后，`ir_generation_check` 逐单元传**单元键**限定名 + `with_script_mode(true)`

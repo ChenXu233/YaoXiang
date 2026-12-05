@@ -2152,7 +2152,7 @@ fn test_e2e_publish_no_test_skips_failing_tests() {
 }
 
 // run 命令 — standalone（无 manifest）编排统一（4.2.5 裁决 A 的 run 半边）
-// 规范来源：#413（T4 入口语义）、#356（防双跑）、02-stage-contract §3 注记
+// 规范来源：#413（T4 入口语义）、#356（防双跑）、01-architecture §阶段模型
 
 #[test]
 fn test_e2e_run_standalone_relative_use_resolves() {

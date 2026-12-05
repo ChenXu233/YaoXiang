@@ -1,14 +1,14 @@
-//! 管线冒烟基准（性能基线入库；判据见 07-equivalence-oracle §145）
+//! 管线冒烟基准（性能基线入库；判据见 03-ir-and-criteria §回归门禁）
 //!
-//! 07 §145 要求的三个冒烟基准及其归属：
+//! 03-ir-and-criteria §回归门禁 要求的三个冒烟基准及其归属：
 //! - **全语料编译耗时**：本文件 `corpus/corpus_compile_frontend`
 //! - **典型程序解释吞吐**：`benches/lib.rs` hotpath 组
 //!   （`interp_fib_recursive_27` / `interp_loop_steady_10m`）已覆盖，不重复建设
 //! - **CLI 冷启动**：本文件 `cli/cli_cold_start_hello`
 //!
-//! 用途（07 §145）：语料差分保证「行为相同」，不保证「耗时相同」。本基线是
+//! 用途（03-ir-and-criteria §回归门禁）：语料差分保证「行为相同」，不保证「耗时相同」。本基线是
 //! 后续管线类改动（删槽位复用、Phi 展开为 Move 串、Driver 间接层，P4/P7/P8）
-//! 的性能判据——回归 >10% 且 PR 无说明则拦（07 §182 check-perf-regression 预留）。
+//! 的性能判据——回归 >10% 且 PR 无说明则拦（03-ir-and-criteria §回归门禁 check-perf-regression 预留）。
 //!
 //! ## 口径
 //!

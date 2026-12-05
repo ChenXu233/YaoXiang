@@ -1,10 +1,10 @@
-//! 规范化 IR 快照判据（07-equivalence-oracle 第二层）
+//! 规范化 IR 快照判据（03-ir-and-criteria 第二层）
 //!
 //! 判据形态：全语料（tests/yaoxiang/ + src/std/tests/，剔 skip / compile-error）
 //! 逐文件走 lex→parse→typecheck→ir_gen 真实生成序列，normalize_module 规范化后
 //! 与入库快照（snapshots/ 下按语料相对路径镜像存放）逐字节比对。
 //!
-//! 人工 review 流程（07 §128「输出必须入库，随 IR 定义变更显式更新，更新时
+//! 人工 review 流程（03-ir-and-criteria §快照「输出必须入库，随 IR 定义变更显式更新，更新时
 //! 人工 review diff」）：
 //!   1. 更新：UPDATE_SNAPSHOTS=1 cargo test --lib snapshot -- --ignored 重写全部快照
 //!      （测试名 test_update_ir_snapshots_via_env_guard）
@@ -167,7 +167,7 @@ fn test_ir_snapshots_stable() {
     );
 }
 
-/// 快照更新模式：显式人工动作（07 §128 流程第 1 步），不参与常态套件。
+/// 快照更新模式：显式人工动作（03-ir-and-criteria §快照 流程第 1 步），不参与常态套件。
 ///
 /// `cost:` 标记（#486 第 1 项）：`mode=manual` —— 显式人工动作，`fast`/`full` 两条
 /// 通道都不得执行它（跑一次就会重写全部入库快照）。
@@ -207,7 +207,7 @@ fn test_update_ir_snapshots_via_env_guard() {
 }
 
 // =====================
-// 规范化规则单元测试（07 §第二层表格逐项）
+// 规范化规则单元测试（03-ir-and-criteria §快照表格逐项）
 // =====================
 
 use super::ir_build::{func, module_with, ret_void, temp_slot};
@@ -245,7 +245,7 @@ fn test_span_stripped_makes_identical_output() {
 }
 
 /// `Phi` 渲染：incoming 打印前按前驱 label 升序，SSA 值按函数内首现序相对化
-/// （07 §第二层「前驱排序」；提交信息）。
+/// （03-ir-and-criteria §快照「前驱排序」；提交信息）。
 #[test]
 fn test_normalize_renders_phi_incoming_sorted_by_predecessor() {
     // Arrange：incoming 故意乱序（label 2 在前、0 在后），dst 与输入用不同 ValueId

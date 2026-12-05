@@ -22,7 +22,7 @@
 
 ### 你的改动属于哪一层
 
-先读 [RFC-039](../rfc/accepted/039-compiler-architecture.md) 的四层模型与各层契约，确定改动所属的层；再用 [07](architecture/07-equivalence-oracle.md) 确认它属于 C1–C6 的哪一级。跨层或改变对外契约的改动，先确认决议依据，写不出依据就停下来补。
+先读 [RFC-039](../rfc/accepted/039-compiler-architecture.md) 的四层模型与各层契约，确定改动所属的层；再用 [03](architecture/03-ir-and-criteria.md) 确认它属于 C1–C6 的哪一级。跨层或改变对外契约的改动，先确认决议依据，写不出依据就停下来补。
 
 ### 动工前自检（全部过一遍，写代码之前）
 
@@ -30,22 +30,22 @@
 - [ ] 我读过被改代码的**实际上下文**（打开文件看过，不是凭任务描述想象）
 - [ ] 我知道本任务的验收判据级别（C1 zero-diff / C2 诊断集 / C3 诊断码 / C4 行为等价 / C5
       AST+诊断+行为 / C6 纯删除）
-- [ ] 我标注过**错误类型（A–F，按 07 的分流判据）**：A/B/C 类（旧行为**非成功**——崩溃/爆栈、静默失败、静默错配、静默给错答案）可随重构顺路修，须**先红后绿**且不改变「原先成功」程序的对外表现；D/E/F 类（用户可见语义／对外契约表／RFC 级设计）必须先经用户裁决（判据见 [07 §语义修正的分流判据](architecture/07-equivalence-oracle.md)）
+- [ ] 我标注过**错误类型（A–F，按 03-ir-and-criteria 的分流判据）**：A/B/C 类（旧行为**非成功**——崩溃/爆栈、静默失败、静默错配、静默给错答案）可随重构顺路修，须**先红后绿**且不改变「原先成功」程序的对外表现；D/E/F 类（用户可见语义／对外契约表／RFC 级设计）必须先经用户裁决（判据见 [03 §语义修正分流](architecture/03-ir-and-criteria.md)）
 - [ ] 我跑过
       **D0**：本次改动触碰任何表（错误码/opcode/类型/阶段）吗？权威源模块是哪个？——写不出模块名就是没查
 - [ ] 我跑过
       **D1/D2**：新加的类型/枚举/常量表，能用既有概念+参数表达吗？与既有概念同语义吗？（同语义禁止用 import 别名弥合）
 - [ ] 我跑过 **D4**：新增代码属于目标模块**已有的职责类别**吗？（职责类别权威定义见
-      [01-routing.md](architecture/01-routing.md) 目录职责表）
+      [01-architecture.md](architecture/01-architecture.md) 目录职责表）
 - [ ] 我跑过 **取舍判据**：我（或方案提出方）的否决理由是否只基于**正确性**与**可读性**？
       以「改动面大／要引入新机制／成本高」为由否决方案 = 无效否决，review 打回
       （coding-rules 第二部分）；需用户拍板的取舍按仓库根 `AGENTS.md` 给全四件
 - [ ] 我的新机制是「登记-消费」型吗（一方登记数据、另一方消费）？是的话，生产端与消费端
       **直驱**的端到端测试同批交付了吗？消费端测试手工构造登记数据 = 静默通道，review 打回
-      （coding-rules 第六部分；先例见 [02-stage-contract §4.6](architecture/02-stage-contract.md) 的 LSP 语义索引）
+      （coding-rules 第六部分；先例见 [01-architecture](architecture/01-architecture.md) 的 LSP 能力路由）
 - [ ] 若本任务要写/改测试：我读过 [test-specification.md](test-specification.md)——命名 `test_<what>_<scenario>` 前缀、超 5 行 AAA 三段注释、断言带自定义消息、枚举匹配 `assert!(matches!(...))`、无 `use super::*`、无 inline `mod tests {}`
 - [ ] 若我的改动会改变 IR 或语料运行行为（前端/ir_gen/std/语料 `.yx`）：我计划**同提交**更新 IR 快照与语料差分基线（命令见 AGENTS.md 常用命令区），并人工 review 两者 diff——并行流 #385 曾漏同步快照被门禁拦（先例 dabdfd96）
-- [ ] 若改动按 07 的分流判据走 A/B/C 类，我确认红判据已存在且当前确实是红的
+- [ ] 若改动按 03-ir-and-criteria 的分流判据走 A/B/C 类，我确认红判据已存在且当前确实是红的
 - [ ] 我没有为了过验收而准备"删掉失败测试"或"放宽判据"——**做不到是实现缺陷，如实报告，不是放宽的理由**（不存在 C5′）
 - [ ] 我问过自己：这个行为在哪篇文档里有描述，本次改动要不要同步改文档（改→第二节）
 
@@ -75,8 +75,8 @@
 
 | 情况               | 正确动作                                                                                    | 错误动作                       |
 | ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------ |
-| 判据跑不绿         | 如实报告，修实现；怀疑判据错了就回到 [07](architecture/07-equivalence-oracle.md) 提案改判据 | 给判据加白名单/豁免            |
-| 发现设计前提不成立 | 回到 [RFC-039](../rfc/accepted/039-compiler-architecture.md) 或 [07](architecture/07-equivalence-oracle.md) 改判据并说明原因         | 绕开决定悄悄做                 |
+| 判据跑不绿         | 如实报告，修实现；怀疑判据错了就回到 [03](architecture/03-ir-and-criteria.md) 提案改判据 | 给判据加白名单/豁免            |
+| 发现设计前提不成立 | 回到 [RFC-039](../rfc/accepted/039-compiler-architecture.md) 或 [03](architecture/03-ir-and-criteria.md) 改判据并说明原因         | 绕开决定悄悄做                 |
 | 任务比预想大       | 拆成可独立验证的小步，每步只带一个判据                                                      | 一个超大 commit 混多个验收判据 |
 | 发现文档与代码矛盾 | 先信代码，再修文档（先例：`layers/README.md` 的层序表与实际调用序不一致）                                 | 照着错的文档写代码             |
 
@@ -180,6 +180,6 @@ python ../scripts/rfc/check_tracking.py        # RFC 状态一致性
 
 - [coding-rules.md](coding-rules.md) — 三条禁令、D0–D4、红线、review 清单（**代码规则本体**）
 - [docs-rules.md](docs-rules.md) — Diátaxis 分类规则、维基式语言风格（**文档规则本体**）
-- [07-equivalence-oracle.md](architecture/07-equivalence-oracle.md) — C1–C6 判据定义
-- [01-routing.md](architecture/01-routing.md) — 职责类别权威定义、目标目录结构
+- [03-ir-and-criteria.md](architecture/03-ir-and-criteria.md) — C1–C6 判据定义
+- [01-architecture.md](architecture/01-architecture.md) — 职责类别权威定义、目标目录结构
 - [RFC-039](../rfc/accepted/039-compiler-architecture.md) — 四层模型、阶段契约、判据分级

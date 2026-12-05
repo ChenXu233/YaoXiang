@@ -127,7 +127,7 @@ before release.
 ### 3. Integrate Production Shared IR and Extend to Control Flow and Multi-File Programs
 
 **Prerequisites depend on artifacts, not dates.** Check against the
-[SSA design](../architecture/04-ssa.md) and the P7 work table: the compiler genuinely emits
+[SSA design](../architecture/03-ir-and-criteria.md) and the P7 work table: the compiler genuinely emits
 per-value types, distinguishes writable storage from single-assignment temporaries, and represents
 predecessor and join values; `verify_ssa` passes on production IR containing branches and loops.
 When parameters or proof fields involve a zero quantifier, also check the corresponding erasure
@@ -180,7 +180,7 @@ skip any supported corpus.
 | Mistaking “unsupported” for “passed”                        | On each scope expansion, record the supported corpus, expected-success count, expected-error count, unsupported features, and the corresponding implementation batch for each. A backend rejection of an already supported item is a regression; the item must not be removed from the set merely to turn the gate green. If the frontend rejects a program, neither build path produces a file.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 Continue to follow the snapshot, corpus, and resource-budget rules in the
-[equivalence criteria](../architecture/07-equivalence-oracle.md) and the
+[equivalence criteria](../architecture/03-ir-and-criteria.md) and the
 [implementer's handbook](../HOWTO.md). Use controlled mutation to prove that critical probes are
 effective—for example, replace mathematical modulo with a truncated remainder; the negative-operand
 case must fail. When adding the native path, do not update the VM baseline merely because the AOT

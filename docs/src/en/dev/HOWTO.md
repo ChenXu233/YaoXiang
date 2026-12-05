@@ -32,7 +32,7 @@ need to be updated accordingly?"
 
 First read the four-layer model and the contracts for each layer in
 [RFC-039](../rfc/accepted/039-compiler-architecture.md) and determine which layer the change belongs
-to. Then use [07](architecture/07-equivalence-oracle.md) to confirm which C1–C6 level it belongs to.
+to. Then use [03](architecture/03-ir-and-criteria.md) to confirm which C1–C6 level it belongs to.
 For a cross-layer change or one that alters an external contract, first confirm the decision's
 rationale. If you cannot write it down, stop and fill it in.
 
@@ -50,7 +50,7 @@ rationale. If you cannot write it down, stop and fill it in.
       **red before green** and does not alter the externally observable behavior of programs that
       previously succeeded; D/E/F classes (user-visible semantics / external contract table /
       RFC-level design) require user adjudication first (see
-      [07 §Triage Criteria for Semantic Corrections](architecture/07-equivalence-oracle.md))
+      [03 §Triage Criteria for Semantic Corrections](architecture/03-ir-and-criteria.md))
 - [ ] I have run **D0**: Does this change touch any table (error code/opcode/type/stage)? Which
       module is the authoritative source? — If you cannot name a module, you have not investigated
 - [ ] I have run **D1/D2**: Can the newly added type/enum/constant table be expressed using existing
@@ -58,7 +58,7 @@ rationale. If you cannot write it down, stop and fill it in.
       semantics, using an import alias to paper over the difference is forbidden)
 - [ ] I have run **D4**: Does the new code belong to an **existing responsibility category** of the
       target module? (The authoritative definition of responsibility categories is in the directory
-      responsibility table in [01-routing.md](architecture/01-routing.md))
+      responsibility table in [01-architecture.md](architecture/01-architecture.md))
 - [ ] I have run the **trade-off criterion**: Are my (or the proposal sponsor's) reasons for
       rejecting a proposal based solely on **correctness** and **readability**? Rejecting a proposal
       because "the change scope is large / it introduces a new mechanism / it is expensive" is an
@@ -69,7 +69,7 @@ rationale. If you cannot write it down, stop and fill it in.
       consumes it)? If so, have end-to-end tests that directly exercise both the producer and
       consumer been delivered in the same batch? A consumer test that manually constructs
       registration data is a silent channel, and review will send it back (Part Six of coding-rules;
-      see the LSP semantic index in [02-stage-contract §4.6](architecture/02-stage-contract.md) for
+      see the LSP semantic index in [01-architecture §目录职责](architecture/01-architecture.md) for
       precedent)
 - [ ] If this task requires writing or changing tests: I have read
       [test-specification.md](test-specification.md)—the `test_<what>_<scenario>` naming prefix, AAA
@@ -122,8 +122,8 @@ add another one.
 
 | Situation                           | Correct action                                                                                                                                                        | Wrong action                                                        |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| The criteria will not go green      | Report honestly and fix the implementation; if you suspect the criteria are wrong, return to [07](architecture/07-equivalence-oracle.md) and propose a change to them | Add a whitelist or exemption to the criteria                        |
-| A design assumption does not hold   | Return to [RFC-039](../rfc/accepted/039-compiler-architecture.md) or [07](architecture/07-equivalence-oracle.md) to revise the criteria and explain why               | Quietly proceed around the decision                                 |
+| The criteria will not go green      | Report honestly and fix the implementation; if you suspect the criteria are wrong, return to [03](architecture/03-ir-and-criteria.md) and propose a change to them | Add a whitelist or exemption to the criteria                        |
+| A design assumption does not hold   | Return to [RFC-039](../rfc/accepted/039-compiler-architecture.md) or [03](architecture/03-ir-and-criteria.md) to revise the criteria and explain why               | Quietly proceed around the decision                                 |
 | The task is larger than expected    | Split it into independently verifiable small steps, with only one criterion per step                                                                                  | Create one oversized commit that mixes multiple acceptance criteria |
 | The documentation and code conflict | Trust the code first, then fix the documentation (precedent: the layer-order table in `layers/README.md` does not match the actual call order)                        | Write code according to incorrect documentation                     |
 
@@ -265,9 +265,9 @@ not invent your own) → measure → `release <batch>` unlocks it → close out 
   checklist (**the authoritative code rules**)
 - [docs-rules.md](docs-rules.md) — Diátaxis classification rules and wiki-style prose style (**the
   authoritative documentation rules**)
-- [07-equivalence-oracle.md](architecture/07-equivalence-oracle.md) — Definitions of the C1–C6
+- [03-ir-and-criteria.md](architecture/03-ir-and-criteria.md) — Definitions of the C1–C6
   acceptance criteria
-- [01-routing.md](architecture/01-routing.md) — Authoritative definitions of responsibility
+- [01-architecture.md](architecture/01-architecture.md) — Authoritative definitions of responsibility
   categories and the target directory structure
 - [RFC-039](../rfc/accepted/039-compiler-architecture.md) — The four-layer model, stage contracts,
   and criterion tiers

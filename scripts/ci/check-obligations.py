@@ -10,10 +10,10 @@ check-obligations.py —— 义务字段静态门禁
 
 判据（任一违反 → 退出码 1）：
 
-  1. 清单对账：三处逐字一致（义务条数以 02 §义务字段表表头为准）
+  1. 清单对账：三处逐字一致（义务条数以 01-architecture §义务字段的表头声明为准）
        a) src/driver/obligations.rs 的 INVENTORY（字段名 / 消费者阶段 / 红名单）
        b) src/frontend/core/sema/types.rs 的 TypeCheckResult 字段定义
-       c) docs/src/dev/architecture/02-stage-contract.md §义务字段表
+       c) docs/src/dev/architecture/01-architecture.md §义务字段表
      反向 containment（F2）：TypeCheckResult 的字段集必须恰好等于「INVENTORY ∪
      NON_OBLIGATION_FIELDS（显式登记，含理由）」——两端都不许有未登记字段，
      并通过「字段数 − 义务数 − 非义务数 = 0」的差值显式输出。
@@ -51,7 +51,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # 三处对账的路径（相对仓库根）
 MANIFEST = 'src/driver/obligations.rs'
 TYPES = 'src/frontend/core/sema/types.rs'
-CONTRACT = 'docs/src/dev/architecture/02-stage-contract.md'
+CONTRACT = 'docs/src/dev/architecture/01-architecture.md'
 DELIVERY_SITE = 'src/driver/arms.rs'
 TYPECHECK_TREE = 'src/frontend/core/sema'
 
@@ -264,7 +264,7 @@ def parse_struct_fields(text, struct_name):
 
 
 def parse_doc_table(text):
-    """解析 02-stage-contract §义务字段表：字段名集合 + 表头声明的条数。
+    """解析 01-architecture §义务字段：字段名集合 + 表头声明的条数。
 
     表头（### 义务字段：N 个…）自己声明了条数——把它与 INVENTORY 对账，
     这样「三处一起漏改」也会红（只对字段名集合做不到这一点）。
@@ -374,7 +374,7 @@ def check(root, verbose=False):
         violations.append('无法解析 %s 的 §义务字段表（含表头条数声明）' % CONTRACT)
         doc_fields, declared = [], None
     if declared is not None and declared != len(entries):
-        violations.append('02 §义务字段表表头声明 %d 条，INVENTORY 有 %d 条——三处一起漏改'
+        violations.append('01-architecture §义务字段表头声明 %d 条，INVENTORY 有 %d 条——三处一起漏改'
                           % (declared, len(entries)))
 
     for e in entries:
@@ -402,9 +402,9 @@ def check(root, verbose=False):
     missing_in_doc = [f for f in fields if f not in doc_fields]
     extra_in_doc = [f for f in doc_fields if f not in fields]
     if missing_in_doc:
-        violations.append('02 §义务字段表缺 %d 条：%s' % (len(missing_in_doc), ', '.join(missing_in_doc)))
+        violations.append('01-architecture §义务字段缺 %d 条：%s' % (len(missing_in_doc), ', '.join(missing_in_doc)))
     if extra_in_doc:
-        violations.append('02 §义务字段表多出 INVENTORY 之外 %d 条：%s'
+        violations.append('01-architecture §义务字段多出 INVENTORY 之外 %d 条：%s'
                           % (len(extra_in_doc), ', '.join(extra_in_doc)))
 
     # 判据 3：交付标记集合

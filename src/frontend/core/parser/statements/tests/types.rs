@@ -665,7 +665,7 @@ fn test_type_fn_params_carry_name_and_type_on_same_node() {
 // 裸标识符按**类型**解析为**未命名带型参数**，不再是「名为 Int 的无标注形参」。
 
 /// 裸类型项 = 未命名带型参数：`(Int, Int) -> Int` 的两个形参各带 Int 类型、
-/// 名字槽为空（名字属于实现，由 lambda 头提供，RFC-007 §47）。
+/// 名字槽为空（名字属于实现，由 lambda 头提供，RFC-003-ir-and-criteria §47）。
 ///
 /// 覆盖条款：SPEC type-system §3.5 / syntax §2.3。
 #[test]

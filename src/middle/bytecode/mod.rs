@@ -2206,7 +2206,7 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
             // 6.2 载体统一：签名与类型表在 BytecodeFile / BytecodeModule 两侧同为 MonoType，
             // 解码原样搬运。此前解码期把 MonoType 有损降级为 ast::Type（Struct/Enum/Ref/
             // TypeVar/TypeRef/Union/Intersection/AssocType 与非 String|Bytes|Tuple 的 Generic
-            // 全塌成 Void，见 docs/src/dev/architecture/03-type-unification.md §2.1），该降级桥
+            // 全塌成 Void，见 docs/src/dev/architecture/02-frontend.md §2.1），该降级桥
             // 已于 6.2.2 删除——类型表与签名因此不再丢结构。
             let byte_func = BytecodeFunction {
                 name: func.name,

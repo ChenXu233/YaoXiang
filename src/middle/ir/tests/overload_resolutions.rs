@@ -3,7 +3,7 @@
 //! 规范来源:
 //! - PlanId 键控（`ReleasePlan` /
 //!   `overload_resolutions` 的 Span 键控 → `PlanId`，消除跨层 span 契约）
-//! - docs/src/dev/architecture/07-equivalence-oracle.md §修复正确性漏洞的专门判据
+//! - docs/src/dev/architecture/03-ir-and-criteria.md §修复正确性漏洞的专门判据
 //!   （同款判据形态：产出键集 ⊆ 消费键集，**无白名单，差集必须为空**）
 //!
 //! 判据形态（与 release_plan_spans 同款、同一套结算事实）：全语料

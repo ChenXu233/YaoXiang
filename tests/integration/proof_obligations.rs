@@ -1,8 +1,8 @@
 //! RFC-039 P2 漏洞专门判据：证明义务静默丢弃（先红后绿）
 //!
 //! 规范来源:
-//! - docs/src/dev/architecture/07-equivalence-oracle.md §修复正确性漏洞的专门判据
-//! - docs/src/dev/architecture/02-stage-contract.md §正确性漏洞：证明义务被静默丢弃
+//! - docs/src/dev/architecture/03-ir-and-criteria.md §修复正确性漏洞的专门判据
+//! - docs/src/dev/architecture/01-architecture.md §正确性漏洞：证明义务被静默丢弃
 //!   （完整证据链）/ RFC-027 §4/§9「Unproven → 编译错误，无降级、无 silent pass」
 //!
 //! 漏洞形状：checker 的三处同构分支（checker.rs:5179/5318/5448）对
@@ -132,7 +132,7 @@ fn check_project_error_codes(entry: &Path) -> Vec<String> {
 /// 同一份含证明义务的源码，单文件与多文件两条路径的**错误诊断码集
 /// 必须相等**（C2 判据）。
 ///
-/// 规范化说明（对 07 §三层判据 (code, file, line) 比对表的有意偏离）：
+/// 规范化说明（对 03-ir-and-criteria §三层判据 (code, file, line) 比对表的有意偏离）：
 /// - file：两条路径的文件身份构造性不同（内存 source_name vs 临时项目落盘路径），
 ///   参与比对必假红，剔除；
 /// - line：本判据钉「义务不丢」这一行为；span 质量由 #324 体系与 P4 阶段统一保证；

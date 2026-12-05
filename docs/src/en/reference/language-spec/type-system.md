@@ -440,7 +440,7 @@ rules):
 - **Named** (`a: Int`): The name enters the contract—it may be referenced by a named argument
   (`f(a = 3)`, see [syntax §2.3](syntax.md#23-函数调用)), and the lambda header may be omitted when
   the signature has declared both parameter names and types (`add: (a: Int, b: Int) -> Int = a + b`,
-  RFC-007 §Shorthand Rules).
+  RFC-003-ir-and-criteria §Shorthand Rules).
 - **Unnamed** (a bare type, such as `(Int, Int) -> Int`): Type constraints apply **by position**,
   and the names belong to the implementation— the lambda header must provide parameter names
   (`mk: (Int, Int) -> Int = (x, y) => x + y`, RFC-007: the lambda header may be omitted if and only

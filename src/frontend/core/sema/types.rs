@@ -4,7 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-// 顶部 `use` 行数**必须净零**：02 §义务字段表把字段声明行钉成锚点（门禁 F4 逐行对账）。
+// 字段名是三处对账的锚点：新增/删除字段必须同步 `INVENTORY` 与 01-architecture §义务字段；
+// 门禁按字段集合与真实读取对账，不以行号为锚。
 use crate::frontend::core::types::{MonoType, PolyType, TraitTable};
 use crate::util::consumption::ConsumptionLedger;
 use crate::util::plan_id::PlanId;
@@ -28,7 +29,7 @@ pub struct TypeCheckResult {
     /// 证明函数调用（RFC-027 Phase 2.5: 需要在编译期执行的证明函数）
     ///
     /// 读取必须经 [`Self::proof_calls`] getter——消费端盘点与 P4 Obligations
-    /// 迁移的收口点（02-stage-contract §义务字段）。
+    /// 迁移的收口点（01-architecture §义务字段）。
     /// 可见性 pub(super)：typecheck 树内（checker/layers/tests）共享构造权
     /// （同一生杀圈），crate 外只读 getter——#434 裁决 B 消解（pub(crate)
     /// 泄漏计数回落），全私有需改写 11 处 struct 字面量（Rust 字面量要求
@@ -242,7 +243,7 @@ impl TypeCheckResult {
     /// 读取待执行的证明函数义务（RFC-027 Phase 2.5）。
     ///
     /// 唯一对外读取路径：pipeline.rs 与 orchestrator 各入口的消费端经此取得
-    /// 义务并执行（02-stage-contract §正确性漏洞——义务产出后必须有人消费）。
+    /// 义务并执行（01-architecture §义务账本——义务产出后必须有人消费）。
     pub fn proof_calls(&self) -> &[ProofFunctionCall] {
         &self.proof_calls
     }

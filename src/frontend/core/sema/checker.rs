@@ -1207,7 +1207,7 @@ impl TypeChecker {
                         let _model_guard = crate::util::diagnostic::push_current_span(module.span);
                         self.add_error(model.into_diagnostic());
                     }
-                    // 02-stage-contract §漏洞证据链第 8 步：所有权层
+                    // 01-architecture §义务账本：所有权层
                     // Unproven 不得被空臂吞掉——记账（proof_calls 上抛，与
                     // 5179/5318/5448 三处精化分支同一契约）+ 诊断（into_result
                     // 既定转换路径，不新造第二个 Unproven→Diagnostic 实现）。

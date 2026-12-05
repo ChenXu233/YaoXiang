@@ -1,7 +1,7 @@
 //! ReleasePlan「产出 ⊆ 消费」判据（键 = PlanId）
 //!
 //! 规范来源:
-//! - docs/src/dev/architecture/07-equivalence-oracle.md §修复正确性漏洞的专门判据
+//! - docs/src/dev/architecture/03-ir-and-criteria.md §修复正确性漏洞的专门判据
 //!   （test_release_plan_spans_consumed：ownership 产出的键集合 ⊆ IR 生成消费
 //!   的键集合；**无白名单，差集必须为空**——消费判据）
 //! - PlanId 键控（span 失配导致 Drop

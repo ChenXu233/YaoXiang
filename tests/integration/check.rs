@@ -641,7 +641,7 @@ fn test_check_two_entries_sharing_module_reports_it_once() {
 /// 同名条目（成因 A）——mono 不再把裸名放进 IR 等运行期 E6006，当场报
 /// E1106 且 detail 指明「函数表中不存在任何实现」。
 ///
-/// 聚合形态说明：check 的聚合模式是 CollectAll（RFC-039 02-stage-contract，
+/// 聚合形态说明：check 的聚合模式是 CollectAll（RFC-039 01-architecture，
 /// `driver/program.rs` CHECK_STAGES 注记），mono 失败走逐文件收集通道
 /// （`driver/arms.rs` `monomorphization_multi_file` 的 Check 臂），故
 /// check_file 的翻面形态是 error_count 0→1 而非 Err。

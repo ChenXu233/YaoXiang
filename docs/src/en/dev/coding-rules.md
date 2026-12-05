@@ -93,7 +93,7 @@ change + it is registered in the same commit + the baseline is regenerated in th
 manually reviewed**; **classes D/E/F** (changing the externally observable behavior of a previously
 successful program, an external contract table, or making an RFC-level design change) **must first
 receive a user decision**. The expanded criteria are described in
-[07 § Semantic Correction Routing Criteria](architecture/07-equivalence-oracle.md); the required PR
+[03 § Semantic Correction Routing Criteria](architecture/03-ir-and-criteria.md); the required PR
 block gains a line for “Error type (A–F).”
 
 ## Part Three: Red Lines (Reject During Review)

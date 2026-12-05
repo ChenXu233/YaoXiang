@@ -122,7 +122,7 @@ The criteria are organized into three layers:
    and standard error item by item.
 
 Semantic corrections do not follow the equivalence criteria; instead, they use the routing defined
-in [07 §Routing Criteria for Semantic Corrections](../../dev/architecture/07-equivalence-oracle.md):
+in [03 §Routing Criteria for Semantic Corrections](../../dev/architecture/03-ir-and-criteria.md):
 A/B/C cases that can cite an RFC/SPEC section number and provide a minimal counterexample may be
 fixed alongside the change; D/E/F cases must first be adjudicated by the user.
 
@@ -141,12 +141,9 @@ fixed alongside the change; D/E/F cases must first be adjudicated by the user.
 
 | Document                                                                    | Layer       | Topic                                                                                                  |
 | --------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------ |
-| [01-routing.md](../../dev/architecture/01-routing.md)                       | Cross-layer | Dependency direction, directory responsibilities, feature routing, and extension checklists            |
-| [02-stage-contract.md](../../dev/architecture/02-stage-contract.md)         | L1          | Stage contracts, obligation ledger, Driver, and ProgramKind                                            |
-| [03-type-unification.md](../../dev/architecture/03-type-unification.md)     | L2/L3       | Division of labor for type representations, conversion boundaries, type identity, and type-table gates |
-| [04-ssa.md](../../dev/architecture/04-ssa.md)                               | L3          | IR structure, SSA invariants, validation, snapshots, and register allocation                           |
-| [05-frontend-paradigm.md](../../dev/architecture/05-frontend-paradigm.md)   | L2          | Lexical structure, Pratt grammar, precedence tables, and error recovery                                |
-| [07-equivalence-oracle.md](../../dev/architecture/07-equivalence-oracle.md) | Cross-layer | Equivalence criteria C1–C6, three-tier validation, and semantic-correction routing                     |
+| [01-architecture.md](../../dev/architecture/01-architecture.md)             | Cross/L1    | Layers and dependencies, directory duties, feature routing, stages, obligation ledger |
+| [02-frontend.md](../../dev/architecture/02-frontend.md)                     | L2          | Lexing, parsing, type representation, type identity, type-table gates                |
+| [03-ir-and-criteria.md](../../dev/architecture/03-ir-and-criteria.md)       | L3/Cross    | IR/SSA, lowering, bytecode, equivalence criteria C1–C6                               |
 
 ## References
 

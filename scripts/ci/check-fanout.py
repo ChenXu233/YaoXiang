@@ -5,7 +5,7 @@ check-fanout.py —— 禁令三（该重构不补丁）门禁：同义重复 / 
 
 规则本体：docs/src/dev/coding-rules.md 第一部分·禁令三（判据 A/B/C）
   判据 C 原文：「新增"第 N 个入口 / 表项"而非登记进声明式阶段表 → 违规」。
-入口清单权威：02-stage-contract §目标设计 1（`ProgramKind` 与 `Stage` 枚举）
+入口清单权威：01-architecture §阶段模型（`ProgramKind` 与 `Stage` 枚举）
 引入阶段：P0；2026-12-02 转硬——CI 以 --strict 运行（默认仍为 report-only，供本地排查）。
 
 判据实现：
@@ -102,7 +102,7 @@ check-fanout.py —— 禁令三（该重构不补丁）门禁：同义重复 / 
 C 判据的重定基（2026-10-26）。
   依据（均为仓库内可解析出处）：docs/src/dev/coding-rules.md 禁令三判据 C
   「新增"第 N 个入口 / 表项"而非登记进声明式阶段表 → 违规」、
-  docs/src/dev/architecture/02-stage-contract.md §目标设计 1、
+  docs/src/dev/architecture/01-architecture.md §阶段模型、
   src/driver/stage.rs 的 Stage::Parsing 文档注释。
   旧标定（2026-10-06）是照 P4「统一 Driver」**之前**「六条路径各自手工接线」的
   现状写死的，注释里那句「P4 统一 Driver 后本表随库存一起删除」一直没有兑现，
@@ -116,7 +116,7 @@ C 判据的重定基（2026-10-26）。
   Driver::dispatch 的穷尽 match 声明式驱动。判据因此对齐以下各点：
   1. Parsing = 「词法 + 语法分析（lex → parse）」——src/driver/stage.rs 的
      Stage::Parsing 文档注释与
-     docs/src/dev/architecture/02-stage-contract.md §目标设计 1 的阶段表同此
+     docs/src/dev/architecture/01-architecture.md §阶段模型 的阶段表同此
      定义。故 LEX **不是**独立阶段：同一函数内 tokenize + parse 只算 Parsing
      一个阶段。
   2. 死代码族 / 单态化只认**调用形态**：Stage::DeadCodeAnalysis、
@@ -125,7 +125,7 @@ C 判据的重定基（2026-10-26）。
   3. src 内 #[cfg(test)] mod 里的函数是测试而不是入口——豁免范围由**花括号
      配对**求出（先 sanitize 再计数），不做「向上 N 行找关键字」的关键字回看：
      回看没有下边界，会整段误豁免或漏豁免。
-  4. Driver::dispatch 是 02 §目标设计 1 指定的强制机制（Stage 是编译期可穷举
+  4. Driver::dispatch 是 01-architecture §阶段模型 指定的强制机制（Stage 是编译期可穷举
      枚举，新增变体时 dispatch 的穷尽 match 编译不过——即「登记进声明式阶段
      表」这件事的执行侧），它**就是**判据要求的形态，故单独登记、打印
      [调度点]、不计违规；它**不进** KNOWN_WIRING_SITES（那张表的语义是「待清
@@ -300,7 +300,7 @@ RETIRED_WIRING_SITES = {
 }
 
 # 声明式调度点（**不是**遗留库存，不计违规）。
-# 依据 docs/src/dev/architecture/02-stage-contract.md §目标设计 1：Stage 是编译期
+# 依据 docs/src/dev/architecture/01-architecture.md §阶段模型：Stage 是编译期
 # 可穷举的枚举、禁止运行期注册，「新增变体时 dispatch 的穷尽 match 编译不过」正是
 # 这条约束的强制机制——Driver::dispatch 对 Stage 的穷尽 match 就是判据 C 所说
 # 「登记进声明式阶段表」的执行侧。把它塞进 KNOWN_WIRING_SITES 会被读成「待清

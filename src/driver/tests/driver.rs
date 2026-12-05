@@ -1,4 +1,4 @@
-//! Driver 测试 — 基于 02-stage-contract §目标设计 3/4 / RFC-039 L1
+//! Driver 测试 — 基于 01-architecture §Program 与入口 / RFC-039 L1
 //!
 //! §3: Driver 是 Program 的唯一解释器，dispatch 对 Stage 穷尽 match
 //! §4: 跳过由拓扑判定并记录原因（4.1.3：仅 DriverOutcome.skipped 内部记录，

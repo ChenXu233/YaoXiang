@@ -5,7 +5,7 @@
 //! - `src/std/tests/**/*.yx`（库测试）
 //! - `tests/yaoxiang-multifile/*/`（多文件项目夹具，入口约定 main.yx，多文件语料位置）
 //!
-//! 归一化规则（07 §第三层比对表）：
+//! 归一化规则（03-ir-and-criteria §三层判据）：
 //! - 诊断列表：从子进程 stderr 解析 `error|warning [CODE]` 及其首个 `--> file:line:col`，
 //!   按 (code, file, line) 排序入库；**消息文本不入库**（类型表示收敛会改措辞）
 //! - 退出码：直接记录

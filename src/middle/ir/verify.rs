@@ -1,9 +1,9 @@
-//! IR 静态校验器（07-equivalence-oracle 第一层判据）
+//! IR 静态校验器（03-ir-and-criteria 第一层判据）
 //!
 //! 规范来源：
-//! - docs/src/dev/architecture/07-equivalence-oracle.md §第一层（7 项不变量定义、
+//! - docs/src/dev/architecture/03-ir-and-criteria.md §第一层（7 项不变量定义、
 //!   verify_loose / verify_ssa 双模式语义）
-//! - docs/src/dev/architecture/04-ssa.md（批 a 准入硬前置：verify_loose 必须先在
+//! - docs/src/dev/architecture/03-ir-and-criteria.md（批 a 准入硬前置：verify_loose 必须先在
 //!   现有非 SSA IR 上跑绿；D 方案与本校验器是前置关系）
 //! - verify_loose（verify_loose 跑不绿
 //!   不开豁免——跑不绿说明 lower 存在隐式「同槽多次写」依赖，必须先修缺陷）
@@ -73,7 +73,7 @@ use super::ir::{
     ValueInfo,
 };
 
-/// 校验模式（07 §207）：非 SSA 现状用 Loose；SSA 形态（P7 批 b 后）用 Ssa。
+/// 校验模式（03-ir-and-criteria §SSA 纪律）：非 SSA 现状用 Loose；SSA 形态（P7 批 b 后）用 Ssa。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyMode {
     /// 宽松模式：支配性 + jump 目标 + 槽位越界 + 类型一致 + 内层隔离。
@@ -84,7 +84,7 @@ pub enum VerifyMode {
     Ssa,
 }
 
-/// 不变量类别（07 §第一层表格，顺序一致）。
+/// 不变量类别（03-ir-and-criteria §SSA 纪律表格，顺序一致）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvariantKind {
     /// use-before-def：读的槽位必须有支配当前点的定义路径
@@ -164,7 +164,7 @@ impl fmt::Display for VerifyError {
 
 impl std::error::Error for VerifyError {}
 
-/// 07 §102 契约形态：verify(ir) -> Result<(), IrError>。
+/// 03-ir-and-criteria §SSA 纪律 契约形态：verify(ir) -> Result<(), IrError>。
 pub fn verify(
     ir: &ModuleIR,
     mode: VerifyMode,

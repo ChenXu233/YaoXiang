@@ -488,7 +488,7 @@ impl Translator {
     }
 
     /// 方案 A 的展开计划：汇合块入口的 `Phi` 按**前驱**分组为 Move 串
-    /// （04-ssa.md §「`Phi` 的字节码形态」方案 A：IR-only 伪指令，不新增 opcode）。
+    /// （03-ir-and-criteria.md §「`Phi` 的字节码形态」方案 A：IR-only 伪指令，不新增 opcode）。
     ///
     /// 组序：**落空前驱**领首——它是布局上紧邻本块、且块尾不是
     /// `Jmp` / `Ret` 的前驱；落空路径直接流进本块入口，必须命中第一组。

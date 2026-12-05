@@ -387,7 +387,7 @@ Param       ::= Identifier ':' TypeExpr    // 带名参数
 
 - **带名**（`a: Int`）：名字进入契约——可被命名实参引用（`f(a = 3)`，见
   [syntax §2.3](syntax.md#23-函数调用)），且签名已声明参数名与类型时可省略 lambda 头
-  （`add: (a: Int, b: Int) -> Int = a + b`，RFC-007 §简写规则）。
+  （`add: (a: Int, b: Int) -> Int = a + b`，RFC-003-ir-and-criteria §简写规则）。
 - **未命名**（裸类型，如 `(Int, Int) -> Int`）：类型约束**按位置**生效，名字属于实现——
   lambda 头必须自带参数名（`mk: (Int, Int) -> Int = (x, y) => x + y`，RFC-007：lambda 头
   可省略当且仅当签名已声明参数名）；不可被命名实参引用，只能按位置调用。裸标识符按

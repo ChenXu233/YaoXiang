@@ -1,4 +1,4 @@
-//! IR 静态校验器判据（07-equivalence-oracle 第一层）
+//! IR 静态校验器判据（03-ir-and-criteria 第一层）
 //!
 //! 三层结构：
 //! 1. 单元测试——7 项不变量逐项正反例（手工构造 IR，正例过 / 反例必报对应类别）
@@ -42,7 +42,7 @@ fn violations_of(
 // 不变量 4：jump 目标存在
 // =====================
 
-/// 不变量 4 正例：跳转目标在指令总数内合法（07 §第一层 jump 目标存在）。
+/// 不变量 4 正例：跳转目标在指令总数内合法（03-ir-and-criteria §SSA 纪律 jump 目标存在）。
 #[test]
 fn test_jump_target_in_range_passes() {
     // Arrange：Jmp -> 1（合法），随后 Ret

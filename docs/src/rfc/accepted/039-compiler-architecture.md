@@ -101,7 +101,7 @@ YaoXiang 编译器按四层组织：编排（L1）、前端（L2）、语义与�
    `Span`、临时值按出现序重命名、全局槽位相对化、前驱排序；快照入库，更新时人工 review diff。
 3. 端到端语料差分：诊断列表、退出码、标准输出与标准错误逐项比对。
 
-语义修正不走等价性判据，走 [07 §语义修正的分流判据](../../dev/architecture/07-equivalence-oracle.md) 的分流：能指到 RFC/SPEC 节号并给出最小反例的 A/B/C 类可随改动顺修；D/E/F 类必须先经用户裁决。
+语义修正不走等价性判据，走 [03 §语义修正分流](../../dev/architecture/03-ir-and-criteria.md) 的分流：能指到 RFC/SPEC 节号并给出最小反例的 A/B/C 类可随改动顺修；D/E/F 类必须先经用户裁决。
 
 ## 术语表
 
@@ -118,12 +118,9 @@ YaoXiang 编译器按四层组织：编排（L1）、前端（L2）、语义与�
 
 | 文档                                                                              | 层次  | 主题                                         |
 | --------------------------------------------------------------------------------- | ----- | -------------------------------------------- |
-| [01-routing.md](../../dev/architecture/01-routing.md)                             | 跨层  | 依赖方向、目录职责、功能路由与扩展检查清单 |
-| [02-stage-contract.md](../../dev/architecture/02-stage-contract.md)               | L1    | 阶段契约、义务账本、Driver 与 ProgramKind    |
-| [03-type-unification.md](../../dev/architecture/03-type-unification.md)           | L2/L3 | 类型表示分工、转换边界、类型身份与类型表门禁 |
-| [04-ssa.md](../../dev/architecture/04-ssa.md)                                     | L3    | IR 结构、SSA 不变量、校验、快照与寄存器分配  |
-| [05-frontend-paradigm.md](../../dev/architecture/05-frontend-paradigm.md)         | L2    | 词法结构、Pratt 语法、优先级表与错误恢复     |
-| [07-equivalence-oracle.md](../../dev/architecture/07-equivalence-oracle.md)       | 跨层  | 等价性判据 C1–C6、三层验证、语义修正分流     |
+| [01-architecture.md](../../dev/architecture/01-architecture.md)                   | 跨层/L1 | 分层与依赖、目录职责、功能路由、阶段与义务账本 |
+| [02-frontend.md](../../dev/architecture/02-frontend.md)                           | L2    | 词法、语法、类型表示、类型身份与类型表门禁   |
+| [03-ir-and-criteria.md](../../dev/architecture/03-ir-and-criteria.md)             | L3/跨层 | IR/SSA、lowering、字节码、等价性判据 C1–C6   |
 
 ## 参考文献
 

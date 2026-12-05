@@ -557,7 +557,7 @@ pub(super) fn at_fn_param_group(state: &mut ParserState<'_>) -> bool {
 ///
 /// 分流判据只有「标识符后面跟不跟 `:`」这一处。裸类型项产出
 /// `name = ""` 的形参（[`Param::anonymous`] 的同一形态）——名字属于实现
-/// （lambda 头自带，RFC-007 §47），AST 不伪造名字。
+/// （lambda 头自带，RFC-003-ir-and-criteria §47），AST 不伪造名字。
 ///
 /// `mut` 只在**形参位**口径（`Signature` / `SignatureNoConst`）消费：`(mut x: Int)`
 /// 是形参，而元组/括号**类型位**的 `(mut T, U)` 不是形参表，保持既有

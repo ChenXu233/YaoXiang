@@ -1,4 +1,4 @@
-//! 义务账本测试 —— 基于 02-stage-contract §2「义务账本：Obligations +
+//! 义务账本测试 —— 基于 01-architecture §义务账本（
 //! assert_drained」/ 义务结算。
 //!
 //! 钉住的判据（逐条对应契约与用户裁决）：
@@ -228,7 +228,7 @@ fn test_obligation_inventory_is_complete_and_drift_free() {
     assert_eq!(
         all.len(),
         16,
-        "义务条数必须等于 02 §义务字段表条数（该表由 9.2 门禁三处对账）"
+        "义务条数必须等于 01-architecture §义务字段条数（该表由 9.2 门禁三处对账）"
     );
     assert_eq!(fields.len(), 16, "字段名必须逐条唯一");
     let ir_fields: Vec<Obligation> = all

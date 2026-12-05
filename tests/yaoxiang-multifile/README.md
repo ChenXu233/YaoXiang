@@ -2,7 +2,7 @@
 
 RFC-039 确立的**项目级契约语料**（多文件路径无条件必做；位置在 `tests/yaoxiang-multifile/`）：
 本层是多文件路径的行为判据来源
-（[07-equivalence-oracle.md](../../docs/src/dev/architecture/07-equivalence-oracle.md)
+（[03-ir-and-criteria.md](../../docs/src/dev/architecture/03-ir-and-criteria.md)
 §三层判据）。
 
 ## 与 tests/integration/multifile.rs 的分工（D48）
@@ -101,5 +101,5 @@ RFC-039 确立的**项目级契约语料**（多文件路径无条件必做；�
 
 ## 计划扩展
 
-- 按 [07](../../docs/src/dev/architecture/07-equivalence-oracle.md) 的「C4 行为差分必覆盖清单」扩充：闭包捕获跨文件、spawn/迭代器、
+- 按 [03](../../docs/src/dev/architecture/03-ir-and-criteria.md) 的「C4 行为差分必覆盖清单」扩充：闭包捕获跨文件、spawn/迭代器、
       和类型 pattern、`?` 传播、方法重载、精化 Drop 序列等多文件形态。

@@ -1,4 +1,4 @@
-//! `Instruction` / `FunctionBody` 结构判据 — 04-ssa.md §目标设计
+//! `Instruction` / `FunctionBody` 结构判据 — 03-ir-and-criteria.md §目标设计
 //!
 //! 7b.1a：`Instruction::Phi` 的 `span()` 与 `for_each_operand_mut()`
 //! 两个穷尽 match 臂（提交信息）。

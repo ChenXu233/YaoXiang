@@ -2,7 +2,7 @@
 //!
 //! 管理编译状态机、执行编译流程、处理错误恢复。
 //!
-//! `Pipeline::run` 的函数体已按 02-stage-contract §改动清单替换为
+//! `Pipeline::run` 的函数体已按 01-architecture §目录职责替换为
 //! `Program { kind: SingleFile }` 构造 + `Driver` 调用；
 //! 各阶段实现迁入 `crate::driver` 的 `Stage` 臂。本文件保留
 //! `PipelineError` / `CompilationResult` / `Pipeline` 外观——对外签名

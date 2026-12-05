@@ -632,7 +632,7 @@ is Function not found; E6007 is the generic Runtime error (the common landing po
 > parallel representations), but its **emission level is error**: when triggered, it contributes to
 > `error_count`, is rendered as `error[W1090]`, and changes the exit code (the **terminal state** of
 > obligation settlement; this is a class D breaking change under semantic-correction routing and has
-> been faithfully recorded in 02-stage-contract §2). A healthy program emits nothing (no diagnostic
+> been faithfully recorded in 01-architecture §义务账本). A healthy program emits nothing (no diagnostic
 > is reported when every obligation has a delivery marker), so this promotion affects the build
 > result only when a phase-contract defect actually occurs.
 

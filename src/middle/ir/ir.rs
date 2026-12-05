@@ -16,7 +16,7 @@ use crate::frontend::core::types::identity::DefId;
 use crate::frontend::core::types::identity::Nominal;
 use crate::util::span::Span;
 
-/// SSA 值标识：函数内稠密编号，单调递增、永不回滚（04-ssa.md §值标识方式）。
+/// SSA 值标识：函数内稠密编号，单调递增、永不回滚（03-ir-and-criteria.md §值标识方式）。
 ///
 /// 本批（7b.1a）只建立表示：生产构造点 0、无求值/分配语义；7b.2 起
 /// `next_temp_reg` 改产出 `Operand::Value`（提交信息）。
@@ -27,7 +27,7 @@ pub struct ValueId(pub u32);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Operand {
     Const(ConstValue),
-    /// SSA 值：函数内稠密编号，唯一定义（04-ssa.md §SSA 形态定义）
+    /// SSA 值：函数内稠密编号，唯一定义（03-ir-and-criteria.md §SSA 形态定义）
     Value(ValueId),
     /// 具名局部变量的存储槽：可寻址、允许多次定义（非 SSA 部分）
     Local(usize),
@@ -535,7 +535,7 @@ pub enum Instruction {
     // =====================
     // SSA 汇合
     // =====================
-    /// 汇合点：每个前驱基本块提供该值的一个定义（04-ssa.md §`Phi` 作为新
+    /// 汇合点：每个前驱基本块提供该值的一个定义（03-ir-and-criteria.md §`Phi` 作为新
     /// `Instruction` 变体）。
     ///
     /// 构造约定：
@@ -1062,7 +1062,7 @@ pub struct BasicBlock {
 /// 把展平的指令序列切成真实基本块，并填好块级 CFG。
 ///
 /// 这是 `lower` / `codegen` 的**唯一**块构造入口（禁令三：切分与出边规则不得在
-/// 调用点各写一份）。设计依据：04-ssa.md §目标设计「`Phi` 作为新 `Instruction`
+/// 调用点各写一份）。设计依据：03-ir-and-criteria.md §目标设计「`Phi` 作为新 `Instruction`
 /// 变体」三条构造约束之二——`Phi` 的 incoming 键是块 `label`，前驱集从
 /// [`BasicBlock::successors`] 反推，故块必须是真基本块且 CFG 必须真实。
 ///
@@ -1162,7 +1162,7 @@ pub fn partition_blocks(instructions: Vec<Instruction>) -> Vec<BasicBlock> {
     blocks
 }
 
-/// SSA 值信息（04-ssa.md §值标识方式）：与 `locals` 并存的**值表**。
+/// SSA 值信息（03-ir-and-criteria.md §值标识方式）：与 `locals` 并存的**值表**。
 ///
 /// `locals` 承载可寻址具名变量（可能多次定义），本表承载单定义 SSA 值
 /// （`Operand::Value`）——locals 的存在不违反 SSA，它就是 SSA 之外的存储部分
@@ -1216,7 +1216,7 @@ pub enum FunctionBody {
 /// **默认值表达式 / const 界表达式 / 匿名方法绑定 / span 一律不进**：默认值在
 /// `lower` 已降级成指令、const 界在类型检查层消费、匿名绑定在 `register_type_bindings`
 /// 另有归宿；span 只在源码诊断里有意义，而 IR 快照按文本比对（保留 span 会让快照
-/// 携带源码偏移，见 07 §快照规范化表「剥离 Span」一项此前并未真正成立）。
+/// 携带源码偏移，见 03-ir-and-criteria §快照「剥离 Span」一项此前并未真正成立）。
 #[derive(Debug, Clone)]
 pub struct TypeDeclBody {
     /// 字段表：顺序 = 构造参数序

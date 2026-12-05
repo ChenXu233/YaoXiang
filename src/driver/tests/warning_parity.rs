@@ -3,10 +3,10 @@
 //!
 //! 修复前缺口（红态来源）：`MULTI_FILE_STAGES` 无 `RoleClassification` /
 //! `DeadCodeAnalysis` 两阶段，且 `typecheck_orchestrated` 的 FailFast 分支
-//! 从不读 `result.warnings` ⇒ 多文件 `run` 恒零警告（02-stage-contract
+//! 从不读 `result.warnings` ⇒ 多文件 `run` 恒零警告（01-architecture
 //! §11 处阶段覆盖不一致表第 2/4/5 行；决策 B1 已撤销）。
 //!
-//! 判据口径（07 §三层判据的诊断列表归一规则）：W 码集合按 `(码, 行)` 排序后
+//! 判据口径（03-ir-and-criteria §三层判据的诊断列表归一规则）：W 码集合按 `(码, 行)` 排序后
 //! 逐条比对——**消息文本不参与比对**；文件身份两形态构造性不同（单文件是内存
 //! 源码 `test.yx`，多文件是落盘路径），故文件维度不进判据。
 //!

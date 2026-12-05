@@ -8,7 +8,7 @@
 //!   通过时只打一行摘要（`cargo:warning` 信息行，不是违规）。
 //! - `type-tables` bin：`--report` 输出 T1/T2 两节全量报告，`--json` 输出 T1 结构化结果。
 //!
-//! 两项检查（失败条件见 [03-type-unification.md] §5.7 的表）：
+//! 两项检查（失败条件见 [02-frontend.md] §5.7 的表）：
 //! - **T1 构造点分列**：`ast::Type` 的每个变体，统计三类构造点（parser 前向 / AST→AST 重建 /
 //!   反向桥重建），三类不得混算；前向零构造与全局零构造分别报。
 //! - **T2 三表一致**：`from_builtin_name`、`CONST_PARAM_TYPES`（L3 探针模块）、LSP 内置类型名清单逐名比对。
@@ -16,7 +16,7 @@
 //!   不枚举内置类型名），故门禁不把任何文档当比对对象（2026-10-30 用户裁决：比对对象不存在，
 //!   原「内置类型名 vs RFC-011 文档」一项已删除）。
 //!
-//! [03-type-unification.md]: docs/src/dev/architecture/03-type-unification.md
+//! [02-frontend.md]: docs/src/dev/architecture/02-frontend.md
 
 pub mod baseline;
 pub mod dispositions;

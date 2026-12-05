@@ -731,7 +731,7 @@ fn test_decode_preserves_struct_in_type_table() {
 ///
 /// 历史：解码期曾把 MonoType 降级重建为 ast::Type，Ref/Struct/Enum/TypeVar/
 /// TypeRef/Union/Intersection/AssocType 与非 String|Bytes|Tuple 的 Generic
-/// 都被塌成 Void（有损桥接表见 docs/src/dev/architecture/03-type-unification.md §2.1）——
+/// 都被塌成 Void（有损桥接表见 docs/src/dev/architecture/02-frontend.md §2.1）——
 /// 该降级桥已于 6.2.2 删除，类型表与函数签名不再丢结构。
 #[test]
 fn test_decode_preserves_ref_struct_generic_signature_types() {

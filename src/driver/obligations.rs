@@ -1,12 +1,12 @@
 //! 义务账本：跨阶段契约字段（义务）的产出 / 交付 / 结算
-//! —— 02-stage-contract §2「义务账本：`Obligations` + `assert_drained()`」
+//! —— 01-architecture §义务账本
 //! / 义务结算（两步走：4.3.1 观测期 W 级 → 4.3.2 同码升 E，已完成）。
 //!
 //! # 为什么需要它
 //!
 //! `TypeCheckResult` 里有一批字段的契约是「由某阶段产出 → 由另一阶段消费」
-//!（条数以 `Obligation::ALL` / 02 §义务字段表为准，本模块不写死计数）
-//! （02 §义务字段表）。编译流程把**整份结果**交给下游，却没有任何机制保证
+//!（条数以 `Obligation::ALL` / 01-architecture §义务字段为准，本模块不写死计数）
+//! （01-architecture §义务字段）。编译流程把**整份结果**交给下游，却没有任何机制保证
 //! 下游真的读了某个字段——`proof_calls` 曾在 orchestrator 四入口被静默丢弃
 //! （02 §正确性漏洞证据链）。本模块把「交付」变成显式标记，并在阶段表尾部
 //! 一次结算：义务非空而没有交付标记 → 产 W1090。
@@ -29,7 +29,7 @@
 //! 1. **审计面**：`DriverOutcome.obligations.findings` 每次运行带出（含与证据）；
 //! 2. **静态门禁**：`scripts/ci/check-obligations.py`逐条对账 + **陈旧检测**
 //!    （红名单字段长出消费者即红）+ `--selftest` 反例/正例夹具（含 stale-red-list 形态）；
-//! 3. **文档注记**：02-stage-contract §2 实施修订注记逐条登记。
+//! 3. **文档注记**：01-architecture §义务账本逐条登记。
 //!
 //! **2026-10-13 清账收口：红名单 3 → 0**（全部落地）。
 //! - `variant_ctor_calls` → 3.4.4 **已清账**（删字段：IR 侧 `detect_variant_ctor_call`
@@ -105,7 +105,7 @@ use super::state::{SkipReason, SkippedStage, State};
 pub const OBLIGATION_UNDRAINED_CODE: &str = "W1090";
 
 /// 义务字段——`TypeCheckResult` 中「产出即契约」的字段（条数见 [`Obligation::ALL`]）
-/// （02-stage-contract §义务字段表；定义见
+/// （01-architecture §义务字段；定义见
 /// `src/frontend/core/sema/types.rs:16-89`）。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Obligation {
@@ -166,7 +166,7 @@ pub struct RedListEntry {
 /// 如 3.4.9 改判的 `interface_impl_registry`）。给它们造一个下游消费者
 /// 只会凭空引入假义务，把「按设计不需要跨阶段消费」伪装成契约缺陷。
 ///
-/// 收编判据（与 02 §义务字段表一致）：文档注释是否声明「由 X 阶段产出 →
+/// 收编判据（与 01-architecture §义务字段一致）：文档注释是否声明「由 X 阶段产出 →
 /// Y 阶段消费」。本表逐条写明该字段的实测消费面，供将来复核。
 pub struct NonObligationField {
     /// `TypeCheckResult` 里的字段名（逐字一致）
@@ -222,19 +222,19 @@ pub const NON_OBLIGATION_FIELDS: &[NonObligationField] = &[
 /// 一条义务的静态清单（字段名 / 消费者阶段 / 红名单）。
 ///
 /// **单一事实来源**：`scripts/ci/check-obligations.py` 逐条解析本表，与
-/// ①`TypeCheckResult` 的字段定义、②02-stage-contract §义务字段表对账——
+/// ①`TypeCheckResult` 的字段定义、②01-architecture §义务字段对账——
 /// 三者必须逐字一致，任一漂移门禁即红。
 struct ObligationSpec {
     obligation: Obligation,
     /// `TypeCheckResult` 里的字段名（逐字一致）
     field: &'static str,
-    /// 义务声明的消费者阶段（02 §义务字段表「消费方」列归并到 `Stage`）
+    /// 义务声明的消费者阶段（01-architecture §义务字段「消费方」列归并到 `Stage`）
     consumer: Stage,
     /// 红名单条目；`None` = 必须在交付点交付
     red_list: Option<RedListEntry>,
 }
 
-/// 义务清单（顺序 = 02 §义务字段表；条数见 [`Obligation::ALL`]）。
+/// 义务清单（顺序 = 01-architecture §义务字段；条数见 [`Obligation::ALL`]）。
 const INVENTORY: &[ObligationSpec] = &[
     ObligationSpec {
         obligation: Obligation::ProofCalls,
@@ -377,7 +377,7 @@ pub enum ConsumptionState {
 }
 
 impl Obligation {
-    /// 全部 16 个义务（顺序 = 02 §义务字段表）。
+    /// 全部 16 个义务（顺序 = 01-architecture §义务字段）。
     pub const ALL: &'static [Obligation] = &[
         Obligation::ProofCalls,
         Obligation::ReleasePlan,
