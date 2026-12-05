@@ -81,6 +81,128 @@ use std::collections::HashMap;
 ///
 /// 只支持常量约束表达式：字面量、变量引用、二元运算、一元运算。
 /// 其他表达式（函数调用、if、match 等）返回 None。
+/// 块 → 常量表达式：只认「单语句即返回值」（`{ expr }` 归一后是 `return expr`）。
+///
+/// 多语句块（局部绑定、控制流语句）**不可转换**——返回 `None`，调用方据此不进
+/// 常量函数表，类型位仍按既有路径报错。宁可少求值，不做半个解释器。
+pub fn convert_block_to_const_expr(
+    block: &crate::ast::Block
+) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
+    let [stmt] = block.stmts.as_slice() else {
+        return None;
+    };
+    match &stmt.kind {
+        crate::ast::StmtKind::Return(Some(value)) => convert_body_expr_to_const_expr(value),
+        // `{ n * 2 }` 这类单表达式块在解析后是表达式语句
+        crate::ast::StmtKind::Expr(expr) => convert_body_expr_to_const_expr(expr),
+        // 语句位的 `if`：`{ if n <= 1 { 1 } else { 2 } }`。它与表达式位的
+        // `Expr::If` 是两个 AST 形态（块值由 `return` 给出），转换走同一条链式归约。
+        crate::ast::StmtKind::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => convert_if_chain_to_const_expr(
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+        ),
+        _ => None,
+    }
+}
+
+/// **函数体专用**的表达式转换（#624）：比共享的 [`convert_expr_to_const_expr`] 多认
+/// 函数调用与条件表达式，叶子形态仍委托它——**不**扩大共享转换器的接受面。
+///
+/// 为什么必须分开：共享转换器同时服务精化约束与证明谓词的「可转换性」判据
+/// （`test_return_refinement_not_checked_when_expression_unconvertible` 一类用例把
+/// 「不可转换 ⇒ 不检查精化」钉成契约）。在共享层加调用/条件会把那条判据放宽，
+/// 属于改变既有语义，不是本条的授权范围。
+fn convert_body_expr_to_const_expr(
+    expr: &Expr
+) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
+    use crate::frontend::core::types::const_data::ConstExpr as CE;
+    match expr {
+        Expr::Block(block) => convert_block_to_const_expr(block),
+        Expr::Return(Some(value), _) => convert_body_expr_to_const_expr(value),
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => convert_if_chain_to_const_expr(
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+        ),
+        // 常量函数调用：只认裸名被调方 + 位置实参（命名实参不在常量面内）。
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } if named_args.is_empty() => {
+            let Expr::Var(name, _) = func.as_ref() else {
+                return None;
+            };
+            let args = args
+                .iter()
+                .map(convert_body_expr_to_const_expr)
+                .collect::<Option<Vec<_>>>()?;
+            Some(CE::Call {
+                func: name.clone(),
+                args,
+            })
+        }
+        // 算术/比较/位运算：共享转换器的同名分支只递归它自己，会在实参里的
+        // 调用处断掉——这里显式接管，递归回**函数体转换器**，叶子才走共享实现。
+        Expr::BinOp {
+            op, left, right, ..
+        } => {
+            let const_op = convert_ast_binop(op)?;
+            Some(CE::BinOp {
+                op: const_op,
+                left: Box::new(convert_body_expr_to_const_expr(left)?),
+                right: Box::new(convert_body_expr_to_const_expr(right)?),
+            })
+        }
+        Expr::UnOp { op, expr, .. } => {
+            let const_op = convert_ast_unop(op)?;
+            Some(CE::UnOp {
+                op: const_op,
+                expr: Box::new(convert_body_expr_to_const_expr(expr)?),
+            })
+        }
+        // 其余叶子形态（字面量 / 变量 / 字段路径）走共享转换器。
+        other => convert_expr_to_const_expr(other),
+    }
+}
+
+/// `if` / `else if` 链 → 嵌套 `ConstExpr::If`（求值器只有二元 `If`）。
+fn convert_if_chain_to_const_expr(
+    condition: &Expr,
+    then_branch: &crate::ast::Block,
+    else_if_branches: &[(Box<Expr>, Box<crate::ast::Block>)],
+    else_branch: Option<&crate::ast::Block>,
+) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
+    use crate::frontend::core::types::const_data::ConstExpr as CE;
+    let else_expr = match else_if_branches.split_first() {
+        Some(((cond, body), rest)) => {
+            convert_if_chain_to_const_expr(cond, body, rest, else_branch)?
+        }
+        None => convert_block_to_const_expr(else_branch?)?,
+    };
+    Some(CE::If {
+        condition: Box::new(convert_body_expr_to_const_expr(condition)?),
+        then_branch: Box::new(convert_block_to_const_expr(then_branch)?),
+        else_branch: Box::new(else_expr),
+    })
+}
+
 pub fn convert_expr_to_const_expr(
     expr: &Expr
 ) -> Option<crate::frontend::core::types::const_data::ConstExpr> {

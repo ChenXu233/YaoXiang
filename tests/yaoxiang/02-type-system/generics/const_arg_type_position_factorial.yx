@@ -6,9 +6,9 @@
 //       - 与 `Array(Int, 6)` 的注解可直接互赋（同一归一化结果）；
 //       - 元素个数不符仍报错（判据没被放宽，见 06-compile-errors 的配对负例）。
 // 状态: ✅ 可运行
-// 边界: 求值走**预定义常量函数表**（RFC-027 的 ConstFunction，今天 = 内建 factorial /
-//       fibonacci）。用户自己写的同名函数不参与——类型位的用户函数求值属 RFC-027
-//       北极星（δ 展开）范围，未实现。
+// 边界: 类型位求值面 = 用户声明的常量函数 + 内建表（factorial / fibonacci）。本条文件
+//       里的 factorial 是**用户声明**，经 `register_user_const_function` 按可转换体
+//       登记（#624），求值走它而不是内建同名条目。用户没写同名函数时内建才生效。
 
 use std.assert
 

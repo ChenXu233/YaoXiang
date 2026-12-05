@@ -1,0 +1,170 @@
+module
+  global[0] a : Generic { name: "Array", args: [Int(64), Generic { name: "double", args: [Literal { name: "3", base_type: Int(64), value: Int(3) }] }] }
+  global[1] b : Generic { name: "Array", args: [Int(64), Generic { name: "fact2", args: [Literal { name: "3", base_type: Int(64), value: Int(3) }] }] }
+  global[2] c : Generic { name: "Array", args: [Int(64), Generic { name: "add", args: [Literal { name: "2", base_type: Int(64), value: Int(2) }, Literal { name: "3", base_type: Int(64), value: Int(3) }] }] }
+  fn double(Int(64)) -> Int(64)
+    slot[0] n : Int(64) @depth1
+    locals_total=4
+    values_total=3
+    value v0: Int(64) @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
+    Load %0 <- arg%0
+    Load v1 <- %0
+    Load v2 <- int(2)
+    Mul v0 <- v1, v2
+    Ret v0
+  fn add(Int(64), Int(64)) -> Int(64)
+    slot[0] a : Int(64) @depth1
+    slot[1] b : Int(64) @depth1
+    locals_total=5
+    values_total=3
+    value v0: Int(64) @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
+    Load %0 <- arg%0
+    Load %1 <- arg%1
+    Load v1 <- %0
+    Load v2 <- %1
+    Add v0 <- v1, v2
+    Ret v0
+  fn fact2(Int(64)) -> Int(64)
+    slot[0] n : Int(64) @depth1
+    locals_total=6
+    values_total=11
+    value v0: Int(64) @block0
+    value v1: Bool @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block0
+    value v5: Int(64) @block0
+    value v6: Int(64) @block0
+    value v7: Int(64) @block0
+    value v8: Int(64) @block0
+    value v9: Int(64) @block0
+    value v10: Int(64) @block0
+    Load %0 <- arg%0
+    Load v2 <- %0
+    Load v3 <- int(1)
+    Le v1 <- v2, v3
+    JmpIfNot v1 -> instr(8)
+    Load v4 <- int(1)
+    Move v0 <- v4
+    Jmp -> instr(15)
+    Load v6 <- %0
+    Load v9 <- %0
+    Load v10 <- int(1)
+    Sub v8 <- v9, v10
+    Call v7 <- string("fact2") [v8] (def=d0)
+    Mul v5 <- v6, v7
+    Move v0 <- v5
+    Ret v0
+  fn main() -> Void
+    locals_total=3
+    values_total=21
+    value v0: Never @block0
+    value v1: Bool @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block0
+    value v5: Int(64) @block0
+    value v6: Generic { name: "String", args: [] } @block0
+    value v7: Never @block0
+    value v8: Bool @block0
+    value v9: TypeRef("?") @block0
+    value v10: Int(64) @block0
+    value v11: Int(64) @block0
+    value v12: Int(64) @block0
+    value v13: Generic { name: "String", args: [] } @block0
+    value v14: Never @block0
+    value v15: Bool @block0
+    value v16: TypeRef("?") @block0
+    value v17: Int(64) @block0
+    value v18: Generic { name: "Array", args: [Int(64), Literal { name: "5", base_type: Int(64), value: Int(5) }] } @block0
+    value v19: Int(64) @block0
+    value v20: Generic { name: "String", args: [] } @block0
+    Load v4 <- @0
+    Load v5 <- int(5)
+    LoadIndex v2 <- v4[v5]
+    Load v3 <- int(6)
+    Eq v1 <- v2, v3
+    Load v6 <- string("类型位 double(3) 应求值为 6")
+    Call v0 <- string("std.assert.assert") [v1, v6] (def=d1)
+    Drop v6
+    Load v11 <- @1
+    Load v12 <- int(5)
+    LoadIndex v9 <- v11[v12]
+    Load v10 <- int(6)
+    Eq v8 <- v9, v10
+    Load v13 <- string("类型位 fact2(3) 应求值为 6")
+    Call v7 <- string("std.assert.assert") [v8, v13] (def=d1)
+    Drop v13
+    Load v18 <- @2
+    Load v19 <- int(4)
+    LoadIndex v16 <- v18[v19]
+    Drop v18
+    Load v17 <- int(5)
+    Eq v15 <- v16, v17
+    Load v20 <- string("类型位 add(2, 3) 应求值为 5")
+    Call v14 <- string("std.assert.assert") [v15, v20] (def=d1)
+    Drop v20
+    Ret v14
+  init (locals=0)
+    AllocArray %0 size=int(6), elem=int(1)
+    Load %1 <- int(1)
+    Load %2 <- int(0)
+    StoreIndex %0[%2] <- %1
+    Load %3 <- int(2)
+    Load %4 <- int(1)
+    StoreIndex %0[%4] <- %3
+    Load %5 <- int(3)
+    Load %6 <- int(2)
+    StoreIndex %0[%6] <- %5
+    Load %7 <- int(4)
+    Load %8 <- int(3)
+    StoreIndex %0[%8] <- %7
+    Load %9 <- int(5)
+    Load %10 <- int(4)
+    StoreIndex %0[%10] <- %9
+    Load %11 <- int(6)
+    Load %12 <- int(5)
+    StoreIndex %0[%12] <- %11
+    Store @0 <- %0
+    AllocArray %13 size=int(6), elem=int(1)
+    Load %14 <- int(1)
+    Load %15 <- int(0)
+    StoreIndex %13[%15] <- %14
+    Load %16 <- int(2)
+    Load %17 <- int(1)
+    StoreIndex %13[%17] <- %16
+    Load %18 <- int(3)
+    Load %19 <- int(2)
+    StoreIndex %13[%19] <- %18
+    Load %20 <- int(4)
+    Load %21 <- int(3)
+    StoreIndex %13[%21] <- %20
+    Load %22 <- int(5)
+    Load %23 <- int(4)
+    StoreIndex %13[%23] <- %22
+    Load %24 <- int(6)
+    Load %25 <- int(5)
+    StoreIndex %13[%25] <- %24
+    Store @1 <- %13
+    AllocArray %26 size=int(5), elem=int(1)
+    Load %27 <- int(1)
+    Load %28 <- int(0)
+    StoreIndex %26[%28] <- %27
+    Load %29 <- int(2)
+    Load %30 <- int(1)
+    StoreIndex %26[%30] <- %29
+    Load %31 <- int(3)
+    Load %32 <- int(2)
+    StoreIndex %26[%32] <- %31
+    Load %33 <- int(4)
+    Load %34 <- int(3)
+    StoreIndex %26[%34] <- %33
+    Load %35 <- int(5)
+    Load %36 <- int(4)
+    StoreIndex %26[%36] <- %35
+    Store @2 <- %26
+    Call %37 <- string("main") [] (def=d2)

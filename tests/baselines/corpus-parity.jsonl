@@ -109,6 +109,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/generics.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/generics_matrix.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/02-type-system/generics/generics_matrix.yx",12]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/monomorphization.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/user_const_fn_type_position.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/interfaces/associated_type_in_body.yx","run":{"diagnostics":[["W1002","tests/yaoxiang/02-type-system/interfaces/associated_type_in_body.yx",20]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/interfaces/interface_dynamic_dispatch.yx","run":{"diagnostics":[["W1005","tests/yaoxiang/02-type-system/interfaces/interface_dynamic_dispatch.yx",22],["W1005","tests/yaoxiang/02-type-system/interfaces/interface_dynamic_dispatch.yx",30]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/interfaces/interface_inheritance.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}

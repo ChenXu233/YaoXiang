@@ -1671,6 +1671,100 @@ impl TypeChecker {
         collect_unsafe_type_defs_pub(stmt, out);
     }
 
+    /// #624：把**用户声明**的常量函数登记进类型位求值表。
+    ///
+    /// 判据：RFC-011 §「编译期确定性保证」——「编译器会自动：1. 检测类型位置上的函数
+    /// 调用 … 3. 在编译期执行求值 4. 将结果嵌入生成的类型」。此前求值表只有
+    /// `register_predefined_const_functions` 灌的两条硬编码条目，用户函数一律落到
+    /// 「未知类型」出口（E1003）。
+    ///
+    /// 登记条件（全部满足才收，宁可少收）：
+    ///
+    /// 1. 顶层 `name: <签名> = <lambda | block>`；
+    /// 2. 形参全部有**标量**注解（`Int` / `Bool`——常量值的定义域），无名形参不收；
+    /// 3. 体可转换成 `ConstExpr`（单语句 `return` / 单表达式块 / `if` 链 / 裸名调用，
+    ///    见 `convert_block_to_const_expr`）；多语句块、`match`、柯里化参数组一律不收。
+    ///
+    /// 递归由求值器自己的深度闸兜底（`ConstGenericEval::max_depth`），本函数不判终止。
+    ///
+    /// **覆盖内建**：用户写了同名函数就以用户的为准——内建表本来只是「求值入口出现
+    /// 之前」的过渡事实，让内建赢会把用户函数静默算成另一个结果。
+    fn register_user_const_function(
+        &mut self,
+        stmt: &crate::ast::Stmt,
+    ) {
+        use crate::ast::{Expr, StmtKind, Type};
+        let StmtKind::Assign {
+            target,
+            type_annotation: Some(annotation),
+            value: Some(value),
+            ..
+        } = &stmt.kind
+        else {
+            return;
+        };
+        let Expr::Var(name, _) = target.as_ref() else {
+            return;
+        };
+        // 形参：全部有名、且注解是常量值定义域里的标量。
+        let mut params = Vec::new();
+        for param in annotation.runtime_value_params() {
+            if param.name.is_empty() {
+                return;
+            }
+            let scalar = matches!(
+                param.ty.as_ref(),
+                Some(Type::Name { name, .. }) if matches!(name.as_str(), "Int" | "Bool")
+            );
+            if !scalar {
+                return;
+            }
+            params.push(param.name);
+        }
+        if params.is_empty() {
+            return;
+        }
+        // 返回位必须是**值类型**（`Int` / `Bool`）：`(x: Int) -> Type` 是谓词/证明
+        // 函数（`IsPositive: (x: Int) -> Type = x > 0`），它在类型位的应用是**谓词
+        // 判定**，不是常量函数求值——收进来会把 `IsPositive(-1)` 算成 `false` 字面量，
+        // 精化与证明管道整体失效（实测：`test_e2e_proof_fn_expression_form_fails_on_false`）。
+        let mut return_ty: &Type = annotation;
+        while let Type::Fn { return_type, .. }
+        | Type::Paren(return_type)
+        | Type::NamedParen {
+            inner: return_type, ..
+        } = return_ty
+        {
+            return_ty = return_type.as_ref();
+        }
+        let value_return = matches!(
+            return_ty,
+            Type::Name { name, .. } if matches!(name.as_str(), "Int" | "Bool")
+        );
+        if !value_return {
+            return;
+        }
+        // 函数体：lambda 体或裸块（`name: <签名> = { ... }`）。
+        let body = match value.as_ref() {
+            Expr::Lambda { body, .. } => body.as_ref(),
+            Expr::Block(block) => block,
+            _ => return,
+        };
+        let Some(const_body) =
+            crate::frontend::core::types::eval::const_eval::convert_block_to_const_expr(body)
+        else {
+            return;
+        };
+        self.env.add_const_function(
+            name.clone(),
+            crate::frontend::core::types::eval::const_eval::ConstFunction::new(
+                name.clone(),
+                params,
+                const_body,
+            ),
+        );
+    }
+
     fn collect_function_signature(
         &mut self,
         stmt: &crate::ast::Stmt,
@@ -1680,6 +1774,9 @@ impl TypeChecker {
         // 的 pass2 与 `collect_signatures`）都经这里，故登记只有这一处。
         // 函数条目的 `const_params` 留空——函数面的 q=0 事实以
         // `PolyType::const_binders` 为声明期登记口（见 `CallSiteSlots` 文档）。
+        // #624：用户声明的常量函数登记（类型位应用的求值面）。放在签名收集的
+        // **唯一入口**里，两条签名收集路径（`collect_signatures` 与 pass2）同源。
+        self.register_user_const_function(stmt);
         if let crate::ast::StmtKind::Assign {
             target,
             type_annotation,
