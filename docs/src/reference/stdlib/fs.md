@@ -48,7 +48,9 @@ use std.fs
 | `path_dirname` | `(path: &String) -> String` |
 | `path_extension` | `(path: &String) -> String` |
 
-<!-- stdlib:table:fs end -->## 函数
+<!-- stdlib:table:fs end -->
+
+## 函数
 
 ### read_file
 

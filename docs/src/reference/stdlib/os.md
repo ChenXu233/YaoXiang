@@ -91,7 +91,9 @@ main: () -> Void = {
 | `chdir` | `(path: &String) -> Bool` |
 | `getcwd` | `() -> String` |
 
-<!-- stdlib:table:os end -->## 文件操作
+<!-- stdlib:table:os end -->
+
+## 文件操作
 
 ### open
 

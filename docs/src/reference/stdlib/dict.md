@@ -51,7 +51,9 @@ main: () -> Void = {
 | `merge` | `(A: Type, B: Type)(a: &Dict(A, B), b: &Dict(A, B)) -> Dict(A, B)` |
 | `new` | `(K: Type, V: Type)() -> Dict(K, V)` |
 
-<!-- stdlib:table:dict end -->## 函数
+<!-- stdlib:table:dict end -->
+
+## 函数
 
 ### new
 

@@ -44,7 +44,9 @@ use std.string
 | `char_code` | `(s: &String, i: Int) -> Int` |
 | `from_char_code` | `(n: Int) -> Result(String, Error)` |
 
-<!-- stdlib:table:string end -->## 函数
+<!-- stdlib:table:string end -->
+
+## 函数
 
 ### split
 

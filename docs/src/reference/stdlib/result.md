@@ -84,7 +84,9 @@ main: () -> Void = {
 | `message` | `(self: &Error) -> String` |
 | `error` | `(code: &String, message: &String) -> Error` |
 
-<!-- stdlib:table:result end -->## 判定
+<!-- stdlib:table:result end -->
+
+## 判定
 
 ### is_ok
 

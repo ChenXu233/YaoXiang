@@ -46,7 +46,9 @@ use std.time
 | `datetime_weekday` | `(dt: Int) -> Int` |
 | `datetime_to_string` | `(dt: Int) -> String` |
 
-<!-- stdlib:table:time end -->## 时间获取
+<!-- stdlib:table:time end -->
+
+## 时间获取
 
 ### now
 

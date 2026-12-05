@@ -50,7 +50,9 @@ use std.convert
 | `set.to_string`    | `(self) -> String`  |
 | `range.to_string`  | `(self) -> String`  |
 
-<!-- stdlib:table:convert end -->## 函数
+<!-- stdlib:table:convert end -->
+
+## 函数
 
 ### to_string
 

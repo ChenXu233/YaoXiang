@@ -87,7 +87,9 @@ main: () -> Void = {
 | `reduce` | `(it: Iterator(Any), init: Any, f: (Any, Any) -> Any) -> Any` |
 | `for_each` | `(it: Iterator(Any), f: (Any) -> Void) -> Void` |
 
-<!-- stdlib:table:range end -->## 迭代器协议
+<!-- stdlib:table:range end -->
+
+## 迭代器协议
 
 ### iter
 

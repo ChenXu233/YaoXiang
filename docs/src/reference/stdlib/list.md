@@ -74,7 +74,9 @@ main: () -> Void = {
 | `empty`      | `(T: Type) -> Vec(T)`                                                                      |
 | `of`         | `(T: Type) -> (data: Vec(T)) -> Vec(T)`                                                    |
 
-<!-- stdlib:table:list end -->## 函数
+<!-- stdlib:table:list end -->
+
+## 函数
 
 ### push
 

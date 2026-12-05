@@ -28,7 +28,9 @@ use std.io
 | `read_line` | `() -> String` |
 | `format_fallback` | `(value, type_name: &String) -> String` |
 
-<!-- stdlib:table:io end -->## 函数
+<!-- stdlib:table:io end -->
+
+## 函数
 
 ### print
 
