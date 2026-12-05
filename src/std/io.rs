@@ -236,8 +236,43 @@ pub(crate) fn format_value_with_prefix(
                 prefix_fn(&format!("dict@{}", handle.raw()))
             }
         }
-        RuntimeValue::Struct { fields, .. } => prefix_fn(&format!("struct@{}", fields.raw())),
-        RuntimeValue::Enum { variant_id, .. } => prefix_fn(&format!("enum::v{}", variant_id)),
+        // #622：结构体按**字段值**打印，不打印堆地址——地址每次运行都不同，
+        // 任何把结构体写进 stdout 的程序都会因此不可复现。字段在堆里是
+        // `HeapValue::Tuple/List/Array`（位置式，见 `ops::elem` 的字段读取），
+        // 运行时没有字段名可查（`TypeId` 只到类型编号），因此只给位置形式：
+        // `P(1, 2)`；无字段时 `P()`。
+        RuntimeValue::Struct { fields, .. } => {
+            let guard = fields.lock();
+            let rendered = match &*guard {
+                HeapValue::Tuple(items) | HeapValue::List(items) | HeapValue::Array(items) => {
+                    let items_str: Vec<String> = items
+                        .iter()
+                        .map(|item| format_value_with_prefix(item, _heap, ""))
+                        .collect();
+                    format!("({})", items_str.join(", "))
+                }
+                // 理论不可达（字段只能是上面三种序列），保留可读兜底而不是地址。
+                _ => "(...)".to_string(),
+            };
+            drop(guard);
+            // 不走 prefix_fn：它会给内容再包一层括号，字段序列本身已经是 `(…)`。
+            format!("{prefix}{rendered}")
+        }
+        // 变体名不在运行时（`RuntimeValue::Enum` 只有 `variant_id`），保留编号；
+        // 有载荷时一并给出，便于区分 `E.v1(42)` 与 `E.v1()`。
+        RuntimeValue::Enum {
+            variant_id,
+            payload,
+            ..
+        } => {
+            let payload_str = format_value_with_prefix(payload, _heap, "");
+            let rendered = if matches!(**payload, RuntimeValue::Void) {
+                format!(".v{variant_id}")
+            } else {
+                format!(".v{variant_id}({payload_str})")
+            };
+            prefix_fn(&rendered)
+        }
         RuntimeValue::Function(_) => prefix_fn("function"),
         // #492：原生函数值的打印口径与闭包一致（不泄漏内部名字，避免行为面意外）
         RuntimeValue::NativeFunction(_) => prefix_fn("function"),

@@ -2641,11 +2641,16 @@ main = () => {
     );
 }
 
-/// 对照锚：**非遮蔽** print 的零开销特例修前修后零变化——Stringable 路
-/// （Var 实参 String → `std.io.print` 原样输出）与兜底路（Var 实参 List →
-/// `std.io.format_fallback` 类型信息）输出形态不变（修前 CLI 探针实测
-/// "hi" + "unknown([1, 2])"）。本锚在 F1 闸的变异预演中必须保持绿
-/// （闸只拦本单元已声明的名字）。
+/// 对照锚：**非遮蔽** print 的两条路径都还在——Stringable 路（Var 实参 String
+/// → `std.io.print` 原样输出）与兜底路（Var 实参 List → `std.io.format_fallback`
+/// 类型前缀）。判据是**两条路径的输出形态不同**（一条原样、一条带前缀），
+/// 而不是前缀的具体拼写。
+///
+/// 历史：#622 之前兜底路对列表字面量变量印出 `unknown([1, 2])`——字面量
+/// `[1, 2]` 的静态类型是 `Vec(Int)`，不在 `get_type_fallback_string` 的白名单
+/// 里，直接落到 `unknown` 出口；#622 补上 `Array`/`Vec` 并让引用按被引用类型
+/// 取前缀后，这里变成 `vec([1, 2])`。本锚随该行为变更同步更新，仍然钉住
+/// 「兜底路带类型前缀」这一形态。
 #[test]
 fn test_e2e_std_print_stringable_and_fallback_paths_unaffected() {
     // Arrange
@@ -2675,8 +2680,8 @@ main = () => {
         "Stringable path (String var) must keep printing the value, got: {stdout:?}"
     );
     assert!(
-        stdout.contains("unknown([1, 2])"),
-        "fallback path (List var) must keep printing the type fallback, got: {stdout:?}"
+        stdout.contains("vec([1, 2])"),
+        "fallback path (list literal var) must keep printing the value with its type prefix, got: {stdout:?}"
     );
     assert!(
         !stdout.contains("[user]"),

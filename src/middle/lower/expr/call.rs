@@ -33,10 +33,17 @@ fn type_implements_stringable(mono_type: &MonoType) -> bool {
 }
 
 /// 获取类型的字符串表示（用于兜底实现）
-fn get_type_fallback_string(mono_type: &MonoType) -> String {
+/// `print` 兜底路径的类型前缀（#622）。
+///
+/// 判据：**有名字就给名字**，绝不输出 `unknown`——前缀的作用就是告诉读者
+/// 「这是什么东西」，落成 `unknown` 等于没有。内置容器给惯用小写名
+/// （`list`/`dict`/…），用户类型给声明时的名字（`Box2`）。运行时的变体与字段
+/// 没有类型表可查（`TypeId` 只到类型编号），所以这里只负责**类型**名。
+pub(crate) fn get_type_fallback_string(mono_type: &MonoType) -> String {
     match mono_type {
         MonoType::Void => "void".to_string(),
         MonoType::Bool => "bool".to_string(),
+        // 定宽整型/浮点（`Int(64)`）统一成语言名，宽度的差异不进前缀。
         MonoType::Int(_) => "int".to_string(),
         MonoType::Float(_) => "float".to_string(),
         MonoType::Char => "char".to_string(),
@@ -49,13 +56,19 @@ fn get_type_fallback_string(mono_type: &MonoType) -> String {
             "Set" => "set".to_string(),
             "String" => "string".to_string(),
             "Bytes" => "bytes".to_string(),
+            "Array" => "array".to_string(),
+            "Vec" => "vec".to_string(),
             "Range" => "Range".to_string(),
-            _ => "unknown".to_string(),
+            // 用户泛型（`Box2(Int)`）与其余内置泛型：用声明名，不再落成 unknown。
+            other => other.to_string(),
         },
         MonoType::Fn { .. } => "function".to_string(),
+        // `print(&x)`：引用没有运行时表示，前缀应当是被引用的那个类型
+        // （此前落到 `unknown`，见 #622）。
+        MonoType::Ref { inner, .. } => get_type_fallback_string(inner),
         MonoType::TypeRef(name) => name.bare().to_string(),
-        // 其他类型使用默认名称
-        _ => "unknown".to_string(),
+        // 其余类型用其展示名；`MonoType::Display` 对已知变体都有可读输出。
+        other => other.to_string(),
     }
 }
 

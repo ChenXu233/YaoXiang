@@ -68,6 +68,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/range_in_list.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/string_index.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/struct_equality.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/struct_print_form.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["Point(1, 2)"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/structs.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/tuple_index_field.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/tuples.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
@@ -155,7 +156,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/alias_std_module.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["std module alias ok"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/grouped_use_type_payload.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/03-modules/grouped_use_type_payload.yx",8]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/imports.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/03-modules/imports.yx",8],["W1003","tests/yaoxiang/03-modules/imports.yx",8],["W1003","tests/yaoxiang/03-modules/imports.yx",8]],"exit":0,"stderr":[],"stdout":["module_import_ok"]}}
-{"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_arity_range.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/03-modules/native_arity_range.yx",14],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",22],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",33],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",34],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",41]],"exit":0,"stderr":[],"stdout":["none_opt built enum::v1","variadic args ok"]}}
+{"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_arity_range.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/03-modules/native_arity_range.yx",14],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",22],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",33],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",34],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",41]],"exit":0,"stderr":[],"stdout":["none_opt built .v1","variadic args ok"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_fn_member_value.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["member hello"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_fn_value.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["hello","indirect hello"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_fn_value_return.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["via param"]}}
@@ -196,7 +197,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/chained_receiver_reuse.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/field_write_back.yx","run":{"diagnostics":[["W1005","tests/yaoxiang/05-ownership/field_write_back.yx",9]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/loop_borrow_guarded_write.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
-{"expectation":"behavior","file":"tests/yaoxiang/05-ownership/loop_borrow_reuse.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["unknown(2)loop_borrow_reuse_ok"]}}
+{"expectation":"behavior","file":"tests/yaoxiang/05-ownership/loop_borrow_reuse.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["int(2)loop_borrow_reuse_ok"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/method_receiver_autoborrow.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/move_basic.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/nested_token_scope.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["1"]}}
@@ -370,7 +371,7 @@
 {"check":{"diagnostics":[["E1003","tests/yaoxiang/06-compile-errors/types/unknown_type_in_param_err.yx",14]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/types/unknown_type_in_param_err.yx"}
 {"check":{"diagnostics":[["E1003","tests/yaoxiang/06-compile-errors/types/value_name_as_type_err.yx",10]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/types/value_name_as_type_err.yx"}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/auto_borrow.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["3.0"]}}
-{"expectation":"behavior","file":"tests/yaoxiang/99-demos/borrow_conflict_basic.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["1.0","struct@<ptr>"]}}
+{"expectation":"behavior","file":"tests/yaoxiang/99-demos/borrow_conflict_basic.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["(2.0, 3.0)","1.0"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/closure_concurrency.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["(200, 300)"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/compare_autoborrow.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["25.0"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/compare_concurrency.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["arc(100)"]}}

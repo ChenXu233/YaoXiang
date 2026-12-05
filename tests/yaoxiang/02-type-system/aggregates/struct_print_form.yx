@@ -1,0 +1,13 @@
+// 02-type-system/aggregates/struct_print_form.yx
+// 覆盖: 规范 §3.3 记录类型 + std.io 兜底格式化（#622）
+// 验证: print(结构体) 输出 `Point(1, 2)`——按字段值，不打印堆地址（同程序两次运行逐字节相同）
+// 状态: ✅ 可运行
+
+Point: Type = { x: Int, y: Int }
+
+main: () -> Void = {
+    p: Point = Point(1, 2)
+    print(p)
+}
+
+main()
