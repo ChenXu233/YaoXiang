@@ -12,13 +12,13 @@ executable. Run it on a comparable system without LLVM and the YaoXiang VM; it m
 correct results and identify the source location when an error occurs. Producing an LLVM IR text
 file does not count as completion.
 
-**Status: Pending review; not scheduled.** [RFC-018](../../rfc/accepted/018-llvm-aot-compiler.md) has
+**Status: Pending review; not scheduled.** RFC-018 has
 approved the direction of ahead-of-time (AOT) compilation;
 [tracking issue #134](https://github.com/ChenXu233/YaoXiang/issues/134) is the entry point for this
 work. This document proposes a delivery sequence; it does not register or start implementation
 tasks. [RFC-039](../../rfc/accepted/039-compiler-architecture.md) separates backend selection from
 the compiler refactoring: a prototype does not need to wait for the entire refactoring to finish,
-and production code generation must not take over the P7 SSA work.
+and production code generation must not take over the SSA production side of the shared IR.
 
 ## Where It Fits
 
@@ -42,16 +42,15 @@ performance promises.
 
 ## Pre-Work Confirmations
 
-| Decision point               | Recommended approach and cost                                                                                                                                                                                                                                                                                                          | Alternative and boundaries                                                                                                                                                                                                               |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public-facing entry point    | Explicitly select LLVM in the existing build command, for example `yx build demo.yx --backend llvm` (**proposed syntax; currently unavailable**). Preserve the VM behavior of `yx run` and the default `.42`; return an explicit error when a disabled backend is selected. The cost is maintaining a second artifact format.          | Changing the default directly would avoid implementing an option, but existing scripts would receive a different format and would require a new toolchain. This is a breaking change and is out of scope for this plan.                  |
-| Toolchain and first platform | Follow RFC-018 by using Inkwell and initially selecting `x86_64-unknown-linux-gnu`. Enable the optional Cargo feature only on native hosts; pin and validate a compatible combination of Inkwell, the LLVM version it binds, and the system LLVM. The existing Linux CI can be reused, but this does not imply support for other ABIs. | Rolling out multiple targets simultaneously exposes platform differences earlier, but the first failure is difficult to attribute to language translation, the runtime, or the platform ABI. Validate each subsequent target separately. |
-| Relationship with P7         | Validate the toolchain first on a determinable subset; defer production control-flow translation until shared types and SSA are available. The cost is that the prototype explicitly rejects some valid programs.                                                                                                                      | Waiting for all of P7 avoids temporary adaptations, but defers linking and release risks until support is expanded. Do not restore the entire type system and SSA within the LLVM backend: that would create a second set of semantics.  |
+| Decision point                  | Recommended approach and cost                                                                                                                                                                                                                                                                                                          | Alternative and boundaries                                                                                                                                                                                                                                  |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public-facing entry point       | Explicitly select LLVM in the existing build command, for example `yx build demo.yx --backend llvm` (**proposed syntax; currently unavailable**). Preserve the VM behavior of `yx run` and the default `.42`; return an explicit error when a disabled backend is selected. The cost is maintaining a second artifact format.          | Changing the default directly would avoid implementing an option, but existing scripts would receive a different format and would require a new toolchain. This is a breaking change and is out of scope for this plan.                                     |
+| Toolchain and first platform    | Follow RFC-018 by using Inkwell and initially selecting `x86_64-unknown-linux-gnu`. Enable the optional Cargo feature only on native hosts; pin and validate a compatible combination of Inkwell, the LLVM version it binds, and the system LLVM. The existing Linux CI can be reused, but this does not imply support for other ABIs. | Rolling out multiple targets simultaneously exposes platform differences earlier, but the first failure is difficult to attribute to language translation, the runtime, or the platform ABI. Validate each subsequent target separately.                    |
+| Relationship with the shared IR | Validate the toolchain first on a determinable subset; defer production control-flow translation until shared types and SSA are available. The cost is that the prototype explicitly rejects some valid programs.                                                                                                                      | Waiting for the entire shared IR refactor avoids temporary adaptations, but defers linking and release risks until support is expanded. Do not restore the entire type system and SSA within the LLVM backend: that would create a second set of semantics. |
 
 Maintainers must first confirm the initial scope, CLI contract, and cross-task prerequisites, then
-register the work under the RFC-018 tracking item. This does not consume any numbers from the
-[RFC-039 work breakdown](../architecture/09-execution-wbs.md). The batch names below describe
-dependencies only; they do not indicate approval or completion.
+register the work under the RFC-018 tracking item. The batch names below describe dependencies
+only; they do not indicate approval or completion.
 
 ### Review Before Registering the Initial Tasks
 
@@ -96,7 +95,7 @@ immediately before release.
   then validate the optional build according to the [measurement procedure](../HOWTO.md), without
   creating a separate build command that bypasses the batch tooling.
 
-### 2. Deliver the First Real Source Program Without Waiting for P7
+### 2. Deliver the First Real Source Program Without Waiting for the Shared IR Refactor
 
 - **Input**: Have the existing Driver compile a single-file script. Accept only data flow whose
   types can be determined from constants, known function signatures, and straight-line instructions.
@@ -129,7 +128,7 @@ immediately before release.
 ### 3. Connect the Production Shared IR and Extend Support to Control Flow and Multiple Files
 
 **Prerequisites depend on artifacts, not dates.** Check the implementation against the
-[SSA design](../architecture/04-ssa.md) and the P7 work breakdown: the compiler must actually
+SSA design and the architecture docs: the compiler must actually
 produce per-value types, distinguish writable storage from single-assignment temporaries, and
 represent predecessors and join values; `verify_ssa` must pass on production IR containing branches
 and loops. When zero-quantifier parameters or proof fields are involved, also check the
@@ -180,8 +179,7 @@ expected.” No supported corpus item may be skipped.
 | Ordering or location errors are masked by normalization | Compare exit codes, output, and the code, file, and line of structured diagnostics; do not compare translated output, machine code, or the text of the complete LLVM IR. The existing probe sorts standard output line by line; use ordered event records or final-state assertions for ordered side effects such as initialization and destruction.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Mistaking “unsupported” for “passing”                   | For every expansion, record the supported corpus, expected success count, expected error count, unsupported features, and their corresponding implementation batches. A backend rejection of a supported item is a regression; do not remove it from the set merely to make the gate green. When the frontend rejects a program, neither build path produces a file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
-Follow the snapshot, corpus, and resource-budget rules in the
-[equivalence criteria](../architecture/07-equivalence-oracle.md) and
+Follow the snapshot, corpus, and resource-budget rules in the equivalence criteria and the
 [implementer's guide](../HOWTO.md). Use controlled mutations to prove that critical probes are
 effective; for example, replace mathematical modulo with a truncating remainder, in which case the
 negative-operand cases must fail. When the native path is added, do not update the VM baseline
