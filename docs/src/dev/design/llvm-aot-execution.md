@@ -195,7 +195,7 @@ RFC-018
       `Phi`、按支配关系重命名、`ValueInfo.defining_block` 记真实定义块；`verify_ssa` 覆盖
       `Operand::Value` 定义唯一性、值使用受定义支配、`defining_block` 一致与 `Phi` 输入类型；门禁
       `scripts/ci/check-ir-verifier.sh` 同时跑 `verify_loose`、生产语料 `verify_ssa` 与负例自证。
-- [x] **SSA 形态同步**（`151eaf3f`）——IR 已收敛到单赋值形态：`src/middle/ir/ir.rs` 的 `Operand`
+- [x] **SSA 形态同步**（`151eaf3f`）——IR 的值形态已收敛（`Operand` 变体收敛 + `Instruction::Phi` 引入）：`src/middle/ir/ir.rs` 的 `Operand`
       只余 Const、Value、Local、Arg、Global 五个变体；`src/backends/llvm/analysis.rs` 与
       `src/backends/llvm/codegen.rs` 不再引用 `Operand::Temp`，AOT 入口调用
       `verify_ssa`。批次 3 的前置在 Linux+LLVM 18.1.3 通道实测满足。
@@ -683,7 +683,7 @@ python scripts/dev/testsuite.py plan
 
 ### 3. 接正式共享 IR，扩到控制流与多文件
 
-**前置不看日期，看产物。** 按 SSA 设计与施工/架构说明核对：编译器真实产出逐值类型、区分可写存储与单赋值临时值、表达前驱及汇合值；`verify_ssa`
+**前置不看日期，看产物。** 按 SSA 设计与架构文档核对：编译器真实产出逐值类型、区分可写存储与单赋值临时值、表达前驱及汇合值；`verify_ssa`
 在含分支和循环的生产 IR 上通过。涉及量词为零的参数或证明字段时，还要核对相应擦除契约；不把所有泛型原件当作已擦除。条件缺一项，只保留第 2 批，不扩大支持声明。
 
 1. 先建基本块，再翻译指令并补全 `phi`
