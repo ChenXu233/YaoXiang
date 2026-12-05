@@ -10,7 +10,7 @@ pub mod value;
 
 // Re-exports for convenience
 pub use heap::{Handle, Heap, HeapValue};
-pub use value::RuntimeValue;
+pub use value::{compile_time_ffi_error, RuntimeValue};
 
 #[cfg(test)]
 mod tests;

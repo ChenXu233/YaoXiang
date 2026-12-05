@@ -1320,7 +1320,9 @@ impl LiteralTypeValidator {
     ) -> Option<ConstKind> {
         match ty {
             Type::Name { name, .. } => type_name_to_const_kind(name),
-            Type::Literal { name, .. } => ConstValue::from_literal_name(name).map(|v| v.kind()),
+            Type::Literal { name, .. } => {
+                ConstValue::from_literal_name(name).and_then(|v| v.kind())
+            }
             _ => None,
         }
     }

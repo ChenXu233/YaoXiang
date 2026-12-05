@@ -477,7 +477,12 @@ fn execute_single_proof_fn(
     let mut bytecode_module = crate::middle::bytecode::BytecodeModule::from(bytecode_file);
     bytecode_module.entry_point = None;
 
-    let args: Vec<RuntimeValue> = call.args.iter().map(from_const_value).collect();
+    let args: Vec<RuntimeValue> = call
+        .args
+        .iter()
+        .map(from_const_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("证明函数 '{}' 实参转换失败: {}", call.func_name, e))?;
 
     let mut interpreter = Interpreter::new();
     interpreter

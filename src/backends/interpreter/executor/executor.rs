@@ -6,7 +6,7 @@
 use crate::backends::common::value::{
     AsyncState, AsyncValue, FunctionId, FunctionValue, TaskId, ValueType,
 };
-use crate::backends::common::{Heap, HeapValue, RuntimeValue};
+use crate::backends::common::{compile_time_ffi_error, Heap, HeapValue, RuntimeValue};
 use crate::backends::interpreter::ffi::FfiRegistry;
 use crate::backends::interpreter::image::Image;
 use crate::backends::interpreter::{Frame, PendingCall, ReturnTarget};
@@ -501,25 +501,42 @@ impl Interpreter {
         }
     }
 
-    /// Load a constant by index
+    /// Load a constant by index.
+    ///
+    /// 编译期 FFI 描述值（LibraryRef / ExternRef，RFC-026 §1.1/1.2）没有运行时
+    /// 数据表示——返回可定位错误（文案单一来源：
+    /// [`crate::backends::common::value::compile_time_ffi_error`]），与 .42 写侧
+    /// （`src/middle/bytecode/file.rs`）对齐。病史：此函数曾对这两个变体
+    /// `todo!()`，解释器直接 panic。
     pub(super) fn load_constant(
         &self,
         idx: u16,
-    ) -> RuntimeValue {
+    ) -> ExecutorResult<RuntimeValue> {
         self.image
             .constants
             .get(idx as usize)
             .map(|c| match c {
-                ConstValue::Void => RuntimeValue::Void,
-                ConstValue::Bool(b) => RuntimeValue::Bool(*b),
-                ConstValue::Int(i) => RuntimeValue::Int((*i) as i64),
-                ConstValue::Float(f) => RuntimeValue::Float(*f),
-                ConstValue::Char(c) => RuntimeValue::Char((*c) as u32),
-                ConstValue::String(s) => RuntimeValue::String(s.as_str().into()),
-                ConstValue::Bytes(b) => RuntimeValue::Bytes(b.as_slice().into()),
+                ConstValue::Void => Ok(RuntimeValue::Void),
+                ConstValue::Bool(b) => Ok(RuntimeValue::Bool(*b)),
+                ConstValue::Int(i) => Ok(RuntimeValue::Int((*i) as i64)),
+                ConstValue::Float(f) => Ok(RuntimeValue::Float(*f)),
+                ConstValue::Char(c) => Ok(RuntimeValue::Char((*c) as u32)),
+                ConstValue::String(s) => Ok(RuntimeValue::String(s.as_str().into())),
+                ConstValue::Bytes(b) => Ok(RuntimeValue::Bytes(b.as_slice().into())),
                 // #492：原生函数作值——名字即身份（运行时按名分发到 FFI 注册表）
-                ConstValue::NativeFn(name) => RuntimeValue::NativeFunction(name.as_str().into()),
-                ConstValue::LibraryRef { .. } | ConstValue::ExternRef { .. } => todo!(),
+                ConstValue::NativeFn(name) => {
+                    Ok(RuntimeValue::NativeFunction(name.as_str().into()))
+                }
+                ConstValue::LibraryRef { mechanism, lib } => Err(compile_time_ffi_error(&format!(
+                    "LibraryRef(mechanism={mechanism}, lib={lib})"
+                ))),
+                ConstValue::ExternRef {
+                    mechanism,
+                    lib,
+                    symbol,
+                } => Err(compile_time_ffi_error(&format!(
+                    "ExternRef(mechanism={mechanism}, lib={lib}, symbol={symbol})"
+                ))),
             })
             .expect("constant index out of bounds")
     }

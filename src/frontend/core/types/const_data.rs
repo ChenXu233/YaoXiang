@@ -35,13 +35,16 @@ impl ConstValue {
         matches!(self, ConstValue::Int(_) | ConstValue::Float(_))
     }
 
-    /// 获取Const值的类型
-    pub fn kind(&self) -> ConstKind {
+    /// 获取Const值的类型。
+    ///
+    /// 编译期 FFI 描述值（LibraryRef / ExternRef，RFC-026 §1.1/1.2）不是 Const
+    /// 泛型值、没有值类型——返回 None。病史：此函数曾对这两个变体 `todo!()`。
+    pub fn kind(&self) -> Option<ConstKind> {
         match self {
-            ConstValue::Int(_) => ConstKind::Int(None),
-            ConstValue::Bool(_) => ConstKind::Bool,
-            ConstValue::Float(_) => ConstKind::Float(None),
-            ConstValue::LibraryRef { .. } | ConstValue::ExternRef { .. } => todo!(),
+            ConstValue::Int(_) => Some(ConstKind::Int(None)),
+            ConstValue::Bool(_) => Some(ConstKind::Bool),
+            ConstValue::Float(_) => Some(ConstKind::Float(None)),
+            ConstValue::LibraryRef { .. } | ConstValue::ExternRef { .. } => None,
         }
     }
 
