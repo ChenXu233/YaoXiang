@@ -1,192 +1,204 @@
 ---
 title: 'Documentation Rules (docs-rules)'
 description:
-  'Classification rules (Diátaxis) and wiki-style writing conventions for YaoXiang documentation'
+  'Classification rules (Diátaxis) and wiki-style language conventions for YaoXiang documentation'
 ---
 
 # Documentation Rules (docs-rules)
 
-> This document is the **normative source** for the documentation rules. Before making changes, use
-> [HOWTO.md](./HOWTO.md) (the unified manual; Section 2 covers documentation changes) as the
-> preflight checklist. This document is at the same level as [coding-rules.md](./coding-rules.md):
-> coding-rules governs code, whereas this document governs documentation.
+> This document is the authoritative definition of the documentation rules; before making changes,
+> start with the self-check in [HOWTO.md](./HOWTO.md) (the unified handbook; Section 2 covers
+> documentation changes). This document is at the same level as
+> [coding-rules.md](./coding-rules.md): coding-rules governs code, while this document governs
+> documentation.
 
-## 0. Three Prohibitions (for Documentation)
+## 0. Three Prohibitions (Documentation Edition)
 
-These mirror the three prohibitions in coding-rules, and reviews reject changes on the same basis:
+These mirror the three prohibitions in coding-rules; reviews should reject changes on the same
+grounds:
 
-1. **Do not invent**: Before introducing a new term or documentation type, first prove that it does
-   not overlap with any existing concept—check
+1. **Do not invent**: Before adding a new term or document type, demonstrate that it does not
+   overlap with an existing concept—check
    [docs/glossary.json](https://github.com/ChenXu233/yaoxiang/blob/main/docs/glossary.json), consult
    the classification table in §1, and grep the existing documentation.
-2. **Do not accumulate responsibilities**: Each document must belong to exactly one quadrant and
-   serve only one audience. Putting a reference table in a tutorial or design rationale in reference
-   material is responsibility accumulation.
-3. **Refactor; do not patch**: If the same content is duplicated in ≥2 places, a directory mixes two
-   audiences, or a single change affects ≥3 places with synonymous wording—stop, adjust the
-   structure first, and then write the content.
+2. **Do not accumulate responsibilities**: A document belongs to only one quadrant and serves only
+   one audience. Putting a reference table in a tutorial or design motivations in a reference is
+   responsibility accumulation.
+3. **Refactor rather than patch**: If the same content appears in ≥2 places, a directory mixes two
+   audiences, or a single change affects ≥3 synonymous formulations—stop, adjust the structure
+   first, and then write the content.
 
 ## 1. Classification Rules: Six Top-Level Directories, Six Audiences
 
-The documentation site organizes user documentation according to the four quadrants of
-[Diátaxis](https://diataxis.fr/), with two additional directories for the repository itself:
+The documentation site organizes user documentation into the four quadrants of
+[Diátaxis](https://diataxis.fr/), plus two directories for the repository itself:
 
-| Directory      | Quadrant                             | Audience           | Reader's question                                            | Form                               |
-| -------------- | ------------------------------------ | ------------------ | ------------------------------------------------------------ | ---------------------------------- |
-| `tutorial/`    | Tutorial (learning-oriented)         | Beginners          | “Take me through building my first thing”                    | A progressive course               |
-| `guide/`       | Guide (task-oriented)                | Users              | “I need to complete X—how do I do it?”                       | A step-by-step checklist           |
-| `reference/`   | Reference (information-oriented)     | Users              | “What exactly does X mean?”                                  | A lookup-style description         |
-| `explanation/` | Explanation (understanding-oriented) | Curious readers    | “Why is it designed this way?”                               | An exposition                      |
-| `dev/`         | — (Outside Diátaxis)                 | Contributors       | “I need to modify this repository—what rules must I follow?” | Rules, architecture, and workflows |
-| `rfc/`         | — (Language governance)              | Language designers | “How are features of this kind decided on and proposed?”     | Proposal + status directory        |
+| Directory      | Quadrant                             | Audience           | Reader's question                                              | Document Form                  |
+| -------------- | ------------------------------------ | ------------------ | -------------------------------------------------------------- | ------------------------------ |
+| `tutorial/`    | Tutorial (learning-oriented)         | Beginners          | “Show me how to build my first thing”                          | Progressive course             |
+| `guide/`       | Guide (task-oriented)                | Users              | “I need to complete X; how do I do it?”                        | Step-by-step checklist         |
+| `reference/`   | Reference (information-oriented)     | Users              | “What does X mean exactly?”                                    | Lookup-oriented description    |
+| `explanation/` | Explanation (understanding-oriented) | Curious readers    | “Why is it designed this way?”                                 | Expository discussion          |
+| `dev/`         | — (outside Diátaxis)                 | Contributors       | “I want to change this repository; which rules must I follow?” | Rules, architecture, workflows |
+| `rfc/`         | — (language governance)              | Language designers | “How is this feature decided and proposed?”                    | Proposal + status catalog      |
 
-`blog/` is for time-bound external narratives, and `archive/` is a cold store excluded from
+`blog/` is a chronological, external-facing narrative, and `archive/` is cold storage excluded from
 publication; neither participates in the classification.
 
-### Classification Decision Tree
+### Decision Tree
 
 1. Is the reader a **user** of the language or tool?
-   - Yes → They want to **learn** (tutorial), **complete a task** (guide), **look something up**
+   - Yes → They want to **learn** (tutorial), **accomplish a task** (guide), **look something up**
      (reference), or **understand** (explanation)
    - No → 2
-2. Does the reader want to **modify the compiler or repository**? → `dev/`
-3. Is the reader **reviewing or proposing a language feature**? → `rfc/`
+2. Does the reader need to **modify the compiler or repository**? → `dev/`
+3. Is the reader **reviewing or submitting a language feature**? → `rfc/`
 
-If a document does not yield a unique answer to this tree, it is serving two audiences—split it up
-and place each part where it belongs.
+If a document cannot yield a unique answer, it is serving two audiences—split it and place each part
+where it belongs.
 
-### Commonly Confused Boundaries (Empirical Evidence)
+### Commonly Confused Boundaries (Empirical)
 
-| Content                                                                                    | Destination                   | Common misplacement                                             |
-| ------------------------------------------------------------------------------------------ | ----------------------------- | --------------------------------------------------------------- |
-| Command-line usage of `yx check`                                                           | `reference/check-command.md`  | `dev/design/check/`                                             |
-| Design specification for `yx check` (zero-false-positive principle, incremental mechanism) | `dev/design/check/`           | `reference/`                                                    |
-| Formatter rule provisions (implementation behavior specification)                          | `dev/design/formatter/`       | `reference/`                                                    |
-| Command-line usage of `yx format`                                                          | `reference/format-command.md` | `dev/design/formatter/`                                         |
-| Language philosophy and manifesto (evergreen discourse)                                    | `explanation/`                | `blog/` (blog is time-bound)                                    |
-| Compiler architecture and implementation roadmap                                           | `dev/architecture/`           | `explanation/` (it is an operational manual, not an exposition) |
-| Feature proposals and decision records                                                     | `rfc/`                        | `dev/` (an RFC's audience extends beyond contributors)          |
+| Content                                                                            | Destination                   | Common Misplacement                                          |
+| ---------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------ |
+| Command-line usage of `yx check`                                                   | `reference/check-command.md`  | dev/design/check/                                            |
+| Design specifications for `yx check` (zero false positives, incremental mechanism) | `dev/design/check/`           | reference/                                                   |
+| Formatter rules (implementation behavior specification)                            | `dev/design/formatter/`       | reference/                                                   |
+| Command-line usage of `yx format`                                                  | `reference/format-command.md` | dev/design/formatter/                                        |
+| Language philosophy and manifesto (evergreen exposition)                           | `explanation/`                | blog/ (blog is chronological)                                |
+| Compiler architecture and implementation plan                                      | `dev/architecture/`           | explanation/ (it is an operations manual, not an exposition) |
+| Feature proposals and final decision records                                       | `rfc/`                        | dev/ (the RFC audience extends beyond contributors)          |
 
 ## 2. Language Style (Wiki-Style Writing)
 
-This section draws on the core principles of Wikipedia's formatting manual and applies to all
-directories; adjust person and tone slightly by quadrant (§2.4).
+This section follows the core principles of Wikipedia's Manual of Style and applies to all
+directories; point of view and tone vary slightly by quadrant (§2.4).
 
 ### 2.1 Prefer the Active Voice
 
 - Write “The compiler reports E1001,” not “E1001 is reported by the compiler.”
 - Use the passive voice only when the actor is unknown or unimportant.
-- As a quick test, when a sentence uses a passive construction, ask “Who performed the action?” If
-  there is an answer, rewrite the sentence in the active voice.
+- Test: when a sentence contains a passive construction such as “is reported by” or “is achieved
+  through,” ask “Who does it?” If there is an answer, rewrite the sentence in the active voice.
 
 ### 2.2 Definite Statements
 
-- Write “`yx check` does not generate code,” not “`yx check` may not generate code.”
-- Facts must be asserted. Uncertain content is acceptable in only two ways:
-  - State a definite condition: “When `--watch` is enabled, `yx check` rechecks only affected
-    files.”
-  - Remove it, verify it, and then write it.
-- Vague terms are forbidden: “may,” “perhaps,” “probably,” “basically,” and “to some extent.” Use
-  “should” only to express an obligation (“You should run the tests”), never to express speculation.
+- Write “yx check does not generate code,” not “yx check may not generate code.”
+- State facts definitively. There are only two legitimate ways to present uncertain content:
+  - Give an exact condition: “When `--watch` is enabled, yx check rechecks only affected files.”
+  - Remove it and write it after verification.
+- Do not use vague terms such as “may,” “perhaps,” “probably,” “basically,” or “to some extent.” Use
+  “should” only to express obligation (“You should run the tests”), never speculation.
 
 ### 2.3 Present Tense
 
-- Write “The parser rejects empty modules,” not “The parser will reject empty modules.” The
-  documentation describes the behavior of the current version.
-- Exception: `rfc/draft/` and `rfc/review/` use “will” when describing proposals that have not yet
-  been implemented; after a proposal is implemented, return to the present tense.
+- Write “The parser rejects empty modules,” not “The parser will reject empty modules.”
+  Documentation describes the behavior of the current version.
+- Exception: when `rfc/draft/` and `rfc/review/` describe proposals that have not yet been
+  implemented, use “will”; after the proposal is implemented, return to the present tense.
 
-### 2.4 Person
+### 2.4 Point of View
 
-- `reference/`, `explanation/`, and `rfc/`: Use impersonal statements (“The function returns
+- `reference/`, `explanation/`, and `rfc/`: use impersonal statements (“The function returns
   Result”).
-- `tutorial/` and `guide/`: Use the second person, “you” (“You run yx new”).
-- `dev/`: Keep rule statements impersonal, but operational guidance may use “you”.
-- Do not use “we” in any directory: write “Recommended” rather than “We recommend.”
+- `tutorial/` and `guide/`: use the second person (“you”; for example, “You run yx new”).
+- `dev/`: keep rules impersonal, but operational guidance may address the reader as “you.”
+- Do not use “we” in any directory: replace “We recommend” with “Recommended.”
 
 ### 2.5 One Idea per Sentence
 
-- A sentence asserts only one thing; if it contains two assertions, write two sentences.
-- Use a list for three or more parallel facts, rather than a long sentence.
+- A sentence must make only one assertion; if there are two assertions, write two sentences.
+- Use a list instead of a long sentence for three or more parallel facts.
 
 ### 2.6 Consistent Terminology
 
-- Each concept must have only one name across the site. If earlier text says “ownership,” later text
-  must not switch to a synonym such as “proprietary right.”
-- Before introducing a term, check docs/glossary.json and its use in the existing documentation.
-- Define a term on first occurrence or link to its definition.
+- A concept must have only one name across the entire site. If an earlier section says “ownership,”
+  a later section must not switch to a synonym such as “ownership rights.”
+- Before adding a term, check docs/glossary.json and its usage in the existing documentation.
+- At its first occurrence, define a term or link to its definition.
 
-### 2.7 Objective and Neutral
+### 2.7 Objective and Neutral Tone
 
-- Do not write “very simple,” “it only takes,” or “effortless.” When a reader gets stuck, such words
-  amount to mockery.
-- Do not use marketing terms such as “powerful,” “elegant,” or “seamless.” Replace them with
-  verifiable facts: “Monomorphization occurs at compile time, with no runtime overhead.”
-- When comparing other languages, state behavioral differences without evaluating which is better.
+- Do not write “extremely simple,” “all you need to do,” or “effortless.” When a reader is stuck,
+  these words are mocking.
+- Do not use marketing terms such as powerful, elegant, or seamless. Replace them with verifiable
+  facts: “compile-time monomorphization, with no runtime overhead.”
+- When comparing other languages, state behavioral differences rather than evaluating merits.
 
 ### 2.8 Verifiability
 
-- Every behavioral assertion must be corroborated by code or a test; do not make an assertion that
-  cannot be corroborated.
-- Code examples must be executable: CI (`scripts/ci/check-docs-examples.py`) runs them. Mark an
-  example that cannot run with `<!-- docs-example: skip -->` and explain why.
+- Every behavioral assertion must be verifiable through code or tests; do not make assertions that
+  cannot be verified.
+- Code examples must be executable: CI (`scripts/ci/check-docs-examples.py`) runs them. Mark
+  examples that cannot be executed with `<!-- docs-example: skip -->` and explain why.
 
 ## 3. Structure and Mechanical Rules
 
-- **frontmatter**: `title` is required (sidebar generation depends on it); `description` is
+- **frontmatter**: `title` is required (the sidebar generator depends on it); `description` is
   recommended.
-- **Headings**: Each document must have one H1. Begin the body at H2, and do not skip levels.
-- **Links**: All internal links must use a relative path to the target file, not an absolute site
+- **Headings**: Each page has one H1, the body starts at H2, and heading levels must not be skipped.
+- **Links**: All internal links must use a relative path to the target file, not a site-absolute
   path. The build configuration uses `ignoreDeadLinks: false`; dead links cause the build to fail.
-- **Do not write line numbers**: Line numbers drift after any change, whereas `check-docs-refs.py`
-  only validates whether the path resolves. Locate content with semantic descriptions (“the arm in
-  `ir_gen` that gets the span of `Expr::Cast`”); if a line number is truly needed, retrieve it again
-  from the referenced revision (`git show <rev>:<file>`). **Exception**: Build-generated error-code
-  reference pages include `file:line` emission-point anchors—the generator calculates line numbers
-  from the current source at build time, so they are always up to date.
-- **Moving a file = changing the URL**: You must simultaneously update all site-wide references,
-  both sidebar configurations, the `en/` mirror, scripts that reference the path, and AGENTS.md. See
-  Section 2, “The Six Synchronization Steps for Moving Documentation,” in [HOWTO.md](./HOWTO.md) for
-  the complete procedure.
+- **Do not write line numbers**: Line numbers drift whenever anything changes, while
+  `check-docs-refs.py` only validates that the path can be resolved. Locate content semantically
+  (“the arm in `ir_gen` that retrieves the span for `Expr::Cast`”); if a line number is truly
+  required, retrieve it again at the referenced revision (`git show <rev>:<file>`). **Exception**:
+  build-generated error-code reference pages include a `file:line` emission-point anchor—the
+  generator computes the line number from the current source at build time, so it is always up to
+  date.
+- **Moving a file = changing the URL**: You must synchronize references across the entire site, both
+  sidebar configurations, the en mirror, scripts that reference the path, and AGENTS.md. For the
+  complete process, see Section 2, “Six Synchronizations for Moving Documentation,” in
+  [HOWTO.md](./HOWTO.md).
 - **Formatting**: Table alignment and blank lines in fenced blocks are enforced by prettier
   (`docs/.prettierrc.json`) and markdownlint.
-- **Chinese–English mirrors**: zh is the source language, and en is synchronized by the translation
-  workflow. After adding or moving a zh file, the path on the en side must be identical.
-  **Exception**: Error-code reference pages are not committed to the repository; both the zh and en
-  versions are generated at build time by `scripts/docs/gen-error-code-docs.py` (the text comes from
-  `locales/zh.json` and `locales/en.json`, respectively) and do not pass through the translation
-  workflow.
+- **Chinese-English mirror**: zh is the source, and en is synchronized by the translation workflow.
+  After adding or moving a zh file, the en path must match. **Exception**: error-code reference
+  pages are not checked in; both the zh and en versions are generated at build time by
+  `scripts/docs/gen-error-code-docs.py` (with their text taken respectively from `locales/zh.json`
+  and `locales/en.json`) and do not pass through the translation workflow.
+- **For structural issues, obtain the rendered ground truth first**: When determining whether the
+  structure is correct (heading hierarchy and count, code-block scope, and whether anchors can be
+  reached), use the `dist/**/*.html` files produced by `pnpm docs:build` as the source of truth—not
+  line counts in the source and not an assumption that zh must be right and en must be wrong.
+  Evidence (2026-12-05): the zh version of `dev/commit-convention.md` was missing two closing
+  fences, and the zh version of `rfc/accepted/011a-interface-implementation.md` placed a paragraph
+  immediately before `---` (which CommonMark treats as a setext heading)—in both cases, the
+  **source** was at fault and the mirror was actually correct; counting Markdown alone would flag
+  the correct side as drift. The mechanical reconciliation script
+  (`scripts/check-translation-structure.mjs`) is only responsible for **detecting** inconsistencies;
+  determining which side is responsible requires examining the site build output.
 
 ## 4. Responsibilities of Directory Index Pages
 
 Each top-level directory's `index.md` answers two questions: “What does this directory include, and
-what does it exclude?” The index page points to this rule and does not separately maintain a content
-list—any hand-written list will inevitably become outdated (the same applies to `rfc/TRACKING.md`,
-the sole authority for RFC status, which is generated by a script).
+what does it exclude?” The index page links to this rule and does not duplicate a content list—a
+hand-written list inevitably becomes outdated (the sole authoritative source for RFC status is
+`rfc/TRACKING.md`, which is generated by a script; the same principle applies).
 
-## 5. Authority Chain and Prerequisites for Modification
+## 5. Authority Chain and Prerequisites for Changes
 
 **The authority chain is one-way**: RFC (establishes the basis) → SPEC / specifications / design
-documents. A SPEC may state, “See RFC-xxx for the design rationale”; **an RFC must not use a SPEC as
-its basis**—once an RFC depends on a SPEC, the SPEC can no longer be changed, and the design
-authority is hollowed out.
+documents. A SPEC may state “For the design rationale, see RFC-xxx”; **an RFC must not use a SPEC as
+its basis**—once an RFC depends on a SPEC, the SPEC can no longer be changed, which undermines
+design authority.
 
-**Before modifying documentation, you must read three things**:
+**Before changing documentation, you must read three things**:
 
-1. **Upstream design**: Identify the RFC and the decision from which the document being changed
-   derives its conclusions ([RFC-039](../rfc/accepted/039-compiler-architecture.md) and the
-   supplementary documents under `architecture/`, or a topical RFC for the relevant area). If you
-   cannot identify it, this change has no basis.
-2. **Peer documents at the same level**: Check whether the same table or set of terms is already
-   defined elsewhere—writing the same content in two places is a variant of §0’s “Do not invent.”
-3. **The non-negotiable rules in [commit-convention.md](./commit-convention.md) and
-   [coding-rules.md](./coding-rules.md).**
+1. **Upstream design**: Which decision in which RFC provides the basis for the conclusions of the
+   document being changed ([RFC-039](../rfc/accepted/039-compiler-architecture.md) and the
+   supporting documents under `architecture/`, or a topical RFC in that area)? If you cannot name
+   it, the change has no basis.
+2. **Adjacent documents at the same level**: Whether the same table or set of terms has already been
+   defined elsewhere—writing two separate definitions is a variant of §0, “Do not invent.”
+3. The hard rules in [commit-convention.md](./commit-convention.md) and
+   [coding-rules.md](./coding-rules.md).
 
-**Write corrections in place**: When documentation does not match the facts, directly revise the
-body text to match the facts and delete the outdated wording; do not preserve comparisons such as
-“formerly X, now Y” or “Errata”—the history is in Git, and readers should not have to read the
-incorrect version before the correct one.
+**Corrections are made in place**: When a document does not match the facts, directly rewrite the
+body to match the facts and delete the old wording; do not retain comparisons such as “formerly...
+now...” or “errata.” History is in git, and readers should not have to read the incorrect version
+before the correct one.
 
-**Criterion**: Every added or modified sentence must be able to answer, “Who must do what under
-which conditions?” If it cannot, it is explanatory text and should go in the RFC’s “Motivation”
-section rather than the normative body.
+**Criterion**: Every added or modified sentence must be able to answer “Who, under what conditions,
+must do what?” A sentence that cannot answer this is explanatory material and belongs in the RFC's
+“Motivation” section, not the normative body.
