@@ -28,7 +28,7 @@ use std::path::Path;
 
 /// `ast::Type` 的定义家（T1 的变体清单来源）。
 ///
-/// D1（6.7.1a）：AST 顶层化——从 `frontend/core/parser/ast.rs` 迁到顶层 `ast/`，
+/// 目录分层（6.7.1a）：AST 顶层化——从 `frontend/core/parser/ast.rs` 迁到顶层 `ast/`，
 /// 与 parser 平级；变体定义行与构造点行号随纯搬移保持不变（见 baseline 的刷新记录）。
 pub const AST_REL: &str = "src/ast/mod.rs";
 /// const 参数名表 `CONST_PARAM_TYPES` 的所在文件（T2 表 B； 从当时的
@@ -40,7 +40,7 @@ pub const MONO_REL: &str = "src/frontend/core/types/mono.rs";
 pub const LSP_REL: &str = "src/lsp/world.rs";
 /// 反向桥 A（`impl From<MonoType> for IrType`）的所在文件（T1 分列）。
 ///
-/// D1（6.7.1b）：字节码域合并——从 `middle/ir/bytecode.rs` 迁到 `middle/bytecode/mod.rs`；
+/// 目录分层（6.7.1b）：字节码域合并——从 `middle/ir/bytecode.rs` 迁到 `middle/bytecode/mod.rs`；
 /// 该 impl 已在 6.6.12 删除，本常量只作分类锚与报告文案，不参与扫描。
 pub const BYTECODE_REL: &str = "src/middle/bytecode/mod.rs";
 /// AST→AST 重建与反向桥 B（`mono_to_ast_type`）的所在文件（T1 分列）

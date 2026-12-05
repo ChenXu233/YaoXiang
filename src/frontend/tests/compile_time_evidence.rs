@@ -1,4 +1,4 @@
-//! 编译期值参数的**证据判定**（RFC-039 D62 / 6.9.2-B，issue #533）
+//! 编译期值参数的**证据判定**（量词读数 / 6.9.2-B，issue #533）
 //!
 //! q=0 形参的实参必须是编译期可确定的值。改动前 `collect_const_arg_instantiation_request`
 //! 用 `Option` 把「非目标调用」与「目标调用缺证据」混成一个 `None`：后者被静默按运行期
@@ -421,7 +421,7 @@ fn test_const_arg_value_env_shadowed_by_match_arm_is_not_evidence() {
 /// 6.9.2-C1 ⑥：**闭项求值失败**（`1 / 0`）必须拒绝。
 ///
 /// 旧行为（B 步）：`1 / 0` 结构上是编译期项，检查期不求值 ⇒ 静默接受，运行期才炸。
-/// C1 起：归一化返回 `Disproved` ⇒ 与「缺证据」同一出口（E1113）拒绝（D59 C 类）。
+/// C1 起：归一化返回 `Disproved` ⇒ 与「缺证据」同一出口（E1113）拒绝（语义修正分流 C 类）。
 const CLOSED_TERM_THAT_FAILS: &str = concat!(
     "f: (N: Int) -> (n: N) -> Int = (n) => n\n",
     "main: () -> Void = {\n",

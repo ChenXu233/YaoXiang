@@ -9,7 +9,7 @@
 //! - Is suitable for serialization
 //! - Can be interpreted or compiled further
 //!
-//! # 字节码域（D1 6.7.1b）
+//! # 字节码域（目录分层 6.7.1b）
 //!
 //! 本目录是字节码域的唯一归属：`mod.rs` 是字节码 IR，`file.rs` 是 `.42` 容器与
 //! 序列化，`opcode.rs` 是唯一 opcode 词表（编码 / 解码 / 词表对拍共用同一组常量）。
@@ -17,7 +17,7 @@
 pub mod file;
 pub mod opcode;
 
-// 测试与被测实现同域（D1 6.7.1b'）：字节码 IR 与 .42 序列化的单测住在 `tests/`。
+// 测试与被测实现同域（目录分层 6.7.1b'）：字节码 IR 与 .42 序列化的单测住在 `tests/`。
 #[cfg(test)]
 mod tests;
 
@@ -580,7 +580,7 @@ impl BytecodeInstr {
                 BinaryOp::Sar => opcode::I64_SAR,
                 BinaryOp::Shr => opcode::I64_SHR,
             },
-            // RFC-039 D33 / issue #562：`op` 字段必须区分（Not 与 Neg 分码），
+            // Not 编码 / issue #562：`op` 字段必须区分（Not 与 Neg 分码），
             // 不得静默把 Not 退化为 I64_NEG
             BytecodeInstr::UnaryOp { op, .. } => match op {
                 UnaryOp::Neg => opcode::I64_NEG,
@@ -1172,7 +1172,7 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                         }
                     }
                     opcode::I64_NOT => {
-                        // Unary logical not: !x（RFC-039 D33 / issue #562：与取负分码，
+                        // Unary logical not: !x（Not 编码 / issue #562：与取负分码，
                         // 往返保真还原 Not）
                         // Operands: dst(1) + src(1)
                         if instr.operands.len() >= 2 {
@@ -2214,7 +2214,7 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                 return_type: func.return_type,
                 local_count: func.local_count,
                 local_names,
-                // v5 起随函数记录落盘（D17）；此前载入侧硬编 0 是数据丢失缺陷
+                // v5 起随函数记录落盘；此前载入侧硬编 0 是数据丢失缺陷
                 upvalue_count: func.upvalue_count,
                 instructions: decoded_instructions,
                 labels, // Populated from opcode::LABEL
@@ -2243,7 +2243,7 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
             functions,
             type_table: file.type_table,
             vtables: file.vtables,
-            // v5：全局表随 .42 落盘（名字 + 类型号）；此前恒为空（RFC-039 D52 的 2341 项）
+            // v5：全局表随 .42 落盘（名字 + 类型号）；此前恒为空（.42 数据保真的 2341 项）
             globals: file.globals,
             entry_point,
             init_function,

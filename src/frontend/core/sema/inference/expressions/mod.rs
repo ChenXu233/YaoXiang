@@ -170,7 +170,7 @@ static EMPTY_SUM_TYPES: std::sync::LazyLock<
 static EMPTY_FN_TYPE_PARAMS: std::sync::LazyLock<HashMap<String, Vec<String>>> =
     std::sync::LazyLock::new(HashMap::new);
 
-/// **编译期证据判定的三态结果**（RFC-039 D62 / issue #533，6.9.2-B）。
+/// **编译期证据判定的三态结果**（量词读数 / issue #533，6.9.2-B）。
 ///
 /// 此前用 `Option` 把「非 q=0 调用」与「目标调用缺证据」混成同一个 `None`：
 /// 两者都静默按运行期传参，没有任何诊断——错的是第二条（`f(y)` 该被拒绝），
@@ -267,7 +267,7 @@ pub struct ExpressionInferrer<'a> {
     method_overloads: Option<&'a HashMap<DefPath, MethodOverloadCandidates>>,
     /// 期望类型（带注解绑定传入，方法重载按期望返回决议）
     current_expected: Option<MonoType>,
-    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；RFC-039 D20）
+    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；PlanId 键控）
     pub overload_resolutions: Vec<(
         crate::util::plan_id::PlanId,
         crate::frontend::core::sema::types::MethodResolution,
@@ -320,7 +320,7 @@ pub struct ExpressionInferrer<'a> {
     /// #389：match scrutinee 推断类型（match 节点 span 键控）——IR 生成期
     /// generate_match_expr_ir 按 span 回查，替代对复合 scrutinee 的 AST 猜测
     pub match_scrutinee_types: HashMap<crate::util::span::Span, MonoType>,
-    /// 调用点结果类型（**调用点 `PlanId` 键控**，RFC-039 D20）：本推断器在
+    /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控）：本推断器在
     /// `infer_call_expr` 返回处落表，随委托回流 `StatementChecker`，最终由
     /// `TypeCheckResult` 交给 IR 生成（`lower/query.rs::expr_value_type` 按同一身份回查）。
     pub expr_result_types: HashMap<crate::util::plan_id::PlanId, MonoType>,

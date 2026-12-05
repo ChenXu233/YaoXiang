@@ -146,7 +146,7 @@ fn test_method_overload_triple_stays_aligned_across_registration_and_injection()
         "候选必须按声明序排列（重复登记不得占新序），实际: {:?}",
         group.candidates
     );
-    // #序 是**定义侧混编后缀**（D-8）：由序位拼出，消费端用同一 helper 读回
+    // #序是**定义侧混编后缀**（D-8）：由序位拼出，消费端用同一 helper 读回
     let names: Vec<String> = (0..group.candidates.len())
         .map(|i| method_ir_name(key, i))
         .collect();

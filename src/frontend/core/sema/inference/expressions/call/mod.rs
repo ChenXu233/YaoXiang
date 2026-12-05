@@ -48,7 +48,7 @@ impl<'a> ExpressionInferrer<'a> {
         named_args: &[(String, crate::ast::Expr)],
         span: crate::util::span::Span,
     ) -> Result<MonoType> {
-        // 和类型名 → 类型身份（D64）：别名导入/跨模块同名类型在类型层可分。
+        // 和类型名 → 类型身份：别名导入/跨模块同名类型在类型层可分。
         let nominal = self.type_identity(type_name).unwrap_or_else(|| {
             Nominal::flat(AsRef::<str>::as_ref(&(type_name)))
                 .expect("type name must be bare and non-empty")
@@ -737,8 +737,8 @@ impl<'a> ExpressionInferrer<'a> {
         // 逐参 unify 对齐 params[1..]（下方分发臂）
         let method_key = self.method_binding_call_key(func);
 
-        // RFC-011a §3：方法级重载决议——同名多候选按 实参兼容 +
-        // 期望返回 选择。候选的形参变量是 pass2 注册期共享的，
+        // RFC-011a §3：方法级重载决议——同名多候选按实参兼容 +
+        // 期望返回选择。候选的形参变量是 pass2 注册期共享的，
         // 逐调用 fresh 化后再 unify。选中后：
         //   - 以候选签名作为本调用的函数类型（分派/所有权同源）
         //   - 记录决议（**调用点 PlanId** → 混编 IR 名），ir_gen 据此命名调用
@@ -916,7 +916,7 @@ impl<'a> ExpressionInferrer<'a> {
                                         }
                                     }
                                     *self.solver = real;
-                                    // RFC-039 D20：键 = 调用表达式节点的身份（产出侧唯一写入点）
+                                    // PlanId 键控：键 = 调用表达式节点的身份（产出侧唯一写入点）
                                     // 载荷 = IR 最终函数名 + **胜出候选**的
                                     // 声明期形参名（同组同序，按方法身份直取——消费端不再
                                     // 反解名字，也没有第二份名字表）
@@ -1406,7 +1406,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 && !is_ctor_reference(t, self.generic_type_defs)
                         }) {
                             return Ok(MonoType::Generic {
-                                // 与注解侧同一身份（D64）：构造器名的身份必须成对注入，
+                                // 与注解侧同一身份：构造器名的身份必须成对注入，
                                 // 否则同一形态一侧 Generic 平路径、一侧身份，unify 判异。
                                 name: self.nominal_for(fn_name),
                                 args: type_args,
@@ -1522,7 +1522,7 @@ impl<'a> ExpressionInferrer<'a> {
                         // 普通 struct 构造器：Point(1.0, 2.0)。构造参数 = **数据字段**
                         // （witness 字段不占槽位，B.2）；位置/命名/争槽/未知名/重复名/
                         // 缺参/超参统一交共享判据，命名未知不再静默丢弃（#271#1 的
-                        // bespoke 计数退场）。逐字段类型检查是 D59 C 类修复：此前
+                        // bespoke 计数退场）。逐字段类型检查是语义修正分流 C 类修复：此前
                         // Point("a", 2) 编译期通过、运行期才静默给错答案。
                         let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
                             st.instantiated_fields()
@@ -1875,7 +1875,7 @@ impl<'a> ExpressionInferrer<'a> {
                                     // 平路径未知名（类型参数/幻名）沿用旧口径：跳过结构比较。
                                     None if name.module().is_empty() => continue,
                                     // **已声明类型**（身份非空）但本单元没有定义体：
-                                    // 不跳过——按名义身份判等（D64）；跳过等于把同名
+                                    // 不跳过——按名义身份判等；跳过等于把同名
                                     // 跨模块类型判成可互传（静默混同）。
                                     None => {}
                                 }

@@ -5,7 +5,7 @@
 //!   verify_loose / verify_ssa 双模式语义）
 //! - docs/src/dev/architecture/04-ssa.md（批 a 准入硬前置：verify_loose 必须先在
 //!   现有非 SSA IR 上跑绿；D 方案与本校验器是前置关系）
-//! - docs/src/rfc/accepted/039-compiler-architecture.md D38（verify_loose 跑不绿
+//! - verify_loose（verify_loose 跑不绿
 //!   不开豁免——跑不绿说明 lower 存在隐式「同槽多次写」依赖，必须先修缺陷）
 //!
 //! 现实语义记录（实现以现实 IR 语义为准，与 07 文本的描述性差异如实登记）：
@@ -370,7 +370,7 @@ fn check_fn(
 }
 
 // =====================
-// 不变量 8：量词事实自洽（D62 / issue #533）
+// 不变量 8：量词事实自洽（量词读数 / issue #533）
 // =====================
 
 /// `LocalSlot::quantity` 是**声明绑定**事实的投影：只有参数区的具名槽能携带

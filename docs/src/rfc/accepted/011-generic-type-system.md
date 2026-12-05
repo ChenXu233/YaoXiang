@@ -538,7 +538,7 @@ combine: (T: Type, U: Type) -> ((a: T, b: U) -> (T, U)) = (a, b)
 # 编译器自动推断泛型参数
 numbers: List(Int) = List(Int)()
 #         ^^^^^^^^   ^^^^^^^^
-#         类型声明   构造调用：Int 填充 T，() 值构造
+#         类型声明构造调用：Int 填充 T，() 值构造
 
 # 函数调用推断
 numbers: List(Int) = List(Int)()

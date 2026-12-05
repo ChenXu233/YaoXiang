@@ -51,7 +51,7 @@ pub struct TypeChecker {
     /// 本模块函数的**调用点实参序列**形参名（函数名 → 声明序名字；非类型形参，
     /// q=0 保留）。
     ///
-    /// 用途（D62 / issue #533，6.9.2-B）：E1113 的槽位判据要按**调用点序列**把
+    /// 用途（量词读数 / issue #533，6.9.2-B）：E1113 的槽位判据要按**调用点序列**把
     /// 实参对到形参上，而 `MonoType` 侧已丢掉形参名——名字只在声明 AST 里
     /// （`Type::runtime_value_params` 是这条序列的唯一实现）。登记面与
     /// `declared_fn_type_params` 同一次 walk（Registry 的签名收集），故正文
@@ -97,7 +97,7 @@ pub struct TypeChecker {
     ///
     /// typecheck 的**唯一权威定义名映射**：与重载候选的 IR 名在同一次登记
     ///（`add_method_overload_with_params`）算出，随 `TypeCheckResult` 交给
-    /// IR 生成只读消费。键取声明语句的 PlanId（AST 结构身份，D20 同款）——
+    /// IR 生成只读消费。键取声明语句的 PlanId（AST 结构身份，PlanId 键控同款）——
     /// `DefId` 在 lowering 尾部 `assign_defs` 才分配，typecheck 侧不存在；
     /// 按定义遍历序二次推导（旧 `method_def_ordinals` 计数器）已删。
     method_def_ir_names: HashMap<PlanId, String>,
@@ -154,7 +154,7 @@ pub struct CallSiteSlots {
     pub const_params: Vec<String>,
 }
 
-/// 类型族 kind 不符统一走 E1002（D1）：两槽填**类型形态**而不是成品散文，
+/// 类型族 kind 不符统一走 E1002：两槽填**类型形态**而不是成品散文，
 /// 用户可见句子全部由 locales 渲染（发射点不硬编任一语言的文案）。
 fn record_family_kind_error(found: &str) -> DiagnosticBuilder {
     ErrorCodeDefinition::type_mismatch(
@@ -1066,7 +1066,7 @@ impl TypeChecker {
             }
         }
 
-        // B.3 §五 声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
+        // B.3 §五声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
         // 唯一校验点（判定面只判模型/槽；应用面判基名一致性）。
         self.validate_predicate_witness_paths(module.span);
 
@@ -1155,7 +1155,7 @@ impl TypeChecker {
                 super::proof::smt::backend::SolverConsumer::Termination,
                 |solver| {
                     // RFC-027a T4（即 #377-1）：生产在此注入求解器后端。
-                    // RFC-039 D58：注入的是进程级共享单例的借用（闭包内判定），
+                    // 求解器单例：注入的是进程级共享单例的借用（闭包内判定），
                     // 不再每模块新建实例——缓存计数因此跨消费点累计。
                     // `None`（Z3 初始化失败）时保持不注入：SMT 路径不执行、
                     // 判定为 Unjudged，由 W1081 计数上报（wasm 自 #435 起同带 Z3）。
@@ -1243,7 +1243,7 @@ impl TypeChecker {
         // 即便类型检查存在错误（如语法或类型错误），我们也要尽可能收集当前的语义 token，保证代码染色等功能
         self.collect_semantic_tokens(module);
 
-        // 语义事件排空（#433/D55）：绑定期采集的定义/引用/导入事件落 SemanticDB。
+        // 语义事件排空（#433/LSP 语义索引）：绑定期采集的定义/引用/导入事件落 SemanticDB。
         // 定义与引用经 VarInfo.definition_span 同源衔接（resolves_to → DefId），
         // dummy 定义（导入名/占位）不入列，对应引用的 resolves_to 落空 DefId，
         // 跳转按 precise-only 返回 None。同 (名字, span) 去重——同一绑定
@@ -1418,7 +1418,7 @@ impl TypeChecker {
         } else {
             HashMap::new()
         };
-        // 调用点结果类型（RFC-039 D20：调用点 `PlanId` 键控；ir_gen 按同一身份回查）。
+        // 调用点结果类型（PlanId 键控：调用点 `PlanId` 键控；ir_gen 按同一身份回查）。
         // 收敛在导出点做一次：记录点存原样推断结果（`dict.new()` 一类要等使用点才收敛）。
         let expr_result_types = match self.body_checker.as_ref() {
             Some(bc) => bc.finalize_expr_result_types(),
@@ -1503,7 +1503,7 @@ impl TypeChecker {
     /// 取所有权层输入：类型账本（#256）+ 调用点所有权解析表（#335 G3）。
     ///
     /// `body_checker` 缺失 ⇒ 空输入——所有权分析退化为「什么都不冲突」
-    /// （**静默不动作**，RFC-039 D59 C 类 / 02 §S5 (d)）。返回值第三项即该降级的
+    /// （**静默不动作**，语义修正分流 C 类 / 02 §S5 (d)）。返回值第三项即该降级的
     /// 留痕诊断，调用方经 warnings 通道发射（不阻断编译）。
     ///
     /// 抽成方法而非就地 `unwrap_or_default()`：生产路径上 `init_body_checker`
@@ -1946,7 +1946,7 @@ impl TypeChecker {
                 // === 函数 const 泛型判定（量词事实） ===
                 // 判定不在这里发生：唯一分类器 `ast::classify_compile_time_value_params`
                 // 由唯一解析源 `ast::resolve_param_quantities` 调用，结论写成
-                // `Param::quantity == Some(Zero)`（D62 / issue #533）。本面只注入两个问答。
+                // `Param::quantity == Some(Zero)`（量词读数 / issue #533）。本面只注入两个问答。
                 //
                 // 扫描面 = **整棵 `type_annotation`**（SPEC type-system §7.1：
                 // 「类型位置」指声明中的全部 `Type` 子树——形参标注、返回类型、
@@ -2799,7 +2799,7 @@ impl TypeChecker {
         }
 
         let poly = PolyType::mono(self.mono_from_annotation(&definition.clone()));
-        // 定义侧身份注入（RFC-039 D64）：本单元声明的类型名带 own_module 身份
+        // 定义侧身份注入（类型身份）：本单元声明的类型名带 own_module 身份
         // （多文件 = 单元键，单文件 = 空串/平路径，与 ImportFace::build 同开关）。
         // 名义头是**定义侧**的唯一身份来源：Struct/Enum 记录名、以及泛型模板
         // 的头部都在这里定格，引用侧（注解/构造器/变体/运算符）经导入面解析到
@@ -2997,7 +2997,7 @@ impl TypeChecker {
                 .map(|p| p.name.clone())
                 .collect();
 
-            // 量词事实的唯一解析源（D62 / issue #533）：构造器面的扫描面 = 定义体
+            // 量词事实的唯一解析源（量词读数 / issue #533）：构造器面的扫描面 = 定义体
             // （SPEC §7.1 的「类型位置」在构造器面就是类型体里的全部 `Type` 子树），
             // 与函数三面**同一分类器**；命名空间问答同样注入 `is_declared_type_name`
             // （各处同源）。本面不做谓词短路：类型体里的应用项（`Assert(N > 0)` /
@@ -3151,7 +3151,7 @@ impl TypeChecker {
             // 冲突（坑⑦，预置登记时代同一约定）。非泛型和类型无模板，跳过。
             if let Some(def) = self.env.generic_def_mut(name) {
                 def.poly.body = MonoType::Generic {
-                    // 身份与定义侧同一事实（D64）：模板头是**注解实例化**的来源，
+                    // 身份与定义侧同一事实：模板头是**注解实例化**的来源，
                     // 平路径头会让 `Result(T, E)` 注解与变体构造产物分属两种身份。
                     name: identity.clone().unwrap_or_else(|| {
                         Nominal::flat(AsRef::<str>::as_ref(&(name)))
@@ -3475,7 +3475,7 @@ impl TypeChecker {
         }
     }
 
-    /// B.3 §五 声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
+    /// B.3 §五声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
     ///
     /// 唯一校验点（判定面只判模型/槽，应用面判基名一致性）。D1 裁决：不新增码——
     /// 未知字段报 E1042，数据字段/非前提位置报 E1092。

@@ -54,7 +54,7 @@ pub struct ParserState<'a> {
     /// 还是「const 泛型应用」（实参位是类型引用）。parser 不持有类型环境，
     /// 只能靠本遍已解析的声明累积——**谓词须先声明后使用**。
     predicate_names: HashSet<String>,
-    /// 释放计划身份的单调计数器（RFC-039 D20）：本编译单元的
+    /// 释放计划身份的单调计数器（PlanId 键控）：本编译单元的
     /// 语句身份由此按解析序分配，见 [`Self::alloc_plan_id`]。
     next_plan_id: u32,
     /// 当前解析递归深度（issue #540）：每进入一层嵌套语句/表达式加一。
@@ -187,7 +187,7 @@ impl<'a> ParserState<'a> {
         }
     }
 
-    /// 分配下一个释放计划身份（RFC-039 D20）。
+    /// 分配下一个释放计划身份（PlanId 键控）。
     ///
     /// 解析期单调递增、编译单元内唯一。**唯一分配点**：语句身份必须随 AST
     /// 节点走（`Stmt::plan_id`），故由 [`Self::parse_statement`] 统一发放——
@@ -423,7 +423,7 @@ impl<'a> ParserState<'a> {
     ///
     /// 释放计划身份（`Stmt::plan_id`）在此**统一发放**——语句构造在
     /// `parse_*_stmt` 里完成、语法入不了编号，故身份的单一来源是这里：
-    /// 「每条经解析器产出的语句都有一个编译单元内唯一的身份」（RFC-039 D20）。
+    /// 「每条经解析器产出的语句都有一个编译单元内唯一的身份」（PlanId 键控）。
     pub fn parse_statement(&mut self) -> Option<crate::ast::Stmt> {
         // 解析递归深度闸的语句汇点（issue #540）：块体（control_flow.rs 与
         // functions.rs 两个 parse_block_body）与 pratt 前缀臂的块递归都经

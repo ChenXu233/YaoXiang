@@ -9,19 +9,19 @@
 把当前并行的多套类型表示收敛为一套，并消除由此派生的四类负担：
 
 - **13 个 parser 前向零构造的 `ast::Type` 变体**（`ast.rs:427-541` 的 26 变体中，见 2.2；"前向"口径 = 不扣反向桥与 AST→AST 重建点）
-- **一张手写的类型名同义词表**（`mono.rs:839-886`，见 2.3；WBS 6.1.2 已收敛为 15 名解析表）
+- **一张手写的类型名同义词表**（`mono.rs:839-886`，见 2.3；已收敛为 15 名解析表）
 - **parser 对 typecheck 层的真实反向依赖**（2 处，见 2.4）
-- **一个生产零构造的表达式变体** `Expr::FnDef`（**已删除：WBS 6.5.1，2026-10-30**——变体定义与全部消费臂删净，见 2.6）
+- **一个生产零构造的表达式变体** `Expr::FnDef`（**已删除：2026-10-30**——变体定义与全部消费臂删净，见 2.6）
 
 具体交付物是四样：26 变体逐个处置表（5.2）、`Type::Name` 的语义定种 `NameKind` 与同义词表消除（5.3）、`TypeEnvProbe` 注入式数据流（5.4）、类型表生成期门禁 T1/T2（5.7；原 T3 已按 2026-10-30 用户裁决删除）。
 
 ### 目录改名与本文路径
 
-RFC-039 决议 D1 决定执行目录改名（`typecheck/`→`sema/`、`middle/core/`→`middle/ir/`），**随 P5/P6 一并完成、不分阶段**。本文的 50 项改动清单与全部验收 grep **按改名前的现状路径书写**——它们是 P6 各批次在**改名批次之前**的施工基线；每批次收尾的目录改名是**纯搬移批次**（C1 zero-diff），单独 commit。基线在改名 commit 后失效属预期行为，以 git 历史为二分依据。
+RFC-039 的目录分层决定执行目录改名（`typecheck/`→`sema/`、`middle/core/`→`middle/ir/`），**随 P5/P6 一并完成、不分阶段**。本文的 50 项改动清单与全部验收 grep **按改名前的现状路径书写**——它们是 P6 各批次在**改名批次之前**的施工基线；每批次收尾的目录改名是**纯搬移批次**（C1 zero-diff），单独 commit。基线在改名 commit 后失效属预期行为，以 git 历史为二分依据。
 
 ### 不覆盖
 
-- **目录改名的施工方式**。`Type` 本阶段不搬离 `parser/ast.rs`；只在 `types/` 下新增 `lower.rs` 作为唯一转换点。目录改名（`typecheck/`→`sema/` 等）按 RFC-039 决议 D1 随 P5/P6 收尾执行，形态见 `01-routing.md` 的目标目录结构。
+- **目录改名的施工方式**。`Type` 本阶段不搬离 `parser/ast.rs`；只在 `types/` 下新增 `lower.rs` 作为唯一转换点。目录改名（`typecheck/`→`sema/` 等）按目录分层随 P5/P6 收尾执行，形态见 `01-routing.md` 的目标目录结构。
 - **四层模型与依赖方向规范**。见 [01-routing.md](01-routing.md)。
 - **等价性判据的分级与校验器实现**。C1-C6 的定义、三层判据（IR 校验器 / 规范化快照 / 语料差分）见 [07-equivalence-oracle.md](07-equivalence-oracle.md)。本文只引用其中 **C3（类型表示收敛）** 一条作为自己的验收判据。
 - **SSA 化**。见 [04-ssa.md](04-ssa.md)。本文是它的前置，理由见下。
@@ -52,7 +52,7 @@ RFC-039 是上位总纲：四层模型、判据分级、跨文档的阶段顺序
 
 ### 2.1 三套并行表示与有损桥接
 
-> **状态注记（2026-10-28，WBS 6.2 已落地）**：本节记的是 6.2 落地**前**的现状。WBS 6.2（6.2.1 / 6.2.2 / 6.2.3）已把四处类型载体改载 `MonoType`、删除有损桥 `From<MonoType> for IrType` 与 `ir::Type` 再导出别名；本节以下凡涉 `ir::Type` / 有损桥的陈述均属**改前**事实，标「（已于 6.2.2 删除）」处为已生效的处置。落地细节与实测数字见任务 6.2 的提交信息。
+> **状态注记（2026-10-28，已落地）**：本节记的是 6.2 落地**前**的现状。（6.2.1 / 6.2.2 / 6.2.3）已把四处类型载体改载 `MonoType`、删除有损桥 `From<MonoType> for IrType` 与 `ir::Type` 再导出别名；本节以下凡涉 `ir::Type` / 有损桥的陈述均属**改前**事实，标「（已于 6.2.2 删除）」处为已生效的处置。落地细节与实测数字见任务 6.2 的提交信息。
 
 类型表示的多重性是四个独立缺陷的共同上游：
 
@@ -105,7 +105,7 @@ MonoType::Struct(_) | MonoType::Enum(_) | MonoType::Ref { .. }
 
 同时 `IrType::String` / `IrType::Bytes` 指向的 `ast::Type::String`（`ast.rs:435`）与 `ast::Type::Bytes`（`ast.rs:436`）正是 2.2 要删的死变体——**有损桥接的两端都指向死代码**。
 
-**现状（6.2.2 起）**：该 impl 已**整个删除**，解码期不再把 `MonoType` 降级重建为 `ast::Type`——四处载体统一改载 `MonoType`：`BytecodeFunction.params`（`src/middle/core/bytecode.rs:814`）与 `return_type`（同文件 `:816`）、`BytecodeModule.type_table`（同文件 `:856`）、`Image.type_table`（`src/backends/interpreter/image.rs:44`）；解码改原样搬运（`bytecode.rs:2315`、`:2316`、`:2346`）。上面这段塌缩**不再发生**：那 8 个 `MonoType` 变体在签名与类型表里保留真实类型，`IrType::Void` 不再兼作「信息丢失」的替身。`ir::Type` 再导出别名（6.2.2 之前 `src/middle/core/ir.rs` 头部那行 `pub use ... ast::Type`）亦已降为私有导入——IR 层不再对外再导出语法层类型；IR 层此前有三处载体直接持 `ast::Type`（`Instruction::Cast.target_type` / `Instruction::TypeTest.ty` / `FunctionBody::TypeDecl.definition`）：前两处已于 **WBS 6.6.11** 随两个**零生产者**死变体一并删除（载荷本就被下游丢弃）；最后一处已于 **WBS 6.6.12** 换成 IR 原生收窄载体 [`TypeDeclBody`]（字段表 `Vec<TypeDeclField>` + 字节码类型表项 `self_type: MonoType`）——**IR 层不再持任何 `ast::Type`，`src/middle/core/ir.rs` 也不再 import 语法层 `ast`**。**同名的字节码侧 `BytecodeInstr::Cast` 是另一套**（载荷是类型表下标 `u16`，不是语法类型），保留不动。
+**现状（6.2.2 起）**：该 impl 已**整个删除**，解码期不再把 `MonoType` 降级重建为 `ast::Type`——四处载体统一改载 `MonoType`：`BytecodeFunction.params`（`src/middle/core/bytecode.rs:814`）与 `return_type`（同文件 `:816`）、`BytecodeModule.type_table`（同文件 `:856`）、`Image.type_table`（`src/backends/interpreter/image.rs:44`）；解码改原样搬运（`bytecode.rs:2315`、`:2316`、`:2346`）。上面这段塌缩**不再发生**：那 8 个 `MonoType` 变体在签名与类型表里保留真实类型，`IrType::Void` 不再兼作「信息丢失」的替身。`ir::Type` 再导出别名（6.2.2 之前 `src/middle/core/ir.rs` 头部那行 `pub use ... ast::Type`）亦已降为私有导入——IR 层不再对外再导出语法层类型；IR 层此前有三处载体直接持 `ast::Type`（`Instruction::Cast.target_type` / `Instruction::TypeTest.ty` / `FunctionBody::TypeDecl.definition`）：前两处已于 随两个**零生产者**死变体一并删除（载荷本就被下游丢弃）；最后一处已换成 IR 原生收窄载体 [`TypeDeclBody`]（字段表 `Vec<TypeDeclField>` + 字节码类型表项 `self_type: MonoType`）——**IR 层不再持任何 `ast::Type`，`src/middle/core/ir.rs` 也不再 import 语法层 `ast`**。**同名的字节码侧 `BytecodeInstr::Cast` 是另一套**（载荷是类型表下标 `u16`，不是语法类型），保留不动。
 
 ### 2.2 parser 前向零构造变体
 
@@ -127,7 +127,7 @@ MonoType::Struct(_) | MonoType::Enum(_) | MonoType::Ref { .. }
 | `Option(Box<Type>)` | `ast.rs:455` | 无（`mono.rs:770` 是 match 臂）；AST→AST 重建 2 点见 2.2.2 |
 | `Result(Box<Type>, Box<Type>)` | `ast.rs:456` | 无（`mono.rs:771` 是 match 臂）；AST→AST 重建 2 点见 2.2.2 |
 | `Sum(Vec<Type>)` | `ast.rs:472` | 无（`mono.rs:814` 是 match 臂）；AST→AST 重建 2 点见 2.2.2 |
-| `AssocType { .. }` | `ast.rs:463-471` | 无（`mono.rs:781-786`、`formatter/handlers/types.rs:84`、`semantic_tokens.rs:230` 均为 match 臂）；**AST→AST 生产重建点 2 处**：`function.rs:456`（`substitute_type_ast`）与 `function.rs:623`（`substitute_type_in_ast`），随 6.3 同批改写；**D8 不变** |
+| `AssocType { .. }` | `ast.rs:463-471` | 无（`mono.rs:781-786`、`formatter/handlers/types.rs:84`、`semantic_tokens.rs:230` 均为 match 臂）；**AST→AST 生产重建点 2 处**：`function.rs:456`（`substitute_type_ast`）与 `function.rs:623`（`substitute_type_in_ast`），随 6.3 同批改写；**处置不变** |
 
 > **定义列的行锚漂移登记（P6 6.0 实测，2026-10-27）**：本表与 5.2 表的「定义」列写于 2026-10-05；其后 `ast::Type` 枚举前新增了 17 行（`pub enum Type` 由 427 移到 444），故**全部 26 个变体的定义行统一 +17**（如 `Int` 由 432 → 449、`NamedParen` 由 533-540 → 550-557）。本轮只**登记**该漂移、不改表体；后续引用一律以 `ast::Type` 符号锚为准。
 
@@ -184,11 +184,11 @@ match mono {
 | `Sum` | `467`、`632` |
 | `AssocType` | `456`、`623` |
 
-**6.3 删这 5 个变体时必须同批改写这 10 点**，否则删变体后这些臂直接不编译。**已实施（WBS 6.3.2，2026-10-29）**：10 点全删，处置表见任务 6.3 的提交信息。
+**6.3 删这 5 个变体时必须同批改写这 10 点**，否则删变体后这些臂直接不编译。**已实施（2026-10-29）**：10 点全删，处置表见任务 6.3 的提交信息。
 
 ### 2.3 手写同义词表
 
-`MonoType::from_builtin_name`（`src/frontend/core/types/mono.rs`；本节成文时实测 841-867 / **13 臂**，WBS 6.1.2 后为 **839-886 / 15 臂 / 16 个写法**）用一张字符串表把类型名映射到 `MonoType`：
+`MonoType::from_builtin_name`（`src/frontend/core/types/mono.rs`；本节成文时实测 841-867 / **13 臂**，为 **839-886 / 15 臂 / 16 个写法**）用一张字符串表把类型名映射到 `MonoType`：
 
 ```
 "Int" | "int" | "Int64" | "int64" | "i64"  => Some(MonoType::Int(64)),   // :843
@@ -204,15 +204,15 @@ match mono {
 
 | # | 位置（**2026-10-27 实测**；本节文稿写于 2026-10-05，原行号已漂） | 形态 |
 | --- | --- | --- |
-| 1 | `MonoType::from_builtin_name`（`src/frontend/core/types/mono.rs`，实测 839-886 / **15 臂 / 16 个写法**；WBS 6.1.2 后） | 字符串 match，名字 → `MonoType` |
+| 1 | `MonoType::from_builtin_name`（`src/frontend/core/types/mono.rs`，实测 839-886 / **15 臂 / 16 个写法**） | 字符串 match，名字 → `MonoType` |
 | 2 | `src/middle/core/bytecode.rs:2371-2376` | 字符串 match，抄了 `"String"` / `"Bytes"` / `"Tuple"` 三个 |
 | 3 | `CONST_PARAM_TYPES`（`src/frontend/core/parser/ast.rs`，实测 855-858） | 15 个 const 泛型参数名（`"Int"` / `"Bool"` / `"Float"` / `"I8"`…`"F64"` / `"Char"` / `"String"`）的 `&[&str]` 常量 |
-| 4 | `src/lsp/world.rs:182` | LSP 侧的内置类型名清单（14 个 = 15 名去掉 `()`；WBS 6.1.2） |
+| 4 | `src/lsp/world.rs:182` | LSP 侧的内置类型名清单（14 个 = 15 名去掉 `()`） |
 | 5 | `ConstKind::from_ast_type_name`（`src/frontend/core/types/const_data.rs`，实测 407） | 字符串 match，名字 → `ConstKind`。**覆盖与第 1 项不一致**：不收小写与 `i64` / `i32` 系别名（2026-10-06 P0 门禁登记） |
-| 6 | `eval_builtin` 的基础类型大小表（`src/frontend/core/types/eval/const_eval.rs`，实测 497-512） | 字符串 match，名字 → 字节大小。曾含 `"Uint"` 臂（第 1 项根本没有 `Uint` 映射）——WBS 6.1.2 已删除该臂，`sizeof(Uint)` 改为报 Unknown type。**死臂，表漂移的活证据** |
+| 6 | `eval_builtin` 的基础类型大小表（`src/frontend/core/types/eval/const_eval.rs`，实测 497-512） | 字符串 match，名字 → 字节大小。曾含 `"Uint"` 臂（第 1 项根本没有 `Uint` 映射）——已删除该臂，`sizeof(Uint)` 改为报 Unknown type。**死臂，表漂移的活证据** |
 | 7 | `to_type_id`（`src/middle/passes/codegen/bytecode.rs`，实测 735-775；`"Set" => 25` 在 762） | 字符串 match，内置名 → 序列化类型 ID。`"Set" => 25` 与 typecheck 侧"Set 除名"（`inference/expressions.rs:2917-2918`，#300 决策 4）矛盾 |
 
-> **行锚漂移登记（P6 6.0 实测，2026-10-27）**：本节七处副本的**行号全部已漂**（第 1 项漂 +223、其余各漂 2–9 行不等），但**条目数与内容未变**（第 1 项成文时 13 臂、第 3 项 15 条、第 4 项成文时 15 条；WBS 6.1.2 后第 1 项 15 臂 / 16 写法、第 4 项 14 条）。后续引用一律以**符号锚 + 入库路径**为准；本表行号仅供定位。第 1 项的臂数与第 5 / 6 / 7 项的漂移活证据（`Uint` 死臂、`Set` 与 typecheck 侧矛盾）**均仍在**，本节未改代码。
+> **行锚漂移登记（P6 6.0 实测，2026-10-27）**：本节七处副本的**行号全部已漂**（第 1 项漂 +223、其余各漂 2–9 行不等），但**条目数与内容未变**（第 1 项成文时 13 臂、第 3 项 15 条、第 4 项成文时 15 条；第 1 项 15 臂 / 16 写法、第 4 项 14 条）。后续引用一律以**符号锚 + 入库路径**为准；本表行号仅供定位。第 1 项的臂数与第 5 / 6 / 7 项的漂移活证据（`Uint` 死臂、`Set` 与 typecheck 侧矛盾）**均仍在**，本节未改代码。
 
 第 3 项 `CONST_PARAM_TYPES` 被 `extract_generic_param_names`（`src/frontend/core/parser/ast.rs`，实测 932）用来判定 const 泛型参数——它枚举的是"可作 const 参数的类型名"，与 `from_builtin_name` 的全集是**部分重叠但不同一**的关系，且无任何机制保证两者同步。第 4 项是 LSP 语法高亮/悬停的第四份副本，同样无校验（T2 的比对范围纳入它）。
 
@@ -291,7 +291,7 @@ pub fn name_used_as_type_in(   // ast.rs:847
 
 本阶段不合并这两套枚举（其归属见 [05-frontend-paradigm.md](05-frontend-paradigm.md) 的"改运算符改动面"），但 T1 门禁的扫描对象应包含 `ast::BinOp` / `ast::UnOp`，使"新增零构造运算符"同样可见。
 
-### 2.6 `Expr::FnDef`：生产零构造的表达式变体（已删除：WBS 6.5.1，2026-10-30）
+### 2.6 `Expr::FnDef`：生产零构造的表达式变体（已删除：2026-10-30）
 
 **本节记录的是已落地的事实**：`Expr::FnDef` 曾是 `ast::Expr` 的一个变体。**生产零构造**属实——全仓仅两处构造（`src/frontend/core/parser/tests/ast.rs` 与 `src/frontend/core/typecheck/tests/checker.rs`），均为测试。
 
@@ -303,7 +303,7 @@ pub fn name_used_as_type_in(   // ast.rs:847
 
 ### 2.7 语法节点替类型层保存语义
 
-**其一，`StmtKind::Assign` 曾携带 typechecker 专用字段（已修复：WBS 6.5.2 + 6.8.1，2026-10-30）。** 6.5.2 之前 `Assign` 变体含 `signature_params: Vec<Param>`（原 `ast.rs:244-245`），注释直言「签名第一组参数原样（含参数名），供 typechecker classify_generic_params 使用」——语句 AST 为类型检查器保留了一个专用槽位。
+**其一，`StmtKind::Assign` 曾携带 typechecker 专用字段（已修复：2026-10-30）。** 6.5.2 之前 `Assign` 变体含 `signature_params: Vec<Param>`（原 `ast.rs:244-245`），注释直言「签名第一组参数原样（含参数名），供 typechecker classify_generic_params 使用」——语句 AST 为类型检查器保留了一个专用槽位。
 
 现行表示：形参名与类型**同栖**在类型标注的 `Type::Fn.params`（`Vec<Param>`），唯一取用入口是 `Type::fn_params_flat`（`ast.rs:985`）。`Assign` 不再另存形参表；`TypeDefinition` 改为携带声明签名 `type_annotation: Option<Type>`（与 `Assign` 同一载体）。
 
@@ -349,11 +349,11 @@ ir::Type 别名删除, BytecodeFunction.params / type_table 改用 MonoType
 
 **`From` 桥存在的唯一理由是"两侧字段类型不同"**。把 `bytecode.rs:812`、`bytecode.rs:814`、`bytecode.rs:854`、`image.rs:44` 统一改为 `MonoType`，`From<MonoType> for IrType` 就失去存在理由，可整体删除（连带消除 2.2 记录的反向重建）。
 
-**明确不做的事**：不把 `Type` 从 `parser/ast.rs` 搬到 `sema/types/`。本阶段只在 `types/` 下新增 `lower.rs` 作为唯一转换点，`Type` 的定义位置不动；目录改名按 D1 在 P6 收尾作为独立搬移批次执行——届时 `Type` 的家是顶层 `ast/type_.rs`（AST 顶层域），`sema/types/` 是 `MonoType` 工作表示的家。
+**明确不做的事**：不把 `Type` 从 `parser/ast.rs` 搬到 `sema/types/`。本阶段只在 `types/` 下新增 `lower.rs` 作为唯一转换点，`Type` 的定义位置不动；目录改名按目录分层在 P6 收尾作为独立搬移批次执行——届时 `Type` 的家是顶层 `ast/type_.rs`（AST 顶层域），`sema/types/` 是 `MonoType` 工作表示的家。
 
 ### 5.2 26 变体逐个处置表
 
-> **已落地（WBS 6.3，2026-10-29）**：本表的 13 个「删除」项**已全部实施**——`ast::Type` 由 26 变体收敛为 13 变体（删 13、迁 1、留 12）；两座类型桥（反向桥 B `mono_to_ast_type` 与两份 AST→AST 替换）**同批**改写。实测数字、10 点处置表与判据见任务 6.3 的提交信息。
+> **已落地（2026-10-29）**：本表的 13 个「删除」项**已全部实施**——`ast::Type` 由 26 变体收敛为 13 变体（删 13、迁 1、留 12）；两座类型桥（反向桥 B `mono_to_ast_type` 与两份 AST→AST 替换）**同批**改写。实测数字、10 点处置表与判据见任务 6.3 的提交信息。
 
 > 处置分类：**删除**（parser 前向零构造）、**保留**（前向有构造点）、**迁移**（语义归位到别的节点）。
 
@@ -374,11 +374,11 @@ ir::Type 别名删除, BytecodeFunction.params / type_table 改用 MonoType
 | 11 | `Union(Vec<(String, Option<Type>)>)` | `ast.rs:448` | **删除** | parser 前向零构造（`mono.rs:743-746` 为 match 臂）；AST→AST 重建 2 点（`function.rs:377`/`606`）随 6.3.2 同批改写 |
 | 12 | `Enum(Vec<String>)` | `ast.rs:449` | **删除** | parser 前向零构造（`mono.rs:747` 为 match 臂）；三类合计为 0（唯一全局零构造变体）。枚举走 `Struct` + `TypeBodyItem`，与 `mono.rs:2378` 的 `MonoType::Enum(_) => IrType::Void` 无关 |
 | 13 | `Tuple(Vec<Type>)` | `ast.rs:450` | **保留** | `bytecode.rs:2374` 消费 |
-| 14 | `Fn { params, return_type }` | `ast.rs:463-466` | **保留** | `src/frontend/core/types/mono.rs:960`（`From<ast::Type> for MonoType`）与 `src/formatter/handlers/types.rs:36`（类型位渲染）消费（原写的 `bytecode.rs:2366` 指的是 `IrType::Fn`，已随 6.2 的 `ir::Type` 别名与有损桥删除而消失）；**字段重塑 `params: Vec<Type>` → `Vec<Param>`（名字与类型同栖）随 6.8.1（D54）**——`Assign.signature_params` 的名字由此承接（见 6.5.2）。**已完成（WBS 6.8.1，2026-10-30）**：`Param` 增加 `anonymous`/`from_type`/`is_named`；无名形参（纯类型位）以空名字合成，本表「净效果」不变；`Param` 的 `Debug` 手写（无名形参按所载类型打印 ⇒ IR 快照零漂移，见 5.6） |
+| 14 | `Fn { params, return_type }` | `ast.rs:463-466` | **保留** | `src/frontend/core/types/mono.rs:960`（`From<ast::Type> for MonoType`）与 `src/formatter/handlers/types.rs:36`（类型位渲染）消费（原写的 `bytecode.rs:2366` 指的是 `IrType::Fn`，已随 6.2 的 `ir::Type` 别名与有损桥删除而消失）；**字段重塑 `params: Vec<Type>` → `Vec<Param>`（名字与类型同栖）随 6.8.1（声明驱动对照）**——`Assign.signature_params` 的名字由此承接（见 6.5.2）。**已完成（2026-10-30）**：`Param` 增加 `anonymous`/`from_type`/`is_named`；无名形参（纯类型位）以空名字合成，本表「净效果」不变；`Param` 的 `Debug` 手写（无名形参按所载类型打印 ⇒ IR 快照零漂移，见 5.6） |
 | 15 | `Option(Box<Type>)` | `ast.rs:455` | **删除** | parser 前向零构造（`mono.rs:770` 为 match 臂）；AST→AST 重建 2 点（`function.rs:427`/`600`）随 6.3.2 同批改写。`types.rs:392-396` 已说明走 `Generic` 路径 |
 | 16 | `Result(Box<Type>, Box<Type>)` | `ast.rs:456` | **删除** | parser 前向零构造（`mono.rs:771` 为 match 臂）；AST→AST 重建 2 点（`function.rs:431`/`602`）随 6.3.2 同批改写 |
 | 17 | `Generic { name, name_span, args }` | `ast.rs:457-461` | **保留** | `Result` / `Option` / `String` / `Bytes` 的实际表示都走它（`types.rs:397-399`） |
-| 18 | `AssocType { host_type, assoc_name, assoc_name_span, assoc_args }` | `ast.rs:463-471` | **删除** | parser 前向零构造（语法层没有产出它的 `::` 路径）；**AST→AST 生产重建点 2 处**：`function.rs:456`（`substitute_type_ast`）与 `function.rs:623`（`substitute_type_in_ast`），随 6.3 同批改写（6.3.2 登记）。**D8 不变**：口径按前向，未来若启用关联类型语法，由届时的新提案重新定义 |
+| 18 | `AssocType { host_type, assoc_name, assoc_name_span, assoc_args }` | `ast.rs:463-471` | **删除** | parser 前向零构造（语法层没有产出它的 `::` 路径）；**AST→AST 生产重建点 2 处**：`function.rs:456`（`substitute_type_ast`）与 `function.rs:623`（`substitute_type_in_ast`），随 6.3 同批改写（6.3.2 登记）。**处置不变**：口径按前向，未来若启用关联类型语法，由届时的新提案重新定义 |
 | 19 | `Sum(Vec<Type>)` | `ast.rs:472` | **删除** | parser 前向零构造（`mono.rs:814` 为 match 臂）；AST→AST 重建 2 点（`function.rs:467`/`632`）随 6.3.2 同批改写 |
 | 20 | `Literal { name, name_span, base_type }` | `ast.rs:476-482` | **保留** | 有生产构造点 `types.rs:571`；RFC-027 const generics |
 | 21 | `Ptr(Box<Type>)` | `ast.rs:485` | **保留** | unsafe 块内的裸指针类型 |
@@ -386,13 +386,13 @@ ir::Type 别名删除, BytecodeFunction.params / type_table 改用 MonoType
 | 23 | `MetaType { name_span, args }` | `ast.rs:497-504` | **保留** | 有生产构造点 `types.rs:100`、`declarations.rs:573`；RFC-010 |
 | 24 | `ConstExpr(Box<Expr>)` | `ast.rs:506` | **保留（并标记为仅编译期）** | 有生产构造点 `types.rs:160`。是 `Type` 中唯一嵌入 `Expr` 的变体，IR 层禁止携带（见 6.1） |
 | 25 | `Paren(Box<Type>)` | `ast.rs:518` | **保留** | RFC-004 柯里化的层终止符，`split_curry` 依赖其存在性 |
-| 26 | `NamedParen { param, param_span, inner }` | `ast.rs:533-540` | **迁移** | 语义（binder 名）归位到类型检查器，AST 只保留语法。详见 5.6。**已完成（WBS 6.5.2，2026-10-30）**：节点保留；`checker/refinement.rs` 显式提取 `param` 为 binder；`ast.rs` 注释改为「参数名归 `Type::Fn.params`，本节点只承载返回位 binder」 |
+| 26 | `NamedParen { param, param_span, inner }` | `ast.rs:533-540` | **迁移** | 语义（binder 名）归位到类型检查器，AST 只保留语法。详见 5.6。**已完成（2026-10-30）**：节点保留；`checker/refinement.rs` 显式提取 `param` 为 binder；`ast.rs` 注释改为「参数名归 `Type::Fn.params`，本节点只承载返回位 binder」 |
 
 **净效果：26 → 13 变体**（删 13、迁 1、留 12）。
 
 > **删变体前必须先处置反向桥与 AST→AST 重建**：2.2 记录的 `function.rs:507-529`（`mono_to_ast_type`）会重建本表第 2-8 项中的 7 个；此外 2.2.2 记录的 AST→AST 重建在 13 名单内有 5 变体 / 10 点（Union/Option/Result/Sum/AssocType 各 2）。两类重建点都必须与 6.3.1 同批处理，否则要么静默改行为（见 6.3 #47），要么直接不编译。
 
-> **`AssocType` 的处理方式**：**D8 不变**，按 D8 直接删除（5.2 表第 18 项）。判定**口径按 parser 前向**：前向零构造成立（语法层没有产出 `::` 关联类型的路径），因此不需要改 D8、也不进白名单。**AST→AST 生产重建点 2 处**（`function.rs:456` 的 `substitute_type_ast`、`function.rs:623` 的 `substitute_type_in_ast`）已在 6.3.2 登记，随 6.3 同批改写。T1 门禁（5.7）的三类分列已复现该结论（6.0.1 提交实测 26/26 逐变体一致）。
+> **`AssocType` 的处理方式**：**处置不变**，按该处置直接删除（5.2 表第 18 项）。判定**口径按 parser 前向**：前向零构造成立（语法层没有产出 `::` 关联类型的路径），因此不需要改处置、也不进白名单。**AST→AST 生产重建点 2 处**（`function.rs:456` 的 `substitute_type_ast`、`function.rs:623` 的 `substitute_type_in_ast`）已在 6.3.2 登记，随 6.3 同批改写。T1 门禁（5.7）的三类分列已复现该结论（6.0.1 提交实测 26/26 逐变体一致）。
 
 ### 5.3 `NameKind` 与同义词表消除
 
@@ -419,7 +419,7 @@ enum NameKind {
 
 **关键设计点：`NameKind` 的判定需要的正是 parser 现在拿不到的信息**（类型环境、已声明的运算符接口表、已声明的谓词表）。因此本字段**不能在 parser 内独立定出**——它必须由注入的环境定出。这直接连到 5.4。
 
-**同义词表的处置（WBS 6.1.2 已落地，2026-10-27 用户定稿）**：
+**同义词表的处置（已落地，2026-10-27 用户定稿）**：
 
 `MonoType::from_builtin_name`（`src/frontend/core/types/mono.rs:1121-1143`）**保留，语义降级**。改造前它是"弥合 AST 层两种等价表示"的消歧器；`Type::Int(64)` 删除后 "Int" 只有一条表示路径，它退化为**唯一的名字→类型解析表**。
 
@@ -500,7 +500,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 
 **这消除了 RFC-039 路由表 C 的全部 3 条**——其中 2 条按 2.4 的口径本来就只涉及 parser 内部函数，真正的跨层引用是 `declarations.rs:509` 与 `ast.rs:930` 两处，均由本节覆盖。
 
-### 5.5 `Expr::FnDef` 合并（已完成：WBS 6.5.1，2026-10-30）
+### 5.5 `Expr::FnDef` 合并（已完成：2026-10-30）
 
 **主张：删除 `Expr::FnDef`，函数定义统一走 `Expr::Lambda` + `StmtKind::Assign`。** 这条路径本就是**已在运行的路径**（`pratt/nud.rs` 构造 `Expr::Lambda` + `parser/statements/declarations.rs` 构造 `StmtKind::Assign`，见 2.6），`FnDef` 分支是永不执行的并行实现。
 
@@ -520,7 +520,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 
 **逐处处置表、测试迁移与实测数字**：见任务 6.5 的提交信息。
 
-### 5.6 `signature_params` 与 `NamedParen` 的处置（已实施：WBS 6.5.2 + 6.8.1，2026-10-30）
+### 5.6 `signature_params` 与 `NamedParen` 的处置（已实施：2026-10-30）
 
 **`StmtKind::Assign` / `StmtKind::TypeDefinition` 的 `signature_params: Vec<Param>` → 删除。**
 
@@ -544,7 +544,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 2. binder 的解释权移交**类型检查层**：类型检查器在消费 `NamedParen` 时**显式**提取 `param` 为 binder（落点 `src/frontend/core/typecheck/checker/refinement.rs:421`）。这是"读语法节点的字段"，与 `ConstExpr` 内嵌 `Expr` 同性质——语法节点提供事实，语义层做解释。
 3. 注释从"类型检查器只能猜"改写为"参数位的形参名归 `Type::Fn.params`，本节点只承载**返回位** binder"。
 
-> **路径订正**：本节初稿写的 `sema/` 是 RFC-039 D1 目录改名的**目标**目录名；本仓现状的语义层目录是 `src/frontend/core/typecheck/`（改名属 6.7 批次，尚未执行）。本文正文的代码路径一律按改名前的现状书写（见「目录改名与本文路径」）。
+> **路径订正**：本节初稿写的 `sema/` 是目录改名的**目标**目录名；本仓现状的语义层目录是 `src/frontend/core/typecheck/`（改名属 6.7 批次，尚未执行）。本文正文的代码路径一律按改名前的现状书写（见「目录改名与本文路径」）。
 
 **为什么这是"迁移"而不是"删除"**：语法树必须能无损表示源码。`r` 在源码里确实存在，AST 不能假装它不存在。问题不在节点存在，而在**语义解释的责任没被明确定义**。
 
@@ -559,7 +559,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 | # | 检查 | 输入 | 失败条件 | 治法 |
 | --- | --- | --- | --- | --- |
 | **T1 构造点分列** | 扫描 `src/frontend/core/parser/ast.rs` 的 `pub enum Type` 变体清单；在 `src/` 下按**三类分列**统计每个变体的构造点（① parser 前向 ② AST→AST 重建 ③ 反向桥重建；排除 `tests/` 与 `*/tests/*`）。重建位置（②③）由 `scan.rs` 的 `REBUILD_FUNCTIONS` 表驱动并与源码逐条对账 | 变体清单 + 三类命中表 + 勘察基线 | ① 某变体**前向零构造**且未登记；② 已登记变体出现前向构造点；③ 登记的通配臂兜底豁免点**未命中**；④ 存在**未登记的通配臂兜底点**（兜底豁免逐条登记，不得泛化到所有通配臂）；⑤ **勘察基线（T1.6）漂移**：某变体的 合计/前向/AST→AST/反向桥 与 `SCOUT_BASELINE` 不等（裁决 2A）；⑥ **重建位置登记表与源码不一致**：登记的重建函数在源码里找不到同名 `fn`（改名/删除未同步）；⑦ **口径与基线不同代**：现行 `REBUILD_FUNCTIONS` 与冻结口径快照 `SCOUT_BASELINE_CALIBER`（口径 revision）不等（6.6.3） | 删变体；或登记理由 / 删除失效登记（见 5.2 与 `REGISTERED_ZERO_FORWARD`）；基线漂移以可复现证据刷新 `SCOUT_BASELINE`（含构造点 file:line）；改口径须同批刷新口径快照与基线数字；登记表随源码同步 |
-| **T2 同义词表与全仓名字清单一致** | `types/mono.rs` 的 `from_builtin_name` match 表 + `sema/probe.rs` 的 `CONST_PARAM_TYPES`（WBS 6.6.9 从 `parser/ast.rs` 移回 L3）+ `src/lsp/world.rs:182` 的 LSP 内置类型名清单 | 三张表 | 某个类型名在一张表中存在而另一张不认（按各自语义的映射规则比对）；**WBS 6.1.2 起另有 T2.5「已删除拼写哨兵」：22 个已删拼写任一被加回即报红** | `type-tables --fix` 双向补齐 |
+| **T2 同义词表与全仓名字清单一致** | `types/mono.rs` 的 `from_builtin_name` match 表 + `sema/probe.rs` 的 `CONST_PARAM_TYPES`（从 `parser/ast.rs` 移回 L3）+ `src/lsp/world.rs:182` 的 LSP 内置类型名清单 | 三张表 | 某个类型名在一张表中存在而另一张不认（按各自语义的映射规则比对）；**另有 T2.5「已删除拼写哨兵」：22 个已删拼写任一被加回即报红** | `type-tables --fix` 双向补齐 |
 | ~~**T3 内置类型名与 RFC-011 文档一致**~~ | 原定：`from_builtin_name` 的规范名集合 + `docs/src/rfc/accepted/011-generic-type-system.md` 的类型表 | — | **已按 2026-10-30 用户裁决删除（比对对象不存在）**：RFC-011 是泛型系统设计，正文没有以「内置类型名」为列的表格 | —（不适用；删除理由与覆盖面见下表后的说明） |
 | **T4 `Type → MonoType` 穷尽性** | `Type` 变体清单 vs `types/lower.rs` 的 match 臂 | 两张表 | 有变体无对应臂，或有臂无对应变体 | 补臂 / 删臂 |
 
@@ -572,7 +572,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 > **内置类型名的载体只有代码侧三份清单，已全部由 T2 逐名对账**：① `from_builtin_name`
 > （`src/frontend/core/types/mono.rs`；接受面 = 15 个规范名，无别名——`DateTime` 临时兼容别名已随 S11.1（issue #513）迁出，`--report` T2.1 实测「14 臂 / 15 个写法」，每臂首写法为规范名，
 > 6.1.2 删掉的 22 个实现内拼写与迁出的 `DateTime` 由 T2.5 哨兵守着，共 23 条）；② `CONST_PARAM_TYPES`
-> （`src/frontend/core/sema/probe.rs:57`——WBS 6.6.9 移至 L3；**① 的子集**语义，检查号 C1）；③ LSP 内置类型名清单
+> （`src/frontend/core/sema/probe.rs:57`——移至 L3；**① 的子集**语义，检查号 C1）；③ LSP 内置类型名清单
 > （`src/lsp/world.rs`；**① 规范名的超集**语义，检查号 C2 / C3）。文档侧不设同类清单：
 > 新增内置名的权威落点是 ①，T2 会把 ②③ 的缺口报成**未登记漂移**。
 
@@ -599,6 +599,21 @@ declarations.rs:498-511 与 ast.rs:930 改为
 
 **门禁覆盖面（已落地，6.6.2，2026-10-30 用户裁决 2A）**：`build.rs` 调 `type_tables::build_gate(root)`，位置紧邻 `code-tables` 的校验块之后，沿用 `panic!` 拒绝编译的形态——`Ok(摘要)` 打一行 `cargo:warning`，`Err(明细)` 即 `panic!("类型表门禁 T1 失败（构建已拒绝）：…")`。**六类违规走同一条失败路径**：零构造变体未登记 / 登记但已出现前向构造点 / 登记豁免点未命中 / 未登记的通配臂兜底点 / **口径与基线不同代** / **勘察基线（T1.6）漂移**；报错逐条带变体名与构造点、兜底点或变体定义行的 `file:line`（漂移条目在 6.6.3 起也带构造点位置）。扫描本身完不成（有文件解析失败）同样算失败，**不得降级为「通过」**。
 
+### 5.8 类型身份
+
+名义类型的身份是**规范路径**，不是裸名。身份只有一种编码：类型层的 `Nominal`（包装 `TypePath`），绑定层的 `DefPath` 加本次编译句柄 `DefId`；`DefPath::project` 是唯一限定名投影，投影只出不进（不得按点切分或截断身份串反解）。
+
+载体（`src/frontend/core/types/mono.rs` 与 `identity.rs`）：
+
+- `StructType.identity`、`EnumType.name`、`MonoType::Generic.name`、`MonoType::TypeRef` 携带 `Nominal`；
+- `StructBody.interfaces` 存接口身份；
+- `module=""` 的平路径表示内建、类型参数或合成名；
+- 凡经 `TypeDefinition` 声明的类型必须携带模块，std 不例外；从未声明的名字（幻名）不构成身份。
+
+相等 = 身份 + 类型实参。`StructType` 的字段表由 `apply_params` 从共享 `StructBody` 现算，不内联在类型值里；匿名结构按结构比较。诊断默认显示裸名；同一条诊断出现同名不同身份时，相关类型改用限定名。
+
+方法身份同源：方法表键是 `DefPath`，typecheck 经 `sema::import_face` 单点解析，IR 只读决议投影。用户可见语义见[语言规范 §2.3](../../reference/language-spec/type-system.md)。
+
 ## 详细设计
 
 ### 6.1 类型系统影响
@@ -608,8 +623,8 @@ declarations.rs:498-511 与 ast.rs:930 改为
 | 类型推断（`inference/`） | **无影响**。inference 全程消费 `MonoType`，不接触 `ast::Type` 变体 |
 | 求解器（`types/solver.rs`） | **无影响**。`pub fn unify`（`solver.rs:411`）、`types/substitute.rs:112` 的 `substitute`、`types/mono.rs:649` 的 `substitute` 均在 `MonoType` 上操作 |
 | 常量求值（`types/eval/`） | **无影响**。`eval/const_eval.rs`（1128 行）、`eval/dependent_types.rs`（`check_structural_termination` 在 `478`）、`eval/reducer.rs:572` 的 `unify` 都在 `MonoType` 上 |
-| 单态化（`middle/passes/mono/`） | **已改（WBS 6.3，2026-10-29）**。`mono/function.rs:358`、`362`、`451`、`456`、`554`、`558`、`618`、`623` 8 处 match `AstType::NamedStruct` / `AstType::AssocType`——`AssocType` 的处置定为删除，这 8 处已同步。**`function.rs:507-529` 的 `mono_to_ast_type` 亦已改**（见 6.3 的 #47，改用 `canonical_name` + 结构回写） |
-| IR 构造（`middle/core/ir_gen.rs`） | **已完成（WBS 6.5.2，2026-10-30）**。`named_struct` 的 match 已随 6.3 收敛；原先直接读 `signature_params` 的 `let params: Vec<MonoType>` 改为经 `Type::fn_params_flat` 拍平（5.6 的核实结论：未过滤列表，与旧字段同源） |
+| 单态化（`middle/passes/mono/`） | **已改（2026-10-29）**。`mono/function.rs:358`、`362`、`451`、`456`、`554`、`558`、`618`、`623` 8 处 match `AstType::NamedStruct` / `AstType::AssocType`——`AssocType` 的处置定为删除，这 8 处已同步。**`function.rs:507-529` 的 `mono_to_ast_type` 亦已改**（见 6.3 的 #47，改用 `canonical_name` + 结构回写） |
+| IR 构造（`middle/core/ir_gen.rs`） | **已完成（2026-10-30）**。`named_struct` 的 match 已随 6.3 收敛；原先直接读 `signature_params` 的 `let params: Vec<MonoType>` 改为经 `Type::fn_params_flat` 拍平（5.6 的核实结论：未过滤列表，与旧字段同源） |
 | 字节码序列化（`middle/passes/codegen/bytecode.rs`） | **需改**。`codegen/bytecode.rs:492-495` 的 `type_id_to_monotype`、`351-352` 的编码循环、`632` 的组装 |
 | 解释器（`backends/interpreter/`） | **需改**。`image.rs:44` 的 `type_table: Vec<ir::Type>` 改 `Vec<MonoType>`；`repl/eval.rs:369-370` 按 `type_table` 下标格式化类型名，元素类型变化会影响 `{:?}` 的输出格式 |
 | RFC-027 编译期类型 | **需改**。`Type::ConstExpr` 保留但标记为**仅编译期**，`Type → MonoType`（`types/lower.rs`）后即消失，IR 层永不可见 |
@@ -620,7 +635,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 
 **本文不改变任何运行时行为。** 依据：
 
-1. 删除的 13 个变体在 **parser 前向**方向无构造点（`Void` 的 1 个前向点是错误兜底——**WBS 6.3 已把该兜底改为 `Type::Name{"()"}` 并清掉门禁豁免登记**，故现无前向构造点）→ parser 不产出它们（反向桥与 AST→AST 重建的处置见 6.3 的 #28 / #47 与 6.3.2 的 10 点，均已实施）。
+1. 删除的 13 个变体在 **parser 前向**方向无构造点（`Void` 的 1 个前向点是错误兜底——**已把该兜底改为 `Type::Name{"()"}` 并清掉门禁豁免登记**，故现无前向构造点）→ parser 不产出它们（反向桥与 AST→AST 重建的处置见 6.3 的 #28 / #47 与 6.3.2 的 10 点，均已实施）。
 2. `ir::Type` 是 `ast::Type` 的别名 → 把它改回 `MonoType` 不改变类型集合，只改变**载体**。
 3. `From<MonoType> for IrType` 的**损失**（8 变体 → `Void`）在改动后不再发生——这**可能**改变某些程序的行为（原本丢失的类型现在保留了）。**这是唯一的行为变化方向，且是修复而非回归**，但必须由 07 第三层语料差分确认无回归。
 
@@ -638,36 +653,36 @@ declarations.rs:498-511 与 ast.rs:930 改为
 
 | # | 文件 | 行号 | 改动 | 类别 |
 | --- | --- | --- | --- | --- |
-| 1 | `src/frontend/core/parser/ast.rs` | `435-438`、`448-449`、`455-456`、`472` | 删除 `String`/`Bytes`/`Bool`/`Void`/`Union`/`Enum`/`Option`/`Result`/`Sum`/`Int`/`Float` 变体（**已完成：WBS 6.3.1，2026-10-29**——13 个变体全删，`ast::Type` 收敛为 13 变体） | 纯删除 |
+| 1 | `src/frontend/core/parser/ast.rs` | `435-438`、`448-449`、`455-456`、`472` | 删除 `String`/`Bytes`/`Bool`/`Void`/`Union`/`Enum`/`Option`/`Result`/`Sum`/`Int`/`Float` 变体（**已完成：2026-10-29**——13 个变体全删，`ast::Type` 收敛为 13 变体） | 纯删除 |
 | 2 | `src/frontend/core/parser/ast.rs` | `428-431` | `Name` 增加 `kind: NameKind` 字段 | 数据流 |
-| 3 | `src/frontend/core/parser/ast.rs` | `37-43`（变体原位，**已删**） | 删除 `Expr::FnDef`（**已完成：WBS 6.5.1，2026-10-30**——变体定义与全部 15 处生产消费臂同批删净，`src/` 内零引用） | 纯删除 |
-| 4 | `src/frontend/core/parser/ast.rs` | `244-245` | 删除 `Assign.signature_params`（**已完成：WBS 6.5.2，2026-10-30**——同批删 `TypeDefinition` 同名字段，改携 `type_annotation`） | 纯删除 |
+| 3 | `src/frontend/core/parser/ast.rs` | `37-43`（变体原位，**已删**） | 删除 `Expr::FnDef`（**已完成：2026-10-30**——变体定义与全部 15 处生产消费臂同批删净，`src/` 内零引用） | 纯删除 |
+| 4 | `src/frontend/core/parser/ast.rs` | `244-245` | 删除 `Assign.signature_params`（**已完成：2026-10-30**——同批删 `TypeDefinition` 同名字段，改携 `type_annotation`） | 纯删除 |
 | 5 | `src/frontend/core/parser/ast.rs` | `1026`（臂原位，**已删**） | 删 `Expr::FnDef` or-pattern | 随 #3（已完成） |
-| 6 | `src/frontend/core/parser/ast.rs` | `519-532` | `NamedParen` 注释改为"语法提供 binder 名，语义解释在**类型检查层**"（**已完成：WBS 6.5.2，2026-10-30**——注释改为「参数名归 `Type::Fn.params`，本节点只承载返回位 binder」；初稿写的 `sema/` 是 D1 改名的目标目录名，本仓现状为 `src/frontend/core/typecheck/`） | 文档 |
+| 6 | `src/frontend/core/parser/ast.rs` | `519-532` | `NamedParen` 注释改为"语法提供 binder 名，语义解释在**类型检查层**"（**已完成：2026-10-30**——注释改为「参数名归 `Type::Fn.params`，本节点只承载返回位 binder」；初稿写的 `sema/` 是目录改名的目标目录名，本仓现状为 `src/frontend/core/typecheck/`） | 文档 |
 | 7 | `src/frontend/core/parser/ast.rs` | `795-814` 后 | 新增 `pub enum NameKind` | 新增 |
-| 8 | `src/frontend/core/parser/probe.rs` | 新增 | `trait TypeEnvProbe` + `NullProbe`（**已完成：WBS 6.4.1，2026-10-29**——落地态另有 `BuiltinProbe` 与 `NameKind`，trait 方法为 `is_constraint` / `is_predicate` / `kind_of` / `knows_builtin_types`） | 新增 |
-| 9 | `src/frontend/core/parser/parser_state.rs` | `46-58` | 增加 `probe` 字段与访问器（**已完成：WBS 6.4.2，2026-10-29**——字段为 `&'a dyn TypeEnvProbe`，访问器为 `probe()` 与 `kind_of()`；`ParserState::new` 是唯一构造器，**40 个构造点全部接线**：生产 4 + 测试 36） | 数据流 |
+| 8 | `src/frontend/core/parser/probe.rs` | 新增 | `trait TypeEnvProbe` + `NullProbe`（**已完成：2026-10-29**——落地态另有 `BuiltinProbe` 与 `NameKind`，trait 方法为 `is_constraint` / `is_predicate` / `kind_of` / `knows_builtin_types`） | 新增 |
+| 9 | `src/frontend/core/parser/parser_state.rs` | `46-58` | 增加 `probe` 字段与访问器（**已完成：2026-10-29**——字段为 `&'a dyn TypeEnvProbe`，访问器为 `probe()` 与 `kind_of()`；`ParserState::new` 是唯一构造器，**40 个构造点全部接线**：生产 4 + 测试 36） | 数据流 |
 | 10 | `src/frontend/core/parser/statements/types.rs` | `162-165` | 用 `state.probe()` 定 `NameKind`（**未做**：6.4 只引入**定种枚举 + 探针查询**，**不动 `Type::Name` 的结构**——字段化会牵动全部生产/测试构造点，且要求反向桥 `mono_to_ast_type` 保真回写 `kind`，IR 快照与语料基线随之再生，与本批 C3 面（零漂移）冲突；`NameKind` 字段化留待出现第二个消费者时再评估） | 数据流 |
 | 11 | `src/frontend/core/parser/statements/types.rs` | `392-396` | 注释更新（`Result`/`Option` 走 `Generic`，已与事实一致，仅补变体删除说明）——**未做**：6.4 未改 `types.rs`（该文件的改动面在 6.3 的兜底改造），本行随 #10 一并留待后续批次 | 文档 |
-| 12 | `src/frontend/core/parser/statements/types.rs` | `836` | 删 `_ => (Vec::new(), Type::Void)` 兜底，改为显式错误返回——**WBS 6.3.1 已把兜底改为 let-else 显式返回 `Type::Name{"()"}`**（`Void` 变体已删；语义与 formatter 输出逐字不变），**「改为显式错误返回」这一半未做**——原计划留 6.4 的错误路径改造，但 **6.4 未接手该路径**（6.4 只做类型名依赖的注入化，`types.rs` 未改）⇒ **6.5 未接手**（该批只做表示重塑，兜底路径原样保留）⇒ **转入 6.6**，已登记进 09 的 6.6.1 行。该路径语法可达（`semantic_tokens` 的 `Name` 臂会多记一枚 dummy-span token；语料 0 命中，零漂移） | 行为 |
-| 13 | `src/frontend/core/parser/statements/declarations.rs` | `498-499` | 删 `n == "Terminates"`，改 `state.probe().is_predicate(n)`（**已完成：WBS 6.4.3，2026-10-29**——落地态经 `ParserState::kind_of` 读 `NameKind::Predicate`：本遍已声明的谓词优先，其余交注入探针） | 反向依赖 |
-| 14 | `src/frontend/core/parser/statements/declarations.rs` | `508-511` | 删 `typecheck::operator_interfaces::spec()` 调用（**已完成：WBS 6.4.3，2026-10-29**——改走 `state.probe().is_constraint(n)`） | 反向依赖 |
-| 15 | `src/frontend/core/parser/statements/declarations.rs` | `472` | 删 `signature_params` 实参——**已完成（WBS 6.5.2，2026-10-30）**：全部构造点删除该字段；同批把名字合并段的 HashMap 名字表改为位置对齐（判据：前置校验已保证逐位同名） | 随 #4 |
+| 12 | `src/frontend/core/parser/statements/types.rs` | `836` | 删 `_ => (Vec::new(), Type::Void)` 兜底，改为显式错误返回——**已把兜底改为 let-else 显式返回 `Type::Name{"()"}`**（`Void` 变体已删；语义与 formatter 输出逐字不变），**「改为显式错误返回」这一半未做**——原计划留 6.4 的错误路径改造，但 **6.4 未接手该路径**（6.4 只做类型名依赖的注入化，`types.rs` 未改）⇒ **6.5 未接手**（该批只做表示重塑，兜底路径原样保留）⇒ **转入 6.6**，已登记进 09 的 6.6.1 行。该路径语法可达（`semantic_tokens` 的 `Name` 臂会多记一枚 dummy-span token；语料 0 命中，零漂移） | 行为 |
+| 13 | `src/frontend/core/parser/statements/declarations.rs` | `498-499` | 删 `n == "Terminates"`，改 `state.probe().is_predicate(n)`（**已完成：2026-10-29**——落地态经 `ParserState::kind_of` 读 `NameKind::Predicate`：本遍已声明的谓词优先，其余交注入探针） | 反向依赖 |
+| 14 | `src/frontend/core/parser/statements/declarations.rs` | `508-511` | 删 `typecheck::operator_interfaces::spec()` 调用（**已完成：2026-10-29**——改走 `state.probe().is_constraint(n)`） | 反向依赖 |
+| 15 | `src/frontend/core/parser/statements/declarations.rs` | `472` | 删 `signature_params` 实参——**已完成（2026-10-30）**：全部构造点删除该字段；同批把名字合并段的 HashMap 名字表改为位置对齐（判据：前置校验已保证逐位同名） | 随 #4 |
 | 16 | `src/frontend/core/parser/pratt/mod.rs` | `47` | 删 `Expr::FnDef` 臂 | 随 #3（已完成） |
 | 17 | `src/frontend/core/parser/pratt/led.rs` | `466` | 保留（是参数列表捞回点）——**「随 5.5 改为直接读 Lambda」未做**：6.5.1 的改动清单里本就没有这一项，处置随 6.8.2 的声明驱动检查模式一并决定 | 保留 |
-| 18 | `src/frontend/core/types/mono.rs` | `699-708`、`743-747`、`770-771`、`814` | 删 13 个 match 臂（13 个删除变体各 1 个）（**已完成：WBS 6.3.1，2026-10-29**） | 随 #1 |
+| 18 | `src/frontend/core/types/mono.rs` | `699-708`、`743-747`、`770-771`、`814` | 删 13 个 match 臂（13 个删除变体各 1 个）（**已完成：2026-10-29**） | 随 #1 |
 | 19 | `src/frontend/core/types/mono.rs` | `620-642` | 砍同义词（大小写别名、`i64` 类缩写、`"()"`） | 收敛 |
 | 20 | `src/frontend/core/types/mono.rs` | `627` | `DateTime` 别名保留（**已完成：S11.1（issue #513）——别名迁出，裸名报 E1003/E1002**） | 保留 |
 | 21 | `src/frontend/core/types/lower.rs` | 新增 | 迁移 `From<Type> for MonoType`（现于 `mono.rs:692-830`）为唯一转换点 | 新增 |
 | 22 | `src/frontend/core/lexer/state.rs` | 关键字表 | 登记 `i64`/`int` 等为 `Int` 的等价写法 | 收敛 |
-| 23 | `src/middle/core/ir.rs` | 原 `3`（现 `7` 为私有 `use`） | 删 `pub use ... ast::Type`（**已完成：WBS 6.2.2，2026-10-28**） | 纯删除 |
+| 23 | `src/middle/core/ir.rs` | 原 `3`（现 `7` 为私有 `use`） | 删 `pub use ... ast::Type`（**已完成：2026-10-28**） | 纯删除 |
 | 24 | `src/middle/core/ir.rs` | `678` | `FunctionCode.params` 保持 `Vec<MonoType>`（已是） | — |
-| 25 | `src/middle/core/bytecode.rs` | `814`、`816` | `BytecodeFunction.params` / `return_type` 改 `MonoType`（**已完成：WBS 6.2.1，2026-10-28**） | 收敛 |
-| 26 | `src/middle/core/bytecode.rs` | `856` | `BytecodeModule.type_table` 改 `Vec<MonoType>`（**已完成：WBS 6.2.1，2026-10-28**） | 收敛 |
-| 27 | `src/middle/core/bytecode.rs` | `2346` | `type_table` 转换改 `.collect()`（元素已同型）——实际改法是**删掉转换、原样搬运**（**已完成：WBS 6.2.1，2026-10-28**） | 随 #26 |
-| 28 | `src/middle/core/bytecode.rs` | 原 `2352-2390`（**已删除**） | **删除** `From<MonoType> for IrType` 整个 impl（**已完成：WBS 6.2.2，2026-10-28**） | 纯删除 |
-| 29 | `src/backends/interpreter/image.rs` | `44` | `type_table` 改 `Vec<MonoType>`（**已完成：WBS 6.2.3，2026-10-28**） | 收敛 |
-| 30 | `src/middle/passes/mono/function.rs` | `358`-`623`（8 处） | `AstType::AssocType` 臂随门禁结论处理——**结论已定并实施：WBS 6.3.2 把 03 §2.2.2 登记的 5 变体 / 10 点（`Union`/`Option`/`Result`/`Sum`/`AssocType` 各 2）全部删除**，两座桥（`substitute_type_ast` / `substitute_type_in_ast`）同批改写 | 已完成（WBS 6.3.2，2026-10-29） |
+| 25 | `src/middle/core/bytecode.rs` | `814`、`816` | `BytecodeFunction.params` / `return_type` 改 `MonoType`（**已完成：2026-10-28**） | 收敛 |
+| 26 | `src/middle/core/bytecode.rs` | `856` | `BytecodeModule.type_table` 改 `Vec<MonoType>`（**已完成：2026-10-28**） | 收敛 |
+| 27 | `src/middle/core/bytecode.rs` | `2346` | `type_table` 转换改 `.collect()`（元素已同型）——实际改法是**删掉转换、原样搬运**（**已完成：2026-10-28**） | 随 #26 |
+| 28 | `src/middle/core/bytecode.rs` | 原 `2352-2390`（**已删除**） | **删除** `From<MonoType> for IrType` 整个 impl（**已完成：2026-10-28**） | 纯删除 |
+| 29 | `src/backends/interpreter/image.rs` | `44` | `type_table` 改 `Vec<MonoType>`（**已完成：2026-10-28**） | 收敛 |
+| 30 | `src/middle/passes/mono/function.rs` | `358`-`623`（8 处） | `AstType::AssocType` 臂随门禁结论处理——**结论已定并实施： 把 03 §2.2.2 登记的 5 变体 / 10 点（`Union`/`Option`/`Result`/`Sum`/`AssocType` 各 2）全部删除**，两座桥（`substitute_type_ast` / `substitute_type_in_ast`）同批改写 | 已完成（2026-10-29） |
 | 31 | `src/frontend/core/lexer/state.rs` / `tools/type-tables/` / `build.rs` | 新增 / `build.rs:19-37` 后 | 类型表门禁 T1/T2（原 T3 已按 2026-10-30 用户裁决删除） | 门禁 |
 | 32 | `spawn/placement.rs` | `122` | 删 `Expr::FnDef` 臂 | 随 #3 |
 | 33 | `spawn/analysis.rs` | `912` | 同上 | 随 #3 |
@@ -681,15 +696,15 @@ declarations.rs:498-511 与 ast.rs:930 改为
 | 41 | `typecheck/passes/dead_code.rs` | `305` | 同上 | 随 #3 |
 | 42 | `typecheck/layers/ownership.rs` | `1207` | 同上 | 随 #3 |
 | 43 | `typecheck/layers/termination.rs` | `752`、`2303` | 同上 + 注释更新 | 随 #3 |
-| 44 | `parser/tests/ast.rs` | `837-847` | 删 `Expr::FnDef` 测试（**已完成：WBS 6.5.1，2026-10-30**——用例未删，改为两个 Lambda 解构用例 + 一条端到端断言） | 测试 |
-| 45 | `typecheck/tests/checker.rs` | `109-111` | 改写为 Lambda + Assign（**已完成：WBS 6.5.1，2026-10-30**） | 测试 |
+| 44 | `parser/tests/ast.rs` | `837-847` | 删 `Expr::FnDef` 测试（**已完成：2026-10-30**——用例未删，改为两个 Lambda 解构用例 + 一条端到端断言） | 测试 |
+| 45 | `typecheck/tests/checker.rs` | `109-111` | 改写为 Lambda + Assign（**已完成：2026-10-30**） | 测试 |
 | 46 | `types/tests/mono.rs` | `27-40`、`97`、`119-145`、`221` | 删除 11 个死变体的 lower 断言 | 测试 |
-| 47 | `src/middle/passes/mono/function.rs` | `507-529` | `mono_to_ast_type` 删 `AstType::Int`/`Float`/`Bool`/`Char`/`Void`/`String`/`Bytes` 分支，统一走 `AstType::Name` + `mono.type_name()`。**必须与 #1 同批处理**——**口径已更正（已完成：WBS 6.3.2，2026-10-29）**：`mono.type_name()` 是诊断展示用的小写内部名（`int64` / `void` / `string`），6.1.2 删掉小写拼写后它会落成 `TypeRef`、**静默丢掉类型身份**，故实际改用新增的 `MonoType::canonical_name()`（`from_builtin_name` 的严格逆向，宽度显式）+ 结构回写（`Generic` / `Ref` / `Fn`） | 收敛 |
-| 48 | `src/frontend/core/parser/ast.rs` | `891`、`930` | `extract_generic_param_names` 签名增 `probe: &dyn TypeEnvProbe`；删 `typecheck::operator_interfaces::spec()` 调用改 `probe.is_constraint(name)`。调用方（含 `parser/tests/ast.rs`）传 `&NullProbe`（**已完成：WBS 6.4.3，2026-10-29**——落地态签名见 `ast.rs:927`；生产调用方 `ir_gen.rs` 的 3 处传 `SemanticProbe`，其余传 `&NullProbe` / `&BuiltinProbe`） | 反向依赖 |
-| 49 | `src/frontend/core/parser/statements/declarations.rs` | `42-80` | 删本文件内的 `name_used_as_type`，改为调用 `ast.rs` 的合并版；`is_predicate` 短路改读 `NameKind::Predicate`（**已完成：WBS 6.4.4，2026-10-29**——合并后的单一实现在 `ast.rs:848`，覆盖头部判定 + 谓词短路 + Struct/NamedStruct 递归） | 重复实现 |
-| 50 | `src/frontend/core/parser/ast.rs` | `912` | `CONST_PARAM_TYPES` 判定改经 `NameKind::Builtin` 接线（见 5.3）（**已完成：WBS 6.4.5，2026-10-29**——双知识接线：`CONST_PARAM_TYPES.contains(name) && (kind_of == Builtin \|\| !knows_builtin_types())`；不持内置名表的探针回退单表判据 = 6.4 前行为） | 收敛 |
+| 47 | `src/middle/passes/mono/function.rs` | `507-529` | `mono_to_ast_type` 删 `AstType::Int`/`Float`/`Bool`/`Char`/`Void`/`String`/`Bytes` 分支，统一走 `AstType::Name` + `mono.type_name()`。**必须与 #1 同批处理**——**口径已更正（已完成：2026-10-29）**：`mono.type_name()` 是诊断展示用的小写内部名（`int64` / `void` / `string`），6.1.2 删掉小写拼写后它会落成 `TypeRef`、**静默丢掉类型身份**，故实际改用新增的 `MonoType::canonical_name()`（`from_builtin_name` 的严格逆向，宽度显式）+ 结构回写（`Generic` / `Ref` / `Fn`） | 收敛 |
+| 48 | `src/frontend/core/parser/ast.rs` | `891`、`930` | `extract_generic_param_names` 签名增 `probe: &dyn TypeEnvProbe`；删 `typecheck::operator_interfaces::spec()` 调用改 `probe.is_constraint(name)`。调用方（含 `parser/tests/ast.rs`）传 `&NullProbe`（**已完成：2026-10-29**——落地态签名见 `ast.rs:927`；生产调用方 `ir_gen.rs` 的 3 处传 `SemanticProbe`，其余传 `&NullProbe` / `&BuiltinProbe`） | 反向依赖 |
+| 49 | `src/frontend/core/parser/statements/declarations.rs` | `42-80` | 删本文件内的 `name_used_as_type`，改为调用 `ast.rs` 的合并版；`is_predicate` 短路改读 `NameKind::Predicate`（**已完成：2026-10-29**——合并后的单一实现在 `ast.rs:848`，覆盖头部判定 + 谓词短路 + Struct/NamedStruct 递归） | 重复实现 |
+| 50 | `src/frontend/core/parser/ast.rs` | `912` | `CONST_PARAM_TYPES` 判定改经 `NameKind::Builtin` 接线（见 5.3）（**已完成：2026-10-29**——双知识接线：`CONST_PARAM_TYPES.contains(name) && (kind_of == Builtin \|\| !knows_builtin_types())`；不持内置名表的探针回退单表判据 = 6.4 前行为） | 收敛 |
 
-> **6.2 已落地的 6 行（#23 / #25 / #26 / #27 / #28 / #29）**：WBS 6.2（2026-10-28 完成）把这 6 行一次做完——四处载体改载 `MonoType`（`bytecode.rs:814`、`:816`、`:856`；`image.rs:44`）、删有损桥 `From<MonoType> for IrType` 与 `ir::Type` 再导出别名、解码改原样搬运（`bytecode.rs:2315`、`:2316`、`:2346`）。**这几行的行号已按落地态重取**（原锚 `812` / `814` / `854` / `2339` / `2352-2390` 是改前位置）。实测数字与门禁结果见任务 6.2 的提交信息。
+> **6.2 已落地的 6 行（#23 / #25 / #26 / #27 / #28 / #29）**：（2026-10-28 完成）把这 6 行一次做完——四处载体改载 `MonoType`（`bytecode.rs:814`、`:816`、`:856`；`image.rs:44`）、删有损桥 `From<MonoType> for IrType` 与 `ir::Type` 再导出别名、解码改原样搬运（`bytecode.rs:2315`、`:2316`、`:2346`）。**这几行的行号已按落地态重取**（原锚 `812` / `814` / `854` / `2339` / `2352-2390` 是改前位置）。实测数字与门禁结果见任务 6.2 的提交信息。
 
 > **门禁本身也必须门禁**：`tools/type-tables` 与 `code-tables` 同样需要 `mod` 声明接线（本仓已有 8 棵孤儿测试树的教训）。新建 crate 时同步在根 `Cargo.toml` 登记。
 
@@ -704,7 +719,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 | `("()")` 出现在类型位置 | 它不是 `Name` 形态的产物，而是 `Void` 的类型写法（标准库签名串写 `() -> Void`） | **保留**：`()` 与 `Void` 同臂，属定稿的 15 名之一 |
 | `dump_bytecode` 输出变化 | `type_table` 元素类型从 `ir::Type` 改 `MonoType`，`{:?}` 格式不同 | **C3 判据允许**（07 规定 `dump_bytecode` 仅在 C1/C2 阶段比对）。但需在阶段 2 记录输出 diff 供人工 review |
 | 有损桥接修复后行为变化 | 见 6.2 | 语料差分 + 定向 `dump_bytecode` 对拍 |
-| `mono_to_ast_type` 改写后类型替换结果变化 | `function.rs:507-529` 是单态化类型替换的出口（`substitute_type_in_ast:532-537` 把替换后的 `MonoType` 转回 `AstType`）。删变体后若走 `_` 臂，替换结果从 `AstType::Int(64)` 变为 `AstType::Name { name: "i64" }` 一类 | 阶段 3 定向对拍：选含泛型替换的语料，比对改动前后单态化产物的 `type_name()`。**不得假定 `{:?}` 输出等价**。**口径已更正（阶段 3 实测）**：判等不应用 `type_name()`——它是诊断展示用的小写内部名，比 `type_name()` 只能看出「都是 `int64`」，看不出「规范名是 `Int64` 还是 `i64`」；改判**规范名往返**（`from_builtin_name` ↔ `MonoType::canonical_name()` 逐名互逆）+ 回写产物的结构比对。WBS 6.3 实测：4 个泛型替换程序的 dump 与 `.42` 产物 md5 逐字与改动前一致 |
+| `mono_to_ast_type` 改写后类型替换结果变化 | `function.rs:507-529` 是单态化类型替换的出口（`substitute_type_in_ast:532-537` 把替换后的 `MonoType` 转回 `AstType`）。删变体后若走 `_` 臂，替换结果从 `AstType::Int(64)` 变为 `AstType::Name { name: "i64" }` 一类 | 阶段 3 定向对拍：选含泛型替换的语料，比对改动前后单态化产物的 `type_name()`。**不得假定 `{:?}` 输出等价**。**口径已更正（阶段 3 实测）**：判等不应用 `type_name()`——它是诊断展示用的小写内部名，比 `type_name()` 只能看出「都是 `int64`」，看不出「规范名是 `Int64` 还是 `i64`」；改判**规范名往返**（`from_builtin_name` ↔ `MonoType::canonical_name()` 逐名互逆）+ 回写产物的结构比对。 实测：4 个泛型替换程序的 dump 与 `.42` 产物 md5 逐字与改动前一致 |
 | `.yx` 源码本身 | **零修改** | 本文不要求改任何语料或 std 源文件。这条是硬验收项 |
 
 **硬性验收条件**（**2026-10-27 口径修订，承 2026-10-26 裁决②**）：`git diff --stat tests/yaoxiang tests/baselines src/std/` 必须为空。`tests/` 下的**直驱测试文件**在**改动机械要求**时可修改，须逐项登记 **file / 行数 / 理由**，且**不得删测试、不得放宽断言**。原口径（`git diff --stat tests/ src/std/`）把整个 `tests/` 一刀切为零差异，本修订**只放宽直驱测试文件一档**，语料层（`tests/yaoxiang`）、基线层（`tests/baselines`）与标准库（`src/std/`）的零差异要求不变。**例外**：6.8.2 行为修复批单列一轮并单独裁决。
@@ -715,15 +730,15 @@ declarations.rs:498-511 与 ast.rs:930 改为
 
 | 阶段 | 内容 | 验收判据 | 回滚点 |
 | --- | --- | --- | --- |
-| **0. 门禁先行** | 新建 `tools/type-tables`，实现 T1/T2（T3 阶段 0 落地、后按 2026-10-30 用户裁决删除），T1 首版**只报告不失败**。在**未改动**的代码上取全量基线 | T1 报告准确列出 13 个 **parser 前向零构造**变体（含 `AssocType` 的定性：前向 0 / AST→AST 2，D8 不变），并**分列 2.2 的反向桥重建点与 2.2.2 的 AST→AST 重建点**；前向零构造 13 与全局零构造 1（仅 `Enum`）分开报；T2 全绿或给出可修清单 | 无代码改动，无需回滚 |
-| **1. 名称规范化** | **已完成（WBS 6.1.2，2026-10-27）**：`from_builtin_name`（`mono.rs:839-886`）收敛为 15 名 + `DateTime` 临时别名，删除 22 个实现内拼写；`add_builtin_types` 的 7 个小写副本、LSP 清单的 `Uint` / `Int128`、`sizeof` 的 `Uint` 臂同批清理；**不设 lexer 别名表**（语料实测 0 处非规范名）。**同步核实 `classify_generic_params` 用的是 `signature_params` 还是 `Lambda.params`**（**已核实：用未过滤的原始签名列表；6.5.2 后由 `Type::fn_params_flat` 提供，见 5.6**） | C3：全语料诊断集与阶段 0 基线**逐条相同** | 单独 commit，可 revert |
-| **2. 字节码类型统一** | **已完成（WBS 6.2，2026-10-28）**：四处载体改载 `MonoType`——`BytecodeFunction.params`（`bytecode.rs:814`）与 `return_type`（`:816`）、`BytecodeModule.type_table`（`:856`）、`Image.type_table`（`image.rs:44`）；删有损桥 `From<MonoType> for IrType`（原 `bytecode.rs:2352-2390`）与 `ir::Type` 再导出别名（`ir.rs` 头部那行 `pub use` 降为私有 `use`；该私有 `use` 也已随 WBS 6.6.12 删除）；解码改原样搬运（`bytecode.rs:2315`、`:2316`、`:2346`），此前 8 类 `MonoType` 变体塌缩为 `Void` 的静默信息损失不再发生 | C3 + 定向 `dump_bytecode` 对拍（6.2 表格逐项）——**实测全绿**（实录见任务 6.2 的提交信息） | 单独 commit，可 revert |
-| **3. 死变体删除** | **已完成（WBS 6.3，2026-10-29）**：按 5.2 表删 13 个变体（`ast::Type` 26 → 13）；清 `mono.rs:699-708` 等 match 臂、`types.rs:836` 兜底（改 let-else 显式返回 `Type::Name{"()"}`）；**同批处理 `function.rs:507-529`（#47）与 AST→AST 10 点（6.3.2）**；同步 `types/tests/mono.rs`。**#47 的口径已更正**：原写的「统一走 `AstType::Name` + `mono.type_name()`」在 6.1 之后**失效**——`type_name()` 是诊断展示用的小写内部名（`int64` / `void` / `string`），6.1.2 删掉小写拼写后它会落成 `TypeRef`、**静默丢掉类型身份**；实际改用新增的 `MonoType::canonical_name()`（`from_builtin_name` 的严格逆向，宽度显式）+ 结构回写 | C3 + `cargo build` 全绿（穷尽 match 强制补全所有臂）+ 泛型替换定向对拍（6.4 末行）——**实测全绿**（实录见任务 6.3 的提交信息） | 单独 commit，可 revert |
-| **4. parser 数据流** | **已完成（WBS 6.4，2026-10-29）**：新增 `probe.rs`（`TypeEnvProbe` + `NullProbe` + `BuiltinProbe` + `NameKind`）；改 `parser_state.rs`（增 `probe` 字段与 `probe()` / `kind_of()` 访问器，**40 个构造点全部接线**＝生产 4 + 测试 36）；删 parser 侧 2 处 `operator_interfaces::spec()` 调用、middle 侧 1 处与 driver 侧 1 处改走窄入口 `is_constraint_name`（#48）；合并两份 `name_used_as_type*` 为 `ast.rs:848` 的单一实现（#49）；`CONST_PARAM_TYPES` 经 `NameKind::Builtin` 双知识接线（#50）。**未做**：`types.rs:162-165` 给 `Type::Name` 加 `kind` 字段（#10，字段化与本批 C3 面冲突）、`types.rs:836` 的兜底改显式错误返回（#12，转 6.5） | C3 + **新增断言**：`grep 'typecheck' src/frontend/core/parser/` 应为 0 ——**实测两条 grep（`typecheck` / `operator_interfaces`）均 0 命中**；语料 356/356、IR 快照 216 零漂移、`cargo test --all` exit 0（lib 2868 → 2875 passed，+7） | 单独 commit，可 revert |
-| **5. AST 死变体与专用字段** | **已完成（WBS 6.5.1 / 6.5.2 + 并入的 6.8.1，2026-10-30）**：删 `Expr::FnDef`（基线实测 **25 处 / 16 文件** = 定义 1 + 生产消费 15 + 测试构造 3 + 注释 6，其中代码引用 19 处）+ 删 `Assign` / `TypeDefinition` 两处并行形参表；`Type::Fn.params` 重塑为 `Vec<Param>`（名字与类型同栖）→ 单一拍平入口 `Type::fn_params_flat`；`NamedParen` 保留为语法节点、binder 由类型检查器显式解释 | C3 + `tests/integration/` **22 模块**全绿（实测 22 个 .rs；原文写 18 为旧数）；formatter 参数位输出逐字不变（全语料 355 个 `.yx` 对拍逐字节一致）；语料 356/356、IR 快照 216 条零漂移；`src/` 内 `#[test]` 2878 → 2883（未删测试） | 分 7 笔提交（2 笔删变体 + 3 笔表示重塑与旧表示删除 + 2 笔修复轮）；**可 revert 口径**：删变体那笔可独立 revert，测试迁移那笔须与之成对（见任务 6.5 的提交信息的「登记①」）；实测数字与门禁见任务 6.5 的提交信息 |
+| **0. 门禁先行** | 新建 `tools/type-tables`，实现 T1/T2（T3 阶段 0 落地、后按 2026-10-30 用户裁决删除），T1 首版**只报告不失败**。在**未改动**的代码上取全量基线 | T1 报告准确列出 13 个 **parser 前向零构造**变体（含 `AssocType` 的定性：前向 0 / AST→AST 2，处置不变），并**分列 2.2 的反向桥重建点与 2.2.2 的 AST→AST 重建点**；前向零构造 13 与全局零构造 1（仅 `Enum`）分开报；T2 全绿或给出可修清单 | 无代码改动，无需回滚 |
+| **1. 名称规范化** | **已完成（2026-10-27）**：`from_builtin_name`（`mono.rs:839-886`）收敛为 15 名 + `DateTime` 临时别名，删除 22 个实现内拼写；`add_builtin_types` 的 7 个小写副本、LSP 清单的 `Uint` / `Int128`、`sizeof` 的 `Uint` 臂同批清理；**不设 lexer 别名表**（语料实测 0 处非规范名）。**同步核实 `classify_generic_params` 用的是 `signature_params` 还是 `Lambda.params`**（**已核实：用未过滤的原始签名列表；6.5.2 后由 `Type::fn_params_flat` 提供，见 5.6**） | C3：全语料诊断集与阶段 0 基线**逐条相同** | 单独 commit，可 revert |
+| **2. 字节码类型统一** | **已完成（2026-10-28）**：四处载体改载 `MonoType`——`BytecodeFunction.params`（`bytecode.rs:814`）与 `return_type`（`:816`）、`BytecodeModule.type_table`（`:856`）、`Image.type_table`（`image.rs:44`）；删有损桥 `From<MonoType> for IrType`（原 `bytecode.rs:2352-2390`）与 `ir::Type` 再导出别名（`ir.rs` 头部那行 `pub use` 降为私有 `use`；该私有 `use` 也已随  删除）；解码改原样搬运（`bytecode.rs:2315`、`:2316`、`:2346`），此前 8 类 `MonoType` 变体塌缩为 `Void` 的静默信息损失不再发生 | C3 + 定向 `dump_bytecode` 对拍（6.2 表格逐项）——**实测全绿**（实录见任务 6.2 的提交信息） | 单独 commit，可 revert |
+| **3. 死变体删除** | **已完成（2026-10-29）**：按 5.2 表删 13 个变体（`ast::Type` 26 → 13）；清 `mono.rs:699-708` 等 match 臂、`types.rs:836` 兜底（改 let-else 显式返回 `Type::Name{"()"}`）；**同批处理 `function.rs:507-529`（#47）与 AST→AST 10 点（6.3.2）**；同步 `types/tests/mono.rs`。**#47 的口径已更正**：原写的「统一走 `AstType::Name` + `mono.type_name()`」在 6.1 之后**失效**——`type_name()` 是诊断展示用的小写内部名（`int64` / `void` / `string`），6.1.2 删掉小写拼写后它会落成 `TypeRef`、**静默丢掉类型身份**；实际改用新增的 `MonoType::canonical_name()`（`from_builtin_name` 的严格逆向，宽度显式）+ 结构回写 | C3 + `cargo build` 全绿（穷尽 match 强制补全所有臂）+ 泛型替换定向对拍（6.4 末行）——**实测全绿**（实录见任务 6.3 的提交信息） | 单独 commit，可 revert |
+| **4. parser 数据流** | **已完成（2026-10-29）**：新增 `probe.rs`（`TypeEnvProbe` + `NullProbe` + `BuiltinProbe` + `NameKind`）；改 `parser_state.rs`（增 `probe` 字段与 `probe()` / `kind_of()` 访问器，**40 个构造点全部接线**＝生产 4 + 测试 36）；删 parser 侧 2 处 `operator_interfaces::spec()` 调用、middle 侧 1 处与 driver 侧 1 处改走窄入口 `is_constraint_name`（#48）；合并两份 `name_used_as_type*` 为 `ast.rs:848` 的单一实现（#49）；`CONST_PARAM_TYPES` 经 `NameKind::Builtin` 双知识接线（#50）。**未做**：`types.rs:162-165` 给 `Type::Name` 加 `kind` 字段（#10，字段化与本批 C3 面冲突）、`types.rs:836` 的兜底改显式错误返回（#12，转 6.5） | C3 + **新增断言**：`grep 'typecheck' src/frontend/core/parser/` 应为 0 ——**实测两条 grep（`typecheck` / `operator_interfaces`）均 0 命中**；语料 356/356、IR 快照 216 零漂移、`cargo test --all` exit 0（lib 2868 → 2875 passed，+7） | 单独 commit，可 revert |
+| **5. AST 死变体与专用字段** | **已完成（并入的 6.8.1，2026-10-30）**：删 `Expr::FnDef`（基线实测 **25 处 / 16 文件** = 定义 1 + 生产消费 15 + 测试构造 3 + 注释 6，其中代码引用 19 处）+ 删 `Assign` / `TypeDefinition` 两处并行形参表；`Type::Fn.params` 重塑为 `Vec<Param>`（名字与类型同栖）→ 单一拍平入口 `Type::fn_params_flat`；`NamedParen` 保留为语法节点、binder 由类型检查器显式解释 | C3 + `tests/integration/` **22 模块**全绿（实测 22 个 .rs；原文写 18 为旧数）；formatter 参数位输出逐字不变（全语料 355 个 `.yx` 对拍逐字节一致）；语料 356/356、IR 快照 216 条零漂移；`src/` 内 `#[test]` 2878 → 2883（未删测试） | 分 7 笔提交（2 笔删变体 + 3 笔表示重塑与旧表示删除 + 2 笔修复轮）；**可 revert 口径**：删变体那笔可独立 revert，测试迁移那笔须与之成对（见任务 6.5 的提交信息的「登记①」）；实测数字与门禁见任务 6.5 的提交信息 |
 | **6. 门禁转硬** | **已完成（6.6.2，2026-10-30 用户裁决 2A）**：T1 从 warning 改为 `panic!`，并把 **T1.6 勘察基线对账接入同一条失败路径**（构造点计数与 `SCOUT_BASELINE` 不一致即失败）；同时按裁决 1A 把 `without_fn_param_names` 归入第二类（前向回到冻结值）；T4 降级为 CI 断言 | `cargo build` 在故意引入一个零构造变体时**必须失败**；把 `SCOUT_BASELINE` 任一变体计数改 1 **也必须失败**——两处变异均以机械可逆补丁（`scripts/dev/scratch.py trial`）实测 | 单独 commit |
 
-**依赖顺序**：0 → 1 → 2 → 3 → 4 → 5 → 6。**阶段 3 与 5 必须在阶段 2 之后**——阶段 2 落地前，字节码侧的反向桥 A（`bytecode.rs` 的 `From<MonoType> for IrType`）消费 `IrType::String` / `IrType::Bytes`，先删变体会破坏编译；该桥已于 6.2.2 删除，**阶段 3 删变体时的剩余改写面是反向桥 B**（`middle/passes/mono/function.rs` 的 `mono_to_ast_type`，仍按名字反解 `String` / `Bytes`）与 `middle/core/ir.rs` 的三处 `ast::Type` 载体。阶段 3 的 #47 必须与 #1 同批，否则 `mono_to_ast_type` 静默改行为。**阶段 3 已于 2026-10-29 完成（WBS 6.3）**：反向桥 B 已改用 `canonical_name` + 结构回写；`middle/core/ir.rs` 的三处 `ast::Type` 载体**未改**——6.3 只删变体、不改 IR 形状（IR 快照 216 条与语料基线 356 行零漂移），载体处置**实际于 6.6.11 / 6.6.12 完成**（删两个零生产者死变体 + `TypeDecl` 换 IR 原生收窄载体，`ir.rs` 不再 import `ast`）；原文「留阶段 4」的排期未兑现，以本条为准。
+**依赖顺序**：0 → 1 → 2 → 3 → 4 → 5 → 6。**阶段 3 与 5 必须在阶段 2 之后**——阶段 2 落地前，字节码侧的反向桥 A（`bytecode.rs` 的 `From<MonoType> for IrType`）消费 `IrType::String` / `IrType::Bytes`，先删变体会破坏编译；该桥已于 6.2.2 删除，**阶段 3 删变体时的剩余改写面是反向桥 B**（`middle/passes/mono/function.rs` 的 `mono_to_ast_type`，仍按名字反解 `String` / `Bytes`）与 `middle/core/ir.rs` 的三处 `ast::Type` 载体。阶段 3 的 #47 必须与 #1 同批，否则 `mono_to_ast_type` 静默改行为。**阶段 3 已于 2026-10-29 完成**：反向桥 B 已改用 `canonical_name` + 结构回写；`middle/core/ir.rs` 的三处 `ast::Type` 载体**未改**——6.3 只删变体、不改 IR 形状（IR 快照 216 条与语料基线 356 行零漂移），载体处置**实际于 6.6.11 / 6.6.12 完成**（删两个零生产者死变体 + `TypeDecl` 换 IR 原生收窄载体，`ir.rs` 不再 import `ast`）；原文「留阶段 4」的排期未兑现，以本条为准。
 
 **对下游的依赖**：本文全部阶段完成后，[04-ssa.md](04-ssa.md) 方可开工。此时 `BytecodeFunction.params`、`FunctionCode.params`、`type_table` 三者元素类型一致，SSA 的类型标注有唯一落点。
 
@@ -746,8 +761,8 @@ declarations.rs:498-511 与 ast.rs:930 改为
 | --- | --- | --- |
 | 目标表示形态 | `Type` 作唯一类型结构 + `MonoType` 作工作表示；`ir::Type` 别名删除 | `ir::Type` 别名（6.2.2 之前 `ir.rs` 头部那行 `pub use`）是 `BytecodeFunction.params` 与 `FunctionCode.params` 字段类型不一致的直接原因（2.1）。别名删除后两套字段类型统一，`From` 桥失去存在理由 |
 | 否决"统一为 `MonoType`" | 不采纳 | 会导致 L2→L3 反向依赖（违反 RFC-039 分层），且需给 `MonoType` 加回 `Span` / `ConstExpr`。完整论证见 5.1 |
-| `NamedParen` 不删 | 保留为纯语法节点，binder 语义迁到**类型检查层**（`src/frontend/core/typecheck/checker/refinement.rs:421`；`sema/` 是 D1 改名的目标目录名，本仓现状目录为 `typecheck/`） | `ast.rs:518-532` 记录了删除会重新引入一个已修复的正确性缺陷：`(r: P(m))` 会把未声明的 `m` 当 binder 静默代入 |
-| 目录改名 | **做**（D1），随 P5/P6 收尾以纯搬移批次执行；本文正文路径按改名前现状书写 | 2026-10-03 决议（ChenXu233）；2026-10-04 补充施工方式 |
+| `NamedParen` 不删 | 保留为纯语法节点，binder 语义迁到**类型检查层**（`src/frontend/core/typecheck/checker/refinement.rs:421`；`sema/` 是目录改名的目标目录名，本仓现状目录为 `typecheck/`） | `ast.rs:518-532` 记录了删除会重新引入一个已修复的正确性缺陷：`(r: P(m))` 会把未声明的 `m` 当 binder 静默代入 |
+| 目录改名 | **做**（目录分层），随 P5/P6 收尾以纯搬移批次执行；本文正文路径按改名前现状书写 | 2026-10-03 决议（ChenXu233）；2026-10-04 补充施工方式 |
 
 ### 被否决的替代方案
 
@@ -770,13 +785,9 @@ declarations.rs:498-511 与 ast.rs:930 改为
 - **T1 漏算反向桥会使处置表与门禁互相矛盾**。2.2 已证明 7 个"死变体"在反向桥里有生产重建点。若 T1 不分列构造点方向，这 7 个会被判为"有构造点"而免于删除——门禁将成为删除工作的阻力而非保障。
 | **2. `signature_params` 删除有语义风险**（**已核实并解决：6.5.2，2026-10-30**）。它携带**未过滤**的参数列表，而 `Lambda.params` 是**已过滤**的。若 `classify_generic_params` 依赖前者，改造会改变泛型分类结果。**实测结论**：`classify_generic_params` / `extract_generic_param_names` 需要未过滤列表；拍平 `Type::Fn.params` 与旧 `signature_params` 同源（同一批 `Param` 节点），分类结果不变。改用 `Lambda.params` 的方案会改行为，**未采用**（语料 356/356、快照 216、`cargo test --all` 全绿）。
 | **3. 阶段 3 触及 `middle/passes/mono/function.rs`**。除 `AssocType` 的 8 处 match 外，`507-529` 的 `mono_to_ast_type` 是单态化类型替换的出口，改写后替换结果的 `type_name()` 可能变化（6.4 末行）。
-- **`.yx` 语料的非规范类型名可能非零**。若语料大量使用 `i64` / `int`，阶段 1 的"直接删同义词"不可行，退化为"移入 lexer 别名表"，`from_builtin_name` 的收敛幅度减小。（**实测为 0**：6.0 勘察见 5.3 末，故 WBS 6.1.2 直接删除别名、未走别名表路线。）
+- **`.yx` 语料的非规范类型名可能非零**。若语料大量使用 `i64` / `int`，阶段 1 的"直接删同义词"不可行，退化为"移入 lexer 别名表"，`from_builtin_name` 的收敛幅度减小。（**实测为 0**：6.0 勘察见 5.3 末，故  直接删除别名、未走别名表路线。）
 - **门禁初期会红**（**已按该风险分两步走**）。T1 首次上线若直接 `panic!` 会立刻阻塞编译，故 6.0.1 起先只报告取基线，6.6.2 才转 `panic!`；转硬时基线已在同一口径下刷新到 13/13 行一致，当前树 0 零构造。
 
-### 未决问题
-
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
->
 ## 参见
 
 ### 上位与同批文档
@@ -801,8 +812,8 @@ declarations.rs:498-511 与 ast.rs:930 改为
 - `src/frontend/core/parser/ast.rs:441-541` — `ast::Type` 定义（6.3 收口后 **13 变体**；26 变体时代的区间为 427-541）
 - `src/frontend/core/parser/ast.rs:518-532` — `Type::NamedParen` 的 binder 语义说明（删除会重引入缺陷的证据）
 - `src/frontend/core/parser/ast.rs:778`、`:985` — `Param`（名字与类型同栖）与 `Type::fn_params_flat`（拍平入口）：6.5.2/6.8.1 之后的形参唯一表示
-- （**已删除，WBS 6.6.12**）`src/frontend/core/parser/ast.rs` 的 `Type::without_fn_param_names`：6.5 批为「IR 以 `ast::Type` 为载体」而设的打印边界收口；6.6.12 把 `FunctionBody::TypeDecl` 换成 IR 原生收窄载体后 AST 不再入 IR，该函数失去唯一生产调用点并删除（T1 的 `REBUILD_FUNCTIONS` / `SCOUT_BASELINE_CALIBER` 同批少一条）
-- `src/frontend/core/typecheck/probe.rs`（WBS 6.6.9 起）— `CONST_PARAM_TYPES`：const 泛型参数**可接受类型名**表的唯一权威（原在 `parser/ast.rs`，是 L3 知识的第三份副本；随 parser 封闭集清零移回 L3，parser 只经 `TypeEnvProbe::is_const_param_type` 提问，见 5.4）
+- （**已删除）`src/frontend/core/parser/ast.rs` 的 `Type::without_fn_param_names`：6.5 批为「IR 以 `ast::Type` 为载体」而设的打印边界收口；6.6.12 把 `FunctionBody::TypeDecl` 换成 IR 原生收窄载体后 AST 不再入 IR，该函数失去唯一生产调用点并删除（T1 的 `REBUILD_FUNCTIONS` / `SCOUT_BASELINE_CALIBER` 同批少一条）
+- `src/frontend/core/typecheck/probe.rs`— `CONST_PARAM_TYPES`：const 泛型参数**可接受类型名**表的唯一权威（原在 `parser/ast.rs`，是 L3 知识的第三份副本；随 parser 封闭集清零移回 L3，parser 只经 `TypeEnvProbe::is_const_param_type` 提问，见 5.4）
 - `src/frontend/core/parser/ast.rs:1097` — `name_used_as_type`：6.4 合并后的单一实现（原 `name_used_as_type_in` 与 `declarations.rs` 那份已合并）
 - `src/frontend/core/parser/ast.rs:1178`、`:1275` — `extract_generic_param_names` 与 `classify_generic_params`（6.4 起经注入探针定种）
 - `src/frontend/core/parser/ast.rs:196-218`、`:222-228` — `ast::BinOp` / `ast::UnOp`
@@ -813,7 +824,7 @@ declarations.rs:498-511 与 ast.rs:930 改为
 - `src/frontend/core/parser/statements/declarations.rs:441` — 硬编码 `"Terminates"` 与 `typecheck::operator_interfaces::spec()` 调用（6.4 已改走 `ParserState::kind_of` / 注入探针；两处字面引用均已消失，只余此处注释）
 - `src/frontend/core/parser/pratt/nud.rs:512` — 表达式位置被表示为空 body `Expr::Lambda`
 - `src/frontend/core/parser/pratt/led.rs:431` — `expr_to_params` 臂把参数列表捞回
-- `src/frontend/core/types/mono.rs:1123` — `from_builtin_name` 内置名解析表（15 名，无别名——`DateTime` 已随 S11.1（issue #513）迁出；WBS 6.1.2 定稿）
+- `src/frontend/core/types/mono.rs:1123` — `from_builtin_name` 内置名解析表（15 名，无别名——`DateTime` 已随 S11.1（issue #513）迁出； 定稿）
 - `src/frontend/core/types/mono.rs:1216` — `From<ast::Type> for MonoType` 实现（13 个 match 臂）
 - `src/frontend/core/types/mono.rs:169` — `MonoType` 定义（约 22 变体）
 - `src/frontend/core/types/const_data.rs:240`、`:327` — `const_data::BinOp` / `const_data::UnOp`

@@ -13,7 +13,7 @@
 //! - 其余裸名         → 视为模块/类型前缀直接限定
 //!
 //! 限定名生成统一经 [`DefPath::project`]（唯一的拼接实现）；DefId 反查分两条口：
-//! 持有 模块/归属/裸名 三段时走 [`SymbolTable::def_path`]（权威），只持有本编译期
+//! 持有模块/归属/裸名三段时走 [`SymbolTable::def_path`]（权威），只持有本编译期
 //! **投影产物**（命名空间路径本身就是投影）时走 [`SymbolTable::def_by_projection`]。
 
 use std::collections::HashMap;

@@ -238,7 +238,7 @@ fn parse_type_annotation_nested(
         Some(TokenKind::LParen) => {
             // 形态分流（唯一判据 = 括号配平后是不是 `->`）：
             // 1. 一组形参 + 箭头 ⇒ 函数类型——与**声明签名**共用同一个产生式
-            //    （`Param ::= Identifier ':' TypeExpr | TypeExpr`，RFC-039 D53）；
+            //    （`Param ::= Identifier ':' TypeExpr | TypeExpr`，裸类型项）；
             // 2. 其余 ⇒ 元组 / 完整类型括号 / 返回位具名括号（RFC-004 / RFC-027 §3）。
             //
             // 此处已在类型递归闸内（本函数由 `parse_type_annotation_with` 计数），
@@ -535,7 +535,7 @@ impl ParamTyMode {
 /// **唯一实现点**。三处前瞻共用：类型位的 `(` 分支、柯里组
 /// （`(a: Int) -> (Int) -> Int` 的返回位）、括号返回位
 /// （`-> ((a: Int) -> Int)`）。判据只问「配平后是不是箭头」——形参项是
-/// **命名**（`a: Int`）还是**裸类型**（`Int`）不参与判定：D53 之后两者都是形参，
+/// **命名**（`a: Int`）还是**裸类型**（`Int`）不参与判定：裸类型项之后两者都是形参，
 /// 按首 token 形态分流会让 `(Int, Int) -> Int` 与 `(List(Int)) -> Int` 走不同分支。
 pub(super) fn at_fn_param_group(state: &mut ParserState<'_>) -> bool {
     if !state.at(&TokenKind::LParen) {
@@ -548,7 +548,7 @@ pub(super) fn at_fn_param_group(state: &mut ParserState<'_>) -> bool {
     after_is_arrow
 }
 
-/// 单个形参项（**唯一**产生式实现，RFC-039 D53 / SPEC type-system §3.5）：
+/// 单个形参项（**唯一**产生式实现，裸类型项 / SPEC type-system §3.5）：
 ///
 /// ```text
 /// Param ::= 'mut'? Identifier ':' TypeExpr    // 带名：名字进契约
@@ -654,7 +654,7 @@ pub(super) fn parse_fn_type_with_names(
 /// [`parse_fn_type_with_names`] 的闸内本体。
 ///
 /// 形参项的产生式在 [`parse_param_item`]（唯一实现）：`Param ::= Identifier ':' TypeExpr | TypeExpr`
-/// （RFC-039 D53）。此处只负责列表与尾部的 `)` / `->` / 返回位。
+/// （裸类型项）。此处只负责列表与尾部的 `)` / `->` / 返回位。
 fn parse_fn_type_with_names_nested(
     state: &mut ParserState<'_>,
     mode: ParamTyMode,

@@ -1,4 +1,4 @@
-//!  / issue #451（RFC-039 D59 A 类）：方法绑定无签名标注不得 panic
+//!  / issue #451（语义修正分流 A 类）：方法绑定无签名标注不得 panic
 //!
 //! 规范来源:
 //! - issue [#451](https://github.com/ChenXu233/YaoXiang/issues/451)（现象 / 最小复现 /

@@ -7,7 +7,7 @@
 //! - RFC-014: 包管理系统 (init/new/add/rm/install/list/update)
 //! - RFC-029f: 编译目标角色与入口语义（Bin 入口按绑定存在性判定，#388 定案）
 //! - docs/src/design/language-spec.md: 执行与编译章节
-//! - docs/src/dev/test-specification.md §集成测试规范 规则 9.1: E2E 三条路径
+//! - docs/src/dev/test-specification.md §集成测试规范规则 9.1: E2E 三条路径
 //! - docs/superpowers/specs/2026-07-26-issue231-bytecode-run-magic-probe-design.md: 魔数探针
 //! 覆盖命令：run / build / check / init
 //! 函数级 API 契约见 `cli.rs`，本文件只验证"二进制入口"行为。
@@ -1423,7 +1423,7 @@ fn test_e2e_dump_lists_local_variable_names() {
     assert_eq!(code, 0, "dump should exit 0; stderr: {stderr:?}");
     // 不锚定标签文案：locales/*.json 由 i18n 自动翻译机器人维护，
     // 断言 "locals:" 会被它改名（实测已改成 "Local Variables:"）而误报。
-    // 断言值本身：名字@槽位 才是本功能的契约。
+    // 断言值本身：名字@槽位才是本功能的契约。
     assert!(
         stdout.contains("alpha@0"),
         "应列出 alpha 及其槽位号；stdout: {stdout:?}"
@@ -1654,7 +1654,7 @@ fn test_e2e_std_frame_error_names_std_virtual_path() {
     // 声明的文件中解析到行。std 源文本取自嵌入表（`<std/list>` 读盘必失败，
     // 渲染由 #327 的嵌入回填承载）。
     let std_line = std_frame_line(&combined).unwrap_or_else(|| {
-        panic!("std 栈帧应携带 <std/list>:行:列 形态的位置；combined: {combined:?}")
+        panic!("std 栈帧应携带 <std/list>:行:列形态的位置；combined: {combined:?}")
     });
     let std_source = yaoxiang::std::yx_sources::embedded_source_by_virtual_path("<std/list>")
         .expect("std/list 应在嵌入源表内（RFC-036 §4）");
@@ -2273,7 +2273,7 @@ fn test_e2e_run_standalone_value_main_evaluated_at_init_exits_zero() {
 fn test_e2e_check_explicit_path_under_target_is_honored() {
     // Arrange - issue #463：默认排除表（`.git`/`.yaoxiang`/`target`）只应作用于**遍历到的子项**，
     // 不应作用于**用户显式给出的路径**——AGENTS.md 团队编排约定「验证证据」要求零散探针可放 `target/yx-scratch/<batch>/` 下直接跑。
-    // 夹具写在仓库 `target/` 下（这正是判据要覆盖的位置），含①显式文件 ②显式目录 ③嵌套默认排除子项 三形态。
+    // 夹具写在仓库 `target/` 下（这正是判据要覆盖的位置），含①显式文件 ②显式目录 ③嵌套默认排除子项三形态。
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = repo
         .join("target")
@@ -2329,7 +2329,7 @@ fn test_e2e_check_explicit_path_under_target_is_honored() {
 
 // ==================== 深表达式崩溃面锚（issue #540） ====================
 //
-// 规范来源：RFC-013 错误码规范 E0019/E3014 + D59 C 类崩溃面直修授权
+// 规范来源：RFC-013 错误码规范 E0019/E3014 + 语义修正分流 C 类崩溃面直修授权
 // （用户裁决：编排层大栈线程 + 解析深度闸 1024）。
 //
 // 修前崩溃形态逐字留档（debug 构建 / 1MB 主线程栈实测）：
@@ -2348,7 +2348,7 @@ const STATUS_STACK_OVERFLOW: i32 = -1_073_741_571;
 ///
 /// 7b.4 起 E3014 只表示「分配后帧槽 >255」（具名基址 + 同时活跃值）：扁平左
 /// 结合链每层只活一个左值 ⇒ 活跃值是常数级 ⇒ 帧槽远小于上限。修前的崩溃形态
-/// （0xC00000FD）与「被 E3014 假拒绝」的中间态都不得再现（D59 C 类假拒绝直修，
+/// （0xC00000FD）与「被 E3014 假拒绝」的中间态都不得再现（语义修正分流 C 类假拒绝直修，
 /// 用户 2026-11-22 裁决 ②）。
 fn assert_deep_binop_chain_runs(
     terms: usize,
@@ -2448,7 +2448,7 @@ fn test_run_deep_fstring_interpolation_reports_e0019_not_literal_text() {
     // Arrange：顶层 f-string 内嵌 1100 层括号（外层+内层合计超解析闸 1024）。
     // 修前实测留档（探针，HEAD 3dab6db6）：check 0 错误、
     // run exit 0 且 stdout 输出字面插值源文本「{(((…1…)))}」——内层闸拒绝
-    // 推进内嵌实例自己的 errors、实例随字面文本回退被整体丢弃（D59 C 类
+    // 推进内嵌实例自己的 errors、实例随字面文本回退被整体丢弃（语义修正分流 C 类
     // 静默给错答案）。修后：内层拒绝传导到外层诊断集，恰 1 条 E0019。
     let dir = TempDir::new().expect("temp dir");
     let expr = format!("{}1{}", "(".repeat(1100), ")".repeat(1100));

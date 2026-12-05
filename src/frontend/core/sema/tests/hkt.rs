@@ -121,7 +121,7 @@ fn test_ctor_head_map_binds_only_bare_ctor_names() {
     // Act
     let map = crate::frontend::core::types::substitute::ctor_head_map(&names, &args);
 
-    // Assert — 只有平路径构造器名入表；模块限定名与具体类型不入表（D64：带模块的
+    // Assert — 只有平路径构造器名入表；模块限定名与具体类型不入表（类型身份：带模块的
     // TypeRef 是具体名义类型，按名改头部会把身份压成裸名）
     assert_eq!(
         map.len(),

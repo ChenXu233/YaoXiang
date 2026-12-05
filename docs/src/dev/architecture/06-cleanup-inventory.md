@@ -79,7 +79,7 @@
 
 - **可达性分析只能发现"不可达"，不能发现"可达但无意义"**。形如 2 之外的形态需要逐项人工判断。
 - **`pub` 项在 Rust 中不触发 `dead_code` 警告**，因此零调用的 `pub` 类型需要靠搜索发现，本方法不覆盖。
-- 本文 不涉及运行编译器，因此所有"从未运行"类结论均为静态判定。
+- 本文不涉及运行编译器，因此所有"从未运行"类结论均为静态判定。
 
 ## A. 从未参与编译的文件
 
@@ -114,13 +114,13 @@
 | B4 | `src/frontend/core/sema/layers/equivalence.rs:391`（迁移前 `typecheck/layers/equivalence.rs:216`） | — | `check_type_equivalence` 仅测试调用。**已收窄到 `pub(crate)` 并以 `#[allow(dead_code)]` 标注「兼容入口、生产暂无调用者」（1d0b767，P10 S5）**；**同文件 `is_subtype` 必须保留**（`inference/assignment.rs:17` 生产使用） |
 | B5 | `src/frontend/core/typecheck/layers/termination.rs:959` | 策略 2 | 自述为"框架占位" |
 | B6 | `src/frontend/core/parser/pratt/precedence.rs:35-94` + `:98-133` | 96 行 | **已消除（`3e216b443` 删枚举；`precedence_inline` 于 `0865d690d` 接线，`pratt/tests/mod.rs` 现已声明该模块）**： `Precedence` 枚举 + `PrecedenceContext`。**其唯一的外部引用者是 `pratt/tests/precedence_inline.rs`（95 行 / 6 test）——而该测试文件本身从未被编译**（`pratt/tests/mod.rs` 只声明 `led`/`nud`/`precedence`）。因此二者**必须同时删除**：单独删测试会留下 96 行死代码，单独删枚举会造成测试编译失败 |
-| B7 | `src/frontend/core/parser/statements/declarations.rs:82`、`:120-122`、`:145-167` | 约 120 行 | `is_old_function_syntax` 在 `:719` 被调用、`skip_old_function_syntax` 在 `:725` 被调用——**它们是运行中的旧语法拒绝门禁，不是无引用死代码**。`skip_old_function_syntax`（`:120-122`）函数体只有一行注释 `// 旧语法已移除`，但**该函数被调用后不消费任何 token**——这是一个独立的行为问题（拒绝路径是否正确推进解析位置），不是死代码。**处置是随 05-frontend-paradigm.md 一并审查行为（决议 D27：随文法迁移自然删除），而非当作死代码直接删** |
+| B7 | `src/frontend/core/parser/statements/declarations.rs:82`、`:120-122`、`:145-167` | 约 120 行 | `is_old_function_syntax` 在 `:719` 被调用、`skip_old_function_syntax` 在 `:725` 被调用——**它们是运行中的旧语法拒绝门禁，不是无引用死代码**。`skip_old_function_syntax`（`:120-122`）函数体只有一行注释 `// 旧语法已移除`，但**该函数被调用后不消费任何 token**——这是一个独立的行为问题（拒绝路径是否正确推进解析位置），不是死代码。**处置是随 05-frontend-paradigm.md 一并审查行为（决议旧语法：随文法迁移自然删除），而非当作死代码直接删** |
 | B8 | `Instruction::TailCall`（`src/middle/core/ir.rs`） | — | **已删除（6753bbe，P10 S6.1）**。全仓只有 match、无构造点。`bytecode.rs:2156` 的"无生成点（死路径）"注释**准确**（`translator.rs:530`/`1109` 的编码分支存在但不可达） |
 | B9 | `Switch` opcode | — | **已完成（7e.1 `92b3229` 回收 opcode 值并删变体）**。`backends/common/opcode.rs` 已定义、有变体、有 `opcode()`/`size()` 臂、有解码臂，**但全仓零构造点**。解释器 `ops/control.rs:90` 有活跃实现。**已被测试显式登记为已知死路径**：`tests/bytecode.rs:1035-1040` 的 `WHITELIST: &[&str] = &["SWITCH"]`（差集非空即失败） |
 | B10 | `UnaryOp::Not`（bytecode 一元逻辑非） | — | **已修（2026-11-14，issue #562 关闭）**。原缺陷 = `opcode` 编码忽略 `op` 字段（Not 与 Neg 同发 `I64_NEG`），解码器也只构造 `Neg`——编码/解码往返把逻辑非改写为取负（`.42` 直跑时 `!x` 变 `-x`；解释器内存路径的 Neg-on-Bool 补偿臂反而兜对答案，故缺陷面 = 编码保真而非现行错答案）。修法 = 新增专用指令码 `I64_NOT`（0x2C）：`opcode` 按 `op` 字段分码 + 解码新臂还原 `Not` + translator `Not` 臂换发 + `opcode_name` 登记；执行器既有 `Not` 执行臂自然接通；旧 `.42` 的 `I64_NEG` 解码行为不变。判据链见任务 3.20.29 的提交信息 |
 | B11 | `#[allow(dead_code)]` 4 处 | — | `ownership.rs:36` `ParamOwnership` / `emitter/text.rs:237` `hint_prefix`（这两处是真实死代码）；`proof/smt/z3_ffi.rs:104` `Z3_solver_get_reason_unknown`（extern 绑定的保守豁免，**合理保留**）；`std/tests/stdlib_docs.rs:250` `docs_path_for`（测试辅助） |
 | B12 | `src/frontend/core/parser/ast.rs:37-43` `Expr::FnDef` | — | **生产零构造**（唯一构造点是 `parser/tests/ast.rs:828` 测试手工造节点），但有 **12 处生产消费 + 2 处穷举臂**（完整清单见 03-type-unification.md §2.6）：`spawn/placement.rs:122`、`spawn/analysis.rs:912`、`formatter/handlers/expr.rs:43`、`frontend/module/orchestrator.rs:1492`、`ir_gen.rs:4325/5097`、`checker.rs:1642`、`semantic_tokens.rs:1416`、`inference/expressions.rs:3374`、`inference/existential.rs:55`、`passes/dead_code.rs:305`、`layers/ownership.rs:1207`、`layers/termination.rs:752`，另有 `ast.rs:1026` `Expr::span()`、`pratt/mod.rs:47` `expr_end_line`。函数定义实际走 `Expr::Lambda`(`nud.rs:425-429`) + `StmtKind::Assign`(`declarations.rs:462-479`)。删除归 P6（03 §5.5 的 16 项改动清单） |
-| B13 | `Instruction::Cast` / `Instruction::TypeTest`（`src/middle/core/ir.rs`） | — | 全仓只有消费臂、**无构造点**（同型于 B8），且载荷还被下游丢弃——`translate_cast` 拿不到 `target_type`、`TypeTest` 臂发 `vec![0, 0, 0]` 空操作数占位。** 已删除**（两个变体 + `normalize`/`verify`/`mono`/`translator` 全部消费臂 + 因此失去唯一调用者的 `substitute_block`/`substitute_instruction`/`substitute_type_ast`/`translate_cast`）；216 个 IR 快照对该形态 grep 0 命中。**删除不触及语法的 `as` 支持**，但让「`as` 语义未落地」这一既有缺口更显眼 ⇒ 缺口与证据链登记在任务 6.6.11 的提交信息，SPEC 侧注记见 `docs/src/reference/language-spec/syntax.md` §2.6 |
+| B13 | `Instruction::Cast` / `Instruction::TypeTest`（`src/middle/core/ir.rs`） | — | 全仓只有消费臂、**无构造点**（同型于 B8），且载荷还被下游丢弃——`translate_cast` 拿不到 `target_type`、`TypeTest` 臂发 `vec![0, 0, 0]` 空操作数占位。**已删除**（两个变体 + `normalize`/`verify`/`mono`/`translator` 全部消费臂 + 因此失去唯一调用者的 `substitute_block`/`substitute_instruction`/`substitute_type_ast`/`translate_cast`）；216 个 IR 快照对该形态 grep 0 命中。**删除不触及语法的 `as` 支持**，但让「`as` 语义未落地」这一既有缺口更显眼 ⇒ 缺口与证据链登记在任务 6.6.11 的提交信息，SPEC 侧注记见 `docs/src/reference/language-spec/syntax.md` §2.6 |
 
 ## C. 空头设计
 
@@ -129,7 +129,7 @@
 | C1 | `docs/src/dev/design/check/incremental-checking.md` | 53 行 | **已删除（caebf3f，P10 S3）**： 描述的 `CheckSession`（含 `:31-42` 的 Rust 代码草稿）、`ModuleDependencyGraph`、`affected_modules`、`ModuleCache`、`HotReloader` **全仓零命中**。`:46-47` 的"已知限制"自承 `check_incremental` 内部仍调 `check_files_with_diagnostics`（全量路径）；`:46` 还引用 `command.rs` 的 busy-wait 防抖——**`command.rs` 中既无 `Instant` 也无 `recv_timeout`**（全仓 `recv_timeout` 只出现在 `backends/runtime/tests/facade.rs`） |
 | C2 | `docs/src/dev/design/check/cross-file-analysis.md` | 43 行 | **已删除（caebf3f）**： `:37` 声称 `traits/` 占位实现（coherence / impl_check / object_safety / resolution）未完成——**`traits/` 目录不存在**（`Test-Path` = False），且这些标识符全仓零命中。`:38` 声称 `check_single_module` 为每文件建独立 Compiler——**该函数不存在**，只在 `util/diagnostic/tests/mod_tests.rs:248` 的注释里出现 |
 | C3 | `docs/src/dev/design/check/index.md` | 29 行 | **已重写（caebf3f）**：按 12 阶段表与实际入口重写，并更正「只做前两步」「watch 增量」两处硬错。原证据： `:14` 声称"watch 模式只重检查受影响的文件"、`:27` 声称"check 只做前两步"。实际：`check_project` 还做 vendor 一致性、项目角色判定、死代码分析、W1006；`main.rs` 的 `Check` 子命令**没有 `--watch` 标志**（已逐个核对全部 `#[arg]` 声明） |
-| C4 | `RFC-018` LLVM AOT | 1037 行设计 / **0 行代码** | **已落地（444a9771a，P10 S4）**：按 D46 移回 `draft/`，`index.md` 与全仓链接同步。原证据： `backends/mod.rs:5,16,355` + `runtime/facade.rs:139` + `diagnostic/error.rs:8` 的 AOT 命中**全是注释**。`Cargo.toml` 无 cranelift / llvm / inkwell。`:861-876` 自己留了一份全 `- [ ]` 的实现清单，但状态标 `accepted` |
+| C4 | `RFC-018` LLVM AOT | 1037 行设计 / **0 行代码** | **已落地（444a9771a，P10 S4）**：按 RFC-018 状态移回 `draft/`，`index.md` 与全仓链接同步。原证据： `backends/mod.rs:5,16,355` + `runtime/facade.rs:139` + `diagnostic/error.rs:8` 的 AOT 命中**全是注释**。`Cargo.toml` 无 cranelift / llvm / inkwell。`:861-876` 自己留了一份全 `- [ ]` 的实现清单，但状态标 `accepted` |
 | C5 | `RFC-028` JIT | 419 行设计 / **0 行代码** | **已落地（444a9771a）**：补 `impl_status: 'not-started'`，`TRACKING.md` 显示「未开始」。原证据： `028-jit-compiler.md:99-126` 要求 `src/backends/jit/` 6 个文件 + `middle/passes/ir_normalize.rs`，**全部不存在**。状态是 `draft`（较诚实） |
 | C6 | `src/frontend/pipeline/tests/compilation_cache.rs` + `incremental_scheduler.rs` | 各 3 行 | **已删除（22927b127，P10 S2）**： **物证级证据**：文件名精准对应 C1 设计中的 `ModuleCache` 与增量调度。**有人按设计建了测试骨架，发现管线里没有对应实现，就搁下了** |
 | C7 | `docs/superpowers/specs/2026-05-29-yaoxiang-check-improvement-design.md` | — | `util/diagnostic/tests/mod.rs:4` 的 `//! §6.1: CheckSession 增量检查` 与 `mod_tests.rs:4` 的 `§4.4` / `§5.2` 引用的是这份**被 gitignore 的计划文档**（`.gitignore` 含 `superpowers/`）。这些 § 引用是**对已废弃 API 的考古层引用** |
@@ -189,14 +189,14 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 | `2315` | `exception_handlers: Vec::new()` | **误报**：字段无生产者、无消费者，语言层无 throw/try/catch（RFC-030/036）⇒ 死字段，不落盘；**已删除（6753bbe，P10 S6.1）** |
 | `2341` | `globals: Vec::new()` | **真丢失**：已随 v5 落盘（7e.3），载体统一为 `MonoType`（7e.4） |
 
-判据：没有生产者的空表不是丢失的数据，是死路径（与 D32 同一判据）。`.42` 的 `VERSION` 从 4 升到 5 一次覆盖两处真丢失（决议 D52）。此处列出仅为避免被误当作「死代码」清理掉。
+判据：没有生产者的空表不是丢失的数据，是死路径（与 opcode 死路径同一判据）。`.42` 的 `VERSION` 从 4 升到 5 一次覆盖两处真丢失（决议 .42 数据保真）。此处列出仅为避免被误当作「死代码」清理掉。
 
 ## F. 不删、但要标记或决策的
 
 | # | 对象 | 处置 |
 | --- | --- | --- |
 | F1 | `src/frontend/core/typecheck/checker/semantic_tokens.rs`（**已是真 `mod`**：1553 行） | **不是死代码**，当时是 `checker.rs` 末尾经 `include!` 拼入的（全仓唯一一处 `include!`），该文件**没有被声明为任何模块**（`grep 'mod semantic_tokens'` 全仓零命中），第一行直接是 `impl TypeChecker {`，无自己的 `use` 头，`checker/` 目录下只有它一个文件。后果：没有模块身份、可见性隔离失效、rust-analyzer 跳转与符号搜索失效、工具链把它算作 `checker.rs` 的一部分。当时 `checker` 模块真实体量是 5618+1547 ≈ 7165 行（现 `checker.rs` 4167 行 + `checker/` 三个子模块 1553/1107/470 行）。**改法：改为真 `mod`**（`check-boundary` 的 B1 库存清零），不是删除 |
-| F2 | wasm 属性（同一行内的 `#[cfg(... wasm32 ...)]`，正反都计）：现树 `src/` **29** 个文件出现 `wasm32` 字面量、**22** 个带实际属性、**7** 个仅提及；`orchestrator.rs` **10** 条（4 正 + 6 反） | **不是死代码。** wasm 目标由**独立 shim crate** 承载：`wasm/Cargo.toml:10-11` `crate-type = ["cdylib"]`、`:18` `wasm-bindgen = "0.2"`、`:17` 依赖主 crate；根 `Cargo.toml:3` 的 `exclude = ["wasm", ...]` 正说明它是独立 crate。只看根 `Cargo.toml:31` 的 `crate-type = ["rlib"]` 会误判这些分支为防御性死代码——**该推断不成立**。CI 的 wasm 构建在 `.github/workflows/_build-wasm.yml:30`（`targets: wasm32-unknown-unknown`）+ `:77`（`cd wasm && wasm-pack build --target web`），调用方 `dist-release.yml:271` / `docs-deploy.yml:25` / `nightly.yml:112`。**这些分支是承重的**：它们决定 `wasm/src/lib.rs`（现 **152** 行）在 wasm 目标下能调用主 crate 的哪些 API（`src/lib.rs:151` / `:170` / `:187` 把 `run_file` / `run_project` / `build_bytecode` 整体门控掉）。**清理范围已判定**：4 条 wasm 臂在 playground 场景运行期不可达、但编译期承重（调用点未门控）；6 条 `not(wasm32)` 臂在 native 三条阶段表承重 ⇒ **没有可直接删除的低风险项**——逐条判定与证据见下节「F2 判定」（决议 D35：删不可达者、保留可达者） |
+| F2 | wasm 属性（同一行内的 `#[cfg(... wasm32 ...)]`，正反都计）：现树 `src/` **29** 个文件出现 `wasm32` 字面量、**22** 个带实际属性、**7** 个仅提及；`orchestrator.rs` **10** 条（4 正 + 6 反） | **不是死代码。** wasm 目标由**独立 shim crate** 承载：`wasm/Cargo.toml:10-11` `crate-type = ["cdylib"]`、`:18` `wasm-bindgen = "0.2"`、`:17` 依赖主 crate；根 `Cargo.toml:3` 的 `exclude = ["wasm", ...]` 正说明它是独立 crate。只看根 `Cargo.toml:31` 的 `crate-type = ["rlib"]` 会误判这些分支为防御性死代码——**该推断不成立**。CI 的 wasm 构建在 `.github/workflows/_build-wasm.yml:30`（`targets: wasm32-unknown-unknown`）+ `:77`（`cd wasm && wasm-pack build --target web`），调用方 `dist-release.yml:271` / `docs-deploy.yml:25` / `nightly.yml:112`。**这些分支是承重的**：它们决定 `wasm/src/lib.rs`（现 **152** 行）在 wasm 目标下能调用主 crate 的哪些 API（`src/lib.rs:151` / `:170` / `:187` 把 `run_file` / `run_project` / `build_bytecode` 整体门控掉）。**清理范围已判定**：4 条 wasm 臂在 playground 场景运行期不可达、但编译期承重（调用点未门控）；6 条 `not(wasm32)` 臂在 native 三条阶段表承重 ⇒ **没有可直接删除的低风险项**——逐条判定与证据见下节「F2 判定」（决议 wasm 分支：删不可达者、保留可达者） |
 | F3 | `docs/src/rfc/TRACKING.md` 的列结构 | **已落地（444a9771a）**：`TRACKING.md` 增「实现状态」列，由 `check_tracking.py` 从 frontmatter 的 `impl_status` 生成（词表 5 值，缺省 `--`，未知值原样显示并 WARNING）。原证据： 只有「状态」列（文档状态），**没有「实现状态」列**——它**无法表达**"RFC 标记为完成但代码没有"这个错误。全仓只有 5/52 份 RFC 有 `impl_status` 字段（`027` in-progress、`017`/`014`/`014b` complete、`review/027a` partial）。**26 份 accepted RFC 完全不记录实现状态**，包括 009、009a、013、018、038 |
 | F4 | `src/frontend/core/typecheck/layers/README.md` | **已处置（4.4.1）**：README 现描述的是 `checker.rs::check_module_impl` 的实际调用序（精化走查 `predicate` → `termination` → `ownership` → 类型约束求解），括号内行号按现树取、定位以函数名/驱动点为锚；不再声明「下层失败上层不跑」（实际无 short-circuit）；`equivalence` 按其真实身份描述为「共享类型比较工具 + 仅测试使用的证明入口」。本行只作已处置登记，不再指向旧行范围 |
 | F5 | `docs/src/rfc/index.md` | `:79` 把 RFC-026a 放在"已接受RFC"表格里但状态列写"审核中RFC"；`:48-49` 的"审核中RFC"小节只列 032 和 027a，漏 026a。与 `TRACKING.md` 的 3 条 review 不一致 |
@@ -207,7 +207,7 @@ C1-C3 描述的跨文件分析能力**是真的存在**的，只是路径完全�
 ### F2 判定：`orchestrator.rs` wasm 属性可达性（2026-10-18 判定，不含清理）
 
 **判定面**＝wasm 生产构建（`wasm-pack` 打的 shim crate，见 F2 行）；**判定 revision** `b5e68b3c9`。
-本节只登记判定结论，不产生任何清理承诺（清理归 P10 / D35）。
+本节只登记判定结论，不产生任何清理承诺（清理归 P10 / wasm 分支）。
 
 #### 一、计数口径（现树重取）
 
@@ -273,7 +273,7 @@ $ for rev in $(git log --format=%h -20 -- src/frontend/module/orchestrator.rs); 
 
 #### 五、结论
 
-1. **4 条 wasm 臂在 playground 场景运行期不可达**（#1-#4，证据＝阶段表不含其唯一调用点所在阶段），但它们**编译期承重**。按 D35 字面「删不可达者」直接执行会编译不过——可行形态是「把整条 project-mode 子树（`orchestrator.rs` 的发现/解析函数 + driver 的 VendorConsistency/Discovery 两臂 + `helpers.rs` 的引用池集合）在 wasm32 上门控」；实得收益 0.09%、上限 0.42%，量测见「六」。
+1. **4 条 wasm 臂在 playground 场景运行期不可达**（#1-#4，证据＝阶段表不含其唯一调用点所在阶段），但它们**编译期承重**。按 wasm 分支字面「删不可达者」直接执行会编译不过——可行形态是「把整条 project-mode 子树（`orchestrator.rs` 的发现/解析函数 + driver 的 VendorConsistency/Discovery 两臂 + `helpers.rs` 的引用池集合）在 wasm32 上门控」；实得收益 0.09%、上限 0.42%，量测见「六」。
 2. **6 条 `not(wasm32)` 臂在 playground 构建中不存在**（编译期排除），native 侧全部承重（MultiFile / Check / Lsp 三条阶段表）。「playground 不可达 ⇒ 删」对它**不适用**：按该口径删会直接破坏 CLI/LSP。
 3. ⇒ 本目录**没有「可直接删除且低风险」的项**；F2 的清理收益只落在「wasm 产物是否因此变小」上，该项已量测为上限 0.42%（见「六」）。
 
@@ -311,8 +311,8 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | G2 | 双 `ConstValue`（判据 A，J=0.56） | **真阳性**，含 f32/f64 位宽不一致与 `kind()` 活 `todo!()` | 已落 E7 |
 | G3 | 类型名的字符串分派 11 处（判据 D 真阳性） | **真阳性，同一根因**：内置容器名无单一权威识别点。清单：`"List" \| "Vec" \| "Array"` ×4（`inference/existential.rs:120`、`inference/expressions.rs:2921`、`ir_gen.rs:4826`、`ir_gen.rs:4652`）、`"String" \| "Bytes"` ×4（`inference/expressions.rs:1738`、`eval/normalizer.rs:230`、`trait_data.rs:180`、`ir_gen.rs:62`）、`eval/const_eval.rs:498-511` 大小表（含 `"Uint"` 死臂）、`middle/passes/codegen/bytecode.rs:744-756` `to_type_id`（`"Set" => 25` 与 #300 决策 4 矛盾）、`trait_data.rs:187` 的 `"Clone" \| "Dup"` | **P6 扩展核实项**：这些点在 typecheck / eval / middle 侧，不在 03 §5.4 的 parser 数据流覆盖范围内；P6 施工时按 03 §5.3 的同一原则（`NameKind` 一次定死、match 臂不再做字符串比较）一并处置。副本表已同步更正为七处（03 §2.3） |
 | G4 | 判据 D 误报 4 处 | **合法查找 / 分派表，非弥合**：`package/build/requirements.rs:17-25` 工具安装指引、`package/vendor/mod.rs:134-139` 构建结果显示名、`repl/mod.rs:241-396` REPL 命令别名（8 臂，用户界面别名属正当 UX）、`util/diagnostic/mod.rs:462-468` `parse_runtime_mode`（带注释的历史别名，单一边界点） | P9 转硬时逐处加 `// reason:` 豁免；豁免数量随门禁报告过目 |
-| G5 | `ReleasePlan.drops` span 键失配（P2 2.4.4 判据实测，非 P0 命中） | **真阳性，契约缺陷——D20 预言实证**：ownership 按「最后使用**表达式** span」记键（`ownership.rs:2574 build_release_plan`），`ir_gen.rs:1956` 按「**语句** span」查表，表达式级键永不命中——全语料实测 **168 文件 / 373 键** 未被消费，Drop 静默丢失（逐案证据见 `src/middle/core/tests/release_plan_spans.rs` 文件头） | **P4/D20**（Span 键 → PlanId，行为面约 168 文件，须等 C2 判据与语料差分就位）；判据 `test_release_plan_spans_consumed` 红态常驻（`#[ignore]`），D20 落地移除即转绿 |
-| G6 | IR 元数据三缺陷（P2 2.1.2 判据 `verify_loose` 语料跑绿过程实测，D38 预言兑现） | **真阳性×3，全部随 2.1 修复**（语料差分基线自比零差分证行为等价）：① 方法 IR 的 locals 表截断至参数数（`ir_gen.rs` 原 `take_cur_locals(param_types.len())`）——local_count 低估，运行时靠 `Frame::set_slot` 越界 resize（`frames.rs:103-105`）静默容错；② lambda / curry 中间层 / 函数路径的无注解参数被 `filter_map` 丢弃（三处），params 长度与帧布局错位——对齐 method 路径既有惯例填 `Int(64)` 占位；③ match 结果槽依赖帧隐式 Void 预初始化（末臂守卫失败的容错落点在 CFG 上有无定义路径）——`generate_match_expr_ir` 入口显式预置 Void | 已修复（2.1 同批）。**判定面收窄登记**（verify.rs 文件头为权威）：temp 槽支配性不查（Void 预初始化是帧语义，ir_gen 有意依赖）；类型一致的可信源收窄为参数槽签名 + 常量（ir_gen 从不写 `LocalSlot.ty`，全表占位 `Int(64)`——完整判定面归 P7 值表 04 §262）；`init_locals` 是 #368 调试视角表非分配上限，init 的 Local 越界不查 |
+| G5 | `ReleasePlan.drops` span 键失配（P2 2.4.4 判据实测，非 P0 命中） | **真阳性，契约缺陷——PlanId 键控预言实证**：ownership 按「最后使用**表达式** span」记键（`ownership.rs:2574 build_release_plan`），`ir_gen.rs:1956` 按「**语句** span」查表，表达式级键永不命中——全语料实测 **168 文件 / 373 键** 未被消费，Drop 静默丢失（逐案证据见 `src/middle/core/tests/release_plan_spans.rs` 文件头） | **P4/PlanId 键控**（Span 键 → PlanId，行为面约 168 文件，须等 C2 判据与语料差分就位）；判据 `test_release_plan_spans_consumed` 红态常驻（`#[ignore]`），PlanId 键控落地移除即转绿 |
+| G6 | IR 元数据三缺陷（P2 2.1.2 判据 `verify_loose` 语料跑绿过程实测，verify_loose 预言兑现） | **真阳性×3，全部随 2.1 修复**（语料差分基线自比零差分证行为等价）：① 方法 IR 的 locals 表截断至参数数（`ir_gen.rs` 原 `take_cur_locals(param_types.len())`）——local_count 低估，运行时靠 `Frame::set_slot` 越界 resize（`frames.rs:103-105`）静默容错；② lambda / curry 中间层 / 函数路径的无注解参数被 `filter_map` 丢弃（三处），params 长度与帧布局错位——对齐 method 路径既有惯例填 `Int(64)` 占位；③ match 结果槽依赖帧隐式 Void 预初始化（末臂守卫失败的容错落点在 CFG 上有无定义路径）——`generate_match_expr_ir` 入口显式预置 Void | 已修复（2.1 同批）。**判定面收窄登记**（verify.rs 文件头为权威）：temp 槽支配性不查（Void 预初始化是帧语义，ir_gen 有意依赖）；类型一致的可信源收窄为参数槽签名 + 常量（ir_gen 从不写 `LocalSlot.ty`，全表占位 `Int(64)`——完整判定面归 P7 值表 04 §262）；`init_locals` 是 #368 调试视角表非分配上限，init 的 Local 越界不查 |
 
 ## H. 巨函数清单（发版前审计口径，2026-10-16 起）
 
@@ -361,8 +361,8 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | **状态与实现不符的 RFC** | **改状态** | C4（RFC-018）移回 `draft` 或补 `impl_status: 'not-started'`；C5（RFC-028）补 `impl_status: 'not-started'`。**不删**——设计本身可能有价值，问题是状态标记失真。**C4/C5 均已落地（444a9771a）** |
 | **有真实断言的孤儿测试** | **复活，不是删除** | 合计 **1005 行 / 78 个测试**：lexer 629 行 / 55 个 + 藏在活目录里的 311 行 / 16 个（`precedence_inline` / `overload_inline` / `json`）+ `package/template/tests/` 65 行 / 7 个。**复活成本是一行 `mod` 声明，价值是让 CI 重新获得这些覆盖**。删除它们是净损失 |
 | **零调用但语义重要的 `pub` 项** | **降可见性而非删除** | B2（`TypeSystem`）、B4（`check_type_equivalence`）——移到 `pub(crate)` 让编译器指认，或补实现。**B4 的 `is_subtype` 必须保留**。处置结果：B2 收窄后编译器指出 never used，无剩余语义价值 ⇒ 删除（1d0b767）；B4 收窄后同样被指认，按「语义重要」保留并显式标注（1d0b767） |
-| **产不出值的 opcode / 指令** | **补构造点或删 opcode** | B8（`TailCall`）、B9（`Switch`，opcode 往返测试已以 `WHITELIST=["SWITCH"]` 显式登记）。B10 已按 D33 修复完成（2026-11-14：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息），移出本待办。剩余项三选一，不能维持现状；D32/D33/D34 已裁决，随 `.42` 升版一并处理 |
-| **数据丢失缺陷** | ~~独立 issue~~ **P7 批 e（D52）** | E 节两处真丢失 + 一处误报（`exception_handlers` 为死字段，**已删除（6753bbe，P10 S6.1）**） |
+| **产不出值的 opcode / 指令** | **补构造点或删 opcode** | B8（`TailCall`）、B9（`Switch`，opcode 往返测试已以 `WHITELIST=["SWITCH"]` 显式登记）。B10 已按 Not 编码修复完成（2026-11-14：`opcode()` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息），移出本待办。剩余项三选一，不能维持现状；opcode 死路径/Not 编码/TailCall 删已裁决，随 `.42` 升版一并处理 |
+| **数据丢失缺陷** | ~~独立 issue~~ **P7 批 e** | E 节两处真丢失 + 一处误报（`exception_handlers` 为死字段，**已删除（6753bbe，P10 S6.1）**） |
 | **无模块身份但有效** | **改造不删除** | F1（`semantic_tokens.rs`）改 `include!` → 真 `mod`（见 `02`） |
 | **需要决策的** | **列为开放问题** | F2 的 wasm32 清理经 2026-11-30 量测结案为**不实施**（收益上限 0.42%，不抵 31 处调用点加 cfg 的代价；三条未核实已补齐，见「F2 判定」§六）；层序修正会暴露新诊断 |
 
@@ -383,7 +383,7 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 | S3 | 空头设计文档处置（C1-C3 + E6 同步清理 `config.js`） | 文档站构建无 404；`scripts/ci/check-docs-truth.py` 通过 |
 | S4 | RFC 状态修正（C4/C5/F3——`TRACKING.md` 加「实现状态」列） | `python scripts/rfc/check_tracking.py` 通过（`TRACKING.md` 会自动重新生成，**不手改**） |
 | S5 | `pub` 项降可见性（B2/B4） | 编译器能指出真正的死代码 |
-| S6 | opcode 产不出值项决策落地（B8/B9/F8 待做，按 D32/D33/D34 执行；**B10 已完成**） | 删 `Switch` / `TailCall` 死路径；F8 门禁落地；B10 已完成（2026-11-14，：`opcode` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息） |
+| S6 | opcode 产不出值项决策落地（B8/B9/F8 待做，按 opcode 死路径/Not 编码/TailCall 删执行；**B10 已完成**） | 删 `Switch` / `TailCall` 死路径；F8 门禁落地；B10 已完成（2026-11-14，：`opcode` 区分 `op` 字段 + 专用码 `I64_NOT`，见任务 3.20.29 的提交信息） |
 | S7 | `include!` 改造（F1）+ 层序修正（F4） | 见 `02-stage-contract.md` |
 
 **S1 必须最先做，且必须预留缺陷修复时间。** 它的价值不是"清理"，而是**让 CI 重新获得 1005 行 / 78 个从未运行过的测试**——在此之前，任何关于测试覆盖率的判断都建立在虚假数字上。
@@ -397,7 +397,6 @@ $ git grep -rn 'cfg!(target_arch' b5e68b3c9 -- '*.rs' | wc -l
 - **`pub` 项在 Rust 中不触发 `dead_code` 警告**，因此零调用的 `pub` 类型（B2、B4）不会被编译器自动发现，只能靠搜索。
 - **删除 RFC-023 的半截残留**（B1）能兑现"闭包已从语言中删除"这个决策；**修正状态失真**（C4/C5/F3）能让 `TRACKING.md` 恢复参考价值。
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 参见
 

@@ -12,7 +12,7 @@ impl_detail:
   （`checker.rs` 三处直接调 `check_predicate`：绑定位 / 调用点实参 / 返回位），但**独立的
   `layers/dispatch.rs` 模块已删除**——它零生产调用点，且对 `Unproven` 的处置（降级为 W1080
   警告）与生产实做（一律报错）相冲突（#377-2）。证明内核、逻辑签名、证书与 SMT 角色按
-  RFC-039 D62 的统一项世界重写（§4、§8、§13）：SMT/tactics/proof search 是**不可信
+  RFC-039 的统一项世界重写（§4、§8、§13）：SMT/tactics/proof search 是**不可信
   certificate producer**，`unsat` 只是搜索结果，必须构造出证书经 `Kernel::check` 验证才得
   Proved。`predicate.rs` 当前的 `SMTResult::Unsat => Ok(())` 是裸信 SMT 的缺口，见 §8.6。
   §14 就地补完依赖记录 Σ：proof-space 字段判据、构造器 data-only + 自动合成证据、proof family 参数 `P: T -> Proposition`、
@@ -42,7 +42,7 @@ issue: '#90'
 
 **核心论点**：类型检查在编译期唯一的工作就是构造和验证证明项。类型等式、令牌冲突、依赖类型归约、
 编译期谓词求值、霍尔逻辑蕴含——全部是编译期证明管道中的不同类型检查，共享同一条管道、同一个证明
-内核 `Kernel::check`。证明项与命题都住在同一套**统一项世界**（RFC-039 D62）；命题由**逻辑签名**
+内核 `Kernel::check`。证明项与命题都住在同一套**统一项世界**（RFC-039）；命题由**逻辑签名**
 `LogicSignature` 赋予意义，证明项以**证书** `Certificate` 表示，证书相对签名而言，只由内核按签名
 的规则验证。SMT 求解器、tactic、proof search 都是**不可信的 certificate producer**：它们只负责找
 证书，`unsat` 不是 `Proved`。当内核返回 Unproven 时，程序员写一个 YaoXiang 证明函数作为显式证据
@@ -340,7 +340,7 @@ Kernel::check(
 `proposition`。内核不搜索、不猜测、不补全证书；证书缺一步、用错规则、或结论对不上，都不得出
 `Proved`。
 
-这与 RFC-039 D62 的**统一项世界**是同一幅图：类型位置与值位置共享同一套编译期项；命题
+这与 RFC-039 的**统一项世界**是同一幅图：类型位置与值位置共享同一套编译期项；命题
 `Proposition`、证明项 `Certificate`、以及签名里的 sorts/rules/axioms 全是这一套项，不另立
 第二套证明语言。判等（§12.1）是纯判定，`q=0` 槽的证据（RFC-011 §4.1）是调用侧义务，
 Σ witness（§13）是构造点义务——三者都汇入同一个 `check`，不各开一条信任通道。
@@ -964,7 +964,7 @@ SMT-LIB 2.6 仍是翻译目标（ISO 标准，Z3 / CVC5 / MathSAT / Yices 原生
 - 同文件的 `SMTResult::Sat { model }` 直接构造 `ProofFailure::Disproved`，反例未经内核按签名验证；翻译失真时（issue #561）会假拒绝合法程序。
 - `ProofContext`（`src/frontend/core/sema/proof/context.rs`）目前只携带 `env / assumptions / dep_graph / budget / dep_env`，**没有 `LogicSignature` 字段**；`ProofFailure`、`ProofResult` 是三值结果，但没有 `Certificate` 类型。
 - 因此当前管道是「producer 的返回值 = 判定结果」，而目标管道是「producer 交证书 → `Kernel::check` → 判定结果」。二者不是措辞差异，是信任模型差异：前者把 Z3 的结果当信任根，后者把签名与内核当信任根。
-- 修复方向（不在本文写代码）：① 引入 `LogicSignature` 与 `Certificate` 表示，并在 `ProofContext` 携带当前签名；② 把 `try_implication` / `try_smt_solve` 改造成「产出候选证书」，`unsat` 只作为 `ProducerHint`；③ 让 `Kernel::check` 成为 `Proved` 的唯一出口，`Sat` 反例也经 `check` 确认；④ 按 §8.3 登记 `linarith` 等翻译规则。落地按 RFC-039 D62 的「证据强制 / Π/Σ 完全体」阶段推进，本轮只定契约。
+- 修复方向（不在本文写代码）：① 引入 `LogicSignature` 与 `Certificate` 表示，并在 `ProofContext` 携带当前签名；② 把 `try_implication` / `try_smt_solve` 改造成「产出候选证书」，`unsat` 只作为 `ProducerHint`；③ 让 `Kernel::check` 成为 `Proved` 的唯一出口，`Sat` 反例也经 `check` 确认；④ 按 §8.3 登记 `linarith` 等翻译规则。落地按 RFC-039 的「证据强制 / Π/Σ 完全体」阶段推进，本轮只定契约。
 
 #### 8.7 wasm 与后端差异
 
@@ -1097,7 +1097,7 @@ mut x = x - 5       // Γ = {}  ← x > 0 被 kill
 
 #### 12.1 判等的定义（defeq）
 
-本节由 RFC-039 决议 D62 增补：上段的等式桥给出 q=0 槽的证据来源，本节补全判等本身的定义、Unproven 在类型等式上的落点与诊断形状。
+本节由 RFC-039 增补：上段的等式桥给出 q=0 槽的证据来源，本节补全判等本身的定义、Unproven 在类型等式上的落点与诊断形状。
 
 判等是类型上的唯一等价关系。它只由一条规则给出：两侧各自归一化后**同一**。
 
@@ -1140,14 +1140,14 @@ mut x = x - 5       // Γ = {}  ← x > 0 被 kill
 | 对象 | 编译期 | 运行期 | 依据 |
 | --- | --- | --- | --- |
 | `Certificate`（经 `Kernel::check` 验证的证明项） | 留存：`Proved(checked)` 进编译期缓存，供增量复用与 Σ 构造义务核对 | 完全擦除：不产生运行时代码、不占数据槽 | §4.1、§4.2 |
-| `q=0` 编译期值参数 / Σ witness 字段 | 作为量词事实与证据义务存在（§14） | 不占槽、`CreateStruct` 只含数据字段、值级 `b.w` 拒绝（E1114） | RFC-011 §4.1、D62 I4/I6、§14 |
+| `q=0` 编译期值参数 / Σ witness 字段 | 作为量词事实与证据义务存在（§14） | 不占槽、`CreateStruct` 只含数据字段、值级 `b.w` 拒绝（E1114） | RFC-011 §4.1、I4/I6、§14 |
 | Runtime 模式下 dispatch 插入的 Bool check | 不是 witness、不是证书 | 保留：在值层面执行 | §11 |
 
-**证书是编译期对象。** `check` 通过后，`Proved(checked)` 只活在编译期：它钉住「该义务已按 `signature.hash` 验证」，缓存键含 `signature_hash + proposition + certificate`，签名一换即失效（§4.1）。运行期不需要、也不得携带证书——类型层面的证明已擦除，`q=0` 槽与 Σ witness 同样不占运行期布局（D62 I4「擦除完备」、I6「witness 擦除 ≠ runtime check」）。
+**证书是编译期对象。** `check` 通过后，`Proved(checked)` 只活在编译期：它钉住「该义务已按 `signature.hash` 验证」，缓存键含 `signature_hash + proposition + certificate`，签名一换即失效（§4.1）。运行期不需要、也不得携带证书——类型层面的证明已擦除，`q=0` 槽与 Σ witness 同样不占运行期布局（量词读数 I4「擦除完备」、I6「witness 擦除 ≠ runtime check」）。
 
 **Runtime check 与证书无关。** §11 分派到 Runtime 模式时插入的是值层面的 Bool 检查，它检查运行期值，不是内核验证过的证明项。保留它不违反「证书运行期擦除」；两者作用对象不同，互不替代：witness 擦除、证书擦除、check 保留。
 
-**与 D62 统一项世界一致**：命题、证书、`q=0` 项、Σ witness 都是同一套编译期项；擦除是「编译期项不进入运行期布局」这一条后果，不是为证明项另开一套擦除规则。Σ 记录字段如何成为 evidence 义务、构造器如何产出证书、`b.w` 如何类型级使用，见 §14。§13 与 §8.6 的实现缺口并列记录：当前 `predicate.rs` 尚未产出 `Certificate`，故「证书编译期留存」尚未落地。
+**与统一项世界一致**：命题、证书、`q=0` 项、Σ witness 都是同一套编译期项；擦除是「编译期项不进入运行期布局」这一条后果，不是为证明项另开一套擦除规则。Σ 记录字段如何成为 evidence 义务、构造器如何产出证书、`b.w` 如何类型级使用，见 §14。§13 与 §8.6 的实现缺口并列记录：当前 `predicate.rs` 尚未产出 `Certificate`，故「证书编译期留存」尚未落地。
 
 ### 14. 依赖记录 Σ：evidence 字段、构造与类型级使用
 
@@ -1234,7 +1234,7 @@ Matrix: (T: Type, Rows: Int, Cols: Int) -> Type = {
 
 **默认值只服务数据字段。** 由 §14.1 的源头条款，evidence 字段不得有默认值：`bind_args_to_params` 的 `optional` 只由**数据字段**的 `has_default` 生成，witness 字段既不进 `param_names` 也不进 `optional`；`translator::synthesize_constructor` 的默认值填充、`ir_gen` 的缺省字段切片都按非 witness 字段序，不会为 evidence 字段生成默认值表达式或零值寄存器。`Box(3, 5)` 省略数据字段时按数据字段默认值/零值填充，省略 evidence 字段无从谈起——它没有实参位可供省略。
 
-**显式证据不是构造实参，是独立声明。** 当自动 producer 交不出可验证证书（`Unproven`）时，程序员按 §4.3 补显式证据——写一个**独立证明函数**（返回类型等于待证命题）或在 `proof library` 登记命名证明，作为 `EvidenceRef::ExplicitProof` / `LibraryProof` 被 `FieldObligation` 引用；不改写构造表达式、不新增 `Box(..., proof)` 形态、也不给 evidence 字段写默认值（§14.1 的 DefaultOnEvidence 在声明期拒绝）。**源级构造多传一个证据实参**（`Box(3, 5, evidence)`）**不允许**：按 D60 六条绑定规则，多出的实参落不到任何数据形参槽，报 E1010 / E1014 一族参数错误，不静默吞掉。
+**显式证据不是构造实参，是独立声明。** 当自动 producer 交不出可验证证书（`Unproven`）时，程序员按 §4.3 补显式证据——写一个**独立证明函数**（返回类型等于待证命题）或在 `proof library` 登记命名证明，作为 `EvidenceRef::ExplicitProof` / `LibraryProof` 被 `FieldObligation` 引用；不改写构造表达式、不新增 `Box(..., proof)` 形态、也不给 evidence 字段写默认值（§14.1 的 DefaultOnEvidence 在声明期拒绝）。**源级构造多传一个证据实参**（`Box(3, 5, evidence)`）**不允许**：按 实参绑定单点 六条绑定规则，多出的实参落不到任何数据形参槽，报 E1010 / E1014 一族参数错误，不静默吞掉。
 
 `FieldObligation` 必须能同时表示「还没产出证书」与「已验证证书」两种状态，故把原 `evidence: EvidenceRef`（只能指显式证据，装不下 producer 合成的 `Certificate`）拆成两槽：
 
@@ -1252,7 +1252,7 @@ CertificateRef { id: CertId, signature_hash: ContentHash }  // 指向 §13 编�
 
 两槽的合法组合：`(Some(ev), None)` = 显式证据待重放；`(None, Some(cr))` = 自动合成且已验证；`(None, None)` = 待 producer 搜索；`(Some, Some)` 非法（一条义务不消费两份证明）。`check` 通过后写 `certificate_ref`，`evidence_ref` 保留为来源标注。
 
-`FieldObligation` 在 `checker/refinement.rs` 的 refined walk 里生成；字段绑定复用 `bind_args_to_params`（D60 六条规则），判定复用唯一单元 `judge_refined_obligation`。**证不出时不补值**：按 §4.3 补显式证据或返回 `Unproven`（E2031 / 一般性 E4023），没有「写错的 witness 值」这回事。
+`FieldObligation` 在 `checker/refinement.rs` 的 refined walk 里生成；字段绑定复用 `bind_args_to_params`（实参绑定单点的六条规则），判定复用唯一单元 `judge_refined_obligation`。**证不出时不补值**：按 §4.3 补显式证据或返回 `Unproven`（E2031 / 一般性 E4023），没有「写错的 witness 值」这回事。
 
 自引用精化字段（`v: Pos(v)`）是数据字段：它的 `Refined` 约束在构造点按既有调用点义务判定（§3.1 / §3.3），不是 evidence 字段，不产生 `FieldObligation`，也不改变 `runtime_field_index`。
 
@@ -1299,7 +1299,7 @@ TypeDefPayload {
 
 - 导出面：`checker.rs` 构造 `TypeDefPayload` 时，对每个 `quantity == Some(Zero)` 的字段填一条 `EvidenceSlot`；`field_obligations` 与 `evidence_slots` 同源，不各写一份。
 - 导入面：导入方拿到 `EvidenceSlot` 后，用**自己的当前 `LogicSignature`** 验证——`signature_hash` 不符时按 §4.1 的跨签名三路径处理（翻译项 / 桥接公理 / 重新证明），不得直接复用导出方的 `Proved`；`libraries` 里引用到的库必须出现在导入方 `libraries` 列表里，否则 `Unproven` 并提示登记该库或写桥接。
-- 多文件/多模块构造点复用同一 `judge_refined_obligation`；跨模块不新增第二套判定入口（RFC-039 D55 静默通道禁令）。
+- 多文件/多模块构造点复用同一 `judge_refined_obligation`；跨模块不新增第二套判定入口（RFC-039 的静默通道禁令）。
 
 #### 14.5 类型级 `b.w`：`ConstExpr::FieldPath` + evidence term
 
@@ -1433,13 +1433,13 @@ predicate ::= identifier ':' params '->' 'Type' '=' '{' assertions '}'
 - ✅ 未使用编译期谓词的代码完全不变
 - ✅ 编译期谓词在 CompileTime 模式下零运行时开销，Runtime 模式下仅保留必要的 Bool 检查
 - ⚠️ RFC-022 的 `//!` 语法不再支持——但 022 从未被实现，无迁移负担
-- ⚠️ 记录类型新增 §14 的 evidence 字段位置规则：原先「字段名恰好是谓词应用、静默当数据字段」的程序转为编译期 witness 判定（值级读取 E1114、witness-bearing 记录不可变 E1115），属对外行为变更，按 RFC-039 D59 的 D/E 类登记
+- ⚠️ 记录类型新增 §14 的 evidence 字段位置规则：原先「字段名恰好是谓词应用、静默当数据字段」的程序转为编译期 witness 判定（值级读取 E1114、witness-bearing 记录不可变 E1115），属对外行为变更，按语义修正分流的 D/E 类登记
 
 ## 权衡
 
 ### 优点
 
-- **Curry-Howard 同构完整兑现**：类型即命题，程序即证明，`name: Proposition = Proof`；命题与证书同住 D62 的统一项世界
+- **Curry-Howard 同构完整兑现**：类型即命题，程序即证明，`name: Proposition = Proof`；命题与证书同住统一项世界
 - **统一性**：编译期谓词与普通函数使用完全相同的语法，无概念分裂
 - **producer 透明**：程序员不需要知道 SMT 的存在，心智模型是「补显式证据 → 内核按签名验证」；后端可替换
 - **渐进式采用**：可从一个编译期谓词开始，逐步增加覆盖

@@ -594,8 +594,8 @@ process_files: () -> Void = () => {
     # file_a 和 file_b 都只读 → 可并行
 
     file_c = open("c.txt")  # 资源3：写
-    # file_a 读 和 file_c 写 → 串行化
-    # file_b 读 和 file_c 写 → 串行化
+    # file_a 读和 file_c 写 → 串行化
+    # file_b 读和 file_c 写 → 串行化
 }
 
 # 多个写操作自动串行化

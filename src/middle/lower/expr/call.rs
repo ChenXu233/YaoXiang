@@ -76,7 +76,7 @@ pub(super) struct CallArgs<'a> {
     named: &'a [(String, Expr)],
     /// 调用节点 span：指令 span 与诊断定位同源
     span: Span,
-    /// 调用点身份：重载决议表的消费键（RFC-039 D20）
+    /// 调用点身份：重载决议表的消费键（PlanId 键控）
     plan_id: PlanId,
     /// 位置实参寄存器（与 `args` 同序；`collect_regs` 之前为空）
     regs: Vec<Operand>,
@@ -464,7 +464,7 @@ impl AstToIrGenerator {
 
     /// 生成 Call 表达式 IR：**只做形态分派**，各形态的生成器是六个 `emit_*`。
     ///
-    /// `call_plan_id` = **本调用节点的身份**（`Expr::Call::plan_id`，RFC-039 D20）：
+    /// `call_plan_id` = **本调用节点的身份**（`Expr::Call::plan_id`，PlanId 键控）：
     /// 重载决议表的消费键就是它——与 typecheck 产出侧读同一个节点上的同一个值。
     ///
     /// | 分支判据（自上而下，先命中先返回） | 落点 |
@@ -738,7 +738,7 @@ impl AstToIrGenerator {
         // RFC-011a §3：方法级重载决议命中时，binding.function
         //（后定义覆盖的单值）替换为决议出的混编名
         let binding = if let Some(resolution) = self.overload_resolutions.get(call.plan_id()) {
-            // RFC-039 D20：按**调用点身份**消费重载决议（命中即记账）。
+            // PlanId 键控：按**调用点身份**消费重载决议（命中即记账）。
             // #452：命名实参调用同样消费——决议已把命名实参计入匹配，
             // 这里的名字必须真的被用到（消费侧不得再带形态门）。
             BindingInfo {
@@ -872,7 +872,7 @@ impl AstToIrGenerator {
         if let Expr::FieldAccess { expr, field, .. } = func {
             // 常规方法调用（无绑定）：obj.method(args) → method(obj, args)
             // RFC-011a §3：方法级重载决议命中时直接调用混编名
-            //（typecheck 按 实参兼容 + 期望返回 决议，键 = 调用点 PlanId）
+            //（typecheck 按实参兼容 + 期望返回决议，键 = 调用点 PlanId）
             if let Some(resolution) = self.overload_resolutions.get(call.plan_id()).cloned() {
                 // #452：命名实参调用同样消费决议（消费侧不得再带
                 // named_args.is_empty() 门——那会让决议出的名字被丢弃，
@@ -1308,7 +1308,7 @@ impl AstToIrGenerator {
                 // format!("std.io.{}", name)），绕过 `resolve_function_name`
                 // 的用户定义优先臂；用户自定义 `print`/`println` 的 Var 实参
                 // 裸名调用会 check 绿（sema 按用户签名检查）而 run 派发
-                // std.io.print——exit 0 静默错配（issue #477 /，
+                // std.io.print——exit 0 静默错配（issue #477，
                 // 按实测锚定：字面量实参的类型在特例入口不可取
                 // （`get_expr_mono_type` 落 `_ => None`），本就落「无法获取
                 // 类型」默认路径、乙案已覆盖；真正红态是 Var 实参形态）。

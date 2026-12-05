@@ -142,7 +142,7 @@ def resolve_bin(root: Path, explicit: str | None) -> Path:
 
 
 def load_categories(root: Path) -> dict[str, tuple[str, ...]]:
-    """解析 ErrorCategory 枚举，得到 族前缀 → 类别名 的权威映射。"""
+    """解析 ErrorCategory 枚举，得到族前缀 → 类别名的权威映射。"""
     path = root / "src" / "util" / "diagnostic" / "codes" / "mod.rs"
     if not path.is_file():
         raise ToolError(f"读不到族→类别权威源：{path}")

@@ -1,6 +1,6 @@
 // 06-compile-errors/patterns/match_arm_shadow_fact_err.yx
 // expect: compile-error E1113
-// 覆盖: RFC-039 D62 / 6.9.4（issue #534）修复 F-1——Γ 等式事实按**绑定身份**解析：
+// 覆盖: 量词读数 / 6.9.4（issue #534）修复 F-1——Γ 等式事实按**绑定身份**解析：
 //       值环境取最内层绑定，Γ 事实却按名字索引，于是 match 臂的模式绑定遮蔽
 //       同名外层绑定后，外层守卫事实会串进臂内（编译期按守卫值特化、运行期是载荷）。
 //       与 t23 F1'（06-compile-errors/generics/const_arg_pinned_shadowed_err.yx，

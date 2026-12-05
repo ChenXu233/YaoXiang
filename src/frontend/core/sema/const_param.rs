@@ -10,7 +10,7 @@
 //! 2. 回答「哪些 Const 候选**没有**成为 q=0 绑定」（`fallen_const_candidates`）——
 //!    函数级把它们当普通运行期值参数，构造器级由调用方发 E1094。
 //!
-//! **已退休**（D62 / issue #533）：`ResolvedConstParams::fallen` 那条独立通道以前
+//! **已退休**（量词读数 / issue #533）：`ResolvedConstParams::fallen` 那条独立通道以前
 //! 自己再扫一遍用途、把落空候选作为第二个返回值带出。落空不再是一个平行账本，
 //! 而是「`quantity != Some(Zero)`」这一条事实的派生读法——两条通道曾对同一候选给出
 //! 分叉结论的风险随之消失。

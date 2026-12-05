@@ -101,7 +101,7 @@ impl<'a> ExpressionInferrer<'a> {
     ) {
         self.import_face = Some(face);
     }
-    /// 写出类型名 → 类型身份：委托导入面的**唯一实现**（D64）。
+    /// 写出类型名 → 类型身份：委托导入面的**唯一实现**。
     ///
     /// 只有经 TypeDefinition 声明的类型解析出身份；幻名/类型族/内建/类型参数
     /// 返回 None（调用方保持平路径）。
@@ -188,7 +188,7 @@ impl<'a> ExpressionInferrer<'a> {
     ///
     /// 登记表键 = 身份：**平坦**名义是写名（整模块导入的 scrutinee 类型会以
     /// flat(裸名) 出现），经类型表的唯一解析点换身份后再查；模块化身份直接按
-    /// 身份查——不按裸名猜模块（D64）。
+    /// 身份查——不按裸名猜模块。
     pub(super) fn sum_variants(
         &self,
         nominal: &crate::frontend::core::types::identity::Nominal,
@@ -239,7 +239,7 @@ impl<'a> ExpressionInferrer<'a> {
         // 单文件/幻名）必须回落到字符串路径——那里还承担 `is_conflicted` 拒绝面。
         if !nominal.module().is_empty() {
             // 带模块的身份**不得**回落到裸名写名解析：裸名可能命中同名别名/
-            // 本单元同名类型，正是同名串味（D64）。查不到就是没有方法键。
+            // 本单元同名类型，正是同名串味。查不到就是没有方法键。
             return self.method_key_for_nominal(nominal, method);
         }
         self.method_key(nominal.bare(), method)
@@ -423,7 +423,7 @@ impl<'a> ExpressionInferrer<'a> {
     }
     /// 尝试添加变量到当前作用域
     ///
-    /// `span` 转发给 `definition_span`（#433/D55）：for/推导式等表达层级
+    /// `span` 转发给 `definition_span`（#433/LSP 语义索引）：for/推导式等表达层级
     /// 绑定的定义事件需要真实声明位置，跳转定义靠它落 `DefId`。
     pub fn try_add_var(
         &mut self,

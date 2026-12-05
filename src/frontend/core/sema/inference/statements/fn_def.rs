@@ -87,7 +87,7 @@ impl StatementChecker {
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    /// 实现头标注与声明同位的值级类型是否**指同一个类型**（D54 修复轮 F2）。
+    /// 实现头标注与声明同位的值级类型是否**指同一个类型**（声明驱动对照修复轮 F2）。
     ///
     /// 判据是结构相等，不是「可统一」：
     /// - 同 id 的未绑定变量 ↔ 同一变量；
@@ -245,7 +245,7 @@ impl StatementChecker {
                 let expected = self.solver.resolve_type(&expected);
 
                 let found = self.solver.resolve_type(&own_ty);
-                // 判据 = **结构相等**，不是「求解器能统一」（D54 修复轮 F2 订正）：旧口径在
+                // 判据 = **结构相等**，不是「求解器能统一」（声明驱动对照修复轮 F2 订正）：旧口径在
                 // 克隆沙箱里 unify，把「具体标注 vs 未绑定类型变量」判为相容（变量绑成具体
                 // 类型后随即丢弃），于是实现比声明更窄的约束被吞、编译期拒绝退化成运行期
                 // 错误（实测 `pick: (T: Type) -> (x: T) -> T = (x: Int) => x + 1`：check 绿、
@@ -254,7 +254,7 @@ impl StatementChecker {
                     // 诊断里的「期望」要能读懂：声明侧是类型参数的未绑定变量时打印**参数名**
                     //（否则用户看到的是内部变量号 t38，看不出它指声明的 T）。
                     //
-                    // 显示口径（RFC-039 D64 补条款）：两侧都是类型时**一次**走
+                    // 显示口径（类型身份补条款）：两侧都是类型时**一次**走
                     // `render_type_names`，同名不同身份（如 a.T vs b.T）按身份限定；
                     // TypeVar→声明形参名分支保持原文案（参数名不是类型，不参与冲突判定）。
                     let (expected_display, found_display) = match &expected {
@@ -786,7 +786,7 @@ impl StatementChecker {
 
         // === 函数 const 泛型判定（量词事实） ===
         // 判定不在这里发生：唯一分类器由唯一解析源 `ast::resolve_param_quantities`
-        // 调用，结论写成 `Param::quantity == Some(Zero)`（D62 / issue #533）；
+        // 调用，结论写成 `Param::quantity == Some(Zero)`（量词读数 / issue #533）；
         // `const_binders` 只是该事实的投影。
         let resolved_params = {
             // RFC-027a：谓词应用的实参位是编译期表达式（值）而非类型引用

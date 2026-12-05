@@ -623,7 +623,7 @@ impl AstToIrGenerator {
                 ..
             } => {
                 // 和类型上下文从被匹配类型解析（载荷位可能是另一和类型）。
-                // 变体表按**类型身份**取（D64）：同名和类型（a.Color / b.Color）
+                // 变体表按**类型身份**取：同名和类型（a.Color / b.Color）
                 // 各用自己声明的变体序；组名仍取裸名（IR/显示口径不变）。
                 let mut stripped = ty.cloned();
                 while let Some(MonoType::Ref { inner, .. }) = stripped {

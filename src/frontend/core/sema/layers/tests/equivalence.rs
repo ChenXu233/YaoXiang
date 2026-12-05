@@ -142,7 +142,7 @@ fn test_defeq_literal_versus_base_type_is_disproved() {
 }
 
 /// 6.9.3b（先红后绿）：`Refined` 不同谓词**不是**等价——旧 `structurally_equal`
-/// 只比 base，会把它判成 `Proved`（t47 E3 的假等价，属 D59 A 类错答）。
+/// 只比 base，会把它判成 `Proved`（t47 E3 的假等价，属语义修正分流 A 类错答）。
 #[test]
 fn test_defeq_refined_different_predicates_is_unproven() {
     // Arrange

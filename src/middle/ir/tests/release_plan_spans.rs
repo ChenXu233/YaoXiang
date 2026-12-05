@@ -3,9 +3,9 @@
 //! 规范来源:
 //! - docs/src/dev/architecture/07-equivalence-oracle.md §修复正确性漏洞的专门判据
 //!   （test_release_plan_spans_consumed：ownership 产出的键集合 ⊆ IR 生成消费
-//!   的键集合；**无白名单，差集必须为空**——D41）
-//! - docs/src/rfc/accepted/039-compiler-architecture.md D20（span 失配导致 Drop
-//!   静默丢失，是最隐蔽的一类缺陷）/ D41
+//!   的键集合；**无白名单，差集必须为空**——消费判据）
+//! - PlanId 键控（span 失配导致 Drop
+//!   静默丢失，是最隐蔽的一类缺陷）/ 消费判据
 //!
 //! 判据形态（4.5.1 起按 PlanId 结算）：全语料（tests/yaoxiang/ +
 //! src/std/tests/，剔 expect: compile-error 与 // skip:——不到达 IR 生成的文件
@@ -13,7 +13,7 @@
 //! 结算 `ReleasePlan` 自己的两侧事实：产出键（`drops`）与消费台账
 //! （`consume` 记账，消费与读取是同一次调用）。差集 = `ReleasePlan::unconsumed()`。
 //!
-//! 测试名沿用 D41 契约 id（判据在 RFC 与 07 里以 `test_release_plan_spans_consumed`
+//! 测试名沿用消费判据契约 id（判据在 RFC 与 07 里以 `test_release_plan_spans_consumed`
 //! 登记）；键已不是 span，而是**解析期分配、随 AST 节点走的 `PlanId`**。
 //!
 //! # 红态证据（先红后绿的「红」）
@@ -30,7 +30,7 @@
 //! tests/yaoxiang/99-demos/error_move_after_use.yx:14 的字符串实参 span）。
 //! 另有尾语句路径（`generate_tail_stmt_ir` 提前返回）与嵌套块语句从不查表。
 //!
-//! # 处置（D20 已落地）
+//! # 处置（PlanId 键控已落地）
 //!
 //! 键改为 `PlanId`（解析期单调分配、编译单元内唯一、随 `Stmt` 走）；ownership 把
 //! 释放点归属到释放边界所在的语句；ir_gen 在**每条语句边界**（函数体 / curry 层 /
@@ -39,7 +39,7 @@
 //!
 //! 范围说明：多文件路径（orchestrator 逐文件 AstToIrGenerator）共用同一观测点，
 //! 但生成器不跨编排边界暴露，本判据先覆盖单文件 pipeline 语料面；多文件面随
-//! P4 统一 Driver 自然并入（D20 迁移时同一观测点复用）。
+//! P4 统一 Driver 自然并入（PlanId 键控迁移时同一观测点复用）。
 
 use crate::frontend::core::sema::probe::TypeLevelNamespace;
 use std::path::Path;
@@ -187,7 +187,7 @@ fn test_release_plan_consumption_is_direct_drive() {
     );
     assert!(
         probe.unconsumed.is_empty(),
-        "产出键必须全部被 IR 生成消费（D41 差集为空）: {:?}",
+        "产出键必须全部被 IR 生成消费（消费判据差集为空）: {:?}",
         probe.unconsumed
     );
     assert!(
@@ -197,7 +197,7 @@ fn test_release_plan_consumption_is_direct_drive() {
     );
 }
 
-/// 嵌套块语句边界也消费（D20 的块内半边）：块内作用域退出的 Drop 必须**真的发射**
+/// 嵌套块语句边界也消费（PlanId 键控的块内半边）：块内作用域退出的 Drop 必须**真的发射**
 /// ——4.5.1 之前 `generate_block_ir` 从不查表，这类 Drop 静默丢失。
 #[test]
 fn test_release_plan_nested_block_scope_drop_is_emitted() {
@@ -269,7 +269,7 @@ fn test_release_plan_spans_consumed() {
         }
     }
 
-    // Assert：D41——无白名单，差集必须为空
+    // Assert：消费判据——无白名单，差集必须为空
     assert!(
         examined >= PRE_FIX_EXAMINED,
         "判据证据面不许缩小：本次 examined={examined}，修前实测 {PRE_FIX_EXAMINED} 个文件"
@@ -280,7 +280,7 @@ fn test_release_plan_spans_consumed() {
     );
     assert!(
         violations.is_empty(),
-        "ReleasePlan 产出键未被 IR 生成消费（D41 差集必须为空；examined={examined}, \
+        "ReleasePlan 产出键未被 IR 生成消费（消费判据差集必须为空；examined={examined}, \
          消费键={consumed_total}, 无义务跳过={skipped_no_obligation}）：\n{}",
         violations.join("\n")
     );

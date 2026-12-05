@@ -39,7 +39,7 @@ impl AstToIrGenerator {
             }
         }
 
-        // 同点扫**本文件声明的顶层函数绑定名**（issue #477 /，乙案）：
+        // 同点扫**本文件声明的顶层函数绑定名**（issue #477，乙案）：
         // 裸名调用解析要按单元区分「用户定义优先」。判定与
         // `register_global_slots` / Assign 臂（stmt.rs）同源
         // （`block_binding_is_function`——函数绑定进函数表、不占全局槽）。
@@ -177,7 +177,7 @@ impl AstToIrGenerator {
         } else {
             self.assign_defs(&mut ir, None);
         }
-        // RFC-039 D20 / 消费侧完整跑完一轮（生成成功返回）——
+        // PlanId 键控 / 消费侧完整跑完一轮（生成成功返回）——
         // 结算据此区分「消费者跑完但漏了条目」（响亮）与「消费者没跑完 / 失败」
         //（不判：失败已按首因报出）。失败路径提前 `return Err`，不会标到这里。
         self.release_plan.consumption().mark_completed();
@@ -368,7 +368,7 @@ impl AstToIrGenerator {
     /// 调用名同理已是最终名：`rewrite_call_names` 以**本单元函数表的最终名集合**
     /// 短路，避免前缀规则把 `main.Temp.tag` 的 `main` 当成同名函数的裸名再限定一次。
     /// 声明域方法派生名 `{Type}.{method}` 的归属段：按**已知类型名集合**做前缀
-    /// 匹配，不把名字按点切开（D64 §2.5：首段不是归属段——类型名/身份串都可能含点）。
+    /// 匹配，不把名字按点切开（类型身份 §2.5：首段不是归属段——类型名/身份串都可能含点）。
     fn declared_method_owner<'a>(
         name: &'a str,
         type_names: &'a std::collections::HashSet<String>,
@@ -484,7 +484,7 @@ impl AstToIrGenerator {
             .cloned()
             .or_else(|| aliases.get(name).cloned())
             .or_else(|| {
-                // 已知键的**最长前缀匹配**：不按首点切名字（D64 §2.5——身份串/限定名
+                // 已知键的**最长前缀匹配**：不按首点切名字（类型身份 §2.5——身份串/限定名
                 // 的首段不是类型名；3 段名与带点特化名在这里同样按整键匹配）。
                 let mut best: Option<(&str, &str)> = None;
                 for (key, qualified) in rename.iter().chain(aliases.iter()) {

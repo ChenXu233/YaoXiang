@@ -117,7 +117,7 @@ impl AstToIrGenerator {
                 || crate::frontend::core::spawn::analysis::is_spawn_tail_expr(body, i)
             {
                 self.generate_local_stmt_ir(stmt, instructions, constants)?;
-                // Release: 语句边界消费释放计划（RFC-039 D20）
+                // Release: 语句边界消费释放计划（PlanId 键控）
                 self.emit_release_drops(stmt.plan_id, instructions);
             }
         }
@@ -170,7 +170,7 @@ impl AstToIrGenerator {
             }
         }
 
-        // 7. spawn 体语句的释放边界结算（RFC-039 D20）
+        // 7. spawn 体语句的释放边界结算（PlanId 键控）
         //
         // 直接子表达式语句在第 3 步被**闭包化**（每条包成无参闭包），
         // 尾表达式 / return 在第 6 步单独取值——这两类语句都不过通用语句循环。

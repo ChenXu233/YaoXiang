@@ -1,6 +1,6 @@
 //! LSP 处理器测试共享助手
 //!
-//! 生产路径等价构造（#433/RFC-039 D55 静默通道判定）：语义数据一律由真实
+//! 生产路径等价构造（#433/LSP 语义索引静默通道判定）：语义数据一律由真实
 //! tokenize → parse → TypeChecker::check_module_collect_all 管线产出、经
 //! World::update_semantic_db 按文件 upsert（即 4.6.1 前 server.rs 手工管线
 //! 的同款形态；生产侧现由 driver 的 CollectAll 臂产出同款数据——本夹具

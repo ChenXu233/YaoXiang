@@ -22,9 +22,9 @@ use crate::frontend::core::types::eval::const_eval::ConstGenericEval;
 use crate::frontend::core::types::eval::evaluator::Evaluator;
 use crate::frontend::core::types::mono::MonoType;
 
-// 求解器获取面（RFC-039 D58）：本模块**不再**自持 `static SOLVER` 私有单例。
+// 求解器获取面（求解器单例）：本模块**不再**自持 `static SOLVER` 私有单例。
 //
-// 私有单例是 D58 点名的三形态之一：缓存是实例内的（z3_backend.rs），私有单例
+// 私有单例是求解器单例点名的三形态之一：缓存是实例内的（z3_backend.rs），私有单例
 // 使命中率计数在消费点之间分裂；且与 checker.rs / ownership.rs 的获取面并存。
 // 两个使用点（`try_implication` / `try_smt_solve`）改走进程级共享口
 // `backend::with_shared_solver`，后端不可用（Z3 未安装）时**不 panic**，
@@ -195,7 +195,7 @@ fn try_implication(
     // 不可翻译（F10）：不送空表给求解器——与「假设不蕴含」同向升级（None）
     let commands = translate::translate_constraint(constraint, &assumptions, &var_sorts)?;
 
-    // 共享口（RFC-039 D58）；求解器不可用（None）= 无法判断 →
+    // 共享口（求解器单例）；求解器不可用（None）= 无法判断 →
     // 经 `?` 返回升级（与 Unknown 同一降级方向）
     let smt_result = with_shared_solver(SolverConsumer::Predicate, |solver| {
         solver.map(|solver| solver.solve(&commands, ctx.budget.time_ms_limit()))
@@ -232,7 +232,7 @@ fn try_smt_solve(
         });
     };
 
-    // 共享口（RFC-039 D58）；Z3 缺失不 panic——按 Unknown 保守降级
+    // 共享口（求解器单例）；Z3 缺失不 panic——按 Unknown 保守降级
     let smt_result = with_shared_solver(SolverConsumer::Predicate, |solver| match solver {
         Some(solver) => solver.solve(&commands, ctx.budget.time_ms_limit()),
         None => solver_unavailable_result(),

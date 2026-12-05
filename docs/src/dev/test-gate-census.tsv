@@ -785,7 +785,7 @@ test_overload_candidate_creation	src/frontend/core/sema/passes/tests/overload_in
 test_overload_resolution_ambiguous	src/frontend/core/sema/passes/tests/overload_inline.rs	assertx1 is_okx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_type_match_score	src/frontend/core/sema/passes/tests/overload_inline.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_generic_fallback	src/frontend/core/sema/passes/tests/overload_inline.rs	assert_eqx1 assertx2 is_somex1 unwrapx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_resolution_iter_is_read_only	src/frontend/core/sema/passes/tests/overload_resolution_marks.rs	assert_eqx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_resolution_iter_is_read_only	src/frontend/core/sema/passes/tests/overload_resolution_marks.rs	assert_eqx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_budget_spend_within_limit	src/frontend/core/sema/proof/budget.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_budget_exhausted	src/frontend/core/sema/proof/budget.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_time_ms_limit_default	src/frontend/core/sema/proof/budget.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1510,10 +1510,10 @@ test_instantiate_struct_exposes_substituted_fields	src/frontend/core/types/tests
 test_instance_fields_follow_resolved_type_var	src/frontend/core/types/tests/substitute.rs	assert_eqx2 matchesx1 assertx2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_shared_body_is_not_mutated_in_place	src/frontend/core/types/tests/substitute.rs	assert_eqx1 assertx1 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_instantiate_generic_type_shares_def_body	src/frontend/core/types/tests/substitute.rs	assert_eqx2 assertx1 expectx3 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_term_env_rejects_runtime_name	src/frontend/core/types/tests/terms.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_normalize_symbolic_failure_carries_name	src/frontend/core/types/tests/terms.rs	assert_eqx1 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_normalize_budget_exhaustion_is_unproven	src/frontend/core/types/tests/terms.rs	assert_eqx1 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_normalize_closed_failure_is_disproved	src/frontend/core/types/tests/terms.rs	assert_eqx1 matchesx2 assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_term_env_rejects_runtime_name	src/frontend/core/types/tests/terms.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_normalize_symbolic_failure_carries_name	src/frontend/core/types/tests/terms.rs	assert_eqx1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_normalize_budget_exhaustion_is_unproven	src/frontend/core/types/tests/terms.rs	assert_eqx1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_normalize_closed_failure_is_disproved	src/frontend/core/types/tests/terms.rs	assert_eqx1 matchesx2 assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_trait_table_new	src/frontend/core/types/tests/trait_data.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_table_has_trait_returns_false_for_missing	src/frontend/core/types/tests/trait_data.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_table_get_trait_returns_none_for_missing	src/frontend/core/types/tests/trait_data.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1623,19 +1623,19 @@ test_const_arg_value_env_keeps_single_value_enforcement	src/frontend/tests/compi
 test_dead_code_config_default	src/frontend/tests/config.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_dead_code_config_disabled	src/frontend/tests/config.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_compile_config_with_dead_code_disabled	src/frontend/tests/config.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_instance_and_clone_have_no_const_param_slot	src/frontend/tests/curry_erasure.rs	assert_eqx2 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_call_site_args_match_erased_params	src/frontend/tests/curry_erasure.rs	assert_eqx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_const_param_read_is_materialized_as_constant	src/frontend/tests/curry_erasure.rs	assertx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_named_slots_are_dense_after_erasure	src/frontend/tests/curry_erasure.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_unerased_fallback_still_has_const_slot	src/frontend/tests/curry_erasure.rs	assertx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_post_mono_module_passes_loose_verify	src/frontend/tests/curry_erasure.rs	assertx2 is_okx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_clone_declaration_types_carry_instance_identity	src/frontend/tests/curry_erasure.rs	assert_eqx1 matchesx1 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_declaration_matches_slots_for_instance_and_clone	src/frontend/tests/curry_erasure.rs	assert_eqx1 matchesx1 assertx1 helperx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_curry_wrapper_layer_is_cloned_per_instance	src/frontend/tests/curry_instance_layers.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_instance_make_closure_points_to_its_own_layer_clone	src/frontend/tests/curry_instance_layers.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_layer_clone_calls_the_instance_of_its_owner	src/frontend/tests/curry_instance_layers.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_open_term_recursive_call_fires_into_its_instance	src/frontend/tests/curry_instance_layers.rs	assert_eqx1 assertx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_single_value_layer_generic_is_not_cloned	src/frontend/tests/curry_instance_layers.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_instance_and_clone_have_no_const_param_slot	src/frontend/tests/curry_erasure.rs	assert_eqx2 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_call_site_args_match_erased_params	src/frontend/tests/curry_erasure.rs	assert_eqx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_const_param_read_is_materialized_as_constant	src/frontend/tests/curry_erasure.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_named_slots_are_dense_after_erasure	src/frontend/tests/curry_erasure.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_unerased_fallback_still_has_const_slot	src/frontend/tests/curry_erasure.rs	assertx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_post_mono_module_passes_loose_verify	src/frontend/tests/curry_erasure.rs	assertx2 is_okx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_clone_declaration_types_carry_instance_identity	src/frontend/tests/curry_erasure.rs	assert_eqx1 matchesx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_declaration_matches_slots_for_instance_and_clone	src/frontend/tests/curry_erasure.rs	assert_eqx1 matchesx1 assertx1 helperx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_curry_wrapper_layer_is_cloned_per_instance	src/frontend/tests/curry_instance_layers.rs	assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_instance_make_closure_points_to_its_own_layer_clone	src/frontend/tests/curry_instance_layers.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_layer_clone_calls_the_instance_of_its_owner	src/frontend/tests/curry_instance_layers.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_open_term_recursive_call_fires_into_its_instance	src/frontend/tests/curry_instance_layers.rs	assert_eqx1 assertx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_single_value_layer_generic_is_not_cloned	src/frontend/tests/curry_instance_layers.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_alias_actual_arg_is_judged_equal	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_alias_disproved_keeps_unify_diagnostic	src/frontend/tests/equivalence_judgement.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_literal_arith_in_type_position_same_as_literal	src/frontend/tests/equivalence_judgement.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1656,10 +1656,10 @@ test_reserved_word_items_count	src/lsp/handlers/tests/completion.rs	assert_eqx1	
 test_document_symbol_items_valid_code	src/lsp/handlers/tests/completion.rs	assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_document_symbol_items_invalid_code	src/lsp/handlers/tests/completion.rs	（无断言）	均不通过	体内无任何断言（含委托断言助手、match+panic 形态）、也无 should_panic——证明门机器可判	退役候选
 test_handle_completion_basic	src/lsp/handlers/tests/completion.rs	assert_eqx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_definition_resolves_reference_to_binding	src/lsp/handlers/tests/definition.rs	assert_eqx3 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_definition_on_binding_site_returns_none_precise_only	src/lsp/handlers/tests/definition.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_definition_not_on_identifier_returns_none	src/lsp/handlers/tests/definition.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_definition_doc_not_open_returns_none	src/lsp/handlers/tests/definition.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_definition_resolves_reference_to_binding	src/lsp/handlers/tests/definition.rs	assert_eqx3 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_definition_on_binding_site_returns_none_precise_only	src/lsp/handlers/tests/definition.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_definition_not_on_identifier_returns_none	src/lsp/handlers/tests/definition.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_definition_doc_not_open_returns_none	src/lsp/handlers/tests/definition.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_severity_conversion	src/lsp/handlers/tests/diagnostics.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_span_to_range_zero_indexed	src/lsp/handlers/tests/diagnostics.rs	assert_eqx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_batch_conversion	src/lsp/handlers/tests/diagnostics.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -1672,21 +1672,21 @@ test_uri_to_path_non_file_scheme_is_none	src/lsp/handlers/tests/diagnostics.rs	a
 test_analyze_diagnostics_project_missing_module_reports_e5001	src/lsp/handlers/tests/diagnostics.rs	assertx1 unwrapx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_handle_formatting	src/lsp/handlers/tests/formatting.rs	unwrapx1	均不通过	体内无任何断言（含委托断言助手、match+panic 形态）、也无 should_panic——证明门机器可判	退役候选
 test_handle_range_formatting	src/lsp/handlers/tests/formatting.rs	unwrapx1	均不通过	体内无任何断言（含委托断言助手、match+panic 形态）、也无 should_panic——证明门机器可判	退役候选
-test_hover_on_reference_shows_binding_type	src/lsp/handlers/tests/hover.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_hover_includes_range	src/lsp/handlers/tests/hover.rs	assertx1 is_somex1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_hover_not_on_identifier_returns_none	src/lsp/handlers/tests/hover.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_hover_doc_not_open_returns_none	src/lsp/handlers/tests/hover.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_hover_on_reference_shows_binding_type	src/lsp/handlers/tests/hover.rs	assertx2 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_hover_includes_range	src/lsp/handlers/tests/hover.rs	assertx1 is_somex1 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_hover_not_on_identifier_returns_none	src/lsp/handlers/tests/hover.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_hover_doc_not_open_returns_none	src/lsp/handlers/tests/hover.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_handle_initialize	src/lsp/handlers/tests/initialize.rs	assert_eqx3 assertx2 is_okx1 is_somex1 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_handle_initialize_no_root	src/lsp/handlers/tests/initialize.rs	assertx2 is_okx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_handle_initialized	src/lsp/handlers/tests/initialize.rs	assert_eqx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_handle_shutdown	src/lsp/handlers/tests/initialize.rs	assert_eqx2 assertx2 is_okx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_simple_infer_type	src/lsp/handlers/tests/inlay_hint.rs	assert_eqx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_evaluate_constant	src/lsp/handlers/tests/inlay_hint.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_references_excluding_declaration_finds_all_usages	src/lsp/handlers/tests/references.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_references_not_on_ident_returns_none	src/lsp/handlers/tests/references.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_references_doc_not_open_returns_none	src/lsp/handlers/tests/references.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_rename_rewrites_definition_and_all_usages	src/lsp/handlers/tests/rename.rs	assert_eqx2 assertx1 unwrapx1 expectx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_rename_not_on_ident_returns_none	src/lsp/handlers/tests/rename.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_references_excluding_declaration_finds_all_usages	src/lsp/handlers/tests/references.rs	assert_eqx1 assertx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_references_not_on_ident_returns_none	src/lsp/handlers/tests/references.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_references_doc_not_open_returns_none	src/lsp/handlers/tests/references.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_rename_rewrites_definition_and_all_usages	src/lsp/handlers/tests/rename.rs	assert_eqx2 assertx1 unwrapx1 expectx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_rename_not_on_ident_returns_none	src/lsp/handlers/tests/rename.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_file_with_tokens	src/lsp/handlers/tests/semantic_tokens.rs	assertx1 is_somex1 unwrapx1 helperx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_utf16_offsets_for_semantic_tokens	src/lsp/handlers/tests/semantic_tokens.rs	assert_eqx7 unwrapx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_delta_no_change	src/lsp/handlers/tests/semantic_tokens.rs	assertx2 is_somex1 unwrapx1 match_panicx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
@@ -1811,8 +1811,8 @@ test_method_ir_names_follow_declaration_identity_for_overloads	src/middle/ir/tes
 test_reordered_overload_declarations_keep_call_target	src/middle/ir/tests/method_def_names.rs	assert_eqx1 assertx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_single_method_and_plain_function_keep_bare_names	src/middle/ir/tests/method_def_names.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_missing_authoritative_method_name_fails_loudly	src/middle/ir/tests/method_def_names.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_generation_consumes_caller_namespace_scope	src/middle/ir/tests/namespace_scope.rs	assert_eqx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_generation_and_walk_agree_on_same_namespace	src/middle/ir/tests/namespace_scope.rs	assertx2 is_nonex1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_generation_consumes_caller_namespace_scope	src/middle/ir/tests/namespace_scope.rs	assert_eqx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_generation_and_walk_agree_on_same_namespace	src/middle/ir/tests/namespace_scope.rs	assertx2 is_nonex1 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_native_fn_value_module_verifies_loose	src/middle/ir/tests/native_fn_value.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_decl_quantity_from_record_model	src/middle/ir/tests/record_evidence_layout.rs	assert_eqx4 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_runtime_field_index_skips_witness	src/middle/ir/tests/record_evidence_layout.rs	assert_eqx2 expectx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1833,9 +1833,9 @@ test_update_ir_snapshots_via_env_guard	src/middle/ir/tests/snapshot.rs	assertx3 
 test_span_stripped_makes_identical_output	src/middle/ir/tests/snapshot.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_normalize_renders_phi_incoming_sorted_by_predecessor	src/middle/ir/tests/snapshot.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_decl_field_quantity_is_none_from_definition	src/middle/ir/tests/type_decl_quantity.rs	assertx2 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
-test_value_drops_follow_last_use_in_straight_line_function	src/middle/ir/tests/value_release.rs	assertx4 expectx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_value_drops_emitted_in_multi_block_function	src/middle/ir/tests/value_release.rs	assert_eqx1 assertx4 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_value_release_respects_cfg_liveness_across_corpus	src/middle/ir/tests/value_release.rs	assertx4 is_nonex1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_value_drops_follow_last_use_in_straight_line_function	src/middle/ir/tests/value_release.rs	assertx4 expectx3	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_value_drops_emitted_in_multi_block_function	src/middle/ir/tests/value_release.rs	assert_eqx1 assertx4 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_value_release_respects_cfg_liveness_across_corpus	src/middle/ir/tests/value_release.rs	assertx4 is_nonex1 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_values_production_type_block_and_index	src/middle/ir/tests/values.rs	assert_eqx2 matchesx2 assertx5 is_nonex1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_normalize_renders_values_table_both_shapes	src/middle/ir/tests/values.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_jump_target_in_range_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1910,14 +1910,14 @@ test_allocator_keeps_overlapping_values_in_distinct_slots	src/middle/lower/tests
 test_allocator_keeps_phi_edge_source_live_to_predecessor_end	src/middle/lower/tests/regalloc.rs	assert_nex1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_allocator_pins_value_to_named_slot	src/middle/lower/tests/regalloc.rs	assert_eqx2 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_allocator_budget_is_judged_by_frame_slots_not_value_count	src/middle/lower/tests/regalloc.rs	assert_eqx1 assertx2 is_errx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_release_plans_one_drop_per_branch_that_kills_value	src/middle/lower/tests/release.rs	assert_eqx3 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_insertion_remaps_jump_targets_and_keeps_blocks	src/middle/lower/tests/release.rs	assert_eqx3 matchesx1 assertx1 match_panicx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_skipped_when_value_live_out_to_merge	src/middle/lower/tests/release.rs	assert_eqx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_skipped_for_phi_incoming_value	src/middle/lower/tests/release.rs	assertx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_skipped_for_value_live_across_back_edge	src/middle/lower/tests/release.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_skipped_for_wrapped_use_before_def	src/middle/lower/tests/release.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_skipped_for_returned_value	src/middle/lower/tests/release.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_release_orders_same_point_drops_by_value_id	src/middle/lower/tests/release.rs	assert_eqx1 matchesx3 assertx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_release_plans_one_drop_per_branch_that_kills_value	src/middle/lower/tests/release.rs	assert_eqx3 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_insertion_remaps_jump_targets_and_keeps_blocks	src/middle/lower/tests/release.rs	assert_eqx3 matchesx1 assertx1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_skipped_when_value_live_out_to_merge	src/middle/lower/tests/release.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_skipped_for_phi_incoming_value	src/middle/lower/tests/release.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_skipped_for_value_live_across_back_edge	src/middle/lower/tests/release.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_skipped_for_wrapped_use_before_def	src/middle/lower/tests/release.rs	assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_skipped_for_returned_value	src/middle/lower/tests/release.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_orders_same_point_drops_by_value_id	src/middle/lower/tests/release.rs	assert_eqx1 matchesx3 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_constant_pool_add_get	src/middle/passes/codegen/tests/buffer.rs	assert_eqx5	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_bytecode_buffer	src/middle/passes/codegen/tests/buffer.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_emit_with_mapping	src/middle/passes/codegen/tests/emitter.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判

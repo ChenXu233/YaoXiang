@@ -457,7 +457,7 @@ impl Translator {
             return_type: func.return_type.clone(),
             instructions,
             local_count: locals_len,
-            // RFC-039 D17：上值槽数由函数体的上值读写推导后落盘（v5），
+            // .42 升版：上值槽数由函数体的上值读写推导后落盘（v5），
             // 载入侧不再硬编 0。
             upvalue_count: Self::upvalue_slot_count(
                 blocks_ref
@@ -684,7 +684,7 @@ impl Translator {
     /// 数据源自 6.6.12 起是 IR 原生的 [`TypeDeclBody`]（收窄载体），不再读语法层 AST。
     ///
     /// **本轮不改行为**：仍按历史行为把**全部**字段（含函数类型字段/方法）算进构造
-    /// 参数。SPEC `type-system.md:443` 要求方法不进构造参数，该不一致登记在 提交信息
+    /// 参数。SPEC `type-system.md:443` 要求方法不进构造参数，该不一致登记在提交信息
     /// §P6 6.6.12（载体上的 `is_method` 已能表达区分，留给后续轮次接线）。
     fn synthesize_constructor(
         &mut self,
@@ -864,7 +864,7 @@ impl Translator {
             Shr { dst, lhs, rhs, .. } => self.translate_binary_op(opcode::I64_SHR, dst, lhs, rhs),
             Sar { dst, lhs, rhs, .. } => self.translate_binary_op(opcode::I64_SAR, dst, lhs, rhs),
             Neg { dst, src, .. } => self.translate_unary_op(opcode::I64_NEG, dst, src),
-            // RFC-039 D33 / issue #562：Not 与 Neg 分码（I64_NOT），否则编码/
+            // Not 编码 / issue #562：Not 与 Neg 分码（I64_NOT），否则编码/
             // 解码往返把逻辑非改写为取负
             Not { dst, src, .. } => self.translate_unary_op(opcode::I64_NOT, dst, src),
 

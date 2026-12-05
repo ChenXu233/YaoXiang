@@ -1,7 +1,7 @@
-//! #591 / RFC-039 D20 判据：**值**（SSA 临时值）的释放事实在 CFG 上的规划与插入。
+//! #591 / PlanId 键控判据：**值**（SSA 临时值）的释放事实在 CFG 上的规划与插入。
 //!
 //! 判据源：#591 验收（释放点不早于任何使用、`Phi`/回边保守）与
-//! `docs/src/dev/architecture/04-ssa.md` 的值释放事实一节；D59 C 类（静默不动作）。
+//! `docs/src/dev/architecture/04-ssa.md` 的值释放事实一节；语义修正分流 C 类（静默不动作）。
 //!
 //! 覆盖：分支正控、汇合 `live_out` 负控、`Phi` incoming 负控、回边负控、
 //! use-before-def（`wrapped`）负控、`Ret` 逸出负控、同落点排序与跳转目标重编。

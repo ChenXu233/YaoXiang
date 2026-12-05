@@ -41,7 +41,7 @@ fn test_formatter_emits_paren_destructure() {
     );
 }
 
-/// RFC-039 D53 / SPEC type-system §3.5：未命名带型参数（裸类型项）必须原样输出——
+/// 裸类型项 / SPEC type-system §3.5：未命名带型参数（裸类型项）必须原样输出——
 /// 名字槽是空串，写成 `: Int` 会产出无法再解析的源码（idempotency 会当场红）。
 #[test]
 fn test_formatter_keeps_bare_type_params() {

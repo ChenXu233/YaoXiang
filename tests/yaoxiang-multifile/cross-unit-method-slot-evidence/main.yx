@@ -1,6 +1,6 @@
 // cross-unit-method-slot-evidence —— 项目夹具（契约语料；issue #568）
 // 覆盖: SPEC type-system.md §7.1「调用侧义务按声明强度检查」（无跨模块豁免）
-//       + RFC-039 D62；E1113（q=0 槽需编译期证据）
+//       + 量词读数；E1113（q=0 槽需编译期证据）
 // 证的是: 方法面的槽位事实随类型跨单元可见——lib 定义的方法在 main 被调用时，
 //         q=0 槽（N）的义务照样判定。修复前该形态**静默通过**：方法类型经
 //         method_bindings 跨单元可见，但槽位事实（declared_call_site_params）

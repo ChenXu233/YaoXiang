@@ -3,7 +3,7 @@
 //! 对三层语料逐文件执行并捕获**归一化行为记录**（JSONL，stdout 一行一文件）：
 //! - `tests/yaoxiang/**/*.yx`（语言可用性语料，RFC-036 §9）
 //! - `src/std/tests/**/*.yx`（库测试）
-//! - `tests/yaoxiang-multifile/*/`（多文件项目夹具，入口约定 main.yx，D48）
+//! - `tests/yaoxiang-multifile/*/`（多文件项目夹具，入口约定 main.yx，多文件语料位置）
 //!
 //! 归一化规则（07 §第三层比对表）：
 //! - 诊断列表：从子进程 stderr 解析 `error|warning [CODE]` 及其首个 `--> file:line:col`，
@@ -83,7 +83,7 @@ fn main() {
     let mut files = Vec::new();
     collect_yx(&manifest.join("tests").join("yaoxiang"), &mut files);
     collect_yx(&manifest.join("src").join("std").join("tests"), &mut files);
-    // 多文件项目夹具（D48）：含 yaoxiang.toml 的一级子目录，入口 main.yx
+    // 多文件项目夹具：含 yaoxiang.toml 的一级子目录，入口 main.yx
     let mf_root = manifest.join("tests").join("yaoxiang-multifile");
     if mf_root.is_dir() {
         for entry in std::fs::read_dir(&mf_root).unwrap() {

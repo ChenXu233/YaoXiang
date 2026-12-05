@@ -264,7 +264,7 @@ impl ModuleRegistry {
                 continue;
             }
             for (name, export) in &module.exports {
-                // D64「凡有模块且经 TypeDefinition 声明的类型一律携带模块」：
+                // 类型身份「凡有模块且经 TypeDefinition 声明的类型一律携带模块」：
                 // 判据是**有声明**（mono_type 来自 yx 声明），不是 kind==Type。
                 // 幻名与类型族导出（std 的 File / Error / IsTrue / Assert）同样是
                 // ExportKind::Type，但 mono_type=None——它们不构成类型身份，

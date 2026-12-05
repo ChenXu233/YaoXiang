@@ -225,7 +225,7 @@ fn convert_ast_binop(op: &AstBinOp) -> Option<crate::frontend::core::types::cons
     }
 }
 
-/// 编译期项的环境（6.9.2-C1 / RFC-039 D62）：一个**归一化入口**，两种环境。
+/// 编译期项的环境（6.9.2-C1 / 量词读数）：一个**归一化入口**，两种环境。
 ///
 /// - checker 侧：由 `frame_term_env()` 投影**既有判据**（本帧 q=0 binder、单值钉住
 ///   形参、值环境的最内层绑定）+ Γ 的**常量等式事实**（6.9.4，见

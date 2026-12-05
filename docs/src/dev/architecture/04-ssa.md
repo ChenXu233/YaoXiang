@@ -107,7 +107,7 @@ SSA 化要新增 `Phi` 变体，要给每个 SSA 值记录类型（供 07 校验
 
 ### 缺陷类 2：`generate_call_expr_ir` 的 `arg_regs` 语义重排
 
-**已核实事实（审计时点口径；现状位置已按 7c 批 c 拆分同步）。** `generate_call_expr_ir` 现位于 `src/middle/lower/expr/call.rs`（从 `src/middle/core/ir_gen.rs` 拆出，后者已不存在），单函数；函数签名接受 `func: &Expr` / `args: &[Expr]` / `named_args: &[(String, Expr)]` / `span: &Span` / `call_plan_id: PlanId` / `result_reg: Operand` / `instructions` / `constants`（`call_plan_id` 是 RFC-039 D20 的决议消费键），内部多个分支共享同一个 `Vec<Operand>` 并做**语义重写**（下表行号为审计时点版本，拆分后按符号定位）：
+**已核实事实（审计时点口径；现状位置已按 7c 批 c 拆分同步）。** `generate_call_expr_ir` 现位于 `src/middle/lower/expr/call.rs`（从 `src/middle/core/ir_gen.rs` 拆出，后者已不存在），单函数；函数签名接受 `func: &Expr` / `args: &[Expr]` / `named_args: &[(String, Expr)]` / `span: &Span` / `call_plan_id: PlanId` / `result_reg: Operand` / `instructions` / `constants`（`call_plan_id` 是 PlanId 键控的决议消费键），内部多个分支共享同一个 `Vec<Operand>` 并做**语义重写**（下表行号为审计时点版本，拆分后按符号定位）：
 
 | 行 | 语义 |
 | --- | --- |
@@ -153,7 +153,7 @@ let final_args: Vec<Operand> = arg_regs.clone();
 
 **补充核实：结构体构造路径的重排无重复槽守卫。** `7724` 的 `final_args` 按"位置实参先入位、命名实参按字段名覆写"填充，**覆写前没有 `slots[idx].is_some()` 之类的重复槽检查**（对比命名空间路径 `7381` 有）——命名实参静默顶掉位置实参时不 panic、不诊断；且实参**求值顺序**（源码序）与最终 `arg_regs` 顺序（字段声明序）在此分叉。**7d.2 的断言化只覆盖「缺位」三处，没有覆盖「重复槽」**——结构体构造的命名实参覆写位置实参仍静默（该分支只可达于「类型检查已报错、IR 仍生成」的状态；类型检查侧 `bind_record_ctor_args` 的共享判据规则③已以 E1111 拒绝）。该缺口需单独修复，不随 7d 结案。
 
-### 缺陷类 3：span 键控的跨层契约静默失效（**已消除**，2026-10-13 / RFC-039 D20）
+### 缺陷类 3：span 键控的跨层契约静默失效（**已消除**，2026-10-13 / PlanId 键控）
 
 **已核实事实（审计时点）。** 全仓有**两个** span 键控的跨层契约：
 
@@ -353,7 +353,7 @@ pub struct ValueInfo {
 
 **不在产出面的绑定形态**：解构赋值（`a, b = ...`）与 `spawn for` 的迭代变量当前没有释放事实，按泄漏处理——它们此前也没有（不是 #614 引入的缺口）。
 
-**落地实测（#614）**：语料 233 份快照的 `Drop %N` 1156 → 802（函数体 1147 → 793，模块 init 段 9 条不变）；被发 ≥2 条的槽 199 → 0，单槽最多 15 → 1；整份 IR 每槽恰好一条释放事实。IR 快照 78 个文件再生；`test_release_plan_spans_consumed` 差集仍为空（D41/W1090）。判据见 `src/middle/ir/tests/local_release.rs`。
+**落地实测（#614）**：语料 233 份快照的 `Drop %N` 1156 → 802（函数体 1147 → 793，模块 init 段 9 条不变）；被发 ≥2 条的槽 199 → 0，单槽最多 15 → 1；整份 IR 每槽恰好一条释放事实。IR 快照 78 个文件再生；`test_release_plan_spans_consumed` 差集仍为空（消费判据/W1090）。判据见 `src/middle/ir/tests/local_release.rs`。
 
 ### 值释放事实（#591）
 
@@ -481,9 +481,9 @@ pub(super) fn synth_closure(
 - SpawnFromList 在 Embedded 与 Standard 共用 `env + [匿名 item]` 的 args 布局，并以同一份 env 注入 upvalues。匿名迭代值固定为 env[0]，命名捕获从匿名前缀后读取，形参从全部 env 之后起算。
 - 双运行时行为测试显式调用 main()，在 spawn-for 任务内分别断言无捕获 item 值与 item+外层捕获；无捕获形态同时覆盖 74febd1f 引入的回归恢复。IR 断言与真实执行分别记录，403 条既有语料零漂移不冒充该形态的行为覆盖。
 
-**判据**：D22 的 AST 合成边界由代码结构保证——L3/L4 生产代码只在 `src/middle/lower/synth.rs` 中构造 `ast::Expr` / `ast::Stmt` / `ast::Type`，模式匹配、只读查询与测试夹具不属于合成；`synth.rs` 之外的合成点由 review 拒绝。原 `scripts/ci/check-synth-boundary.py` 与 CI 的 `synth-boundary` job 已按用户 2026-11-24 裁决丁删除，不再维护自动扫描门禁：启发式 token 扫描无法覆盖任意合法的 use / 别名 / 重导出形态（历次补口后仍被 `pub type` 重导出绕过），维护成本超过收益。
+**判据**：synth 边界的 AST 合成边界由代码结构保证——L3/L4 生产代码只在 `src/middle/lower/synth.rs` 中构造 `ast::Expr` / `ast::Stmt` / `ast::Type`，模式匹配、只读查询与测试夹具不属于合成；`synth.rs` 之外的合成点由 review 拒绝。原 `scripts/ci/check-synth-boundary.py` 与 CI 的 `synth-boundary` job 已按用户 2026-11-24 裁决丁删除，不再维护自动扫描门禁：启发式 token 扫描无法覆盖任意合法的 use / 别名 / 重导出形态（历次补口后仍被 `pub type` 重导出绕过），维护成本超过收益。
 
-D1/D2：`SynthEnv` 与 `BindingLocation` 都是本批新增的内部类型，不是既有类型复用。前者把生产端 env 操作数、命名项与槽位推导集中为一个显式参数；后者把原 `SymbolEntry.local_idx` 提升为可判别的 Local/Upvalue 位置。替代方案是继续传三份共享字段（无法阻止嵌套覆盖与错误残留），或只传 `Vec<Operand>`（无法表达匿名前缀与命名捕获的对应关系）；两者均因正确性理由否决。新概念不与既有 AST/消费台账同义，也不需要 import 别名或转换表。
+命名约定：`SynthEnv` 与 `BindingLocation` 都是本批新增的内部类型，不是既有类型复用。前者把生产端 env 操作数、命名项与槽位推导集中为一个显式参数；后者把原 `SymbolEntry.local_idx` 提升为可判别的 Local/Upvalue 位置。替代方案是继续传三份共享字段（无法阻止嵌套覆盖与错误残留），或只传 `Vec<Operand>`（无法表达匿名前缀与命名捕获的对应关系）；两者均因正确性理由否决。新概念不与既有 AST/消费台账同义，也不需要 import 别名或转换表。
 
 ### span 键控问题的处置（SSA 解决不了的部分）
 
@@ -505,11 +505,11 @@ self.release_plan_total = type_result.release_plan.drops.len();
 
 **为什么这能工作**：`drop()` 指令对非 `ref` 局部是运行时可观察的（析构副作用），但**"该 drop 的没 drop"在 YaoXiang 当前值语义 + Arc/Rc 模型下未必立刻崩溃**——这正是它静默的原因。计数把"静默"变成"可检测"。
 
-**机制二：Span 键改为 `DefId` 或显式计划 ID（**2026-10-13 已落地**：RFC-039 D20 / 按本机制实现为 `PlanId(u32)` 结构身份键 + 消费必达结算，落地形态见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」）。**
+**机制二：Span 键改为 `DefId` 或显式计划 ID（**2026-10-13 已落地**：PlanId 键控 / 按本机制实现为 `PlanId(u32)` 结构身份键 + 消费必达结算，落地形态见 [02](02-stage-contract.md) §2「跨层契约键的落地形态」）。**
 根本修法是**不要用 Span 当键**。`Span` 是源码位置，会因宏展开、`include`、多文件合并而漂移。`FunctionIR` 已有 `def: Option<DefId>` 字段（`ir.rs:677`），说明 DefId 在 IR 层可用。**设计判断**：为 `ReleasePlan` 与 `overload_resolutions` 引入 `PlanId(u32)`，由 ownership / overload 决议在产出时分配，IR 消费时按 `PlanId` 匹配。**这属于 02 的义务账本（`Obligations`）范畴，应与 [02](02-stage-contract.md) 一并实施，不放在本文。**
 
 **机制三：`method_def_ordinals` 的定义序依赖（独立小项，**2026-11-25 已落地**）。**
-该字段原为 `HashMap<String, usize>`，key 为无模块限定的 `"{type_name}.{method_name}"`，按定义遍历序分配 `#N` 混编名——若 typecheck 的注册序与 lowering 的定义序不一致，同名方法会解析到不同目标。**落地形态**：typecheck 在登记重载候选的同一处**一次性产出** `method_def_ir_names: HashMap<PlanId, String>`（裸名或 `#N` 混编名），随 `TypeCheckResult` 交给 IR 生成。键取**方法声明语句的 `PlanId`**（AST 结构身份，D20 同款）——`DefId` 在 lowering 尾部的 `assign_defs` 才分配，typecheck 侧不存在。lowering 按声明身份只读取名，**未命中即 E3005 响亮失败**（不回退裸名——回退会把「定义名与调用名不同源」伪装成可运行程序）。可变计数器及其写入点已删除，定义名不再有第二个推导入口。
+该字段原为 `HashMap<String, usize>`，key 为无模块限定的 `"{type_name}.{method_name}"`，按定义遍历序分配 `#N` 混编名——若 typecheck 的注册序与 lowering 的定义序不一致，同名方法会解析到不同目标。**落地形态**：typecheck 在登记重载候选的同一处**一次性产出** `method_def_ir_names: HashMap<PlanId, String>`（裸名或 `#N` 混编名），随 `TypeCheckResult` 交给 IR 生成。键取**方法声明语句的 `PlanId`**（AST 结构身份，PlanId 键控同款）——`DefId` 在 lowering 尾部的 `assign_defs` 才分配，typecheck 侧不存在。lowering 按声明身份只读取名，**未命中即 E3005 响亮失败**（不回退裸名——回退会把「定义名与调用名不同源」伪装成可运行程序）。可变计数器及其写入点已删除，定义名不再有第二个推导入口。
 
 ### 硬编码丢弃的跟踪
 
@@ -521,7 +521,7 @@ self.release_plan_total = type_result.release_plan.drops.len();
 | `bytecode.rs:2315` | `exception_handlers` | `Vec::new()` // Not implemented yet | **误报**：字段无生产者、无消费者，语言层无 throw/try/catch（RFC-030 的方案 A 曾以 `Throw` 为载体、未采用，2026-12-04 删除；RFC-036 否决进程内 catch 边界）⇒ 没有「丢失的数据」，是死字段；不落盘，**已删除（6753bbe，P10 S6.1）** |
 | `bytecode.rs:2341` | `globals` | `Vec::new()` // Not stored in BytecodeFile yet | **真丢失**：全局表（名字 + 类型）经往返归零；已随 v5 落盘（7e.3），载体与函数签名同为 `MonoType`（7e.4） |
 
-**判据（决议 D52）：没有生产者的空表不是丢失的数据，是死路径**——与 D32 同一判据。有生产者而容器不落盘的才是数据丢失，因此 `2312` / `2341` 收进 P7 批 e（7e）；`2315` 不落盘，作为死字段**已随 P10 S6.1 删除（6753bbe）**；异常族其余 opcode（`THROW`）亦于 2026-12-04 复核删除（无生产者）。升版一次覆盖两处真丢失（`VERSION` 4→5，D17）；`.42` 是构建产物，跨版本兼容不是目标。
+**判据（决议 .42 数据保真）：没有生产者的空表不是丢失的数据，是死路径**——与 opcode 死路径同一判据。有生产者而容器不落盘的才是数据丢失，因此 `2312` / `2341` 收进 P7 批 e（7e）；`2315` 不落盘，作为死字段**已随 P10 S6.1 删除（6753bbe）**；异常族其余 opcode（`THROW`）亦于 2026-12-04 复核删除（无生产者）。升版一次覆盖两处真丢失（`VERSION` 4→5，.42 升版）；`.42` 是构建产物，跨版本兼容不是目标。
 
 **7e 同批的第三处格式失真**：`.42` 类型号表不可逆且撞号——`Int(64)` 与 `Float(32)` 同为 `9`、`Float(64)` 读回 `TypeRef("_")`。号表改为可逆无碰撞（7e.4），写侧对未知位宽与编译期 FFI 类型响亮拒绝。
 
@@ -634,7 +634,7 @@ self.release_plan_total = type_result.release_plan.drops.len();
 - `opcode.rs` 的 83 个常量**零变化**，`opcode_name()`（`120`）不变，解码 match（`bytecode.rs:943-2350`）不变。
 - `.42` 格式的字段布局**零变化**，`VERSION` 维持 4。旧 `.42` 文件仍可被新二进制读取，新 `.42` 文件仍可被旧二进制读取。**SSA 化本身不需要升版。**
 
-**唯一需要升版的场景是 `2312 upvalue_count` 的修正**（决议 D17：修，且随升版一并处理）：给 `BytecodeFunction` 增加 `upvalue_count` 字段并让编码器写入，属于**格式新增字段**，把 `VERSION` 从 4 升到 5。读取侧已有的版本校验按既有行为拒绝旧文件——`.42` 是构建产物（`main.rs:671`），跨版本读取兼容不是目标，升版无需额外迁移机制。已分配未使用的 opcode 值（D32/D34 的 `Switch` / `TailCall`）随升版一并回收。
+**唯一需要升版的场景是 `2312 upvalue_count` 的修正**（决议 .42 升版：修，且随升版一并处理）：给 `BytecodeFunction` 增加 `upvalue_count` 字段并让编码器写入，属于**格式新增字段**，把 `VERSION` 从 4 升到 5。读取侧已有的版本校验按既有行为拒绝旧文件——`.42` 是构建产物（`main.rs:671`），跨版本读取兼容不是目标，升版无需额外迁移机制。已分配未使用的 opcode 值（opcode 死路径/TailCall 删的 `Switch` / `TailCall`）随升版一并回收。
 
 ## 实施要点
 
@@ -734,7 +734,6 @@ self.release_plan_total = type_result.release_plan.drops.len();
 - **`u8` / 255 的槽位上限**：删回收后的两条越界语料（`string_ops.yx` 354 单调槽、`list_comp.yx` 323 单调槽）由分配器压回帧槽 **15 / 24**；预算闸只在分配后真装不下时报 E3014（带函数体声明 span），不再以「累计临时数」误拒。
 - **优点须一并记录**：把"不能测的错误"变成"能测的不变量"；不改后端（`executor/` 与 `.42` 零改动）；不动 `Instruction` 的语义（76 → 77 变体全部保留，50 个 `translate_*` 全部保留）；可增量（每项独立可 revert）。
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 参见
 

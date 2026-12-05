@@ -2,7 +2,7 @@
 //!
 //! 三层结构：
 //! 1. 单元测试——7 项不变量逐项正反例（手工构造 IR，正例过 / 反例必报对应类别）
-//! 2. SSA 模式负测试——现有多次定义策略下 verify_ssa 必红（D38：唯一定义是
+//! 2. SSA 模式负测试——现有多次定义策略下 verify_ssa 必红（verify_loose：唯一定义是
 //!    SSA 化要消除的能力依赖，红是正确性证据而非缺陷）
 //! 3. test_verify_loose_corpus_green（硬门槛判据）——全语料真实生成
 //!    序列产出的 ModuleIR 上 verify_loose 必须跑绿，且校验面非空（9.6 门禁的
@@ -478,7 +478,7 @@ fn test_int_width_family_compatible() {
 // =====================
 
 /// 不变量 2（SSA 模式语义）：同槽两次定义——Loose 放行（现行语句级回收策略），
-/// Ssa 必报。这是 D38 红性的直接证据：verify_ssa 在现有分配策略下红是设计预期。
+/// Ssa 必报。这是 verify_loose 红性的直接证据：verify_ssa 在现有分配策略下红是设计预期。
 #[test]
 fn test_duplicate_definition_loose_passes_ssa_fails() {
     // Arrange：槽 0 定义两次（instr#0/#1），instr#2 读之
@@ -903,7 +903,7 @@ main()
 /// 不到达 IR 生成的文件不在合同面）逐文件走 lex→parse→typecheck→ir_gen
 /// 真实生成序列，产出的 ModuleIR 必须过 verify_loose。
 ///
-/// D38：跑不绿不开豁免——跑不绿说明 ir_gen 存在隐式「同槽多次写」类
+/// verify_loose：跑不绿不开豁免——跑不绿说明 ir_gen 存在隐式「同槽多次写」类
 /// 依赖，是必须登记的缺陷。本判据红 = P7 批 a  blocked，如实报告。
 ///
 /// 非空断言（门禁 9.6 防假门禁）：校验的函数数与指令数必须 > 0，
@@ -981,14 +981,14 @@ fn test_verify_loose_corpus_green() {
     );
     assert!(
         failures.is_empty(),
-        "verify_loose 在现有 IR 上跑红（D38：不开豁免，红 = ir_gen 缺陷，
+        "verify_loose 在现有 IR 上跑红（verify_loose：不开豁免，红 = ir_gen 缺陷，
          files={files_checked} fns={fns_checked} instrs={instrs_checked}）：\n{}",
         failures.join("\n")
     );
 }
 
 // =====================
-// 不变量 8：量词事实自洽（D62 / issue #533）
+// 不变量 8：量词事实自洽（量词读数 / issue #533）
 // =====================
 
 /// 不变量 8 反例：**临时槽**不得携带 q=0 事实——量词是声明绑定的事实，

@@ -26,7 +26,7 @@
 #![allow(clippy::mutable_key_type)]
 
 // Public modules
-// D1（6.7.1a）：AST 是与 parser 平级的顶层数据域，被前端/语义/IR/格式化各层共享。
+// 目录分层（6.7.1a）：AST 是与 parser 平级的顶层数据域，被前端/语义/IR/格式化各层共享。
 pub mod ast;
 pub mod backends;
 pub mod driver;

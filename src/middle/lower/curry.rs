@@ -46,7 +46,7 @@ impl AstToIrGenerator {
                     return_type,
                 } => {
                     let start = cursor;
-                    // 运行期形参位只数**带类型**的形参：D53归一后
+                    // 运行期形参位只数**带类型**的形参：裸类型项归一后
                     // 裸类型项（`(Int64)`）按类型解析、带 `ty`，因此占位；
                     // `ty = None` 只剩无标注值形参（lambda 头 / HM 推断位），仍不占位
                     //（口径单点：`Param::occupies_runtime_param_slot`，
@@ -326,7 +326,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -342,7 +342,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（PlanId 键控）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }

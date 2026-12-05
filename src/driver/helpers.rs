@@ -1024,7 +1024,7 @@ pub(in crate::driver) struct MethodMarks {
     /// 定义单元键 → 该单元内被**算子派发**命中的 `Type.method` 组
     /// （issue #505；整组——派发名不分重载候选）。
     /// 来源是 `TypeCheckResult::operator_dispatches`（RFC-011b span 键控
-    /// 派发点，与 D20 重载决议表平行互不重叠的义务通道）。
+    /// 派发点，与 PlanId 键控重载决议表平行互不重叠的义务通道）。
     pub operator_by_unit: HashMap<String, HashSet<String>>,
 }
 
@@ -1142,7 +1142,7 @@ pub(in crate::driver) fn resolved_method_marks(
         // 原 "T.add" 照旧归记录方。
         // 结构化派发点 (类型名, 方法名)：类型名与成员名分别来自
         // OperatorDispatch 的两个字段，展开也按字段走——不从拼接串里
-        // 切回首段（D64 §2.5：身份不得从名字串反解）。
+        // 切回首段（类型身份 §2.5：身份不得从名字串反解）。
         let dispatch_entries = result
             .operator_dispatches
             .iter()
@@ -1172,7 +1172,7 @@ pub(in crate::driver) fn resolved_method_marks(
 /// ⇒ 组 "T.add"），而 `T → Vec3` 的具名化发生在 mono 特化（middle 层）——死代码
 /// 分析在 typecheck 后运行，看不到实例化。但 typecheck 自己已记录全部实例化：
 /// `TypeCheckResult::instantiation_requests` 的每条请求带 `generic_id.type_params`
-/// （形参名表）与 `type_args`（实参表），按位 zip 即 形参名 → 实参类型名。
+/// （形参名表）与 `type_args`（实参表），按位 zip 即形参名 → 实参类型名。
 /// 同一形参多次实例化（sum@Int、sum@Vec3）取并集；跨泛型同名形参也取并集
 /// （都表示「这个名字被绑定过的具体类型面」）。
 ///

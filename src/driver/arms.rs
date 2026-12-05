@@ -297,7 +297,7 @@ impl Driver {
     /// （compile_project 契约：错误即返）；typecheck 警告不再丢弃——无错
     /// 文件的警告暂存到 `UnitState::typecheck_warnings`，由 DeadCodeAnalysis
     /// 臂按项目内门控外发，**警告面与 CHECK 归一**（决策 B1「死代码族警告
-    /// 不进 compile 路径」已由 撤销，2026-10-19 用户裁决）。
+    /// 不进 compile 路径」已由撤销，2026-10-19 用户裁决）。
     /// Check（4.2.2）诊断进逐文件收集通道并**继续**下一文件（CollectAll），
     /// 警告同走上述暂存与外发（check_project 现状：类型失败文件的警告同样
     /// 流出）。
@@ -537,7 +537,7 @@ impl Driver {
                 let fn_type_params = declared_type_param_names(std::iter::once((ast, tr)));
                 let inst_map = generic_instantiation_map(std::iter::once(tr), &fn_type_params);
                 // 结构化派发点 → 声明域名字组（唯一投影 DefPath::project）：
-                // 不拼字符串再从首段切回类型名（D64 §2.5）。
+                // 不拼字符串再从首段切回类型名（类型身份 §2.5）。
                 let groups = expand_dispatch_entries(
                     tr.operator_dispatches
                         .iter()
@@ -643,7 +643,7 @@ impl Driver {
         // 退化路径要本单元的角色（Test 不贡献消费面）；roles 在 RoleClassification
         // 臂已产，这里只读不写
         let unit_roles: Vec<Option<FileRole>> = units.iter().map(|us| us.role).collect();
-        //  / #450 + 4.9.7 / #464 逐候选方法标记：从 D20 决议产物（纯读）解析，
+        //  / #450 + 4.9.7 / #464 逐候选方法标记：从 PlanId 键控决议产物（纯读）解析，
         // 按**定义单元**归因（条目记在记录方单元；定义单元由记录方的类型名面反查，
         // 见 helpers.rs::typed_owners）
         let resolved_marks = {
@@ -949,7 +949,7 @@ impl Driver {
             return; // 上游已失败（防御）
         };
         // 跨文件上下文：所有文件的 (单元键, AST)——键与 typecheck 的模块键同一份，
-        // lower 的类型定义身份因此与 typecheck 逐字相同（D64）。
+        // lower 的类型定义身份因此与 typecheck 逐字相同。
         let all_cross: Vec<(&str, &Module)> = program
             .units
             .iter()

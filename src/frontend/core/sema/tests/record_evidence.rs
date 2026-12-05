@@ -430,7 +430,7 @@ fn test_named_arguments_bind_data_fields_only() {
     );
 }
 
-/// T17：普通记录的构造字段类型检查（D59 C 类：静默给错答案 → 编译期 E1002）。
+/// T17：普通记录的构造字段类型检查（语义修正分流 C 类：静默给错答案 → 编译期 E1002）。
 #[test]
 fn test_non_generic_constructor_checks_field_types() {
     // Arrange

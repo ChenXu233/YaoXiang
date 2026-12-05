@@ -1,10 +1,10 @@
-//! RFC-039 D20 / `overload_resolutions` 键 = 调用点 `PlanId`
+//! PlanId 键控 / `overload_resolutions` 键 = 调用点 `PlanId`
 //! —— 决议形态覆盖与消费必达
 //!
 //! 规范来源:
-//! - docs/src/rfc/accepted/039-compiler-architecture.md D20（Span 键控 → `PlanId`：
+//! - PlanId 键控（Span 键控 → `PlanId`：
 //!   `ReleasePlan` / `overload_resolutions` 的键改为随 AST 节点走的身份）
-//! - RFC-011a §3（方法级重载：调用点按 实参兼容 + 期望返回 决议候选，IR 定义侧按
+//! - RFC-011a §3（方法级重载：调用点按实参兼容 + 期望返回决议候选，IR 定义侧按
 //!   声明序混编 `Temp.to` / `Temp.to#1`）
 //!
 //! # 键的同一性

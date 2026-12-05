@@ -539,7 +539,7 @@ def selftest():
         print('自检夹具 %-18s 期望 %s，实际 %s -> %s'
               % (name, '红' if want_red else '绿', '红' if is_red else '绿', verdict))
     if not ok:
-        print('自检失败：探测器判据不可信（反例未红 或 正例未绿）')
+        print('自检失败：探测器判据不可信（反例未红或正例未绿）')
         return 1
     print('自检通过：六类夹具（幽灵义务 / 正例·红名单为空 / 清单滞后 / 结构体滞后 / '
           '红名单陈旧 / 未登记字段）行为符合预期')

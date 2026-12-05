@@ -1,8 +1,8 @@
-//! 方法定义混编 IR 名的单一权威来源（RFC-011a §3 / RFC-039 D21）
+//! 方法定义混编 IR 名的单一权威来源（RFC-011a §3 / 方法定义序）
 //!
 //! 规范来源：
 //! - RFC-011a §3：同名方法重载的定义序混编（首定义裸名，后续 `#N`），调用点决议按名派发
-//! - RFC-039 D21：`method_def_ordinals` 归 04（P7 批 c）
+//! - 方法定义序：`method_def_ordinals` 归 04（P7 批 c）
 //! - `docs/src/dev/architecture/04-ssa.md` §span 键控的额外机制「机制三」：
 //!   定义名由 typecheck 一次性产出、IR 生成只查不改
 //!

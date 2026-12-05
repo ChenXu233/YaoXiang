@@ -636,7 +636,7 @@ impl TypeEnvironment {
     /// 判据唯一实现在**类型层**自由函数 `resolve_written_in`（本函数经
     /// [`TypeTable::resolve_written`] 转调，L3 的 `written_identity` 也转调同一函数）：
     /// 导入面登记过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不从名字串
-    /// 反解模块（D64 / SPEC §2.5）。
+    /// 反解模块（类型身份 / SPEC §2.5）。
     pub fn resolve_written(
         &self,
         written: &str,
@@ -787,7 +787,7 @@ impl TypeEnvironment {
         def: GenericTypeDef,
     ) {
         // 键 = 身份（与类型表、身份索引三笔同源）：定义体自带模块化名义头时用
-        // 它自己（**注解实例化**的来源，D64）；否则回写名解析——平坦名回退也由
+        // 它自己（**注解实例化**的来源，类型身份）；否则回写名解析——平坦名回退也由
         // 那唯一一处规则（resolve_written）决定，这里不再写第二份 flat 回退。
         let key = identity_from_poly(&def.poly)
             .or_else(|| self.resolve_written(&name))
@@ -1242,7 +1242,7 @@ impl TypeEnvironment {
     /// 唯一实现），本函数**不得**自己解析形参名。
     ///
     /// 此前该 API 收 `MonoType`、只灌签名表：经它注册的宿主原生函数上命名实参
-    /// 既不入槽也不报错（#456，D59 C 类静默不动作）。零在仓调用者，故同步改签名；
+    /// 既不入槽也不报错（#456，语义修正分流 C 类静默不动作）。零在仓调用者，故同步改签名；
     /// 只拿得到 `MonoType` 的调用方应在自己那侧解析出签名串后再走本 API。
     ///
     /// 键与 `native_signatures` 完全一致（同一 `name`）——两张表必须同键，

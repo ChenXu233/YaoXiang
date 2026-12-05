@@ -69,7 +69,7 @@ fn test_termination_checker_without_z3_does_not_crash() {
 
 /// 策略 1：`TerminationChecker::with_solver` 接受任意 `Solver` 实现（借用形态）
 ///
-/// 回归性质：注入点不绑定 Z3——非 Z3 后端（此处为桩）必须能接入。RFC-039 D58
+/// 回归性质：注入点不绑定 Z3——非 Z3 后端（此处为桩）必须能接入。求解器单例
 /// 后注入的是**借用**（`Option<&dyn Solver>`，生命周期参数化）：生产路径的
 /// 求解器是 `proof/smt/backend.rs` 的进程级共享单例，由 `Mutex` 保护、
 /// 所有权不外借，检查器不得持有它。

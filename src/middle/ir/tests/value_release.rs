@@ -6,7 +6,7 @@
 //!
 //! # 门依据（coding-rules 第七部分）
 //!
-//! **条款**：`docs/src/dev/architecture/04-ssa.md` 的槽位复用与 RFC-039 D20 的
+//! **条款**：`docs/src/dev/architecture/04-ssa.md` 的槽位复用与 PlanId 键控的
 //! 跨阶段事实口径——释放事实由生产侧（lower）给出，消费侧（AOT 所有权）不自行
 //! 重算。**病史**：#591 记录「Drop 全为 local、无 Drop(Value)」，AOT 只能把 Drop
 //! 当 NOP。**证明门**：换一个正确的替代实现（例如在 regalloc 的活跃区间上算释放

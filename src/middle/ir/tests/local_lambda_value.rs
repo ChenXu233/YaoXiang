@@ -6,7 +6,7 @@
 //! # 门依据（coding-rules 第七部分）
 //!
 //! **条款门**：RFC-010a 规则①——函数体的值 = 尾表达式，未注解 lambda 的返回位由体尾值
-//! 给出；RFC-039 D20——调用点结果类型是 sema 按 `PlanId` 落表的事实，值与指令结果必须一致。
+//! 给出；PlanId 键控——调用点结果类型是 sema 按 `PlanId` 落表的事实，值与指令结果必须一致。
 //! **病史门**：AOT 批次 5.1 实测红态——`f = (x: Int) => x + 1; f(2)` 被 lower 提升成
 //! `return_type=Void` 的具名函数、调用是按名 `Call`，而 dst 值表是 Int，AOT 报
 //! 「ValueId type Int disagrees with instruction result Void」（issue #599）。

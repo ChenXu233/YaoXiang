@@ -80,7 +80,7 @@ pub(super) enum BindingLocation {
 
 /// 符号表条目
 ///
-/// 与 时代的差别：本条目**不再**记录「绑定时写出的类型名」
+/// 与时代的差别：本条目**不再**记录「绑定时写出的类型名」
 /// （`written_type`，F1 退役）。名字属于哪个单元由 typecheck 的 `ImportFace`
 /// 判定（D-5/D-6：绑定身份 + 导入面），IR 生成侧不再持有该信息的副本。
 #[derive(Debug, Clone)]
@@ -108,7 +108,7 @@ pub struct AstToIrGenerator {
     pub(super) type_result: Option<Box<TypeCheckResult>>,
     /// 当前正在生成的函数绑定，其声明**返回位**若是 Fn（括号返回 / 闭包包装形态），
     /// 这里放该内层 Fn 的形参（名字, 类型）。供闭包 IR 定型用：parser 已不再往
-    /// 实现头填声明类型，闭包自己拿不到外层声明（D54 修复轮 F1）。
+    /// 实现头填声明类型，闭包自己拿不到外层声明（声明驱动对照修复轮 F1）。
     pub(super) closure_decl_params: Vec<(String, MonoType)>,
     /// 下一个临时寄存器编号
     pub(super) next_temp: usize,
@@ -175,9 +175,9 @@ pub struct AstToIrGenerator {
     /// 类型声明（含泛型，`E: (T: Type) -> Type = ..`）一律走 TypeDecl 函数路径；
     /// 名字解析需要知道「这是用户自己的类型」，
     /// 否则 `use std.math` 后用户写 `PI: Type = ..; PI(7)` 会被解析成
-    /// `std.math.PI`（常量）——调用常量得到 void，静默错值（D10）。
+    /// `std.math.PI`（常量）——调用常量得到 void，静默错值。
     pub(super) declared_type_names: std::collections::HashSet<String>,
-    /// 本单元声明的**顶层函数绑定名**（issue #477 /，用户裁决乙案）。
+    /// 本单元声明的**顶层函数绑定名**（issue #477，用户裁决乙案）。
     ///
     /// 裸名调用解析的用户定义优先：用户在本单元定义了与 std native 短名同名
     /// 的函数（如 `read`），check 面（sema）按作用域查到用户函数、检查全绿；
@@ -194,7 +194,7 @@ pub struct AstToIrGenerator {
     /// 类型级命名空间（谓词名可见面）：SPEC §7.1 的「谓词应用的实参位是值不是
     /// 类型」判据要用它——保守假值会让同形不遮蔽失效。
     ///
-    /// **不得再用静态 `SemanticProbe` 独立判谓词**（6.9.1 观察项，D62 复核）：
+    /// **不得再用静态 `SemanticProbe` 独立判谓词**（6.9.1 观察项，量词读数复核）：
     /// 用户声明的谓词（`Eq` / `SumUpTo` / `IsPositive`）不在内置名表里，静态探针
     /// 答「不是谓词」⇒ 谓词应用的实参位被当成类型引用 ⇒ 真值参数被误登进
     /// `generic_params`（`refined_relation_arg` 的 `f`/`g`、`refined_param_cross_arg`
@@ -256,7 +256,7 @@ pub struct AstToIrGenerator {
     pub(super) constraint_var_concrete_types: HashMap<String, String>,
     /// RFC-004: 匿名函数绑定生成的独立 FunctionIR 列表
     pub(super) anon_function_irs: Vec<FunctionIR>,
-    /// 局部释放计划（所有权检查器产出；RFC-039 D20 / / #614）。
+    /// 局部释放计划（所有权检查器产出；PlanId 键控 / / #614）。
     ///
     /// 键 = 释放边界所在语句的 PlanId——本生成器在语句边界经
     /// [`ReleasePlan::consume`] 取条目（取即记账），故计划本体同时携带
@@ -298,7 +298,7 @@ pub struct AstToIrGenerator {
     pub(super) try_expr_impls:
         HashMap<Span, crate::frontend::core::sema::operator_interfaces::TryExprInfo>,
     /// RFC-011a §3：方法级重载决议（**调用点 PlanId** 键控 → 混编 IR 名；
-    /// RFC-039 D20）。消费经 `OverloadResolutions::get`（命中即
+    /// PlanId 键控）。消费经 `OverloadResolutions::get`（命中即
     /// 记账），故本字段携带决议表本体（含消费台账），结算读的是同一份账。
     pub(super) overload_resolutions: OverloadResolutions,
     /// 方法定义身份（声明语句 PlanId）→ 混编 IR 名（RFC-011a §3）。
@@ -310,7 +310,7 @@ pub struct AstToIrGenerator {
     /// RFC-010: 和类型变体表（**键 = 类型身份**，变体名列表，声明序）。
     ///
     /// 变体构造调用（形态检测命中）与 match/模式都按身份取变体序：同名和类型
-    /// （a.Color / b.Color）各用自己声明的变体序（D64）。写名在**边界**经
+    /// （a.Color / b.Color）各用自己声明的变体序。写名在**边界**经
     /// [`Self::nominal_for_written`]（唯一解析点）换成身份后再查这张表；
     /// 表内不再有名字键兼容视图（已删）。
     pub(super) sum_variants_by_identity:
@@ -535,7 +535,7 @@ impl AstToIrGenerator {
     /// 键就是类型身份：同名的两个定义各占一条，平路径形态的键是
     /// 平坦名。同一身份的重复登记覆盖同一格（不产生第二格，别名写名因此不会
     /// 各自占一条）；「只有写名」的查询先经 [Self::nominal_for_written] 这唯一
-    /// 一处边界解析（D64 §2.5「身份不得从名字串反解」）。
+    /// 一处边界解析（类型身份 §2.5「身份不得从名字串反解」）。
     pub(super) fn register_struct_definition(
         &mut self,
         identity: Nominal,
@@ -551,7 +551,7 @@ impl AstToIrGenerator {
     /// 名义头的统一取法：TypeRef/Struct/Enum/Generic 四形态 + Ref 穿透。
     ///
     /// 身份只在 MonoType 的名义面上，字符串里没有身份——凡需要身份的查询都
-    /// 从这里取，不切名字（D64 §2.5 执行口径）。
+    /// 从这里取，不切名字（类型身份 §2.5 执行口径）。
     pub(super) fn mono_nominal(ty: &MonoType) -> Option<&Nominal> {
         match ty {
             MonoType::TypeRef(n) => Some(n),
@@ -645,7 +645,7 @@ pub fn generate_ir_with_context(
     ast: &crate::ast::Module,
     result: &crate::frontend::core::sema::TypeCheckResult,
     // 跨文件类型上下文：(单元键, AST)。键与 typecheck 的模块键同一份，
-    // 身份登记因此与 typecheck 写的身份逐字相同（D64；空串 = 无模块键形态）。
+    // 身份登记因此与 typecheck 写的身份逐字相同（类型身份；空串 = 无模块键形态）。
     cross_file_types: &[(&str, &crate::ast::Module)],
     global_layout: &[(String, usize)],
     // 本文件顶层绑定的槽位起始号（编排器分配，保证各文件区间不相交）

@@ -169,7 +169,7 @@ impl AstToIrGenerator {
                                     .collect()
                             },
                             self_type: Self::type_decl_self_type(definition),
-                            // 定义侧身份（D64）：本单元声明的类型名 + 单元键；
+                            // 定义侧身份：本单元声明的类型名 + 单元键；
                             // 单文件（module_key=None）为平路径。与 typecheck 的
                             // `add_type_definition` 同一开关（单元键存在 ⇒ 限定）。
                             identity: Nominal::item(self.module_key.as_deref().unwrap_or(""), name)
@@ -237,7 +237,7 @@ impl AstToIrGenerator {
                 //（类型泛型位在首、柯里值层是最内层组），故取末尾 N 位（N = 本函数的
                 // 运行期形参数）——与 `check_fn_stmt` 的 `aligned_value_params` 同源。
                 // 两处必须用同一条切分规则，否则「调用侧可用名」与「体内形参类型」
-                // 会按两套规则切同一个签名（D54 要消灭的正是这种按形态分叉）。
+                // 会按两套规则切同一个签名（声明驱动对照要消灭的正是这种按形态分叉）。
                 if is_fn_binding && !params.is_empty() {
                     // 调用侧可用名与形参**类型**同一来源（同一个 helper、同一个顺序）：
                     // 旧口径类型取前 N、名字取末尾 N，在多层柯里声明上会错位
@@ -283,7 +283,7 @@ impl AstToIrGenerator {
                     }
                     // MethodBind：签名标注是绑定语义的唯一来源（接收者位、形参名、
                     // 返回类型都取自它）。无标注时**不得**对 None 执行 unwrap——
-                    // 那会把用户写法错误变成编译器进程 panic（#451，D59 A 类：
+                    // 那会把用户写法错误变成编译器进程 panic（#451，语义修正分流 A 类：
                     // 实测 `exit=101`）；此处编译期拒绝并指明补全写法。
                     let Some(method_type) = type_annotation.as_ref() else {
                         // help 不在此硬编（issue #469 处 1）：E1110 的参数化模板
@@ -466,7 +466,7 @@ impl AstToIrGenerator {
         // 的登记）在同名重载下末次覆盖，决议命中 `Temp.pick` 的调用会按末候选
         // `Temp.pick#1` 的形参名绑定（E1014 available: 错候选）。混编名与候选
         // 一一对应，调用点按决议出的名字查（`lookup_param_info` 先全名后叶名）。
-        // 名字口径与普通函数绑定**同一规则**（D54 ③：调用侧可用名取声明，实现头的
+        // 名字口径与普通函数绑定**同一规则**（声明驱动对照 ③：调用侧可用名取声明，实现头的
         // 名字只是体内局部名）。方法声明的首位是接收者位，suffix-N 仍按位置对齐。
         if !params.is_empty() {
             // 与普通函数绑定同一来源（同一个 helper）：方法声明的首位是接收者位，
@@ -581,7 +581,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -597,7 +597,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（PlanId 键控）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }
@@ -769,7 +769,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -837,7 +837,7 @@ impl AstToIrGenerator {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
             name: name.to_string(),
             // 形参类型：作者标注优先，缺标注按**函数自己的声明签名**同类位渲染
-            // （parser 不再往实现头填声明类型，声明是 IR 唯一的类型来源；D54 F1）。
+            // （parser 不再往实现头填声明类型，声明是 IR 唯一的类型来源；声明驱动对照 F1）。
             // 拿不到声明类型时填 `Int(64)` 占位——
             // filter_map 丢弃会让 params 长度与帧布局错位（verify 实测）。
             params: param_types,
@@ -865,13 +865,13 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 语句边界的释放计划消费（RFC-039 D20）——**唯一消费点**。
+    /// 语句边界的释放计划消费（PlanId 键控）——**唯一消费点**。
     ///
     /// `ReleasePlan::consume` 命中即记账（消费台账随计划本体走），故
     /// 「查表 → 记账 → 发 Drop」是一次动作，台账不可能与真实消费漂移。
     /// 所有语句边界（函数体 / curry 层 / 方法体 / lambda 体 / 嵌套块 / 尾语句
     /// 路径）都必须经过它：漏一处，该语句的计划键就没有消费，义务账本结算
-    /// 报 W1090（D41——差集必须为空，无白名单）。
+    /// 报 W1090（消费判据——差集必须为空，无白名单）。
     pub(in crate::middle) fn emit_release_drops(
         &mut self,
         statement: PlanId,
@@ -1487,7 +1487,7 @@ impl AstToIrGenerator {
             }
             // 其他情况正常生成语句
             self.generate_local_stmt_ir(stmt, instructions, constants)?;
-            // Release: 块内每条语句边界都消费释放计划（RFC-039 D20）——
+            // Release: 块内每条语句边界都消费释放计划（PlanId 键控）——
             // 嵌套块（if/for/while/块表达式的体）的语句也各有自己的条目，
             // 作用域退出的 Drop 就归属在块的最后一条语句上
             self.emit_release_drops(stmt.plan_id, instructions);

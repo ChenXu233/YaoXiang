@@ -369,7 +369,7 @@ impl<'a> ExpressionInferrer<'a> {
             // E1002，不再吞错误放行异型比较。此前 `let _ = unify(...)` 恒放行，
             // `1 == "a"` / `1 == 2.5` / `[1] == ["x"]` 编译期全绿、运行期才落
             // E6007（#500 查证实测）；容器异型族（`(1,2) == [1,2]` 等）运行
-            // 成功打印 false——D59 D 类（改变原先成功程序的可观察行为），经
+            // 成功打印 false——语义修正分流 D 类（改变原先成功程序的可观察行为），经
             // 用户裁决全量对齐。判定走 `decide`（与排序比较臂同一入口）：失败
             // 且 ground 时仍给 RFC-027 判等一次机会；操作数取读视图（RFC-009
             // 比较读穿透），诊断文面与排序比较臂同族同文（resolve 后的两侧
@@ -455,7 +455,7 @@ impl<'a> ExpressionInferrer<'a> {
                 Nominal::flat(AsRef::<str>::as_ref(&("Struct")))
                     .expect("type name must be bare and non-empty")
             });
-        // 显示口径（D64 补条款）：name 与 l/r 同属一条诊断的类型集合——name 是
+        // 显示口径（类型身份补条款）：name 与 l/r 同属一条诊断的类型集合——name 是
         // 记录名（l 或 r 的名义头），用 TypeRef 视图参与同一冲突判定，显示等价。
         let name_ty = MonoType::TypeRef(name);
         let names = crate::frontend::core::types::mono::render_type_names(&[&name_ty, &l, &r]);

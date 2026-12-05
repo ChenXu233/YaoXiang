@@ -196,7 +196,7 @@ impl AstToIrGenerator {
     /// 声明**返回位**若是完整 Fn（括号返回 / 闭包包装形态），取该内层 Fn 的
     /// 运行期形参（名字, 类型）；否则空表。
     ///
-    /// 用途：闭包 IR 的形参定型。parser 不再往实现头填声明类型（D54 修复轮 F1），
+    /// 用途：闭包 IR 的形参定型。parser 不再往实现头填声明类型（声明驱动对照修复轮 F1），
     /// 闭包自己拿不到外层声明，只能由正在生成的函数把「返回位声明的形参」递下来。
     /// 编译期槽的剔除口径与别处同源（`extract_generic_param_names`）。
     /// **探针注入**：谓词问答取本单元声明面（`self.type_level`），不取静态
@@ -243,7 +243,7 @@ impl AstToIrGenerator {
     /// **调用侧可用名**（`self.fn_param_names` 的登记）——同一 helper、同一顺序，
     /// 不得各自再切一次。
     ///
-    /// （形参「写出类型名」那条链已随 退役：方法身份改由 typecheck 的
+    /// （形参「写出类型名」那条链已随退役：方法身份改由 typecheck 的
     /// `ImportFace`（D-5/D-6）判定，IR 生成侧不再留任何「写出的类型名」存储。）
     /// SPEC §7.1 分类器的**真注入**：候选类型取 L3 权威表；类型命名空间与谓词集
     /// 由 `generate_module_ir` 入口从 AST 扫出，不使用保守假值。
@@ -276,7 +276,7 @@ impl AstToIrGenerator {
         if bindable.len() == call_seq.len() {
             return (0..bindable.len()).collect();
         }
-        // 按名对位必须**带游标**：未命名形参（D53 的裸类型项）名字槽是空串，
+        // 按名对位必须**带游标**：未命名形参（裸类型项的裸类型项）名字槽是空串，
         // 多个空串用 `position` 会全落到第一个空名下标上（同签名里两个
         // `Array(Int, N)` 位会得到同一个槽）。游标让同名/同空名的多个位按
         // 声明序一位一位往后对。（未命名位不可能是编译期值参数——const 候选
@@ -581,7 +581,7 @@ impl AstToIrGenerator {
                 .cloned(),
             ast::Expr::Call { func, plan_id, .. } => {
                 // 调用点结果类型：sema 在 `infer_call_expr` 返回处落的表（同一节点的
-                // 同一 `PlanId`，RFC-039 D20）。限定名 / native / 方法 / 泛型调用的
+                // 同一 `PlanId`，PlanId 键控）。限定名 / native / 方法 / 泛型调用的
                 // **最终**类型只有它有——按被调名反查原生签名取不到（#593）。
                 if let Some(ty) = self
                     .type_result
@@ -1030,10 +1030,10 @@ impl AstToIrGenerator {
         if let Expr::Var(name, _) = func {
             // 用户**本模块**定义的类型/结构体优先于 `use` 导入的 std 名字。
             // 否则 `use std.math` 后用户写 `PI: Type = { .. }; PI(7)` 会被解析成
-            // `std.math.PI`（圆周率常量）——调用常量得到 void，静默错值（D10）。
+            // `std.math.PI`（圆周率常量）——调用常量得到 void，静默错值。
             // 要访问被遮蔽的 std 名，写限定名 `math.PI` 即可。
             //
-            // 同理（issue #477 /，用户裁决乙案），用户**本模块**定义的
+            // 同理（issue #477，用户裁决乙案），用户**本模块**定义的
             // **函数**也优先于 std native 短名：check 面（sema）按作用域解析到
             // 用户函数、按用户签名检查通过；lower 若把同名裸名改写成 std native
             // 限定名，同一调用点 check 绿、run 派发 native——修前实测两形态：
@@ -1548,7 +1548,7 @@ impl AstToIrGenerator {
     /// 内置容器的类型构造器名：`Vec(Int)(...)` 的内层 `Vec`。
     ///
     /// 只认 RFC-011 明确规格化的 `Vec(T)` / `Array(T, N)`。用户自有同名类型
-    /// 优先（D10 同款纪律）。
+    /// 优先（类型解析不兜底的同款纪律）。
     pub(in crate::middle) fn builtin_container_ctor_name(
         &self,
         inner: &Expr,

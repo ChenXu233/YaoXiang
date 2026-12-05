@@ -21,7 +21,7 @@
 //! ② `Try` 四方法派发链（`src/middle/lower/expr/op.rs` `generate_try_expr_ir`）
 //!    ——**别名导入的**用户 Try 类型此前不可达：实现登记按定义侧类型名键控，
 //!    `use lib.{Maybe as MaybeB}` 后 `?` 的接收者叶子名是别名 `MaybeB`，
-//!    typecheck `E1082` 硬错先挡。D64（类型表示层身份）起别名解析到定义侧身份
+//!    typecheck `E1082` 硬错先挡。类型身份（类型表示层身份）起别名解析到定义侧身份
 //!    `lib.Maybe`，可达性前提消失；钉 ② 改为钉**终点名**（`lib.Maybe.*`，
 //!    回落别名叶子名即翻红）。
 //!
@@ -180,15 +180,15 @@ r = MaybeB.just(4)
 t = bump(&r)
 ";
 
-/// 钉 ②（D64 语义更新）：**别名导入的**用户 Try 类型与定义侧是**同一身份**
+/// 钉 ②（类型身份语义更新）：**别名导入的**用户 Try 类型与定义侧是**同一身份**
 /// （`lib.Maybe`），`?` 在导入单元因此可达——终点名必须同经方法身份判据
 /// 落到定义单元的限定名（`lib.Maybe.*`），不得回落别名叶子名（`MaybeB.*`，
 /// #465 同族短名病理）。
 ///
 /// 历史：L3 之前别名导入时实现登记按定义侧名键控、typecheck 查不到 ⇒ E1082
-/// 硬错先挡；本测试当时钉 `E1082`。D64 让类型身份随别名解析到 (lib, Maybe)，
+/// 硬错先挡；本测试当时钉 `E1082`。类型身份让类型身份随别名解析到 (lib, Maybe)，
 /// 该拒绝面不再成立——本测试改为钉可达后的**派发名**（判据更强：短名回落会
-/// 在此翻红）。D59 分流：**B 类收紧**（旧 E1082 是身份缺口造成的假拒绝；
+/// 在此翻红）。语义修正分流：**B 类收紧**（旧 E1082 是身份缺口造成的假拒绝；
 /// 新判据比旧判据更强——除「可编译」外还钉终点名且禁止回落别名叶子名）。
 #[test]
 fn test_aliased_imported_user_try_type_dispatch_uses_definition_identity() {
@@ -198,10 +198,10 @@ fn test_aliased_imported_user_try_type_dispatch_uses_definition_identity() {
     // Act
     let outcome = run_multi(&entry).expect("driver run failed");
 
-    // Assert：D64 身份下可编译（别名解析到定义侧身份 lib.Maybe）
+    // Assert：类型身份下可编译（别名解析到定义侧身份 lib.Maybe）
     assert!(
         outcome.failure.is_none(),
-        "别名导入的用户 Try 类型与定义侧同一身份（D64），? 必须可达：{:?}",
+        "别名导入的用户 Try 类型与定义侧同一身份，? 必须可达：{:?}",
         outcome.failure
     );
     let callees = call_names(&outcome.module.expect("must produce IR"));

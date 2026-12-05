@@ -37,7 +37,7 @@ DIR_TO_STATUS = {v: k for k, v in STATUS_DIR_MAP.items()}
 REQUIRED_FIELDS = ['title', 'author', 'created', 'updated']
 TRACKING_FIELDS = ['issue', 'issues_impl', 'pr_impl']
 
-# impl_status 词表（D36：TRACKING.md 的「实现状态」列）。未登记的取值按原样显示并给 WARNING。
+# impl_status 词表（TRACKING 实现状态：TRACKING.md 的「实现状态」列）。未登记的取值按原样显示并给 WARNING。
 IMPL_STATUS_LABELS = {
     'complete': '已完成',
     'partial': '部分完成',
@@ -187,7 +187,7 @@ def validate_rfc(frontmatter, filepath, dirname):
             msg = f"{filepath}: 缺少必填字段 '{field}'"
             errors.append(('WARNING', msg))
 
-    # impl_status 只允许词表内的取值（D36 的实现状态列来源）
+    # impl_status 只允许词表内的取值（TRACKING 实现状态的实现状态列来源）
     impl_status = frontmatter.get('impl_status')
     if impl_status and impl_status not in IMPL_STATUS_LABELS:
         msg = (

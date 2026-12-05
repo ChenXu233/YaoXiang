@@ -4,13 +4,13 @@
 check-concepts.py —— 禁令一（不得生造）门禁：平行表示 / 消歧别名 / 同义词表 / 调用点不足
 
 规则本体：docs/src/dev/coding-rules.md 第一部分·禁令一（判据 A/B/C/D）
-相似度阈值：RFC-039 决议登记 D43（判据 A 用 Jaccard ≥ 0.5）
+相似度阈值：Jaccard ≥ 0.5（判据 A）
 引入阶段：P0；2026-12-02 撤出 CI——启发式判据的假红率高（当前 101 处命中含设计内
 形态），转硬只能靠白名单＝冻结实现；保留为本地工具，重构复盘时人工运行。
 
 判据实现：
-  A. 职责重叠   全仓 pub enum 变体名两两比对，分两层报告：
-                - 违规层：Jaccard ≥ 0.5（D43）且双向皆无 From/TryFrom 转换；
+  A. 职责重叠全仓 pub enum 变体名两两比对，分两层报告：
+                - 违规层：Jaccard ≥ 0.5且双向皆无 From/TryFrom 转换；
                 - 疑似层：变体名重合 ≥ 半数（overlap = |∩|/min(|A|,|B|) ≥ 0.5，
                   禁令一 A 的原文表述）但未落入违规层。「职责重叠」一半由人裁决
                   （08 §已知局限：门禁只报疑似）。
@@ -43,7 +43,7 @@ from collections import defaultdict
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, 'src')
 
-# D43：禁令一 A 判据的相似度阈值（Jaccard）
+# Jaccard 阈值：禁令一 A 判据的相似度阈值（Jaccard）
 JACCARD_VIOLATION = 0.5
 # 禁令一 A 原文表述「变体名重合 ≥ 半数」：|∩| / min(|A|,|B|)
 OVERLAP_SUSPECT = 0.5
@@ -404,7 +404,7 @@ def main():
     a_viol = [p for p in pairs if p[0] == 'violation']
     a_susp = [p for p in pairs if p[0] == 'suspect']
     if a_viol:
-        w('违规（Jaccard ≥ %.1f 且无 From/TryFrom，D43）：' % JACCARD_VIOLATION)
+        w('违规（Jaccard ≥ %.1f 且无 From/TryFrom，Jaccard 阈值）：' % JACCARD_VIOLATION)
         for _t, a, b, jac, ov, inter, _c in a_viol:
             w('  %s（%s:%d）× %s（%s:%d）  J=%.2f overlap=%.2f 变体 %d/%d 重合 %d'
               % (a['name'], rel(a['file']), a['line'], b['name'], rel(b['file']), b['line'],
@@ -412,7 +412,7 @@ def main():
     else:
         w('违规：无')
     if a_susp:
-        w('疑似（重合 ≥ 半数但未达 D43 阈值或已有转换，人裁决）：')
+        w('疑似（重合 ≥ 半数但未达 Jaccard 阈值或已有转换，人裁决）：')
         for _t, a, b, jac, ov, inter, conv in a_susp:
             note = '有 From/TryFrom' if conv else '无 From/TryFrom'
             w('  %s（%s:%d）× %s（%s:%d）  J=%.2f overlap=%.2f 重合 %d，%s'

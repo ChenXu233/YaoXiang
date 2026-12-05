@@ -92,7 +92,7 @@ impl Substitution {
 pub fn ctor_head_name(ty: &MonoType) -> Option<String> {
     match ty {
         // 构造器变量的实参是**名字**（平路径）：带模块的 TypeRef 是具体名义
-        // 类型（D64），不是构造器变量，参与「按名改头部」会把身份压成裸名。
+        // 类型，不是构造器变量，参与「按名改头部」会把身份压成裸名。
         MonoType::TypeRef(name) if name.module().is_empty() => {
             Some(name.clone().bare().to_string())
         }
@@ -247,7 +247,7 @@ pub fn substitute_ctor_heads(
     match ty {
         MonoType::Generic { name, args } => MonoType::Generic {
             // 只改写**命中**的头部（构造器变量按名绑定到实参构造器）；未命中的
-            // 头部原样保留——把未命中的身份头也重建成平路径会丢模块（D64），
+            // 头部原样保留——把未命中的身份头也重建成平路径会丢模块，
             // 同一次替换里另一位的平路径构造器足以让所有头被压平。
             name: match head_map.get(name.bare()) {
                 Some(replacement) => Nominal::flat(AsRef::<str>::as_ref(&(replacement.clone())))
@@ -323,7 +323,7 @@ pub fn substitute_ctor_heads(
 
 /// 类型表示层身份解析：把**平路径**名义名按导入面解析成 (module, 定义名) 身份。
 ///
-/// 用途（RFC-039 D63/D64）：类型构造点从 AST 写出名得到的是平路径
+/// 用途（绑定身份/类型身份）：类型构造点从 AST 写出名得到的是平路径
 /// （`Nominal::flat`）；身份的唯一解析实现是导入面
 /// [`crate::frontend::core::sema::import_face::ImportFace::type_identity`]，
 /// 它知道本单元声明 / 花括号导入 / std 已声明类型，也只把**已声明类型**
@@ -331,7 +331,7 @@ pub fn substitute_ctor_heads(
 ///
 /// 幂等：已经带模块的身份原样保留——否则把 a.Result 传进一个只看得见
 /// std.result 的模块就会被改写成 std.result.Result（身份被猜测覆盖）。
-/// 平路径才查表；查不到保持平路径（D64：module="" 即内建/参数/合成名）。
+/// 平路径才查表；查不到保持平路径（类型身份：module="" 即内建/参数/合成名）。
 ///
 /// 与 [`substitute_ctor_heads`] 的分工：那是泛型应用头部的**改名**；本函数
 /// 不改名，只把平路径升格为身份（同名不同模块因此可分）。与

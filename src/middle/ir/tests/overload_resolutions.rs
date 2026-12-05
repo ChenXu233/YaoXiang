@@ -1,7 +1,7 @@
 //! overload_resolutions「产出 ⊆ 消费」判据（键 = 调用点 PlanId）
 //!
 //! 规范来源:
-//! - docs/src/rfc/accepted/039-compiler-architecture.md D20（`ReleasePlan` /
+//! - PlanId 键控（`ReleasePlan` /
 //!   `overload_resolutions` 的 Span 键控 → `PlanId`，消除跨层 span 契约）
 //! - docs/src/dev/architecture/07-equivalence-oracle.md §修复正确性漏洞的专门判据
 //!   （同款判据形态：产出键集 ⊆ 消费键集，**无白名单，差集必须为空**）

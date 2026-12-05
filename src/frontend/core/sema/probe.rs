@@ -297,7 +297,7 @@ pub struct TypeLevelNamespace {
 /// `TypeLevelNamespace` 本身就是**一个探针**：它在
 /// [`SemanticProbe`] 的问答之上叠加「本单元声明面的谓词名」——`Eq(n, N)` 这类
 /// 用户声明的谓词，静态探针答不出（不是内置名），于是谓词应用实参位被误计成
-/// 类型引用（RFC-027a 的反向错误：真值参数被当编译期值参数）。D62 起「名是不是
+/// 类型引用（RFC-027a 的反向错误：真值参数被当编译期值参数）。量词读数起「名是不是
 /// 谓词」的判定统一走这里：判据源就是 namespace 的声明面扫描，不另建名字表。
 impl TypeEnvProbe for TypeLevelNamespace {
     fn is_constraint(

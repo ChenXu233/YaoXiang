@@ -327,7 +327,7 @@ impl Default for CodegenContext {
     }
 }
 
-// 字节码容器 / 序列化类型自 D1 6.7.1b 起归 `middle/bytecode/file.rs`：
+// 字节码容器 / 序列化类型自目录分层 6.7.1b 起归 `middle/bytecode/file.rs`：
 // 这里不再 `pub use` 再导出——路径应指向归属域，不再由 codegen 代言。
 
 /// 常量定义

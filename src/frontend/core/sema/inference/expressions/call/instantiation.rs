@@ -951,7 +951,7 @@ impl<'a> ExpressionInferrer<'a> {
                 Err(ProofFailure::Unproven { .. }) => {
                     open.insert(param_name.clone(), term.clone());
                 }
-                // 闭项求值失败（如 `1 / 0`）：拒绝（D59 C 类，旧行为静默接受）
+                // 闭项求值失败（如 `1 / 0`）：拒绝（语义修正分流 C 类，旧行为静默接受）
                 Err(ProofFailure::Disproved(_)) => {
                     return reject(param_name, arg_expr.span());
                 }

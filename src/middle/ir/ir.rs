@@ -5,7 +5,7 @@
 // 在 IR 里彻底消失（6.2 的四处载体、6.6.11 的两个零生产者指令变体之后的历史见
 // 提交信息）。
 //
-// 本文件唯一的 AST 侧 import 是 [`Quantity`]（RFC-039 D62 / issue #533）：量词是**绑定
+// 本文件唯一的 AST 侧 import 是 [`Quantity`]（量词读数 / issue #533）：量词是**绑定
 // 事实**的值域（`Option<Quantity>` 与 `ast::Param::quantity` 是同一个事实），不是语法
 // 载体——IR 不为它再开一张 `FunctionIR` 旁表，只在 `LocalSlot` 上做投影。
 use std::collections::HashMap;
@@ -1223,11 +1223,11 @@ pub struct TypeDeclBody {
     pub fields: Vec<TypeDeclField>,
     /// 该类型在字节码类型表（`BytecodeModule::type_table`）里的项
     pub self_type: MonoType,
-    /// 声明类型的**身份**（module + 定义名；RFC-039 D64）。
+    /// 声明类型的**身份**（module + 定义名；类型身份）。
     ///
     /// 由 lower 按定义所在单元的模块键给出（单文件 = 平路径），是构造器
     /// 合成面唯一可用的身份来源——codegen 不能把 IR 函数名（可能已限定）
-    /// 按点切分反解（D64 禁止按点处理身份串）。
+    /// 按点切分反解（类型身份禁止按点处理身份串）。
     pub identity: crate::frontend::core::types::identity::Nominal,
 }
 
@@ -1282,7 +1282,7 @@ pub struct LocalSlot {
     pub ty: MonoType,
     /// 作用域深度（0 = 函数参数层），供嵌套作用域重名消歧
     pub scope_depth: usize,
-    /// 该槽绑定的**量词事实**（RFC-039 D62 / issue #533）。
+    /// 该槽绑定的**量词事实**（量词读数 / issue #533）。
     ///
     /// 具名绑定取声明侧同一份事实（`ast::Param::quantity` 的投影）；临时槽与
     /// 无名来源为 `None`（= 未解析，不是「默认 q=1」）。擦除前识别 q=0 引用靠它，

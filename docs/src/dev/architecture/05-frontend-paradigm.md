@@ -376,7 +376,7 @@ mod fstring_tests;
 
 **两套 `BinOp` 表示**：`ast::BinOp` 与 `types::const_data::BinOp` 的对应由表内 `op` 字段派生，唯一生产映射点是 `types/eval/const_eval.rs::convert_ast_binop`；测试侧 `pratt/tests/operator_sources.rs` 用互校表逐算子核对并穷举变体，防止两套表示漂移。
 
-**等价性判据**：C5 全量——语料差分与 IR 快照同批再生，诊断 code + span 逐条相同。既有优先级缺陷（`as` 与 `*` 的层级、`as` 目标类型吞后继表达式、`==` / `!=` 与比较的层级）按 D59 A/B/C 顺路修：红证在父 revision 重现，绿态断言永久落在 `parser/tests/associativity.rs`。
+**等价性判据**：C5 全量——语料差分与 IR 快照同批再生，诊断 code + span 逐条相同。既有优先级缺陷（`as` 与 `*` 的层级、`as` 目标类型吞后继表达式、`==` / `!=` 与比较的层级）按语义修正分流 A/B/C 顺路修：红证在父 revision 重现，绿态断言永久落在 `parser/tests/associativity.rs`。
 
 **边界**：不引入语法生成器；词法保持手写。错误恢复（`synchronize()` / `Expr::Error` / `StmtKind::Error`）不在本项改动面内。
 
@@ -568,7 +568,7 @@ C5 等价面「合法程序的 AST 形状不变」：
 
 **契约三：诊断的 code、span 与顺序。** 07-equivalence-oracle.md 第三层的比对规则是"诊断列表按 `(code, span.file, span.line)` 排序，**消息文本不参与比对**"。这给本文一定余量（措辞可变），但 **code 与 span 不可变**。
 
-**f-string 特别说明**：插值改造会把 span 从"相对插值文本"改为"源文件绝对偏移"。为满足契约三，**span 必须在词法期就按绝对偏移记录**（决议 D25）——插值内诊断的 `span.file/line` 不得因本次改造改变。
+**f-string 特别说明**：插值改造会把 span 从"相对插值文本"改为"源文件绝对偏移"。为满足契约三，**span 必须在词法期就按绝对偏移记录**（决议 f-string span）——插值内诊断的 `span.file/line` 不得因本次改造改变。
 
 > **处置**：阶段 2 前先建立"f-string 插值内诊断 span"的基线快照，改造后逐条比对。`span.file/line` 不一致即视为实现缺陷并修复，不存在"接受 span 变化"的选项。（若实测证明原实现的插值 span 本就是错的，基线建立阶段就会暴露——那是既有的独立缺陷，单独修复，不并入本阶段，也不构成放宽判据的理由。）
 
@@ -621,7 +621,6 @@ C5 等价面「合法程序的 AST 形状不变」：
 
 ### 未决问题
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 核实记录
 

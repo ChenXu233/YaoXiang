@@ -47,7 +47,7 @@ pub fn embedded_std_module_info(
     // 注册表构建期内 TypeChecker::new 的 with_std() 处于重入保护下、看不到
     // 正在构建的嵌入模块——不注入这份基线时，签名里对其他 std 声明类型
     // （std.json 里的 `Result(...)`）的引用会解析成平路径，与导入方的身份
-    // 不一致（D64）。
+    // 不一致。
     baseline: &crate::frontend::module::registry::ModuleRegistry,
 ) -> Option<crate::frontend::module::ModuleInfo> {
     use crate::frontend::core::parser;

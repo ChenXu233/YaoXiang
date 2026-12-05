@@ -1,6 +1,6 @@
-//! std 声明类型的模块身份（RFC-039 D64 / 02-stage-contract §2.5 执行口径）
+//! std 声明类型的模块身份（类型身份 / 02-stage-contract §2.5 执行口径）
 //!
-//! 判据（D64：「凡有模块且经 TypeDefinition 声明的类型一律携带模块」）：
+//! 判据（类型身份：「凡有模块且经 TypeDefinition 声明的类型一律携带模块」）：
 //! - 已声明的 std 类型（`Result` / `Option` / `Iter` / `Json` / `Spanned` /
 //!   `StrSpanned`）在注册面与 `TypeCheckResult.type_identity_index` 里都以
 //!   **模块化 `Nominal`** 出现——模块键 = 提供它的 std 单元键（`std.result` /
@@ -12,18 +12,18 @@
 //!   **不构成类型身份**，保持平路径（`Nominal` 的 module 为空），因此不在身份表里。
 //!
 //! 判据门（coding-rules 第七部分）：
-//! - **条款**：RFC-039 决议登记 D64；02-stage-contract §2.5 执行口径「身份不得
+//! - **条款**：类型身份；02-stage-contract §2.5 执行口径「身份不得
 //!   从名字串反解」。
 //! - **证明**：① 性质——「声明的类型身份 = 提供模块 + 定义名」；② 为什么必须成立：
 //!   身份是 `Nominal` 的 `Eq`/`Hash` 唯一依据，模块键一旦丢失（退回裸名），同名
-//!   不同类型在同一编译集里就相等（D64 明确禁止的静默混同）；③ 为什么这是最便宜
+//!   不同类型在同一编译集里就相等（类型身份明确禁止的静默混同）；③ 为什么这是最便宜
 //!   的观察点：`type_identity_index` 是身份从 sema 到 lower 的**唯一运输面**，
 //!   在这里断言一次即覆盖「声明期注入 → 注册表登记 → 导入面登记 → 索引派生」
 //!   整条链；换一个正确的替代实现（换运输机制、换表形状，只要迁移后的类型仍按
 //!   「模块 + 定义名」区分）它不会红——它钉的是性质，不是实现形状。
 //!
 //! 红态（`scripts/dev/scratch.py trial`，变异补丁机械还原；命令与原文见提交信息）：
-//! 把定义侧身份注入改成 `let own_module = String::new();`（等于关掉 D64 注入）
+//! 把定义侧身份注入改成 `let own_module = String::new();`（等于关掉类型身份注入）
 //! ⇒ 第 1/2/3 条红、第 4 条仍绿——第 4 条钉的是导入面的「已声明 ⇒ 身份」判据
 //! （`TypeOrigin::declared`），不由该开关决定：两条判据各管一段，互不代偿。
 //! 判据的敏感面：`src/std/yx_sources.rs` 的 `unit_key` + `qualify_methods` 是模块
@@ -171,7 +171,7 @@ fn test_std_declared_types_registered_with_module_identity() {
                 .iter()
                 .find(|(origin_name, origin_unit)| origin_name == name && origin_unit == unit)
                 .unwrap_or_else(|| {
-                    panic!("std 声明类型 {name} 必须登记在 {unit} 名下（D64 模块身份），实际注册基线：{origins:?}")
+                    panic!("std 声明类型 {name} 必须登记在 {unit} 名下（类型身份模块身份），实际注册基线：{origins:?}")
                 });
             assert_eq!(
                 origin.1, *unit,
@@ -222,7 +222,7 @@ fn test_std_declared_types_enter_identity_index_with_module_key() {
 
 /// 用户自定义同名类型与 std 同名类型**身份不相等**（`Nominal` 的 `Eq` 走 module + 裸名）。
 ///
-/// 判别力：`Nominal::eq` 退回只比裸名（D64 之前的字符串键空间形态）⇒ `assert_ne!` 红；
+/// 判别力：`Nominal::eq` 退回只比裸名（类型身份之前的字符串键空间形态）⇒ `assert_ne!` 红；
 /// 任一侧的定义侧身份注入回退（变平路径）⇒ 两侧相等，同样红。两条路径都用生产登记
 /// 入口取身份：用户侧 `orchestrator::extract_module_info`（Registry 面），std 侧
 /// `ModuleRegistry::with_std()`（嵌入注册面）。
@@ -274,11 +274,11 @@ fn test_user_same_named_type_identity_differs_from_std_declared() {
     );
 }
 
-/// 幻名 `File` / `Error` 不构成身份（D64：未声明 ⇒ 平路径，不进身份表）。
+/// 幻名 `File` / `Error` 不构成身份（类型身份：未声明 ⇒ 平路径，不进身份表）。
 ///
 /// `File` 只出现在 native 签名串里（`"(path: &String, mode: &String) -> File"`），
 /// `Error` 是 `std.result` 的类型族导出（`ExportKind::Type` + `mono_type: None`）：
-/// 两者都没有 `TypeDefinition`，按 D64 不构成身份，注解里的它们保持平路径。
+/// 两者都没有 `TypeDefinition`，按类型身份不构成身份，注解里的它们保持平路径。
 ///
 /// 判别力：若把「std 导出的 Type 名」一律升格为身份（忽略「是否声明」这一判据），
 /// `Error` 会带着 `std.result` 模块键进身份表 ⇒ 本条红；正对照 `Json` 同时必须有
@@ -303,7 +303,7 @@ fn test_phantom_names_file_error_carry_no_type_identity() {
         .collect();
     assert!(
         phantom_keys.is_empty(),
-        "幻名 File / Error 不得进身份表（D64：未声明的名字不构成类型身份），实际键值：{phantom_keys:?}"
+        "幻名 File / Error 不得进身份表（类型身份：未声明的名字不构成类型身份），实际键值：{phantom_keys:?}"
     );
 
     // Assert ②：注册基线同样不含它们（不是身份 ⇒ 不是 std 类型基线）
@@ -321,7 +321,7 @@ fn test_phantom_names_file_error_carry_no_type_identity() {
     assert_eq!(
         face.type_identity(WrittenTypeName::from_ast("Error")),
         None,
-        "幻名 Error 显式导入也不构成身份（D64；import_face 的 declared 判据）"
+        "幻名 Error 显式导入也不构成身份（类型身份；import_face 的 declared 判据）"
     );
     assert_eq!(
         face.type_identity(WrittenTypeName::from_ast("File")),

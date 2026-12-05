@@ -183,7 +183,7 @@ Bit operations are used, so there is no division overhead.
 #### 2.4 Compilation Queue
 
 ```
-解释器线程                         后台 JIT 线程
+解释器线程后台 JIT 线程
     │                                  │
     ├─ 热度达到 Hot                     │
     ├─ 推送编译请求 ─────────────────→  │

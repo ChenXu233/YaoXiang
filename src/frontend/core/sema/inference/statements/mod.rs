@@ -97,7 +97,7 @@ macro_rules! flow_back_expr_delegation {
         $self
             .match_scrutinee_types
             .extend($inferrer.match_scrutinee_types);
-        // 调用点结果类型表随委托回流（D20 同一身份键）
+        // 调用点结果类型表随委托回流（PlanId 键控同一身份键）
         $self.expr_result_types.extend($inferrer.expr_result_types);
     }};
 }
@@ -226,7 +226,7 @@ pub struct StatementChecker {
         crate::frontend::core::types::identity::DefPath,
         crate::frontend::core::sema::environment::MethodOverloadCandidates,
     >,
-    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；RFC-039 D20）
+    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；PlanId 键控）
     pub overload_resolutions: Vec<(
         crate::util::plan_id::PlanId,
         crate::frontend::core::sema::types::MethodResolution,
@@ -241,7 +241,7 @@ pub struct StatementChecker {
         Vec<crate::frontend::core::sema::operator_interfaces::OperatorDispatch>,
     /// #389：match scrutinee 推断类型（match 节点 span 键控，ir_gen 回查）
     pub match_scrutinee_types: HashMap<crate::util::span::Span, MonoType>,
-    /// 调用点结果类型（**调用点 `PlanId` 键控**，RFC-039 D20）：ExpressionInferrer
+    /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控）：ExpressionInferrer
     /// 在 `infer_call_expr` 返回处落表，随委托回流此处，由 checker 交给 IR 生成。
     pub expr_result_types: HashMap<crate::util::plan_id::PlanId, MonoType>,
     /// 流敏感假设集 Γ（可选 — None 在测试或未启用证明管道时使用）
@@ -310,7 +310,7 @@ pub struct StatementChecker {
     /// （E5001）且缺的是依赖包时，help 追加「运行 `yaoxiang install`」。
     /// 由 orchestrator 注入（单文件模式为 None，不加提示）。
     vendor_root: Option<std::path::PathBuf>,
-    /// 语义导入事件（#433/D55）：process_use_stmt 登记的 use 语句，
+    /// 语义导入事件（#433/LSP 语义索引）：process_use_stmt 登记的 use 语句，
     /// 由 TypeChecker 排空进 SemanticDB 的 imports 表。
     /// 定义/引用事件走 ScopeManager 漏斗（scope.rs），不经此缓冲。
     semantic_imports: Vec<SemanticImportEvent>,
@@ -346,7 +346,7 @@ pub(in crate::frontend::core::sema) fn use_item_locals(
         .collect()
 }
 
-/// 语义导入事件：一条 use 语句（#433/D55）。
+/// 语义导入事件：一条 use 语句（#433/LSP 语义索引）。
 #[derive(Debug, Clone)]
 pub struct SemanticImportEvent {
     /// 例如 `"std.io"`
@@ -762,7 +762,7 @@ impl StatementChecker {
     pub fn solver(&mut self) -> &mut TypeConstraintSolver {
         &mut self.solver
     }
-    /// 取走累积的语义导入事件（#433/D55）：check 收尾时由 TypeChecker 调用一次。
+    /// 取走累积的语义导入事件（#433/LSP 语义索引）：check 收尾时由 TypeChecker 调用一次。
     /// 定义/引用事件走 ScopeManager 漏斗（`take_binding_events`/`take_reference_events`）。
     pub fn take_import_events(&mut self) -> Vec<SemanticImportEvent> {
         std::mem::take(&mut self.semantic_imports)
@@ -775,11 +775,11 @@ impl StatementChecker {
     ) -> HashMap<crate::util::span::Span, (String, crate::util::span::Span)> {
         std::mem::take(&mut self.import_def_locations)
     }
-    /// 取走作用域累积的定义事件（#433/D55）：转发 ScopeManager 采集漏斗
+    /// 取走作用域累积的定义事件（#433/LSP 语义索引）：转发 ScopeManager 采集漏斗
     pub fn take_binding_events(&mut self) -> Vec<super::scope::BindingEvent> {
         self.scope.take_binding_events()
     }
-    /// 取走作用域累积的引用事件（#433/D55）：转发 ScopeManager 采集漏斗
+    /// 取走作用域累积的引用事件（#433/LSP 语义索引）：转发 ScopeManager 采集漏斗
     pub fn take_reference_events(&mut self) -> Vec<super::scope::SemanticRefEvent> {
         self.scope.take_reference_events()
     }

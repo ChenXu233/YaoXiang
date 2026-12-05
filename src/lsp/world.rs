@@ -66,7 +66,7 @@ impl World {
         (&self.semantic_db, &mut self.semantic_tokens_cache)
     }
 
-    /// 从 TypeCheckResult 的 SemanticDB 按文件 upsert 语义信息（#433/D55）
+    /// 从 TypeCheckResult 的 SemanticDB 按文件 upsert 语义信息（#433/LSP 语义索引）
     ///
     /// 只替换 `other` 覆盖到的文件，std/内置类型等会话级数据原样保留——
     /// 此前是整体替换，多文件同开互相踩踏、std 符号在首次 didOpen 即蒸发。

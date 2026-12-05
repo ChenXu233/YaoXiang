@@ -32,7 +32,7 @@ impl<'a> ExpressionInferrer<'a> {
 
             // 变量
             crate::ast::Expr::Var(name, span) => {
-                // 语义引用登记（#433/D55）：get_var_info 一次拿全类型与定义位置，
+                // 语义引用登记（#433/LSP 语义索引）：get_var_info 一次拿全类型与定义位置，
                 // resolves_to 与定义侧 BindingEvent 同源（同走 VarInfo.definition_span）
                 let resolved = self
                     .scope
@@ -617,7 +617,7 @@ impl<'a> ExpressionInferrer<'a> {
                 plan_id,
             } => {
                 let ty = self.infer_call_expr(func, args, named_args, *span, *plan_id)?;
-                // 调用点结果类型落表（RFC-039 D20：与 `overload_resolutions` 同一身份）。
+                // 调用点结果类型落表（PlanId 键控：与 `overload_resolutions` 同一身份）。
                 // 限定名 / native / 方法 / 泛型调用的**最终**类型只有 sema 有：IR 侧按
                 // 被调名反查原生签名取不到，值表遂落显式未知。
                 //

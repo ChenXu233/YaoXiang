@@ -804,7 +804,7 @@ fn test_decode_places_fields_in_correct_positions() {
 /// `RC_NEW`(0x89) 即因此让弱引用功能静默失效（见 #D2）。兜底改为 panic 后，
 /// 遗漏会表现为运行到该指令才崩，本测试把它提前到测试期。
 ///
-/// 无例外：RFC-039 D32 回收 `SWITCH`（0x06）后，词表里每个 opcode 都有解码分支。
+/// 无例外：opcode 死路径回收 `SWITCH`（0x06）后，词表里每个 opcode 都有解码分支。
 /// 历史上 `SWITCH` 既是唯一「有定义、无解码」的 opcode，也是唯一需要白名单的项——
 /// 白名单随它的回收一并删除，判据恢复为完整子集关系。
 #[test]
@@ -815,7 +815,7 @@ fn test_all_opcodes_have_decode_branch() {
     let defined = defined_opcode_names(opcode_src);
     let decoded = decoder_match_arm_opcodes(decoder_src);
 
-    // Act: 断言前者是后者的子集（无白名单：D32 回收 SWITCH 后不再有例外）。
+    // Act: 断言前者是后者的子集（无白名单：opcode 死路径回收 SWITCH 后不再有例外）。
     let missing: Vec<&String> = defined.iter().filter(|op| !decoded.contains(*op)).collect();
 
     // Assert
@@ -1255,7 +1255,7 @@ fn test_opcodes_without_encoder_are_documented() {
     );
 }
 
-// -- 一元指令分码（RFC-039 D33 / issue #562）--
+// -- 一元指令分码（Not 编码 / issue #562）--
 
 /// `I64_NOT` 解码还原 `UnaryOp::Not`，dst/src 字段位置保真。
 ///
@@ -1295,7 +1295,7 @@ fn test_decode_i64_neg_restores_unary_op_neg() {
     }
 }
 
-/// `opcode()` 必须区分 `UnaryOp` 的 `op` 字段（RFC-039 D33 的直接验收）：
+/// `opcode()` 必须区分 `UnaryOp` 的 `op` 字段（Not 编码的直接验收）：
 /// Neg → `I64_NEG`，Not → `I64_NOT`，不得共用同码。
 #[test]
 fn test_opcode_method_distinguishes_unary_op_field() {

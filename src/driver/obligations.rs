@@ -1,6 +1,6 @@
 //! 义务账本：跨阶段契约字段（义务）的产出 / 交付 / 结算
 //! —— 02-stage-contract §2「义务账本：`Obligations` + `assert_drained()`」
-//! / RFC-039 D5（两步走：4.3.1 观测期 W 级 → 4.3.2 同码升 E，已完成）。
+//! / 义务结算（两步走：4.3.1 观测期 W 级 → 4.3.2 同码升 E，已完成）。
 //!
 //! # 为什么需要它
 //!
@@ -19,14 +19,14 @@
 //! | 消费者阶段不在本 ProgramKind 阶段表 | `ProgramKind::stages()`（S1，2026-10-13 用户裁决） | 通过（不判欠：Lsp 无 IrGeneration/Monomorphization，Embedded 无 Monomorphization） |
 //! | 消费者阶段被跳过 | `SkipReason::UpstreamFailed` / `ConfigDisabled` | 通过（跳过不是丢弃） |
 //! | 有交付标记 | 交付点调用 `deliver` | 通过（已交付） |
-//! | 有交付标记，但消费台账仍有未消费键 | `ReleasePlan::unconsumed()` 非空（4.5.1；消费者已产出产物） | **产 W1090**（交付 ≠ 消费，D20/D41） |
-//! | 其余（非空 + 消费者阶段已运行 + 无标记） | — | **产 W1090**（4.3.1 W 级 → 4.3.2 **error 级**，D5 终态） |
+//! | 有交付标记，但消费台账仍有未消费键 | `ReleasePlan::unconsumed()` 非空（4.5.1；消费者已产出产物） | **产 W1090**（交付 ≠ 消费，PlanId 键控/消费判据） |
+//! | 其余（非空 + 消费者阶段已运行 + 无标记） | — | **产 W1090**（4.3.1 W 级 → 4.3.2 **error 级**，义务结算的终态） |
 //!
 //! # 红名单（当前为空）与非义务字段登记
 //!
 //! 红名单条目（[`Obligation::red_list`]）是已核实的「跨阶段消费者为零」字段：
 //! 它们没有可交付点，**不进用户可见诊断流**（裁定丙），其「不静默」由三处承担：
-//! 1. **审计面**：`DriverOutcome.obligations.findings` 每次运行带出（含 与证据）；
+//! 1. **审计面**：`DriverOutcome.obligations.findings` 每次运行带出（含与证据）；
 //! 2. **静态门禁**：`scripts/ci/check-obligations.py`逐条对账 + **陈旧检测**
 //!    （红名单字段长出消费者即红）+ `--selftest` 反例/正例夹具（含 stale-red-list 形态）；
 //! 3. **文档注记**：02-stage-contract §2 实施修订注记逐条登记。
@@ -59,7 +59,7 @@
 //! 在消费端真被读到」做成硬判据，并对红名单做**陈旧检测**（红名单字段若长出
 //! 消费者，门禁必须红）。
 //!
-//! # 消费台账（4.5.1，D20/D41）——把「交付」推进到「消费」
+//! # 消费台账（4.5.1，PlanId 键控/消费判据）——把「交付」推进到「消费」
 //!
 //! `release_plan` 这条义务曾经最隐蔽：它以 Span 为键，ownership 按「最后使用
 //! 表达式的 span」记键、`lower/stmt.rs` 的 `emit_release_drops` 按「语句 span」查表，两个跨层各自持有的位置量
@@ -75,18 +75,18 @@
 //! 「IR 产物还在不在」：Check 形态的 Linking/Monomorphization 会把
 //! `UnitState.ir` 取走，按产物判会让真实的未消费静默通过。
 //!
-//! **4.5.2（D20）把同一条机制复用到第二条义务**：`overload_resolutions` 的键从
+//! **4.5.2把同一条机制复用到第二条义务**：`overload_resolutions` 的键从
 //! 调用表达式的 span 换成调用点 `PlanId`（解析期分配、随 `Expr::Call` 节点走），
 //! IR 生成按同一身份经 `OverloadResolutions::get` 取名（命中即记账）。台账类型
 //! 是同一份（`src/util/consumption.rs` 的 `ConsumptionLedger`），三态映射也只有
 //! 一处（`consumption_state`）——不设第二套。
 //!
-//! # 级别（D5 两步走 → 终态）
+//! # 级别（两步走 → 终态）
 //!
-//! **4.3.1（观测期）**：只产 W 级（2026-10-13 用户裁决，D5 的观测期）。
+//! **4.3.1（观测期）**：只产 W 级（2026-10-13 用户裁决，义务结算的观测期）。
 //! **4.3.2（终态，2026-10-13 用户裁决甲）**：**同码升 E**——码号仍是 `W1090`，
 //! 发射级别由显式 `.severity(Severity::Error)` 抬到 error（不新增 E 码：同一事实
-//! 两个码即平行表示）。触发即进错误通道、改退出码（D59 的 D 类破坏项，如实登记）；
+//! 两个码即平行表示）。触发即进错误通道、改退出码（语义修正分流的 D 类破坏项，如实登记）；
 //! 健康态零发射，故对既有语料与用户程序零影响。
 //! `span_exempt` 的理由见 `src/util/diagnostic/codes/w1xxx.rs` 的 W1090 条目。
 
@@ -222,7 +222,7 @@ pub const NON_OBLIGATION_FIELDS: &[NonObligationField] = &[
 /// 一条义务的静态清单（字段名 / 消费者阶段 / 红名单）。
 ///
 /// **单一事实来源**：`scripts/ci/check-obligations.py` 逐条解析本表，与
-/// ①`TypeCheckResult` 的字段定义、②02-stage-contract §义务字段表 对账——
+/// ①`TypeCheckResult` 的字段定义、②02-stage-contract §义务字段表对账——
 /// 三者必须逐字一致，任一漂移门禁即红。
 struct ObligationSpec {
     obligation: Obligation,
@@ -354,7 +354,7 @@ pub const IR_GENERATION_DELIVERED: &[Obligation] = &[
     Obligation::CallResultTypes,
 ];
 
-/// 义务**消费侧**的结算输入（RFC-039 D20）。
+/// 义务**消费侧**的结算输入（PlanId 键控）。
 ///
 /// 交付标记只说「交出去了」，消费台账说「下游真的取了」——4.3 的「两半互补」
 /// （运行期标记 + 静态门禁）在这里补上运行期的第三段事实：
@@ -450,7 +450,7 @@ impl Obligation {
         }
     }
 
-    /// 该义务在本单元的**消费侧**结算输入（RFC-039 D20）。
+    /// 该义务在本单元的**消费侧**结算输入（PlanId 键控）。
     ///
     /// 消费台账（[`ConsumptionState`]）：交付标记只说「交给下游了」，台账说
     /// 「下游真的取了」。两条义务带运行期消费台账——`ReleasePlan`（IR 生成按
@@ -573,7 +573,7 @@ impl ObligationFinding {
     /// **显式 `.severity(Severity::Error)`** 决定（`codes/builder.rs:186-203`：
     /// 显式 severity 优先于「码以 `W` 开头 → Warning」的默认；注册表的
     /// `ErrorCategory` 不参与严重级）。后果如实登记：**一旦发射即改退出码**
-    /// （D59 的 D 类破坏项）；当前健康态零发射，故对既有语料与用户程序零影响。
+    /// （语义修正分流的 D 类破坏项）；当前健康态零发射，故对既有语料与用户程序零影响。
     pub fn to_diagnostic(&self) -> Diagnostic {
         ErrorCodeDefinition::obligation_not_drained(
             self.obligation.field_name(),
@@ -591,7 +591,7 @@ pub enum UndrainedCause {
     /// 消费者阶段已运行，但交付点没有标记（下游没拿到义务）。
     NotDelivered,
     /// 义务已交付、消费者阶段也产出了产物，但**消费台账**显示产出键没被消费完
-    /// （RFC-039 D20 / 交付 ≠ 消费）。
+    /// （PlanId 键控 / 交付 ≠ 消费）。
     NotConsumed {
         /// 未被消费的产出键数
         unconsumed: usize,
@@ -623,7 +623,7 @@ impl UndrainedCause {
             }
             UndrainedCause::NotConsumed { unconsumed } => format!(
                 "交付后仍有 {unconsumed} 个产出键未被消费（IR 生成未在消费点取到该条目：\
-                 释放计划按语句身份、重载决议按调用点身份；D41/D20：产出 ⊆ 消费，差集必须为空）"
+                 释放计划按语句身份、重载决议按调用点身份；消费判据/PlanId 键控：产出 ⊆ 消费，差集必须为空）"
             ),
             UndrainedCause::RedList { task, evidence } => {
                 format!("红名单（清账任务 {task}）：跨阶段消费者为零；证据：{evidence}")
@@ -652,7 +652,7 @@ pub struct ObligationSettlement {
     /// 已交付（交付标记存在）
     pub delivered: usize,
     /// 本次运行里**真的被排空**的义务种类（非空 + 有交付标记；按枚举序去重）
-    /// ——D5 观测期与 4.3.2 逐字段复核的数据出口：没有它，「某义务到底有没有
+    /// ——义务结算观测期与 4.3.2 逐字段复核的数据出口：没有它，「某义务到底有没有
     /// 被消费过」只能靠读代码推断
     pub drained_kinds: Vec<Obligation>,
     /// 实际外发成 W1090 的条数——`findings` 减去红名单与非消费方单元条目
@@ -830,7 +830,7 @@ impl State {
                 continue;
             }
             if diagnostic.severity == Severity::Error {
-                // E 级（4.3.2，D5 终态）：进**错误通道**，触发即改退出码——
+                // E 级（4.3.2，义务结算终态）：进**错误通道**，触发即改退出码——
                 // 单文件形态走 PipelineError::TypeCheck（result 失败面），
                 // 多文件/嵌入形态另记 OrchestratorError 故障（compile_project
                 // 的 failure 契约；否则 result.errors 无人消费）。

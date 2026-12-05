@@ -17,7 +17,7 @@ pub const RETURN_VALUE: u8 = 0x02;
 pub const JMP: u8 = 0x03;
 pub const JMP_IF: u8 = 0x04;
 pub const JMP_IF_NOT: u8 = 0x05;
-// 0x06 与 0x09 已回收（RFC-039 D17 随 .42 升版 v5 一并处理；D32/D34 指定对象）：
+// 0x06 与 0x09 已回收（.42 升版随 .42 升版 v5 一并处理；opcode 死路径/TailCall 删指定对象）：
 //   0x06 = `SWITCH`    —— 无生产者（translator 不产出、无 IR 构造点、无解码分支）
 //   0x09 = `TAIL_CALL` —— IR `Instruction::TailCall` 全仓无构造点，编码分支同步删
 // 「回收」的含义：这两个值不再属于词表，后续新指令可优先复用；旧 .42 里的这两个
@@ -53,7 +53,7 @@ pub const I64_SHL: u8 = 0x28;
 pub const I64_SAR: u8 = 0x29;
 pub const I64_SHR: u8 = 0x2A;
 pub const I64_NEG: u8 = 0x2B;
-/// 一元逻辑非（`!`，RFC-039 D33 / issue #562）：与 `I64_NEG`（取负 `-`）分码，
+/// 一元逻辑非（`!`，Not 编码 / issue #562）：与 `I64_NEG`（取负 `-`）分码，
 /// 编码/解码往返不再把 Not 改写为 Neg
 pub const I64_NOT: u8 = 0x2C;
 

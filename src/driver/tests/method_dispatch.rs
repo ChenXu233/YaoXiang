@@ -1,4 +1,4 @@
-//! 跨单元同名类型的方法派发归因（issue #465，D59 C 类）。
+//! 跨单元同名类型的方法派发归因（issue #465，语义修正分流 C 类）。
 //!
 //! 判据：两个编译单元各自定义**同名类型** `Temp` 与同名方法 `Temp.tag`，入口用
 //! 内联别名（`use b.{Temp as TempB}`）或模块限定构造（`b.Temp(..)`）引入另一个。
@@ -153,17 +153,17 @@ fn test_cross_unit_distinct_type_names_keep_their_own_dispatch() {
 /// typecheck 过来的**短类型名**（不经接收者身份，由
 /// `OperatorDispatch::dispatch_name` 一次定死）。
 ///
-/// D64 起（类型表示层身份）：`a.Temp` 与 `b.Temp` 是**不同名义类型**，`==` 只在
+/// 类型身份起（类型表示层身份）：`a.Temp` 与 `b.Temp` 是**不同名义类型**，`==` 只在
 /// 同型两侧成立。故本夹具的两条比较各自与自身比较（`u == u` / `t == t`），
 /// 仍钉「别名引入实例的算子派发归定义单元」这条语义；跨型比较（`u == t`）的
-/// 旧行为是裸名混同下的静默错派，D64 后按 D59 **B 类收紧**改为类型错误——
-/// 这是判据收紧，不是放宽：旧断言依赖的「同名即同型」前提已被 D64 移除。
+/// 旧行为是裸名混同下的静默错派，类型身份后按语义修正分流 **B 类收紧**改为类型错误——
+/// 这是判据收紧，不是放宽：旧断言依赖的「同名即同型」前提已被类型身份移除。
 #[test]
 fn test_cross_unit_same_named_type_operator_arms_dispatch_use_defining_unit() {
     // Arrange：两单元同名类型各带 Index / Equal 实现，实现可区分（a = v+1/true、b = v*10/false）
     let index_a: &str = "Temp: Type = { v: Float, Index(Temp, Int, Float), Equal(Temp, Temp) }\n\nTemp.index: (self: &Temp, key: &Int) -> Float = (self, key) => {\n    self.v + 1.0\n}\n\nTemp.equal: (self: &Temp, other: &Temp) -> Bool = (self, other) => {\n    true\n}\n";
     let index_b: &str = "Temp: Type = { v: Float, Index(Temp, Int, Float), Equal(Temp, Temp) }\n\nTemp.index: (self: &Temp, key: &Int) -> Float = (self, key) => {\n    self.v * 10.0\n}\n\nTemp.equal: (self: &Temp, other: &Temp) -> Bool = (self, other) => {\n    false\n}\n";
-    // D64：a.Temp 与 b.Temp 是**不同名义类型**——`==` 只在同型两侧之间成立，
+    // 类型身份：a.Temp 与 b.Temp 是**不同名义类型**——`==` 只在同型两侧之间成立，
     // 故两侧各与自身比较（跨型比较是类型错误；旧夹具靠裸名混同取 b 的 equal，
     // 那正是 L3 要消除的串味）。
     let entry_src: &str = "use a.{Temp}\nuse b.{Temp as TempB}\n\nt = Temp(1.0)\nu = TempB(2.0)\nxi = u[0]\nne = u == u\nre = t == t\n";

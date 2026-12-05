@@ -3,14 +3,14 @@ title: 'RFC-018：LLVM AOT 编译器设计'
 status: '草案'
 author: '晨煦'
 created: '2026-02-15'
-updated: '2026-11-29（按 RFC-039 D46 移回草案：0 行实现，不满足「已接受 = 进入实现阶段」；同步 Issue #14、#134）'
+updated: '2026-11-29（按 RFC-018 状态移回草案：0 行实现，不满足「已接受 = 进入实现阶段」；同步 Issue #14、#134）'
 issue: '#14'
 tracking_issue: 'https://github.com/ChenXu233/YaoXiang/issues/134'
 ---
 
 # RFC-018：LLVM AOT 编译器设计
 
-> **⚠️ 实现现状（2026-10-02 核查）**：本 RFC 已按 [RFC-039 D46](../accepted/039-compiler-architecture.md) 移回「草案」，**实现尚未启动**——
+> **⚠️ 实现现状（2026-10-02 核查）**：本 RFC 已按 [RFC-018 状态](../accepted/039-compiler-architecture.md) 移回「草案」，**实现尚未启动**——
 > 仓库 `Cargo.toml` 中无 `inkwell` / `llvm` / `cranelift` 依赖，`src/backends/` 仅有
 > `common` / `interpreter` / `runtime`，正文「实现策略」条目均未勾选。排期待定。
 >

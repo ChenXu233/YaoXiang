@@ -660,7 +660,7 @@ fn test_type_fn_params_carry_name_and_type_on_same_node() {
     );
 }
 
-// RFC-039 D53 / 参数位形态归一
+// 裸类型项 / 参数位形态归一
 // `Param ::= Identifier ':' TypeExpr | TypeExpr`（SPEC type-system §3.5）——
 // 裸标识符按**类型**解析为**未命名带型参数**，不再是「名为 Int 的无标注形参」。
 
@@ -801,7 +801,7 @@ fn test_curry_groups_carry_unnamed_typed_params() {
     );
 }
 
-/// 括号返回位（RFC-004）：`-> ((Int) -> Int)` 的内层形参组同样走 D53 产生式。
+/// 括号返回位（RFC-004）：`-> ((Int) -> Int)` 的内层形参组同样走裸类型项产生式。
 ///
 /// 顺带钉住既有 E0010 误报的消失：括号返回位只由「配平后是箭头」判定，
 /// 元组返回位 `-> ((Int, Int))` 不再误入内层解析（见下一条对照）。

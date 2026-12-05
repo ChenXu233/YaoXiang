@@ -19,13 +19,13 @@ const MAGIC: u32 = 0x59584243;
 /// 版本史（每条只记「格式观测量」的变化，不记内部重构）：
 /// - v4 及以前：函数记录无上值槽数 ⇒ 载入侧只能硬编 0，闭包的上值槽数丢失。
 /// - v5：函数记录追加 `upvalue_count`（u32）；前端值 `SWITCH`(0x06) 与
-///   `TAIL_CALL`(0x09) 从词表回收（RFC-039 D17/D32/D34），值交回分配池。
+///   `TAIL_CALL`(0x09) 从词表回收（.42 升版/opcode 死路径/TailCall 删），值交回分配池。
 ///   同一未发布窗口追加**模块级全局表**（`globals`：名字 + 类型号，槽位序号即表序），
-///   使 `.42` 载入后 `BytecodeModule.globals` 不再恒为空（RFC-039 D52 的 2341 项）。
+///   使 `.42` 载入后 `BytecodeModule.globals` 不再恒为空（.42 数据保真的 2341 项）。
 ///   同一未发布窗口再改**类型号表**：`Int` 五档与 `Float` 两档各占独立号
 ///   （此前 `Int(64)` 与 `Float(32)` 同为 `9`、`Float(64)` 读回 `TypeRef("_")`），
 ///   编号与解码共用一张表、可逆往返；写侧对未知位宽与编译期 FFI 类型
-/// （`LibraryRef` / `ExternRef`）响亮拒绝而不是静默折算（依据见 的 7e.4 行
+/// （`LibraryRef` / `ExternRef`）响亮拒绝而不是静默折算（依据见的 7e.4 行
 ///   与本节 v5 条目；同源叙述在 [04-ssa.md](../../../docs/src/dev/architecture/04-ssa.md)
 ///   的「硬编码丢弃的跟踪」）。
 ///   同一未发布窗口回收 `TRY_BEGIN`(0xA0) / `TRY_END`(0xA1)（P10 S6）：两者**从无
@@ -66,7 +66,7 @@ pub struct BytecodeFile {
     /// 模块级全局表（v5）：表序即槽位号，`type_id` 是 .42 类型号。
     ///
     /// 语义见 [`GlobalInfo`]：`BytecodeModule.globals` 此前在载入侧被硬编空表
-    /// （RFC-039 D52 的 `2341` 项），顶层绑定只剩调试段里的名字，没有「有哪些全局、
+    /// （.42 数据保真的 `2341` 项），顶层绑定只剩调试段里的名字，没有「有哪些全局、
     /// 各是什么类型」这张表。
     pub globals: Vec<GlobalInfo>,
 
@@ -312,7 +312,7 @@ pub struct FunctionCode {
     pub return_type: MonoType,
     pub instructions: Vec<BytecodeInstruction>,
     pub local_count: usize,
-    /// 上值槽数（闭包环境槽数，RFC-039 D17）。
+    /// 上值槽数（闭包环境槽数，.42 升版）。
     ///
     /// 取值：本函数体内经 `LoadUpvalue` / `StoreUpvalue` 触达的上值槽数
     /// （最大槽下标 + 1），由 codegen 从指令流统计。
@@ -478,7 +478,7 @@ impl BytecodeFile {
             }
             writer.write_all(&func.return_type.to_type_id()?.to_le_bytes())?;
             writer.write_all(&(func.local_count as u32).to_le_bytes())?;
-            // v5：上值槽数随函数记录落盘（D17）。写在两个计数之间，
+            // v5：上值槽数随函数记录落盘。写在两个计数之间，
             // 与 read_from 的读取顺序对称。
             writer.write_all(&(func.upvalue_count as u32).to_le_bytes())?;
             writer.write_all(&(func.instructions.len() as u32).to_le_bytes())?;
@@ -678,7 +678,7 @@ impl BytecodeFile {
             let return_type = type_id_to_monotype(return_type_id);
 
             let local_count = read_u32(reader)? as usize;
-            // v5：上值槽数（D17）——此前格式不落该字段，载入侧硬编 0
+            // v5：上值槽数——此前格式不落该字段，载入侧硬编 0
             let upvalue_count = read_u32(reader)? as usize;
             let instr_count = read_u32(reader)? as usize;
 
@@ -807,7 +807,7 @@ pub(crate) fn type_id_to_monotype(id: u32) -> MonoType {
     lossy_type_ref()
 }
 
-/// 版本不匹配的诊断（RFC-039 D17：升版后旧 `.42` 按既有行为拒绝）。
+/// 版本不匹配的诊断（.42 升版：升版后旧 `.42` 按既有行为拒绝）。
 ///
 /// 两类要素都要给全，调用方才能既分类又定位：
 /// - **码**：`io::ErrorKind::Unsupported`——「这个文件本读取器不支持」，
@@ -958,7 +958,7 @@ pub(crate) const SCALAR_TYPE_CODES: &[ScalarTypeCode] = &[
         code: 11,
         name: "String",
         // 只认内建（平路径、无实参）的 String：module/args 任一非空都属另一个类型，
-        // 编成 11 会把它读回成内建 String——静默丢身份（D64 后 name 携带模块）。
+        // 编成 11 会把它读回成内建 String——静默丢身份（类型身份后 name 携带模块）。
         matches: |t| {
             matches!(t, MonoType::Generic { name, args }
             if args.is_empty() && name.module().is_empty() && name.bare() == "String")

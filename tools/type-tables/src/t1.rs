@@ -360,12 +360,8 @@ impl ForwardReport {
         );
         out.push_str("         use …::ast::Type as AstType / use …::ir::Type as IrType）；泛型形参同名时以形参为准（遮蔽）。\n");
         out.push_str("三类（+两处反向桥）不得混算：\n");
-        out.push_str(
-            "  1) parser 前向        ：不在下面任何重建位置的构造点（当前全部落在 parser）\n",
-        );
-        out.push_str(
-            "  2) AST→AST 重建       ：把已有 AST 类型重造一份（不是 MonoType → AST）；\n",
-        );
+        out.push_str("  1) parser 前向：不在下面任何重建位置的构造点（当前全部落在 parser）\n");
+        out.push_str("  2) AST→AST 重建：把已有 AST 类型重造一份（不是 MonoType → AST）；\n");
         out.push_str(
             "                          登记表 = scan.rs 的 REBUILD_FUNCTIONS，逐条与源码对账\n",
         );
@@ -396,7 +392,9 @@ impl ForwardReport {
         out.push_str(
             "「前向零构造」= 前向有效计数为 0 = 原始前向点数 − **已登记**的通配臂兜底豁免点数；\n",
         );
-        out.push_str("         豁免逐条登记在 REGISTERED_ZERO_FORWARD（为空表：零构造变体已删除），\n");
+        out.push_str(
+            "         豁免逐条登记在 REGISTERED_ZERO_FORWARD（为空表：零构造变体已删除），\n",
+        );
         out.push_str(
             "         未登记的兜底点不予豁免、照常计入前向；登记失效（兜底点消失）由 T1.7 报警。\n",
         );
@@ -845,7 +843,7 @@ impl ForwardReport {
 mod tests {
     use super::*;
 
-    /// 生产登记表已随 清空（不再有零构造变体）；机制测试用合成登记表：
+    /// 生产登记表已随清空（不再有零构造变体）；机制测试用合成登记表：
     /// Void 带一条兜底豁免（验命中/失效），Int 无豁免（验「登记但已不成立」）。
     const TEST_FALLBACK: &[FallbackExemption] = &[FallbackExemption {
         file: "src/frontend/core/parser/statements/types.rs",
@@ -1065,11 +1063,11 @@ mod tests {
             "报错应列出不一致的变体名，实际：{message}"
         );
         assert!(
-            message.contains("前向 实测2(基线1)"),
+            message.contains("前向实测2(基线1)"),
             "报错应给出前向列的实测 vs 基线，实际：{message}"
         );
         assert!(
-            message.contains("AST→AST 实测3(基线3)") && message.contains("反向桥 实测1(基线1)"),
+            message.contains("AST→AST 实测3(基线3)") && message.contains("反向桥实测1(基线1)"),
             "报错应同时列出 AST→AST 与反向桥两列，实际：{message}"
         );
         // 6.6.3 复审 F1：漂移报错必须能定位——带构造点 file:line（合成点固定在 fixture 里）
@@ -1083,7 +1081,7 @@ mod tests {
         );
         // 三列数字来自**自造基线行**（前向 1 / AST→AST 3 / 反向桥 1），不来自生产常量
         assert!(
-            message.contains("合计 实测6(基线5)"),
+            message.contains("合计实测6(基线5)"),
             "报错应给出合计列的实测 vs 基线（派生列），实际：{message}"
         );
     }

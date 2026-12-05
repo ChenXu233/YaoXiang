@@ -31,7 +31,7 @@ pub struct TypeOrigin {
     pub module: String,
     /// 定义侧类型裸名（内联别名时与本地名不同）
     pub target: String,
-    /// 该名字是否**经 TypeDefinition 声明**（D64）：只有已声明类型构成类型
+    /// 该名字是否**经 TypeDefinition 声明**：只有已声明类型构成类型
     /// 身份；幻名（std 的 File / Error 等类型族导出）不是身份，保持平路径。
     pub declared: bool,
 }
@@ -130,7 +130,7 @@ impl ImportFace {
             let origin = TypeOrigin {
                 module: use_path.clone(),
                 target: target.clone(),
-                // 幻名（类型族导出）没有 `mono_type`——D64：从未声明的名字
+                // 幻名（类型族导出）没有 `mono_type`——类型身份：从未声明的名字
                 // 不构成类型身份（显式导入也不改变这一点）。
                 declared: exports
                     .get(target)
@@ -274,7 +274,7 @@ impl ImportFace {
 
     /// 写出类型名 → **类型身份**（L3-1b）：类型表示层身份的唯一解析实现。
     ///
-    /// 只解析**经 TypeDefinition 声明**的类型（D64）：本单元声明 / 花括号导入
+    /// 只解析**经 TypeDefinition 声明**的类型：本单元声明 / 花括号导入
     /// 的已声明类型 / std 的已声明类型（Result、Option、Iter、Json、Spanned、
     /// StrSpanned）。幻名（File / Error）、类型族（IsTrue / Assert）、内建名、
     /// 类型参数一律返回 None——调用方保持平路径，它们不是类型身份。
@@ -392,7 +392,7 @@ mod tests {
     }
 
     /// 写名域的守卫：混编消歧形态（`DefPath::project` 的重载后缀 `#N`）不是
-    /// 写出名——debug 构建必须炸出调用点（D64 §2.5：身份投影不得进写名解析）。
+    /// 写出名——debug 构建必须炸出调用点（类型身份 §2.5：身份投影不得进写名解析）。
     #[test]
     #[should_panic(expected = "写名域拒绝投影指纹")]
     fn test_written_type_name_rejects_disambiguated_projection() {

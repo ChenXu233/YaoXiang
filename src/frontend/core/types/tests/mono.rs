@@ -293,8 +293,8 @@ fn test_from_ast_type_tuple() {
 
 #[test]
 fn test_from_ast_type_fn_drops_untyped_param_as_loss() {
-    // Arrange: 一个带类型形参 + 一个**无标注形参**（`ty = None`）。D53 之后
-    // `ty = None` 只来自无标注的值形参（lambda 头 / HM 推断位）——D53 之前还有
+    // Arrange: 一个带类型形参 + 一个**无标注形参**（`ty = None`）。裸类型项之后
+    // `ty = None` 只来自无标注的值形参（lambda 头 / HM 推断位）——裸类型项之前还有
     // 参数位裸标识符（`(Int64)`）这一来源，现已按类型解析并带 `ty`。
     let ast_ty = ast::Type::Fn {
         params: vec![
@@ -894,7 +894,7 @@ fn test_struct_type_debug_keeps_legacy_field_tuple_form() {
 
 /// R2/R5：AST 的 `quantity` 必须原样穿到 `MonoType` 的字段记录（默认 `None`）。
 ///
-/// 判据锚：量词读数是槽位分配的唯一输入（D62-I1）；若转换处丢掉它，
+/// 判据锚：量词读数是槽位分配的唯一输入（量词读数-I1）；若转换处丢掉它，
 /// B.2 的 witness 会在字面量之外自成一套账。
 #[test]
 fn test_struct_field_quantity_survives_ast_to_mono() {

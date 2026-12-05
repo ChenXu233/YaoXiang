@@ -25,7 +25,7 @@ use crate::frontend::core::sema::proof::smt::translate::translate_constraint;
 
 // ── ReleasePlan ───────────────────────────────────────────
 
-/// 局部释放计划（RFC-039 D20 /；#614）
+/// 局部释放计划（PlanId 键控；#614）
 ///
 /// key = **释放边界所在语句的 [`PlanId`]**——解析期分配、随 AST 节点走的
 /// 结构身份，不再是「最后使用位置的 Span」这种跨层各自持有的位置量：
@@ -44,7 +44,7 @@ use crate::frontend::core::sema::proof::smt::translate::translate_constraint;
 /// 令牌活性只服务借用冲突判定（E2018/E2014），不参与所有权释放。
 ///
 /// 消费侧在语句边界经 [`Self::consume`] 取条目——取即记账；结算侧读
-/// [`Self::unconsumed`]，非空即响亮（义务账本 W1090，D41）。
+/// [`Self::unconsumed`]，非空即响亮（义务账本 W1090，消费判据）。
 #[derive(Debug, Clone, Default)]
 pub struct ReleasePlan {
     /// 产出：语句身份 → 该边界释放的变量名（LIFO 顺序）
@@ -67,7 +67,7 @@ impl ReleasePlan {
         Some(vars.as_slice())
     }
 
-    /// 未被消费的产出键（**结算判据：必须为空**；D41）。
+    /// 未被消费的产出键（**结算判据：必须为空**；消费判据）。
     ///
     /// 升序返回——诊断与跨运行比对稳定。
     pub fn unconsumed(&self) -> Vec<PlanId> {
@@ -478,7 +478,7 @@ pub enum VarOp {
     Read { var: String, span: Span },
     /// 作用域退出：Alive → Dropped（#264：Dropped 语义 = 作用域外不可见）。
     ///
-    /// `plan_id` = 释放边界所在语句的身份（RFC-039 D20）：数据流分析据此把
+    /// `plan_id` = 释放边界所在语句的身份（PlanId 键控）：数据流分析据此把
     /// 「哪条语句负责释放」带进释放计划，取代原先的位置量。
     Drop { var: String, plan_id: PlanId },
 }
@@ -687,7 +687,7 @@ pub(crate) fn smt_cut(
             return false;
         };
 
-        // 共享口（RFC-039 D58）：此前每次回边判定新建 Z3 实例，缓存计数与
+        // 共享口（求解器单例）：此前每次回边判定新建 Z3 实例，缓存计数与
         // CACHE_CAP 空转；改走进程级共享单例后，同形回边的查询可命中缓存。
         with_shared_solver(SolverConsumer::Ownership, |solver| {
             let Some(solver) = solver else {
@@ -2031,7 +2031,7 @@ impl OwnershipChecker {
                             // #312：x = &y 重赋值 → 重新绑定引用令牌（&x 解析为 Borrow）
                             if matches!(right.as_ref(), Expr::Borrow { .. }) {
                                 if let Some(tok) = self.last_created_token.take() {
-                                    // var 绑定：令牌活到作用域结束（D5），撤销瞬态
+                                    // var 绑定：令牌活到作用域结束，撤销瞬态
                                     self.brand_tree.set_transient(&tok, false);
                                     self.ref_bindings.insert(name.clone(), tok);
                                 }
@@ -2055,7 +2055,7 @@ impl OwnershipChecker {
                             //（&x 解析为 Expr::Borrow；Expr::Ref 是 `ref` 关键字，不建令牌）
                             if matches!(right.as_ref(), Expr::Borrow { .. }) {
                                 if let Some(tok) = self.last_created_token.take() {
-                                    // var 绑定：令牌活到作用域结束（D5），撤销瞬态
+                                    // var 绑定：令牌活到作用域结束，撤销瞬态
                                     self.brand_tree.set_transient(&tok, false);
                                     self.ref_bindings.insert(name.clone(), tok);
                                 }
@@ -2358,7 +2358,7 @@ impl OwnershipChecker {
         self.current_span = stmt.span;
         // 账本键与推断层对齐：当前语句的 span offset（#256）
         self.cur_stmt_key = stmt.span.start.offset;
-        // RFC-039 D20：本语句的释放计划身份——嵌套语句走完后恢复外层身份，
+        // PlanId 键控：本语句的释放计划身份——嵌套语句走完后恢复外层身份，
         // 使「释放边界归属最近一层语句」与「子结构走完回到父语句」两件事一致
         let saved_plan_id = self.current_plan_id;
         self.current_plan_id = stmt.plan_id;
@@ -2476,7 +2476,7 @@ impl OwnershipChecker {
                     results.extend(self.walk_expr(init));
                     if matches!(init, Expr::Borrow { .. }) {
                         if let Some(tok) = self.last_created_token.take() {
-                            // var 绑定：令牌活到作用域结束（D5），撤销瞬态
+                            // var 绑定：令牌活到作用域结束，撤销瞬态
                             self.brand_tree.set_transient(&tok, false);
                             self.ref_bindings.insert(name.clone(), tok);
                         }
@@ -2589,7 +2589,7 @@ impl OwnershipChecker {
         // #264：判定延迟到数据流分析（Drop op 在分析时检查状态）；
         // scope_drops（release plan 用）也由分析阶段收集。
         //
-        // RFC-039 D20：作用域退出的释放边界归属**本作用域最后一条语句**——
+        // PlanId 键控：作用域退出的释放边界归属**本作用域最后一条语句**——
         // IR 生成在每条语句生成完即消费该语句的计划条目（函数体循环 / 块循环 /
         // 尾语句路径同款），故作用域退出的 Drop 落在最后一个语句边界上，
         // 产出与消费逐语句对齐（不再是「作用域退出时 current_span 恰好等于

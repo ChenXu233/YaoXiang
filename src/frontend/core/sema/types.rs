@@ -48,7 +48,7 @@ pub struct TypeCheckResult {
     /// 运算符查询与约束求解的唯一判据——**树内事实**：在相位消费
     /// （operator_interfaces.rs / inference/expressions/expr.rs），跨阶段零读取
     /// （src/middle 0 命中，src/lsp 0 命中）。3.4.9 用户裁决甲改判：将来 LSP
-    /// 真需要该表时按 新登记，此处不再声明镜像。
+    /// 真需要该表时按新登记，此处不再声明镜像。
     pub interface_impl_registry: HashMap<String, Vec<super::environment::InterfaceImplEntry>>,
     /// RFC-010 和类型登记表（类型名 → 变体定义，声明序）
     pub sum_types: HashMap<
@@ -75,12 +75,12 @@ pub struct TypeCheckResult {
     pub type_identity_index: HashMap<crate::frontend::core::types::identity::Nominal, String>,
     /// RFC-011b 运算符派发点（span 键控；ir_gen 据此把原生指令换为方法调用）
     pub operator_dispatches: Vec<super::operator_interfaces::OperatorDispatch>,
-    /// RFC-011a §3：重载决议表（**调用点 `PlanId` 键控**，RFC-039 D20/；
+    /// RFC-011a §3：重载决议表（**调用点 `PlanId` 键控**，PlanId 键控/；
     /// ir_gen 据此把方法调用命名为决议出的混编名——同名多候选时裸名会撞函数表）
     pub overload_resolutions: OverloadResolutions,
     /// RFC-011b `?` 表达式的 Try 结算结果（span 键控）：实现**类型身份**（module +
     /// 定义名；跨模块同名 Try 类型的四方法调用名按定义模块限定，单文件投影为裸名，
-    /// D64 显示口径）+ 成功载荷 + 残余载荷。三样同出一次结算：ir_gen 据此命名四方法
+    /// 类型身份显示口径）+ 成功载荷 + 残余载荷。三样同出一次结算：ir_gen 据此命名四方法
     /// 并落它们的结果类型（接收者是任意表达式时，这几样都别无来处）。
     pub try_expr_impls: super::operator_interfaces::TryExprImpls,
     /// #389 match scrutinee 推断类型（match 节点 span 键控；ir_gen 的
@@ -107,7 +107,7 @@ pub struct TypeCheckResult {
     ///
     /// 消费缺失即 `E3005`（`lower/stmt.rs` 的 `generate_method_ir`），无静默回退。
     pub method_def_ir_names: HashMap<PlanId, String>,
-    /// 调用点结果类型（**调用点 `PlanId` 键控**，RFC-039 D20；ir_gen 的
+    /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控；ir_gen 的
     /// `expr_value_type` 按同一节点的同一身份回查）。
     ///
     /// 唯一产出点是 `infer_call_expr` 的返回处（`inference/expressions/expr.rs`
@@ -149,7 +149,7 @@ impl MethodResolution {
     }
 }
 
-/// 方法级重载决议表（RFC-011a §3 / RFC-039 D20）。
+/// 方法级重载决议表（RFC-011a §3 / PlanId 键控）。
 ///
 /// 键 = **调用表达式节点的 [`PlanId`]**：产出点（`inference/expressions/call/mod.rs` 的
 /// `infer_call_expr`）与消费点（`lower/expr/call.rs` 的 `generate_call_expr_ir` 两处：

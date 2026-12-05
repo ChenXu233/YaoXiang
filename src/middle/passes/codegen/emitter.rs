@@ -28,7 +28,7 @@ struct PendingJump {
 pub struct Emitter {
     /// 字节码缓冲区
     buffer: BytecodeBuffer,
-    /// IR 索引 → 字节码索引 映射
+    /// IR 索引 → 字节码索引映射
     ir_to_bytecode_map: HashMap<usize, usize>,
     /// 待回填的跳转指令
     pending_jumps: Vec<PendingJump>,

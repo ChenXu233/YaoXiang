@@ -3,7 +3,7 @@
 //! 判据（09 验收「项目内跨文件跳转命中定义」）：项目内 `use lib.{add_one}`
 //! 后调用点的 `add_one` 必须经 SemanticDB `resolves_to` 命中 lib.yx 的
 //! 真实定义位置。旧手工管线（server.rs 的 lex→parse→单文件 typecheck）没有
-//! 模块注册表，`use` 解析失败、引用事件不产生，跳转静默落空（D55 登记的
+//! 模块注册表，`use` 解析失败、引用事件不产生，跳转静默落空（LSP 语义索引登记的
 //! B 类静默失败——本测试在修复前必须红）。
 
 use lsp_server::{Connection, Notification, Request};

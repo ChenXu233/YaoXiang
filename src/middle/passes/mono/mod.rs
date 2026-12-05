@@ -30,7 +30,7 @@ use instance::{GenericFunctionId, InstantiationRequest, SpecializationKey};
 /// mod.rs` `register_all` 的 `Int.add` / `Float.add` / `String.add`）或原生
 /// 指令路径——这些名字不在 IR 函数表（[`Monomorphizer::all_function_names`]
 /// 只收 `ModuleIR.functions`），「查表未命中」对它们不构成「约束未满足」的
-/// 证据。未命中时按类型头放行（D59 C 类：不改成功程序——放行方向刻意取
+/// 证据。未命中时按类型头放行（语义修正分流 C 类：不改成功程序——放行方向刻意取
 /// **过包含**：名单成员多于实际背书只会保持旧的运行期行为，漏成员才会把
 /// 成功程序误杀成 E1106）。运行期背书缺失时仍由 E6006 报告，与改造前一致。
 const PRIMITIVE_DISPLAY_NAMES: [&str; 5] = ["Int", "Float", "String", "Bool", "char"];
@@ -1142,7 +1142,7 @@ impl Monomorphizer {
                         self.instance_const_values
                             .insert(instance_name.clone(), const_values.clone());
                     }
-                    // #335 路径 A：本次特化建立 泛型参数名 → 具体实参 绑定。
+                    // #335 路径 A：本次特化建立泛型参数名 → 具体实参绑定。
                     // 先建再用：克隆的**类型位代入**（C2c-F2）与占位请求求值共用这一份
                     // name_map（同一处代入，不另造第二份绑定表）。
                     let param_names: Vec<String> =
@@ -1381,7 +1381,7 @@ impl Monomorphizer {
                         let prefix = format!("{pn}.");
                         if name.starts_with(&prefix) {
                             if let Some(concrete) = type_args.get(i) {
-                                // 派发名 = **类型身份**的投影（D64）：具体类型的
+                                // 派发名 = **类型身份**的投影：具体类型的
                                 // 名义头直接给出定义模块，不按泛型所属单元猜前缀
                                 //（E1106 成因 B：类型与泛型定义不同模块时猜不中）。
                                 let method = &name[prefix.len()..];
@@ -1397,7 +1397,7 @@ impl Monomorphizer {
                                     // 原语背书放行：派发目标只能落在运行期 FFI
                                     // 背书或原生指令路径——IR 函数表看不到它们，
                                     // 「不在表内」不构成「约束未满足」的证据
-                                    //（D59 C 类：不改成功程序）。
+                                    //（语义修正分流 C 类：不改成功程序）。
                                     *name = dispatch;
                                 } else {
                                     // #519（2026-11-01 甲案续篇）：用户类型的派发
@@ -1545,7 +1545,7 @@ impl Monomorphizer {
         })
     }
 
-    /// #335 路径 A：以本次特化建立的 泛型参数名 → 具体实参 绑定，求值挂在
+    /// #335 路径 A：以本次特化建立的泛型参数名 → 具体实参绑定，求值挂在
     /// `container`（所在泛型函数）下的占位请求，求值后以特化名为 containing_fn
     /// 入队——其体内的嵌套调用随之关联到本特化实例（三元键容器维度）。
     /// 取代已删除的 scan_for_new_calls 单参启发式：嵌套调用的请求由 typecheck
@@ -1777,7 +1777,7 @@ impl Monomorphizer {
         }
     }
 
-    /// 构建 (泛型名, 调用点 span) → 特化函数名 的映射
+    /// 构建 (泛型名, 调用点 span) → 特化函数名的映射
     fn build_call_site_map(
         &self,
         requests: &[InstantiationRequest],

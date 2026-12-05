@@ -1667,7 +1667,7 @@ Users never interact with brands. Internally, the compiler assigns each token a 
 identifier:
 
 ```
-用户看到的           编译器内部表示
+用户看到的编译器内部表示
 ────────────────────────────────────────
 &Point         →  ReadToken(Point, #N)    // #N is a compile-time unique integer
 &mut Point     →  WriteToken(Point, #M)   // #M is a compile-time unique integer

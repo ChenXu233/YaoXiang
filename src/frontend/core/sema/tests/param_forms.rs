@@ -1,4 +1,4 @@
-//! RFC-039 D53 / 参数位形态归一 —— 未命名带型参数的语义面。
+//! 裸类型项 / 参数位形态归一 —— 未命名带型参数的语义面。
 //!
 //! 产生式与解析形状见 `parser::statements::tests::types` 的同批用例
 //! （`test_bare_type_params_parse_as_unnamed_typed` 等）；本文件只钉**语义**面：
@@ -17,7 +17,7 @@ use super::rfc011a::check_source_with_checker;
 
 /// 裸类型项解析不到类型 ⇒ **构造期**拒绝（E1003），且诊断落在标识符本身。
 ///
-/// D53 之前该形态被读成「名为 Bogus 的无标注形参」（`ty = None`、HM 推断），
+/// 裸类型项之前该形态被读成「名为 Bogus 的无标注形参」（`ty = None`、HM 推断），
 /// 标注对类型零约束、check 静默通过。
 #[test]
 fn test_bare_param_unknown_type_reports_e1003_at_identifier() {
@@ -55,7 +55,7 @@ fn test_bare_param_unknown_type_reports_e1003_at_identifier() {
 
 /// 裸类型项是**真标注**：声明的元数因此生效，少给实参报 E1010。
 ///
-/// D53 之前 `(Int, Int)` 的两个形参 `ty = None`，注册签名把它们整段丢掉
+/// 裸类型项之前 `(Int, Int)` 的两个形参 `ty = None`，注册签名把它们整段丢掉
 /// ⇒ `add()` / `add(1, 2, 3)` 都被静默接受（零元函数 + HM 推断）。
 #[test]
 fn test_bare_params_enforce_declared_arity() {

@@ -37,11 +37,11 @@ pub struct DeadCodeAnalyzer {
     /// 与 `program.units[i].key` 同一份——driver 在喂标记前设置。
     unit_key: String,
     /// 被重载决议**命中**的方法身份标记 `(方法身份, 声明序)`：
-    /// 由 driver 从 D20 决议产物（`overload_resolutions`，RFC-039 D20）
+    /// 由 driver 从 PlanId 键控决议产物（`overload_resolutions`，PlanId 键控）
     /// 经投影索引换回 [DefPath] 后传入——名字→身份的换算在 driver 侧一次完成，
     /// 分析器只按**身份**比较，不再按名字字符串比较
     resolved_methods: HashSet<(DefPath, usize)>,
-    /// 出现过 D20 决议条目的**名字组**（[DefPath] 的组形态：无模块归属、只剩
+    /// 出现过 PlanId 键控决议条目的**名字组**（[DefPath] 的组形态：无模块归属、只剩
     /// `{owner}.{name}`，即投影与 `SymbolDef::name` 同形；全局； /
     /// issue #464）：这些组的方法级消费由决议逐候选给出 ⇒ 池的**名字级**豁免
     /// （`RefPool::field_names` 全局平铺）对它们不成立，判定不因同名兄弟的
@@ -51,7 +51,7 @@ pub struct DeadCodeAnalyzer {
     resolved_groups: HashSet<DefPath>,
     /// 被**算子派发**命中的方法名组（`Type.method` 基名，全局； /
     /// issue #505）：`u[0]` / `u == t` 在 typecheck 侧的具名决议是
-    /// `OperatorDispatch { type_name, method }`（独立于 D20 重载决议的义务
+    /// `OperatorDispatch { type_name, method }`（独立于 PlanId 键控重载决议的义务
     /// 通道，driver 从 `TypeCheckResult::operator_dispatches` 解析后传入）。
     /// 派发名不分重载候选 ⇒ 组内**全部声明**按活判定；组未命中时其余判定
     /// 原样——接口声明了但算子从未作用于该类型 ⇒ 照报 W1005（守卫不放宽）
@@ -110,7 +110,7 @@ struct IdentSink {
     /// 字段/方法位引用（`obj.render()` 只出现短名 render），**基名不是 Var**
     /// 的那些（`f().render()`）：连命名空间归因都无从谈起，只能按名字维度计入
     field_refs_free: HashSet<String>,
-    /// 命名空间位引用：`l.foo` 记成 基名 l 与 字段名 foo 一对——基名命中
+    /// 命名空间位引用：`l.foo` 记成基名 l 与字段名 foo 一对——基名命中
     /// 命名空间导入时归因到该模块（RFC-029f 改进 4 的命名空间形态）
     namespaced_fields: Vec<(String, String)>,
 }
@@ -254,7 +254,7 @@ impl DeadCodeAnalyzer {
     }
 
     /// 设置「被重载决议命中的方法定义」标记 `(基名, 声明序)`（#450）：
-    /// driver 从 D20 决议产物解析后传入；同名重载因此**逐候选**判定——
+    /// driver 从 PlanId 键控决议产物解析后传入；同名重载因此**逐候选**判定——
     /// 未被决议命中的兄弟重载落回「未调用 ⇒ 报 W1005」（验收③）。
     /// 名字未出现在任何标记里时（调用点歧义 / 未经决议路径）回落短名共判（宁漏报）。
     pub fn set_resolved_methods(
@@ -322,7 +322,7 @@ impl DeadCodeAnalyzer {
     /// **声明域**两段名的唯一拆分点：`{Type}.{method}`。
     ///
     /// 入参是 AST 声明处写出的名字（`Point.render`），不是身份串；一旦归属段
-    /// 自己带点就说明身份投影回流进了声明域——debug 构建直接炸出调用点（D64
+    /// 自己带点就说明身份投影回流进了声明域——debug 构建直接炸出调用点（类型身份
     /// §2.5：身份不得从名字串反解）。声明名的类型名是标识符，故正常的两个
     /// 字段各不含点。
     fn declared_method_segments(def_name: &str) -> Option<(&str, &str)> {
@@ -857,7 +857,7 @@ impl DeadCodeAnalyzer {
                         let this = *k;
                         *k += 1;
                         //  / issue #505：算子派发命中**整组**——算子
-                        // 调用点不产生 D20 重载决议条目（`operator_dispatches`
+                        // 调用点不产生 PlanId 键控重载决议条目（`operator_dispatches`
                         // 是独立义务通道），派发名 `Type.method` 不分重载候选，
                         // 故组内全部声明按活判定
                         if self.operator_dispatched.contains(&def.name) {

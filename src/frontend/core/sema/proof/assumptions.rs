@@ -5,7 +5,7 @@
 //! - mut 变量赋值：kill 所有依赖该变量的假设（标记为 dead）
 //! - 分支结束：exit_scope 移除当前 scope 内的所有假设
 //!
-//! 6.9.4（RFC-039 D62 / issue #534）起另有**证据边界（barrier）**：函数体 / 闭包体 /
+//! 6.9.4（量词读数 / issue #534）起另有**证据边界（barrier）**：函数体 / 闭包体 /
 //! spawn 体各自是一道边界。体外事实不入体、体内自产的事实只在体内可见、出体即亡
 //! （见 enter_barrier / restore_barrier）。证据读取的唯一出口是 visible 与
 //! const_equalities——两者都只认边界以上的事实。

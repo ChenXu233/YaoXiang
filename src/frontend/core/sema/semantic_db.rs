@@ -357,7 +357,7 @@ impl SemanticDB {
     }
 
     /// 按文件 upsert：`other` 中出现的文件整体替换，其余文件（std/内置类型
-    /// 等会话级数据）原样保留（#433/D55——World 会话库不再被单文件 check
+    /// 等会话级数据）原样保留（#433/LSP 语义索引——World 会话库不再被单文件 check
     /// 结果整体替换）。
     ///
     /// 每个文件的符号名索引（symbol_defs/symbol_refs）先清后建，来源是该文件

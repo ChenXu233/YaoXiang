@@ -251,7 +251,7 @@ fn build_runtime_diagnostic(
             let def = ErrorCodeDefinition::runtime_index_out_of_bounds(*max, *index);
             // 索引来自具名变量时补上变量名：`idx` 越界比 `10` 越界更好定位。
             // 临时寄存器（无源码名）与 v1 产物（无名字表）都自然落空 → 不加该子句。
-            // 用追加而非模板参数：模板参数在无名字时会留下空的 "（变量 ）"。
+            // 用追加而非模板参数：模板参数在无名字时会留下空的 "（变量）"。
             let name = index_slot
                 .and_then(|reg| primary_frame.map(|f| (reg, f)))
                 .and_then(|(reg, frame)| resolve_index_var_name(module, frame, reg))

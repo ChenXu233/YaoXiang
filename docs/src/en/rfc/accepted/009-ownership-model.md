@@ -18,11 +18,11 @@ This document defines the **Ownership Model** of the YaoXiang programming langua
 **Core design—five concepts, one gradient**:
 
 ```
-看一眼/原地改     拿走           共享持有         复制一份        系统级
+看一眼/原地改拿走共享持有复制一份系统级
     │              │              │              │              │
    &T            Move           ref          clone()        unsafe
-  &mut T         零拷贝        编译器自动      显式深拷贝      *T
-  零大小令牌       默认          选Rc/Arc                   用户负责
+  &mut T         零拷贝编译器自动显式深拷贝      *T
+  零大小令牌默认选Rc/Arc                   用户负责
   类型属性自然
   推导权限
 ```
@@ -341,7 +341,7 @@ Users never encounter brands. Internally, the compiler assigns every token a uni
 identifier:
 
 ```
-用户看到的         编译器内部表示
+用户看到的编译器内部表示
 ────────────────────────────────────────
 &Point         →  ReadToken(Point, #N)    // #N 是编译期唯一整数
 &mut Point     →  WriteToken(Point, #M)   // #M 是编译期唯一整数
@@ -554,13 +554,13 @@ unsafe {
 ```
   借用令牌（零开销）     Move（零开销）      共享（按需付费）    复制
    │                      │                  │                │
-  &T 可复制令牌        默认所有权转移     ref Rc/Arc       clone()
-  &mut T 线性令牌      链式消费回流       编译器自动选      显式深拷贝
+  &T 可复制令牌默认所有权转移     ref Rc/Arc       clone()
+  &mut T 线性令牌链式消费回流编译器自动选显式深拷贝
    │                      │                  │                │
-  令牌值作用域           作用域内           跨作用域         任何时候
+  令牌值作用域作用域内跨作用域任何时候
   可返回/存结构体        T -> T 回流        ref 跨任务 → Arc  独立副本
   零大小编译后消失        T -> Void 消费     ref 不跨任务 → Rc
-  零大小编译后消失                          任务内环静默
+  零大小编译后消失任务内环静默
                                             跨任务环 lint
                                             标准库 Weak 逃生
 ```

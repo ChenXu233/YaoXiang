@@ -26,7 +26,7 @@
 - 等价性判据（C1-C6 分级、三层判据）→ `07-equivalence-oracle.md`
 - 三套平行类型表示的收敛 → `03-type-unification.md`；SSA 化 → `04-ssa.md`；前端范式 → `05-frontend-paradigm.md`
 - 死代码与 wasm 分支可达性清理 → `06-cleanup-inventory.md`
-- 四层模型与决议登记 → RFC-039 正文
+- 四层模型 → RFC-039 正文
 
 ### 与 RFC-039 的分工
 
@@ -112,7 +112,7 @@ RFC-039 给出四层架构与决议；本文给出 L1 的阶段契约形态与�
 > - **第 2/4/5 行已修复**（2026-10-19 用户裁决「做」）：多文件 `run` 现输出 W1003 与死代码族警告，四路径（单文件 run / 多文件 run / 单文件 check / 多文件 check）的 W 码集合归一——判据单一源在 `dead_code_analysis` 臂的共用实现上。
 > - **第 6 行**（单态化单文件独占）→ 归（前置 4.1.3，潜在风险未证缺陷）。
 > - **第 7 行** check_module / check_module_collect_all 双入口 → 归 4.2.7（Aggregation 参数驱动）。
-> - 代码侧引用的「#434 裁决」此前 docs 零登记——已补登为 RFC-039 **D57**。
+> - 代码侧引用的「#434 裁决」此前 docs 零登记——已补登为 RFC-039 **可见性收窄**。
 > - **嵌入 std 纳入不对称（表外新事实，2026-10-09 补登）**：单文件路径由 `merge_embedded_std_ir` 无条件注入 std.list（for 循环脱糖必需，#117 硬切换），多文件 `discover` 此前只认显式 `use`——项目内 for 循环编译通过、运行期 E6006（探针实证）。已修复并勾销；同族「多文件缺单文件一步」的 parse 硬中止怪癖挂号（4.2.2 后随即落地，Check 路径降级为逐文件收集；本审计方法看「阶段覆盖与字段消费」维度，这条是编译单元成员差异，属漏网维度）。
 >
 > - **嵌入 std 注册表面覆盖（4.2.5 施工发现，已修）**：Registry 臂对嵌入
@@ -237,7 +237,7 @@ RFC-027 的三个单测（`src/frontend/core/sema/tests/rfc027_phase25_proof_fn.
 | `implementation_proofs` | typecheck → IR 生成 |
 | `sum_types` | typecheck → IR 生成 |
 | `sum_type_param_names` | typecheck → IR 生成 |
-| `type_identity_by_local_key` | typecheck → lower（写名 → **类型身份**；lower 的写名边界实现与守卫测试读它，D64 §2.5「身份不得从名字串反解」） |
+| `type_identity_by_local_key` | typecheck → lower（写名 → **类型身份**；lower 的写名边界实现与守卫测试读它，类型身份 §2.5「身份不得从名字串反解」） |
 | `operator_dispatches` | typecheck → IR 生成（span 键控） |
 | `overload_resolutions` | typecheck → IR 生成（**`PlanId` 键控**——调用点身份：产出 `inference/expressions.rs:4550`、消费 `ir_gen.rs:7697` / `:7772`（`OverloadResolutions::get`）；结算完成标记 `:1097`） |
 | `try_expr_impls` | typecheck → IR 生成（span 键控：实现**类型身份** + 成功载荷 + 残余载荷，三样同出 `query_try_impl` 一次结算；IR 据此命名四方法并落它们的结果类型） |
@@ -305,9 +305,9 @@ RFC-027 的三个单测（`src/frontend/core/sema/tests/rfc027_phase25_proof_fn.
 
 > **复核注记（2026-10-07）**：硬失败 panic 已由 P3 的 3.3.1 消除（SOLVER 槽 Option 化，
 > 缺失按 `SMTResult::Unknown` 保守降级）；「静默跳过（不注入）」由 3.4.2 补 W1081 信号。
-> 三形态的统一（单例化）按 **RFC-039 D58** 执行，真实修复位置 `proof/smt/backend.rs`
+> 三形态的统一（单例化）按 **求解器单例** 执行，真实修复位置 `proof/smt/backend.rs`
 > （新增进程级共享单例 + `with_shared_solver` 闭包口），02 改动清单的
-> `default_solver() → &'static` 表述以 D58 为准（`&'static` 裸引用不可行：
+> `default_solver() → &'static` 表述以求解器单例为准（`&'static` 裸引用不可行：
 > `dyn Solver` 不 `Sync`）。
 
 | 消费点 | 获取策略 | 求解器不可用时 |
@@ -533,7 +533,7 @@ impl Obligations {
 **4.3.2（终态，2026-10-13 用户裁决甲）**：**同码升 E**——`W1090` 码号不变，
 发射级别抬到 `error`（显式 `.severity(Severity::Error)`，`to_diagnostic` obligations.rs:444）；
 **不新增 E 码**（同一事实两个码即平行表示）。**升级只改发射级别、不改发射条件**。
-**这是 D59 的 D 类破坏项（改变对外可观察行为），如实登记**：健康程序零发射（义务全部有交付标记时不报），
+**这是语义修正分流的 D 类破坏项（改变对外可观察行为），如实登记**：健康程序零发射（义务全部有交付标记时不报），
 故既有语料与用户程序零影响（342/342「差异: 空」）；但一旦某次运行真的命中未交付义务，
 该诊断即**计入 `error_count`、渲染 `error[W1090]`、退出码非零**——与此前「W 级不阻断编译」不同。
 码族与发射级别解耦的口径已登记 RFC-013「发射通道」节（码号前缀只决定编号归属，级别由构造点显式 severity 决定）。
@@ -554,7 +554,7 @@ impl Obligations {
   运行期 W1090 成为**有区分度的回归探测器**——健康树全程静默，摘掉任一交付标记才响
   （三处交付点各做过摘标记变异，CLI `check` 在 Check 臂摘标记时打出 2 条 `warning [W1090]`）。
 
-红名单的「不静默」由三处承担：① `DriverOutcome.obligations.findings` 审计面（每次运行都带出，含 与证据指针）；
+红名单的「不静默」由三处承担：① `DriverOutcome.obligations.findings` 审计面（每次运行都带出，含与证据指针）；
 ② `check-obligations.py` 每次运行打印红名单（当前为空）+ 陈旧检测；③ 本节。
 
 **四、红名单现状（清账收口）与 3.4.4/3.4.5/3.4.9 的落地记录**
@@ -599,7 +599,7 @@ impl Obligations {
    加字段忘登记、删字段忘同步、非义务登记缺理由、两表重叠都当场红；
 2. **读出证据**：非红名单义务必须在**声明的消费者文件**里有真读取（`.字段名` 成员访问；注释/测试/字符串不算）——这条把「交付标记 ↔ 下游真实读取」做成硬判据（机制甲的主要风险正是二者漂移）；
 3. **交付标记**：非红名单义务必须在交付点被标记；红名单反之不得被标记；
-4. **红名单陈旧检测**：红名单字段必须零真读取（长出消费者即红），且每条带 与证据指针；
+4. **红名单陈旧检测**：红名单字段必须零真读取（长出消费者即红），且每条带与证据指针；
    另有 `--selftest`：自带反例/正例夹具，反例必红、正例必绿（证明探测器不空转）。
 
 **六、与上方草图的逐处偏差**
@@ -627,7 +627,7 @@ impl Obligations {
 
 - **逐字段复核的输入**：`ObligationSettlement.drained_kinds`（本次运行真的被排空的义务种类，逐运行可得）
   与五个计数（第二段守恒式）；配合审计面 `findings` 可给出「该字段是否被任何入口消费过」的事实。
-- **级别：同码升 E 已落地**（2026-10-13 用户裁决甲；见第三段的终态登记与 D59 D 类破坏项声明）。
+- **级别：同码升 E 已落地**（2026-10-13 用户裁决甲；见第三段的终态登记与语义修正分流 D 类破坏项声明）。
   实现面：`to_diagnostic` 显式 `.severity(Severity::Error)`；外发臂按级别分流错误通道。
   变异证据：摘掉任一处交付标记 → 该形态的编译失败、`check` 退出码非零（`error [W1090]`）；
   还原后健康态零发射（语料 342/342 零变化）。locale 文案已在六语言里写明「W 族码、发射级别为 error」。
@@ -658,8 +658,8 @@ impl Obligations {
 - **红名单归零**：`INVENTORY`（`src/driver/obligations.rs:201`）中 `red_list` 为 `Some` 的条目数 = **0**
   （`git grep -c 'red_list: Some' -- src/driver/obligations.rs` → 0）。机制**保留**：`RedListEntry`（`:120`）、
   `Obligation::red_list()`、门禁判据 4 的陈旧检测与 `stale-red-list` 夹具；门禁输出「红名单 0 条——已清账归零」。
-- **义务诊断终态 E 级**：`W1090` 的**码号与 W 族归属不变**，发射级别为 `error`（D5 终态，2026-10-13 用户裁决甲）。
-  这**属 D59 的 D 类破坏项**（改变对外可观察行为），已在本节第三段与 RFC-013「发射通道」节双处登记；
+- **义务诊断终态 E 级**：`W1090` 的**码号与 W 族归属不变**，发射级别为 `error`（结算规则见本文 §2）。
+  这**属语义修正分流的 D 类破坏项**（改变对外可观察行为），已在本节第三段与 RFC-013「发射通道」节双处登记；
   **健康态零发射 ⇒ 现有语料与用户程序零影响**（语料 342/342「差异: 空」、IR 快照零漂移；t11 独立验证与 t12 复审各自复核）。
 - **字段普查闭合**：`TypeCheckResult` 字段集 = 义务清单 ∪ 非义务登记（8 条，`src/driver/obligations.rs:150`，逐条含实测消费面理由）；
   门禁 F2 显式输出差值（当前 `21 - 13 - 8 = 0`）。
@@ -690,7 +690,7 @@ impl Obligations {
 
 #### 跨层契约键的落地形态（`PlanId`）
 
-两条 span 键控义务（`release_plan` / `overload_resolutions`）已按 RFC-039 **D20** 改为**结构身份键**（`PlanId`）。下面记录落地形态、
+两条 span 键控义务（`release_plan` / `overload_resolutions`）已按 RFC-039 **PlanId 键控** 改为**结构身份键**（`PlanId`）。下面记录落地形态、
 判据、分类依据与已知边界；定义行仍由门禁 **F4** 对账（上表两行的行号即当前代码事实）。
 
 **一、落地形态（载体取甲：`PlanId`）**
@@ -714,14 +714,14 @@ impl Obligations {
 **E 级 W1090**（同码升 E，口径见第三段）。豁免判据挂在**台账自身的完成标记**上（不是 `unit.ir` 是否存在），
 故 `check` 形态取走 IR 产物不构成豁免。
 
-**三、D59 分类依据（C 类，先红后绿）**：`Type.method(位置实参, 名字 = 值)` 这一形态在改动前是**静默给错答案**
+**三、语义修正分流分类依据（C 类，先红后绿）**：`Type.method(位置实参, 名字 = 值)` 这一形态在改动前是**静默给错答案**
 （实测：`r: Int = t.pick(1, a = 2)` 编译干净、运行输出 `1` 而非 `20`——决议出的候选被丢弃、回落到定义序最后的绑定）；
 改动后同一程序编译期 `error [W1090] ... 产出键未被消费`。修法取**响亮**而非「把决议名塞进带命名实参的调用」：
 后者会丢命名实参，等于换一种静默（终态语义见 issue #452）。
 另：`Drop` 指令在解释器是 no-op（`src/backends/interpreter/executor/ops/control.rs` 通配臂仅 `advance()`），
 故释放计划的键迁移不改运行行为——语料 342 条差分空是这一点的实证。
 
-**四、判据与证据**：D41 同型判据 `test_release_plan_spans_consumed`（按 `PlanId` 结算）与新增
+**四、判据与证据**：消费判据同型判据 `test_release_plan_spans_consumed`（按 `PlanId` 结算）与新增
 `test_overload_resolutions_consumed`（语料逐文件 lex→parse→typecheck→ir_gen，**差集必须为空 + 证据面地板**：
 产出过决议的文件数 `≥ 1`、被真实消费条目 `≥ 2`，无白名单）；决议形态覆盖 9 项钉板见
 `src/frontend/core/sema/tests/overload_resolutions.rs`（期望返回 / 位置实参 / 类型体内绑定 / `?` 操作数 /
@@ -933,7 +933,7 @@ impl Driver {
     限定名、请求名是裸名，聚合侧只按单元键限定化）→ 修复为聚合侧**直调 ir_gen 的**
     `import_aliases_from` 与 `resolve_call_target`（抽为 pub 单点，一处生产一处消费），
     并以矩阵钉测试覆盖具名导入两形态。**留档**：init 段 `DefId` 空白经实证为「一致性空白」
- 而非活体缺陷（codegen 名字回退可解析、四类 init 调用实测通过），已登记 
+ 而非活体缺陷（codegen 名字回退可解析、四类 init 调用实测通过），已登记
     以收口「函数体走 def、init 靠名字」的口径分叉。
 18. init 段 DefId 口径分叉收口（3.7.4，2026-10-11，38bd4b9e）：`assign_defs` 抽出
     `resolve_static_targets` 单点（Call/TailCall 字符串操作数 + MakeClosure），函数体与
@@ -944,7 +944,7 @@ impl Driver {
     即致红）。**勘误（2026-10-11）**：上述提交号经 `git pull --rebase` 重写——原
     b554497b/e60dcc87/b7ac7396 依次对应 rebase 后的 375789d2/d922a551/38bd4b9e；
     已推送的 dev 历史以新号为准（旧号为本地临时号，未进入远程历史）。
-19. 3.4.8 ③④ 落地与验证（2026-10-11，8ecf56f93）。（③④ 的设计依据见 #14；② 的落地见 #17，本条是其收口。）**实现**：`CHECK_STAGES` 尾部 = `…IrGeneration → Linking → Monomorphization`；Check 的 `Linking` 只做纯合并（聚合请求 + `link_module_irs`），入口校验整块留给 `RoleClassification`；`ir_generation_check` 生成后留存 `us.ir`（仅内存）；mono 失败在 Check 进收集通道、在 MultiFile 保持 `fail_with`；`into_outcome` 先 `take_check_diagnostics` 再判故障（结构故障不再清空已收集诊断）。**验证**：四轮独立验证（t3/t4/t10 + t5 跨形态矩阵）与一轮复审（t6）全 pass；语料差分 340/340 逐行 IDENTICAL、IR 快照零漂移、测试数 2643→2656。**过程中发现并同轮修的既有缺口**：F1（rootless 多文件 check 的请求名与 IR 定义键不同源 → 静默不特化，见 行的落地注记）——修法为聚合侧按真实定义键精确反查（非启发式），首版修法为聚合侧按真实定义键精确反查（`flat_defs`）；**同日勘误**：该桥已在回归修复中删除，根因改由 `module_key` 一职两用解耦（`script_mode`）解决，三者同源为 `{单元键}.{名字}`。该回归（CI 文档示例门禁 258 块 10 失败 → 0 失败）的定位与修法见 行的落地注记。**留档（既有、非本轮回归）**：E3005 help 文案与资源保护语义不符；multi-file E3005 的 span 标签错位（HEAD 二进制可复现）；请求收集面的类型参数位置依赖（同面归 3.5）。
+19. 3.4.8 ③④ 落地与验证（2026-10-11，8ecf56f93）。（③④ 的设计依据见 #14；② 的落地见 #17，本条是其收口。）**实现**：`CHECK_STAGES` 尾部 = `…IrGeneration → Linking → Monomorphization`；Check 的 `Linking` 只做纯合并（聚合请求 + `link_module_irs`），入口校验整块留给 `RoleClassification`；`ir_generation_check` 生成后留存 `us.ir`（仅内存）；mono 失败在 Check 进收集通道、在 MultiFile 保持 `fail_with`；`into_outcome` 先 `take_check_diagnostics` 再判故障（结构故障不再清空已收集诊断）。**验证**：四轮独立验证（t3/t4/t10 + t5 跨形态矩阵）与一轮复审（t6）全 pass；语料差分 340/340 逐行 IDENTICAL、IR 快照零漂移、测试数 2643→2656。**过程中发现并同轮修的既有缺口**：F1（rootless 多文件 check 的请求名与 IR 定义键不同源 → 静默不特化，见行的落地注记）——修法为聚合侧按真实定义键精确反查（非启发式），首版修法为聚合侧按真实定义键精确反查（`flat_defs`）；**同日勘误**：该桥已在回归修复中删除，根因改由 `module_key` 一职两用解耦（`script_mode`）解决，三者同源为 `{单元键}.{名字}`。该回归（CI 文档示例门禁 258 块 10 失败 → 0 失败）的定位与修法见行的落地注记。**留档（既有、非本轮回归）**：E3005 help 文案与资源保护语义不符；multi-file E3005 的 span 标签错位（HEAD 二进制可复现）；请求收集面的类型参数位置依赖（同面归 3.5）。
 
 20. 3.9.1 / 3.10.1 / 3.11.1 落地与诊断面收口（2026-10-12，809b9b936 + 8605a081b + 后续两笔）。
     **3.9.1（执行层守卫可达）**：解释型调用改**显式栈驱动**——`CallStatic`/`CallVirt`/`CallDyn`/`Spawn`/
@@ -979,7 +979,7 @@ impl Driver {
     旧形态是 didOpen/didChange 触发**两趟**编译：诊断走统一 Driver 管线，
     语义数据走 server.rs 的手工 lex→parse→单文件 typecheck（无模块注册表，
     项目内 `use` 解析失败、引用事件不产生，跨文件跳转/重命名/引用查找
-    静默落空——D55 登记的静默失败在本任务收口）。**实现**：(1) `Export`
+    静默落空——LSP 语义索引登记的静默失败在本任务收口）。**实现**：(1) `Export`
     携带 `definition_span`（extract_module_info 自 AST 标识符节点收割，
     与 typecheck 定义事件的 `def_span` 同源同值；native std 恒 None），
     `ModuleInfo` 携带 `definition_file`（Registry 臂按 DiscoveredFile
@@ -997,7 +997,7 @@ impl Driver {
     `analysis.rs` 单编译入口取代手工管线（server.rs 的
     `update_semantic_db` 删除），World 键统一为规范化 file URI
     （`uri.rs`：`path_to_uri(uri_to_path(u))` 幂等归一，盘符大小写
-    与 %XX 编码差异归一到同键）。**顺路修（D59 分流 B 类——旧行为
+    与 %XX 编码差异归一到同键）。**顺路修（语义修正分流 B 类——旧行为
     静默不动作，不改变任何原先成功程序的对外表现）**：项目内文件的
     跨文件跳转/重命名/引用查找自静默落空转为命中真实定义；词法错误
     时旧手工管线删除语义信息改为残缺 AST 染色保留（4.2.6 编辑器哲学
@@ -1143,7 +1143,7 @@ pub enum Aggregation {
 | `src/frontend/core/sema/checker.rs` | `TypeChecker::ownership_inputs` 判据点 | `unwrap_or_default()` 降级路径加 warning 诊断 |
 | `src/frontend/core/sema/checker.rs` | `1244` | 修正与 `1320` 不符的注释 |
 | `src/frontend/core/sema/layers/README.md` | 全文 | 层序表改为**实际**执行顺序；删除「下层失败上层不跑」（不存在 short-circuit） |
-| `src/frontend/core/sema/proof/smt/backend.rs` | `67-72` | **按 D58**：新增进程级共享单例（`LazyLock<Mutex<Option<Box<dyn Solver>>>>`）+ `with_shared_solver` 闭包访问口；`predicate.rs`/`checker.rs`/`ownership.rs` 三消费点改走共享口。`&'static` 裸引用形态不可行（`dyn Solver` 不 `Sync`），原文表述以 D58 为准 |
+| `src/frontend/core/sema/proof/smt/backend.rs` | `67-72` | **按求解器单例**：新增进程级共享单例（`LazyLock<Mutex<Option<Box<dyn Solver>>>>`）+ `with_shared_solver` 闭包访问口；`predicate.rs`/`checker.rs`/`ownership.rs` 三消费点改走共享口。`&'static` 裸引用形态不可行（`dyn Solver` 不 `Sync`），原文表述以求解器单例为准 |
 
 **删除**：`check_single_file` 与 LSP 的手工 lex/parse 序列（`diagnostic/mod.rs` 与 `lsp/handlers/diagnostics.rs` 均已按 `Program { kind: Check }` / `Lsp` 收敛）。
 
@@ -1173,7 +1173,7 @@ pub enum Aggregation {
 | 交付 | 验收 |
 | --- | --- |
 | `test_multifile_proof_obligation_not_dropped` | **必须为红**。若意外为绿，说明本文的漏洞分析需要重新复核 |
-| 多文件语料层：新建 `tests/yaoxiang-multifile/`（决议 D48——不混入单文件语料树；带 `yaoxiang.toml` 的项目夹具） | 单文件与多文件两版语料的诊断集可对比 |
+| 多文件语料层：新建 `tests/yaoxiang-multifile/`（决议多文件语料位置——不混入单文件语料树；带 `yaoxiang.toml` 的项目夹具） | 单文件与多文件两版语料的诊断集可对比 |
 | `src/driver/tests/obligations.rs` 骨架（先 `#[ignore]`） | 标 `#[ignore]`，S4 转绿（红态留档：摘除唯一结算点后 `pairs: 0`） |
 
 **回滚点**：无代码改动，纯新增测试。
@@ -1218,7 +1218,7 @@ pub enum Aggregation {
 | 交付 | 验收 |
 | --- | --- |
 | `layers/README.md` 层序改为实际顺序 | 文档与 `checker.rs` 调用点逐条对应 |
-| `backend.rs` 进程级共享单例（D58；**硬前置：Unknown 不入缓存**——否则一次超时经进程级缓存跨编译固化、且污染 cargo test 线程间共享） | 生产路径 `default_solver()` 调用点归零（仅测试保留）；缓存命中率跨三消费点可观测（计数器已在 89576fafd 落地） |
+| `backend.rs` 进程级共享单例（求解器单例；**硬前置：Unknown 不入缓存**——否则一次超时经进程级缓存跨编译固化、且污染 cargo test 线程间共享） | 生产路径 `default_solver()` 调用点归零（仅测试保留）；缓存命中率跨三消费点可观测（计数器已在 89576fafd 落地） |
 | `checker.rs` 的 `TypeChecker::ownership_inputs` 判据点（所有权块 `:1296-1340`、发射点 `:1531`）降级加 warning | 无 `body_checker` 时有诊断 |
 | `orchestrator.rs` 10 条 wasm 属性（4 正 + 6 反）的可达性判定 | 结论交 `06-cleanup-inventory.md` 的「F2 判定」小节，本文只登记判定需求 |
 
@@ -1255,11 +1255,10 @@ pub enum Aggregation {
 - **SMT 后端改单例后的线程安全未定**。`backend.rs:13-19` 已说明 `Solver` 只 `Send` 不 `Sync`，`Z3Backend` 的缓存是 `RefCell`；改成跨编译单元共享的单例后需确认访问路径全部经 `Mutex`。
 - **阶段并行化未评估**。多文件 typecheck 天然可并行，但并行会**掩盖顺序依赖缺陷**（如 termination 与 ownership 的实际顺序依赖）。应在等价性判据稳定后再开。
 
-> **本节原列的开放问题已全部裁决。** 逐条决定见 [RFC-039 决议登记](../../rfc/accepted/039-compiler-architecture.md)（D1–D64）。**本文不留任何待定项。**
 >
 ## 参见
 
-- [RFC-039 编译器架构](../../rfc/accepted/039-compiler-architecture.md) — 四层模型、阶段契约、判据分级、决议登记 D1–D64
+- [RFC-039 编译器架构](../../rfc/accepted/039-compiler-architecture.md) — 四层模型、阶段契约、判据分级
 - [01-routing.md](01-routing.md) — 阶段表与依赖方向规范、`scripts/ci/check-module-boundary.py`
 - [03-type-unification.md](03-type-unification.md) — 三套平行类型表示的收敛（本文不引入第四套）
 - [06-cleanup-inventory.md](06-cleanup-inventory.md) — wasm 分支可达性清理；`checker/semantic_tokens.rs` 的 `include!` 改造

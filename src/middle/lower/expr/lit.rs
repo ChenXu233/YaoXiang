@@ -35,7 +35,7 @@ impl AstToIrGenerator {
     ) -> Result<(), Diagnostic> {
         // 常量加载
         let const_val = literal_const_value(literal);
-        // 字面量类型是可信来源：直接落值表（7b.2 契约 §二 第 2 条）。
+        // 字面量类型是可信来源：直接落值表（7b.2 契约 §二第 2 条）。
         if let Some(ty) = const_val.mono_type() {
             self.note_value_type(&result_reg, ty);
         }

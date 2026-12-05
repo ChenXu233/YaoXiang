@@ -216,7 +216,7 @@ fn parse_module(source: &str) -> Module {
 }
 
 ///  / issue #505：算子派发命中的方法组**整组按活**——
-/// `u[0]` / `u == t` 的具名决议（`OperatorDispatch`）不产生 D20 重载决议
+/// `u[0]` / `u == t` 的具名决议（`OperatorDispatch`）不产生 PlanId 键控重载决议
 /// 条目，AST 引用收集里也没有 `index`/`equal` 短名 ⇒ 修复前两方法误报
 /// W1005（红态实测）。driver 把派发组喂进来后不得再报。
 #[test]

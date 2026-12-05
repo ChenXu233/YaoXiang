@@ -190,7 +190,7 @@ def _common_token_filters(span):
         return None
     if '://' in span:
         return None
-    # 只取形如 a/b 的前缀（去掉 :行号 / :列 之类后缀）
+    # 只取形如 a/b 的前缀（去掉 :行号 / :列之类后缀）
     token = span.split(':')[0] if re.match(r'^[A-Za-z0-9_./-]+:[0-9]', span) else span
     token = token.rstrip('.,;:)\'"')
     if '/' not in token:

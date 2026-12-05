@@ -170,7 +170,7 @@ fn run_check_with_stub_solver_refined(
     let env = crate::frontend::core::sema::environment::TypeEnvironment::new();
     let vars: std::collections::HashSet<String> = refined.iter().map(|s| s.to_string()).collect();
     // 桩求解器与 always_unsat() 是同一个：复用，而不是在这里再定义一遍。
-    // D58 后检查器只**借用**求解器：桩的生存期须覆盖 checker，故先绑定再借。
+    // 求解器单例后检查器只**借用**求解器：桩的生存期须覆盖 checker，故先绑定再借。
     let solver = always_unsat();
     let mut checker = TerminationChecker::new()
         .with_solver(Some(solver.as_ref()))
@@ -200,7 +200,7 @@ fn checker_with_measures<'a>(
     param_assumptions: &[(&str, Vec<ConstExpr>)],
     solver: Option<&'a dyn crate::frontend::core::sema::proof::smt::backend::Solver>,
 ) -> TerminationChecker<'a> {
-    // D58：求解器是共享实例的借用（生命周期参数化），不再注入所有权——
+    // 求解器单例：求解器是共享实例的借用（生命周期参数化），不再注入所有权——
     // 注入所有权要求每个消费点各自新建实例，正是本任务要消除的形态。
     TerminationChecker::new()
         .set_measures(owned_table(measures))
@@ -587,7 +587,7 @@ fn test_measure_obligation_proved_when_solver_reports_unsat() {
                   if b == 0 { return a }; \
                   return gcd(b, a % b) }";
     let measures = [("gcd", ConstExpr::NamedVar("b".to_string()))];
-    // 桩求解器先绑定：检查器只**借用**求解器（D58 生命周期参数化）
+    // 桩求解器先绑定：检查器只**借用**求解器（求解器单例生命周期参数化）
     let solver = always_unsat();
 
     // Act
@@ -612,7 +612,7 @@ fn test_measure_obligation_disproved_when_solver_reports_sat() {
                   if b == 0 { return a }; \
                   return gcd(b, a % b) }";
     let measures = [("gcd", ConstExpr::NamedVar("b".to_string()))];
-    // 桩求解器先绑定：检查器只**借用**求解器（D58 生命周期参数化）
+    // 桩求解器先绑定：检查器只**借用**求解器（求解器单例生命周期参数化）
     let solver = always_sat();
 
     // Act
@@ -812,7 +812,7 @@ fn test_measure_obligation_not_proved_when_solver_reports_unknown() {
                   if b == 0 { return a }; \
                   return gcd(b, a % b) }";
     let measures = [("gcd", ConstExpr::NamedVar("b".to_string()))];
-    // 桩求解器先绑定：检查器只**借用**求解器（D58 生命周期参数化）
+    // 桩求解器先绑定：检查器只**借用**求解器（求解器单例生命周期参数化）
     let solver = always_unknown();
 
     // Act
@@ -860,7 +860,7 @@ fn test_measure_disproof_emits_e4022_when_well_founded() {
     assert_eq!(
         codes,
         vec!["E4022".to_string()],
-        "良基性已证 + 递减判伪 应发射 E4022；实际: {codes:?}"
+        "良基性已证 + 递减判伪应发射 E4022；实际: {codes:?}"
     );
 }
 

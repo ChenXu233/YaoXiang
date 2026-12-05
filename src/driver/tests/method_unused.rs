@@ -153,7 +153,7 @@ fn test_uncalled_method_still_reported() {
 #[test]
 fn test_partially_called_overload_group_reports_the_unhit_sibling() {
     // Arrange：两个 Temp.to 重载（第 3 行 ->Float 声明序 0、第 7 行 ->String 声明序 1），
-    // 调用点带类型注解 ⇒ 重载决议生效（D20 决议表记下被选中的那一个）
+    // 调用点带类型注解 ⇒ 重载决议生效（PlanId 键控决议表记下被选中的那一个）
     let call_first = "Temp: Type = { value: Float }\n\nTemp.to: (self: &Temp) -> Float = (self) => {\n    return self.value\n}\n\nTemp.to: (self: &Temp) -> String = (self) => {\n    return \"hot\"\n}\n\nmain: () -> Void = {\n    t = Temp(1.0)\n    a: Float = t.to()\n}\n";
     let call_second = "Temp: Type = { value: Float }\n\nTemp.to: (self: &Temp) -> Float = (self) => {\n    return self.value\n}\n\nTemp.to: (self: &Temp) -> String = (self) => {\n    return \"hot\"\n}\n\nmain: () -> Void = {\n    t = Temp(1.0)\n    b: String = t.to()\n}\n";
     let (_d1, first_entry) = make_rootless_project(&[("main.yx", call_first)]);
@@ -293,7 +293,7 @@ fn test_resolved_method_marks_read_leaves_consumption_ledger_untouched() {
 // ① 类型体内 `Index(Temp, Int, Float)` / `Equal(Temp, Temp)` 声明 + 算子表达式
 //    `u[0]` / `u == t` 实际派发调用（run 值正确）⇒ `Temp.index` / `Temp.equal`
 //    不报 W1005——派发的具名决议是 `OperatorDispatch { type_name, method }`
-//    （RFC-011b，独立于 D20 重载决议表的义务通道），修复前死代码分析只消费
+//    （RFC-011b，独立于 PlanId 键控重载决议表的义务通道），修复前死代码分析只消费
 //    后者 ⇒ 两形态（单文件 2 条 / 跨单元 4 条）全部误报（红态实测）；
 // ② 守卫（不得借修复放宽）：接口声明了但算子从未作用于该类型 ⇒ 照报 W1005；
 // ③ 值级：跨单元派发的运行值保持 20.0 / false（修复只动警告面，IR 零漂移）。
@@ -302,9 +302,9 @@ fn test_resolved_method_marks_read_leaves_consumption_ledger_untouched() {
 // Temp.equal :9）；跨单元（issue 原文夹具）报 4 条（a.yx 与 b.yx 各 :6 / :9）；
 // `run` 值始终正确（20.0 / false）——方法确实被调用，警告为误报。
 //
-// D64 起（类型表示层身份）：`a.Temp` / `b.Temp` 是不同名义类型，`==` 只在同型
+// 类型身份起（类型表示层身份）：`a.Temp` / `b.Temp` 是不同名义类型，`==` 只在同型
 // 两侧成立——夹具的两条比较改为 `u == u` / `t == t`，仍覆盖两单元 `Equal`
-// 各被派发一次；跨型比较按 D59 **B 类收紧**改为类型错误（旧判据依赖裸名混同）。
+// 各被派发一次；跨型比较按语义修正分流 **B 类收紧**改为类型错误（旧判据依赖裸名混同）。
 
 /// issue #505 跨单元夹具的 a 侧（v+1.0 / true）：W1005 红态落在 :6 与 :9。
 const OP_DISPATCH_A: &str = "// a.yx —— Index/Equal 接口 + 两方法（被 main 的算子表达式派发调用）\nTemp: Type = {\n    v: Float,\n    Index(Temp, Int, Float),\n    Equal(Temp, Temp),\n}\nTemp.index: (self: &Temp, key: &Int) -> Float = (self, key) => {\n    self.v + 1.0\n}\nTemp.equal: (self: &Temp, other: &Temp) -> Bool = (self, other) => {\n    true\n}\n";
@@ -313,7 +313,7 @@ const OP_DISPATCH_A: &str = "// a.yx —— Index/Equal 接口 + 两方法（被
 const OP_DISPATCH_B: &str = "// b.yx —— 同构接口与两方法（值面不同：v*10.0 / false）\nTemp: Type = {\n    v: Float,\n    Index(Temp, Int, Float),\n    Equal(Temp, Temp),\n}\nTemp.index: (self: &Temp, key: &Int) -> Float = (self, key) => {\n    self.v * 10.0\n}\nTemp.equal: (self: &Temp, other: &Temp) -> Bool = (self, other) => {\n    false\n}\n";
 
 /// issue #505 跨单元入口：`u[0]` / 两侧同型 `==` 三个派发点（红态 = a/b 各 2 条 W1005）。
-/// D64：a.Temp 与 b.Temp 是不同名义类型，`==` 只在同型两侧成立（旧夹具的
+/// 类型身份：a.Temp 与 b.Temp 是不同名义类型，`==` 只在同型两侧成立（旧夹具的
 /// `u == t` 依赖裸名混同，L3 后是类型错误）。
 const OP_DISPATCH_MAIN: &str = "// main.yx —— 三个算子表达式分别派发 b.Temp.index / a.Temp.equal / b.Temp.equal\nuse a.{Temp}\nuse b.{Temp as TempB}\n\nmain = () => {\n    t = Temp(1.0)\n    u = TempB(2.0)\n    println(u[0])\n    println(u == u)\n    println(t == t)\n}\n";
 
@@ -376,7 +376,7 @@ fn test_operator_interface_declared_without_use_still_reports_unused_method() {
 #[test]
 fn test_operator_dispatch_cross_unit_run_values_unchanged() {
     // Arrange：rootless Script 形态（顶层绑定即程序体，值进全局槽位可观察）
-    // D64：同名跨模块类型是不同名义类型，比较必须同型（`u == u` 走 b、`t == t` 走 a）。
+    // 类型身份：同名跨模块类型是不同名义类型，比较必须同型（`u == u` 走 b、`t == t` 走 a）。
     let main = "use a.{Temp}\nuse b.{Temp as TempB}\n\nt = Temp(1.0)\nu = TempB(2.0)\nindexed = u[0]\neq = u == u\naeq = t == t\n";
     let (_dir, entry) = make_script_project(&[
         ("a.yx", OP_DISPATCH_A),

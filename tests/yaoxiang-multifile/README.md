@@ -1,6 +1,6 @@
 # 多文件语料层（tests/yaoxiang-multifile/）
 
-RFC-039 决议 D40（无条件必做）/ D48（位置裁决）确立的**项目级契约语料**：
+RFC-039 确立的**项目级契约语料**（多文件路径无条件必做；位置在 `tests/yaoxiang-multifile/`）：
 本层是多文件路径的行为判据来源
 （[07-equivalence-oracle.md](../../docs/src/dev/architecture/07-equivalence-oracle.md)
 §三层判据）。

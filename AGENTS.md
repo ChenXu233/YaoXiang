@@ -21,7 +21,7 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 **六条红线本体在 [coding-rules.md](docs/src/dev/coding-rules.md) 第三部分；下方「红线（review 必打回）」是它的 review 清单。**
 
-1. **读 [实现者手册 HOWTO.md](docs/src/dev/HOWTO.md)**——动工前自检表 + “补丁式修复”判定（D3）。它是入口；规则本体在 [coding-rules.md](docs/src/dev/coding-rules.md)。
+1. **读 [实现者手册 HOWTO.md](docs/src/dev/HOWTO.md)**——动工前自检表 + “补丁式修复”判定。它是入口；规则本体在 [coding-rules.md](docs/src/dev/coding-rules.md)。
 2. 三条禁令（概要，全文见 [coding-rules.md](docs/src/dev/coding-rules.md)）：**不得生造**（新概念先证明与既有概念不重复）、**不得职责累积**（一个模块一类职责）、**该重构不补丁**（同一行为 ≥2 处复制 / 新增第 N 个入口 / 一次改 ≥3 处同义映射 → 停工走设计流程）。
 
 ### 改文档之前（强制）
@@ -30,7 +30,7 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 同一条「先读再动手」也适用于文档。改任何规范 / 设计 / 计划文档前，必须读：
 
-1. **上游设计依据**：这次改动对应的 RFC 决议（[RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) 的决议登记 D1–D64，或该领域的专题 RFC）；
+1. **上游设计依据**：这次改动对应的 RFC 正文与附属设计文档（[RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) 与 `docs/src/dev/architecture/`），或该领域的专题 RFC；
 2. **同层相邻文档**：同一张表 / 同一组术语是否在别处已有定义（两处各写一份 = 「不得生造」的翻版）；
 3. **[docs-rules.md](docs/src/dev/docs-rules.md)**（文档规则本体；§5 是权威链与修改前提）。
 
@@ -47,7 +47,7 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 只报"有问题，等你定"而不给优缺点与推荐，等于把工作推回给用户。
 
-**语义偏差的适用面（RFC-039 D59 分流）**：**入口判据是「旧行为与已写条款是否一致」**，不是「编译器此前是否接受」——编译器误接受的程序不算成功。能指到 RFC/SPEC 节号并给出最小反例（应报未报 / 应过未过 / 静默给错结果）⇒ **A/B/C 三类可顺路修**，条件是**先红后绿 + 条款与反例 + 不改变「原先符合规范」程序的对外表现 + 同提交登记 + 基线同提交再生与人工 review**；**指不到条款（规范未写明、歧义、旧行为本已合规）⇒ D/E/F，仍须先找用户裁决**。规范未写明 ≠ 违反规范。判据见 [07](docs/src/dev/architecture/07-equivalence-oracle.md) §语义修正的分流判据 与 [RFC-039 决议登记 D59](docs/src/rfc/accepted/039-compiler-architecture.md)。
+**语义偏差的适用面（07 的语义修正分流判据）**：**入口判据是「旧行为与已写条款是否一致」**，不是「编译器此前是否接受」——编译器误接受的程序不算成功。能指到 RFC/SPEC 节号并给出最小反例（应报未报 / 应过未过 / 静默给错结果）⇒ **A/B/C 三类可顺路修**，条件是**先红后绿 + 条款与反例 + 不改变「原先符合规范」程序的对外表现 + 同提交登记 + 基线同提交再生与人工 review**；**指不到条款（规范未写明、歧义、旧行为本已合规）⇒ D/E/F，仍须先找用户裁决**。规范未写明 ≠ 违反规范。判据见 [07 §语义修正的分流判据](docs/src/dev/architecture/07-equivalence-oracle.md)。
 
 ## 团队编排约定（强制）
 
@@ -64,7 +64,7 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 ## 发现值得记录的规则时
 
-工作中若发现值得固化的规则（如被反复纠正的做法、新的红线、新的判定标准），**先向用户提出，经同意后**再按归属落位——代码规则进 [coding-rules.md](docs/src/dev/coding-rules.md)，文档规则进 [docs-rules.md](docs/src/dev/docs-rules.md)，动工入口进 [HOWTO.md](docs/src/dev/HOWTO.md)，RFC 级裁决进对应 RFC 的决议登记。规则以文档为准，不要只留在对话记录里。**且规则文本（不只是意图）必须先贴给用户过目，获同意后才能提交**——用户批准了「要加这条规则」不等于批准了你的措辞。
+工作中若发现值得固化的规则（如被反复纠正的做法、新的红线、新的判定标准），**先向用户提出，经同意后**再按归属落位——代码规则进 [coding-rules.md](docs/src/dev/coding-rules.md)，文档规则进 [docs-rules.md](docs/src/dev/docs-rules.md)，动工入口进 [HOWTO.md](docs/src/dev/HOWTO.md)，RFC 级裁决进对应 RFC 正文。规则以文档为准，不要只留在对话记录里。**且规则文本（不只是意图）必须先贴给用户过目，获同意后才能提交**——用户批准了「要加这条规则」不等于批准了你的措辞。
 
 ## 常用命令
 
@@ -118,7 +118,7 @@ git pull --rebase origin dev        # 与对端无冲突（merge-tree 干净）�
 - 改 IR/语料行为而不同步基线：改 `src/`（前端/ir_gen/std）或语料 `.yx` 会改变 IR 或运行行为时，IR 快照与语料差分基线必须**同提交**更新（命令见常用命令区），各自 git diff 人工 review；快照/差分门禁红了说明基线欠账，不许绕
 - 用 import 别名弥合同语义概念（`as AstBinOp` 这类）
 - 新增 `include!`、新增跨层反向依赖（L2→L3 等）、`pub(crate)` 跨层泄漏增加
-- PR 必填块必须如实填写：D0 权威源模块名写不出 = 没查；「错误类型（A–F，按 D59）」漏标或与改动实际不符，同样打回
+- PR 必填块必须如实填写：D0 权威源模块名写不出 = 没查；「错误类型（A–F，按 07 的分流判据）」漏标或与改动实际不符，同样打回
 
 ## 关键文档地图
 
@@ -130,4 +130,4 @@ git pull --rebase origin dev        # 与对端无冲突（merge-tree 干净）�
 | [07](docs/src/dev/architecture/07-equivalence-oracle.md) | 等价性判据 C1–C6 |
 | [test-specification](docs/src/dev/test-specification.md) | 测试怎么写（命名/AAA/断言消息——写测试前必读） |
 | [docs-rules](docs/src/dev/docs-rules.md) | 文档怎么写（分类/风格/权威链——改文档前必读） |
-| [RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) | 总纲、决议登记 D1–D64 |
+| [RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) | 四层模型、阶段契约、判据分级 |

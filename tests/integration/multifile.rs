@@ -449,16 +449,16 @@ main = () => {
         err.contains("E1002"),
         "assignment across distinct same-named types must be E1002, got:\n{err}"
     );
-    // 显示口径（D64 补条款 / 方案 B）：同一条诊断里同名不同身份 ⇒ 参与冲突的
+    // 显示口径（类型身份补条款 / 方案 B）：同一条诊断里同名不同身份 ⇒ 参与冲突的
     // 名字一律限定到定义模块（`DefPath::project` 点号形态），不得再输出两个
     // 不可区分的 `Temp`。
     assert!(
         err.contains("b.Temp") && err.contains("c.Temp"),
-        "same-named distinct types must be qualified in the diagnostic (D64), got:\n{err}"
+        "same-named distinct types must be qualified in the diagnostic , got:\n{err}"
     );
 }
 
-/// 显示口径（D64 补条款 / 方案 B）的 API 契约：只限定冲突裸名，默认口径不变。
+/// 显示口径（类型身份补条款 / 方案 B）的 API 契约：只限定冲突裸名，默认口径不变。
 ///
 /// 直接驱动 `MonoType::type_name()` 与 `render_type_names`——渲染唯一实现的两个
 /// 出口；`type_name()` 被 IR 键 / 单态化 / 快照消费，必须逐字节保持裸名。
@@ -488,7 +488,7 @@ fn test_render_type_names_qualifies_only_conflicting_bare_names() {
     assert_eq!(
         render_type_names(&[&a_t, &b_t]),
         vec!["a.T".to_string(), "b.T".to_string()],
-        "同名不同身份必须限定（D64 显示口径）"
+        "同名不同身份必须限定（类型身份显示口径）"
     );
     assert_eq!(
         render_type_names(&[&a_t, &a_t]),
@@ -616,13 +616,13 @@ main = () => {}
     // Assert：E1011 的 expected/found 各自限定；E1099 签名内的嵌套名同样限定。
     assert!(
         e1011.contains("E1011") && e1011.contains("a.T") && e1011.contains("b.T"),
-        "E1011 两侧同名类型必须限定显示（D64 显示口径），got:\n{e1011}"
+        "E1011 两侧同名类型必须限定显示（类型身份显示口径），got:\n{e1011}"
     );
     assert!(
         e1099.contains("E1099")
             && e1099.contains("fn(Dog) -> a.T")
             && e1099.contains("fn(Dog) -> b.T"),
-        "E1099 签名内嵌套同名类型必须限定显示（D64 显示口径），got:\n{e1099}"
+        "E1099 签名内嵌套同名类型必须限定显示（类型身份显示口径），got:\n{e1099}"
     );
 }
 
@@ -886,9 +886,9 @@ main = () => {
 ///  修复轮 R1 / issue #465（先红后绿，值级断言）：**算子接口**两臂
 /// （Index / Equal）同样必须派发到定义单元。修复前 `u[0]` 走 a 的 `v+1.0`（3.0）、
 /// `u == u` 走 a 的 `true`——两臂拼调用名时用的是 typecheck 过来的短类型名。
-/// D64 起 a.Temp 与 b.Temp 是**不同名义类型**，`==` 只在同型两侧成立
+/// 类型身份起 a.Temp 与 b.Temp 是**不同名义类型**，`==` 只在同型两侧成立
 /// （旧夹具的 `u == t` 靠裸名混同取 b 的 equal，那是 L3 要消除的串味）。
-/// D59 分流：**B 类收紧**（原先被混同的静默错派改为类型错误；两臂仍各与
+/// 语义修正分流：**B 类收紧**（原先被混同的静默错派改为类型错误；两臂仍各与
 /// 自身比较，判据覆盖不变）。
 #[test]
 fn test_multifile_cross_unit_same_named_type_operator_arms_dispatch_to_defining_unit() {

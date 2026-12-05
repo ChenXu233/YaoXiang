@@ -129,7 +129,7 @@ impl TypeChecker {
     /// `classify_compile_time_value_params` 的 `ParamClassifier::is_type_name` 同源。
     ///
     /// 为什么读名字集合而不是类型表：§7.1 问的是**写出来的名字**，纯函数分类器只
-    /// 持有字符串；类型表的键按 归一为身份后，名字域的事实必须留在名字
+    /// 持有字符串；类型表的键按归一为身份后，名字域的事实必须留在名字
     /// 域（否则别名/定义名写名会在表键改身份时被一并误判）。
     ///
     /// **不是** `TypeEnvironment::resolves_type_name`：后者回答「这名字能不能当

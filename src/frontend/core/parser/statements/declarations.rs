@@ -160,7 +160,7 @@ fn parse_assign_after_target(
 ///
 /// **唯一判据** = 括号配平后是不是 `->`（[`at_fn_param_group`]）。此前的两层
 /// 形态前瞻（「`(` 内首 token 像不像命名形参」与「`(Type, Type) -> Ret` 是已移除
-/// 旧语法」）已随 RFC-039 D53 删除：裸类型项同样是形参（`Param ::= Identifier ':'
+/// 旧语法」）已随裸类型项删除：裸类型项同样是形参（`Param ::= Identifier ':'
 /// TypeExpr | TypeExpr`，SPEC type-system §3.5），`(Int, Int) -> Int` 是**无名参数
 /// 签名**而不是旧语法。配平扫描统一走 `ParserState::skip_balanced_parens`。
 fn resolve_annotation(state: &mut ParserState<'_>) -> Option<(Option<Type>, bool)> {
@@ -171,7 +171,7 @@ fn resolve_annotation(state: &mut ParserState<'_>) -> Option<(Option<Type>, bool
     }
     state.bump(); // consume ':'
 
-    // RFC-010 / D53: name: (a: Int, b: Int) -> Ret = body（参数名在签名中）
+    // RFC-010 / 裸类型项: name: (a: Int, b: Int) -> Ret = body（参数名在签名中）
     //                 name: (Int, Int) -> Int = (a, b) => ...（无名参数签名）
     if at_fn_param_group(state) {
         let (fn_params_parsed, return_type) =

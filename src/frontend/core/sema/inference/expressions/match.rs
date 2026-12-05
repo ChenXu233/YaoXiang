@@ -50,7 +50,7 @@ impl<'a> ExpressionInferrer<'a> {
 
         // 和类型判定（Generic 形态 / scope 镜像 Struct 形态）
         // 名义头保留**身份**（不是裸名）：后续变体表/穷尽性都按身份取；
-        // 裸名只用于显示与 import 用途记账（D64：同名和类型不串味）。
+        // 裸名只用于显示与 import 用途记账（类型身份：同名和类型不串味）。
         let sum_nominal: Option<crate::frontend::core::types::identity::Nominal> = match &resolved {
             MonoType::Generic { name, .. } if self.sum_variants(name).is_some() => {
                 Some(name.clone())
