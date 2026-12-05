@@ -118,14 +118,12 @@ YaoXiang 编译器按四层组织：编排（L1）、前端（L2）、语义与�
 
 | 文档                                                                              | 层次  | 主题                                         |
 | --------------------------------------------------------------------------------- | ----- | -------------------------------------------- |
-| [01-routing.md](../../dev/architecture/01-routing.md)                             | 跨层  | 功能路由表、依赖方向规范、目录职责与命名约定 |
+| [01-routing.md](../../dev/architecture/01-routing.md)                             | 跨层  | 依赖方向、目录职责、功能路由与扩展检查清单 |
 | [02-stage-contract.md](../../dev/architecture/02-stage-contract.md)               | L1    | 阶段契约、义务账本、Driver 与 ProgramKind    |
-| [03-type-unification.md](../../dev/architecture/03-type-unification.md)           | L2/L3 | 类型表示单一化与类型表门禁                   |
-| [04-ssa.md](../../dev/architecture/04-ssa.md)                                     | L3    | 中间表示的 SSA 纪律与校验判据                |
-| [05-frontend-paradigm.md](../../dev/architecture/05-frontend-paradigm.md)         | L2    | 词法收敛与声明式优先级表                     |
-| [06-cleanup-inventory.md](../../dev/architecture/06-cleanup-inventory.md)         | 全域  | 死代码与空头设计清理                         |
-| [07-equivalence-oracle.md](../../dev/architecture/07-equivalence-oracle.md)       | 跨层  | 等价性判据与回归门禁                         |
-| [08-maintenance-mechanism.md](../../dev/architecture/08-maintenance-mechanism.md) | 跨层  | 仓库维护机制与决策程序                       |
+| [03-type-unification.md](../../dev/architecture/03-type-unification.md)           | L2/L3 | 类型表示分工、转换边界、类型身份与类型表门禁 |
+| [04-ssa.md](../../dev/architecture/04-ssa.md)                                     | L3    | IR 结构、SSA 不变量、校验、快照与寄存器分配  |
+| [05-frontend-paradigm.md](../../dev/architecture/05-frontend-paradigm.md)         | L2    | 词法结构、Pratt 语法、优先级表与错误恢复     |
+| [07-equivalence-oracle.md](../../dev/architecture/07-equivalence-oracle.md)       | 跨层  | 等价性判据 C1–C6、三层验证、语义修正分流     |
 
 ## 参考文献
 

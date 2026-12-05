@@ -321,36 +321,28 @@
             "link": "/dev/architecture/"
           },
           {
-            "text": "01 Routing & Dependency Rules",
+            "text": "01 Routing & Directory Duties",
             "link": "/dev/architecture/01-routing"
           },
           {
-            "text": "02 Stage Contracts",
+            "text": "02 Stage Contracts & Obligation Ledger",
             "link": "/dev/architecture/02-stage-contract"
           },
           {
-            "text": "03 Type Representation Unification",
+            "text": "03 Type Representation & Type Tables",
             "link": "/dev/architecture/03-type-unification"
           },
           {
-            "text": "04 SSA Intermediate Representation",
+            "text": "04 IR & SSA",
             "link": "/dev/architecture/04-ssa"
           },
           {
-            "text": "05 Frontend Paradigm",
+            "text": "05 Frontend: Lexing & Syntax",
             "link": "/dev/architecture/05-frontend-paradigm"
           },
           {
-            "text": "06 Dead Code & Empty Design Cleanup",
-            "link": "/dev/architecture/06-cleanup-inventory"
-          },
-          {
-            "text": "07 Equivalence Oracle",
+            "text": "07 Equivalence Criteria",
             "link": "/dev/architecture/07-equivalence-oracle"
-          },
-          {
-            "text": "08 Maintenance Mechanism",
-            "link": "/dev/architecture/08-maintenance-mechanism"
           }
         ]
       },

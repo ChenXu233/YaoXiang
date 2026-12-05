@@ -59,8 +59,7 @@
 ```
 
 **第 3 条是本手册存在的理由。**
-"改 ≥3 处同义映射"意味着你在维护一份平行事实——正确动作是消灭平行，不是再加一处。历史事故：3 套运算符枚举、5 个编译入口、手写类型同义词表（详见
-[08](architecture/08-maintenance-mechanism.md) 事故表）。
+"改 ≥3 处同义映射"意味着你在维护一份平行事实——正确动作是消灭平行，不是再加一处。
 
 ### 几条容易踩的硬规矩
 
@@ -181,8 +180,6 @@ python ../scripts/rfc/check_tracking.py        # RFC 状态一致性
 
 - [coding-rules.md](coding-rules.md) — 三条禁令、D0–D4、红线、review 清单（**代码规则本体**）
 - [docs-rules.md](docs-rules.md) — Diátaxis 分类规则、维基式语言风格（**文档规则本体**）
-- [08-maintenance-mechanism.md](architecture/08-maintenance-mechanism.md)
-  — 历史事故表、外部参照、被否方案论证（诊断记录，非规则来源）
 - [07-equivalence-oracle.md](architecture/07-equivalence-oracle.md) — C1–C6 判据定义
 - [01-routing.md](architecture/01-routing.md) — 职责类别权威定义、目标目录结构
 - [RFC-039](../rfc/accepted/039-compiler-architecture.md) — 四层模型、阶段契约、判据分级
