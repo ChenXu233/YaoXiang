@@ -127,7 +127,7 @@ pub struct TypeCheckResult {
 ///   不再按短名二次查表；
 /// - `param_names`：**胜出候选**的声明期形参名（接收者居首，与候选签名同序）。
 ///   命名实参的按名入槽以它为准：产出点按方法身份（[`DefPath`]）直查候选组取得，
-///  消费端因此既不用反解名字、也不再有第二份名字表（删 `method_param_info`）。
+///   消费端因此既不用反解名字、也不再有第二份名字表（删 `method_param_info`）。
 ///   空表 = 声明期名字不可用（候选与形参名对不齐）——消费端不得把空表冒充「名字已核对」。
 ///
 /// [`DefPath`]: crate::frontend::core::types::identity::DefPath

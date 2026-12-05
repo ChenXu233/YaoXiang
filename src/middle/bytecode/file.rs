@@ -25,8 +25,8 @@ const MAGIC: u32 = 0x59584243;
 ///   同一未发布窗口再改**类型号表**：`Int` 五档与 `Float` 两档各占独立号
 ///   （此前 `Int(64)` 与 `Float(32)` 同为 `9`、`Float(64)` 读回 `TypeRef("_")`），
 ///   编号与解码共用一张表、可逆往返；写侧对未知位宽与编译期 FFI 类型
-/// （`LibraryRef` / `ExternRef`）响亮拒绝而不是静默折算（依据见的 7e.4 行
-///   与本节 v5 条目；同源叙述在 [03-ir-and-criteria.md](../../../docs/src/dev/architecture/03-ir-and-criteria.md)
+///   （`LibraryRef` / `ExternRef`）响亮拒绝而不是静默折算（依据见的 7e.4 行
+///   与本节 v5 条目；同源叙述在 [03-ir-and-criteria.md](../../../docs/src/dev/architecture/04-ssa.md)
 ///   的「硬编码丢弃的跟踪」）。
 ///   同一未发布窗口回收 `TRY_BEGIN`(0xA0) / `TRY_END`(0xA1)（P10 S6）：两者**从无
 ///   生产者**（codegen 不产出、语言层无 try 语义）⇒ 旧 `.42` 不可能含这两个字节；

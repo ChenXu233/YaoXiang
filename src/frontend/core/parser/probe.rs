@@ -9,7 +9,7 @@
 //!
 //! - [`NullProbe`]：全 false，**无类型环境**入口与 parser 单元测试的基线；
 //! - L3 的语义探针 `SemanticProbe`（`sema::probe`）：以运算符接口表 / 内置谓词
-//!  判定 / 内置名表 / const 参数名表为准——9 个生产入口一律注入它。
+//!   判定 / 内置名表 / const 参数名表为准——9 个生产入口一律注入它。
 //!
 //! **L2 不再持有任何名字表**：6.4 曾在 parser 里留过两张封闭集
 //! （`CONSTRAINT_NAMES` / `PREDICATE_NAMES`）与一张 const 参数名表
