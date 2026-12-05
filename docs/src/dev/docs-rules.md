@@ -119,6 +119,7 @@ description: 'YaoXiang 文档的分类规则（Diátaxis）与维基式语言风
   [HOWTO.md](./HOWTO.md) 第二节「移动文档六同步」。
 - **格式**：表格对齐、围栏空行由 prettier（`docs/.prettierrc.json`）与 markdownlint 强制。
 - **中英镜像**：zh 是源，en 由翻译工作流同步。新增/移动 zh 文件后，en 侧路径必须一致。**例外**：错误码参考页不入库，zh 与 en 两侧都由 `scripts/docs/gen-error-code-docs.py` 在构建期产出（文案分别取 `locales/zh.json` 与 `locales/en.json`），不经翻译工作流。
+- **结构类问题先取渲染真值**：判断「结构对不对」（标题层级与数量、代码块范围、锚点能否跳转）时，判据是 `pnpm docs:build` 产出的 `dist/**/*.html`，不是源文的行数统计，也不是「zh 一定对、en 一定错」。实证（2026-12-05）：`dev/commit-convention.md` 的 zh 少了两个闭合围栏、`rfc/accepted/011a-interface-implementation.md` 的 zh 把段落紧贴 `---`（CommonMark 视作 setext 标题）——两次都是**源文**有问题、镜像反而是对的；只看 markdown 计数会把正确的一侧判成漂移。机械对账脚本（`scripts/check-translation-structure.mjs`）只负责**发现**不一致，判定责任方必须看建站产物。
 
 ## 4. 目录索引页的职责
 
