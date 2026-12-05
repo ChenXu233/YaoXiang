@@ -1992,6 +1992,9 @@ impl<'ctx> Emitter<'ctx> {
     /// incoming（生产端 `Load Void` 物化）没有具体类型证据；分析层只放行没有
     /// 使用点的合并值（live 合并值带位置拒绝），所以这里按 Phi 的 dst 类型物化
     /// 为 `undef`，不猜类型。
+    ///
+    /// 命中分析层 `phi_transfers` 事实的 `String` incoming 跳过 R2 的边 retain：
+    /// 该值在函数内唯一的使用点就是这条边，它持有的那一份引用直接转移给 Phi。
     #[allow(clippy::too_many_arguments)]
     fn emit_phi_incoming(
         &mut self,
@@ -2043,13 +2046,19 @@ impl<'ctx> Emitter<'ctx> {
                     )
                 };
                 let value = self.read(locals, values, operand, analysis)?;
+                // S3.5：命中「Phi 单用 incoming」事实的 String 值把唯一一份引用
+                // 转移给 Phi——跳过 R2 的边 retain。该值在函数内没有别的使用点
+                // （分析层按全函数 use 计数判定），转移后不会再有释放点。
+                let transferred =
+                    matches!(operand, Operand::Value(id) if analysis.phi_transfers.contains(id));
                 let mut retain_incoming = false;
                 let repr = match value.repr {
                     Some(repr) if value.ty == phi_slot.ty => {
                         // R2：Phi incoming 是前驱出口的一次拷贝，带对象头的值
-                        // 在边上取走一个引用。显式未知 incoming 按 dst 类型物化
-                        // 的 undef 不参与计数——它没有真实的持有者。
-                        retain_incoming = owns_heap_object(phi_slot.ty);
+                        // 在边上取走一个引用；命中单用转移事实的边例外（见上）。
+                        // 显式未知 incoming 按 dst 类型物化的 undef 不参与计数——
+                        // 它没有真实的持有者。
+                        retain_incoming = owns_heap_object(phi_slot.ty) && !transferred;
                         repr
                     }
                     Some(_) => bail!(

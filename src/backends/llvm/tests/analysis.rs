@@ -9,7 +9,9 @@
 //! 拒绝 + 非出口/无名/Int 可接受。目录模块按 test-specification
 //! 1.1/1.4 声明。
 
-use crate::backends::llvm::analysis::{analyze_module, ScalarType};
+use std::collections::HashSet;
+
+use crate::backends::llvm::analysis::{analyze_module, phi_transfers, ScalarType};
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
 use crate::middle::ir::ir::{
@@ -1015,6 +1017,318 @@ fn test_native_phi_known_type_mismatch_is_rejected() {
     assert!(
         detail.contains("Bool") && detail.contains("Int"),
         "Phi incoming type mismatch diagnostic must name both types: {detail}"
+    );
+}
+
+/// 本组 Phi 转移判据的 `String` 值表条目：只关心类型与定义块两个事实。
+fn string_value_at(defining_block: usize) -> ValueInfo {
+    ValueInfo {
+        ty: MonoType::Generic {
+            name: Nominal::flat("String").expect("'String' is a valid bare type name"),
+            args: Vec::new(),
+        },
+        debug_name: None,
+        defining_block,
+    }
+}
+
+/// 块 0 的 String 定义：`ValueId(id) = "a" + "b"`（owned 字符串）。
+fn string_add(id: u32) -> Instruction {
+    Instruction::Add {
+        dst: Operand::Value(ValueId(id)),
+        lhs: Operand::Const(ConstValue::String("a".to_string())),
+        rhs: Operand::Const(ConstValue::String("b".to_string())),
+        span: Span::dummy(),
+    }
+}
+
+/// 汇合块的 Phi：dst 固定 `ValueId(1)`，唯一 incoming 取前驱 `label` 的源值。
+fn phi_incoming(
+    label: usize,
+    source: u32,
+) -> Instruction {
+    Instruction::Phi {
+        dst: Operand::Value(ValueId(1)),
+        incoming: vec![(label, Operand::Value(ValueId(source)))],
+        span: Span::dummy(),
+    }
+}
+
+fn drop_value(id: u32) -> Instruction {
+    Instruction::Drop {
+        src: Operand::Value(ValueId(id)),
+        span: Span::dummy(),
+    }
+}
+
+fn jmp_to(target: usize) -> Instruction {
+    Instruction::Jmp {
+        target,
+        span: Span::dummy(),
+    }
+}
+
+fn jmp_if_not_to(target: usize) -> Instruction {
+    Instruction::JmpIfNot {
+        cond: Operand::Const(ConstValue::Bool(true)),
+        target,
+        span: Span::dummy(),
+    }
+}
+
+/// 两块夹具：块 0（前驱）的指令由调用方给出，块 1 是汇合块——Phi 取块 0 的
+/// `ValueId(0)` 作为唯一 incoming，随后 `Ret` 合并值。
+fn string_phi_blocks(
+    entry: Vec<Instruction>,
+    successors: Vec<usize>,
+) -> (Vec<BasicBlock>, Vec<ValueInfo>) {
+    let blocks = vec![
+        BasicBlock {
+            label: 0,
+            instructions: entry,
+            successors,
+        },
+        BasicBlock {
+            label: 1,
+            instructions: vec![phi_incoming(0, 0), ret_value(1)],
+            successors: vec![],
+        },
+    ];
+    (blocks, vec![string_value_at(0), string_value_at(1)])
+}
+
+/// 单用转移判据的模块夹具：块 0 拼出 owned 字符串后以 `Jmp` 进入汇合块，
+/// 汇合块只把它交给 Phi 再返回。
+fn phi_transfer_module() -> ModuleIR {
+    let function = FunctionIR {
+        name: "f".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Generic {
+            name: Nominal::flat("String").expect("'String' is a valid bare type name"),
+            args: Vec::new(),
+        },
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![string_add(0), jmp_to(2)],
+                    successors: vec![1],
+                },
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![phi_incoming(0, 0), ret_value(1)],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![],
+            values: vec![string_value_at(0), string_value_at(1)],
+            value_slots: vec![],
+        },
+    };
+    module_with(function)
+}
+
+#[test]
+fn test_native_phi_transfer_single_use_string_is_transferred() {
+    // Arrange：块 0 以 Jmp 进入块 1；ValueId(0) 是 String，唯一使用是块 1
+    // Phi 的 incoming，且定义块就是前驱块。
+    let (blocks, values) = string_phi_blocks(vec![string_add(0), jmp_to(2)], vec![1]);
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert_eq!(
+        transfers,
+        HashSet::from([ValueId(0)]),
+        "the single-use String incoming must transfer its reference to the Phi"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_fallthrough_predecessor_is_transferred() {
+    // Arrange：lower 的 else 臂块尾没有 Jmp，按布局落入汇合块——这条边仍是
+    // 无条件边（发射层补一条到布局下一块的分支），因此同样可以转移。
+    let (blocks, values) = string_phi_blocks(vec![string_add(0)], vec![1]);
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert_eq!(
+        transfers,
+        HashSet::from([ValueId(0)]),
+        "a fallthrough-only predecessor is the same unconditional edge and must transfer"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_value_with_second_use_is_not_transferred() {
+    // Arrange：同一个值在 Drop 里还有一次使用——转移会让第二次使用失去引用。
+    let (blocks, values) =
+        string_phi_blocks(vec![string_add(0), drop_value(0), jmp_to(3)], vec![1]);
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert!(
+        transfers.is_empty(),
+        "a value with a second use must keep the R2 edge retain: {transfers:?}"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_value_defined_outside_predecessor_is_not_transferred() {
+    // Arrange：值定义在块 0，Phi incoming 的前驱是块 1——定义块不是前驱块，
+    // 引用并非只在该前驱块内持有，不能转移。
+    let blocks = vec![
+        BasicBlock {
+            label: 0,
+            instructions: vec![string_add(0), jmp_to(2)],
+            successors: vec![1],
+        },
+        BasicBlock {
+            label: 1,
+            instructions: vec![jmp_to(3)],
+            successors: vec![2],
+        },
+        BasicBlock {
+            label: 2,
+            instructions: vec![phi_incoming(1, 0), ret_value(1)],
+            successors: vec![],
+        },
+    ];
+    let values = vec![string_value_at(0), string_value_at(2)];
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert!(
+        transfers.is_empty(),
+        "a value defined outside the incoming predecessor must keep the R2 edge retain: {transfers:?}"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_multi_successor_predecessor_is_not_transferred() {
+    // Arrange：定义块有两个后继，Phi 只是其中一条边的汇合点——边上还有
+    // 另一条路径，不能把唯一引用直接交给 Phi。
+    let blocks = vec![
+        BasicBlock {
+            label: 0,
+            instructions: vec![string_add(0), jmp_if_not_to(4)],
+            successors: vec![1, 2],
+        },
+        BasicBlock {
+            label: 1,
+            instructions: vec![phi_incoming(0, 0), ret_value(1)],
+            successors: vec![],
+        },
+        BasicBlock {
+            label: 2,
+            instructions: vec![Instruction::Ret {
+                value: Some(Operand::Const(ConstValue::String("z".to_string()))),
+                span: Span::dummy(),
+            }],
+            successors: vec![],
+        },
+    ];
+    let values = vec![string_value_at(0), string_value_at(1)];
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert!(
+        transfers.is_empty(),
+        "a predecessor with more than one successor must keep the R2 edge retain: {transfers:?}"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_conditional_single_successor_is_not_transferred() {
+    // Arrange：块尾是条件分支，目标恰好与落空边同为汇合块（块级后继去重后
+    // 只剩一个）。这条边不是无条件边，转移会让另一条运行路径失去引用。
+    let (blocks, values) = string_phi_blocks(vec![string_add(0), jmp_if_not_to(2)], vec![1]);
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert!(
+        transfers.is_empty(),
+        "a conditional terminator must keep the R2 edge retain even when successors dedup: {transfers:?}"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_closure_incoming_is_not_transferred() {
+    // Arrange：同样的单用 incoming 形态，但类型是闭包值。本切片只纳入
+    // String；Closure 的边 retain 语义保持不变。
+    let closure_type = fn_type(vec![], MonoType::Int(64));
+    let blocks = vec![
+        BasicBlock {
+            label: 0,
+            instructions: vec![
+                Instruction::MakeClosure {
+                    dst: Operand::Value(ValueId(0)),
+                    func: "g".to_string(),
+                    def: None,
+                    env: vec![],
+                    span: Span::dummy(),
+                },
+                jmp_to(2),
+            ],
+            successors: vec![1],
+        },
+        BasicBlock {
+            label: 1,
+            instructions: vec![phi_incoming(0, 0), ret_value(1)],
+            successors: vec![],
+        },
+    ];
+    let values = vec![
+        ValueInfo {
+            ty: closure_type.clone(),
+            debug_name: None,
+            defining_block: 0,
+        },
+        ValueInfo {
+            ty: closure_type,
+            debug_name: None,
+            defining_block: 1,
+        },
+    ];
+
+    // Act
+    let transfers = phi_transfers(&blocks, &values);
+
+    // Assert
+    assert!(
+        transfers.is_empty(),
+        "Closure Phi incoming keeps the R2 edge retain in this slice: {transfers:?}"
+    );
+}
+
+#[test]
+fn test_native_phi_transfer_fact_is_carried_by_function_analysis() {
+    // Arrange
+    let module = phi_transfer_module();
+
+    // Act
+    let analysis = analyze_module(&module, "phi_transfer.yx")
+        .expect("a single-use String incoming is supported");
+
+    // Assert
+    assert_eq!(
+        analysis.functions["f"].phi_transfers,
+        HashSet::from([ValueId(0)]),
+        "the transfer fact must be carried on FunctionAnalysis for the emitter"
     );
 }
 

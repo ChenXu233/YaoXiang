@@ -241,6 +241,32 @@ mod enabled {
         }
     }
 
+    /// 断言 owned 字符串在**指定分配数**下恰好回收：alloc == expected、
+    /// alloc == free、live == 0；VM/O0/O2 的退出码与 stdout 比对沿用
+    /// `native_owned_rc_traces`。
+    fn assert_native_owned_rc_counts(
+        source: &str,
+        stem: &str,
+        expected_alloc: u64,
+    ) {
+        let traces = native_owned_rc_traces(source, stem);
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert_eq!(
+                alloc, expected_alloc,
+                "fixture {stem} must allocate {expected_alloc} owned string(s) ({optimize}): alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                free, alloc,
+                "every owned string must be released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                live, 0,
+                "no owned string may stay live after the program ends ({optimize})"
+            );
+        }
+    }
+
     fn repo_project(name: &str) -> (PathBuf, PathBuf) {
         let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
@@ -2573,6 +2599,67 @@ mod enabled {
 
         // Assert
         // 合并值经 Phi 后仍按内容比较（__yx_rt_str_eq 不看地址）。
+    }
+
+    #[test]
+    fn test_native_string_concat_phi_single_use_true_arm_is_released_exactly_once() {
+        // Arrange：pick 只走 then 臂——两个拼接实参各分配一次，被选中那份的
+        // 引用经 Phi 边**转移**（不再边 retain），全部恰好回收。
+        let source = concat!(
+            "use std.assert\n",
+            "pick: (flag: Bool, a: String, b: String) -> String = (flag, a, b) => if flag { a } else { b }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(pick(true, \"a\" + \"b\", \"c\" + \"d\") == \"ab\", \"phi true arm\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "string_concat_phi_true", 2);
+
+        // Assert
+        // 修复前 Phi 边 retain 后源值没有释放点：trace 为 alloc=2 free=1 live=1。
+    }
+
+    #[test]
+    fn test_native_string_concat_phi_single_use_false_arm_is_released_exactly_once() {
+        // Arrange：pick 只走 else 臂——该臂在 IR 里按布局落入汇合块（块尾没有
+        // Jmp），这条无条件边同样转移；两个拼接各分配一次并恰好回收。
+        let source = concat!(
+            "use std.assert\n",
+            "pick: (flag: Bool, a: String, b: String) -> String = (flag, a, b) => if flag { a } else { b }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(pick(false, \"a\" + \"b\", \"c\" + \"d\") == \"cd\", \"phi false arm\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "string_concat_phi_false", 2);
+
+        // Assert
+        // 修复前 trace 为 alloc=2 free=1 live=1。
+    }
+
+    #[test]
+    fn test_native_string_concat_phi_single_use_computed_arms_is_released_exactly_once() {
+        // Arrange：两条计算臂各自拼接字面量（字面量是 immortal，不参与计数）；
+        // 两次调用各走一条臂：alloc=2、free=2、live=0。
+        let source = concat!(
+            "use std.assert\n",
+            "choose: (flag: Bool) -> String = (flag) => if flag { \"a\" + \"b\" } else { \"c\" + \"d\" }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(choose(true) == \"ab\", \"computed true arm\")\n",
+            "    assert.assert(choose(false) == \"cd\", \"computed false arm\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "string_concat_phi_computed", 2);
+
+        // Assert
+        // 修复前两条计算臂都走边 retain，trace 为 alloc=2 free=0 live=2。
     }
 
     #[test]

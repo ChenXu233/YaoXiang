@@ -99,7 +99,10 @@
         "native_aot::enabled::test_native_string_concat_of_parameters_matches_vm",
         "native_aot::enabled::test_native_string_concat_return_of_borrowed_parameter_matches_vm",
         "native_aot::enabled::test_native_string_concat_is_freed_exactly_once",
-        "native_aot::enabled::test_native_string_concat_empty_operand_is_a_new_allocation"
+        "native_aot::enabled::test_native_string_concat_empty_operand_is_a_new_allocation",
+        "native_aot::enabled::test_native_string_concat_phi_single_use_true_arm_is_released_exactly_once",
+        "native_aot::enabled::test_native_string_concat_phi_single_use_false_arm_is_released_exactly_once",
+        "native_aot::enabled::test_native_string_concat_phi_single_use_computed_arms_is_released_exactly_once"
       ]
     },
     {

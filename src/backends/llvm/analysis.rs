@@ -23,7 +23,7 @@ use anyhow::{anyhow, bail, Result};
 use crate::frontend::core::sema::MonoType;
 use crate::middle::ir::ir::{
     is_explicit_unknown_type, BasicBlock, ConstValue, FunctionBody, Instruction, LocalSlot,
-    ModuleIR, Operand, ValueId,
+    ModuleIR, Operand, ValueId, ValueInfo,
 };
 use crate::middle::ir::verify::verify_ssa;
 use crate::util::span::Span;
@@ -212,6 +212,10 @@ pub(super) struct FunctionAnalysis {
     /// 此列，仍按「一个槽一种类型」校验。
     pub(super) temp_locals: HashSet<usize>,
     pub(super) values: Vec<MonoType>,
+    /// Phi 单用 incoming 的所有权转移事实（S3.5）：这些 `String` 型 SSA 值在
+    /// 函数内只有一个使用点，且就是某条 `Phi` 的 incoming。发射层跳过该边的
+    /// R2 retain，把值持有的那一份引用直接交给 Phi；见 `phi_transfers`。
+    pub(super) phi_transfers: HashSet<ValueId>,
 }
 
 impl FunctionAnalysis {
@@ -469,7 +473,7 @@ pub(super) fn analyze_module(
                 function_source,
                 frame_prefix_len,
             )?;
-            let body = analyze_stream(
+            let mut body = analyze_stream(
                 module,
                 &analysis.signatures,
                 &analysis.definitions,
@@ -489,6 +493,9 @@ pub(super) fn analyze_module(
                 &module.source_files,
                 &[],
             )?;
+            // S3.5：Phi 单用 incoming 的所有权转移事实只由真实块图与值表计算；
+            // 发射层按同一集合跳过边 retain。
+            body.phi_transfers = phi_transfers(blocks, values);
             check_local_release_facts(blocks, frame_prefix_len, &function.name, function_source)?;
             analysis.functions.insert(function.name.clone(), body);
             analyzed_names.insert(function.name.clone());
@@ -1594,6 +1601,119 @@ fn analyze_stream(
         }
     }
     Ok(result)
+}
+
+/// Phi 单用 incoming 的所有权转移事实（S3.5）。
+///
+/// 集合里是满足全部守卫的 `String` 型 SSA 值。发射层对命中的 Phi 边跳过 R2 的
+/// 边 retain：该值持有的那一份引用直接转移给 Phi，而不是「边再 retain 一次、
+/// 源值在函数内却没有任何释放点」。
+///
+/// 守卫（任一不满足都不入集合）：
+///
+/// 1. 值类型是 `String`（`Closure` 与其它类型不纳入）；
+/// 2. 全函数对该值恰好一次使用（`Instruction::use_operands` 的全部出现，含
+///    `Drop`、`Ret`、调用实参与 Phi incoming）；
+/// 3. 这次使用是某条 `Phi` 的 incoming，且 incoming 的前驱块就是值的定义块
+///    （`ValueInfo.defining_block` 与实际定义指令所在块一致）；
+/// 4. 定义块只有唯一后继，且后继就是 Phi 所在块；这条边是无条件边——定义块
+///    以 `Jmp` 指向后继块首，或按布局落入布局上的下一块（lower 的 else 臂
+///    就是后者：块尾没有 `Jmp` 指令）；
+/// 5. Phi 位于该后继块内。
+///
+/// 未命中时发射层保持 R2 原语义（边 retain），源值的引用仍有释放点。
+pub(super) fn phi_transfers(
+    blocks: &[BasicBlock],
+    values: &[ValueInfo],
+) -> HashSet<ValueId> {
+    let mut block_index: HashMap<usize, usize> = HashMap::with_capacity(blocks.len());
+    let mut flat_start: Vec<usize> = Vec::with_capacity(blocks.len());
+    let mut next_start = 0usize;
+    for (index, block) in blocks.iter().enumerate() {
+        block_index.insert(block.label, index);
+        flat_start.push(next_start);
+        next_start += block.instructions.len();
+    }
+
+    // 定义点与使用点都从真实指令流取：与 `verify_ssa` 的 def/use 面同源。
+    // 一个值有多个定义点（非 SSA 形态）时记成 `None`，保守地不转移。
+    let mut definition: HashMap<u32, Option<usize>> = HashMap::new();
+    let mut uses: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
+    for (block_index, block) in blocks.iter().enumerate() {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            for operand in instruction.def_operands() {
+                if let Operand::Value(id) = operand {
+                    definition
+                        .entry(id.0)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(block_index));
+                }
+            }
+            for operand in instruction.use_operands() {
+                if let Operand::Value(id) = operand {
+                    uses.entry(id.0)
+                        .or_default()
+                        .push((block_index, instruction_index));
+                }
+            }
+        }
+    }
+
+    let mut transfers = HashSet::new();
+    for (id, value) in values.iter().enumerate() {
+        // 守卫 1：只有 String 参与本转移。
+        if !matches!(ScalarType::from_mono(&value.ty), Ok(ScalarType::String)) {
+            continue;
+        }
+        // 守卫 2：全函数恰好一次使用。
+        let Some(unique_use) = uses.get(&(id as u32)) else {
+            continue;
+        };
+        if unique_use.len() != 1 {
+            continue;
+        }
+        let (phi_block, phi_instruction) = unique_use[0];
+        // 守卫 3：唯一使用是这条 Phi 的 incoming，且前驱块就是定义块。
+        let Instruction::Phi { incoming, .. } = &blocks[phi_block].instructions[phi_instruction]
+        else {
+            continue;
+        };
+        let Some(pred_label) = incoming.iter().find_map(|(label, operand)| {
+            matches!(operand, Operand::Value(source) if source.0 == id as u32).then_some(*label)
+        }) else {
+            continue;
+        };
+        if value.defining_block != pred_label {
+            continue;
+        }
+        let Some(&pred_block) = block_index.get(&pred_label) else {
+            continue;
+        };
+        if definition.get(&(id as u32)) != Some(&Some(pred_block)) {
+            continue;
+        }
+        // 守卫 4：定义块只有唯一后继，后继就是 Phi 块，且这条边是无条件边。
+        if blocks[pred_block].successors.len() != 1
+            || blocks[pred_block].successors[0] != blocks[phi_block].label
+        {
+            continue;
+        }
+        let unconditional_edge = match blocks[pred_block].instructions.last() {
+            Some(Instruction::Jmp { target, .. }) => *target == flat_start[phi_block],
+            Some(
+                Instruction::JmpIf { .. } | Instruction::JmpIfNot { .. } | Instruction::Ret { .. },
+            ) => false,
+            // 无终结指令：按布局落入布局上的下一块。发射层为这类块补一条到
+            // 布局下一块的无条件分支（见 codegen 的块尾发射），因此要求 Phi
+            // 块就是布局上的下一块。
+            _ => pred_block + 1 == phi_block,
+        };
+        if !unconditional_edge {
+            continue;
+        }
+        transfers.insert(ValueId(id as u32));
+    }
+    transfers
 }
 
 fn operand_type(
