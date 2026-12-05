@@ -201,5 +201,17 @@
   "src/dev/design/llvm-aot-execution.md:en": "c4d742e2fcf597e6797acc05c105cf8d",
   "src/rfc/draft/018-llvm-aot-compiler.md:en": "16e54d338d4d142493cb2de6758289d5",
   "src/explanation/manifesto-wtf.md:en": "971f80caec5f3948e1aee61efce43add",
-  "src/dev/architecture/06-cleanup-inventory.md:en": "e2ee9360ed8336778977ecf4586d5fe8"
+  "src/dev/architecture/06-cleanup-inventory.md:en": "4e108931dbd28dd93b5ec1cac180c6b9",
+  "src/reference/stdlib/convert.md:en": "314a3b88c1a095d56929bfa575364d8d",
+  "src/reference/stdlib/fs.md:en": "876ee2b4de3bc0b2a10ec1a5d008b6d5",
+  "src/reference/stdlib/io.md:en": "7fb6438a4b8c58081242114425b7bbd5",
+  "src/reference/stdlib/dict.md:en": "55276f70928c6f8acc3857745c96809d",
+  "src/reference/stdlib/os.md:en": "34ae4634eac1124b5ef8a83a383a6a24",
+  "src/reference/stdlib/list.md:en": "b3953b498ca28c21e70ea6a2ac1450ae",
+  "src/reference/stdlib/range.md:en": "f29aadf76932ccb30c0e5034f25207b7",
+  "src/reference/stdlib/string.md:en": "4c8f55908635dabf0a4da44c24d0b5e8",
+  "src/reference/stdlib/result.md:en": "aaf4bcf6447c19ff3f2706277751ede9",
+  "src/dev/architecture/07-equivalence-oracle.md:en": "c025bfb3b58387f57c291044e0d7a4a8",
+  "src/reference/stdlib/time.md:en": "6e5aee191b5c3c24ac2f6cc9705ec9d5",
+  "src/dev/commit-convention.md:en": "35b7274db671fda81c9854952d0df408"
 }

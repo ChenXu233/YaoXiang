@@ -11,23 +11,22 @@ The time module.
 use std.time
 ```
 
-> **The implementation gap has been fixed (#338 / #340, 2026-09-19).**
+> **The implementation gap has been fixed (#338 / #340, 2026-09-19)**.
 >
-> The return type of `now` / `parse_time` is **`Int`** (Unix timestamp, in seconds). `DateTime` is
+> The return types of `now` / `parse_time` are **`Int`** (Unix timestamps in seconds). `DateTime` is
 > not a built-in type name—older versions used a temporary compatibility alias with the same meaning
-> (at runtime it was just `Int`, fixed as part of #338), and **P10 S11 (issue #513) has moved it
-> out**: writing a bare `DateTime` annotation now produces an unknown-type error; timestamps must
-> always be written as `Int`. The exported accessor names use a flat form, such as
-> **`datetime_year`** (`::` is a lexically reserved token and cannot appear in field-access
-> position).
+> (at runtime it was still `Int`; fixed as part of #338), and **P10 S11 (issue #513) has now removed
+> it**: a bare `DateTime` annotation is reported as an unknown type, so timestamps must always be
+> written as `Int`. The accessor export names use the flat form, such as **`datetime_year`** (`::`
+> is a reserved lexical token and cannot appear in a field-access position).
 >
-> The return values of `now()` / `parse_time()` can now be used directly for arithmetic, formatting,
-> and all accessors.
+> The values returned by `now()` / `parse_time()` can now be used directly in arithmetic,
+> formatting, and all accessors.
 >
-> **Time zone**: `format_time` and the eight `datetime_*` accessors all use `timestamp_to_datetime`
-> (`src/std/time.rs:123-178`), which is **pure UTC arithmetic**—it does not read the local time-zone
-> offset, and there is no distinction between `Local` and `Utc`. Accordingly, the ISO 8601 string
-> output by `datetime_to_string` is also in UTC.
+> **Time zone**: Both `format_time` and the eight `datetime_*` accessors use `timestamp_to_datetime`
+> (`src/std/time.rs:123-178`), which performs **pure UTC arithmetic**—it does not read the local
+> time-zone offset, and there is no distinction between `Local` and `Utc`. Therefore, the ISO 8601
+> string output by `datetime_to_string` is also in UTC.
 
 ## Function Overview
 
@@ -50,7 +49,9 @@ use std.time
 | `datetime_weekday`   | `(dt: Int) -> Int`                 |
 | `datetime_to_string` | `(dt: Int) -> String`              |
 
-<!-- stdlib:table:time end -->## Getting Time
+<!-- stdlib:table:time end -->
+
+## Retrieving Time
 
 ### now
 
@@ -64,12 +65,12 @@ now: () -> Int
 
 Returns the current time.
 
-Returns: an `Int` timestamp (**seconds**), i.e. the number of seconds since the Unix epoch
-(`src/std/time.rs:238-244` directly produces `RuntimeValue::Int`)—the return value **is** an `Int`:
+Returns: an `Int` timestamp (**seconds**), i.e., the number of seconds since the Unix epoch
+(`src/std/time.rs:238-244` directly returns `RuntimeValue::Int`)—the return value **is** an `Int`:
 it can be used directly in arithmetic and comparisons, and passed directly to
 [`format_time`](#format-time) and all `datetime_*` accessors.
 
-Use [`timestamp_ms`](#timestamp-ms) when millisecond precision is needed.
+Use [`timestamp_ms`](#timestamp-ms) when millisecond precision is required.
 
 ```yaoxiang
 use std.assert
@@ -77,14 +78,14 @@ use std.time
 
 main: () -> Void = {
     t = time.now()
-    assert(time.datetime_year(t) > 2020)     // Int, can be passed directly to accessors
+    assert(time.datetime_year(t) > 2020)     // Int, can be passed directly to an accessor
     assert(t > 0)                             // Int, can be used directly in comparisons
     println(time.format_time(t, "%Y-%m-%dT%H:%M:%SZ"))
 }
 ```
 
-> [`now`](#now) and [`timestamp`](#timestamp) return the same value (both are Unix timestamps in
-> seconds and have the type `Int`); both names are retained only for readability at call sites.
+> [`now`](#now) and [`timestamp`](#timestamp) return the same thing (both are Unix timestamps in
+> seconds and have the type `Int`); the two names are retained only for readability at call sites.
 
 ### timestamp
 
@@ -125,7 +126,7 @@ use std.assert
 use std.time
 
 main: () -> Void = {
-    // Millisecond precision is no coarser than second precision
+    // Millisecond precision is no lower than second precision
     assert(time.timestamp_ms() >= time.timestamp())
 }
 ```
@@ -140,12 +141,12 @@ sleep: (seconds: Float) -> Void
 
 <!-- stdlib:sig:time.sleep end -->
 
-Sleeps for the specified **number of seconds** (fractional values are allowed). The similarly named
+Sleeps for the specified **number of seconds** (decimals are allowed). The similarly named
 [`std.concurrent.sleep`](concurrent#sleep) uses **milliseconds**, so take care to distinguish them.
 
-- `seconds` — number of seconds to sleep; accepts `Int` (interpreted as seconds) or `Float`
+- `seconds` — Number of seconds to sleep; accepts `Int` (interpreted as seconds) or `Float`
 
-Error: throws `E6007` when the argument is neither `Int` nor `Float`.
+Error: throws `E6007` if the argument is neither `Int` nor `Float`.
 
 ```yaoxiang
 use std.time
@@ -169,13 +170,13 @@ format_time: (dt: Int, fmt: String) -> String
 
 <!-- stdlib:sig:time.format_time end -->
 
-Formats a timestamp according to `fmt`, with support for `strftime`-style placeholders.
+Formats a timestamp according to `fmt`, supporting `strftime`-style placeholders.
 
-- `dt` — Unix timestamp (**seconds**); must be an `Int`
-- `fmt` — format string
+- `dt` — Unix timestamp (**seconds**), must be an `Int`
+- `fmt` — Format string
 
-> The return values of [`now`](#now) and [`parse_time`](#parse-time) are already `Int`, so passing
-> them directly **does not** raise `E1002`.
+> The return values of [`now`](#now) and [`parse_time`](#parse-time) are `Int`, so passing them
+> directly **does not** cause `E1002`.
 
 Supported placeholders:
 
@@ -183,7 +184,7 @@ Supported placeholders:
 | ----------- | ------------------------------ | ------------ |
 | `%Y`        | Four-digit year                | `2024`       |
 | `%m`        | Two-digit month                | `01`         |
-| `%d`        | Two-digit day of the month     | `15`         |
+| `%d`        | Two-digit day                  | `15`         |
 | `%H`        | Two-digit hour (24-hour clock) | `10`         |
 | `%M`        | Two-digit minute               | `30`         |
 | `%S`        | Two-digit second               | `00`         |
@@ -191,10 +192,10 @@ Supported placeholders:
 | `%F`        | Equivalent to `%Y-%m-%d`       | `2024-01-15` |
 | `%T`        | Equivalent to `%H:%M:%S`       | `10:30:00`   |
 
-Broken down in **UTC** (`src/std/time.rs:123-178` is pure arithmetic and does not include a local
-time-zone offset). Unknown placeholders are left unchanged.
+The timestamp is broken down in **UTC** (`src/std/time.rs:123-178` is pure arithmetic and does not
+include a local time-zone offset). Unrecognized placeholders are preserved as-is.
 
-Error: throws `E6007` when there are too few arguments.
+Error: throws `E6007` when too few arguments are provided.
 
 ```yaoxiang
 use std.assert
@@ -225,22 +226,22 @@ parse_time: (fmt: String, s: String) -> Int
 
 Parses a time string into a Unix timestamp (**seconds**) according to `fmt`.
 
-- `fmt` — format string; it **participates in parsing** (`src/std/time.rs:382` calls
+- `fmt` — Format string; it **participates in parsing** (`src/std/time.rs:382` calls
   `parse_by_format(&fmt, &s)`)
-- `s` — string to parse
+- `s` — String to parse
 
-Returns: an `Int` timestamp (**seconds; see [`now`](#now)**), which can be used directly for
-arithmetic, [`format_time`](#format-time), and all `datetime_*` accessors.
+Returns: an `Int` timestamp (**seconds**; see [`now`](#now)), which can be used directly in
+arithmetic, with [`format_time`](#format-time), and with all `datetime_*` accessors.
 
-The directives recognized by `fmt` correspond one-to-one with those of
-[`format_time`](#format-time): `%Y` `%m` `%d` `%H` `%M` `%S`, as well as the composite forms `%F`
-(`%Y-%m-%d`) and `%T` (`%H:%M:%S`). **Fields that are omitted default to January 1 at
-00:00:00**—`parse_time("%Y", "2024")` returns `2024-01-01T00:00:00Z`.
+The directives recognized by `fmt` correspond one-to-one with those in
+[`format_time`](#format-time): `%Y` `%m` `%d` `%H` `%M` `%S`, as well as the combined forms `%F`
+(`%Y-%m-%d`) and `%T` (`%H:%M:%S`). **Fields that are not present default to January 1 at
+00:00:00**—`parse_time("%Y", "2024")` yields `2024-01-01T00:00:00Z`.
 
-Error: throws `E6007` when the string does not match `fmt`, with a message of the form
+Error: throws `E6007` when the string does not match `fmt`, with a message such as
 `Invalid time format: '…' does not match '…'`. This means that `fmt` is a **contract**, not merely a
 hint: `parse_time("%d/%m/%Y", "15/01/2024")` succeeds, whereas
-`parse_time("totally-bogus", "2024-01-15T10:30:00")` reports an error.
+`parse_time("totally-bogus", "2024-01-15T10:30:00")` raises an error.
 
 ```yaoxiang
 use std.assert
@@ -253,7 +254,7 @@ main: () -> Void = {
     assert(time.datetime_month(ts) == 1)
     assert(time.datetime_day(ts) == 15)
 
-    // Composite directives are also recognized
+    // Combined directives are also recognized
     full = time.parse_time("%Y-%m-%d %H:%M:%S", "2024-01-15 10:30:00")
     assert(time.datetime_hour(full) == 10)
     assert(time.datetime_minute(full) == 30)
@@ -262,23 +263,23 @@ main: () -> Void = {
 
 ## Date Component Access
 
-`std.time` exports eight date-component accessors (`#338` has been fixed; the exported names use a
-flat form):
+`std.time` exports eight date component accessors (`#338` has been fixed, and the export names use
+the flat form):
 
-| Exported Name        | Signature             | Description             |
-| -------------------- | --------------------- | ----------------------- |
-| `datetime_year`      | `(dt: Int) -> Int`    | Four-digit year         |
-| `datetime_month`     | `(dt: Int) -> Int`    | Month (1–12)            |
-| `datetime_day`       | `(dt: Int) -> Int`    | Day of the month (1–31) |
-| `datetime_hour`      | `(dt: Int) -> Int`    | Hour (0–23)             |
-| `datetime_minute`    | `(dt: Int) -> Int`    | Minute (0–59)           |
-| `datetime_second`    | `(dt: Int) -> Int`    | Second (0–59)           |
-| `datetime_weekday`   | `(dt: Int) -> Int`    | Weekday (0 = Sunday)    |
-| `datetime_to_string` | `(dt: Int) -> String` | ISO 8601-format string  |
+| Export name          | Signature             | Description            |
+| -------------------- | --------------------- | ---------------------- |
+| `datetime_year`      | `(dt: Int) -> Int`    | Four-digit year        |
+| `datetime_month`     | `(dt: Int) -> Int`    | Month (1–12)           |
+| `datetime_day`       | `(dt: Int) -> Int`    | Day of month (1–31)    |
+| `datetime_hour`      | `(dt: Int) -> Int`    | Hour (0–23)            |
+| `datetime_minute`    | `(dt: Int) -> Int`    | Minute (0–59)          |
+| `datetime_second`    | `(dt: Int) -> Int`    | Second (0–59)          |
+| `datetime_weekday`   | `(dt: Int) -> Int`    | Weekday (0 = Sunday)   |
+| `datetime_to_string` | `(dt: Int) -> String` | ISO 8601-format string |
 
 The return values of `now()` / `parse_time()` are `Int` timestamps and can be passed directly to
-these accessors, or used directly with [`format_time`](#format-time). They are broken down in
-**UTC** (`src/std/time.rs:123-178` is pure arithmetic and does not include a local time-zone
+these accessors, as well as used directly with [`format_time`](#format-time). They are broken down
+in **UTC** (`src/std/time.rs:123-178` is pure arithmetic and does not include a local time-zone
 offset):
 
 ```yaoxiang
@@ -294,7 +295,7 @@ main: () -> Void = {
     // Equivalent to format_time
     assert(time.format_time(ts, "%Y-%m-%d") == "2024-01-15")
 
-    // 0 = Unix epoch (Thursday in UTC)
+    // 0 = Unix epoch (UTC Thursday)
     assert(time.datetime_weekday(0) == 4)
     assert(time.datetime_to_string(0) == "1970-01-01T00:00:00")
 }
@@ -302,5 +303,5 @@ main: () -> Void = {
 
 ## Related
 
-- [`std.concurrent`](concurrent) — sleeping in milliseconds
-- [Error Code Reference](../error-code/) — general `E6007` runtime error
+- [`std.concurrent`](concurrent) — Millisecond sleep
+- [Error code reference](../error-code/) — `E6007` generic runtime error

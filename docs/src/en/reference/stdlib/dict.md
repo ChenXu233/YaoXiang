@@ -5,18 +5,18 @@ description: 'Dictionary read/write, key-value views, and merging'
 
 # std.dict
 
-Dictionary (`Dict(K, V)`) operations module.
+The operations module for dictionaries (`Dict(K, V)`).
 
 ```yaoxiang
 use std.dict
 ```
 
-## Semantic Classification
+## Semantic Categories
 
-| Category                           | Functions                                                      | Behavior                                                    |
+| Category                           | Function                                                       | Behavior                                                    |
 | ---------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
-| Read-only borrow                   | `get` `has` `values` `keys` `entries` `len` `is_empty` `merge` | The source dictionary can be reused repeatedly              |
-| No arguments                       | `new`                                                          | Constructs an empty dictionary                              |
+| Read-only borrow                   | `get` `has` `values` `keys` `entries` `len` `is_empty` `merge` | The source dictionary can be reused                         |
+| No arguments                       | `new`                                                          | Construct an empty dictionary                               |
 | **Consumes the source dictionary** | `set` `delete`                                                 | The source dictionary is moved and cannot be used afterward |
 
 ```yaoxiang
@@ -51,7 +51,9 @@ main: () -> Void = {
 | `merge`    | `(A: Type, B: Type)(a: &Dict(A, B), b: &Dict(A, B)) -> Dict(A, B)`         |
 | `new`      | `(K: Type, V: Type)() -> Dict(K, V)`                                       |
 
-<!-- stdlib:table:dict end -->## Functions
+<!-- stdlib:table:dict end -->
+
+## Functions
 
 ### new
 
@@ -63,11 +65,11 @@ new: (K: Type, V: Type)() -> Dict(K, V)
 
 <!-- stdlib:sig:dict.new end -->
 
-Creates an empty dictionary. The types `K` / `V` are inferred from context.
+Creates an empty dictionary. `K` / `V` are inferred from the context.
 
-> **You must use it; do not use `{}`**: `{}` is an **empty block** (with the value `Void`), not an
-> empty dictionary (`src/std/dict.rs:97-100`). The only way to construct an empty dictionary is
-> `dict.new()`. Dictionary literals `{ "k": v, … }` are still available; see
+> **You must use this, not `{}`**: `{}` is an **empty block** (its value is `Void`), not an empty
+> dictionary (`src/std/dict.rs:97-100`). The only way to construct an empty dictionary is
+> `dict.new()`. The dictionary literal `{ "k": v, … }` can still be used; see
 > [Syntax Specification §1.6.4](../language-spec/syntax.md).
 
 ```yaoxiang
@@ -95,7 +97,7 @@ set: (K: Type, V: Type)(dict: Dict(K, V), key: Any, value: Any) -> Dict(K, V)
 <!-- stdlib:sig:dict.set end -->
 
 Returns a **new dictionary** with `key` → `value` written to it. `dict` is passed by value and is
-therefore **moved** after the call.
+**moved** after the call.
 
 ```yaoxiang
 use std.assert
@@ -118,10 +120,10 @@ get: (K: Type, V: Type)(dict: &Dict(K, V), key: Any) -> Any
 
 <!-- stdlib:sig:dict.get end -->
 
-Gets a value by key (read-only borrow; `dict` can be reused).
+Retrieves the value for a key (read-only borrow; `dict` can be reused).
 
-Returns: The value associated with the key. Error: **Throws `E6008` when the key does not exist**
-(missing key). Before retrieving the value, you can use [`has`](#has) to check first.
+Return: The value corresponding to the key. Error: **Throws `E6008` when the key does not exist**
+(missing key). You can use [`has`](#has) to check first.
 
 ```yaoxiang
 use std.assert
@@ -133,7 +135,7 @@ main: () -> Void = {
 }
 ```
 
-Retrieve the value after checking existence:
+Retrieve the value after checking for existence:
 
 ```yaoxiang
 use std.assert
@@ -183,10 +185,10 @@ delete: (K: Type, V: Type)(dict: Dict(K, V), key: Any) -> Dict(K, V)
 
 <!-- stdlib:sig:dict.delete end -->
 
-Returns a **new dictionary** with `key` removed. `dict` is passed by value and is therefore
-**moved** after the call.
+Returns a **new dictionary** with `key` removed. `dict` is passed by value and is **moved** after
+the call.
 
-Returns: A new dictionary. Deleting a nonexistent key does not raise an error; the dictionary
+Return: A new dictionary. Deleting a nonexistent key does not cause an error, and the dictionary
 remains unchanged.
 
 ```yaoxiang
@@ -210,10 +212,10 @@ keys: (A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)
 
 <!-- stdlib:sig:dict.keys end -->
 
-Returns a list containing all keys (read-only borrow).
+Returns a list of all keys (read-only borrow).
 
 > The return order depends on the hash implementation and is **not guaranteed to be stable**. Sort
-> the result yourself when ordered output is required.
+> the results yourself when ordered output is needed.
 
 ```yaoxiang
 use std.assert
@@ -237,7 +239,7 @@ values: (A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)
 
 <!-- stdlib:sig:dict.values end -->
 
-Returns a list containing all values (read-only borrow). The order is not guaranteed to be stable.
+Returns a list of all values (read-only borrow). The order is not guaranteed to be stable.
 
 ```yaoxiang
 use std.assert
@@ -286,7 +288,7 @@ len: (K: Type, V: Type)(dict: &Dict(K, V)) -> Int
 
 <!-- stdlib:sig:dict.len end -->
 
-The number of entries. Read-only borrow; `dict` can be reused repeatedly.
+Number of entries. Read-only borrow; `dict` can be reused.
 
 Error: Throws `E6007` when the argument is not a dictionary.
 
@@ -297,7 +299,7 @@ use std.dict
 main: () -> Void = {
     d = dict.set(dict.new(), "a", 1)
     assert(dict.len(d) == 1)
-    assert(dict.len(d) == 1)      // Reusable
+    assert(dict.len(d) == 1)      // Can be reused
 }
 ```
 
@@ -336,10 +338,10 @@ merge: (A: Type, B: Type)(a: &Dict(A, B), b: &Dict(A, B)) -> Dict(A, B)
 
 <!-- stdlib:sig:dict.merge end -->
 
-Merges two dictionaries and returns a new dictionary. Both source dictionaries are read-only
-borrows, and neither is modified.
+Merges two dictionaries and returns a new dictionary. Both source dictionaries are read-only borrows
+and remain unchanged.
 
-On key conflicts, **the value from `b` overrides the value from `a`**.
+On a key conflict, **the value from `b` overrides the value from `a`**.
 
 Error: Throws `E6007` when either argument is not a dictionary.
 
@@ -356,5 +358,5 @@ main: () -> Void = {
 
 ## Related
 
-- [`std.list`](list) — handles the return values of `keys` / `values` / `entries`
+- [`std.list`](list) — Handles the return values of `keys` / `values` / `entries`
 - [Error Code Reference](../error-code/) — `E6008` missing key
