@@ -1,26 +1,28 @@
-# Compiler Architecture · Companion Documents
+# Compiler Architecture · Ancillary Documents
 
-> These documents expand the four-layer contracts defined by
-> [RFC-039](../rfc/accepted/039-compiler-architecture.md). Each one states only the **rules and code facts
-> currently in force**; design history, construction batches, and abandoned plans are not kept here.
+> This directory expands the four-layer contracts defined in
+> [RFC-039 Compiler Architecture](../../rfc/accepted/039-compiler-architecture.md). It documents
+> **only currently effective specifications and code facts**: no design process, implementation
+> batches, historical defects, or deprecated approaches.
 
 ## Reading Order
 
-| #   | Document                                                      | What it answers                                              |
-| --- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| 1   | [RFC-039](../rfc/accepted/039-compiler-architecture.md)       | Four-layer model, stage contracts, criteria tiers, glossary  |
-| 2   | [HOWTO.md](../HOWTO.md)                                       | Pre-change checklist and patch determination                 |
-| 3   | [coding-rules.md](../coding-rules.md)                         | Prohibitions, D0–D4 procedure, red lines, review checklist   |
-| 4   | [01-architecture.md](01-architecture.md)                      | Layers, dependencies, directory duties, routing, obligations |
-| 5   | [02-frontend.md](02-frontend.md)                              | Lexing, parsing, type representation and type tables         |
-| 6   | [03-ir-and-criteria.md](03-ir-and-criteria.md)                | IR/SSA, lowering, bytecode, equivalence criteria             |
+| Order | Document                                                             | What It Addresses                                                                                       |
+| ----- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1     | [RFC-039 Main Text](../../rfc/accepted/039-compiler-architecture.md) | Four-layer model, stage contracts, criteria classification, glossary                                    |
+| 2     | [HOWTO.md](../HOWTO.md)                                              | Implementer’s guide: pre-work checklist and patch adjudication                                          |
+| 3     | [coding-rules.md](../coding-rules.md)                                | Three prohibitions, D0–D4 decision procedure, red lines and review checklist (the rules themselves)     |
+| 4     | [01-architecture.md](01-architecture.md)                             | Four layers and dependencies, directory responsibilities, feature routing, stages and obligation ledger |
+| 5     | [02-frontend.md](02-frontend.md)                                     | Lexing, parsing, type representation and type tables                                                    |
+| 6     | [03-ir-and-criteria.md](03-ir-and-criteria.md)                       | IR/SSA, lowering, bytecode, equivalence criteria                                                        |
 
-## Documents
+## Documentation List
 
-| Document                                        | Layer     | Topic                                                                         |
-| ----------------------------------------------- | --------- | ----------------------------------------------------------------------------- |
-| [01-architecture.md](01-architecture.md)        | Cross/L1  | Dependencies, directory duties, routing, stages, Program/Driver, obligations   |
-| [02-frontend.md](02-frontend.md)                | L2        | Lexer, Pratt parser, precedence table, types, identity, type-table gates      |
-| [03-ir-and-criteria.md](03-ir-and-criteria.md)  | L3/Cross  | IR structure, SSA invariants, verifier/snapshots, lowering, bytecode, C1–C6   |
+| Document                                       | Layer          | Topic                                                                                                           |
+| ---------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------- |
+| [01-architecture.md](01-architecture.md)       | Cross-layer/L1 | Dependency direction, directory responsibilities, feature routing, stage set, Program/Driver, obligation ledger |
+| [02-frontend.md](02-frontend.md)               | L2             | Lexical structure, Pratt grammar, precedence table, type representation, type identity, type-table gates        |
+| [03-ir-and-criteria.md](03-ir-and-criteria.md) | L3/Cross-layer | IR structure, SSA invariants, validation/snapshots, lowering, bytecode, C1–C6 criteria                          |
 
-These are not RFCs and do not participate in `scripts/rfc/check_tracking.py`; they are part of RFC-039.
+These documents are not RFCs and are not tracked for status by `scripts/rfc/check_tracking.py`; they
+are part of RFC-039.
