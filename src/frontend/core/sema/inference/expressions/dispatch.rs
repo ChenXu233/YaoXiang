@@ -253,6 +253,10 @@ impl<'a> ExpressionInferrer<'a> {
                     container_ty = *inner;
                 }
                 let container_ty = self.solver.resolve_type(&container_ty);
+                // δ 展开（#623）：别名与本体同义——`IntList: Type = List(Int)` 的值
+                // 必须能像 `List(Int)` 一样下标，否则「能赋值、不能索引」。只作用于
+                // 分发，诊断仍用用户写的名字。
+                let container_ty = self.expand_alias_chain(container_ty);
                 // 元素面单点（List / Vec / Array / Set 首参、Dict 值参）——与键面分开：
                 // `k in d` 判键、`d[k]` 取值，两张脸不能合并。
                 if let Some(elem) = Self::container_element_type(&container_ty) {
@@ -374,7 +378,9 @@ impl<'a> ExpressionInferrer<'a> {
                 while let MonoType::Ref { inner, .. } = resolved {
                     resolved = *inner;
                 }
-                let resolved = self.solver.resolve_type(&resolved);
+                // δ 展开（#623）：别名逐跳展开到本体，字段/方法查找与本体同一口径。
+                // 展开前的 `obj_ty` 仍是诊断用语（用户看到的还是自己写的别名名）。
+                let resolved = self.expand_alias_chain(self.solver.resolve_type(&resolved));
 
                 let namespace_path = extract_namespace_path(obj);
 

@@ -1,0 +1,22 @@
+// 02-type-system/aggregates/type_alias_operations.yx
+// 覆盖: RFC-010 §5 类型别名 + RFC-027 §12.1 δ 展开（#623）
+// 验证: 别名上做与本体相同的操作——索引读取、字段读取、链式别名（A = B = 本体）
+// 状态: ✅ 可运行
+
+use std.assert
+
+IntList: Type = List(Int)
+Point: Type = { x: Int, y: Int }
+PointAlias: Type = Point
+PointAlias2: Type = PointAlias
+
+xs: IntList = [1, 2, 3]
+p: PointAlias2 = Point(1, 2)
+
+main: () -> Void = {
+    assert.assert(xs[1] == 2, "别名上的索引读取应与本体一致")
+    assert.assert(p.x == 1, "链式别名上的字段读取应与本体一致")
+    assert.assert(p.y == 2, "链式别名上的第二个字段同样可读")
+}
+
+main()

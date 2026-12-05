@@ -2837,7 +2837,16 @@ impl TypeChecker {
             poly.body.clone(),
             record_model.as_ref(),
         ));
-        self.env.add_type(name.to_string(), poly.clone());
+        // 身份由定义点显式给出（#623）：**类型别名**没有「体形状」可推身份
+        // （`IntList: Type = List(Int)` 的体是一个容器类型，不带 Nominal），
+        // 若只按 `Nominal::flat(写名)` 入表，带模块的引用（`nominal.module()` 非空，
+        // 单元键如 `p_alias2`）就查不到它——别名在限定单元里对所有「按身份查」的
+        // 消费者不可见（函数体检查器的字段/索引分发、δ 展开）。
+        let declared_identity = identity
+            .clone()
+            .unwrap_or_else(|| Nominal::flat(name).expect("已声明类型的写名必须是合法裸名"));
+        self.env
+            .add_type_with_identity(name.to_string(), poly.clone(), declared_identity);
         // 记录模型的键 = 类型身份：必须在 add_type 之后登记（先有身份条目才解析得出）。
         if let Some(model) = record_model {
             self.env.add_record_model(name, model);

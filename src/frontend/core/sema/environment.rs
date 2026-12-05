@@ -610,17 +610,29 @@ impl TypeEnvironment {
     /// 同一次登记产生三件事实，域各不相同：类型表（键 = 身份）、写名正向映射与
     /// §7.1 派生索引（后两者由 [`TypeTable`] 与表项同笔维护）、§7.1 名字集合
     /// （写名域，供纯函数分类器问答）。调用方不直接改这些表。
+    /// 表项、写名正向映射与 §7.1 派生索引三件事实由 [`TypeTable::insert`] 同笔
+    /// 维护（同一对象、同一写路径）：flat（单文件/内建/幻名）不入索引，重复身份
+    /// 首登记为准。
     pub fn add_type(
         &mut self,
         name: String,
         poly: PolyType,
     ) {
         self.declared_type_names.insert(name.clone());
-        // 表项、写名正向映射、§7.1 派生索引三件事实由 [`TypeTable::insert`] 同笔
-        // 维护（同一对象、同一写路径）：flat（单文件/内建/幻名）不入索引，重复身份
-        // 首登记为准。本函数与 [`TypeTable::extend_from`]（批量预载）是仅有的两条
-        // 登记路径，二者维护的是同一组派生事实。
         self.types.insert(name, poly);
+    }
+
+    /// 带显式身份的类型登记（#623）：别名（`IntList: Type = List(Int)`）没有
+    /// 「体形状」可推身份，身份只能由定义点给出——否则它在**带模块的引用**
+    /// （`nominal.module()` 非空）下查不到，别名在限定单元里等于不存在。
+    pub fn add_type_with_identity(
+        &mut self,
+        name: String,
+        poly: PolyType,
+        identity: Nominal,
+    ) {
+        self.declared_type_names.insert(name.clone());
+        self.types.insert_with_identity(name, identity, poly);
     }
 
     /// 获取类型定义（写名入口：内部经 [`Self::resolve_written`] 取键）

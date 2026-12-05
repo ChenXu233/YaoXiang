@@ -159,6 +159,49 @@ impl<'a> ExpressionInferrer<'a> {
         let key = self.type_identity_index?.get(nominal)?;
         defs.get(key.as_str())
     }
+    /// δ 展开（**只用于操作分发**）：把类型别名逐跳展开到它的定义体。
+    ///
+    /// 判据：RFC-010 §5 的类型别名与本体同义（`IntList: Type = List(Int)`），
+    /// 别名上必须能做与本体相同的操作。判等路径早已在归一化里做 δ 展开
+    /// （`layers/equivalence.rs` 的 `normalize_type`），但**操作分发**（索引、
+    /// 字段访问）此前只认一层、且只认 `Struct` 体——于是 `x: IntList = [1,2,3];
+    /// x[0]` 报「不可索引」、链式别名 `A: Type = B; B: Type = P` 上取字段报
+    /// 「非结构体」（#623）。
+    ///
+    /// 只沿 `TypeRef` 链走：别名指向别名时下一跳继续，`visited` 防环、跳数上限
+    /// 兜底；展开不到本体就返回原类型——**宁可少展开，不许猜**。
+    ///
+    /// **不改写已记录的类型**：调用方仍用展开前的类型做诊断，用户看到的仍是
+    /// 自己写的别名。
+    pub(super) fn expand_alias_chain(
+        &self,
+        ty: MonoType,
+    ) -> MonoType {
+        /// 别名链跳数上限：超过即判为病态输入，保持原类型（不是语义界限，
+        /// 只是防环的第二道闸——环由 `visited` 先拦）。
+        const MAX_ALIAS_HOPS: usize = 16;
+        let mut visited: std::collections::HashSet<
+            crate::frontend::core::types::identity::Nominal,
+        > = std::collections::HashSet::new();
+        let mut current = ty;
+        for _ in 0..MAX_ALIAS_HOPS {
+            let MonoType::TypeRef(nominal) = &current else {
+                return current;
+            };
+            let nominal = nominal.clone();
+            if !visited.insert(nominal.clone()) {
+                return current;
+            }
+            let Some(body) = self.type_def(&nominal) else {
+                return current;
+            };
+            if body.body == current {
+                return current;
+            }
+            current = body.body.clone();
+        }
+        current
+    }
     /// 名义类型 → 泛型类型定义模板（与 [`Self::type_def`] 同一本地键口径）。
     /// 写名 → 泛型模板（写名经类型表的唯一解析点；标量表与模板表同一身份口径）。
     pub(super) fn generic_def_by_written(
