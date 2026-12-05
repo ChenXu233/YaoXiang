@@ -1205,13 +1205,13 @@ pub enum FunctionBody {
     /// 返回值是类型 → {} 是类型字面量
     ///
     /// 载荷是 IR 原生的收窄形状（[`TypeDeclBody`]）：只保留 IR 真正消费的信息，
-    /// 不再携带语法层 `ast::Type`（WBS 6.6.12）。
+    /// 不再携带语法层 `ast::Type`。
     TypeDecl { body: TypeDeclBody },
 }
 
 /// 类型声明的 IR 原生载体（收窄）。
 ///
-/// **收窄口径**（WBS 6.6.12）：IR 只消费三样东西——① 字段的个数与顺序；② 每个字段的
+/// **收窄口径**：IR 只消费三样东西——① 字段的个数与顺序；② 每个字段的
 /// 类型（`MonoType`）；③ 该类型在字节码类型表里的项（[`TypeDeclBody::self_type`]）。
 /// **默认值表达式 / const 界表达式 / 匿名方法绑定 / span 一律不进**：默认值在
 /// `lower` 已降级成指令、const 界在类型检查层消费、匿名绑定在 `register_type_bindings`
@@ -1258,7 +1258,7 @@ pub struct TypeDeclField {
     pub is_method: bool,
 }
 
-/// 生成帧身份（WBS 2.1.4）。
+/// 生成帧身份。
 ///
 /// 一次**嵌套函数体**生成（函数 / 方法 / lambda / 匿名绑定 / 柯里层）对应一个帧号，
 /// 由 `lower::scope::NestedBodyGuard` 的两个构造函数发放；同一帧内登记的全部槽位

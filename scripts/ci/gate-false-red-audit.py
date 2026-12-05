@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gate-false-red-audit.py —— 门禁假红率回放（WBS P9 准入评估）
+"""gate-false-red-audit.py —— 门禁假红率回放（准入评估）
 
 对一条只读静态门禁，取 dev 上最近 N 个已合入提交的树逐个回放，统计
 「红了但当时已 review 通过」的比例。假红率 = 红 / 有效回放数。
 
 判据来源：coding-rules 7.1「换一个正确实现，它会不会红」。本工具把「已合入
 dev」当作「正确实现」的代理：门禁若在这些提交上红，说明它锚到了实现细节，
-而不是性质。准入参考线：假红率 > 5% 不进门禁（WBS P9 收口口径）。
+而不是性质。准入参考线：假红率 > 5% 不进门禁（收口口径）。
 
 用法：
   python scripts/ci/gate-false-red-audit.py --commits 30

@@ -34,7 +34,7 @@ pub mod semantic_db;
 // 类型环境
 pub mod environment;
 
-// 导入面（WBS 4.9.10 D-5）：类型名 → 提供模块的唯一来源
+// 导入面：类型名 → 提供模块的唯一来源
 pub mod import_face;
 
 // RFC-011b: 运算符接口与实现登记表
@@ -145,7 +145,7 @@ fn check_module_inner(
         checker.env().module_registry = ext_env.module_registry.clone();
     }
 
-    // 谓词名可见面（WBS 3.20.9 / #522）：本自由函数是单文件入口，
+    // 谓词名可见面（#522）：本自由函数是单文件入口，
     // scan 被检模块自身
     let namespace = probe::TypeLevelNamespace::scan_one(ast);
 
@@ -166,7 +166,7 @@ fn check_module_inner(
 
 /// 添加内置类型到环境
 ///
-/// **不含标量内置名**（WBS 6.1.2）：`Int` / `Bool` / `String` … 由
+/// **不含标量内置名**：`Int` / `Bool` / `String` … 由
 /// `MonoType::from_builtin_name` 单源解析（`TypeEnvironment::resolves_type_name`
 /// 第一条就是查它）。此处曾登记 `int` / `float` / `bool` / `string` / `void` /
 /// `never` / `char` 七个小写拼写，等于在类型表里留了第二份别名表——名字虽能

@@ -78,7 +78,7 @@ extern "C" {
         param_value: Z3_string,
     );
     /// 替换错误处理器。Z3 默认实现在出错时 `printf` 后 `exit(1)`——一个
-    /// ill-sorted 命令即可杀死宿主进程（WBS 3.19）；装 sink 后出错的 API
+    /// ill-sorted 命令即可杀死宿主进程；装 sink 后出错的 API
     /// 按 Z3 约定返回 0/null 并记录 error code，由调用方检查降级。
     pub fn Z3_set_error_handler(
         c: Z3_context,

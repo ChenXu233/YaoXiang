@@ -1,4 +1,4 @@
-//! 两套 BinOp 表示的同源互校（WBS 8.3.1）。
+//! 两套 BinOp 表示的同源互校。
 //!
 //! - 第一套：`ast::BinOp` —— parser 产出的语言级算子（表 `pratt/precedence.rs` 的
 //!   `op` 字段是 token → 算子的**唯一**声明）。

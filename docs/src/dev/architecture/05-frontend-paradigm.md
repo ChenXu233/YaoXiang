@@ -441,7 +441,7 @@ mod fstring_tests;
 
 **主张删除**，并在死代码清理的同时把 `tests/mod.rs:28-38` 的 `pub use` 再导出**全部删除**（它本身就是为了配合一个不存在的再导出设计，且正是它掩盖了空壳）。
 
-**阶段 3：补结合性用例。** 新增 `parser/tests/associativity.rs`（WBS 8.8.1），只经公共入口
+**阶段 3：补结合性用例。** 新增 `parser/tests/associativity.rs`，只经公共入口
 `parser::parse` / `parse_with_probe` 断言**语言级 AST 形状**：用例不引用 Pratt 内部符号（绑定力常量、
 `pratt` 子模块路径、`ParserState`），因此与 Pratt 内部解耦，守的是
 C5 等价面「合法程序的 AST 形状不变」：

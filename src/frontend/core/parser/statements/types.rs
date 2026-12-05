@@ -796,7 +796,7 @@ fn parse_struct_type(state: &mut ParserState<'_>) -> Option<Type> {
                         // 匿名函数绑定: name: FnType[pos] = lambda
                         //
                         // 形参与返回类型由**注解**提供：注解不是函数类型时没有可用的真实
-                        // 类型，只能报诊断并放弃该绑定——不得伪造返回值（WBS 6.6.7；
+                        // 类型，只能报诊断并放弃该绑定——不得伪造返回值（
                         // 6.3 的 `Type::Name{"()"}` 兜底正是被删掉的伪造载体）。
                         let Some((params, return_type)) = extract_fn_type_info(&field_type) else {
                             state.error(
@@ -1036,8 +1036,7 @@ fn unwrap_transparent_type(mut ty: &Type) -> &Type {
 /// 从函数类型中提取形参与返回类型。
 ///
 /// 返回 `None` = 注解（剥掉透明括号后）**不是**函数类型：匿名函数绑定的形参与返回
-/// 类型由注解提供，没有函数类型就没有可用的真实类型，调用方必须报诊断并放弃该绑定
-/// （WBS 6.6.7）。
+/// 类型由注解提供，没有函数类型就没有可用的真实类型，调用方必须报诊断并放弃该绑定。
 ///
 /// **不得**改成任何「占位返回类型」兜底——6.3 曾把 `Type::Void` 兜底换成
 /// `Type::Name{"()"}`：那既不是真实类型（下游会当成用户类型或 `Void` 的类型写法），

@@ -155,10 +155,10 @@ fn test_fstring_segments_format_spec() {
 
 #[test]
 fn test_fstring_interpolation_does_not_reenter_public_lexer_entry() {
-    // entry-call 特征化（WBS 8.2.4）：只守「parser 不逐插值重入公共词法入口
+    // entry-call 特征化：只守「parser 不逐插值重入公共词法入口
     // tokenize」这条入口边界，不宣称「完整词法分析只做 1 次」——批量入口内部
     // 对每个插值仍各跑一次完整 Lexer，完整词法分析次数仍为 N+1。
-    // 05:107 的 N+1 可观测量的真正收敛（单遍覆盖全部插值段）由 WBS 8.2.4 承接。
+    // 05:107 的 N+1 可观测量的真正收敛（单遍覆盖全部插值段）由 承接。
     use crate::frontend::core::lexer::{
         interpolation_batch_call_count, reset_lexing_call_counts, tokenize_call_count,
     };
@@ -177,12 +177,12 @@ fn test_fstring_interpolation_does_not_reenter_public_lexer_entry() {
     assert_eq!(
         tokenize_call_count(),
         1,
-        "parser 不得重入公共词法入口（entry-call 特征化；改前为 1 + N = {} 次；完整词法仍 N+1，单遍目标见 WBS 8.2.4）",
+        "parser 不得重入公共词法入口（entry-call 特征化；改前为 1 + N = {} 次；完整词法仍 N+1）",
         1 + interpolation_count
     );
     assert_eq!(
         interpolation_batch_call_count(),
         1,
-        "每个 f-string 只允许一次批量入口调用（entry-call 特征化；内部仍逐插值跑 Lexer，见 WBS 8.2.4）"
+        "每个 f-string 只允许一次批量入口调用（entry-call 特征化；内部仍逐插值跑 Lexer）"
     );
 }

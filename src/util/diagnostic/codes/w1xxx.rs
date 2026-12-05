@@ -28,13 +28,13 @@ define_codes!(W1XXX, {
     ("W1007", Warning, false, module_import_cycle(cycle: &str) => .param("cycle", cycle)),
     // W1063
     ("W1063", Warning, false, const_generic_unevaluable(constraint: &str) => .param("constraint", constraint)),
-    // W1081 终止性测度义务未判定（WBS 3.4.2：无求解器时 Unjudged 不再静默——
+    // W1081 终止性测度义务未判定（无求解器时 Unjudged 不再静默——
     // 「未判」≠「成立」，义务存在而判不了必须让用户知情）
     ("W1081", Warning, false, termination_obligations_unjudged(count: usize) => .param("count", count.to_string())),
     // W1080 编译期无法证明约束，已降级为运行时检查
     ("W1080", Warning, false, constraint_demoted() => ),
     // W1082 所有权分析降级：无函数体检查器 ⇒ 空类型账本 + 空调用点所有权表，
-    // 所有权判定退化为「什么都不冲突」（WBS 4.4.3 / 02 §S5 (d)；RFC-039 D59
+    // 所有权判定退化为「什么都不冲突」（(d)；RFC-039 D59
     // C 类「静默不动作」——降级必须留痕）。生产路径上 init_body_checker 先于
     // 所有权阶段执行、该分支不可达，故本码是**阶段契约防线**：一旦发射即说明
     // 阶段顺序被破坏。不并入 W1081（后者专指求解器缺失）与 W1080（约束降级）。

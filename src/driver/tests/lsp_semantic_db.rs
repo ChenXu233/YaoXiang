@@ -1,4 +1,4 @@
-//! Lsp 形态语义数据面钉测试 — 基于 WBS 4.6.1（LSP 语义数据管线统一）。
+//! Lsp 形态语义数据面钉测试 — 基于（LSP 语义数据管线统一）。
 //!
 //! 判据（09 验收「语义数据与诊断出自同一次编译；项目内跨文件跳转命中定义」）：
 //! - Lsp 形态的 `DriverOutcome.semantic_db` 以**单元文件路径**为键覆盖目标文件
@@ -17,7 +17,7 @@ use crate::frontend::config::CompileConfig;
 
 /// 落一个带 manifest 的双文件项目（lib.yx 定义 `add_one`，main.yx 导入并调用），
 /// 返回 (dir 守卫, 入口路径, lib 路径)。
-/// 清单合法（含 version）：WBS 3.23.1 / #503 起坏清单报 E3024 中止。
+/// 清单合法（含 version）： / #503 起坏清单报 E3024 中止。
 fn make_import_project() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("create tempdir");
     std::fs::write(

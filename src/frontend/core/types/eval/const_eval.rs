@@ -738,7 +738,7 @@ impl ConstGenericEval {
                     }
                 };
 
-                // 基础类型大小表（WBS 6.1.2：只收内置名，且**不是**内置名的清单——
+                // 基础类型大小表（只收内置名，且**不是**内置名的清单——
                 // 清单在 `MonoType::from_builtin_name`；本表不覆盖的名字一律报
                 // Unknown type，不猜大小）。
                 //

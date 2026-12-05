@@ -1343,7 +1343,7 @@ fn test_bare_request_name_resolves_to_qualified_definition_and_rewrites_call_sit
     );
 }
 
-// ==================== WBS 3.10.1 / issue #447：深嵌套类型的栈安全回归闸 ====================
+// ==================== / issue #447：深嵌套类型的栈安全回归闸 ====================
 
 /// 构造 `Vec^n(Int64)`（n 层嵌套 `Generic`）——「类型逐层增长」的最小载体。
 fn nested_generic(n: usize) -> MonoType {
@@ -1360,7 +1360,7 @@ fn nested_generic(n: usize) -> MonoType {
 
 /// 深嵌套类型上的四项结构操作都必须在**默认栈**内完成，不得崩栈。
 ///
-/// 判据来源（WBS 3.10.1 / issue #447 定位结论）：这些操作此前都是按类型嵌套
+/// 判据来源（issue #447 定位结论）：这些操作此前都是按类型嵌套
 /// 深度递归的原生调用，实测每层约：`Clone` 400 字节、`type_name` 328 字节、
 /// `type_name_hash` 164 字节；1 MiB 主线程栈在约 2500 层耗尽（0xC00000FD）。
 /// 深度取 4000（> 修复前临界 2500、< 修复后工作列表可承受的规模）：
@@ -1419,7 +1419,7 @@ fn test_native_fn_const_is_not_a_by_name_call_target() {
     );
 }
 
-// ==================== function_files 归属继承（#443 / WBS 3.20.28） ====================
+// ==================== function_files 归属继承（#443） ====================
 
 /// #443 不变量：特化名必须继承定义方的 `function_files` 归属。
 ///

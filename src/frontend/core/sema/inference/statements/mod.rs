@@ -209,7 +209,7 @@ pub struct StatementChecker {
     type_identity_index: HashMap<Nominal, String>,
     /// 实例化请求（收集所有泛型函数实例化需求）
     pub instantiation_requests: Vec<InstantiationRequest>,
-    /// WBS 3.4.1：编译期不可求值的 const 泛型约束（span + 约束描述）——
+    /// 编译期不可求值的 const 泛型约束（span + 约束描述）——
     /// 回收 ExpressionInferrer 同名收集字段，checker 汇聚发射 W1063
     pub unevaluable_const_constraints: Vec<(crate::util::span::Span, String)>,
     /// #335 G3 类型信息流接口：调用点所有权解析表（按调用 span 键控）
@@ -314,7 +314,7 @@ pub struct StatementChecker {
     /// 由 TypeChecker 排空进 SemanticDB 的 imports 表。
     /// 定义/引用事件走 ScopeManager 漏斗（scope.rs），不经此缓冲。
     semantic_imports: Vec<SemanticImportEvent>,
-    /// 跨文件导入项的真实定义位置（WBS 4.6.1）：use 行绑定名源 span →
+    /// 跨文件导入项的真实定义位置：use 行绑定名源 span →
     /// （定义文件， 定义名源 span）。import_binding 在导出携带
     /// `definition_span` 且模块携带 `definition_file` 时登记；std/native
     /// 导出不登记（回退现状：resolves_to 落 use 行）。TypeChecker 排空
@@ -767,7 +767,7 @@ impl StatementChecker {
     pub fn take_import_events(&mut self) -> Vec<SemanticImportEvent> {
         std::mem::take(&mut self.semantic_imports)
     }
-    /// 取走跨文件导入项的真实定义位置表（WBS 4.6.1）：use 行绑定名源 span →
+    /// 取走跨文件导入项的真实定义位置表：use 行绑定名源 span →
     /// （定义文件， 定义名源 span）。TypeChecker 排空引用事件时查表重写
     /// `resolves_to` 的 DefId。
     pub fn take_import_def_locations(
@@ -973,7 +973,7 @@ impl StatementChecker {
     }
 }
 
-/// 精化纯函数的对外面（WBS S13.3）：调用方沿用 `statements::X` 路径；
+/// 精化纯函数的对外面：调用方沿用 `statements::X` 路径；
 /// 实现已迁至 `refine.rs`，此处只重导出，不复制实现。
 pub(super) use refine::{
     ambiguous_std_export_diag, contains_unresolved_param, refine_binding_annotation,

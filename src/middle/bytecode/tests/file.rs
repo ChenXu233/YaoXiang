@@ -74,7 +74,7 @@ fn roundtrip_debug_section(file: &BytecodeFile) -> DebugSection {
 }
 /// 病史门 + 条款门（RFC-039 D17）：`.42` 载入侧曾把 `upvalue_count` 硬编 0，
 /// 闭包的上值槽数经一次落盘往返就丢了，而产物与运行结果都看不出异常
-/// （WBS 7e.1 收编的数据丢失）。
+/// （收编的数据丢失）。
 #[test]
 fn test_function_upvalue_count_round_trips_through_dot42() {
     // Arrange：带 2 个上值槽的函数（闭包体读 upvalue#0 / #1）

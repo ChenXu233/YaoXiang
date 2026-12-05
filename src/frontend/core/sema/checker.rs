@@ -118,7 +118,7 @@ pub struct TypeChecker {
     early_value_bindings: HashMap<String, PolyType>,
     /// #358：已声明的顶层函数名 → 签名（用于区分重复定义与合法重载）。
     declared_top_fns: HashMap<String, String>,
-    /// 类型级命名空间（WBS 3.20.9 / #522）：「名是不是谓词」的声明级事实。
+    /// 类型级命名空间（#522）：「名是不是谓词」的声明级事实。
     ///
     /// 由 `check_module` / `check_module_collect_all` / `collect_signatures`
     /// 的显式 `namespace` 参数注入——调用方 scan 自己可见的全部单元
@@ -172,7 +172,7 @@ fn record_uninstantiated_obligation(
     ErrorCodeDefinition::refined_unproven(record, field, constraint)
 }
 
-/// StatementChecker 构造参数（WBS 5.4.1 参数对象化；#598 起**唯一构造点**）。
+/// StatementChecker 构造参数（参数对象化；#598 起**唯一构造点**）。
 ///
 /// 字段与 [`inference::StatementChecker`] 的 `set_*` 一一对应（除 `collect_all`
 /// 对应 `set_collect_all_errors` 的条件调用）。**全部注入字段必填**：删掉懒构造点
@@ -584,7 +584,7 @@ impl TypeChecker {
     /// 在收集模式下，将收集所有错误后统一返回。
     ///
     /// `namespace`：本单元可见的类型级命名空间（`probe::TypeLevelNamespace`
-    /// ——「名是不是谓词」的声明级事实，WBS 3.20.9 / #522）。单文件入口传
+    /// ——「名是不是谓词」的声明级事实， / #522）。单文件入口传
     /// `scan_one(module)`；多文件入口传全部单元的 scan 并集。无默认值——
     /// 漏接即编译错误，不存在默认空集的静默路径。
     pub fn check_module(
@@ -615,7 +615,7 @@ impl TypeChecker {
     /// 用于在构建 Registry 时提取每个文件顶层绑定的真实 `MonoType`。
     /// 函数体里的跨文件引用留到完整三遍（pass3）才检查，彼时 Registry 已就绪。
     ///
-    /// `namespace`：Registry 阶段的谓词名可见面（WBS 3.20.9 / #522）。
+    /// `namespace`：Registry 阶段的谓词名可见面（#522）。
     /// 本方法**不执行第零遍**（`env.predicate_defs` 在此阶段为空）、导入
     /// 也未并——谓词判定只能走声明级 namespace，调用方（driver 的
     /// Registry 臂 / 嵌入 std）须传全部可见单元的 scan 并集。
@@ -629,7 +629,7 @@ impl TypeChecker {
         >,
     ) {
         self.type_level_namespace = namespace.clone();
-        // 导入面先成形（WBS 4.9.10 D-5）：pass2 的方法登记要按它定身份，
+        // 导入面先成形：pass2 的方法登记要按它定身份，
         // 漏建会让签名收集把本单元类型的方法落进无模块键位（静默错配）。
         self.env.install_import_face(module);
         // H1：先补种本单元谓词表，使 pass1 的记录模型分类看到内联命题体
@@ -744,7 +744,7 @@ impl TypeChecker {
         self.flush_pending_body_bindings();
     }
 
-    /// StatementChecker 唯一构造点（WBS 5.4.1）：两处构造点共用的注入清单。
+    /// StatementChecker 唯一构造点：两处构造点共用的注入清单。
     ///
     /// 共同注入面（改前两构造点逐字重复的 8 张表）在此一次登记；差集注入面
     /// 由 [`StatementCheckerBuildCtx`] 显式承载——主构造点传实值，懒构造点传
@@ -1036,7 +1036,7 @@ impl TypeChecker {
         module: &Module,
         collect_all: bool,
     ) -> TypeCheckResult {
-        // 导入面先成形（WBS 4.9.10 D-5 / L3-1b）：三遍里的方法键与类型身份
+        // 导入面先成形：三遍里的方法键与类型身份
         // 都按它解析。
         self.env.install_import_face(module);
 
@@ -1148,7 +1148,7 @@ impl TypeChecker {
         // RFC-027a §良基性：函数前置条件（形参精化代入后的约束）——良基性
         // `m >= 0` 的证据只能来自它（ℤ 上 `<` 不良基）。
         let param_assumptions = self.collect_param_refinements();
-        // WBS 3.4.2：终止性义务未判定数（无求解器时 Unjudged）随结果一并取出——
+        // 终止性义务未判定数（无求解器时 Unjudged）随结果一并取出——
         // T4「只判定并记录，不发射诊断」是静默通道，计数在 warnings 汇聚点发 W1081。
         let (term_results, unjudged_termination_obligations) =
             super::proof::smt::backend::with_shared_solver(
@@ -1184,7 +1184,7 @@ impl TypeChecker {
         // #256：类型账本从推断层移交，供 Move/Dup 分类
         // #265：经证明管线入口 check_ownership，分支守卫注入假设栈
         let (release_plan, escaped_refs, ownership_degradation) = {
-            // WBS 4.4.3 / 02 §S5 (d)：输入取自 body_checker（#256 账本 +
+            //  (d)：输入取自 body_checker（#256 账本 +
             // #335 G3 调用点所有权表）。缺失即降级为空输入并留诊断（第三项），
             // 在下方 warnings 汇聚点发射——静默降级曾是「静默不动作」通道。
             let (ledger, call_ownership, degradation) = self.ownership_inputs(module.span);
@@ -1207,7 +1207,7 @@ impl TypeChecker {
                         let _model_guard = crate::util::diagnostic::push_current_span(module.span);
                         self.add_error(model.into_diagnostic());
                     }
-                    // 02-stage-contract §漏洞证据链第 8 步（WBS 3.2.1）：所有权层
+                    // 02-stage-contract §漏洞证据链第 8 步：所有权层
                     // Unproven 不得被空臂吞掉——记账（proof_calls 上抛，与
                     // 5179/5318/5448 三处精化分支同一契约）+ 诊断（into_result
                     // 既定转换路径，不新造第二个 Unproven→Diagnostic 实现）。
@@ -1428,10 +1428,10 @@ impl TypeChecker {
         // #321 W1003：未使用导入警告（Warning 级，不阻断编译，经 warnings 通道流出）
         let import_warnings = self.collect_unused_import_warnings(module);
 
-        // WBS 3.4.2：求解器缺失时终止性测度义务判 Unjudged——「未判」≠「成立」，
+        // 求解器缺失时终止性测度义务判 Unjudged——「未判」≠「成立」，
         // 义务存在而判不了必须让用户知情（Warning 级，不阻断——同 W1003 契约）
         let mut warnings = import_warnings;
-        // WBS 4.4.3 / 02 §S5 (d)：所有权层输入降级（无 body_checker）留痕——
+        //  (d)：所有权层输入降级（无 body_checker）留痕——
         // 生产路径不可达（`init_body_checker` 先行），一旦发射即阶段契约被破坏。
         warnings.extend(ownership_degradation);
         if unjudged_termination_obligations > 0 {
@@ -1443,7 +1443,7 @@ impl TypeChecker {
             );
         }
 
-        // WBS 3.4.1：编译期不可求值的 const 泛型约束——事实链
+        // 编译期不可求值的 const 泛型约束——事实链
         //（environment → ExpressionInferrer → StatementChecker）在此汇聚，
         // 发射 W1063（Warning 级，不阻断——与 W1003 同一契约）
         if let Some(ref bc) = self.body_checker {
@@ -1483,7 +1483,7 @@ impl TypeChecker {
             interface_impl_registry: self.env.interface_impl_registry.clone(),
             sum_types: self.env.sum_types.clone(),
             // 和类型参数名表：与 sum_types 同键（类型身份）。模板表已是身份键控，
-            // 因此直接按身份过滤，不再经本地键往返（WBS 4.9.12 T2e）。
+            // 因此直接按身份过滤，不再经本地键往返。
             sum_type_param_names: self
                 .env
                 .generic_type_defs
@@ -1504,7 +1504,7 @@ impl TypeChecker {
     ///
     /// `body_checker` 缺失 ⇒ 空输入——所有权分析退化为「什么都不冲突」
     /// （**静默不动作**，RFC-039 D59 C 类 / 02 §S5 (d)）。返回值第三项即该降级的
-    /// 留痕诊断（WBS 4.4.3），调用方经 warnings 通道发射（不阻断编译）。
+    /// 留痕诊断，调用方经 warnings 通道发射（不阻断编译）。
     ///
     /// 抽成方法而非就地 `unwrap_or_default()`：生产路径上 `init_body_checker`
     /// 先于所有权阶段执行、输入恒存在，降级分支**不可达**——只有把判据抽出来
@@ -1523,7 +1523,7 @@ impl TypeChecker {
                 body_checker.call_ownership.clone(),
                 None,
             ),
-            // WBS 4.4.3：降级必须留痕——空账本照跑（保守方向不变），
+            // 降级必须留痕——空账本照跑（保守方向不变），
             // 但诊断随 warnings 通道上抛（02 §S5 (d) 的「无警告」缺口）
             None => (
                 HashMap::new(),
@@ -1541,7 +1541,7 @@ impl TypeChecker {
     ///
     /// **契约（#598）**：调用前必须已经 [`Self::init_body_checker`]。此前这里有一个
     /// 「懒构造」第二入口：只注入 8 张共同表、差集 13 表传 None——同一份检查器有两条
-    /// 构造路径、两张必须同步的清单（WBS 5.4 收敛后差集已显式化为 13 个 Option 参数，
+    /// 构造路径、两张必须同步的清单（收敛后差集已显式化为 13 个 Option 参数，
     /// 但懒构造点仍逐字传 None）。生产不可达（唯一幸存入口是 `pub check_stmt` 直调），
     /// 却要永久维护第二份清单，且两条路径对同一源码给不同诊断（类型/方法/运算条目表
     /// 在懒路径缺失）。已删除：安装点唯一（`init_body_checker`），未初始化即内部缺陷。
@@ -1844,7 +1844,7 @@ impl TypeChecker {
                     // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
                     // 约束求解在实例化点查接口实现登记表
                     &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
-                    // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
+                    // const 参数可接受的类型名：唯一权威在 L3 的探针
                     &super::probe::SemanticProbe,
                 );
                 // 处理统一函数语法
@@ -2737,7 +2737,7 @@ impl TypeChecker {
             // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
             // 约束求解在实例化点查接口实现登记表
             &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
-            // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
+            // const 参数可接受的类型名：唯一权威在 L3 的探针
             &super::probe::SemanticProbe,
         );
         let param_names: Vec<String> = generic_params.iter().map(|p| p.name.clone()).collect();

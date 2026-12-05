@@ -1,6 +1,6 @@
 //! 变量与字段访问表达式（Var / FieldAccess / 模块导出作值）
 //!
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast::Expr;
 use crate::frontend::core::types::identity::DefPath;

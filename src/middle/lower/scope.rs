@@ -2,7 +2,7 @@
 //!
 //! 符号表栈、局部槽位分配（`cur_locals` / `next_temp` / `temp_high_water` /
 //! 具名高水位）、全局槽位查询，以及 `note_*` written-type/量词事实的写入与读回。
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.1），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::{AstToIrGenerator, BindingLocation, LoopTargets, SymbolEntry};
 use crate::ast;
@@ -92,7 +92,7 @@ impl AstToIrGenerator {
         self.cur_locals[local_idx].origin = Some(self.cur_frame);
     }
 
-    /// 发放一个新生成帧号并切入（帧号的**唯一发放点**，WBS 2.1.4）。
+    /// 发放一个新生成帧号并切入（帧号的**唯一发放点**）。
     ///
     /// 只有 `NestedBodyGuard` 的两个构造函数调用它；入口点仍是那 7 处嵌套函数体
     /// （函数 / 方法 / lambda / 匿名绑定 / 柯里层 / spawn 体 / 模块级声明），
@@ -354,7 +354,7 @@ impl AstToIrGenerator {
         values
     }
 
-    // WBS 4.9.10 F1 退役：本模块曾有 `note_local_written_type` /
+    //  退役：本模块曾有 `note_local_written_type` /
     // `note_param_written_types` 两个写入点，把「用户写出来的类型名」记进
     // `SymbolEntry::written_type`，供派发归因时反查。那条链已整体删除——
     // 「这个名字属于哪个单元」的判定已上移 typecheck 的 `ImportFace`
@@ -671,7 +671,7 @@ struct SavedFrame {
     frame_upvalue_types: std::collections::HashMap<usize, MonoType>,
 }
 
-/// 嵌套函数体的寄存器帧 guard（WBS 7a.2）。
+/// 嵌套函数体的寄存器帧 guard。
 ///
 /// 一个**独立指令流**——函数 / 方法 / lambda / 匿名绑定 / curry 层——有自己一套
 /// 寄存器帧：临时槽从本体基数起算，槽位表与循环栈从空开始。进入时把父帧整体摘进
@@ -718,7 +718,7 @@ impl<'a> NestedBodyGuard<'a> {
     /// **声明面入口**：帧边界只覆盖槽位表 / 循环栈 / 当前 span，**两项计数不回滚**。
     ///
     /// 模块级声明（顶层函数、类型定义里的方法）用它：模块初始化序列不是函数体帧，
-    /// 它的寄存器计数沿用既有口径——接着用子体的终值（WBS 7a.2 保持 C1 zero-diff；
+    /// 它的寄存器计数沿用既有口径——接着用子体的终值（保持 C1 zero-diff；
     /// 计数的帧回滚只发生在父确实是一个帧的场合，见 [`Self::enter`]）。
     pub(super) fn enter_decl(gen: &'a mut AstToIrGenerator) -> Self {
         let saved = SavedFrame {

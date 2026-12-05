@@ -311,7 +311,7 @@ fn test_smt_negative_small_literal_comparison_regression() {
     );
 }
 
-/// WBS 3.19 判据④（后端硬屏障）：**非 Bool 断言**不得杀死进程。
+///  判据④（后端硬屏障）：**非 Bool 断言**不得杀死进程。
 ///
 /// 病史：Z3 的默认错误处理器对不合法命令打印 `Error: invalid argument` 后
 /// exit(1)——Rust 侧没有任何 catch 机会，编译器与测试进程同时死亡。本锚直接

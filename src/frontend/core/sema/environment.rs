@@ -46,7 +46,7 @@ pub struct ExportParamInfo {
     pub required_min: usize,
 }
 
-/// 泛型类型实例化结果（WBS 3.4.1）。
+/// 泛型类型实例化结果。
 ///
 /// `unevaluable_constraints` 携带编译期不可求值的 const 约束描述——
 /// environment 层产事实、调用方发诊断（W1063）；空 vec = 全部约束可判定。
@@ -125,9 +125,9 @@ pub enum BaseKind {
     Unknown,
 }
 
-/// 定义侧方法重载候选的**一个键位**（RFC-029f 改进 4 / WBS 4.9.7 / issue #464）。
+/// 定义侧方法重载候选的**一个键位**（RFC-029f 改进 4 / / issue #464）。
 ///
-/// 键是方法身份 [`DefPath`]（WBS 4.9.10 D-1/D-2）：无模块类型投影
+/// 键是方法身份 [`DefPath`]：无模块类型投影
 /// `Type.method`，用户类型投影 `{module}.{Type}.{method}`。
 ///
 /// 打包而非两张平行表的理由：候选与声明期形参名是**同序**配对不变式
@@ -230,11 +230,11 @@ impl MethodOverloadCandidates {
 #[derive(Debug, Default)]
 pub struct TypeEnvironment {
     pub vars: HashMap<String, PolyType>,
-    /// 类型表（**键 = 类型身份**，WBS 4.9.12 表键归一；形状见 [`TypeTable`]）。
+    /// 类型表（**键 = 类型身份**， 表键归一；形状见 [`TypeTable`]）。
     ///
     /// 写名入口 `get` 经唯一解析点 `resolve_written`；身份入口 `get_by_identity`。
     pub types: TypeTable,
-    /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间，WBS 4.9.12）。
+    /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间）。
     ///
     /// 这是**名字集合**，不是类型表、也不是身份索引：§7.1 问的是「写出来的这个
     /// **名字**是否解析到已声明类型」，其消费者 `classify_generic_params` 的
@@ -251,7 +251,7 @@ pub struct TypeEnvironment {
     ///
     /// 键是 [DefPath]（用户类型带模块键、内建类型无模块归属），由
     /// [Self::resolve_method_key] 唯一解析。此前按 `Type.method` 字符串键控：
-    /// 同名类型分属两个单元时字符串键互相覆盖（WBS 4.9.10 D-1/D-2）。
+    /// 同名类型分属两个单元时字符串键互相覆盖。
     pub method_bindings: HashMap<DefPath, MonoType>,
     /// RFC-011b: 同名方法的重载候选表（方法身份 → 候选组，定义侧声明序）。
     ///
@@ -284,7 +284,7 @@ pub struct TypeEnvironment {
     /// RFC-011b: 接口实现登记表（接口名 → 实例化条目，带类型实参维度）。
     /// 运算符查询与约束求解的唯一判据；不经普通名字解析（§名字与登记）。
     pub interface_impl_registry: HashMap<String, Vec<InterfaceImplEntry>>,
-    /// RFC-010: 记录式和类型登记表（**键 = 类型身份**，变体定义表，声明序；WBS 4.9.12）。
+    /// RFC-010: 记录式和类型登记表（**键 = 类型身份**，变体定义表，声明序）。
     /// 判定规则见 RFC-010「记录式和类型的变体构造（权威定义）」：
     /// 字段全为函数且返回自身 → 判定，全部函数字段升格为变体构造器。
     /// 写名查询走 [`Self::sum_type`] / [`Self::has_sum_type`]（唯一解析点）。
@@ -333,7 +333,7 @@ pub struct TypeEnvironment {
     /// Const 函数表 - 存储编译期常量函数
     /// 用于值依赖类型的编译期求值
     pub const_functions: HashMap<String, ConstFunction>,
-    /// 泛型类型定义模板表（**键 = 类型身份**，WBS 4.9.12 表键归一）
+    /// 泛型类型定义模板表（**键 = 类型身份**， 表键归一）
     /// 存储泛型类型构造器的模板，用于 List(Int) → { data: Array(Int), length: Int } 的展开
     ///
     /// 查询走 [`Self::generic_def`] / [`Self::has_generic_def`]（写名经唯一解析点
@@ -343,7 +343,7 @@ pub struct TypeEnvironment {
     /// 存储已注册的编译期谓词模板，供 PredicateResolver 使用
     pub predicate_defs:
         HashMap<String, crate::frontend::core::sema::predicate_resolver::PredicateDef>,
-    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**；WBS 4.9.12）。B.2 声明期一遍的
+    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**）。B.2 声明期一遍的
     /// **唯一写入点**；消费面 = 构造义务（refined walk）与 IR 量词传播（经
     /// `TypeCheckResult`）。写名查询走 [`Self::record_model`]（唯一解析点）。
     pub record_models: HashMap<Nominal, crate::frontend::core::sema::record_model::RecordModel>,
@@ -453,7 +453,7 @@ impl TypeEnvironment {
     }
 
     /// 定义侧候选表的**快照**：跨单元方法调用的决议输入
-    /// （RFC-029f 改进 4 / WBS 4.9.7 / issue #464）。
+    /// （RFC-029f 改进 4 / / issue #464）。
     ///
     /// 键是方法身份：不同模块的同名类型各占一条路径，合并无覆盖、与 HashMap
     /// 迭代序无关——确定性来自身份，不来自排序。
@@ -476,7 +476,7 @@ impl TypeEnvironment {
             .collect()
     }
 
-    /// 注入跨模块的方法重载候选（WBS 4.9.7 / #464 / 4.9.10 D-1）：
+    /// 注入跨模块的方法重载候选（#464 / 4.9.10 D-1）：
     /// 键是方法身份，注入只是把**别的单元**的候选组按各自路径落表——
     /// 与自有候选不会撞键（同名类型分属两单元也各有路径），无需作用域裁剪。
     pub fn inject_method_overloads(
@@ -631,7 +631,7 @@ impl TypeEnvironment {
         self.types.get(name)
     }
 
-    /// 写名 → 类型身份：**sema 内唯一解析点**（WBS 4.9.12）。
+    /// 写名 → 类型身份：**sema 内唯一解析点**。
     ///
     /// 判据唯一实现在**类型层**自由函数 `resolve_written_in`（本函数经
     /// [`TypeTable::resolve_written`] 转调，L3 的 `written_identity` 也转调同一函数）：
@@ -902,7 +902,7 @@ impl TypeEnvironment {
                     return Err(ErrorCodeDefinition::const_constraint_failed(&var_info).build());
                 }
                 Err(ProofFailure::Unproven { reason, .. }) => {
-                    // WBS 3.4.1：约束无法求值不再静默——事实上达，由调用方
+                    // 约束无法求值不再静默——事实上达，由调用方
                     // 发射 W1063（Warning，不阻断：实参非编译期常量 ≠ 程序错误，
                     // 但「约束保护失效」必须让用户知情——此前这里是全仓零登记的
                     // silent pass）。
@@ -945,8 +945,7 @@ impl TypeEnvironment {
         args: &[MonoType],
     ) -> MonoType {
         // 构造器变量（高阶类型参数）在**应用头部**：`F(A)` 的 F 绑定实参表
-        // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换
-        // （WBS 3.5.1「合一器在头部位置匹配构造器变量」）。
+        // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换。
         let head_map = crate::frontend::core::types::substitute::ctor_head_map(param_names, args);
         let walked = Self::replace_type_params_walk(ty, param_names, args);
         crate::frontend::core::types::substitute::substitute_ctor_heads(&walked, &head_map)

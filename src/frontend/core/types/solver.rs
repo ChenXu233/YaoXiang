@@ -786,7 +786,7 @@ impl TypeConstraintSolver {
             // `Maybe.some(7)` 的推断类型是零实参构造 `Generic{Maybe, []}`（同节
             // 「推断：类型自足」：`Result(Int, String).ok : (Int) -> Result(Int, String)`）。
             // 两者是**同一名义类型**的两种表示，在此汇合；缺失本臂时形参注解位与构造
-            // 值互不相等，合法程序被报 E1002（WBS 3.20.37）。
+            // 值互不相等，合法程序被报 E1002。
             //
             // 判据按**类型身份**（`s.name == *name`，`Nominal` 的 Eq 含模块键，D64）且
             // **空实参**：真泛型实例 `Maybe(Int)` 不与声明形态互相吞并；不用裸名相等。

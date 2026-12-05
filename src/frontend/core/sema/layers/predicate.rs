@@ -30,7 +30,7 @@ use crate::frontend::core::types::mono::MonoType;
 // `backend::with_shared_solver`，后端不可用（Z3 未安装）时**不 panic**，
 // 按 `SMTResult::Unknown` 保守降级——`Solver` 契约（backend.rs）：未知一律
 // 保守方向，由上层决定降级形态；此处上层即 checker 的 Unproven→诊断路径
-// （E2031 族硬错误），诊断仍在、进程不崩（WBS 3.3.1，02 §改动清单）。
+// （E2031 族硬错误），诊断仍在、进程不崩（02 §改动清单）。
 
 /// 求解器不可用时的保守降级结果。
 ///
@@ -188,7 +188,7 @@ fn try_implication(
 ) -> Option<ProofResult> {
     let assumptions = ctx.assumptions.current();
     // 排序的事实源在 translate_constraint：假设侧的变量由它按同一位置规则补全
-    // （D3：调用方不再重算一份）。WBS 3.19 的 `!b` / 裸 `b` 守卫正是死在
+    // （D3：调用方不再重算一份）。 的 `!b` / 裸 `b` 守卫正是死在
     // 「调用方只给约束侧排序、假设里的 Bool 变量缺席 → 后端按 Int 建常量」。
     let var_sorts = translate::infer_var_sorts(constraint, bindings);
 
@@ -232,7 +232,7 @@ fn try_smt_solve(
         });
     };
 
-    // 共享口（RFC-039 D58）；Z3 缺失不 panic——按 Unknown 保守降级（WBS 3.3.1）
+    // 共享口（RFC-039 D58）；Z3 缺失不 panic——按 Unknown 保守降级
     let smt_result = with_shared_solver(SolverConsumer::Predicate, |solver| match solver {
         Some(solver) => solver.solve(&commands, ctx.budget.time_ms_limit()),
         None => solver_unavailable_result(),

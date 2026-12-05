@@ -1,6 +1,6 @@
 //! 调用裁决族：调用表达式的推断与裁决入口。
 //!
-//! 自 `inference/expressions.rs` 纯搬移（WBS 7.0.4）：方法体与文档注释零改动，
+//! 自 `inference/expressions.rs` 纯搬移：方法体与文档注释零改动，
 //! 仅补跨模块可见性（`pub(super)`）与相对路径（`super::` 改指 crate 路径）。
 //! 子模块按方法簇划分：
 //! - `args` —— 命名/记录实参绑定；
@@ -37,7 +37,7 @@ impl<'a> ExpressionInferrer<'a> {
     /// `Generic{名, 实参}`）→ 变体查找（声明序）→ 变体参数按类型实参替换 →
     /// 载荷逐参 unify → 返回该和类型。（IR 侧的 CreateVariant 由 ir_gen 就地
     /// 形态检测产生：见 lower/query.rs 的 detect_variant_ctor_call——span 键跨系统
-    /// 语义不同，跨层传调用点表会引入失配缺陷，2026-10-13 WBS 3.4.4 裁决删。）
+    /// 语义不同，跨层传调用点表会引入失配缺陷，2026-10-13 裁决删。）
     #[allow(clippy::too_many_arguments)]
     fn infer_variant_ctor_call(
         &mut self,
@@ -917,7 +917,7 @@ impl<'a> ExpressionInferrer<'a> {
                                     }
                                     *self.solver = real;
                                     // RFC-039 D20：键 = 调用表达式节点的身份（产出侧唯一写入点）
-                                    // WBS 4.9.10 D-3：载荷 = IR 最终函数名 + **胜出候选**的
+                                    // 载荷 = IR 最终函数名 + **胜出候选**的
                                     // 声明期形参名（同组同序，按方法身份直取——消费端不再
                                     // 反解名字，也没有第二份名字表）
                                     let param_names = cand_names
@@ -1321,7 +1321,7 @@ impl<'a> ExpressionInferrer<'a> {
                         for pname in &generic_def.type_param_names {
                             param_vars.insert(pname.clone(), self.solver.new_var());
                         }
-                        // 头部位置匹配（WBS 3.5.1）：声明体里的 `F(A)`，F 是构造器
+                        // 头部位置匹配：声明体里的 `F(A)`，F 是构造器
                         // 参数名——F 只能绑定实参**类型的头部构造器**（`[1,2]` 的
                         // `Vec`、`Box(1)` 的 `Box`），不参与普通变量位匹配。
                         for (i, field_info) in struct_body.instantiated_fields().iter().enumerate()

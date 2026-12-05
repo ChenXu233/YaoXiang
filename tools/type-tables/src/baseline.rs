@@ -410,7 +410,7 @@ impl BaselineMismatch {
 ///
 /// 生产路径走本函数（基线 = [`SCOUT_BASELINE`]）；判据自测走 [`mismatches_with`]
 /// **注入自造基线表**——夹具读生产常量会在生产表变更/清空时悄悄退化成「在验证空表」
-/// （WBS 6.6.21 的教训）。
+/// （的教训）。
 pub fn mismatches(stats: &[VariantStats]) -> Vec<BaselineMismatch> {
     mismatches_with(stats, SCOUT_BASELINE)
 }
@@ -569,10 +569,10 @@ mod tests {
     use crate::scan::{ScanResult, SiteClass, VariantDecl};
     use crate::t1::ForwardReport;
 
-    // 守则（WBS 6.6.21）：**夹具不得依赖生产常量的当前内容**。
+    // 守则：**夹具不得依赖生产常量的当前内容**。
     //
     // 反例（本批修掉的三条）：夹具读 `REBUILD_FUNCTIONS` / `SCOUT_BASELINE_CALIBER` /
-    // `SCOUT_BASELINE` 来造期望值。生产表在 WBS 6.6.12 被清空后，这些夹具没有报错，
+    // `SCOUT_BASELINE` 来造期望值。生产表在 被清空后，这些夹具没有报错，
     // 而是**悄悄退化成「在验证空表」**（map 空集 → 断言恒假 / 期望点名一个已不存在的条目），
     // 恰好把「判据是否还能失败」这件事遮掉。凡验「判据本身」的用例，一律自造输入；
     // **验生产不变量**的用例（如 `test_caliber_drift_clean_on_frozen_snapshot`）可以读

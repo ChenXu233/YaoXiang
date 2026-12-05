@@ -1,4 +1,4 @@
-//! 跨单元同名类型的方法派发归因（WBS 4.9.8 / issue #465，D59 C 类）。
+//! 跨单元同名类型的方法派发归因（issue #465，D59 C 类）。
 //!
 //! 判据：两个编译单元各自定义**同名类型** `Temp` 与同名方法 `Temp.tag`，入口用
 //! 内联别名（`use b.{Temp as TempB}`）或模块限定构造（`b.Temp(..)`）引入另一个。
@@ -46,7 +46,7 @@ fn call_names(merged: &crate::middle::ModuleIR) -> Vec<String> {
     from_fns.chain(from_init).filter_map(of).collect()
 }
 
-/// WBS 4.9.8 / #465 主判据（内联别名形态）：派发名落**定义单元** b。
+///  / #465 主判据（内联别名形态）：派发名落**定义单元** b。
 #[test]
 fn test_cross_unit_same_named_type_alias_dispatch_uses_defining_unit() {
     // Arrange：a 与 b 各定义同名类型 Temp + 同名方法 tag，入口经内联别名引入 b 的类型
@@ -88,7 +88,7 @@ fn test_cross_unit_same_named_type_alias_dispatch_uses_defining_unit() {
     );
 }
 
-/// WBS 4.9.8 / #465（模块限定构造形态）：`b.Temp(..)` 之后的方法调用同样归 b。
+///  / #465（模块限定构造形态）：`b.Temp()` 之后的方法调用同样归 b。
 #[test]
 fn test_cross_unit_same_named_type_qualified_dispatch_uses_defining_unit() {
     // Arrange：b 经 `use b` 整体导入，类型用限定名构造
@@ -146,11 +146,11 @@ fn test_cross_unit_distinct_type_names_keep_their_own_dispatch() {
     );
 }
 
-/// WBS 4.9.8 修复轮 R1 / issue #465：**算子接口**（Index / Equal）派发同样必须归定义单元。
+///  修复轮 R1 / issue #465：**算子接口**（Index / Equal）派发同样必须归定义单元。
 ///
 /// 红态（修复前实测）：两单元同名 `Temp` 各实现 `Index` / `Equal`，入口经内联别名引入 b
 /// ⇒ `u[0]` 得 3.0（应 20.0）、`u == t` 得 true（应 false）——两臂拼调用名时用的是
-/// typecheck 过来的**短类型名**（不经接收者身份，WBS 4.9.10 后由
+/// typecheck 过来的**短类型名**（不经接收者身份，由
 /// `OperatorDispatch::dispatch_name` 一次定死）。
 ///
 /// D64 起（类型表示层身份）：`a.Temp` 与 `b.Temp` 是**不同名义类型**，`==` 只在

@@ -10,11 +10,11 @@
 //! 现在一律经 [`is_builtin_predicate_name`]。
 //!
 //! 同理，**可作 const 泛型参数的类型名**表（[`CONST_PARAM_TYPES`]）的唯一权威也在
-//! 本模块（WBS 6.6.9 从 AST 模块移回，6.7.1a 起该模块是顶层 `ast/`）：parser 只经
+//! 本模块（从 AST 模块移回，6.7.1a 起该模块是顶层 `ast/`）：parser 只经
 //! [`TypeEnvProbe::is_const_param_type`](crate::frontend::core::parser::probe::TypeEnvProbe)
 //! 提问，不再持有副本（`check-boundary.py` B6 归零）。
 //!
-//! 本模块还是**「名是不是谓词」声明级判定的判定口**（WBS 3.20.9 / #522）：
+//! 本模块还是**「名是不是谓词」声明级判定的判定口**（#522）：
 //! [`TypeLevelNamespace`] 把谓词名从检查期状态（`predicate_defs` 表 / `env.vars`）
 //! 提升为声明面扫描的事实，`predicate_decl_shape` 是声明形态匹配的全仓单点
 //! （第零遍登记与 namespace scan 共用）。
@@ -46,7 +46,7 @@ pub fn is_builtin_predicate_name(name: &str) -> bool {
 /// 可作 **const 泛型参数**的类型名（`(N: Int)` 的 `Int`）。
 ///
 /// 语义 = 「内置名表（`MonoType::from_builtin_name`）里可被 const 参数接受的**子集**」。
-/// 本表是 L3 的**唯一权威**（WBS 6.6.9 从 AST 模块移回此处，现为顶层 `ast/`）：parser（L2）只经
+/// 本表是 L3 的**唯一权威**（从 AST 模块移回此处，现为顶层 `ast/`）：parser（L2）只经
 /// `TypeEnvProbe::is_const_param_type` 提问，不再持有副本。
 ///
 /// 6.4 删掉了 10 个旧拼写（`I8` / `I16` / `I32` / `I64` / `U8` / `U16` / `U32` /
@@ -87,7 +87,7 @@ pub fn is_trait_bound_name(
 }
 
 /// 谓词声明的形态识别产物——**声明形态匹配的全仓单点**
-/// （WBS 3.20.9 / #522：第零遍 `collect_predicate_defs` 与
+/// （#522：第零遍 `collect_predicate_defs` 与
 /// [`TypeLevelNamespace::scan`] 共用，shape matching 不许有第二份）。
 ///
 /// 两种声明形态（与第零遍登记判据同源）：
@@ -275,7 +275,7 @@ fn call_expr_to_const_expr(expr: &Expr) -> Option<ConstExpr> {
 }
 
 /// 类型级命名空间——「名是不是谓词」的**声明级事实**
-/// （WBS 3.20.9 / #522：判据从检查期状态提升到声明面）。
+/// （#522：判据从检查期状态提升到声明面）。
 ///
 /// #522 的病灶：`collect_signatures`（Registry 阶段）不执行第零遍
 /// `collect_predicate_defs` 且导入未并，检查期三臂判定（内置名 /

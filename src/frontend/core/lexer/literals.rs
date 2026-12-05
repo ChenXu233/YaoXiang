@@ -1006,7 +1006,7 @@ fn anchor_after_open(
 ///
 /// anchors 是扫描期记录的插值开括号锚点（[`FStringAnchor`]）：每个插值段的
 /// base 由「开括号后的绝对位置 + expr 前导空白推进」得出，插值子词法据此
-/// 落回源文件绝对行列（#574 / WBS 8.2.3）。
+/// 落回源文件绝对行列（#574）。
 fn split_fstring_segments(
     raw: &str,
     anchors: &[FStringAnchor],

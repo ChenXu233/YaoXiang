@@ -12,7 +12,7 @@ const INVENTORY: &[ObligationSpec] = &[
         field: "ghost_field",
         consumer: Stage::IrGeneration,
         red_list: Some(RedListEntry {
-            wbs: "9.9.9",
+            task: "#999",
             evidence: "夹具证据：红名单字段若长出消费者，陈旧检测必须红——本夹具正是该形态",
         }),
     },

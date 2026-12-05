@@ -379,7 +379,7 @@ impl Nominal {
     }
 }
 
-// 注意：**不要**为 `Nominal` 实现 `Borrow<str>`（WBS 4.9.12 / D64）。
+// 注意：**不要**为 `Nominal` 实现 `Borrow<str>`。
 // 它会让 `HashMap<Nominal, _>::get("写名")` / `HashSet<Nominal>::contains("写名")`
 // **能编译但永不命中**（str 与 Nominal 的哈希域不同）——把「名字当身份」变成
 // 静默通道。类型表的写名入口只有一个：`TypeTable::get`（内部经唯一解析点

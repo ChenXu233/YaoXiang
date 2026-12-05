@@ -1,4 +1,4 @@
-//! WBS 4.5.1 / RFC-039 D20 · D41：ReleasePlan「产出 ⊆ 消费」判据（键 = PlanId）
+//! ReleasePlan「产出 ⊆ 消费」判据（键 = PlanId）
 //!
 //! 规范来源:
 //! - docs/src/dev/architecture/07-equivalence-oracle.md §修复正确性漏洞的专门判据

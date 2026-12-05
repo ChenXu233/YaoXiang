@@ -106,14 +106,14 @@ RFC-039 给出四层架构与决议；本文给出 L1 的阶段契约形态与�
 | 10 | 全局槽位分配 | 不适用 | 有 `allocate_global_slots`（`147`） | **无** | **无** | **无** |
 | 11 | IR 生成 + 限定名重写 + 链接 | 有（`205`） | 有（`152-236`） | **无** | **无** | 有（独立 ModuleIR 后合并） |
 
-> **复核注记（WBS 3.4.3，2026-10-07 逐格核对）**：本表是 `9e02e4db` 基线的诊断快照，留存不改。P3 落地后的现状差异：
+> **复核注记（2026-10-07 逐格核对）**：本表是 `9e02e4db` 基线的诊断快照，留存不改。P3 落地后的现状差异：
 >
 > - **第 1 行已修复**：proof_execution 五入口共用 `frontend/proof_execution.rs` 同一实现（pipeline + orchestrator 四入口），唯一消费者缺陷不存。
-> - **第 2/4/5 行已修复**（WBS 3.4.6，2026-10-19 用户裁决「做」）：多文件 `run` 现输出 W1003 与死代码族警告，四路径（单文件 run / 多文件 run / 单文件 check / 多文件 check）的 W 码集合归一——判据单一源在 `dead_code_analysis` 臂的共用实现上。
-> - **第 6 行**（单态化单文件独占）→ 归 WBS 3.4.8（前置 4.1.3，潜在风险未证缺陷）。
+> - **第 2/4/5 行已修复**（2026-10-19 用户裁决「做」）：多文件 `run` 现输出 W1003 与死代码族警告，四路径（单文件 run / 多文件 run / 单文件 check / 多文件 check）的 W 码集合归一——判据单一源在 `dead_code_analysis` 臂的共用实现上。
+> - **第 6 行**（单态化单文件独占）→ 归（前置 4.1.3，潜在风险未证缺陷）。
 > - **第 7 行** check_module / check_module_collect_all 双入口 → 归 4.2.7（Aggregation 参数驱动）。
 > - 代码侧引用的「#434 裁决」此前 docs 零登记——已补登为 RFC-039 **D57**。
-> - **嵌入 std 纳入不对称（表外新事实，2026-10-09 补登）**：单文件路径由 `merge_embedded_std_ir` 无条件注入 std.list（for 循环脱糖必需，#117 硬切换），多文件 `discover` 此前只认显式 `use`——项目内 for 循环编译通过、运行期 E6006（探针实证）。已修复并勾销 WBS 4.10.2；同族「多文件缺单文件一步」的 parse 硬中止怪癖挂号 WBS 4.10.1——**亦已修复**（4.2.2 后随即落地，Check 路径降级为逐文件收集；本审计方法看「阶段覆盖与字段消费」维度，这条是编译单元成员差异，属漏网维度）。
+> - **嵌入 std 纳入不对称（表外新事实，2026-10-09 补登）**：单文件路径由 `merge_embedded_std_ir` 无条件注入 std.list（for 循环脱糖必需，#117 硬切换），多文件 `discover` 此前只认显式 `use`——项目内 for 循环编译通过、运行期 E6006（探针实证）。已修复并勾销；同族「多文件缺单文件一步」的 parse 硬中止怪癖挂号（4.2.2 后随即落地，Check 路径降级为逐文件收集；本审计方法看「阶段覆盖与字段消费」维度，这条是编译单元成员差异，属漏网维度）。
 >
 > - **嵌入 std 注册表面覆盖（4.2.5 施工发现，已修）**：Registry 臂对嵌入
 >   std 单元用 `extract_module_info` 重复收获注册，会顶掉 `with_std()`
@@ -124,7 +124,7 @@ RFC-039 给出四层架构与决议；本文给出 L1 的阶段契约形态与�
 
 **两处需要精确表述，否则会写错：**
 
-- **第 4/5 行已修（WBS 3.4.6）**：多文件 `run` 与单文件 `run`、单文件 `check`、多文件 `check` 四条路径的 W 码集合已归一，判据单一源在死代码分析器；本表第 4/5 行是审计时点快照。
+- **第 4/5 行已修**：多文件 `run` 与单文件 `run`、单文件 `check`、多文件 `check` 四条路径的 W 码集合已归一，判据单一源在死代码分析器；本表第 4/5 行是审计时点快照。
 - **入口 `main` 判据已归一**：`check_project` 与 `compile_project` 共用 `Stage::RoleClassification` 臂——该臂同时持有 `ExplicitSurfaces.bins`（manifest 声明面）与 `is_bin_role`（有无 manifest）两个信号，不再各自判一套。
 
 ### 正确性漏洞：证明义务被静默丢弃（完整证据链）
@@ -250,7 +250,7 @@ RFC-027 的三个单测（`src/frontend/core/sema/tests/rfc027_phase25_proof_fn.
 
 **改判记录（3.4.9，2026-10-13 用户裁决甲）**：原第 14 行 `interface_impl_registry`（types.rs:49）已**改判为树内事实**——它按设计由 typecheck 在相位消费、跨阶段零读取，不是义务：
 
-- **在相位消费点（活体）**：`operator_interfaces.rs:623`（运算符查询读 `env.interface_impl_registry`）、`inference/expressions.rs` 七处约束求解查询（:1514 / :1646 / :3151 / :3876 / :3899 / :4400 / :4408）、`checker.rs:214-217` 只读访问器、`checker.rs:974` 注入 body_checker。
+- **在相位消费点（活体）**：`operator_interfaces.rs:623`（运算符查询读 `env.interface_impl_registry`）、`inference/expressions.rs` 七处约束求解查询（1514 / :1646 / :3151 / :3876 / :3899 / :4400 / :4408）、`checker.rs:214-217` 只读访问器、`checker.rs:974` 注入 body_checker。
 - **跨阶段零读取（直证）**：`git grep -n 'interface_impl_registry' -- src/middle` → 空；`src/driver` 侧仅账本自身的登记与文档（已随本轮移除）。
 - **处置**：删掉文档注释里「镜像供 middle 端/LSP 消费」的**声明**，保留字段与在相位消费；该字段登记在 `src/driver/obligations.rs` 的 `NON_OBLIGATION_FIELDS`（含理由）。将来 LSP 真需要该表，按 4.6.x 新登记走，**不在本轮造消费者**。
 
@@ -277,7 +277,7 @@ RFC-027 的三个单测（`src/frontend/core/sema/tests/rfc027_phase25_proof_fn.
 | `trait_table` | 跨阶段读取 ir_gen.rs:4336/:6867，文档注释未声明契约 |
 | `warnings` | 警告诊断通道（与 `diagnostics` 同类） |
 | `interface_impl_registry` | 树内事实（3.4.9 用户裁决甲；在相位消费点见「§义务字段」的改判记录） |
-| `method_def_ir_names` | 跨阶段映射（typecheck 按方法声明语句 `PlanId` 产出混编名 → IR 生成只读取名，WBS 7c.3）；未命中即 E3005 响亮失败、无静默面；消费粒度是逐声明而非按单元非空，义务台账「单元产出即须交付」口径不适用 |
+| `method_def_ir_names` | 跨阶段映射（typecheck 按方法声明语句 `PlanId` 产出混编名 → IR 生成只读取名）；未命中即 E3005 响亮失败、无静默面；消费粒度是逐声明而非按单元非空，义务台账「单元产出即须交付」口径不适用 |
 
 **为什么不是「接线消费端」**：给这些字段造下游只会凭空引入假义务，把「按设计不需要跨阶段消费」伪装成契约缺陷；正确的闭合机制是**反向 containment**——`TypeCheckResult` 字段集 = 义务清单 ∪ 非义务登记（由 `scripts/ci/check-obligations.py` 判据 1 硬判：加字段忘登记、删字段忘同步、非义务登记缺理由、两表重叠都当场红）。
 
@@ -489,11 +489,11 @@ impl Obligations {
 
 **一、落地物（file:line）**
 
-- 账本 `src/driver/obligations.rs`：13 条义务清单 `INVENTORY`（:201，字段名/消费者阶段/红名单）、
-  **非义务字段登记 `NON_OBLIGATION_FIELDS`（:175，9 条含理由）**、交付标记台账 `DeliveryLedger`、
-  纯结算 `settle_obligations`（:577）、外发 `emit_obligation_diagnostics`（:654）、
-  非消费方门控 `consumer_visible_unit`（:538）、跳过判据 `consumer_stage_skipped`（:549）、
-  IrGeneration 交付集 `IR_GENERATION_DELIVERED`（:285）、W1090 码串常量 `OBLIGATION_UNDRAINED_CODE`。
+- 账本 `src/driver/obligations.rs`：13 条义务清单 `INVENTORY`（201，字段名/消费者阶段/红名单）、
+  **非义务字段登记 `NON_OBLIGATION_FIELDS`（175，9 条含理由）**、交付标记台账 `DeliveryLedger`、
+  纯结算 `settle_obligations`（577）、外发 `emit_obligation_diagnostics`（654）、
+  非消费方门控 `consumer_visible_unit`（538）、跳过判据 `consumer_stage_skipped`（549）、
+  IrGeneration 交付集 `IR_GENERATION_DELIVERED`（285）、W1090 码串常量 `OBLIGATION_UNDRAINED_CODE`。
 - **唯一结算点**：`Driver::run` 阶段表尾部、`into_outcome()` 产出 `CompilationResult` 之前
   —— `src/driver/mod.rs:110`（`State::assert_drained`，obligations.rs:570）。`Aggregation::FailFast` 的
   早退路径同样结算（账要平）。
@@ -523,7 +523,7 @@ impl Obligations {
 两条**加档**（2026-10-13 用户裁决，草图未含）：
 
 1. **S1**：义务的消费者阶段不在本 `ProgramKind` 的阶段表里 → **不判欠**（obligations.rs:593-597）。
-   证据：`LSP_STAGES` 无 IrGeneration/Monomorphization（program.rs:112-119）、`EMBEDDED_STAGES` 无 Monomorphization（:121-126）。
+   证据：`LSP_STAGES` 无 IrGeneration/Monomorphization（program.rs:112-119）、`EMBEDDED_STAGES` 无 Monomorphization（121-126）。
 2. **跳过豁免**：消费者阶段以 `SkipReason::UpstreamFailed` / `ConfigDisabled` 跳过 → 不判欠（obligations.rs:598-602）。
    `NoObligations` **不**豁免——义务非空而该阶段自认无义务，正说明账不平，必须报。
 
@@ -554,7 +554,7 @@ impl Obligations {
   运行期 W1090 成为**有区分度的回归探测器**——健康树全程静默，摘掉任一交付标记才响
   （三处交付点各做过摘标记变异，CLI `check` 在 Check 臂摘标记时打出 2 条 `warning [W1090]`）。
 
-红名单的「不静默」由三处承担：① `DriverOutcome.obligations.findings` 审计面（每次运行都带出，含 WBS id 与证据指针）；
+红名单的「不静默」由三处承担：① `DriverOutcome.obligations.findings` 审计面（每次运行都带出，含 与证据指针）；
 ② `check-obligations.py` 每次运行打印红名单（当前为空）+ 陈旧检测；③ 本节。
 
 **四、红名单现状（清账收口）与 3.4.4/3.4.5/3.4.9 的落地记录**
@@ -599,7 +599,7 @@ impl Obligations {
    加字段忘登记、删字段忘同步、非义务登记缺理由、两表重叠都当场红；
 2. **读出证据**：非红名单义务必须在**声明的消费者文件**里有真读取（`.字段名` 成员访问；注释/测试/字符串不算）——这条把「交付标记 ↔ 下游真实读取」做成硬判据（机制甲的主要风险正是二者漂移）；
 3. **交付标记**：非红名单义务必须在交付点被标记；红名单反之不得被标记；
-4. **红名单陈旧检测**：红名单字段必须零真读取（长出消费者即红），且每条带 WBS id 与证据指针；
+4. **红名单陈旧检测**：红名单字段必须零真读取（长出消费者即红），且每条带 与证据指针；
    另有 `--selftest`：自带反例/正例夹具，反例必红、正例必绿（证明探测器不空转）。
 
 **六、与上方草图的逐处偏差**
@@ -909,9 +909,9 @@ impl Driver {
     `Export.type_params` 携带 `generic_fn_type_params_snapshot()`，与 std 路径
     （`yx_sources.rs:62/108`）同构：声明名成为限定调用单态化的权威来源，签名反推
     降级为兜底（并入 R2 范围）。(2) **HKT 声明侧活、调用侧断裂**（推断传类型实参
-    E1002 / 显式给类型实参 E1010）登记为 WBS 3.5（3 个三级任务）。(3) **deferred
+ E1002 / 显式给类型实参 E1010）登记为（3 个三级任务）。(3) **deferred
     桶在非泛型容器下永不排水**并入 3.4.8 ② 的验收子项：桶必须排水或响亮报错，
-    不得静默不特化。(4) **闭包变量按名调用运行期 E6006** 登记为 WBS 3.6；语义
+ 不得静默不特化。(4) **闭包变量按名调用运行期 E6006** 登记为；语义
     (i) 支持间接调用 / (ii) 编译期拒绝，**已裁 (i)**——支持间接调用：`CallDyn`
     机制已在（`ir_gen.rs:7945` 闭包表达式路径），断的是 `Var` callee 被降格为按名
     `Call`，且 typecheck 本就接受该程序。(5) **取舍判据固化**——方案
@@ -933,7 +933,7 @@ impl Driver {
     限定名、请求名是裸名，聚合侧只按单元键限定化）→ 修复为聚合侧**直调 ir_gen 的**
     `import_aliases_from` 与 `resolve_call_target`（抽为 pub 单点，一处生产一处消费），
     并以矩阵钉测试覆盖具名导入两形态。**留档**：init 段 `DefId` 空白经实证为「一致性空白」
-    而非活体缺陷（codegen 名字回退可解析、四类 init 调用实测通过），已登记 WBS 3.7.4
+ 而非活体缺陷（codegen 名字回退可解析、四类 init 调用实测通过），已登记 
     以收口「函数体走 def、init 靠名字」的口径分叉。
 18. init 段 DefId 口径分叉收口（3.7.4，2026-10-11，38bd4b9e）：`assign_defs` 抽出
     `resolve_static_targets` 单点（Call/TailCall 字符串操作数 + MakeClosure），函数体与
@@ -944,7 +944,7 @@ impl Driver {
     即致红）。**勘误（2026-10-11）**：上述提交号经 `git pull --rebase` 重写——原
     b554497b/e60dcc87/b7ac7396 依次对应 rebase 后的 375789d2/d922a551/38bd4b9e；
     已推送的 dev 历史以新号为准（旧号为本地临时号，未进入远程历史）。
-19. 3.4.8 ③④ 落地与验证（2026-10-11，8ecf56f93）。（③④ 的设计依据见 #14；② 的落地见 #17，本条是其收口。）**实现**：`CHECK_STAGES` 尾部 = `…IrGeneration → Linking → Monomorphization`；Check 的 `Linking` 只做纯合并（聚合请求 + `link_module_irs`），入口校验整块留给 `RoleClassification`；`ir_generation_check` 生成后留存 `us.ir`（仅内存）；mono 失败在 Check 进收集通道、在 MultiFile 保持 `fail_with`；`into_outcome` 先 `take_check_diagnostics` 再判故障（结构故障不再清空已收集诊断）。**验证**：四轮独立验证（t3/t4/t10 + t5 跨形态矩阵）与一轮复审（t6）全 pass；语料差分 340/340 逐行 IDENTICAL、IR 快照零漂移、测试数 2643→2656。**过程中发现并同轮修的既有缺口**：F1（rootless 多文件 check 的请求名与 IR 定义键不同源 → 静默不特化，见 WBS 3.4.8 行的落地注记）——修法为聚合侧按真实定义键精确反查（非启发式），首版修法为聚合侧按真实定义键精确反查（`flat_defs`）；**同日勘误**：该桥已在回归修复中删除，根因改由 `module_key` 一职两用解耦（`script_mode`）解决，三者同源为 `{单元键}.{名字}`。该回归（CI 文档示例门禁 258 块 10 失败 → 0 失败）的定位与修法见 WBS 3.4.8 行的落地注记。**留档（既有、非本轮回归）**：E3005 help 文案与资源保护语义不符；multi-file E3005 的 span 标签错位（HEAD 二进制可复现）；请求收集面的类型参数位置依赖（同面归 3.5）。
+19. 3.4.8 ③④ 落地与验证（2026-10-11，8ecf56f93）。（③④ 的设计依据见 #14；② 的落地见 #17，本条是其收口。）**实现**：`CHECK_STAGES` 尾部 = `…IrGeneration → Linking → Monomorphization`；Check 的 `Linking` 只做纯合并（聚合请求 + `link_module_irs`），入口校验整块留给 `RoleClassification`；`ir_generation_check` 生成后留存 `us.ir`（仅内存）；mono 失败在 Check 进收集通道、在 MultiFile 保持 `fail_with`；`into_outcome` 先 `take_check_diagnostics` 再判故障（结构故障不再清空已收集诊断）。**验证**：四轮独立验证（t3/t4/t10 + t5 跨形态矩阵）与一轮复审（t6）全 pass；语料差分 340/340 逐行 IDENTICAL、IR 快照零漂移、测试数 2643→2656。**过程中发现并同轮修的既有缺口**：F1（rootless 多文件 check 的请求名与 IR 定义键不同源 → 静默不特化，见 行的落地注记）——修法为聚合侧按真实定义键精确反查（非启发式），首版修法为聚合侧按真实定义键精确反查（`flat_defs`）；**同日勘误**：该桥已在回归修复中删除，根因改由 `module_key` 一职两用解耦（`script_mode`）解决，三者同源为 `{单元键}.{名字}`。该回归（CI 文档示例门禁 258 块 10 失败 → 0 失败）的定位与修法见 行的落地注记。**留档（既有、非本轮回归）**：E3005 help 文案与资源保护语义不符；multi-file E3005 的 span 标签错位（HEAD 二进制可复现）；请求收集面的类型参数位置依赖（同面归 3.5）。
 
 20. 3.9.1 / 3.10.1 / 3.11.1 落地与诊断面收口（2026-10-12，809b9b936 + 8605a081b + 后续两笔）。
     **3.9.1（执行层守卫可达）**：解释型调用改**显式栈驱动**——`CallStatic`/`CallVirt`/`CallDyn`/`Spawn`/
@@ -967,7 +967,7 @@ impl Driver {
     以**暂存子集**编译，实测两次拒绝），故按 #15 的同一口径并为**一笔原子提交**。
     **已知边界与后续**：Drop 派生（~75 B/层）⇒ `mono.max_depth ≳ 13000` 仍可能崩；E4012（常量求值）闸门承载
     在原生递归上（每层 ~3 696 B、默认 256 层 ≈ 924 KiB），当前零调用点、生产不可达，将来接线须同族收口；
-    Standard 模式任务解释器继承父执行器的 `ExecutorConfig` ⇒ 其 E6004 上限与宿主配置同源（WBS 3.12，
+ Standard 模式任务解释器继承父执行器的 `ExecutorConfig` ⇒ 其 E6004 上限与宿主配置同源（
     2026-12-03 落地；默认配置下仍为 1024）；测试运行时预算另开 issue #449（病态夹具 76s、clippy 双 target、
     提交跑全量），不属本 RFC 施工面。
     **语料目录分层（同轮，8605a081b）**：`02-type-system`（78）与 `06-compile-errors`（134）共 212 个夹具拆入

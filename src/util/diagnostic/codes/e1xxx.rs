@@ -115,13 +115,13 @@ define_codes!(E1XXX, {
     ("E1105", TypeCheck, false, variant_used_as_field(type_: &str, variant: &str) => .param("type", type_) .param("variant", variant)),
     // E1106 约束方法派发失败（发射面：mono 特化改写——src/middle/passes/mono/mod.rs
     // specialize_function 的派发改写循环。2026-11-01 用户裁决甲案续篇，
-    // issue #519 / WBS 3.20.7）：约束泛型定义体的 `T.add` 按类型实参改写为
+    // issue #519）：约束泛型定义体的 `T.add` 按类型实参改写为
     // `实现.add` 时，改写名不在全程序函数表——mono 不再把裸名放进 IR 等
     // 运行期 E6006，而是当场报本码（首个未命中即报，fail-fast）。detail 按
     // 全表后缀命中做**提示性**区分（判据不区分同名异型、看不见函数表外
     // 来源，归因句为可能性非断言）：全表无同名登记 = 通常即约束未满足
     // （成因 A）；存在其他单元键下的同名条目 = 可能为跨模块类型身份缺口
-    // （成因 B，WBS 3.18，候选键随诊断列出），同名异型时条目无关。
+    // （成因 B，候选键随诊断列出），同名异型时条目无关。
     ("E1106", TypeCheck, false, constraint_dispatch_failed(dispatch: &str, detail: &str) => .param("dispatch", dispatch) .param("detail", detail)),
     // E1107 方法重载歧义（RFC-011a §3：多候选且无期望类型可区分）
     ("E1107", TypeCheck, false, ambiguous_method_overload(key: &str, count: usize) => .param("key", key) .param("count", count.to_string())),
@@ -132,7 +132,7 @@ define_codes!(E1XXX, {
     // 函数边界，Script 顶层=模块初始化层没有函数边界——编译期拒绝，
     // 不再运行期静默终止初始化、跳过后续顶层语句）
     ("E1109", TypeCheck, false, return_outside_function() => ),
-    // E1110 方法绑定缺少签名标注（WBS 3.13.1 / issue #451，D59 A 类：旧行为是
+    // E1110 方法绑定缺少签名标注（issue #451，D59 A 类：旧行为是
     // ir_gen 对 None 标注执行 `unwrap()` ⇒ 进程 panic、exit 101）。方法绑定的
     // 签名是绑定语义的唯一来源（接收者位、形参名、返回类型都取自它）：无标注时
     // 既不能生成方法 IR、也无法确定重绑定位置，故编译期公开拒绝而非崩溃。
@@ -141,7 +141,7 @@ define_codes!(E1XXX, {
     // 「命名实参之后又写位置实参」两类，用户每个实参只写了一次，用「参数重复
     // 指定」（E1015）描述与代码事实矛盾；E1015 只保留字面重复命名）。
     ("E1111", TypeCheck, false, argument_order_invalid(func: &str, name: &str) => .param("func", func) .param("name", name)),
-    // E1112 实现形参个数超出声明（WBS 6.8.2a / D54：声明驱动的 Fn 标注 ↔ 函数体
+    // E1112 实现形参个数超出声明（声明驱动的 Fn 标注 ↔ 函数体
     // 对照）。声明是权威源：函数能收几个运行期值由**声明**的形参位决定，实现头
     // （=> 之后的形参表）只是位置绑定器。实现写的形参多于声明的运行期形参位时，
     // 多出的位没有值可绑——旧行为是静默接受：实测 f: () -> Int = (a: Int) => a

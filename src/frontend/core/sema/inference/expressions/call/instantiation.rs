@@ -1,6 +1,6 @@
 //! 调用裁决族 · 调用点泛型实例化与类型实参归约。
 //!
-//! 自 `inference/expressions.rs` 纯搬移（WBS 7.0.4）：方法体与文档注释零改动，
+//! 自 `inference/expressions.rs` 纯搬移：方法体与文档注释零改动，
 //! 仅补跨模块可见性（`pub(super)`）与相对路径（`super::` 改指 crate 路径）。
 
 use crate::frontend::core::types::identity::DefPath;
@@ -232,7 +232,7 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
-    /// 声明体里的**构造器变量头部**匹配（WBS 3.5.1）：`F(A)` 的 F 是构造器
+    /// 声明体里的**构造器变量头部**匹配：`F(A)` 的 F 是构造器
     /// 参数名，绑定值是实参类型的头部构造器名（`[1,2]: Vec(Int)` 的 `Vec`、
     /// `Box(1): Box` 的 `Box`），写成 `TypeRef` 形态供后续替换使用。
     ///

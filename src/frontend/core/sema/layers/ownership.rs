@@ -25,7 +25,7 @@ use crate::frontend::core::sema::proof::smt::translate::translate_constraint;
 
 // ── ReleasePlan ───────────────────────────────────────────
 
-/// 局部释放计划（RFC-039 D20 / WBS 4.5.1；#614）
+/// 局部释放计划（RFC-039 D20 /；#614）
 ///
 /// key = **释放边界所在语句的 [`PlanId`]**——解析期分配、随 AST 节点走的
 /// 结构身份，不再是「最后使用位置的 Span」这种跨层各自持有的位置量：

@@ -1,7 +1,7 @@
 //! 常量求值族（`AstToIrGenerator::eval_const_expr`）
 //!
 //! 编译期常量折叠与字符串实参提取。方法体逐字搬自原 `middle/ir/ir_gen.rs`
-//! （WBS 7.0.2），语义未改。
+//! ，语义未改。
 
 use super::AstToIrGenerator;
 use crate::ast;

@@ -351,10 +351,6 @@
           {
             "text": "08 Maintenance Mechanism",
             "link": "/dev/architecture/08-maintenance-mechanism"
-          },
-          {
-            "text": "09 Execution WBS",
-            "link": "/dev/architecture/09-execution-wbs"
           }
         ]
       },

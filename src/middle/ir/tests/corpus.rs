@@ -1,6 +1,6 @@
 //! 语料遍历共享助手（禁令三单点）：lib 内判据测试的语料发现与适用范围判定。
 //!
-//! 消费方：release_plan_spans（WBS 2.4.4）、verify（WBS 2.1.2 全语料跑绿）。
+//! 消费方：release_plan_spans、verify（全语料跑绿）。
 //! 集成测试侧（tests/ 目录）的同名逻辑在 tests/common/mod.rs——lib 测试与
 //! 集成测试是两个 crate，不可跨用，各自就近单点。
 

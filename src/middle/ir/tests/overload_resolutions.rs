@@ -1,4 +1,4 @@
-//! WBS 4.5.2 / RFC-039 D20：overload_resolutions「产出 ⊆ 消费」判据（键 = 调用点 PlanId）
+//! overload_resolutions「产出 ⊆ 消费」判据（键 = 调用点 PlanId）
 //!
 //! 规范来源:
 //! - docs/src/rfc/accepted/039-compiler-architecture.md D20（`ReleasePlan` /

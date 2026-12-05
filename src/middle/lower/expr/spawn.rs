@@ -1,6 +1,6 @@
 //! spawn 表达式（spawn / spawn-for）
 //!
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast;
 use crate::ast::Expr;
@@ -170,7 +170,7 @@ impl AstToIrGenerator {
             }
         }
 
-        // 7. spawn 体语句的释放边界结算（RFC-039 D20 / WBS 4.5.1）
+        // 7. spawn 体语句的释放边界结算（RFC-039 D20）
         //
         // 直接子表达式语句在第 3 步被**闭包化**（每条包成无参闭包），
         // 尾表达式 / return 在第 6 步单独取值——这两类语句都不过通用语句循环。

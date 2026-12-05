@@ -50,7 +50,7 @@ fn check_source(source: &str) -> crate::frontend::core::sema::types::TypeCheckRe
     )
 }
 
-/// WBS 3.20.2：变体解构（match some(v)/none()）所需的导入不得判未使用——
+/// 变体解构（match some(v)/none）所需的导入不得判未使用——
 /// 变体集在场是该形态的前置（删 `use std.option` 即 E1002），照
 /// docs/src/reference/stdlib/weak.md 的自然写法取最小同构。
 #[test]

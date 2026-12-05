@@ -1,4 +1,4 @@
-//! L3/L4 生产代码唯一的 AST 合成边界（RFC-039 D22 / WBS 7c.1）。
+//! L3/L4 生产代码唯一的 AST 合成边界（RFC-039 D22）。
 //!
 //! AST 节点不携带 lowering 环境；SynthEnv 因而不伪造为 AST 字段，而是与合成
 //! 节点一起显式交给 generate_expr_ir_with_env。调用方不再预写生成器的共享字段。

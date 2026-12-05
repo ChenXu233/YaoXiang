@@ -2,7 +2,7 @@
 //!
 //! `generate_module_ir` 入口、DefId 分配、限定名/导入别名/调用名改写、跨文件
 //! 类型与全局布局登记、跳转目标平移。方法体逐字搬自原 `middle/ir/ir_gen.rs`
-//! （WBS 7.0.2），语义未改。
+//! ，语义未改。
 
 use super::AstToIrGenerator;
 use super::BindingInfo;
@@ -39,7 +39,7 @@ impl AstToIrGenerator {
             }
         }
 
-        // 同点扫**本文件声明的顶层函数绑定名**（issue #477 / WBS 3.8.1，乙案）：
+        // 同点扫**本文件声明的顶层函数绑定名**（issue #477 /，乙案）：
         // 裸名调用解析要按单元区分「用户定义优先」。判定与
         // `register_global_slots` / Assign 臂（stmt.rs）同源
         // （`block_binding_is_function`——函数绑定进函数表、不占全局槽）。
@@ -177,7 +177,7 @@ impl AstToIrGenerator {
         } else {
             self.assign_defs(&mut ir, None);
         }
-        // RFC-039 D20 / WBS 4.5.1：消费侧完整跑完一轮（生成成功返回）——
+        // RFC-039 D20 / 消费侧完整跑完一轮（生成成功返回）——
         // 结算据此区分「消费者跑完但漏了条目」（响亮）与「消费者没跑完 / 失败」
         //（不判：失败已按首因报出）。失败路径提前 `return Err`，不会标到这里。
         self.release_plan.consumption().mark_completed();
@@ -361,7 +361,7 @@ impl AstToIrGenerator {
     /// 未改名的函数（带点且限定点不是本文件类型）不进表——它们要么是别处已投影
     /// 的名字（std 等），要么是本单元生成的扁平名（curry 内层），判据见 `assign_defs`。
     ///
-    /// **方法派生函数不在改写面内**（WBS 4.9.10 D-8）：它们经 `method_def_ir_names`
+    /// **方法派生函数不在改写面内**：它们经 `method_def_ir_names`
     /// 由 typecheck 的方法身份直出，进本函数时名字**已是** `{模块键}.{Type}.{method}`
     /// ——首段是模块键而不是本文件类型名，故上面这条判据让它原样通过，`assign_defs`
     /// 按投影索引复用已登记的身份（Registry 期 `intern_method` 已登记同一条路径）。
@@ -534,7 +534,7 @@ impl AstToIrGenerator {
         // 调用名已是本单元函数表里的**最终名** ⇒ 不需要任何改写。
         //
         // 这一档不是优化而是正确性：方法函数名由 typecheck 的权威映射直出、
-        // 已带模块键（WBS 4.9.10 D-8：`main.Temp.tag`），而前缀规则会把首段
+        // 已带模块键（`main.Temp.tag`），而前缀规则会把首段
         // `main` 当成本单元同名函数的裸名再限定一次（`main.main.Temp.tag`，
         // 运行期 E6006）。定义名与调用名逐字相同 ⇒ 改写必是恒等。
         let resolve = |name: &str| -> Option<String> {

@@ -301,7 +301,7 @@ pub struct OperatorDispatch {
     pub type_name: String,
     /// 派发方法名（如 "equal"）
     pub method: String,
-    /// **IR 最终函数名**（WBS 4.9.10 D-8）：`{module}.{Type}.{method}` 或单文件裸名。
+    /// **IR 最终函数名**：`{module}.{Type}.{method}` 或单文件裸名。
     ///
     /// 由 typecheck 在记录派发点时按接收者**身份**（D-6）定名——IR 生成直接用它，
     /// 不再在 lower 侧按短名二次查表（那等于按名字猜单元）。与 `type_name`/

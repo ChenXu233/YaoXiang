@@ -300,7 +300,7 @@ main = () => {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WBS 3.24.3 / issue #504：导入类型的返回注解身份
+//  / issue #504：导入类型的返回注解身份
 //
 // 病史锚（#504）：跨单元函数返回**别名引入**的导入类型时，返回注解与实得类型
 // 不可判等——E1012（返回位）+ E1002（赋值位）、exit 1。规范来源：RFC-029
@@ -734,7 +734,7 @@ main = () => {
 
 #[test]
 fn test_multifile_cross_unit_method_overload_resolves_by_argument_type() {
-    // WBS 4.9.7 / #464：跨单元（registry 解析）方法调用的同名重载按**实参类型**决议。
+    //  / #464：跨单元（registry 解析）方法调用的同名重载按**实参类型**决议。
     // 判据（先红后绿）：修复前调用方 env 没有定义单元的候选表 ⇒ 决议段整段跳过、
     // 退回跨单元单值绑定表（同名定义 last-wins）⇒ p.scale(2) 落到 String 候选上
     // 报 E1002「期望 string，实际 int64」，两条调用根本无法通过编译；修复后按实参
@@ -768,7 +768,7 @@ main = () => {
     run_project_ok(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
 }
 
-/// WBS 4.9.8 / issue #465（先红后绿，值级断言）：两个编译单元各自定义同名类型
+///  / issue #465（先红后绿，值级断言）：两个编译单元各自定义同名类型
 /// `Temp` 与同名方法 `Temp.tag`（实现可区分：a = v+1.0、b = v*10.0），入口用内联
 /// 别名引入 b 的类型。构造一向正确，但派发名此前取「裸名归属单元」⇒ `u.tag()`
 /// 走 a 的 `v+1.0`（得 3.0）。修复后按接收者**写出的类型名**归因到定义单元 b。
@@ -808,7 +808,7 @@ main = () => {
     run_project_ok(&[("a.yx", a), ("b.yx", b), ("main.yx", main)], "main.yx");
 }
 
-/// WBS 4.9.8 / issue #465（模块限定构造形态）：`b.Temp(..)` 之后的 `.tag()` 同样
+///  / issue #465（模块限定构造形态）：`b.Temp()` 之后的 `.tag` 同样
 /// 必须派发到 b 单元（与内联别名同一归因判据的另一条写出形态）。
 #[test]
 fn test_multifile_cross_unit_same_named_type_qualified_dispatches_to_defining_unit() {
@@ -846,7 +846,7 @@ main = () => {
     run_project_ok(&[("a.yx", a), ("b.yx", b), ("main.yx", main)], "main.yx");
 }
 
-/// WBS 4.9.8 / issue #465 阴性对照：两单元类型名不同 ⇒ 派发各归其位（本次归因改动
+///  / issue #465 阴性对照：两单元类型名不同 ⇒ 派发各归其位（本次归因改动
 /// 不得让「本来就正确」的跨单元方法调用串味）。
 #[test]
 fn test_multifile_cross_unit_distinct_type_names_still_dispatch_correctly() {
@@ -883,7 +883,7 @@ main = () => {
     // Act & Assert
     run_project_ok(&[("a.yx", a), ("b.yx", b), ("main.yx", main)], "main.yx");
 }
-/// WBS 4.9.8 修复轮 R1 / issue #465（先红后绿，值级断言）：**算子接口**两臂
+///  修复轮 R1 / issue #465（先红后绿，值级断言）：**算子接口**两臂
 /// （Index / Equal）同样必须派发到定义单元。修复前 `u[0]` 走 a 的 `v+1.0`（3.0）、
 /// `u == u` 走 a 的 `true`——两臂拼调用名时用的是 typecheck 过来的短类型名。
 /// D64 起 a.Temp 与 b.Temp 是**不同名义类型**，`==` 只在同型两侧成立
@@ -936,7 +936,7 @@ main = () => {
     run_project_ok(&[("a.yx", a), ("b.yx", b), ("main.yx", main)], "main.yx");
 }
 
-/// WBS 4.9.8 修复轮 R2 / issue #465（先红后绿）：**已限定名不得二次解析**。
+///  修复轮 R2 / issue #465（先红后绿）：**已限定名不得二次解析**。
 ///
 /// 模块键 `p.q`（`p/q.yx`）+ 入口另有一个未使用的模块别名 `use other as p` ⇒
 /// 修复前归属判定把权威限定名 `p.q.Temp` 再过一遍命名空间解析，首段 `p` 被别名表
@@ -1422,7 +1422,7 @@ main = () => {
     // Assert：yx 侧 assert.assert(lib.b == 3) 已在执行中验证
 }
 
-/// WBS 3.6.2：跨文件导入的**函数类型值**按名调用走间接调用。
+/// 跨文件导入的**函数类型值**按名调用走间接调用。
 ///
 /// `f = double` 是值绑定（占 lib 的全局槽位、不进函数表）。调用点此前被当成
 /// 静态函数名，运行期按 `lib.f` 查扁平函数表落空（`E6006 Native function not
@@ -1455,7 +1455,7 @@ main = () => {
     );
 }
 
-/// WBS 3.6.2：`use lib.{f as g}` 内联别名形态——别名解析到同一个跨文件值，
+/// `use lib.{f as g}` 内联别名形态——别名解析到同一个跨文件值，
 /// 调用同样走间接调用。
 #[test]
 fn test_multifile_imported_fn_value_call_by_name_with_as_alias_uses_indirect_call() {
@@ -1484,7 +1484,7 @@ main = () => {
     );
 }
 
-/// WBS 3.6.2 回归防线：导入的**函数定义**（进函数表）不因值臂扩展被当成值，
+///  回归防线：导入的**函数定义**（进函数表）不因值臂扩展被当成值，
 /// 仍按名静态调用。
 #[test]
 fn test_multifile_imported_function_definition_still_calls_statically() {
@@ -1513,7 +1513,7 @@ main = () => {
     );
 }
 
-/// WBS 3.6.4：`use lib`（整体导入）后的**限定名调用** `lib.f(3)`——`f` 是函数
+/// `use lib`（整体导入）后的**限定名调用** `lib.f(3)`——`f` 是函数
 /// 类型值（占全局槽位、不进函数表）。此前走 FieldAccess callee 的命名空间分支
 /// 发射静态 `Call "lib.f"`，运行期按扁平函数表查名落空（`E6006 Native function
 /// not found: lib.f`）；修复后限定名若落在值绑定槽位则 `LoadGlobal` + `CallDyn`。
@@ -1560,7 +1560,7 @@ main = () => {
     );
 }
 
-/// WBS 3.6.4 产物判据：该调用点的 IR 形态是 `LoadGlobal` + `CallDyn`，
+///  产物判据：该调用点的 IR 形态是 `LoadGlobal` + `CallDyn`，
 /// 且不存在以 `lib.f` 为名字的静态 `Call`（那正是运行期 E6006 的来源）。
 #[test]
 fn test_multifile_namespace_qualified_fn_value_call_emits_call_dyn() {
@@ -1749,7 +1749,7 @@ fn test_multifile_comparison_mismatch_without_void_message_has_no_hint() {
 
 #[test]
 fn test_multifile_shadowed_std_short_name_resolves_per_unit() {
-    // #477（WBS 3.8.1，用户裁决乙案）：两个单元各自定义与 std native 短名同名
+    // #477（用户裁决乙案）：两个单元各自定义与 std native 短名同名
     // 的函数 `read`（std.os.read，`read(file: &File, n: Int) -> String`）并裸名
     // 调用——各单元的调用必须解析到**自己单元**的定义（互不劫持、native 不抢
     // 派发），与 check 面（sema 按作用域解析到用户函数）一致。

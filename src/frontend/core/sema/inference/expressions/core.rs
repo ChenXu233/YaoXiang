@@ -1,4 +1,4 @@
-//! 字面量、区间、λ、expected 传参族与类型判据助手（WBS S14.7）。
+//! 字面量、区间、λ、expected 传参族与类型判据助手。
 //!
 //! 判据助手（`type_ctor_value_type` / `is_self_type_mirror` / `bind_type_params_from` /
 //! `literal_matches_single_value_type`）的调用点横跨本文件与 `dispatch.rs`，是叶子推断
@@ -7,7 +7,7 @@
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件放「叶子表达式的推断与其期望
 //! 类型传导」；运算符在 `operators.rs`，总分派在 `dispatch.rs`。
 
-//! 除调用裁决族以外的全部方法（WBS 7.0.4 甲案）。
+//! 除调用裁决族以外的全部方法（甲案）。
 //!
 //! 方法体与文档注释逐字搬自原 `inference/expressions.rs`，语义未改；仅补跨模块可见性
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。

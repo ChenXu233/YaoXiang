@@ -1,4 +1,4 @@
-//! RFC-039 D20 / WBS 4.5.2：`overload_resolutions` 键 = 调用点 `PlanId`
+//! RFC-039 D20 / `overload_resolutions` 键 = 调用点 `PlanId`
 //! —— 决议形态覆盖与消费必达
 //!
 //! 规范来源:

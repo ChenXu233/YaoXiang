@@ -1,7 +1,7 @@
 //! 循环族（`AstToIrGenerator` 的循环生成）
 //!
 //! while/for/range/in/spawn-for 与迭代器协议循环，含 break/continue 跳转目标上下文。
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.2），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::synth::{synth_closure, SynthEnv};
 use super::AstToIrGenerator;

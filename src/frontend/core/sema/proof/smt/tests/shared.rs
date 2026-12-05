@@ -1,11 +1,11 @@
-//! 进程级共享求解器（RFC-039 D58）测试 — WBS 4.4.2
+//! 进程级共享求解器（RFC-039 D58）测试 — 
 //!
 //! 规范来源：
 //! - RFC-039 决议登记 D58：SMT 求解器获取面统一为**进程级共享单例** +
 //!   `with_shared_solver` 闭包口；三个消费点（predicate / termination /
 //!   ownership）全部改走共享口；`default_solver()` 仅保留给测试与独立场景。
 //!   禁令：闭包内禁止再次获取（`Mutex` 不可重入，嵌套即死锁）。
-//! - WBS 4.4.2 验收：生产路径 `default_solver()` 调用点归零；缓存命中率
+//! - 验收：生产路径 `default_solver` 调用点归零；缓存命中率
 //!   跨三消费点可观测（读取口 `shared_solver_thread_consumer_stats` /
 //!   `shared_solver_cache_stats`；进程累计口径的
 //!   `shared_solver_consumer_stats` 保留为该口径的读取口）。
@@ -188,7 +188,7 @@ x = view.x\n\
 i = i + 1\n\
 if i == 11 { bump(p) }\n\
 } }\n";
-/// 同一编译内三消费点全部经共享口，且**各自**产生 hit/miss（WBS 4.4.2 判据②）
+/// 同一编译内三消费点全部经共享口，且**各自**产生 hit/miss（判据②）
 ///
 /// 探针在子线程里跑编译、主线程带超时等待：三点在共享口上串行不嵌套
 /// （判据④）——嵌套会自锁，超时即失败，不挂死。
@@ -267,7 +267,7 @@ fn test_shared_solver_serves_three_consumers_in_one_compilation() {
         );
     }
     println!(
-        "WBS 4.4.2 读数（一次编译）: {} | 共享实例累计 hit/miss: {total_after:?}",
+        "共享实例读数（一次编译）: {} | 累计 hit/miss: {total_after:?}",
         readout.join(" | ")
     );
 }

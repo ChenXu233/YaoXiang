@@ -369,10 +369,10 @@ and the body of this document). There are no unresolved items:
 - RFC-036, Testing Framework (source of the Test-role rules)
 - #321 M2, Independent Warning-Code Emission Channel (origin of decision B and option A)
 
-## Known Defects: Implemented (2026-10-16, WBS 4.9 Round 1)
+## Known Defects: Implemented (2026-10-16)
 
 > The previous version (2026-10-09) listed the following three items as “three design defects in the
-> reference pool.” All three were implemented in WBS 4.9 Round 1 (commit `3863a9ff0`), one by one.
+> reference pool.” All three were implemented in (commit `3863a9ff0`), one by one.
 > `collect_project_refs` and `orchestrator.rs` were moved into `src/driver/{state,arms,helpers}.rs`
 > as part of the P4 4.2.9 split; all file:line references in the table below were retaken at the
 > cited revision.
@@ -385,10 +385,10 @@ and the body of this document). There are no unresolved items:
 | 2   | The granularity was project-level bare names, with no module dimension | **Pool type = `HashMap<String, HashSet<String>>`**: keys are module keys, and values are the set of reference names for that module; the consumer unions the entries of every module except the current unit and passes them to `DeadCodeAnalyzer`. A module's own names (top-level definitions and local bindings, except names imported through `use`) no longer exempt identically named definitions in other modules                                    | `src/driver/arms.rs:603-609` (consumer-side `other_module_refs`); the sole assembly entry point is `src/driver/helpers.rs:429-449` (`collect_ref_pool`) |
 | 3   | Script reused Lib's pool, violating single-file semantics              | **Script does not connect to the pool**: the `match us.role` in `arms.rs:611-623` only assembles `Bin`/`Internal` through `set_exempt_pub` and `Lib` through `set_cross_file_refs`; Script/Test take the `_ => {}` default arm. The default arm judges only by the file-local definition-use graph                                                                                                                                                          | `src/driver/arms.rs:611-623`                                                                                                                            |
 
-**Subsequent Improvements 4 / 5 — Correction Status (2026-10-16, WBS 4.9 Round 2)**
+**Subsequent Improvements 4 / 5 — Correction Status (2026-10-16)**
 
 > These two items were previously listed as “pending P4 4.9 implementation” in this section. Both
-> were implemented in WBS 4.9 Round 2 (commit `e6cf1aeaa`, pushed on 2026-10-17); all file:line
+> were implemented in (commit `e6cf1aeaa`, pushed on 2026-10-17); all file:line
 > references in the table below were retaken at revision `e9675c9dd` (a note added during the
 > 2026-10-17 Round 3 closure after the Round 2 implementation—the fix round and closure round
 > changed the same set of anchor files, so the line numbers use the retaken values; the lesson from
@@ -408,7 +408,7 @@ module-qualified construction `ns.T` is attributed as a method through the **typ
 narrowed **per candidate and per definition unit** according to the D20 decision output
 (`resolved_method_marks`)—an unmatched sibling overload within the same unit is faithfully reported
 as W1005; a same-name, same-order uncalled definition across units in a reachable form is likewise
-faithfully reported (WBS 4.9.7 / issue #464, closed; mechanism and measurements below;
+faithfully reported (issue #464, closed; mechanism and measurements below;
 reference-producing-side commit `b8b3cc3f6`). **Residual boundaries (registered; do not claim global
 coverage; all are based on measurements)**: (a) running `check <definition file>` alone (the file
 has no call site, and its caller is not in the unit set) ⇒ no decision entry ⇒ fallback to the
@@ -428,12 +428,12 @@ example, call-site ambiguity E1107 or a call form that does not go through resol
 falls back to collective short-name matching (in the under-reporting direction)—therefore, do not
 claim that “uncalled methods are always faithfully reported.”
 
-### Reference Count Distortion (WBS 4.9.6 / issue #450) — Correction Status
+### Reference Count Distortion (issue #450) — Correction Status
 
 > Original registration: an **overloaded method that was called and whose resolution took effect was
 > still falsely reported as `W1005 Unused method`** (reference-count distortion for overloaded
 > calls). On 2026-10-16, user decision A registered this as an independent tier-three task and
-> merged it into WBS 4.9 Round 2. This is a category D item (removing a false positive changes the
+> merged it into (removing a false positive changes the
 > externally observable diagnostic behavior) and was authorized for implementation.
 
 | Stage                        | Original defect                                                                                                                                                                                                                                                              | Current state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Implemented code                                                                                                                |
@@ -445,7 +445,7 @@ claim that “uncalled methods are always faithfully reported.”
 resolution requires `use`-item path resolution to have completed (`use a::foo` → foo comes from
 module a), which belongs to the P4 stage contract and the unified Driver scope.
 
-### Cross-Unit Method Reachability Attribution (WBS 4.9.7 / issue #464) — Correction Status
+### Cross-Unit Method Reachability Attribution (issue #464) — Correction Status
 
 > Original registration (residual surface ②): cross-unit method calls do not produce D20 decision
 > entries ⇒ the name group falls back to the pool's **name-level** exemption ⇒ **same-name,
@@ -556,7 +556,7 @@ criteria that do not regress; 204 IR snapshots with zero drift; corpus baseline 
 exactly one behavior record and every existing row remaining byte-for-byte unchanged (the baseline
 `tests/baselines/corpus-parity.jsonl` contains 348 rows at `e9675c9dd`).
 
-### Cross-Unit Same-Name Type Method Dispatch Attribution (WBS 4.9.8 / issue #465) — Correction Status
+### Cross-Unit Same-Name Type Method Dispatch Attribution (issue #465) — Correction Status
 
 > Phenomenon: two compilation units each define a **same-name type** `Temp` and the same method name
 > `Temp.tag` (the implementations can be distinguished: a = `v + 1.0`, b = `v * 10.0`). The entry
@@ -670,5 +670,5 @@ baseline)**:
    `W1002 unused type` warnings (`a.yx:1:1` / `b.yx:1:1`) even though both types are referenced by
    the entry point—these are **false positives**; adding `version` produces 0 warnings, and an
    invalid TOML manifest degrades in the same way. The root cause is the silent-degradation path in
-   manifest parsing, not the dead-code criterion itself (registered; a separate WBS task / issue is
+ manifest parsing, not the dead-code criterion itself (registered; a separate 
    to be handled by the team lead and is not fixed in this batch).

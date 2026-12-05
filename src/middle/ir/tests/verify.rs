@@ -1,10 +1,10 @@
-//! WBS 2.1 / RFC-039 P2：IR 静态校验器判据（07-equivalence-oracle 第一层）
+//! IR 静态校验器判据（07-equivalence-oracle 第一层）
 //!
 //! 三层结构：
 //! 1. 单元测试——7 项不变量逐项正反例（手工构造 IR，正例过 / 反例必报对应类别）
 //! 2. SSA 模式负测试——现有多次定义策略下 verify_ssa 必红（D38：唯一定义是
 //!    SSA 化要消除的能力依赖，红是正确性证据而非缺陷）
-//! 3. test_verify_loose_corpus_green（WBS 2.1.2 硬门槛判据）——全语料真实生成
+//! 3. test_verify_loose_corpus_green（硬门槛判据）——全语料真实生成
 //!    序列产出的 ModuleIR 上 verify_loose 必须跑绿，且校验面非空（9.6 门禁的
 //!    防假门禁断言：函数数与指令数必须 > 0）。
 
@@ -553,7 +553,7 @@ fn test_ssa_shaped_ir_passes_verify_ssa() {
 }
 
 // =====================
-// 不变量 7：内层隔离（WBS 2.1.4 起按**槽身份**判定：LocalSlot::origin）
+// 不变量 7：内层隔离（按**槽身份**判定：LocalSlot::origin）
 // =====================
 
 /// 不变量 7 负控（手工 IR 直驱）：一张槽位表混入**两个生成帧** ⇒ 必红。
@@ -701,7 +701,7 @@ fn test_inner_isolation_same_local_name_across_frames_pass() {
 }
 
 // =====================
-// 不变量 7 定向回归（WBS 2.1.4）：两语料形态走**生产入口**后 post-mono 必须绿
+// 不变量 7 定向回归：两语料形态走**生产入口**后 post-mono 必须绿
 // =====================
 
 /// 走生产单文件入口（lex→parse→typecheck→ir_gen→合并嵌入 std→mono→post-mono DCE）
@@ -896,7 +896,7 @@ main()
     );
 }
 // =====================
-// WBS 2.1.2 判据：verify_loose 在现有非 SSA IR 上跑绿（P7 批 a 准入硬门槛）
+//  判据：verify_loose 在现有非 SSA IR 上跑绿（P7 批 a 准入硬门槛）
 // =====================
 
 /// 全语料（tests/yaoxiang/ + src/std/tests/，剔 skip / compile-error——

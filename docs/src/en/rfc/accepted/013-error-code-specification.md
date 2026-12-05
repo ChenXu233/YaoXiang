@@ -629,7 +629,7 @@ found; E6007 is the general Runtime error fallback for unmapped `ExecutorError` 
 > prefix defaults to Error and the `W` prefix defaults to Warning, with explicit values taking
 > precedence). Accordingly, `W1090` (an obligation was produced but has no consumer) **retains its
 > W-family code number** (no new E code is introduced: parallel representations of the same fact
-> with two codes are permitted), but since WBS 4.3.2 its **emission severity is error**: when
+> with two codes are permitted), but since **emission severity is error**: when
 > triggered, it counts toward `error_count`, is rendered as `error[W1090]`, and changes the exit
 > code (the **terminal state** of RFC-039 D5; a D-class breaking change under D59, faithfully
 > registered in 02-stage-contract §2). Healthy programs produce no diagnostics (no report occurs

@@ -1,10 +1,10 @@
-//! 模式匹配与模式族（WBS S14.2）：`check_match_expr`、备选式与模式的检查、
+//! 模式匹配与模式族：`check_match_expr`、备选式与模式的检查、
 //! 守卫条件、字面量模式的类型判定。
 //!
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件只放「match 与模式」；语句级
 //! 模式在 `inference/patterns.rs`，两套实现的语义面不同（issue #596 另行立项）。
 
-//! 除调用裁决族以外的全部方法（WBS 7.0.4 甲案）。
+//! 除调用裁决族以外的全部方法（甲案）。
 //!
 //! 方法体与文档注释逐字搬自原 `inference/expressions.rs`，语义未改；仅补跨模块可见性
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。
@@ -546,7 +546,7 @@ impl<'a> ExpressionInferrer<'a> {
                         .build());
                     }
                 };
-                // WBS 3.20.2：变体解构消费的是该类型的**变体集**——变体集
+                // 变体解构消费的是该类型的**变体集**——变体集
                 // 随 use 导入成文（register_type_payload 写入 sum_types），
                 // 和类型名经成员监视集回指到导入（note_import_use），于是
                 // `match some(v) / none()` 算作消费了 `use std.option`，

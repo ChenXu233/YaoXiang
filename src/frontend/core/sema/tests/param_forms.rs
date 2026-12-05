@@ -1,4 +1,4 @@
-//! RFC-039 D53 / WBS 8.9.1：参数位形态归一 —— 未命名带型参数的语义面。
+//! RFC-039 D53 / 参数位形态归一 —— 未命名带型参数的语义面。
 //!
 //! 产生式与解析形状见 `parser::statements::tests::types` 的同批用例
 //! （`test_bare_type_params_parse_as_unnamed_typed` 等）；本文件只钉**语义**面：

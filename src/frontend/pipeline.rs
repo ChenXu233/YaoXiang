@@ -3,7 +3,7 @@
 //! 管理编译状态机、执行编译流程、处理错误恢复。
 //!
 //! `Pipeline::run` 的函数体已按 02-stage-contract §改动清单替换为
-//! `Program { kind: SingleFile }` 构造 + `Driver` 调用（WBS 4.1.3）；
+//! `Program { kind: SingleFile }` 构造 + `Driver` 调用；
 //! 各阶段实现迁入 `crate::driver` 的 `Stage` 臂。本文件保留
 //! `PipelineError` / `CompilationResult` / `Pipeline` 外观——对外签名
 //! 不变，单文件诊断集与退出码逐字节相同（验收判据 C2）。
@@ -149,7 +149,7 @@ impl Pipeline {
     /// 运行完整编译流程
     ///
     /// 函数体 = `Program { kind: SingleFile }` 构造 + Driver 调用
-    /// （02 §改动清单，WBS 4.1.3）；阶段实现见 `crate::driver` 的
+    /// （02 §改动清单）；阶段实现见 `crate::driver` 的
     /// `Stage::dispatch` 各臂。
     pub fn run(
         &mut self,

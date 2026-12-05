@@ -394,7 +394,6 @@ export default defineConfig({
                 { text: "06 死代码与空头设计清理", link: "/dev/architecture/06-cleanup-inventory" },
                 { text: "07 重构等价性判据", link: "/dev/architecture/07-equivalence-oracle" },
                 { text: "08 仓库维护机制与决策规程", link: "/dev/architecture/08-maintenance-mechanism" },
-                { text: "09 多级施工任务表（WBS）", link: "/dev/architecture/09-execution-wbs" },
               ],
             },
             {

@@ -1,4 +1,4 @@
-//! WBS 2.2.2 / RFC-039 P2：规范化 IR 快照判据（07-equivalence-oracle 第二层）
+//! 规范化 IR 快照判据（07-equivalence-oracle 第二层）
 //!
 //! 判据形态：全语料（tests/yaoxiang/ + src/std/tests/，剔 skip / compile-error）
 //! 逐文件走 lex→parse→typecheck→ir_gen 真实生成序列，normalize_module 规范化后
@@ -81,7 +81,7 @@ fn normalize_corpus_file(path: &Path) -> Option<String> {
 /// 判据合同面内，而 `normalize_corpus_file` 返回 `None` 说明它拿不到规范化文本——
 /// 这种文件既不会被比对也不会被更新，陈旧快照因此永不收敛。历史上这里用
 /// `compared > 200` 的松下限兜底，结果 218 → 214（静默跳过 4 个）**仍然绿**；
-/// 2026-11-01（WBS 6.6.16）改为「跳过即红 + 逐条点名」。
+/// 2026-11-01改为「跳过即红 + 逐条点名」。
 struct SnapshotRun {
     /// `reaches_ir_generation` 为真的语料数（判据应当覆盖的面）
     reachable: usize,
@@ -143,7 +143,7 @@ fn test_ir_snapshots_stable() {
         run.reachable,
         corpus_files().len(),
     );
-    // 跳过即红（WBS 6.6.16）：此前这里是 `compared > 200` 的松下限，218 → 214
+    // 跳过即红：此前这里是 `compared > 200` 的松下限，218 → 214
     // （t4 起静默跳过 4 个）**仍然绿**——判据自己会撒谎。现在凡到达 IR 却拿不到
     // 规范化文本的，必须点名失败；否则陈旧快照既不会被比对也不会被更新。
     assert!(

@@ -1,7 +1,7 @@
-//! SMT 查询缓存上界与命中率计数测试 — #375 / WBS 4.4.2
+//! SMT 查询缓存上界与命中率计数测试 — #375 / 
 //!
 //! #375: 缓存无上限随编译过程无界增长——触顶整体清空（evict_if_full）。
-//! WBS 4.4.2: 「缓存命中率可观测」——cache_hits/cache_misses 计数。
+//!  「缓存命中率可观测」——cache_hits/cache_misses 计数。
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;

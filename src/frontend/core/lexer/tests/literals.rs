@@ -439,7 +439,7 @@ fn test_char_hex_escape_decodes_two_digits_and_rejects_one() {
 
     // Assert：合法形态解码成字符；非法形态必须以 InvalidEscape（E0012）拒绝，
     // 且诊断位置指向转义本体（\\x1 的反斜杠列），不得被「空字符字面量」覆盖
-    // （WBS 3.25.1：旧实现同一非法形态在字符串位报 E0012、在字符位报「空字符」）。
+    // （旧实现同一非法形态在字符串位报 E0012、在字符位报「空字符」）。
     assert!(
         matches!(&ok, Ok(tokens) if matches!(tokens[0].kind, TokenKind::CharLiteral('A'))),
         "证明门（C5）：'\\x41' 应解码为字符 A，实际 {ok:?}"

@@ -174,7 +174,7 @@ impl World {
             },
         };
 
-        // YaoXiang 语言的内置类型名（WBS 6.1.2 定稿：15 个名字，此处只列可作
+        // YaoXiang 语言的内置类型名（定稿：15 个名字，此处只列可作
         // 定义/hover 目标的 14 个；`()` 是 `Void` 的类型写法、不是可声明的名字）。
         // 真相源 = `MonoType::from_builtin_name`（T2 门禁逐名比对两者）。
         // 不含 `Uint` / `Int128` / `DateTime`——都不是内置名（`DateTime` 由

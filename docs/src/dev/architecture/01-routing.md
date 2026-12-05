@@ -11,7 +11,7 @@
 | 规则 | 检查方式 | 现状 |
 | --- | --- | --- |
 | 禁止 `include!` | `grep -rn 'include!' src/` 应为 0 | 0 处（5.1 已消除：`checker.rs` 改真 `mod`） |
-| L2 不得 `use` L3 | `check-boundary.py` B2：扫描 `src/frontend/core/{lexer,parser}/` 与 `src/ast/` 中的 `use ...(sema\|types\|middle\|backends)` | **0 处**（WBS 6.4.3 运算符规格改注入式探针后清零；唯一豁免 = `pratt/tests/operator_sources.rs` 两处 `// reason:`——8.3.1 同源互校需要 sema 规格数据） |
+| L2 不得 `use` L3 | `check-boundary.py` B2：扫描 `src/frontend/core/{lexer,parser}/` 与 `src/ast/` 中的 `use ...(sema\|types\|middle\|backends)` | **0 处**（运算符规格改注入式探针后清零；唯一豁免 = `pratt/tests/operator_sources.rs` 两处 `// reason:`——8.3.1 同源互校需要 sema 规格数据） |
 | L3/L4 不得 `use` L2 | 扫描 `sema/`、`proof/`、`middle/`、`backends/` 中的 `use ...frontend::{lexer,parser,module}` | 当前为 0，基线取 0（AST 为顶层域，无需豁免条款） |
 | L4 不得反向引用 L1/L2 | `check-boundary.py` B3：扫描 L3/L4 目录中的 `use ...frontend::core::{lexer,parser}` | 基线 0（数据路径 `lexer::tokens` 豁免、测试目录豁免） |
 | opcode 词表唯一归属 `middle/bytecode/` | `check-boundary.py` B5：全 src/ 扫描 opcode 常量定义，唯一归属 `middle/bytecode/opcode.rs` | 已完成（D1 6.7.1b 迁移落定：79 常量唯一归属，其余位置出现定义即违规） |

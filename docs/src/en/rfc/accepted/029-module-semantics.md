@@ -286,7 +286,7 @@ of native functions is deferred to the IR gen / codegen layer.
 | `frontend/core/parser/statements/imports.rs` | Unchanged (`use` parsing is already implemented)                                                                                                                                                           |
 | `package/source/module_resolver.rs`          | **Delete**, logic migrates to `frontend/module/resolver.rs`                                                                                                                                                |
 | `frontend/core/typecheck/`                   | `use` handling changes to query Registry (currently only queries std)                                                                                                                                      |
-| AST `is_pub: bool`                           | ~~Unchanged~~ (029g has ruled to overturn: removed along with the deletion of the `pub` keyword; **landed 2026-10-08**, see [029g](029g-remove-pub-and-auto-bind.md) and WBS §P3.5)                        |
+| AST `is_pub: bool` | ~~Unchanged~~ (029g has ruled to overturn: removed along with the deletion of the `pub` keyword; **landed 2026-10-08**, see [029g](029g-remove-pub-and-auto-bind.md) and ) |
 
 ### Files That Don't Exist (older RFC versions claimed "already implemented" but they don't)
 

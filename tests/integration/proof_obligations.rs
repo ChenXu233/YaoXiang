@@ -12,7 +12,7 @@
 //! check_source_in_project / compile_embedded_module 四入口均不经过该层——
 //! 多文件 `run` / `check` / LSP 路径下证明函数从未被调用，约束静默通过。
 //!
-//! 本文件两个判据**必须先为红**（WBS 2.4.1/2.4.3 验收）：
+//! 本文件两个判据**必须先为红**（验收）：
 //! P3（消费端修复，02 §S3）落地前运行本文件应见失败；P3 落地后转绿，
 //! 且「故意撤掉修复必须重新变红」。
 //!
@@ -24,7 +24,7 @@
 //!
 //! 两个测试带 #[ignore] 常驻（2.4.5 红骨架先例）：默认套件保持全绿，
 //! 红态经 `cargo test --test integration proof_obligations -- --ignored` 复现；
-//! P3 修复落地时**移除此属性**即为转绿（WBS P3 验收）。
+//! P3 修复落地时**移除此属性**即为转绿（验收）。
 //!
 //! 转绿记录（2026-10-06，P3 修复）：types.rs 字段收 pub(crate) + 唯一 getter；
 //! 执行机制抽至 frontend/proof_execution.rs（禁令三单点）；orchestrator 四入口
@@ -129,7 +129,7 @@ fn check_project_error_codes(entry: &Path) -> Vec<String> {
     }
 }
 
-/// WBS 2.4.1：同一份含证明义务的源码，单文件与多文件两条路径的**错误诊断码集
+/// 同一份含证明义务的源码，单文件与多文件两条路径的**错误诊断码集
 /// 必须相等**（C2 判据）。
 ///
 /// 规范化说明（对 07 §三层判据 (code, file, line) 比对表的有意偏离）：
@@ -167,7 +167,7 @@ fn test_multifile_proof_obligation_not_dropped() {
     );
 }
 
-/// WBS 2.4.3：`ProofResult::Unproven` 在任一编译路径下都必须产生诊断——
+/// `ProofResult::Unproven` 在任一编译路径下都必须产生诊断——
 /// 拦住 checker.rs:5179/5318/5448 三处「extend proof_calls 但不发诊断」分支
 /// 在无消费端路径上造成的静默通过。
 ///

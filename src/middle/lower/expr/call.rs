@@ -5,7 +5,7 @@
 //! 的文档注释）；`CallArgs` 同时是实参收集 / 命名重排 / 形参槽位绑定的唯一载体。
 //!
 //! `emit_variant_dispatch` 是存在类型方法调用的变体分发生成器（RFC-011a §6.4）。
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast::Expr;
 use crate::frontend::core::sema::MonoType;
@@ -471,7 +471,7 @@ impl AstToIrGenerator {
     /// | --- | --- |
     /// | `detect_variant_ctor_call` 命中（RFC-010） | `emit_variant_ctor` |
     /// | 实参位是内置容器构造器（RFC-011 §Vec） | `emit_builtin_container_ctor`（`container.rs`） |
-    /// | 接收者是命名空间，且限定名落跨文件全局槽位（WBS 3.6.4） | `emit_global_slot_indirect_call` |
+    /// | 接收者是命名空间，且限定名落跨文件全局槽位 | `emit_global_slot_indirect_call` |
     /// | 接收者是命名空间 | `emit_namespace_call` |
     /// | RFC-004 类型绑定表命中 | `emit_method_call_reordered` |
     /// | 其余（方法无绑定 / 函数形态） | `emit_plain_call` |
@@ -683,7 +683,7 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    /// 形态④：命名空间限定名落在**跨文件全局槽位**时的间接调用（WBS 3.6.4）。
+    /// 形态④：命名空间限定名落在**跨文件全局槽位**时的间接调用。
     ///
     /// 这类名字是顶层值绑定（函数类型值）、不是函数表条目——按名 `Call` 在运行期
     /// 查扁平函数表落空（`E6006 Native function not found: lib.f`）。改走间接调用：
@@ -838,7 +838,7 @@ impl AstToIrGenerator {
         } else {
             binding.function.clone()
         };
-        // 调用名就是决议/注册表给出的名字（WBS 4.9.10 D-8）：
+        // 调用名就是决议/注册表给出的名字：
         // 定义单元限定已在 typecheck 侧落进方法身份，这里不再改写
         let dispatch_name = func_name;
 
@@ -879,7 +879,7 @@ impl AstToIrGenerator {
                 // 实参也按位置错配）。实参按**形参声明序**重建：位置实参占
                 // 前导槽位、命名实参按名入槽。
                 //
-                // WBS 4.9.10 D-3：**两件都在载荷里**——被调名（D-8 的 IR 最终
+                // **两件都在载荷里**——被调名（D-8 的 IR 最终
                 // 函数名）与胜出候选的声明期形参名。名字由 typecheck 按方法身份
                 // 直查候选组取得，本生成器因此既不改写被调名、也不查任何名字表
                 //（旧的 `method_param_info` / `lookup_param_info` 方法面分支已删）。
@@ -1109,7 +1109,7 @@ impl AstToIrGenerator {
                                 .iter()
                                 .position(|(_, field)| &field.name == name)
                             {
-                                // 重复槽守卫（WBS 7d 遗留）：类型检查已按 E1111 拒绝
+                                // 重复槽守卫（遗留）：类型检查已按 E1111 拒绝
                                 // 「同一字段既收位置实参又收命名实参」（共享判据
                                 // `arg_binding::bind_args_to_params` 规则③）。走到这里 =
                                 // 两侧判定不一致——与下方缺省值兜底同族，响亮失败，
@@ -1308,7 +1308,7 @@ impl AstToIrGenerator {
                 // format!("std.io.{}", name)），绕过 `resolve_function_name`
                 // 的用户定义优先臂；用户自定义 `print`/`println` 的 Var 实参
                 // 裸名调用会 check 绿（sema 按用户签名检查）而 run 派发
-                // std.io.print——exit 0 静默错配（issue #477 / WBS 3.24.4，
+                // std.io.print——exit 0 静默错配（issue #477 /，
                 // 按实测锚定：字面量实参的类型在特例入口不可取
                 // （`get_expr_mono_type` 落 `_ => None`），本就落「无法获取
                 // 类型」默认路径、乙案已覆盖；真正红态是 Var 实参形态）。

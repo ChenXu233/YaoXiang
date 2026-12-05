@@ -142,18 +142,18 @@ essence of the defect.
 | 10  | Global slot allocation                                   | Not applicable                                      | Yes, `allocate_global_slots` (`147`)                                       | **No**                                                       | **No**                             | **No**                                        |
 | 11  | IR generation + qualified-name rewriting + linking       | Yes (`205`)                                         | Yes (`152-236`)                                                            | **No**                                                       | **No**                             | Yes (standalone ModuleIR followed by merging) |
 
-> **Review note (WBS 3.4.3, cell-by-cell verification on 2026-10-07):** this table is the diagnostic
+> **Review note ** this table is the diagnostic
 > snapshot of the `9e02e4db` baseline and is retained unchanged. Current-state differences after P3:
 >
 > - **Row 1 has been fixed**: the five entry points share the same implementation in
 >   `frontend/proof_execution.rs` for proof_execution (pipeline + four orchestrator entry points),
 >   so the sole-consumer defect no longer exists.
-> - **Rows 2/4/5 have been fixed** (WBS 3.4.6, user decision “do it” on 2026-10-19): multi-file
+> - **Rows 2/4/5 have been fixed** ( “do it” on 2026-10-19): multi-file
 >   `run` now emits W1003 and the dead-code-family warnings, and the W-code sets of the four paths
 >   (single-file run / multi-file run / single-file check / multi-file check) have been
 >   normalized—the single source of truth is the shared implementation on the `dead_code_analysis`
 >   arm.
-> - **Row 6** (monomorphization exclusive to single-file) → assigned to WBS 3.4.8 (prerequisite
+> - **Row 6** (monomorphization exclusive to single-file) → assigned to (prerequisite
 >   4.1.3; potential-risk defect not yet proven).
 > - **Row 7**, the `check_module` / `check_module_collect_all` dual entry points → assigned to 4.2.7
 >   (driven by the `Aggregation` parameter).
@@ -163,10 +163,9 @@ essence of the defect.
 >   the single-file path unconditionally injects std.list through `merge_embedded_std_ir` (required
 >   for desugaring `for` loops, a hard #117 switch), whereas multi-file `discover` previously
 >   recognized only explicit `use` statements—`for` loops within a project compiled successfully and
->   failed at runtime with E6006 (proven by a probe). This has been fixed and WBS 4.10.2 closed; the
->   related “multi-file is missing the single-file parse hard-abort quirk” is tracked as WBS
->   4.10.1—**and has also been fixed** (landed immediately after 4.2.2; the Check path was
->   downgraded to per-file collection). This audit method examines the “stage coverage and field
+> failed at runtime with E6006 (proven by a probe). This has been fixed; the related
+>   “multi-file is missing the single-file parse hard-abort quirk” has also been fixed (the Check
+>   path was downgraded to per-file collection). This audit method examines the “stage coverage and field
 >   consumption” dimension; this item is a difference in compilation-unit membership and fell
 >   outside that dimension.
 >
@@ -180,7 +179,7 @@ essence of the defect.
 
 **Two points require precise wording; otherwise they will be stated incorrectly:**
 
-- **Rows 4/5 have been fixed (WBS 3.4.6):** the W-code sets of the four paths—multi-file `run`,
+- **Rows 4/5 have been fixed ** the W-code sets of the four paths—multi-file `run`,
   single-file `run`, single-file `check`, and multi-file `check`—have been normalized, with the
   single source of truth in the dead-code analyzer. Rows 4/5 in the table are a snapshot from the
   time of the audit.
@@ -413,7 +412,7 @@ Fields” table above:
 | `trait_table`             | Cross-stage reads at `ir_gen.rs:4336/:6867`; documentation comment does not declare a contract                                                                                                                                                                                                                                                             |
 | `warnings`                | Warning-diagnostic channel (same category as `diagnostics`)                                                                                                                                                                                                                                                                                                |
 | `interface_impl_registry` | In-tree fact (3.4.9 user decision A; see the in-phase consumption sites in “§Obligation Fields”)                                                                                                                                                                                                                                                           |
-| `method_def_ir_names`     | Cross-stage mapping (typecheck produces mixed names by method-declaration `PlanId` → IR generation reads only the name, WBS 7c.3); a miss produces a loud E3005 failure with no silent surface; consumption granularity is per declaration rather than non-emptiness per unit, so the ledger's “unit production implies delivery” criterion does not apply |
+| `method_def_ir_names` | Cross-stage mapping (typecheck produces mixed names by method-declaration `PlanId` → IR generation reads only the name); a miss produces a loud E3005 failure with no silent surface; consumption granularity is per declaration rather than non-emptiness per unit, so the ledger's “unit production implies delivery” criterion does not apply |
 
 **Why this is not “wiring up consumers”**: creating downstream consumers for these fields would
 invent spurious obligations and disguise “no cross-stage consumption is needed by design” as a
@@ -798,7 +797,7 @@ recomputed:
   Check-arm marker was removed).
 
 The red list's “not silent” requirement is borne by three mechanisms: ① the
-`DriverOutcome.obligations.findings` audit surface (emitted on every run, including the WBS ID and
+`DriverOutcome.obligations.findings` audit surface (emitted on every run, including the 
 evidence pointers); ② `check-obligations.py`, which prints the red list on every run (currently
 empty) and performs stale-entry detection; ③ this section.
 
@@ -875,7 +874,7 @@ as seen under
 3. **Delivery markers**: a non-red-list obligation must be marked at the delivery point; conversely,
    a red-list entry must not be marked.
 4. **Red-list stale detection**: a red-list field must have zero real reads (growing a consumer
-   fails), and each entry must carry a WBS ID and evidence pointer. There is also `--selftest`: it
+ fails), and each entry must carry a `--selftest`: it
    includes positive/negative fixtures; negatives must fail and positives must pass, proving that
    the detector is not vacuous.
 
@@ -1289,10 +1288,10 @@ Field and channel relocation relative to the sketch (semantically equivalent):
     authoritative source for qualified-call monomorphization, while signature reverse-engineering is
     demoted to a fallback (folded into R2's scope). (2) **HKT: the declaration side is live, but the
     call side is broken** (type-argument inference E1002 / explicit type arguments E1010) is
-    registered as WBS 3.5 (three tertiary tasks). (3) **The deferred bucket never drains under a
+ registered as (three tertiary tasks). (3) **The deferred bucket never drains under a
     non-generic container** is folded into acceptance subitem ② of 3.4.8: the bucket must drain or
     fail loudly; it must not silently fail to specialize. (4) **Calling closure variables by name
-    causes runtime E6006** is registered as WBS 3.6; the semantics (i) support indirect calls / (ii)
+ causes runtime E6006** is registered as (i) support indirect calls(ii)
     reject at compile time, and **(i) has been chosen**—supporting indirect calls: the `CallDyn`
     mechanism already exists (the closure-expression path at `ir_gen.rs:7945`); what is broken is
     that a `Var` callee is downgraded to a name-based `Call`, although typecheck already accepts the
@@ -1326,7 +1325,7 @@ Field and channel relocation relative to the sketch (semantically equivalent):
     the blank `DefId` in the init segment was empirically established as a “consistency blank”
     rather than a live defect (the codegen name fallback can resolve it, and all four forms of init
     call work in practice); the discrepancy between “function bodies use def, init uses names” is
-    registered as WBS 3.7.4 for closure.
+ registered as 
 18. Closure of the DefId-policy divergence in the init segment (3.7.4, 2026-10-11, 38bd4b9e):
     `assign_defs` was refactored to extract the single point `resolve_static_targets` (string
     operands in Call/TailCall + MakeClosure), and function bodies and `ir.init` share both the
@@ -1352,14 +1351,14 @@ Field and channel relocation relative to the sketch (semantically equivalent):
     340/340 line-by-line IDENTICAL, IR snapshots showed zero drift, and the test count rose from
     2643 to 2656. **Existing gaps discovered and fixed in the same round**: F1 (for rootless
     multi-file check, request names and IR definition keys have different sources → silent failure
-    to specialize; see the implementation note in the WBS 3.4.8 row)—the fix precisely
+ to specialize; see the implementation note in the )—the fix precisely
     reverse-looks-up the real definition key on the aggregation side (no heuristic), with the first
     version precisely reverse-looking-up the real definition key on the aggregation side
     (`flat_defs`); **same-day erratum**: that bridge was subsequently deleted during a regression
     fix, and the root cause was instead solved by decoupling the dual use of `module_key`
     (`script_mode`), with all three drawing from the same source: `{unit key}.{name}`. The
     regression (CI documentation-example gate, 258 blocks with 10 failures → 0 failures) is located
-    and fixed in the implementation note in the WBS 3.4.8 row. **Retained record (existing, not a
+ and fixed in the implementation note in the **Retained record (existing, not a
     regression from this round)**: the E3005 help text does not match the resource-protection
     semantics; the multi-file E3005 span label is misaligned (reproducible with the HEAD binary);
     the type-parameter position dependency on the request-collection surface remains (same surface
@@ -1402,7 +1401,7 @@ Field and channel relocation relative to the sketch (semantically equivalent):
     on native recursion (3,696 B/level, the default 256 levels ≈ 924 KiB) and currently has zero
     call sites and is unreachable in production, so future wiring must close the same family of
     issues; the Standard-mode task interpreter inherits the parent executor's `ExecutorConfig` ⇒ its
-    E6004 limit shares the host configuration's source (WBS 3.12, implemented 2026-12-03; 1024 under
+ E6004 limit shares the host configuration's source (
     the default configuration); the test runtime budget is tracked by a separate issue #449
     (pathological fixture 76 s, clippy on both targets, full submission run), outside this RFC's
     implementation surface. **Corpus directory stratification (same round, 8605a081b)**: 212

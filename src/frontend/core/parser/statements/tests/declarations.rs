@@ -345,7 +345,7 @@ fn test_anonymous_param_never_yields_generic_name() {
 }
 #[test]
 fn test_impl_head_params_not_filled_from_declaration() {
-    // 覆盖: WBS 6.8.3 — parser 只产出**作者写的**形参：名字与标注都不动，不按声明补位
+    // 覆盖: 只产出**作者写的**形参：名字与标注都不动，不按声明补位
     // 验证: foo: (T: Type, x: Int) -> Int = (x) => x 的实现头 == [x]（无标注）
     //       旧口径在这里按位置把声明类型填进 x（曾修过一次错位），但「填过之后
     //       typecheck 分不出作者标注与 parser 标注」使 E1011/E1112 两枚判据失效；
@@ -410,7 +410,7 @@ fn test_generic_curried_fn_params_from_lambda() {
 
 #[test]
 fn test_impl_head_keeps_authored_names_without_fill() {
-    // 覆盖: WBS 6.8.3 — 实现头的名字只作体内引用，声明类型不再由 parser 补位
+    // 覆盖: — 实现头的名字只作体内引用，声明类型不再由 parser 补位
     //       （按位对齐归 typecheck 的 aligned_value_params，IR 走 declaration_runtime_param_slots）
     // 验证: f: (N: Int, s: String) -> String = (s) => s 的实现头 == [s]（作者写的名字、无标注）
     let kind = parse_stmt("f: (N: Int, s: String) -> String = (s) => s");
@@ -439,7 +439,7 @@ fn test_impl_head_keeps_authored_names_without_fill() {
 
 #[test]
 fn test_impl_head_keeps_same_group_param_used_in_own_return() {
-    // 覆盖: RFC-011 §4.1 const 泛型剔除 + WBS 6.8.3 F-1（使用域订正）的**临时口径**
+    // 覆盖: RFC-011 §4.1 const 泛型剔除 +（使用域订正）的**临时口径**
     //
     // **口径**：SPEC type-system §7.1「两条序列」——实现头绑定序列 = 形参 − 类型参数 −
     // 编译期值参数，故本形态里 N 不进实现头绑定序列（原本同组的 s 仍占位）；调用点实参

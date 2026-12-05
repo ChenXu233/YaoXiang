@@ -1,7 +1,7 @@
 //! 语句族（`AstToIrGenerator` 的语句与函数体生成）
 //!
 //! 覆盖语句入口、函数与方法体装配、语句级 span/释放计划边界、块与 if 语句。
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.2），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::scope::NestedBodyGuard;
 use super::AstToIrGenerator;
@@ -148,7 +148,7 @@ impl AstToIrGenerator {
                     params,
                     return_type,
                     generic_params: generic_param_names,
-                    // 类型声明的 IR 原生收窄载体（WBS 6.6.12）：只带字段表与类型表项。
+                    // 类型声明的 IR 原生收窄载体：只带字段表与类型表项。
                     // 形参名 / 默认值表达式 / const 界 / 匿名绑定 / span 都不进 IR，
                     // 故 6.5 时代「入 IR 前剥形参名」的 `without_fn_param_names` 随之删除。
                     body: FunctionBody::TypeDecl {
@@ -225,7 +225,7 @@ impl AstToIrGenerator {
                 );
                 // 登记形参名，供命名参数调用（`add(b = 5, a = 3)`）重排实参。
                 //
-                // 名字取**声明形态**（WBS 6.8.2a / D54 ③）：函数收几个值、每一位叫什么
+                // 名字取**声明形态**：函数收几个值、每一位叫什么
                 // 由标注决定，实现头的名字只是体内的局部名。旧口径取 Lambda 头
                 //（`params`）的名字表，于是实现头一改名，**调用侧跟着改名**：实测
                 // `f: (a: Int) -> Int = (b) => b` 的 `f(a = 7)` 报 E1014
@@ -552,7 +552,7 @@ impl AstToIrGenerator {
             .max()
             .map_or(0, |m| m + 1);
         let local_var_start = params.len().max(used_max);
-        // WBS 7a.2：方法体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
+        // 方法体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
         // 整体摘进 guard，Drop 时原样放回。声明面入口（`enter_decl`）：方法体属于
         // 模块级声明，模块初始化序列的寄存器计数沿用既有口径（接着用子体终值），
         // 不改编号（C1 zero-diff）。#368：模块级已登记的具名槽位随 Drop 原样放回。
@@ -611,7 +611,7 @@ impl AstToIrGenerator {
         // 退出作用域
         frame.exit_scope();
 
-        // WBS 2.1.2 实测缺陷修复：此前传 param_types.len()，locals 表被截断到
+        //  实测缺陷修复：此前传 param_types.len，locals 表被截断到
         // 参数数，方法体的临时槽（高水位之内）全部丢失——local_count 低估，
         // 运行时靠 Frame::set_slot 越界 resize（frames.rs:103-105）静默容错。
         // 与 generate_function_ir / generate_lambda_body_ir 对齐：以高水位为准。
@@ -674,7 +674,7 @@ impl AstToIrGenerator {
             None => MonoType::Void,
         };
 
-        // WBS 7a.2：函数体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
+        // 函数体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
         // 整体摘进 guard，Drop 时原样返回；三项计数装到 local_var_start。
         // 声明面入口（`enter_decl`）：模块级声明的函数体不改模块初始化序列的计数
         // 编号（C1 zero-diff）；函数体内的嵌套定义由调用点的 guard 保护（第 7 处）。
@@ -837,8 +837,8 @@ impl AstToIrGenerator {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
             name: name.to_string(),
             // 形参类型：作者标注优先，缺标注按**函数自己的声明签名**同类位渲染
-            // （parser 不再往实现头填声明类型，声明是 IR 唯一的类型来源；D54 F1 /
-            // WBS 6.8.3）。拿不到声明类型时按 WBS 2.1.2 的惯例填 Int(64) 占位——
+            // （parser 不再往实现头填声明类型，声明是 IR 唯一的类型来源；D54 F1）。
+            // 拿不到声明类型时填 `Int(64)` 占位——
             // filter_map 丢弃会让 params 长度与帧布局错位（verify 实测）。
             params: param_types,
             return_type,
@@ -865,7 +865,7 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 语句边界的释放计划消费（RFC-039 D20 / WBS 4.5.1）——**唯一消费点**。
+    /// 语句边界的释放计划消费（RFC-039 D20）——**唯一消费点**。
     ///
     /// `ReleasePlan::consume` 命中即记账（消费台账随计划本体走），故
     /// 「查表 → 记账 → 发 Drop」是一次动作，台账不可能与真实消费漂移。
@@ -1020,7 +1020,7 @@ impl AstToIrGenerator {
                     } else {
                         Some(generic_params.iter().map(|p| p.name.clone()).collect())
                     };
-                    // WBS 7a.2 第 7 处：嵌套函数定义自带独立帧（子体在 `enter_decl` 里
+                    //  第 7 处：嵌套函数定义自带独立帧（子体在 `enter_decl` 里
                     // 自行复位计数），**父函数的帧必须在调用返回后原样恢复**——否则父体
                     // 后续语句从子体基数继续分配临时槽：槽位互踩，且父体 `locals_total`
                     // 可能小于它已引用的槽位（越界）。此前只有 curry/lambda/anon 路径与

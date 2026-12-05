@@ -1,10 +1,10 @@
-//! 表达式总分派（WBS S14.5）：`infer_expr` 的 `Expr` 全臂推断。
+//! 表达式总分派：`infer_expr` 的 `Expr` 全臂推断。
 //!
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件只放「按表达式形态分派」；
 //! 运算符判据在 `operators.rs`，模式族在 `match.rs`，字面量/λ 在 `core.rs`，
 //! 语句走查在 `stmt_walk.rs`，调用裁决在 `call/`。
 
-//! 除调用裁决族以外的全部方法（WBS 7.0.4 甲案）。
+//! 除调用裁决族以外的全部方法（甲案）。
 //!
 //! 方法体与文档注释逐字搬自原 `inference/expressions.rs`，语义未改；仅补跨模块可见性
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。
@@ -42,7 +42,7 @@ impl<'a> ExpressionInferrer<'a> {
                     // RFC-010 元类型层级：泛型类型构造器名在**值位置**表示构造器
                     // 本身（Type1 值），其类型是类型级函数 (T: Type, ...) -> Type，
                     // 而不是它构造出的记录类型。kind_of(Box) 把构造器当高阶参数
-                    // 传递时，实参 Box 必须匹配形参 (T: Type) -> Type（WBS 3.5.1）。
+                    // 传递时，实参 Box 必须匹配形参 (T: Type) -> Type。
                     // 只改写「类型名自身的记录镜像」；同名真值变量优先。
                     let ctor_value = self
                         .type_ctor_value_type(name)
@@ -697,7 +697,7 @@ impl<'a> ExpressionInferrer<'a> {
                     // expression type matches it via unification.
                     let expected = self.expected_return_type.clone();
                     if let Some(ref expected) = expected {
-                        // 诊断口径与语句形态的 return 收一叉（WBS 6.8.2a / D54 ②）：
+                        // 诊断口径与语句形态的 return 收一叉：
                         // `return X` 有两个 AST 形状——箭头糖 `=> X` 成 StmtKind::Return
                         //（parser/pratt/led.rs），显式 `return X` 成 StmtKind::Expr(Expr::Return)
                         //（parser/statements/control_flow.rs）。两者是**同一语义**，却各走

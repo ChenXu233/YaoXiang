@@ -682,7 +682,7 @@ dangerous than leaving it disconnected.** Disposition options:
 re-export block at `tests/mod.rs:28-38` (it existed to support a nonexistent re-export design and
 was precisely what concealed the stubs).
 
-**Phase 3: add associativity cases.** Add `parser/tests/associativity.rs` (WBS 8.8.1). Through the
+**Phase 3: add associativity cases.** Add `parser/tests/associativity.rs` . Through the
 public entry points `parser::parse` / `parse_with_probe`, assert **language-level AST shapes**. The
 cases must not reference Pratt internals (binding-power constants, the `pratt` submodule path, or
 `ParserState`), thereby decoupling the tests from Pratt internals and protecting C5’s equivalence

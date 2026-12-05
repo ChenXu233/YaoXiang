@@ -3,7 +3,7 @@
 //! raw 协议（#402）：花括号序列（含 `{{` / `}}` 转义）逐字保留，
 //! 由 parser 切段时解转义；反斜杠转义在 lexer 解码。
 //!
-//! 插值段 base（#574 / WBS 8.2.3）：`FStringTokenSegment::Interpolation.base`
+//! 插值段 base（#574）：`FStringTokenSegment::Interpolation.base`
 //! 是 expr 起始字符在源文件中的绝对位置，插值子词法以它为词法起点。
 //! 门依据：病史（issue #574——多行/嵌套 f-string 报错位置落到文件首行）+
 //! 证明（性质：段 base 必须等于 expr 首字符的源文件绝对位置，与实现选择
@@ -116,7 +116,7 @@ fn test_fstring_multiline_unterminated() {
     assert!(result.is_err(), "未终结的 f\"\"\" 必须报错: {result:?}");
 }
 
-// 插值段 base：源文件绝对位置（#574 / WBS 8.2.3）
+// 插值段 base：源文件绝对位置（#574）
 
 #[test]
 fn test_fstring_interpolation_base_is_absolute_source_position() {

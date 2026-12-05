@@ -23,7 +23,7 @@ pub struct SemanticDB {
     symbol_defs: HashMap<String, Vec<SymbolLocation>>,
     /// 符号名 → 所有引用位置
     symbol_refs: HashMap<String, Vec<SymbolLocation>>,
-    /// 外部定义面（WBS 4.6.1）：发现集中**非目标文件**的顶层导出定义，
+    /// 外部定义面：发现集中**非目标文件**的顶层导出定义，
     /// 由 Registry 臂的签名收集派生（不经那些文件自身的 typecheck）。
     /// 用途：跨文件跳转在定义文件尚未被 LSP 打开时也能命中——
     /// `resolve_reference` 在 `by_file` 落空后回退本表。

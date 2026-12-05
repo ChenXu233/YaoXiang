@@ -93,7 +93,7 @@ fn test_can_start_stmt_semicolon() {
     });
 }
 
-// ── 释放计划身份分配（RFC-039 D20 / WBS 4.5.1） ──────────────────
+// ── 释放计划身份分配（RFC-039 D20） ──────────────────
 
 /// 合成语句（不经解析器）恒为未分配身份——它不属任何解析单元，也不构成释放计划义务。
 #[test]
@@ -123,7 +123,7 @@ fn test_unplanned_statement_has_no_plan_id() {
 
 // ==================== 解析递归深度闸（issue #540） ====================
 //
-// 规范来源：RFC-013 错误码规范 E0019（表达式嵌套过深）+ WBS 3.20.30
+// 规范来源：RFC-013 错误码规范 E0019（表达式嵌套过深）+ 
 // （issue #540：深嵌套表达式此前让编译器栈溢出崩溃 0xC00000FD 零诊断，
 // D59 C 类崩溃面直修）+ 用户裁决（大栈线程消解 razor + 解析深度闸
 // MAX_PARSE_DEPTH=1024）。
@@ -284,8 +284,8 @@ fn test_parse_shallow_fstring_interpolation_still_interpolates() {
 
 #[test]
 fn test_parse_deep_generic_type_annotation_reports_single_e0019() {
-    // Arrange：1100 层嵌套泛型构造类型 `A(A(…A(Int)…))`。实测登记（WBS
-    // 3.20.30 t1r 探针，1MB 参照线程）：类型标注递归崩溃起点 595——闸上
+    // Arrange：1100 层嵌套泛型构造类型 `A(A(…A(Int)…))`。实测（t1r 探针，
+    // 1MB 参照线程）：类型标注递归崩溃起点 595——闸上
     // 深度在 1MB 栈上全部崩溃，闸值必须拦在崩溃之前。修前类型递归不经
     // 解析闸（parser_state.rs 的两汇点不含它），闸上形态在生产 64MB 栈
     // 编译成功、无任何诊断（真递归栈膨胀无人拦）。
@@ -429,7 +429,7 @@ fn test_parse_pattern_800_below_gate_parses_clean() {
 #[test]
 fn test_parse_deep_block_mid_body_reports_single_e0019() {
     // Arrange：main 体中部 1100 层深块 + 后续正常语句。修前实测留档
-    // （WBS 3.20.30 t1r 探针）：E0019 ×3 级联——深块拒后 drain 停在余额
+    // （探针）：E0019 ×3 级联——深块拒后 drain 停在余额
     // 归零的闭合 `}`，块体恢复循环的 synchronize 不识别 RBrace、把外层
     // 闭合逐个吃掉，后续语句在闸值上逐条重新进闸被拒、逐语句重发 E0019。
     let source = format!(

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-check-obligations.py —— 义务字段静态门禁（WBS 9.2 / 02-stage-contract §2）
+check-obligations.py —— 义务字段静态门禁
 
 9.2 的原始判据是「字段出现 ≥2 次（定义 + 写入）但无第三文件读取 → 失败」。
 本脚本在它之上补齐三条硬判据——2026-10-13 用户裁决（机制甲）明确要求：
@@ -27,7 +27,7 @@ check-obligations.py —— 义务字段静态门禁（WBS 9.2 / 02-stage-contra
        （deliver(Obligation::X) 或 deliver_all(IR_GENERATION_DELIVERED)）；
        红名单义务反之不得被标记（标记了说明红名单已陈旧）
   4. 红名单陈旧检测：红名单义务必须在 sema 树 + 本清单之外零真读取；
-       每条必须带 WBS 任务 id 与「消费者为零」的证据指针
+       每条必须带清账 issue 号与「消费者为零」的证据指针
        （唯一允许的清单外读取点是 obligations.rs 自己的空义务探针 is_produced）
   5. 反例自检（--selftest）：自带六类夹具（幽灵义务 / 正例·红名单为空 / 清单滞后 /
      结构体滞后 / 红名单陈旧 / 未登记字段）各按预期红绿
@@ -193,13 +193,13 @@ def parse_manifest(text):
         if not (obligation and field and consumer):
             continue
         red = re.search(
-            r'red_list:\s*Some\(RedListEntry\s*\{\s*wbs:\s*"([^"]+)",\s*evidence:\s*"([^"]+)",',
+            r'red_list:\s*Some\(RedListEntry\s*\{\s*task:\s*"([^"]+)",\s*evidence:\s*"([^"]+)",',
             chunk, re.S)
         entries.append({
             'variant': obligation.group(1),
             'field': field.group(1),
             'consumer': consumer.group(1),
-            'wbs': red.group(1) if red else None,
+            'task': red.group(1) if red else None,
             'evidence': red.group(2) if red else None,
         })
     return entries
@@ -416,8 +416,8 @@ def check(root, verbose=False):
             violations.append('无法解析 IR_GENERATION_DELIVERED（%s）' % MANIFEST)
         else:
             marks |= cons
-    expected_marks = {e['variant'] for e in entries if not e['wbs']}
-    red_variants = {e['variant'] for e in entries if e['wbs']}
+    expected_marks = {e['variant'] for e in entries if not e['task']}
+    red_variants = {e['variant'] for e in entries if e['task']}
     for v in sorted(expected_marks - marks):
         violations.append('义务 %s 没有交付标记（%s 的交付点缺 deliver）' % (v, DELIVERY_SITE))
     for v in sorted(marks & red_variants):
@@ -429,16 +429,16 @@ def check(root, verbose=False):
     # 判据 2：读出证据（非红名单）+ 判据 4：红名单零读取
     for e in entries:
         f = e['field']
-        if e['wbs']:
-            if not re.match(r'^\d+[.]\d+([.]\d+)?$', e['wbs']):
-                violations.append('红名单 %s 的 WBS id 形态非法：%r' % (f, e['wbs']))
+        if e['task']:
+            if not re.match(r'^#\d+$', e['task']):
+                violations.append('红名单 %s 的 issue 号形态非法：%r' % (f, e['task']))
             if not e['evidence'] or len(e['evidence']) < 20:
                 violations.append('红名单 %s 缺消费者为零的证据指针' % f)
             hits = collect_src_reads(root, f)
             if hits:
                 violations.append('红名单 %s 在 sema 树外出现真读取（陈旧）：%s'
                                   % (f, ', '.join(hits[:3])))
-            notes.append('红名单 %-24s WBS %-7s 树外真读取 0' % (f, e['wbs']))
+            notes.append('红名单 %-24s issue %-7s 树外真读取 0' % (f, e['task']))
             continue
         candidates = [find(root, c) for c in CONSUMER_FILES.get(e['consumer'], [])]
         candidates = [c for c in candidates if c]
@@ -461,7 +461,7 @@ def check(root, verbose=False):
         'entries': len(entries),
         'to_deliver': len(expected_marks),
         'marked': len(expected_marks & marks),
-        'red_list': [(e['field'], e['wbs']) for e in entries if e['wbs']],
+        'red_list': [(e['field'], e['task']) for e in entries if e['task']],
         'non_obligation': len(non_obligation),
         'struct_total': len(struct_fields),
         'residual': sorted(struct_fields - set(fields) - non_obligation_fields),
@@ -489,8 +489,8 @@ def run_root(root, verbose=False):
               '非义务登记 %d 条）'
               % (summary['entries'], summary['to_deliver'], len(summary['red_list']),
                  summary['non_obligation']))
-        for field, wbs in summary['red_list']:
-            print('  红名单（不静默）：%s —— 清账任务 WBS %s' % (field, wbs))
+        for field, task in summary['red_list']:
+            print('  红名单（不静默）：%s —— 清账任务 %s' % (field, task))
     else:
         print('义务字段门禁：PASS（%d 条义务：%d 条须交付且全部有交付标记；'
               '红名单 0 条——已清账归零；非义务登记 %d 条）'

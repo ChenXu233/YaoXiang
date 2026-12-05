@@ -32,7 +32,7 @@ use super::types::{
 /// 判据与 `ast::classify_generic_params` / `lower/curry.rs` 的 `split_curry` /
 /// `is_type_param_ann` **必须同源**：此前此处缺类型级函数分支，同一份声明在
 /// parser 眼里 F 是值参数、在类型检查/IR 眼里是类型参数，于是「声明占几个运行期
-/// 形参位」两处答案不同（WBS 6.8.2a 的 E1112 元数对照当场把这种声明误判成
+/// 形参位」两处答案不同（的 E1112 元数对照当场把这种声明误判成
 /// 「实现形参超出声明」）。判据复用 `ast::is_type_level_fn` 单点。
 fn is_type_param_annotation(ty: Option<&Type>) -> bool {
     match ty {
@@ -88,7 +88,7 @@ pub fn parse_var_stmt(
 }
 
 /// 声明形式的总派发器：`target` 已被调用者解析成表达式，本函数只按语义顺序
-/// 把声明各部分交给各段函数，自身不做任何一种形态的解析（WBS 8.7.1）。
+/// 把声明各部分交给各段函数，自身不做任何一种形态的解析。
 ///
 /// 顺序即语义：
 /// 1. `reject_legacy_call_syntax` —— 拒绝已移除的 `name(...) -> ...` 旧语法；
@@ -511,7 +511,7 @@ fn try_wrap_paren_return_lambda(
 ///
 /// 取哪一层、层内哪些是运行期值位，都由 `ast` 的单一实现回答
 ///（`Type::impl_head_runtime_params`，与 typecheck 的体内绑定同一个
-/// helper——WBS 6.8.2 / D54 F1 收口，6.8.3 F1d）。parser 不再自己写
+/// helper—— 收口，6.8.3 F1d）。parser 不再自己写
 /// 过滤：层选择（括号返回位 ⇒ 首组 / 其余 ⇒ 最内层组）、类型位、
 /// 多约束并集、被当编译期常量用的名字都在那里判；本处只注入「是不是
 /// 约束名」这一个探针问答（L2 没有约束名字表）。
@@ -521,7 +521,7 @@ fn synthesize_signature_params(
 ) -> Vec<Param> {
     annotation
         .map(|ann| {
-            // 两个问答的可用性不同，别把「不知道」当「是」（WBS 6.8.4-1c F-2）：
+            // 两个问答的可用性不同，别把「不知道」当「是」：
             // - `is_const_param_type`：探针给出**真答案**（权威表在 L3 的
             //   `sema::probe::CONST_PARAM_TYPES`）；
             // - `is_type_name`：L2 拿不到「已声明类型名」表，`kind_of` 把

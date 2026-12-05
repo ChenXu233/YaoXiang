@@ -112,14 +112,14 @@ pub enum OrchestratorError {
 /// 程序入口）**与逐文件警告**（`Vec<(文件, 该文件警告)>`，每个发现文件一条，
 /// 干净文件为空 Vec）。
 ///
-/// 警告面（WBS 3.4.6，2026-10-19 用户裁决）：返回形态与 `check_project` 的
+/// 警告面（2026-10-19 用户裁决）：返回形态与 `check_project` 的
 /// 逐文件通道同形——`Diagnostic` 不携带文件身份（`util/diagnostic/error.rs`
 /// 的 span 只有 line/column/offset），逐文件载体是唯一能把 W 码渲染到**定义
 /// 所在文件**的形态。警告的**产生**判据与 check 共用同一份实现
 ///（`driver::arms::dead_code_analysis_check`：角色感知 + 引用池），本函数
 /// 只负责把它外发，不做第二份过滤判决。
 ///
-/// 02 §改动清单（WBS 4.2.1）：入口已瘦身为 `Program { kind: MultiFile }`
+/// 02 §改动清单：入口已瘦身为 `Program { kind: MultiFile }`
 /// 构造器 + Driver 调用——阶段表以 `src/driver/program.rs` 的
 /// `MULTI_FILE_STAGES`（由 `ProgramKind::MultiFile` 派生）为**唯一权威**，
 /// 本注释不抄录清单（副本会随阶段增补腐烂：3.4.8 ② 追加 mono 时此处曾是
@@ -180,7 +180,7 @@ pub fn compile_project(
 /// 形态消费；IR 不外发（`DriverOutcome.module` 恒 None）、不写盘、不产快照，
 /// 这两阶段的产物只服务诊断、成功即静默。
 ///
-/// 02 §改动清单（WBS 4.2.2）：入口已瘦身为 `Program { kind: Check }`
+/// 02 §改动清单：入口已瘦身为 `Program { kind: Check }`
 /// 构造器 + Driver 调用。外部契约不变：返回
 /// `Vec<(文件, 诊断)>`（每个发现文件都有条目，干净文件为空 Vec）；
 /// vendor/发现/解析失败仍经 `OrchestratorError` 硬中止（4.10.1 怪癖
@@ -213,7 +213,7 @@ pub fn check_project(
     }
 }
 
-/// LSP 项目内分析产物（WBS 4.6.1）：目标文件诊断与全项目语义数据面
+/// LSP 项目内分析产物：目标文件诊断与全项目语义数据面
 /// 出自**同一次编译**（Lsp 形态的同一趟 Driver 运行）——诊断与染色/
 /// 跳转不再有各自编译、各看一份 AST 的口径分裂。
 pub struct LspAnalysis {
@@ -227,13 +227,13 @@ pub struct LspAnalysis {
 }
 
 /// 用项目上下文分析一份**内存源码**（LSP 脏缓冲区 / 未落盘编辑）——
-/// 一次编译同时产出诊断与语义数据（WBS 4.6.1）。
+/// 一次编译同时产出诊断与语义数据。
 ///
 /// 注册表来自磁盘发现（同 `check_project`），被检查的模块用传入源码——
 /// 编辑器因此能得到与 `yaoxiang check` 一致的跨文件解析结果。
 ///
-/// 入口瘦身为 `Program { kind: Lsp }` 构造器并转调 Driver（02 §改动清单，
-/// WBS 4.2.3 / 4.6.1）。降级策略按文件来源分流（2026-10-09 用户裁决）：磁盘
+/// 入口瘦身为 `Program { kind: Lsp }` 构造器并转调 Driver（02 §改动清单）。
+/// 降级策略按文件来源分流（2026-10-09 用户裁决）：磁盘
 /// 文件 parse 失败同 Check 的方案 B（收集 + 退出编译单元——修复旧行为对无关
 /// 磁盘文件硬中止、handler 静默退回单文件路径的怪癖）；被编辑缓冲区 parse
 /// 失败保留残缺 AST 继续 typecheck（编辑器哲学）。
@@ -485,7 +485,7 @@ pub(crate) fn discover_with_used(entry: &Path) -> Result<Discovery, Orchestrator
         });
     }
 
-    // #117 硬切换补齐（WBS 4.10.2）：for 循环脱糖调用迭代协议
+    // #117 硬切换补齐：for 循环脱糖调用迭代协议
     // std.list.iter/has_next/next，该协议由纯 yx 模块提供（src/std/list.yx），
     // 必须无条件纳入编译单元——单文件路径由 merge_embedded_std_ir 注入，
     // 多文件发现此前只认显式 use（不对称缺陷：编译通过、运行期 E6006，
@@ -990,7 +990,7 @@ pub(crate) fn scan_use_refs(source: &str) -> Vec<UsePathRef> {
 /// `registry` 必须与入口 IR 生成共用（共享 SymbolTable），否则嵌入函数与入口调用点的
 /// DefId 分属两张表，数值撞车会导致字节码按 DefId 分发到错误函数（#94）。
 ///
-/// 02 §改动清单（WBS 4.2.4）：入口已瘦身为 `Program { kind: Embedded }`
+/// 02 §改动清单：入口已瘦身为 `Program { kind: Embedded }`
 /// 构造器并转调 Driver——阶段表以 `src/driver/program.rs` 的
 /// `EMBEDDED_STAGES`（由 `ProgramKind::Embedded` 派生）为**唯一权威**，
 /// 本注释不抄录清单；各阶段的执行体见 `crate::driver` 的阶段臂
@@ -1061,7 +1061,7 @@ pub(crate) fn parse_file(
 
 /// 提取一个文件的模块信息：跑签名收集，导出所有顶层绑定的真实类型。
 ///
-/// `namespace`：谓词名可见面（WBS 3.20.9 / #522）——签名收集阶段不跑
+/// `namespace`：谓词名可见面（#522）——签名收集阶段不跑
 /// 第零遍、导入未并，谓词判定只能走声明级 namespace；调用方（driver 的
 /// Registry 臂）须传全部可见单元的 scan 并集。
 pub(crate) fn extract_module_info(
@@ -1070,7 +1070,7 @@ pub(crate) fn extract_module_info(
     namespace: &crate::frontend::core::sema::probe::TypeLevelNamespace,
 ) -> ModuleInfo {
     let mut checker = TypeChecker::new(module_key);
-    // 单元键与限定开关（WBS 4.9.10 D-4/D-8）：Registry 面产出的是**跨单元**的
+    // 单元键与限定开关：Registry 面产出的是**跨单元**的
     // 方法身份与 IR 名，与 lower 的多文件形态同源（单元键存在 ⇒ 限定）。
     checker.env().unit_key = module_key.to_string();
     checker.env().qualify_methods = true;
@@ -1101,7 +1101,7 @@ pub(crate) fn extract_module_info(
     let mut info = ModuleInfo::new(module_key.to_string(), ModuleSource::User);
     // RFC-029：导出本文件的方法绑定（如 Point.get_x），供其他文件导入类型后调用。
     info.method_bindings = checker.env().method_bindings.clone();
-    // RFC-029f 改进 4 / WBS 4.9.7（#464）：方法**重载候选**同源导出。与
+    // RFC-029f 改进 4（#464）：方法**重载候选**同源导出。与
     // `method_bindings` 同一趟签名收集产出（pass2 + flush_pending_body_bindings），
     // 候选序 = 定义侧声明序（与 ir_gen 的定义侧混编序同源）——跨单元调用点的
     // 决议按它取名，序一旦错位，调用名与定义名就不再对应。
@@ -1165,7 +1165,7 @@ pub(crate) fn extract_module_info(
                     // 定义位置 = 左值标识符自身 span——与 typecheck 定义事件的
                     // `def_span = name_span`（statements.rs 的 Assign 臂）同源同值，
                     // 跨文件 `resolves_to` 的 DefId 因此能命中本文件直接检查
-                    // 产出的定义条目（WBS 4.6.1）。
+                    // 产出的定义条目。
                     // 谓词 def（#524 甲案）：Assign 形态谓词（体是 lambda/表达
                     // 式，不走类型体）按 Function/Constant 导出，def 同样随
                     // 导出携带——模板面不因声明拼写降级。

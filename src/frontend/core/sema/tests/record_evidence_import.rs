@@ -159,9 +159,9 @@ fn test_tampered_payload_fingerprint_reports_e5002_and_skips_model() {
 
 // ── T16：导入模型的双写名 → 同一身份 ─────────────────────────────────
 
-/// T16（WBS 4.9.12 口径更新）：`record_models` 按**身份**键控后，本地名与定义名
+/// T16（口径更新）：`record_models` 按**身份**键控后，本地名与定义名
 /// 两个写名通过正向映射指向**同一身份**，表里只留一条模型；旧断言「两键各存一份
-/// 同名 clone」钉的是名字键时代的设计（D64 要禁的「名字当身份」），已由 WBS 4.9.12
+/// 同名 clone」钉的是名字键时代的设计（D64 要禁的「名字当身份」），已由 
 /// 表键归一取代——本条按 D59 就地更新判据，不再要求两键各存一份。
 #[test]
 fn test_imported_record_model_single_identity_two_write_names() {

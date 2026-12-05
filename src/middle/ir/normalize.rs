@@ -1,4 +1,4 @@
-//! WBS 2.2.1 / RFC-039 P2：规范化 IR 快照的规范化器（07-equivalence-oracle 第二层判据）
+//! 规范化 IR 快照的规范化器（07-equivalence-oracle 第二层判据）
 //!
 //! 规范来源：docs/src/dev/architecture/07-equivalence-oracle.md §第二层
 //! 「规范化 IR 快照」。快照必须规范化，否则任何寄存器编号变化都导致全量

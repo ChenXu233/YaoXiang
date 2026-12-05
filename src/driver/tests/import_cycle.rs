@@ -1,4 +1,4 @@
-//! #491（WBS 4.10.5）钉测试：模块导入环在编译期发 W1007，**不得静默**。
+//! #491钉测试：模块导入环在编译期发 W1007，**不得静默**。
 //!
 //! 判据来源：用户 2026-10-23 裁决 A（环不得静默）+ RFC-013「W1xxx 警告码」的
 //! W1007 条目（生成物见 docs/src/reference/warning-code/warning-codes.md）。
@@ -39,7 +39,7 @@ const CYCLE_ZOTHER: &str =
 const CYCLE_MAIN: &str = "use std.assert\nuse zlib.{z_val}\nuse zother.{o_val}\n\n\
                           main = () => {\n    assert.assert(z_val + o_val > 0, \"cycle probe\")\n}\n";
 
-/// 收集多文件形态警告面里码号为 `code` 的诊断（逐文件收集通道，WBS 3.4.6）。
+/// 收集多文件形态警告面里码号为 `code` 的诊断（逐文件收集通道）。
 fn diagnostics_with_code<'a>(
     outcome: &'a DriverOutcome,
     code: &str,

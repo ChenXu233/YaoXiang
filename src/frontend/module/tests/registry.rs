@@ -4,7 +4,7 @@
 //!
 //! 覆盖：
 //! - #493：「纯 yx 导出」判据必须落在**导出粒度**（模块粒度会判错）
-//! - #494（WBS 3.6.6）：「限定名指向什么」单一查询接口
+//! - #494：「限定名指向什么」单一查询接口
 //!   `ModuleRegistry::qualified_name_is` 的**面板 pin**——形态全集 × 三关注面
 //!   （NativeName / FunctionCodeExport / FunctionOrMethodDef）的答案表。
 //!   三关注面对同一形态答案可以相反（native 函数导出：NativeName=是 /

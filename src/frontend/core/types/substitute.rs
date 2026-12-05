@@ -136,7 +136,7 @@ pub fn ctor_head_map(
         .collect()
 }
 
-/// 结构体**字段类型重写**的唯一实现（WBS 4.9.11；11 处同名实现按 coding-rules
+/// 结构体**字段类型重写**的唯一实现（11 处同名实现按 coding-rules
 /// 禁令三 A 收敛到此处）。
 ///
 /// 此前同一条行为在 11 处各写一遍（本文件的 `Substituter` / `substitute_ctor_heads` /

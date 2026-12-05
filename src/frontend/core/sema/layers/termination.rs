@@ -190,7 +190,7 @@ pub enum MeasureVerdict {
     Unjudged,
 }
 
-/// WBS 3.4.2：统计未判定（Unjudged）的终止性义务——递减判定与良基性判定
+/// 统计未判定（Unjudged）的终止性义务——递减判定与良基性判定
 /// 两处合并计数。
 ///
 /// Unjudged 的唯一成因是无求解器（`compute_measure_verdicts`：「无求解器 →

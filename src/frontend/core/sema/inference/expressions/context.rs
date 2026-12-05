@@ -1,4 +1,4 @@
-//! 注入面、身份/表查询与作用域委托族（WBS S14.1）。
+//! 注入面、身份/表查询与作用域委托族。
 //!
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件只放「把外部状态放进推断器」
 //! 与「按身份键查注入表」两类面；表达式语义在 `expr.rs` / `operators.rs` /
@@ -366,7 +366,7 @@ impl<'a> ExpressionInferrer<'a> {
         self.method_overloads = Some(overloads);
     }
     /// 注入当前函数**声明注解**的位置（#353 口径）：return 值类型不符的诊断
-    /// 指向注解，与语句形态 check_return_value_type 同一落点（WBS 6.8.2a D54 ②）。
+    /// 指向注解，与语句形态 check_return_value_type 同一落点。
     pub fn set_return_annotation_span(
         &mut self,
         span: Option<crate::util::span::Span>,

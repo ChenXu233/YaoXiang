@@ -1,7 +1,7 @@
 //! 闭包与 lambda 体（lambda body / lambda 表达式）
 //!
 //! `LambdaBodyIR` 是闭包体生成的中间结果载体。方法体逐字搬自原 `middle/ir/ir_gen.rs`
-//! （WBS 7.0.3），语义未改。
+//! ，语义未改。
 
 use crate::ast;
 use crate::frontend::core::sema::MonoType;
@@ -44,7 +44,7 @@ impl AstToIrGenerator {
     ) -> Result<LambdaBodyIR, Diagnostic> {
         let env_count = env.slot_count();
         let named_env_base = env.named_slot_base();
-        // WBS 7a.2：lambda 体是独立指令流——父帧（槽位表 / 循环栈 / 当前 span /
+        // lambda 体是独立指令流——父帧（槽位表 / 循环栈 / 当前 span /
         // 三项计数）整体摘进 guard，Drop 时原样返回。
         let mut frame = NestedBodyGuard::enter(self);
 
@@ -195,7 +195,7 @@ impl AstToIrGenerator {
         // 2. 闭包签名：优先 typecheck 落的 lambda 结果类型（**同一 `PlanId`** 回查，
         //    RFC-039 D20）。命中即整条签名（形参类型 + 返回位）都由 sema 的推断给出；
         //    未命中（合成 lambda / 未收敛）退回既有口径：外层声明 → 作者注解 →
-        //    `Int(64)` 占位（帧布局与形参个数必须一致，WBS 2.1.2）。
+        //  `Int(64)` 占位（帧布局与形参个数必须一致）。
         let signature: Option<(Vec<MonoType>, MonoType)> = self
             .type_result
             .as_ref()

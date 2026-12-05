@@ -20,7 +20,7 @@ const INVENTORY: &[ObligationSpec] = &[
         field: "removed_field",
         consumer: Stage::IrGeneration,
         red_list: Some(RedListEntry {
-            wbs: "9.9.9",
+            task: "#999",
             evidence: "夹具证据：字段已从结构体删除，INVENTORY 仍登记——判据 1 必红",
         }),
     },

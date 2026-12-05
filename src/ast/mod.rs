@@ -36,7 +36,7 @@ pub enum Expr {
         /// RFC-010: 命名参数 `Point(x=1, y=2)`
         named_args: Vec<(String, Expr)>,
         span: Span,
-        /// 调用点身份（RFC-039 D20 / WBS 4.5.2）：解析期由 `ParserState`
+        /// 调用点身份（RFC-039 D20）：解析期由 `ParserState`
         /// 分配、随本调用节点走的 `PlanId`——重载决议（`overload_resolutions`）
         /// 的产出与消费读同一个节点上的同一个值，不再靠「Call 的 span 两处
         /// 各自算一遍」的位置巧合。
@@ -238,7 +238,7 @@ pub enum UnOp {
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
-    /// 释放计划身份（RFC-039 D20 / WBS 4.5.1）：解析期由 `ParserState`
+    /// 释放计划身份（RFC-039 D20）：解析期由 `ParserState`
     /// **单调分配**、编译单元内唯一，随语句节点走。
     ///
     /// 它把 `ReleasePlan` 的键从「span 位置巧合」换成「AST 节点结构身份」：
@@ -827,7 +827,7 @@ pub struct Block {
 ///
 /// D53 之前还有第三种形态：**参数位裸标识符**（`(Int64)`）被读成
 /// `name = "Int64", ty = None`——标注零约束、不占运行期形参位。该形态已随
-/// WBS 8.9.1 消灭：裸标识符按**类型**解析（解析不到类型即构造期拒绝），
+///  消灭：裸标识符按**类型**解析（解析不到类型即构造期拒绝），
 /// 故 `ty = None` 现在只可能来自**无标注的值形参**（lambda 头 / HM 推断位）。
 ///
 /// 空串名字不参与任何按名查找（泛型分类入口显式跳过无名形参，见
@@ -905,7 +905,7 @@ impl Param {
 
     /// 是否占**运行期形参位**（IR 参数槽）：判据 = **带类型标注**。
     ///
-    /// D53（WBS 8.9.1）裁定的落地形态：裸类型项现在**带**类型标注，因此占位；
+    /// D53裁定的落地形态：裸类型项现在**带**类型标注，因此占位；
     /// `ty = None` 只剩无标注值形参（lambda 头 / HM 推断位），仍不占位。
     /// 与 `middle/ir/tests/fn_param_slots.rs` 的口径说明同源，改判据须同批改它。
     pub fn occupies_runtime_param_slot(&self) -> bool {
@@ -924,7 +924,7 @@ impl Param {
 /// 「漂移必须能说清来源」——复审时也无法区分「表示搬运」与「真实 IR 变化」。
 /// 故把文本一致性收在**打印边界**（此处），而不是改写基线。无名形参的裸 `Type`
 /// 文本正是旧 `Vec<Type>` 的文本，故快照零漂移。（6.5 时代另有
-/// `Type::without_fn_param_names` 在入 IR 前剥类型位形参名；WBS 6.6.12 把 IR 的
+/// `Type::without_fn_param_names` 在入 IR 前剥类型位形参名； 把 IR 的
 /// 类型声明载体换成 IR 原生收窄形状后，AST 不再入 IR，该函数成为死代码并已删除。）
 impl std::fmt::Debug for Param {
     fn fmt(
@@ -1003,7 +1003,7 @@ impl Type {
     /// 括号处终止（`Paren` 声明「返回的是一个函数值」），体是**外层**函数本体
     ///（它产出被返回的函数值），故取**首组**；其余（裸 Fn 链柯里 / 普通函数）
     /// 体是最内层值函数。与 typecheck 的值级分层（`check_fn_stmt`：闭包包装或
-    /// 括号返回 ⇒ 外层，否则剥层到最内层）是同一条分层规则（WBS 6.8.3 ③ 的口径），
+    /// 括号返回 ⇒ 外层，否则剥层到最内层）是同一条分层规则（的口径），
     /// 故 parser 合成出的形参与 typecheck 的逐位对齐按构造同源。
     pub fn impl_head_layer(&self) -> Vec<Param> {
         match self.impl_head_fn() {
@@ -1048,7 +1048,7 @@ impl Type {
     }
 
     /// 实现头所绑那一层的**运行期值位**——这一份切法的**单一实现**
-    ///（WBS 6.8.2 / D54 F1 收尾，6.8.3 F1d）。
+    ///（收尾，6.8.3 F1d）。
     ///
     /// 消费点（各自不得再写过滤循环）：
     /// - parser：块体 / 表达式体**合成**实现头的形参表（没有作者写的头时才合成）；
@@ -1580,7 +1580,7 @@ pub fn extract_generic_param_names(
                 // 不判会把 `plain: (a: Int) -> Int` 误标为泛型函数，
                 // 单态化据此将其删除且永不重建（实测 E6006，#351）。
                 //
-                // 「哪些类型名可作 const 参数」由**注入探针**回答（WBS 6.6.9 把该表
+                // 「哪些类型名可作 const 参数」由**注入探针**回答（把该表
                 // 移到 L3 的 `sema::probe::CONST_PARAM_TYPES`）：parser 不再
                 // 持有自己的表、也不再用内置名表二次复核——探针说不就是不。
                 Type::Name { name, .. } if probe.is_const_param_type(name) => {
@@ -1699,7 +1699,7 @@ pub fn classify_generic_params(
 }
 
 impl Expr {
-    /// 调用表达式的**唯一构造器**（RFC-039 D20 / WBS 4.5.2）。
+    /// 调用表达式的**唯一构造器**（RFC-039 D20）。
     ///
     /// 全仓调用点一律经此构造：`func` 收 `Expr` 或 `Box<Expr>` 皆可（`Box` 有
     /// 恒等 `Into`）。`plan_id` 由解析器分配（`ParserState::alloc_plan_id`）；

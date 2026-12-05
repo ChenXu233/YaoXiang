@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 /// Maximum number of local variables
 pub const MAX_LOCALS: usize = 256;
 
-/// 返回值去向（蹦床调度，WBS 3.9.1）。
+/// 返回值去向（蹦床调度）。
 ///
 /// 解释型调用不再递归进入 `execute_by_id`：被调帧由外层 `step_one` 循环驱动，
 /// 故其返回值无法经 Rust 函数的返回值带出——本类型指明它该落到哪里。

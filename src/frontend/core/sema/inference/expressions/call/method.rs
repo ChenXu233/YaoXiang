@@ -1,6 +1,6 @@
 //! 调用裁决族 · 方法调用绑定键与接收者静态类型。
 //!
-//! 自 `inference/expressions.rs` 纯搬移（WBS 7.0.4）：方法体与文档注释零改动，
+//! 自 `inference/expressions.rs` 纯搬移：方法体与文档注释零改动，
 //! 仅补跨模块可见性（`pub(super)`）。
 
 use crate::frontend::core::types::identity::DefPath;

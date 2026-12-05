@@ -8,8 +8,8 @@ check-boundary.py —— 禁令二判据 C（边界侵蚀）门禁
 引入阶段：P0；2026-12-02 转硬——CI 以 --strict 运行（默认仍为 report-only，供本地排查）。
 
 检查项（对应 01 §依赖方向规范的七行规则）：
-  B1 禁止 include!               现状 0 处（WBS 5.1 已消除：checker.rs 改真 `mod`）
-  B2 L2 不得依赖 L3/L4           现状 0 处（03 §2.4；WBS 6.4 已消除）
+ B1 禁止 include! 现状 0 处（已消除：checker.rs 改真 `mod`）
+ B2 L2 不得依赖 L3/L4 现状 0 处（03 §2.4； 已消除）
   B3 L3/L4 不得 use L2 行为      数据路径豁免：lexer::tokens（字面量/Token 数据）；
                                  AST 自 6.7.1a 顶层化起不在 L2 路径下（`crate::ast::`），
                                  规则本身即不命中——无需豁免条款（01 §依赖方向规范）；
@@ -21,8 +21,8 @@ check-boundary.py —— 禁令二判据 C（边界侵蚀）门禁
                                  src/ 其余任何位置（含 backends/）出现 opcode 常量定义即违规。
                                  D1 6.7.1b 前扫描面只有 backends/，词表迁走后必须扩到全域，
                                  否则「别处再定义一份」无人抓
-  B6 parser 内不得硬编码类型/谓词名  现状 0 文件（WBS 6.4 记 2：CONST_PARAM_TYPES 与
-                                 BuiltinProbe 的内置谓词封闭集；WBS 6.6.9 删掉两张封闭集
+ B6 parser 内不得硬编码类型/谓词名 现状 0 文件（记 2：CONST_PARAM_TYPES 与
+ BuiltinProbe 的内置谓词封闭集； 删掉两张封闭集
                                  并把 CONST_PARAM_TYPES 移回 L3 后清零）；字面量匹配前
                                  先剥掉行注释
   C  pub(crate) 泄漏计数         只记基线（总数 + 分目录），只许减不许增（P9 转硬）
@@ -61,9 +61,9 @@ L4_DIRS = ('backends/', 'std/')
 L2_DATA_PREFIXES = ('lexer::tokens', 'lexer::TokenKind', 'lexer::Token', 'lexer::Literal')
 
 # ---- 现状库存（2026-10-06 实测登记；消除后从表中移除，新增即违规）----
-# WBS 5.1：checker.rs 的 include!("checker/semantic_tokens.rs") 已改真 `mod`，库存清零。
+# checker.rs 的 include!("checker/semantic_tokens.rs") 已改真 `mod`，库存清零。
 KNOWN_INCLUDE = {}
-# WBS 6.4：parser 的两处 typecheck 调用改为注入式探针（parser/probe.rs），库存清零。
+# parser 的两处 typecheck 调用改为注入式探针（parser/probe.rs），库存清零。
 KNOWN_L2_CROSS = {}
 # D1 6.7.1b：opcode 词表迁入 middle/bytecode/ 后，原 3 条（middle/ir/bytecode.rs、
 # middle/passes/codegen/{translator,emitter}.rs 各自 use crate::backends::common::opcode）
@@ -77,9 +77,9 @@ KNOWN_MIDDLE_TO_BACKENDS = {}
 # 新增/回收 opcode 必须**同提交**更新本值——B5 的比较语义是「命中数 > 库存即违规」，
 # 数不更新时新增 opcode 会被判成违规、回收则悄悄失去对账基线（两种都是漂移）。
 KNOWN_OPCODE_DEF_FILES = {'middle/bytecode/opcode.rs': 79}
-# WBS 6.4 的 2 处：`"Terminates"`（parser/probe.rs 的 PREDICATE_NAMES）与
+# 的 2 处：`"Terminates"`（parser/probe.rs 的 PREDICATE_NAMES）与
 # CONST_PARAM_TYPES（当时的 parser/ast.rs，现 ast/mod.rs）。
-# WBS 6.6.9 清零：两张封闭集随 `BuiltinProbe` 删除（约束名/谓词名的判定归 L3 的
+# 清零：两张封闭集随 `BuiltinProbe` 删除（约束名/谓词名的判定归 L3 的
 # operator_interfaces::SPECS 与 BUILTIN_PREDICATES），CONST_PARAM_TYPES 移回 L3
 # （sema/probe.rs）并只经注入探针回答。库存为空 ⇒ parser 内再出现内置名字面量即违规。
 KNOWN_PARSER_HARDCODE = {}
@@ -181,7 +181,7 @@ def main():
     print('扫描范围: src/（%d 个 .rs）\n' % len(files))
 
     # ---- B1 include! ----
-    print('== B1 include!（库存 %d 处，WBS 5.1 已消除）==' % sum(KNOWN_INCLUDE.values()))
+ print('== B1 include!（库存 %d 处， 已消除）==' % sum(KNOWN_INCLUDE.values))
     for f in files:
         rp = rel(f)
         hits, ex = count_hits(f, RE_INCLUDE)

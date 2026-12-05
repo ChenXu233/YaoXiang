@@ -26,12 +26,12 @@
 //!
 //! 红名单条目（[`Obligation::red_list`]）是已核实的「跨阶段消费者为零」字段：
 //! 它们没有可交付点，**不进用户可见诊断流**（裁定丙），其「不静默」由三处承担：
-//! 1. **审计面**：`DriverOutcome.obligations.findings` 每次运行带出（含 WBS id 与证据）；
-//! 2. **静态门禁**：`scripts/ci/check-obligations.py`（WBS 9.2）逐条对账 + **陈旧检测**
+//! 1. **审计面**：`DriverOutcome.obligations.findings` 每次运行带出（含 与证据）；
+//! 2. **静态门禁**：`scripts/ci/check-obligations.py`逐条对账 + **陈旧检测**
 //!    （红名单字段长出消费者即红）+ `--selftest` 反例/正例夹具（含 stale-red-list 形态）；
 //! 3. **文档注记**：02-stage-contract §2 实施修订注记逐条登记。
 //!
-//! **2026-10-13 清账收口：红名单 3 → 0**（09-WBS 三条全部落地）。
+//! **2026-10-13 清账收口：红名单 3 → 0**（全部落地）。
 //! - `variant_ctor_calls` → 3.4.4 **已清账**（删字段：IR 侧 `detect_variant_ctor_call`
 //!   就地形态检测等价兑现其职责，跨层 span 键控会引入失配）；
 //! - `method_overload_ir_names` → 3.4.5 **已清账**（删 `TypeCheckResult` 上的跨阶段镜像，
@@ -55,7 +55,7 @@
 //!
 //! 交付标记是**声明**：谁在哪个交付点把义务交给消费者。它与下游真实读取之间
 //! 可能漂移（标记了但下游不读）——运行期看不见这种漂移，**漂移由静态门禁
-//! `scripts/ci/check-obligations.py`（WBS 9.2）拦截**：它把「交付标记 ↔ 该字段
+//! `scripts/ci/check-obligations.py`拦截**：它把「交付标记 ↔ 该字段
 //! 在消费端真被读到」做成硬判据，并对红名单做**陈旧检测**（红名单字段若长出
 //! 消费者，门禁必须红）。
 //!
@@ -144,11 +144,11 @@ pub enum Obligation {
 }
 
 /// 红名单条目：已核实的「跨阶段消费者为零」字段的登记
-/// （清账任务的 WBS id + 零消费者证据指针）。
+/// （清账任务的 issue 号 + 零消费者证据指针）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RedListEntry {
-    /// 负责清账的任务 id（施工期任务号，`git log --grep` 可追溯）
-    pub wbs: &'static str,
+    /// 负责清账的任务 id（issue 号，形如 `#123`）
+    pub task: &'static str,
     /// 「消费者为零」的直接证据指针（可复核的命令 / file:line）
     pub evidence: &'static str,
 }
@@ -195,7 +195,7 @@ pub const NON_OBLIGATION_FIELDS: &[NonObligationField] = &[
     },
     NonObligationField {
         field: "semantic_db",
-        reason: "语义信息数据库：消费者在 LSP（WBS 4.6.1 起经 DriverOutcome.semantic_db 通道外发，src/lsp/server.rs:482 world.update_semantic_db），不属编译阶段义务",
+        reason: "语义信息数据库：消费者在 LSP（经 DriverOutcome.semantic_db 通道外发，src/lsp/server.rs:482 world.update_semantic_db），不属编译阶段义务",
     },
     NonObligationField {
         field: "trait_table",
@@ -354,7 +354,7 @@ pub const IR_GENERATION_DELIVERED: &[Obligation] = &[
     Obligation::CallResultTypes,
 ];
 
-/// 义务**消费侧**的结算输入（RFC-039 D20 / WBS 4.5.1）。
+/// 义务**消费侧**的结算输入（RFC-039 D20）。
 ///
 /// 交付标记只说「交出去了」，消费台账说「下游真的取了」——4.3 的「两半互补」
 /// （运行期标记 + 静态门禁）在这里补上运行期的第三段事实：
@@ -450,7 +450,7 @@ impl Obligation {
         }
     }
 
-    /// 该义务在本单元的**消费侧**结算输入（RFC-039 D20 / WBS 4.5.1 · 4.5.2）。
+    /// 该义务在本单元的**消费侧**结算输入（RFC-039 D20）。
     ///
     /// 消费台账（[`ConsumptionState`]）：交付标记只说「交给下游了」，台账说
     /// 「下游真的取了」。两条义务带运行期消费台账——`ReleasePlan`（IR 生成按
@@ -555,7 +555,7 @@ pub struct ObligationFinding {
 impl ObligationFinding {
     /// 归一化键：**跨入口（run / check）诊断集一致性（C2）** 的比对键。
     ///
-    /// 只取「哪份文件的哪个义务、属于哪一类原因」——证据细节（WBS id、
+    /// 只取「哪份文件的哪个义务、属于哪一类原因」——证据细节（
     /// 证据指针）不参与比对，因为它们是常量、不随入口变化。
     pub fn key(&self) -> String {
         format!(
@@ -568,7 +568,7 @@ impl ObligationFinding {
 
     /// 构造成用户可见的 W1090 诊断。
     ///
-    /// **同码升 E**（2026-10-13 用户裁决甲，WBS 4.3.2 / RFC-039 D5 的终态）：
+    /// **同码升 E**（2026-10-13 用户裁决甲， 的终态）：
     /// 码号仍是 `W1090`（不新增 E 码——同一事实两个码即平行表示），发射级别由
     /// **显式 `.severity(Severity::Error)`** 决定（`codes/builder.rs:186-203`：
     /// 显式 severity 优先于「码以 `W` 开头 → Warning」的默认；注册表的
@@ -591,15 +591,15 @@ pub enum UndrainedCause {
     /// 消费者阶段已运行，但交付点没有标记（下游没拿到义务）。
     NotDelivered,
     /// 义务已交付、消费者阶段也产出了产物，但**消费台账**显示产出键没被消费完
-    /// （RFC-039 D20 / WBS 4.5.1：交付 ≠ 消费）。
+    /// （RFC-039 D20 / 交付 ≠ 消费）。
     NotConsumed {
         /// 未被消费的产出键数
         unconsumed: usize,
     },
-    /// 红名单：已核实的零跨阶段消费者字段（清账任务见 `wbs`）。
+    /// 红名单：已核实的零跨阶段消费者字段（清账任务见 `task`）。
     RedList {
-        /// 负责清账的 WBS 任务 id
-        wbs: &'static str,
+        /// 负责清账的 issue 号
+        task: &'static str,
         /// 「消费者为零」的证据指针
         evidence: &'static str,
     },
@@ -625,8 +625,8 @@ impl UndrainedCause {
                 "交付后仍有 {unconsumed} 个产出键未被消费（IR 生成未在消费点取到该条目：\
                  释放计划按语句身份、重载决议按调用点身份；D41/D20：产出 ⊆ 消费，差集必须为空）"
             ),
-            UndrainedCause::RedList { wbs, evidence } => {
-                format!("红名单（清账任务 WBS {wbs}）：跨阶段消费者为零；证据：{evidence}")
+            UndrainedCause::RedList { task, evidence } => {
+                format!("红名单（清账任务 {task}）：跨阶段消费者为零；证据：{evidence}")
             }
         }
     }
@@ -748,7 +748,7 @@ impl State {
                         unit_key: self.program.units[unit_index].key.clone(),
                         path: self.program.units[unit_index].path.clone(),
                         cause: UndrainedCause::RedList {
-                            wbs: entry.wbs,
+                            task: entry.task,
                             evidence: entry.evidence,
                         },
                     });

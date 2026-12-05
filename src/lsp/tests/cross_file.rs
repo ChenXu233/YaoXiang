@@ -1,4 +1,4 @@
-//! 跨文件跳转钉测试（WBS 4.6.1：LSP 语义数据管线统一）。
+//! 跨文件跳转钉测试（LSP 语义数据管线统一）。
 //!
 //! 判据（09 验收「项目内跨文件跳转命中定义」）：项目内 `use lib.{add_one}`
 //! 后调用点的 `add_one` 必须经 SemanticDB `resolves_to` 命中 lib.yx 的
@@ -18,7 +18,7 @@ use crate::lsp::world::World;
 
 /// 落一个带 manifest 的双文件项目：lib.yx 定义 `add_one`，main.yx 导入并调用。
 /// 返回 (dir 守卫, main.yx 路径, lib.yx 路径)。
-/// 清单合法（含 version）：WBS 3.23.1 / #503 起坏清单报 E3024 中止。
+/// 清单合法（含 version）： / #503 起坏清单报 E3024 中止。
 fn make_cross_file_project() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("create tempdir");
     std::fs::write(

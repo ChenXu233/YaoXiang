@@ -1,4 +1,4 @@
-//! 探针权威对账（RFC-039 P6 6.4 / WBS 6.6.9）
+//! 探针权威对账（RFC-039 P6 6.4）
 //!
 //! **口径变更（6.6.9）**：本模块原先对账「parser 的 L2 封闭集镜像（`BuiltinProbe` /
 //! `CONSTRAINT_NAMES` / `PREDICATE_NAMES`）↔ L3 权威表」。6.6.9 删除了 L2 镜像

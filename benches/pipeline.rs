@@ -1,4 +1,4 @@
-//! 管线冒烟基准（WBS 2.3.3 / 07-equivalence-oracle §145：性能基线入库）
+//! 管线冒烟基准（性能基线入库；判据见 07-equivalence-oracle §145）
 //!
 //! 07 §145 要求的三个冒烟基准及其归属：
 //! - **全语料编译耗时**：本文件 `corpus/corpus_compile_frontend`

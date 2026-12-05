@@ -1068,7 +1068,7 @@ fn test_e2e_check_internal_unused_fn_reports() {
     // Arrange: internal.yx 无人 use、无 main → Internal 角色；其顶层函数无引用
     // （RFC-029f 包内 use 图不可达即报）
     //
-    // 声明面（WBS 4.9.1 / #334）：引用池的根 = 包目标。本夹具补 `[run].main`
+    // 声明面（#334）：引用池的根 = 包目标。本夹具补 `[run].main`
     // 指向入口文件，成为 RFC-029f 意义上的合法包——池 = 入口 discover_with_used
     // 的编译集（main.yx 未 use internal.yx ⇒ internal 仍不在包内 use 图里）。
     let tmp = TempDir::new().unwrap();
@@ -1094,7 +1094,7 @@ fn test_e2e_check_internal_unused_fn_reports() {
 #[test]
 fn test_e2e_check_internal_fn_used_elsewhere_alive() {
     // Arrange: 同样的顶层定义，但被其他文件具名导入并调用——引用池的根 =
-    // **包目标**（WBS 4.9.1 / #334「包内 use 图」）：本夹具补 `[run].main`
+    // **包目标**（#334「包内 use 图」）：本夹具补 `[run].main`
     // 指向入口文件，池 = 入口 discover_with_used 的编译集，于是使用方（入口
     // 文件）不在被检文件的发现集里也能救活这条定义。
     // （旧实现靠项目根目录递归扫描达成同一效果；本轮把扫描面改成编译面——
@@ -2151,7 +2151,7 @@ fn test_e2e_publish_no_test_skips_failing_tests() {
     assert!(tmp.path().join("target/yxpkg/demo-1.0.0.yxpkg").is_file());
 }
 
-// run 命令 — standalone（无 manifest）编排统一（WBS 4.10.3，4.2.5 裁决 A 的 run 半边）
+// run 命令 — standalone（无 manifest）编排统一（4.2.5 裁决 A 的 run 半边）
 // 规范来源：#413（T4 入口语义）、#356（防双跑）、02-stage-contract §3 注记
 
 #[test]
@@ -2327,7 +2327,7 @@ fn test_e2e_check_explicit_path_under_target_is_honored() {
     );
 }
 
-// ==================== 深表达式崩溃面锚（issue #540 / WBS 3.20.30） ====================
+// ==================== 深表达式崩溃面锚（issue #540） ====================
 //
 // 规范来源：RFC-013 错误码规范 E0019/E3014 + D59 C 类崩溃面直修授权
 // （用户裁决：编排层大栈线程 + 解析深度闸 1024）。
@@ -2446,7 +2446,7 @@ fn test_check_parser_recursive_deep_nesting_reports_e0019_once() {
 #[test]
 fn test_run_deep_fstring_interpolation_reports_e0019_not_literal_text() {
     // Arrange：顶层 f-string 内嵌 1100 层括号（外层+内层合计超解析闸 1024）。
-    // 修前实测留档（WBS 3.20.30 t1r 探针，HEAD 3dab6db6）：check 0 错误、
+    // 修前实测留档（探针，HEAD 3dab6db6）：check 0 错误、
     // run exit 0 且 stdout 输出字面插值源文本「{(((…1…)))}」——内层闸拒绝
     // 推进内嵌实例自己的 errors、实例随字面文本回退被整体丢弃（D59 C 类
     // 静默给错答案）。修后：内层拒绝传导到外层诊断集，恰 1 条 E0019。
@@ -2517,7 +2517,7 @@ fn test_check_deep_call_razor_125_compiles_in_subprocess() {
     );
 }
 
-// ── #403 主锚运行时面（WBS 3.20.33）：`List(Int)` 注解值的迭代取值 ─────────
+// ── #403 主锚运行时面：`List(Int)` 注解值的迭代取值 ─────────
 // 条款门：SPEC syntax.md §1.6.4——裸字面量与 `List(Int)` 注解落可增长列表。
 // 病史门：issue #403——修前注解落幽灵面 Generic{"List"} 被 E1002 假拒绝，
 // 程序根本无法运行；修后迭代取值/计数/求和与空构造长度在运行时逐项正确。
@@ -2570,7 +2570,7 @@ main()
 
 // run 命令 — 用户自定义 print/println 与零开销特例的分发优先级
 // 规范来源：issue #477（用户裁决乙案：用户定义优先，lower 面对齐 check 面）
-// + WBS 3.24.4（print 零开销特例入口闸：本单元已声明的函数名不走特例）。
+// +（print 零开销特例入口闸：本单元已声明的函数名不走特例）。
 
 /// 修前形态（CLI 探针实测）：用户 `print(s: String)` 的 **Var 实参**裸名调用被
 /// print 零开销特例拦截，Stringable 路直接派发 `std.io.print`——stdout 原样

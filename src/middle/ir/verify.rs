@@ -1,4 +1,4 @@
-//! WBS 2.1 / RFC-039 P2：IR 静态校验器（07-equivalence-oracle 第一层判据）
+//! IR 静态校验器（07-equivalence-oracle 第一层判据）
 //!
 //! 规范来源：
 //! - docs/src/dev/architecture/07-equivalence-oracle.md §第一层（7 项不变量定义、
@@ -50,7 +50,7 @@
 //!   在每条生产构造点真实填充（`lower` 的块按跳转与布局落空切分），故前驱数 /
 //!   前驱 label 集合两条判据在真实 IR 上有数据；`Phi` 的生产（lowering 产 Phi）
 //!   仍为 0，届时**直接**受本判据约束（提交信息）。
-//! - 「内层隔离」的 ModuleIR 级可操作化（WBS 2.1.4 改为**按槽身份**）：lower 的
+//! - 「内层隔离」的 ModuleIR 级可操作化（改为**按槽身份**）：lower 的
 //!   save/restore 契约（lower/mod.rs 的 `cur_locals` / `next_temp` / `cur_span` 字段）
 //!   失败形态是**同一张槽位表被两个函数体生成期共用**。身份维度 = `LocalSlot::origin`
 //!   （生成帧 `FrameId`，由 lower/scope.rs 的 NestedBodyGuard 发放）：一张表里出现的
@@ -1053,7 +1053,7 @@ fn slot_frames(locals: &[LocalSlot]) -> BTreeMap<FrameId, Vec<usize>> {
     by_frame
 }
 
-/// 不变量 7：内层隔离（WBS 2.1.4 起**按槽身份**判定）。
+/// 不变量 7：内层隔离（**按槽身份**判定）。
 ///
 /// 判据：一个函数体（或模块初始化序列）的槽位表里出现的生成帧**至多一种**。
 /// 两种即该表被两个生成期共用——lower 的 `cur_locals` save/restore 失败，

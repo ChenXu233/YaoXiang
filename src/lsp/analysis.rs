@@ -1,4 +1,4 @@
-//! LSP 文档分析（WBS 4.6.1）：诊断与语义数据出自**同一次编译**。
+//! LSP 文档分析：诊断与语义数据出自**同一次编译**。
 //!
 //! 4.6.1 前，didOpen/didChange 触发**两趟**编译：诊断走 Driver 统一管线
 //! （handlers/diagnostics.rs），语义数据走 server.rs 的手工

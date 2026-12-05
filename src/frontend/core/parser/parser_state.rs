@@ -54,7 +54,7 @@ pub struct ParserState<'a> {
     /// 还是「const 泛型应用」（实参位是类型引用）。parser 不持有类型环境，
     /// 只能靠本遍已解析的声明累积——**谓词须先声明后使用**。
     predicate_names: HashSet<String>,
-    /// 释放计划身份的单调计数器（RFC-039 D20 / WBS 4.5.1）：本编译单元的
+    /// 释放计划身份的单调计数器（RFC-039 D20）：本编译单元的
     /// 语句身份由此按解析序分配，见 [`Self::alloc_plan_id`]。
     next_plan_id: u32,
     /// 当前解析递归深度（issue #540）：每进入一层嵌套语句/表达式加一。
@@ -187,7 +187,7 @@ impl<'a> ParserState<'a> {
         }
     }
 
-    /// 分配下一个释放计划身份（RFC-039 D20 / WBS 4.5.1）。
+    /// 分配下一个释放计划身份（RFC-039 D20）。
     ///
     /// 解析期单调递增、编译单元内唯一。**唯一分配点**：语句身份必须随 AST
     /// 节点走（`Stmt::plan_id`），故由 [`Self::parse_statement`] 统一发放——
@@ -253,7 +253,7 @@ impl<'a> ParserState<'a> {
     /// 从**当前** `(` 起消费到配平它的 `)`（含），当前 token 落在 `)` 之后；括号
     /// 未闭合时停在 EOF，不发射诊断——本方法只是前瞻工具，判据留在调用方。
     ///
-    /// WBS 8.7.1：「跳过配对括号」的唯一实现点。`statements/declarations.rs` 与
+    /// 「跳过配对括号」的唯一实现点。`statements/declarations.rs` 与
     /// `statements/types.rs` 此前各自手写同一段「深度计数 + bump」循环，现全部
     /// 改为调用本方法。
     pub(crate) fn skip_balanced_parens(&mut self) {

@@ -1,4 +1,4 @@
-//! lower 类型表的**身份键**守卫（WBS 4.9.12 表键归一；D64）
+//! lower 类型表的**身份键**守卫（表键归一；D64）
 //!
 //! 判据（本笔已落地的部分）：`struct_definitions` 的**键就是类型身份**
 //! （`Nominal`）——同一编译集里的同名类型（a.T / b.T）各占一条；写名只在**一处**
@@ -10,7 +10,7 @@
 //! 投影（mod.rs）——没有第二份「正向映射 else 平坦名」。身份不得从名字串反解
 //! （02-stage-contract §2.5）。
 //!
-//! 收口（WBS 4.9.12 T2e）：lower 的 `sum_type_variants` 名字键兼容视图已删除，
+//! 收口：lower 的 `sum_type_variants` 名字键兼容视图已删除，
 //! 变体表只剩身份键一项；写名一律在边界经 `nominal_for_written`（唯一解析点）
 //! 换成身份后再查，平坦名义不再回退名字键。
 //!
@@ -108,7 +108,7 @@ fn test_lower_struct_table_keys_same_named_definitions_by_identity() {
     assert_eq!(
         generator.struct_definitions.len(),
         2,
-        "同名类型必须各占一条身份条目（键即身份，WBS 4.9.12）"
+        "同名类型必须各占一条身份条目"
     );
     let a_fields = generator
         .struct_fields(&a_t)

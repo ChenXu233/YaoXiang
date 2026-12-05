@@ -1,5 +1,5 @@
-//! 方法死代码判据的驱动级钉测试（WBS 4.9.6 / issue #450，用户 2026-10-16 裁决 A；
-//! 跨单元归因 WBS 4.9.7 / issue #464）
+//! 方法死代码判据的驱动级钉测试（issue #450，用户 2026-10-16 裁决 A；
+//! 跨单元归因 / issue #464）
 //!
 //! 判据（D 类修复：删掉误报即改变诊断对外面）：
 //! ① 无项目根路径下**被调用**的方法（含重载决议生效）不得报 W1005；
@@ -29,7 +29,7 @@
 //! 夹具形态与语料同构：**无 manifest**（rootless / Script 语义，无包内引用池）。
 //!
 //! 红态（4.9.7 修复前，实测）：④ 的三文件夹具 `check main.yx` 只报 a.yx 的
-//! `Temp.other`（:8）与 b.yx 的未使用类型 W1002，**b.yx 的未调用 `Temp.to` 不报**
+//! `Temp.other`（8）与 b.yx 的未使用类型 W1002，**b.yx 的未调用 `Temp.to` 不报**
 //! ——跨单元同名同序的定义靠池的名字级豁免蒙混过关。
 //! 残余边界（登记，宁漏报方向）：单独 `check <定义文件>`（调用方不在单元集）时
 //! 没有决议条目 ⇒ 回落名字级豁免 ⇒ 不报；调用方只写 `b.Temp(..)` 构造而从不调用
@@ -68,14 +68,14 @@ fn make_declared_project(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf)
     (dir, entry)
 }
 
-/// 跨单元同名同序夹具（④ 主验收，可达形态）：a.yx 的 `Temp.to` 有调用点（:4）、
-/// `Temp.other` 没有（:8）；b.yx 的同名同序 `Temp.to` 没有（:4）。入口只用
+/// 跨单元同名同序夹具（④ 主验收，可达形态）：a.yx 的 `Temp.to` 有调用点（4）、
+/// `Temp.other` 没有（8）；b.yx 的同名同序 `Temp.to` 没有（4）。入口只用
 /// `use a.{Temp}` 命名类型，`use b` 只把 b 带进编译集 ⇒ 调用方拼不出 b 的类型名
 /// （这正是「跨单元同名同序的未调用定义」此前漏报的形态）。
-const CROSS_UNIT_A: &str = "// a.yx —— 被调用的 Temp.to（:4）+ 未被调用的 Temp.other（:8）\nTemp: Type = { v: Float }\n\nTemp.to: (self: &Temp) -> Float = (self) => {\n    self.v + 1.0\n}\n\nTemp.other: (self: &Temp) -> Float = (self) => {\n    self.v\n}\n";
+const CROSS_UNIT_A: &str = "// a.yx —— 被调用的 Temp.to（4）+ 未被调用的 Temp.other（8）\nTemp: Type = { v: Float }\n\nTemp.to: (self: &Temp) -> Float = (self) => {\n    self.v + 1.0\n}\n\nTemp.other: (self: &Temp) -> Float = (self) => {\n    self.v\n}\n";
 
-/// 同名同序、无调用点的 `Temp.to`（:4）——b 只被入口的 `use b` 带进编译集。
-const CROSS_UNIT_B: &str = "// b.yx —— 同名同序、无调用点的 Temp.to（:4）\nTemp: Type = { v: Float }\n\nTemp.to: (self: &Temp) -> Float = (self) => {\n    self.v * 10.0\n}\n";
+/// 同名同序、无调用点的 `Temp.to`（4）——b 只被入口的 `use b` 带进编译集。
+const CROSS_UNIT_B: &str = "// b.yx —— 同名同序、无调用点的 Temp.to（4）\nTemp: Type = { v: Float }\n\nTemp.to: (self: &Temp) -> Float = (self) => {\n    self.v * 10.0\n}\n";
 
 /// ④ 的入口：类型只经 a 的裸名命名，b 只进编译集（拼不出 b 的类型名）。
 const CROSS_UNIT_MAIN_BARE: &str = "// main.yx —— 只用 a 的 Temp 命名类型；use b 只把 b 带进编译集\nuse std.assert\nuse a.{Temp}\nuse b\n\nmain = () => {\n    t = Temp(1.0)\n    x: Float = t.to()\n    assert.assert(x == 2.0, \"a.to -> v+1\")\n}\n";
@@ -86,8 +86,8 @@ const CROSS_UNIT_MAIN_ALIAS: &str = "// main.yx —— 两个类型各自被调�
 /// ⑤ 的入口（模块限定构造形态）：a 经裸名、b 经 `b.Temp(..)`——两侧都被调用。
 const CROSS_UNIT_MAIN_QUALIFIED: &str = "// main.yx —— 两个类型各自被调用：a 经裸名、b 经模块限定构造\nuse std.assert\nuse a.{Temp}\nuse b\n\nmain = () => {\n    t = Temp(1.0)\n    x: Float = t.to()\n    u = b.Temp(2.0)\n    y: Float = u.to()\n    assert.assert(x == 2.0, \"a.to -> v+1\")\n    assert.assert(y == 20.0, \"b.to -> v*10\")\n}\n";
 
-/// ⑥ 的定义侧：三个同名候选（声明序 0/1/2 → :4 / :8 / :12）+ 未被调用的 other（:16）。
-const CROSS_UNIT_OVERLOAD_A: &str = "// a.yx —— 三个同名候选，只命中声明序 0（:4）；other 未被调用（:16）\nTemp: Type = { v: Float }\n\nTemp.to: (self: &Temp, n: Int) -> Int = (self, n) => {\n    n\n}\n\nTemp.to: (self: &Temp, s: String) -> String = (self, s) => {\n    s\n}\n\nTemp.to: (self: &Temp, f: Float) -> Float = (self, f) => {\n    f\n}\n\nTemp.other: (self: &Temp) -> Float = (self) => {\n    self.v\n}\n";
+/// ⑥ 的定义侧：三个同名候选（声明序 0/1/2 → :4 / :8 / :12）+ 未被调用的 other（16）。
+const CROSS_UNIT_OVERLOAD_A: &str = "// a.yx —— 三个同名候选，只命中声明序 0（4）；other 未被调用（16）\nTemp: Type = { v: Float }\n\nTemp.to: (self: &Temp, n: Int) -> Int = (self, n) => {\n    n\n}\n\nTemp.to: (self: &Temp, s: String) -> String = (self, s) => {\n    s\n}\n\nTemp.to: (self: &Temp, f: Float) -> Float = (self, f) => {\n    f\n}\n\nTemp.other: (self: &Temp) -> Float = (self) => {\n    self.v\n}\n";
 
 /// ⑥ 的入口：调用点只命中 a 的声明序 0 候选（Int）。
 const CROSS_UNIT_OVERLOAD_MAIN: &str = "// main.yx —— 调用点只命中 a 的声明序 0 候选（Int）\nuse std.assert\nuse a.{Temp}\nuse b\n\nmain = () => {\n    t = Temp(1.0)\n    x: Int = t.to(1)\n    assert.assert(x == 1, \"a.to#0\")\n}\n";
@@ -163,8 +163,8 @@ fn test_partially_called_overload_group_reports_the_unhit_sibling() {
     let out_first = run_check(&first_entry).expect("check 必须返回产物");
     let out_second = run_check(&second_entry).expect("check 必须返回产物");
 
-    // Assert：命中 ->Float（:3）时兄弟 ->String（:7）报；命中 ->String（:7）时兄弟
-    // ->Float（:3）报——行号方向即配对方向，配错会在此翻红
+    // Assert：命中 ->Float（3）时兄弟 ->String（7）报；命中 ->String（7）时兄弟
+    // ->Float（3）报——行号方向即配对方向，配错会在此翻红
     assert_warnings(&out_first, "main.yx", &[("W1005", 7)], &[("W1005", 3)]);
     assert_warnings(&out_second, "main.yx", &[("W1005", 3)], &[("W1005", 7)]);
 }
@@ -183,7 +183,7 @@ fn test_cross_unit_uncalled_same_named_method_is_reported() {
     // Act
     let outcome = run_check(&entry).expect("check 必须返回产物");
 
-    // Assert：b 的未调用定义必须报；a 的被调用定义不报、a 的未调用兄弟（:8）仍报
+    // Assert：b 的未调用定义必须报；a 的被调用定义不报、a 的未调用兄弟（8）仍报
     assert_warnings(&outcome, "b.yx", &[("W1005", 4)], &[]);
     assert_warnings(&outcome, "a.yx", &[("W1005", 8)], &[("W1005", 4)]);
 }
@@ -203,7 +203,7 @@ fn test_cross_unit_same_named_method_called_through_alias_is_not_reported() {
     // Act
     let outcome = run_check(&entry).expect("check 必须返回产物");
 
-    // Assert：两侧被调用的 Temp.to（:4）都不得报（同单元未被调用的 other 仍报 :8）
+    // Assert：两侧被调用的 Temp.to（4）都不得报（同单元未被调用的 other 仍报 :8）
     assert_warnings(&outcome, "a.yx", &[("W1005", 8)], &[("W1005", 4)]);
     assert_warnings(&outcome, "b.yx", &[], &[("W1005", 4)]);
 }
@@ -222,7 +222,7 @@ fn test_cross_unit_same_named_method_called_through_qualified_path_is_not_report
     // Act
     let outcome = run_check(&entry).expect("check 必须返回产物");
 
-    // Assert：两侧被调用的 Temp.to（:4）都不得报（同单元未被调用的 other 仍报 :8）
+    // Assert：两侧被调用的 Temp.to（4）都不得报（同单元未被调用的 other 仍报 :8）
     assert_warnings(&outcome, "a.yx", &[("W1005", 8)], &[("W1005", 4)]);
     assert_warnings(&outcome, "b.yx", &[], &[("W1005", 4)]);
 }
@@ -242,8 +242,8 @@ fn test_cross_unit_key_scope_reports_unhit_siblings_without_cross_unit_exemption
     // Act
     let outcome = run_check(&entry).expect("check 必须返回产物");
 
-    // Assert：a 的未命中兄弟（:8 / :12）与未调用 other（:16）报、被命中的（:4）不报；
-    // b 的未调用同名同序定义（:4）也报（跨单元不互相豁免）
+    // Assert：a 的未命中兄弟（8 / :12）与未调用 other（16）报、被命中的（4）不报；
+    // b 的未调用同名同序定义（4）也报（跨单元不互相豁免）
     assert_warnings(
         &outcome,
         "a.yx",
@@ -257,7 +257,7 @@ fn test_cross_unit_key_scope_reports_unhit_siblings_without_cross_unit_exemption
 /// ⇒ 决议条目仍在未消费差集里——否则「消费必达」结算（W1090）会被驱动侧的读取掩盖
 /// （读一次 = 记一次消费）。空 `units`/`asts`：本条只钉读取面本身。
 ///
-/// WBS 4.9.10 D-8：读取面按**方法身份**出标记（决议名经投影索引换回 `DefPath`）
+/// 读取面按**方法身份**出标记（决议名经投影索引换回 `DefPath`）
 /// ——故夹具给一份只含该方法的符号表，断言下到身份而不是名字字符串。
 #[test]
 fn test_resolved_method_marks_read_leaves_consumption_ledger_untouched() {
@@ -286,7 +286,7 @@ fn test_resolved_method_marks_read_leaves_consumption_ledger_untouched() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WBS 3.20.3 / issue #505：算子派发调用的接口方法不得报 W1005
+//  / issue #505：算子派发调用的接口方法不得报 W1005
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // 判据（issue #505 终态判据，D 类：删误报即改变警告面）：
@@ -350,12 +350,12 @@ fn test_operator_dispatched_methods_not_reported_unused_single_file() {
     // Act
     let outcome = run_check(&entry).expect("check 必须返回产物");
 
-    // Assert：被派发调用的两个方法（:6/:9）不得报 W1005
+    // Assert：被派发调用的两个方法（6/:9）不得报 W1005
     assert_warnings(&outcome, "main.yx", &[], &[("W1005", 6), ("W1005", 9)]);
 }
 
 /// ② 守卫（不得放宽判据）：接口声明了、方法定义了，但 main 从不用
-/// `u[0]` / `u == t`（只读字段）⇒ 两方法仍须如实报 W1005（:6/:9）。
+/// `u[0]` / `u == t`（只读字段）⇒ 两方法仍须如实报 W1005（6/:9）。
 /// 修复前修复后都必须绿——翻红即修复把判据放宽了。
 #[test]
 fn test_operator_interface_declared_without_use_still_reports_unused_method() {
@@ -409,7 +409,7 @@ fn test_operator_dispatch_cross_unit_run_values_unchanged() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WBS 3.20.4 / issue #510：约束泛型实例化后的算子派发不得报 W1005
+//  / issue #510：约束泛型实例化后的算子派发不得报 W1005
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // 判据（issue #510，D 类：删误报即改变警告面）：
@@ -429,15 +429,15 @@ fn test_operator_dispatch_cross_unit_run_values_unchanged() {
 // （lib.yx + main.yx + 清单）同样报 lib.yx :9。run 值始终正确——方法
 // 确实被调用，警告为误报。
 
-/// issue #510 单文件主验收夹具：Vec3 + Vec3.add（:10）+ 约束泛型 sum（:14），
+/// issue #510 单文件主验收夹具：Vec3 + Vec3.add（10）+ 约束泛型 sum（14），
 /// main 以 Int 与 Vec3 各调用一次 sum。
 const CONSTRAINED_SINGLE: &str = "use std.assert\n\nVec3: Type = {\n    x: Float,\n    y: Float,\n    z: Float,\n    Add(Vec3, Vec3, Vec3),\n}\n\nVec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {\n    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)\n}\n\nsum: (T: Add) -> (a: T, b: T) -> T = a + b\n\nmain: () -> Void = {\n    i = sum(1, 2)\n    assert.assert(i == 3, \"Int\")\n\n    a = Vec3(1.0, 2.0, 3.0)\n    b = Vec3(4.0, 5.0, 6.0)\n    v = sum(a, b)\n    assert.assert(v.x == 5.0, \"Vec3\")\n}\n";
 
 /// ② 守卫夹具：与主验收同构，但 main 从不调用 sum（无任何实例化请求）。
 const CONSTRAINED_GUARD: &str = "use std.assert\n\nVec3: Type = {\n    x: Float,\n    y: Float,\n    z: Float,\n    Add(Vec3, Vec3, Vec3),\n}\n\nVec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {\n    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)\n}\n\nsum: (T: Add) -> (a: T, b: T) -> T = a + b\n\nmain: () -> Void = {\n    a = Vec3(1.0, 2.0, 3.0)\n    println(a.x)\n}\n";
 
-/// issue #510 跨单元夹具的定义侧：Vec3 + Vec3.add（:9）+ 约束泛型 sum（:13）。
-const CONSTRAINED_LIB: &str = "// lib.yx —— Vec3、Vec3.add（:9）与约束泛型 sum（:13），被 main 单元实例化\nVec3: Type = {\n    x: Float,\n    y: Float,\n    z: Float,\n    Add(Vec3, Vec3, Vec3),\n}\n\nVec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {\n    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)\n}\n\nsum: (T: Add) -> (a: T, b: T) -> T = a + b\n";
+/// issue #510 跨单元夹具的定义侧：Vec3 + Vec3.add（9）+ 约束泛型 sum（13）。
+const CONSTRAINED_LIB: &str = "// lib.yx —— Vec3、Vec3.add（9）与约束泛型 sum（13），被 main 单元实例化\nVec3: Type = {\n    x: Float,\n    y: Float,\n    z: Float,\n    Add(Vec3, Vec3, Vec3),\n}\n\nVec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {\n    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)\n}\n\nsum: (T: Add) -> (a: T, b: T) -> T = a + b\n";
 
 /// 跨单元入口（check 用）：Int 与 Vec3 各实例化一次 sum（调用点在别的单元）。
 const CONSTRAINED_MAIN: &str = "// main.yx —— Int 与 Vec3 各实例化一次 sum（调用点在别的单元）\nuse std.assert\nuse lib.{Vec3, sum}\n\nmain = () => {\n    i = sum(1, 2)\n    assert.assert(i == 3, \"Int\")\n\n    a = Vec3(1.0, 2.0, 3.0)\n    b = Vec3(4.0, 5.0, 6.0)\n    v = sum(a, b)\n    assert.assert(v.x == 5.0, \"Vec3\")\n}\n";
@@ -479,12 +479,12 @@ fn test_constrained_generic_dispatched_method_not_reported_unused_cross_unit() {
     // Act
     let outcome = run_check(&entry).expect("check 必须返回产物");
 
-    // Assert：lib.yx 的 Vec3.add（:9）被泛型实例化派发调用 ⇒ 不报 W1005
+    // Assert：lib.yx 的 Vec3.add（9）被泛型实例化派发调用 ⇒ 不报 W1005
     assert_warnings(&outcome, "lib.yx", &[], &[("W1005", 9)]);
 }
 
 /// ② 守卫（不得放宽判据）：sum 定义了但 main 从不调用（无实例化请求）⇒
-/// Vec3.add 仍须如实报 W1005（:10）。修复前修复后都必须绿——翻红即修复
+/// Vec3.add 仍须如实报 W1005（10）。修复前修复后都必须绿——翻红即修复
 /// 把判据放宽成「全部方法豁免」。
 #[test]
 fn test_constrained_generic_without_instantiation_still_reports_unused_method() {

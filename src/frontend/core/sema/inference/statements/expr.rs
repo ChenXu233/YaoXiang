@@ -1,4 +1,4 @@
-//! 表达式分派族（WBS S13.6）：`check_expr` 的各级表达式走查与二元算术判据面。
+//! 表达式分派族：`check_expr` 的各级表达式走查与二元算术判据面。
 //!
 //! 与 `super`（`statements/mod.rs`）的分界：本文件只放表达式分派；语句分派在
 //! `stmt.rs`，函数定义链在 `fn_def.rs`。S15「BinOp 算术判据合流」的落点就是本文件
@@ -308,8 +308,8 @@ impl StatementChecker {
                     self.expected_return_type.clone(),
                     &self.method_bindings,
                 );
-                // 本委托点独有：声明注解位置随委托下传（#353 口径 / WBS
-                // 6.8.2a D54 ②）——体内显式 `return X` 的类型不符与箭头糖
+                // 本委托点独有：声明注解位置随委托下传（#353 口径，D54 ②）——体内显式
+                // `return X` 的类型不符与箭头糖
                 // （语句形态）同一落点：指向注解，不指向体内那个值。
                 inferrer.set_return_annotation_span(self.tail_annotation_span);
                 apply_shared_inferrer_context!(self, inferrer);

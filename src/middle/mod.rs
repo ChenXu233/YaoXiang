@@ -13,7 +13,7 @@
 //!    - SSA IR 定义（指令 / 操作数 / 基本块 / 模块结构）
 //!    - 规范化、verify
 //!
-//! 3. **lower/**: AST → IR lowering（WBS 7.0.1–7.0.3 迁入；`ir/ir_gen.rs` 已删除）
+//! 3. **lower/**: AST → IR lowering（迁入；`ir/ir_gen.rs` 已删除）
 //!    - 生成器结构与构造、作用域/槽位、纯查询（`mod.rs` / `scope.rs` / `query.rs`）
 //!    - 语句/循环、全局/模块装配/常量求值、柯里化与表达式（`stmt.rs` … `expr/`）
 //!
@@ -39,7 +39,7 @@ pub mod ir;
 // 编译器各个阶段
 pub mod passes;
 
-// AST → IR lowering（WBS 7.0.1–7.0.3 落成的家）
+// AST → IR lowering（落成的家）
 pub mod lower;
 
 // 对外导出

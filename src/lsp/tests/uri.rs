@@ -1,4 +1,4 @@
-//! URI 规范化键单元测试（WBS 4.6.1）：`path_to_uri` / `db_key` 的幂等性——
+//! URI 规范化键单元测试：`path_to_uri` / `db_key` 的幂等性——
 //! 同一文件的客户端 URI 等价形式必须归一到同一个键，跨文件 `resolves_to`
 //! 的 DefId 才稳定命中。
 

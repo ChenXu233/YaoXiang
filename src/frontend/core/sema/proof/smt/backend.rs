@@ -27,7 +27,7 @@
 //! 所有权回边切断（`layers/ownership.rs`）——全部走这一口。
 //!
 //! 单例化的意义在**缓存可观测**：缓存是实例内的（`z3_backend.rs`），每消费点
-//! 新建实例会让命中率计数与 `CACHE_CAP` 空转（WBS 4.4.2）。共享实例下
+//! 新建实例会让命中率计数与 `CACHE_CAP` 空转。共享实例下
 //! [`shared_solver_cache_stats`] 给出实例累计的命中/未命中数字，
 //! [`shared_solver_consumer_stats`] / [`shared_solver_thread_consumer_stats`]
 //! 给出按消费点切片的观测账（进程累计 / 当前线程两个口径）。
@@ -38,7 +38,7 @@
 //! 调用链 termination / ownership / predicate 串行不嵌套。禁令由
 //! [`with_shared_solver`] 的同线程重入检测机制化：违反时 panic 而非挂死。
 //!
-//! # 观测账的读写面契约（WBS 4.4.4；2026-10-24 用户裁决 ① 保留）
+//! # 观测账的读写面契约（2026-10-24 用户裁决 ① 保留）
 //!
 //! [`ConsumerStats`] / `CONSUMER_STATS` 是**可观测判据的载体**，不是业务状态。
 //! 三条契约：
@@ -94,7 +94,7 @@ pub trait Solver: Send + std::fmt::Debug {
     ///
     /// 观测面而非求解面：默认实现返回 `None`，因此「有缓存」不是后端必须
     /// 履行的职责（RFC-027 §8 的抽象面仍只保证 `solve`）。Z3 后端给出进程
-    /// 累计值（见 `z3_backend.rs` 的缓存契约），WBS 4.4.2 的
+    /// 累计值（见 `z3_backend.rs` 的缓存契约）， 的
     /// 「缓存命中率可观测」经共享口的读取口 [`shared_solver_cache_stats`] 落地。
     fn cache_stats(&self) -> Option<(u64, u64)> {
         None
@@ -140,7 +140,7 @@ pub fn default_solver() -> Option<Box<dyn Solver>> {
 }
 // ==================== 进程级共享单例（RFC-039 D58） ====================
 
-/// SMT 消费点标签（WBS 4.4.2：命中率**按消费点**可观测）。
+/// SMT 消费点标签（命中率**按消费点**可观测）。
 ///
 /// 标签只参与观测——不改变获取语义（仍是单口、单实例、`Mutex` 串行）。
 /// 命中率按消费点分开统计，是为了让「三点共享同一实例」这件事可读：
@@ -280,7 +280,7 @@ thread_local! {
 ///
 /// # 消费点标签
 ///
-/// `consumer` 只用于观测（WBS 4.4.2：命中率按消费点可观测），不改变获取
+/// `consumer` 只用于观测（命中率按消费点可观测），不改变获取
 /// 语义——单一实例、唯一获取口、`Mutex` 串行的语义与标签无关。
 pub fn with_shared_solver<R>(
     consumer: SolverConsumer,
@@ -353,7 +353,7 @@ fn record_consumer_use(
 
 /// 共享实例自身的进程累计缓存计数（命中, 未命中）。
 ///
-/// 读取口（WBS 4.4.2）。返回 `None` 有两种情形：共享实例不可用（Z3 缺失），
+/// 读取口。返回 `None` 有两种情形：共享实例不可用（Z3 缺失），
 /// 或后端未实现缓存统计（[`Solver::cache_stats`] 默认实现）。
 ///
 /// **不得在 [`with_shared_solver`] 闭包内调用**：读取口与获取口共用同一把锁，
@@ -365,7 +365,7 @@ pub fn shared_solver_cache_stats() -> Option<(u64, u64)> {
     guard.as_deref().and_then(Solver::cache_stats)
 }
 
-/// 单个消费点的**进程累计**观测值（WBS 4.4.2：命中率按消费点可观测）。
+/// 单个消费点的**进程累计**观测值（命中率按消费点可观测）。
 ///
 /// 与 [`shared_solver_cache_stats`] 的差别：这里只统计**经共享口**发生的
 /// 求解，且按消费点分开；与共享实例计数共同构成「三点共享同一实例」的
@@ -387,7 +387,7 @@ pub fn shared_solver_consumer_stats(consumer: SolverConsumer) -> ConsumerStats {
     stats[consumer.index()]
 }
 
-/// 当前线程的观测镜像累计值（WBS 4.4.2；issue #514 的并发安全读数通道）。
+/// 当前线程的观测镜像累计值（issue #514 的并发安全读数通道）。
 ///
 /// 与 [`shared_solver_consumer_stats`] 的差别：这里只累计**当前线程**经
 /// 共享口发生的获取（镜像见 `THREAD_CONSUMER_STATS`）。在执行编译的

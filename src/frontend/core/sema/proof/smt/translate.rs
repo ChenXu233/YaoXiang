@@ -17,7 +17,7 @@ use crate::frontend::core::types::const_data::{BinOp, ConstExpr, ConstValue, UnO
 /// - `assumptions`: 当前程序点的假设栈（每条都是命题）
 /// - `var_sorts`: 调用方**既定**的变量排序（可选提示）
 ///
-/// # 排序事实源（WBS 3.19）
+/// # 排序事实源
 ///
 /// 排序取自 `infer_sorts_in_expr` 的**位置语义**——目标与假设同在那棵树上，
 /// 本函数因此对两侧一视同仁地补全缺失排序（`var_sorts` 里已登记者不覆盖）。
@@ -40,7 +40,7 @@ pub fn translate_constraint(
 ) -> Option<Vec<SMTCommand>> {
     let mut commands = Vec::new();
 
-    // 0. 排序补全 + 良构闸门（WBS 3.19）：目标与每条假设都位于命题位置。
+    // 0. 排序补全 + 良构闸门：目标与每条假设都位于命题位置。
     //    调用方给的映射是既定排序（不覆盖），缺失项按同一规则补全——否则
     //    后端只能把 Atom 退回 Int，Bool 变量就成了 ill-sorted 命令。
     let mut sorts = var_sorts.clone();
@@ -172,7 +172,7 @@ pub fn infer_var_sorts(
     sorts
 }
 
-/// 位置语义的排序推断与良构判定——**唯一规则**（WBS 3.19）。
+/// 位置语义的排序推断与良构判定——**唯一规则**。
 ///
 /// | 位置 | 期望排序 |
 /// | --- | --- |

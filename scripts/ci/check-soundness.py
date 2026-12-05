@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-soundness: 健全性探针——「check 通过 ⇒ run 不得出现 E0–E5 同族错误」（#486 / WBS 0.6.3）
+"""check-soundness: 健全性探针——「check 通过 ⇒ run 不得出现 E0–E5 同族错误」（#486）
 
 判据（宽口径 E0–E5）
 --------------------

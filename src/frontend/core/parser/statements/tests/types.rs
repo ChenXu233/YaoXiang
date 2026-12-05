@@ -6,7 +6,7 @@
 //! - §3.3 记录/接口类型（含和类型新语法）
 //! - §3.8 泛型类型
 //! - RFC-010 废弃语法的错误路径回归
-//! - 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`（WBS 6.6.7：非 Fn 注解报诊断）
+//! - 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`（非 Fn 注解报诊断）
 
 use crate::ast::{
     BinOp, BindingKind, Expr, Param, Stmt, StmtKind, StructField, Type, TypeBodyItem,
@@ -660,7 +660,7 @@ fn test_type_fn_params_carry_name_and_type_on_same_node() {
     );
 }
 
-// RFC-039 D53 / WBS 8.9.1：参数位形态归一
+// RFC-039 D53 / 参数位形态归一
 // `Param ::= Identifier ':' TypeExpr | TypeExpr`（SPEC type-system §3.5）——
 // 裸标识符按**类型**解析为**未命名带型参数**，不再是「名为 Int 的无标注形参」。
 
@@ -877,7 +877,7 @@ fn test_bare_type_param_accepts_type_expression() {
     );
 }
 
-// 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`（WBS 6.6.7）
+// 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`
 //
 // 形参与返回类型由注解提供。注解（剥掉透明的 `Paren` / `NamedParen` 后）是函数类型时
 // 取真实签名；不是函数类型时必须报诊断——旧行为伪造 `Type::Name{"()"}` 当返回类型
