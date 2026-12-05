@@ -2,12 +2,19 @@
 /**
  * 翻译结构对账（issue #618）。
  *
- * 判据：bot 翻译**不得**改动标题结构——zh 与 en 的标题数量与层级序列必须一致，
- * 围栏标记（``` / ~~~）的数量与开合顺序也必须一致。这不是文风偏好：
+ * 判据：**渲染出来的标题序列**必须一致（层级逐位、数量相同）。不是「markdown 里
+ * 有多少行像标题」，而是「按 CommonMark 的围栏规则解析后，哪些行真的会成为标题」——
+ * 这一条是 2026-12-05 实证后改的：先前只比标题行与围栏标记数量，漏掉了「围栏长度
+ * 不匹配导致区块范围不同」的一类（`rfc/accepted/011a-interface-implementation.md`
+ * 的 en 侧 `## Lifecycle and Destination` 因此被吞进代码块，markdown 层看不出、
+ * 建站后才暴露）。
  *
- * - 标题数不一致 ⇒ 页面的目录/锚点索引与源文脱节（多出来的章节在侧栏里可见）；
- * - 围栏标记被改写（3 反引号 → 4 反引号）⇒ 代码块提前闭合，后面的正文被当成代码块，
- *   或者代码块内容被当成正文（第 #618 条报的正是这两种）。
+ * 围栏按 CommonMark 配对：开围栏记（字符, 长度），闭围栏要求同字符且长度 ≥ 开围栏；
+ * 停在围栏里到文件尾 ⇒ 「未闭合」单独报告（它会吞掉后面整段）。
+ *
+ * 判据的另一半仍是「zh 是源、en 照抄结构」——但那只是**默认**，不是事实：
+ * `commit-convention` 的实证是 zh 少了两个闭合围栏、en 反而正确。所以本脚本报的是
+ * 「两页不一致」，**责任方要靠建站产物判定**（见 docs-rules「结构类问题先取渲染真值」）。
  *
  * `vpi gen` 自己也做同一件事（它按标题序号 remap 锚点，数量不一致时打
  * "heading-count mismatch ... remap skipped" 并跳过），所以本脚本的结论与它一致：
@@ -26,14 +33,73 @@ const DOCS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const SRC = path.join(DOCS_ROOT, 'src');
 const EN = path.join(SRC, 'en');
 
-/** 围栏标记序列（只记「开/合」与字符，不记语言标签）。 */
-function fenceMarkers(markdown) {
-  const marks = [];
-  for (const line of markdown.split(/\r?\n/)) {
-    const m = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (m) marks.push(m[1]);
+/**
+ * 疑似 **setext 标题**事故：普通段落行**紧贴**着 `---` / `===`（中间没有空行）。
+ *
+ * CommonMark 会把这种组合当成「setext 标题」——整段文字直接变成 h2，而作者的本意
+ * 多半是水平线。它是 2026-12-05 在 `rfc/accepted/011a-interface-implementation.md`
+ * 实测发现的：zh 因此比 en 多渲染一个标题，markdown 层的「标题行」计数完全看不出。
+ * 只看围栏外的行，并跳过 frontmatter。
+ */
+export function setextAccidents(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  let start = 0;
+  if (lines[0] && lines[0].trim() === '---') {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i].trim() === '---') {
+        start = i + 1;
+        break;
+      }
+    }
   }
-  return marks;
+  const hits = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (m && m[1][0] === fence.char && m[1].length >= fence.len && line.trim() === m[1]) fence = null;
+      continue;
+    }
+    if (m) {
+      fence = { char: m[1][0], len: m[1].length };
+      continue;
+    }
+    if (i < start + 1 || !/^ {0,3}(-{3,}|={3,})\s*$/.test(line)) continue;
+    const prev = lines[i - 1] ?? '';
+    const head = prev.trimStart();
+    if (head === '') continue;
+    if (['#', '-', '*', '>', '|', '`', '!', '<', '=', '+'].includes(head[0])) continue;
+    hits.push(i + 1);
+  }
+  return hits;
+}
+/**
+ * 按 CommonMark 围栏规则解析，返回**会渲染成标题的层级序列**。
+ *
+ * 开围栏 = 行首（≤3 空格）连续的 ` 或 ~；闭围栏要求同字符、长度不小于开围栏、
+ * 且整行只有围栏。围栏内的 `#` 行是代码，不计入。
+ * 返回 unclosed 标记：停在围栏里到文件尾（会吞掉后面全部内容）。
+ */
+export function renderedHeadingLevels(markdown) {
+  const levels = [];
+  let fence = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (m && m[1][0] === fence.char && m[1].length >= fence.len && line.trim() === m[1]) {
+        fence = null;
+      }
+      continue;
+    }
+    if (m) {
+      fence = { char: m[1][0], len: m[1].length };
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) levels.push(h[1].length);
+  }
+  return { levels, unclosed: fence !== null, setextAccidents: setextAccidents(markdown) };
 }
 
 function walk(dir, out = []) {
@@ -50,31 +116,23 @@ function walk(dir, out = []) {
 }
 
 export function structureDrift(zhMarkdown, enMarkdown) {
-  const zhHeads = parseHeadings(zhMarkdown).map((h) => h.level);
-  const enHeads = parseHeadings(enMarkdown).map((h) => h.level);
+  const zh = renderedHeadingLevels(zhMarkdown);
+  const en = renderedHeadingLevels(enMarkdown);
   const drift = [];
-  if (zhHeads.length !== enHeads.length) {
-    drift.push(`标题数 zh ${zhHeads.length} / en ${enHeads.length}`);
-  } else {
-    for (let i = 0; i < zhHeads.length; i += 1) {
-      if (zhHeads[i] !== enHeads[i]) {
-        drift.push(`第 ${i} 个标题层级 zh L${zhHeads[i]} / en L${enHeads[i]}`);
-        break;
-      }
-    }
+  if (zh.unclosed) drift.push('zh 侧有未闭合的围栏（会吞掉后面全部内容）');
+  if (en.unclosed) drift.push('en 侧有未闭合的围栏（会吞掉后面全部内容）');
+  if (zh.setextAccidents.length > 0) {
+    drift.push(`zh 侧第 ${zh.setextAccidents.join('、')} 行疑似 setext 标题事故（段落与 --- 之间缺空行）`);
   }
-  // 围栏只看「数量一致 + 开合字符一致」：**长度允许不同**——把一段内含代码块的
-  // 示例包起来时，用四个反引号是 Markdown 的正确写法（嵌套围栏），不是结构漂移。
-  // （2026-12-05 核实：`commit-convention` 的 en 曾因此被误判，实际是 zh 少了两个
-  //  闭合围栏。）
-  const zhFences = fenceMarkers(zhMarkdown);
-  const enFences = fenceMarkers(enMarkdown);
-  if (zhFences.length !== enFences.length) {
-    drift.push(`围栏标记数 zh ${zhFences.length} / en ${enFences.length}`);
+  if (en.setextAccidents.length > 0) {
+    drift.push(`en 侧第 ${en.setextAccidents.join('、')} 行疑似 setext 标题事故（段落与 --- 之间缺空行）`);
+  }
+  if (zh.levels.length !== en.levels.length) {
+    drift.push(`渲染标题数 zh ${zh.levels.length} / en ${en.levels.length}`);
   } else {
-    for (let i = 0; i < zhFences.length; i += 1) {
-      if (zhFences[i][0] !== enFences[i][0]) {
-        drift.push(`第 ${i} 个围栏开合字符 zh '${zhFences[i][0]}' / en '${enFences[i][0]}'`);
+    for (let i = 0; i < zh.levels.length; i += 1) {
+      if (zh.levels[i] !== en.levels[i]) {
+        drift.push(`第 ${i} 个渲染标题层级 zh L${zh.levels[i]} / en L${en.levels[i]}`);
         break;
       }
     }

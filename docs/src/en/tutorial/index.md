@@ -99,6 +99,7 @@ Or, start from core concepts:
 - [Ownership](advanced/ownership/index.md) — Borrowing, references, and the ownership model
 
 We recommend starting your systematic learning journey from the [Quick Start](getting-started).
+
 ---
 
 > "As Heaven maintains vigor through movements, a gentleman should constantly strive for
