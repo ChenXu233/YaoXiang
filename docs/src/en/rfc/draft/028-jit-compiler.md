@@ -1,6 +1,6 @@
 ---
 title: 'RFC-028: JIT Compiler — Multi-Tier Execution Engine Within the VM'
-status: 'draft'
+status: 'Draft'
 impl_status: 'not-started'
 author: 'Chenxu'
 created: '2026-06-11'
@@ -10,49 +10,49 @@ issue: '#101'
 
 # RFC-028: JIT Compiler — Multi-Tier Execution Engine Within the VM
 
-> **Reference**:
+> **References**:
 >
 > - [RFC-018: LLVM AOT Compiler Design](018-llvm-aot-compiler.md)
 > - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
-> - [RFC-008: Decoupling the Runtime Concurrency Model from the Scheduler](../accepted/008-runtime-concurrency-model.md)
+> - [RFC-008: Design for Decoupling the Runtime Concurrency Model from the Scheduler](../accepted/008-runtime-concurrency-model.md)
 
 ## Abstract
 
 This document proposes introducing the Cranelift JIT compiler into YaoXiang's VM backend, upgrading
 the VM from a pure interpreter to a **multi-tier execution engine**: cold code is interpreted, while
 hot functions are compiled by Cranelift into native code. The JIT path and RFC-018's LLVM AOT path
-share an IR normalization pass. Cranelift provides fast JIT compilation, while LLVM provides deep
-AOT optimization, combining the strengths of both.
+share the IR normalization pass. Cranelift provides fast JIT compilation, while LLVM provides
+in-depth AOT optimization, allowing each to play to its strengths.
 
-**Core positioning: JIT serves the VM; it does not replace it.**
+**Core positioning: The JIT serves the VM; it does not replace it.**
 
 ## Motivation
 
-### Why Do We Need JIT?
+### Why Is JIT Needed?
 
-The current VM backend is a pure interpreter, and execution is 10–100 times slower than native code.
+The current VM backend is a pure interpreter and executes 10–100 times slower than native code.
 During development, tests, scripts, and local debugging are run frequently—these scenarios do not
-require AOT's extreme optimizations, but they do require execution speeds noticeably faster than
+require AOT's ultimate optimizations, but they do need execution speeds significantly faster than
 those of the interpreter.
 
 ### Why Not Use Only LLVM AOT?
 
-LLVM AOT compilation is time-consuming (on the order of seconds), making it unsuitable for
-development iterations. Development requires a "change and run" experience: modify one line of code
-→ rerun → see the result almost instantly. Cranelift JIT compilation takes only 1–5 ms per function,
-so users do not perceive the compilation delay.
+LLVM AOT compilation takes a long time (seconds) and is unsuitable for rapid development iterations.
+Development requires a "change and run" experience: change one line of code → rerun → see the
+results almost immediately. Cranelift JIT compilation of a single function takes only 1–5 ms, so
+users do not perceive the compilation delay.
 
-### Why Cranelift Rather Than LLVM ORC JIT?
+### Why Cranelift Instead of LLVM ORC JIT?
 
-| Dimension        | Cranelift JIT                          | LLVM ORC JIT                                       |
-| ---------------- | -------------------------------------- | -------------------------------------------------- |
-| Compilation time | 1–5 ms/function                        | 10–100 ms/function                                 |
-| Dependency size  | Small                                  | Large (requires full LLVM)                         |
-| Code quality     | 70–80% of LLVM -O2                     | Extremely high                                     |
-| Use cases        | Development debugging, rapid iteration | Not suitable (see the trade-offs in this document) |
+| Dimension            | Cranelift JIT                          | LLVM ORC JIT                                   |
+| -------------------- | -------------------------------------- | ---------------------------------------------- |
+| Compilation speed    | 1–5 ms/function                        | 10–100 ms/function                             |
+| Dependency footprint | Small                                  | Large (full LLVM required)                     |
+| Code quality         | 70–80% of LLVM -O2                     | Extremely high                                 |
+| Use cases            | Development debugging, rapid iteration | Unsuitable (see the trade-offs discussed here) |
 
-Cranelift compiles quickly and produces code of sufficient quality. LLVM is reserved for deep
-offline optimization in AOT. Let each tool do what it does best.
+Cranelift compiles quickly and provides sufficient code quality. LLVM is left to AOT for offline,
+in-depth optimization. Each tool should do one thing well.
 
 ## Proposal
 
@@ -111,14 +111,14 @@ src/
 ├── backends/
 │   ├── interpreter/              # Existing — VM interpreter
 │   │   └── executor/
-│   │       ├── engine.rs         # Change — dispatch the call entry via FunctionEntry instead of interpreting directly
+│   │       ├── engine.rs         # Modified — dispatch calls through FunctionEntry instead of interpreting directly
 │   │       └── ...
 │   │
-│   ├── jit/                      # New — JIT compilation layer
-│   │   ├── mod.rs                # JIT module entry point, initialize the Cranelift context
+│   ├── jit/                      # Added — JIT compilation layer
+│   │   ├── mod.rs                # JIT module entry point; initializes the Cranelift context
 │   │   ├── profiler.rs           # Hotness counting + decay + threshold decisions
 │   │   ├── entry.rs              # FunctionEntry + AtomicPtr management
-│   │   ├── cache.rs              # Code cache (executable mmap page management)
+│   │   ├── cache.rs              # Code cache (executable page management via mmap)
 │   │   ├── compiler.rs           # IR → Cranelift IR → native code
 │   │   ├── types.rs              # YaoXiang type → Cranelift type mapping
 │   │   └── abi.rs                # Function calling convention (System V / Microsoft x64)
@@ -129,13 +129,13 @@ src/
 │
 └── middle/
     └── passes/
-        └── ir_normalize.rs       # New — shared IR normalization (stack→SSA)
+        └── ir_normalize.rs       # Added — shared IR normalization (stack→SSA)
                                   #   Shared by JIT and LLVM AOT
 ```
 
 **Key constraints**:
 
-- `backends/jit/` depends only on `middle/` (IR definitions and normalization pass), the standard
+- `backends/jit/` depends only on `middle/` (IR definitions and normalization passes), the standard
   library, and the Cranelift crate
 - `backends/jit/` does not depend on `backends/llvm/`; the two are peer backends
 - `backends/jit/` does not depend on `backends/interpreter/`; they interact through the
@@ -151,8 +151,8 @@ Warm ──(invocation > 200)─────────────────
 Hot ──(提交编译队列，编译完成)──────────────────→ Compiled
 ```
 
-> The thresholds are configurable, and the values above are the defaults. See the practical
-> threshold ranges used by LuaJIT, JVM C1, and V8 Sparkplug (50–1000).
+> The thresholds are configurable; the values above are the defaults. See the practical threshold
+> ranges of LuaJIT, JVM C1, and V8 Sparkplug (50–1000).
 
 #### 2.2 Counters
 
@@ -167,9 +167,9 @@ state: AtomicU8,              // Cold | Warm | Hot | Compiled
 
 #### 2.3 Decay Mechanism
 
-Every 5 seconds, all counters are shifted right by one bit (multiplied by 0.5). This prevents
-high-frequency code that runs only once at startup, such as initialization traversal, from
-triggering pointless JIT compilation.
+Every 5 seconds, all counters are shifted right by one bit (multiplied by 0.5). This prevents code
+that runs frequently but only once at startup, such as an initialization traversal, from triggering
+pointless JIT compilation.
 
 ```rust
 fn decay(entry: &FunctionEntry) {
@@ -178,7 +178,7 @@ fn decay(entry: &FunctionEntry) {
 }
 ```
 
-Bit operations are used, so there is no division overhead.
+Bit operations avoid division overhead.
 
 #### 2.4 Compilation Queue
 
@@ -197,7 +197,7 @@ Bit operations are used, so there is no division overhead.
 ```
 
 While compilation is in progress, the function continues to execute through the interpreter. Once
-compilation completes, the next call atomically switches to the JIT code.
+compilation finishes, the next call atomically switches to the JIT code.
 
 ### 3. IR → Cranelift Compilation Pipeline
 
@@ -211,9 +211,9 @@ YaoXiang IR (栈形式)
   → 写入代码缓存
 ```
 
-#### 3.2 YaoXiang Types → Cranelift Types
+#### 3.2 YaoXiang Type → Cranelift Type
 
-| YaoXiang type | Cranelift type           | Description                              |
+| YaoXiang Type | Cranelift Type           | Description                              |
 | ------------- | ------------------------ | ---------------------------------------- |
 | `Int`         | `i64`                    |                                          |
 | `Int32`       | `i32`                    |                                          |
@@ -223,43 +223,43 @@ YaoXiang IR (栈形式)
 | `Char`        | `i32`                    | Unicode code point                       |
 | `String`      | `{ i64, i64 }`           | Pointer + length                         |
 | `Void`        | Empty tuple              |                                          |
-| `&T`          | —                        | Zero-sized; disappears after compilation |
-| `&mut T`      | —                        | Zero-sized; disappears after compilation |
-| `ref T`       | `{ i64, i64 }`           | Reference-count pointer + data pointer   |
+| `&T`          | —                        | Zero-sized; eliminated after compilation |
+| `&mut T`      | —                        | Zero-sized; eliminated after compilation |
+| `ref T`       | `{ i64, i64 }`           | Reference-counted pointer + data pointer |
 | `*T`          | `i64`                    | Raw pointer                              |
 | `List(T)`     | `{ i64, i64, i64 }`      | Data pointer + length + capacity         |
-| Struct        | Cranelift struct         |                                          |
+| Structure     | Cranelift struct         |                                          |
 | Record enum   | `{ i64, [max_payload] }` | Tag + union                              |
-| `?T`          | `{ i8, T }`              | Value-present flag + data                |
+| `?T`          | `{ i8, T }`              | Presence flag + data                     |
 
-> Compared with the LLVM type table in RFC-018 §3, Cranelift does not distinguish pointer types and
+> Compared with the LLVM type table in RFC-018 §3: Cranelift does not distinguish pointer types and
 > has no `i1`, making the overall model simpler.
 
-#### 3.3 Translation of Key Instructions
+#### 3.3 Key Instruction Translation
 
-| IR instruction             | Cranelift IR                                |
-| -------------------------- | ------------------------------------------- |
-| `Add { dst, lhs, rhs }`    | `iadd` (integer) / `fadd` (floating point)  |
-| `Sub { dst, lhs, rhs }`    | `isub` / `fsub`                             |
-| `Mul { dst, lhs, rhs }`    | `imul` / `fmul`                             |
-| `Div { dst, lhs, rhs }`    | `sdiv` / `udiv` / `fdiv`                    |
-| `Eq { dst, lhs, rhs }`     | `icmp eq` / `fcmp eq`                       |
-| `Jmp(label)`               | `jump`                                      |
-| `JmpIf(cond, label)`       | `brnz`                                      |
-| `Ret(Some(v))`             | `return`                                    |
-| `Call { dst, func, args }` | `call`                                      |
-| `Load { dst, src }`        | `load`                                      |
-| `Store { dst, src }`       | `store`                                     |
-| `Spawn { ... }`            | Call runtime `task_spawn` + `task_wait_all` |
+| IR Instruction             | Cranelift IR                                      |
+| -------------------------- | ------------------------------------------------- |
+| `Add { dst, lhs, rhs }`    | `iadd` (integer) / `fadd` (floating-point)        |
+| `Sub { dst, lhs, rhs }`    | `isub` / `fsub`                                   |
+| `Mul { dst, lhs, rhs }`    | `imul` / `fmul`                                   |
+| `Div { dst, lhs, rhs }`    | `sdiv` / `udiv` / `fdiv`                          |
+| `Eq { dst, lhs, rhs }`     | `icmp eq` / `fcmp eq`                             |
+| `Jmp(label)`               | `jump`                                            |
+| `JmpIf(cond, label)`       | `brnz`                                            |
+| `Ret(Some(v))`             | `return`                                          |
+| `Call { dst, func, args }` | `call`                                            |
+| `Load { dst, src }`        | `load`                                            |
+| `Store { dst, src }`       | `store`                                           |
+| `Spawn { ... }`            | Call the runtime's `task_spawn` + `task_wait_all` |
 
-> The complete translation table appears in the main RFC body. The core principle is that the
-> Cranelift instruction set covers every operation in the YaoXiang IR, with no semantic gaps.
+> See the main RFC text for the complete translation table. The core principle is that the Cranelift
+> instruction set covers every YaoXiang IR operation, with no semantic gaps.
 
-#### 3.4 Two Normalization Approaches Coexist
+#### 3.4 Two Normalization Schemes Coexist
 
-The VM interpreter needs stack semantics (`Push`/`Pop`/`Dup`/`Swap`), whereas the Cranelift JIT and
-LLVM AOT need registers/SSA. The IR normalization pass performs the conversion once (RFC-018 §4.0).
-JIT and AOT share it, and the representation of the IR itself remains unchanged. Each backend
+The VM interpreter requires stack semantics (`Push`/`Pop`/`Dup`/`Swap`), while the Cranelift JIT and
+LLVM AOT require registers/SSA. The IR normalization pass performs the conversion once (RFC-018
+§4.0), is shared by JIT and AOT, and does not change the IR representation itself. Each backend
 consumes the same IR according to its own needs.
 
 ### 4. Function Entry Table and Atomic Replacement
@@ -289,27 +289,27 @@ struct FunctionEntry {
     └─ JIT 代码地址      → 直接跳转原生代码
 ```
 
-Only one pointer dereference is required. Modern CPU branch predictors handle indirect jumps as
-follows: the first prediction is incorrect, and every subsequent prediction is correct. The overhead
-is about 1 cycle.
+One pointer dereference. Modern CPU branch predictors handle indirect jumps as follows: the first
+prediction is incorrect, and every subsequent prediction is correct. The overhead is approximately 1
+cycle.
 
 #### 4.3 Atomic Switch
 
-After compilation completes, perform a single CAS:
+After compilation completes, perform one CAS:
 
 ```rust
 fn install_jit_code(entry: &FunctionEntry, jit_code: *mut u8) -> bool {
     entry.code_ptr.compare_exchange(
-        INTERPRETER_STUB,      // Expected: still points to the interpreter
-        jit_code,              // Replace with: JIT code
+        INTERPRETER_STUB,      // 期望：仍指向解释器
+        jit_code,              // 替换为：JIT 代码
         Ordering::AcqRel,
         Ordering::Acquire,
     ).is_ok()
 }
 ```
 
-The interpreter is not paused, no safe point wait is required, and no call-site traversal is needed.
-A single atomic operation completes the switch.
+The interpreter is not paused, there is no safepoint wait, and call sites are not traversed. A
+single atomic operation completes the switch.
 
 ### 5. Code Cache
 
@@ -342,73 +342,72 @@ struct NativePage {
 
 impl CodeCache {
     fn allocate(&self, code_size: usize) -> *mut u8;
-    fn deallocate(&self, ptr: *mut u8, code_size: usize);  // Called only when the module is invalidated
+    fn deallocate(&self, ptr: *mut u8, code_size: usize);  // 仅在模块失效时调用
 }
 ```
 
-Each module allocates contiguous executable mmap pages, and all JIT functions within the module are
-allocated from the same page. When a module is invalidated, the entire page is reclaimed, so there
-is no need to free functions individually.
+Each module allocates contiguous mmap executable pages, and all JIT functions within a module are
+allocated from the same page. When a module is invalidated, the entire page is reclaimed,
+eliminating the need to release each function individually.
 
-### 6. Hot Reload Extension Points
+### 6. Hot-Reload Extension Points
 
-The following interfaces compile successfully but are not called until hot reload has been
-implemented. The interface design principle is: **the JIT implementation only needs `insert` and
-single-function `compare_exchange`; module-level operations are reserved for hot reload.**
+The following interfaces compile successfully but are not called until the hot-reload implementation
+is available. The interface design principle is: **the JIT implementation only needs `insert` and
+per-function `compare_exchange`; module-level operations are reserved for hot reload.**
 
 ```rust
-/// Code cache extension interface (reserved; not implemented)
+/// Code cache extension interface (reserved, not implemented)
 trait CodeCacheExt {
-    /// Invalidate all JIT code in the entire module and fall back to the interpreter
+    /// Invalidate all JIT code for the entire module and fall back to the interpreter
     fn invalidate_module(&self, module_path: &str);
 
-    /// Invalidate specific functions according to a source-position range
+    /// Invalidate specific functions based on a source location range
     fn invalidate_range(&self, file: &str, start: u32, end: u32);
 
-    /// Atomically replace the function table of the entire module
+    /// Atomically replace the function table for the entire module
     fn swap_module(&self, module_path: &str, new_functions: HashMap<String, FunctionEntry>);
 }
 
-/// Compilation queue extension interface (reserved; not implemented)
+/// Compilation queue extension interface (reserved, not implemented)
 trait CompileQueueExt {
-    /// Priority insertion (hot-reload compilation takes precedence over ordinary JIT compilation)
+    /// Priority enqueueing (hot-reload compilation takes priority over normal JIT compilation)
     fn submit_priority(&self, task: CompileTask);
 }
 ```
 
 **Why group by module?**
 
-The JIT itself only needs functions. Organizing them by module is entirely in service of hot reload:
-after a module is recompiled, its entire function set can be replaced atomically instead of applying
-CAS to each function individually. The latter would result in inconsistent state when functions have
+JIT itself only needs functions. Organizing them by module is entirely for the benefit of hot
+reload: after a module is recompiled, its entire function set can be replaced atomically instead of
+performing a CAS for each function—the latter leads to an inconsistent state when functions have
 cyclic dependencies.
 
 ## Trade-offs
 
 ### Advantages
 
-1. **Imperceptible compilation latency**: Cranelift compiles in 1–5 ms/function on a background
-   thread, and the interpreter never pauses
+1. **No perceptible compilation latency**: Cranelift takes 1–5 ms/function, compilation runs on a
+   background thread, and the interpreter does not pause
 2. **Shared infrastructure**: JIT and AOT share the IR normalization pass (RFC-018 §4.0), avoiding
-   duplicate implementation
-3. **Non-disruptive**: A purely additive feature. The VM and interpreter remain unchanged; only a
-   faster hot path is added
-4. **No LLVM dependency**: The VM does not introduce LLVM, remaining lightweight
-5. **Native multi-platform support**: Cranelift natively supports x86_64 and ARM64, covering all
+   duplicated implementation
+3. **Non-breaking**: This is a purely additive feature. The VM and interpreter remain unchanged;
+   only a faster hot path is added
+4. **No LLVM dependency**: The VM does not introduce LLVM, keeping it lightweight
+5. **Natural multi-platform support**: Cranelift natively supports x86_64 and ARM64, covering all
    target platforms
-6. **Hot reload groundwork**: Grouping the code cache by module and using indirect jumps through
-   function entries establish the structural foundation for future hot reload
+6. **Hot reload reserved**: Grouping the code cache by module and using indirect jumps for function
+   entries lays the structural foundation for future hot reload
 
 ### Drawbacks
 
-1. **New Cranelift dependency**: Introduces a new external crate and requires familiarity with its
-   API
-2. **Greater debugging complexity**: JIT-generated stack frames must be compatible with interpreter
+1. **New Cranelift dependency**: Introducing a new external crate requires familiarity with its API
+2. **Debugging complexity**: Stack frames in JIT-generated code must be compatible with interpreter
    stack frames, and debug-information mapping requires additional handling
-3. **Hotness accumulation delay at cold start**: There is no JIT acceleration during the first few
-   seconds after the program starts; hotness must accumulate
-4. **Platform ABI**: The mmap mechanisms and calling conventions of different platforms
-   (Linux/macOS/Windows) require separate adaptation
+3. **Cold-start hotness latency**: The program receives no JIT acceleration during its first few
+   seconds while hotness accumulates
+4. **Platform ABI**: The mmap and calling conventions of different platforms (Linux/macOS/Windows)
+   require separate adaptations
 
 ### Consistency with Related RFCs
 
@@ -416,23 +415,23 @@ cyclic dependencies.
 | ------------------------------- | ------------------------------------------------------------------ |
 | RFC-018 LLVM AOT                | ✅ Shares the IR normalization pass; JIT and AOT are peer backends |
 | RFC-024 spawn block concurrency | ✅ spawn blocks are compiled into runtime function calls           |
-| RFC-008 runtime architecture    | ✅ All three runtime layers (Embedded/Standard/Full) support JIT   |
+| RFC-008 runtime architecture    | ✅ All three runtime tiers (Embedded/Standard/Full) support JIT    |
 
 ## Alternatives
 
-| Approach                           | Why It Was Not Chosen                                                                                     |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| LLVM AOT only, no JIT              | The entire program must be recompiled during development, sacrificing the fast-iteration experience       |
-| LLVM ORC JIT                       | High compilation latency (10–100 ms), a large LLVM dependency, and poor suitability for embedding in a VM |
-| Custom lightweight JIT (dynasm)    | A hand-written backend has high maintenance costs and is less mature than Cranelift                       |
-| Template JIT                       | No optimization and poor code quality, wasting the time spent on JIT compilation                          |
-| Whole-program JIT (no interpreter) | Slow cold start; simple scripts are not worth compiling                                                   |
+| Approach                                   | Why It Was Not Selected                                                                                     |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| LLVM AOT only, without JIT                 | Development requires recompiling the entire program, sacrificing the rapid-iteration experience             |
+| LLVM ORC JIT                               | High compilation latency (10–100 ms), a large LLVM dependency, and poor suitability for embedding in the VM |
+| Custom lightweight JIT (dynasm)            | A handwritten backend has high maintenance costs and is less mature than Cranelift                          |
+| Template JIT                               | No optimization, poor code quality, and wasted JIT compilation time                                         |
+| Whole-program JIT (without an interpreter) | Slow cold start; compiling simple scripts is not worthwhile                                                 |
 
 ## Dependencies
 
 - RFC-018 (LLVM AOT) → Shared IR normalization pass
 - RFC-024 (spawn block concurrency) → JIT compilation of spawn blocks
-- RFC-008 (runtime architecture) → Three-tier runtime JIT support
+- RFC-008 (runtime architecture) → JIT support across all three runtime tiers
 - Cranelift crate → JIT backend
 
 ## References
@@ -440,16 +439,16 @@ cyclic dependencies.
 - [Cranelift IR Documentation](https://github.com/bytecodealliance/wasmtools/tree/main/cranelift)
 - [RFC-018: LLVM AOT Compiler Design](018-llvm-aot-compiler.md)
 - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
-- [RFC-008: Decoupling the Runtime Concurrency Model from the Scheduler](../accepted/008-runtime-concurrency-model.md)
+- [RFC-008: Design for Decoupling the Runtime Concurrency Model from the Scheduler](../accepted/008-runtime-concurrency-model.md)
 - Hölzle, U. (1994). _Adaptive Optimization for Self: Reconciling High Performance with Exploratory
   Programming_. Stanford.
 
 ---
 
-## Lifecycle and Destination
+## Lifecycle and Disposition
 
-| Status        | Location                 | Description                                    |
-| ------------- | ------------------------ | ---------------------------------------------- |
-| **Draft**     | `docs/src/rfc/draft/`    | Author's draft, awaiting submission for review |
-| **In Review** | `docs/src/rfc/review/`   | Open community discussion and feedback         |
-| **Accepted**  | `docs/src/rfc/accepted/` | Becomes the official design document           |
+| Status           | Location                 | Description                                    |
+| ---------------- | ------------------------ | ---------------------------------------------- |
+| **Draft**        | `docs/src/rfc/draft/`    | Author's draft, awaiting submission for review |
+| **Under Review** | `docs/src/rfc/review/`   | Open for community discussion and feedback     |
+| **Accepted**     | `docs/src/rfc/accepted/` | Becomes an official design document            |

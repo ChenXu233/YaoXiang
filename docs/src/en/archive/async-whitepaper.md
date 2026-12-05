@@ -1,103 +1,103 @@
-> **⚠️ Note: This document is outdated and for reference only.**
+> **⚠️ Note: This document is outdated and is provided for reference only.**
 >
-> The content described in this document is no longer applicable. Please refer to the latest
+> The content described in this document no longer applies. Please refer to the latest
 > documentation.
 
-# **Spawn: A Transparent Asynchronous Concurrency Model Based on Lazy Evaluation**
+# **"Spawn: A Seamless Asynchronous Concurrency Model Based on Lazy Evaluation" Technical Whitepaper**
 
 ## 🏛️ 1. Core Definition: The Spawn Model
 
-The **Spawn Model**, inspired by "万物并作，吾以观复" (All things arise together; I observe their
-return) from the Yijing's Hexagram 24 (Fu), is a programming language concurrency paradigm that
-allows developers to describe logic in a synchronous, sequential manner while the language runtime
-automatically and efficiently executes the computational units concurrently like all things arising
-together, finally unifying and coordinating the results.
+The **spawn model** takes its inspiration from “All things arise together; I observe their return”
+in the _Book of Changes_, Fu Hexagram. It is a concurrency paradigm for programming languages that
+allows developers to describe logic using synchronous, sequential thinking, while the language
+runtime automatically and efficiently executes its computation units concurrently, as if all things
+were arising together, and ultimately coordinates them collectively.
 
-### Core Design Principles: Default Lazy + spawn Type Markers
+### Core Design Philosophy: Default Laziness + `spawn` Type Marker
 
-| Design Principle             | Description                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **Default Lazy Evaluation**  | All functions are lazy by default (similar to Haskell), returning Lazy[T]                                                |
-| **Core Count Configuration** | Script header `// @cores: N` enables parallelization automatically                                                       |
-| **spawn Type Marker**        | `-> T spawn` marks a function as strictly asynchronous and concurrently executable; others are parallelizable by default |
-| **Mixed Evaluation Modes**   | `@eager` (decorator, forces eager evaluation), `@auto` (decorator, maintains parallelism)                                |
-| **Void Auto-Eager**          | Functions returning `Void` are automatically eagerly evaluated (side effects must execute)                               |
+| Design Principle                          | Description                                                                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **Default Lazy Evaluation**               | All functions are lazy by default (similar to Haskell) and return `Lazy[T]`                                                        |
+| **Core Count Configuration**              | A script header declaration of `// @cores: N` automatically enables parallelization                                                |
+| **`spawn` Type Marker**                   | `-> T spawn` marks a function as strictly eligible for asynchronous and concurrent execution; all others are concurrent by default |
+| **Hybrid Evaluation Mode**                | `@eager` (decorator, forces eager evaluation), `@auto` (decorator, maintains parallelism)                                          |
+| **Automatic Eager Evaluation for `Void`** | Functions returning `Void` are evaluated eagerly automatically (side effects must execute)                                         |
 
 ### Three Core Principles
 
-| Core Principle            | Description                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Synchronous Syntax**    | What you see is what you get - sequential code with the execution flow matching the written logic      |
-| **Concurrency by Nature** | Runtime automatically extracts parallelism, discovering concurrency opportunities in data dependencies |
-| **Unified Coordination**  | Results automatically converge when needed, ensuring logical correctness                               |
+| Core Principle            | Explanation                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Synchronous Syntax**    | WYSIWYG sequential code with an execution flow that is exactly as written                                   |
+| **Concurrency by Nature** | The runtime automatically extracts parallelism and discovers concurrency opportunities in data dependencies |
+| **Unified Coordination**  | Results converge automatically when needed, ensuring logical correctness                                    |
 
-**It achieves this through two fundamental transformations:**
+**It achieves this goal through two fundamental shifts:**
 
-1. **Transforming "control flow" into "data flow"**: The program is viewed as a pure functional
-   lazy-evaluated data flow graph
-2. **Transforming "async contagion" into "dependency resolution"**: Asynchronicity is no longer an
-   effect in the function signature, but becomes wait operations automatically executed by the
+1. **Transforming "control flow" into "data flow"**: A program is treated as a pure functional,
+   lazy-evaluation data-flow graph
+2. **Transforming "async contagion" into "dependency resolution"**: Asynchrony is no longer an
+   effect of a function signature, but becomes a wait operation automatically performed by the
    runtime at data dependency points
 
 ---
 
-## 📚 2. Terminology System: A Unified Conceptual Map
+## 2. Terminology: A Unified Concept Map
 
-Around "spawn", we have constructed a clear, self-consistent terminology system that connects all
-design elements:
+Around "spawn," we have built a clear and self-consistent terminology system that connects all
+aspects of the design:
 
-| Official Term         | Corresponding Syntax/Concept | Description                                                                                                                          |
-| --------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **spawn function**    | `-> T spawn`                 | Return type marker indicating this is a computation unit that can participate in "spawn" concurrent execution                        |
-| **spawn block**       | `spawn { a(), b() }`         | Developer-explicitly declared concurrency scope; tasks within the block execute "together"                                           |
-| **spawn loop**        | `spawn for x in xs { ... }`  | Data parallelism paradigm; loop body executes "together" across all data elements                                                    |
-| **spawn value**       | `Async[T]` proxy type        | A "future value" that is currently spawning; automatically waits for completion when used                                            |
-| **spawn graph**       | Lazy computation graph (DAG) | The stage where "spawning" occurs; describes dependencies and parallelism between all computation units                              |
-| **spawn scheduler**   | Runtime task scheduler       | The intelligent core responsible for coordinating "all things" so they "spawn" at the right moments                                  |
-| **error graph**       | Error Graph                  | Visualization of error propagation paths in a concurrent environment, similar to call stacks but showing error flow in the DAG       |
-| **resource conflict** | Resource Conflict            | Conflict when multiple tasks simultaneously access the same writable resource; detected at compile time and automatically serialized |
+| Official Term         | Corresponding Syntax/Concept | Explanation                                                                                                                                    |
+| --------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **spawn function**    | `-> T spawn`                 | A return-type marker indicating that this is a computation unit strictly eligible to participate in concurrent spawn execution                 |
+| **spawn block**       | `spawn { a(), b() }`         | An explicitly declared concurrency domain; tasks within the block execute concurrently in spawn fashion                                        |
+| **spawn loop**        | `spawn for x in xs { ... }`  | A data-parallel paradigm in which the loop body executes in spawn fashion across all data elements                                             |
+| **spawn value**       | `Async[T]` proxy type        | A "future value" currently being spawned; it is automatically awaited when used until its work completes                                       |
+| **spawn graph**       | Lazy computation graph (DAG) | The stage where spawning occurs, describing dependencies and parallel relationships among all computation units                                |
+| **spawn scheduler**   | Runtime task scheduler       | An intelligent hub that coordinates "all things" so that they spawn at the correct time                                                        |
+| **Error Graph**       | Error Graph                  | A visualization of error-propagation paths in concurrent environments, similar to a call stack but showing error flow within the DAG           |
+| **Resource Conflict** | Resource Conflict            | A conflict arising when multiple tasks access the same writable resource simultaneously; detected at compile time and automatically serialized |
 
-> **Technical discussion example**: "Here we use a spawn block to concurrently call two spawn
-> functions, which automatically gives us their spawn values."
+> **Technical discussion example:** "Here, we use a spawn block to concurrently call two spawn
+> functions, automatically obtaining their spawn values."
 
 ---
 
-## 3. Three-Layer Concurrency Architecture: Progressively Transparent
+## 3. Three-Layer Concurrency Architecture: Progressive Transparency
 
 ### 3.1 Architecture Overview
 
-The Spawn Model provides **three progressive layers of concurrency abstraction**, allowing
-developers of different skill levels to find the appropriate usage pattern:
+The spawn model provides **three progressively deeper layers of concurrency abstraction**, allowing
+developers at different skill levels to find an appropriate usage model:
 
-| Layer  | Pattern           | Syntax Marker  | Execution Mode        | Controllability | Applicable Scenario                                  |
-| ------ | ----------------- | -------------- | --------------------- | --------------- | ---------------------------------------------------- |
-| **L1** | `@blocking` sync  | `@blocking`    | Fully sequential      | Highest         | Debugging, beginners, critical code sections         |
-| **L2** | Explicit spawn    | `spawn`        | Developer-controlled  | Medium          | Intermediate users, fine-grained concurrency control |
-| **L3** | Fully transparent | None (default) | Auto-optimal parallel | Lowest          | Experts, automatic parallel optimization             |
+| Layer  | Pattern                 | Syntax Marker  | Execution Model                   | Controllability | Use Cases                                            |
+| ------ | ----------------------- | -------------- | --------------------------------- | --------------- | ---------------------------------------------------- |
+| **L1** | `@blocking` Synchronous | `@blocking`    | Fully sequential execution        | Highest         | Debugging, beginner learning, critical code sections |
+| **L2** | Explicit `spawn`        | `spawn`        | Developer-controlled concurrency  | Medium          | Intermediate users, fine-grained concurrency control |
+| **L3** | Fully Transparent       | None (default) | Automatic optimal parallelization | Lowest          | Experts, automatic parallelization optimization      |
 
 ### 3.2 L1: `@blocking` Synchronous Mode
 
-**Core characteristic**: Disable all concurrency optimizations, fully sequential execution, easy for
-debugging and understanding.
+**Core characteristic**: Disables all concurrency optimization, performs fully sequential execution,
+and makes debugging and understanding easier.
 
 ```yaoxiang
-# L1: @blocking synchronous mode (annotation placed after return type)
+# L1: @blocking synchronous mode (annotation placed after the return type)
 fetch_sync: (String) -> JSON @blocking = (url) => {
     HTTP.get(url).json()
 }
 
 main: () -> Void @blocking = () => {
-    # Strictly sequential execution, no concurrency at all
+    # Strict sequential execution, with no concurrency
     data1 = fetch_sync("https://api.example.com/data1")
     data2 = fetch_sync("https://api.example.com/data2")
     process(data1, data2)
 }
 ```
 
-### 3.3 L2: Explicit spawn Concurrency
+### 3.3 L2: Explicit `spawn` Concurrency
 
-**Core characteristic**: Developer explicitly marks parallelizable units, maintaining control while
-gaining concurrency benefits.
+**Core characteristic**: Developers explicitly mark concurrency-capable units, retaining
+controllability while gaining the benefits of concurrency.
 
 ```yaoxiang
 # L2: Explicit spawn concurrency
@@ -108,12 +108,12 @@ fetch_data: (String) -> JSON spawn = (url) => {
 process_users_and_posts: () -> Void spawn = () => {
     users = fetch_data("https://api.example.com/users")
     posts = fetch_data("https://api.example.com/posts")
-    # users and posts execute automatically in parallel
+    # users and posts execute in parallel automatically
     print(users.length.to_string())
     print(posts.length.to_string())
 }
 
-# Explicit spawn block
+# Explicit concurrency block
 compute_all: () -> (Int, Int, Int) spawn = () => {
     (a, b, c) = spawn {
         heavy_calc(1),
@@ -126,8 +126,8 @@ compute_all: () -> (Int, Int, Int) spawn = () => {
 
 ### 3.4 L3: Fully Transparent (Default)
 
-**Core characteristic**: No markers needed; compiler automatically analyzes dependencies and
-generates optimal parallel execution plans.
+**Core characteristic**: No markers are required; the compiler automatically analyzes dependencies
+and generates an optimal parallel execution plan.
 
 ```yaoxiang
 # L3: Fully transparent (default mode)
@@ -136,7 +136,7 @@ heavy_calc: (Int) -> Int = (n) => {
 }
 
 auto_parallel: (Int) -> Int = (n) => {
-    # System automatically analyzes: a, b, c have no dependencies, can execute fully in parallel
+    # The system automatically analyzes: a, b, c have no dependencies and can run fully in parallel
     a = heavy_calc(1)
     b = heavy_calc(2)
     c = heavy_calc(3)
@@ -146,76 +146,76 @@ auto_parallel: (Int) -> Int = (n) => {
 
 ### 3.5 Manual Control Annotations
 
-| Annotation | Behavior               | Use Case                        |
-| ---------- | ---------------------- | ------------------------------- |
-| `@eager`   | Force eager evaluation | When you need immediate results |
+| Annotation | Behavior                | Use Case                                   |
+| ---------- | ----------------------- | ------------------------------------------ |
+| `@eager`   | Forces eager evaluation | Computations that need an immediate result |
 
 ---
 
 ## 2. Core Concepts
 
-### 2.1 Spawn Graph: The Stage for All Things to Spawn
+### 2.1 Spawn Graph: The Stage Where All Things Spawn
 
-All programs are transformed into a **directed acyclic computation graph (DAG)** at compile time,
-which we call the **spawn graph**.
+Every program is transformed at compile time into a **directed acyclic computation graph (DAG)**,
+which we call a **spawn graph**.
 
-| Element  | Description                                                      |
-| -------- | ---------------------------------------------------------------- |
-| **Node** | Represents a computation unit for an expression                  |
-| **Edge** | Represents data dependency (A → B means B depends on A's result) |
-| **Lazy** | Nodes are only evaluated when their output is **truly needed**   |
+| Element      | Description                                                        |
+| ------------ | ------------------------------------------------------------------ |
+| **Node**     | Represents an expression computation unit                          |
+| **Edge**     | Represents a data dependency (A → B means B depends on A's result) |
+| **Laziness** | A node is evaluated only when its output is **genuinely needed**   |
 
 ### 2.2 Default Lazy Evaluation
 
-All functions use **lazy evaluation** by default:
+All functions use a **lazy evaluation** strategy by default:
 
 ```yaoxiang
-# Script header configures parallel core count
+# Configure the number of parallel cores in the script header
 # @cores: 4
 
-# All functions use lazy evaluation by default (parallelizable by default)
+# All functions use lazy evaluation by default (concurrent by default)
 heavy_computation: (Int) -> Int = (x) => {
     # This function does not execute immediately
-    # It only executes when the result is used
+    # It executes only when the result is used
     fibonacci(x)
 }
 
 main: () -> Void = () => {
-    # heavy_computation returns Int, type is Lazy[Int]
+    # heavy_computation returns Int, whose type is Lazy[Int]
     result = heavy_computation(100)
 
-    # Here, result is used in addition, triggering evaluation
-    # System automatically finds the optimal moment for parallel execution
+    # Here, result is used in an addition, triggering evaluation
+    # The system automatically finds the best time to execute in parallel
     total = result + heavy_computation(200)
 }
 ```
 
-### 2.3 Mixed Evaluation Annotations (Decorator Style)
+### 2.3 Hybrid Evaluation Annotations (Decorator Style)
 
-YaoXiang's annotations are similar to Python's decorators, used to modify the behavior of functions
-or expressions:
+YaoXiang annotations are similar to Python decorators, and are used to modify the behavior of
+functions or expressions:
 
-| Annotation (Decorator) | Behavior                                                       |
-| ---------------------- | -------------------------------------------------------------- |
-| `@eager`               | **Decorator**: Forces eager evaluation, executes immediately   |
-| `@auto`                | **Decorator**: Maintains parallelism (default, can be omitted) |
+| Annotation (Decorator) | Behavior                                                        |
+| ---------------------- | --------------------------------------------------------------- |
+| `@eager`               | **Decorator**: Forces eager evaluation and executes immediately |
+| `@auto`                | **Decorator**: Maintains parallelism (default, may be omitted)  |
 
-**Void Auto-Eager Rule:** Functions returning `Void` are automatically eagerly evaluated (no
-annotation needed), because side effects must execute.
+**Automatic eager evaluation rule for `Void`:** Functions returning `Void` are evaluated eagerly
+automatically (without any annotation), because side effects must execute.
 
 ```yaoxiang
-# @eager decorator: Forces eager evaluation
+# @eager decorator: forces eager evaluation
 heavy_computation: (Int) -> Int = (x) => {
     fibonacci(x)
 }
 
-# Functions returning Void are auto-eager (side effect functions)
+# Functions returning Void are evaluated eagerly automatically (side-effect functions)
 log: (String) -> Void = (message) => {
     print(message)
 }
 
 main: () -> Void = () => {
-    # log executes auto-eagerly because it returns Void
+    # log executes eagerly automatically because it returns Void
     log("Processing started")
 
     # Use @eager to force eager evaluation
@@ -223,46 +223,46 @@ main: () -> Void = () => {
 }
 ```
 
-### 2.4 Spawn Values: Async[T] Lazy Proxy Type
+### 2.4 Spawn Value: The `Async[T]` Lazy Proxy Type
 
-Any function with a return type marked as `-> T spawn` immediately returns a value of type
+Any function whose return type is marked as `-> T spawn` immediately returns a value of type
 `Async[T]`, which we call a **spawn value**.
 
 ```yaoxiang
-# spawn function: Return type marked as -> JSON spawn
-# Indicates this is a computation unit strictly executable as a spawn
+# Spawn function: return type is marked as -> JSON spawn
+# Indicates that this is a computation unit strictly eligible for spawn execution
 fetch: (String) -> JSON spawn = (url) => {
     HTTP.get(url).json()
 }
 
 main: () -> Void = () => {
-    # fetch returns a spawn value Async[JSON]
-    # But no extra syntax is needed when using it
+    # fetch returns the spawn value Async[JSON]
+    # No additional syntax is needed when using it
     data = fetch("https://api.example.com")  # Async[JSON]
 
-    # Here, data automatically waits and unpacks to JSON
+    # Here, data is automatically awaited and unwrapped as JSON
     print(data.name)  # As natural as synchronous code
 }
 ```
 
 #### Core Characteristics of Spawn Values
 
-| Characteristic         | Description                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Syntax Transparent** | `Async[T]` is a subtype of `T` in the type system, usable in any context expecting `T`                                    |
-| **On-demand Wait**     | When a concrete value of type `T` must be used (e.g., field access, arithmetic), runtime automatically suspends and waits |
-| **Error Propagation**  | Internally it's actually `Result<T, E>`, errors propagate naturally along the data flow                                   |
+| Characteristic          | Description                                                                                                                            |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Syntax Transparency** | `Async[T]` is a subtype of `T` in the type system and can be used anywhere `T` is expected                                             |
+| **On-Demand Awaiting**  | When a concrete `T` value is required, such as for field access or arithmetic operations, the runtime automatically suspends and waits |
+| **Error Propagation**   | Internally represented as `Result<T, E>`; errors propagate naturally along the data flow                                               |
 
 ### 2.7 Spawn Constructs: From "Modifier" to "Type Marker"
 
-The `spawn` keyword is the sole bridge connecting synchronous thinking with asynchronous
-implementation, with triple semantics:
+The `spawn` keyword is the only bridge connecting synchronous thinking with asynchronous
+implementation, and has three layers of semantics:
 
-| Syntax Form         | Official Term  | Semantic                                                                                        | Runtime Behavior                                                                                                                                    |
-| :------------------ | :------------- | :---------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`-> T spawn`**    | spawn function | Return type marker, indicating this is a computation unit strictly able to participate in spawn | Its call returns `Async[T]`, marking the creation of a spawn graph node                                                                             |
-| **`spawn { ... }`** | spawn block    | Explicitly declared concurrency scope                                                           | Runtime **aggressively** executes each expression in the block as an independent task concurrently, implicitly waiting for all results at block end |
-| **`spawn for`**     | spawn loop     | Data parallel loop                                                                              | Transforms loop body into multiple parallel tasks, automatically performing data sharding, scheduling, and result collection                        |
+| Syntax Form         | Official Term  | Semantics                                                                                                           | Runtime Behavior                                                                                                                                              |
+| :------------------ | :------------- | :------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`-> T spawn`**    | spawn function | A return-type marker indicating that this is a computation unit strictly eligible to participate in spawn execution | Its invocation returns `Async[T]`, marking the creation of a spawn graph node                                                                                 |
+| **`spawn { ... }`** | spawn block    | An explicitly declared concurrency domain                                                                           | The runtime **aggressively** executes each expression in the block as an independent concurrent task and implicitly waits for all results when the block ends |
+| **`spawn for`**     | spawn loop     | A data-parallel loop                                                                                                | Transforms the loop body into multiple parallel tasks, automatically performing data sharding, scheduling, and result collection                              |
 
 ---
 
@@ -271,16 +271,16 @@ implementation, with triple semantics:
 ### 3.1 Compile Time: Building the Spawn Graph
 
 ```yaoxiang
-# spawn function definition: Return type marked as spawn
+# Spawn function definition: return type is marked as spawn
 fetch: (String) -> String spawn = (url) => { ... }
 parse: (String) -> Model spawn = (data) => { ... }
 
 process: () -> Report = () => {
-    # Compiler creates spawn graph nodes here
+    # The compiler creates a spawn graph node here
     data_a = fetch("url1")  # Node A: Async[String]
     data_b = fetch("url2")  # Node B: Async[String]
 
-    # spawn block: Explicit concurrency scope
+    # Spawn block: explicit concurrency domain
     (model_a, model_b) = spawn {
         parse(data_a),  # Node C: depends on A
         parse(data_b)   # Node D: depends on B
@@ -293,32 +293,33 @@ process: () -> Report = () => {
 
 **Compiler operations:**
 
-1. Parse source code, construct global spawn graph
-2. Create computation nodes for each expression
-3. Analyze data dependencies, establish edge relationships
-4. Subgraphs within `spawn { }` and `spawn for` blocks are tagged with **"parallel evaluation"**
+1. Parse the source code and build the global spawn graph
+2. Create a computation node for every expression
+3. Analyze data dependencies and establish edge relationships
+4. Mark subgraphs within `spawn { }` and `spawn for` blocks as **"Parallel Evaluation"**
 
-### 4.2 Runtime: Spawn Scheduler
+### 4.2 Runtime: The Spawn Scheduler
 
-An intelligent, work-stealing **spawn scheduler** is responsible for executing the spawn graph:
+An intelligent **spawn scheduler** that supports work stealing is responsible for executing the
+spawn graph:
 
 ```rust
-// Spawn scheduler core logic
+// Core logic of the spawn scheduler
 impl FlowScheduler {
     fn execute_node(&self, node_id: NodeId) {
         let node = self.get_node(node_id);
 
         match &node.kind {
             NodeKind::AsyncCompute => {
-                // spawn function: Submit to coroutine pool
+                // Spawn function: submit to the coroutine pool
                 self.submit_async(node_id);
             }
             NodeKind::ParallelBlock => {
-                // spawn block: Aggressively parallel execute all direct child nodes
+                // Spawn block: aggressively execute all direct child nodes in parallel
                 self.submit_parallel(node_id);
             }
             NodeKind::DataParallel { iterator, body } => {
-                // spawn loop: Automatic sharding
+                // Spawn loop: automatic sharding
                 self.submit_data_parallel(node_id, iterator, body);
             }
             _ => { /* Execute synchronously */ }
@@ -330,20 +331,20 @@ impl FlowScheduler {
 #### Execution Flow
 
 ```
-1. To evaluate [E], need [C] and [D]
-2. [C] depends on [A], [D] depends on [B]
-3. Spawn scheduler finds [A] and [B] have no dependency → Execute in parallel immediately
-4. After [A], [B] complete, due to spawn block marker → Execute [C] and [D] in parallel immediately
-5. After [C], [D] complete, execute [E]
+1. 为求值 [E]，需要 [C] 和 [D]
+2. [C] 依赖 [A]，[D] 依赖 [B]
+3. 并作调度器发现 [A] 与 [B] 无依赖 → 立即并行执行
+4. [A]、[B] 完成后，由于并作块标记 → 立即并行执行 [C] 和 [D]
+5. [C]、[D] 完成后，执行 [E]
 ```
 
 **Key mechanisms:**
 
-| Mechanism         | Description                                                                       |
-| ----------------- | --------------------------------------------------------------------------------- |
-| **Lazy Trigger**  | Execution starts from requesting the final result, tracing dependencies backward  |
-| **Auto-wait**     | When encountering `Async[T]`, automatically suspend and execute other ready tasks |
-| **Work Stealing** | Threads steal tasks from other threads' queues, improving CPU utilization         |
+| Mechanism              | Description                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| **Lazy Triggering**    | Execution starts from the request for the final result and traces dependencies backward |
+| **Automatic Awaiting** | When it encounters `Async[T]`, it automatically suspends and executes other ready tasks |
+| **Work Stealing**      | Threads steal tasks from other threads' queues, improving CPU utilization               |
 
 ---
 
@@ -351,38 +352,38 @@ impl FlowScheduler {
 
 ### 4.1 Side Effects and Evaluation Guarantees
 
-Pure lazy evaluation may cause side effects (like logging, writing) to never execute. The Spawn
-Model uses **automatic derivation based on return type**:
+Pure lazy evaluation may cause side effects, such as logging and writes, to never execute. The spawn
+model uses **automatic inference based on the return type**:
 
-| Rule           | Condition                            | Behavior                                              |
-| -------------- | ------------------------------------ | ----------------------------------------------------- |
-| **Rule One**   | Functions returning `Void`           | **Auto-eager evaluation** (side effects must execute) |
-| **Rule Two**   | Expressions using `@eager` decorator | **Force eager evaluation** regardless of return type  |
-| **Rule Three** | Functions returning non-Void types   | **Lazy evaluation** (default)                         |
+| Rule           | Condition                                 | Behavior                                                        |
+| -------------- | ----------------------------------------- | --------------------------------------------------------------- |
+| **Rule One**   | A function returns `Void`                 | **Evaluated eagerly automatically** (side effects must execute) |
+| **Rule Two**   | An expression uses the `@eager` decorator | **Forced eager evaluation**, regardless of return type          |
+| **Rule Three** | A function returns a non-`Void` type      | **Lazy evaluation** by default                                  |
 
 ```yaoxiang
-# Functions returning Void execute auto-eagerly (side effects)
+# Functions returning Void execute eagerly automatically (side effects)
 log: (String) -> Void = (message) => {
     print(message)
 }
 
-# @eager decorator: Forces eager evaluation
+# @eager decorator: forces eager evaluation
 cache_compute: (Int) -> Int = (x) => {
-    # Even though it returns Int, force immediate execution
+    # Even when returning Int, it is forced to execute immediately
     expensive_calculation(x)
 }
 
 main: () -> Void = () => {
-    # log auto-eagerly executes (returns Void)
+    # log executes eagerly automatically (returns Void)
     log("Processing started")
 
-    # @eager forces eager execution
+    # @eager forces eager evaluation
     @eager
     cache_compute(100)
 
-    # Normal function lazy evaluates (returns Int)
-    result = heavy_computation(200)  # Does not execute yet
-    print(result)  # Executes here
+    # Regular functions execute lazily (return Int)
+    result = heavy_computation(200)  # Does not execute at this point
+    print(result)  # Executes only here
 }
 ```
 
@@ -408,17 +409,17 @@ parse_config: (String) -> Result[Config, ParseError] = (content) => {
 
 #### Error Propagation Syntax
 
-Uses Rust-style `?` operator for transparent error propagation:
+A Rust-style `?` operator is used to implement transparent error propagation:
 
 ```yaoxiang
 # Rust-style ? operator
 process() -> Result[Data, Error] = {
-    data = fetch_data()?      # Auto-wait and check errors
+    data = fetch_data()?      # Automatically awaits and checks for errors
     processed = transform(data)?
-    save(processed)?          # Errors propagate up automatically
+    save(processed)?          # Errors propagate upward automatically
 }
 
-# Pattern matching to handle errors
+# Pattern matching for error handling
 handle_result: (Result[Int, Error]) -> String = (result) => {
     match result {
         ok(value) => "Success: " + value.to_string()
@@ -433,7 +434,7 @@ handle_result: (Result[Int, Error]) -> String = (result) => {
 
 #### Error Graph Visualization
 
-The error graph is similar to a call stack, but shows error propagation paths in the DAG:
+The error graph resembles a call stack, but shows the error-propagation path within the DAG:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -449,15 +450,15 @@ The error graph is similar to a call stack, but shows error propagation paths in
 │     │                                                       │
 │     └──► fallback()  ✓                                      │
 │                                                             │
-│ Causality chain: main → calculate → divide                  │
-│ Catch location: calculate (line 42)                         │
+│ 因果链: main → calculate → divide                           │
+│ 捕获位置: calculate (第42行)                                │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 #### Error Handling Best Practices
 
 ```yaoxiang
-# Combining multiple operations that may fail
+# Combine multiple operations that may fail
 batch_process: ([String]) -> Result[[String], Error] = (items) => {
     results = items.map(item => {
         process_item(item)?
@@ -465,7 +466,7 @@ batch_process: ([String]) -> Result[[String], Error] = (items) => {
     ok(results)
 }
 
-# with? syntax sugar (future feature)
+# with? syntactic sugar (future feature)
 validate_user: (User) -> Result[ValidatedUser, ValidationError] = (user) => {
     name = user.name.with?(validate_name)?
     email = user.email.with?(validate_email)?
@@ -473,57 +474,59 @@ validate_user: (User) -> Result[ValidatedUser, ValidationError] = (user) => {
 }
 ```
 
-### 4.3 Pure Functions and `@blocking` Synchronous Guarantee
+### 4.3 Pure Functions and `@blocking` Synchronous Guarantees
 
-**Core insight: Pure functions don't block!**
+**Core insight: pure functions never block!**
 
 Because:
 
-- Pure functions have no I/O, only CPU computation
-- However long the computation takes, it doesn't block the scheduler, only occupies CPU time
+- Pure functions perform no I/O and involve only CPU computation
+- No matter how long the computation takes, it does not block the scheduler and only consumes CPU
+  time
 
-**Execution strategies:**
+**Execution strategy:**
 
-| Function Type                       | Execution Strategy                         | Blocks?             |
-| ----------------------------------- | ------------------------------------------ | ------------------- |
-| Pure functions (no I/O)             | Synchronous execution                      | No (only CPU usage) |
-| Async functions (return `Async[T]`) | Async execution                            | No                  |
-| `@blocking` annotated functions     | Synchronous execution, internal scheduling | No                  |
+| Function Type                       | Execution Strategy                             | Blocks?             |
+| ----------------------------------- | ---------------------------------------------- | ------------------- |
+| Pure function (no I/O)              | Synchronous execution                          | No (CPU usage only) |
+| Async function (returns `Async[T]`) | Asynchronous execution                         | No                  |
+| `@blocking` annotated function      | Synchronous execution with internal scheduling | No                  |
 
-**`@blocking` annotation: Synchronous execution guarantee**
+**`@blocking` annotation: synchronous execution guarantee**
 
-The `@blocking` annotation guarantees the function executes synchronously:
+The `@blocking` annotation guarantees that a function executes synchronously:
 
-- When the function returns, the result is ready
-- If there are internal async calls, scheduling is completed internally
-- Suitable for scenarios requiring synchronous semantics but potentially containing async operations
+- The result is ready when the function returns
+- Any asynchronous calls inside are scheduled and completed internally
+- It is suitable for scenarios that require synchronous semantics but may internally contain
+  asynchronous operations
 
 ```yaoxiang
-# @blocking: Synchronous execution, returns after internal async scheduling completes
+# @blocking: execute synchronously; return only after internal async scheduling completes
 heavy_compute: (List[Int]) -> Int = (data) => {
-    # Internal may have async operations, but completes before returning
+    # There may be asynchronous operations inside, but they complete before returning
     processed = data.map(x => async_transform(x))
     processed.sum()
 }
 
-# Normal async function: Returns Async[T]
+# Regular async function: returns Async[T]
 fetch_user: (Int) -> Async[User] = (id) => {
     database.query("SELECT * FROM users WHERE id = ?", id)
 }
 
-# Pure function: Auto-synchronous (no I/O)
+# Pure function: automatically synchronous (no I/O)
 factorial: (Int) -> Int = (n) => {
     if n <= 1 then 1 else n * factorial(n - 1)
 }
 
 main: () -> Void = () => {
-    # @blocking function: Synchronous execution
-    result = heavy_compute([1, 2, 3, 4, 5])  # Returns result immediately
+    # @blocking function: synchronous execution
+    result = heavy_compute([1, 2, 3, 4, 5])  # Returns the result immediately
     print(result)  # 15
 
-    # Async function: Returns Async[User]
+    # Async function: returns Async[User]
     user = fetch_user(123)  # Async[User]
-    print(user.name)  # Auto-wait and unpack
+    print(user.name)  # Automatically awaits and unwraps
 }
 ```
 
@@ -533,22 +536,22 @@ main: () -> Void = () => {
 fn execute_function(node: &DAGNode) {
     match node.execution_mode {
         ExecutionMode::Pure => {
-            // Pure function: Execute synchronously
+            // Pure function: execute synchronously
             node.execute();
         }
         ExecutionMode::Async => {
-            // Async function: Submit to async scheduler
+            // Async function: submit to the async scheduler
             async_runtime.submit(node);
         }
         ExecutionMode::Blocking => {
-            // @blocking function: Execute synchronously, schedule async operations internally
+            // @blocking function: execute synchronously and schedule async operations internally
             execute_blocking(node);
         }
     }
 }
 
 fn execute_blocking(node: &DAGNode) {
-    // Execute function body
+    // Execute the function body
     let result = node.execute_body();
 
     // Collect all internal async operations
@@ -559,132 +562,133 @@ fn execute_blocking(node: &DAGNode) {
         async_runtime.wait_all(internal_async_ops);
     }
 
-    // Return result
+    // Return the result
     result
 }
 ```
 
 **Design advantages:**
 
-- **Concise**: No complex effect system needed
-- **Flexible**: `@blocking` is optional, use when synchronous semantics are needed
-- **Efficient**: Pure functions auto-execute synchronously
-- **Safe**: Main scheduler never blocks
+- **Simplicity**: No complex effect system is required
+- **Flexibility**: `@blocking` is optional and is used when synchronous semantics are needed
+- **Efficiency**: Pure functions execute synchronously automatically
+- **Safety**: The main scheduler never blocks
 
 ### 4.4 Resource Conflict Detection
 
-Compile-time analysis of resource access patterns, automatically serializing conflicting operations:
+Resource access patterns are analyzed at compile time, and conflicting operations are automatically
+serialized:
 
 ```
-Resource conflict rule matrix:
+资源冲突规则矩阵：
 ╔═══════════╦══════════╦══════════╗
-║  Access   ║   Read   ║   Write  ║
+║   访问    ║   读     ║    写    ║
 ╠═══════════╬══════════╬══════════╣
-║   Read    ║  Parallel ║ Serialize║
-║   Write   ║ Serialize ║ Serialize║
+║   读      ║  可并行  ║  串行化  ║
+║   写      ║  串行化  ║  串行化  ║
 ╚═══════════╩══════════╩══════════╝
 ```
 
 **Compile-time analysis example:**
 
 ```rust
-// Compile-time analysis of resource access
+// Analyze resource access at compile time
 struct ResourceAccess {
-    reads: Set<ResourceId>,   // Resources being read
-    writes: Set<ResourceId>,  // Resources being written
+    reads: Set<ResourceId>,   // Resources read
+    writes: Set<ResourceId>,  // Resources written
 }
 
 // Example
 file1 = open("a.txt")  // Resource 1: read
 file2 = open("b.txt")  // Resource 2: read
-// file1 read and file2 read → can be parallel
+// A read of file1 and a read of file2 → can run in parallel
 
 file3 = open("c.txt")  // Resource 3: write
-// file1 read and file3 write → serialize
-// file2 read and file3 write → serialize
+// A read of file1 and a write to file3 → serialized
+// A read of file2 and a write to file3 → serialized
 ```
 
 **Code example:**
 
 ```yaoxiang
-# Compiler auto-detects and serializes conflicting operations
+# The compiler automatically detects conflicting operations and serializes them
 process_files: () -> Void = () => {
     file_a = open("a.txt")  # Resource 1: read
     file_b = open("b.txt")  # Resource 2: read
-    # file_a and file_b are read-only → can be parallel
+    # Both file_a and file_b are read-only → can run in parallel
 
     file_c = open("c.txt")  # Resource 3: write
-    # file_a read and file_c write → serialize
-    # file_b read and file_c write → serialize
+    # A read of file_a and a write to file_c → serialized
+    # A read of file_b and a write to file_c → serialized
 }
 
-# Multiple write operations auto-serialized
+# Multiple write operations are automatically serialized
 write_logs: () -> Void = () => {
     log1 = open_log("log1.txt")  # Resource 1: write
     log2 = open_log("log2.txt")  # Resource 2: write
-    # log1 and log2 are different resources → can be parallel
+    # log1 and log2 are different resources → can run in parallel
 }
 ```
 
-### 4.5 Parallel Race Control: Type System Guarantees Atomicity
+### 4.5 Parallel Race Control: Type-System Guarantees for Atomicity
 
-**Core idea: Use the type system to mark data accessed concurrently; compiler checks synchronization
-correctness.**
+**Core idea: Use the type system to mark data accessed concurrently, allowing the compiler to verify
+synchronization correctness.**
 
-**Type marking system:**
+**Type marker system:**
 
-| Type        | Semantic                | Concurrency Safe | Description                                                   |
-| ----------- | ----------------------- | ---------------- | ------------------------------------------------------------- |
-| `T`         | Immutable data          | ✅ Safe          | Default type, multiple tasks can read without races           |
-| `Ref[T]`    | Mutable reference       | ⚠️ Needs sync    | Marked as concurrently modifiable, compiler checks lock usage |
-| `Atomic[T]` | Atomic type             | ✅ Safe          | Low-level atomic operations, lock-free concurrency            |
-| `Mutex[T]`  | Mutex wrapper           | ✅ Safe          | Auto lock/unlock, compiler guarantees                         |
-| `RwLock[T]` | Read-write lock wrapper | ✅ Safe          | Optimization for read-heavy, write-light scenarios            |
+| Type        | Semantics               | Concurrency Safety          | Description                                                       |
+| ----------- | ----------------------- | --------------------------- | ----------------------------------------------------------------- |
+| `T`         | Immutable data          | ✅ Safe                     | Default type; multiple tasks can read without races               |
+| `Ref[T]`    | Mutable reference       | ⚠️ Synchronization required | Marked as concurrently modifiable; the compiler checks lock usage |
+| `Atomic[T]` | Atomic type             | ✅ Safe                     | Low-level atomic operations with lock-free concurrency            |
+| `Mutex[T]`  | Mutex wrapper           | ✅ Safe                     | Automatically locks and unlocks, with compile-time guarantees     |
+| `RwLock[T]` | Read-write lock wrapper | ✅ Safe                     | Optimized for read-heavy, write-light scenarios                   |
 
-**Type safety guarantees:**
+**Type-safety guarantees:**
 
 ```yaoxiang
-# Default immutable - naturally race-free
+# Immutable by default—naturally race-free
 data: List[Int] = [1, 2, 3, 4, 5]
-spawn for x in data { process(x) }  # ✅ Safe, read-only no races
+spawn for x in data { process(x) }  # ✅ Safe: read-only with no races
 
-# Mutable reference - needs synchronization
+# Mutable reference—synchronization required
 counter: Ref[Int] = Ref.new(0)
 
-# Wrong example: Accessing Ref without lock (compile error)
+# Incorrect example: accessing a Ref without a lock (compile error)
 spawn for i in 1..10 {
-    # ❌ Compile error: Ref must be accessed through synchronization primitives
+    # ❌ Compile error: Ref must be accessed through a synchronization primitive
     counter.value = counter.value + i
 }
 
-# Correct example: Using with syntax sugar for auto-locking
+# Correct example: use with syntactic sugar to acquire the lock automatically
 spawn for i in 1..10 {
-    # ✅ with block auto-acquires and releases lock
+    # ✅ The with block automatically acquires and releases the lock
     with counter.lock() {
         counter.value = counter.value + i
     }
 }
 
-# Atomic type - lock-free concurrency
+# Atomic type—lock-free concurrency
 atomic_counter: Atomic[Int] = Atomic.new(0)
 spawn for i in 1..10 {
-    # ✅ Atomic operations, lock-free safe
+    # ✅ Atomic operation, safe without locks
     atomic_counter.fetch_add(i)
 }
 ```
 
-**Mutex[T] Type - Compile-time lock guarantee:**
+**`Mutex[T]` type—compile-time lock guarantees:**
 
 ```yaoxiang
-# Create mutex-wrapped data
+# Create data wrapped in a mutex
 shared_state: Mutex[Map[String, Int]] = Mutex.new(Map.empty())
 
-# Use with syntax sugar (similar to Go's defer)
+# Use with syntactic sugar (similar to Go's defer)
 main: () -> Void = () => {
     spawn for i in 1..100 {
-        # with auto-acquires lock, auto-releases after block ends
+        # with automatically acquires the lock and releases it when the block ends
         with shared_state.lock() {
-            # Critical section: protected by Mutex
+            # Critical section: protected by the Mutex
             current = shared_state.get("count").or(0)
             shared_state.set("count", current + 1)
         }
@@ -698,23 +702,23 @@ main: () -> Void = () => {
 **Type inference and lock checking:**
 
 ```rust
-// Compiler checks at compile time
+// The compiler checks at compile time
 fn compile_check_locks(func: &Function) {
     for node in func.nodes {
         match node {
             NodeKind::ReadRef(ref_var) => {
-                // Check if inside lock protection
+                // Check whether it is within the lock's protected scope
                 if !is_inside_lock_guard(ref_var) {
-                    compile_error!("Ref access must be within lock() protection");
+                    compile_error!("Ref 访问必须在 lock() 保护范围内");
                 }
             }
             NodeKind::WriteRef(ref_var, _) => {
-                // Double check: lock + unique writer
+                // Double-check: lock + sole writer
                 if !is_inside_lock_guard(ref_var) {
-                    compile_error!("Ref modification must be within lock() protection");
+                    compile_error!("Ref 修改必须在 lock() 保护范围内");
                 }
                 if has_multiple_writers(func, ref_var) {
-                    compile_error!("Mutex[T] can only have one writer, use RwLock[T]");
+                    compile_error!("Mutex[T] 只能有一个写入者，需用 RwLock[T]");
                 }
             }
             _ => {}
@@ -725,24 +729,24 @@ fn compile_check_locks(func: &Function) {
 
 **Design advantages:**
 
-| Advantage                 | Description                                                  |
-| ------------------------- | ------------------------------------------------------------ |
-| **Compile-time checks**   | Lock omissions caught at compile time, not runtime deadlocks |
-| **Zero runtime overhead** | Mutex wrapper has no overhead when there are no conflicts    |
-| **Concise syntax**        | `with lock() { ... }` syntax sugar, auto-manages lifecycle   |
-| **Type safety**           | Misusing Ref instead of Atomic causes type-level errors      |
+| Advantage                 | Description                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------ |
+| **Compile-Time Checking** | Missing locks are caught at compile time rather than causing runtime deadlocks |
+| **Zero Runtime Overhead** | `Mutex` wrappers incur no overhead when there are no conflicts                 |
+| **Concise Syntax**        | The `with lock() { ... }` syntactic sugar automatically manages the lifecycle  |
+| **Type Safety**           | Misusing `Ref` instead of `Atomic` produces a type-level error                 |
 
 ---
 
-## 5. Advantages Summary
+## 5. Summary of Advantages
 
-| Advantage                        | Description                                                                                                                                                                      |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Zero Contagion**               | Async code is syntactically and type-signature identical to sync code, completely eliminating "async/await" contagion                                                            |
-| **High-Performance Parallelism** | Lazy spawn graph combined with explicit `spawn` markers allows runtime to auto-discover parallelism while giving programmers explicit tools for extreme performance optimization |
-| **Simple Mental Model**          | Developers only need to focus on data flow and business logic, no need to understand complex concurrency primitives and callbacks                                                |
-| **Easy Refactoring**             | Switching between sequential and concurrent logic has extremely low cost, just add or remove `spawn {}` wrappers                                                                 |
-| **Intuitive Terminology**        | "spawn function", "spawn block", "spawn value" make technical discussions extremely intuitive                                                                                    |
+| Advantage                        | Description                                                                                                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Zero Contagion**               | Async code and synchronous code have no differences in syntax or type signatures, completely eliminating "async/await" contagion                                                                     |
+| **High-Performance Parallelism** | Combining the lazy spawn graph with explicit `spawn` markers allows the runtime to discover parallelism automatically while giving programmers an explicit tool for extreme performance optimization |
+| **Simple Mental Model**          | Developers only need to focus on data flow and business logic, without understanding complex concurrency primitives and callbacks                                                                    |
+| **Easy Refactoring**             | Switching between sequential and concurrent logic is extremely inexpensive, requiring only adding or removing a `spawn {}` wrapper                                                                   |
+| **Intuitive Terminology**        | "spawn function," "spawn block," and "spawn value" make technical discussions extremely intuitive                                                                                                    |
 
 ---
 
@@ -750,45 +754,46 @@ fn compile_check_locks(func: &Function) {
 
 ### 6.1 Compiler
 
-- [ ] Implement data flow analysis, construct spawn graph
-- [ ] Implement `spawn` return type marker parsing and type inference
-- [ ] Desugar `spawn {}` and `spawn for` into runtime parallel primitives
+- [ ] Implement data-flow analysis and construct the spawn graph
+- [ ] Implement parsing and type inference for `spawn` return-type markers
+- [ ] Desugar `spawn {}` and `spawn for` into runtime concurrency primitives
 - [ ] Support annotations (`@eager`, `@blocking`)
-- [ ] Implement Void return type auto-eager evaluation logic
+- [ ] Implement automatic eager evaluation for `Void` return types
 - [ ] Implement resource conflict detection
-- [ ] Implement Send/Sync type constraint checks
+- [ ] Implement `Send`/`Sync` type constraint checks
 
 ### 6.2 Runtime
 
-- [ ] Implement work-stealing spawn scheduler
-- [ ] Implement computation graph dependency-aware task scheduling
-- [ ] Implement `Async[T]` type auto-unwrapping mechanism
-- [ ] Implement Void function auto-eager execution
-- [ ] Implement error graph generation and propagation
-- [ ] Implement resource access serialization
+- [ ] Implement a spawn scheduler that supports work stealing
+- [ ] Implement task scheduling that is aware of computation-graph dependencies
+- [ ] Implement automatic unwrapping for the `Async[T]` type
+- [ ] Implement automatic eager execution of `Void` functions
+- [ ] Implement error-graph generation and propagation
+- [ ] Implement resource-access serialization
 
-### 6.3 Debugging Tools ⚠️ Required
+### 6.3 Debugging Tools ⚠️ REQUIRED
 
-**Computation graph visualization debugger** is key to understanding complex program behavior:
+A **computation-graph visual debugger** is essential for understanding the behavior of complex
+programs:
 
-| Feature                             | Description                                                      |
-| ----------------------------------- | ---------------------------------------------------------------- |
-| **Node state visualization**        | Observe Pending/Running/Completed state of each computation node |
-| **Dependency relationship display** | Show data dependency edges between nodes                         |
-| **Task flow tracking**              | Observe task flow between threads                                |
-| **Performance bottleneck location** | Identify long chains and hot nodes                               |
-| **Error graph visualization**       | Show error propagation paths in concurrent environment           |
+| Feature                                   | Description                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| **Node State Visualization**              | Observe the Pending/Running/Completed state of every computation node |
+| **Dependency Display**                    | Show data-dependency edges between nodes                              |
+| **Task Flow Tracing**                     | Observe how tasks move between threads                                |
+| **Performance Bottleneck Identification** | Identify long chains and hotspot nodes                                |
+| **Error Graph Visualization**             | Display error-propagation paths in concurrent environments            |
 
 ---
 
 ## 7. Code Examples
 
-### 7.1 Basic spawn Function
+### 7.1 Basic Spawn Function
 
 ```yaoxiang
 use std.net
 
-# spawn function definition: Return type marked as spawn
+# Spawn function definition: return type is marked as spawn
 fetch_user: (Int) -> User spawn = (id) => {
     response = net.HTTP.get("/users/" + id.to_string())
     response.json()
@@ -800,40 +805,40 @@ fetch_posts: (Int) -> List[Post] spawn = (user_id) => {
 }
 
 main: () -> Void = () => {
-    # Auto-parallel execution (no dependencies)
+    # Automatically executed in parallel (no dependencies)
     user = fetch_user(123)      # Async[User]
     posts = fetch_posts(123)    # Async[List[Post]]
 
-    # Auto-wait and unpack here
+    # Automatically awaited and unwrapped here
     print(user.name)            # As natural as synchronous code
     print(posts.length)
 }
 ```
 
-### 7.2 spawn Block
+### 7.2 Spawn Block
 
 ```yaoxiang
 fetch: (String) -> JSON spawn = (url) => { ... }
 parse: (JSON) -> Model spawn = (json) => { ... }
 
 parallel_fetch: () -> (Model, Model) = () => {
-    # spawn block: Explicit concurrency scope
+    # Spawn block: explicit concurrency domain
     (model_a, model_b) = spawn {
         parse(fetch("https://api1.com/data")),
         parse(fetch("https://api2.com/data"))
     }
-    # model a and b are ready here
+    # Models a and b are both ready here
     (model_a, model_b)
 }
 ```
 
-### 7.3 spawn Loop
+### 7.3 Spawn Loop
 
 ```yaoxiang
 process_item: (Item) -> Result[Processed, Error] spawn = (item) => { ... }
 
 batch_process: (List[Item]) -> List[Result[Processed, Error]] = (items) => {
-    # spawn loop: Data parallelism
+    # Spawn loop: data parallelism
     results = [spawn for item in items {
         process_item(item)
     }]
@@ -844,8 +849,8 @@ batch_process: (List[Item]) -> List[Result[Processed, Error]] = (items) => {
 
 ---
 
-> _"万物并作，吾以观复。"_ —— Yijing, Hexagram 24 (Fu)
+> _"All things arise together; I observe their return."_ — _Book of Changes · Fu Hexagram_
 >
-> The Spawn Model combines the declarative elegance of lazy evaluation with the demands of
-> high-performance concurrency, aiming to provide a new paradigm for systems programming that is
+> The spawn model combines the declarative elegance of lazy evaluation with the demands of
+> high-performance concurrency, aiming to provide systems programming with a new paradigm that is
 > both safe and highly expressive.
