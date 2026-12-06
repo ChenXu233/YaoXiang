@@ -1868,7 +1868,7 @@ impl<'ctx> Emitter<'ctx> {
         value: Value<'ctx>,
     ) -> Result<Option<PointerValue<'ctx>>> {
         let field = match value.ty {
-            // 容器句柄本身就是对象头载荷指针（元素区首地址），不在结构体里。
+            // 容器句柄本身就是对象头载荷指针（状态块首地址），不在结构体里。
             ScalarType::Vec(_) => {
                 let handle = value
                     .repr
@@ -2599,8 +2599,8 @@ pub(super) fn llvm_type(
         ScalarType::Bool => Some(context.bool_type().into()),
         ScalarType::Float => Some(context.f64_type().into()),
         ScalarType::String => Some(string_type(context).into()),
-        // 容器值是元素区的指针句柄（S4.1）：LLVM 形态与 ABI 都是一根 `ptr`，
-        // 元素布局只在分配/索引点按元素类型逐次取用。
+        // 容器值是状态块（data/len/cap/elem_size）的指针句柄（S4.1）：LLVM 形态
+        // 与 ABI 都是一根 `ptr`，元素布局只在分配/索引点按元素类型逐次取用。
         ScalarType::Vec(_) => Some(context.ptr_type(AddressSpace::default()).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
     }

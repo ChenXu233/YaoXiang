@@ -185,7 +185,7 @@ test_native_vec_local_literal_without_type_fact_is_rejected_with_location	src/ba
 test_native_moved_container_slot_gets_implicit_exit_release	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_frame_prefix_container_slot_has_no_implicit_release	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_vec_local_release_fact_is_recorded	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_native_std_library_call_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_std_library_call_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_only_void_scalar_has_no_llvm_form	src/backends/llvm/tests/codegen.rs	matchesx1 assertx3 is_somex1 is_nonex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
