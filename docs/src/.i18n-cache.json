@@ -17,7 +17,7 @@
   "src/explanation/manifesto.md:en": "a603bfac7c5903bf0914c4294d149d87",
   "src/dev/branch-maintenance-guide.md:en": "a700b240bcead92cf37449c33d27b3b3",
   "src/dev/contributing.md:en": "229ac79c4a4d72f31790062dcd019ae9",
-  "src/dev/index.md:en": "1b46be8b28e2e268a7983389d8111f01",
+  "src/dev/index.md:en": "455d3bd6bb0aade73fa52d06c5c2b0cc",
   "src/dev/test-specification.md:en": "e1743664a2338673265abde1e3c594f3",
   "src/guide/index.md:en": "9b77802bbd374c33a42357a5af86ab9b",
   "src/guide/packaging.md:en": "b6c597be4a8ef1fb819a12168500da75",
@@ -210,5 +210,6 @@
   "src/reference/stdlib/string.md:en": "4c8f55908635dabf0a4da44c24d0b5e8",
   "src/reference/stdlib/result.md:en": "aaf4bcf6447c19ff3f2706277751ede9",
   "src/reference/stdlib/time.md:en": "6e5aee191b5c3c24ac2f6cc9705ec9d5",
-  "src/dev/commit-convention.md:en": "79879a5f1fafa716b07314c519969a61"
+  "src/dev/commit-convention.md:en": "79879a5f1fafa716b07314c519969a61",
+  "src/dev/perf/index.md:en": "b35968c4495101176837419ecaa1dcf5"
 }
