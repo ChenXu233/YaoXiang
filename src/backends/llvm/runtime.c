@@ -196,15 +196,18 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
 // `__yx_rt_retain` / `__yx_rt_release` 对 null 空转：非捕获闭包的 envptr
 // 是 null，创建点与释放点不必分叉。release 把计数减到 0 时回收对象。
 //
-// **析构槽（S3.4）**：闭包环境的字符串字段是环境对象持有的引用，环境回收时
-// 必须逐个 release。析构函数由发射层按 env 布局生成、经 `__yx_rt_env_alloc`
-// 的第二参数登记进本槽；非环境对象恒为 NULL。release 只在 ENV 计数**归零**
-// 时、在毒化与 free **之前**调用它——析构要读载荷里的字段，毒化会把字段刷成
-// 0xDD。无字符串字段的环境登记 NULL，析构入口对 NULL 空转。
+// **析构槽（S3.4 / S4.1）**：闭包环境的字符串字段是环境对象持有的引用，容器
+// 的元素区同理是容器对象持有的引用，回收时必须逐个 release。析构函数由发射层
+// 按 env 布局生成（经 `__yx_rt_env_alloc` 的第二参数登记）、或由运行时按
+// `Vec(String)` 的元素布局提供（经 `__yx_rt_vec_alloc` 的第三参数登记）；
+// owned 字符串与字面量恒为 NULL。release 只在 ENV / VEC 计数**归零**时、在
+// 毒化与 free **之前**调用它——析构要读载荷里的字段，毒化会把字段刷成 0xDD。
+// 无可释放字段的对象登记 NULL，析构入口对 NULL 空转。
 //
-// **登记边界**：本运行时分配两种托管对象——闭包环境与 owned 字符串——两者
-// 共用同一套头。字符串字面量也带同一套头（放在只读段里，计数为哨兵，永不
-// 释放），因此 `{ ptr, len }` 的读路径对「字面量 / owned」完全一致。
+// **登记边界**：本运行时分配三种托管对象——闭包环境、owned 字符串与容器
+// （Vec）——它们共用同一套头。字符串字面量也带同一套头（放在只读段里，计数
+// 为哨兵，永不释放），因此 `{ ptr, len }` 的读路径对「字面量 / owned」完全
+// 一致。
 //
 // **测试专用诊断**（`YX_RC_TRACE=1`）：分配/释放计数、释放后毒化载荷、
 // 重复释放与已释放对象上的 retain 检测；进程退出时往 stderr 打一行计数。
@@ -223,6 +226,7 @@ typedef struct {
 #define YX_OBJECT_KIND_ENV 1u
 #define YX_OBJECT_KIND_STRING 2u
 #define YX_OBJECT_KIND_LITERAL 3u
+#define YX_OBJECT_KIND_VEC 4u
 // 字面量对象在只读段里：计数写成哨兵，retain/release 必须在**任何写之前**
 // 短路返回——往 .rodata 写字节是进程崩溃，不是可恢复错误。
 #define YX_RC_IMMORTAL UINT64_MAX
@@ -343,10 +347,13 @@ void __yx_rt_release(void *object) {
     if (header->refcount != 0) {
         return;
     }
-    // 析构先于毒化与 free（S3.4）：环境析构读载荷里的字符串字段，毒化会把
-    // 字段刷成 0xDD；析构期间环境自身仍然有效。无字符串字段的环境登记 NULL，
-    // 这里空转——「没有字段要 release」与「没有析构」是同一种形态。
-    if (header->kind == YX_OBJECT_KIND_ENV && header->destroy != NULL) {
+    // 析构先于毒化与 free（S3.4 / S4.1）：环境析构读载荷里的字符串字段、容器
+    // 析构逐元素 release，毒化会把载荷刷成 0xDD；析构期间对象自身仍然有效。
+    // 无字段可释放的布局（无字符串字段的环境、标量元素容器、owned 字符串与
+    // 字面量）登记 NULL，这里空转——「没有字段要 release」与「没有析构」是
+    // 同一种形态。
+    if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC) &&
+        header->destroy != NULL) {
         header->destroy(object);
     }
     if (yx_rc_trace()) {
@@ -486,3 +493,106 @@ void *__yx_rt_str_concat(
     }
     return bytes;
 }
+
+// ── Vec 容器（S4.1）──────────────────────────────────────────────
+//
+// 容器与闭包环境、owned 字符串共用同一套 32 字节头：载荷是**元素区**，
+// Vec(T) 的值是元素区首地址（指针句柄），长度不进值形状——句柄是共享的堆
+// 对象，拷贝只是复制指针（R2 retain），原地写对别名可见。
+//
+// 头里的 size 是元素区的**字节数**（不是元素数）：元素数由
+// __yx_rt_vec_len(elements, elem_size) 按 size / elem_size 求得，因此运行时
+// 不需要在头里另存一份长度（禁令一：同一事实只有一份）。
+//
+// **零初始化**：元素区按字节清零（calloc），Vec(String) 的每个元素因此是
+// { NULL, 0 }——越界检查之外的路径不会读到未初始化内存；元素区的所有权记账
+// 交给编译期：写入点先 release 旧值再 retain 新值，容器计数归零时由**容器
+// 析构**逐元素 release（__yx_rt_vec_string_destroy，登记在本头的析构槽里）。
+//
+// **越界**：索引入口只做一次有符号检查（负索引与 >= len 同归 E6003，与 VM
+// 的 index_arg_at 同口径），失败写 error[E6003] + 源码位置并 exit 1；诊断只
+// 比较 E 码、文件与行（见设计文档「错误 ABI」）。
+
+// Vec(String) 的元素布局：{ ptr, len }，与 LLVM 侧的 { i8*, i64 } 逐位一致
+// （16 字节、8 字节对齐）。析构按这个布局逐元素 release。
+typedef struct {
+    const uint8_t *ptr;
+    uint64_t len;
+} YxString;
+
+_Static_assert(sizeof(YxString) == 16, "Vec(String) elements must stay 16 bytes");
+
+void *__yx_rt_vec_alloc(uint64_t elem_size, uint64_t len, YxEnvDestroy destroy) {
+    yx_rc_trace();
+    if (elem_size == 0) {
+        fputs("error: vector element size must be non-zero\n", stderr);
+        exit(1);
+    }
+    if (len > UINT64_MAX / elem_size) {
+        fputs("error: vector element area length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t bytes = elem_size * len;
+    if (bytes > SIZE_MAX - sizeof(YxObjectHeader)) {
+        fputs("error: vector element area is too large to allocate\n", stderr);
+        exit(1);
+    }
+    // 空容器的元素区仍占 1 字节：载荷指针必须可 free，且不能与 NULL 混淆
+    // （NULL 是「没有对象」的哨兵，__yx_rt_retain/release 对它空转）。
+    const uint64_t payload = bytes == 0 ? 1 : bytes;
+    YxObjectHeader *header = calloc(1, sizeof(YxObjectHeader) + (size_t)payload);
+    if (header == NULL) {
+        fputs("error: out of memory while allocating a vector\n", stderr);
+        exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_VEC;
+    header->size = bytes;
+    header->destroy = destroy;
+    void *elements = (void *)(header + 1);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(elements);
+    }
+    return elements;
+}
+
+// 元素数 = 元素区字节数 / 元素大小。null 句柄返回 0（与 retain/release 的
+// null 空转同口径），elem_size 为 0 时也返回 0 而不是除零。
+uint64_t __yx_rt_vec_len(const void *elements, uint64_t elem_size) {
+    if (elements == NULL || elem_size == 0) {
+        return 0;
+    }
+    return yx_rc_header((void *)elements)->size / elem_size;
+}
+
+// 有符号越界检查：负索引与 >= len 同归 E6003（与 VM 的 index_arg_at 同口径）；
+// 在范围内正常返回，越界写 error[E6003] + 源码位置并 exit 1。
+void __yx_rt_vec_index_check(int64_t index, uint64_t len, YX_LOCATION_ARGS) {
+    if (index >= 0 && (uint64_t)index < len) {
+        return;
+    }
+    char message[128];
+    const int written = snprintf(
+        message,
+        sizeof message,
+        "index out of bounds: valid range is 0..%" PRIu64 ", found %" PRId64,
+        len,
+        index
+    );
+    yx_fail(6003, message, written > 0 ? (uint64_t)written : 0, YX_LOCATION);
+}
+
+// Vec(String) 的容器析构：计数归零时逐元素 release 一次。元素区在毒化之前
+// 仍然有效（见 __yx_rt_release）；字符串字面量元素因 immortal 哨兵空转。
+void __yx_rt_vec_string_destroy(void *elements) {
+    if (elements == NULL) {
+        return;
+    }
+    YxString *items = (YxString *)elements;
+    const uint64_t count = yx_rc_header(elements)->size / sizeof(YxString);
+    for (uint64_t index = 0; index < count; index++) {
+        __yx_rt_release((void *)items[index].ptr);
+    }
+}
+

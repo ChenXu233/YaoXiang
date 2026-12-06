@@ -25,7 +25,7 @@ use crate::util::span::Span;
 
 use super::analysis::{
     owned_value_rule, owns_heap_object, FunctionAnalysis, ModuleAnalysis, OwnedSignature,
-    OwnedValueRule, ScalarType,
+    OwnedValueRule, ScalarType, VecElement,
 };
 
 #[derive(Clone, Copy)]
@@ -91,6 +91,17 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
     /// 失败即退出，永远不返回操作数指针）。
     str_concat: FunctionValue<'ctx>,
+    /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 零初始化
+    /// 元素区，返回元素区首地址；失败即退出）。
+    vec_alloc: FunctionValue<'ctx>,
+    /// `i64(ptr elements, i64 elem_size)`：容器元素数（null 句柄返回 0）。
+    vec_len: FunctionValue<'ctx>,
+    /// `void(i64 index, i64 len, location)`：有符号越界检查，越界报 E6003 + 位置
+    /// 并 exit 1（在范围内正常返回）。
+    vec_index_check: FunctionValue<'ctx>,
+    /// `void(ptr elements)`：`Vec(String)` 的容器析构（逐元素 release）；
+    /// 作为函数指针登记进容器对象头。
+    vec_string_destroy: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -341,6 +352,10 @@ impl<'ctx> Emitter<'ctx> {
                     Some(BasicTypeEnum::FloatType(float_type)) => {
                         llvm(self.builder.build_phi(float_type, &name))?
                     }
+                    // 容器句柄（S4.1）：LLVM phi 类型是 `ptr`。
+                    Some(BasicTypeEnum::PointerType(pointer_type)) => {
+                        llvm(self.builder.build_phi(pointer_type, &name))?
+                    }
                     Some(_) => bail!("Phi ValueId({}) has no supported LLVM type", id.0),
                     // Void 汇合值没有 LLVM 形态：读取方一律得到 Void，不建节点。
                     None => {
@@ -395,6 +410,14 @@ impl<'ctx> Emitter<'ctx> {
                 )?),
                 None => None,
             };
+            // S4.1：隐式出口释放的容器槽在入口块零初始化——被移出的槽在
+            // 某些路径上可能从未写入，release(null) 必须空转而不是读到未初始化
+            // 的栈内容。其余槽保持原样（写后读由 must-def 判据保证）。
+            if analysis.implicit_local_releases.contains(&slot) {
+                if let (Some(pointer), Some(llvm_ty)) = (pointer, llvm_type(self.context, ty)) {
+                    llvm(self.builder.build_store(pointer, llvm_ty.const_zero()))?;
+                }
+            }
             locals.insert(slot, Slot { ty, pointer });
         }
 
@@ -550,6 +573,7 @@ impl<'ctx> Emitter<'ctx> {
                             .build_unconditional_branch(llvm_blocks[ordinal + 1]),
                     )?;
                 } else if signature.return_type == ScalarType::Void {
+                    self.release_implicit_container_slots(&locals, analysis)?;
                     llvm(self.builder.build_return(None))?;
                 } else {
                     bail!("scalar function without return reached LLVM emission")
@@ -1078,6 +1102,9 @@ impl<'ctx> Emitter<'ctx> {
             }
             Instruction::Ret { value, .. } => {
                 if signature.return_type == ScalarType::Void {
+                    // S4.1：被移出的容器局部槽在作用域出口补一次 release（每条
+                    // Ret 路径各一次；集合只含非帧前段、无 Drop(Local) 事实的 Vec 槽）。
+                    self.release_implicit_container_slots(locals, analysis)?;
                     llvm(self.builder.build_return(None))?;
                 } else {
                     let returned = self.read(
@@ -1094,6 +1121,9 @@ impl<'ctx> Emitter<'ctx> {
                     {
                         self.retain_owned_value(returned)?;
                     }
+                    // 返回值先取（借用返回已 retain），再释放被移出的容器槽——
+                    // 返回的引用不依赖槽位那份引用存活。
+                    self.release_implicit_container_slots(locals, analysis)?;
                     llvm(
                         self.builder
                             .build_return(returned.repr.as_ref().map(|v| v as &dyn BasicValue<'_>)),
@@ -1190,6 +1220,138 @@ impl<'ctx> Emitter<'ctx> {
                     analysis,
                 )?;
             }
+            Instruction::AllocArray { dst, size, .. } => {
+                // S4.1：容器只由**列表字面量**构造（长度是常量），分配走运行时
+                // `__yx_rt_vec_alloc`：32 字节头 + 零初始化元素区，返回元素区首地址。
+                // 元素区字节数按目标数据布局的 store size 求，不手算 ABI。
+                let length = match size {
+                    Operand::Const(ConstValue::Int(value))
+                        if *value >= 0 && *value <= i64::MAX as i128 =>
+                    {
+                        *value as u64
+                    }
+                    other => bail!(
+                        "AllocArray length operand {other:?} reached LLVM emission; analysis only accepts constant list-literal lengths"
+                    ),
+                };
+                let ty = self.destination_scalar_type(Some(dst), analysis)?;
+                let ScalarType::Vec(element) = ty else {
+                    bail!("AllocArray destination type {ty:?} is not a Vec container")
+                };
+                let elem_size = self.vec_element_size(element)?;
+                let destroy = self.vec_element_destroy(element);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.vec_alloc,
+                    &[
+                        self.context.i64_type().const_int(elem_size, false).into(),
+                        self.context.i64_type().const_int(length, false).into(),
+                        destroy.into(),
+                    ],
+                    "vec.alloc",
+                ))?;
+                let pointer = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("vector allocation returned no pointer"))?
+                    .into_pointer_value();
+                // R1 创建即持有：分配返回 refcount = 1 的句柄，写入 dst 是收养。
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty,
+                        repr: Some(pointer.into()),
+                    },
+                    analysis,
+                )?;
+            }
+            Instruction::LoadIndex {
+                dst,
+                src,
+                index,
+                span,
+            } => {
+                // S4.1：有符号越界检查（负索引与 `>= len` 同归 E6003，带本条指令
+                // 的位置）→ 按元素布局取地址 → 读取。String 元素读取是新持有者
+                // （R2 retain），与 lower 为索引结果插入的 Drop(Value) 成对。
+                let container = self.read(&*locals, values, src, analysis)?;
+                let ScalarType::Vec(element) = container.ty else {
+                    bail!("LoadIndex container is {:?}, not a Vec", container.ty)
+                };
+                let handle = container
+                    .repr
+                    .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
+                    .into_pointer_value();
+                let index_value = self
+                    .read(&*locals, values, index, analysis)?
+                    .repr
+                    .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
+                    .into_int_value();
+                let len = self.vec_len(handle, element, "vec.len")?;
+                self.vec_index_check(index_value, len, *span)?;
+                let element_pointer = self.vec_element_pointer(handle, element, index_value)?;
+                // 值表没有类型证据的索引结果只按**借用**读取（IR 没有它的释放
+                // 事实）；出现在转移位置的结果在分析层已排除出借用集合，照常
+                // 取一份自己的引用（见 `FunctionAnalysis::borrowed_index_results`）。
+                let borrows = matches!(
+                    dst,
+                    Operand::Value(id) if analysis.borrowed_index_results.contains(&id.0)
+                );
+                let value = self.vec_element_load(element_pointer, element, !borrows)?;
+                self.write(&mut *locals, values, dst, value, analysis)?;
+            }
+            Instruction::StoreIndex {
+                dst,
+                index,
+                src,
+                span,
+            } => {
+                // S4.1：原地写共享元素区（别名可见）。String 元素先 retain 新值、
+                // 再覆盖、最后 release 旧值——旧值在覆盖前已读进寄存器，释放它
+                // 不会动到新值；标量元素没有所有权，直接写。
+                let container = self.read(&*locals, values, dst, analysis)?;
+                let ScalarType::Vec(element) = container.ty else {
+                    bail!("StoreIndex container is {:?}, not a Vec", container.ty)
+                };
+                let handle = container
+                    .repr
+                    .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
+                    .into_pointer_value();
+                let index_value = self
+                    .read(&*locals, values, index, analysis)?
+                    .repr
+                    .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
+                    .into_int_value();
+                let value = self.read(&*locals, values, src, analysis)?;
+                let len = self.vec_len(handle, element, "vec.len")?;
+                self.vec_index_check(index_value, len, *span)?;
+                let element_pointer = self.vec_element_pointer(handle, element, index_value)?;
+                self.vec_element_store(element_pointer, element, value)?;
+            }
+            Instruction::StringLength { dst, src, .. } => {
+                // `StringLength` 对容器是元素数口径（S4.1）：元素数由运行时按
+                // `size / elem_size` 求得，发射层不另算一份布局。
+                let container = self.read(locals, values, src, analysis)?;
+                let ScalarType::Vec(element) = container.ty else {
+                    bail!("StringLength container is {:?}, not a Vec", container.ty)
+                };
+                let handle = container
+                    .repr
+                    .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
+                    .into_pointer_value();
+                let len = self.vec_len(handle, element, "vec.len")?;
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty: ScalarType::Int,
+                        repr: Some(len.into()),
+                    },
+                    analysis,
+                )?;
+            }
             Instruction::Drop { src, .. } => {
                 // R4 释放即取走：`Drop(Value)` 消费该 SSA 值持有的那一个引用，
                 // 并把值从发射层值表取走——IR 保证此后不再读取（release.rs 的
@@ -1270,6 +1432,171 @@ impl<'ctx> Emitter<'ctx> {
         Ok((matches!(instruction, Instruction::Ret { .. }), split_exit))
     }
 
+    /// 容器（S4.1）元素布局：LLVM 元素类型按目标数据布局取 store size。
+    ///
+    /// 元素大小由同一份数据布局给出（模块在发射前已带 triple 与 data layout），
+    /// C 运行时与发射层不各算一套 ABI：`Bool` 在内存里 1 字节，`String` 是
+    /// `{ ptr, i64 }` 的 16 字节（与 `__yx_rt_vec_string_destroy` 的布局断言同源）。
+    fn vec_element_size(
+        &self,
+        element: VecElement,
+    ) -> Result<u64> {
+        let llvm_ty = llvm_type(self.context, element.scalar())
+            .ok_or_else(|| anyhow!("Vec element {element:?} has no LLVM form"))?;
+        Ok(self
+            .target_data
+            .get_store_size(&llvm_ty as &dyn AnyType<'_>))
+    }
+
+    /// `Vec(String)` 的容器析构函数指针；标量元素登记 null（运行时对 NULL 空转）。
+    fn vec_element_destroy(
+        &self,
+        element: VecElement,
+    ) -> PointerValue<'ctx> {
+        if element == VecElement::String {
+            self.runtime
+                .vec_string_destroy
+                .as_global_value()
+                .as_pointer_value()
+        } else {
+            self.context.ptr_type(AddressSpace::default()).const_null()
+        }
+    }
+
+    /// 容器元素数：`__yx_rt_vec_len(ptr, elem_size)`（null 句柄返回 0）。
+    fn vec_len(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        element: VecElement,
+        name: &str,
+    ) -> Result<inkwell::values::IntValue<'ctx>> {
+        let elem_size = self.vec_element_size(element)?;
+        let call = llvm(self.builder.build_call(
+            self.runtime.vec_len,
+            &[
+                handle.into(),
+                self.context.i64_type().const_int(elem_size, false).into(),
+            ],
+            name,
+        ))?;
+        Ok(call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("vector length returned no value"))?
+            .into_int_value())
+    }
+
+    /// 有符号越界检查入口：越界写 E6003 + 源码位置并 exit 1（范围内正常返回）。
+    fn vec_index_check(
+        &mut self,
+        index: inkwell::values::IntValue<'ctx>,
+        len: inkwell::values::IntValue<'ctx>,
+        span: Span,
+    ) -> Result<()> {
+        let mut args = vec![index.into(), len.into()];
+        args.extend(self.location_args(span)?);
+        llvm(
+            self.builder
+                .build_call(self.runtime.vec_index_check, &args, ""),
+        )?;
+        Ok(())
+    }
+
+    /// 容器第 `index` 个元素的地址：按元素类型做类型化 GEP（不手算偏移）。
+    fn vec_element_pointer(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        element: VecElement,
+        index: inkwell::values::IntValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>> {
+        let llvm_ty = llvm_type(self.context, element.scalar())
+            .ok_or_else(|| anyhow!("Vec element {element:?} has no LLVM form"))?;
+        // SAFETY: 索引在调用点已经过 __yx_rt_vec_index_check 的 0..len 检查，
+        // GEP 的元素类型与分配时的元素大小同源（同一份目标数据布局）。
+        llvm(unsafe {
+            self.builder
+                .build_gep(llvm_ty, handle, &[index], "vec.element")
+        })
+    }
+
+    /// 读取容器元素：String 元素读取是**新持有者**（R2 retain），标量按值。
+    ///
+    /// `own` 为 false 时按借用读取（不 retain）：值表对这条 `LoadIndex` 结果没有
+    /// 类型证据、IR 也没有它的释放事实，借用是唯一不需要凭空造释放点的语义。
+    fn vec_element_load(
+        &mut self,
+        pointer: PointerValue<'ctx>,
+        element: VecElement,
+        own: bool,
+    ) -> Result<Value<'ctx>> {
+        let llvm_ty = llvm_type(self.context, element.scalar())
+            .ok_or_else(|| anyhow!("Vec element {element:?} has no LLVM form"))?;
+        let loaded = llvm(self.builder.build_load(llvm_ty, pointer, "vec.load"))?;
+        let value = Value {
+            ty: element.scalar(),
+            repr: Some(loaded),
+        };
+        if own && element == VecElement::String {
+            self.retain_owned_value(value)?;
+        }
+        Ok(value)
+    }
+
+    /// 写入容器元素：String 元素先 retain 新值、再覆盖、最后 release 旧值；
+    /// 标量直接写。旧值在覆盖前已读进寄存器，释放它不会动到新值。
+    fn vec_element_store(
+        &mut self,
+        pointer: PointerValue<'ctx>,
+        element: VecElement,
+        value: Value<'ctx>,
+    ) -> Result<()> {
+        let repr = value
+            .repr
+            .ok_or_else(|| anyhow!("Vec element value has no LLVM representation"))?;
+        if element != VecElement::String {
+            llvm(self.builder.build_store(pointer, repr))?;
+            return Ok(());
+        }
+        let string_ty = string_type(self.context);
+        let previous = llvm(self.builder.build_load(string_ty, pointer, "vec.previous"))?;
+        self.retain_owned_value(value)?;
+        llvm(self.builder.build_store(pointer, repr))?;
+        self.release_owned_value(Value {
+            ty: ScalarType::String,
+            repr: Some(previous),
+        })?;
+        Ok(())
+    }
+
+    /// 被移出的容器局部槽在作用域出口补一次 release（S4.1）。
+    ///
+    /// 所有权层把容器值的绑定/传参/返回记成 **Move** 时，源槽不再进入释放计划
+    /// （本函数里没有它的 `Drop(Local)`）。AOT 的调用 ABI 是**借用**（callee 不
+    /// 拥有实参，见 R2/R3），所以这份引用仍由调用方在作用域出口释放。集合由
+    /// 分析层给出（`FunctionAnalysis::implicit_local_releases`）：非帧前段、
+    /// 类型是 `Vec`、且没有 `Drop(Local)` 事实的槽位。每条 `Ret` 路径各发一次，
+    /// 槽位在入口块零初始化，未写过的路径上 release(null) 空转。
+    ///
+    /// release.rs 头部明说：后端拷贝语义让每个持有者各持一份引用；释放点不够时
+    /// 由后端按 IR 事实自己收紧——这条就是那次收紧。
+    fn release_implicit_container_slots(
+        &mut self,
+        locals: &HashMap<usize, Slot<'ctx>>,
+        analysis: &FunctionAnalysis,
+    ) -> Result<()> {
+        for slot in &analysis.implicit_local_releases {
+            let Some(slot_state) = locals.get(slot).copied() else {
+                continue;
+            };
+            if !owns_heap_object(slot_state.ty) {
+                continue;
+            }
+            let value = self.load_slot(slot_state)?;
+            self.release_owned_value(value)?;
+            self.zero_local_slot(slot_state)?;
+        }
+        Ok(())
+    }
     /// 受检移位：位移量先截断成 `u32`（与 VM 的 `b as u32` 同口径），只有 `< 64`
     /// 才发射移位指令；越界进入带位置的运行时失败块（E6007），不静默 wrap。
     ///
@@ -1502,6 +1829,14 @@ impl<'ctx> Emitter<'ctx> {
         value: Value<'ctx>,
     ) -> Result<Option<PointerValue<'ctx>>> {
         let field = match value.ty {
+            // 容器句柄本身就是对象头载荷指针（元素区首地址），不在结构体里。
+            ScalarType::Vec(_) => {
+                let handle = value
+                    .repr
+                    .ok_or_else(|| anyhow!("Vec-typed value has no LLVM representation"))?
+                    .into_pointer_value();
+                return Ok(Some(handle));
+            }
             ScalarType::String => 0,
             ScalarType::Closure => 1,
             _ => return Ok(None),
@@ -2101,6 +2436,12 @@ impl<'ctx> Emitter<'ctx> {
             ScalarType::Bool => Some(self.context.bool_type().get_undef().into()),
             ScalarType::Float => Some(self.context.f64_type().get_undef().into()),
             ScalarType::String => Some(string_type(self.context).get_undef().into()),
+            ScalarType::Vec(_) => Some(
+                self.context
+                    .ptr_type(AddressSpace::default())
+                    .get_undef()
+                    .into(),
+            ),
             ScalarType::Closure => Some(closure_type(self.context).get_undef().into()),
         }
     }
@@ -2219,6 +2560,9 @@ pub(super) fn llvm_type(
         ScalarType::Bool => Some(context.bool_type().into()),
         ScalarType::Float => Some(context.f64_type().into()),
         ScalarType::String => Some(string_type(context).into()),
+        // 容器值是元素区的指针句柄（S4.1）：LLVM 形态与 ABI 都是一根 `ptr`，
+        // 元素布局只在分配/索引点按元素类型逐次取用。
+        ScalarType::Vec(_) => Some(context.ptr_type(AddressSpace::default()).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
     }
 }
@@ -2393,6 +2737,40 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&string_compare, false),
         None,
     );
+    // 容器（S4.1）：`ptr(elem_size, len, destroy)` 的带头分配入口（失败即退出）。
+    let vec_alloc = module.add_function(
+        "__yx_rt_vec_alloc",
+        ptr_ty.fn_type(&[i64_ty.into(), i64_ty.into(), ptr_ty.into()], false),
+        None,
+    );
+    // 元素数：`size / elem_size` 的单点实现（null 句柄返回 0）。
+    let vec_len = module.add_function(
+        "__yx_rt_vec_len",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    // 有符号越界检查：负索引与 `>= len` 同归 E6003，带源码位置。
+    let vec_index_check = module.add_function(
+        "__yx_rt_vec_index_check",
+        context.void_type().fn_type(
+            &[
+                i64_ty.into(),
+                i64_ty.into(),
+                location[0],
+                location[1],
+                location[2],
+                location[3],
+            ],
+            false,
+        ),
+        None,
+    );
+    // `Vec(String)` 的容器析构：作为函数指针登记进对象头（标量元素登记 null）。
+    let vec_string_destroy = module.add_function(
+        "__yx_rt_vec_string_destroy",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
     // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。
     let str_concat = module.add_function(
         "__yx_rt_str_concat",
@@ -2419,6 +2797,10 @@ fn declare_runtime<'ctx>(
         retain,
         release,
         str_concat,
+        vec_alloc,
+        vec_len,
+        vec_index_check,
+        vec_string_destroy,
     }
 }
 

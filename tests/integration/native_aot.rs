@@ -217,9 +217,10 @@ mod enabled {
         traces
     }
 
-    /// 断言 owned 字符串在**直值路径**上恰好回收一次：alloc > 0、alloc == free、
-    /// live == 0（与 S3.1 的闭包环境判据同一口径，但不依赖闭包）。
-    fn assert_native_owned_rc_balanced(
+    /// 断言带对象头的值（owned 字符串 / 容器 / 闭包环境）在**直值路径**上恰好
+    /// 回收一次：alloc > 0、alloc == free、live == 0（与 S3.1 的闭包环境判据
+    /// 同一口径，但不依赖闭包）。
+    fn assert_native_rc_balanced(
         source: &str,
         stem: &str,
     ) {
@@ -228,15 +229,15 @@ mod enabled {
             let optimize = ["O0", "O2"][index];
             assert!(
                 alloc > 0,
-                "fixture {stem} must allocate an owned string ({optimize})"
+                "fixture {stem} must allocate a heap object ({optimize})"
             );
             assert_eq!(
                 free, alloc,
-                "owned strings on the value path are released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
+                "heap objects on the value path are released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
             );
             assert_eq!(
                 live, 0,
-                "no owned string may stay live after the program ends ({optimize})"
+                "no heap object may stay live after the program ends ({optimize})"
             );
         }
     }
@@ -2107,13 +2108,16 @@ mod enabled {
 
     #[test]
     fn test_native_unsupported_value_type_is_rejected() {
-        // Arrange：容器类型仍在支持集外（Float 自批次 4.5 起已是标量支持集成员，
-        // 不能再当「不支持类型」的样例）。
+        // Arrange：S4.1 只打开 Vec；Dict 等其它容器仍在支持集外（Float 自批次
+        // 4.5 起已是标量支持集成员，不能再当「不支持类型」的样例）。
         let module = simple_value_module(
             yaoxiang::frontend::core::sema::MonoType::Generic {
-                name: yaoxiang::frontend::core::types::identity::Nominal::flat("List")
-                    .expect("List is a valid bare type name"),
-                args: vec![yaoxiang::frontend::core::sema::MonoType::Int(64)],
+                name: yaoxiang::frontend::core::types::identity::Nominal::flat("Dict")
+                    .expect("Dict is a valid bare type name"),
+                args: vec![
+                    yaoxiang::frontend::core::sema::MonoType::Int(64),
+                    yaoxiang::frontend::core::sema::MonoType::Int(64),
+                ],
             },
             false,
         );
@@ -2123,7 +2127,7 @@ mod enabled {
 
         // Assert
         assert!(
-            detail.contains("ValueId(0)") && detail.contains("List"),
+            detail.contains("ValueId(0)") && detail.contains("Dict"),
             "unsupported value diagnostic must name id/type: {detail}"
         );
     }
@@ -2518,7 +2522,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "string_concat_echo");
+        assert_native_rc_balanced(source, "string_concat_echo");
 
         // Assert
         // 断言 VM/O0/O2 一致且 alloc == free：直值路径上每份引用恰好释放一次。
@@ -2537,7 +2541,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "string_concat_release");
+        assert_native_rc_balanced(source, "string_concat_release");
 
         // Assert
         // 断言 alloc > 0 且 alloc == free、live == 0（恰好回收一次）。
@@ -2737,7 +2741,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "closure_env_two_strings");
+        assert_native_rc_balanced(source, "closure_env_two_strings");
 
         // Assert
         // 断言 alloc == free、live == 0：两个环境字段各自 release 恰好一次。
@@ -2759,7 +2763,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "closure_env_mixed_fields");
+        assert_native_rc_balanced(source, "closure_env_mixed_fields");
 
         // Assert
         // 断言 alloc == free、live == 0：每次调用的 String 字段各释放一次，Int 字段不动。
@@ -2782,7 +2786,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "curry_env_string_field");
+        assert_native_rc_balanced(source, "curry_env_string_field");
 
         // Assert
         // 断言 alloc == free、live == 0：拼接对象与该环境字段随最后一个引用回收。
@@ -2802,7 +2806,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "string_concat_local_release");
+        assert_native_rc_balanced(source, "string_concat_local_release");
 
         // Assert
         // alloc == free == 1、live == 0，且 VM/O0/O2 的退出码与 stdout 一致。
@@ -2826,7 +2830,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "loop_local_release");
+        assert_native_rc_balanced(source, "loop_local_release");
 
         // Assert
         // alloc == free == 3、live == 0：每轮局部槽恰好回收一次。
@@ -2848,7 +2852,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "local_release_after_reads");
+        assert_native_rc_balanced(source, "local_release_after_reads");
 
         // Assert
         // alloc == free == 1、live == 0，且两次读都在释放点之前。
@@ -4072,7 +4076,7 @@ mod enabled {
         );
 
         // Act
-        assert_native_owned_rc_balanced(source, "curry_env_without_string_fields");
+        assert_native_rc_balanced(source, "curry_env_without_string_fields");
 
         // Assert
         // 断言 alloc == free、live == 0：Int 环境的标量字段不参与计数。
@@ -4990,19 +4994,390 @@ mod enabled {
         );
     }
 
+    // ===================== S4.1 容器（Vec）=========================
+
     #[test]
-    fn test_native_container_global_is_rejected() {
-        // Arrange：容器全局（List）不在支持集——构建期拒绝、不静默 Void。
-        // 注：拒绝落在容器构造指令上，该指令的 span 由 lower 留空（(0,0)），
-        // 因此这里只断言「点名不支持指令 + 不产生产物」。
-        let dir = TempDir::new().expect("list global tempdir");
-        let source = dir.path().join("list_global.yx");
-        let executable = dir.path().join("list_global");
+    fn test_native_vec_int_literal_index_and_length_matches_vm() {
+        // Arrange：Vec(Int) 列表字面量的常量长度分配、索引读、.length 与循环累加
+        // （索引结果参与受检算术；累加器用具名槽，与 VM 同结果）。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [10, 20, 30]\n",
+            "    assert.assert(xs[0] == 10, \"literal index\")\n",
+            "    assert.assert(xs[2] == 30, \"last element\")\n",
+            "    assert.assert(xs.length == 3, \"length\")\n",
+            "    mut total = 0\n",
+            "    mut i = 0\n",
+            "    while i < xs.length {\n",
+            "        total = total + xs[i]\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    assert.assert(total == 60, \"loop sum\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "vec_int_literal");
+
+        // Assert
+        // assert_native_matches_vm 已逐字节比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_vec_bool_float_literal_matches_vm() {
+        // Arrange：Bool 与 Float 元素各自的字面量、索引读与长度。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    flags = [true, false, true]\n",
+            "    values = [1.5, 2.5]\n",
+            "    assert.assert(flags[0] == true, \"bool first\")\n",
+            "    assert.assert(flags.length == 3, \"bool length\")\n",
+            "    assert.assert(values[1] == 2.5, \"float second\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "vec_bool_float_literal");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_vec_alias_copy_releases_with_last_reference() {
+        // Arrange：容器句柄是共享的堆对象——别名读共享元素区，形参原地写对
+        // 调用方的句柄可见；两个引用都释放之后容器恰好回收一次。
+        let source = concat!(
+            "use std.assert\n",
+            "set_first: (xs: Vec(Int)) -> Vec(Int) = (xs) => {\n",
+            "    xs[0] = 99\n",
+            "    xs\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    ys = xs\n",
+            "    assert.assert(ys[0] == 1, \"alias read\")\n",
+            "    zs = set_first(ys)\n",
+            "    assert.assert(zs[0] == 99, \"in-place write through the parameter\")\n",
+            "    assert.assert(zs.length == 3, \"length after write\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_alias_release");
+
+        // Assert
+        // alloc == free、live == 0：别名引用全部释放后容器恰好回收一次。
+    }
+
+    #[test]
+    fn test_native_vec_string_elements_are_released_exactly_once() {
+        // Arrange：Vec(String) 的元素是容器持有的一份引用——字面量填充 retain、
+        // 原地替换先 retain 新值再 release 旧值、容器回收时析构逐元素 release。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\" + \"b\", \"c\" + \"d\"]\n",
+            "    xs[0] = \"e\" + \"f\"\n",
+            "    assert.assert(xs[0] == \"ef\", \"replaced element\")\n",
+            "    assert.assert(xs[1] == \"cd\", \"second element\")\n",
+            "    assert.assert(xs.length == 2, \"length\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_string_ownership");
+
+        // Assert
+        // alloc == free（4 个对象：3 个 owned 字符串 + 1 个容器）、live == 0。
+    }
+
+    #[test]
+    fn test_native_vec_borrowed_element_read_is_not_leaked() {
+        // Arrange：表达式位置的索引结果在值表里没有类型证据、IR 也没有它的
+        // Drop(Value) 释放事实；AOT 按借用读取，不另造一个没有释放点的持有者。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\" + \"b\"]\n",
+            "    assert.assert(xs[0] == \"ab\", \"read-only element\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_string_borrow");
+
+        // Assert
+        // alloc == free（owned 字符串 + 容器各一次）、live == 0。
+    }
+
+    #[test]
+    fn test_native_vec_string_element_returned_is_owned_exactly_once() {
+        // Arrange：callee 把索引结果作返回值交出（R3 转移）——值在那里必须自带
+        // 一份引用，否则调用方收养的是容器持有的那一份。
+        let source = concat!(
+            "use std.assert\n",
+            "first: (xs: Vec(String)) -> String = (xs) => xs[0]\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\" + \"b\", \"c\" + \"d\"]\n",
+            "    s = first(xs)\n",
+            "    assert.assert(s == \"ab\", \"returned element\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_string_element_return");
+
+        // Assert
+        // alloc == free（两个元素 + 容器）、live == 0。
+    }
+
+    #[test]
+    fn test_native_vec_phi_single_use_transfer_releases_exactly_once() {
+        // Arrange：两个 if 臂各分配一个 Vec，单用 incoming 把引用直接交给 Phi
+        // （S4.1 把 Vec 纳入 S3.5 的转移规则），随最后一个引用回收。
+        let source = concat!(
+            "use std.assert\n",
+            "pick: (flag: Bool) -> Vec(Int) = (flag) => {\n",
+            "    if flag { [7, 8] } else { [9] }\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    xs = pick(true)\n",
+            "    assert.assert(xs[0] == 7, \"true arm\")\n",
+            "    ys = pick(false)\n",
+            "    assert.assert(ys[0] == 9, \"false arm\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_phi_transfer");
+
+        // Assert
+        // alloc == free（每次调用执行一个 if 臂的分配）、live == 0。
+    }
+
+    #[test]
+    fn test_native_vec_index_out_of_bounds_matches_vm_diagnostic() {
+        // Arrange：索引读越界——E 码、文件与行必须与 VM 一致。
+        let dir = TempDir::new().expect("vec oob tempdir");
+        let source = dir.path().join("vec_oob.yx");
+        let o0_path = dir.path().join("vec_oob_o0");
+        let o2_path = dir.path().join("vec_oob_o2");
         std::fs::write(
             &source,
-            "xs: List(Int) = [1, 2, 3]\nmain: () -> Void = { }\nmain()\n",
+            concat!(
+                "use std.assert\n",
+                "main: () -> Void = {\n",
+                "    xs = [1, 2, 3]\n",
+                "    i = 5\n",
+                "    assert.assert(xs[i] == 1, \"never\")\n",
+                "}\n",
+                "main()\n",
+            ),
         )
-        .expect("write list global fixture");
+        .expect("write vec oob fixture");
+
+        // Act
+        build_native_with_options(&source, &o0_path, false, false)
+            .unwrap_or_else(|e| panic!("build vec oob O0: {e:#}"));
+        build_native_with_options(&source, &o2_path, false, true)
+            .unwrap_or_else(|e| panic!("build vec oob O2: {e:#}"));
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run VM vec oob fixture");
+        let vm_line = diagnostic_line(&vm.stderr, &source);
+
+        // Assert
+        assert_eq!(vm.status.code(), Some(1), "VM out-of-bounds exit must be 1");
+        for (optimize, path) in [("O0", &o0_path), ("O2", &o2_path)] {
+            let native = run_native(path);
+            assert_eq!(
+                native.status.code(),
+                Some(1),
+                "native {optimize} out-of-bounds exit must be 1: {}",
+                String::from_utf8_lossy(&native.stderr)
+            );
+            assert_diagnostic(&native.stderr, "E6003", &source, 5);
+            assert_eq!(
+                diagnostic_line(&native.stderr, &source),
+                vm_line,
+                "native {optimize} E6003 line must match the VM line ({vm_line:?})"
+            );
+            let text = String::from_utf8_lossy(&native.stderr);
+            assert!(
+                text.contains("found 5") && text.contains("0..3"),
+                "E6003 must name the index and the length: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic() {
+        // Arrange：索引写越界（负索引同归 E6003）。VM 的元素写诊断不带源码位置
+        // （字节码侧 span 缺口，不在 AOT 层），因此这里比对 E 码与退出码，
+        // 原生侧仍带位置。
+        let dir = TempDir::new().expect("vec store oob tempdir");
+        let source = dir.path().join("vec_store_oob.yx");
+        let executable = dir.path().join("vec_store_oob");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "main: () -> Void = {\n",
+                "    xs = [1, 2, 3]\n",
+                "    i = -1\n",
+                "    xs[i] = 7\n",
+                "    assert.assert(true, \"never\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write vec store oob fixture");
+
+        // Act
+        build_native_with_options(&source, &executable, false, false)
+            .unwrap_or_else(|e| panic!("build vec store oob: {e:#}"));
+        let native = run_native(&executable);
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run VM vec store oob fixture");
+
+        // Assert
+        assert_eq!(
+            vm.status.code(),
+            Some(1),
+            "VM store out-of-bounds exit must be 1"
+        );
+        assert_eq!(
+            native.status.code(),
+            Some(1),
+            "native store out-of-bounds exit must be 1: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert_diagnostic(&native.stderr, "E6003", &source, 5);
+        let text = String::from_utf8_lossy(&native.stderr);
+        assert!(
+            text.contains("found -1") && text.contains("0..3"),
+            "E6003 must name the negative index and the length: {text:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&vm.stderr).contains("E6003"),
+            "VM store out-of-bounds must use E6003 too"
+        );
+    }
+
+    #[test]
+    fn test_native_vec_nested_container_is_rejected_with_location() {
+        // Arrange：嵌套 Vec 元素在分析层带位置拒绝。
+        let dir = TempDir::new().expect("nested vec tempdir");
+        let source = dir.path().join("nested_vec.yx");
+        let executable = dir.path().join("nested_vec");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "main: () -> Void = {\n",
+                "    xs = [[1, 2], [3, 4]]\n",
+                "    assert.assert(xs.length == 2, \"nested\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write nested vec fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("nested Vec elements must stay outside the support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("Vec element type must be Int, Bool, Float or String"),
+            "rejection must name the element boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:3:5", source.display())),
+            "rejection must carry the literal position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_vec_closure_env_is_rejected_with_location() {
+        // Arrange：闭包环境只收 Int/Bool/Float/String 字段；容器捕获带创建点
+        // 位置拒绝。curry 包装层的 MakeClosure 由 lower 合成、span 为 0:0——
+        // 诊断仍带位置前缀，且不产生产物。
+        let dir = TempDir::new().expect("vec env tempdir");
+        let source = dir.path().join("vec_env.yx");
+        let executable = dir.path().join("vec_env");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "prefix: (p: Vec(Int)) -> (Int) -> Vec(Int) = { p }\n",
+                "main: () -> Void = {\n",
+                "    f = prefix([1, 2])\n",
+                "    xs = f(0)\n",
+                "    assert.assert(xs[0] == 1, \"captured vec\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write vec env fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("a Vec field in a closure environment must stay outside the support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+            "rejection must name the environment field boundary: {detail}"
+        );
+        assert!(
+            detail.contains("Vec(Int)"),
+            "rejection must name the captured container: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:0:0", source.display())),
+            "rejection must carry a source position prefix: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_container_global_is_rejected() {
+        // Arrange：容器全局（Vec）不在支持集——构建期拒绝、不静默 Void。
+        // 列表字面量的临时槽由全局声明类型定型，拒绝落在**写全局槽的 Store
+        // 指令**上（带真实位置），不落在 span 为 0:0 的构造指令上。
+        let dir = TempDir::new().expect("vec global tempdir");
+        let source = dir.path().join("vec_global.yx");
+        let executable = dir.path().join("vec_global");
+        std::fs::write(
+            &source,
+            "xs: Vec(Int) = [1, 2, 3]\nmain: () -> Void = { }\nmain()\n",
+        )
+        .expect("write vec global fixture");
 
         // Act
         let error = build_native_with_options(&source, &executable, false, false)
@@ -5011,8 +5386,12 @@ mod enabled {
         // Assert
         let detail = format!("{error:#}");
         assert!(
-            detail.contains("AllocArray"),
-            "rejection must name the unsupported instruction: {detail}"
+            detail.contains("container module-level global slot"),
+            "rejection must name the container-global boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:1:16", source.display())),
+            "rejection must carry the global write position: {detail}"
         );
         assert!(
             !executable.exists(),

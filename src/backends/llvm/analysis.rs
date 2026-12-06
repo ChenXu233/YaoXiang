@@ -35,10 +35,73 @@ pub(super) enum ScalarType {
     Bool,
     Float,
     String,
+    /// `Vec(T)` 的指针句柄（S4.1）：LLVM 形态是 `ptr`，所有权走对象头引用
+    /// 计数（`owns_heap_object` 为真），拷贝共享同一份元素区。
+    Vec(VecElement),
     /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
     Closure,
+}
+
+/// `Vec(T)` 的元素类型（S4.1）。
+///
+/// 分析层把元素位置限定在四个标量上：嵌套容器、`Dict`/`Set`/`Tuple`/结构体
+/// 与函数值元素都在 `from_mono` 处带位置拒绝。这是 `ScalarType` 的**受限
+/// 子集**——两边不各写一份名单，而是用 `From`/`TryFrom` 双向转换，名单本体
+/// 仍只有 `ScalarType` 一处。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VecElement {
+    Int,
+    Bool,
+    Float,
+    String,
+}
+
+impl VecElement {
+    /// 元素位置的标量映射：只收四个标量，其余类型（含嵌套 `Vec`、聚合与
+    /// 闭包值）在这里拒绝；调用方负责补源码位置。
+    fn from_mono(ty: &MonoType) -> Result<Self> {
+        match ty {
+            MonoType::Int(64) => Ok(Self::Int),
+            MonoType::Bool => Ok(Self::Bool),
+            MonoType::Float(64) => Ok(Self::Float),
+            other if other.is_string() => Ok(Self::String),
+            other => bail!(
+                "Vec element type must be Int, Bool, Float or String; got {other:?} \
+                 (nested containers, aggregates and closure values are outside the AOT container slice)"
+            ),
+        }
+    }
+
+    pub(super) fn scalar(self) -> ScalarType {
+        ScalarType::from(self)
+    }
+}
+
+impl From<VecElement> for ScalarType {
+    fn from(element: VecElement) -> Self {
+        match element {
+            VecElement::Int => Self::Int,
+            VecElement::Bool => Self::Bool,
+            VecElement::Float => Self::Float,
+            VecElement::String => Self::String,
+        }
+    }
+}
+
+impl TryFrom<ScalarType> for VecElement {
+    type Error = ();
+
+    fn try_from(ty: ScalarType) -> std::result::Result<Self, Self::Error> {
+        match ty {
+            ScalarType::Int => Ok(Self::Int),
+            ScalarType::Bool => Ok(Self::Bool),
+            ScalarType::Float => Ok(Self::Float),
+            ScalarType::String => Ok(Self::String),
+            _ => Err(()),
+        }
+    }
 }
 
 impl ScalarType {
@@ -62,12 +125,30 @@ impl ScalarType {
                 Ok(Self::Closure)
             }
             MonoType::Generic { name, .. } if name == "String" => Ok(Self::String),
+            // 容器 S4.1：Vec(T)（源名 List 已由前端归一为 Vec，见
+            // `MonoType::source_container_face`）。元素只收四个标量，嵌套
+            // 容器/聚合/闭包元素在这里拒绝；位置由调用方（读/写/指令）补。
+            MonoType::Generic { args, .. } if ty.is_vec() => {
+                if args.len() != 1 {
+                    bail!(
+                        "Vec takes exactly one type argument; got {ty:?} \
+                         (the AOT container slice covers Vec(Int), Vec(Bool), Vec(Float) and Vec(String))"
+                    );
+                }
+                let Some(element) = ty.container_element_slot() else {
+                    bail!("Vec without an element type argument; got {ty:?}");
+                };
+                Ok(Self::Vec(VecElement::from_mono(element)?))
+            }
             MonoType::Refined { base, .. }
             | MonoType::Literal {
                 base_type: base, ..
             } => Self::from_mono(base),
             other => {
-                bail!("native AOT supports only Int, Bool, Float, String and Void; got {other:?}")
+                bail!(
+                    "native AOT supports only Int, Bool, Float, String, Void, \
+                     Vec(Int/Bool/Float/String) and function values; got {other:?}"
+                )
             }
         }
     }
@@ -92,6 +173,10 @@ pub(super) enum OwnedValueRule {
 pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
     match ty {
         ScalarType::String => OwnedValueRule::Shared,
+        // 容器句柄是共享的堆对象（S4.1）：拷贝 retain、返回一份新引用是**复制**
+        // （与 String 同一口径）；原地写对别名可见，但那个事实属于元素区，不是
+        // 值形状的一部分。
+        ScalarType::Vec(_) => OwnedValueRule::Shared,
         ScalarType::Closure => OwnedValueRule::TransferOnly,
         _ => OwnedValueRule::None,
     }
@@ -99,7 +184,8 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
 
 /// 该值是否带对象头（拷贝要 retain、Drop(Value) 要 release）。
 ///
-/// 由 `owned_value_rule` 派生，不另写一份类型名单。
+/// 由 `owned_value_rule` 派生，不另写一份类型名单；S4.1 起容器句柄也在列
+/// （String / Vec / Closure 三种）。
 pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
     owned_value_rule(ty) != OwnedValueRule::None
 }
@@ -212,10 +298,44 @@ pub(super) struct FunctionAnalysis {
     /// 此列，仍按「一个槽一种类型」校验。
     pub(super) temp_locals: HashSet<usize>,
     pub(super) values: Vec<MonoType>,
-    /// Phi 单用 incoming 的所有权转移事实（S3.5）：这些 `String` 型 SSA 值在
-    /// 函数内只有一个使用点，且就是某条 `Phi` 的 incoming。发射层跳过该边的
-    /// R2 retain，把值持有的那一份引用直接交给 Phi；见 `phi_transfers`。
+    /// Phi 单用 incoming 的所有权转移事实（S3.5）：这些 `String` / `Vec` 型
+    /// SSA 值在函数内只有一个使用点，且就是某条 `Phi` 的 incoming。发射层跳过
+    /// 该边的 R2 retain，把值持有的那一份引用直接交给 Phi；见 `phi_transfers`。
     pub(super) phi_transfers: HashSet<ValueId>,
+    /// 指令形态自身的类型规则补出的值类型（S4.1）。
+    ///
+    /// `LoadIndex` 的结果类型由**指令形态**唯一确定（容器元素类型），但 lower
+    /// 的前向类型推导不覆盖索引形态，`ValueInfo.ty` 常是显式未知。这里在分析层
+    /// 的**副本**里补足这一事实，供 `value_type` 与发射层的写类型核对消费；
+    /// 不回写 IR、不重建 SSA 或类型表。
+    pub(super) instruction_typed_values: HashMap<u32, ScalarType>,
+    /// 只借用的索引结果（S4.1）：值表类型显式未知、元素是堆类型（String）、且
+    /// 全函数没有任何**转移位置**（`Ret` 的 SSA 操作数或 Phi 单用 incoming）
+    /// 使用它的 `LoadIndex` 结果。
+    ///
+    /// 这类值在 IR 里没有 `Drop(Value)` 释放事实（lower 的前向类型推导不覆盖
+    /// 索引形态，`needs_release` 对显式未知返回 false），因此 AOT 不替它另造
+    /// 一个持有者：读取时不 retain，消费点按借用处理（比较 / 打印 / 长度 / 写入
+    /// 别的持有者时由那个持有者 retain）。需要转移所有权的用法（`Ret`、Phi 单用
+    /// 转移）则保留 retain——那些位置由调用方/Phi 收养并释放。
+    pub(super) borrowed_index_results: HashSet<u32>,
+    /// 在作用域出口由发射层补一次 release 的容器槽位（S4.1）。
+    ///
+    /// 容器值的绑定/传参/返回被所有权层记成 **Move** 时，源槽不再进入释放计划
+    /// （本函数里没有它的 `Drop(Local)`）。AOT 的参数 ABI 是**借用**（callee 不
+    /// 拥有实参，见 R2/R3），因此这份引用仍由调用方在作用域出口释放：发射层在
+    /// 每条 `Ret` 路径上对这些槽做「读槽值 → release → 写零」。集合只收
+    /// **非帧前段**、类型是 `Vec`、且没有 `Drop(Local)` 事实的槽位；帧前段槽是
+    /// 调用方借入的引用，永不在这里释放。
+    pub(super) implicit_local_releases: Vec<usize>,
+    /// 本函数里带 `Drop(Local)` 释放事实的槽位（S4.1，隐式出口释放的判据）。
+    ///
+    /// 释放事实唯一来源仍是 L3：所有权层把容器值的绑定/传参记成 **Move** 时，
+    /// 源槽不再进入释放计划——也就是说「源槽没有 Drop」就是「它的那部分所有权
+    /// 已经移交」这一事实在 IR 里的投影。发射层据此把这次拷贝收紧成**转移**
+    /// （不 retain，把源槽持有的引用直接交给目标位置），见
+    /// `Emitter::is_container_move`。
+    pub(super) local_releases: HashSet<usize>,
 }
 
 impl FunctionAnalysis {
@@ -238,12 +358,16 @@ impl FunctionAnalysis {
         Ok(is_explicit_unknown_type(self.value_mono(id)?))
     }
 
-    /// Operand::Value 的类型证据：只取函数值表，显式未知/不支持类型在这里
-    /// 转成带 ValueId 与原始类型的诊断；不在 AOT 侧猜类型。
+    /// Operand::Value 的类型证据：先看指令形态补出的类型事实（`LoadIndex` 的
+    /// 元素类型），再取函数值表；显式未知/不支持类型在这里转成带 ValueId 与原始
+    /// 类型的诊断——不在 AOT 侧猜类型。
     pub(super) fn value_type(
         &self,
         id: ValueId,
     ) -> Result<ScalarType> {
+        if let Some(ty) = self.instruction_typed_values.get(&id.0) {
+            return Ok(*ty);
+        }
         let ty = self.value_mono(id)?;
         ScalarType::from_mono(ty).map_err(|e| {
             anyhow!(
@@ -390,6 +514,8 @@ pub(super) fn analyze_module(
         init_straight_line,
         &analysis.closure_functions,
         &mut closure_envs,
+        // 模块 init 没有真实块图（单块直线序列），Phi 单用转移事实为空。
+        &HashSet::new(),
         source_name,
         &module.source_files,
         &module.init_file_ids,
@@ -473,6 +599,10 @@ pub(super) fn analyze_module(
                 function_source,
                 frame_prefix_len,
             )?;
+            // S3.5：Phi 单用 incoming 的所有权转移事实只由真实块图与值表计算；
+            // 分析层（索引结果是否需要一个持有者）与发射层（跳过边 retain）
+            // 消费同一份集合，不在两处各算一份。
+            let transfers = phi_transfers(blocks, values);
             let mut body = analyze_stream(
                 module,
                 &analysis.signatures,
@@ -489,13 +619,12 @@ pub(super) fn analyze_module(
                 false,
                 &analysis.closure_functions,
                 &mut closure_envs,
+                &transfers,
                 function_source,
                 &module.source_files,
                 &[],
             )?;
-            // S3.5：Phi 单用 incoming 的所有权转移事实只由真实块图与值表计算；
-            // 发射层按同一集合跳过边 retain。
-            body.phi_transfers = phi_transfers(blocks, values);
+            body.phi_transfers = transfers;
             check_local_release_facts(blocks, frame_prefix_len, &function.name, function_source)?;
             analysis.functions.insert(function.name.clone(), body);
             analyzed_names.insert(function.name.clone());
@@ -520,9 +649,18 @@ pub(super) fn analyze_module(
         let ty = ScalarType::from_mono(&global.ty)?;
         // 声明了但从未被 init 读写的 Float 全局也要拒绝：全局边界只开到
         // Int/Bool/String，Float 留到后续切片（模块级全局的 f64 物化未验收）。
+        // S4.1 的容器全局同样不成立：容器是运行期长度的堆句柄，没有静态存储
+        // 形态，写入点的拒绝见 `analyze_stream` 的 `Operand::Global` 分支。
         if ty == ScalarType::Float {
             bail!(
                 "native AOT does not support Float module-level global {:?} (slot {}); the global boundary covers Int, Bool and String",
+                global.name,
+                global.index
+            );
+        }
+        if matches!(ty, ScalarType::Vec(_)) {
+            bail!(
+                "native AOT does not support container module-level global {:?} (slot {}); container globals are outside the S4.1 support set",
                 global.name,
                 global.index
             );
@@ -882,6 +1020,120 @@ fn check_local_read_definitions(
     Ok(())
 }
 
+/// 容器槽位的元素类型事实（S4.1）。
+///
+/// 列表字面量的 `AllocArray` 可以直接写具名槽（`Operand::Local`），而指令本身
+/// 不携带元素类型；元素类型由同一函数里**带类型事实**的读写给出：
+///
+/// - `Load`/`Move` 把槽读到 SSA 值时，dst 的 `ValueInfo.ty` 就是槽的类型；
+/// - `Store` 写具名槽时，src 的类型就是槽的类型；
+/// - `StoreIndex` 写具名槽时，src 的类型就是元素类型（`Vec(T)` 的 T）。
+///
+/// 这是 IR 已有事实的投影（不是推断）：取不到就保留「无事实」，冲突或落在元素
+/// 边界之外则保留原因，由 `AllocArray` 带自己的源码位置拒绝。
+type ContainerSlotHint = std::result::Result<ScalarType, String>;
+
+fn container_slot_hints(
+    instructions: &[&Instruction],
+    value_types: &[MonoType],
+    module_globals: &[crate::middle::ir::ir::GlobalSlot],
+) -> (HashMap<usize, ContainerSlotHint>, HashSet<usize>) {
+    let mut hints: HashMap<usize, ContainerSlotHint> = HashMap::new();
+    let mut conflicts: HashSet<usize> = HashSet::new();
+    let operand_mono = |operand: &Operand| -> Option<MonoType> {
+        match operand {
+            Operand::Const(value) => value.mono_type(),
+            Operand::Value(id) => value_types.get(id.0 as usize).cloned(),
+            _ => None,
+        }
+    };
+    let mut note = |slot: usize, hint: ContainerSlotHint| match hints.get(&slot) {
+        None => {
+            hints.insert(slot, hint);
+        }
+        Some(Ok(existing)) => {
+            if !matches!(&hint, Ok(new) if new == existing) {
+                conflicts.insert(slot);
+            }
+        }
+        Some(Err(existing)) => {
+            if !matches!(&hint, Err(new) if new == existing) {
+                conflicts.insert(slot);
+            }
+        }
+    };
+    for instruction in instructions {
+        match instruction {
+            Instruction::Load {
+                dst: Operand::Value(id),
+                src: Operand::Local(slot),
+                ..
+            }
+            | Instruction::Move {
+                dst: Operand::Value(id),
+                src: Operand::Local(slot),
+                ..
+            } => {
+                if let Some(mono) = value_types.get(id.0 as usize) {
+                    if mono.is_vec() {
+                        note(
+                            *slot,
+                            ScalarType::from_mono(mono).map_err(|e| e.to_string()),
+                        );
+                    }
+                }
+            }
+            Instruction::Store {
+                dst: Operand::Local(slot),
+                src,
+                ..
+            } => {
+                if let Some(mono) = operand_mono(src) {
+                    if mono.is_vec() {
+                        note(
+                            *slot,
+                            ScalarType::from_mono(&mono).map_err(|e| e.to_string()),
+                        );
+                    }
+                }
+            }
+            Instruction::StoreIndex {
+                dst: Operand::Local(slot),
+                src,
+                ..
+            } => {
+                if let Some(mono) = operand_mono(src) {
+                    note(
+                        *slot,
+                        VecElement::from_mono(&mono)
+                            .map(ScalarType::Vec)
+                            .map_err(|e| e.to_string()),
+                    );
+                }
+            }
+            // 模块级容器全局：init 里的列表字面量先写临时槽、再 Store 到全局槽。
+            // 全局声明的类型给出该临时槽的元素类型，让分配/元素写先落到支持集判定，
+            // 真正的拒绝落在带真实位置的全局写入指令上（容器全局没有静态存储形态）。
+            Instruction::Store {
+                dst: Operand::Global(index),
+                src: Operand::Local(slot),
+                ..
+            } => {
+                if let Some(global) = module_globals.iter().find(|global| global.index == *index) {
+                    if global.ty.is_vec() {
+                        note(
+                            *slot,
+                            ScalarType::from_mono(&global.ty).map_err(|e| e.to_string()),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (hints, conflicts)
+}
+
 fn block_starts(blocks: &[BasicBlock]) -> Vec<usize> {
     let mut starts = Vec::with_capacity(blocks.len());
     let mut flat = 0;
@@ -1017,6 +1269,9 @@ fn analyze_stream(
     allow_local_type_change: bool,
     closure_functions: &HashSet<String>,
     closure_envs: &mut HashMap<String, Vec<ScalarType>>,
+    // Phi 单用 incoming 的转移事实（S3.5）：索引结果的「是否需要持有者」判据
+    // 也消费它——命中转移的边要把值的那份引用交给 Phi。
+    phi_transfers: &HashSet<ValueId>,
     source_name: &str,
     source_files: &[String],
     file_ids: &[usize],
@@ -1043,6 +1298,24 @@ fn analyze_stream(
         .flat_map(|instruction| instruction.use_operands())
         .filter_map(|operand| match operand {
             Operand::Value(id) => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    // 容器槽位的元素类型事实（S4.1）：`AllocArray` 可以直接写具名槽，而指令
+    // 本身不携带元素类型——元素类型从同一函数的带类型读写取（见
+    // `container_slot_hints`）。冲突或元素超界保留原因，由 `AllocArray` 带
+    // 自己的源码位置拒绝。
+    let (container_slots, container_conflicts) =
+        container_slot_hints(instructions, value_types, &module.globals);
+    // 转移位置（S4.1）：`Ret` 的 SSA 操作数是 R3 转移——值在那里交出的必须是它
+    // 自己持有的那一份引用。索引结果的「借用 or 持有」判据消费这一集合。
+    let transferred_values: HashSet<u32> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Ret {
+                value: Some(Operand::Value(id)),
+                ..
+            } => Some(id.0),
             _ => None,
         })
         .collect();
@@ -1141,6 +1414,12 @@ fn analyze_stream(
                     if ty == ScalarType::Float {
                         return Err(unsupported(format!(
                             "Float module-level global slot {slot} is outside the AOT support set"
+                        )));
+                    }
+                    // S4.1：容器是运行期长度的堆句柄，没有静态存储形态。
+                    if matches!(ty, ScalarType::Vec(_)) {
+                        return Err(unsupported(format!(
+                            "container module-level global slot {slot} is outside the AOT support set (S4.1 covers function-local containers only)"
                         )));
                     }
                     if let Some(old) = globals.insert(*slot, ty) {
@@ -1380,6 +1659,138 @@ fn analyze_stream(
                     }
                 }
             }
+            Instruction::AllocArray { dst, size, .. } => {
+                // S4.1 只收**列表字面量**：长度必须是常量。运行期长度的构造
+                // （`Vec(T)()` 的空缓冲 + `len = n` 的 StoreField 路径）依赖可
+                // 增长/字段写入语义，不在本片。
+                let _length = match size {
+                    Operand::Const(ConstValue::Int(value))
+                        if *value >= 0 && *value <= i64::MAX as i128 =>
+                    {
+                        *value
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "AllocArray length operand {other:?} is not a non-negative Int constant; the AOT container slice covers list literals only (runtime-length construction and push/grow are outside it)"
+                        )));
+                    }
+                };
+                let ty = match dst {
+                    Operand::Value(id) => {
+                        if result.is_explicit_unknown_value(*id)? {
+                            return Err(unsupported(format!(
+                                "AllocArray writes ValueId({}), whose element type is explicitly unknown; a homogeneous list literal is the only container construction in the AOT support set (heterogeneous literals and literals without a provable element type are outside it)",
+                                id.0
+                            )));
+                        }
+                        result
+                            .value_type(*id)
+                            .map_err(|e| unsupported(e.to_string()))?
+                    }
+                    Operand::Local(slot) => {
+                        if let Some(ty) = result.locals.get(slot).copied() {
+                            ty
+                        } else if container_conflicts.contains(slot) {
+                            return Err(unsupported(format!(
+                                "AllocArray writes Local({slot}), whose container element type facts conflict (the same slot is read/written as more than one Vec element type)"
+                            )));
+                        } else {
+                            match container_slots.get(slot).cloned() {
+                                Some(Ok(ty)) => ty,
+                                Some(Err(reason)) => return Err(unsupported(reason)),
+                                None => {
+                                    return Err(unsupported(format!(
+                                        "AllocArray writes Local({slot}), but no IR type fact establishes its element type; empty or heterogeneous list literals without a provable element type are outside the AOT container slice"
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                    Operand::Global(slot) => {
+                        return Err(unsupported(format!(
+                            "AllocArray writes a Vec container into global slot {slot}; container globals are outside the native AOT support set (a container is a runtime-length heap handle with no static storage form)"
+                        )));
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "AllocArray destination {other:?} is outside the AOT support set"
+                        )));
+                    }
+                };
+                if !matches!(ty, ScalarType::Vec(_)) {
+                    return Err(unsupported(format!(
+                        "AllocArray destination type {ty:?} is not a Vec container; the instruction allocates Vec(T) (S4.1)"
+                    )));
+                }
+                write(dst, ty, &mut result, globals)?;
+            }
+            Instruction::LoadIndex {
+                dst, src, index, ..
+            } => {
+                // S4.1：容器只收 Vec(T)；索引必须是有符号 Int（范围检查在
+                // 运行时，越界报 E6003 并带本条指令的位置）。
+                let container = read(src, &result)?;
+                let ScalarType::Vec(element) = container else {
+                    return Err(unsupported(format!(
+                        "LoadIndex requires a Vec container operand; got {container:?} (Dict/Set/Tuple/Struct/Range indexing is outside the S4.1 slice)"
+                    )));
+                };
+                require_type(read(index, &result)?, ScalarType::Int, "index")
+                    .map_err(|e| unsupported(e.to_string()))?;
+                let element_ty = element.scalar();
+                // 值表对索引结果没有类型证据（lower 的前向推导不覆盖索引形态）：
+                // 元素类型由指令形态给出，补在分析层副本里（不回写 IR）。
+                if let Operand::Value(id) = dst {
+                    if result.is_explicit_unknown_value(*id)? {
+                        result.instruction_typed_values.insert(id.0, element_ty);
+                        // String 元素是堆类型：值表没有类型证据 → lower 不会为它发
+                        // `Drop(Value)`。因此 AOT 只在**转移位置**（Ret / Phi 单用
+                        // incoming）替它持有一份引用；其余消费点按借用处理（比较 /
+                        // 打印 / 长度只读；写入别的持有者时由那个持有者 retain）。
+                        if element == VecElement::String
+                            && !transferred_values.contains(&id.0)
+                            && !phi_transfers.contains(id)
+                        {
+                            result.borrowed_index_results.insert(id.0);
+                        }
+                    }
+                }
+                write(dst, element_ty, &mut result, globals)?;
+            }
+            Instruction::StoreIndex {
+                dst, index, src, ..
+            } => {
+                let container = read(dst, &result)?;
+                let ScalarType::Vec(element) = container else {
+                    return Err(unsupported(format!(
+                        "StoreIndex requires a Vec container destination; got {container:?} (Dict/Set/Tuple/Struct field writes are outside the S4.1 slice)"
+                    )));
+                };
+                require_type(read(index, &result)?, ScalarType::Int, "index")
+                    .map_err(|e| unsupported(e.to_string()))?;
+                let value = read(src, &result)?;
+                let element_ty = element.scalar();
+                if value != element_ty {
+                    return Err(unsupported(format!(
+                        "StoreIndex element is {element_ty:?} but the stored value is {value:?}; a Vec's element type is fixed at allocation"
+                    )));
+                }
+            }
+            Instruction::StringLength { dst, src, .. } => {
+                // `StringLength` 在 IR 里已泛化为「长度读取」：AOT 只打开 Vec
+                // 的元素数口径（S4.1）；String 的字节数口径没有本片生产端。
+                let container = read(src, &result)?;
+                match container {
+                    ScalarType::Vec(_) => {
+                        write(dst, ScalarType::Int, &mut result, globals)?;
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "StringLength in native AOT reads the element count of a Vec container; got {other:?} (String length is outside the S4.1 slice)"
+                        )));
+                    }
+                }
+            }
             Instruction::Drop { src, .. } => {
                 // Drop 消费一个拥有堆资源的定义：`Drop(Value)` 一律 release（R4）；
                 // `Drop(Local)` 由 #614 的唯一释放事实保证每槽一条、之后不再读，
@@ -1396,9 +1807,19 @@ fn analyze_stream(
                             "Drop of a borrowed operand {src:?}; Drop consumes an owning definition (an SSA value or a local slot), and Arg/Const are borrows with no producer in the AOT support set"
                         )));
                     }
+                    Operand::Value(id) if result.borrowed_index_results.contains(&id.0) => {
+                        return Err(unsupported(format!(
+                            "Drop of ValueId({}) would release a borrowed index result; the value table has no type evidence for this LoadIndex result, so the IR carries no release fact for it and the read never took its own reference",
+                            id.0
+                        )));
+                    }
                     _ => {
                         read(src, &result)?;
                     }
+                }
+                // 释放事实的槽位集合：发射层用它区分「拷贝」与「移动转移」。
+                if let Operand::Local(slot) = src {
+                    result.local_releases.insert(*slot);
                 }
             }
             Instruction::Phi { dst, incoming, .. } => {
@@ -1600,18 +2021,36 @@ fn analyze_stream(
             seen_non_phi = true;
         }
     }
+    // S4.1：被移出的容器局部槽没有 Drop(Local) 事实（所有权层把 Move 记成
+    // 「源槽已移交」）。AOT 的调用 ABI 是借用，所以这份引用仍由调用方在作用域
+    // 出口释放——发射层在每条 Ret 路径上补一次 release。帧前段槽是借入的引用，
+    // 不在集合里。
+    let frame_prefix = frame_env.len() + params.len();
+    let mut implicit: Vec<usize> = result
+        .locals
+        .iter()
+        .filter(|(slot, ty)| {
+            **slot >= frame_prefix
+                && matches!(ty, ScalarType::Vec(_))
+                && !result.local_releases.contains(slot)
+        })
+        .map(|(slot, _)| *slot)
+        .collect();
+    implicit.sort_unstable();
+    result.implicit_local_releases = implicit;
     Ok(result)
 }
 
 /// Phi 单用 incoming 的所有权转移事实（S3.5）。
 ///
-/// 集合里是满足全部守卫的 `String` 型 SSA 值。发射层对命中的 Phi 边跳过 R2 的
-/// 边 retain：该值持有的那一份引用直接转移给 Phi，而不是「边再 retain 一次、
-/// 源值在函数内却没有任何释放点」。
+/// 集合里是满足全部守卫的 `String` / `Vec` 型 SSA 值。发射层对命中的 Phi 边
+/// 跳过 R2 的边 retain：该值持有的那一份引用直接转移给 Phi，而不是「边再
+/// retain 一次、源值在函数内却没有任何释放点」。
 ///
 /// 守卫（任一不满足都不入集合）：
 ///
-/// 1. 值类型是 `String`（`Closure` 与其它类型不纳入）；
+/// 1. 值类型是带对象头的 `String` 或 `Vec`（`Closure` 与其它类型不纳入；S4.1
+///    把 Vec 的指针句柄纳入同一转移规则）；
 /// 2. 全函数对该值恰好一次使用（`Instruction::use_operands` 的全部出现，含
 ///    `Drop`、`Ret`、调用实参与 Phi incoming）；
 /// 3. 这次使用是某条 `Phi` 的 incoming，且 incoming 的前驱块就是值的定义块
@@ -1661,8 +2100,11 @@ pub(super) fn phi_transfers(
 
     let mut transfers = HashSet::new();
     for (id, value) in values.iter().enumerate() {
-        // 守卫 1：只有 String 参与本转移。
-        if !matches!(ScalarType::from_mono(&value.ty), Ok(ScalarType::String)) {
+        // 守卫 1：只有 String / Vec 参与本转移（闭包值沿用 R2 边 retain）。
+        if !matches!(
+            ScalarType::from_mono(&value.ty),
+            Ok(ScalarType::String) | Ok(ScalarType::Vec(_))
+        ) {
             continue;
         }
         // 守卫 2：全函数恰好一次使用。
