@@ -3347,3 +3347,46 @@ fn test_native_vec_local_release_fact_is_recorded() {
         "the Drop(Local) slot must be recorded for the move-transfer decision"
     );
 }
+
+#[test]
+fn test_native_std_library_call_is_rejected_with_location() {
+    // Arrange: std 库函数（三个内建通道之外）不在 AOT 支持集——在调用点带位置
+    // 拒绝；库函数体不进入分析（可能仍是泛型/借用形态）。
+    let function = function_with_locals(
+        MonoType::Void,
+        frame_slots(1),
+        vec![vec_value_at(MonoType::Int(64), 0)],
+        vec![
+            alloc_array(Operand::Local(0), 2, at(2, 5)),
+            load_value(0, Operand::Local(0)),
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.list.push(int64)".to_string())),
+                args: vec![Operand::Local(0), Operand::Const(ConstValue::Int(3))],
+                def: None,
+                span: at(4, 19),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let error = analyze_module(&module, "std_list_push.yx")
+        .err()
+        .expect("std library functions must stay outside the AOT support set");
+
+    // Assert
+    let detail = format!("{error:#}");
+    assert!(
+        detail.contains("std library function"),
+        "rejection must name the std library boundary: {detail}"
+    );
+    assert!(
+        detail.contains("std_list_push.yx:4:19"),
+        "rejection must carry the call position: {detail}"
+    );
+}

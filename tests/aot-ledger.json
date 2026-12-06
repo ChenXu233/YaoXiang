@@ -134,15 +134,21 @@
       "tests": [
         "native_aot::enabled::test_native_vec_int_literal_index_and_length_matches_vm",
         "native_aot::enabled::test_native_vec_bool_float_literal_matches_vm",
+        "native_aot::enabled::test_native_vec_append_at_length_matches_vm",
+        "native_aot::enabled::test_native_vec_repeated_append_grows_and_matches_vm",
+        "native_aot::enabled::test_native_vec_append_through_parameter_alias_matches_vm",
         "native_aot::enabled::test_native_vec_alias_copy_releases_with_last_reference",
         "native_aot::enabled::test_native_vec_string_elements_are_released_exactly_once",
+        "native_aot::enabled::test_native_vec_string_append_is_released_exactly_once",
         "native_aot::enabled::test_native_vec_borrowed_element_read_is_not_leaked",
         "native_aot::enabled::test_native_vec_string_element_returned_is_owned_exactly_once",
         "native_aot::enabled::test_native_vec_phi_single_use_transfer_releases_exactly_once",
         "native_aot::enabled::test_native_vec_index_out_of_bounds_matches_vm_diagnostic",
         "native_aot::enabled::test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic",
+        "native_aot::enabled::test_native_vec_store_index_beyond_length_is_rejected_with_location",
         "native_aot::enabled::test_native_vec_nested_container_is_rejected_with_location",
         "native_aot::enabled::test_native_vec_closure_env_is_rejected_with_location",
+        "native_aot::enabled::test_native_std_list_push_is_rejected_with_location",
         "native_aot::enabled::test_native_container_global_is_rejected"
       ]
     }

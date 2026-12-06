@@ -187,32 +187,42 @@ RFC-018
       的 LLVM 形态是 `ptr` 句柄（`owns_heap_object` 为真、所有权口径与 `String`
       同为 Shared），可作形参、返回值与 `Phi` 汇合值；嵌套 `Vec`、`Dict`/`Set`/
       `Tuple`/结构体元素、闭包元素、容器全局与容器闭包 env 在分析层带位置拒绝。
-      发射面：`AllocArray` 只接受常量长度（列表字面量）并分配 `Vec`；`StoreIndex`
-      做有符号越界检查、`String` 元素先 retain 新值再 release 旧值；`LoadIndex`
-      做越界检查、`String` 元素按「值表有无类型证据」分持有/借用（见「运行时 ABI
-      约定」）；`StringLength` 对 `Vec` 读元素数；`Drop(Value/Local)`、R2 拷贝与
-      R3 返回按容器句柄记账（被移出的局部槽在作用域出口补一次 release）；
-      `phi_transfers` 把 `Vec` 单用 incoming 纳入转移。
-      运行时：对象头新增容器 kind、`__yx_rt_vec_alloc`/`__yx_rt_vec_len`/
-      `__yx_rt_vec_index_check` 与 `Vec(String)` 的容器析构。判据
+      发射面：`AllocArray` 只接受常量长度（列表字面量）并分配可增长 `Vec`（状态块
+      `data`/`len`/`cap`/`elem_size` + 至少 4 个元素容量的零初始化数据区）；
+      `StoreIndex` 走写路径检查——`idx == len` 是追加（至少 2 倍扩容、`len += 1`，
+      对齐 VM 的 append），负索引与 `idx > len` 报 E6003；已有槽写时 `String` 元素先
+      retain 新值再 release 旧值；`LoadIndex` 走读路径检查、`String` 元素按「值表有无
+      类型证据」分持有/借用（见「运行时 ABI 约定」）；`StringLength` 对 `Vec` 读
+      状态块的 `len`；`Drop(Value/Local)`、R2 拷贝与 R3 返回按容器句柄记账（被移出
+      的局部槽在作用域出口补一次 release）；`phi_transfers` 把 `Vec` 单用 incoming
+      纳入转移。
+      运行时：对象头新增容器 kind、`__yx_rt_vec_alloc`/`__yx_rt_vec_data`/
+      `__yx_rt_vec_len`/`__yx_rt_vec_read_check`/`__yx_rt_vec_write_check` 与
+      `Vec(String)` 的容器析构。判据
       `test_native_vec_int_literal_index_and_length_matches_vm`、
       `test_native_vec_bool_float_literal_matches_vm`、
+      `test_native_vec_append_at_length_matches_vm`、
+      `test_native_vec_repeated_append_grows_and_matches_vm`、
+      `test_native_vec_append_through_parameter_alias_matches_vm`、
       `test_native_vec_alias_copy_releases_with_last_reference`、
       `test_native_vec_string_elements_are_released_exactly_once`、
+      `test_native_vec_string_append_is_released_exactly_once`、
       `test_native_vec_borrowed_element_read_is_not_leaked`、
       `test_native_vec_string_element_returned_is_owned_exactly_once`、
       `test_native_vec_phi_single_use_transfer_releases_exactly_once`、
       `test_native_vec_index_out_of_bounds_matches_vm_diagnostic`、
       `test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic`、
+      `test_native_vec_store_index_beyond_length_is_rejected_with_location`、
       `test_native_vec_nested_container_is_rejected_with_location`、
       `test_native_vec_closure_env_is_rejected_with_location`、
+      `test_native_std_list_push_is_rejected_with_location`、
       `test_native_container_global_is_rejected`；后端单元判据覆盖标量元素接受集、
       `fn_signature`、所有权口径、元素边界（嵌套/`Dict`/`Set`/`Tuple`/结构体/
       闭包）、容器全局、容器 env、非常量长度、`StringLength` 的 `String` 口、
       异型元素写入、借用索引结果的 `Drop`、具名槽的加载类型事实与释放事实。
       账本条目 `vec-container`。容器只覆盖**函数局部**的值：`Dict`/`Set`/
-      `Tuple`/结构体/`Range`、`push`/`grow`/迭代/`contains`/相等/嵌套容器、
-      容器全局与容器闭包 env 均留后续切片。
+      `Tuple`/结构体/`Range`、迭代/`contains`/相等/嵌套容器、运行期长度构造、
+      `std.list` 库函数、容器全局与容器闭包 env 均留后续切片。
 
 ### 平台验收
 
@@ -441,9 +451,10 @@ python scripts/dev/testsuite.py plan
   `test_native_rc_trace_is_silent_without_env_var`。
 - `Vec` 容器（S4.1）：`Vec(T)`（T = `Int`/`Bool`/`Float`/`String`）的
   列表字面量构造（长度必须是常量）、索引读写（`xs[i]` / `xs[i] = v`）与
-  `.length`（元素数）。值形状是元素区指针句柄（LLVM `ptr`）：拷贝共享元素区、
-  原地写对别名可见；拷贝 retain、`Drop(Value)`/`Drop(Local)` release，元素由容器
-  析构在计数归零时逐个 release；借用 `Ret` 是复制、拥有 `Ret` 是转移。`Vec`
+  `.length`（元素数）与**可增长追加**（写 `idx == len`）。值形状是容器状态块指针
+  句柄（LLVM `ptr`，状态块 `data`/`len`/`cap`/`elem_size`）：拷贝共享状态块、
+  原地写与追加对别名可见；拷贝 retain、`Drop(Value)`/`Drop(Local)` release，元素由
+  容器析构在计数归零时逐个 release；借用 `Ret` 是复制、拥有 `Ret` 是转移。`Vec`
   可作形参、返回值与 `Phi` 汇合值；`Bool`/`Float` 元素与标量同路径。索引结果在
   值表里**显式未知**（lower 的前向类型推导不覆盖索引形态）时，元素类型由指令形态
   给出（`Vec(T)` 的 T），`String` 元素只按**借用**读取——IR 没有该值的
@@ -665,7 +676,7 @@ python scripts/dev/testsuite.py plan
 | 13  | `String` 动态所有权          | 已收口         | `test_native_string_concat_matches_vm`、`test_native_string_concat_of_parameters_matches_vm`、`test_native_string_concat_return_of_borrowed_parameter_matches_vm`、`test_native_string_concat_is_freed_exactly_once`、`test_native_string_concat_phi_single_use_true_arm_is_released_exactly_once`、`test_native_string_concat_phi_single_use_false_arm_is_released_exactly_once`、`test_native_string_concat_phi_single_use_computed_arms_is_released_exactly_once` | `String + String` 每次新分配；`Phi` 单用 incoming 的 `String` 值按 S3.5 转移引用（不再重复 retain）；字面量在只读段带 immortal 哨兵头；拷贝点（含 `LoadUpvalue` 与环境字符串字段）retain、借用 `Ret` 是复制；值路径恰好释放一次；局部槽按 #614 唯一事实在作用域出口释放（S3.3），环境字段按 S3.4 由环境析构释放，全局槽的回收仍未落定 |
 | 14  | 局部槽释放                   | 已收口         | `test_native_string_concat_local_slot_is_released_exactly_once`、`test_native_curry_env_local_slot_is_released_exactly_once`、`test_native_local_slot_released_at_scope_exit_after_all_reads`、`test_native_string_literal_local_slot_is_not_zeroed`、`test_native_local_slot_in_loop_body_is_released_each_iteration` | #614 后 `Drop(Local)` 的唯一事实是每槽恰好一条、作用域出口、之后不再读；L4 不再过滤，对带对象头槽读值 → release → 写零，标量槽 no-op。L4 只断言帧前段不释放、重复 Drop 拒绝、Drop 后读拒绝；写零把「读已释放槽位」从 UAF 退化成确定性空值 |
 | 15  | 闭包 env 字段释放            | 已收口         | `test_native_string_concat_in_closure_env_is_freed_exactly_once`、`test_native_curry_env_string_field_is_released_with_environment`、`test_native_closure_env_with_two_string_fields_is_released_exactly_once`、`test_native_closure_env_scalar_fields_are_not_released`、`test_native_curry_env_without_string_fields_is_not_released_extra`、`test_native_closure_env_copy_releases_fields_with_last_reference` | 环境对象持有字符串字段的一份引用：创建点 retain，计数归零时环境析构逐字段 release 恰好一次（只碰 `String` 字段，标量字段不动），析构在毒化与 free 之前执行；无 `String` 字段的布局登记 null 析构；字段随**最后一个**环境引用释放。alloc == free、live == 0 |
-| 16  | 容器 `Vec` 字面量与索引      | 已收口         | `test_native_vec_int_literal_index_and_length_matches_vm`、`test_native_vec_bool_float_literal_matches_vm`、`test_native_vec_alias_copy_releases_with_last_reference`、`test_native_vec_string_elements_are_released_exactly_once`、`test_native_vec_borrowed_element_read_is_not_leaked`、`test_native_vec_string_element_returned_is_owned_exactly_once`、`test_native_vec_phi_single_use_transfer_releases_exactly_once`、`test_native_vec_index_out_of_bounds_matches_vm_diagnostic` | 支持集声明：`Vec(Int/Bool/Float/String)` 列表字面量（常量长度）+ 索引读写 + `.length` 在支持集内，值与 VM 同结果；容器句柄共享元素区、拷贝 retain、`Drop`/容器析构 release 恰好一次（alloc == free、live == 0）；`String` 元素按容器持有者记账、值表无释放事实的索引结果按借用读取；越界 E6003 与 VM 同码同文件行；嵌套容器、容器全局、容器闭包 env 与运行期长度带位置拒绝 |
+| 16  | 容器 `Vec` 字面量、索引与可增长追加 | 已收口         | `test_native_vec_int_literal_index_and_length_matches_vm`、`test_native_vec_bool_float_literal_matches_vm`、`test_native_vec_append_at_length_matches_vm`、`test_native_vec_repeated_append_grows_and_matches_vm`、`test_native_vec_append_through_parameter_alias_matches_vm`、`test_native_vec_alias_copy_releases_with_last_reference`、`test_native_vec_string_elements_are_released_exactly_once`、`test_native_vec_string_append_is_released_exactly_once`、`test_native_vec_borrowed_element_read_is_not_leaked`、`test_native_vec_string_element_returned_is_owned_exactly_once`、`test_native_vec_phi_single_use_transfer_releases_exactly_once`、`test_native_vec_index_out_of_bounds_matches_vm_diagnostic`、`test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic`、`test_native_vec_store_index_beyond_length_is_rejected_with_location`、`test_native_vec_nested_container_is_rejected_with_location`、`test_native_vec_closure_env_is_rejected_with_location`、`test_native_std_list_push_is_rejected_with_location`、`test_native_container_global_is_rejected` | 支持集声明：`Vec(Int/Bool/Float/String)` 列表字面量（常量长度）+ 索引读写 + `.length` + **可增长追加**（写 `idx == len`：至少 2 倍扩容、`len += 1`、别名可见）在支持集内，值与 VM 同结果；容器句柄共享状态块、拷贝 retain、`Drop`/容器析构 release 恰好一次（alloc == free、live == 0），扩容不改变容器对象计数；`String` 元素按容器持有者记账、值表无释放事实的索引结果按借用读取；读 `idx >= len`、写 `idx > len` 与负索引 E6003 与 VM 同码（VM 的元素写诊断缺源码位置，原生侧仍带位置）；嵌套容器、容器全局、容器闭包 env 与运行期长度带位置拒绝；`std.list` 库函数在调用点带位置拒绝 |
 
 这十六条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
 
@@ -780,7 +791,7 @@ python scripts/dev/testsuite.py plan
 | `Bool`   | `i1`           | 按值     | 进入运行时前零扩展为 `i64`                |
 | `Int`    | `i64`          | 按值     | 受检算术入口见下                          |
 | `String` | `{ i8*, i64 }` | 按值     | `ptr` 是 UTF-8 字节首地址，`len` 是字节数 |
-| `Vec(T)` | `ptr`         | 按值     | 元素区首地址，32 字节对象头在它之前；元素类型 `T` 只收四个标量（S4.1） |
+| `Vec(T)` | `ptr`         | 按值     | 容器状态块首地址（`data`/`len`/`cap`/`elem_size`），32 字节对象头在它之前；元素类型 `T` 只收四个标量（S4.1） |
 
 `String` 的两个字段按值拆开传给运行时入口（`i8*, i64`），不传聚合体：运行时是 C，不依赖 LLVM 的结构体传参约定。
 
@@ -816,7 +827,7 @@ python scripts/dev/testsuite.py plan
   函数）与 `Vec(String)` 容器（运行时 `__yx_rt_vec_string_destroy` 逐元素 release，
   见「容器（Vec）」）；owned 字符串与字面量登记 NULL，`release` 对 NULL 空转。
 - `__yx_rt_env_alloc` 返回 refcount = 1 的载荷指针（创建点收养）；`__yx_rt_vec_alloc`
-  返回同样 refcount = 1 的元素区指针；`__yx_rt_retain` 取走一个引用；
+  返回同样 refcount = 1 的状态块指针（数据区单独分配、扩容时搬动）；`__yx_rt_retain` 取走一个引用；
   `__yx_rt_release` 释放一个引用，并在计数归零时先调用析构、再毒化与 free
   （析构要读载荷里的字符串字段/元素，毒化会把它们刷成 `0xDD`）。两个入口对 null
   空转（非捕获闭包的 `envptr` 是 null），创建点与释放点因此不必按「是否捕获」分叉。
@@ -858,7 +869,7 @@ python scripts/dev/testsuite.py plan
     借用操作数分两种口径：闭包值（转移语义）作 `Ret` 时带位置拒绝——交出去的是一个
     callee 不拥有的引用；`String`（RFC-009 的 Dup 表：`Arc<str>`）与 `Vec` 容器句柄
     作 `Ret` 是**复制**，发射层先 retain 再交出，调用方收养的是它自己的一份引用（容器
-    句柄是共享堆对象，与 `String` 同一口径；源槽若已移出，见上一条的移动转移）。
+    句柄是共享堆对象，与 `String` 同一口径；源槽若已移出，见上一条的容器出口释放）。
   - **R4 释放即取走**：`Drop(Value)` release 该值持有的引用，并把值从发射层值表取走（IR
     保证此后不再读；再次读会响亮失败）。`Drop(Local)` 按 #614 的唯一事实（每槽恰好一条、
     作用域出口、之后不再读）对带对象头的槽 release 并写零（S3.3）；`Drop(Global)` 与局部槽
@@ -881,9 +892,11 @@ python scripts/dev/testsuite.py plan
   泄漏、不提前释放），不声称所有 phi-only 泄漏已清。回收声明是「值路径（含 S3.5
   命中的 Phi 单用边）、局部槽（S3.3）、env 字段（S3.4）与容器（S4.1：句柄路径与
   元素区按各自的释放事实/容器析构回收）按各自的释放事实回收；全局槽与容器全局
-  仍未落定」。容器侧的已知边界：列表字面量以外的构造（push/grow/迭代）不在支持集；
-  值表显式未知的 `String` 索引结果按借用读取（IR 无释放事实），作转移位置时才有
-  自己的引用；dead def 与 wrapped 的保守缺口仍是「只泄漏、不提前释放」。
+  仍未落定」。容器侧的已知边界：可增长追加（写 `idx == len`）已支持；迭代/
+  `contains`/相等/嵌套容器、运行期长度构造与 `std.list` 库函数不在支持集（后者在
+  调用点带位置拒绝）；值表显式未知的 `String` 索引结果按借用读取（IR 无释放事实），
+  作转移位置时才有自己的引用；dead def 与 wrapped 的保守缺口仍是「只泄漏、不提前
+  释放」。
 
 ### 闭包值（批次 5.1 阶段一 / S6.2a 捕获）
 
@@ -942,19 +955,28 @@ python scripts/dev/testsuite.py plan
 
 ### 容器（Vec，S4.1）
 
-- **值形状**：`Vec(T)` 是元素区指针句柄（LLVM `ptr`），元素区之前是 32 字节对象头
-  （`kind` = 容器）。T 只收 `Int`/`Bool`/`Float`/`String` 四个标量；嵌套容器、
-  `Dict`/`Set`/`Tuple`/结构体与闭包元素在分析层带位置拒绝，不猜布局。
+- **值形状**：`Vec(T)` 是**容器状态块**指针句柄（LLVM `ptr`）。状态块
+  （`data`/`len`/`cap`/`elem_size`）之前是 32 字节对象头（`kind` = 容器），元素数据区
+  单独分配。长度与数据指针都不进值形状：句柄是共享的堆对象，拷贝只是复制指针
+  （R2 retain）；追加/扩容改同一份状态块，因此**所有别名都看得见**新长度与新数据
+  地址。扩容会 realloc 数据区，发射层每次索引都从状态块重新取 `data`
+  （`__yx_rt_vec_data`），不缓存按值地址。T 只收 `Int`/`Bool`/`Float`/`String` 四个
+  标量；嵌套容器、`Dict`/`Set`/`Tuple`/结构体与闭包元素在分析层带位置拒绝，不猜布局。
 - **分配**：`AllocArray` 只收**常量长度**（列表字面量），发射层按目标数据布局取元素
-  的 store size、调用 `__yx_rt_vec_alloc(elem_size, len, destroy)`。元素区按字节清零，
-  `Vec(String)` 的每个元素因此是 `{ NULL, 0 }`。`Vec(String)` 登记逐元素 release 的
-  容器析构；标量元素登记 NULL。头里的 `size` 是元素区**字节数**，元素数由
-  `__yx_rt_vec_len` 按 `size / elem_size` 求得——运行时不在头里另存一份长度。
-- **索引**：读写都先按有符号索引做一次越界检查（`__yx_rt_vec_index_check`：负索引与
-  `>= len` 同归 E6003，与 VM 的 `index_arg_at` 同口径），失败诊断只比较 E 码、文件与
-  行。写是**原地写**（对别名可见）：`String` 元素先 retain 新值、覆盖、再 release 旧值；
-  标量元素直接写。`String` 元素的读取是**新持有者**（R2 retain），与 lower 为索引结果
-  插入的 `Drop(Value)` 成对。
+  的 store size、调用 `__yx_rt_vec_alloc(elem_size, len, destroy)`。初始容量至少 4 个
+  元素（`len` 更大时按 `len`），数据区整段零初始化（calloc），`Vec(String)` 的空元素
+  因此是 `{ NULL, 0 }`。头里的 `size` 是**状态块字节数**，元素数只由状态块的 `len`
+  给出——运行时不在头里另存一份长度。析构槽：标量容器登记 `__yx_rt_vec_destroy`
+  （free 数据区），`Vec(String)` 登记 `__yx_rt_vec_string_destroy`（逐元素 release +
+  free 数据区）。
+- **索引与追加**：读路径检查 `0 <= idx < len`（`__yx_rt_vec_read_check`），写路径检查
+  `0 <= idx <= len`（`__yx_rt_vec_write_check`）；`idx == len` 是**追加**——运行时按
+  至少 2 倍扩容（新容量段清零）、`len += 1`，随后写入，与 VM 的 `StoreElement` 对
+  `List` 的 append 同结果。负索引与读 `idx >= len`、写 `idx > len` 同归 E6003，失败
+  诊断只比较 E 码、文件与行。已有槽的写是**原地写**（对别名可见）：`String` 元素先
+  retain 新值、覆盖、再 release 旧值；追加槽的旧值是零初始化的 null，release 空转；
+  标量元素直接写。`String` 元素的读取是**新持有者**（R2 retain），与 lower 为索引
+  结果插入的 `Drop(Value)` 成对。
 - **借用规则（值表显式未知的索引结果）**：lower 的前向类型推导不覆盖索引形态，
   `LoadIndex` 的 `ValueInfo.ty` 常是显式未知，因此 IR 没有它的 `Drop(Value)` 释放事实。
   分析层用指令形态给出元素类型（`instruction_typed_values`），并把「只读消费」的
@@ -975,9 +997,11 @@ python scripts/dev/testsuite.py plan
   `test_native_vec_string_element_returned_is_owned_exactly_once`、
   `test_native_vec_phi_single_use_transfer_releases_exactly_once` 在 O0/O2 下断言
   `alloc == free`、`live == 0`。
-- **覆盖边界**：分配面只覆盖列表字面量与容器构造（常量长度）；`push`/`grow`/迭代/
-  `contains`/相等/嵌套容器、运行期长度构造（`Vec(T)()` 的 `len = n`）与容器全局、
-  容器闭包 env 都留后续切片。
+- **覆盖边界**：分配面只覆盖列表字面量与容器构造（常量长度）；**可增长追加已支持**
+  （写 `idx == len`，至少 2 倍扩容、别名可见）。迭代/`contains`/相等/嵌套容器、运行期
+  长度构造（`Vec(T)()` 的 `len = n`）、容器全局与容器闭包 env 留后续切片；`std.list`
+  的库函数（`push`/`append` 等）不在支持集——调用点在分析层**带位置拒绝**，指令级的
+  可增长追加可直接写 `xs[xs.length] = v`。
 
 ### 比较、浮点与控制台入口（批次 4.1 / 4.5 / 4.6 已实现）
 
@@ -994,10 +1018,13 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_env_alloc`    | `ptr(i64, ptr)`          | 带头分配，返回 refcount = 1 的载荷指针；第二参数是环境析构 `void(ptr)`（按布局只 release 字符串字段，无字符串字段时为 null）；失败写 stderr 并退出 1 |
 | `__yx_rt_retain`       | `void(ptr)`             | 取走一个引用（对象头 refcount +1）；null 空转      |
 | `__yx_rt_release`      | `void(ptr)`             | 释放一个引用（计数归零时先调用析构、再毒化与 free）；null 空转 |
-| `__yx_rt_vec_alloc`    | `ptr(i64 elem_size, i64 len, ptr destroy)` | 容器分配：32 字节头 + **零初始化**元素区，返回 refcount = 1 的元素区指针；第三参数是容器析构（标量元素登记 NULL）；失败写 stderr 并退出 1 |
-| `__yx_rt_vec_len`      | `i64(ptr elements, i64 elem_size)` | 元素数 = 头部 `size / elem_size`；null 句柄与 `elem_size = 0` 返回 0 |
-| `__yx_rt_vec_index_check` | `void(i64 index, i64 len, location)` | 有符号越界检查：负索引与 `>= len` 同归 E6003，写 `error[E6003]` + 源码位置并 exit 1；范围内正常返回 |
-| `__yx_rt_vec_string_destroy` | `void(ptr elements)` | `Vec(String)` 的容器析构：计数归零时逐元素 release 一次（登记进对象头） |
+| `__yx_rt_vec_alloc`    | `ptr(i64 elem_size, i64 len, ptr destroy)` | 容器分配：32 字节头 + 状态块（data/len/cap/elem_size）+ **至少 4 个元素容量**的零初始化数据区，返回 refcount = 1 的状态块指针；第三参数是容器析构；失败写 stderr 并退出 1 |
+| `__yx_rt_vec_data`     | `ptr(ptr handle)`      | 元素数据指针：扩容会搬动数据区，调用点每次索引重新取，不缓存；null 返回 null |
+| `__yx_rt_vec_len`      | `i64(ptr handle)`      | 元素数 = 状态块的 `len`；null 句柄返回 0 |
+| `__yx_rt_vec_read_check` | `void(ptr handle, i64 index, location)` | 读路径检查 `0 <= index < len`：越界写 `error[E6003]` + 源码位置并 exit 1；范围内正常返回 |
+| `__yx_rt_vec_write_check` | `void(ptr handle, i64 index, location)` | 写路径检查 `0 <= index <= len`：`index == len` 时至少 2 倍扩容、`len += 1`（VM 的 append 语义）；负索引与 `index > len` 写 E6003 + 位置并 exit 1 |
+| `__yx_rt_vec_destroy` | `void(ptr handle)`     | 标量容器的析构：free 数据区（数据区不是托管对象） |
+| `__yx_rt_vec_string_destroy` | `void(ptr handle)` | `Vec(String)` 的容器析构：计数归零时逐元素 release 一次，再 free 数据区（登记进对象头） |
 
 - `String` 的六个比较算子都落到这两个入口：`Eq`/`Ne` 用 `__yx_rt_str_eq` 的结果与 0 比较，
   `Lt`/`Le`/`Gt`/`Ge` 用 `__yx_rt_str_cmp` 的结果与 0 比较。
@@ -1027,7 +1054,7 @@ python scripts/dev/testsuite.py plan
 
 以下形状在本节固定，具体切片按此实现；改动这些形状属于对外契约变更，单独评审。
 
-- **容器**：共享堆对象加头（种类、长度、引用计数），拷贝共享、原地写对别名可见；不得用内联值语义。布局事实取 `TypeDeclBody.fields` 与 `ValueInfo.ty`。**S4.1 已落地 `Vec(T)` 的第一片**（列表字面量、索引读写、`.length`、元素所有权；见「容器（Vec）」）。`Dict`/`Set`/`Tuple`/结构体/`Range`、`push`/`grow`/迭代/`contains`/相等/嵌套容器、容器全局与容器闭包 env 留给后续切片。结构体构造函数目前在字节码翻译期由 `TypeDeclBody` 合成，AOT 若要构造结构体，先裁决合成点的归属，不在两个后端各写一份。
+- **容器**：共享堆对象加头（种类、长度、引用计数），拷贝共享、原地写对别名可见；不得用内联值语义。布局事实取 `TypeDeclBody.fields` 与 `ValueInfo.ty`。**S4.1 已落地 `Vec(T)` 的第一片**（列表字面量、索引读写、可增长追加、`.length`、元素所有权；见「容器（Vec）」）。`Dict`/`Set`/`Tuple`/结构体/`Range`、`push`/`grow`/迭代/`contains`/相等/嵌套容器、容器全局与容器闭包 env 留给后续切片。结构体构造函数目前在字节码翻译期由 `TypeDeclBody` 合成，AOT 若要构造结构体，先裁决合成点的归属，不在两个后端各写一份。
 - **闭包**：`{ fnptr, envptr }` 与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。环境释放由 S3.1 落地；`spawn` 捕获的环境布局仍未落定（属 S9，当前 `Spawn` 指令本身被拒绝）。
 - **FFI**：独立的 C ABI 转换层，按目标 ABI 编组；不把 Rust 枚举或闭包布局当 C 布局。当前 VM 的 C 机制只实现 `() -> i32` 且库需预加载，真实签名在 VM 侧没有等价 oracle。
 - **并作**：先顺序执行——空闭包列表的 `Spawn` 是退化指令（与 VM 的 Embedded 模式同语义），目标是消费 `ExecutionPlan` 的单线程执行器；线程调度器单独裁决。

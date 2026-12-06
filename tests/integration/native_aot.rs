@@ -5280,6 +5280,205 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_vec_append_at_length_matches_vm() {
+        // Arrange：写 idx == len 是追加（VM 的 StoreElement 对 List 在此增长），
+        // 原生侧走写路径检查的扩容分支，与 VM 同结果。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    xs[xs.length] = 4\n",
+            "    assert.assert(xs.length == 4, \"length after append\")\n",
+            "    assert.assert(xs[3] == 4, \"appended element\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "vec_append_at_length");
+
+        // Assert
+        // assert_native_matches_vm 已逐字节比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_vec_repeated_append_grows_and_matches_vm() {
+        // Arrange：连续追加越过初始容量（至少 2 倍增长），旧元素保持、长度递增。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2]\n",
+            "    mut i = 0\n",
+            "    while i < 10 {\n",
+            "        xs[xs.length] = i\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    assert.assert(xs.length == 12, \"length after growth\")\n",
+            "    assert.assert(xs[11] == 9, \"last appended\")\n",
+            "    assert.assert(xs[0] == 1, \"first preserved\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "vec_repeated_append");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_vec_append_through_parameter_alias_matches_vm() {
+        // Arrange：形参是同一容器的借用——callee 追加后调用方的句柄看到新长度与
+        // 新元素（共享状态块）；容器引用全部释放后恰好回收一次。
+        let source = concat!(
+            "use std.assert\n",
+            "bump: (xs: Vec(Int), v: Int) -> Vec(Int) = (xs, v) => {\n",
+            "    xs[xs.length] = v\n",
+            "    xs\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2]\n",
+            "    ys = bump(xs, 3)\n",
+            "    assert.assert(ys.length == 3, \"alias length\")\n",
+            "    assert.assert(ys[2] == 3, \"alias appended\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_append_alias");
+
+        // Assert
+        // alloc == free、live == 0：追加不改变容器对象计数，别名释放后恰好回收。
+    }
+
+    #[test]
+    fn test_native_vec_string_append_is_released_exactly_once() {
+        // Arrange：Vec(String) 的追加跨越初始容量（至少 2 倍增长）——扩容不改变
+        // 元素引用计数，容器析构逐元素 release，最后 alloc == free、live == 0。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\" + \"b\"]\n",
+            "    xs[xs.length] = \"c\" + \"d\"\n",
+            "    xs[xs.length] = \"e\" + \"f\"\n",
+            "    xs[xs.length] = \"g\" + \"h\"\n",
+            "    xs[xs.length] = \"i\" + \"j\"\n",
+            "    xs[xs.length] = \"k\" + \"l\"\n",
+            "    assert.assert(xs.length == 6, \"string length after growth\")\n",
+            "    assert.assert(xs[5] == \"kl\", \"last string element\")\n",
+            "    assert.assert(xs[1] == \"cd\", \"second string element\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "vec_string_append");
+
+        // Assert
+        // alloc == free（6 个 owned 字符串 + 1 个容器）、live == 0。
+    }
+
+    #[test]
+    fn test_native_vec_store_index_beyond_length_is_rejected_with_location() {
+        // Arrange：写 idx > len 仍是 E6003（VM 的 StoreElement 也只允许 == len
+        // 追加）。VM 的元素写诊断不带源码位置（字节码侧 span 缺口），这里比对
+        // E 码与退出码，原生侧仍带位置。
+        let dir = TempDir::new().expect("vec store beyond tempdir");
+        let source = dir.path().join("vec_store_beyond.yx");
+        let executable = dir.path().join("vec_store_beyond");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "main: () -> Void = {\n",
+                "    xs = [1, 2, 3]\n",
+                "    i = 5\n",
+                "    xs[i] = 7\n",
+                "    assert.assert(true, \"never\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write vec store beyond fixture");
+
+        // Act
+        build_native_with_options(&source, &executable, false, false)
+            .unwrap_or_else(|e| panic!("build vec store beyond: {e:#}"));
+        let native = run_native(&executable);
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run VM vec store beyond fixture");
+
+        // Assert
+        assert_eq!(
+            vm.status.code(),
+            Some(1),
+            "VM store beyond length must be E6003 with exit 1"
+        );
+        assert_eq!(
+            native.status.code(),
+            Some(1),
+            "native store beyond length exit must be 1: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert_diagnostic(&native.stderr, "E6003", &source, 5);
+        let text = String::from_utf8_lossy(&native.stderr);
+        assert!(
+            text.contains("found 5") && text.contains("0..3"),
+            "E6003 must name the out-of-range index and the length: {text:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&vm.stderr).contains("E6003"),
+            "VM store beyond length must use E6003 too"
+        );
+    }
+
+    #[test]
+    fn test_native_std_list_push_is_rejected_with_location() {
+        // Arrange：std.list.push 的库函数体不在本片支持集（泛型 + 借用形态），
+        // 但 StoreIndex 的写路径已支持可增长追加。结论是**调用点带位置拒绝**，
+        // 不静默生成一个与 VM 行为不同的产物。
+        let dir = TempDir::new().expect("std list push tempdir");
+        let source = dir.path().join("std_list_push.yx");
+        let executable = dir.path().join("std_list_push");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.list\n",
+                "main: () -> Void = {\n",
+                "    xs = [1, 2]\n",
+                "    ys = list.push(xs, 3)\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write std.list.push fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("std.list.push must stay outside the AOT support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("std.list.push"),
+            "rejection must name the unsupported std function: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:4:", source.display())),
+            "rejection must carry the call position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
     fn test_native_vec_nested_container_is_rejected_with_location() {
         // Arrange：嵌套 Vec 元素在分析层带位置拒绝。
         let dir = TempDir::new().expect("nested vec tempdir");

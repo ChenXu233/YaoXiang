@@ -91,15 +91,22 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
     /// 失败即退出，永远不返回操作数指针）。
     str_concat: FunctionValue<'ctx>,
-    /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 零初始化
-    /// 元素区，返回元素区首地址；失败即退出）。
+    /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
+    /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
-    /// `i64(ptr elements, i64 elem_size)`：容器元素数（null 句柄返回 0）。
+    /// `ptr(ptr handle)`：容器元素数据指针（扩容会搬动，每次索引重新取）。
+    vec_data: FunctionValue<'ctx>,
+    /// `i64(ptr handle)`：容器当前元素数（null 句柄返回 0）。
     vec_len: FunctionValue<'ctx>,
-    /// `void(i64 index, i64 len, location)`：有符号越界检查，越界报 E6003 + 位置
-    /// 并 exit 1（在范围内正常返回）。
-    vec_index_check: FunctionValue<'ctx>,
-    /// `void(ptr elements)`：`Vec(String)` 的容器析构（逐元素 release）；
+    /// `void(ptr handle, i64 index, location)`：读路径越界检查（`0 <= index < len`），
+    /// 越界报 E6003 + 位置并 exit 1（在范围内正常返回）。
+    vec_read_check: FunctionValue<'ctx>,
+    /// `void(ptr handle, i64 index, location)`：写路径检查（`0 <= index <= len`；
+    /// `index == len` 时扩容并 `len += 1`，对齐 VM 的 append），越界报 E6003。
+    vec_write_check: FunctionValue<'ctx>,
+    /// `void(ptr handle)`：标量容器的析构（free 数据区）；登记进对象头。
+    vec_destroy: FunctionValue<'ctx>,
+    /// `void(ptr handle)`：`Vec(String)` 的容器析构（逐元素 release + free 数据区）；
     /// 作为函数指针登记进容器对象头。
     vec_string_destroy: FunctionValue<'ctx>,
 }
@@ -1222,8 +1229,9 @@ impl<'ctx> Emitter<'ctx> {
             }
             Instruction::AllocArray { dst, size, .. } => {
                 // S4.1：容器只由**列表字面量**构造（长度是常量），分配走运行时
-                // `__yx_rt_vec_alloc`：32 字节头 + 零初始化元素区，返回元素区首地址。
-                // 元素区字节数按目标数据布局的 store size 求，不手算 ABI。
+                // `__yx_rt_vec_alloc`：32 字节头 + 状态块（data/len/cap/elem_size）
+                // + 至少 4 个元素容量的零初始化数据区，返回状态块地址（句柄）。
+                // 元素字节数按目标数据布局的 store size 求，不手算 ABI。
                 let length = match size {
                     Operand::Const(ConstValue::Int(value))
                         if *value >= 0 && *value <= i64::MAX as i128 =>
@@ -1288,8 +1296,7 @@ impl<'ctx> Emitter<'ctx> {
                     .repr
                     .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
                     .into_int_value();
-                let len = self.vec_len(handle, element, "vec.len")?;
-                self.vec_index_check(index_value, len, *span)?;
+                self.vec_read_check(handle, index_value, *span)?;
                 let element_pointer = self.vec_element_pointer(handle, element, index_value)?;
                 // 值表没有类型证据的索引结果只按**借用**读取（IR 没有它的释放
                 // 事实）；出现在转移位置的结果在分析层已排除出借用集合，照常
@@ -1307,9 +1314,12 @@ impl<'ctx> Emitter<'ctx> {
                 src,
                 span,
             } => {
-                // S4.1：原地写共享元素区（别名可见）。String 元素先 retain 新值、
-                // 再覆盖、最后 release 旧值——旧值在覆盖前已读进寄存器，释放它
-                // 不会动到新值；标量元素没有所有权，直接写。
+                // S4.1：写共享容器（别名可见）。写路径检查对齐 VM 的 StoreElement：
+                // `idx > len` 报 E6003；`idx == len` 是**追加**——检查入口扩容并
+                // `len += 1`，随后按当前数据指针写入（扩容可能搬动数据区，指针
+                // 必须重新取）。String 元素先 retain 新值、再覆盖、最后 release
+                // 旧值——旧值在覆盖前已读进寄存器，释放它不会动到新值；追加槽的
+                // 旧值是零初始化的 null，release 空转；标量元素直接写。
                 let container = self.read(&*locals, values, dst, analysis)?;
                 let ScalarType::Vec(element) = container.ty else {
                     bail!("StoreIndex container is {:?}, not a Vec", container.ty)
@@ -1324,23 +1334,22 @@ impl<'ctx> Emitter<'ctx> {
                     .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
                     .into_int_value();
                 let value = self.read(&*locals, values, src, analysis)?;
-                let len = self.vec_len(handle, element, "vec.len")?;
-                self.vec_index_check(index_value, len, *span)?;
+                self.vec_write_check(handle, index_value, *span)?;
                 let element_pointer = self.vec_element_pointer(handle, element, index_value)?;
                 self.vec_element_store(element_pointer, element, value)?;
             }
             Instruction::StringLength { dst, src, .. } => {
-                // `StringLength` 对容器是元素数口径（S4.1）：元素数由运行时按
-                // `size / elem_size` 求得，发射层不另算一份布局。
+                // `StringLength` 对容器是元素数口径（S4.1）：元素数由运行时从
+                // 状态块的 len 读，发射层不另算一份布局。
                 let container = self.read(locals, values, src, analysis)?;
-                let ScalarType::Vec(element) = container.ty else {
+                if !matches!(container.ty, ScalarType::Vec(_)) {
                     bail!("StringLength container is {:?}, not a Vec", container.ty)
-                };
+                }
                 let handle = container
                     .repr
                     .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
                     .into_pointer_value();
-                let len = self.vec_len(handle, element, "vec.len")?;
+                let len = self.vec_len(handle, "vec.len")?;
                 self.write(
                     &mut *locals,
                     values,
@@ -1448,37 +1457,48 @@ impl<'ctx> Emitter<'ctx> {
             .get_store_size(&llvm_ty as &dyn AnyType<'_>))
     }
 
-    /// `Vec(String)` 的容器析构函数指针；标量元素登记 null（运行时对 NULL 空转）。
+    /// 容器析构函数指针：标量元素登记 `__yx_rt_vec_destroy`（free 数据区），
+    /// `Vec(String)` 登记 `__yx_rt_vec_string_destroy`（逐元素 release + free）。
     fn vec_element_destroy(
         &self,
         element: VecElement,
     ) -> PointerValue<'ctx> {
-        if element == VecElement::String {
-            self.runtime
-                .vec_string_destroy
-                .as_global_value()
-                .as_pointer_value()
+        let destroy = if element == VecElement::String {
+            self.runtime.vec_string_destroy
         } else {
-            self.context.ptr_type(AddressSpace::default()).const_null()
-        }
+            self.runtime.vec_destroy
+        };
+        destroy.as_global_value().as_pointer_value()
     }
 
-    /// 容器元素数：`__yx_rt_vec_len(ptr, elem_size)`（null 句柄返回 0）。
+    /// 容器元素数据指针：`__yx_rt_vec_data(handle)`。扩容会搬动数据区，调用点
+    /// 必须在每次索引前重新取，不缓存。
+    fn vec_data(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>> {
+        let call = llvm(
+            self.builder
+                .build_call(self.runtime.vec_data, &[handle.into()], name),
+        )?;
+        Ok(call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("vector data returned no pointer"))?
+            .into_pointer_value())
+    }
+
+    /// 容器元素数：`__yx_rt_vec_len(handle)`（null 句柄返回 0）。
     fn vec_len(
         &mut self,
         handle: PointerValue<'ctx>,
-        element: VecElement,
         name: &str,
     ) -> Result<inkwell::values::IntValue<'ctx>> {
-        let elem_size = self.vec_element_size(element)?;
-        let call = llvm(self.builder.build_call(
-            self.runtime.vec_len,
-            &[
-                handle.into(),
-                self.context.i64_type().const_int(elem_size, false).into(),
-            ],
-            name,
-        ))?;
+        let call = llvm(
+            self.builder
+                .build_call(self.runtime.vec_len, &[handle.into()], name),
+        )?;
         Ok(call
             .try_as_basic_value()
             .basic()
@@ -1486,18 +1506,35 @@ impl<'ctx> Emitter<'ctx> {
             .into_int_value())
     }
 
-    /// 有符号越界检查入口：越界写 E6003 + 源码位置并 exit 1（范围内正常返回）。
-    fn vec_index_check(
+    /// 读路径越界检查：`0 <= index < len`，否则 E6003 + 位置（范围内正常返回）。
+    fn vec_read_check(
         &mut self,
+        handle: PointerValue<'ctx>,
         index: inkwell::values::IntValue<'ctx>,
-        len: inkwell::values::IntValue<'ctx>,
         span: Span,
     ) -> Result<()> {
-        let mut args = vec![index.into(), len.into()];
+        let mut args = vec![handle.into(), index.into()];
         args.extend(self.location_args(span)?);
         llvm(
             self.builder
-                .build_call(self.runtime.vec_index_check, &args, ""),
+                .build_call(self.runtime.vec_read_check, &args, ""),
+        )?;
+        Ok(())
+    }
+
+    /// 写路径检查：`0 <= index <= len`；`index == len` 时运行时扩容并
+    /// `len += 1`（对齐 VM 的 append），越界写 E6003 + 位置并 exit 1。
+    fn vec_write_check(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        index: inkwell::values::IntValue<'ctx>,
+        span: Span,
+    ) -> Result<()> {
+        let mut args = vec![handle.into(), index.into()];
+        args.extend(self.location_args(span)?);
+        llvm(
+            self.builder
+                .build_call(self.runtime.vec_write_check, &args, ""),
         )?;
         Ok(())
     }
@@ -1511,11 +1548,13 @@ impl<'ctx> Emitter<'ctx> {
     ) -> Result<PointerValue<'ctx>> {
         let llvm_ty = llvm_type(self.context, element.scalar())
             .ok_or_else(|| anyhow!("Vec element {element:?} has no LLVM form"))?;
-        // SAFETY: 索引在调用点已经过 __yx_rt_vec_index_check 的 0..len 检查，
-        // GEP 的元素类型与分配时的元素大小同源（同一份目标数据布局）。
+        // 扩容可能搬动数据区：每次索引都从状态块重新取数据指针，不缓存。
+        let data = self.vec_data(handle, "vec.data")?;
+        // SAFETY: 索引在调用点已经过读/写路径检查；GEP 的元素类型与分配时的
+        // 元素大小同源（同一份目标数据布局）。
         llvm(unsafe {
             self.builder
-                .build_gep(llvm_ty, handle, &[index], "vec.element")
+                .build_gep(llvm_ty, data, &[index], "vec.element")
         })
     }
 
@@ -2743,18 +2782,25 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[i64_ty.into(), i64_ty.into(), ptr_ty.into()], false),
         None,
     );
-    // 元素数：`size / elem_size` 的单点实现（null 句柄返回 0）。
-    let vec_len = module.add_function(
-        "__yx_rt_vec_len",
-        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+    // 元素数据指针：扩容会搬动数据区，每次索引重新取（单点实现）。
+    let vec_data = module.add_function(
+        "__yx_rt_vec_data",
+        ptr_ty.fn_type(&[ptr_ty.into()], false),
         None,
     );
-    // 有符号越界检查：负索引与 `>= len` 同归 E6003，带源码位置。
-    let vec_index_check = module.add_function(
-        "__yx_rt_vec_index_check",
+    // 元素数：状态块的 len（null 句柄返回 0）。
+    let vec_len = module.add_function(
+        "__yx_rt_vec_len",
+        i64_ty.fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    // 读/写路径检查：读 `0 <= index < len`，写 `0 <= index <= len`（== len 追加，
+    // 扩容并 len += 1），越界 E6003 + 源码位置。
+    let vec_read_check = module.add_function(
+        "__yx_rt_vec_read_check",
         context.void_type().fn_type(
             &[
-                i64_ty.into(),
+                ptr_ty.into(),
                 i64_ty.into(),
                 location[0],
                 location[1],
@@ -2765,7 +2811,28 @@ fn declare_runtime<'ctx>(
         ),
         None,
     );
-    // `Vec(String)` 的容器析构：作为函数指针登记进对象头（标量元素登记 null）。
+    let vec_write_check = module.add_function(
+        "__yx_rt_vec_write_check",
+        context.void_type().fn_type(
+            &[
+                ptr_ty.into(),
+                i64_ty.into(),
+                location[0],
+                location[1],
+                location[2],
+                location[3],
+            ],
+            false,
+        ),
+        None,
+    );
+    // 容器析构：标量 free 数据区，`Vec(String)` 逐元素 release 后 free；
+    // 作为函数指针登记进对象头。
+    let vec_destroy = module.add_function(
+        "__yx_rt_vec_destroy",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
     let vec_string_destroy = module.add_function(
         "__yx_rt_vec_string_destroy",
         context.void_type().fn_type(&[ptr_ty.into()], false),
@@ -2798,8 +2865,11 @@ fn declare_runtime<'ctx>(
         release,
         str_concat,
         vec_alloc,
+        vec_data,
         vec_len,
-        vec_index_check,
+        vec_read_check,
+        vec_write_check,
+        vec_destroy,
         vec_string_destroy,
     }
 }

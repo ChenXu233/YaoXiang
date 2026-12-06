@@ -438,6 +438,12 @@ pub(super) fn analyze_module(
         .iter()
         .filter(|function| reachable.contains(&function.name))
     {
+        // std 库函数不在 AOT 支持集：调用点在 Call 臂带位置拒绝，这里不为它们
+        // 建签名——库函数体仍带泛型/借用形态，进入 AOT 类型面只会产生无位置的
+        // 内部错误（见 Call 臂的 std 拒绝）。
+        if function.name.starts_with("std.") {
+            continue;
+        }
         if function.generic_params.is_some()
             || matches!(function.body, FunctionBody::TypeDecl { .. })
         {
@@ -556,6 +562,13 @@ pub(super) fn analyze_module(
         deferred.clear();
         for index in std::mem::take(&mut remaining) {
             let function = &module.functions[index];
+            // std 库函数体不分析：用户调用点已带位置拒绝（Call 臂），库函数体
+            // 可能仍是泛型/借用形态，其内部值表不保证有 AOT 可用的类型证据。
+            if function.name.starts_with("std.") {
+                analyzed_names.insert(function.name.clone());
+                progressed = true;
+                continue;
+            }
             let blocker = creators.get(&function.name).and_then(|sites| {
                 sites
                     .iter()
@@ -1563,7 +1576,7 @@ fn analyze_stream(
                 func,
                 args,
                 def,
-                ..
+                span,
             } => {
                 let Operand::Const(ConstValue::String(name)) = func else {
                     return Err(unsupported(format!("indirect call target {func:?}")));
@@ -1603,6 +1616,17 @@ fn analyze_stream(
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
+                    // std 库函数（上面三个内建通道之外）不在 AOT 支持集：在**调用点**
+                    // 带位置拒绝，而不是分析库函数体时给无位置的内部错误。
+                    // StoreIndex 的写路径已支持可增长追加（xs[xs.length] = v），
+                    // 但 std.list.push/append 等库函数本身留后续切片。
+                    if resolved.starts_with("std.") {
+                        return Err(anyhow!(
+                            "native AOT unsupported input at {source_name}:{}:{} in {function_name}: std library function {resolved:?} is outside the AOT support set; growable append is supported on StoreIndex (xs[xs.length] = v), but std.list functions are not part of this slice",
+                            span.start.line,
+                            span.start.column
+                        ));
+                    }
                     let signature = signatures.get(resolved).ok_or_else(|| {
                         unsupported(format!("unknown direct call target {resolved:?}"))
                     })?;

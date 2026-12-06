@@ -494,25 +494,35 @@ void *__yx_rt_str_concat(
     return bytes;
 }
 
-// ── Vec 容器（S4.1）──────────────────────────────────────────────
+// ── Vec 容器（S4.1，可增长）───────────────────────────────────────
 //
-// 容器与闭包环境、owned 字符串共用同一套 32 字节头：载荷是**元素区**，
-// Vec(T) 的值是元素区首地址（指针句柄），长度不进值形状——句柄是共享的堆
-// 对象，拷贝只是复制指针（R2 retain），原地写对别名可见。
+// 容器与闭包环境、owned 字符串共用同一套 32 字节头。载荷是**容器状态块**
+// （YxVecState）：元素数据指针、当前长度、容量与元素大小。Vec(T) 的值是状态块
+// 首地址（指针句柄），长度与数据指针都不进值形状——句柄是共享的堆对象，拷贝
+// 只是复制指针（R2 retain）；追加/扩容改的是同一份状态块，因此**所有别名都
+// 看得见**新长度与新数据地址。元素数据区单独分配：扩容时 realloc 可能搬动它，
+// 任何按值保存的元素地址都会悬垂，所以发射层每次索引都重新读状态块的 data
+// （经 __yx_rt_vec_data），不缓存。
 //
-// 头里的 size 是元素区的**字节数**（不是元素数）：元素数由
-// __yx_rt_vec_len(elements, elem_size) 按 size / elem_size 求得，因此运行时
-// 不需要在头里另存一份长度（禁令一：同一事实只有一份）。
+// 头里的 size 是**载荷（状态块）字节数**，不参与元素数计算——元素数只由
+// 状态块的 len 给出（禁令一：同一事实只有一份）。
 //
-// **零初始化**：元素区按字节清零（calloc），Vec(String) 的每个元素因此是
-// { NULL, 0 }——越界检查之外的路径不会读到未初始化内存；元素区的所有权记账
-// 交给编译期：写入点先 retain 新值、覆盖元素、再 release 旧值（这个顺序保证
-// 「新值与旧值是同一对象」时不会自释放），容器计数归零时由**容器析构**逐元素
-// release（__yx_rt_vec_string_destroy，登记在本头的析构槽里）。
+// **容量与增长**：vec_alloc 至少分配 4 个元素容量（len 更大时按 len），数据区
+// 整段零初始化（calloc），Vec(String) 的每个空元素因此是 { NULL, 0 }。追加到
+// idx == len 时按**至少 2 倍**增长（__yx_rt_vec_reserve），新容量段同样清零。
+// 增长不改容器对象的引用计数：数据区不是托管对象，只有状态块是。
 //
-// **越界**：索引入口只做一次有符号检查（负索引与 >= len 同归 E6003，与 VM
-// 的 index_arg_at 同口径），失败写 error[E6003] + 源码位置并 exit 1；诊断只
-// 比较 E 码、文件与行（见设计文档「错误 ABI」）。
+// **写路径与越界**（S4.1，对齐 VM 的 StoreElement 语义）：
+// - 读（LoadIndex）：负索引与 idx >= len 同归 E6003；
+// - 写（StoreIndex）：负索引与 idx > len 同归 E6003；idx == len 是**追加**——
+//   扩容、写入、len += 1，与 VM 对 List 的 append 同结果。
+// 失败写 error[E6003] + 源码位置并 exit 1；诊断只比较 E 码、文件与行（见设计
+// 文档「错误 ABI」）。
+//
+// **元素所有权**：写入点先 retain 新值、覆盖元素、再 release 旧值（这个顺序
+// 保证「新值与旧值是同一对象」时不会自释放）；追加写到的槽是零初始化的旧值，
+// release 空转。容器计数归零时由**容器析构**逐元素 release 并 free 数据区
+// （__yx_rt_vec_string_destroy / __yx_rt_vec_destroy，登记在本头的析构槽里）。
 
 // Vec(String) 的元素布局：{ ptr, len }，与 LLVM 侧的 { i8*, i64 } 逐位一致
 // （16 字节、8 字节对齐）。析构按这个布局逐元素 release。
@@ -523,53 +533,120 @@ typedef struct {
 
 _Static_assert(sizeof(YxString) == 16, "Vec(String) elements must stay 16 bytes");
 
+// 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
+// 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。
+typedef struct {
+    uint8_t *data;
+    uint64_t len;
+    uint64_t cap;
+    uint64_t elem_size;
+} YxVecState;
+
+_Static_assert(sizeof(YxVecState) == 32, "the vector state block must stay 32 bytes");
+
+// 初始容量：至少 4 个元素，避免字面量后第一次追加就 realloc。
+#define YX_VEC_MIN_CAPACITY 4u
+
+static YxVecState *yx_vec_state(const void *handle) {
+    return (YxVecState *)handle;
+}
+
+// 保证容量 >= needed：按至少 2 倍增长，新容量段清零；失败即退出。
+static void yx_vec_reserve(YxVecState *state, uint64_t needed) {
+    if (needed <= state->cap) {
+        return;
+    }
+    uint64_t capacity =
+        state->cap < YX_VEC_MIN_CAPACITY ? YX_VEC_MIN_CAPACITY : state->cap;
+    while (capacity < needed) {
+        if (capacity > UINT64_MAX / 2) {
+            capacity = needed;
+            break;
+        }
+        capacity *= 2;
+    }
+    if (capacity > UINT64_MAX / state->elem_size) {
+        fputs("error: vector element area length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t old_bytes = state->cap * state->elem_size;
+    const uint64_t new_bytes = capacity * state->elem_size;
+    if (new_bytes > SIZE_MAX) {
+        fputs("error: vector element area is too large to allocate\n", stderr);
+        exit(1);
+    }
+    uint8_t *data = realloc(state->data, (size_t)new_bytes);
+    if (data == NULL) {
+        fputs("error: out of memory while growing a vector\n", stderr);
+        exit(1);
+    }
+    memset(data + old_bytes, 0, (size_t)(new_bytes - old_bytes));
+    state->data = data;
+    state->cap = capacity;
+}
+
 void *__yx_rt_vec_alloc(uint64_t elem_size, uint64_t len, YxEnvDestroy destroy) {
     yx_rc_trace();
     if (elem_size == 0) {
         fputs("error: vector element size must be non-zero\n", stderr);
         exit(1);
     }
-    if (len > UINT64_MAX / elem_size) {
+    const uint64_t capacity =
+        len < YX_VEC_MIN_CAPACITY ? YX_VEC_MIN_CAPACITY : len;
+    if (capacity > UINT64_MAX / elem_size) {
         fputs("error: vector element area length overflows\n", stderr);
         exit(1);
     }
-    const uint64_t bytes = elem_size * len;
-    if (bytes > SIZE_MAX - sizeof(YxObjectHeader)) {
+    const uint64_t bytes = capacity * elem_size;
+    if (bytes > SIZE_MAX) {
         fputs("error: vector element area is too large to allocate\n", stderr);
         exit(1);
     }
-    // 空容器的元素区仍占 1 字节：载荷指针必须可 free，且不能与 NULL 混淆
-    // （NULL 是「没有对象」的哨兵，__yx_rt_retain/release 对它空转）。
-    const uint64_t payload = bytes == 0 ? 1 : bytes;
-    YxObjectHeader *header = calloc(1, sizeof(YxObjectHeader) + (size_t)payload);
+    // 数据区与对象分开分配：对象载荷是状态块（定长），数据区按容量零初始化。
+    uint8_t *data = calloc(1, (size_t)bytes);
+    if (data == NULL) {
+        fputs("error: out of memory while allocating a vector\n", stderr);
+        exit(1);
+    }
+    YxObjectHeader *header =
+        calloc(1, sizeof(YxObjectHeader) + sizeof(YxVecState));
     if (header == NULL) {
         fputs("error: out of memory while allocating a vector\n", stderr);
         exit(1);
     }
     header->refcount = 1;
     header->kind = YX_OBJECT_KIND_VEC;
-    header->size = bytes;
+    header->size = sizeof(YxVecState);
     header->destroy = destroy;
-    void *elements = (void *)(header + 1);
+    YxVecState *state = (YxVecState *)(header + 1);
+    state->data = data;
+    state->len = len;
+    state->cap = capacity;
+    state->elem_size = elem_size;
+    void *handle = state;
     if (yx_rc_trace()) {
         yx_rc_allocs += 1;
-        yx_rc_track(elements);
+        yx_rc_track(handle);
     }
-    return elements;
+    return handle;
 }
 
-// 元素数 = 元素区字节数 / 元素大小。null 句柄返回 0（与 retain/release 的
-// null 空转同口径），elem_size 为 0 时也返回 0 而不是除零。
-uint64_t __yx_rt_vec_len(const void *elements, uint64_t elem_size) {
-    if (elements == NULL || elem_size == 0) {
-        return 0;
-    }
-    return yx_rc_header((void *)elements)->size / elem_size;
+// 元素数据指针：扩容会搬动数据区，发射层每次索引都从这里重新取，不缓存。
+const void *__yx_rt_vec_data(const void *handle) {
+    const YxVecState *state = (const YxVecState *)handle;
+    return state == NULL ? NULL : state->data;
 }
 
-// 有符号越界检查：负索引与 >= len 同归 E6003（与 VM 的 index_arg_at 同口径）；
-// 在范围内正常返回，越界写 error[E6003] + 源码位置并 exit 1。
-void __yx_rt_vec_index_check(int64_t index, uint64_t len, YX_LOCATION_ARGS) {
+// 元素数来自状态块的 len；null 句柄返回 0（与 retain/release 的 null 空转同口径）。
+uint64_t __yx_rt_vec_len(const void *handle) {
+    const YxVecState *state = (const YxVecState *)handle;
+    return state == NULL ? 0 : state->len;
+}
+
+// 读路径越界检查：负索引与 idx >= len 同归 E6003（与 VM 的 index_arg_at 同口径）。
+void __yx_rt_vec_read_check(const void *handle, int64_t index, YX_LOCATION_ARGS) {
+    const YxVecState *state = (const YxVecState *)handle;
+    const uint64_t len = state == NULL ? 0 : state->len;
     if (index >= 0 && (uint64_t)index < len) {
         return;
     }
@@ -584,16 +661,57 @@ void __yx_rt_vec_index_check(int64_t index, uint64_t len, YX_LOCATION_ARGS) {
     yx_fail(6003, message, written > 0 ? (uint64_t)written : 0, YX_LOCATION);
 }
 
-// Vec(String) 的容器析构：计数归零时逐元素 release 一次。元素区在毒化之前
-// 仍然有效（见 __yx_rt_release）；字符串字面量元素因 immortal 哨兵空转。
-void __yx_rt_vec_string_destroy(void *elements) {
-    if (elements == NULL) {
+// 写路径检查（对齐 VM 的 StoreElement）：负索引与 idx > len 报 E6003；idx == len
+// 是追加——扩容、写入由发射层随后完成，这里先把 len 加一。null 句柄没有可追加
+// 的状态块，任何下标都按越界失败（不静默丢写）。
+void __yx_rt_vec_write_check(void *handle, int64_t index, YX_LOCATION_ARGS) {
+    YxVecState *state = yx_vec_state(handle);
+    const uint64_t len = state == NULL ? 0 : state->len;
+    if (state != NULL && index >= 0 && (uint64_t)index <= len) {
+        if ((uint64_t)index == len) {
+            yx_vec_reserve(state, len + 1);
+            state->len = len + 1;
+        }
         return;
     }
-    YxString *items = (YxString *)elements;
-    const uint64_t count = yx_rc_header(elements)->size / sizeof(YxString);
-    for (uint64_t index = 0; index < count; index++) {
+    char message[128];
+    const int written = snprintf(
+        message,
+        sizeof message,
+        "index out of bounds: valid range is 0..%" PRIu64 ", found %" PRId64,
+        len,
+        index
+    );
+    yx_fail(6003, message, written > 0 ? (uint64_t)written : 0, YX_LOCATION);
+}
+
+// 标量容器的析构：数据区不是托管对象，释放容器时 free 一次。
+void __yx_rt_vec_destroy(void *handle) {
+    YxVecState *state = yx_vec_state(handle);
+    if (state == NULL) {
+        return;
+    }
+    free(state->data);
+    state->data = NULL;
+    state->len = 0;
+    state->cap = 0;
+}
+
+// Vec(String) 的容器析构：计数归零时逐元素 release 一次，再 free 数据区。
+// 元素区在毒化之前仍然有效（见 __yx_rt_release）；字符串字面量元素因 immortal
+// 哨兵空转。
+void __yx_rt_vec_string_destroy(void *handle) {
+    YxVecState *state = yx_vec_state(handle);
+    if (state == NULL) {
+        return;
+    }
+    YxString *items = (YxString *)state->data;
+    for (uint64_t index = 0; index < state->len; index++) {
         __yx_rt_release((void *)items[index].ptr);
     }
+    free(state->data);
+    state->data = NULL;
+    state->len = 0;
+    state->cap = 0;
 }
 
