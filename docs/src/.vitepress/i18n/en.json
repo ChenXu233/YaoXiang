@@ -36,6 +36,10 @@
           "link": "/dev/"
         },
         {
+          "text": "Performance",
+          "link": "/en/dev/perf/"
+        },
+        {
           "text": "Playground",
           "link": "/playground/"
         },
@@ -413,6 +417,15 @@
           {
             "text": "CLI Specification",
             "link": "/dev/design/formatter/cli"
+          }
+        ]
+      },
+      {
+        "text": "Performance & Benchmarks",
+        "items": [
+          {
+            "text": "Performance Trends",
+            "link": "/en/dev/perf/"
           }
         ]
       },

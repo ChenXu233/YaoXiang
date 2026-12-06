@@ -198,3 +198,12 @@
 #nprogress .bar {
   background: oklch(55% 0.24 28) !important;
 }
+
+/* ===== 性能趋势数据页：图表需要比默认正文更宽 ===== */
+.perf-page .VPDoc .container {
+  max-width: 1240px;
+}
+
+.perf-page .VPDoc:not(.has-aside) .content {
+  max-width: none;
+}

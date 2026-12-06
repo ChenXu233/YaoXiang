@@ -25,6 +25,11 @@ Not sure which category applies? Read Step 0 of HOWTO first; it will determine t
 refactoring: 01 Feature Routing, 02 Phase Contracts, 03 Type Representation, 04 SSA, 05 Frontend
 Paradigms, 06 Cleanup Checklist, 07 Equivalence Criteria, 08 Maintenance Mechanisms.
 
+## Performance and Benchmarks
+
+- [Performance Trends](./perf/index.md): nightly benchmark trends backed by
+  `benches/history/*.jsonl`
+
 ## Tool Design Specifications
 
 - [design/check/](./design/check/): Design specifications for the yx check static analysis tool

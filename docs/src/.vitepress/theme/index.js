@@ -10,6 +10,7 @@ import nprogress from 'vitepress-plugin-nprogress'
 import BackToTop from 'vitepress-plugin-back-to-top'
 import VersionSwitcher from './components/VersionSwitcher.vue'
 import Playground from "./components/Playground.vue";
+import PerformanceTrends from "./components/PerformanceTrends.vue";
 import Home from "./layout/Home.vue";
 import Download from "./layout/Download.vue";
 import Community from "./layout/Community.vue";
@@ -35,6 +36,7 @@ export default {
     // 注册 VersionSwitcher 组件
     app.component("VersionSwitcher", VersionSwitcher);
     app.component("Playground", Playground);
+    app.component("PerformanceTrends", PerformanceTrends);
     app.component("BackToTop", BackToTop);
 
     // nprogress 页面加载进度条

@@ -172,6 +172,7 @@ export default defineConfig({
               { text: "阐释", link: "/explanation/" },
               { text: "RFC", link: "/rfc/" },
               { text: "开发", link: "/dev/" },
+              { text: "性能趋势", link: "/dev/perf/" },
               { text: "码场", link: "/playground/" },
               { text: "博客", link: "/blog/" },
             ],
@@ -429,6 +430,10 @@ export default defineConfig({
                 { text: "错误处理", link: "/dev/design/formatter/error-handling" },
                 { text: "CLI 规范", link: "/dev/design/formatter/cli" },
               ],
+            },
+            {
+              text: "性能与基准",
+              items: [{ text: "性能趋势", link: "/dev/perf/" }],
             },
             {
               text: "流程与规范",
