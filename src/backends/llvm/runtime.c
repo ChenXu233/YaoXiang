@@ -506,8 +506,9 @@ void *__yx_rt_str_concat(
 //
 // **零初始化**：元素区按字节清零（calloc），Vec(String) 的每个元素因此是
 // { NULL, 0 }——越界检查之外的路径不会读到未初始化内存；元素区的所有权记账
-// 交给编译期：写入点先 release 旧值再 retain 新值，容器计数归零时由**容器
-// 析构**逐元素 release（__yx_rt_vec_string_destroy，登记在本头的析构槽里）。
+// 交给编译期：写入点先 retain 新值、覆盖元素、再 release 旧值（这个顺序保证
+// 「新值与旧值是同一对象」时不会自释放），容器计数归零时由**容器析构**逐元素
+// release（__yx_rt_vec_string_destroy，登记在本头的析构槽里）。
 //
 // **越界**：索引入口只做一次有符号检查（负索引与 >= len 同归 E6003，与 VM
 // 的 index_arg_at 同口径），失败写 error[E6003] + 源码位置并 exit 1；诊断只

@@ -331,10 +331,10 @@ pub(super) struct FunctionAnalysis {
     /// 本函数里带 `Drop(Local)` 释放事实的槽位（S4.1，隐式出口释放的判据）。
     ///
     /// 释放事实唯一来源仍是 L3：所有权层把容器值的绑定/传参记成 **Move** 时，
-    /// 源槽不再进入释放计划——也就是说「源槽没有 Drop」就是「它的那部分所有权
-    /// 已经移交」这一事实在 IR 里的投影。发射层据此把这次拷贝收紧成**转移**
-    /// （不 retain，把源槽持有的引用直接交给目标位置），见
-    /// `Emitter::is_container_move`。
+    /// 源槽不再进入释放计划（「源槽没有 Drop」就是「它的那部分所有权已经移交」
+    /// 这一事实在 IR 里的投影）。发射层不据此改写拷贝语义——`Move`/`Load`/
+    /// `Store` 仍按 R2 在**拷贝点 retain**；被移出槽位持有的那份引用由
+    /// `implicit_local_releases` 在每条 `Ret` 出口补一次 release（见该字段）。
     pub(super) local_releases: HashSet<usize>,
 }
 
@@ -1817,7 +1817,8 @@ fn analyze_stream(
                         read(src, &result)?;
                     }
                 }
-                // 释放事实的槽位集合：发射层用它区分「拷贝」与「移动转移」。
+                // 释放事实的槽位集合：隐式出口释放判据用它排除已有 Drop(Local)
+                // 的槽位。
                 if let Operand::Local(slot) = src {
                     result.local_releases.insert(*slot);
                 }
