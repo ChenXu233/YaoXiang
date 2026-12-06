@@ -11,7 +11,7 @@ use crate::util::span::Span;
 
 // 辅助函数
 
-/// 内建类型在 AST 里的唯一写法：Name（WBS 6.3 删除了 Int/Float/… 专用变体）。
+/// 内建类型在 AST 里的唯一写法：Name（删除了 Int/Float/… 专用变体）。
 fn builtin_ty(name: &str) -> ast::Type {
     ast::Type::Name {
         name: name.to_string(),

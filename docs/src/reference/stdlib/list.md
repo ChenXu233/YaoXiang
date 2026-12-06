@@ -74,7 +74,9 @@ main: () -> Void = {
 | `empty`      | `(T: Type) -> Vec(T)`                                                                      |
 | `of`         | `(T: Type) -> (data: Vec(T)) -> Vec(T)`                                                    |
 
-<!-- stdlib:table:list end -->## 函数
+<!-- stdlib:table:list end -->
+
+## 函数
 
 ### push
 
@@ -281,7 +283,7 @@ first: (A: Type) -> (list: &Vec(A)) -> A
 返回首元素。
 
 错误：**空列表会抛出 `E6003`**——`src/std/list.yx:82-89` 的兜底分支读 `zero[0]`，
-空 `Vec` 的下标 0 越界。请先判 [`is_empty`](#is_empty)。
+空 `Vec` 的下标 0 越界。请先判 [`is_empty`](#is-empty)。
 
 ```yaoxiang
 use std.assert
@@ -594,7 +596,7 @@ Iter: (T: Type) -> Type = {
 
 源列表按值传入，调用后即被**移动**。
 
-返回：`Iter(T)` 值，交给 [`next`](#next) / [`has_next`](#has_next) 使用。
+返回：`Iter(T)` 值，交给 [`next`](#next) / [`has_next`](#has-next) 使用。
 
 ```yaoxiang
 use std.assert
@@ -621,7 +623,7 @@ next: (T: Type) -> (it: &mut Iter(T)) -> T
 返回：当前元素。
 
 > **借用语义**：`next` 取 `&mut Iter(T)`、`has_next` 取 `&Iter(T)`，**都不移动**迭代器，
-> 因此同一个迭代器可以连续取元素。调用前请先判 [`has_next`](#has_next)：迭代结束后再取
+> 因此同一个迭代器可以连续取元素。调用前请先判 [`has_next`](#has-next)：迭代结束后再取
 > 会由 `Vec` 的边界检查兜住并报 `E6003`，**不返回 `Void`**
 > （`src/std/list.yx:277-285`）。
 >

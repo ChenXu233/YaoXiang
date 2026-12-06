@@ -16,7 +16,7 @@ if Expr Block ('else' 'if' Expr Block)* ('else' Block)?
 ```
 
 用日常语言翻译：`if` 开头，后面跟一个条件表达式和一个代码块，之后可以接零到多个
-`else if 条件 代码块`，最后可以有一个可选的 `else 代码块`。
+`else if 条件代码块`，最后可以有一个可选的 `else 代码块`。
 
 最简单的形式——只有 `if`：
 

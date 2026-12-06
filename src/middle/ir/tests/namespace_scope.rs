@@ -1,4 +1,4 @@
-//! 谓词命名空间的**范围**判据（F14-A / RFC-039 D62 修复轮）
+//! 谓词命名空间的**范围**判据（F14-A / 量词读数修复轮）
 //!
 //! 规范：`TypeLevelNamespace::scan` 的契约是「多文件项目传**全部单元**」——
 //! 走查期（Registry / Typecheck）与生成期（IrGeneration）必须消费**同一份**并集；
@@ -121,11 +121,11 @@ fn test_generation_and_walk_agree_on_same_namespace() {
     // Assert — 两阶段对同一入参同判
     assert!(
         !walk_with_union.contains("N") && gen_with_union.is_none(),
-        "并集：走查期 N 不是 q=0、生成期 generic_params 为空；实际 走查={walk_with_union:?} 生成={gen_with_union:?}"
+        "并集：走查期 N 不是 q=0、生成期 generic_params 为空；实际走查={walk_with_union:?} 生成={gen_with_union:?}"
     );
     assert!(
         walk_single.contains("N") && gen_single == Some(vec!["N".to_string()]),
-        "单元素集：走查期 N 是 q=0、生成期 generic_params=[\"N\"]；实际 走查={walk_single:?} 生成={gen_single:?}"
+        "单元素集：走查期 N 是 q=0、生成期 generic_params=[\"N\"]；实际走查={walk_single:?} 生成={gen_single:?}"
     );
 }
 

@@ -5,7 +5,7 @@
 //! - mut 变量赋值：kill 所有依赖该变量的假设（标记为 dead）
 //! - 分支结束：exit_scope 移除当前 scope 内的所有假设
 //!
-//! 6.9.4（RFC-039 D62 / issue #534）起另有**证据边界（barrier）**：函数体 / 闭包体 /
+//! 6.9.4（量词读数 / issue #534）起另有**证据边界（barrier）**：函数体 / 闭包体 /
 //! spawn 体各自是一道边界。体外事实不入体、体内自产的事实只在体内可见、出体即亡
 //! （见 enter_barrier / restore_barrier）。证据读取的唯一出口是 visible 与
 //! const_equalities——两者都只认边界以上的事实。
@@ -173,7 +173,7 @@ impl FlowSensitiveGamma {
     /// - 只看 visible()：边界外的事实不入体。
     /// - **绑定校验（F-1）**：`resolve` 把名字解析到此刻最内层绑定的身份（调用方
     ///   传 [`scope_binding_key`]，与值环境同一条链）；快照不是当前绑定的事实不产值
-    ///   ——见 [`bindings_are_current`]。这是本方法成为**生产唯一读取口**的原因：
+    ///   ——见 `bindings_are_current`。这是本方法成为**生产唯一读取口**的原因：
     ///   无 resolve 的读法无法区分「同名的另一次绑定」。
     pub fn const_equalities_resolved(
         &self,

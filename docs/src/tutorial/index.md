@@ -92,6 +92,7 @@ description: '系统学习 YaoXiang 核心概念'
 - [所有权](advanced/ownership/index.md) - 借用、引用与所有权模型
 
 推荐从 [快速开始](getting-started) 开始系统学习。
+
 ---
 
 > 「天行健，君子以自强不息。」

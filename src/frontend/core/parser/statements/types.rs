@@ -67,7 +67,7 @@ pub fn parse_type_annotation_required(state: &mut ParserState<'_>) -> Option<Typ
 /// 解析递归深度闸的**类型汇点**（issue #540 修复轮）：Ptr/Ref/泛型构造/
 /// 具名 struct/函数类型/元组/类型体各臂的自递归与互递归都回入本函数，
 /// 全部经同一 enter/exit 计数（与语句/表达式两汇点同机制、同一
-/// [`MAX_PARSE_DEPTH`](crate::frontend::core::parser::parser_state::MAX_PARSE_DEPTH)
+/// `MAX_PARSE_DEPTH`
 /// 常数，不另设第二套计数）。实测登记（1MB 参照线程，debug 构建）：
 /// 类型递归崩溃起点 struct 386 / generic 595 / Ptr 928 / Ref 930 / Fn 930
 /// 层——全部 ≤ 闸值 1024，按「类型闸值 ≥ 实测崩溃起点」判据并入单闸；
@@ -238,7 +238,7 @@ fn parse_type_annotation_nested(
         Some(TokenKind::LParen) => {
             // 形态分流（唯一判据 = 括号配平后是不是 `->`）：
             // 1. 一组形参 + 箭头 ⇒ 函数类型——与**声明签名**共用同一个产生式
-            //    （`Param ::= Identifier ':' TypeExpr | TypeExpr`，RFC-039 D53）；
+            //    （`Param ::= Identifier ':' TypeExpr | TypeExpr`，裸类型项）；
             // 2. 其余 ⇒ 元组 / 完整类型括号 / 返回位具名括号（RFC-004 / RFC-027 §3）。
             //
             // 此处已在类型递归闸内（本函数由 `parse_type_annotation_with` 计数），
@@ -535,7 +535,7 @@ impl ParamTyMode {
 /// **唯一实现点**。三处前瞻共用：类型位的 `(` 分支、柯里组
 /// （`(a: Int) -> (Int) -> Int` 的返回位）、括号返回位
 /// （`-> ((a: Int) -> Int)`）。判据只问「配平后是不是箭头」——形参项是
-/// **命名**（`a: Int`）还是**裸类型**（`Int`）不参与判定：D53 之后两者都是形参，
+/// **命名**（`a: Int`）还是**裸类型**（`Int`）不参与判定：裸类型项之后两者都是形参，
 /// 按首 token 形态分流会让 `(Int, Int) -> Int` 与 `(List(Int)) -> Int` 走不同分支。
 pub(super) fn at_fn_param_group(state: &mut ParserState<'_>) -> bool {
     if !state.at(&TokenKind::LParen) {
@@ -548,7 +548,7 @@ pub(super) fn at_fn_param_group(state: &mut ParserState<'_>) -> bool {
     after_is_arrow
 }
 
-/// 单个形参项（**唯一**产生式实现，RFC-039 D53 / SPEC type-system §3.5）：
+/// 单个形参项（**唯一**产生式实现，裸类型项 / SPEC type-system §3.5）：
 ///
 /// ```text
 /// Param ::= 'mut'? Identifier ':' TypeExpr    // 带名：名字进契约
@@ -557,7 +557,7 @@ pub(super) fn at_fn_param_group(state: &mut ParserState<'_>) -> bool {
 ///
 /// 分流判据只有「标识符后面跟不跟 `:`」这一处。裸类型项产出
 /// `name = ""` 的形参（[`Param::anonymous`] 的同一形态）——名字属于实现
-/// （lambda 头自带，RFC-007 §47），AST 不伪造名字。
+/// （lambda 头自带，RFC-003-ir-and-criteria §47），AST 不伪造名字。
 ///
 /// `mut` 只在**形参位**口径（`Signature` / `SignatureNoConst`）消费：`(mut x: Int)`
 /// 是形参，而元组/括号**类型位**的 `(mut T, U)` 不是形参表，保持既有
@@ -654,7 +654,7 @@ pub(super) fn parse_fn_type_with_names(
 /// [`parse_fn_type_with_names`] 的闸内本体。
 ///
 /// 形参项的产生式在 [`parse_param_item`]（唯一实现）：`Param ::= Identifier ':' TypeExpr | TypeExpr`
-/// （RFC-039 D53）。此处只负责列表与尾部的 `)` / `->` / 返回位。
+/// （裸类型项）。此处只负责列表与尾部的 `)` / `->` / 返回位。
 fn parse_fn_type_with_names_nested(
     state: &mut ParserState<'_>,
     mode: ParamTyMode,
@@ -796,7 +796,7 @@ fn parse_struct_type(state: &mut ParserState<'_>) -> Option<Type> {
                         // 匿名函数绑定: name: FnType[pos] = lambda
                         //
                         // 形参与返回类型由**注解**提供：注解不是函数类型时没有可用的真实
-                        // 类型，只能报诊断并放弃该绑定——不得伪造返回值（WBS 6.6.7；
+                        // 类型，只能报诊断并放弃该绑定——不得伪造返回值（
                         // 6.3 的 `Type::Name{"()"}` 兜底正是被删掉的伪造载体）。
                         let Some((params, return_type)) = extract_fn_type_info(&field_type) else {
                             state.error(
@@ -1036,8 +1036,7 @@ fn unwrap_transparent_type(mut ty: &Type) -> &Type {
 /// 从函数类型中提取形参与返回类型。
 ///
 /// 返回 `None` = 注解（剥掉透明括号后）**不是**函数类型：匿名函数绑定的形参与返回
-/// 类型由注解提供，没有函数类型就没有可用的真实类型，调用方必须报诊断并放弃该绑定
-/// （WBS 6.6.7）。
+/// 类型由注解提供，没有函数类型就没有可用的真实类型，调用方必须报诊断并放弃该绑定。
 ///
 /// **不得**改成任何「占位返回类型」兜底——6.3 曾把 `Type::Void` 兜底换成
 /// `Type::Name{"()"}`：那既不是真实类型（下游会当成用户类型或 `Void` 的类型写法），

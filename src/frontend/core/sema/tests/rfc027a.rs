@@ -164,7 +164,7 @@ f: (a: Int) -> BogusType = {
 
 /// RFC-027a —— `Terminates` 元数错误须报错，不得静默忽略
 ///
-/// 二元形态 `Terminates(fn_ty, m)` 尚为 park（D1），多余实参不得被丢弃。
+/// 二元形态 `Terminates(fn_ty, m)` 尚为 park，多余实参不得被丢弃。
 #[test]
 fn test_terminates_arity_mismatch_is_rejected() {
     // Arrange

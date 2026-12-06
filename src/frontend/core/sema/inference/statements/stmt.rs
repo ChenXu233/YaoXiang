@@ -1,4 +1,4 @@
-//! 语句分派族（WBS S13.5）：`check_stmt` 的 `StmtKind` 全臂分派、变量 / `for` /
+//! 语句分派族：`check_stmt` 的 `StmtKind` 全臂分派、变量 / `for` /
 //! `if` 语句与块走查、Γ 守卫族、分支尾类型收集。
 //!
 //! 与 `super`（`statements/mod.rs`）的分界：本文件只放「逐语句走查 + Γ 守卫」；
@@ -121,7 +121,7 @@ impl StatementChecker {
                     // RFC-010 类型定义绑定（`Db = unsafe { Db: Type = {...}; Db }`）
                     // 也是元绑定：编译期构造类型，不引入运行时变量。
                     || Expr::is_type_def_binding(value.as_deref());
-                // 绑定名的声明 span（#433/D55）：定义事件与引用 resolves_to 的落点。
+                // 绑定名的声明 span（#433/LSP 语义索引）：定义事件与引用 resolves_to 的落点。
                 // Var 左值用名字自身 span；字段/方法绑定用语句 span（声明行）。
                 let def_span = name_span.unwrap_or(*stmt_span);
                 // 签名形参的唯一来源：注解里的 Type::Fn 链（6.5.2：不再有并行形参表）
@@ -599,7 +599,7 @@ impl StatementChecker {
                         None
                     };
                     let mut seed_matched = false;
-                    // 元素按**元素槽**定型（WBS 6.8.7-3）：容器注解里的字面量实参是
+                    // 元素按**元素槽**定型：容器注解里的字面量实参是
                     // 长度槽（`Vec(3)` 的 3 是元素个数，不是元素类型），元素取它的
                     // 基类型——`[1, 2, 3]` 与 `[1, 2, 4]` 都按 `Int` 定型；
                     // `Vec(Int)` 的元素槽仍是 `Int`（零回归）。长度槽的校验在同段末尾。
@@ -1198,7 +1198,7 @@ impl StatementChecker {
     /// 直接使用同一个 ScopeManager 和 Solver，确保变量状态正确传递。
     /// 这是方案 C 的核心。
     /// 直接使用同一个 scope 和 solver，确保类型状态正确传递
-    /// 收敛并导出调用点结果类型表（RFC-039 D20：调用点 `PlanId` 键控）。
+    /// 收敛并导出调用点结果类型表（PlanId 键控：调用点 `PlanId` 键控）。
     ///
     /// 记录点（`infer_call_expr` 的返回处）存的是**原样**推断结果——`dict.new()`
     /// 的 `Dict(K, V)` 要等后续使用点（`dict.set(d, "a", 1)`）才收敛，故 zonk

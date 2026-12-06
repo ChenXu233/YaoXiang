@@ -1,4 +1,4 @@
-//! 引用池来源与身份的直驱钉测试（WBS 4.9 轮 1 = 4.9.1 + 4.9.2 + 4.9.3）
+//! 引用池来源与身份的直驱钉测试（轮 1 = 4.9.1 + 4.9.2 + 4.9.3）
 //!
 //! 判据来源：RFC-029f §已知缺陷与后续改进 1+2+3 —— 编译集 / (module, name) /
 //! Script 不用池（docs/src/rfc/accepted/029f-target-semantics.md）。
@@ -26,7 +26,7 @@ use crate::frontend::module::roles::FileRole;
 pub(super) const MANIFEST: &str = "[package]\nname = \"ref-pool\"\nversion = \"0.1.0\"\n";
 
 /// 声明了包目标的 manifest（RFC-029f 判定三层第一层）：池的根 = `[run].main`，
-/// 不是被检文件自身的发现集（WBS 4.9.1 / #334「包内 use 图」）
+/// 不是被检文件自身的发现集（#334「包内 use 图」）
 const MANIFEST_DECLARED: &str =
     "[package]\nname = \"ref-pool\"\nversion = \"0.1.0\"\n\n[run]\nmain = \"main.yx\"\n";
 
@@ -177,7 +177,7 @@ fn test_ref_pool_counts_same_named_definitions_per_module() {
 /// 触发形态 = **无 manifest**（standalone，4.2.5 裁决 A：相对 use 沿导入者
 /// 目录解析，邻旁文件进发现集）：角色上下文为 Script 态（RFC-029f 附录C：
 /// 无 manifest 上下文 = Script 态），入口文件按定义-使用图判定、无池兜底。
-/// 旧夹具「manifest 存在但解析失败」自 WBS 3.23.1 / #503 起是 E3024 中止态
+/// 旧夹具「manifest 存在但解析失败」自 / #503 起是 E3024 中止态
 /// （不再产生 Script 态），该路径的判据由 tests/manifest_error.rs 钉。
 #[test]
 fn test_ref_pool_is_not_assembled_for_script_role() {
@@ -270,7 +270,7 @@ fn test_collect_ref_pool_credits_imported_and_used_names_only() {
     );
 }
 
-/// 池的**根**按 RFC-029f 判定三层解析（WBS 4.9.1 / #334「包内 use 图」）：
+/// 池的**根**按 RFC-029f 判定三层解析（#334「包内 use 图」）：
 /// manifest 声明面的包目标（[run].main / [[bin]] / [lib] / [exports]）优先——
 /// 被检文件自身的发现集里没有的消费者（包入口）也救活定义；而**编译面之外**
 /// 的文件（不在任何包目标 discover_with_used 编译集里的孤立文件）不算消费者。

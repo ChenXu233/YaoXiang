@@ -63,6 +63,8 @@ repos:
         always_run: false
         stages: [pre-commit]
 
+      # rustdoc 门禁（WBS 0.2.7）：intra-doc 链接不可解析或公开文档链到私有项时
+      # lib.rs / main.rs 的 crate 级 deny 让本步失败；与 CI Check 步同口径。
       - id: cargo-doc
         name: cargo doc
         entry: cargo doc --no-deps

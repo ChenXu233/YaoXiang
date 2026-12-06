@@ -103,7 +103,6 @@ module
     Load v19 <- float(4602678819172646912)
     Load v20 <- float(4602678819172646912)
     Call v17 <- string("Point.shift") [v18, v19, v20] (def=d3)
-    Drop %2
     Load v25 <- %2
     LoadField v23 <- v25.0
     Load v24 <- float(4609434218613702656)

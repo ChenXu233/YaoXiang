@@ -41,11 +41,9 @@ module
     Load v1 <- %0
     Call %1 <- string("Temp.to") [v1] (def=d1)
     Drop v1
-    Drop %0
     Load v2 <- %0
     Call %2 <- string("Temp.to#1") [v2] (def=d2)
     Drop v2
-    Drop %0
     Load v5 <- %1
     Load v6 <- float(4607182418800017408)
     Eq v4 <- v5, v6

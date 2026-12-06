@@ -1,4 +1,4 @@
-//! 语句检查器的导入族（WBS S13.1）：use 三形态、W1003 使用追踪、
+//! 语句检查器的导入族：use 三形态、W1003 使用追踪、
 //! E1113 限定调用事实登记、模块导出提取。
 //!
 //! 与 `super`（`statements/mod.rs`）的分界：本文件只放**导入机制的实现**；
@@ -294,7 +294,7 @@ impl StatementChecker {
             return Err(Box::new(builder.build()));
         };
 
-        // 语义导入事件（#433/D55）：模块解析成功即登记。
+        // 语义导入事件（#433/LSP 语义索引）：模块解析成功即登记。
         // `imported_names` 只收显式项（`use path.{a, b}`）；整体导入/别名导入
         // 为空表——导入项名的绑定经 import_binding 走定义事件漏斗，
         // definition_span = use 行该项名源位置，引用侧 resolves_to 同源指回。

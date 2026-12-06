@@ -28,7 +28,6 @@ module
     Load v2 <- %0
     Call %1 <- string("Point.get_x") [v2] (def=d1)
     Drop v2
-    Drop %0
     Load v5 <- %1
     Load v6 <- float(4613937818241073152)
     Eq v4 <- v5, v6

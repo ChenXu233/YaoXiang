@@ -1,5 +1,5 @@
 // for-loop-no-use-std-list/main.yx
-// 覆盖: RFC-036 §4 嵌入 std 编译单元纳入（#117 硬切换）+ WBS 4.10.2
+// 覆盖: RFC-036 §4 嵌入 std 编译单元纳入（#117 硬切换）+ 
 // 验证: 多文件项目无显式 `use std.list` 时，for 循环脱糖依赖的
 //       std.list.iter/has_next/next 仍被自动纳入编译单元——修复前：
 //       编译通过、运行期 E6006「Native function not found: std.list.iter」

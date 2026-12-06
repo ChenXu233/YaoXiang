@@ -1,6 +1,6 @@
-//! Translator 一元指令编码往返测试 — 基于 RFC-039 决议登记 D33 与字节码域文档
+//! Translator 一元指令编码往返测试 — 基于 Not 编码与字节码域文档
 //!
-//! RFC-039 D33：`UnaryOp::Not` 静默退化为 `I64_NEG` → **修**，`opcode()` 必须
+//! Not 编码：`UnaryOp::Not` 静默退化为 `I64_NEG` → **修**，`opcode()` 必须
 //! 区分 `op` 字段（「静默改变语义是最危险的一类」）。
 //!
 //! issue #562：translator 对 `Instruction::Not` 与 `Instruction::Neg` 同发
@@ -15,7 +15,7 @@
 //! - 端到端语义（钉住执行面）：Not(Bool) 经序列化往返后执行仍返回逻辑非；
 //! - Neg 对照锚：Neg 编码/解码行为逐字不变（修前修后都绿）。
 //!
-//! 追加一组 .42 升版判据（RFC-039 D17）：`upvalue_count` 的**生产端**是本文件的
+//! 追加一组 .42 升版判据（.42 升版）：`upvalue_count` 的**生产端**是本文件的
 //! `Instruction::LoadUpvalue` / `StoreUpvalue` 计数，**消费端**是
 //! `file::FunctionCode.upvalue_count` 的落盘与 `BytecodeModule` 解码——
 //! 两端在本文件直驱（合成 IR → 直接翻译 vs 经 .42 往返），不让消费者手工构造
@@ -131,7 +131,7 @@ fn first_unary_instr(
 
 // -- 往返保真（主锚）--
 
-/// 主锚（RFC-039 D33 / issue #562）：IR `Instruction::Not` 经编码 → .42
+/// 主锚（Not 编码 / issue #562）：IR `Instruction::Not` 经编码 → .42
 /// 序列化往返 → 解码后，`op` 字段必须保真为 `UnaryOp::Not`。
 ///
 /// 缺陷形态：Not 与 Neg 同发 `I64_NEG`，解码一律还原 Neg——往返把逻辑非
@@ -177,7 +177,7 @@ fn test_neg_instruction_roundtrip_decode_preserves_neg_op() {
     );
 }
 
-/// 编码级锚（D33）：Not 的编码 opcode 必须是专用码 `I64_NOT` 且不得与
+/// 编码级锚：Not 的编码 opcode 必须是专用码 `I64_NOT` 且不得与
 /// `I64_NEG` 同码。
 #[test]
 fn test_not_instruction_encodes_to_dedicated_opcode() {
@@ -209,7 +209,7 @@ fn test_not_instruction_encodes_to_dedicated_opcode() {
 
 // -- 端到端语义（执行面钉住）--
 
-// -- 上值槽数落盘（RFC-039 D17）--
+// -- 上值槽数落盘（.42 升版）--
 
 /// 构造一个「读 upvalue#3、写 upvalue#1」的单函数模块——上值槽数应为 4。
 fn upvalue_module() -> ModuleIR {
@@ -261,7 +261,7 @@ fn upvalue_module() -> ModuleIR {
     module
 }
 
-/// 主锚（RFC-039 D17）：上值槽数在直接翻译与经 .42 写读往返后必须一致，
+/// 主锚（.42 升版）：上值槽数在直接翻译与经 .42 写读往返后必须一致，
 /// 且该值等于函数体触达的最大上值下标 + 1（不是硬编 0）。
 ///
 /// 缺陷形态：`.42` 不落该字段、载入侧硬编 0——闭包的上值槽数经一次落盘

@@ -107,7 +107,7 @@ impl Driver {
     /// - MultiFile：逐文件 `orchestrator::parse_file`，首错经
     ///   `OrchestratorError::Parse` 硬中止（FailFast 的正确语义：坏文件
     ///   产不出 IR；测试钉板长期有效）；
-    /// - Check（WBS 4.10.1 修复，2026-10-09 用户裁决 rust 式收集语义）：
+    /// - Check（修复，2026-10-09 用户裁决 rust 式收集语义）：
     ///   parse 失败降级为逐文件诊断收集（`parsing_check`）；
     /// - Lsp（4.2.3）：按文件来源分流（`parsing_lsp`）。
     pub(super) fn parsing_orchestrated(
@@ -135,7 +135,7 @@ impl Driver {
         }
     }
 
-    /// Check 形态（WBS 4.10.1）：parse 失败的文件**退出编译单元**——
+    /// Check 形态：parse 失败的文件**退出编译单元**——
     /// AST 槽保持 `None`，Registry/RoleClassification/Typecheck/
     /// DeadCodeAnalysis/ProofExecution 经既有 None 防御跳过该单元；
     /// 全量 parse 错误进该文件的收集通道（CollectAll，不止首错），
@@ -243,7 +243,7 @@ impl Driver {
         &self,
         state: &mut State,
     ) {
-        // 谓词名可见面（WBS 3.20.9 / #522）：**全部已 parse 单元的并集**，
+        // 谓词名可见面（#522）：**全部已 parse 单元的并集**，
         // 与 Registry / IrGeneration 消费同一份（F14-A：生成期不再按本单元自扫）。
         // 在拆借 `State` 字段之前取——缓存写法要 `&mut State`。
         let namespace = state.type_level_namespace();
@@ -297,7 +297,7 @@ impl Driver {
     /// （compile_project 契约：错误即返）；typecheck 警告不再丢弃——无错
     /// 文件的警告暂存到 `UnitState::typecheck_warnings`，由 DeadCodeAnalysis
     /// 臂按项目内门控外发，**警告面与 CHECK 归一**（决策 B1「死代码族警告
-    /// 不进 compile 路径」已由 WBS 3.4.6 撤销，2026-10-19 用户裁决）。
+    /// 不进 compile 路径」已由撤销，2026-10-19 用户裁决）。
     /// Check（4.2.2）诊断进逐文件收集通道并**继续**下一文件（CollectAll），
     /// 警告同走上述暂存与外发（check_project 现状：类型失败文件的警告同样
     /// 流出）。
@@ -305,7 +305,7 @@ impl Driver {
         &self,
         state: &mut State,
     ) {
-        // 谓词名可见面（WBS 3.20.9 / #522）：跨文件 use 的谓词（lib.yx 声明、
+        // 谓词名可见面（#522）：跨文件 use 的谓词（lib.yx 声明、
         // main.yx 使用）在检查/签名/生成三侧必须同源可见——取共享缓存的并集。
         // 在拆借 `State` 字段之前取——缓存写法要 `&mut State`。
         let namespace = state.type_level_namespace();
@@ -315,6 +315,7 @@ impl Driver {
             units,
             registry,
             method_bindings,
+            method_call_site_slots,
             vendor_root,
             failure,
             failed_stages,
@@ -359,7 +360,12 @@ impl Driver {
             if let Some(method_bindings) = method_bindings {
                 checker.env().method_bindings = method_bindings.clone();
             }
-            // WBS 4.9.10 D-1：跨单元方法调用的**重载候选**注入面 = 注册表全部模块
+            // issue #568：跨单元方法的槽位事实与 method_bindings 同一可见面注入
+            // （E1113 的 q=0 槽判据按方法身份投影查表）。
+            if let Some(slots) = method_call_site_slots {
+                checker.inject_method_call_site_slots(slots.clone());
+            }
+            // 跨单元方法调用的**重载候选**注入面 = 注册表全部模块
             // 除本单元。键是方法身份，同名类型分属两单元也各有路径 ⇒ 不再需要按
             // 裸名逐对裁剪作用域（旧 `visible_method_overloads` 的补丁面已删）；
             // 本单元自己的候选由本单元签名收集现场登记。
@@ -520,10 +526,10 @@ impl Driver {
                 continue;
             }
             let mut analyzer = DeadCodeAnalyzer::new();
-            // 算子派发组（WBS 3.20.3 / issue #505）：单文件形态无跨单元归因
+            // 算子派发组（issue #505）：单文件形态无跨单元归因
             // ——派发点与定义同处本单元，直接从本单元 typecheck 产物读取；
             // 命中的 `Type.method` 组整组按活，未命中照报 W1005。
-            // WBS 3.20.4 / issue #510：派发名可能是**约束形参名**（泛型体内
+            //  / issue #510：派发名可能是**约束形参名**（泛型体内
             // `a + b` ⇒ 组 "T.add"）——单文件形态的实例化请求就在同一份
             // type_result 里，按映射（形参名 → 具体类型名）展开成具体类型组
             // 再喂分析器（映射/展开逻辑单点在 helpers.rs，两臂共用）。
@@ -531,7 +537,7 @@ impl Driver {
                 let fn_type_params = declared_type_param_names(std::iter::once((ast, tr)));
                 let inst_map = generic_instantiation_map(std::iter::once(tr), &fn_type_params);
                 // 结构化派发点 → 声明域名字组（唯一投影 DefPath::project）：
-                // 不拼字符串再从首段切回类型名（D64 §2.5）。
+                // 不拼字符串再从首段切回类型名（类型身份 §2.5）。
                 let groups = expand_dispatch_entries(
                     tr.operator_dispatches
                         .iter()
@@ -595,7 +601,7 @@ impl Driver {
                 None => raw_path == entry_path.as_path(),
             }
         };
-        // RFC-029f 改进 1+2（WBS 4.9.1/4.9.2 / #334）：包内引用池的**根**按判定
+        // RFC-029f 改进 1+2（#334）：包内引用池的**根**按判定
         // 三层解析（roles.rs 文件头：manifest 显式声明 > 入口可达性推断 >
         // RFC-036 测试约定）——manifest 声明面的**包目标**优先：
         //   roots = ExplicitSurfaces.bins ∪ libs
@@ -617,7 +623,7 @@ impl Driver {
         //   编译集」表达「全项目」，扫目录这条路整体作废。
         // vendor/嵌入 std 不入池（外部包视角，保留原口径）。
         //
-        // 轮 2（WBS 4.9.4/4.9.5）在本块之上把**消费判据**收紧：名字只记到
+        // 轮 2在本块之上把**消费判据**收紧：名字只记到
         // import 解析出的那个模块（改进 4：被 import 后真实使用才算消费），
         // 且 Test 模块的引用不贡献（改进 5）——见 helpers.rs 的 `RefPool`。
         // 3.23.1（#503）：坏清单的中止归 RoleClassification 臂（E3024 +
@@ -637,7 +643,7 @@ impl Driver {
         // 退化路径要本单元的角色（Test 不贡献消费面）；roles 在 RoleClassification
         // 臂已产，这里只读不写
         let unit_roles: Vec<Option<FileRole>> = units.iter().map(|us| us.role).collect();
-        // WBS 4.9.6 / #450 + 4.9.7 / #464 逐候选方法标记：从 D20 决议产物（纯读）解析，
+        //  / #450 + 4.9.7 / #464 逐候选方法标记：从 PlanId 键控决议产物（纯读）解析，
         // 按**定义单元**归因（条目记在记录方单元；定义单元由记录方的类型名面反查，
         // 见 helpers.rs::typed_owners）
         let resolved_marks = {
@@ -724,7 +730,7 @@ impl Driver {
             analyzer.set_unit_key(unit_key.clone());
             // 逐候选方法标记（同名重载各自判定：未被决议命中的兄弟重载仍报 W1005）——
             // 只喂**本单元定义上**的标记；另喂「存在决议条目的名字组」，
-            // 让池的名字级豁免对这类组让位（WBS 4.9.7 / #464）
+            // 让池的名字级豁免对这类组让位（#464）
             analyzer.set_resolved_methods(
                 resolved_marks
                     .by_unit
@@ -733,7 +739,7 @@ impl Driver {
                     .unwrap_or_default(),
             );
             analyzer.set_resolved_groups(resolved_marks.groups.clone());
-            // 算子派发组（WBS 3.20.3 / issue #505）：`u[0]` / `u == t` 的
+            // 算子派发组（issue #505）：`u[0]` / `u == t` 的
             // 具名决议按定义单元归因后喂给分析器——命中的 `Type.method`
             // 组整组按活；未命中 ⇒ 未被调用的算子方法照报 W1005
             analyzer.set_operator_dispatched_groups(
@@ -750,7 +756,7 @@ impl Driver {
                 Some(FileRole::Lib) => {
                     analyzer.set_cross_file_refs(consumed_names());
                 }
-                // Script：不接池（RFC-029f 改进 3 / WBS 4.9.3）——单文件语义
+                // Script：不接池（RFC-029f 改进 3）——单文件语义
                 // 只按定义-使用图判定，项目内其它文件的引用不豁免它；
                 // Test 上面已跳过；None 防御不可达（RoleClassification 恒
                 // 产角色）——两者都不给池，退化为纯文件内可达判定
@@ -785,14 +791,18 @@ impl Driver {
             ..
         } = state;
         let mut any_obligation = false;
-        for (i, us) in units.iter_mut().enumerate() {
+        for i in 0..units.len() {
+            // 借分片同时拿到「本单元的 &mut」与「其余单元的 &」：证明函数的定义面
+            // 要跨单元（#552），而交付通道只写本单元。
+            let (left, rest) = units.split_at_mut(i);
+            let (cur, right) = rest.split_at_mut(1);
             let UnitState {
                 type_result,
                 typecheck_failed,
                 check_diagnostics,
                 delivered,
                 ..
-            } = us;
+            } = &mut cur[0];
             let (Some(ast), Some(type_result)) = (&asts[i], type_result.as_ref()) else {
                 continue;
             };
@@ -804,11 +814,41 @@ impl Driver {
             // 交付点是 execute_proof_calls 调用本身——proof_calls() 是
             // TypeCheckResult 对该义务的唯一对外读取路径（types.rs:84）。
             delivered.deliver(Obligation::ProofCalls);
-            let stage_errors = crate::frontend::proof_execution::execute_proof_calls(
-                type_result.proof_calls(),
-                ast,
-                type_result,
-            );
+            // 定义面：本单元在前（本地定义优先，与词法作用域一致），其余单元按
+            // 单元键升序追加（确定性；义务名字来自约束里的裸名，定义可能落在被
+            // 导入的单元——#552）。
+            let stage_errors = {
+                use crate::frontend::proof_execution::ProofDefinitions;
+                let mut definitions: Vec<ProofDefinitions<'_>> =
+                    vec![ProofDefinitions { ast, type_result }];
+                let mut others: Vec<(String, &Module, &TypeCheckResult)> = Vec::new();
+                for (j, other) in left.iter().enumerate() {
+                    if let (Some(other_ast), Some(other_result)) =
+                        (asts[j].as_ref(), other.type_result.as_ref())
+                    {
+                        others.push((program.units[j].key.clone(), other_ast, other_result));
+                    }
+                }
+                for (j, other) in right.iter().enumerate() {
+                    let index = i + 1 + j;
+                    if let (Some(other_ast), Some(other_result)) =
+                        (asts[index].as_ref(), other.type_result.as_ref())
+                    {
+                        others.push((program.units[index].key.clone(), other_ast, other_result));
+                    }
+                }
+                others.sort_by(|a, b| a.0.cmp(&b.0));
+                for (_, other_ast, other_result) in others {
+                    definitions.push(ProofDefinitions {
+                        ast: other_ast,
+                        type_result: other_result,
+                    });
+                }
+                crate::frontend::proof_execution::execute_proof_calls(
+                    type_result.proof_calls(),
+                    &definitions,
+                )
+            };
             if !stage_errors.is_empty() {
                 // Check/Lsp 通道（4.2.2/4.2.3）：proof 失败是逐文件收集
                 // 诊断——不标阶段失败、不中止（CollectAll 语义）
@@ -909,7 +949,7 @@ impl Driver {
             return; // 上游已失败（防御）
         };
         // 跨文件上下文：所有文件的 (单元键, AST)——键与 typecheck 的模块键同一份，
-        // lower 的类型定义身份因此与 typecheck 逐字相同（D64）。
+        // lower 的类型定义身份因此与 typecheck 逐字相同。
         let all_cross: Vec<(&str, &Module)> = program
             .units
             .iter()
@@ -1396,7 +1436,7 @@ impl Driver {
         state: &mut State,
     ) {
         let mut registry = ModuleRegistry::with_std();
-        // 谓词名可见面（WBS 3.20.9 / #522）：Registry 阶段不跑第零遍、导入
+        // 谓词名可见面（#522）：Registry 阶段不跑第零遍、导入
         // 未并——谓词判定只能走声明级 namespace。取共享缓存的全部单元并集
         // （与 Typecheck / IrGeneration 同一份，F14-A）
         let namespace = state.type_level_namespace();
@@ -1423,6 +1463,9 @@ impl Driver {
             registry.register(info);
         }
         state.method_bindings = Some(registry.all_method_bindings());
+        // issue #568：方法面的调用点槽位事实与 method_bindings 同源快照——
+        // 二者可见面必须一致，否则「方法类型可见但槽位事实缺失」会让 E1113 静默。
+        state.method_call_site_slots = Some(registry.all_method_call_site_slots());
         state.registry = Some(registry);
     }
 
@@ -1443,7 +1486,7 @@ impl Driver {
         &self,
         state: &mut State,
     ) {
-        // 项目角色上下文（WBS 3.23.1 / #503 三态化）：无清单文件 ⇒ 合法单
+        // 项目角色上下文（#503 三态化）：无清单文件 ⇒ 合法单
         // 文件模式（无声明面，行为不变）；清单可读 ⇒ 按声明面装配；清单
         // **存在但不可读**（非法 TOML / 缺 [package] 必填字段）⇒ E3024
         // （error 级）进逐文件收集通道并标记本阶段失败。

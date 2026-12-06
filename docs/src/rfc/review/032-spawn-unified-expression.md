@@ -296,20 +296,20 @@ spawn if use_cache {
 
 | 文件/目录                                          | 改动                                                            |
 | -------------------------------------------------- | --------------------------------------------------------------- |
-| `frontend/core/parser/ast.rs`                     | `Spawn` body 改为 `Box<Expr>`，删除 `SpawnFor`（:79/:1070） |
-| `frontend/core/parser/pratt/nud.rs`               | 删除 `parse_spawn_for`（:154），`spawn` 改为通用表达式解析   |
-| `frontend/core/parser/pratt/mod.rs`               | span 辅助删除 `SpawnFor` 分支（:52）                          |
-| `frontend/core/spawn/analysis.rs`                 | 统一入口；删除 `SpawnForAnalysis`（:46），`TaskSource` 合并  |
-| `frontend/core/spawn/placement.rs`                | 删除 `SpawnFor` 分支（:218）                                   |
-| `frontend/core/typecheck/checker.rs`              | `For \| SpawnFor` 合并臂改为单 `For`（:4812）                 |
-| `frontend/core/typecheck/passes/dead_code.rs`     | 删除 `SpawnFor` 分支（:325）                                   |
-| `frontend/core/typecheck/inference/expressions.rs`| 删除 `SpawnFor` 分支（:3950）                                  |
-| `frontend/core/typecheck/inference/existential.rs`| span 辅助删除 `SpawnFor` 分支（:60）                          |
-| `frontend/core/typecheck/layers/ownership.rs`     | 删除 `SpawnFor` 分支（:1271、:2291）                           |
-| `frontend/core/typecheck/layers/termination.rs`    | `For \| SpawnFor` 合并臂改为单 `For`（:1994）                 |
-| `middle/core/ir_gen.rs`                           | 合并 `generate_spawn_for_expr_ir`（:8605）；:4638/:5418 删分支 |
+| `frontend/core/parser/ast.rs`                     | `Spawn` body 改为 `Box<Expr>`，删除 `SpawnFor`（79/:1070） |
+| `frontend/core/parser/pratt/nud.rs`               | 删除 `parse_spawn_for`（154），`spawn` 改为通用表达式解析   |
+| `frontend/core/parser/pratt/mod.rs`               | span 辅助删除 `SpawnFor` 分支（52）                          |
+| `frontend/core/spawn/analysis.rs`                 | 统一入口；删除 `SpawnForAnalysis`（46），`TaskSource` 合并  |
+| `frontend/core/spawn/placement.rs`                | 删除 `SpawnFor` 分支（218）                                   |
+| `frontend/core/typecheck/checker.rs`              | `For \| SpawnFor` 合并臂改为单 `For`（4812）                 |
+| `frontend/core/typecheck/passes/dead_code.rs`     | 删除 `SpawnFor` 分支（325）                                   |
+| `frontend/core/typecheck/inference/expressions.rs`| 删除 `SpawnFor` 分支（3950）                                  |
+| `frontend/core/typecheck/inference/existential.rs`| span 辅助删除 `SpawnFor` 分支（60）                          |
+| `frontend/core/typecheck/layers/ownership.rs`     | 删除 `SpawnFor` 分支（1271、:2291）                           |
+| `frontend/core/typecheck/layers/termination.rs`    | `For \| SpawnFor` 合并臂改为单 `For`（1994）                 |
+| `middle/core/ir_gen.rs`                           | 合并 `generate_spawn_for_expr_ir`（8605）；:4638/:5418 删分支 |
 | `middle/core/ir.rs`                               | **不变**——指令层本无 `SpawnFor`；`Spawn`(:330)/`SpawnFromList`(:340) 保留 |
-| `formatter/handlers/expr.rs`                      | 删除 `SpawnFor` 格式化分支（:186），`spawn for` 由 `Spawn`+`For` 合成 |
+| `formatter/handlers/expr.rs`                      | 删除 `SpawnFor` 格式化分支（186），`spawn for` 由 `Spawn`+`For` 合成 |
 | `tests/yaoxiang/04-concurrency/spawn_for.yx`      | 语义不变，验证通过                                              |
 | IR 快照 `src/middle/core/tests/snapshots/`        | 相关表达式 IR 形状变化，**同提交再生**（AGENTS.md 红线）        |
 

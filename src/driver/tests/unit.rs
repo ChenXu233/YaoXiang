@@ -1,4 +1,4 @@
-//! Unit 测试 — 基于 02-stage-contract §编译器改动清单（driver/unit.rs）
+//! Unit 测试 — 基于 01-architecture §目录职责（driver/unit.rs）
 //!
 //! Unit 是 PerModule 阶段的执行粒度：单文件 1 个 / 多文件 N 个 / 嵌入模块虚拟路径。
 

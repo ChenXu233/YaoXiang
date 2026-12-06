@@ -7,7 +7,7 @@
 //!   `DefPath::project` 同源）
 //! RFC-039 §3.4.8 ①: 跨模块限定调用 `lib.f(x)` 发泛型实例化请求（generic_id
 //!   用限定名，与 merged-IR 的函数表键对齐）
-//! issue #509 残留④（WBS 3.21.5）：二元运算 Never 短路判据收敛为共享纯函数
+//! issue #509 残留④：二元运算 Never 短路判据收敛为共享纯函数
 //!   （expressions::never_short_circuit）——裁决表 pin（两遍历器同输入同裁决）
 
 use crate::ast::Expr;
@@ -489,7 +489,7 @@ fn test_qualified_generic_call_borrowed_param_uses_export_declared_type_params()
     );
 }
 
-// ============ issue #509 残留④锚（WBS 3.21.5）============
+// ============ issue #509 残留④锚============
 
 /// 判据（issue #509 残留④，门 = 病史 + 证明）：二元运算 Never 短路判据原为
 /// `ExpressionInferrer::infer_binary` 与 `StatementChecker` 二元运算臂两份

@@ -1,10 +1,10 @@
-//! 量词事实与两视图（RFC-039 D62 / issue #533 阶段 0）
+//! 量词事实与两视图（量词读数 / issue #533 阶段 0）
 //!
 //! 判据锚：`docs/src/reference/language-spec/type-system.md` §7.1（编译期值参数的
 //! 用途判定是有唯一分类器的一条事实）、`docs/src/rfc/accepted/011-generic-type-system.md`
 //! §4.1（调用点实参序列与实现头绑定序列是**两条**序列）。
 //!
-//! 病史：6.9.1 收口实录 §七 第 6 条——`refined_relation_arg` 的 `f`/`g` 把谓词应用的
+//! 病史：6.9.1 收口实录 §七第 6 条——`refined_relation_arg` 的 `f`/`g` 把谓词应用的
 //! 实参位登记成编译期值参数（`generic_params: ["N"]` / `["n"]`），判据分叉。
 //!
 //! 覆盖：

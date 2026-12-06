@@ -1,10 +1,10 @@
 # YaoXiang 仓库指南（人类与 AI 实现者共用）
 
-YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 万行，正按 [RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) 做架构重构（四层模型：编排/前端/语义与 IR/执行）。
+YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 万行，按 [RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) 的四层模型组织：编排 / 前端 / 语义与 IR / 执行。
 
 ## 元规则（强制）
 
-1. **文档里不得出现私有内容**：写进仓库的任何文字（AGENTS.md、WBS、实录、任务契约、报告、提交信息、代码注释）都必须**任何人可解析**。判据：换一个既没有本机环境、也没有本会话记录的贡献者来读——他能不能顺着这段文字独立找到同一事实？不能＝私有内容，必须改写。
+1. **文档里不得出现私有内容**：写进仓库的任何文字（AGENTS.md、设计文档、实录、任务契约、报告、提交信息、代码注释）都必须**任何人可解析**。判据：换一个既没有本机环境、也没有本会话记录的贡献者来读——他能不能顺着这段文字独立找到同一事实？不能＝私有内容，必须改写。
    - **典型的私有内容**：记忆系统节点 id、会话 id / 任务 attempt id、个人缓存目录、仅本机存在的绝对路径（例外：讲本机工作台 / 环境配置的文档，那里的路径是**内容**而非引用）、只有某个私有账号或模型能访问的资源、未公开的内部代号、**工作区内被 `.gitignore` 排除的目录**（如批次验证树与探针目录——它字面在仓库内，却**不在仓库里**：别人 clone 后根本没有这个目录。门禁：`scripts/ci/check-docs-refs.py`）。**例外**：构建期生成物（如错误码参考页 `docs/src/reference/error-code/`）不是私有内容——它由仓库内的 `scripts/docs/gen-error-code-docs.py` 从码表与 `locales/*.json` 生成，任何人 clone 后都能重建。
    - **正确写法**：写**事实与证据本身**——谁在何时测到什么数字、哪条命令、哪个 run id / issue 号 / revision。
 2. **先查证，再断言**：被问「有没有这条规则 / 做过这件事 / 这是谁定的」时，**先查**（仓库文档 → 变更记录 → 可用的记忆或检索工具（若有）），再回答；**不得**只凭对话上下文直接答「没有」。查不到时要说明**查了哪些地方**。
@@ -21,9 +21,8 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 **六条红线本体在 [coding-rules.md](docs/src/dev/coding-rules.md) 第三部分；下方「红线（review 必打回）」是它的 review 清单。**
 
-1. **读 [实现者手册 HOWTO.md](docs/src/dev/HOWTO.md)**——动工前自检表 + “补丁式修复”判定（D3）。它是入口；规则本体在 [coding-rules.md](docs/src/dev/coding-rules.md)。
-2. 施工任务查 [09-execution-wbs.md](docs/src/dev/architecture/09-execution-wbs.md) 的三级任务表（带 `- [ ]` 看板）。
-3. 三条禁令（概要，全文见 [coding-rules.md](docs/src/dev/coding-rules.md)）：**不得生造**（新概念先证明与既有概念不重复）、**不得职责累积**（一个模块一类职责）、**该重构不补丁**（同一行为 ≥2 处复制 / 新增第 N 个入口 / 一次改 ≥3 处同义映射 → 停工走设计流程）。
+1. **读 [实现者手册 HOWTO.md](docs/src/dev/HOWTO.md)**——动工前自检表 + “补丁式修复”判定。它是入口；规则本体在 [coding-rules.md](docs/src/dev/coding-rules.md)。
+2. 三条禁令（概要，全文见 [coding-rules.md](docs/src/dev/coding-rules.md)）：**不得生造**（新概念先证明与既有概念不重复）、**不得职责累积**（一个模块一类职责）、**该重构不补丁**（同一行为 ≥2 处复制 / 新增第 N 个入口 / 一次改 ≥3 处同义映射 → 停工走设计流程）。
 
 ### 改文档之前（强制）
 
@@ -31,7 +30,7 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 同一条「先读再动手」也适用于文档。改任何规范 / 设计 / 计划文档前，必须读：
 
-1. **上游设计依据**：这次改动对应的 RFC 决议（[RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) 的决议登记 D1–D64，或该领域的专题 RFC）；
+1. **上游设计依据**：这次改动对应的 RFC 正文与附属设计文档（[RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) 与 `docs/src/dev/architecture/`），或该领域的专题 RFC；
 2. **同层相邻文档**：同一张表 / 同一组术语是否在别处已有定义（两处各写一份 = 「不得生造」的翻版）；
 3. **[docs-rules.md](docs/src/dev/docs-rules.md)**（文档规则本体；§5 是权威链与修改前提）。
 
@@ -48,15 +47,15 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 只报"有问题，等你定"而不给优缺点与推荐，等于把工作推回给用户。
 
-**语义偏差的适用面（RFC-039 D59 分流）**：**入口判据是「旧行为与已写条款是否一致」**，不是「编译器此前是否接受」——编译器误接受的程序不算成功。能指到 RFC/SPEC 节号并给出最小反例（应报未报 / 应过未过 / 静默给错结果）⇒ **A/B/C 三类可顺路修**，条件是**先红后绿 + 条款与反例 + 不改变「原先符合规范」程序的对外表现 + 同提交登记 + 基线同提交再生与人工 review**；**指不到条款（规范未写明、歧义、旧行为本已合规）⇒ D/E/F，仍须先找用户裁决**。规范未写明 ≠ 违反规范。判据见 [07](docs/src/dev/architecture/07-equivalence-oracle.md) §语义修正的分流判据 与 [RFC-039 决议登记 D59](docs/src/rfc/accepted/039-compiler-architecture.md)。
+**语义偏差的适用面（03-ir-and-criteria 的语义修正分流）**：**入口判据是「旧行为与已写条款是否一致」**，不是「编译器此前是否接受」——编译器误接受的程序不算成功。能指到 RFC/SPEC 节号并给出最小反例（应报未报 / 应过未过 / 静默给错结果）⇒ **A/B/C 三类可顺路修**，条件是**先红后绿 + 条款与反例 + 不改变「原先符合规范」程序的对外表现 + 同提交登记 + 基线同提交再生与人工 review**；**指不到条款（规范未写明、歧义、旧行为本已合规）⇒ D/E/F，仍须先找用户裁决**。规范未写明 ≠ 违反规范。判据见 [03 §语义修正分流](docs/src/dev/architecture/03-ir-and-criteria.md)。
 
 ## 团队编排约定（强制）
 
-**一支团队的范围 = 一个 WBS 二级任务**（如 `4.3` 义务账本，`4.3.1` / `4.3.2` 同属一支）。其下三级任务是团队内的工作单元，按需追加，不逐轮重审。**为什么**：按轮建队会把同一二级任务拆散、反复付建队成本、清空成员已积累的仓库认知。
+**一支团队的范围 = 一个可独立验收的工作单元**（如一个模块的一类职责拆分、一次跨层迁移）。其下任务按需追加，不逐轮重审。**为什么**：按轮建队会把同一工作拆散、反复付建队成本、清空成员已积累的仓库认知。
 
-1. **建队与增量**：该二级任务的前置（其下各三级任务前置的并集）满足时组队；先摆「首轮 DAG + 后续轮次骨架」交用户复核，**批准后**才启动。同一二级任务内的后续三级任务直接追加，不重建队、不重复审批。**同一时刻只有一支活动团队。**
-2. **跨框**：必须做但属另一个二级任务的活——先登记 WBS → 报用户裁决 → 获准才并入并在案记录；未获准留给该任务自己的团队。
-3. **归档**：该二级任务下全部三级任务收口——验证/复审通过 + 提交已推送 + 本地门禁全绿（清单见 HOWTO「提交前验证」）。CI 结论不作前置（见「推送到 dev 之后」）。
+1. **建队与增量**：该工作单元的前置满足时组队；先摆「首轮 DAG + 后续轮次骨架」交用户复核，**批准后**才启动。同一工作单元内的后续任务直接追加，不重建队、不重复审批。**同一时刻只有一支活动团队。**
+2. **跨框**：必须做但属另一个工作单元的活——先报用户裁决并登记 → 获准才并入并在案记录；未获准留给该工作自己的团队。
+3. **归档**：该工作单元下全部任务收口——验证/复审通过 + 提交已推送 + 本地门禁全绿（清单见 HOWTO「提交前验证」）。CI 结论不作前置（见「推送到 dev 之后」）。
 4. **派工**：给任何成员的提示必须含一句「动工前先读 [HOWTO](docs/src/dev/HOWTO.md) 与 [coding-rules](docs/src/dev/coding-rules.md) 全文」；成员第一次改动前要说明本次适用哪几条红线（写不出 = 没读）。缺这句的派工无效。
 5. **成员路由与上下文**：审核 / 验证 / 复审必须与实现者不同模型家族或档次——同一个模型审自己的产出等于共享盲区；具体 provider / 模型 / 额度属各人环境设定，不写进本文件。建成员时设 `context_max_tokens`，让插件空闲时自动压缩；到阈值的成员先 `/compact` 再接任务，压缩后仍紧的不再派工。
 6. **契约的 `inScope` 必须覆盖机械必需面**：改一个形状会连带触到的一切都要圈进来——生成物（诊断码表、`locales/`、生成器再生的文档）、被改形状的直驱测试、与门禁对账的文档表、被裁决点名的载体（含代码与文档注释）、受影响变体或指令的定义家与全仓穷尽 `match` 的补臂点、`tests/baselines/` 与 `src/middle/ir/tests/snapshots/`、新测试的家目录与 `mod.rs`。**写法**：只写可被路径匹配器解析的前缀（`src/util/diagnostic/codes/`），散文限定会被 `changedPaths` 拒收。**判据**：动契约前 grep「谁断言这个形状 / 谁与它交叉对账」，命中即进 `inScope`。
@@ -65,7 +64,7 @@ YaoXiang 是一门编程语言及其编译器（Rust 实现）。`src/` 约 16 �
 
 ## 发现值得记录的规则时
 
-工作中若发现值得固化的规则（如被反复纠正的做法、新的红线、新的判定标准），**先向用户提出，经同意后**再按归属落位——代码规则进 [coding-rules.md](docs/src/dev/coding-rules.md)，文档规则进 [docs-rules.md](docs/src/dev/docs-rules.md)，动工入口进 [HOWTO.md](docs/src/dev/HOWTO.md)，RFC 级裁决进对应 RFC 的决议登记。规则以文档为准，不要只留在对话记录里。**且规则文本（不只是意图）必须先贴给用户过目，获同意后才能提交**——用户批准了「要加这条规则」不等于批准了你的措辞。
+工作中若发现值得固化的规则（如被反复纠正的做法、新的红线、新的判定标准），**先向用户提出，经同意后**再按归属落位——代码规则进 [coding-rules.md](docs/src/dev/coding-rules.md)，文档规则进 [docs-rules.md](docs/src/dev/docs-rules.md)，动工入口进 [HOWTO.md](docs/src/dev/HOWTO.md)，RFC 级裁决进对应 RFC 正文。规则以文档为准，不要只留在对话记录里。**且规则文本（不只是意图）必须先贴给用户过目，获同意后才能提交**——用户批准了「要加这条规则」不等于批准了你的措辞。
 
 ## 常用命令
 
@@ -119,7 +118,7 @@ git pull --rebase origin dev        # 与对端无冲突（merge-tree 干净）�
 - 改 IR/语料行为而不同步基线：改 `src/`（前端/ir_gen/std）或语料 `.yx` 会改变 IR 或运行行为时，IR 快照与语料差分基线必须**同提交**更新（命令见常用命令区），各自 git diff 人工 review；快照/差分门禁红了说明基线欠账，不许绕
 - 用 import 别名弥合同语义概念（`as AstBinOp` 这类）
 - 新增 `include!`、新增跨层反向依赖（L2→L3 等）、`pub(crate)` 跨层泄漏增加
-- PR 必填块必须如实填写：D0 权威源模块名写不出 = 没查；「错误类型（A–F，按 D59）」漏标或与改动实际不符，同样打回
+- PR 必填块必须如实填写：D0 权威源模块名写不出 = 没查；「错误类型（A–F，按 03-ir-and-criteria 的分流判据）」漏标或与改动实际不符，同样打回
 
 ## 关键文档地图
 
@@ -127,9 +126,8 @@ git pull --rebase origin dev        # 与对端无冲突（merge-tree 干净）�
 | --- | --- |
 | [HOWTO.md](docs/src/dev/HOWTO.md) | 动工前自检、补丁判定 |
 | [coding-rules](docs/src/dev/coding-rules.md) | 三条禁令、D0–D4、红线、review 清单（规则本体） |
-| [09](docs/src/dev/architecture/09-execution-wbs.md) | 施工任务表（P0–P10，三级 WBS） |
-| [01](docs/src/dev/architecture/01-routing.md) | 加一个特性该改哪里、目录职责表 |
-| [07](docs/src/dev/architecture/07-equivalence-oracle.md) | 等价性判据 C1–C6 |
+| [01](docs/src/dev/architecture/01-architecture.md) | 加一个特性该改哪里、目录职责表 |
+| [03](docs/src/dev/architecture/03-ir-and-criteria.md) | 等价性判据 C1–C6 |
 | [test-specification](docs/src/dev/test-specification.md) | 测试怎么写（命名/AAA/断言消息——写测试前必读） |
 | [docs-rules](docs/src/dev/docs-rules.md) | 文档怎么写（分类/风格/权威链——改文档前必读） |
-| [RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) | 总纲、决议登记 D1–D64 |
+| [RFC-039](docs/src/rfc/accepted/039-compiler-architecture.md) | 四层模型、阶段契约、判据分级 |

@@ -158,7 +158,7 @@ pub struct PackageManifest {
     /// `[run]` default entry (RFC-015)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunConfig>,
-    /// `[build]` 构建声明（RFC-014b）。成员自包含（014c 决议 2：无 workspace 级 [build]）
+    /// `[build]` 构建声明（RFC-014b）。成员自包含（014c 决议 2：无 workspace 级 `[build]`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildConfig>,
     /// `[binaries]` 预编译产物声明（RFC-014b：唯一二进制分发机制；

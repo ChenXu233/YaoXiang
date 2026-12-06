@@ -1,8 +1,8 @@
-//! 基本块切分与块级 CFG 判据 — 基于 04-ssa.md §目标设计「`Phi` 作为新
+//! 基本块切分与块级 CFG 判据 — 基于 03-ir-and-criteria.md §目标设计「`Phi` 作为新
 //! `Instruction` 变体」三条构造约束之二
 //!
 //! 04 §目标设计：`Phi` 的 `incoming` 键是**前驱块 label**，前驱集由
-//! `BasicBlock.successors` 反推（`11 号不变量 `Phi` 一致性` / 07 §第一层」）。
+//! `BasicBlock.successors` 反推（`11 号不变量 `Phi` 一致性` / 03-ir-and-criteria §SSA 纪律」）。
 //! 故块必须是真基本块、出边必须真实——本文件的判据分两层：
 //! 1. `partition_blocks` 的切分与出边推导（直线体 / 条件分支双边 + 落空 /
 //!    循环回边 / 真自环 / 越界目标 / 空体）；

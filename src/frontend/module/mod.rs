@@ -106,7 +106,7 @@ pub struct Export {
     /// 变体构造、match 变体解构在导入方即失败。载荷随导出传播，导入方
     /// `register_use_export` 据此写入同构的三张表。
     pub type_payload: Option<TypeDefPayload>,
-    /// 该导出在**定义文件**中的名源位置（WBS 4.6.1）：用户/embedded-yx 模块
+    /// 该导出在**定义文件**中的名源位置：用户/embedded-yx 模块
     /// 由签名收集（`orchestrator::extract_module_info`）从 AST 标识符节点填
     /// `Some`，与 typecheck 定义事件（`VarInfo.definition_span`）同源同值；
     /// native std 导出无源码位置，为 `None`——导入方跨文件 `resolves_to`
@@ -219,19 +219,28 @@ pub struct ModuleInfo {
     /// 方法绑定（方法身份 → 函数类型）。
     /// RFC-029：跨文件方法调用解析——导入一个类型时也带来它的方法签名。
     ///
-    /// 键是 [`crate::frontend::core::types::identity::DefPath`]（WBS 4.9.10 D-1/D-2）：
+    /// 键是 [`crate::frontend::core::types::identity::DefPath`]：
     /// 用户类型带模块键、内建类型无模块归属；同名类型分属两个单元时各有路径，
     /// 合并不会互相覆盖。
     pub method_bindings: HashMap<DefPath, MonoType>,
     /// 方法**重载候选**表（方法身份 → 候选组，定义侧声明序）。
-    /// RFC-029f 改进 4 / WBS 4.9.7（issue #464）：`method_bindings` 是单值表
+    /// RFC-029f 改进 4（issue #464）：`method_bindings` 是单值表
     /// （同名多定义互相覆盖），跨单元的方法调用决议需要**逐候选的有序表**；
     /// 本字段是它跨单元通路的载体（注入面 = 注册表全部模块除本单元）。
     ///
     /// 由签名收集一趟产出（`orchestrator::extract_module_info`），与
     /// `method_bindings` 同一处导出；std 模块的构造路径不填此表（候选面
-    /// 当前只覆盖用户单元，WBS 4.9.7 的登记边界）。
+    /// 当前只覆盖用户单元， 的登记边界）。
     pub method_overloads: HashMap<DefPath, MethodOverloadCandidates>,
+    /// 方法面的**调用点槽位事实**（方法身份投影 → 槽位表；issue #568）。
+    ///
+    /// method_bindings 携带方法类型跨界，但调用点的 E1113 判定还要槽位事实
+    /// （checker 的 declared_call_site_params）——该表此前只在本单元登记，
+    /// 导入方调用跨模块方法时查不到键 ⇒ 整段判定 NotTarget，运行期值填 q=0
+    /// 槽静默通过。可见面与 method_bindings 同一份（注册表全部模块）；
+    /// 键是方法身份的投影（DefPath::project，与槽位表同一构造，不拆名）。
+    pub method_call_site_slots:
+        HashMap<String, crate::frontend::core::sema::checker::CallSiteSlots>,
     /// **纯 yx 实现**的导出名集（RFC-036 §4）：该模块里由嵌入 YaoXiang 源
     /// （`crate::std::yx_sources` 的 `STD_YX_FILES`）**定义**的导出。
     ///
@@ -245,7 +254,7 @@ pub struct ModuleInfo {
     yx_defined_exports: HashSet<String>,
     /// 子模块名称列表
     pub submodules: Vec<String>,
-    /// 模块的**定义文件**（WBS 4.6.1）：Registry 臂按 `DiscoveredFile` 填
+    /// 模块的**定义文件**：Registry 臂按 `DiscoveredFile` 填
     /// `Some`（含 vendor 依赖——vendor 文件同样是磁盘真实文件）；
     /// std 虚拟模块为 `None`。跨文件 `resolves_to` 的文件身份与 4.9.4 的
     /// use 项路径解析都以此为唯一来源。
@@ -265,6 +274,7 @@ impl ModuleInfo {
             yx_defined_exports: HashSet::new(),
             method_bindings: HashMap::new(),
             method_overloads: HashMap::new(),
+            method_call_site_slots: HashMap::new(),
             submodules: Vec::new(),
             definition_file: None,
         }

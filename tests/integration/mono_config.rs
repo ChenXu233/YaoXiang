@@ -1,11 +1,11 @@
-//! #471（WBS 3.21.3）：`[mono]` 节从 yaoxiang.toml 贯通到单态化深度闸（端到端）
+//! #471：`[mono]` 节从 yaoxiang.toml 贯通到单态化深度闸（端到端）
 //!
 //! 通过 `CARGO_BIN_EXE_yaoxiang-rs` 子进程验证用户真实路径：
 //! yaoxiang.toml 的 `[mono] max_depth` 抬高编译期特化链深度闸——E3005 的
 //! 拦截点随配置平移；未配置 `[mono]` 节时保持默认上限 100。
 //!
 //! 判据来源：
-//! - issue #471 / WBS 3.21.3 验收：toml 配置 mono.max_depth 后 run 触达高闸门形态
+//! - issue #471 / 验收：toml 配置 mono.max_depth 后 run 触达高闸门形态
 //! - 3.10.1：病态泛型递归（类型逐层增长永不收敛）的唯一编译期防线是 E3005，
 //!   拦截位置随 `mono.max_depth` 平移（同形判据见
 //!   `src/driver/tests/mono_cross_unit.rs` 的 150 档用例）

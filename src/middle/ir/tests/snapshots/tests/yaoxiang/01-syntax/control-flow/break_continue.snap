@@ -195,17 +195,18 @@ module
     Call v44 <- string("std.list.iter") [v33] (def=d1)
     Drop v33
     Call v45 <- string("std.list.has_next") [v44] (def=d2)
-    JmpIfNot v45 -> instr(81)
+    JmpIfNot v45 -> instr(82)
     Call v46 <- string("std.list.next") [v44] (def=d3)
     Store %4 <- v46
     Load v48 <- %4
     Load v49 <- int(4)
     Eq v47 <- v48, v49
     JmpIfNot v47 -> instr(77)
-    Jmp -> instr(81)
+    Jmp -> instr(82)
     Load v51 <- %3
     Load v52 <- %4
     Add %3 <- v51, v52
+    Drop %4
     Jmp -> instr(68)
     Load v55 <- %3
     Load v56 <- int(6)
@@ -233,18 +234,19 @@ module
     Call v69 <- string("std.list.iter") [v58] (def=d1)
     Drop v58
     Call v70 <- string("std.list.has_next") [v69] (def=d2)
-    JmpIfNot v70 -> instr(119)
+    JmpIfNot v70 -> instr(121)
     Call v71 <- string("std.list.next") [v69] (def=d3)
     Store %6 <- v71
     Load v73 <- %6
     Load v74 <- int(2)
     Eq v72 <- v73, v74
-    JmpIfNot v72 -> instr(115)
-    Jmp -> instr(106)
+    JmpIfNot v72 -> instr(116)
+    Jmp -> instr(107)
     Load v76 <- %5
     Load v77 <- int(1)
     Add %5 <- v76, v77
-    Jmp -> instr(106)
+    Drop %6
+    Jmp -> instr(107)
     Load v80 <- %5
     Load v81 <- int(4)
     Eq v79 <- v80, v81
@@ -258,7 +260,7 @@ module
     Load v85 <- %9
     Load v86 <- int(3)
     Lt v84 <- v85, v86
-    JmpIfNot v84 -> instr(159)
+    JmpIfNot v84 -> instr(161)
     Load v87 <- %9
     Load v88 <- int(1)
     Add %9 <- v87, v88
@@ -267,24 +269,24 @@ module
     Load v91 <- %10
     Load v92 <- int(10)
     Lt v90 <- v91, v92
-    JmpIfNot v90 -> instr(154)
+    JmpIfNot v90 -> instr(156)
     Load v93 <- %10
     Load v94 <- int(1)
     Add %10 <- v93, v94
     Load v96 <- %10
     Load v97 <- int(2)
     Eq v95 <- v96, v97
-    JmpIfNot v95 -> instr(150)
-    Jmp -> instr(154)
+    JmpIfNot v95 -> instr(152)
+    Jmp -> instr(156)
     Load v99 <- %8
     Load v100 <- int(1)
     Add %8 <- v99, v100
-    Jmp -> instr(138)
+    Jmp -> instr(140)
     Load v101 <- %7
     Load v102 <- int(1)
     Add %7 <- v101, v102
     Drop %10
-    Jmp -> instr(129)
+    Jmp -> instr(131)
     Load v105 <- %7
     Load v106 <- int(3)
     Eq v104 <- v105, v106

@@ -1,6 +1,6 @@
 //! SemanticDB 模块测试
 //!
-//! 测试语义数据库功能与生产端语义事件管线（#433/RFC-039 D55）：
+//! 测试语义数据库功能与生产端语义事件管线（#433/LSP 语义索引）：
 //! - checker 语义事件排空：definitions/references/imports 由真实 typecheck 管线产出
 //! - resolve_reference 往返：引用 resolves_to 与定义 def_id 同源衔接（跳转定义数据链）
 //! - dummy 定义过滤：模块整体导入名/占位绑定不产生定义事件，precise-only 降级；

@@ -1,0 +1,76 @@
+module
+  global[0] xs : TypeRef("IntList")
+  global[1] p : TypeRef("PointAlias2")
+  fn IntList() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl []
+  fn Point() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl [x: Int(64) ; y: Int(64)]
+  fn PointAlias() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl []
+  fn PointAlias2() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl []
+  fn main() -> Void
+    locals_total=3
+    values_total=19
+    value v0: Never @block0
+    value v1: Bool @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: TypeRef("IntList") @block0
+    value v5: Int(64) @block0
+    value v6: Generic { name: "String", args: [] } @block0
+    value v7: Never @block0
+    value v8: Bool @block0
+    value v9: TypeRef("?") @block0
+    value v10: Int(64) @block0
+    value v11: TypeRef("PointAlias2") @block0
+    value v12: Generic { name: "String", args: [] } @block0
+    value v13: Never @block0
+    value v14: Bool @block0
+    value v15: TypeRef("?") @block0
+    value v16: Int(64) @block0
+    value v17: TypeRef("PointAlias2") @block0
+    value v18: Generic { name: "String", args: [] } @block0
+    Load v4 <- @0
+    Load v5 <- int(1)
+    LoadIndex v2 <- v4[v5]
+    Drop v4
+    Load v3 <- int(2)
+    Eq v1 <- v2, v3
+    Load v6 <- string("别名上的索引读取应与本体一致")
+    Call v0 <- string("std.assert.assert") [v1, v6] (def=d0)
+    Drop v6
+    Load v11 <- @1
+    LoadField v9 <- v11.0
+    Drop v11
+    Load v10 <- int(1)
+    Eq v8 <- v9, v10
+    Load v12 <- string("链式别名上的字段读取应与本体一致")
+    Call v7 <- string("std.assert.assert") [v8, v12] (def=d0)
+    Drop v12
+    Load v17 <- @1
+    LoadField v15 <- v17.1
+    Drop v17
+    Load v16 <- int(2)
+    Eq v14 <- v15, v16
+    Load v18 <- string("链式别名上的第二个字段同样可读")
+    Call v13 <- string("std.assert.assert") [v14, v18] (def=d0)
+    Drop v18
+    Ret v13
+  init (locals=0)
+    AllocArray %0 size=int(3), elem=int(1)
+    Load %1 <- int(1)
+    Load %2 <- int(0)
+    StoreIndex %0[%2] <- %1
+    Load %3 <- int(2)
+    Load %4 <- int(1)
+    StoreIndex %0[%4] <- %3
+    Load %5 <- int(3)
+    Load %6 <- int(2)
+    StoreIndex %0[%6] <- %5
+    Store @0 <- %0
+    Load %7 <- int(1)
+    Load %8 <- int(2)
+    Call %9 <- string("Point") [%7, %8] (def=d1)
+    Store @1 <- %9
+    Call %0 <- string("main") [] (def=d2)

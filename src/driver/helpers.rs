@@ -735,7 +735,7 @@ pub(in crate::driver) fn ast_has_main(ast: &Module) -> bool {
 /// 项目角色上下文（RFC-029f）：显式声明面 + 测试发现规则 + 清单诊断——自
 /// orchestrator 移入（4.2.2；消费端是 RoleClassification / DeadCodeAnalysis 臂）。
 ///
-/// 三态（WBS 3.23.1 / #503；#520 扩面）：
+/// 三态（#503；#520 扩面）：
 /// - **无清单文件**（`read_to_string` NotFound）⇒ `surfaces` / `test_rules`
 ///   均 None、无诊断——合法单文件模式，行为与引入角色模型前一致；
 /// - **清单可读** ⇒ 按声明面装配（既有行为）；
@@ -1003,14 +1003,14 @@ pub(in crate::driver) fn collect_compilation_refs(
     collect_ref_pool(&modules, &module_keys)
 }
 
-/// 方法可达性标记（WBS 4.9.6 / #450 + WBS 4.9.7 / issue #464），按**定义单元**归因：
+/// 方法可达性标记（#450 + / issue #464），按**定义单元**归因：
 ///
 /// - `by_unit`：定义单元键 → 该单元内**被决议命中**的 `(方法身份, 声明序)`；
 /// - `groups`：出现过决议条目的**名字组**（无模块归属的 [DefPath]，投影与
 ///   `SymbolDef::name` 同形）——池的名字级豁免（`RefPool::field_names` 全局
 ///   平铺）对这些组不成立，由驱动侧交给分析器
 ///   （`DeadCodeAnalyzer::set_resolved_groups`）；
-/// - 定义单元归属：决议名是 **IR 最终函数名**（WBS 4.9.10 D-8：
+/// - 定义单元归属：决议名是 **IR 最终函数名**（
 ///   `{模块键}.{Type}.{method}` + 需要时 `#{序}`），经投影索引换回身份后
 ///   **按身份的模块段归因**——不再是「记录方能拼出该类型名的模块集合」那种
 ///   猜测（同名类型跨单元时多值归因会把一处的决议记到另一处头上）；
@@ -1022,14 +1022,14 @@ pub(in crate::driver) struct MethodMarks {
     pub by_unit: HashMap<String, HashSet<(DefPath, usize)>>,
     pub groups: HashSet<DefPath>,
     /// 定义单元键 → 该单元内被**算子派发**命中的 `Type.method` 组
-    /// （WBS 3.20.3 / issue #505；整组——派发名不分重载候选）。
+    /// （issue #505；整组——派发名不分重载候选）。
     /// 来源是 `TypeCheckResult::operator_dispatches`（RFC-011b span 键控
-    /// 派发点，与 D20 重载决议表平行互不重叠的义务通道）。
+    /// 派发点，与 PlanId 键控重载决议表平行互不重叠的义务通道）。
     pub operator_by_unit: HashMap<String, HashSet<String>>,
 }
 
 /// 记录方单元的**类型名面**：定义侧裸类型名 → 该单元能拼出这个名字的模块键集合
-/// （WBS 4.9.7 / issue #464 的归因输入）。
+/// （issue #464 的归因输入）。
 ///
 /// 三类来源（全部复用既有单点 `DeadCodeAnalyzer::collect_module_names` +
 /// `resolve_import_module`，不另起路径解析）：
@@ -1037,7 +1037,7 @@ pub(in crate::driver) struct MethodMarks {
 ///    候选真从这里来，归属**确定**；
 /// ② 内联别名 `use M.{T as X}` 与模块限定构造/访问 `ns.T`：调用点键仍是**定义侧**
 ///    `T`（实测：两种形态的 `X(..).to()` / `ns.T(..).to()` 都落键 `T.to`）——
-///    方法重载决议条目的归因已改为**按身份精确归因**（WBS 4.9.10 D-8：决议名带
+///  方法重载决议条目的归因已改为**按身份精确归因**（决议名带
 ///    模块键，换回 `DefPath` 后模块段即定义单元），本函数只剩算子派发组在用；
 ///    算子派发记录的类型名仍是定义侧裸名 ⇒ 这些模块按**可能归属**并入：漏并会让
 ///    「经别名/限定名真实被调用」的同名方法被 W1005 误报（误报防线，宁漏报方向）；
@@ -1082,7 +1082,7 @@ pub(in crate::driver) fn resolved_method_marks(
     symbols: &crate::frontend::module::symbol::SymbolTable,
 ) -> MethodMarks {
     let module_keys: HashSet<String> = units.iter().map(|u| u.key.clone()).collect();
-    // WBS 3.20.4 / issue #510：先**第一遍扫全部 type_results** 建全局实例化
+    //  / issue #510：先**第一遍扫全部 type_results** 建全局实例化
     // 映射（形参名 → 具体类型名）——实例化请求记在**调用方**单元的
     // TypeCheckResult 里，派发记录（约束形参名）在**定义方**单元：映射必须
     // 跨单元聚合，派发循环里才能把 "T.add" 展开成 "Vec3.add" 再归因。
@@ -1130,19 +1130,19 @@ pub(in crate::driver) fn resolved_method_marks(
                     .insert(DefPath::method("", owner, &identity.name));
             }
         }
-        // 算子派发（WBS 3.20.3 / issue #505）：`u[0]` / `u == t` 的具名决议
+        // 算子派发（issue #505）：`u[0]` / `u == t` 的具名决议
         // `{type_name, method}` 同样按**定义单元**归因——归因面与 overload
         // 条目同一套（`typed_owners` 的可能归属并入 + 记录方自身）；派发名
         // `Type.method` 不分重载候选 ⇒ 记**整组**，分析器按组命中判活。
         //
-        // WBS 3.20.4 / issue #510：派发名可能是**约束形参名**（泛型体内
+        //  / issue #510：派发名可能是**约束形参名**（泛型体内
         // `a + b` ⇒ 组 "T.add"）——先按实例化映射（上方跨单元聚合的
         // `inst_map`）展开成具体类型组（原组保留），再逐组走同一套归因：
         // 展开出的 "Vec3.add" 以其自身类型名查 `owners` 归到定义单元，
         // 原 "T.add" 照旧归记录方。
         // 结构化派发点 (类型名, 方法名)：类型名与成员名分别来自
         // OperatorDispatch 的两个字段，展开也按字段走——不从拼接串里
-        // 切回首段（D64 §2.5：身份不得从名字串反解）。
+        // 切回首段（类型身份 §2.5：身份不得从名字串反解）。
         let dispatch_entries = result
             .operator_dispatches
             .iter()
@@ -1165,14 +1165,14 @@ pub(in crate::driver) fn resolved_method_marks(
     marks
 }
 
-/// 形参名 → 已见具体类型名集合的**实例化映射**（WBS 3.20.4 / issue #510，
+/// 形参名 → 已见具体类型名集合的**实例化映射**（issue #510，
 /// 映射构建的**单点**，两臂共用）。
 ///
 /// typecheck 记录的算子派发名是**约束形参名**（`OperatorDispatch{type_name:"T"}`
 /// ⇒ 组 "T.add"），而 `T → Vec3` 的具名化发生在 mono 特化（middle 层）——死代码
 /// 分析在 typecheck 后运行，看不到实例化。但 typecheck 自己已记录全部实例化：
 /// `TypeCheckResult::instantiation_requests` 的每条请求带 `generic_id.type_params`
-/// （形参名表）与 `type_args`（实参表），按位 zip 即 形参名 → 实参类型名。
+/// （形参名表）与 `type_args`（实参表），按位 zip 即形参名 → 实参类型名。
 /// 同一形参多次实例化（sum@Int、sum@Vec3）取并集；跨泛型同名形参也取并集
 /// （都表示「这个名字被绑定过的具体类型面」）。
 ///
@@ -1233,7 +1233,7 @@ pub(in crate::driver) fn generic_instantiation_map<'a>(
 }
 
 /// 泛型函数名（绑定裸名）→ 声明序类型形参名表，从**定义单元的 AST** 提取
-/// （WBS 3.20.4 / issue #510）。
+/// （issue #510）。
 ///
 /// 为什么需要第二来源：#511 修后登记口已收全量泛型形态（`(T: Add)` 接口约束、
 /// 值依赖 `(N: Int)` 均入表），跨单元请求通常自带名字表、不走此兜底；仍会走
@@ -1277,7 +1277,7 @@ pub(in crate::driver) fn declared_type_param_names<'a>(
                     let names: Vec<String> = classify_generic_params(
                         &params,
                         &is_trait,
-                        // const 参数可接受的类型名：唯一权威在 L3 的语义探针（WBS 6.6.9）
+                        // const 参数可接受的类型名：唯一权威在 L3 的语义探针
                         &crate::frontend::core::sema::SemanticProbe,
                     )
                     .into_iter()
@@ -1294,7 +1294,7 @@ pub(in crate::driver) fn declared_type_param_names<'a>(
     out
 }
 
-/// 派发组按实例化映射展开（WBS 3.20.4 / issue #510，展开逻辑的**单点**，
+/// 派发组按实例化映射展开（issue #510，展开逻辑的**单点**，
 /// 两臂共用）：组 "{P}.{m}" 若 P 在映射中 ⇒ 追加全部 "{X}.{m}"（X ∈ map[P]）；
 /// **原组保留**——用户类型可能真叫 "T"，且展开是追加不是替换。
 pub(in crate::driver) fn expand_dispatch_entries(

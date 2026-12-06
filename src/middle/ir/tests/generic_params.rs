@@ -118,7 +118,7 @@ fn test_generic_params_excludes_const_param_never_referenced_in_types() {
 ///
 /// 判据锚：RFC-027 §2 / §3.1（谓词应用 = 显式函数调用，形参位与返回位同形）与
 /// RFC-027a（谓词应用实参位是编译期表达式，不是类型引用）。
-/// 病史：6.9.1 收口实录 §七 第 6 条——`refined_relation_arg` 的 `f`/`g` 被登记成
+/// 病史：6.9.1 收口实录 §七第 6 条——`refined_relation_arg` 的 `f`/`g` 被登记成
 /// `generic_params: ["N"]` / `["n"]`：**用户声明**的谓词（`Eq` / `SumUpTo`）不在
 /// 内置名表里，静态 `SemanticProbe` 答「不是谓词」⇒ 真值参数被当成类型引用。
 #[test]

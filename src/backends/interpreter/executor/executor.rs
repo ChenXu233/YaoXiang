@@ -6,7 +6,7 @@
 use crate::backends::common::value::{
     AsyncState, AsyncValue, FunctionId, FunctionValue, TaskId, ValueType,
 };
-use crate::backends::common::{Heap, HeapValue, RuntimeValue};
+use crate::backends::common::{compile_time_ffi_error, Heap, HeapValue, RuntimeValue};
 use crate::backends::interpreter::ffi::FfiRegistry;
 use crate::backends::interpreter::image::Image;
 use crate::backends::interpreter::{Frame, PendingCall, ReturnTarget};
@@ -163,7 +163,7 @@ impl Interpreter {
 
     /// 宿主入口的驱动循环：压入 `frame`（宿主帧）并步进到它返回，取其返回值。
     ///
-    /// 与解释型调用的分工（WBS 3.9.1）：
+    /// 与解释型调用的分工：
     /// - 本函数只服务**宿主**入口（`execute_module` 的入口/初始化函数、
     ///   `call_function_by_id`、`call_closure`、原生回调）——每次进入消耗一份
     ///   原生栈，但次数由宿主侧控制，不随解释型深度增长；
@@ -198,7 +198,14 @@ impl Interpreter {
     ///
     /// FFI 注册表按任务新建（它是可变状态，且 `FfiRegistry::with_std` 只注册标准库
     /// 原生函数——任务内调用原生函数沿此路径解析）。
-    pub(super) fn for_task(image: Arc<Image>) -> Self {
+    ///
+    /// `config` 由**父执行器**传入：任务内的 E6004 上限与宿主配置同源，
+    /// 不再恒取 `ExecutorConfig::default()`（那会让宿主自定义的 `max_stack_depth`
+    /// 在任务内被静默忽略）。
+    pub(super) fn for_task(
+        image: Arc<Image>,
+        config: ExecutorConfig,
+    ) -> Self {
         let rt = Runtime::new(RuntimeConfig::default()).unwrap();
 
         Self {
@@ -207,7 +214,7 @@ impl Interpreter {
             call_stack: Vec::with_capacity(DEFAULT_MAX_STACK_DEPTH),
             state: ExecutionState::default(),
             global_slots: Vec::new(),
-            config: ExecutorConfig::default(),
+            config,
             breakpoints: HashMap::new(),
             ffi: FfiRegistry::with_std(),
             runtime_config: RuntimeConfig::default(),
@@ -286,7 +293,7 @@ impl Interpreter {
 
     /// Push a frame onto the call stack
     ///
-    /// **深度守卫单点**（WBS 3.9.1）：任何进帧都经此处，超限必然返回
+    /// **深度守卫单点**：任何进帧都经此处，超限必然返回
     /// `ExecutorError::StackOverflow { limit }`（limit = 配置上限）。
     /// 由于解释型调用改由显式栈驱动（`start_call` 压帧后交还外层 `step_one`），
     /// 解释型深度不再消耗原生栈——守卫因此必然可达，不会先爆进程栈。
@@ -494,25 +501,42 @@ impl Interpreter {
         }
     }
 
-    /// Load a constant by index
+    /// Load a constant by index.
+    ///
+    /// 编译期 FFI 描述值（LibraryRef / ExternRef，RFC-026 §1.1/1.2）没有运行时
+    /// 数据表示——返回可定位错误（文案单一来源：
+    /// [`crate::backends::common::value::compile_time_ffi_error`]），与 .42 写侧
+    /// （`src/middle/bytecode/file.rs`）对齐。病史：此函数曾对这两个变体
+    /// `todo!()`，解释器直接 panic。
     pub(super) fn load_constant(
         &self,
         idx: u16,
-    ) -> RuntimeValue {
+    ) -> ExecutorResult<RuntimeValue> {
         self.image
             .constants
             .get(idx as usize)
             .map(|c| match c {
-                ConstValue::Void => RuntimeValue::Void,
-                ConstValue::Bool(b) => RuntimeValue::Bool(*b),
-                ConstValue::Int(i) => RuntimeValue::Int((*i) as i64),
-                ConstValue::Float(f) => RuntimeValue::Float(*f),
-                ConstValue::Char(c) => RuntimeValue::Char((*c) as u32),
-                ConstValue::String(s) => RuntimeValue::String(s.as_str().into()),
-                ConstValue::Bytes(b) => RuntimeValue::Bytes(b.as_slice().into()),
+                ConstValue::Void => Ok(RuntimeValue::Void),
+                ConstValue::Bool(b) => Ok(RuntimeValue::Bool(*b)),
+                ConstValue::Int(i) => Ok(RuntimeValue::Int((*i) as i64)),
+                ConstValue::Float(f) => Ok(RuntimeValue::Float(*f)),
+                ConstValue::Char(c) => Ok(RuntimeValue::Char((*c) as u32)),
+                ConstValue::String(s) => Ok(RuntimeValue::String(s.as_str().into())),
+                ConstValue::Bytes(b) => Ok(RuntimeValue::Bytes(b.as_slice().into())),
                 // #492：原生函数作值——名字即身份（运行时按名分发到 FFI 注册表）
-                ConstValue::NativeFn(name) => RuntimeValue::NativeFunction(name.as_str().into()),
-                ConstValue::LibraryRef { .. } | ConstValue::ExternRef { .. } => todo!(),
+                ConstValue::NativeFn(name) => {
+                    Ok(RuntimeValue::NativeFunction(name.as_str().into()))
+                }
+                ConstValue::LibraryRef { mechanism, lib } => Err(compile_time_ffi_error(&format!(
+                    "LibraryRef(mechanism={mechanism}, lib={lib})"
+                ))),
+                ConstValue::ExternRef {
+                    mechanism,
+                    lib,
+                    symbol,
+                } => Err(compile_time_ffi_error(&format!(
+                    "ExternRef(mechanism={mechanism}, lib={lib}, symbol={symbol})"
+                ))),
             })
             .expect("constant index out of bounds")
     }
@@ -551,8 +575,11 @@ impl Interpreter {
         // 只读镜像经 Arc 共享给任务闭包：零拷贝、零 unsafe。
         // （旧实现用 SendPtr 裸指针 + 任务内深拷贝整份函数表。）
         let image = Arc::clone(&self.image);
+        // 任务解释器继承父执行器配置：配置是父执行器的只读快照，
+        // 逐任务克隆一份即可；任务内的栈守卫上限因此与宿主配置同源。
+        let task_config = self.config.clone();
         let task_fn: crate::backends::runtime::TaskFn = Box::new(move |_spawn_handle| {
-            let mut task_interp = Interpreter::for_task(image);
+            let mut task_interp = Interpreter::for_task(image, task_config);
             task_interp.execute_scheduled_task_from_data(task)
         });
 
@@ -587,7 +614,7 @@ impl Interpreter {
                 for arg in &args {
                     match self.force_value_clone(arg) {
                         Ok(v) => resolved.push(v),
-                        // WBS 3.11.1：错误按值入通道（不再 format! 成字符串）
+                        // 错误按值入通道（不再 format! 成字符串）
                         Err(e) => return Err(TaskFailure::from_error(e)),
                     }
                 }
@@ -602,7 +629,7 @@ impl Interpreter {
 
         match exec_result {
             Ok(v) => Ok(sv(v)),
-            // WBS 3.11.1 / issue #448：错误**按值**跨任务边界（结构化），
+            //  / issue #448：错误**按值**跨任务边界（结构化），
             // 码身份（E6001/E6003/E6004/E6008…）由此保真；此前先 format! 成
             // 字符串，接收方一律落 E6007。
             Err(e) => Err(TaskFailure::from_error(e)),
@@ -664,7 +691,7 @@ impl Interpreter {
         let task = self.format_task_id(task_id);
         match self.rt.outcome(task_id) {
             Some(TaskOutcome::Err(failure)) => {
-                // 结构化错误优先按原样展示（WBS 3.11.1），其余退回调度层消息渲染
+                // 结构化错误优先按原样展示，其余退回调度层消息渲染
                 match failure.downcast_ref::<ExecutorError>() {
                     Some(original) => format!("{task}: {original}"),
                     None => format!("{task}: {}", self.format_sync_value(failure.payload())),
@@ -764,7 +791,7 @@ impl Interpreter {
                     }
                     TaskOutcome::Err(failure) => {
                         let stack = self.capture_stack();
-                        // WBS 3.11.1 / issue #448：结构化错误**按值保真**跨任务边界——
+                        //  / issue #448：结构化错误**按值保真**跨任务边界——
                         // 码身份（E6001/E6003/E6004/E6008…）与消息不再被降级成 E6007。
                         // 仅当载荷不是解释器错误（调度层消息）时退回旧的字符串渲染。
                         match failure.downcast_ref::<ExecutorError>() {

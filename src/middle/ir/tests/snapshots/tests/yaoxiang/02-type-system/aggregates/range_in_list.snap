@@ -107,7 +107,7 @@ module
     Call v11 <- string("std.list.iter") [v10] (def=d0)
     Drop v10
     Call v12 <- string("std.list.has_next") [v11] (def=d1)
-    JmpIfNot v12 -> instr(44)
+    JmpIfNot v12 -> instr(46)
     Call v13 <- string("std.list.next") [v11] (def=d2)
     Store %2 <- v13
     Drop v13
@@ -122,14 +122,16 @@ module
     Call _ <- string("std.range.abort_invalid_step") [v14] (def=d4)
     Drop v14
     Call v19 <- string("std.range.has_next") [v15] (def=d5)
-    JmpIfNot v19 -> instr(43)
+    JmpIfNot v19 -> instr(44)
     Call v20 <- string("std.range.next") [v15] (def=d6)
     Store %3 <- v20
     Drop v20
     Load v21 <- %1
     Load v22 <- int(1)
     Add %1 <- v21, v22
+    Drop %3
     Jmp -> instr(34)
+    Drop %2
     Jmp -> instr(19)
     Load v25 <- %1
     Load v26 <- int(6)
@@ -163,7 +165,7 @@ module
     Call v41 <- string("std.list.iter") [v40] (def=d0)
     Drop v40
     Call v42 <- string("std.list.has_next") [v41] (def=d1)
-    JmpIfNot v42 -> instr(92)
+    JmpIfNot v42 -> instr(96)
     Call v43 <- string("std.list.next") [v41] (def=d2)
     Store %6 <- v43
     Drop v43
@@ -171,14 +173,16 @@ module
     Call v45 <- string("std.list.iter") [v44] (def=d0)
     Drop v44
     Call v46 <- string("std.list.has_next") [v45] (def=d1)
-    JmpIfNot v46 -> instr(91)
+    JmpIfNot v46 -> instr(94)
     Call v47 <- string("std.list.next") [v45] (def=d2)
     Store %7 <- v47
     Load v48 <- %5
     Load v49 <- %7
     Add %5 <- v48, v49
-    Jmp -> instr(83)
-    Jmp -> instr(75)
+    Drop %7
+    Jmp -> instr(85)
+    Drop %6
+    Jmp -> instr(77)
     Load v52 <- %5
     Load v53 <- int(10)
     Eq v51 <- v52, v53
@@ -204,7 +208,7 @@ module
     Call v65 <- string("std.list.iter") [v64] (def=d0)
     Drop v64
     Call v66 <- string("std.list.has_next") [v65] (def=d1)
-    JmpIfNot v66 -> instr(131)
+    JmpIfNot v66 -> instr(136)
     Call v67 <- string("std.list.next") [v65] (def=d2)
     Store %9 <- v67
     Drop v67
@@ -217,7 +221,8 @@ module
     Load v74 <- string("tuple element index via loop var")
     Call v68 <- string("std.assert.assert") [v69, v74] (def=d7)
     Drop v74
-    Jmp -> instr(116)
+    Drop %9
+    Jmp -> instr(120)
     Drop %4
     Drop %8
     Drop %0

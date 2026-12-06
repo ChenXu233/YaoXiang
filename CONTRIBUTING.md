@@ -172,7 +172,7 @@ Draft (草案) → Review (审核中) → Accepted (已接受) → accepted/
 | D1 | 新概念能用「既有概念 + 参数」表达吗？ | 能 → ⛔ 禁止新增 |
 | D2 | 与既有概念同语义（变体名重合 ≥ 半数）？ | 无 From/TryFrom → ⛔ 合并为一份，禁止 import 别名弥合 |
 | D3 | ≥2 处复制 / 新增入口 / ≥3 处同义映射？ | 命中 → ⛔ 停工走设计流程；皆否 → 允许局部补丁 + 回归测试 |
-| D4 | 新增代码属于目标模块**已有的职责类别**吗？（职责表见 [01-routing.md](docs/src/dev/architecture/01-routing.md)） | 第 2 类及以上 → ⛔ 新建模块 |
+| D4 | 新增代码属于目标模块**已有的职责类别**吗？（职责表见 [01-architecture.md](docs/src/dev/architecture/01-architecture.md)） | 第 2 类及以上 → ⛔ 新建模块 |
 
 ### 红线（review 必打回）
 

@@ -1,4 +1,4 @@
-//! 判定点量测（RFC-039 D62 / 6.9.3d 契约第 4 条）
+//! 判定点量测（量词读数 / 6.9.3d 契约第 4 条）
 //!
 //! 为什么需要它：契约要求「一次判定一份预算」与「decide/defeq 调用面」是**实测数字**，
 //! 不是估计。计数器只在测试构建里存在（`judgement::metrics`，生产零开销）。
@@ -31,7 +31,7 @@ fn corpus_files(
 }
 
 /// 全量语料编译一次，打印判定点量测。
-// cost: peak=1GiB time=180s mode=manual source=extrapolated@corpus-348-compile-run
+// cost: peak=50MiB time=83s mode=manual source=measured@2026-12-03
 #[test]
 #[ignore = "cost: 全量语料编译（约 2-3 分钟），仅人工量测契约第 4 条的数字"]
 fn test_judgement_metrics_over_corpus() {

@@ -1,44 +1,45 @@
 ---
 title: 'RFC-018: LLVM AOT Compiler Design'
 status: 'Draft'
-author: 'Chenxu'
+author: 'Chen Xu'
 created: '2026-02-15'
 updated:
-  '2026-11-29 (moved back to draft per RFC-039 D46: zero lines of implementation, which does not
-  satisfy "Accepted = enters implementation phase"; synchronized Issues #14 and #134)'
+  '2026-11-29 (moved back to draft per RFC-018 status: 0 lines of implementation, does not meet
+  "Accepted = enter the implementation phase"; synchronized Issues #14 and #134)'
 issue: '#14'
 tracking_issue: 'https://github.com/ChenXu233/YaoXiang/issues/134'
 ---
 
 # RFC-018: LLVM AOT Compiler Design
 
-> **⚠️ Implementation status (verified 2026-10-02)**: This RFC has been moved back to "Draft" in
-> accordance with [RFC-039 D46](../accepted/039-compiler-architecture.md), and **implementation has
-> not started**—— The repository's `Cargo.toml` contains no `inkwell` / `llvm` / `cranelift`
-> dependencies, `src/backends/` contains only `common` / `interpreter` / `runtime`, and none of the
-> items under "Implementation Strategy" in the main text have been checked off. Scheduling is TBD.
+> **⚠️ Implementation status (verified 2026-10-02)**: This RFC has been moved back to “Draft” in
+> accordance with the [RFC-018 status](../accepted/039-compiler-architecture.md), and
+> **implementation has not started**—— the repository's `Cargo.toml` contains no `inkwell` / `llvm`
+> / `cranelift` dependencies, `src/backends/` contains only `common` / `interpreter` / `runtime`,
+> and none of the items under “Implementation Strategy” in the main text have been checked off.
+> Scheduling is pending.
 >
 > **References**:
 >
 > - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
-> - [RFC-008: Runtime Concurrency Model and Decoupled Scheduler Design](../accepted/008-runtime-concurrency-model.md)
+> - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](../accepted/008-runtime-concurrency-model.md)
 > - [RFC-009: Ownership Model Design](../accepted/009-ownership-model.md)
-> - [RFC-026: Core FFI Mechanism](../accepted/026-ffi-core-mechanism.md)
+> - [RFC-026: FFI Core Mechanism](../accepted/026-ffi-core-mechanism.md)
 > - [RFC-010: Unified Type Syntax](../accepted/010-unified-type-syntax.md)
 
 > **Deprecated**:
 >
-> - Old "bottom-up automatic DAG analysis" model — superseded by RFC-024's spawn-block
+> - Old “bottom-up automatic DAG analysis” model — superseded by RFC-024's spawn block
 >   direct-child-expression model
-> - `@IO`/`@Pure` implicit side-effect inference — superseded by RFC-024's resource-type mechanism
-> - `Arc(T)` type mapping — superseded by RFC-009 v9's `ref` keyword
+> - `@IO`/`@Pure` implicit side-effect inference — superseded by RFC-024's resource type mechanism
+> - `Arc(T)` type mapping — superseded by the `ref` keyword in RFC-009 v9
 
-## Abstract
+## Summary
 
-This document specifies an LLVM AOT (Ahead-of-Time) compiler for the YaoXiang language. The LLVM
-backend and VM backend (interpreter) share the same compilation frontend, forming the dual-backend
-architecture defined by [RFC-008](../accepted/008-runtime-concurrency-model.md): the VM is used
-during development and debugging, while LLVM is used for production releases.
+This document designs the LLVM AOT (Ahead-of-Time) compiler for the YaoXiang language. The LLVM
+backend and VM backend (interpreter) share the same compilation frontend, forming the
+[dual-backend architecture](../accepted/008-runtime-concurrency-model.md) defined by RFC-008: the VM
+is used for development and debugging, while LLVM is used for production releases.
 
 **Core responsibilities**:
 
@@ -46,24 +47,23 @@ during development and debugging, while LLVM is used for production releases.
 源码 → 前端（共享）→ IR → LLVM Codegen → .o → 链接调度器静态库 → exe
 ```
 
-The compiler translates YaoXiang source code into native machine code, with the following
-strategies:
+The compiler compiles YaoXiang source code into native machine code, where:
 
-| Language Feature       | Compilation Strategy                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Ordinary code          | Sequential machine code with zero scheduling overhead                                                                         |
-| `spawn { }` blocks     | Direct child expressions → task dispatch + synchronous waiting (aligned with [RFC-024](../accepted/024-concurrency-model.md)) |
-| `native("symbol")`     | LLVM `declare external` + parameter marshalling (aligned with [RFC-026](../accepted/026-ffi-core-mechanism.md))               |
-| `.drop` destructors    | RAII cleanup code insertion (aligned with [RFC-009](../accepted/009-ownership-model.md))                                      |
-| `&T` / `&mut T` tokens | Zero-sized types that disappear after compilation                                                                             |
-| `ref T` sharing        | `{ refcount_ptr, data_ptr }` fat pointer; the compiler automatically selects Rc/Arc                                           |
+| Language feature       | Compilation strategy                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Ordinary code          | Sequential machine code, zero scheduling overhead                                                                         |
+| `spawn { }` block      | Direct child expression → task dispatch + synchronous wait (aligned with [RFC-024](../accepted/024-concurrency-model.md)) |
+| `native("symbol")`     | LLVM `declare external` + argument marshalling (aligned with [RFC-026](../accepted/026-ffi-core-mechanism.md))            |
+| `.drop` destructor     | Insert RAII cleanup code (aligned with [RFC-009](../accepted/009-ownership-model.md))                                     |
+| `&T` / `&mut T` tokens | Zero-sized types that disappear after compilation                                                                         |
+| `ref T` sharing        | `{ refcount_ptr, data_ptr }` fat pointer; the compiler automatically selects Rc/Arc                                       |
 
-**Relationship to RFC-024**: RFC-024 defines the **user-facing semantics** of spawn blocks (direct
-child expressions create tasks, with synchronous blocking waits). This document defines **how those
-semantics are compiled into machine code**.
+**Relationship to RFC-024**: RFC-024 defines the **user-facing semantics** of spawn blocks (creating
+tasks from direct child expressions and synchronously blocking until they finish). This document
+defines **how those semantics are compiled into machine code**.
 
 **Relationship to RFC-026**: RFC-026 defines the **user-facing syntax** for FFI (`native()`, `[0]`
-method binding, `.drop`). This document defines **how FFI calls generate LLVM IR**.
+method bindings, `.drop`). This document defines **how FFI calls generate LLVM IR**.
 
 ---
 
@@ -73,11 +73,11 @@ method binding, `.drop`). This document defines **how FFI calls generate LLVM IR
 
 YaoXiang currently has only an interpreter as its execution backend:
 
-| Problem     | Impact                                                            |
-| ----------- | ----------------------------------------------------------------- |
-| Performance | Interpreted execution is 10-100x slower than machine code         |
-| Deployment  | Requires shipping the interpreter and runtime                     |
-| Production  | The interpreter is unsuitable for performance-sensitive scenarios |
+| Problem                | Impact                                                            |
+| ---------------------- | ----------------------------------------------------------------- |
+| Performance bottleneck | Interpreted execution is 10–100× slower than machine code         |
+| Complex deployment     | Requires shipping the interpreter and runtime                     |
+| Production environment | The interpreter is unsuitable for performance-sensitive scenarios |
 
 ### LLVM in the dual-backend model
 
@@ -103,13 +103,13 @@ YaoXiang currently has only an interpreter as its execution backend:
 ```
 
 The two backends have **exactly the same behavior**—the only difference is how they execute. They
-use the same source code, the same type checking, and the same spawn-analysis results.
+use the same source code, the same type checking, and the same spawn analysis results.
 
 ---
 
 ## Proposal
 
-### 1. Compiler Architecture
+### 1. Compiler architecture
 
 The LLVM backend is located at the final stage of the compilation pipeline. It receives IR from the
 frontend and generates native code:
@@ -129,7 +129,7 @@ frontend and generates native code:
   → 链接运行时静态库 → 可执行文件
 ```
 
-### 2. Compilation Flow
+### 2. Compilation flow
 
 ```
 Phase 1: 前端（与 VM 后端共享）
@@ -153,94 +153,94 @@ Phase 5: 链接
   - 输出：可执行文件
 ```
 
-### 3. Type Mapping
+### 3. Type mapping
 
-#### 3.1 YaoXiang → LLVM IR Type Mapping
+#### 3.1 YaoXiang → LLVM IR type mapping
 
-| YaoXiang Type    | LLVM IR Type                  | Description                                                            |
-| ---------------- | ----------------------------- | ---------------------------------------------------------------------- |
-| `Int`            | `i64`                         | Default 64-bit signed integer                                          |
-| `Int32`          | `i32`                         | Explicit 32-bit integer, primarily for FFI                             |
-| `Float`          | `f64`                         | Default 64-bit floating-point number                                   |
-| `Float32`        | `f32`                         | Explicit 32-bit floating-point number, primarily for FFI               |
-| `Bool`           | `i1`                          | Boolean value                                                          |
-| `Char`           | `i32`                         | Unicode code point                                                     |
-| `String`         | `{ i8*, i64 }`                | Pointer + byte length                                                  |
-| `Void`           | `{}`                          | Zero-sized empty type                                                  |
-| `&T`             | —                             | Zero-sized token that disappears after compilation and generates no IR |
-| `&mut T`         | —                             | Zero-sized token that disappears after compilation and generates no IR |
-| `ref T`          | `{ i64*, T* }`                | Fat pointer (reference-count pointer + data pointer)                   |
-| `*T`             | `T*`                          | Raw pointer                                                            |
-| `[T; N]`         | `[N x T]`                     | Fixed-size array                                                       |
-| `List(T)`        | `{ T*, i64, i64 }`            | Data pointer + length + capacity                                       |
-| Struct           | Corresponding LLVM struct     | Fields are laid out in declaration order                               |
-| Record enum      | `{ i64, [max_payload_size] }` | Tag + union with the maximum payload size                              |
-| `?T`             | `{ i1, T }`                   | Has-value flag + data (general representation)                         |
-| FFI opaque type  | `{ i8* }`                     | Wrapped C pointer                                                      |
-| Function pointer | `T (...)*`                    | Function-pointer type                                                  |
+| YaoXiang type    | LLVM IR type                  | Description                                                    |
+| ---------------- | ----------------------------- | -------------------------------------------------------------- |
+| `Int`            | `i64`                         | Default 64-bit signed integer                                  |
+| `Int32`          | `i32`                         | Explicit 32-bit integer, primarily used for FFI                |
+| `Float`          | `f64`                         | Default 64-bit floating-point number                           |
+| `Float32`        | `f32`                         | Explicit 32-bit floating-point number, primarily used for FFI  |
+| `Bool`           | `i1`                          | Boolean value                                                  |
+| `Char`           | `i32`                         | Unicode code point                                             |
+| `String`         | `{ i8*, i64 }`                | Pointer + byte length                                          |
+| `Void`           | `{}`                          | Zero-sized empty type                                          |
+| `&T`             | —                             | Zero-sized token; disappears after compilation and emits no IR |
+| `&mut T`         | —                             | Zero-sized token; disappears after compilation and emits no IR |
+| `ref T`          | `{ i64*, T* }`                | Fat pointer (reference-count pointer + data pointer)           |
+| `*T`             | `T*`                          | Raw pointer                                                    |
+| `[T; N]`         | `[N x T]`                     | Fixed-length array                                             |
+| `List(T)`        | `{ T*, i64, i64 }`            | Data pointer + length + capacity                               |
+| Struct           | Corresponding LLVM struct     | Fields are laid out in definition order                        |
+| Tagged enum      | `{ i64, [max_payload_size] }` | Tag + union with the maximum payload                           |
+| `?T`             | `{ i1, T }`                   | Has-value flag + data (general representation)                 |
+| FFI opaque type  | `{ i8* }`                     | Wrapped C pointer                                              |
+| Function pointer | `T (...)*`                    | Function pointer type                                          |
 
 > **Zero runtime overhead for `&T` / `&mut T`**: [RFC-009](../accepted/009-ownership-model.md) §2.7
-> defines token brand identities assigned internally by the compiler (compile-time-unique integers).
-> After monomorphization and inlining, the brands disappear entirely—no trace of the tokens remains
-> in the generated machine code.
+> defines tokens that the compiler internally assigns a brand identity (a compile-time unique
+> integer). After monomorphization and inlining, the brand disappears entirely—generated machine
+> code contains no trace of the token.
 
-#### 3.2 FFI Parameter Type Mapping
+#### 3.2 FFI parameter type mapping
 
 Aligned with [RFC-026](../accepted/026-ffi-core-mechanism.md) §2.2, with an additional LLVM IR
 column:
 
-| C Type               | YaoXiang Type          | LLVM IR        | Description                                 |
-| -------------------- | ---------------------- | -------------- | ------------------------------------------- |
-| `int`                | `Int32`                | `i32`          |                                             |
-| `long`               | `Int64`                | `i64`          |                                             |
-| `float`              | `Float32`              | `f32`          |                                             |
-| `double`             | `Float64`              | `f64`          |                                             |
-| `char`               | `Char`                 | `i32`          | C char → YaoXiang Char (Unicode-compatible) |
-| `char*`              | `String`               | `{ i8*, i64 }` | marshalling: C string → YaoXiang String     |
-| `bool`               | `Bool`                 | `i1`           |                                             |
-| `size_t`             | `Uint`                 | `i64`          |                                             |
-| `void*`              | `*Void`                | `i8*`          |                                             |
-| `struct T*`          | `T` (transparent type) | `T*`           | Passes the pointer                          |
-| `typedef struct T T` | `T` (opaque type)      | `{ i8* }`      | Wrapped C pointer                           |
+| C type               | YaoXiang type     | LLVM IR        | Description                                 |
+| -------------------- | ----------------- | -------------- | ------------------------------------------- |
+| `int`                | `Int32`           | `i32`          |                                             |
+| `long`               | `Int64`           | `i64`          |                                             |
+| `float`              | `Float32`         | `f32`          |                                             |
+| `double`             | `Float64`         | `f64`          |                                             |
+| `char`               | `Char`            | `i32`          | C char → YaoXiang Char (Unicode-compatible) |
+| `char*`              | `String`          | `{ i8*, i64 }` | marshalling: C string → YaoXiang String     |
+| `bool`               | `Bool`            | `i1`           |                                             |
+| `size_t`             | `Uint`            | `i64`          |                                             |
+| `void*`              | `*Void`           | `i8*`          |                                             |
+| `struct T*`          | `T` (transparent) | `T*`           | Pass the pointer                            |
+| `typedef struct T T` | `T` (opaque)      | `{ i8* }`      | Wrap the C pointer                          |
 
-### 4. IR Normalization and Instruction Translation
+### 4. IR normalization and instruction translation
 
-#### 4.0 IR Normalization (Stack → Registers)
+#### 4.0 IR normalization (stack → registers)
 
-The current IR (`src/middle/core/ir.rs`) contains stack-operation instructions
-(`Push`/`Pop`/`Dup`/`Swap`). These were designed for the bytecode VM. LLVM IR uses SSA form and does
-not accept stack operations.
+The current IR (`src/middle/core/ir.rs`) contains stack manipulation instructions
+(`Push`/`Pop`/`Dup`/`Swap`) designed for the bytecode VM. LLVM IR uses the SSA form and does not
+accept stack operations.
 
-**Processing strategy**: Before translating instructions, the LLVM path first passes through a
+**Processing strategy**: Before instruction translation, the LLVM path first passes through a
 lightweight normalization pass:
 
-| Stack Instruction | Normalization Strategy                                 |
-| ----------------- | ------------------------------------------------------ |
-| `Push(r)`         | Record `stack.push(r)`; generate no IR                 |
-| `Pop(r)`          | `r = stack.pop()`; generate `load` (from a stack slot) |
-| `Dup`             | `stack.push(stack.top())`; generate no IR              |
-| `Swap`            | Swap the top two stack elements; generate no IR        |
+| Stack instruction | Normalization strategy                               |
+| ----------------- | ---------------------------------------------------- |
+| `Push(r)`         | Record `stack.push(r)`; emits no IR                  |
+| `Pop(r)`          | `r = stack.pop()`; emit `load` (from the stack slot) |
+| `Dup`             | `stack.push(stack.top())`; emits no IR               |
+| `Swap`            | Swap the top two stack elements; emits no IR         |
 
-After normalization, all operands are register or local-variable references, and all stack
-operations have been eliminated. This pass runs as the first step of `translator.rs`.
+After normalization, all operands become register/local-variable references, and all stack
+operations are eliminated. This pass runs as the first step of `translator.rs`.
 
-> **Why not eliminate stack instructions at the IR level?** The VM backend requires stack semantics.
-> Normalizing at the LLVM translation entry point preserves a shared IR for both backends—each
+> **Why not eliminate stack instructions at the IR layer?** The VM backend requires stack semantics.
+> Normalizing at the LLVM translation entry point preserves the shared IR used by both backends—each
 > backend consumes the same IR according to its own requirements.
 >
-> **Prerequisite**: The IR-generation stage guarantees stack balance—all control-flow paths reaching
-> the same program point have the same stack depth (the bytecode VM backend relies on the same
+> **Prerequisite**: The IR generation stage guarantees stack balance—all control-flow paths reach
+> the same program point with the same stack depth (the bytecode VM backend depends on the same
 > prerequisite; otherwise, bytecode execution would fail). The normalization pass does not check
-> this prerequisite; violating it causes undefined behavior in the LLVM backend.
+> this prerequisite; violations result in undefined behavior in the LLVM backend.
 
-#### 4.1 Instruction Translation Table
+#### 4.1 Instruction translation table
 
-The LLVM IR translation strategy for each variant of the `Instruction` enum is listed below.
-Instruction names exactly match `src/middle/core/ir.rs`.
+The following lists the LLVM IR translation strategy for each variant of the `Instruction` enum. The
+instruction names are exactly the same as those in `src/middle/core/ir.rs`.
 
 **Arithmetic instructions**:
 
-| IR Instruction          | LLVM IR                                          | Description                                                 |
+| IR instruction          | LLVM IR                                          | Description                                                 |
 | ----------------------- | ------------------------------------------------ | ----------------------------------------------------------- |
 | `Add { dst, lhs, rhs }` | `add` (integer) / `fadd` (floating-point)        | Select integer or floating-point addition based on the type |
 | `Sub { dst, lhs, rhs }` | `sub` / `fsub`                                   |                                                             |
@@ -249,19 +249,19 @@ Instruction names exactly match `src/middle/core/ir.rs`.
 | `Mod { dst, lhs, rhs }` | `srem` / `urem`                                  | Signed/unsigned remainder                                   |
 | `Neg { dst, src }`      | `sub 0, src` (integer) / `fneg` (floating-point) |                                                             |
 
-> **Upcoming revision to the `Mod` row (note dated 2026-09-22, with RFC-011b)**: `srem` / `urem`
-> compute a **truncated remainder** (the sign follows the dividend), so the word "modulo" in this
-> row's description is a terminology mix-up. [RFC-011b](../accepted/011b-operator-overloading.md)
-> has confirmed that the established semantics of `%` is **mathematical modulo** (the result's sign
-> follows the divisor; the language reference's precedence table places "multiplication, division,
-> and modulo" first). Once these semantics are implemented, this mapping must change to `srem` + a
-> sign-correction sequence (or a `sdiv`+`mul`+`sub` composition), and the implementation side (the
+> **Upcoming revision to the `Mod` row (note dated 2026-09-22, with RFC-011b)**: `srem` / `urem` are
+> **truncated remainders** (the sign follows the dividend), so “remainder” in this row's description
+> is a terminology mix-up. [RFC-011b](../accepted/011b-operator-overloading.md) has confirmed that
+> the established semantics of `%` is **mathematical modulo** (the result's sign follows the
+> divisor; the language reference precedence table lists “multiply, divide, and modulo” as the first
+> proof), and after this semantics is implemented, this row's mapping must be changed to `srem` + a
+> sign-correction sequence (or a `sdiv`+`mul`+`sub` composition). The implementation side (the
 > interpreter's `checked_rem`, constant folding, and bytecode `I64_REM`) must be updated
 > accordingly.
 
 **Bitwise instructions**:
 
-| IR Instruction          | LLVM IR | Description            |
+| IR instruction          | LLVM IR | Description            |
 | ----------------------- | ------- | ---------------------- |
 | `And { dst, lhs, rhs }` | `and`   |                        |
 | `Or { dst, lhs, rhs }`  | `or`    |                        |
@@ -272,7 +272,7 @@ Instruction names exactly match `src/middle/core/ir.rs`.
 
 **Comparison instructions**:
 
-| IR Instruction         | LLVM IR                 | Description |
+| IR instruction         | LLVM IR                 | Description |
 | ---------------------- | ----------------------- | ----------- |
 | `Eq { dst, lhs, rhs }` | `icmp eq` / `fcmp oeq`  |             |
 | `Ne { dst, lhs, rhs }` | `icmp ne` / `fcmp one`  |             |
@@ -283,17 +283,17 @@ Instruction names exactly match `src/middle/core/ir.rs`.
 
 **Control-flow instructions**:
 
-| IR Instruction          | LLVM IR                                     | Description                 |
-| ----------------------- | ------------------------------------------- | --------------------------- |
-| `Jmp(label)`            | `br label %L`                               | Unconditional branch        |
-| `JmpIf(cond, label)`    | `br i1 %cond, label %L, label %fallthrough` | Conditional branch          |
-| `JmpIfNot(cond, label)` | `br i1 %cond, label %fallthrough, label %L` | Conditional branch if false |
-| `Ret(Some(v))`          | `ret T %v`                                  | Returns a value             |
-| `Ret(None)`             | `ret void`                                  | Returns no value            |
+| IR instruction          | LLVM IR                                     | Description          |
+| ----------------------- | ------------------------------------------- | -------------------- |
+| `Jmp(label)`            | `br label %L`                               | Unconditional jump   |
+| `JmpIf(cond, label)`    | `br i1 %cond, label %L, label %fallthrough` | Conditional jump     |
+| `JmpIfNot(cond, label)` | `br i1 %cond, label %fallthrough, label %L` | Conditional non-jump |
+| `Ret(Some(v))`          | `ret T %v`                                  | Return value         |
+| `Ret(None)`             | `ret void`                                  | No return value      |
 
 **Call instructions**:
 
-| IR Instruction                             | LLVM IR                                | Description                                       |
+| IR instruction                             | LLVM IR                                | Description                                       |
 | ------------------------------------------ | -------------------------------------- | ------------------------------------------------- |
 | `Call { dst, func, args }`                 | `%r = call T @func(...)`               | Static call                                       |
 | `CallVirt { dst, obj, method_name, args }` | vtable GEP + `call` (function pointer) | Virtual method call, looked up through the vtable |
@@ -302,117 +302,117 @@ Instruction names exactly match `src/middle/core/ir.rs`.
 
 **Memory instructions**:
 
-| IR Instruction                        | LLVM IR                                                        | Description                                                                                   |
-| ------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `Move { dst, src }`                   | —                                                              | After normalization, this becomes a register copy; SSA construction can eliminate most copies |
-| `Load { dst, src }`                   | `%v = load T, T* %src`                                         |                                                                                               |
-| `Store { dst, src }`                  | `store T %src, T* %dst`                                        |                                                                                               |
-| `Alloc { dst, size }`                 | `%p = alloca T` (stack) / `call @malloc` (escapes to the heap) | Escape analysis determines the allocation location                                            |
-| `Free(ptr)`                           | `call @free(%ptr)` (heap) / — (stack, automatically reclaimed) |                                                                                               |
-| `AllocArray { dst, size, elem_size }` | `%p = alloca [N x T]` (stack) / `call @malloc` (heap)          |                                                                                               |
+| IR instruction                        | LLVM IR                                                        | Description                                                                             |
+| ------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `Move { dst, src }`                   | —                                                              | Becomes a register copy after normalization; SSA construction can eliminate most copies |
+| `Load { dst, src }`                   | `%v = load T, T* %src`                                         |                                                                                         |
+| `Store { dst, src }`                  | `store T %src, T* %dst`                                        |                                                                                         |
+| `Alloc { dst, size }`                 | `%p = alloca T` (stack) / `call @malloc` (escapes to heap)     | Escape analysis determines the allocation location                                      |
+| `Free(ptr)`                           | `call @free(%ptr)` (heap) / — (stack, automatically reclaimed) |                                                                                         |
+| `AllocArray { dst, size, elem_size }` | `%p = alloca [N x T]` (stack) / `call @malloc` (heap)          |                                                                                         |
 
-**Struct/array-access instructions**:
+**Struct/array access instructions**:
 
-| IR Instruction                            | LLVM IR                                                | Description                               |
-| ----------------------------------------- | ------------------------------------------------------ | ----------------------------------------- |
-| `LoadField { dst, src, field }`           | `%ptr = getelementptr T, T* %src, 0, field` + `load`   |                                           |
-| `StoreField { dst, field, src }`          | `%ptr = getelementptr T, T* %dst, 0, field` + `store`  |                                           |
-| `LoadIndex { dst, src, index }`           | `%ptr = getelementptr T, T* %src, 0, %index` + `load`  |                                           |
-| `StoreIndex { dst, index, src }`          | `%ptr = getelementptr T, T* %dst, 0, %index` + `store` |                                           |
-| `CreateStruct { dst, type_name, fields }` | `insertvalue` chain                                    | Constructs the LLVM struct in field order |
+| IR instruction                            | LLVM IR                                                | Description                              |
+| ----------------------------------------- | ------------------------------------------------------ | ---------------------------------------- |
+| `LoadField { dst, src, field }`           | `%ptr = getelementptr T, T* %src, 0, field` + `load`   |                                          |
+| `StoreField { dst, field, src }`          | `%ptr = getelementptr T, T* %dst, 0, field` + `store`  |                                          |
+| `LoadIndex { dst, src, index }`           | `%ptr = getelementptr T, T* %src, 0, %index` + `load`  |                                          |
+| `StoreIndex { dst, index, src }`          | `%ptr = getelementptr T, T* %dst, 0, %index` + `store` |                                          |
+| `CreateStruct { dst, type_name, fields }` | `insertvalue` chain                                    | Construct the LLVM struct in field order |
 
-**Type-conversion instructions**:
+**Type conversion instructions**:
 
-| IR Instruction                   | LLVM IR                                                                                                     | Description                                                                  |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `Cast { dst, src, target_type }` | `bitcast` / `trunc` / `zext` / `sext` / `fptrunc` / `fpext` / `sitofp` / `fptosi` / `inttoptr` / `ptrtoint` | Select the appropriate cast instruction based on the source and target types |
-| `TypeTest(val, type)`            | —                                                                                                           | Compile-time type test; generates an `icmp eq` comparison of type tags       |
+| IR instruction                   | LLVM IR                                                                                                     | Description                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `Cast { dst, src, target_type }` | `bitcast` / `trunc` / `zext` / `sext` / `fptrunc` / `fpext` / `sitofp` / `fptosi` / `inttoptr` / `ptrtoint` | Select the appropriate cast instruction based on the source/target type combination |
+| `TypeTest(val, type)`            | —                                                                                                           | Compile-time type test; generates an `icmp eq` type-tag comparison                  |
 
 **Ownership and borrowing instructions**:
 
-| IR Instruction                 | LLVM IR                                              | Description                                                                           |
-| ------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `Borrow { dst, src, mutable }` | —                                                    | **Zero-sized token that disappears completely after compilation** and generates no IR |
-| `Release(val)`                 | —                                                    | **Zero-sized token that disappears completely after compilation**                     |
-| `Move { dst, src }`            | —                                                    | Ownership transfer; becomes a register copy after normalization                       |
-| `Drop(val)`                    | `call void @T.drop(T* %val)`                         | Calls the type's destructor (see §7)                                                  |
-| `ShareRef { dst, src }`        | `call %T* @Arc_new(%src)` / `call %T* @Rc_new(%src)` | The compiler automatically selects Arc/Rc based on whether the value crosses threads  |
-| `ArcNew { dst, src }`          | `call %T* @Arc_new(%src)`                            | Atomic reference count = 1                                                            |
-| `ArcClone { dst, src }`        | `call %T* @Arc_clone(%src)`                          | Atomically increments the reference count                                             |
-| `ArcDrop(val)`                 | `call void @Arc_drop(%val)`                          | Atomically decrements and conditionally releases                                      |
+| IR instruction                 | LLVM IR                                              | Description                                                                          |
+| ------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `Borrow { dst, src, mutable }` | —                                                    | **Zero-sized token; disappears completely after compilation**, emitting no IR        |
+| `Release(val)`                 | —                                                    | **Zero-sized token; disappears completely after compilation**                        |
+| `Move { dst, src }`            | —                                                    | Ownership transfer; becomes a register copy after normalization                      |
+| `Drop(val)`                    | `call void @T.drop(T* %val)`                         | Calls the type's destructor (see §7)                                                 |
+| `ShareRef { dst, src }`        | `call %T* @Arc_new(%src)` / `call %T* @Rc_new(%src)` | The compiler automatically selects Arc/Rc based on whether the value crosses threads |
+| `ArcNew { dst, src }`          | `call %T* @Arc_new(%src)`                            | Atomic reference count = 1                                                           |
+| `ArcClone { dst, src }`        | `call %T* @Arc_clone(%src)`                          | Atomically increments the reference count                                            |
+| `ArcDrop(val)`                 | `call void @Arc_drop(%val)`                          | Atomically decrements the count and conditionally releases                           |
 
 **Concurrency instructions**:
 
-| IR Instruction                     | LLVM IR                                 | Description                                                                                |
-| ---------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `Spawn { closures, plan, result }` | Expanded into a scheduler-call sequence | See §5; runtime `task_spawn` + `task_wait_all`                                             |
-| `Yield`                            | —                                       | The AOT path synchronously waits for spawn blocks and therefore requires no yield; ignored |
+| IR instruction                     | LLVM IR                                 | Description                                                                       |
+| ---------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
+| `Spawn { closures, plan, result }` | Expanded into a scheduler call sequence | See §5; runtime `task_spawn` + `task_wait_all`                                    |
+| `Yield`                            | —                                       | Spawn blocks wait synchronously on the AOT path, so yield is unnecessary; ignored |
 
-**unsafe blocks and raw-pointer instructions**:
+**unsafe blocks and raw pointer instructions**:
 
-| IR Instruction            | LLVM IR                                                       | Description                              |
-| ------------------------- | ------------------------------------------------------------- | ---------------------------------------- |
-| `UnsafeBlockStart`        | —                                                             | **Compile-time marker; generates no IR** |
-| `UnsafeBlockEnd`          | —                                                             | **Compile-time marker; generates no IR** |
-| `PtrFromRef { dst, src }` | `%p = ptrtoint T* %src to i64` (or directly copy the pointer) |                                          |
-| `PtrDeref { dst, src }`   | `%v = load T, T* %src`                                        |                                          |
-| `PtrStore { dst, src }`   | `store T %src, T* %dst`                                       |                                          |
-| `PtrLoad { dst, src }`    | `%v = load T, T* %src`                                        |                                          |
+| IR instruction            | LLVM IR                                                       | Description                          |
+| ------------------------- | ------------------------------------------------------------- | ------------------------------------ |
+| `UnsafeBlockStart`        | —                                                             | **Compile-time marker; emits no IR** |
+| `UnsafeBlockEnd`          | —                                                             | **Compile-time marker; emits no IR** |
+| `PtrFromRef { dst, src }` | `%p = ptrtoint T* %src to i64` (or copy the pointer directly) |                                      |
+| `PtrDeref { dst, src }`   | `%v = load T, T* %src`                                        |                                      |
+| `PtrStore { dst, src }`   | `store T %src, T* %dst`                                       |                                      |
+| `PtrLoad { dst, src }`    | `%v = load T, T* %src`                                        |                                      |
 
 **String instructions**:
 
-| IR Instruction                      | LLVM IR                                     | Description                                          |
-| ----------------------------------- | ------------------------------------------- | ---------------------------------------------------- |
-| `StringLength { dst, src }`         | `%len = extractvalue { i8*, i64 } %src, 1`  | A String is `{ ptr, len }`; the length is in field 1 |
-| `StringConcat { dst, lhs, rhs }`    | `call String @yx_string_concat(%lhs, %rhs)` | Runtime helper function                              |
-| `StringGetChar { dst, src, index }` | `getelementptr` + `load i32`                | Includes bounds checking                             |
-| `StringFromInt { dst, src }`        | `call String @yx_string_from_int(%src)`     | Runtime helper function                              |
-| `StringFromFloat { dst, src }`      | `call String @yx_string_from_f64(%src)`     | Runtime helper function                              |
+| IR instruction                      | LLVM IR                                     | Description                                        |
+| ----------------------------------- | ------------------------------------------- | -------------------------------------------------- |
+| `StringLength { dst, src }`         | `%len = extractvalue { i8*, i64 } %src, 1`  | String is `{ ptr, len }`; the length is in field 1 |
+| `StringConcat { dst, lhs, rhs }`    | `call String @yx_string_concat(%lhs, %rhs)` | Runtime helper function                            |
+| `StringGetChar { dst, src, index }` | `getelementptr` + `load i32`                | Includes bounds checking                           |
+| `StringFromInt { dst, src }`        | `call String @yx_string_from_int(%src)`     | Runtime helper function                            |
+| `StringFromFloat { dst, src }`      | `call String @yx_string_from_f64(%src)`     | Runtime helper function                            |
 
 **Closure instructions**:
 
-| IR Instruction                           | LLVM IR                                                                                                | Description                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
-| `MakeClosure { dst, func: String, env }` | Allocate a closure struct + populate the function pointer (looked up by function name) and environment | `{ fn_ptr, env_fields... }`                  |
-| `LoadUpvalue { dst, upvalue_idx }`       | `%v = extractvalue %env, upvalue_idx`                                                                  | Read an upvalue from the closure environment |
-| `StoreUpvalue { src, upvalue_idx }`      | `%env = insertvalue %env, %src, upvalue_idx`                                                           | Write to the closure environment             |
-| `CloseUpvalue(val)`                      | Copy the stack upvalue to the heap                                                                     |                                              |
+| IR instruction                           | LLVM IR                                                                                                | Description                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `MakeClosure { dst, func: String, env }` | Allocate a closure struct + populate the function pointer (looked up by function name) and environment | `{ fn_ptr, env_fields... }`                   |
+| `LoadUpvalue { dst, upvalue_idx }`       | `%v = extractvalue %env, upvalue_idx`                                                                  | Read an upvalue from the closure environment  |
+| `StoreUpvalue { src, upvalue_idx }`      | `%env = insertvalue %env, %src, upvalue_idx`                                                           | Write an upvalue into the closure environment |
+| `CloseUpvalue(val)`                      | Copy the upvalue on the stack to the heap                                                              |                                               |
 
 **Other instructions**:
 
-| IR Instruction                  | LLVM IR                                       | Description                        |
+| IR instruction                  | LLVM IR                                       | Description                        |
 | ------------------------------- | --------------------------------------------- | ---------------------------------- |
 | `HeapAlloc { dst, type_id }`    | `call i8* @malloc(i64 size)` + type-tag write | Heap allocation + type information |
 | `NewDict { dst, keys, values }` | `call Dict @yx_dict_new(%keys, %values)`      | Runtime helper function            |
 
-> **Note**: `Push`/`Pop`/`Dup`/`Swap` are eliminated during the §4.0 normalization stage and do not
-> appear in the translation table. `Borrow`/`Release` are zero-sized compile-time tokens and
-> generate no machine code.
+> **Note**: `Push`/`Pop`/`Dup`/`Swap` have already been eliminated during the §4.0 normalization
+> stage and do not appear in the translation tables. `Borrow`/`Release` are zero-sized compile-time
+> tokens and do not produce any machine code.
 
-### 5. spawn Block Code Generation
+### 5. spawn block code generation
 
-Aligned with [RFC-024](../accepted/024-concurrency-model.md), compilation of a spawn block consists
-of the following steps.
+Aligned with [RFC-024](../accepted/024-concurrency-model.md), compiling a spawn block consists of
+the following steps.
 
-#### 5.1 Semantic Recap
+#### 5.1 Semantic review
 
 ```yaoxiang
 (r1, r2) = spawn {
-    t1 = fetch("url1"),   // Direct child expression → task 1
-    t2 = fetch("url2"),   // Direct child expression → task 2
-    return (t1, t2)       // Synchronously wait, assemble the result
+    t1 = fetch("url1"),   // direct child expression → task 1
+    t2 = fetch("url2"),   // direct child expression → task 2
+    return (t1, t2)       // synchronous wait, assemble the result
 }
 ```
 
 **Rules** (RFC-024 §2.1):
 
 - A spawn block's **direct child expressions** (top-level, comma-separated statements) create
-  parallel tasks
+  parallel tasks.
 - Expressions nested inside `{}` are not direct child expressions and do not become independent
-  tasks
-- The entire spawn block blocks synchronously, waiting for all tasks to complete before returning
+  tasks.
+- The entire spawn block blocks synchronously, waits for all tasks to finish, and then returns.
 
-#### 5.2 Compilation Steps
+#### 5.2 Compilation steps
 
 ```
 Step 1: 识别直接子表达式
@@ -437,51 +437,51 @@ Step 6: 结果组装
   收集所有任务输出，拼装 return 元组
 ```
 
-#### 5.3 LLVM IR Generation Pattern
+#### 5.3 LLVM IR generation pattern
 
 ```llvm
 ; spawn block entry
 %task_count = 2
 %tasks = alloca [2 x %TaskHandle]
 
-; Create task 1: fetch("url1")
+; create task 1: fetch("url1")
 %task1_fn = @spawn_closure_1
 call @runtime_task_spawn(%tasks[0], %task1_fn, ...)
 
-; Create task 2: fetch("url2")
+; create task 2: fetch("url2")
 %task2_fn = @spawn_closure_2
 call @runtime_task_spawn(%tasks[1], %task2_fn, ...)
 
-; Synchronously wait for all tasks
+; synchronously wait for all tasks
 call @runtime_task_wait_all(%tasks, %task_count)
 
-; Assemble the return value
+; assemble the return value
 %r1 = call @runtime_task_result(%tasks[0])
 %r2 = call @runtime_task_result(%tasks[1])
 ret { %r1, %r2 }
 ```
 
-#### 5.4 Dependent Tasks
+#### 5.4 Dependent tasks
 
 ```yaoxiang
 result = spawn {
-    data = fetch("url"),       // Task 1: no dependencies
-    processed = parse(data),   // Task 2: depends on task 1's data
+    data = fetch("url"),       // task 1: no dependencies
+    processed = parse(data),   // task 2: depends on task 1's data
     return processed
 }
 ```
 
 The compiler detects that `parse(data)` references `data` produced by task 1 and marks the
-dependency when generating scheduling code:
+dependency when generating the scheduling code:
 
 ```llvm
-; Task 2 is created with a dependency on task 1
+; task 2 is created with a dependency on task 1
 call @runtime_task_spawn_with_dep(%tasks[1], %task2_fn, %tasks[0])
 ;                                                              ↑
-;                                                 Dependency task 0 (fetch) completed
+;                                                 depends on task 0 (fetch) completing
 ```
 
-#### 5.5 Automatic Serialization for Resource Types
+#### 5.5 Automatic serialization for resource types
 
 The resource types defined by [RFC-024 §2.5](../accepted/024-concurrency-model.md) (`FilePath`,
 `HttpUrl`, `DBUrl`, `Console`, and user-defined resource types) are automatically serialized within
@@ -489,8 +489,8 @@ a spawn block:
 
 ```yaoxiang
 (a, b) = spawn {
-    r1 = db.exec("SELECT ..."),   // Uses SqliteDb (a resource type)
-    r2 = db.exec("INSERT ...")    // Same instance → automatically serialized
+    r1 = db.exec("SELECT ..."),   // uses SqliteDb (a resource type)
+    r2 = db.exec("INSERT ...")    // same instance → automatically serialized
 }
 ```
 
@@ -498,11 +498,11 @@ The compiler detects that the same resource instance is used by two tasks and ge
 serialization dependency:
 
 ```llvm
-; Task 2 depends on task 1 (same resource is automatically serialized)
+; task 2 depends on task 1 (automatic serialization for the same resource)
 call @runtime_task_spawn_with_dep(%tasks[1], %task2_fn, %tasks[0])
 ```
 
-#### 5.6 spawn for Data Parallelism
+#### 5.6 spawn for data parallelism
 
 ```yaoxiang
 results = spawn for item in items {
@@ -510,29 +510,29 @@ results = spawn for item in items {
 }
 ```
 
-The compiler expands this into N independent tasks, where N is the length of `items`, subject to the
+The compiler expands this into N independent tasks (N = the length of `items`), subject to the
 maximum concurrency limit.
 
-### 6. FFI Code Generation
+### 6. FFI code generation
 
 > ⚠️ **Dependency note**: The FFI code-generation **architecture** defined in this section
 > (`native("x")` → `declare external @x` → marshalling wrapper function → call) is stable and does
-> not change with RFC-026 syntax revisions. The detailed parameter-marshalling rules table (§6.2)
-> and opaque-type layout (§6.3) refer to RFC-026's definitions—if RFC-026's `native()` syntax or
-> marshalling rules change, only the corresponding mapping table in this document needs to be
-> updated; the architecture layer is unaffected. RFC-026's current status is **Under review**, in
-> the same `review/` directory as this document.
+> not change with RFC-026 syntax changes. The specific parameter marshalling rules table (§6.2) and
+> opaque type layout (§6.3) refer to RFC-026's definitions—if RFC-026's `native()` syntax or
+> marshalling rules change, only the corresponding mapping tables in this document need to be
+> updated; the architecture layer is unaffected. RFC-026's current status is **Under review**, and
+> it resides in the same `review/` directory as this document.
 >
 > **Acceptance prerequisite**: Before this RFC is accepted, the portions of RFC-026 relevant to §6
-> of this document (`native()` declaration syntax, parameter-marshalling rules, opaque-type
-> `{ i8* }` layout, `.drop` binding conventions) should first be frozen or accepted together
-> with 026. Otherwise, the mapping tables in §6.2/§6.3/§7 may become outdated before implementation
+> of this document (`native()` declaration syntax, parameter marshalling rules, opaque type
+> `{ i8* }` layout, and `.drop` binding conventions) should first be frozen or accepted alongside
+> RFC-026. Otherwise, the mapping tables in §6.2/§6.3/§7 may become outdated before implementation
 > begins.
 
 Aligned with [RFC-026](../accepted/026-ffi-core-mechanism.md), this section defines the LLVM IR
 generation strategy for FFI calls.
 
-#### 6.1 native() Function Declarations
+#### 6.1 native() function declarations
 
 ```yaoxiang
 sqlite3_open: (filename: String) -> SqliteDb = native("sqlite3_open")
@@ -541,14 +541,14 @@ sqlite3_open: (filename: String) -> SqliteDb = native("sqlite3_open")
 Compiled into LLVM IR:
 
 ```llvm
-; Declare the external C function
+; declare an external C function
 declare i8* @sqlite3_open(i8*)
 
 ; YaoXiang wrapper function (handles marshalling)
 define { i8* } @__yx_sqlite3_open({ i8*, i64 } %filename) {
     ; marshalling: YaoXiang String → C string
     %c_str = extractvalue { i8*, i64 } %filename, 0
-    ; Call the C function
+    ; call the C function
     %raw = call i8* @sqlite3_open(i8* %c_str)
     ; unmarshalling: C pointer → opaque type
     %result = insertvalue { i8* } undef, i8* %raw, 0
@@ -559,20 +559,20 @@ define { i8* } @__yx_sqlite3_open({ i8*, i64 } %filename) {
 **Key points**:
 
 - `native("sqlite3_open")` → `declare external @sqlite3_open`
-- The compiler automatically generates a marshalling wrapper function
-- The wrapper function's signature uses YaoXiang types and converts internally to C types
+- The compiler automatically generates a marshalling wrapper function.
+- The wrapper function's signature uses YaoXiang types and converts internally to C types.
 
-#### 6.2 Parameter Marshalling
+#### 6.2 Parameter marshalling
 
-| Direction                                       | Conversion                                     |
-| ----------------------------------------------- | ---------------------------------------------- |
-| YaoXiang `String` → C `char*`                   | Extract the `.ptr` field and pass it           |
-| YaoXiang `Int32` → C `int`                      | Pass directly (`i32`)                          |
-| YaoXiang `*Void` → C `void*`                    | Pass directly (`i8*`)                          |
-| YaoXiang `T` (transparent type) → C `struct T*` | Pass the address                               |
-| YaoXiang `T` (opaque type) → C `struct T*`      | Extract the pointer from `{ i8* }` and pass it |
+| Direction                                  | Conversion                                     |
+| ------------------------------------------ | ---------------------------------------------- |
+| YaoXiang `String` → C `char*`              | Extract the `.ptr` field and pass it           |
+| YaoXiang `Int32` → C `int`                 | Pass directly (`i32`)                          |
+| YaoXiang `*Void` → C `void*`               | Pass directly (`i8*`)                          |
+| YaoXiang `T` (transparent) → C `struct T*` | Take the address and pass it                   |
+| YaoXiang `T` (opaque) → C `struct T*`      | Extract the pointer from `{ i8* }` and pass it |
 
-#### 6.3 LLVM Layout for Opaque Types
+#### 6.3 LLVM layout for opaque types
 
 The opaque type defined by [RFC-026](../accepted/026-ffi-core-mechanism.md) §4.1:
 
@@ -588,11 +588,11 @@ SqliteDb = unsafe {
 LLVM layout: `{ i8* }` — a struct containing a C pointer.
 
 **Layout optimization**: When an opaque type has only one `handle: *Void` field, it can be optimized
-to use `i8*` directly (omitting the outer struct). The optimized ABI is exactly equivalent to a C
-pointer, with zero marshalling overhead. The compiler enables this optimization by default, with no
-user-visible impact.
+to use `i8*` directly (omitting the outer struct). The optimized ABI is exactly identical to a C
+pointer, with zero marshalling overhead. This optimization is enabled by default and is transparent
+to users.
 
-#### 6.4 LLVM Representation of Nullable `?T` Return Values
+#### 6.4 LLVM representation of nullable `?T` return values
 
 The FFI nullable return value defined by [RFC-026](../accepted/026-ffi-core-mechanism.md) §7.6:
 
@@ -602,11 +602,11 @@ sqlite3_open: (filename: String) -> ?SqliteDb = native("sqlite3_open")
 
 General LLVM representation: `{ i1, { i8* } }` — has-value flag + data.
 
-**Optimization for FFI null pointers**: If `T` in `?T` is an opaque type (internally a pointer), the
-compiler uses the **null pointer = None** optimization:
+**Optimization for FFI null pointers**: If the `T` of `?T` is an opaque type (internally a pointer),
+the compiler uses a **null pointer = None** optimization:
 
 ```llvm
-; Optimized LLVM representation: directly use a nullable pointer
+; optimized LLVM representation: directly use a nullable pointer
 define i8* @__yx_sqlite3_open(...) {
     %raw = call i8* @sqlite3_open(...)
     ; null → None, non-null → Some(wrapped as an opaque type)
@@ -622,22 +622,22 @@ Caller:
 br i1 %is_null, label %none_branch, label %some_branch
 ```
 
-This optimization makes an FFI call returning `?SqliteDb` incur **zero additional overhead**—exactly
-equivalent to a C null check.
+This optimization makes FFI calls involving `?SqliteDb` incur **zero additional overhead**—it is
+exactly equivalent to a C null check.
 
-#### 6.5 yx-bindgen Integration
+#### 6.5 yx-bindgen integration
 
 Binding files automatically generated by [yx-bindgen](../accepted/026-ffi-core-mechanism.md) §6 are
 processed as ordinary YaoXiang source code during compilation. The compiler does not need to know
-that the code came from bindgen—`native()` declarations and `unsafe {}` type definitions are handled
-identically.
+that the code came from bindgen—the handling of `native()` declarations and `unsafe {}` type
+definitions is exactly the same.
 
-### 7. Destructor Code Generation
+### 7. Destructor code generation
 
-Aligned with the RAII semantics of [RFC-009](../accepted/009-ownership-model.md) and the `.drop`
-conventions of [RFC-026](../accepted/026-ffi-core-mechanism.md) §7.
+Aligned with the RAII semantics in [RFC-009](../accepted/009-ownership-model.md) and the `.drop`
+conventions in [RFC-026](../accepted/026-ffi-core-mechanism.md) §7.
 
-#### 7.1 Recognizing .drop Bindings
+#### 7.1 .drop binding recognition
 
 ```yaoxiang
 SqliteDb.drop = sqlite3_close[0]
@@ -646,7 +646,7 @@ SqliteDb.drop = sqlite3_close[0]
 The compiler recognizes the `.drop` binding and marks the destructor function pointer in the type
 metadata.
 
-#### 7.2 Cleanup Insertion at Scope Exit
+#### 7.2 Cleanup insertion at scope exit
 
 ```
 用户代码：
@@ -654,7 +654,7 @@ metadata.
     db = SqliteDb.open("test.db")
     stmt = db.prepare("SELECT ...")
     stmt.step()
-    // ← End of scope
+    // ← scope ends
 }
 
 编译器插入的 cleanup（逆序）：
@@ -667,21 +667,21 @@ metadata.
 - Normal scope exit (`}`)
 - Early return (before `return`)
 - `?` error-propagation path (before `?`)
-- Spawn-block exit (destructors for variables within the task)
+- Spawn block exit (destructors for variables within the task)
 
-#### 7.3 Move and Destructors
+#### 7.3 Move and destructors
 
 ```yaoxiang
 db = SqliteDb.open("test.db")
 db2 = db                // Move: ownership transfers to db2
-// db has been invalidated; no drop is inserted for db here
-// ← End of scope: insert a drop only for db2
+// db is now invalid; do not insert a drop for db here
+// ← scope ends: insert a drop only for db2
 ```
 
 The compiler tracks Move semantics ([RFC-009](../accepted/009-ownership-model.md) §1) and inserts
-destructor calls only at a variable's final owner.
+destructor calls only at the variable's final holder.
 
-#### 7.4 Destructor Failure Handling
+#### 7.4 Destructor failure handling
 
 ```llvm
 ; debug mode: check the destructor's return value
@@ -699,24 +699,25 @@ call i32 @sqlite3_close(i8* %handle)
 ret void
 ```
 
-### 8. Compilation Artifact Structure
+### 8. Compilation artifact structure
 
-The compilation artifact contains the following components (the exact struct definitions will be
+Compilation artifacts contain the following components (the exact struct definitions will be
 determined during implementation):
 
-- **Machine code**: The LLVM-compiled object file (`.o`), containing all translated functions
-- **spawn metadata**: Task-function pointers, dependency relationships, and resource-conflict
+- **Machine code**: The LLVM-compiled object file (`.o`), containing all function translation
+  results
+- **spawn metadata**: The task function pointers, dependency relationships, and resource-conflict
   serialization pairs for each spawn block
-- **FFI symbol table**: References to external C symbols (symbol name + whether the reference is
-  weak)
+- **FFI symbol table**: References to external C symbols (symbol name + whether it is a weak
+  reference)
 - **Entry-point table**: The list of entry functions in the executable
-- **Type information**: Reflection metadata written to the `.reflect` section and mapped into memory
-  with mmap by the runtime on demand
+- **Type information**: Reflection metadata written to the `.reflect` section and mmaped by the
+  runtime on demand
 
-### 9. Runtime Library
+### 9. Runtime library
 
 Aligned with [RFC-008 §6.2](../accepted/008-runtime-concurrency-model.md), the runtime is linked
-into the final executable as a **static library**.
+into the final exe as a **static library**.
 
 ```
 最终 exe 内部结构：
@@ -743,29 +744,29 @@ into the final executable as a **static library**.
 └────────────────────────────────────────────┘
 ```
 
-**Key design**: Task identification and dependency analysis for spawn blocks are completed at
-compile time; at runtime, the system only performs "create task → dispatch to thread pool → wait for
-completion"—the data structures are fixed, and behavior is predictable.
+**Key design**: Spawn block task identification and dependency analysis are completed at compile
+time. At runtime, the system only “creates a task → dispatches it to the thread pool → waits for
+completion”—the data structures are fixed, and behavior is predictable.
 
 > **Difference from RFC-008's size estimate**: RFC-008 §4 estimates the scheduler at approximately
-> 200-500KB and includes only the core task-scheduling logic. This document's 500KB-1MB estimate
+> 200–500KB, containing only the core task-scheduling logic. This document's 500KB–1MB estimate
 > additionally includes the memory allocator (jemalloc/mimalloc), event loop (libuv/io_uring), and
-> reflection-metadata section. The actual size depends on the platform and feature selection; exact
+> reflection metadata section. The actual size depends on the platform and feature selection; exact
 > figures will be provided during implementation.
 
-**Relationship between the three runtime tiers and LLVM** (aligned with RFC-008 §1):
+**Relationship between the three runtime levels and LLVM** (aligned with RFC-008 §1):
 
-| Runtime      | LLVM AOT Behavior                                                                                           |
-| ------------ | ----------------------------------------------------------------------------------------------------------- |
-| **Embedded** | No spawn support; emits sequential machine code directly                                                    |
-| **Standard** | Supports spawn blocks; in-block DAG + single-threaded scheduling (`num_workers=1`)                          |
-| **Full**     | Supports spawn blocks; in-block DAG + multithreaded scheduling (`num_workers>1`), with WorkStealing support |
+| Runtime      | LLVM AOT behavior                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| **Embedded** | No spawn support; directly generates sequential machine code                                              |
+| **Standard** | Supports spawn blocks; in-block DAG + single-threaded scheduling (num_workers=1)                          |
+| **Full**     | Supports spawn blocks; in-block DAG + multithreaded scheduling (num_workers>1), with WorkStealing support |
 
 ---
 
-## Detailed Design
+## Detailed design
 
-### Module Directory Structure
+### Module directory structure
 
 Aligned with the directory layout in [RFC-008](../accepted/008-runtime-concurrency-model.md) §6. The
 `[! Planned]` marker indicates that the file or directory has not yet been created and will be
@@ -773,207 +774,208 @@ introduced during this RFC's implementation phase.
 
 ```
 src/
-├── frontend/                          # Compilation frontend (shared by all backends)
+├── frontend/                          # compilation frontend (shared by all backends)
 │   ├── core/
-│   │   ├── spawn/                     # spawn module (concurrency analysis shared by VM and LLVM backends)
+│   │   ├── spawn/                     # spawn module (concurrency analysis shared by the VM and LLVM backends)
 │   │   │   ├── mod.rs                 # spawn module entry point
-│   │   │   ├── placement.rs           # Validity checks for spawn occurrence locations
-│   │   │   └── analysis.rs            # [! Planned] Task identification, dependency analysis, resource-conflict detection
+│   │   │   ├── placement.rs           # spawn occurrence placement validity check
+│   │   │   └── analysis.rs            # [! Planned] task identification, dependency analysis, resource conflict detection
 │   │   └── typecheck/
 │   │       └── ...
 │
 ├── middle/
 │   ├── core/
-│   │   ├── ir.rs                      # IR definition (shared by VM and LLVM)
+│   │   ├── ir.rs                      # IR definition (shared by the VM and LLVM)
 │   │   └── ir_gen.rs                  # IR generation
 │   └── passes/
 │       ├── codegen/
-│       │   ├── mod.rs                 # Orchestration layer (currently emits BytecodeFile)
+│       │   ├── mod.rs                 # orchestration layer (currently outputs BytecodeFile)
 │       │   ├── translator.rs          # IR → bytecode translation (VM backend)
-│       │   ├── emitter.rs             # Bytecode emission + jump backpatching (VM backend)
-│       │   ├── buffer.rs              # Constant pool + bytecode buffer (VM backend)
-│       │   ├── bytecode.rs            # Bytecode format definition + serialization (VM backend)
-│       │   ├── flow.rs                # Register allocation + label generation + symbol table (VM backend)
-│       │   └── operand.rs             # Operand resolution (VM backend)
-│       ├── lifetime/                  # Lifetime/token liveness analysis
-│       └── mono/                      # Monomorphization
+│       │   ├── emitter.rs             # bytecode emission + jump backpatching (VM backend)
+│       │   ├── buffer.rs              # constant pool + bytecode buffer (VM backend)
+│       │   ├── bytecode.rs            # bytecode format definition + serialization (VM backend)
+│       │   ├── flow.rs                # register allocation + label generation + symbol table (VM backend)
+│       │   └── operand.rs             # operand resolution (VM backend)
+│       ├── lifetime/                  # lifetime/token liveness analysis
+│       └── mono/                      # monomorphization
 │
 ├── backends/
-│   ├── common/                        # Shared values/heap/opcodes
-│   ├── interpreter/                   # Tree-walking interpreter (VM backend)
-│   ├── llvm/                          # [! Planned] LLVM backend code generation (see file list below)
+│   ├── common/                        # shared values/heap/opcodes
+│   ├── interpreter/                   # tree-walking interpreter (VM backend)
+│   ├── llvm/                          # [! Planned] LLVM backend code generation (see the file list below)
 │   │   ├── mod.rs                     # [! Planned] LLVM backend entry point
 │   │   ├── context.rs                 # [! Planned] LLVM context management
-│   │   ├── types.rs                   # [! Planned] Type mapping (YaoXiang → LLVM IR)
-│   │   ├── values.rs                  # [! Planned] Value mapping
-│   │   ├── func.rs                    # [! Planned] Function translation
+│   │   ├── types.rs                   # [! Planned] type mapping (YaoXiang → LLVM IR)
+│   │   ├── values.rs                  # [! Planned] value mapping
+│   │   ├── func.rs                    # [! Planned] function translation
 │   │   ├── spawn.rs                   # [! Planned] spawn block expansion
 │   │   ├── ffi.rs                     # [! Planned] FFI call code generation
-│   │   └── drop.rs                    # [! Planned] Destructor insertion
-│   └── runtime/                       # Compiled runtime (statically linked into the exe)
-│       ├── engine.rs                  # Task scheduling engine
-│       ├── facade.rs                  # Public interface
-│       └── task.rs                    # Task representation
+│   │   └── drop.rs                    # [! Planned] destructor insertion
+│   └── runtime/                       # compiled runtime (statically linked into the exe)
+│       ├── engine.rs                  # task scheduling engine
+│       ├── facade.rs                  # public interface
+│       └── task.rs                    # task representation
 │
 └── util/
-    └── diagnostic/                    # Diagnostics (shared)
+    └── diagnostic/                    # error diagnostics (shared)
 ```
 
-> **Key change**: spawn-block analysis (task identification, dependency analysis, and
-> resource-conflict detection) will be implemented in `frontend/core/spawn/` (shared by the
-> frontend). The existing `frontend/core/typecheck/passes/spawn_placement.rs` (spawn
-> occurrence-location checks) will be moved to `frontend/core/spawn/placement.rs`; see RFC-024. The
-> LLVM backend only consumes the analysis results and generates the corresponding scheduling code.
+> **Key change**: Spawn block analysis (task identification, dependency analysis, resource conflict
+> detection) will be implemented in `frontend/core/spawn/` (shared by the frontend). The existing
+> `frontend/core/typecheck/passes/spawn_placement.rs` (spawn placement check) will be moved to
+> `frontend/core/spawn/placement.rs`; see RFC-024. The LLVM backend only consumes the analysis
+> results and generates the corresponding scheduling code.
 >
-> **Current status**: The following files under the current `middle/passes/codegen/`: `buffer.rs`,
-> `emitter.rs`, `bytecode.rs`, `flow.rs`, `operand.rs` serve the VM backend's bytecode generation
+> **Current state**: The `buffer.rs`, `emitter.rs`, `bytecode.rs`, `flow.rs`, and `operand.rs` files
+> under `middle/passes/codegen/` currently serve the VM backend's bytecode generation
 > (`CodegenContext::generate()` → `BytecodeFile`). The LLVM backend will be implemented under
-> `backends/llvm/`, on par with the interpreter backend and runtime—the two share the same
-> `ModuleIR` input but produce different target formats (bytecode vs. native code).
+> `backends/llvm/`, alongside the interpreter backend and runtime—both consume the same `ModuleIR`
+> input and produce different target formats (bytecode vs. native code).
 
-### Platform ABI Support
+### Platform ABI support
 
-| Platform       | Target Triple              | Output Format | Calling Convention (FFI Default) |
-| -------------- | -------------------------- | ------------- | -------------------------------- |
-| Linux x86_64   | `x86_64-unknown-linux-gnu` | ELF           | System V AMD64                   |
-| macOS x86_64   | `x86_64-apple-darwin`      | Mach-O        | System V AMD64                   |
-| macOS ARM64    | `aarch64-apple-darwin`     | Mach-O        | ARM64 AAPCS                      |
-| Windows x86_64 | `x86_64-pc-windows-msvc`   | COFF          | Microsoft x64                    |
+| Platform       | Target triple              | Output format | Default FFI calling convention |
+| -------------- | -------------------------- | ------------- | ------------------------------ |
+| Linux x86_64   | `x86_64-unknown-linux-gnu` | ELF           | System V AMD64                 |
+| macOS x86_64   | `x86_64-apple-darwin`      | Mach-O        | System V AMD64                 |
+| macOS ARM64    | `aarch64-apple-darwin`     | Mach-O        | ARM64 AAPCS                    |
+| Windows x86_64 | `x86_64-pc-windows-msvc`   | COFF          | Microsoft x64                  |
 
 FFI calls use the platform's C calling convention by default. Users can override it with options
-such as `native("symbol", cc = "stdcall")` (aligned with the future extension of
+such as `native("symbol", cc = "stdcall")` (aligned with the future extension in
 [RFC-026](../accepted/026-ffi-core-mechanism.md)).
 
-### Floating-Point Semantic Consistency (VM ↔ LLVM)
+### Floating-point semantic consistency (VM ↔ LLVM)
 
 The core promise of the dual-backend architecture is that the VM (development and debugging) and
-LLVM (production release) behave identically. Floating-point operations have several potential
+LLVM (production releases) behave identically. Floating-point operations have several potential
 points of inconsistency between the two execution modes:
 
-| Scenario          | Risk                                                                         | Strategy                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| NaN propagation   | The VM and LLVM may handle NaN sign bits and payloads differently            | The compiler normalizes NaN representation at the IR level; NaN comparisons consistently use `fcmp uno` |
-| Rounding mode     | LLVM defaults to round-to-nearest-even, while the VM depends on the host CPU | Non-default rounding modes are not exposed; the VM and LLVM both use RTNE                               |
-| Division by zero  | IEEE 754 defines ±Inf, but some platforms may trap                           | Debug mode checks for division by zero and reports a diagnostic; release mode follows IEEE 754          |
-| `-0.0` vs `+0.0`  | Comparison operations may not be equivalent                                  | IEEE 754 rules are used consistently: `+0.0 == -0.0`                                                    |
-| Subnormal numbers | Some platforms flush to zero                                                 | LLVM does not enable the `denormal-fp-math` attribute and preserves full IEEE 754 semantics             |
+| Scenario         | Risk                                                                         | Strategy                                                                                                    |
+| ---------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| NaN propagation  | The VM and LLVM may handle NaN sign bits and payloads differently            | The compiler normalizes the NaN representation at the IR level; NaN comparisons consistently use `fcmp uno` |
+| Rounding mode    | LLVM defaults to round-to-nearest-even, while the VM depends on the host CPU | Non-default rounding modes are not exposed; the VM and LLVM both use RTNE                                   |
+| Division by zero | IEEE 754 defines ±Inf, but some platforms may trap                           | Debug mode checks for division by zero and reports a diagnostic; release mode follows IEEE 754              |
+| `-0.0` vs `+0.0` | Comparison operations may not be equivalent                                  | Use IEEE 754 rules consistently: `+0.0 == -0.0`                                                             |
+| Denormal numbers | Some platforms use flush-to-zero                                             | LLVM does not enable the `denormal-fp-math` attribute and preserves full IEEE 754 semantics                 |
 
-> **Testing strategy**: Implement a cross-backend floating-point consistency test suite—execute the
-> same YaoXiang source code on the VM and LLVM backends and compare the outputs value by value. This
-> suite is a mandatory CI gate.
+> **Testing strategy**: Implement a cross-backend floating-point consistency test suite—the same
+> YaoXiang source is executed by the VM and LLVM backends, and their outputs are compared value by
+> value. This test suite is a mandatory CI gate.
 
 ---
 
-## Trade-Offs
+## Trade-offs
 
 ### Advantages
 
-1. **Performance**: AOT compilation is 10-100x faster than interpreted execution
+1. **Performance**: AOT compilation is 10–100× faster than interpreted execution
 2. **Unified frontend**: The VM and LLVM share the same frontend and behave identically
-3. **Zero scheduling overhead**: Ordinary code directly generates sequential machine code; there is
-   no DAG overhead outside spawn blocks
-4. **Static linking**: No external runtime dependency is required; a single exe can be deployed
+3. **Zero scheduling overhead**: Ordinary code directly generates sequential machine code, with no
+   DAG overhead outside spawn blocks
+4. **Static linking**: No external runtime dependency; a single exe is sufficient for deployment
 5. **Zero GC**: RAII provides deterministic destruction with no pauses
-6. **Zero-overhead FFI**: The `?T` null-pointer optimization and opaque-type layout optimization
-   make FFI call costs equivalent to C
-7. **Compile-time analysis**: Spawn-block task identification and dependency analysis are completed
-   at compile time; the runtime only executes the result
+6. **Zero-overhead FFI**: `?T` null-pointer optimization and opaque-type layout optimization make
+   FFI calls equivalent in cost to C
+7. **Compile-time analysis**: Spawn block task identification and dependency analysis are completed
+   at compile time; the runtime only executes
 
 ### Disadvantages
 
-1. **LLVM integration complexity**: Requires deep knowledge of the inkwell API and LLVM IR
+1. **LLVM integration complexity**: Requires an in-depth understanding of the inkwell API and LLVM
+   IR
 2. **Compilation time**: AOT compilation is slower than interpretation (a one-time cost)
 3. **Debugging experience**: Debugging native code requires DWARF/PDB symbol support (the compiler
    must generate debug information)
 4. **Incremental compilation**: Incremental compilation of large projects requires additional design
-5. **Floating-point semantic consistency**: The VM and LLVM may differ in edge-case behavior
-   involving NaN propagation, rounding modes, and division by zero; normalization strategies are
-   required to ensure consistent behavior across both backends (see §10)
+5. **Floating-point semantic consistency**: The VM and LLVM may differ in boundary behavior such as
+   NaN propagation, rounding mode, and division by zero; normalization strategies are required to
+   ensure consistent behavior across both backends (see §10)
 
-### Consistency with Related RFCs
+### Consistency with related RFCs
 
 | RFC                                   | Consistency                                                                |
 | ------------------------------------- | -------------------------------------------------------------------------- |
-| RFC-024 spawn-block concurrency model | ✅ spawn-block direct child expressions → task dispatch                    |
-| RFC-008 runtime architecture          | ✅ Dual backend + scheduler static library + module directory structure    |
+| RFC-024 spawn block concurrency model | ✅ spawn block direct child expression → task dispatch                     |
+| RFC-008 runtime architecture          | ✅ dual backend + scheduler static library + module directory structure    |
 | RFC-009 ownership model v9            | ✅ `&T`/`&mut T` tokens (zero-sized), `ref T` (fat pointer), `?T` (Option) |
-| RFC-026 core FFI mechanism            | ✅ `native()` → declare + marshalling, `.drop` → RAII cleanup              |
+| RFC-026 FFI core mechanism            | ✅ `native()` → declare + marshalling, `.drop` → RAII cleanup              |
 
 ---
 
 ## Alternatives
 
-| Alternative                            | Description                  | Why Not Selected                                                           |
-| -------------------------------------- | ---------------------------- | -------------------------------------------------------------------------- |
-| Interpreter only                       | No AOT                       | Insufficient performance                                                   |
-| Pure static compilation (no runtime)   | Does not link the scheduler  | Spawn blocks require runtime task scheduling                               |
-| Cranelift backend                      | Faster compilation speed     | Lower runtime performance than LLVM; retained as a possible future backend |
-| Link against the external LLVM runtime | Uses LLVM's built-in runtime | Introduces an unnecessary dependency                                       |
+| Alternative                          | Description                 | Why it was not selected                                                        |
+| ------------------------------------ | --------------------------- | ------------------------------------------------------------------------------ |
+| Interpreter only                     | No AOT                      | Insufficient performance                                                       |
+| Pure static compilation (no runtime) | Do not link the scheduler   | Spawn blocks require runtime task scheduling                                   |
+| Cranelift backend                    | Faster compilation speed    | Runtime performance is inferior to LLVM; retained as a possible future backend |
+| Link against LLVM's external runtime | Use LLVM's built-in runtime | Introduces an unnecessary dependency                                           |
 
 ---
 
-## Implementation Strategy
+## Implementation strategy
 
-### Phase Breakdown
+### Phase division
 
-#### Phase 1: Basic Framework
+#### Phase 1: Basic framework
 
 - [ ] Add the inkwell dependency
 - [ ] Implement LLVM context initialization (`context.rs`)
 - [ ] Implement basic type mapping (`types.rs`)
 
-#### Phase 2: Function Translation
+#### Phase 2: Function translation
 
-- [ ] Implement function-declaration translation (`func.rs`)
+- [ ] Implement function declaration translation (`func.rs`)
 - [ ] Implement basic instruction translation (arithmetic, control flow, calls) (`translator.rs`)
 - [ ] Implement value mapping (`values.rs`)
 
-#### Phase 3: Ownership-Type Translation
+#### Phase 3: Ownership type translation
 
 - [ ] Implement `&T`/`&mut T` tokens (zero-sized and absent after compilation)
 - [ ] Implement `ref T` (fat pointer `{ i64*, T* }`)
 - [ ] Implement `?T` (`{ i1, T }` tagged union)
 - [ ] Implement `List(T)` (`{ T*, i64, i64 }`)
-- [ ] Implement Move-semantics tracking (used to determine destructor insertion)
+- [ ] Implement Move semantics tracking (used to determine destructor insertion)
 
-#### Phase 4: spawn Block Code Generation
+#### Phase 4: spawn block code generation
 
 - [ ] Consume the analysis results from `spawn_placement.rs`
-- [ ] Generate task functions from direct child expressions
-- [ ] Generate dependent-task scheduling code
-- [ ] Serialize resource conflicts
-- [ ] Expand spawn for
+- [ ] Direct child expression → task function generation
+- [ ] Dependent task scheduling code generation
+- [ ] Resource conflict serialization
+- [ ] spawn for expansion
 
-#### Phase 5: FFI Code Generation
+#### Phase 5: FFI code generation
 
-- [ ] Generate `native()` → `declare external` (`ffi.rs`)
-- [ ] Perform parameter marshalling / return-value unmarshalling
-- [ ] Implement opaque-type layouts, including the single-field optimization
-- [ ] Implement the `?T` null-pointer optimization (FFI-specific)
+- [ ] `native()` → `declare external` (`ffi.rs`)
+- [ ] Parameter marshalling / return-value unmarshalling
+- [ ] Opaque type layout (including the single-field optimization)
+- [ ] `?T` null-pointer optimization (FFI-specific)
 
-#### Phase 6: Destructor Code Generation
+#### Phase 6: Destructor code generation
 
-- [ ] Recognize `.drop` bindings
-- [ ] Insert cleanup at scope exit (in reverse order) (`drop.rs`)
-- [ ] Insert cleanup on early-return paths
-- [ ] Insert cleanup on `?` error-propagation paths
+- [ ] `.drop` binding recognition
+- [ ] Cleanup insertion at scope exit (in reverse order) (`drop.rs`)
+- [ ] Cleanup on early-return paths
+- [ ] Cleanup on `?` error-propagation paths
 
-#### Phase 7: Runtime Library Linking
+#### Phase 7: Runtime library linking
 
 - [ ] Implement runtime functions such as `runtime_task_spawn` / `runtime_task_wait_all`
 - [ ] Link the runtime static library
-- [ ] Add end-to-end integration tests
+- [ ] End-to-end integration tests
 
 ### Dependencies
 
-- RFC-024 (spawn-block concurrency) → input to Phase 4
-- RFC-009 v9 (ownership) → input to Phases 3 and 6
-- RFC-008 (runtime architecture) → input to Phase 7
-- RFC-026 (FFI mechanism) → input to Phase 5
+- RFC-024 (spawn block concurrency) → input for Phase 4
+- RFC-009 v9 (ownership) → input for Phases 3 and 6
+- RFC-008 (runtime architecture) → input for Phase 7
+- RFC-026 (FFI mechanism) → input for Phase 5
 
 ---
 
-## Related Work
+## Related work
 
 ### Lazy Task Creation (1990)[^1]
 
@@ -981,13 +983,13 @@ points of inconsistency between the two execution modes:
 | --------------- | ---------------------------------------------------------------------------- |
 | Institution     | MIT                                                                          |
 | Authors         | James R. Larus, Robert H. Halstead Jr.                                       |
-| Core            | Lazily creates subtasks and creates them only when needed                    |
+| Core            | Lazily create subtasks and create them on demand                             |
 | Reference value | Theoretical foundation for on-demand scheduling of tasks within spawn blocks |
 
-**Core idea**: Tasks are not created immediately; instead, a child task is created only when the
-parent task needs its value. This addresses the performance overhead of fine-grained parallel
-tasks[^1]. YaoXiang's spawn-block scheduling draws on this idea—tasks are identified at compile time
-but dispatched to the thread pool on demand at runtime.
+**Core idea**: Rather than creating tasks immediately, defer task creation until the parent task
+needs a child task's value. This addresses the performance overhead of fine-grained parallel
+tasks[^1]. YaoXiang's spawn block scheduling draws on this idea—tasks are identified at compile
+time, but dispatched to the thread pool on demand at runtime.
 
 ### Lazy Scheduling (2014)[^2]
 
@@ -995,34 +997,34 @@ but dispatched to the thread pool on demand at runtime.
 | --------------- | ------------------------------------------------------------ |
 | Institution     | University of Maryland                                       |
 | Authors         | Tzannes, Caragea                                             |
-| Core            | Runtime-adaptive scheduling with no additional state         |
-| Reference value | Design reference for the Full Runtime WorkStealing scheduler |
+| Core            | Adaptive runtime scheduling with no additional state         |
+| Reference value | Reference for the Full Runtime WorkStealing scheduler design |
 
-### SISAL Language[^3]
+### SISAL language[^3]
 
 | Attribute       | Description                                                                   |
 | --------------- | ----------------------------------------------------------------------------- |
 | Institution     | Lawrence Livermore National Laboratory (LLNL)                                 |
-| Core            | Single-assignment language, Dataflow graph, implicit parallelism              |
-| Reference value | Demonstrates the feasibility of the Dataflow model in industrial applications |
+| Core            | Single-assignment language, dataflow graph, implicit parallelism              |
+| Reference value | Demonstrates the feasibility of the dataflow model in industrial applications |
 
 **Key distinction**: SISAL's parallelism is **implicit**—the language uses single-assignment
 semantics, and the compiler automatically analyzes the whole program's data-dependency graph to
 determine parallelism. YaoXiang's parallelism is **explicit**—users mark parallel regions with
-`spawn {}` blocks, and the compiler analyzes dependencies only within spawn blocks. This avoids
-SISAL's whole-program analysis complexity while retaining user control over parallel behavior.
+`spawn {}` blocks, and the compiler analyzes dependencies only within spawn blocks. This avoids the
+complexity of whole-program analysis while preserving user control over parallel behavior.
 
-### Mul-T Parallel Scheme[^4]
+### Mul-T parallel Scheme[^4]
 
-| Attribute       | Description                                               |
-| --------------- | --------------------------------------------------------- |
-| Institution     | MIT                                                       |
-| Core            | Future construction and Lazy Task Creation implementation |
-| Reference value | A concrete implementation reference                       |
+| Attribute       | Description                                            |
+| --------------- | ------------------------------------------------------ |
+| Institution     | MIT                                                    |
+| Core            | Future construction, Lazy Task Creation implementation |
+| Reference value | A concrete implementation reference                    |
 
-### Comparative Summary
+### Comparison summary
 
-| Technology             | Lazy Creation | Parallel Marker              | Analysis Scope          | Ownership                    |
+| Technology             | Lazy creation | Parallel marker              | Analysis scope          | Ownership                    |
 | ---------------------- | ------------- | ---------------------------- | ----------------------- | ---------------------------- |
 | Lazy Task Creation[^1] | ✅            | Implicit                     | Whole program           | N/A                          |
 | Lazy Scheduling[^2]    | ✅            | Implicit                     | Whole program           | N/A                          |
@@ -1030,10 +1032,10 @@ SISAL's whole-program analysis complexity while retaining user control over para
 | Mul-T[^4]              | ✅            | Explicit (future)            | Call site               | N/A                          |
 | **YaoXiang**           | ✅            | **Explicit (spawn blocks)**  | **Within spawn blocks** | **✅ (Move + tokens + ref)** |
 
-**YaoXiang's innovation**: Parallel marking is elevated from "each function call" (future) to
-"structured blocks" (spawn). Users write ordinary code and place spawn blocks where parallelism is
-needed. The analysis scope is constrained to the spawn block, making compilation efficient and
-behavior controllable.
+**YaoXiang's innovation**: It elevates the parallel marker from “each function call” (future) to a
+“structured block” (spawn). Users write ordinary code and place a spawn block wherever they need
+parallelism. Analysis is constrained to the spawn block, resulting in efficient compilation and
+controllable behavior.
 
 ---
 
@@ -1041,32 +1043,32 @@ behavior controllable.
 
 ### Appendix A: Comparison with Rust async
 
-| Feature            | Rust async                               | YaoXiang LLVM AOT                                                    |
-| ------------------ | ---------------------------------------- | -------------------------------------------------------------------- |
-| Compilation output | State machine + machine code             | Machine code + spawn task metadata                                   |
-| Runtime            | tokio                                    | Statically linked scheduler (approximately 500KB-1MB)                |
-| Concurrency marker | `async`/`await` keywords                 | `spawn { }` blocks                                                   |
-| Task creation      | State machines generated at compile time | Direct child expressions identified at compile time → task functions |
-| Function coloring  | async is contagious                      | **No function coloring**                                             |
-| Synchronous wait   | `.await`                                 | Spawn blocks automatically block synchronously                       |
-| Memory management  | GC (runtime)                             | **RAII (deterministic)**                                             |
-| Sharing mechanism  | `Arc::new()` + manual Weak               | **`ref` keyword (compiler automatically selects Rc/Arc)**            |
+| Feature              | Rust async                              | YaoXiang LLVM AOT                                                  |
+| -------------------- | --------------------------------------- | ------------------------------------------------------------------ |
+| Compilation artifact | State machine + machine code            | Machine code + spawn task metadata                                 |
+| Runtime              | tokio                                   | Statically linked scheduler (approximately 500KB–1MB)              |
+| Concurrency marker   | `async`/`await` keywords                | `spawn { }` block                                                  |
+| Task creation        | State machine generated at compile time | Identify direct child expressions at compile time → task functions |
+| Function coloring    | async contagion                         | **No function coloring**                                           |
+| Synchronization      | `.await`                                | Spawn blocks automatically block synchronously                     |
+| Memory management    | GC (runtime)                            | **RAII (deterministic)**                                           |
+| Sharing mechanism    | `Arc::new()` + manual Weak              | **`ref` keyword (compiler automatically selects Rc/Arc)**          |
 
-### Appendix B: Design Decision Record
+### Appendix B: Design decision record
 
-| Decision                    | Resolution                                                                                              | Date       |
-| --------------------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
-| Adopt LLVM AOT              | Direct Codegen without excessive abstraction                                                            | 2026-02-15 |
-| Align the concurrency model | Align with RFC-024's spawn-block direct-child-expression model                                          | 2026-06-10 |
-| DAG analysis scope          | Within spawn blocks; does not cross spawn blocks (aligned with RFC-024)                                 | 2026-06-05 |
-| Align the ownership model   | Align with RFC-009 v9: `&T`/`&mut T` tokens + the `ref` keyword                                         | 2026-06-10 |
-| Dual-backend model          | VM (development) + LLVM (production), aligned with RFC-008                                              | 2026-05-11 |
-| Scheduler form              | Static library linked into the exe, approximately 500KB-1MB (depending on platform and features), no GC | 2026-05-11 |
-| FFI code generation         | Integrate RFC-026: `native()` declare + marshalling                                                     | 2026-06-10 |
-| Destructors                 | `.drop` → RAII cleanup insertion, aligned with RFC-026 §7                                               | 2026-06-10 |
-| Side-effect handling        | Remove `@IO`/`@Pure` inference and use RFC-024 resource types                                           | 2026-06-10 |
-| Reflection metadata         | Compile into the exe's `.reflect` section and load it with mmap on demand                               | 2026-05-11 |
-| Paper references            | Retain Lazy Task Creation and others while clarifying YaoXiang's distinctions                           | 2026-02-16 |
+| Decision                    | Decision                                                                                                 | Date       |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- | ---------- |
+| Adopt LLVM AOT              | Direct Codegen without excessive abstraction                                                             | 2026-02-15 |
+| Concurrency model alignment | Align with RFC-024's spawn block direct-child-expression model                                           | 2026-06-10 |
+| DAG analysis scope          | Within spawn blocks only; does not cross spawn blocks (aligned with RFC-024)                             | 2026-06-05 |
+| Ownership model alignment   | Align with RFC-009 v9: `&T`/`&mut T` tokens + the `ref` keyword                                          | 2026-06-10 |
+| Dual-backend model          | VM (development) + LLVM (production), aligned with RFC-008                                               | 2026-05-11 |
+| Scheduler form              | Statically linked into the exe, approximately 500KB–1MB (depending on platform and features), with no GC | 2026-05-11 |
+| FFI code generation         | Integrate RFC-026: `native()` declare + marshalling                                                      | 2026-06-10 |
+| Destructors                 | `.drop` → RAII cleanup insertion, aligned with RFC-026 §7                                                | 2026-06-10 |
+| Side-effect handling        | Remove `@IO`/`@Pure` inference and use RFC-024 resource types instead                                    | 2026-06-10 |
+| Reflection metadata         | Compile into the exe's .reflect section and load on demand via mmap                                      | 2026-05-11 |
+| Paper citations             | Retain Lazy Task Creation and others while clarifying YaoXiang's distinction                             | 2026-02-16 |
 
 ---
 
@@ -1088,13 +1090,13 @@ behavior controllable.
 
 - [inkwell LLVM bindings](https://github.com/TheDan64/inkwell)
 - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
-- [RFC-008: Runtime Concurrency Model and Decoupled Scheduler Design](../accepted/008-runtime-concurrency-model.md)
+- [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](../accepted/008-runtime-concurrency-model.md)
 - [RFC-009: Ownership Model Design](../accepted/009-ownership-model.md)
-- [RFC-026: Core FFI Mechanism](../accepted/026-ffi-core-mechanism.md)
+- [RFC-026: FFI Core Mechanism](../accepted/026-ffi-core-mechanism.md)
 
 ---
 
-## Lifecycle and Disposition
+## Lifecycle and disposition
 
 | Status           | Location                    | Description                                    |
 | ---------------- | --------------------------- | ---------------------------------------------- |
@@ -1103,5 +1105,5 @@ behavior controllable.
 | **Accepted**     | `docs/design/rfc/accepted/` | Becomes an official design document            |
 | **Rejected**     | `docs/design/rfc/`          | Retained in the RFC directory                  |
 
-> Current status: **Accepted** — aligned with the RFC-024 spawn-block concurrency model, RFC-009 v9
-> ownership model, and RFC-026 FFI mechanism
+> Current status: **Accepted** — aligned with RFC-024's spawn block concurrency model, RFC-009 v9's
+> ownership model, and RFC-026's FFI mechanism

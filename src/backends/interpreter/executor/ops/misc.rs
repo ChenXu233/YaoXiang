@@ -1,4 +1,4 @@
-//! 闭包与类型指令族：MakeClosure / TypeOf / Cast / TypeCheck / Throw
+//! 闭包与类型指令族：MakeClosure / TypeOf / Cast / TypeCheck
 //!
 //! `execute_instr` 按指令族拆分的一部分。arm 体自原单函数逐字搬迁，
 //! 仅去掉外层 `match` 包裹并统一以 `return` 形式返回，语义不变。
@@ -132,14 +132,6 @@ impl Interpreter {
                 Ok(StepOutcome::Continue)
             }
 
-            // ── Error handling ───────────────────────────────────
-            BytecodeInstr::Throw { error: _ } => {
-                let stack = self.capture_stack();
-                Err(ExecutorError::runtime(
-                    "User thrown error".to_string(),
-                    stack,
-                ))
-            }
             // 分派层（`execute_instr`）保证只有本族指令到达此处。
             // 出现其他指令说明分派表与该族定义不一致，属编译器内部错误。
             other => Err(ExecutorError::runtime_only(format!(

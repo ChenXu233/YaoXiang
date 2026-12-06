@@ -6,7 +6,7 @@
 
 > 规则本体：[coding-rules.md](../docs/src/dev/coding-rules.md)；入口：[HOWTO.md](../docs/src/dev/HOWTO.md) / [CONTRIBUTING.md](../CONTRIBUTING.md)。**写不出 D0 权威源模块名 = 没查，review 直接打回。**
 
-- **职责归属**（必填文字）：本次新增代码属于哪个目录的哪条职责？（引用 [01-routing 职责表](../docs/src/dev/architecture/01-routing.md)）
+- **职责归属**（必填文字）：本次新增代码属于哪个目录的哪条职责？（引用 [01-architecture 职责表](../docs/src/dev/architecture/01-architecture.md)）
   <!-- 例：sema/check/ —— 模块级检查 · 注解类型名校验 -->
   
 - **D0**（必填文字）：本次是否触碰任何表（错误码 / opcode / 类型 / 阶段）？若是，该表的唯一权威实现模块是：

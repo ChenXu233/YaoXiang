@@ -21,6 +21,10 @@ pub mod predicate_resolver;
 // 编译期值参数判定（RFC-011 §4.1 两步判定的唯一实现）
 pub mod const_param;
 
+// 模块级编译期常量值环境（RFC-027 §3.3 / SPEC §7.1「值环境」证据源；证明执行与
+// 精化走查共用的唯一收集实现）
+pub mod const_env;
+
 // 导入推断模块
 pub mod inference;
 
@@ -30,7 +34,7 @@ pub mod semantic_db;
 // 类型环境
 pub mod environment;
 
-// 导入面（WBS 4.9.10 D-5）：类型名 → 提供模块的唯一来源
+// 导入面：类型名 → 提供模块的唯一来源
 pub mod import_face;
 
 // RFC-011b: 运算符接口与实现登记表
@@ -141,7 +145,7 @@ fn check_module_inner(
         checker.env().module_registry = ext_env.module_registry.clone();
     }
 
-    // 谓词名可见面（WBS 3.20.9 / #522）：本自由函数是单文件入口，
+    // 谓词名可见面（#522）：本自由函数是单文件入口，
     // scan 被检模块自身
     let namespace = probe::TypeLevelNamespace::scan_one(ast);
 
@@ -162,7 +166,7 @@ fn check_module_inner(
 
 /// 添加内置类型到环境
 ///
-/// **不含标量内置名**（WBS 6.1.2）：`Int` / `Bool` / `String` … 由
+/// **不含标量内置名**：`Int` / `Bool` / `String` … 由
 /// `MonoType::from_builtin_name` 单源解析（`TypeEnvironment::resolves_type_name`
 /// 第一条就是查它）。此处曾登记 `int` / `float` / `bool` / `string` / `void` /
 /// `never` / `char` 七个小写拼写，等于在类型表里留了第二份别名表——名字虽能
@@ -199,7 +203,7 @@ pub fn add_native_function_types(
     use crate::frontend::module::ExportKind;
 
     let registry = ModuleRegistry::with_std();
-    // std **已声明**类型名 → 模块键（D64）：native 签名串里的 `Result(T, E)` /
+    // std **已声明**类型名 → 模块键：native 签名串里的 `Result(T, E)` /
     // `Json` / `Spanned` 必须与注解侧解析到同一身份，否则「按规范写的调用」
     // 会在 unify 处被判异（std 声明类型在单文件也带模块身份）。幻名
     // （File / Error）与类型族不在此表，保持平路径。

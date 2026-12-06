@@ -1,0 +1,30 @@
+// 02-type-system/generics/const_arg_type_position_factorial.yx
+// 覆盖: SPEC type-system.md §7.1 的规范示例——「factorial(5) 在类型位置求值（编译期），
+//       结果 120 嵌入类型」。RFC-011 §4.1 的常量泛型实参位。
+// 验证: 类型位 `Array(Int, factorial(3))` 的长度槽按**编译期求值**得到 6：
+//       - 该注解能装下 6 个元素（长度槽 = 6，不是「名为 factorial 的类型构造」）；
+//       - 与 `Array(Int, 6)` 的注解可直接互赋（同一归一化结果）；
+//       - 元素个数不符仍报错（判据没被放宽，见 06-compile-errors 的配对负例）。
+// 状态: ✅ 可运行
+// 边界: 类型位求值面 = 用户声明的常量函数 + 内建表（factorial / fibonacci）。本条文件
+//       里的 factorial 是**用户声明**，经 `register_user_const_function` 按可转换体
+//       登记（#624），求值走它而不是内建同名条目。用户没写同名函数时内建才生效。
+
+use std.assert
+
+factorial: (n: Int) -> Int = {
+    if n == 0 {
+        1
+    } else {
+        n * factorial(n - 1)
+    }
+}
+
+a: Array(Int, factorial(3)) = [1, 2, 3, 4, 5, 6]
+b: Array(Int, 6) = a
+
+main: () -> Void = {
+    assert.assert(b[5] == 6, "类型位 factorial(3) 应求值为 6（长度槽与元素数量对上）")
+}
+
+main()

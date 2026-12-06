@@ -5,7 +5,7 @@
 // 在 IR 里彻底消失（6.2 的四处载体、6.6.11 的两个零生产者指令变体之后的历史见
 // 提交信息）。
 //
-// 本文件唯一的 AST 侧 import 是 [`Quantity`]（RFC-039 D62 / issue #533）：量词是**绑定
+// 本文件唯一的 AST 侧 import 是 [`Quantity`]（量词读数 / issue #533）：量词是**绑定
 // 事实**的值域（`Option<Quantity>` 与 `ast::Param::quantity` 是同一个事实），不是语法
 // 载体——IR 不为它再开一张 `FunctionIR` 旁表，只在 `LocalSlot` 上做投影。
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use crate::frontend::core::types::identity::DefId;
 use crate::frontend::core::types::identity::Nominal;
 use crate::util::span::Span;
 
-/// SSA 值标识：函数内稠密编号，单调递增、永不回滚（04-ssa.md §值标识方式）。
+/// SSA 值标识：函数内稠密编号，单调递增、永不回滚（03-ir-and-criteria.md §值标识方式）。
 ///
 /// 本批（7b.1a）只建立表示：生产构造点 0、无求值/分配语义；7b.2 起
 /// `next_temp_reg` 改产出 `Operand::Value`（提交信息）。
@@ -27,7 +27,7 @@ pub struct ValueId(pub u32);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Operand {
     Const(ConstValue),
-    /// SSA 值：函数内稠密编号，唯一定义（04-ssa.md §SSA 形态定义）
+    /// SSA 值：函数内稠密编号，唯一定义（03-ir-and-criteria.md §SSA 形态定义）
     Value(ValueId),
     /// 具名局部变量的存储槽：可寻址、允许多次定义（非 SSA 部分）
     Local(usize),
@@ -535,7 +535,7 @@ pub enum Instruction {
     // =====================
     // SSA 汇合
     // =====================
-    /// 汇合点：每个前驱基本块提供该值的一个定义（04-ssa.md §`Phi` 作为新
+    /// 汇合点：每个前驱基本块提供该值的一个定义（03-ir-and-criteria.md §`Phi` 作为新
     /// `Instruction` 变体）。
     ///
     /// 构造约定：
@@ -1062,7 +1062,7 @@ pub struct BasicBlock {
 /// 把展平的指令序列切成真实基本块，并填好块级 CFG。
 ///
 /// 这是 `lower` / `codegen` 的**唯一**块构造入口（禁令三：切分与出边规则不得在
-/// 调用点各写一份）。设计依据：04-ssa.md §目标设计「`Phi` 作为新 `Instruction`
+/// 调用点各写一份）。设计依据：03-ir-and-criteria.md §目标设计「`Phi` 作为新 `Instruction`
 /// 变体」三条构造约束之二——`Phi` 的 incoming 键是块 `label`，前驱集从
 /// [`BasicBlock::successors`] 反推，故块必须是真基本块且 CFG 必须真实。
 ///
@@ -1162,7 +1162,7 @@ pub fn partition_blocks(instructions: Vec<Instruction>) -> Vec<BasicBlock> {
     blocks
 }
 
-/// SSA 值信息（04-ssa.md §值标识方式）：与 `locals` 并存的**值表**。
+/// SSA 值信息（03-ir-and-criteria.md §值标识方式）：与 `locals` 并存的**值表**。
 ///
 /// `locals` 承载可寻址具名变量（可能多次定义），本表承载单定义 SSA 值
 /// （`Operand::Value`）——locals 的存在不违反 SSA，它就是 SSA 之外的存储部分
@@ -1205,29 +1205,29 @@ pub enum FunctionBody {
     /// 返回值是类型 → {} 是类型字面量
     ///
     /// 载荷是 IR 原生的收窄形状（[`TypeDeclBody`]）：只保留 IR 真正消费的信息，
-    /// 不再携带语法层 `ast::Type`（WBS 6.6.12）。
+    /// 不再携带语法层 `ast::Type`。
     TypeDecl { body: TypeDeclBody },
 }
 
 /// 类型声明的 IR 原生载体（收窄）。
 ///
-/// **收窄口径**（WBS 6.6.12）：IR 只消费三样东西——① 字段的个数与顺序；② 每个字段的
+/// **收窄口径**：IR 只消费三样东西——① 字段的个数与顺序；② 每个字段的
 /// 类型（`MonoType`）；③ 该类型在字节码类型表里的项（[`TypeDeclBody::self_type`]）。
 /// **默认值表达式 / const 界表达式 / 匿名方法绑定 / span 一律不进**：默认值在
 /// `lower` 已降级成指令、const 界在类型检查层消费、匿名绑定在 `register_type_bindings`
 /// 另有归宿；span 只在源码诊断里有意义，而 IR 快照按文本比对（保留 span 会让快照
-/// 携带源码偏移，见 07 §快照规范化表「剥离 Span」一项此前并未真正成立）。
+/// 携带源码偏移，见 03-ir-and-criteria §快照「剥离 Span」一项此前并未真正成立）。
 #[derive(Debug, Clone)]
 pub struct TypeDeclBody {
     /// 字段表：顺序 = 构造参数序
     pub fields: Vec<TypeDeclField>,
     /// 该类型在字节码类型表（`BytecodeModule::type_table`）里的项
     pub self_type: MonoType,
-    /// 声明类型的**身份**（module + 定义名；RFC-039 D64）。
+    /// 声明类型的**身份**（module + 定义名；类型身份）。
     ///
     /// 由 lower 按定义所在单元的模块键给出（单文件 = 平路径），是构造器
     /// 合成面唯一可用的身份来源——codegen 不能把 IR 函数名（可能已限定）
-    /// 按点切分反解（D64 禁止按点处理身份串）。
+    /// 按点切分反解（类型身份禁止按点处理身份串）。
     pub identity: crate::frontend::core::types::identity::Nominal,
 }
 
@@ -1258,7 +1258,7 @@ pub struct TypeDeclField {
     pub is_method: bool,
 }
 
-/// 生成帧身份（WBS 2.1.4）。
+/// 生成帧身份。
 ///
 /// 一次**嵌套函数体**生成（函数 / 方法 / lambda / 匿名绑定 / 柯里层）对应一个帧号，
 /// 由 `lower::scope::NestedBodyGuard` 的两个构造函数发放；同一帧内登记的全部槽位
@@ -1282,7 +1282,7 @@ pub struct LocalSlot {
     pub ty: MonoType,
     /// 作用域深度（0 = 函数参数层），供嵌套作用域重名消歧
     pub scope_depth: usize,
-    /// 该槽绑定的**量词事实**（RFC-039 D62 / issue #533）。
+    /// 该槽绑定的**量词事实**（量词读数 / issue #533）。
     ///
     /// 具名绑定取声明侧同一份事实（`ast::Param::quantity` 的投影）；临时槽与
     /// 无名来源为 `None`（= 未解析，不是「默认 q=1」）。擦除前识别 q=0 引用靠它，

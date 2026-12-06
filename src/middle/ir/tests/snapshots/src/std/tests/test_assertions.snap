@@ -191,7 +191,6 @@ module
     Load v7 <- string("assert_eq equal is Ok")
     Call v4 <- string("std.assert.assert") [v5, v7] (def=d2)
     Drop v7
-    Drop %0
     Load v8 <- int(1)
     Load v9 <- int(2)
     Call %1 <- string("std.test.assert_ne") [v8, v9] (def=d3)
@@ -201,7 +200,6 @@ module
     Load v13 <- string("assert_ne unequal is Ok")
     Call v10 <- string("std.assert.assert") [v11, v13] (def=d2)
     Drop v13
-    Drop %1
     Load v15 <- int(1)
     Load v16 <- int(2)
     Lt v14 <- v15, v16
@@ -212,7 +210,6 @@ module
     Load v20 <- string("assert_true is Ok")
     Call v17 <- string("std.assert.assert") [v18, v20] (def=d2)
     Drop v20
-    Drop %2
     Load v21 <- bool(false)
     Call %3 <- string("std.test.assert_false") [v21] (def=d5)
     Load v24 <- %3
@@ -221,7 +218,6 @@ module
     Load v25 <- string("assert_false is Ok")
     Call v22 <- string("std.assert.assert") [v23, v25] (def=d2)
     Drop v25
-    Drop %3
     Load v27 <- int(1)
     Load v28 <- int(2)
     Eq v26 <- v27, v28
@@ -232,7 +228,6 @@ module
     Load v32 <- string("assert_not is Ok")
     Call v29 <- string("std.assert.assert") [v30, v32] (def=d2)
     Drop v32
-    Drop %4
     Load v33 <- int(1)
     Load v34 <- int(2)
     Call %5 <- string("std.test.assert_eq") [v33, v34] (def=d0)
@@ -242,11 +237,9 @@ module
     Load v38 <- string("assert_eq unequal is Err")
     Call v35 <- string("std.assert.assert") [v36, v38] (def=d2)
     Drop v38
-    Drop %5
     Load v39 <- %5
     Call %6 <- string("std.result.unwrap_err") [v39] (def=d8)
     Drop v39
-    Drop %5
     Load v42 <- %6
     Load v43 <- string("Expected 2, got 1")
     Eq v41 <- v42, v43
@@ -264,7 +257,6 @@ module
     Load v50 <- string("assert_ne equal is Err")
     Call v47 <- string("std.assert.assert") [v48, v50] (def=d2)
     Drop v50
-    Drop %7
     Load v52 <- int(1)
     Load v53 <- int(2)
     Eq v51 <- v52, v53
@@ -275,7 +267,6 @@ module
     Load v57 <- string("assert_true false cond is Err")
     Call v54 <- string("std.assert.assert") [v55, v57] (def=d2)
     Drop v57
-    Drop %8
     Load v58 <- bool(true)
     Call %9 <- string("std.test.assert_false") [v58] (def=d5)
     Load v61 <- %9
@@ -284,7 +275,6 @@ module
     Load v62 <- string("assert_false true cond is Err")
     Call v59 <- string("std.assert.assert") [v60, v62] (def=d2)
     Drop v62
-    Drop %9
     Load v64 <- int(1)
     Load v65 <- int(1)
     Eq v63 <- v64, v65
@@ -295,7 +285,6 @@ module
     Load v69 <- string("assert_not true cond is Err")
     Call v66 <- string("std.assert.assert") [v67, v69] (def=d2)
     Drop v69
-    Drop %10
     Load v70 <- string("yx")
     Load v71 <- string("yx")
     Call %11 <- string("std.test.assert_eq") [v70, v71] (def=d0)
@@ -307,7 +296,6 @@ module
     Load v75 <- string("assert_eq strings Ok")
     Call v72 <- string("std.assert.assert") [v73, v75] (def=d2)
     Drop v75
-    Drop %11
     Load v76 <- string("yx")
     Load v77 <- string("yaoxiang")
     Call %12 <- string("std.test.assert_eq") [v76, v77] (def=d0)
@@ -319,7 +307,6 @@ module
     Load v81 <- string("assert_eq strings Err")
     Call v78 <- string("std.assert.assert") [v79, v81] (def=d2)
     Drop v81
-    Drop %12
     Load v82 <- string("oops")
     Call %13 <- string("std.string.parse_int") [v82] (def=d9)
     Drop v82
@@ -332,7 +319,6 @@ module
     Load v87 <- string("assert_err on Err is Ok")
     Call v84 <- string("std.assert.assert") [v85, v87] (def=d2)
     Drop v87
-    Drop %14
     Load v88 <- string("42")
     Call %15 <- string("std.string.parse_int") [v88] (def=d9)
     Drop v88
@@ -345,7 +331,6 @@ module
     Load v93 <- string("assert_err on Ok is Err")
     Call v90 <- string("std.assert.assert") [v91, v93] (def=d2)
     Drop v93
-    Drop %16
     Load v94 <- string("nope")
     Call %17 <- string("std.string.parse_int") [v94] (def=d9)
     Drop v94
@@ -360,7 +345,6 @@ module
     Load v100 <- string("assert_err_code match is Ok")
     Call v97 <- string("std.assert.assert") [v98, v100] (def=d2)
     Drop v100
-    Drop %18
     Load v101 <- string("nope")
     Call %19 <- string("std.string.parse_int") [v101] (def=d9)
     Drop v101
@@ -375,11 +359,9 @@ module
     Load v107 <- string("assert_err_code mismatch is Err")
     Call v104 <- string("std.assert.assert") [v105, v107] (def=d2)
     Drop v107
-    Drop %20
     Load v108 <- %20
     Call %21 <- string("std.result.unwrap_err") [v108] (def=d8)
     Drop v108
-    Drop %20
     Load v111 <- %21
     Load v112 <- string("Expected code E9999, got E6010")
     Eq v110 <- v111, v112
@@ -400,7 +382,6 @@ module
     Load v122 <- string("approx_eq within eps is Ok")
     Call v119 <- string("std.assert.assert") [v120, v122] (def=d2)
     Drop v122
-    Drop %22
     Load v123 <- float(4607182418800017408)
     Load v124 <- float(4607182418800017408)
     Load v125 <- float(0)
@@ -411,7 +392,6 @@ module
     Load v129 <- string("approx_eq eps=0 degenerates to exact equality")
     Call v126 <- string("std.assert.assert") [v127, v129] (def=d2)
     Drop v129
-    Drop %23
     Load v130 <- float(4607182418800017408)
     Load v131 <- float(4611686018427387904)
     Load v132 <- float(4602678819172646912)
@@ -422,11 +402,9 @@ module
     Load v136 <- string("approx_eq beyond eps is Err")
     Call v133 <- string("std.assert.assert") [v134, v136] (def=d2)
     Drop v136
-    Drop %24
     Load v137 <- %24
     Call %25 <- string("std.result.unwrap_err") [v137] (def=d8)
     Drop v137
-    Drop %24
     Load v140 <- %25
     Load v141 <- string("Expected 2")
     Call v139 <- string("std.string.contains") [v140, v141] (def=d13)
@@ -435,7 +413,6 @@ module
     Load v142 <- string("approx_eq diagnostic names expected value")
     Call v138 <- string("std.assert.assert") [v139, v142] (def=d2)
     Drop v142
-    Drop %25
     Load v143 <- float(4607182418800017408)
     Load v144 <- float(4611686018427387904)
     Load v146 <- float(4607182418800017408)

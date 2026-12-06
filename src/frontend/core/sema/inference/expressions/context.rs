@@ -1,4 +1,4 @@
-//! 注入面、身份/表查询与作用域委托族（WBS S14.1）。
+//! 注入面、身份/表查询与作用域委托族。
 //!
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件只放「把外部状态放进推断器」
 //! 与「按身份键查注入表」两类面；表达式语义在 `expr.rs` / `operators.rs` /
@@ -101,7 +101,7 @@ impl<'a> ExpressionInferrer<'a> {
     ) {
         self.import_face = Some(face);
     }
-    /// 写出类型名 → 类型身份：委托导入面的**唯一实现**（D64）。
+    /// 写出类型名 → 类型身份：委托导入面的**唯一实现**。
     ///
     /// 只有经 TypeDefinition 声明的类型解析出身份；幻名/类型族/内建/类型参数
     /// 返回 None（调用方保持平路径）。
@@ -159,6 +159,49 @@ impl<'a> ExpressionInferrer<'a> {
         let key = self.type_identity_index?.get(nominal)?;
         defs.get(key.as_str())
     }
+    /// δ 展开（**只用于操作分发**）：把类型别名逐跳展开到它的定义体。
+    ///
+    /// 判据：RFC-010 §5 的类型别名与本体同义（`IntList: Type = List(Int)`），
+    /// 别名上必须能做与本体相同的操作。判等路径早已在归一化里做 δ 展开
+    /// （`layers/equivalence.rs` 的 `normalize_type`），但**操作分发**（索引、
+    /// 字段访问）此前只认一层、且只认 `Struct` 体——于是 `x: IntList = [1,2,3];
+    /// x[0]` 报「不可索引」、链式别名 `A: Type = B; B: Type = P` 上取字段报
+    /// 「非结构体」（#623）。
+    ///
+    /// 只沿 `TypeRef` 链走：别名指向别名时下一跳继续，`visited` 防环、跳数上限
+    /// 兜底；展开不到本体就返回原类型——**宁可少展开，不许猜**。
+    ///
+    /// **不改写已记录的类型**：调用方仍用展开前的类型做诊断，用户看到的仍是
+    /// 自己写的别名。
+    pub(super) fn expand_alias_chain(
+        &self,
+        ty: MonoType,
+    ) -> MonoType {
+        /// 别名链跳数上限：超过即判为病态输入，保持原类型（不是语义界限，
+        /// 只是防环的第二道闸——环由 `visited` 先拦）。
+        const MAX_ALIAS_HOPS: usize = 16;
+        let mut visited: std::collections::HashSet<
+            crate::frontend::core::types::identity::Nominal,
+        > = std::collections::HashSet::new();
+        let mut current = ty;
+        for _ in 0..MAX_ALIAS_HOPS {
+            let MonoType::TypeRef(nominal) = &current else {
+                return current;
+            };
+            let nominal = nominal.clone();
+            if !visited.insert(nominal.clone()) {
+                return current;
+            }
+            let Some(body) = self.type_def(&nominal) else {
+                return current;
+            };
+            if body.body == current {
+                return current;
+            }
+            current = body.body.clone();
+        }
+        current
+    }
     /// 名义类型 → 泛型类型定义模板（与 [`Self::type_def`] 同一本地键口径）。
     /// 写名 → 泛型模板（写名经类型表的唯一解析点；标量表与模板表同一身份口径）。
     pub(super) fn generic_def_by_written(
@@ -188,7 +231,7 @@ impl<'a> ExpressionInferrer<'a> {
     ///
     /// 登记表键 = 身份：**平坦**名义是写名（整模块导入的 scrutinee 类型会以
     /// flat(裸名) 出现），经类型表的唯一解析点换身份后再查；模块化身份直接按
-    /// 身份查——不按裸名猜模块（D64）。
+    /// 身份查——不按裸名猜模块。
     pub(super) fn sum_variants(
         &self,
         nominal: &crate::frontend::core::types::identity::Nominal,
@@ -239,7 +282,7 @@ impl<'a> ExpressionInferrer<'a> {
         // 单文件/幻名）必须回落到字符串路径——那里还承担 `is_conflicted` 拒绝面。
         if !nominal.module().is_empty() {
             // 带模块的身份**不得**回落到裸名写名解析：裸名可能命中同名别名/
-            // 本单元同名类型，正是同名串味（D64）。查不到就是没有方法键。
+            // 本单元同名类型，正是同名串味。查不到就是没有方法键。
             return self.method_key_for_nominal(nominal, method);
         }
         self.method_key(nominal.bare(), method)
@@ -366,7 +409,7 @@ impl<'a> ExpressionInferrer<'a> {
         self.method_overloads = Some(overloads);
     }
     /// 注入当前函数**声明注解**的位置（#353 口径）：return 值类型不符的诊断
-    /// 指向注解，与语句形态 check_return_value_type 同一落点（WBS 6.8.2a D54 ②）。
+    /// 指向注解，与语句形态 check_return_value_type 同一落点。
     pub fn set_return_annotation_span(
         &mut self,
         span: Option<crate::util::span::Span>,
@@ -423,7 +466,7 @@ impl<'a> ExpressionInferrer<'a> {
     }
     /// 尝试添加变量到当前作用域
     ///
-    /// `span` 转发给 `definition_span`（#433/D55）：for/推导式等表达层级
+    /// `span` 转发给 `definition_span`（#433/LSP 语义索引）：for/推导式等表达层级
     /// 绑定的定义事件需要真实声明位置，跳转定义靠它落 `DefId`。
     pub fn try_add_var(
         &mut self,

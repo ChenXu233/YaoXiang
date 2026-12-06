@@ -60,7 +60,7 @@ impl Interpreter {
                 let runtime = self.runtime_config.mode;
 
                 if matches!(runtime, crate::backends::runtime::RuntimeMode::Embedded) {
-                    // 蹦床（WBS 3.9.1）：实参解析后就地压入被调帧，返回值落点由帧携带
+                    // 蹦床：实参解析后就地压入被调帧，返回值落点由帧携带
                     // （`ReturnTarget`）——不再进入宿主驱动循环 `drive_frame`，
                     // 解释型深度因此不消耗原生栈，深度守卫必然可达。
                     let resolved = self.resolve_args(&call_args)?;

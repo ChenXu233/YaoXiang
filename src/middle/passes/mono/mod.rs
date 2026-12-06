@@ -30,7 +30,7 @@ use instance::{GenericFunctionId, InstantiationRequest, SpecializationKey};
 /// mod.rs` `register_all` 的 `Int.add` / `Float.add` / `String.add`）或原生
 /// 指令路径——这些名字不在 IR 函数表（[`Monomorphizer::all_function_names`]
 /// 只收 `ModuleIR.functions`），「查表未命中」对它们不构成「约束未满足」的
-/// 证据。未命中时按类型头放行（D59 C 类：不改成功程序——放行方向刻意取
+/// 证据。未命中时按类型头放行（语义修正分流 C 类：不改成功程序——放行方向刻意取
 /// **过包含**：名单成员多于实际背书只会保持旧的运行期行为，漏成员才会把
 /// 成功程序误杀成 E1106）。运行期背书缺失时仍由 E6006 报告，与改造前一致。
 const PRIMITIVE_DISPLAY_NAMES: [&str; 5] = ["Int", "Float", "String", "Bool", "char"];
@@ -1111,7 +1111,7 @@ impl Monomorphizer {
             // 特化按**已解析**的名字建件（多文件下 IR 定义键是限定名），
             // 但请求本身保持原名字——调用点改写的 (容器, 名, span) 三元键
             // 必须与 IR 调用指令里的字符串逐字一致
-            // 原地改「已解析名」而不是整请求深拷贝（WBS 3.10.1）：类型逐层增长时
+            // 原地改「已解析名」而不是整请求深拷贝：类型逐层增长时
             // 每次深拷贝都要走一遍嵌套结构，原生栈被逐层吃光。
             let resolved_type_params = req.generic_id().type_params().to_vec();
             req.generic_id = GenericFunctionId::new(generic_name.clone(), resolved_type_params);
@@ -1142,7 +1142,7 @@ impl Monomorphizer {
                         self.instance_const_values
                             .insert(instance_name.clone(), const_values.clone());
                     }
-                    // #335 路径 A：本次特化建立 泛型参数名 → 具体实参 绑定。
+                    // #335 路径 A：本次特化建立泛型参数名 → 具体实参绑定。
                     // 先建再用：克隆的**类型位代入**（C2c-F2）与占位请求求值共用这一份
                     // name_map（同一处代入，不另造第二份绑定表）。
                     let param_names: Vec<String> =
@@ -1292,14 +1292,14 @@ impl Monomorphizer {
                     scope_depth: slot.scope_depth,
                     // 量词是声明侧的绑定事实，与类型替换无关：原样投影。
                     quantity: slot.quantity,
-                    // 生成帧同理：特化不改槽位归属，内层隔离判据按它比对（WBS 2.1.4）。
+                    // 生成帧同理：特化不改槽位归属，内层隔离判据按它比对。
                     origin: slot.origin,
                 })
                 .collect(),
             _ => Vec::new(),
         };
 
-        // 构造器变量的**头部替换**（WBS 3.5.3）：IR 类型里的 `Generic{"F", args}`
+        // 构造器变量的**头部替换**：IR 类型里的 `Generic{"F", args}`
         // 头部就是高阶类型参数（构造器变量），按声明序把它换成类型实参里的真实
         // 构造器（`apply(Box, Int)` 的 `Box`）。判据与 typecheck 侧同源
         // （`types::substitute::ctor_head_name` / `substitute_ctor_heads`）：
@@ -1381,7 +1381,7 @@ impl Monomorphizer {
                         let prefix = format!("{pn}.");
                         if name.starts_with(&prefix) {
                             if let Some(concrete) = type_args.get(i) {
-                                // 派发名 = **类型身份**的投影（D64）：具体类型的
+                                // 派发名 = **类型身份**的投影：具体类型的
                                 // 名义头直接给出定义模块，不按泛型所属单元猜前缀
                                 //（E1106 成因 B：类型与泛型定义不同模块时猜不中）。
                                 let method = &name[prefix.len()..];
@@ -1397,7 +1397,7 @@ impl Monomorphizer {
                                     // 原语背书放行：派发目标只能落在运行期 FFI
                                     // 背书或原生指令路径——IR 函数表看不到它们，
                                     // 「不在表内」不构成「约束未满足」的证据
-                                    //（D59 C 类：不改成功程序）。
+                                    //（语义修正分流 C 类：不改成功程序）。
                                     *name = dispatch;
                                 } else {
                                     // #519（2026-11-01 甲案续篇）：用户类型的派发
@@ -1432,7 +1432,7 @@ impl Monomorphizer {
     }
 
     /// 约束方法派发改写未命中的 E1106 诊断（#519 / 2026-11-01 用户裁决甲案
-    /// 续篇 / WBS 3.20.7）。仅用户类型派发未命中进入本函数（原语类型头由
+    /// 续篇）。仅用户类型派发未命中进入本函数（原语类型头由
     /// 改写点放行，见 [`PRIMITIVE_DISPLAY_NAMES`]）。派发名 = 类型身份的
     /// 投影（[crate::frontend::core::sema::operator_interfaces::
     /// operator_method_dispatch_name]），未命中即该身份下确无实现登记。
@@ -1545,7 +1545,7 @@ impl Monomorphizer {
         })
     }
 
-    /// #335 路径 A：以本次特化建立的 泛型参数名 → 具体实参 绑定，求值挂在
+    /// #335 路径 A：以本次特化建立的泛型参数名 → 具体实参绑定，求值挂在
     /// `container`（所在泛型函数）下的占位请求，求值后以特化名为 containing_fn
     /// 入队——其体内的嵌套调用随之关联到本特化实例（三元键容器维度）。
     /// 取代已删除的 scan_for_new_calls 单参启发式：嵌套调用的请求由 typecheck
@@ -1693,7 +1693,7 @@ impl Monomorphizer {
         ty: &MonoType,
         depth: usize,
     ) {
-        // 显式工作列表（WBS 3.10.1 / issue #447）：递归版的原生栈用量随类型嵌套
+        // 显式工作列表（issue #447）：递归版的原生栈用量随类型嵌套
         // 深度线性增长。病态泛型递归的实参类型逐层嵌套（每层一层 `Generic`），
         // 本扫描对每个特化实例都要走一遍整条链——深度闸抬到 5000 后它先于闸门
         // 耗尽主线程栈，使 E3005 不可达。弹出顺序 = 原递归的前序顺序（队列入队
@@ -1777,7 +1777,7 @@ impl Monomorphizer {
         }
     }
 
-    /// 构建 (泛型名, 调用点 span) → 特化函数名 的映射
+    /// 构建 (泛型名, 调用点 span) → 特化函数名的映射
     fn build_call_site_map(
         &self,
         requests: &[InstantiationRequest],

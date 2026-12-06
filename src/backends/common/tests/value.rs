@@ -5,8 +5,12 @@
 //! 任何构造顺序下都必须得到同一个 `TypeId`，否则同名类型会静默判不等。
 //!
 //! RFC-010 明文：运行时表示中，和类型的相等 = 类型身份 + 变体序 + 载荷逐值相等。
+//!
+//! 另覆盖 RFC-026 §1.1/1.2 编译期 FFI 描述值的拒绝面：LibraryRef / ExternRef
+//! 没有运行时数据表示，`from_const_value` 必须返回可定位错误而非 panic。
 
-use crate::backends::common::value::TypeId;
+use crate::backends::common::value::{from_const_value, RuntimeValue, TypeId};
+use crate::frontend::core::types::const_data::ConstValue;
 
 /// RFC-010：身份是**名字的确定性函数**，且不同名字不碰撞。
 ///
@@ -46,5 +50,74 @@ fn test_id_stable_under_subsequent_registrations() {
         TypeId::for_sum_name("OrderProbeA"),
         baseline,
         "已登记名字的 ID 不得随后续登记而变（身份必须只由名字决定）"
+    );
+}
+
+/// LibraryRef 进转换点：拒绝且诊断可定位（变体名 + 库名），不是 panic。
+///
+/// 病史门：此函数曾对编译期 FFI 描述值 `todo!()`——证明执行直接 panic；
+/// 现与 .42 写侧（`src/middle/bytecode/file.rs`）对齐拒绝。
+#[test]
+fn test_from_const_value_library_ref_rejected_without_panic() {
+    // Arrange
+    let cv = ConstValue::LibraryRef {
+        mechanism: "Native".to_string(),
+        lib: "sqlite3".to_string(),
+    };
+
+    // Act
+    let err = from_const_value(&cv).expect_err("编译期 FFI 描述值必须被拒绝，不得 panic 穿过去");
+
+    // Assert
+    let message = format!("{err}");
+    assert!(
+        message.contains("LibraryRef"),
+        "诊断必须点出常量种类 LibraryRef（缺）：{message}"
+    );
+    assert!(
+        message.contains("sqlite3"),
+        "诊断必须带库名以便定位（缺）：{message}"
+    );
+}
+
+/// ExternRef 进转换点：拒绝且诊断可定位（变体名 + 符号名），不是 panic。
+#[test]
+fn test_from_const_value_extern_ref_rejected_without_panic() {
+    // Arrange
+    let cv = ConstValue::ExternRef {
+        mechanism: "Native".to_string(),
+        lib: "sqlite3".to_string(),
+        symbol: "sqlite3_open".to_string(),
+    };
+
+    // Act
+    let err = from_const_value(&cv).expect_err("编译期 FFI 描述值必须被拒绝，不得 panic 穿过去");
+
+    // Assert
+    let message = format!("{err}");
+    assert!(
+        message.contains("ExternRef"),
+        "诊断必须点出常量种类 ExternRef（缺）：{message}"
+    );
+    assert!(
+        message.contains("sqlite3_open"),
+        "诊断必须带符号名以便定位（缺）：{message}"
+    );
+}
+
+/// 转换 happy path 不受拒绝面影响：Int 照常转成 RuntimeValue::Int。
+#[test]
+fn test_from_const_value_int_converts() {
+    // Arrange
+    let cv = ConstValue::Int(42);
+
+    // Act
+    let value = from_const_value(&cv).expect("Int 是运行期可表示的常量，必须转换成功");
+
+    // Assert
+    assert_eq!(
+        value,
+        RuntimeValue::Int(42),
+        "Int(42) 必须转为 RuntimeValue::Int(42)"
     );
 }

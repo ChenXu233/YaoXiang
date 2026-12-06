@@ -98,7 +98,7 @@ fn test_solver_object_is_send_for_static_sharing() {
 
 /// `default_solver()` 新建的独立实例确实可求解（非占位对象）
 ///
-/// RFC-039 D58 后它是**测试与独立场景**的实例工厂；生产路径走
+/// 求解器单例后它是**测试与独立场景**的实例工厂；生产路径走
 /// `backend.rs` 的进程级共享口 `with_shared_solver`（唯一后端选择点是其内部
 /// 的 `new_backend`，两个入口共用）。
 #[cfg(not(target_arch = "wasm32"))]
@@ -311,7 +311,7 @@ fn test_smt_negative_small_literal_comparison_regression() {
     );
 }
 
-/// WBS 3.19 判据④（后端硬屏障）：**非 Bool 断言**不得杀死进程。
+///  判据④（后端硬屏障）：**非 Bool 断言**不得杀死进程。
 ///
 /// 病史：Z3 的默认错误处理器对不合法命令打印 `Error: invalid argument` 后
 /// exit(1)——Rust 侧没有任何 catch 机会，编译器与测试进程同时死亡。本锚直接

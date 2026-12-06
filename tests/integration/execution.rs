@@ -5,7 +5,7 @@
 //!
 //! Note: Full output-capturing E2E tests are in tests/yx_runner.rs.
 //!
-//! #468（WBS 3.21.1）：一元取负 i64::MIN 的运行时溢出诊断——与二元溢出
+//! #468：一元取负 i64::MIN 的运行时溢出诊断——与二元溢出
 //! （#281，checked 整数运算报 E6007）同码同构造，覆盖 language-spec 的
 //! 运行时错误类（整数运算溢出属运行期诊断，不 panic）。
 
@@ -31,7 +31,7 @@ fn run_err(source: &str) -> String {
 
 // 完整程序测试
 
-/// #452 端到端：方法调用的**命名实参加入重载决议**（WBS 3.14.1）。
+/// #452 端到端：方法调用的**命名实参加入重载决议**。
 ///
 /// 值级 oracle 用程序内 assert 表达（跑通即算对）：
 ///   ① t.pick(1, 2)        = 102   纯位置（回归）
@@ -200,7 +200,7 @@ fn test_curried_fn_assign_and_call() {
     );
 }
 
-// 运行时整数溢出诊断（#468 / WBS 3.21.1）
+// 运行时整数溢出诊断（#468）
 //
 // #281 定下二元整数运算走 checked 路径、溢出报 E6007；#468 补齐一元取负：
 // i64::MIN 取负在 i64 域不可表示，必须以运行时错误（Runtime error + 栈帧）
@@ -435,7 +435,7 @@ main = () => {
     );
 }
 
-// #477（WBS 3.8.1）：native 遮蔽用户同名函数——lower 面裸名解析对齐 check 面
+// #477：native 遮蔽用户同名函数——lower 面裸名解析对齐 check 面
 // （用户裁决乙案：用户模块的裸名调用先查用户定义、再查 std native）。
 //
 // divergence 的精确机制：check 面（sema）对 `Expr::Var` 按作用域解析
@@ -450,7 +450,7 @@ main = () => {
 // 值断言全部用程序内 assert 表达（跑通即算对）——锚③的修前形态也是
 // exit 0，只有值断言能区分「native 静默错误值」与「用户函数正确值」。
 
-/// #477 锚①：用户泛型名 `read` 遮蔽 native（issue #477 原形态，WBS 3.8 登记）。
+/// #477 锚①：用户泛型名 `read` 遮蔽 native（issue #477 原形态， 登记）。
 /// 修前 run 报 E6007（native_read 实参个数不符「read expects 2 arguments」）；
 /// 修后用户泛型恒等函数执行、值原样透传。
 #[test]
@@ -502,15 +502,15 @@ main = () => {
 /// 拿用户 fd 真读文件、静默返回文件内容（空文件 → 空串），exit 0 但值错；
 /// 只有值断言能区分两种行为。修后用户函数执行。
 ///
-/// 形参位迁移（RFC-039 D53 / WBS 8.9.1）：本夹具原写 `(File, Int)`——D53 之前
-/// 裸标识符是「无标注形参」（HM 推断），D53 之后按**类型**解析，而未导入
+/// 形参位迁移（裸类型项）：本夹具原写 `(File, Int)`——裸类型项之前
+/// 裸标识符是「无标注形参」（HM 推断），裸类型项之后按**类型**解析，而未导入
 /// `File` 这个类型名（native 句柄类型不在类型命名空间）⇒ 构造期 E1003。
 /// 本用例只钉遮蔽派发、不钉句柄类型，故按运行期事实收窄到 `(Any, Int)`。
 #[test]
 fn test_shadowed_read_with_compatible_arity_returns_user_result() {
     // Arrange：native_read 修前会真读该文件（fd 查表命中），静默返回文件内容。
     // 文件放 tempdir，绝对路径（正斜杠）嵌源码——固定名 CWD 文件有中断残留
-    // 面（WBS 3.24.4 F5 卫生）；tempdir RAII 清理在 panic 路径同样生效。
+    // 面（卫生）；tempdir RAII 清理在 panic 路径同样生效。
     let dir = tempfile::tempdir().expect("create tempdir");
     let anchor_path = dir
         .path()
@@ -611,7 +611,7 @@ main = () => {
     run(&source).unwrap_or_else(|e| panic!("Execution failed:\n{e:#}\n\nSource:\n{source}"));
 }
 
-/// #477 / WBS 3.24.4 集成锚：用户自定义 print 的 **Var 实参**裸名调用必须执行
+/// #477 / 集成锚：用户自定义 print 的 **Var 实参**裸名调用必须执行
 /// 用户函数——print 零开销特例（`src/middle/lower/expr/call.rs`）对类型可取的
 /// 实参走 Stringable/兜底路，print 名计算直接查 std 短名映射，绕过
 /// `resolve_function_name` 的乙案臂（#477）。修前形态（CLI 探针实测）：用户
@@ -664,14 +664,14 @@ main = () => {{
     result.unwrap_or_else(|e| panic!("Execution failed:\n{e:#}\n\nSource:\n{source}"));
 }
 
-/// WBS 3.20.37：和类型变体构造值传给**名义注解形参**必须被接受（RFC-010
+/// 和类型变体构造值传给**名义注解形参**必须被接受（RFC-010
 /// §「记录式和类型的变体构造（权威定义）」——「推断：类型自足」：
 /// `Result(Int, String).ok : (Int) -> Result(Int, String)`，即构造值就是该和类型的值；
 /// 同节「判定规则：全有或全无」把声明面记录形态判定为和类型本身）。
 ///
 /// 修复前：形参注解位经 δ 展开成记录形态 `Struct{Maybe, [some, none]}`，构造值推断成
 /// 零实参 `Generic{Maybe, []}`，实参检查报 `E1002 Expected type 'Maybe', found type
-/// 'Maybe()'`（2026-11-28 登记于 09-WBS 3.20.37）。
+/// 'Maybe'`（2026-11-28 登记于）。
 #[test]
 fn test_sum_type_variant_ctor_value_accepted_by_nominal_param_annotation() {
     // Arrange — 和类型 + 名义注解形参；值级 oracle 用程序内 assert（跑通即算对）

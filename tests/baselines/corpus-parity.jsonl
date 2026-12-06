@@ -68,9 +68,11 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/range_in_list.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/string_index.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/struct_equality.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/struct_print_form.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["Point(1, 2)"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/structs.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/tuple_index_field.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/tuples.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/type_alias_operations.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/type_decl_anon_binding.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/aggregates/type_decl_default_field.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/functions/borrow_param_value_return.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
@@ -89,6 +91,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_evidence_forms.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_gamma_equality.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_gamma_equality_shadow_ok.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_arg_type_position_factorial.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_generic_assert.yx","run":{"diagnostics":[["W1002","tests/yaoxiang/02-type-system/generics/const_generic_assert.yx",8]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_generic_instantiate.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/const_generic_lt_le_bound.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
@@ -106,6 +109,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/generics.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/generics_matrix.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/02-type-system/generics/generics_matrix.yx",12]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/monomorphization.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/generics/user_const_fn_type_position.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/interfaces/associated_type_in_body.yx","run":{"diagnostics":[["W1002","tests/yaoxiang/02-type-system/interfaces/associated_type_in_body.yx",20]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/interfaces/interface_dynamic_dispatch.yx","run":{"diagnostics":[["W1005","tests/yaoxiang/02-type-system/interfaces/interface_dynamic_dispatch.yx",22],["W1005","tests/yaoxiang/02-type-system/interfaces/interface_dynamic_dispatch.yx",30]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/interfaces/interface_inheritance.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
@@ -120,6 +124,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",16],["W1001","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",19],["W1001","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",22],["W1002","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",14],["W1004","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",34],["W1004","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",38],["W1004","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",39],["W1004","tests/yaoxiang/02-type-system/refinement/call_arg_evidence.yx",43]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/refined_dependent_module_scope.yx","run":{"diagnostics":[["W1002","tests/yaoxiang/02-type-system/refinement/refined_dependent_module_scope.yx",11],["W1004","tests/yaoxiang/02-type-system/refinement/refined_dependent_module_scope.yx",14],["W1004","tests/yaoxiang/02-type-system/refinement/refined_dependent_module_scope.yx",16]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/refined_dependent_revalidate.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/02-type-system/refinement/refined_dependent_revalidate.yx",14],["W1001","tests/yaoxiang/02-type-system/refinement/refined_dependent_revalidate.yx",22],["W1001","tests/yaoxiang/02-type-system/refinement/refined_dependent_revalidate.yx",35],["W1002","tests/yaoxiang/02-type-system/refinement/refined_dependent_revalidate.yx",12],["W1004","tests/yaoxiang/02-type-system/refinement/refined_dependent_revalidate.yx",45]],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/refined_module_const_arg.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/refined_param_arg_form.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/02-type-system/refinement/refined_param_arg_form.yx",20],["W1001","tests/yaoxiang/02-type-system/refinement/refined_param_arg_form.yx",23],["W1002","tests/yaoxiang/02-type-system/refinement/refined_param_arg_form.yx",17]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/refined_param_cross_arg.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/02-type-system/refinement/refined_param_uses_base_type.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/02-type-system/refinement/refined_param_uses_base_type.yx",21],["W1001","tests/yaoxiang/02-type-system/refinement/refined_param_uses_base_type.yx",24],["W1001","tests/yaoxiang/02-type-system/refinement/refined_param_uses_base_type.yx",27],["W1001","tests/yaoxiang/02-type-system/refinement/refined_param_uses_base_type.yx",28],["W1002","tests/yaoxiang/02-type-system/refinement/refined_param_uses_base_type.yx",18]],"exit":0,"stderr":[],"stdout":[]}}
@@ -153,7 +158,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/alias_std_module.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["std module alias ok"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/grouped_use_type_payload.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/03-modules/grouped_use_type_payload.yx",8]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/imports.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/03-modules/imports.yx",8],["W1003","tests/yaoxiang/03-modules/imports.yx",8],["W1003","tests/yaoxiang/03-modules/imports.yx",8]],"exit":0,"stderr":[],"stdout":["module_import_ok"]}}
-{"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_arity_range.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/03-modules/native_arity_range.yx",14],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",22],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",33],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",34],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",41]],"exit":0,"stderr":[],"stdout":["none_opt built enum::v1","variadic args ok"]}}
+{"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_arity_range.yx","run":{"diagnostics":[["W1001","tests/yaoxiang/03-modules/native_arity_range.yx",14],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",22],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",33],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",34],["W1004","tests/yaoxiang/03-modules/native_arity_range.yx",41]],"exit":0,"stderr":[],"stdout":["none_opt built .v1","variadic args ok"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_fn_member_value.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["member hello"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_fn_value.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["hello","indirect hello"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/03-modules/native_fn_value_return.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["via param"]}}
@@ -194,7 +199,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/chained_receiver_reuse.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/field_write_back.yx","run":{"diagnostics":[["W1005","tests/yaoxiang/05-ownership/field_write_back.yx",9]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/loop_borrow_guarded_write.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
-{"expectation":"behavior","file":"tests/yaoxiang/05-ownership/loop_borrow_reuse.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["unknown(2)loop_borrow_reuse_ok"]}}
+{"expectation":"behavior","file":"tests/yaoxiang/05-ownership/loop_borrow_reuse.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["int(2)loop_borrow_reuse_ok"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/method_receiver_autoborrow.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/move_basic.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/05-ownership/nested_token_scope.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["1"]}}
@@ -218,7 +223,7 @@
 {"check":{"diagnostics":[["E0011","tests/yaoxiang/06-compile-errors/control-flow/break_label_err.yx",14]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/break_label_err.yx"}
 {"check":{"diagnostics":[["E1102","tests/yaoxiang/06-compile-errors/control-flow/break_outside_loop_err.yx",9]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/break_outside_loop_err.yx"}
 {"check":{"diagnostics":[["E0011","tests/yaoxiang/06-compile-errors/control-flow/continue_label_err.yx",14]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/continue_label_err.yx"}
-{"check":{"diagnostics":[["E1002","tests/yaoxiang/06-compile-errors/control-flow/for_non_iterable_err.yx",9],["E2014","tests/yaoxiang/06-compile-errors/control-flow/for_non_iterable_err.yx",10]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/for_non_iterable_err.yx"}
+{"check":{"diagnostics":[["E1002","tests/yaoxiang/06-compile-errors/control-flow/for_non_iterable_err.yx",9]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/for_non_iterable_err.yx"}
 {"check":{"diagnostics":[["E1012","tests/yaoxiang/06-compile-errors/control-flow/for_tail_ret_type_err.yx",9]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/for_tail_ret_type_err.yx"}
 {"check":{"diagnostics":[["E1102","tests/yaoxiang/06-compile-errors/control-flow/if_body_break_outside_err.yx",11]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/if_body_break_outside_err.yx"}
 {"check":{"diagnostics":[["E0010","tests/yaoxiang/06-compile-errors/control-flow/question_mark_as_param_type.yx",10],["E0012","tests/yaoxiang/06-compile-errors/control-flow/question_mark_as_param_type.yx",10]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/control-flow/question_mark_as_param_type.yx"}
@@ -247,6 +252,7 @@
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx",17],["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx",30]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx"}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_missing_evidence_err.yx",10]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_missing_evidence_err.yx"}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_pinned_shadowed_err.yx",12]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_pinned_shadowed_err.yx"}
+{"check":{"diagnostics":[["E1002","tests/yaoxiang/06-compile-errors/generics/const_arg_type_position_len_mismatch_err.yx",20]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_type_position_len_mismatch_err.yx"}
 {"check":{"diagnostics":[["E1113","tests/yaoxiang/06-compile-errors/generics/const_arg_value_env_shadowed_err.yx",13]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/const_arg_value_env_shadowed_err.yx"}
 {"check":{"diagnostics":[["E1094","tests/yaoxiang/06-compile-errors/generics/fallen_const_type_param_err.yx",9]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/fallen_const_type_param_err.yx"}
 {"check":{"diagnostics":[["E1002","tests/yaoxiang/06-compile-errors/generics/generic_ctor_const_infer_err.yx",15]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/generics/generic_ctor_const_infer_err.yx"}
@@ -304,9 +310,11 @@
 {"check":{"diagnostics":[["E4018","",0],["W1003","tests/yaoxiang/06-compile-errors/refinement/refined_annotation_literal_violates_err.yx",17]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_annotation_literal_violates_err.yx"}
 {"check":{"diagnostics":[["E1093","tests/yaoxiang/06-compile-errors/refinement/refined_arg_arity_err.yx",14]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_arg_arity_err.yx"}
 {"check":{"diagnostics":[["E1092","tests/yaoxiang/06-compile-errors/refinement/refined_arg_invalid_err.yx",14],["W1003","tests/yaoxiang/06-compile-errors/refinement/refined_arg_invalid_err.yx",9]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_arg_invalid_err.yx"}
+{"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_closed_arg_violates_err.yx"}
 {"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_dependent_folded_rhs_violates_err.yx"}
 {"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_dependent_init_violates_err.yx"}
 {"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_dependent_reassign_violates_err.yx"}
+{"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_module_const_arg_violates_err.yx"}
 {"check":{"diagnostics":[["E4018","tests/yaoxiang/06-compile-errors/refinement/refined_param_arg_violates_err.yx",18]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_param_arg_violates_err.yx"}
 {"check":{"diagnostics":[["E4018","tests/yaoxiang/06-compile-errors/refinement/refined_param_cross_arg_err.yx",15]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_param_cross_arg_err.yx"}
 {"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/refinement/refined_relation_arg_named_err.yx"}
@@ -365,7 +373,7 @@
 {"check":{"diagnostics":[["E1003","tests/yaoxiang/06-compile-errors/types/unknown_type_in_param_err.yx",14]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/types/unknown_type_in_param_err.yx"}
 {"check":{"diagnostics":[["E1003","tests/yaoxiang/06-compile-errors/types/value_name_as_type_err.yx",10]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang/06-compile-errors/types/value_name_as_type_err.yx"}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/auto_borrow.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["3.0"]}}
-{"expectation":"behavior","file":"tests/yaoxiang/99-demos/borrow_conflict_basic.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["1.0","struct@<ptr>"]}}
+{"expectation":"behavior","file":"tests/yaoxiang/99-demos/borrow_conflict_basic.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["(2.0, 3.0)","1.0"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/closure_concurrency.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["(200, 300)"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/compare_autoborrow.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["25.0"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/compare_concurrency.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["arc(100)"]}}
@@ -379,7 +387,12 @@
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/token_view_pattern.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["42"]}}
 {"expectation":"behavior","file":"tests/yaoxiang/99-demos/tree_structure.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["30"]}}
 {"expectation":"behavior","file":"tests/yaoxiang-multifile/alias-import-positional-method-args/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang-multifile/constrained-generic-cross-unit-type/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-file-method/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"check":{"diagnostics":[["E1113","tests/yaoxiang-multifile/cross-unit-method-slot-evidence/main.yx",16]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/cross-unit-method-slot-evidence/main.yx"}
+{"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-unit-method-slot-evidence-ok/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang-multifile/cross-unit-predicate-obligation/main.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":["5"]}}
+{"check":{"diagnostics":[["E4018","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/cross-unit-predicate-obligation-violates/main.yx"}
 {"check":{"diagnostics":[],"exit":0},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3005-mono-max-depth/main.yx"}
 {"check":{"diagnostics":[["E3020","",0],["W1001","tests/yaoxiang-multifile/e3020-missing-main-binding/main.yx",11]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3020-missing-main-binding/main.yx"}
 {"check":{"diagnostics":[["E3022","",0]],"exit":1},"expectation":"compile-error","file":"tests/yaoxiang-multifile/e3022-entry-signature/main.yx"}

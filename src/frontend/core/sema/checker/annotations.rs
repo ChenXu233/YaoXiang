@@ -62,7 +62,7 @@ impl TypeChecker {
             .map(crate::ast::Type::fn_params_flat)
             .unwrap_or_default();
 
-        // B.3 §五 注解面：谓词应用实参里的证据字段路径一律拒绝（V1 不支持把证据项当实参）。
+        // B.3 §五注解面：谓词应用实参里的证据字段路径一律拒绝（V1 不支持把证据项当实参）。
         // 谓词声明的**体**不在本走查面（由声明面 validate_predicate_witness_paths 判定）。
         if let Some(ann) = annotation_for_params {
             self.reject_witness_path_args(ann);

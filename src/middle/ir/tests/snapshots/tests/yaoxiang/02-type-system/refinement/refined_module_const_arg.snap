@@ -1,0 +1,38 @@
+module
+  global[0] K : Int(64)
+  fn Eq(Int(64), Int(64)) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl []
+  fn f(Generic { name: "Eq", args: [TypeRef("K"), Literal { name: "7", base_type: Int(64), value: Int(7) }] }) -> Int(64)
+    slot[0] p : Int(64) @depth1
+    locals_total=2
+    values_total=2
+    value v0: TypeRef("?") @block0
+    value v1: Int(64) @block0
+    Load %0 <- arg%0
+    Load v1 <- %0
+    Ret v1
+    Ret
+  fn main() -> Void
+    slot[0] x : Int(64) @depth1
+    locals_total=4
+    values_total=6
+    value v0: Int(64) @block0
+    value v1: Never @block0
+    value v2: Bool @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block0
+    value v5: Generic { name: "String", args: [] } @block0
+    Load v0 <- int(7)
+    Call %0 <- string("f") [v0] (def=d0)
+    Load v3 <- %0
+    Load v4 <- int(7)
+    Eq v2 <- v3, v4
+    Load v5 <- string("f(7) 应返回 7（约束 Eq(7, 7) 为真）")
+    Call v1 <- string("std.assert.assert") [v2, v5] (def=d1)
+    Drop v5
+    Drop %0
+    Ret v1
+  init (locals=0)
+    Load %0 <- int(7)
+    Store @0 <- %0
+    Call %1 <- string("main") [] (def=d2)

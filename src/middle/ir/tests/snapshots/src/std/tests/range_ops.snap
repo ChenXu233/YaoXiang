@@ -230,7 +230,7 @@ module
     Call _ <- string("std.range.abort_invalid_step") [v3] (def=d1)
     Drop v3
     Call v8 <- string("std.range.has_next") [v4] (def=d2)
-    JmpIfNot v8 -> instr(30)
+    JmpIfNot v8 -> instr(31)
     Call v9 <- string("std.range.next") [v4] (def=d3)
     Store %3 <- v9
     Drop v9
@@ -242,6 +242,7 @@ module
     Load v13 <- %2
     Load v14 <- int(1)
     Add %2 <- v13, v14
+    Drop %3
     Jmp -> instr(16)
     Load v17 <- %1
     Load v18 <- int(1)
@@ -286,7 +287,6 @@ module
     Load v44 <- string("next yields first element")
     Call v39 <- string("std.assert.assert") [v40, v44] (def=d4)
     Drop v44
-    Drop %5
     Load v47 <- int(3)
     Load v48 <- int(0)
     Load v50 <- int(1)
@@ -305,7 +305,6 @@ module
     Load v56 <- string("descending first is 3")
     Call v51 <- string("std.assert.assert") [v52, v56] (def=d4)
     Drop v56
-    Drop %6
     Load v61 <- %6
     Call v59 <- string("std.range.next") [v61] (def=d3)
     Drop v61
@@ -315,7 +314,6 @@ module
     Load v62 <- string("descending next is 2")
     Call v57 <- string("std.assert.assert") [v58, v62] (def=d4)
     Drop v62
-    Drop %6
     Load v65 <- %6
     Call v64 <- string("std.range.has_next") [v65] (def=d2)
     Drop v65

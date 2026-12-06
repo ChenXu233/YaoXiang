@@ -434,7 +434,7 @@ test.assert_err_code(r, "E6009")
 
 **第一层的两种形态**：单文件语料（一个 `.yx` 即一个可独立运行的程序）与**项目夹具**
 （每夹具一个目录，含 `yaoxiang.toml` + 入口 `main.yx` + 模块文件，如
-`tests/yaoxiang-multifile/`，项目级契约见 RFC-039 D48）。项目夹具的模块文件不是测试目标
+`tests/yaoxiang-multifile/`，项目级契约见多文件语料位置）。项目夹具的模块文件不是测试目标
 ——默认发现只取其入口（§5 点 6），整套夹具的项目语义判定由专用运行器
 （`cargo test --test yx_multifile_runner`）执行。
 

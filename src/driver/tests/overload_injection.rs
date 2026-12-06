@@ -1,4 +1,4 @@
-//! 跨单元方法候选注入面的直驱钉测试（WBS 4.9.7 / issue #464，修复轮 F1 + F3）
+//! 跨单元方法候选注入面的直驱钉测试（issue #464，修复轮 F1 + F3）
 //!
 //! 判据来源：RFC-029f §跨单元方法可达性归因 + t21 复审 F1（blocker）/ F3（low）。
 //!
@@ -57,7 +57,7 @@ fn all_codes(outcome: &DriverOutcome) -> Vec<String> {
         .collect()
 }
 
-/// F1（WBS 4.9.7 修复轮）：名字归属逐对过滤——每个名字只由一个模块带进作用域时，
+/// F1（修复轮）：名字归属逐对过滤——每个名字只由一个模块带进作用域时，
 /// 另一模块定义的同名类型候选**不得**并进同一键位。
 #[test]
 fn test_cross_unit_injection_filters_candidates_by_name_owner() {
@@ -104,7 +104,7 @@ fn test_cross_unit_injection_distinct_method_names_stay_green() {
     );
 }
 
-/// F3（WBS 4.9.7 修复轮）：候选三元组（候选 / 混编 IR 名 / 声明期形参名）的**同序落表**
+/// F3（修复轮）：候选三元组（候选 / 混编 IR 名 / 声明期形参名）的**同序落表**
 /// 与**等长不变式**——声明期登记与跨单元注入共用同一落表点，快照出口校验等长；
 /// 错位不得静默流到别的编译单元（错位 = 调用点拿别人的名字派发）。
 #[test]
@@ -146,7 +146,7 @@ fn test_method_overload_triple_stays_aligned_across_registration_and_injection()
         "候选必须按声明序排列（重复登记不得占新序），实际: {:?}",
         group.candidates
     );
-    // #序 是**定义侧混编后缀**（D-8）：由序位拼出，消费端用同一 helper 读回
+    // #序是**定义侧混编后缀**（D-8）：由序位拼出，消费端用同一 helper 读回
     let names: Vec<String> = (0..group.candidates.len())
         .map(|i| method_ir_name(key, i))
         .collect();

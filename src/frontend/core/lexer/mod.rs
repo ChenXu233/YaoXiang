@@ -28,7 +28,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, crate::frontend::core::lexer
 ///
 /// base 是子源文本起点在**源文件**中的绝对位置：整文件词法传文件起点，
 /// f-string 插值子词法传插值段携带的 base——子 token 的 Span 以它为原点，
-/// 直接落回源文件绝对行列与偏移（#574 / WBS 8.2.3）。
+/// 直接落回源文件绝对行列与偏移（#574）。
 fn tokenize_with_logging(
     source: &str,
     base: crate::util::span::Position,
@@ -111,7 +111,7 @@ fn record_interpolation_batch_call() {
 }
 
 /// 测试用：公共词法入口被调用次数（entry-call 特征化：检查 parser 不再逐插值
-/// 重入公共入口；完整词法分析次数仍为 N+1，单遍目标见 WBS 8.2.4）。
+/// 重入公共入口；完整词法分析次数仍为 N+1，单遍目标见）。
 #[cfg(test)]
 pub(crate) fn tokenize_call_count() -> usize {
     TOKENIZE_CALLS.with(std::cell::Cell::get)
@@ -119,7 +119,7 @@ pub(crate) fn tokenize_call_count() -> usize {
 
 /// 测试用：一次性插值批量词法（lex_interpolations）被调用次数（entry-call
 /// 特征化：每个 f-string 只允许一次批量入口调用；内部仍逐插值跑 Lexer，
-/// 完整词法分析仍 N+1，见 WBS 8.2.4）。
+/// 完整词法分析仍 N+1，见）。
 #[cfg(test)]
 pub(crate) fn interpolation_batch_call_count() -> usize {
     INTERPOLATION_BATCH_CALLS.with(std::cell::Cell::get)

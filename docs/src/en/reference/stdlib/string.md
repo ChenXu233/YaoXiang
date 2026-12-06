@@ -1,17 +1,17 @@
 ---
 title: 'std.string'
-description: 'String search, splitting, formatting, and parsing'
+description: 'String searching, splitting, formatting, and parsing'
 ---
 
 # std.string
 
-String operations module. Except for `format`, all functions take read-only borrows (`&String`) of
-their arguments, so the source string remains usable after the call.
+String manipulation module. Except for `format`, all functions take a read-only borrow of their
+arguments (`&String`), and the source string remains usable after the call.
 
-When argument types do not match, all functions degrade to **empty string semantics** (rather than
-reporting an error): `split`/`trim`/`upper` and others treat non-`String` arguments as `""`. This
-means a wrong argument type will not be interrupted, but it will not produce the expected result —
-it is recommended to rely on the type checker to catch this at compile time.
+All functions fall back to **empty-string semantics** when an argument's type does not match (rather
+than raising an error): `split`/`trim`/`upper` and similar functions treat non-`String` arguments as
+`""`. This means an incorrect argument type will not interrupt execution, but it will also not
+produce the expected result—rely on the type checker to catch such errors at compile time.
 
 ```yaoxiang
 use std.string
@@ -59,12 +59,12 @@ split: (s: &String, sep: &String) -> Vec(String)
 
 <!-- stdlib:sig:string.split end -->
 
-Splits `s` by `sep`, returning a list of substrings.
+Split `s` by `sep` and return a list of substrings.
 
-- `s` — the source string to split
-- `sep` — the separator; **when empty, splits by individual characters**
+- `s` — the string to split
+- `sep` — the separator; **an empty string splits the input character by character**
 
-Returns: `List(String)`. When the separator is not found, returns a single-element list.
+Return value: `List(String)`. If the separator is not found, a single-element list is returned.
 
 ```yaoxiang
 use std.assert
@@ -76,7 +76,7 @@ main: () -> Void = {
     assert(list.len(parts) == 3)
     assert(list.get(parts, 0) == "a")
 
-    // Empty separator → character by character
+    // Empty separator → split character by character
     cs = string.split("abc", "")
     assert(list.len(cs) == 3)
 }
@@ -92,9 +92,9 @@ trim: (s: &String) -> String
 
 <!-- stdlib:sig:string.trim end -->
 
-Removes leading and trailing Unicode whitespace.
+Remove leading and trailing Unicode whitespace characters.
 
-Returns: a new string with leading and trailing whitespace removed (does not modify `s`).
+Return value: a new string with leading and trailing whitespace removed (`s` is not modified).
 
 ```yaoxiang
 use std.assert
@@ -115,7 +115,7 @@ upper: (s: &String) -> String
 
 <!-- stdlib:sig:string.upper end -->
 
-Converts to uppercase (Unicode-aware).
+Convert to uppercase (Unicode-aware).
 
 ```yaoxiang
 use std.assert
@@ -136,7 +136,7 @@ lower: (s: &String) -> String
 
 <!-- stdlib:sig:string.lower end -->
 
-Converts to lowercase (Unicode-aware).
+Convert to lowercase (Unicode-aware).
 
 ```yaoxiang
 use std.assert
@@ -157,9 +157,9 @@ replace: (s: &String, old: &String, new: &String) -> String
 
 <!-- stdlib:sig:string.replace end -->
 
-Replaces **all** occurrences of `old` in `s` with `new`.
+Replace **all** occurrences of `old` in `s` with `new`.
 
-- `old` — when empty, returns `s` **as-is** (no insertion)
+- `old` — when empty, `s` is **returned unchanged** (nothing is inserted)
 
 ```yaoxiang
 use std.assert
@@ -181,7 +181,7 @@ contains: (s: &String, sub: &String) -> Bool
 
 <!-- stdlib:sig:string.contains end -->
 
-Whether `sub` appears in `s`. Always `true` for an empty string.
+Whether `sub` occurs in `s`. An empty string always returns `true`.
 
 ```yaoxiang
 use std.assert
@@ -203,7 +203,7 @@ starts_with: (s: &String, prefix: &String) -> Bool
 
 <!-- stdlib:sig:string.starts_with end -->
 
-Whether `s` starts with `prefix`. Always `true` for an empty `prefix`.
+Whether `s` starts with `prefix`. An empty `prefix` always returns `true`.
 
 ```yaoxiang
 use std.assert
@@ -224,7 +224,7 @@ ends_with: (s: &String, suffix: &String) -> Bool
 
 <!-- stdlib:sig:string.ends_with end -->
 
-Whether `s` ends with `suffix`. Always `true` for an empty `suffix`.
+Whether `s` ends with `suffix`. An empty `suffix` always returns `true`.
 
 ```yaoxiang
 use std.assert
@@ -245,12 +245,12 @@ index_of: (s: &String, sub: &String) -> Int
 
 <!-- stdlib:sig:string.index_of end -->
 
-The **scalar value (code point) index** of the first occurrence of `sub` (#385).
+The **scalar-value (code point) index** of the first occurrence of `sub` (#385).
 
-Returns: the index if found; `-1` if not found.
+Return value: the index if found; `-1` if not found.
 
-> The return value is in the same domain as `substring` / `char_code` / `s[i]`, and can be composed
-> directly with them.
+> The return value uses the same coordinate system as `substring` / `char_code` / `s[i]`, so these
+> can be used together directly.
 
 ```yaoxiang
 use std.assert
@@ -272,13 +272,13 @@ substring: (s: &String, start: Int, end: Int) -> String
 
 <!-- stdlib:sig:string.substring end -->
 
-Takes the `[start, end)` range by **character** index.
+Extract the `[start, end)` interval using **character** indices.
 
-- `start` — start character index, default `0`
-- `end` — end character index (exclusive), defaults to the end of the string
+- `start` — the starting character index; defaults to `0`
+- `end` — the ending character index (exclusive); defaults to the end of the string
 
-Returns: the substring. Out-of-range bounds are **clamped** to the valid range without error; when
-`start > end`, the result is clamped to an empty string.
+Return value: the extracted substring. Out-of-range bounds are **clamped** to the valid range
+without an error; when `start > end`, the result is clamped to an empty string.
 
 ```yaoxiang
 use std.assert
@@ -286,7 +286,7 @@ use std.string
 
 main: () -> Void = {
     assert(string.substring("hello", 1, 4) == "ell")
-    assert(string.substring("hello", 1, 99) == "ello")   // Upper bound clamped
+    assert(string.substring("hello", 1, 99) == "ello")   // Clamp the upper bound
 }
 ```
 
@@ -322,8 +322,8 @@ len: (s: &String) -> Int
 
 <!-- stdlib:sig:string.len end -->
 
-Returns the **count of Unicode scalar values (code points)** — same domain as `substring` / `chars`
-/ `char_code` / `index_of` (#385).
+Return the **number of Unicode scalar values (code points)**—the same counting convention as
+`substring` / `chars` / `char_code` / `index_of` (#385).
 
 ```yaoxiang
 use std.assert
@@ -331,7 +331,7 @@ use std.string
 
 main: () -> Void = {
     assert(string.len("hello") == 5)
-    assert(string.len("中") == 1)    // Code point count, not UTF-8 byte count
+    assert(string.len("中") == 1)    // Number of code points, not the number of UTF-8 bytes
 }
 ```
 
@@ -345,7 +345,7 @@ chars: (s: &String) -> Vec(String)
 
 <!-- stdlib:sig:string.chars end -->
 
-Splits into a list of single-character strings (by Unicode scalar values).
+Split into a list of single-character strings (by Unicode scalar value).
 
 ```yaoxiang
 use std.assert
@@ -369,7 +369,7 @@ concat: (s1: &String, s2: &String) -> String
 
 <!-- stdlib:sig:string.concat end -->
 
-Concatenates two strings. You can also use the `+` operator directly.
+Concatenate two strings. You can also use the `+` operator directly.
 
 ```yaoxiang
 use std.assert
@@ -390,9 +390,9 @@ repeat: (s: &String, n: Int) -> String
 
 <!-- stdlib:sig:string.repeat end -->
 
-Repeats `s` `n` times.
+Repeat `s` `n` times.
 
-- `n` — repeat count; returns an empty string when `n <= 0`
+- `n` — the number of repetitions; `n <= 0` returns an empty string
 
 ```yaoxiang
 use std.assert
@@ -414,7 +414,7 @@ reverse: (s: &String) -> String
 
 <!-- stdlib:sig:string.reverse end -->
 
-Reverses by character.
+Reverse the string character by character.
 
 ```yaoxiang
 use std.assert
@@ -435,24 +435,24 @@ format: (format: &String, ...args) -> String
 
 <!-- stdlib:sig:string.format end -->
 
-Formats using `{index}` placeholders, with optional width/alignment specifiers.
+Format a string using `{index}` placeholders, with optional width and alignment specifiers.
 
 Placeholder syntax:
 
-| Form     | Meaning                                                         |
-| -------- | --------------------------------------------------------------- |
-| `{0}`    | the 0th argument (arguments after `format` are numbered from 0) |
-| `{0:03}` | width 3                                                         |
-| `{0:>3}` | width 3, right-aligned (default)                                |
-| `{0:<3}` | width 3, left-aligned                                           |
-| `{0:^3}` | width 3, centered                                               |
+| Form     | Meaning                                                   |
+| -------- | --------------------------------------------------------- |
+| `{0}`    | Argument 0 (arguments after `format` are numbered from 0) |
+| `{0:03}` | Width 3                                                   |
+| `{0:>3}` | Width 3, right-aligned (default)                          |
+| `{0:<3}` | Width 3, left-aligned                                     |
+| `{0:^3}` | Width 3, centered                                         |
 
-Literal curly braces are written by doubling: two left braces produce one literal left brace, same
-for right braces.
+A literal brace is represented by doubling it: two left braces produce one literal left brace, and
+two right braces work the same way.
 
-Return value: the formatted string. Arguments are first converted to strings (same as
-`convert.to_string`); out-of-range indices yield an empty string, and illegal widths are treated as
-`0`.
+Return value: the formatted string. Arguments are first converted to strings (as in
+`convert.to_string`); an out-of-range index yields an empty string, and an invalid width is treated
+as `0`.
 
 ```yaoxiang
 use std.assert
@@ -475,10 +475,10 @@ parse_int: (s: &String) -> Result(Int, Error)
 
 <!-- stdlib:sig:string.parse_int end -->
 
-Parses a decimal integer (automatically strips leading and trailing whitespace).
+Parse a decimal integer (leading and trailing whitespace are removed automatically).
 
-Returns: `Result.ok(Int)` on success; `Result.err(Error)` on failure, whose `code` is `E6010`.
-**Does not throw**.
+Return value: `Result.ok(Int)` on success; `Result.err(Error)` on failure, with `code` set to
+`E6010`. **Does not throw an error**.
 
 ```yaoxiang
 use std.assert
@@ -501,9 +501,10 @@ parse_float: (s: &String) -> Result(Float, Error)
 
 <!-- stdlib:sig:string.parse_float end -->
 
-Parses a floating-point number (automatically strips leading and trailing whitespace).
+Parse a floating-point number (leading and trailing whitespace are removed automatically).
 
-Returns: `Result.ok(Float)` on success; `Result.err(Error)` on failure, whose `code` is `E6011`.
+Return value: `Result.ok(Float)` on success; `Result.err(Error)` on failure, with `code` set to
+`E6011`.
 
 ```yaoxiang
 use std.assert
@@ -526,14 +527,15 @@ char_code: (s: &String, i: Int) -> Int
 
 <!-- stdlib:sig:string.char_code end -->
 
-Returns the Unicode code point of the `i`-th character (scalar value domain, same as
-[`chars`](#chars) / [`substring`](#substring)).
+Get the Unicode code point of the `i`th character (using the scalar-value metric, in the same domain
+as [`chars`](#chars) / [`substring`](#substring)).
 
-- `s` — source string (read-only borrow)
-- `i` — character index (Unicode scalar value domain, same unit as [`index_of`](#index_of))
+- `s` — the source string (read-only borrow)
+- `i` — the character index (Unicode scalar-value metric, the same unit as [`index_of`](#index-of))
 
-Returns: the code point; **returns `-1` if the index is out of range** (same convention as a miss in
-[`index_of`](#index_of) — code points are non-negative, so `-1` is unambiguous). **Does not throw**.
+Return value: the code point; **an out-of-range index returns `-1`** (following the same convention
+as a failed [`index_of`](#index-of) lookup—code points are nonnegative, so `-1` is unambiguous).
+**Does not throw an error**.
 
 ```yaoxiang
 use std.assert
@@ -541,8 +543,8 @@ use std.string
 
 main: () -> Void = {
     assert(string.char_code("A", 0) == 65)
-    assert(string.char_code("中", 0) == 0x4E2D)     // Scalar value index
-    assert(string.char_code("A", 9) == -1)          // Out of range returns -1
+    assert(string.char_code("中", 0) == 0x4E2D)     // Scalar-value index
+    assert(string.char_code("A", 9) == -1)          // Out-of-range access returns -1
 }
 ```
 
@@ -556,16 +558,16 @@ from_char_code: (n: Int) -> Result(String, Error)
 
 <!-- stdlib:sig:string.from_char_code end -->
 
-Converts a code point to a single-character string.
+Convert a code point to a single-character string.
 
-- `n` — Unicode code point
+- `n` — a Unicode code point
 
-Returns: `Result.ok(String)` (a single-character string) on success; `Result.err(Error)` for an
-illegal code point, whose `code` is `E6012`. **Does not throw**. Validity is determined by
-`char::from_u32` (`src/std/string.rs:613-619`), the same set of rules as the lexer-level `\u{…}`
+Return value: `Result.ok(String)` on success (a single string); `Result.err(Error)` for an invalid
+code point, with `code` set to `E6012`. **Does not throw an error**. Validity is determined using
+`char::from_u32` (`src/std/string.rs:613-619`), following the same rules as the lexer-level `\u{…}`
 escape: negative numbers, the surrogate range (U+D800–U+DFFF), and values greater than `U+10FFFF`
-are all illegal. `U+10000..=U+10FFFF` directly produces valid 4-byte UTF-8; UTF-16 surrogate pair
-composition is left to the yx layer.
+are all invalid. `U+10000..=U+10FFFF` directly produces a valid 4-byte UTF-8 sequence, while UTF-16
+surrogate-pair composition is left to the yx layer.
 
 ```yaoxiang
 use std.assert
@@ -576,7 +578,7 @@ main: () -> Void = {
     assert(result.unwrap(string.from_char_code(65)) == "A")
     assert(result.unwrap(string.from_char_code(0x4E2D)) == "中")
 
-    // Illegal code point goes to the Err branch
+    // Invalid code points take the Err branch
     assert(result.is_err(string.from_char_code(-1)))
     assert(result.code(result.unwrap_err(string.from_char_code(-1))) == "E6012")
 
@@ -587,6 +589,6 @@ main: () -> Void = {
 
 ## Related
 
-- [`std.convert`](convert) — number to string conversion
-- [`std.result`](result) — unpack results of `parse_*` / `from_char_code`
+- [`std.convert`](convert) — number-to-string conversion
+- [`std.result`](result) — unwrap the results of `parse_*` / `from_char_code`
 - [`std.json`](json) — the Unicode primitives used for string escaping come from this module

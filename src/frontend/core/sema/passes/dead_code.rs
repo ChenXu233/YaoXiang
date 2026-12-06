@@ -26,32 +26,32 @@ use crate::frontend::core::types::identity::DefPath;
 pub struct DeadCodeAnalyzer {
     /// 入口点集合（可达性根：`main`）
     entry_points: HashSet<String>,
-    /// 所有符号定义——**逐定义一条**（同名重载不互相覆盖：WBS 4.9.6 / #450）
+    /// 所有符号定义——**逐定义一条**（同名重载不互相覆盖： / #450）
     all_defs: Vec<SymbolDef>,
     /// Bin/Internal 的包内引用池（driver 侧按**编译集**装配、名字已按模块
     /// 身份剔除自有名：RFC-029f 改进 1+2）
     exempt_pub: HashSet<String>,
     /// Lib 的跨文件引用池（同上；`FileRole::Script` 不接池——改进 3）
     cross_file_refs: HashSet<String>,
-    /// 本单元的**模块键**（WBS 4.9.10 D-4）：方法定义身份的前缀。
+    /// 本单元的**模块键**：方法定义身份的前缀。
     /// 与 `program.units[i].key` 同一份——driver 在喂标记前设置。
     unit_key: String,
     /// 被重载决议**命中**的方法身份标记 `(方法身份, 声明序)`：
-    /// 由 driver 从 D20 决议产物（`overload_resolutions`，RFC-039 D20 / WBS 4.5.2）
-    /// 经投影索引换回 [DefPath] 后传入——名字→身份的换算在 driver 侧一次完成
-    /// （WBS 4.9.10 D-8），分析器只按**身份**比较，不再按名字字符串比较
+    /// 由 driver 从 PlanId 键控决议产物（`overload_resolutions`，PlanId 键控）
+    /// 经投影索引换回 [DefPath] 后传入——名字→身份的换算在 driver 侧一次完成，
+    /// 分析器只按**身份**比较，不再按名字字符串比较
     resolved_methods: HashSet<(DefPath, usize)>,
-    /// 出现过 D20 决议条目的**名字组**（[DefPath] 的组形态：无模块归属、只剩
-    /// `{owner}.{name}`，即投影与 `SymbolDef::name` 同形；全局；WBS 4.9.7 /
+    /// 出现过 PlanId 键控决议条目的**名字组**（[DefPath] 的组形态：无模块归属、只剩
+    /// `{owner}.{name}`，即投影与 `SymbolDef::name` 同形；全局； /
     /// issue #464）：这些组的方法级消费由决议逐候选给出 ⇒ 池的**名字级**豁免
     /// （`RefPool::field_names` 全局平铺）对它们不成立，判定不因同名兄弟的
     /// 跨文件同名引用而放宽（宁漏报方向仍保留给无决议记录的组）。
     /// 组级**有意**不带模块：同名类型分属两单元时，一处的决议也让另一处停用
     /// 名字级豁免——豁免是名字口径的，停用它也必须按名字口径。
     resolved_groups: HashSet<DefPath>,
-    /// 被**算子派发**命中的方法名组（`Type.method` 基名，全局；WBS 3.20.3 /
+    /// 被**算子派发**命中的方法名组（`Type.method` 基名，全局； /
     /// issue #505）：`u[0]` / `u == t` 在 typecheck 侧的具名决议是
-    /// `OperatorDispatch { type_name, method }`（独立于 D20 重载决议的义务
+    /// `OperatorDispatch { type_name, method }`（独立于 PlanId 键控重载决议的义务
     /// 通道，driver 从 `TypeCheckResult::operator_dispatches` 解析后传入）。
     /// 派发名不分重载候选 ⇒ 组内**全部声明**按活判定；组未命中时其余判定
     /// 原样——接口声明了但算子从未作用于该类型 ⇒ 照报 W1005（守卫不放宽）
@@ -110,7 +110,7 @@ struct IdentSink {
     /// 字段/方法位引用（`obj.render()` 只出现短名 render），**基名不是 Var**
     /// 的那些（`f().render()`）：连命名空间归因都无从谈起，只能按名字维度计入
     field_refs_free: HashSet<String>,
-    /// 命名空间位引用：`l.foo` 记成 基名 l 与 字段名 foo 一对——基名命中
+    /// 命名空间位引用：`l.foo` 记成基名 l 与字段名 foo 一对——基名命中
     /// 命名空间导入时归因到该模块（RFC-029f 改进 4 的命名空间形态）
     namespaced_fields: Vec<(String, String)>,
 }
@@ -253,8 +253,8 @@ impl DeadCodeAnalyzer {
         self.cross_file_refs = refs;
     }
 
-    /// 设置「被重载决议命中的方法定义」标记 `(基名, 声明序)`（WBS 4.9.6 / #450）：
-    /// driver 从 D20 决议产物解析后传入；同名重载因此**逐候选**判定——
+    /// 设置「被重载决议命中的方法定义」标记 `(基名, 声明序)`（#450）：
+    /// driver 从 PlanId 键控决议产物解析后传入；同名重载因此**逐候选**判定——
     /// 未被决议命中的兄弟重载落回「未调用 ⇒ 报 W1005」（验收③）。
     /// 名字未出现在任何标记里时（调用点歧义 / 未经决议路径）回落短名共判（宁漏报）。
     pub fn set_resolved_methods(
@@ -264,7 +264,7 @@ impl DeadCodeAnalyzer {
         self.resolved_methods = marks;
     }
 
-    /// 设置「出现过决议条目的名字组」（全局集合；WBS 4.9.7 / issue #464）
+    /// 设置「出现过决议条目的名字组」（全局集合； / issue #464）
     pub fn set_resolved_groups(
         &mut self,
         groups: HashSet<DefPath>,
@@ -282,7 +282,7 @@ impl DeadCodeAnalyzer {
     }
 
     /// 设置「被算子派发命中的方法名组」（`Type.method` 基名，全局集合；
-    /// WBS 3.20.3 / issue #505）：driver 从 `TypeCheckResult::operator_dispatches`
+    ///  / issue #505）：driver 从 `TypeCheckResult::operator_dispatches`
     /// （RFC-011b span 键控派发点）解析后传入。命中 ⇒ 组内全部声明按活判定；
     /// 未命中 ⇒ 其余判定原样（未被调用的算子方法照报 W1005）。
     pub fn set_operator_dispatched_groups(
@@ -322,7 +322,7 @@ impl DeadCodeAnalyzer {
     /// **声明域**两段名的唯一拆分点：`{Type}.{method}`。
     ///
     /// 入参是 AST 声明处写出的名字（`Point.render`），不是身份串；一旦归属段
-    /// 自己带点就说明身份投影回流进了声明域——debug 构建直接炸出调用点（D64
+    /// 自己带点就说明身份投影回流进了声明域——debug 构建直接炸出调用点（类型身份
     /// §2.5：身份不得从名字串反解）。声明名的类型名是标识符，故正常的两个
     /// 字段各不含点。
     fn declared_method_segments(def_name: &str) -> Option<(&str, &str)> {
@@ -403,7 +403,7 @@ impl DeadCodeAnalyzer {
         }
     }
 
-    /// 记一条定义（WBS 4.9.6 / #450）：
+    /// 记一条定义（#450）：
     ///
     /// - **方法**逐定义**追加**——同名重载是各自独立的定义，不得互相覆盖
     ///   （旧实现按 full name 键控，两个重载只剩一条）；
@@ -795,7 +795,7 @@ impl DeadCodeAnalyzer {
                 // 就地合成 `Return(Some(expr))` 糖（pratt/led.rs「Single
                 // expression body」臂），不经 StmtKind::Expr——漏收会让
                 // 闭包体内的引用整体丢失，仅被闭包引用的定义误报 W1001
-                //（WBS 3.20.1：docs/src/reference/stdlib/test.md 的 t_add）
+                //（docs/src/reference/stdlib/test.md 的 t_add）
                 StmtKind::Return(Some(expr)) => {
                     collect_from_expr(expr, referenced);
                 }
@@ -848,7 +848,7 @@ impl DeadCodeAnalyzer {
             for def in &self.all_defs {
                 // 方法只以**短名**出现在引用里（`obj.render()` 收集到的是 render，
                 // 不是 Point.render），故方法用短名探针——被调用的方法必须可达。
-                // WBS 4.9.6 / #450 逐候选：该名字组**有决议记录**时只认被命中的
+                //  / #450 逐候选：该名字组**有决议记录**时只认被命中的
                 // 那一个声明（未被命中的兄弟重载仍不可达 ⇒ 如实报 W1005）；
                 // 无任何决议记录（调用点歧义 / 未经决议路径）时回落短名共判（宁漏报）
                 let hit = match def.kind {
@@ -856,8 +856,8 @@ impl DeadCodeAnalyzer {
                         let k = ordinal.entry(def.name.clone()).or_insert(0);
                         let this = *k;
                         *k += 1;
-                        // WBS 3.20.3 / issue #505：算子派发命中**整组**——算子
-                        // 调用点不产生 D20 重载决议条目（`operator_dispatches`
+                        //  / issue #505：算子派发命中**整组**——算子
+                        // 调用点不产生 PlanId 键控重载决议条目（`operator_dispatches`
                         // 是独立义务通道），派发名 `Type.method` 不分重载候选，
                         // 故组内全部声明按活判定
                         if self.operator_dispatched.contains(&def.name) {
@@ -897,7 +897,7 @@ impl DeadCodeAnalyzer {
         reachable: &HashSet<String>,
     ) -> Vec<DeadCodeWarning> {
         let mut warnings = Vec::new();
-        // 同名方法组的声明序：有决议记录时按「命中该声明」逐候选判定（WBS 4.9.6 / #450）
+        // 同名方法组的声明序：有决议记录时按「命中该声明」逐候选判定（#450）
         let mut ordinal: HashMap<String, usize> = HashMap::new();
 
         for def in &self.all_defs {
@@ -913,7 +913,7 @@ impl DeadCodeAnalyzer {
                 }
                 _ => 0,
             };
-            // 算子派发命中的组整组按活（WBS 3.20.3 / issue #505）；
+            // 算子派发命中的组整组按活（issue #505）；
             // 未命中时照走原判定（未被调用的算子方法不得被豁免）
             if matches!(def.kind, SymbolKind::Method) && self.operator_dispatched.contains(name) {
                 continue;
@@ -922,7 +922,7 @@ impl DeadCodeAnalyzer {
                 matches!(def.kind, SymbolKind::Method) && self.method_group_has_marks(name);
             if marked_group {
                 // 逐候选：决议命中**本单元这条定义** ⇒ 活；未命中 ⇒ 判死
-                // （WBS 4.9.7 / #464：跨单元同名同序不被兄弟的调用豁免）
+                // （#464：跨单元同名同序不被兄弟的调用豁免）
                 if self
                     .method_identity(name)
                     .is_some_and(|identity| self.resolved_methods.contains(&(identity, this_decl)))
@@ -935,7 +935,7 @@ impl DeadCodeAnalyzer {
             // Bin/Internal: exempt_pub 豁免；Lib: cross_file_refs 豁免
             // （Script 不接池；两池的装配口径见 driver 侧 collect_compilation_refs）。
             // **有决议记录的名字组不走名字级豁免**：field_names 是全局平铺的短名集合，
-            // 会让同单元/跨单元同名兄弟互相通吃（WBS 4.9.7 / issue #464）
+            // 会让同单元/跨单元同名兄弟互相通吃（issue #464）
             let short_name = name.rsplit('.').next().unwrap_or(name);
             if !marked_group && !self.exempt_pub.is_empty() && self.exempt_pub.contains(short_name)
             {

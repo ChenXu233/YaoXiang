@@ -1,7 +1,7 @@
 //! 跳转定义处理器测试
 //!
 //! 语义数据由真实 typecheck 管线产出（见 support 模块），遵守静默通道判定
-//! （RFC-039 D55 / coding-rules 第六部分）：禁止手工构造 definitions/references。
+//! （LSP 语义索引 / coding-rules 第六部分）：禁止手工构造 definitions/references。
 //!
 //! 测试覆盖：
 //! - 引用点跳转到绑定定义
@@ -67,7 +67,7 @@ fn test_definition_on_binding_site_returns_none_precise_only() {
     // Arrange
     let (session, world) = setup();
     // Act：光标在第一行 x 定义名上——引用事件只登记使用点，
-    // 定义点自身没有 reference 记录，precise-only（D55）不造按名兜底
+    // 定义点自身没有 reference 记录，precise-only不造按名兜底
     let params = make_params(SAMPLE_URI, 0, 0);
     let result = handle_definition(&session, &world, params);
     // Assert

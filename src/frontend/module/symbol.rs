@@ -15,7 +15,7 @@ use crate::frontend::core::types::identity::{DefId, DefKind, DefPath};
 ///
 /// 权威存储是 [`DefPath`]（`paths`，下标即 DefId），反查表 `ids` 也以路径为键；
 /// `names` / `by_projection` 是**投影缓存与投影索引**——两表都只由
-/// [`SymbolTable::alloc`] 这一处写入、都由 [`DefPath::project`] 派生，**不是第二权威**。
+/// `SymbolTable::alloc` 这一处写入、都由 [`DefPath::project`] 派生，**不是第二权威**。
 #[derive(Debug, Default, Clone)]
 pub struct SymbolTable {
     /// 权威存储：DefId（下标）→ 路径

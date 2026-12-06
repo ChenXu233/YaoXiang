@@ -9,7 +9,7 @@
 //! 编译路径：单文件 Pipeline 与 orchestrator 四入口（compile_project /
 //! check_project / analyze_source_in_project / compile_embedded_module）。
 //! 此前实现只挂在 pipeline.rs 一个方法里，orchestrator 够不到，义务在
-//! 多文件路径被静默丢弃（02-stage-contract §正确性漏洞证据链，WBS 3.1.2）。
+//! 多文件路径被静默丢弃（01-architecture §义务账本）。
 //! 禁令三要求同一行为只有一处实现，故抽为中立模块供各入口共享。
 //!
 //! # 为什么不放 sema/proof/
@@ -22,6 +22,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ast::Module;
+use crate::frontend::core::sema::const_env::collect_module_constants;
 use crate::frontend::core::sema::proof::dep_graph::constraint_is_terminates;
 use crate::frontend::core::sema::proof::verdict::ProofFunctionCall;
 use crate::frontend::core::sema::TypeCheckResult;
@@ -47,8 +48,6 @@ const NESTED_OBLIGATION_BUDGET: usize = 128;
 struct ProofExecState {
     /// 待执行的证明调用（初始义务 + 展开产出的嵌套义务）
     pending: VecDeque<ProofFunctionCall>,
-    /// 模块级常量名 → 值（嵌套义务闭合的值环境；实参代入之外的唯一值源）
-    constants: HashMap<String, ConstValue>,
     /// 已登记的证明调用去重键（`"{func}:{args:?}"`）——初始义务种入，
     /// 嵌套义务命中即跳过（自引用循环与逐字重复诊断的收口）
     seen: HashSet<String>,
@@ -70,15 +69,30 @@ struct ProofExecState {
 /// 调用方契约：**仅在类型检查无错误时调用**（与 pipeline 的门控一致——
 /// 带病 AST 执行证明函数只会产出噪声诊断）。
 // pub(crate)：driver（L1）的 Stage::ProofExecution 臂是唯一新调用方
-// （WBS 4.1.3，02 §改动清单）；orchestrator 存量调用点随 4.2 迁走后归位再议
+// （02 §改动清单）；orchestrator 存量调用点随 4.2 迁走后归位再议
+/// 证明函数的**定义面**：一个单元的 AST 与该单元的检查结果。
+///
+/// 调用点的证明义务只带裸名（约束里的 ConstExpr::Call），定义可能落在被导入的
+/// 单元（#552：`SumUpTo` 定义在 lib、义务产生在 main）。执行器因此按**定义面
+/// 顺序**解析名字：本单元在前（本地定义优先，与词法作用域一致），其余单元由调用
+/// 方按确定性序追加。
+pub(crate) struct ProofDefinitions<'a> {
+    pub ast: &'a Module,
+    pub type_result: &'a TypeCheckResult,
+}
+
 pub(crate) fn execute_proof_calls(
     proof_calls: &[ProofFunctionCall],
-    ast: &Module,
-    type_result: &TypeCheckResult,
+    definitions: &[ProofDefinitions<'_>],
 ) -> Vec<Diagnostic> {
+    // 每个定义面各折一份模块常量：嵌套义务的值环境取**被调方所在模块**的常量
+    // （与实参代入之外的唯一值源同一条）。
+    let constants: Vec<HashMap<String, ConstValue>> = definitions
+        .iter()
+        .map(|defs| collect_module_constants(defs.ast))
+        .collect();
     let mut state = ProofExecState {
         pending: proof_calls.iter().cloned().collect(),
-        constants: collect_module_constants(ast),
         seen: proof_calls
             .iter()
             .map(|call| proof_call_key(&call.func_name, &call.args))
@@ -87,7 +101,7 @@ pub(crate) fn execute_proof_calls(
         errors: Vec::new(),
     };
     while let Some(call) = state.pending.pop_front() {
-        match execute_single_proof_fn(&call, ast, type_result, &mut state) {
+        match execute_single_proof_fn(&call, definitions, &constants, &mut state) {
             Ok(true) => {
                 // 证明通过，继续
             }
@@ -134,47 +148,6 @@ fn proof_call_key(
     format!("{func}:{args:?}")
 }
 
-/// 折叠模块级**不可变绑定**的字面值（`K: Int = 7` → `K ⇒ Int(7)`）。
-///
-/// 嵌套义务（被调证明函数形参精化）的自由变量是**被调方声明作用域**的名字：
-/// 它的形参名（由实参代入）或模块级常量。后者在此求值——按声明序逐条折叠，
-/// 前面的常量供后面的初始化式引用（`K = 7; L = K + 1` ⇒ `L = 8`）。
-/// `mut` 绑定与非字面可折叠值不收（值不固定，义务不闭合——宁可少报不判，
-/// 与 `check_call_arg_refinements` 的缺值闸门同一保守方向）。
-fn collect_module_constants(ast: &Module) -> HashMap<String, ConstValue> {
-    use crate::ast::{Expr, StmtKind};
-
-    let mut constants = HashMap::new();
-    let mut evaluator = crate::frontend::core::types::eval::const_eval::ConstGenericEval::new();
-    for stmt in &ast.items {
-        let StmtKind::Assign {
-            target,
-            value: Some(value),
-            is_mut,
-            ..
-        } = &stmt.kind
-        else {
-            continue;
-        };
-        if *is_mut {
-            continue;
-        }
-        let Expr::Var(name, _) = target.as_ref() else {
-            continue;
-        };
-        let Some(const_expr) =
-            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(value)
-        else {
-            continue;
-        };
-        if let Ok(value) = evaluator.eval(&const_expr) {
-            evaluator.bind_var(name.clone(), value.clone());
-            constants.insert(name.clone(), value);
-        }
-    }
-    constants
-}
-
 /// RFC-027 §3.3 接线：展开**被调证明函数自身的形参精化**（issue #537）。
 ///
 /// 被调签名取自 typecheck 的 `bindings`（checker 经 `resolve_type_annotation`
@@ -193,6 +166,7 @@ fn expand_callee_param_refinements(
     call: &ProofFunctionCall,
     declared_params: &[crate::ast::Param],
     type_result: &TypeCheckResult,
+    constants: &HashMap<String, ConstValue>,
     state: &mut ProofExecState,
 ) {
     let Some(poly) = type_result.bindings.get(&call.func_name) else {
@@ -230,7 +204,7 @@ fn expand_callee_param_refinements(
         );
         match substituted {
             ConstExpr::Call { func, args } => {
-                let Some(values) = const_expr_args_to_values(&args, &state.constants) else {
+                let Some(values) = const_expr_args_to_values(&args, constants) else {
                     // 嵌套实参含不可折叠形态：义务不闭合，保守不判
                     continue;
                 };
@@ -255,7 +229,7 @@ fn expand_callee_param_refinements(
                     continue;
                 }
                 // 谓词内联形态：闭合 Bool 约束直接判定（值环境 = 形参实参 + 模块常量）
-                let mut bindings = state.constants.clone();
+                let mut bindings = constants.clone();
                 for (name, value) in declared_names.iter().zip(call.args.iter()) {
                     bindings.insert(name.clone(), value.clone());
                 }
@@ -293,6 +267,89 @@ fn const_expr_args_to_values(
     Some(values)
 }
 
+/// 在**一个单元**的 AST 里查找证明函数定义（RFC-027 §4.3：证明函数就是返回该命题
+/// 的 YaoXiang 函数）。两种声明形态同源：Assign（lambda/块值）与 TypeDefinition
+/// 的 `Type::ConstExpr` 体（类型级证明函数语法）。
+///
+/// 返回 (形参, 函数体语句, 类型注解)。**找不到返回 None**——跨单元解析由调用方
+/// 按定义面顺序继续（#552）。
+fn find_proof_fn_in_ast(
+    ast: &Module,
+    func_name: &str,
+) -> Option<(
+    Vec<crate::ast::Param>,
+    Vec<crate::ast::Stmt>,
+    Option<crate::ast::Type>,
+)> {
+    use crate::ast::StmtKind;
+    let from_assign = ast.items.iter().find_map(|stmt| match &stmt.kind {
+        StmtKind::Assign {
+            target,
+            type_annotation,
+            value,
+            ..
+        } => {
+            use crate::ast::Expr;
+            let name = match target.as_ref() {
+                Expr::Var(n, _) => n.clone(),
+                _ => return None,
+            };
+            if name != func_name {
+                return None;
+            }
+            if let Some(v) = value {
+                if let Expr::Lambda { params, body, .. } = v.as_ref() {
+                    Some((params.clone(), body.stmts.clone(), type_annotation.clone()))
+                } else if let Expr::Block(block) = v.as_ref() {
+                    Some((Vec::new(), block.stmts.clone(), type_annotation.clone()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    });
+    from_assign.or_else(|| {
+        // 类型级证明函数语法：TypeDefinition 的 ConstExpr 体
+        ast.items.iter().find_map(|stmt| match &stmt.kind {
+            StmtKind::TypeDefinition {
+                name,
+                type_annotation,
+                definition,
+                ..
+            } => {
+                if name != func_name {
+                    return None;
+                }
+                use crate::ast::{Type, TypeBodyItem};
+                if let Type::Struct { body } = definition {
+                    for item in body {
+                        if let TypeBodyItem::Expr(Type::ConstExpr(expr)) = item {
+                            // 合成语句（非解析产物）：无释放计划身份
+                            let constraint_stmt = crate::ast::Stmt {
+                                kind: StmtKind::Expr(expr.clone()),
+                                span: crate::util::span::Span::dummy(),
+                                plan_id: crate::util::plan_id::PlanId::UNPLANNED,
+                            };
+                            return Some((
+                                type_annotation
+                                    .as_ref()
+                                    .map(crate::ast::Type::fn_params_flat)
+                                    .unwrap_or_default(),
+                                vec![constraint_stmt],
+                                None,
+                            ));
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        })
+    })
+}
 /// 执行单个证明函数（RFC-027 Phase 2.5）
 ///
 /// 先展开被调函数**自身的形参精化**（RFC-027 §3.3 调用点前置条件，issue #537——
@@ -301,90 +358,28 @@ fn const_expr_args_to_values(
 /// 回退到 IR/字节码管线（return 形式）。
 fn execute_single_proof_fn(
     call: &ProofFunctionCall,
-    ast: &Module,
-    type_result: &TypeCheckResult,
+    definitions: &[ProofDefinitions<'_>],
+    constants: &[HashMap<String, ConstValue>],
     state: &mut ProofExecState,
 ) -> Result<bool, String> {
     use crate::ast::StmtKind;
 
-    // 1. 在 AST 中查找函数定义
-    let (params, body_stmts, type_ann) = ast
-        .items
-        .iter()
-        .find_map(|stmt| match &stmt.kind {
-            StmtKind::Assign {
-                target,
-                type_annotation,
-                value,
-                ..
-            } => {
-                use crate::ast::Expr;
-                let name = match target.as_ref() {
-                    Expr::Var(n, _) => n.clone(),
-                    _ => return None,
-                };
-                if name != call.func_name {
-                    return None;
-                }
-                if let Some(v) = value {
-                    if let Expr::Lambda { params, body, .. } = v.as_ref() {
-                        Some((params.clone(), body.stmts.clone(), type_annotation.clone()))
-                    } else if let Expr::Block(block) = v.as_ref() {
-                        Some((Vec::new(), block.stmts.clone(), type_annotation.clone()))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            _ => None,
+    // 1. 按定义面顺序查找函数定义（本单元在前 = 本地定义优先；#552 跨单元）
+    let Some((index, (params, body_stmts, type_ann))) =
+        definitions.iter().enumerate().find_map(|(i, defs)| {
+            find_proof_fn_in_ast(defs.ast, &call.func_name).map(|found| (i, found))
         })
-        .or_else(|| {
-            // 同时搜索 TypeDefinition 项（类型级证明函数语法）
-            ast.items.iter().find_map(|stmt| match &stmt.kind {
-                StmtKind::TypeDefinition {
-                    name,
-                    type_annotation,
-                    definition,
-                    ..
-                } => {
-                    if *name != call.func_name {
-                        return None;
-                    }
-                    use crate::ast::{Type, TypeBodyItem};
-                    if let Type::Struct { body } = definition {
-                        for item in body {
-                            if let TypeBodyItem::Expr(Type::ConstExpr(expr)) = item {
-                                // 合成语句（非解析产物）：无释放计划身份
-                                let constraint_stmt = crate::ast::Stmt {
-                                    kind: StmtKind::Expr(expr.clone()),
-                                    span: crate::util::span::Span::dummy(),
-                                    plan_id: crate::util::plan_id::PlanId::UNPLANNED,
-                                };
-                                return Some((
-                                    type_annotation
-                                        .as_ref()
-                                        .map(crate::ast::Type::fn_params_flat)
-                                        .unwrap_or_default(),
-                                    vec![constraint_stmt],
-                                    None,
-                                ));
-                            }
-                        }
-                    }
-                    None
-                }
-                _ => None,
-            })
-        })
-        .ok_or_else(|| format!("证明函数 '{}' 未在 AST 中找到", call.func_name))?;
-
+    else {
+        return Err(format!("证明函数 '{}' 未在 AST 中找到", call.func_name));
+    };
+    let type_result = definitions[index].type_result;
+    let constants = &constants[index];
+    // （查找面收进 find_proof_fn_in_ast：Assign 臂与 TypeDefinition 臂同源）
     // 1.5 RFC-027 §3.3：被调函数自身的形参精化是本次调用的前置义务——先展开
     // （嵌套义务入队 / 闭合约束判伪），再求值体。没有这一步，`Check(7, 42)` 只看
     // 体 `n > 0` 为真就放行，`Check` 自己的 `p: Eq(n, 0)` 在 n=7 处违反 `Eq(7, 0)`
     // 的事实被静默吞掉（issue #537 的缺口）。
-    expand_callee_param_refinements(call, &params, type_result, state);
+    expand_callee_param_refinements(call, &params, type_result, constants, state);
 
     // 2. 提取约束表达式（Expr 或 Return 中的表达式）
     let constraint_expr = body_stmts.iter().find_map(|s| match &s.kind {
@@ -482,7 +477,12 @@ fn execute_single_proof_fn(
     let mut bytecode_module = crate::middle::bytecode::BytecodeModule::from(bytecode_file);
     bytecode_module.entry_point = None;
 
-    let args: Vec<RuntimeValue> = call.args.iter().map(from_const_value).collect();
+    let args: Vec<RuntimeValue> = call
+        .args
+        .iter()
+        .map(from_const_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("证明函数 '{}' 实参转换失败: {}", call.func_name, e))?;
 
     let mut interpreter = Interpreter::new();
     interpreter

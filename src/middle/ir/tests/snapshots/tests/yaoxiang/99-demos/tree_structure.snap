@@ -50,7 +50,6 @@ module
     Load v3 <- %0
     Call %1 <- string("sum_tree") [v3] (def=d1)
     Drop v3
-    Drop %0
     Load v6 <- %1
     Load v7 <- int(30)
     Eq v5 <- v6, v7

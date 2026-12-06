@@ -526,7 +526,6 @@ module
     Load v132 <- string("len(evens) == 2")
     Call v127 <- string("std.assert.assert") [v128, v132] (def=d4)
     Drop v132
-    Drop %8
     Load v137 <- %8
     Load v138 <- int(0)
     LoadIndex v135 <- v137[v138]
@@ -556,7 +555,7 @@ module
     Call v152 <- string("std.list.iter") [v147] (def=d0)
     Drop v147
     Call v153 <- string("std.list.has_next") [v152] (def=d1)
-    JmpIfNot v153 -> instr(255)
+    JmpIfNot v153 -> instr(254)
     Call v154 <- string("std.list.next") [v152] (def=d2)
     Store %11 <- v154
     AllocArray v155 size=int(2), elem=int(1)
@@ -569,7 +568,7 @@ module
     Call v160 <- string("std.list.iter") [v155] (def=d0)
     Drop v155
     Call v161 <- string("std.list.has_next") [v160] (def=d1)
-    JmpIfNot v161 -> instr(254)
+    JmpIfNot v161 -> instr(253)
     Call v162 <- string("std.list.next") [v160] (def=d2)
     Store %12 <- v162
     Load v166 <- %11
@@ -578,8 +577,8 @@ module
     Load v165 <- %12
     Add v163 <- v164, v165
     Call %10 <- string("std.list.push") [%10, v163] (def=d3)
-    Jmp -> instr(243)
-    Jmp -> instr(230)
+    Jmp -> instr(242)
+    Jmp -> instr(229)
     Load v172 <- %10
     Call v170 <- string("std.list.len") [v172] (def=d5)
     Drop v172
@@ -588,7 +587,6 @@ module
     Load v173 <- string("len(pairs) == 4")
     Call v168 <- string("std.assert.assert") [v169, v173] (def=d4)
     Drop v173
-    Drop %10
     Load v178 <- %10
     Load v179 <- int(0)
     LoadIndex v176 <- v178[v179]
@@ -639,13 +637,13 @@ module
     Call v209 <- string("std.list.iter") [v202] (def=d0)
     Drop v202
     Call v210 <- string("std.list.has_next") [v209] (def=d1)
-    JmpIfNot v210 -> instr(344)
+    JmpIfNot v210 -> instr(342)
     Call v211 <- string("std.list.next") [v209] (def=d2)
     Store %14 <- v211
     Load v213 <- %14
     Load v214 <- int(1)
     Gt v212 <- v213, v214
-    JmpIfNot v212 -> instr(313)
+    JmpIfNot v212 -> instr(311)
     AllocArray v215 size=int(2), elem=int(1)
     Load v216 <- int(10)
     Load v217 <- int(0)
@@ -656,19 +654,19 @@ module
     Call v220 <- string("std.list.iter") [v215] (def=d0)
     Drop v215
     Call v221 <- string("std.list.has_next") [v220] (def=d1)
-    JmpIfNot v221 -> instr(343)
+    JmpIfNot v221 -> instr(341)
     Call v222 <- string("std.list.next") [v220] (def=d2)
     Store %15 <- v222
     Load v224 <- %15
     Load v225 <- int(20)
     Eq v223 <- v224, v225
-    JmpIfNot v223 -> instr(330)
+    JmpIfNot v223 -> instr(328)
     Load v227 <- %14
     Load v228 <- %15
     Mul v226 <- v227, v228
     Call %13 <- string("std.list.push") [%13, v226] (def=d3)
-    Jmp -> instr(330)
-    Jmp -> instr(313)
+    Jmp -> instr(328)
+    Jmp -> instr(311)
     Load v233 <- %13
     Call v231 <- string("std.list.len") [v233] (def=d5)
     Drop v233
@@ -677,7 +675,6 @@ module
     Load v234 <- string("len(filtered) == 2")
     Call v229 <- string("std.assert.assert") [v230, v234] (def=d4)
     Drop v234
-    Drop %13
     Load v239 <- %13
     Load v240 <- int(0)
     LoadIndex v237 <- v239[v240]
@@ -721,20 +718,20 @@ module
     Call v262 <- string("std.list.iter") [v249] (def=d0)
     Drop v249
     Call v263 <- string("std.list.has_next") [v262] (def=d1)
-    JmpIfNot v263 -> instr(410)
+    JmpIfNot v263 -> instr(407)
     Call v264 <- string("std.list.next") [v262] (def=d2)
     Store %17 <- v264
     Drop v264
     Load v265 <- %17
     Call v266 <- string("std.list.iter") [v265] (def=d0)
     Call v267 <- string("std.list.has_next") [v266] (def=d1)
-    JmpIfNot v267 -> instr(409)
+    JmpIfNot v267 -> instr(406)
     Call v268 <- string("std.list.next") [v266] (def=d2)
     Store %18 <- v268
     Load v269 <- %18
     Call %16 <- string("std.list.push") [%16, v269] (def=d3)
-    Jmp -> instr(402)
-    Jmp -> instr(395)
+    Jmp -> instr(399)
+    Jmp -> instr(392)
     Load v274 <- %16
     Call v272 <- string("std.list.len") [v274] (def=d5)
     Drop v274
@@ -743,7 +740,6 @@ module
     Load v275 <- string("len(flat) == 4")
     Call v270 <- string("std.assert.assert") [v271, v275] (def=d4)
     Drop v275
-    Drop %16
     Load v280 <- %16
     Load v281 <- int(0)
     LoadIndex v278 <- v280[v281]

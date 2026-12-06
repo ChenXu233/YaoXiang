@@ -1,6 +1,6 @@
 # 反例/正例夹具（check-obligations.py 自检用）
 
-本目录是 `scripts/ci/check-obligations.py`（WBS 9.2 义务字段静态门禁）
+本目录是 `scripts/ci/check-obligations.py`（义务字段静态门禁）
 自带的**七类夹具**：门禁必须对六个反例判红、对正例判绿
 （`python scripts/ci/check-obligations.py --selftest`）。没有这些夹具，
 「门禁能抓到零消费字段 / 清单不同步」就只是实现者的自述。
@@ -27,7 +27,7 @@
 > 注 1：本目录的 mini 结构体都必须自带一条「非义务字段登记」（`fixture_meta`）——门禁判据 1
 > 现要求 `TypeCheckResult` 字段集 = 义务清单 ∪ 非义务登记，缺一侧即红。
 >
-> 注 2：每个夹具的 mini `02-stage-contract.md` 里「定义行」列必须是该夹具
+> 注 2：每个夹具的 mini `01-architecture.md` 里「定义行」列必须是该夹具
 > `types.rs.txt` 的**字段声明行**——门禁 F4 会逐行对账（写错即红），
 > 与真实仓库同一约定（见 02 表注）。
 

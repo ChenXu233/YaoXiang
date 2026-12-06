@@ -6,18 +6,18 @@
 
 ## 📋 目录
 
-- [分支类型规范](#分支类型规范)
-- [命名规则](#命名规则)
-- [分支生命周期](#分支生命周期)
-- [工作流程](#工作流程)
-- [Worktree 并行工作台](#worktree-并行工作台)
-- [分支保护策略](#分支保护策略)
-- [最佳实践](#最佳实践)
-- [常见问题](#常见问题)
+- [分支类型规范](#branch-type-conventions)
+- [命名规则](#naming-rules)
+- [分支生命周期](#branch-lifecycle)
+- [工作流程](#workflow)
+- [Worktree 并行工作台](#worktree-parallel-workbench)
+- [分支保护策略](#branch-protection-strategy)
+- [最佳实践](#best-practices)
+- [常见问题](#faq)
 
 ---
 
-## 🏷️ 分支类型规范
+## 🏷️ 分支类型规范 {#branch-type-conventions}
 
 ### 核心分支（Core Branches）
 
@@ -46,7 +46,7 @@
 
 ---
 
-## 📝 命名规则
+## 📝 命名规则 {#naming-rules}
 
 ### 基本命名格式
 
@@ -88,7 +88,7 @@ feature/ADD_NEW_FEATURE_WITH_LOTS_OF_DETAILS_THAT_IS_TOO_LONG  # 过长
 
 ---
 
-## 🔄 分支生命周期
+## 🔄 分支生命周期 {#branch-lifecycle}
 
 ### 分支创建
 
@@ -145,7 +145,7 @@ git branch --merged dev | grep feature | xargs -n 1 git branch -d
 
 ---
 
-## 🚀 工作流程
+## 🚀 工作流程 {#workflow}
 
 ### 功能开发流程
 
@@ -214,7 +214,7 @@ graph TD
 
 ---
 
-## 🗂️ Worktree 并行工作台
+## 🗂️ Worktree 并行工作台 {#worktree-parallel-workbench}
 
 > 适用场景：单人需要并行处理多件"必须开分支"的事，同时保持 `dev` 工作目录稳定。约定一个 worktree 作为个人并行工作台——**按需创建、用完即删**，不常驻：空置的工作台只占磁盘（本机曾有一台常驻工作台 `E:/git/YaoXiang-wt`，2026-10-15 因空置且无未合并提交而删除）。
 
@@ -267,7 +267,7 @@ git branch -d scratch
 
 ---
 
-## 🛡️ 分支保护策略
+## 🛡️ 分支保护策略 {#branch-protection-strategy}
 
 ### 主要分支保护
 
@@ -297,7 +297,7 @@ git branch -d scratch
 
 ---
 
-## ✅ 最佳实践
+## ✅ 最佳实践 {#best-practices}
 
 ### 1. 分支管理
 
@@ -336,7 +336,7 @@ git branch -d scratch
 
 ---
 
-## ❓ 常见问题
+## ❓ 常见问题 {#faq}
 
 ### Q1: 如何选择分支类型？
 

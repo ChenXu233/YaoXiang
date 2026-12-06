@@ -1,9 +1,9 @@
-//! 跨单元同名类型的方法：定义名与调用目标同源（RFC-011a §3 / RFC-039 D21 / WBS 7c.3）
+//! 跨单元同名类型的方法：定义名与调用目标同源（RFC-011a §3 / 方法定义序）
 //!
 //! 规范来源：
 //! - RFC-011a §3：同名方法重载按定义序混编（裸名 / `#N`），调用点按决议名派发
-//! - RFC-039 D21：`method_def_ordinals` 归 04（P7 批 c）
-//! - `docs/src/dev/architecture/04-ssa.md` §span 键控的额外机制「机制三」：
+//! - 方法定义序：`method_def_ordinals` 归 04（P7 批 c）
+//! - `docs/src/dev/architecture/03-ir-and-criteria.md` §span 键控的额外机制「机制三」：
 //!   定义名由 typecheck 按声明身份一次性产出、IR 生成只读消费
 //!
 //! 判据：两个编译单元各定义同名类型 `Temp` 与同名方法 `Temp.tag`（各自单定义，

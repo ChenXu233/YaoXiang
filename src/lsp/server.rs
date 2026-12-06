@@ -465,7 +465,7 @@ pub(crate) fn handle_notification(
     Ok(false)
 }
 
-/// 分析指定文档并发布结果（WBS 4.6.1）：**一次编译**同时更新 World 的
+/// 分析指定文档并发布结果：**一次编译**同时更新 World 的
 /// 语义数据库并发送 publishDiagnostics——诊断与语义数据同源（4.6.1 前是
 /// 两趟编译：诊断走统一管线、语义数据走手工 lex→parse→单文件 typecheck，
 /// 项目内跨文件引用因此没有 resolves_to）。

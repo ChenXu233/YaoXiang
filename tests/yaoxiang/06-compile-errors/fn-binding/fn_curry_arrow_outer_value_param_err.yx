@@ -1,5 +1,5 @@
 // 06-compile-errors/fn-binding/fn_curry_arrow_outer_value_param_err.yx
-// D54 修复轮 F1 收口：**多层柯里 + 外层是普通值形参**的箭头体。
+// 声明驱动对照修复轮 F1 收口：**多层柯里 + 外层是普通值形参**的箭头体。
 //   f: (A: Int) -> (B: String) -> Int = (x) => x
 //   箭头体**只绑最内层值组**（B: String）⇒ x 是 String，出口声明是 Int ⇒ E1012。
 //   旧链路里 parser 用「拍平签名前 N 位」填实现头，x 被填成外层 A 的 Int，

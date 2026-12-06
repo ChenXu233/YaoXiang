@@ -5,7 +5,7 @@
 //! 的文档注释）；`CallArgs` 同时是实参收集 / 命名重排 / 形参槽位绑定的唯一载体。
 //!
 //! `emit_variant_dispatch` 是存在类型方法调用的变体分发生成器（RFC-011a §6.4）。
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast::Expr;
 use crate::frontend::core::sema::MonoType;
@@ -33,10 +33,17 @@ fn type_implements_stringable(mono_type: &MonoType) -> bool {
 }
 
 /// 获取类型的字符串表示（用于兜底实现）
-fn get_type_fallback_string(mono_type: &MonoType) -> String {
+/// `print` 兜底路径的类型前缀（#622）。
+///
+/// 判据：**有名字就给名字**，绝不输出 `unknown`——前缀的作用就是告诉读者
+/// 「这是什么东西」，落成 `unknown` 等于没有。内置容器给惯用小写名
+/// （`list`/`dict`/…），用户类型给声明时的名字（`Box2`）。运行时的变体与字段
+/// 没有类型表可查（`TypeId` 只到类型编号），所以这里只负责**类型**名。
+pub(crate) fn get_type_fallback_string(mono_type: &MonoType) -> String {
     match mono_type {
         MonoType::Void => "void".to_string(),
         MonoType::Bool => "bool".to_string(),
+        // 定宽整型/浮点（`Int(64)`）统一成语言名，宽度的差异不进前缀。
         MonoType::Int(_) => "int".to_string(),
         MonoType::Float(_) => "float".to_string(),
         MonoType::Char => "char".to_string(),
@@ -49,13 +56,19 @@ fn get_type_fallback_string(mono_type: &MonoType) -> String {
             "Set" => "set".to_string(),
             "String" => "string".to_string(),
             "Bytes" => "bytes".to_string(),
+            "Array" => "array".to_string(),
+            "Vec" => "vec".to_string(),
             "Range" => "Range".to_string(),
-            _ => "unknown".to_string(),
+            // 用户泛型（`Box2(Int)`）与其余内置泛型：用声明名，不再落成 unknown。
+            other => other.to_string(),
         },
         MonoType::Fn { .. } => "function".to_string(),
+        // `print(&x)`：引用没有运行时表示，前缀应当是被引用的那个类型
+        // （此前落到 `unknown`，见 #622）。
+        MonoType::Ref { inner, .. } => get_type_fallback_string(inner),
         MonoType::TypeRef(name) => name.bare().to_string(),
-        // 其他类型使用默认名称
-        _ => "unknown".to_string(),
+        // 其余类型用其展示名；`MonoType::Display` 对已知变体都有可读输出。
+        other => other.to_string(),
     }
 }
 
@@ -76,7 +89,7 @@ pub(super) struct CallArgs<'a> {
     named: &'a [(String, Expr)],
     /// 调用节点 span：指令 span 与诊断定位同源
     span: Span,
-    /// 调用点身份：重载决议表的消费键（RFC-039 D20）
+    /// 调用点身份：重载决议表的消费键（PlanId 键控）
     plan_id: PlanId,
     /// 位置实参寄存器（与 `args` 同序；`collect_regs` 之前为空）
     regs: Vec<Operand>,
@@ -464,14 +477,14 @@ impl AstToIrGenerator {
 
     /// 生成 Call 表达式 IR：**只做形态分派**，各形态的生成器是六个 `emit_*`。
     ///
-    /// `call_plan_id` = **本调用节点的身份**（`Expr::Call::plan_id`，RFC-039 D20）：
+    /// `call_plan_id` = **本调用节点的身份**（`Expr::Call::plan_id`，PlanId 键控）：
     /// 重载决议表的消费键就是它——与 typecheck 产出侧读同一个节点上的同一个值。
     ///
     /// | 分支判据（自上而下，先命中先返回） | 落点 |
     /// | --- | --- |
     /// | `detect_variant_ctor_call` 命中（RFC-010） | `emit_variant_ctor` |
     /// | 实参位是内置容器构造器（RFC-011 §Vec） | `emit_builtin_container_ctor`（`container.rs`） |
-    /// | 接收者是命名空间，且限定名落跨文件全局槽位（WBS 3.6.4） | `emit_global_slot_indirect_call` |
+    /// | 接收者是命名空间，且限定名落跨文件全局槽位 | `emit_global_slot_indirect_call` |
     /// | 接收者是命名空间 | `emit_namespace_call` |
     /// | RFC-004 类型绑定表命中 | `emit_method_call_reordered` |
     /// | 其余（方法无绑定 / 函数形态） | `emit_plain_call` |
@@ -683,7 +696,7 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    /// 形态④：命名空间限定名落在**跨文件全局槽位**时的间接调用（WBS 3.6.4）。
+    /// 形态④：命名空间限定名落在**跨文件全局槽位**时的间接调用。
     ///
     /// 这类名字是顶层值绑定（函数类型值）、不是函数表条目——按名 `Call` 在运行期
     /// 查扁平函数表落空（`E6006 Native function not found: lib.f`）。改走间接调用：
@@ -738,7 +751,7 @@ impl AstToIrGenerator {
         // RFC-011a §3：方法级重载决议命中时，binding.function
         //（后定义覆盖的单值）替换为决议出的混编名
         let binding = if let Some(resolution) = self.overload_resolutions.get(call.plan_id()) {
-            // RFC-039 D20：按**调用点身份**消费重载决议（命中即记账）。
+            // PlanId 键控：按**调用点身份**消费重载决议（命中即记账）。
             // #452：命名实参调用同样消费——决议已把命名实参计入匹配，
             // 这里的名字必须真的被用到（消费侧不得再带形态门）。
             BindingInfo {
@@ -838,7 +851,7 @@ impl AstToIrGenerator {
         } else {
             binding.function.clone()
         };
-        // 调用名就是决议/注册表给出的名字（WBS 4.9.10 D-8）：
+        // 调用名就是决议/注册表给出的名字：
         // 定义单元限定已在 typecheck 侧落进方法身份，这里不再改写
         let dispatch_name = func_name;
 
@@ -872,14 +885,14 @@ impl AstToIrGenerator {
         if let Expr::FieldAccess { expr, field, .. } = func {
             // 常规方法调用（无绑定）：obj.method(args) → method(obj, args)
             // RFC-011a §3：方法级重载决议命中时直接调用混编名
-            //（typecheck 按 实参兼容 + 期望返回 决议，键 = 调用点 PlanId）
+            //（typecheck 按实参兼容 + 期望返回决议，键 = 调用点 PlanId）
             if let Some(resolution) = self.overload_resolutions.get(call.plan_id()).cloned() {
                 // #452：命名实参调用同样消费决议（消费侧不得再带
                 // named_args.is_empty() 门——那会让决议出的名字被丢弃，
                 // 实参也按位置错配）。实参按**形参声明序**重建：位置实参占
                 // 前导槽位、命名实参按名入槽。
                 //
-                // WBS 4.9.10 D-3：**两件都在载荷里**——被调名（D-8 的 IR 最终
+                // **两件都在载荷里**——被调名（D-8 的 IR 最终
                 // 函数名）与胜出候选的声明期形参名。名字由 typecheck 按方法身份
                 // 直查候选组取得，本生成器因此既不改写被调名、也不查任何名字表
                 //（旧的 `method_param_info` / `lookup_param_info` 方法面分支已删）。
@@ -1109,6 +1122,19 @@ impl AstToIrGenerator {
                                 .iter()
                                 .position(|(_, field)| &field.name == name)
                             {
+                                // 重复槽守卫（遗留）：类型检查已按 E1111 拒绝
+                                // 「同一字段既收位置实参又收命名实参」（共享判据
+                                // `arg_binding::bind_args_to_params` 规则③）。走到这里 =
+                                // 两侧判定不一致——与下方缺省值兜底同族，响亮失败，
+                                // 不得让命名实参静默顶掉位置实参。
+                                if final_args[idx].is_some() {
+                                    return Err(ErrorCodeDefinition::ir_internal_error(&format!(
+                                        "结构体 {} 的字段 {} 同时收到位置实参与命名实参——类型检查与 lowering 判定不一致",
+                                        name, data_fields[idx].1.name
+                                    ))
+                                    .at(call.span())
+                                    .build());
+                                }
                                 final_args[idx] = Some(reg.clone());
                             }
                         }
@@ -1295,7 +1321,7 @@ impl AstToIrGenerator {
                 // format!("std.io.{}", name)），绕过 `resolve_function_name`
                 // 的用户定义优先臂；用户自定义 `print`/`println` 的 Var 实参
                 // 裸名调用会 check 绿（sema 按用户签名检查）而 run 派发
-                // std.io.print——exit 0 静默错配（issue #477 / WBS 3.24.4，
+                // std.io.print——exit 0 静默错配（issue #477，
                 // 按实测锚定：字面量实参的类型在特例入口不可取
                 // （`get_expr_mono_type` 落 `_ => None`），本就落「无法获取
                 // 类型」默认路径、乙案已覆盖；真正红态是 Var 实参形态）。

@@ -81,6 +81,128 @@ use std::collections::HashMap;
 ///
 /// 只支持常量约束表达式：字面量、变量引用、二元运算、一元运算。
 /// 其他表达式（函数调用、if、match 等）返回 None。
+/// 块 → 常量表达式：只认「单语句即返回值」（`{ expr }` 归一后是 `return expr`）。
+///
+/// 多语句块（局部绑定、控制流语句）**不可转换**——返回 `None`，调用方据此不进
+/// 常量函数表，类型位仍按既有路径报错。宁可少求值，不做半个解释器。
+pub fn convert_block_to_const_expr(
+    block: &crate::ast::Block
+) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
+    let [stmt] = block.stmts.as_slice() else {
+        return None;
+    };
+    match &stmt.kind {
+        crate::ast::StmtKind::Return(Some(value)) => convert_body_expr_to_const_expr(value),
+        // `{ n * 2 }` 这类单表达式块在解析后是表达式语句
+        crate::ast::StmtKind::Expr(expr) => convert_body_expr_to_const_expr(expr),
+        // 语句位的 `if`：`{ if n <= 1 { 1 } else { 2 } }`。它与表达式位的
+        // `Expr::If` 是两个 AST 形态（块值由 `return` 给出），转换走同一条链式归约。
+        crate::ast::StmtKind::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => convert_if_chain_to_const_expr(
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+        ),
+        _ => None,
+    }
+}
+
+/// **函数体专用**的表达式转换（#624）：比共享的 [`convert_expr_to_const_expr`] 多认
+/// 函数调用与条件表达式，叶子形态仍委托它——**不**扩大共享转换器的接受面。
+///
+/// 为什么必须分开：共享转换器同时服务精化约束与证明谓词的「可转换性」判据
+/// （`test_return_refinement_not_checked_when_expression_unconvertible` 一类用例把
+/// 「不可转换 ⇒ 不检查精化」钉成契约）。在共享层加调用/条件会把那条判据放宽，
+/// 属于改变既有语义，不是本条的授权范围。
+fn convert_body_expr_to_const_expr(
+    expr: &Expr
+) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
+    use crate::frontend::core::types::const_data::ConstExpr as CE;
+    match expr {
+        Expr::Block(block) => convert_block_to_const_expr(block),
+        Expr::Return(Some(value), _) => convert_body_expr_to_const_expr(value),
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => convert_if_chain_to_const_expr(
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+        ),
+        // 常量函数调用：只认裸名被调方 + 位置实参（命名实参不在常量面内）。
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } if named_args.is_empty() => {
+            let Expr::Var(name, _) = func.as_ref() else {
+                return None;
+            };
+            let args = args
+                .iter()
+                .map(convert_body_expr_to_const_expr)
+                .collect::<Option<Vec<_>>>()?;
+            Some(CE::Call {
+                func: name.clone(),
+                args,
+            })
+        }
+        // 算术/比较/位运算：共享转换器的同名分支只递归它自己，会在实参里的
+        // 调用处断掉——这里显式接管，递归回**函数体转换器**，叶子才走共享实现。
+        Expr::BinOp {
+            op, left, right, ..
+        } => {
+            let const_op = convert_ast_binop(op)?;
+            Some(CE::BinOp {
+                op: const_op,
+                left: Box::new(convert_body_expr_to_const_expr(left)?),
+                right: Box::new(convert_body_expr_to_const_expr(right)?),
+            })
+        }
+        Expr::UnOp { op, expr, .. } => {
+            let const_op = convert_ast_unop(op)?;
+            Some(CE::UnOp {
+                op: const_op,
+                expr: Box::new(convert_body_expr_to_const_expr(expr)?),
+            })
+        }
+        // 其余叶子形态（字面量 / 变量 / 字段路径）走共享转换器。
+        other => convert_expr_to_const_expr(other),
+    }
+}
+
+/// `if` / `else if` 链 → 嵌套 `ConstExpr::If`（求值器只有二元 `If`）。
+fn convert_if_chain_to_const_expr(
+    condition: &Expr,
+    then_branch: &crate::ast::Block,
+    else_if_branches: &[(Box<Expr>, Box<crate::ast::Block>)],
+    else_branch: Option<&crate::ast::Block>,
+) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
+    use crate::frontend::core::types::const_data::ConstExpr as CE;
+    let else_expr = match else_if_branches.split_first() {
+        Some(((cond, body), rest)) => {
+            convert_if_chain_to_const_expr(cond, body, rest, else_branch)?
+        }
+        None => convert_block_to_const_expr(else_branch?)?,
+    };
+    Some(CE::If {
+        condition: Box::new(convert_body_expr_to_const_expr(condition)?),
+        then_branch: Box::new(convert_block_to_const_expr(then_branch)?),
+        else_branch: Box::new(else_expr),
+    })
+}
+
 pub fn convert_expr_to_const_expr(
     expr: &Expr
 ) -> Option<crate::frontend::core::types::const_data::ConstExpr> {
@@ -225,7 +347,7 @@ fn convert_ast_binop(op: &AstBinOp) -> Option<crate::frontend::core::types::cons
     }
 }
 
-/// 编译期项的环境（6.9.2-C1 / RFC-039 D62）：一个**归一化入口**，两种环境。
+/// 编译期项的环境（6.9.2-C1 / 量词读数）：一个**归一化入口**，两种环境。
 ///
 /// - checker 侧：由 `frame_term_env()` 投影**既有判据**（本帧 q=0 binder、单值钉住
 ///   形参、值环境的最内层绑定）+ Γ 的**常量等式事实**（6.9.4，见
@@ -738,7 +860,7 @@ impl ConstGenericEval {
                     }
                 };
 
-                // 基础类型大小表（WBS 6.1.2：只收内置名，且**不是**内置名的清单——
+                // 基础类型大小表（只收内置名，且**不是**内置名的清单——
                 // 清单在 `MonoType::from_builtin_name`；本表不覆盖的名字一律报
                 // Unknown type，不猜大小）。
                 //
@@ -826,6 +948,84 @@ impl ConstFunction {
     }
 }
 
+/// 类型位的**预定义常量函数应用**求值（SPEC `type-system.md` §7.1 的规范示例）。
+///
+/// 规范里写得很直白：
+///
+/// ```text
+/// arr: Measure(Int, factorial(5))   // 编译器在编译期计算 factorial(5) = 120
+/// ```
+///
+/// 但类型位把 `factorial(5)` 先解析成 `Generic { name: factorial, args: [Literal 5] }`
+/// ——与 `Array(Int, N)` **同一个 AST 形态**，转换层没有语义信息区分「类型构造器应用」
+/// 与「常量函数应用」。本函数是这条判据的**唯一**补救点：
+///
+/// - 名字登记为常量函数（`TypeEnvironment::const_functions`，今天 = 内建 `factorial`
+///   / `fibonacci`）且每个实参都已求值成字面量项 ⇒ 编译期求值，落 `Literal`；
+/// - 任一条件不满足 ⇒ **原样返回**。求值不了是「此刻算不出」，由判等层按 RFC-027
+///   §12.2 决定报什么（`Unproven` 不得渲染成「不等」），本函数不猜。
+pub fn evaluate_const_call_in_type_position(
+    ty: &MonoType,
+    functions: &std::collections::HashMap<String, ConstFunction>,
+) -> MonoType {
+    use crate::frontend::core::types::const_data::ConstExpr;
+    match ty {
+        MonoType::Generic { name, args } => {
+            // 实参先归约（内→外），再判本层是否常量函数应用。
+            let args: Vec<MonoType> = args
+                .iter()
+                .map(|arg| evaluate_const_call_in_type_position(arg, functions))
+                .collect();
+            if functions.contains_key(name.bare()) {
+                let terms: Option<Vec<ConstExpr>> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        MonoType::Literal { value, .. } => Some(ConstExpr::Lit(value.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                if let Some(terms) = terms {
+                    let mut evaluator = ConstGenericEval::new();
+                    for (name, function) in functions {
+                        evaluator.register_function(name.clone(), function.clone());
+                    }
+                    let call = ConstExpr::Call {
+                        func: name.bare().to_string(),
+                        args: terms,
+                    };
+                    if let Ok(value) = evaluator.eval(&call) {
+                        if let Some(literal) = MonoType::literal_of_value(&value) {
+                            return literal;
+                        }
+                    }
+                }
+            }
+            MonoType::Generic {
+                name: name.clone(),
+                args,
+            }
+        }
+        MonoType::Fn {
+            params,
+            return_type,
+        } => MonoType::Fn {
+            params: params
+                .iter()
+                .map(|param| evaluate_const_call_in_type_position(param, functions))
+                .collect(),
+            return_type: Box::new(evaluate_const_call_in_type_position(return_type, functions)),
+        },
+        MonoType::Ref { mutable, inner } => MonoType::Ref {
+            mutable: *mutable,
+            inner: Box::new(evaluate_const_call_in_type_position(inner, functions)),
+        },
+        MonoType::Refined { base, constraint } => MonoType::Refined {
+            base: Box::new(evaluate_const_call_in_type_position(base, functions)),
+            constraint: constraint.clone(),
+        },
+        _ => ty.clone(),
+    }
+}
 /// 预定义的Const函数
 pub mod functions {
     use crate::frontend::core::types::const_data::{BinOp, ConstExpr as CE, ConstValue};
@@ -1242,7 +1442,9 @@ impl LiteralTypeValidator {
     ) -> Option<ConstKind> {
         match ty {
             Type::Name { name, .. } => type_name_to_const_kind(name),
-            Type::Literal { name, .. } => ConstValue::from_literal_name(name).map(|v| v.kind()),
+            Type::Literal { name, .. } => {
+                ConstValue::from_literal_name(name).and_then(|v| v.kind())
+            }
             _ => None,
         }
     }

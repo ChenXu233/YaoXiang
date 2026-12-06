@@ -386,15 +386,9 @@ export default defineConfig({
               collapsed: true,
               items: [
                 { text: "架构文档目录", link: "/dev/architecture/" },
-                { text: "01 功能路由与依赖规范", link: "/dev/architecture/01-routing" },
-                { text: "02 编译阶段契约与义务账本", link: "/dev/architecture/02-stage-contract" },
-                { text: "03 类型表示单一化", link: "/dev/architecture/03-type-unification" },
-                { text: "04 中间表示 SSA 化", link: "/dev/architecture/04-ssa" },
-                { text: "05 前端范式：词法与语法", link: "/dev/architecture/05-frontend-paradigm" },
-                { text: "06 死代码与空头设计清理", link: "/dev/architecture/06-cleanup-inventory" },
-                { text: "07 重构等价性判据", link: "/dev/architecture/07-equivalence-oracle" },
-                { text: "08 仓库维护机制与决策规程", link: "/dev/architecture/08-maintenance-mechanism" },
-                { text: "09 多级施工任务表（WBS）", link: "/dev/architecture/09-execution-wbs" },
+                { text: "01 编译器架构与路由", link: "/dev/architecture/01-architecture" },
+                { text: "02 前端与类型", link: "/dev/architecture/02-frontend" },
+                { text: "03 IR 与等价性判据", link: "/dev/architecture/03-ir-and-criteria" },
               ],
             },
             {

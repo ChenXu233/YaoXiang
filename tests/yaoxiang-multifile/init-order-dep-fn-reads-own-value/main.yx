@@ -1,5 +1,5 @@
 // init-order-dep-fn-reads-own-value/main.yx
-// 覆盖: #467（WBS 4.10.4）多文件初始化顺序 —— 依赖单元的函数读**本单元**顶层值
+// 覆盖: #467多文件初始化顺序 —— 依赖单元的函数读**本单元**顶层值
 // 验证: 入口顶层绑定调用 zlib.bump()，bump 读 zlib 自己的 base。修复前 zlib 的
 //       init 段排在入口之后，运行期报 E6007（Add 上 type mismatch，栈顶在
 //       zlib.yx 内）；修复后 bumped = 42，断言通过、退出码 0

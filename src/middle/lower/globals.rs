@@ -2,7 +2,7 @@
 //!
 //! 顶层值绑定槽位预分配、初始化指令与依赖拓扑序、匿名绑定、FFI 库 ID、
 //! 常量初始化体与类型定义绑定判定。方法体逐字搬自原 `middle/ir/ir_gen.rs`
-//! （WBS 7.0.2），语义未改。
+//! ，语义未改。
 
 use super::scope::NestedBodyGuard;
 use super::AstToIrGenerator;
@@ -341,7 +341,7 @@ impl AstToIrGenerator {
         body: &ast::Expr,
         constants: &mut Vec<ConstValue>,
     ) -> Result<Option<FunctionIR>, Diagnostic> {
-        // WBS 7a.2：匿名绑定体是独立指令流——父帧（槽位表 / 循环栈 / 当前 span /
+        // 匿名绑定体是独立指令流——父帧（槽位表 / 循环栈 / 当前 span /
         // 三项计数）整体摘进 guard，Drop 时原样返回。
         let mut frame = NestedBodyGuard::enter(self);
 

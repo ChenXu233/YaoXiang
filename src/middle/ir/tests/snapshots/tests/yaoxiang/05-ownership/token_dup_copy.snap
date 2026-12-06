@@ -95,7 +95,6 @@ module
     Load v8 <- string("原令牌活跃")
     Call v3 <- string("std.assert.assert") [v4, v8] (def=d1)
     Drop v8
-    Drop %0
     Load v13 <- %2
     LoadField v11 <- v13.1
     Load v12 <- int(2)
@@ -112,7 +111,6 @@ module
     Load v20 <- %4
     Call v19 <- string("read_x") [v20] (def=d2)
     Call v18 <- string("std.io.println") [v19] (def=d3)
-    Drop %4
     Load v25 <- %4
     LoadField v23 <- v25.1
     Load v24 <- int(8)
@@ -120,7 +118,6 @@ module
     Load v26 <- string("传参后源令牌仍活跃")
     Call v21 <- string("std.assert.assert") [v22, v26] (def=d1)
     Drop v26
-    Drop %3
     Load v27 <- int(3)
     Load v28 <- int(4)
     Call %5 <- string("Point") [v27, v28] (def=d0)
@@ -129,7 +126,6 @@ module
     Drop v30
     Call %6 <- string("copy_use") [v29] (def=d4)
     Drop v29
-    Drop %5
     Load v33 <- %6
     Load v34 <- int(6)
     Eq v32 <- v33, v34

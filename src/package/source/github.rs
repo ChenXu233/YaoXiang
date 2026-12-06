@@ -617,7 +617,7 @@ pub(crate) fn parse_owner_repo(url: &str) -> Option<(String, String)> {
         .split_once('@')
         .map(|(_, r)| r)
         .unwrap_or(after_scheme);
-    // 取第一个分隔符（https 形态是 /，scp 形态是 :，且 : 可能先于 / 出现）
+    // 取第一个分隔符（https 形态是，scp 形态是 :，且 : 可能先于 / 出现）
     let sep = after_auth
         .find('/')
         .into_iter()

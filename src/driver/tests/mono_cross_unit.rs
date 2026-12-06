@@ -1,11 +1,11 @@
 //! 钉测试：**跨单元互递归**的实例化链在多文件（merged IR）形态下受同一资源保护。
 //!
 //! 规范来源：
-//! - 02-stage-contract §3 注记 #14 第 ④ 点——「资源保护随全程序 BFS 覆盖跨单元
+//! - 01-architecture §阶段模型——「资源保护随全程序 BFS 覆盖跨单元
 //!   互递归」；注记 #14 同时记录：病态泛型递归 `f(x) = f([x])` 在无 mono 的
 //!   多文件路径下让编译器进程爆栈（0xC00000FD），mono 深度闸是唯一编译期防线
 //!   （「类型擦除兜底」经 RFC-033 反射裁决作废——`^^List(Int)` 需要实例化的真实身份）；
-//! - 09-execution-wbs 3.4.8 行判据（C2/C3）：跨文件泛型矩阵与单文件等价；
+//! - C2/C3 判据：跨文件泛型矩阵与单文件等价；
 //!   病态递归多文件 → 编译期 E3005（不再爆栈）。
 //!
 //! 与既有钉测试的分工：driver.rs 的 3.4.8 ② 组只钉**单单元自递归**
@@ -159,7 +159,7 @@ fn test_multi_file_cross_unit_mutual_recursion_reports_e3005() {
 /// **上限取值说明**：本测试取 150（贴近默认 100，逐层计数肉眼可验）。
 /// 上限抬到远超此处量级的形态（5000）另有一条判据
 /// `test_multi_file_cross_unit_pathological_recursion_at_5000_reports_e3005`：
-/// 修复前（WBS 3.10.1 / issue #447）该形态会在闸门之前耗尽主线程栈
+/// 修复前（issue #447）该形态会在闸门之前耗尽主线程栈
 /// （0xC00000FD）——深度闸的强度不能超过「闸门之前那条路径」的栈安全边界。
 #[test]
 fn test_multi_file_cross_unit_mutual_recursion_depth_follows_configured_max_depth() {
@@ -267,7 +267,7 @@ fn test_multi_file_cross_unit_generic_chain_matches_single_file_value() {
     );
 }
 
-/// WBS 3.10.1 判据（生产默认档）：抬高 `mono.max_depth` 到 5000 后，病态泛型递归仍必须
+///  判据（生产默认档）：抬高 `mono.max_depth` 到 5000 后，病态泛型递归仍必须
 /// **编译期**终止于 E3005（含真实上限 5000）——而不是在闸门之前耗尽原生栈崩进程
 /// （修复前实测：编译到约第 2500 层 0xC00000FD）。
 ///

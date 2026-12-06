@@ -105,7 +105,7 @@ impl TypeChecker {
     /// 谓词应用的实参位是编译期表达式（值），不是类型引用——`Terminates(b)` 的
     /// `b`、`IsPositive(n)` 的 `n` 都是值。这些位置不得参与 const 泛型用途分析。
     ///
-    /// 判据（WBS 3.20.9 / #522 起）：**声明级事实**——注入的类型级命名空间
+    /// 判据（#522 起）：**声明级事实**——注入的类型级命名空间
     /// （[`super::super::probe::TypeLevelNamespace`]，内置谓词名 ∪ 全部可见单元的
     /// 谓词声明名）。此前的检查期三臂判定（内置名 / `env.predicate_defs` /
     /// `env.get_var` 的 MetaType 返回）整体退役：Registry 阶段（`collect_signatures`）
@@ -129,7 +129,7 @@ impl TypeChecker {
     /// `classify_compile_time_value_params` 的 `ParamClassifier::is_type_name` 同源。
     ///
     /// 为什么读名字集合而不是类型表：§7.1 问的是**写出来的名字**，纯函数分类器只
-    /// 持有字符串；类型表的键按 WBS 4.9.12 归一为身份后，名字域的事实必须留在名字
+    /// 持有字符串；类型表的键按归一为身份后，名字域的事实必须留在名字
     /// 域（否则别名/定义名写名会在表键改身份时被一并误判）。
     ///
     /// **不是** `TypeEnvironment::resolves_type_name`：后者回答「这名字能不能当
@@ -146,14 +146,21 @@ impl TypeChecker {
 
     /// 解析类型标注：如果是编译期谓词调用，正格化为 Refined（#263：非法用法写诊断汇入 diags，不静默）
     ///
-    /// Generic("Positive", [arg]) -> 尝试 PredicateResolver::try_resolve
+    /// `Generic("Positive", [arg])` -> 尝试 PredicateResolver::try_resolve
     /// 如果不是已知的编译期谓词，检查是否是证明函数
     /// 唯一有上下文的类型转换入口（L3-1b1a）：委托 ImportFace 单点实现。
     pub fn mono_from_annotation(
         &self,
         ty: &crate::ast::Type,
     ) -> MonoType {
-        self.env.import_face.mono_from_annotation(ty)
+        let mono = self.env.import_face.mono_from_annotation(ty);
+        // SPEC type-system §7.1 的规范示例：类型位的常量函数应用在编译期求值
+        // （`Array(Int, factorial(5))` 的长度槽是 120，不是「名为 factorial 的类型
+        // 构造」）。判据与内建清单在 helper 内单点维护。
+        crate::frontend::core::types::eval::const_eval::evaluate_const_call_in_type_position(
+            &mono,
+            &self.env.const_functions,
+        )
     }
 
     pub(super) fn resolve_type_annotation(

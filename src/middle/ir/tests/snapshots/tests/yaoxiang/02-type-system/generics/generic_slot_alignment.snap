@@ -33,7 +33,6 @@ module
     Load v6 <- %2
     Load v7 <- int(1)
     StoreField v6.1 <- v7 (type=None, name=Some("n"))
-    Drop %2
     Load v8 <- %2
     Ret v8
     Ret v8
@@ -103,7 +102,6 @@ module
     Load v8 <- string("generic return keeps concrete type")
     Call v2 <- string("std.assert.assert") [v3, v8] (def=d3)
     Drop v8
-    Drop %0
     AllocArray %1 size=int(3), elem=int(1)
     Load v9 <- int(1)
     Load v10 <- int(0)
@@ -121,7 +119,6 @@ module
     Call %2 <- string("apply_to") [v15, v17] (def=d5)
     Drop v15
     Drop v17
-    Drop %1
     Load v22 <- %2
     StringLength v20 <- v22
     Drop v22

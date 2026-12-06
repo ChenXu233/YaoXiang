@@ -4,7 +4,7 @@
 //!
 //! 实现各种表达式的类型推断。使用统一的 ScopeManager 管理变量作用域。
 //!
-//! 子模块（WBS 7.0.4 迁入；原 `inference/expressions.rs` 已删除）：
+//! 子模块（迁入；原 `inference/expressions.rs` 已删除）：
 //! - `expr.rs`：除调用裁决族以外的全部方法（注入接口、作用域/变量状态面、表达式/语句推断）；
 //! - `call/`：调用裁决族（`infer_call_expr` 入口，按方法簇分 `args` 实参绑定、
 //!   `instantiation` 调用点泛型实例化、`method` 方法调用键三个子模块）。
@@ -109,7 +109,7 @@ pub(super) fn never_short_circuit(
     }
 }
 
-/// 算子派发点的 **IR 最终函数名**（WBS 4.9.10 D-8）：两个遍历器共用的唯一实现。
+/// 算子派发点的 **IR 最终函数名**：两个遍历器共用的唯一实现。
 ///
 /// 判据按序，命中即返回——不做优先级推理：
 /// 1. 接收者是**绑定变量**且登记了类型身份（D-6）⇒ 身份定方法键 ⇒ 名字；
@@ -170,7 +170,7 @@ static EMPTY_SUM_TYPES: std::sync::LazyLock<
 static EMPTY_FN_TYPE_PARAMS: std::sync::LazyLock<HashMap<String, Vec<String>>> =
     std::sync::LazyLock::new(HashMap::new);
 
-/// **编译期证据判定的三态结果**（RFC-039 D62 / issue #533，6.9.2-B）。
+/// **编译期证据判定的三态结果**（量词读数 / issue #533，6.9.2-B）。
 ///
 /// 此前用 `Option` 把「非 q=0 调用」与「目标调用缺证据」混成同一个 `None`：
 /// 两者都静默按运行期传参，没有任何诊断——错的是第二条（`f(y)` 该被拒绝），
@@ -227,7 +227,7 @@ pub struct ExpressionInferrer<'a> {
     result_err: Option<MonoType>,
     /// 当前函数的预期返回类型（用于 return 语句的类型检查）
     expected_return_type: Option<MonoType>,
-    /// 当前函数**声明注解**的位置（#353 口径 / WBS 6.8.2a D54 ②）：return 值
+    /// 当前函数**声明注解**的位置（#353 口径）：return 值
     /// 与声明返回位不符时指向注解，而不是体内那个（可能完全正确的）值——与语句
     /// 形态的 check_return_value_type 同一落点（两种 return AST 形状同一诊断、
     /// 同一位置）。None = 当前期望返回位不是本地声明给的（匿名 lambda / spawn 体），
@@ -267,7 +267,7 @@ pub struct ExpressionInferrer<'a> {
     method_overloads: Option<&'a HashMap<DefPath, MethodOverloadCandidates>>,
     /// 期望类型（带注解绑定传入，方法重载按期望返回决议）
     current_expected: Option<MonoType>,
-    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；RFC-039 D20）
+    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；PlanId 键控）
     pub overload_resolutions: Vec<(
         crate::util::plan_id::PlanId,
         crate::frontend::core::sema::types::MethodResolution,
@@ -320,11 +320,11 @@ pub struct ExpressionInferrer<'a> {
     /// #389：match scrutinee 推断类型（match 节点 span 键控）——IR 生成期
     /// generate_match_expr_ir 按 span 回查，替代对复合 scrutinee 的 AST 猜测
     pub match_scrutinee_types: HashMap<crate::util::span::Span, MonoType>,
-    /// 调用点结果类型（**调用点 `PlanId` 键控**，RFC-039 D20）：本推断器在
+    /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控）：本推断器在
     /// `infer_call_expr` 返回处落表，随委托回流 `StatementChecker`，最终由
     /// `TypeCheckResult` 交给 IR 生成（`lower/query.rs::expr_value_type` 按同一身份回查）。
     pub expr_result_types: HashMap<crate::util::plan_id::PlanId, MonoType>,
-    /// WBS 3.4.1：编译期不可求值的 const 泛型约束（span + 约束描述）——
+    /// 编译期不可求值的 const 泛型约束（span + 约束描述）——
     /// 事实收集，经 StatementChecker 回收、checker 发射 W1063（先例同构：
     /// instantiation_requests 等字段的同一条汇聚链）。
     pub unevaluable_const_constraints: Vec<(crate::util::span::Span, String)>,

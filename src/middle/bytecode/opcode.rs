@@ -17,7 +17,7 @@ pub const RETURN_VALUE: u8 = 0x02;
 pub const JMP: u8 = 0x03;
 pub const JMP_IF: u8 = 0x04;
 pub const JMP_IF_NOT: u8 = 0x05;
-// 0x06 与 0x09 已回收（RFC-039 D17 随 .42 升版 v5 一并处理；D32/D34 指定对象）：
+// 0x06 与 0x09 已回收（.42 升版随 .42 升版 v5 一并处理；opcode 死路径/TailCall 删指定对象）：
 //   0x06 = `SWITCH`    —— 无生产者（translator 不产出、无 IR 构造点、无解码分支）
 //   0x09 = `TAIL_CALL` —— IR `Instruction::TailCall` 全仓无构造点，编码分支同步删
 // 「回收」的含义：这两个值不再属于词表，后续新指令可优先复用；旧 .42 里的这两个
@@ -53,7 +53,7 @@ pub const I64_SHL: u8 = 0x28;
 pub const I64_SAR: u8 = 0x29;
 pub const I64_SHR: u8 = 0x2A;
 pub const I64_NEG: u8 = 0x2B;
-/// 一元逻辑非（`!`，RFC-039 D33 / issue #562）：与 `I64_NEG`（取负 `-`）分码，
+/// 一元逻辑非（`!`，Not 编码 / issue #562）：与 `I64_NEG`（取负 `-`）分码，
 /// 编码/解码往返不再把 Not 改写为 Neg
 pub const I64_NOT: u8 = 0x2C;
 
@@ -108,17 +108,14 @@ pub const STRING_GET_CHAR: u8 = 0x93;
 pub const STRING_FROM_INT: u8 = 0x94;
 pub const STRING_FROM_FLOAT: u8 = 0x95;
 
-// Exception Handling (0xA0-0xAF)
-// 0xA0 与 0xA1 已回收（P10 S6；RFC-039 D52 复核）：`TRY_BEGIN` / `TRY_END` 两个
-// 字节码指令**从无生产者**——codegen 不产出、IR 侧没有 try 语义（语言层无
-// throw/try/catch，RFC-036 否决进程内 catch 边界）。因此：
-//   ① 无生产者 ⇒ 任何旧 `.42` 产物都不可能含这两个字节（不是丢失数据，是死路径）；
+// Exception Handling (0xA0-0xAF)：整族已回收
+// `TRY_BEGIN` / `TRY_END`（0xA0/0xA1）与 `THROW`（0xA2）均**从无生产者**——
+// codegen 不产出、IR 侧没有 try/throw 语义（语言层无 throw/try/catch，RFC-036
+// 否决进程内 catch 边界；assert 走 native E6005，RFC-030 附录 B）。因此：
+//   ① 无生产者 ⇒ 任何旧 `.42` 产物都不可能含这些字节（不是丢失数据，是死路径）；
 //   ② 读取侧对未知 opcode 已是 panic（#271 的响亮失败，见 `mod.rs` 的 From 解码臂），
-//      旧产物即便人工拼出这两个字节也会立即报错而不是被静默当成别的指令；
-//   ⇒ 回收不需要升版：`file::VERSION` 仍为 5。
-// 前向保留只有 `THROW`（RFC-030 记为「字节码层已有、语言层未暴露」的
-// assert-as-raise 预留），单列待裁决，不在本次回收范围。
-pub const THROW: u8 = 0xA2;
+//      旧产物即便人工拼出这些字节也会立即报错而不是被静默当成别的指令；
+//   ⇒ 回收不需要升版：`file::VERSION` 仍为 5。0xA0-0xAF 留空，不再前向保留。
 
 // Debug Operations (0xB0-0xBF)
 pub const BOUNDS_CHECK: u8 = 0xB0;
@@ -529,12 +526,6 @@ pub static OPCODE_INFO: &[OpcodeInfo] = &[
         code: STRING_FROM_FLOAT,
         name: "StringFromFloat",
         size: 5,
-    },
-    // ── 异常 0xA0-0xAF（0xA0/0xA1 已回收，见上） ──
-    OpcodeInfo {
-        code: THROW,
-        name: "Throw",
-        size: 3,
     },
     // ── 调试 / 类型 / 反射 0xB0-0xDF ──
     OpcodeInfo {

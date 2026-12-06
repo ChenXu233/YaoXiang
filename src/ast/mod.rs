@@ -36,7 +36,7 @@ pub enum Expr {
         /// RFC-010: 命名参数 `Point(x=1, y=2)`
         named_args: Vec<(String, Expr)>,
         span: Span,
-        /// 调用点身份（RFC-039 D20 / WBS 4.5.2）：解析期由 `ParserState`
+        /// 调用点身份（PlanId 键控）：解析期由 `ParserState`
         /// 分配、随本调用节点走的 `PlanId`——重载决议（`overload_resolutions`）
         /// 的产出与消费读同一个节点上的同一个值，不再靠「Call 的 span 两处
         /// 各自算一遍」的位置巧合。
@@ -152,7 +152,7 @@ pub enum Expr {
         params: Vec<Param>,
         body: Box<Block>,
         span: Span,
-        /// 闭包节点身份（RFC-039 D20）：解析期由 `ParserState::alloc_plan_id`
+        /// 闭包节点身份（PlanId 键控）：解析期由 `ParserState::alloc_plan_id`
         /// 分配、随节点走。typecheck 按它把 lambda 的 `Fn` 类型登记进调用点
         /// 结果类型表，IR 生成按**同一个值**回查（闭包签名 / `MakeClosure`
         /// 的 dst 类型）。解析器之外的合成 lambda（sema 精化、IR 合成、格式化
@@ -238,7 +238,7 @@ pub enum UnOp {
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
-    /// 释放计划身份（RFC-039 D20 / WBS 4.5.1）：解析期由 `ParserState`
+    /// 释放计划身份（PlanId 键控）：解析期由 `ParserState`
     /// **单调分配**、编译单元内唯一，随语句节点走。
     ///
     /// 它把 `ReleasePlan` 的键从「span 位置巧合」换成「AST 节点结构身份」：
@@ -252,7 +252,7 @@ pub struct Stmt {
 #[derive(Debug, Clone)]
 pub enum StmtKind {
     Expr(Box<Expr>),
-    /// 赋值语句：target = 值 或 target: 类型 = 值
+    /// 赋值语句：target = 值或 target: 类型 = 值
     /// target 是表达式（Var("x")、FieldAccess(Var("File"), "open")、...）
     /// parser 不区分 target 能否当左值——由 L3 的类型检查判断
     /// type_annotation 是可选的类型标注
@@ -816,7 +816,7 @@ pub struct Block {
 /// 表示——不得新增 Parameter/Arg 第二结构，也不得用
 /// `param_names: Vec<Option<String>>` 一类平行数组过渡。
 ///
-/// # 名字槽的两种形态（RFC-039 D53 归一后的事实描述）
+/// # 名字槽的两种形态（裸类型项归一后的事实描述）
 ///
 /// 1. **有名形参**：签名/lambda 头里写出了名字（`a: Int`）——`name` 是真实
 ///    形参标识符，进契约（可被命名实参引用）；
@@ -825,9 +825,9 @@ pub struct Block {
 ///    合成（[`Param::anonymous`] / [`Param::from_type`]）——两者表示相同，
 ///    都是「类型约束按位置生效，名字属于实现」。
 ///
-/// D53 之前还有第三种形态：**参数位裸标识符**（`(Int64)`）被读成
+/// 裸类型项之前还有第三种形态：**参数位裸标识符**（`(Int64)`）被读成
 /// `name = "Int64", ty = None`——标注零约束、不占运行期形参位。该形态已随
-/// WBS 8.9.1 消灭：裸标识符按**类型**解析（解析不到类型即构造期拒绝），
+///  消灭：裸标识符按**类型**解析（解析不到类型即构造期拒绝），
 /// 故 `ty = None` 现在只可能来自**无标注的值形参**（lambda 头 / HM 推断位）。
 ///
 /// 空串名字不参与任何按名查找（泛型分类入口显式跳过无名形参，见
@@ -837,7 +837,7 @@ pub struct Param {
     pub name: String,
     pub ty: Option<Type>,
     pub is_mut: bool,
-    /// 量词事实（RFC-039 D62 / issue #533「q=0 槽位」）。
+    /// 量词事实（量词读数 / issue #533「q=0 槽位」）。
     ///
     /// `None` = **尚未解析**——它不表示任何一种 q，严禁按「默认 q=1」读。
     /// 事实由唯一解析源 [`resolve_param_quantities`] 写入；只有
@@ -848,7 +848,7 @@ pub struct Param {
     pub span: Span,
 }
 
-/// 值形参的**量词**（RFC-039 D62 / issue #533）。
+/// 值形参的**量词**（量词读数 / issue #533）。
 ///
 /// 量词是**绑定事实**，不是标注形态：同一个 `(N: Int)` 在
 /// `f: (N: Int) -> Array(Int, N)` 里是 [`Quantity::Zero`]（编译期值参数），
@@ -896,7 +896,7 @@ impl Param {
 
     /// `name` 槽是否**非空**——只回答这一个事实。
     ///
-    /// D53 归一后它等价于「这是**带名**形参」：裸类型项产出空名字槽
+    /// 裸类型项归一后它等价于「这是**带名**形参」：裸类型项产出空名字槽
     /// （[`Param::anonymous`] 的形态），不再有「非空名字 + `ty = None`」的
     /// 参数位裸标识符形态。
     pub fn is_named(&self) -> bool {
@@ -905,7 +905,7 @@ impl Param {
 
     /// 是否占**运行期形参位**（IR 参数槽）：判据 = **带类型标注**。
     ///
-    /// D53（WBS 8.9.1）裁定的落地形态：裸类型项现在**带**类型标注，因此占位；
+    /// 裸类型项裁定的落地形态：裸类型项现在**带**类型标注，因此占位；
     /// `ty = None` 只剩无标注值形参（lambda 头 / HM 推断位），仍不占位。
     /// 与 `middle/ir/tests/fn_param_slots.rs` 的口径说明同源，改判据须同批改它。
     pub fn occupies_runtime_param_slot(&self) -> bool {
@@ -920,11 +920,11 @@ impl Param {
 /// **为什么必须手写而不是再生基线**：规范化 IR 快照的 `type_decl` 行打印
 /// AST 类型的 `Debug` 文本（`middle/ir/normalize.rs`），并已入库 216 条。
 /// 纯表示重塑（6.8.1）不改变 IR 语义，若靠 `UPDATE_SNAPSHOTS=1` 再生基线，
-/// 就会把「形参携带名字」这件事伪装成一次 IR 行为面变化，违反 07 §128
+/// 就会把「形参携带名字」这件事伪装成一次 IR 行为面变化，违反 03-ir-and-criteria §快照
 /// 「漂移必须能说清来源」——复审时也无法区分「表示搬运」与「真实 IR 变化」。
 /// 故把文本一致性收在**打印边界**（此处），而不是改写基线。无名形参的裸 `Type`
 /// 文本正是旧 `Vec<Type>` 的文本，故快照零漂移。（6.5 时代另有
-/// `Type::without_fn_param_names` 在入 IR 前剥类型位形参名；WBS 6.6.12 把 IR 的
+/// `Type::without_fn_param_names` 在入 IR 前剥类型位形参名； 把 IR 的
 /// 类型声明载体换成 IR 原生收窄形状后，AST 不再入 IR，该函数成为死代码并已删除。）
 impl std::fmt::Debug for Param {
     fn fmt(
@@ -957,7 +957,7 @@ impl Type {
     /// 过滤：仅「名字层编译期位」（`T: Type`、类型级函数）
     /// 与「全裸名字并集且名字出现在类型位置」的多约束写法（`T: Add + Multiply`）。
     ///
-    /// 与实现头视图的关系（RFC-039 D62 的两视图）：本函数 = **调用点实参视图**
+    /// 与实现头视图的关系（量词读数的两视图）：本函数 = **调用点实参视图**
     /// 的类型面（非类型形参；`Zero` 仍占实参位，故这里**不**过滤 `quantity`）。
     /// 要「再排除 Zero」用 [`Type::runtime_value_params_cls`]（实现头绑定序列）
     /// 或 [`Type::impl_head_runtime_params`]（实现头所绑那一层）。三个视图共用
@@ -1003,7 +1003,7 @@ impl Type {
     /// 括号处终止（`Paren` 声明「返回的是一个函数值」），体是**外层**函数本体
     ///（它产出被返回的函数值），故取**首组**；其余（裸 Fn 链柯里 / 普通函数）
     /// 体是最内层值函数。与 typecheck 的值级分层（`check_fn_stmt`：闭包包装或
-    /// 括号返回 ⇒ 外层，否则剥层到最内层）是同一条分层规则（WBS 6.8.3 ③ 的口径），
+    /// 括号返回 ⇒ 外层，否则剥层到最内层）是同一条分层规则（的口径），
     /// 故 parser 合成出的形参与 typecheck 的逐位对齐按构造同源。
     pub fn impl_head_layer(&self) -> Vec<Param> {
         match self.impl_head_fn() {
@@ -1048,7 +1048,7 @@ impl Type {
     }
 
     /// 实现头所绑那一层的**运行期值位**——这一份切法的**单一实现**
-    ///（WBS 6.8.2 / D54 F1 收尾，6.8.3 F1d）。
+    ///（收尾，6.8.3 F1d）。
     ///
     /// 消费点（各自不得再写过滤循环）：
     /// - parser：块体 / 表达式体**合成**实现头的形参表（没有作者写的头时才合成）；
@@ -1149,7 +1149,7 @@ impl Type {
     }
 
     /// 声明形参的**量词事实表**（拍平口径：保序、保长，含类型形参与 `Zero`）——
-    /// 两个视图与泛型名扫描的**共同上游**（RFC-039 D62 / issue #533）。
+    /// 两个视图与泛型名扫描的**共同上游**（量词读数 / issue #533）。
     ///
     /// 只有这里调用唯一解析源 [`resolve_param_quantities`]；视图不做第二次判定。
     /// 返回长度与 [`Type::fn_params_flat`] 相同，故按位对齐的消费方（柯里分层）
@@ -1488,7 +1488,7 @@ pub fn classify_compile_time_value_params(
     confirmed
 }
 
-/// **量词事实的唯一解析源**（RFC-039 D62 / issue #533 阶段 0）。
+/// **量词事实的唯一解析源**（量词读数 / issue #533 阶段 0）。
 ///
 /// 判定不在这里重新发生：本函数调用唯一分类器
 /// [`classify_compile_time_value_params`]（SPEC type-system §7.1 / RFC-011 §4.1），
@@ -1538,7 +1538,7 @@ pub fn extract_generic_param_names(
     type_positions: &[&Type],
     probe: &dyn TypeEnvProbe,
 ) -> Vec<GenericParamName> {
-    // 量词事实由**唯一解析源**给出（D62 / #533）：本函数只做投影，不再自带
+    // 量词事实由**唯一解析源**给出（量词读数 / #533）：本函数只做投影，不再自带
     // 「名字是否被当类型用」的第二次判定。
     //
     // 命名空间问答：本函数按历史契约**不做**命名空间解析（调用方多为 parser，
@@ -1580,7 +1580,7 @@ pub fn extract_generic_param_names(
                 // 不判会把 `plain: (a: Int) -> Int` 误标为泛型函数，
                 // 单态化据此将其删除且永不重建（实测 E6006，#351）。
                 //
-                // 「哪些类型名可作 const 参数」由**注入探针**回答（WBS 6.6.9 把该表
+                // 「哪些类型名可作 const 参数」由**注入探针**回答（把该表
                 // 移到 L3 的 `sema::probe::CONST_PARAM_TYPES`）：parser 不再
                 // 持有自己的表、也不再用内置名表二次复核——探针说不就是不。
                 Type::Name { name, .. } if probe.is_const_param_type(name) => {
@@ -1699,7 +1699,7 @@ pub fn classify_generic_params(
 }
 
 impl Expr {
-    /// 调用表达式的**唯一构造器**（RFC-039 D20 / WBS 4.5.2）。
+    /// 调用表达式的**唯一构造器**（PlanId 键控）。
     ///
     /// 全仓调用点一律经此构造：`func` 收 `Expr` 或 `Box<Expr>` 皆可（`Box` 有
     /// 恒等 `Into`）。`plan_id` 由解析器分配（`ParserState::alloc_plan_id`）；

@@ -36,7 +36,6 @@ module
     Load v3 <- %1
     Call %2 <- string("BufferView") [v2, v3] (def=d1)
     Drop v2
-    Drop %0
     Load v9 <- %2
     LoadField v8 <- v9.1
     Drop v9

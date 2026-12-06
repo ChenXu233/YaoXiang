@@ -65,6 +65,21 @@ jobs:
         run: npx vpi gen
         working-directory: docs
 
+      # issue #618：翻译结构对账——标题数量/层级与围栏标记必须与源文一致。
+      # 报告不阻塞（bot 只能靠改 zh 触发重译，阻塞会让整批翻译都进不了库），
+      # 但日志里必须可见：结构漂移的文件，下一行的锚点修复会整份跳过。
+      - name: Check translation structure
+        continue-on-error: true
+        run: node scripts/check-translation-structure.mjs --check
+        working-directory: docs
+
+      # issue #576：翻译要求「relative links 逐字节不变」，行内锚点 `](...)#标题`
+      # 也在此列——en 镜像会带着 zh 的中文锚点，而标题已译成英文，锚点系统性
+      # 失效。修复必须在翻译之后跑（手工改 en 会被下一轮 gen 覆盖）。
+      - name: Fix inline anchors in translated pages
+        run: node scripts/fix-translated-anchors.mjs
+        working-directory: docs
+
       - name: Clean up orphaned translations
         run: node scripts/cleanup-translations.mjs
         working-directory: docs

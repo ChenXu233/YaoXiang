@@ -49,7 +49,6 @@ module
     Load v5 <- int(4)
     Call v2 <- string("Point.shift") [v3, v4, v5] (def=d1)
     Drop v3
-    Drop %0
     Load v7 <- bool(true)
     Load v8 <- string("shift completed — &mut T mutation works")
     Call v6 <- string("std.assert.assert") [v7, v8] (def=d2)

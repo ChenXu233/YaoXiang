@@ -1,0 +1,28 @@
+// 02-type-system/generics/user_const_fn_type_position.yx
+// 覆盖: RFC-011 §编译期确定性保证——「类型位置上的函数调用在编译期求值」（#624）
+// 验证: 用户自己声明的常量函数在类型位求值：double(3)=6 / fact2(3)=6 / add(2,3)=5
+// 状态: ✅ 可运行
+
+use std.assert
+
+double: (n: Int) -> Int = { n * 2 }
+add: (a: Int, b: Int) -> Int = { a + b }
+fact2: (n: Int) -> Int = {
+    if n <= 1 {
+        1
+    } else {
+        n * fact2(n - 1)
+    }
+}
+
+a: Array(Int, double(3)) = [1, 2, 3, 4, 5, 6]
+b: Array(Int, fact2(3)) = [1, 2, 3, 4, 5, 6]
+c: Array(Int, add(2, 3)) = [1, 2, 3, 4, 5]
+
+main: () -> Void = {
+    assert.assert(a[5] == 6, "类型位 double(3) 应求值为 6")
+    assert.assert(b[5] == 6, "类型位 fact2(3) 应求值为 6")
+    assert.assert(c[4] == 5, "类型位 add(2, 3) 应求值为 5")
+}
+
+main()

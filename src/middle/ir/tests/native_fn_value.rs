@@ -1,9 +1,9 @@
-//! WBS 4.10 / #492：原生函数作一等值（常量形态承载名字）
+//!  / #492：原生函数作一等值（常量形态承载名字）
 //!
 //! 规范来源:
 //! - docs/src/rfc/accepted/036-module-system.md §4（std native 导出的注册面：
 //!   `std.io.println` 一类函数由 FFI 注册表按限定名分发，IR 函数表里没有它们）
-//! - docs/src/dev/architecture/07-equivalence-oracle.md（**静默不动作**属 C 类：
+//! - docs/src/dev/architecture/03-ir-and-criteria.md（**静默不动作**属 C 类：
 //!   旧行为非成功，可随重构顺路修，条件是先红后绿 + 不改变原先成功程序的表现）
 //!
 //! 判据形态：`use <mod>.{native_fn}` + `f = <别名>` 的**值位置**必须物化为

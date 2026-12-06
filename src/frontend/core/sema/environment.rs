@@ -46,7 +46,7 @@ pub struct ExportParamInfo {
     pub required_min: usize,
 }
 
-/// 泛型类型实例化结果（WBS 3.4.1）。
+/// 泛型类型实例化结果。
 ///
 /// `unevaluable_constraints` 携带编译期不可求值的 const 约束描述——
 /// environment 层产事实、调用方发诊断（W1063）；空 vec = 全部约束可判定。
@@ -125,9 +125,9 @@ pub enum BaseKind {
     Unknown,
 }
 
-/// 定义侧方法重载候选的**一个键位**（RFC-029f 改进 4 / WBS 4.9.7 / issue #464）。
+/// 定义侧方法重载候选的**一个键位**（RFC-029f 改进 4 / / issue #464）。
 ///
-/// 键是方法身份 [`DefPath`]（WBS 4.9.10 D-1/D-2）：无模块类型投影
+/// 键是方法身份 [`DefPath`]：无模块类型投影
 /// `Type.method`，用户类型投影 `{module}.{Type}.{method}`。
 ///
 /// 打包而非两张平行表的理由：候选与声明期形参名是**同序**配对不变式
@@ -136,7 +136,7 @@ pub enum BaseKind {
 /// 注入侧只做**整组同序追加**。
 ///
 /// 混编 IR 名不再单列一张平行表：`#序` 是**定义侧混编后缀**，由候选组内序
-/// （[`TypeEnvironment::method_ir_name`]）在需要时拼出，消费端用
+/// （[`method_ir_name`]）在需要时拼出，消费端用
 /// [`method_ordinal`] 从同一后缀读回序位。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MethodOverloadCandidates {
@@ -230,15 +230,15 @@ impl MethodOverloadCandidates {
 #[derive(Debug, Default)]
 pub struct TypeEnvironment {
     pub vars: HashMap<String, PolyType>,
-    /// 类型表（**键 = 类型身份**，WBS 4.9.12 表键归一；形状见 [`TypeTable`]）。
+    /// 类型表（**键 = 类型身份**， 表键归一；形状见 [`TypeTable`]）。
     ///
     /// 写名入口 `get` 经唯一解析点 `resolve_written`；身份入口 `get_by_identity`。
     pub types: TypeTable,
-    /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间，WBS 4.9.12）。
+    /// **已声明类型名**（SPEC type-system §7.1 的窄口径命名空间）。
     ///
     /// 这是**名字集合**，不是类型表、也不是身份索引：§7.1 问的是「写出来的这个
-    /// **名字**是否解析到已声明类型」，其消费者 @BT@classify_generic_params@BT@ 的
-    /// @BT@is_type_name@BT@ 是纯函数、只持有字符串。唯一写者是 [@BT@Self::add_type@BT@]
+    /// **名字**是否解析到已声明类型」，其消费者 `classify_generic_params` 的
+    /// `is_type_name` 是纯函数、只持有字符串。唯一写者是 [`Self::add_type`]
     /// （与类型表同笔）；类型表的键此后改身份时，本集合仍留在写名域——两件事
     /// 同源（同一次登记）不同域（名字 vs 身份）。
     pub declared_type_names: HashSet<String>,
@@ -251,7 +251,7 @@ pub struct TypeEnvironment {
     ///
     /// 键是 [DefPath]（用户类型带模块键、内建类型无模块归属），由
     /// [Self::resolve_method_key] 唯一解析。此前按 `Type.method` 字符串键控：
-    /// 同名类型分属两个单元时字符串键互相覆盖（WBS 4.9.10 D-1/D-2）。
+    /// 同名类型分属两个单元时字符串键互相覆盖。
     pub method_bindings: HashMap<DefPath, MonoType>,
     /// RFC-011b: 同名方法的重载候选表（方法身份 → 候选组，定义侧声明序）。
     ///
@@ -284,7 +284,7 @@ pub struct TypeEnvironment {
     /// RFC-011b: 接口实现登记表（接口名 → 实例化条目，带类型实参维度）。
     /// 运算符查询与约束求解的唯一判据；不经普通名字解析（§名字与登记）。
     pub interface_impl_registry: HashMap<String, Vec<InterfaceImplEntry>>,
-    /// RFC-010: 记录式和类型登记表（**键 = 类型身份**，变体定义表，声明序；WBS 4.9.12）。
+    /// RFC-010: 记录式和类型登记表（**键 = 类型身份**，变体定义表，声明序）。
     /// 判定规则见 RFC-010「记录式和类型的变体构造（权威定义）」：
     /// 字段全为函数且返回自身 → 判定，全部函数字段升格为变体构造器。
     /// 写名查询走 [`Self::sum_type`] / [`Self::has_sum_type`]（唯一解析点）。
@@ -333,7 +333,7 @@ pub struct TypeEnvironment {
     /// Const 函数表 - 存储编译期常量函数
     /// 用于值依赖类型的编译期求值
     pub const_functions: HashMap<String, ConstFunction>,
-    /// 泛型类型定义模板表（**键 = 类型身份**，WBS 4.9.12 表键归一）
+    /// 泛型类型定义模板表（**键 = 类型身份**， 表键归一）
     /// 存储泛型类型构造器的模板，用于 List(Int) → { data: Array(Int), length: Int } 的展开
     ///
     /// 查询走 [`Self::generic_def`] / [`Self::has_generic_def`]（写名经唯一解析点
@@ -343,7 +343,7 @@ pub struct TypeEnvironment {
     /// 存储已注册的编译期谓词模板，供 PredicateResolver 使用
     pub predicate_defs:
         HashMap<String, crate::frontend::core::sema::predicate_resolver::PredicateDef>,
-    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**；WBS 4.9.12）。B.2 声明期一遍的
+    /// 依赖记录 Σ 的记录模型（**键 = 类型身份**）。B.2 声明期一遍的
     /// **唯一写入点**；消费面 = 构造义务（refined walk）与 IR 量词传播（经
     /// `TypeCheckResult`）。写名查询走 [`Self::record_model`]（唯一解析点）。
     pub record_models: HashMap<Nominal, crate::frontend::core::sema::record_model::RecordModel>,
@@ -453,7 +453,7 @@ impl TypeEnvironment {
     }
 
     /// 定义侧候选表的**快照**：跨单元方法调用的决议输入
-    /// （RFC-029f 改进 4 / WBS 4.9.7 / issue #464）。
+    /// （RFC-029f 改进 4 / / issue #464）。
     ///
     /// 键是方法身份：不同模块的同名类型各占一条路径，合并无覆盖、与 HashMap
     /// 迭代序无关——确定性来自身份，不来自排序。
@@ -476,7 +476,7 @@ impl TypeEnvironment {
             .collect()
     }
 
-    /// 注入跨模块的方法重载候选（WBS 4.9.7 / #464 / 4.9.10 D-1）：
+    /// 注入跨模块的方法重载候选（#464 / 4.9.10 D-1）：
     /// 键是方法身份，注入只是把**别的单元**的候选组按各自路径落表——
     /// 与自有候选不会撞键（同名类型分属两单元也各有路径），无需作用域裁剪。
     pub fn inject_method_overloads(
@@ -610,17 +610,29 @@ impl TypeEnvironment {
     /// 同一次登记产生三件事实，域各不相同：类型表（键 = 身份）、写名正向映射与
     /// §7.1 派生索引（后两者由 [`TypeTable`] 与表项同笔维护）、§7.1 名字集合
     /// （写名域，供纯函数分类器问答）。调用方不直接改这些表。
+    /// 表项、写名正向映射与 §7.1 派生索引三件事实由 [`TypeTable::insert`] 同笔
+    /// 维护（同一对象、同一写路径）：flat（单文件/内建/幻名）不入索引，重复身份
+    /// 首登记为准。
     pub fn add_type(
         &mut self,
         name: String,
         poly: PolyType,
     ) {
         self.declared_type_names.insert(name.clone());
-        // 表项、写名正向映射、§7.1 派生索引三件事实由 [`TypeTable::insert`] 同笔
-        // 维护（同一对象、同一写路径）：flat（单文件/内建/幻名）不入索引，重复身份
-        // 首登记为准。本函数与 [`TypeTable::extend_from`]（批量预载）是仅有的两条
-        // 登记路径，二者维护的是同一组派生事实。
         self.types.insert(name, poly);
+    }
+
+    /// 带显式身份的类型登记（#623）：别名（`IntList: Type = List(Int)`）没有
+    /// 「体形状」可推身份，身份只能由定义点给出——否则它在**带模块的引用**
+    /// （`nominal.module()` 非空）下查不到，别名在限定单元里等于不存在。
+    pub fn add_type_with_identity(
+        &mut self,
+        name: String,
+        poly: PolyType,
+        identity: Nominal,
+    ) {
+        self.declared_type_names.insert(name.clone());
+        self.types.insert_with_identity(name, identity, poly);
     }
 
     /// 获取类型定义（写名入口：内部经 [`Self::resolve_written`] 取键）
@@ -631,12 +643,12 @@ impl TypeEnvironment {
         self.types.get(name)
     }
 
-    /// 写名 → 类型身份：**sema 内唯一解析点**（WBS 4.9.12）。
+    /// 写名 → 类型身份：**sema 内唯一解析点**。
     ///
-    /// 判据唯一实现在**类型层**自由函数 [`resolve_written_in`]（本函数经
+    /// 判据唯一实现在**类型层**自由函数 `resolve_written_in`（本函数经
     /// [`TypeTable::resolve_written`] 转调，L3 的 `written_identity` 也转调同一函数）：
     /// 导入面登记过的写名 ⇒ 它的身份，否则 `Nominal::flat(写名)`；不从名字串
-    /// 反解模块（D64 / SPEC §2.5）。
+    /// 反解模块（类型身份 / SPEC §2.5）。
     pub fn resolve_written(
         &self,
         written: &str,
@@ -787,7 +799,7 @@ impl TypeEnvironment {
         def: GenericTypeDef,
     ) {
         // 键 = 身份（与类型表、身份索引三笔同源）：定义体自带模块化名义头时用
-        // 它自己（**注解实例化**的来源，D64）；否则回写名解析——平坦名回退也由
+        // 它自己（**注解实例化**的来源，类型身份）；否则回写名解析——平坦名回退也由
         // 那唯一一处规则（resolve_written）决定，这里不再写第二份 flat 回退。
         let key = identity_from_poly(&def.poly)
             .or_else(|| self.resolve_written(&name))
@@ -902,7 +914,7 @@ impl TypeEnvironment {
                     return Err(ErrorCodeDefinition::const_constraint_failed(&var_info).build());
                 }
                 Err(ProofFailure::Unproven { reason, .. }) => {
-                    // WBS 3.4.1：约束无法求值不再静默——事实上达，由调用方
+                    // 约束无法求值不再静默——事实上达，由调用方
                     // 发射 W1063（Warning，不阻断：实参非编译期常量 ≠ 程序错误，
                     // 但「约束保护失效」必须让用户知情——此前这里是全仓零登记的
                     // silent pass）。
@@ -945,8 +957,7 @@ impl TypeEnvironment {
         args: &[MonoType],
     ) -> MonoType {
         // 构造器变量（高阶类型参数）在**应用头部**：`F(A)` 的 F 绑定实参表
-        // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换
-        // （WBS 3.5.1「合一器在头部位置匹配构造器变量」）。
+        // 对应位的真实构造器名（`Vec` / `Box`），不是普通类型实参的同位替换。
         let head_map = crate::frontend::core::types::substitute::ctor_head_map(param_names, args);
         let walked = Self::replace_type_params_walk(ty, param_names, args);
         crate::frontend::core::types::substitute::substitute_ctor_heads(&walked, &head_map)
@@ -1237,13 +1248,13 @@ impl TypeEnvironment {
     /// 注册 native 函数签名（宿主嵌入 / 手注 FFI 路径）。
     ///
     /// 入参是**签名串**——与 stdlib 导出注册（`add_native_function_types`）同源：
-    /// 同一个串既解析出函数类型，又经 [`signature::export_signature_param_info`]
+    /// 同一个串既解析出函数类型，又经 `signature::export_signature_param_info`
     /// 灌装「形参名 + 必需下限」表。命名实参的按名绑定、未知名/重复命名判定、
     /// 「可选位允许缺席」都只从那张表取（`arg_binding::bind_args_to_params` 是判据
     /// 唯一实现），本函数**不得**自己解析形参名。
     ///
     /// 此前该 API 收 `MonoType`、只灌签名表：经它注册的宿主原生函数上命名实参
-    /// 既不入槽也不报错（#456，D59 C 类静默不动作）。零在仓调用者，故同步改签名；
+    /// 既不入槽也不报错（#456，语义修正分流 C 类静默不动作）。零在仓调用者，故同步改签名；
     /// 只拿得到 `MonoType` 的调用方应在自己那侧解析出签名串后再走本 API。
     ///
     /// 键与 `native_signatures` 完全一致（同一 `name`）——两张表必须同键，

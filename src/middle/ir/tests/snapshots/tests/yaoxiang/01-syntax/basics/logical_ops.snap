@@ -181,17 +181,15 @@ module
     Load v57 <- string("precondition: file absent")
     Call v53 <- string("std.assert.assert") [v54, v57] (def=d0)
     Drop v57
-    Drop %0
     Load v59 <- bool(false)
-    JmpIfNot v59 -> instr(111)
+    JmpIfNot v59 -> instr(110)
     Load v60 <- %0
     Load v61 <- string("side effect")
     Call v58 <- string("std.fs.write_file") [v60, v61] (def=d2)
     Drop v60
     Drop v61
-    Jmp -> instr(112)
+    Jmp -> instr(111)
     Load v58 <- bool(false)
-    Drop %0
     Load v65 <- %0
     Call v64 <- string("std.fs.exists") [v65] (def=d1)
     Drop v65
@@ -199,17 +197,15 @@ module
     Load v66 <- string("and short-circuit skipped rhs")
     Call v62 <- string("std.assert.assert") [v63, v66] (def=d0)
     Drop v66
-    Drop %0
     Load v68 <- bool(true)
-    JmpIf v68 -> instr(129)
+    JmpIf v68 -> instr(126)
     Load v69 <- %0
     Load v70 <- string("side effect")
     Call v67 <- string("std.fs.write_file") [v69, v70] (def=d2)
     Drop v69
     Drop v70
-    Jmp -> instr(130)
+    Jmp -> instr(127)
     Load v67 <- bool(true)
-    Drop %0
     Load v74 <- %0
     Call v73 <- string("std.fs.exists") [v74] (def=d1)
     Drop v74

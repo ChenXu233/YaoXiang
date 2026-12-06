@@ -44,7 +44,9 @@ use std.string
 | `char_code` | `(s: &String, i: Int) -> Int` |
 | `from_char_code` | `(n: Int) -> Result(String, Error)` |
 
-<!-- stdlib:table:string end -->## 函数
+<!-- stdlib:table:string end -->
+
+## 函数
 
 ### split
 
@@ -522,9 +524,9 @@ char_code: (s: &String, i: Int) -> Int
 同域）。
 
 - `s` —— 源字符串（只读借用）
-- `i` —— 字符下标（Unicode 标量值口径，与 [`index_of`](#index_of) 同单位）
+- `i` —— 字符下标（Unicode 标量值口径，与 [`index_of`](#index-of) 同单位）
 
-返回：码点；**下标越界返回 `-1`**（与 [`index_of`](#index_of) 未命中同一惯例——码点非负，
+返回：码点；**下标越界返回 `-1`**（与 [`index_of`](#index-of) 未命中同一惯例——码点非负，
 `-1` 无歧义）。**不抛错**。
 
 ```yaoxiang

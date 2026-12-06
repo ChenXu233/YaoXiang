@@ -7,7 +7,7 @@ use crate::util::i18n::{current_lang, t, MSG};
 /// `yaoxiang workspace list`：列出工作空间成员
 ///
 /// 从当前目录向上探测工作空间根；成员按 `[workspace.members]` key 序输出
-/// （key、[package].version、toml 路径）。
+/// （key、`[package]`.version、toml 路径）。
 pub fn list() -> PackageResult<()> {
     let cwd = std::env::current_dir()?;
     let root =

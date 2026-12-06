@@ -545,7 +545,7 @@ impl I18nRegistry {
     /// 渲染 locales 平键模板（per-call-site 键，如 `E1010.missing_named.help`）。
     ///
     /// 键与错误码条目同住 locale JSON（字符串值），加载与渲染复用同一管线；
-    /// 回退方向与错误码条目的 [`Self::fallbacks`] 一致（请求语言 → en → zh）。
+    /// 回退方向与错误码条目的 `Self::fallbacks` 一致（请求语言 → en → zh）。
     /// 键在整条回退链上都不存在时返回 `None`（调用方按缺参策略兜底）。
     ///
     /// #509 残留⑤护栏：本方法的键都是发射点的 `'static` 字面量，六个 locale

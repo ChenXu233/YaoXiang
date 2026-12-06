@@ -1,0 +1,26 @@
+// 06-compile-errors/generics/const_arg_type_position_len_mismatch_err.yx
+// 覆盖: SPEC type-system.md §7.1「factorial(5) 在类型位置求值（编译期）」——求值后的
+//       长度槽仍是**判据**，不得因为「常量函数应用」形态而放宽。
+// 证的是: 类型位 `factorial(3)` 求值为 6，而初始化给 5 个元素 ⇒ 长度槽不等报错，
+//         且报文里给出**求值后**的 6（不是 `factorial(3)` 的原文形态）。
+// 与 02-type-system/generics/const_arg_type_position_factorial.yx 成对：正例钉放行，
+// 本负例钉判据未松。
+// 期望: check 退出 1 且报 E1002。
+// 错误码: E1002（类型不匹配）
+// expect: compile-error E1002
+
+factorial: (n: Int) -> Int = {
+    if n == 0 {
+        1
+    } else {
+        n * factorial(n - 1)
+    }
+}
+
+a: Array(Int, factorial(3)) = [1, 2, 3, 4, 5]
+
+main: () -> Void = {
+    print(a)
+}
+
+main()

@@ -284,7 +284,7 @@ pub enum MonoType {
 }
 
 impl Clone for MonoType {
-    /// **栈安全克隆**——WBS 3.10.1 / issue #447。
+    /// **栈安全克隆**—— / issue #447。
     ///
     /// 派生 `Clone` 的原生栈用量随类型嵌套深度线性增长（实测 `Generic`
     /// （`Vec(T)`）链约 400 字节/层）。病态泛型递归 `f(x) = f([x])` 的实参类型
@@ -448,7 +448,7 @@ impl MonoType {
     /// `Vec(T)`（见 [`Self::is_list`]）。若放行 `Generic{"List"}` 进类型域，
     /// 它没有任何 unify 对象：字面量、构造器、std.list 全部产 `Vec` 面，
     /// `v: List(Int) = [1,2]`、`v: List(Int) = []` 与对 List 标注值做 for
-    /// 迭代都被 E1002 假拒绝（修前合法程序假拒绝 = 旧行为非成功，D59 C 类，
+    /// 迭代都被 E1002 假拒绝（修前合法程序假拒绝 = 旧行为非成功，语义修正分流 C 类，
     /// #556/#538 同族判据）。
     ///
     /// 判据单源：源名进类型域的门共四处——AST 注解（[`From<ast::Type>`]）、
@@ -513,7 +513,7 @@ impl MonoType {
 
     /// 容器注解的**长度槽**：依赖类型里「元素个数」那一颗，不是元素类型。
     ///
-    /// `Vec(3)` / `Array(Int, 3)` 里的字面量实参是**长度**（WBS 6.8.7-3）。它与值槽
+    /// `Vec(3)` / `Array(Int, 3)` 里的字面量实参是**长度**。它与值槽
     /// （`n: N` 这类单值类型位，由 `sema::inference` 的期望传播消费）是两套判据：
     /// 长度槽只回答「元素个数必须是 3」，不参与元素定型——`[1, 2, 3]` 与
     /// `[1, 2, 4]` 都合法，`[1, 2]` 报长度不符。
@@ -560,7 +560,7 @@ impl MonoType {
         }
     }
 
-    /// 取泛型参数（List→[T], Dict→[K,V]），非泛型类型返回 None
+    /// 取泛型参数（List→`[T]`, Dict→`[K,V]`），非泛型类型返回 None
     pub fn generic_args(&self) -> Option<&[MonoType]> {
         match self {
             MonoType::Generic { args, .. } => Some(args),
@@ -751,7 +751,7 @@ impl MonoType {
 
     /// 获取类型的字符串描述
     ///
-    /// **显式栈驱动（工作列表）——WBS 3.10.1 / issue #447**：
+    /// **显式栈驱动（工作列表）—— / issue #447**：
     /// 此前实现按类型结构递归（`self` 的每个子节点各一次 `type_name` 调用），
     /// 原生栈用量随**类型嵌套深度**线性增长（实测 `Vec(Vec(…))` 每层约 328 字节，
     /// 含 format 机器）。病态泛型递归 `f(x) = f([x])` 的实参类型逐层加一层嵌套，
@@ -767,7 +767,7 @@ impl MonoType {
     /// [`Self::type_name`] 的**唯一实现**：同一渲染 walk，名义头按 `policy` 取显示串。
     ///
     /// `Bare` 与历史输出逐字节相同（`type_name` / `Display` / IR 键 / 快照全走它）；
-    /// `Qualify` 只服务诊断渲染集合（D64 显示口径补条款：同名不同身份改用限定名），
+    /// `Qualify` 只服务诊断渲染集合（类型身份显示口径补条款：同名不同身份改用限定名），
     /// 返回值只用于消息文案，不参与任何语义判定。
     fn render_with(
         &self,
@@ -970,7 +970,7 @@ impl MonoType {
         out
     }
 
-    /// 栈安全深拷贝（显式栈 / 工作列表）——WBS 3.10.1 / issue #447。
+    /// 栈安全深拷贝（显式栈 / 工作列表）—— / issue #447。
     ///
     /// 背景：派生 `Clone` 的原生栈用量随**类型嵌套深度**线性增长（实测
     /// `Generic`（`Vec(T)`）链约 400 字节/层）。病态泛型递归 `f(x) = f([x])`
@@ -1039,7 +1039,7 @@ impl MonoType {
         unreachable!("根节点必然在工作列表排空时重建")
     }
 
-    /// `MonoType` 的**类型子节点枚举**——单一定义（issue #474 / WBS S9.2）。
+    /// `MonoType` 的**类型子节点枚举**——单一定义（issue #474）。
     ///
     /// 按字段声明顺序枚举本变体直接持有的全部 `MonoType` 子节点。三个消费者共用
     /// 这一份定义：
@@ -1065,7 +1065,7 @@ impl MonoType {
     /// 1. **结构遍历**（本函数）：把类型当成树来看，`Struct` 贡献它的**实例化实参**
     ///    （`args`）——那是这一次出现自己的东西，字段表属于共享定义体（`Arc` 共享、
     ///    不可变），不在这里。消费者：`clone_deep` / `rebuild_with_children` / 哈希面。
-    /// 2. **名义遍历**（[`Self::nominal_children`]）：只收「名义头」这一层事实，
+    /// 2. **名义遍历**（`Self::nominal_children`）：只收「名义头」这一层事实，
     ///    `Struct` / `Enum` **不贡献任何子节点**（身份即全部；实参不是名义头）。
     ///    消费者：`for_each_nominal`（诊断冲突集）、`render_with`（显示）。
     ///
@@ -1167,7 +1167,7 @@ impl MonoType {
     /// 子节点枚举走 [`Self::nominal_children`]（**名义遍历**契约）：结构体/枚举
     /// 不展开，因此同名冲突集的成员只取决于身份，不随实例化实参变化。
     /// 「哪些变体直接承载名义头」这一份事实见 [`Self::nominal_head`]。显式栈
-    /// 驱动，原生栈用量与类型嵌套深度无关（WBS 3.10.1 / issue #447）。
+    /// 驱动，原生栈用量与类型嵌套深度无关（issue #447）。
     fn for_each_nominal<'a>(
         &'a self,
         f: &mut dyn FnMut(&'a Nominal),
@@ -1190,7 +1190,7 @@ impl MonoType {
     }
     /// 将内置类型名解析为具体 MonoType。
     ///
-    /// **「哪些名字是内置类型名」的唯一真相源**（WBS 6.1.2 / 03 §5.3）。
+    /// **「哪些名字是内置类型名」的唯一真相源**。
     /// 接受面 = 定稿的 15 个名字（`Never` / `Void` / `()` / `Bool` / `Int` /
     /// `Int8` / `Int16` / `Int32` / `Int64` / `Float` / `Float32` / `Float64` /
     /// `Char` / `String` / `Bytes`）；`DateTime` 的临时兼容别名已随 P10 S11
@@ -1240,7 +1240,7 @@ impl MonoType {
         }
     }
 
-    /// `from_builtin_name` 的**严格逆向**：内置单态类型 → 规范名拼写（WBS 6.3）。
+    /// `from_builtin_name` 的**严格逆向**：内置单态类型 → 规范名拼写。
     ///
     /// 只覆盖 `from_builtin_name` 的像：15 个规范名对应的 `MonoType`。其中
     /// `Int` / `Float` / `()` 是**入参别名**（同一 `MonoType` 的另一种写法），
@@ -1335,7 +1335,7 @@ fn push_nominal(
     }
 }
 
-/// 一条诊断所提及的类型集合的显示名（D64 显示口径补条款 / 方案 B）。
+/// 一条诊断所提及的类型集合的显示名（类型身份显示口径补条款 / 方案 B）。
 ///
 /// 默认裸名；**同一条诊断**所提及的类型树（递归含嵌套）里，同一裸名对应两个
 /// 及以上不同身份（`Nominal` 的 module + bare，投影口径见 `DefPath::project`）
@@ -1619,7 +1619,7 @@ impl From<ast::Type> for MonoType {
     }
 }
 
-/// 泛型实参（6.9.2-C1 / RFC-039 D62）：**类型位**实参与**编译期项位**实参同列。
+/// 泛型实参（6.9.2-C1 / 量词读数）：**类型位**实参与**编译期项位**实参同列。
 ///
 /// 为什么需要它（t27 设计 §1）：q=0 形参位的实参首先是一个**项**（`k - 1` 这类只有
 /// 代入后才可求值的表达式），`MonoType::Literal` 只表达「此刻已知值」那一时刻。
@@ -1779,7 +1779,7 @@ pub enum ParamSlot {
     Const(String),
 }
 
-/// 结构体的**定义体**：每个身份一份、不可变共享（D64：Arc<StructBody>）。
+/// 结构体的**定义体**：每个身份一份、不可变共享（类型身份：`Arc<StructBody>`）。
 ///
 /// 字段表、方法表、接口表都挂在这里——它们属于身份，不属于某一次出现。
 #[derive(Clone)]
@@ -1816,7 +1816,7 @@ impl StructBody {
 
 #[derive(Clone)]
 pub struct StructType {
-    /// 类型身份（D64：规范路径的唯一编码；module 为空串表示内建/平路径/合成名）。
+    /// 类型身份（类型身份：规范路径的唯一编码；module 为空串表示内建/平路径/合成名）。
     pub identity: Nominal,
     /// 实例化实参：type 段 + const 段同序（定义体/零参实例为空）
     pub args: Vec<MonoType>,
@@ -1843,7 +1843,7 @@ impl StructType {
         }
     }
 
-    /// **字段表读数**：按这次的 `args` 从定义体现算（D64）。
+    /// **字段表读数**：按这次的 `args` 从定义体现算。
     ///
     /// 字段表只在定义体里存**一份**；实例与定义体共享同一个 `Arc<StructBody>`，
     /// 「这一处长什么样」由 `apply_params(body, args)` 决定。返回 owned Vec 是
@@ -1893,7 +1893,7 @@ impl StructType {
     }
 }
 
-/// 按定义体与实参装配一次出现（D64 的 `apply_params`）。
+/// 按定义体与实参装配一次出现（类型身份的 `apply_params`）。
 ///
 /// **四步全部在本函数内**（第 4 步 ctor-head 已落地），顺序即实现顺序：
 /// 1. 定义体（`params` 非空、`args` 空）⇒ **恒等臂**，原样返回 fields（未实例化的声明）；
@@ -2176,7 +2176,7 @@ pub fn is_witness_bearing(fields: &[StructFieldInfo]) -> bool {
 //   字段表只在定义体里有一份，名义相等不再看它）；
 // - `Synthetic`（匿名记录 / 注解物化）：仍按**字段**比较——它是结构内联的，没有身份可依。
 //
-// 幽灵实参因此翻转（D59 A 类）：`Phantom(T) = { x: Int }` 的 `Phantom(Int)` 与
+// 幽灵实参因此翻转（语义修正分流 A 类）：`Phantom(T) = { x: Int }` 的 `Phantom(Int)` 与
 // `Phantom(String)` 改后**不等**——形参虽未被字段使用，实参仍是这次出现的一部分。
 impl PartialEq for StructType {
     fn eq(
@@ -2285,7 +2285,7 @@ impl fmt::Display for PolyType {
     }
 }
 
-// ==================== 栈安全深拷贝的辅助（WBS 3.10.1 / issue #447） ====================
+// ==================== 栈安全深拷贝的辅助（issue #447） ====================
 
 /// 用按序克隆好的子节点重建节点（`children` 数量必须等于
 /// [`MonoType::type_children`] 的枚举）。

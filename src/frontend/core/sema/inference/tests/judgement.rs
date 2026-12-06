@@ -1,8 +1,8 @@
-//! 判定点协议测试（RFC-027 §12.1 / RFC-039 D62 的 I2 + I5 + I7，6.9.3d）
+//! 判定点协议测试（RFC-027 §12.1 / 量词读数的 I2 + I5 + I7，6.9.3d）
 //!
 //! §12.1：判定点先统一；失败必须先回滚统一尝试产生的部分绑定，再允许改用判等。
-//! D62-I2：判等不绑定变量，两侧 ground 才谈「同一」。
-//! D62-I5：Unproven ≠ False——算不出来走 E4023（带命题与位置），不得改写成「不等」。
+//! 量词读数-I2：判等不绑定变量，两侧 ground 才谈「同一」。
+//! 量词读数-I5：Unproven ≠ False——算不出来走 E4023（带命题与位置），不得改写成「不等」。
 
 use crate::frontend::core::sema::judgement::{decide, decide_with_budget, JudgementFailure};
 use crate::frontend::core::sema::proof::budget::BudgetTracker;

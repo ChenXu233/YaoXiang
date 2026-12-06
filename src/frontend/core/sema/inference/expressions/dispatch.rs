@@ -1,10 +1,10 @@
-//! 表达式总分派（WBS S14.5）：`infer_expr` 的 `Expr` 全臂推断。
+//! 表达式总分派：`infer_expr` 的 `Expr` 全臂推断。
 //!
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件只放「按表达式形态分派」；
 //! 运算符判据在 `operators.rs`，模式族在 `match.rs`，字面量/λ 在 `core.rs`，
 //! 语句走查在 `stmt_walk.rs`，调用裁决在 `call/`。
 
-//! 除调用裁决族以外的全部方法（WBS 7.0.4 甲案）。
+//! 除调用裁决族以外的全部方法（甲案）。
 //!
 //! 方法体与文档注释逐字搬自原 `inference/expressions.rs`，语义未改；仅补跨模块可见性
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。
@@ -32,7 +32,7 @@ impl<'a> ExpressionInferrer<'a> {
 
             // 变量
             crate::ast::Expr::Var(name, span) => {
-                // 语义引用登记（#433/D55）：get_var_info 一次拿全类型与定义位置，
+                // 语义引用登记（#433/LSP 语义索引）：get_var_info 一次拿全类型与定义位置，
                 // resolves_to 与定义侧 BindingEvent 同源（同走 VarInfo.definition_span）
                 let resolved = self
                     .scope
@@ -42,7 +42,7 @@ impl<'a> ExpressionInferrer<'a> {
                     // RFC-010 元类型层级：泛型类型构造器名在**值位置**表示构造器
                     // 本身（Type1 值），其类型是类型级函数 (T: Type, ...) -> Type，
                     // 而不是它构造出的记录类型。kind_of(Box) 把构造器当高阶参数
-                    // 传递时，实参 Box 必须匹配形参 (T: Type) -> Type（WBS 3.5.1）。
+                    // 传递时，实参 Box 必须匹配形参 (T: Type) -> Type。
                     // 只改写「类型名自身的记录镜像」；同名真值变量优先。
                     let ctor_value = self
                         .type_ctor_value_type(name)
@@ -253,6 +253,10 @@ impl<'a> ExpressionInferrer<'a> {
                     container_ty = *inner;
                 }
                 let container_ty = self.solver.resolve_type(&container_ty);
+                // δ 展开（#623）：别名与本体同义——`IntList: Type = List(Int)` 的值
+                // 必须能像 `List(Int)` 一样下标，否则「能赋值、不能索引」。只作用于
+                // 分发，诊断仍用用户写的名字。
+                let container_ty = self.expand_alias_chain(container_ty);
                 // 元素面单点（List / Vec / Array / Set 首参、Dict 值参）——与键面分开：
                 // `k in d` 判键、`d[k]` 取值，两张脸不能合并。
                 if let Some(elem) = Self::container_element_type(&container_ty) {
@@ -374,7 +378,9 @@ impl<'a> ExpressionInferrer<'a> {
                 while let MonoType::Ref { inner, .. } = resolved {
                     resolved = *inner;
                 }
-                let resolved = self.solver.resolve_type(&resolved);
+                // δ 展开（#623）：别名逐跳展开到本体，字段/方法查找与本体同一口径。
+                // 展开前的 `obj_ty` 仍是诊断用语（用户看到的还是自己写的别名名）。
+                let resolved = self.expand_alias_chain(self.solver.resolve_type(&resolved));
 
                 let namespace_path = extract_namespace_path(obj);
 
@@ -617,7 +623,7 @@ impl<'a> ExpressionInferrer<'a> {
                 plan_id,
             } => {
                 let ty = self.infer_call_expr(func, args, named_args, *span, *plan_id)?;
-                // 调用点结果类型落表（RFC-039 D20：与 `overload_resolutions` 同一身份）。
+                // 调用点结果类型落表（PlanId 键控：与 `overload_resolutions` 同一身份）。
                 // 限定名 / native / 方法 / 泛型调用的**最终**类型只有 sema 有：IR 侧按
                 // 被调名反查原生签名取不到，值表遂落显式未知。
                 //
@@ -697,7 +703,7 @@ impl<'a> ExpressionInferrer<'a> {
                     // expression type matches it via unification.
                     let expected = self.expected_return_type.clone();
                     if let Some(ref expected) = expected {
-                        // 诊断口径与语句形态的 return 收一叉（WBS 6.8.2a / D54 ②）：
+                        // 诊断口径与语句形态的 return 收一叉：
                         // `return X` 有两个 AST 形状——箭头糖 `=> X` 成 StmtKind::Return
                         //（parser/pratt/led.rs），显式 `return X` 成 StmtKind::Expr(Expr::Return)
                         //（parser/statements/control_flow.rs）。两者是**同一语义**，却各走

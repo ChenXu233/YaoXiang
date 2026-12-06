@@ -4,7 +4,7 @@
 
 背景
 ----
-WBS 0.6 的「大清理」前置：把全仓 #[test] 按三扇门（条款 / 病史 / 证明）机械分类，
+ 的「大清理」前置：把全仓 #[test] 按三扇门（条款 / 病史 / 证明）机械分类，
 产出可重跑的逐条判定表。本脚本只读不写测试——不改、不删任何测试代码。
 
 三扇门的机器判据（与 coding-rules 第七部分对齐）
@@ -57,7 +57,7 @@ MD_PATH = os.path.join(REPO_ROOT, "docs", "src", "dev", "test-gate-census.md")
 SCAN_ROOTS = ("src", "tests", "benches", "tools")
 
 # 条款门（0.6-10 收紧）：只看**可核条目**——节号形态 §<数字>。
-# 0.6-9 的旧判据（出现 RFC-011 / language-spec / 语言规范 等字样即算）已废弃：
+# 0.6-9 的旧判据（出现 RFC-011 / language-spec / 语言规范等字样即算）已废弃：
 # 40 条分层抽样实测错引率 50%，见 docs/src/dev/test-gate-census.md。
 CLAUSE_RE = re.compile(r"§\s*\d")
 # 只引整篇 RFC/规范、没有任何节号（收紧后不算条款门，但也不能当「没引用」处理——
@@ -641,19 +641,19 @@ def selftest():
         )
     ok = True
     if pos["gate"] != "条款" or pos["action"] != "待核":
-        print(f"[selftest] FAIL 未经人工确认的条款引用应落 条款/待核，实际 {pos['gate']}/{pos['action']}")
+        print(f"[selftest] FAIL 未经人工确认的条款引用应落条款/待核，实际 {pos['gate']}/{pos['action']}")
         ok = False
     if neg["gate"] != "待判" or neg["action"] != "退役候选":
-        print(f"[selftest] FAIL 弱断言反例应落 待判/退役候选，实际 {neg['gate']}/{neg['action']}")
+        print(f"[selftest] FAIL 弱断言反例应落待判/退役候选，实际 {neg['gate']}/{neg['action']}")
         ok = False
     if empty["gate"] != "均不通过" or empty["action"] != "退役候选":
-        print(f"[selftest] FAIL 无断言反例应落 均不通过/退役候选，实际 {empty['gate']}/{empty['action']}")
+        print(f"[selftest] FAIL 无断言反例应落均不通过/退役候选，实际 {empty['gate']}/{empty['action']}")
         ok = False
     if bare["gate"] == "条款":
         print(f"[selftest] FAIL 只有 RFC 编号没有节号不得过条款门，实际 {bare['gate']}/{bare['action']}")
         ok = False
     if sectioned["gate"] != "条款" or sectioned["action"] != "待核":
-        print(f"[selftest] FAIL 有节号但未经人工确认应落 条款/待核，实际 {sectioned['gate']}/{sectioned['action']}")
+        print(f"[selftest] FAIL 有节号但未经人工确认应落条款/待核，实际 {sectioned['gate']}/{sectioned['action']}")
         ok = False
     for label, case, want_lines in (
         ("字符串里的花括号", braces, 5),

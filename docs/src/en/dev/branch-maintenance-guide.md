@@ -7,18 +7,18 @@
 
 ## 📋 Table of Contents
 
-- [Branch Type Conventions](#分支类型规范)
-- [Naming Rules](#命名规则)
-- [Branch Lifecycle](#分支生命周期)
-- [Workflow](#工作流程)
-- [Worktree Parallel Workbench](#worktree-并行工作台)
-- [Branch Protection Strategy](#分支保护策略)
-- [Best Practices](#最佳实践)
-- [FAQ](#常见问题)
+- [Branch Type Conventions](#branch-type-conventions)
+- [Naming Rules](#naming-rules)
+- [Branch Lifecycle](#branch-lifecycle)
+- [Workflow](#workflow)
+- [Worktree Parallel Workbench](#worktree-parallel-workbench)
+- [Branch Protection Strategy](#branch-protection-strategy)
+- [Best Practices](#best-practices)
+- [Frequently Asked Questions](#faq)
 
 ---
 
-## 🏷️ Branch Type Conventions
+## 🏷️ Branch Type Conventions {#branch-type-conventions}
 
 ### Core Branches
 
@@ -29,16 +29,16 @@
 
 ### Feature Branches
 
-| Prefix     | Purpose                          | Naming Example                                        | Merge Target   |
-| ---------- | -------------------------------- | ----------------------------------------------------- | -------------- |
-| `feature/` | New feature development          | `feature/type-inference`<br>`feature/ownership-model` | `dev`          |
-| `bugfix/`  | Fixing known defects             | `bugfix/memory-leak`<br>`bugfix/parser-error`         | `dev`          |
-| `hotfix/`  | Emergency production issue fixes | `hotfix/security-patch`<br>`hotfix/crash-bug`         | `main` + `dev` |
-| `release/` | Release preparation branches     | `release/v0.8.0`<br>`release/v1.0.0`                  | `main`         |
+| Prefix     | Purpose                      | Naming Examples                                       | Merge Target   |
+| ---------- | ---------------------------- | ----------------------------------------------------- | -------------- |
+| `feature/` | New feature development      | `feature/type-inference`<br>`feature/ownership-model` | `dev`          |
+| `bugfix/`  | Fixing known defects         | `bugfix/memory-leak`<br>`bugfix/parser-error`         | `dev`          |
+| `hotfix/`  | Urgent production fixes      | `hotfix/security-patch`<br>`hotfix/crash-bug`         | `main` + `dev` |
+| `release/` | Release preparation branches | `release/v0.8.0`<br>`release/v1.0.0`                  | `main`         |
 
 ### Auxiliary Branches
 
-| Prefix      | Purpose                     | Naming Example                                             | Merge Target |
+| Prefix      | Purpose                     | Naming Examples                                            | Merge Target |
 | ----------- | --------------------------- | ---------------------------------------------------------- | ------------ |
 | `docs/`     | Documentation updates       | `docs/api-reference`<br>`docs/tutorial-update`             | `dev`        |
 | `ci/`       | CI/CD configuration changes | `ci/add-deploy-script`<br>`ci/optimize-build`              | `dev`        |
@@ -47,7 +47,7 @@
 
 ---
 
-## 📝 Naming Rules
+## 📝 Naming Rules {#naming-rules}
 
 ### Basic Naming Format
 
@@ -64,8 +64,8 @@ hotfix/security-vulnerability
 ### Naming Conventions
 
 1. **Use lowercase letters**: Use lowercase letters in all branch names
-2. **Separate words with hyphens**: Use `-` to separate words, not underscores
-3. **Use descriptive names**: Branch names should clearly convey their purpose
+2. **Separate words with hyphens**: Use `-` to separate words; do not use underscores
+3. **Use descriptive names**: Branch names should clearly communicate their purpose
 4. **Avoid special characters**: Do not use spaces, periods, or other special characters
 5. **Length limit**: Branch names must not exceed 50 characters
 
@@ -89,7 +89,7 @@ feature/ADD_NEW_FEATURE_WITH_LOTS_OF_DETAILS_THAT_IS_TOO_LONG  # Too long
 
 ---
 
-## 🔄 Branch Lifecycle
+## 🔄 Branch Lifecycle {#branch-lifecycle}
 
 ### Branch Creation
 
@@ -106,11 +106,11 @@ git push -u origin feature/your-feature-name
 ### Branch Development
 
 ```bash
-# Synchronize with the latest code regularly
+# Sync the latest code periodically
 git checkout dev
 git pull origin dev
 git checkout feature/your-feature-name
-git rebase dev  # or git merge dev
+git rebase dev  # Or git merge dev
 
 # Commit the code
 git add .
@@ -128,7 +128,7 @@ git pull origin dev
 git merge --no-ff feature/your-feature-name
 git push origin dev
 
-# 3. Clean up the branch
+# 3. Clean up the branches
 git branch -d feature/your-feature-name  # Delete locally
 git push origin --delete feature/your-feature-name  # Delete remotely
 ```
@@ -136,17 +136,17 @@ git push origin --delete feature/your-feature-name  # Delete remotely
 ### Branch Deletion
 
 ```bash
-# Delete a merged feature branch
+# Delete merged feature branches
 git branch -d feature/completed-feature
 git push origin --delete feature/completed-feature
 
-# Clean up merged branches in bulk
+# Batch-clean merged branches
 git branch --merged dev | grep feature | xargs -n 1 git branch -d
 ```
 
 ---
 
-## 🚀 Workflow
+## 🚀 Workflow {#workflow}
 
 ### Feature Development Workflow
 
@@ -177,20 +177,21 @@ graph TD
     I[删除 hotfix 分支]
 ```
 
-### Dependabot Security Updates (Always Target `main` and Are Handled as Hotfixes)
+### Dependabot Security Updates (Always Target `main` and Are Handled as Emergency Fixes)
 
 GitHub's Dependabot **security updates** do not read the `target-branch` setting in
 `.github/dependabot.yml`: they are driven by dependency graph alerts on the **default branch**
-(`main` in this repository), and all PRs target `main`. Only the weekly **version update** PRs
-continue to target `dev` as usual. This is existing GitHub behavior, not a configuration error
+(`main` in this repository), and their PRs always target `main`. Only the weekly **version updates**
+continue to target `dev` as usual. This is existing GitHub behavior, not a misconfiguration
 ([dependabot-core#2767](https://github.com/dependabot/dependabot-core/issues/2767) still does not
 support retargeting).
 
-Therefore, security update PRs follow the workflow above, and both steps are essential:
+Therefore, security update PRs are handled according to the workflow above, and both steps are
+required:
 
-1. **Merge it into `main`**. Do not change the base branch to `dev`: alert classification is based
-   on the default branch, and changing the base branch only leaves the alert open. Dependabot may
-   also open another PR against `main` for the same alert.
+1. **Merge it into `main`**. Do not change the base to `dev`—alert determination is based on the
+   default branch, and changing the base only leaves the alert open; Dependabot may also open
+   another PR against `main` for the same alert.
 2. **On the same day**, merge `main` back into `dev`:
 
 ```bash
@@ -204,9 +205,9 @@ If `dev` has independent commits and cannot be fast-forwarded, use `git merge or
 (the resulting history entry is `Merge remote-tracking branch 'origin/main' into dev`).
 
 > **Scope**: Build-time dependencies such as `docs/` follow the process above. **Cargo production
-> dependencies** (runtime dependencies included in the binary) **do not follow this process**:
-> waiting for the weekly version update or the next release would delay the fix by more than a week.
-> In that case, manually open a PR against `dev` and let the fix reach `main` with the next release.
+> dependencies** (runtime dependencies included in the binary) **are not covered**: waiting for the
+> weekly version update or the next release would delay the fix by more than a week. In that case,
+> manually open a PR on `dev`, which will reach `main` in the next release.
 
 ### Release Workflow
 
@@ -225,46 +226,46 @@ graph TD
 
 ---
 
-## 🗂️ Worktree Parallel Workbench
+## 🗂️ Worktree Parallel Workbench {#worktree-parallel-workbench}
 
-> Use case: an individual needs to work in parallel on multiple tasks that "must use a branch" while
-> keeping the `dev` working directory stable. By convention, one worktree serves as a personal
-> parallel workbench—**created as needed and deleted when finished**, rather than kept permanently.
-> An idle workbench only consumes disk space (this machine once had a permanently resident workbench
-> at `E:/git/YaoXiang-wt`, which was deleted on 2026-10-15 because it was idle and had no unmerged
-> commits).
+> **Applicable scenario**: One person needs to handle multiple tasks that "require a branch" in
+> parallel while keeping the `dev` working directory stable. By convention, one worktree serves as a
+> personal parallel workbench—**create it as needed and delete it when finished**; do not keep it
+> permanently. An idle workbench only consumes disk space (this machine once had a persistent
+> workbench at `E:/git/YaoXiang-wt`, which was deleted on 2026-10-15 because it was idle and had no
+> unmerged commits).
 
 ### Conventions
 
-| Item           | Value                         | Description                                                                                           |
-| -------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Workbench Path | `E:/git/YaoXiang-wt`          | Fixed path with no task suffix; use `git worktree move` to rename it                                  |
-| Parking Branch | `scratch`                     | A "parking spot" between tasks; exists only locally, is not pushed, and is deleted with the workbench |
-| Task Branch    | Follow the naming rules above | Each task is switched to and used directly in the worktree, then deleted when complete                |
+| Item           | Value                         | Description                                                                                             |
+| -------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Workbench Path | `E:/git/YaoXiang-wt`          | Fixed path with no task suffix; use `git worktree move` to rename it                                    |
+| Parking Branch | `scratch`                     | A "parking spot" between tasks; exists only locally, is never pushed, and is deleted with the workbench |
+| Task Branch    | Follow the naming rules above | Each task branch is created and used directly in the worktree and deleted when the task is complete     |
 
-> **Division of responsibilities with the AGENTS.md team orchestration convention for "validation
-> evidence"**: that convention governs the **batch validation tree** (single entry point
-> `scripts/dev/scratch.py`, always created within the repository **working area**, at
-> `target/yx-scratch/<batch>/tree`, which is excluded by `.gitignore` (**not committed**; its
-> contents must not be cited as documentation sources—AGENTS meta-rule ①), and team members are
-> prohibited from creating directories outside the repository). This section instead describes a
-> **personal parallel branch workbench for humans**—the former supports frozen-point measurements,
-> while the latter supports branch development. They serve different purposes but follow the same
-> principle: **do not keep them permanently**.
+> **Division of responsibility with the team orchestration convention in AGENTS.md for "validation
+> evidence"**: It constrains the **batch validation tree** (with the single entry point
+> `scripts/dev/scratch.py`, always created under the repository **working area** at
+> `target/yx-scratch/<batch>/tree`, which is **excluded by `.gitignore`** (**not committed**; its
+> contents must not be used as documentation citation sources—AGENTS meta-rule ①), and forbids
+> members from creating directories outside the repository); this section describes a **human
+> parallel personal branch workbench**. The former serves frozen-point measurement, while the latter
+> serves branch development. Their purposes differ, but they follow the same principle: **do not
+> keep them around**.
 
-### Complete Workflow for One Task
+### Complete Loop for a Task
 
 ```bash
 # 0. Create as needed (delete when finished)
 git worktree add E:/git/YaoXiang-wt -b scratch dev
 
-# 1. Claim a task: create the task branch from the latest dev in the worktree
+# 1. Pick up the task: create the task branch from the latest dev in the worktree
 cd E:/git/YaoXiang-wt
 git switch -c <task-branch> dev
 
-# 2. Develop and commit (the hook chain still runs in the worktree)
+# 2. Develop and commit (the hook chain still runs normally in the worktree)
 
-# 3. Merge: do this in the [main repository], not in the worktree
+# 3. Merge: do this in the [MAIN REPOSITORY], not in the worktree
 cd E:/git/YaoXiang
 git merge <task-branch>   # Fast-forward small fixes directly to keep dev's first-parent history linear
 
@@ -277,42 +278,42 @@ git worktree remove E:/git/YaoXiang-wt
 git branch -d scratch
 ```
 
-This workflow is intended for quick personal fixes; larger changes should still follow the PR
-process above.
+This loop is intended for quick personal fixes; larger changes should still follow the PR process
+above.
 
 ### Hard Constraints and Pitfalls
 
-1. **The same branch cannot be checked out in two worktrees simultaneously**. Since `dev` remains
-   checked out in the main repository, `git switch dev` is rejected in the worktree. A new branch
-   can only be created from `dev`, which is why the `scratch` parking branch is needed.
+1. **The same branch cannot be checked out by two worktrees at the same time**. Since `dev` resides
+   in the main repository, `git switch dev` is rejected in the worktree, so you can only create a
+   new branch based on `dev`—this is precisely why the `scratch` parking branch is needed.
 2. **Always merge in the main repository**. The main repository holds `dev` and is the only merge
    point; the worktree is responsible only for development and commits on the task branch.
-3. **`target/` build artifacts are not shared**. Each worktree compiles independently (this
-   repository contains approximately 160,000 lines of Rust, and the first full rebuild takes several
-   minutes). Conversely, the build cache remains useful only during periods when branches are worked
-   on for several consecutive days. This is its main benefit; there is no benefit while it is idle,
-   so it should be deleted promptly.
-4. **Hooks are shared and execute normally**. A worktree and the main repository share the same hook
-   configuration, and the complete hook chain runs during commits as usual (the historical `GIT_DIR`
-   leakage issue in worktrees has been fixed). Do not run `pre-commit install` / `autoupdate` inside
-   a worktree.
-5. **Always use absolute paths**. Relative paths are error-prone on Windows.
-6. Common management commands: `git worktree list` / `git worktree move <old-path> <new-path>` /
-   `git worktree remove <path>`.
-7. **`git worktree remove` may leave directory remnants on Windows**: after deleting a workbench
-   that contained `node_modules` (pnpm uses junctions), the files have been removed and the worktree
-   has been unregistered from `.git/worktrees`, but the junction skeleton and empty directories
-   remain (one measured instance left 1,238 junctions, 0 files, and 0 bytes). The path is then an
-   ordinary directory and can be removed with `cmd /c rd /s /q <path>`. Before deleting it, verify
-   that the targets of all junctions are within that directory (check `.Target` for each entry
-   returned by `Get-ChildItem -Recurse -Force`); otherwise, recursive deletion may penetrate into
-   another tree.
+3. **Build artifacts under `target/` are not shared**. Each worktree compiles independently (this
+   repository contains about 160,000 lines of Rust, and the first full recompilation takes several
+   minutes). Conversely, the build cache remains useful only during periods when you work on
+   branches for several consecutive days, which is its primary benefit. When idle, its benefit is
+   zero, so it should be deleted promptly.
+4. **Hooks are shared and execute normally**. A worktree shares the same hook configuration as the
+   main repository, and the complete hook chain runs normally during commits (the historical
+   worktree `GIT_DIR` leakage issue has been fixed); do not run `pre-commit install` / `autoupdate`
+   in the worktree.
+5. **Always use absolute paths**. Relative paths can cause problems on Windows.
+6. Common management commands: `git worktree list` / `git worktree move <旧路径> <新路径>` /
+   `git worktree remove <路径>`.
+7. **`git worktree remove` may leave directory remnants on Windows**: After deleting a workbench in
+   which `node_modules` had been installed (pnpm uses junctions), the files have been emptied and
+   the worktree has been unregistered from `.git/worktrees`, but the junction skeleton and empty
+   directories remain (one measured instance: 1238 junctions, 0 files, 0 bytes). At this point, the
+   path is an ordinary directory and can be removed with `cmd /c rd /s /q <路径>`. Before deleting
+   it, first confirm that the targets of all junctions are within that directory
+   (`Get-ChildItem -Recurse -Force` to retrieve each `.Target`); otherwise, recursive deletion may
+   traverse into another tree.
 
 ---
 
-## 🛡️ Branch Protection Strategy
+## 🛡️ Branch Protection Strategy {#branch-protection-strategy}
 
-### Primary Branch Protection
+### Main Branch Protection
 
 **`main` branch**
 
@@ -324,32 +325,32 @@ process above.
 
 **`dev` branch**
 
-- Direct pushes are prohibited for development team members
+- Direct pushes are prohibited for developers
 - Merges must go through a PR
 - Status checks must pass
 - Administrators may push directly
 
 ### Branch Permission Settings
 
-| Branch Type | Developers   | Maintainers  | Administrators |
-| ----------- | ------------ | ------------ | -------------- |
-| `main`      | PR only      | PR only      | Approve PRs    |
-| `dev`       | Merge via PR | Merge via PR | Direct push    |
-| `feature/*` | Full access  | Full access  | Full access    |
-| `hotfix/*`  | Full access  | Full access  | Full access    |
+| Branch Type | Developer        | Maintainer       | Administrator    |
+| ----------- | ---------------- | ---------------- | ---------------- |
+| `main`      | PR only          | PR only          | Approve PRs      |
+| `dev`       | Merge via PR     | Merge via PR     | Direct push      |
+| `feature/*` | Full permissions | Full permissions | Full permissions |
+| `hotfix/*`  | Full permissions | Full permissions | Full permissions |
 
 ---
 
-## ✅ Best Practices
+## ✅ Best Practices {#best-practices}
 
 ### 1. Branch Management
 
 - **Frequent synchronization**: Regularly obtain the latest code from the `dev` branch
 - **Atomic commits**: Each commit should contain only related changes
-- **Timely cleanup**: Delete completed feature branches promptly after merging
-- **Clear descriptions**: Branch names and commit messages should clearly convey their intent
+- **Prompt cleanup**: Delete completed feature branches promptly after merging
+- **Clear descriptions**: Branch names and commit messages should clearly communicate their intent
 
-### 2. Commit Conventions
+### 2. Commit Convention
 
 Follow the [Commit Convention](commit-convention.md):
 
@@ -365,21 +366,21 @@ Follow the [Commit Convention](commit-convention.md):
 
 ### 3. Pull Requests
 
-- **Clear description**: Explain the changes and their rationale in detail
-- **Link issues**: Use `Closes #123` to link the relevant issue
-- **Prompt responses**: Respond to review comments promptly
-- **Thorough testing**: Ensure that all tests pass
+- **Clear descriptions**: Explain the changes and their reasons in detail
+- **Link issues**: Use `Closes #123` to link the relevant Issue
+- **Prompt responses**: Respond to review comments in a timely manner
+- **Sufficient testing**: Ensure that all tests pass
 
 ### 4. Code Review
 
-- **Functional correctness**: Verify that the code functions correctly
+- **Functional correctness**: Verify that the code works correctly
 - **Code quality**: Check that the code follows the conventions
 - **Test coverage**: Ensure that appropriate tests are included
 - **Documentation updates**: Check whether the documentation needs to be updated
 
 ---
 
-## ❓ FAQ
+## ❓ Frequently Asked Questions {#faq}
 
 ### Q1: How do I choose a branch type?
 
@@ -387,7 +388,7 @@ Follow the [Commit Convention](commit-convention.md):
 
 - New feature → `feature/`
 - Known defect fix → `bugfix/`
-- Emergency production fix → `hotfix/`
+- Urgent production fix → `hotfix/`
 - Documentation update → `docs/`
 - Code refactoring → `refactor/`
 - Test-related work → `test/`
@@ -408,8 +409,8 @@ git checkout -b feature/new-feature
 **Answer:**
 
 - When preparing to release a new version
-- When new feature additions need to be frozen
-- When a dedicated stability test is required
+- When new features need to be frozen
+- When a stable version needs dedicated testing
 
 ### Q4: How should branch conflicts be handled?
 
@@ -420,24 +421,24 @@ git checkout -b feature/new-feature
 3. Merge and resolve conflicts: `git rebase dev` or `git merge dev`
 4. Continue development after resolving the conflicts
 
-**Do not resolve conflicts by taking one side of an entire file**: you must not use
-`git checkout --ours` / `--theirs` (or an equivalent method) to take one side of the entire file,
-because this silently discards all changes from the other side. The correct approach is a three-way
-merge with `git merge-file` or to resolve each hunk individually. After resolving the conflicts, you
-must compile locally and run the affected tests before committing. Commits that claim to be "pure
-moves" are subject to the same constraint—the criterion for a correct move is "zero semantic diff
-except for paths".
+**Taking one side of an entire file is prohibited during conflict resolution**: You must not use
+`git checkout --ours` / `--theirs` (or an equivalent method) to take one side of an entire file—this
+would silently discard all changes from the other side. The correct approach is a three-way merge
+with `git merge-file` or resolution hunk by hunk. After resolving the conflicts, you must compile
+locally and run tests for the affected areas before committing. Commits that claim to be a "pure
+move" are subject to the same constraint—the criterion for a correct move is "zero semantic diff
+except for the path."
 
 ### Q5: How should a hotfix branch be handled?
 
 **Answer:**
 
 1. Create it from the `main` branch: `git checkout main && git checkout -b hotfix/urgent-fix`
-2. Fix the issue and test it
+2. Fix the issue and test the fix
 3. Create PRs to both `main` and `dev`
 4. Deploy immediately after merging
 
-### Q6: Is there a limit on branch name length?
+### Q6: Is there a length limit for branch names?
 
 **Answer:** It is recommended that branch names not exceed 50 characters to keep them concise and
 clear. Git itself supports longer names, but overly long names reduce readability.
@@ -447,13 +448,13 @@ clear. Git itself supports longer names, but overly long names reduce readabilit
 ## 📚 Related Documentation
 
 - [Commit Convention](commit-convention.md)
-- [Test Specification](test-specification.md)
+- [Testing Specification](test-specification.md)
 
 ---
 
 ## 🔧 Tools and Scripts
 
-### Cleaning Up Merged Branches in Bulk
+### Bulk Cleanup of Merged Branches
 
 ```bash
 # Delete local branches already merged into dev
@@ -490,7 +491,7 @@ echo "已创建并推送分支: $BRANCH_TYPE/$BRANCH_NAME"
 
 ---
 
-> 💡 **Tip**: Keep branches atomic and focused, and make each branch do only one thing. This makes
-> code management clearer and more efficient!
+> 💡 **Tip**: Keep branches atomic and focused, with each branch doing only one thing. This makes
+> code management clearer and more efficient.
 
 > 📞 **Support**: If you have any questions, please discuss them in GitHub Discussions.

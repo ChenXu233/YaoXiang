@@ -2,7 +2,7 @@
 //!
 //! 三个数字必须分开报（03 §5.7 + 6.0 勘察的裁决）：前向零构造 / 全局零构造 / 反向桥重建。
 //!
-//! **WBS 6.3 之后的现状**：03 §5.2 的 13 个死变体已删除，`ast::Type` 收敛为 13 变体，
+//! **的现状**：03 §5.2 的 13 个死变体已删除，`ast::Type` 收敛为 13 变体，
 //! 因此 `REGISTERED_ZERO_FORWARD` 与 `DEAD_VARIANTS_03` 均为空表——**不再有零构造变体**。
 //! 空表不是「门禁失效」：登记机制（`RegisteredZeroVariant` / `FallbackExemption`）与
 //! 注入式核对（`*_with(registry)`）保留，供 6.6 转硬后对新增变体重新登记。
@@ -17,7 +17,7 @@ use crate::scan::{ScanResult, Site, SiteClass, VariantDecl, REBUILD_FUNCTIONS};
 
 /// 03 §5.2 的删除名单（前向口径的零构造变体）。
 ///
-/// **WBS 6.3 已把这 13 个变体从 `ast::Type` 删除**，故此表清空：它只服务于
+/// ** 已把这 13 个变体从 `ast::Type` 删除**，故此表清空：它只服务于
 /// 「13 名单内」的交叉统计（T1.5 的标记），清空后该类统计恒为 0 变体 / 0 点。
 pub const DEAD_VARIANTS_03: &[&str] = &[];
 
@@ -42,7 +42,7 @@ pub struct RegisteredZeroVariant {
 
 /// 前向零构造变体的登记表（白名单 + 逐条兜底豁免）。
 ///
-/// **WBS 6.3 清空**：13 个死变体已从 `ast::Type` 删除，实测前向零构造为 0 个，
+/// ** 清空**：13 个死变体已从 `ast::Type` 删除，实测前向零构造为 0 个，
 /// 故本表为空——旧登记（含 `Void` 的 `parser/statements/types.rs` 错误兜底豁免）
 /// 全部失效并已删除，否则 T1.7 会报「登记但已不成立」与「豁免未命中」。
 /// 6.6 转硬后若新增前向零构造变体，在此登记理由（兜底点还须逐条给 `FallbackExemption`）。
@@ -360,12 +360,8 @@ impl ForwardReport {
         );
         out.push_str("         use …::ast::Type as AstType / use …::ir::Type as IrType）；泛型形参同名时以形参为准（遮蔽）。\n");
         out.push_str("三类（+两处反向桥）不得混算：\n");
-        out.push_str(
-            "  1) parser 前向        ：不在下面任何重建位置的构造点（当前全部落在 parser）\n",
-        );
-        out.push_str(
-            "  2) AST→AST 重建       ：把已有 AST 类型重造一份（不是 MonoType → AST）；\n",
-        );
+        out.push_str("  1) parser 前向：不在下面任何重建位置的构造点（当前全部落在 parser）\n");
+        out.push_str("  2) AST→AST 重建：把已有 AST 类型重造一份（不是 MonoType → AST）；\n");
         out.push_str(
             "                          登记表 = scan.rs 的 REBUILD_FUNCTIONS，逐条与源码对账\n",
         );
@@ -396,7 +392,9 @@ impl ForwardReport {
         out.push_str(
             "「前向零构造」= 前向有效计数为 0 = 原始前向点数 − **已登记**的通配臂兜底豁免点数；\n",
         );
-        out.push_str("         豁免逐条登记在 REGISTERED_ZERO_FORWARD（WBS 6.3 后为空表：零构造变体已删除），\n");
+        out.push_str(
+            "         豁免逐条登记在 REGISTERED_ZERO_FORWARD（为空表：零构造变体已删除），\n",
+        );
         out.push_str(
             "         未登记的兜底点不予豁免、照常计入前向；登记失效（兜底点消失）由 T1.7 报警。\n",
         );
@@ -583,7 +581,7 @@ impl ForwardReport {
         }
         let dead_points: usize = self.dead_list_points().iter().map(|(_, n)| *n).sum();
         out.push_str(&format!(
-            "  其中 WBS 6.3 删除名单（DEAD_VARIANTS_03，已清空）：{} 个变体 / {} 点\n\n",
+            "  其中删除名单（DEAD_VARIANTS_03，已清空）：{} 个变体 / {} 点\n\n",
             self.dead_list_points().len(),
             dead_points
         ));
@@ -734,7 +732,7 @@ impl ForwardReport {
     /// 基线漂移失败项（基线行**可注入**；生产走 [`ForwardReport::gate_failures`]，基线 =
     /// `baseline::SCOUT_BASELINE`）。
     ///
-    /// 单独抽出来是给判据自测用（WBS 6.6.21）：夹具构造**自造基线表**再断言文案形状，
+    /// 单独抽出来是给判据自测用：夹具构造**自造基线表**再断言文案形状，
     /// 而不是读生产常量——生产表一变更/清空，读常量的夹具就会悄悄退化成「在验证空表」，
     /// 判据本身有没有坏就看不出来了。
     pub(crate) fn drift_failures(
@@ -845,7 +843,7 @@ impl ForwardReport {
 mod tests {
     use super::*;
 
-    /// 生产登记表已随 WBS 6.3 清空（不再有零构造变体）；机制测试用合成登记表：
+    /// 生产登记表已随清空（不再有零构造变体）；机制测试用合成登记表：
     /// Void 带一条兜底豁免（验命中/失效），Int 无豁免（验「登记但已不成立」）。
     const TEST_FALLBACK: &[FallbackExemption] = &[FallbackExemption {
         file: "src/frontend/core/parser/statements/types.rs",
@@ -1017,7 +1015,7 @@ mod tests {
 
     // 裁决 2A：基线漂移必须让门禁失败（不是只报告），且报错列出变体名与三类列实测 vs 基线。
     //
-    // 夹具（WBS 6.6.21）：**自造**基线行 + 由同一批行派生的构造点，**不读** `SCOUT_BASELINE`
+    // 夹具：**自造**基线行 + 由同一批行派生的构造点，**不读** `SCOUT_BASELINE`
     // ——读生产常量的写法在生产表变更/清空后会悄悄退化（原来那三条红就是这么来的）。
     #[test]
     fn test_gate_fails_on_baseline_drift() {
@@ -1065,11 +1063,11 @@ mod tests {
             "报错应列出不一致的变体名，实际：{message}"
         );
         assert!(
-            message.contains("前向 实测2(基线1)"),
+            message.contains("前向实测2(基线1)"),
             "报错应给出前向列的实测 vs 基线，实际：{message}"
         );
         assert!(
-            message.contains("AST→AST 实测3(基线3)") && message.contains("反向桥 实测1(基线1)"),
+            message.contains("AST→AST 实测3(基线3)") && message.contains("反向桥实测1(基线1)"),
             "报错应同时列出 AST→AST 与反向桥两列，实际：{message}"
         );
         // 6.6.3 复审 F1：漂移报错必须能定位——带构造点 file:line（合成点固定在 fixture 里）
@@ -1083,7 +1081,7 @@ mod tests {
         );
         // 三列数字来自**自造基线行**（前向 1 / AST→AST 3 / 反向桥 1），不来自生产常量
         assert!(
-            message.contains("合计 实测6(基线5)"),
+            message.contains("合计实测6(基线5)"),
             "报错应给出合计列的实测 vs 基线（派生列），实际：{message}"
         );
     }

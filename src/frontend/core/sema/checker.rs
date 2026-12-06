@@ -51,17 +51,18 @@ pub struct TypeChecker {
     /// 本模块函数的**调用点实参序列**形参名（函数名 → 声明序名字；非类型形参，
     /// q=0 保留）。
     ///
-    /// 用途（D62 / issue #533，6.9.2-B）：E1113 的槽位判据要按**调用点序列**把
+    /// 用途（量词读数 / issue #533，6.9.2-B）：E1113 的槽位判据要按**调用点序列**把
     /// 实参对到形参上，而 `MonoType` 侧已丢掉形参名——名字只在声明 AST 里
     /// （`Type::runtime_value_params` 是这条序列的唯一实现）。登记面与
     /// `declared_fn_type_params` 同一次 walk（Registry 的签名收集），故正文
     /// 检查时全模块函数（含前向声明）都已在表内。
     ///
-    /// 缺项 = 事实不足（未走签名收集的直构场景；方法面的**跨模块方法导入**
-    /// ——#553 face ④ / #539 轴，方法槽位尚无跨界载体）：调用点因此**不判**
-    /// E1113，也不得按位置猜——宁可少报，不可错猜。导入**函数**面的事实已随
-    /// Export 跨界携带（#539：`Export::const_binders` + `Export::call_site_params`，
-    /// 导入方 `import_binding` 按本表同构登记），不再属于缺项。
+    /// 缺项 = 事实不足（未走签名收集的直构场景）：调用点因此**不判** E1113，
+    /// 也不得按位置猜——宁可少报，不可错猜。跨模块两条面都已随导出携带：
+    /// **函数**面经 Export::const_binders + Export::call_site_params（#539，
+    /// 导入方 import_binding 按本表同构登记）；**方法**面经
+    /// ModuleInfo::method_call_site_slots（#568，与 method_bindings 同一可见面，
+    /// 导入方 inject_method_call_site_slots 按首登记为准注入）。
     ///
     /// 键覆盖两个被调面：函数名（`f`）与方法键（`Box.get`，issue #538——方法
     /// 注册与函数签名收集同一次 walk，方法键与 `method_bindings` 的查找键同一
@@ -96,7 +97,7 @@ pub struct TypeChecker {
     ///
     /// typecheck 的**唯一权威定义名映射**：与重载候选的 IR 名在同一次登记
     ///（`add_method_overload_with_params`）算出，随 `TypeCheckResult` 交给
-    /// IR 生成只读消费。键取声明语句的 PlanId（AST 结构身份，D20 同款）——
+    /// IR 生成只读消费。键取声明语句的 PlanId（AST 结构身份，PlanId 键控同款）——
     /// `DefId` 在 lowering 尾部 `assign_defs` 才分配，typecheck 侧不存在；
     /// 按定义遍历序二次推导（旧 `method_def_ordinals` 计数器）已删。
     method_def_ir_names: HashMap<PlanId, String>,
@@ -117,7 +118,7 @@ pub struct TypeChecker {
     early_value_bindings: HashMap<String, PolyType>,
     /// #358：已声明的顶层函数名 → 签名（用于区分重复定义与合法重载）。
     declared_top_fns: HashMap<String, String>,
-    /// 类型级命名空间（WBS 3.20.9 / #522）：「名是不是谓词」的声明级事实。
+    /// 类型级命名空间（#522）：「名是不是谓词」的声明级事实。
     ///
     /// 由 `check_module` / `check_module_collect_all` / `collect_signatures`
     /// 的显式 `namespace` 参数注入——调用方 scan 自己可见的全部单元
@@ -153,7 +154,7 @@ pub struct CallSiteSlots {
     pub const_params: Vec<String>,
 }
 
-/// 类型族 kind 不符统一走 E1002（D1）：两槽填**类型形态**而不是成品散文，
+/// 类型族 kind 不符统一走 E1002：两槽填**类型形态**而不是成品散文，
 /// 用户可见句子全部由 locales 渲染（发射点不硬编任一语言的文案）。
 fn record_family_kind_error(found: &str) -> DiagnosticBuilder {
     ErrorCodeDefinition::type_mismatch(
@@ -171,51 +172,46 @@ fn record_uninstantiated_obligation(
     ErrorCodeDefinition::refined_unproven(record, field, constraint)
 }
 
-/// StatementChecker 构造差集参数（WBS 5.4.1：两处构造点的注入清单合一）。
+/// StatementChecker 构造参数（参数对象化；#598 起**唯一构造点**）。
 ///
-/// 两处构造点（`init_body_checker` 主构造点、`body_checker_mut` 懒构造点）
-/// 经 [`TypeChecker::build_statement_checker`] 走同一构造；共同注入面（8 张
-/// 表，实参表达式逐字同源）在构造点内部一次登记，本结构承载两份清单的
-/// **差集**——主构造点传实值，懒构造点传 `None`/`false`（= 改前懒构造点
-/// 不注入、字段停在 `new()` 缺省的现状，含其已知缺陷行为；缺陷证据与修复
-/// 路径见 `body_checker_mut` 懒构造分支的注释）。与既有 `SpawnCollectCtx`/
-/// `TokenCollectCtx` 参数对象同型，但承载的是**拥有权**构造实参而非遍历期
-/// 借用上下文；字段与 [`inference::StatementChecker`] 的 `set_*` 一一对应
-/// （除 `collect_all` 对应 `set_collect_all_errors` 的条件调用）。
+/// 字段与 [`inference::StatementChecker`] 的 `set_*` 一一对应（除 `collect_all`
+/// 对应 `set_collect_all_errors` 的条件调用）。**全部注入字段必填**：删掉懒构造点
+/// 后只剩一个构造调用方（`init_body_checker`），再保留 `Option` 包裹就留下了
+/// 「传 None 即静默不注入」的第二形态——那正是 #598 的缺陷形状。
 struct StatementCheckerBuildCtx {
-    /// 收集模式（LSP 全量诊断）；懒构造点恒 `false`——现状即不注入
+    /// 收集模式（LSP 全量诊断）
     collect_all: bool,
-    /// RFC-014：vendor 根目录（缺依赖包 E5001 追加 install 提示）
+    /// RFC-014：vendor 根目录（缺依赖包 E5001 追加 install 提示）；无项目根时为空
     vendor_root: Option<std::path::PathBuf>,
     /// 泛型类型定义模板表（内建容器 Vec/Array、运算接口与 Try 由
     /// `TypeChecker::new` 登记；用户项由 pass1 登记）
-    generic_type_defs: Option<HashMap<Nominal, super::environment::GenericTypeDef>>,
+    generic_type_defs: HashMap<Nominal, super::environment::GenericTypeDef>,
     /// 方法绑定表（方法身份 → MonoType，D-1/D-2）
-    method_bindings: Option<HashMap<crate::frontend::core::types::identity::DefPath, MonoType>>,
+    method_bindings: HashMap<crate::frontend::core::types::identity::DefPath, MonoType>,
     /// 方法重载候选表（RFC-011a §3；#452：候选组连声明期形参名一起注入）
-    method_overloads: Option<
-        HashMap<
-            crate::frontend::core::types::identity::DefPath,
-            super::environment::MethodOverloadCandidates,
-        >,
+    method_overloads: HashMap<
+        crate::frontend::core::types::identity::DefPath,
+        super::environment::MethodOverloadCandidates,
     >,
     /// 接口实现登记表（RFC-011b；`finalize_interface_instantiations` 落用户项）
-    interface_impl_registry: Option<HashMap<String, Vec<super::environment::InterfaceImplEntry>>>,
+    interface_impl_registry: HashMap<String, Vec<super::environment::InterfaceImplEntry>>,
     /// 和类型登记表（RFC-010）
-    sum_types: Option<HashMap<Nominal, Vec<super::environment::SumVariantDef>>>,
+    sum_types: HashMap<Nominal, Vec<super::environment::SumVariantDef>>,
     /// 类型定义表（TypeRef → Struct 解析；判等 δ 展开表同源——6.9.3d）
-    type_defs: Option<TypeTable>,
+    type_defs: TypeTable,
     /// 类型身份派生索引（身份 → 本地键）
-    type_identity_index: Option<HashMap<Nominal, String>>,
-    /// 证明函数基类型表（RFC-027 Phase 2.5；主构造点从 `env.vars` 派生）
-    proof_fn_bases: Option<HashMap<String, MonoType>>,
+    type_identity_index: HashMap<Nominal, String>,
+    /// 证明函数基类型表（RFC-027 Phase 2.5；从 `env.vars` 派生）
+    proof_fn_bases: HashMap<String, MonoType>,
     /// 谓词排除判据单一事实源（类型级命名空间谓词名，3.20.8/3.20.9——#522）
-    predicate_names: Option<HashSet<String>>,
+    predicate_names: HashSet<String>,
     /// 类型命名空间（`env.types` 键集，SPEC §7.1）
-    type_names: Option<HashSet<String>>,
+    type_names: HashSet<String>,
+    /// 预定义常量函数表（`env.const_functions`；类型位常量函数应用的求值判据）
+    const_functions: HashMap<String, crate::frontend::core::types::eval::const_eval::ConstFunction>,
     /// W1003 模块级导入名监视集（`set_import_watch` 是 extend 语义；
     /// 本注入点无既有消费次序可观察——变量登记族不经监视集读）
-    import_watch: Option<HashMap<String, String>>,
+    import_watch: HashMap<String, String>,
 }
 
 /// 取顶层语句的函数**名与签名**（值/HOF 绑定也算函数）。
@@ -316,10 +312,18 @@ impl TypeChecker {
             dependent_type_env.register_effect_spec(spec);
         }
 
+        // 方法面的调用点槽位事实（#568）：与上面 all_method_bindings 同一可见面。
+        // 单文件模式下只有 std 模块有方法条目；多文件模式由 driver 按注册表快照
+        // 注入（inject_method_call_site_slots），两处同一判据。
+        let mut declared_call_site_params = HashMap::new();
+        for (key, slots) in env.module_registry.all_method_call_site_slots() {
+            declared_call_site_params.entry(key).or_insert(slots);
+        }
+
         Self {
             env,
             declared_fn_type_params: HashMap::new(),
-            declared_call_site_params: HashMap::new(),
+            declared_call_site_params,
             body_checker: None,
             vendor_root: None,
             semantic_db: semantic_db::SemanticDB::new(),
@@ -488,6 +492,38 @@ impl TypeChecker {
         self.declared_call_site_params.get(name).cloned()
     }
 
+    /// 方法面的**调用点槽位事实**出口（#568）：方法身份投影 → 槽位表。
+    ///
+    /// 只导出**方法条目**：方法集合以 env.method_bindings 的键为权威（方法身份
+    /// 的单一登记口），再按同一投影回查槽位表——不按字符串拆名、不新增平行表。
+    /// 消费面 = Registry 的方法可见面（ModuleInfo::method_call_site_slots →
+    /// 导入方 inject_method_call_site_slots）。
+    pub fn method_call_site_slots(&self) -> HashMap<String, CallSiteSlots> {
+        self.env
+            .method_bindings
+            .keys()
+            .filter_map(|key| {
+                let projected = key.project();
+                self.declared_call_site_params
+                    .get(&projected)
+                    .map(|slots| (projected, slots.clone()))
+            })
+            .collect()
+    }
+
+    /// 导入方注入方法面的调用点槽位事实（#568）。
+    ///
+    /// 可见面与 method_bindings 相同（注册表全部模块）；条目按**首登记为准**
+    /// （与本地声明口 or_insert 同口径：重载方法不互相覆盖槽位事实）。
+    pub fn inject_method_call_site_slots(
+        &mut self,
+        facts: HashMap<String, CallSiteSlots>,
+    ) {
+        for (key, slots) in facts {
+            self.declared_call_site_params.entry(key).or_insert(slots);
+        }
+    }
+
     pub fn env(&mut self) -> &mut TypeEnvironment {
         &mut self.env
     }
@@ -548,7 +584,7 @@ impl TypeChecker {
     /// 在收集模式下，将收集所有错误后统一返回。
     ///
     /// `namespace`：本单元可见的类型级命名空间（`probe::TypeLevelNamespace`
-    /// ——「名是不是谓词」的声明级事实，WBS 3.20.9 / #522）。单文件入口传
+    /// ——「名是不是谓词」的声明级事实， / #522）。单文件入口传
     /// `scan_one(module)`；多文件入口传全部单元的 scan 并集。无默认值——
     /// 漏接即编译错误，不存在默认空集的静默路径。
     pub fn check_module(
@@ -579,7 +615,7 @@ impl TypeChecker {
     /// 用于在构建 Registry 时提取每个文件顶层绑定的真实 `MonoType`。
     /// 函数体里的跨文件引用留到完整三遍（pass3）才检查，彼时 Registry 已就绪。
     ///
-    /// `namespace`：Registry 阶段的谓词名可见面（WBS 3.20.9 / #522）。
+    /// `namespace`：Registry 阶段的谓词名可见面（#522）。
     /// 本方法**不执行第零遍**（`env.predicate_defs` 在此阶段为空）、导入
     /// 也未并——谓词判定只能走声明级 namespace，调用方（driver 的
     /// Registry 臂 / 嵌入 std）须传全部可见单元的 scan 并集。
@@ -593,7 +629,7 @@ impl TypeChecker {
         >,
     ) {
         self.type_level_namespace = namespace.clone();
-        // 导入面先成形（WBS 4.9.10 D-5）：pass2 的方法登记要按它定身份，
+        // 导入面先成形：pass2 的方法登记要按它定身份，
         // 漏建会让签名收集把本单元类型的方法落进无模块键位（静默错配）。
         self.env.install_import_face(module);
         // H1：先补种本单元谓词表，使 pass1 的记录模型分类看到内联命题体
@@ -708,7 +744,7 @@ impl TypeChecker {
         self.flush_pending_body_bindings();
     }
 
-    /// StatementChecker 唯一构造点（WBS 5.4.1）：两处构造点共用的注入清单。
+    /// StatementChecker 唯一构造点：两处构造点共用的注入清单。
     ///
     /// 共同注入面（改前两构造点逐字重复的 8 张表）在此一次登记；差集注入面
     /// 由 [`StatementCheckerBuildCtx`] 显式承载——主构造点传实值，懒构造点传
@@ -746,48 +782,27 @@ impl TypeChecker {
         // 模块成员缺失报 E1043 而非 E1042
         body_checker.set_module_registry(self.env.module_registry.clone());
         body_checker.set_module_aliases(self.env.module_aliases.clone());
-        // —— 差集注入面（显式参数；None = 不注入，字段停在 `new()` 缺省）——
+        // —— 单构造点的全量注入面（#598：不再有「传 None 即不注入」的第二种形态）——
         if let Some(vendor_root) = ctx.vendor_root {
             // RFC-014：vendor 根注入——缺依赖包的 E5001 追加 install 提示
             body_checker.set_vendor_root(vendor_root);
         }
-        if let Some(defs) = ctx.generic_type_defs {
-            body_checker.set_generic_type_defs(defs);
-        }
-        if let Some(bindings) = ctx.method_bindings {
-            // 方法绑定表与方法重载候选表（键都是方法身份，D-1/D-2）
-            body_checker.set_method_bindings(bindings);
-        }
-        if let Some(overloads) = ctx.method_overloads {
-            body_checker.set_method_overloads(overloads);
-        }
-        if let Some(registry) = ctx.interface_impl_registry {
-            // RFC-011b: 接口实现登记表（finalize_interface_instantiations 已落表）
-            body_checker.set_interface_impl_registry(registry);
-        }
-        if let Some(sum_types) = ctx.sum_types {
-            body_checker.set_sum_types(sum_types);
-        }
-        if let Some(type_defs) = ctx.type_defs {
-            body_checker.set_type_defs(type_defs);
-        }
-        if let Some(index) = ctx.type_identity_index {
-            body_checker.set_type_identity_index(index);
-        }
-        if let Some(bases) = ctx.proof_fn_bases {
-            body_checker.set_proof_fn_bases(bases);
-        }
-        if let Some(names) = ctx.predicate_names {
-            body_checker.set_predicate_names(names);
-        }
-        if let Some(names) = ctx.type_names {
-            body_checker.set_type_names(names);
-        }
-        if let Some(watch) = ctx.import_watch {
-            // #321 W1003：模块级导入名监视集（函数体级 use 由
-            // process_use_stmt 自行登记）；extend 语义
-            body_checker.set_import_watch(watch);
-        }
+        body_checker.set_generic_type_defs(ctx.generic_type_defs);
+        // 方法绑定表与方法重载候选表（键都是方法身份，D-1/D-2）
+        body_checker.set_method_bindings(ctx.method_bindings);
+        body_checker.set_method_overloads(ctx.method_overloads);
+        // RFC-011b: 接口实现登记表（finalize_interface_instantiations 已落表）
+        body_checker.set_interface_impl_registry(ctx.interface_impl_registry);
+        body_checker.set_sum_types(ctx.sum_types);
+        body_checker.set_type_defs(ctx.type_defs);
+        body_checker.set_type_identity_index(ctx.type_identity_index);
+        body_checker.set_proof_fn_bases(ctx.proof_fn_bases);
+        body_checker.set_predicate_names(ctx.predicate_names);
+        body_checker.set_type_names(ctx.type_names);
+        body_checker.set_const_functions(ctx.const_functions);
+        // #321 W1003：模块级导入名监视集（函数体级 use 由
+        // process_use_stmt 自行登记）；extend 语义
+        body_checker.set_import_watch(ctx.import_watch);
         if ctx.collect_all {
             body_checker.set_collect_all_errors(true);
         }
@@ -796,12 +811,17 @@ impl TypeChecker {
 
     /// 构建并安装函数体检查器（check_module_impl 与 #397 导出面收割共用）。
     ///
+    /// **契约（#598）**：它是 `StatementChecker` 的**唯一安装点**——不存在
+    /// 「懒构造」第二入口。直接调 [`Self::check_stmt`] 的调用方必须先调本函数，
+    /// 否则 panic（未初始化不是可恢复的用户错误）。`pub(crate)` 的第二个用途是
+    /// 单元测试的直构入口（`sema/tests` 与 `inference/tests` 的语句面用例）。
+    ///
     /// 检查器本体经 [`Self::build_statement_checker`] 单点构造（差集 13 表
     /// 全量传实值）；本函数在其上同步两样东西：
     /// ① `env.vars`（native 短名标注为「导入」，避免 E2010 误报）；
     /// ② T3 顶层值绑定占位（前向引用名字可见，pass3/收割执行到时覆盖）。
     /// （W1003 模块级导入名监视集随构造差集注入面传入。）
-    fn init_body_checker(
+    pub(crate) fn init_body_checker(
         &mut self,
         collect_all: bool,
     ) {
@@ -851,22 +871,23 @@ impl TypeChecker {
         let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
             collect_all,
             vendor_root: self.vendor_root.clone(),
-            generic_type_defs: Some(self.env.generic_type_defs.clone()),
-            method_bindings: Some(self.env.method_bindings.clone()),
-            method_overloads: Some(self.env.method_overloads.clone()),
-            interface_impl_registry: Some(self.env.interface_impl_registry.clone()),
-            sum_types: Some(self.env.sum_types.clone()),
+            generic_type_defs: self.env.generic_type_defs.clone(),
+            method_bindings: self.env.method_bindings.clone(),
+            method_overloads: self.env.method_overloads.clone(),
+            interface_impl_registry: self.env.interface_impl_registry.clone(),
+            sum_types: self.env.sum_types.clone(),
             // 类型定义表与 `env.types` **同型**（6.9.3d）：判等判定点的 δ 展开
             // 表直接复用这张注入表，不再剥成 `MonoType` 体——那样判等还得
             // 另造一张同内容表。
-            type_defs: Some(self.env.types.clone()),
-            type_identity_index: Some(self.env.type_identity_index().clone()),
-            proof_fn_bases: Some(proof_fn_bases),
-            predicate_names: Some(predicate_names),
-            type_names: Some(type_names),
-            import_watch: Some(self.import_watch.clone()),
+            type_defs: self.env.types.clone(),
+            type_identity_index: self.env.type_identity_index().clone(),
+            proof_fn_bases,
+            predicate_names,
+            type_names,
+            const_functions: self.env.const_functions.clone(),
+            import_watch: self.import_watch.clone(),
         });
-        *self.body_checker_mut() = body_checker;
+        self.body_checker = Some(body_checker);
 
         // 将环境中的变量同步到 body_checker。
         //
@@ -1015,7 +1036,7 @@ impl TypeChecker {
         module: &Module,
         collect_all: bool,
     ) -> TypeCheckResult {
-        // 导入面先成形（WBS 4.9.10 D-5 / L3-1b）：三遍里的方法键与类型身份
+        // 导入面先成形：三遍里的方法键与类型身份
         // 都按它解析。
         self.env.install_import_face(module);
 
@@ -1045,7 +1066,7 @@ impl TypeChecker {
             }
         }
 
-        // B.3 §五 声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
+        // B.3 §五声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
         // 唯一校验点（判定面只判模型/槽；应用面判基名一致性）。
         self.validate_predicate_witness_paths(module.span);
 
@@ -1127,14 +1148,14 @@ impl TypeChecker {
         // RFC-027a §良基性：函数前置条件（形参精化代入后的约束）——良基性
         // `m >= 0` 的证据只能来自它（ℤ 上 `<` 不良基）。
         let param_assumptions = self.collect_param_refinements();
-        // WBS 3.4.2：终止性义务未判定数（无求解器时 Unjudged）随结果一并取出——
+        // 终止性义务未判定数（无求解器时 Unjudged）随结果一并取出——
         // T4「只判定并记录，不发射诊断」是静默通道，计数在 warnings 汇聚点发 W1081。
         let (term_results, unjudged_termination_obligations) =
             super::proof::smt::backend::with_shared_solver(
                 super::proof::smt::backend::SolverConsumer::Termination,
                 |solver| {
                     // RFC-027a T4（即 #377-1）：生产在此注入求解器后端。
-                    // RFC-039 D58：注入的是进程级共享单例的借用（闭包内判定），
+                    // 求解器单例：注入的是进程级共享单例的借用（闭包内判定），
                     // 不再每模块新建实例——缓存计数因此跨消费点累计。
                     // `None`（Z3 初始化失败）时保持不注入：SMT 路径不执行、
                     // 判定为 Unjudged，由 W1081 计数上报（wasm 自 #435 起同带 Z3）。
@@ -1163,7 +1184,7 @@ impl TypeChecker {
         // #256：类型账本从推断层移交，供 Move/Dup 分类
         // #265：经证明管线入口 check_ownership，分支守卫注入假设栈
         let (release_plan, escaped_refs, ownership_degradation) = {
-            // WBS 4.4.3 / 02 §S5 (d)：输入取自 body_checker（#256 账本 +
+            //  (d)：输入取自 body_checker（#256 账本 +
             // #335 G3 调用点所有权表）。缺失即降级为空输入并留诊断（第三项），
             // 在下方 warnings 汇聚点发射——静默降级曾是「静默不动作」通道。
             let (ledger, call_ownership, degradation) = self.ownership_inputs(module.span);
@@ -1186,7 +1207,7 @@ impl TypeChecker {
                         let _model_guard = crate::util::diagnostic::push_current_span(module.span);
                         self.add_error(model.into_diagnostic());
                     }
-                    // 02-stage-contract §漏洞证据链第 8 步（WBS 3.2.1）：所有权层
+                    // 01-architecture §义务账本：所有权层
                     // Unproven 不得被空臂吞掉——记账（proof_calls 上抛，与
                     // 5179/5318/5448 三处精化分支同一契约）+ 诊断（into_result
                     // 既定转换路径，不新造第二个 Unproven→Diagnostic 实现）。
@@ -1222,7 +1243,7 @@ impl TypeChecker {
         // 即便类型检查存在错误（如语法或类型错误），我们也要尽可能收集当前的语义 token，保证代码染色等功能
         self.collect_semantic_tokens(module);
 
-        // 语义事件排空（#433/D55）：绑定期采集的定义/引用/导入事件落 SemanticDB。
+        // 语义事件排空（#433/LSP 语义索引）：绑定期采集的定义/引用/导入事件落 SemanticDB。
         // 定义与引用经 VarInfo.definition_span 同源衔接（resolves_to → DefId），
         // dummy 定义（导入名/占位）不入列，对应引用的 resolves_to 落空 DefId，
         // 跳转按 precise-only 返回 None。同 (名字, span) 去重——同一绑定
@@ -1397,7 +1418,7 @@ impl TypeChecker {
         } else {
             HashMap::new()
         };
-        // 调用点结果类型（RFC-039 D20：调用点 `PlanId` 键控；ir_gen 按同一身份回查）。
+        // 调用点结果类型（PlanId 键控：调用点 `PlanId` 键控；ir_gen 按同一身份回查）。
         // 收敛在导出点做一次：记录点存原样推断结果（`dict.new()` 一类要等使用点才收敛）。
         let expr_result_types = match self.body_checker.as_ref() {
             Some(bc) => bc.finalize_expr_result_types(),
@@ -1407,10 +1428,10 @@ impl TypeChecker {
         // #321 W1003：未使用导入警告（Warning 级，不阻断编译，经 warnings 通道流出）
         let import_warnings = self.collect_unused_import_warnings(module);
 
-        // WBS 3.4.2：求解器缺失时终止性测度义务判 Unjudged——「未判」≠「成立」，
+        // 求解器缺失时终止性测度义务判 Unjudged——「未判」≠「成立」，
         // 义务存在而判不了必须让用户知情（Warning 级，不阻断——同 W1003 契约）
         let mut warnings = import_warnings;
-        // WBS 4.4.3 / 02 §S5 (d)：所有权层输入降级（无 body_checker）留痕——
+        //  (d)：所有权层输入降级（无 body_checker）留痕——
         // 生产路径不可达（`init_body_checker` 先行），一旦发射即阶段契约被破坏。
         warnings.extend(ownership_degradation);
         if unjudged_termination_obligations > 0 {
@@ -1422,7 +1443,7 @@ impl TypeChecker {
             );
         }
 
-        // WBS 3.4.1：编译期不可求值的 const 泛型约束——事实链
+        // 编译期不可求值的 const 泛型约束——事实链
         //（environment → ExpressionInferrer → StatementChecker）在此汇聚，
         // 发射 W1063（Warning 级，不阻断——与 W1003 同一契约）
         if let Some(ref bc) = self.body_checker {
@@ -1462,7 +1483,7 @@ impl TypeChecker {
             interface_impl_registry: self.env.interface_impl_registry.clone(),
             sum_types: self.env.sum_types.clone(),
             // 和类型参数名表：与 sum_types 同键（类型身份）。模板表已是身份键控，
-            // 因此直接按身份过滤，不再经本地键往返（WBS 4.9.12 T2e）。
+            // 因此直接按身份过滤，不再经本地键往返。
             sum_type_param_names: self
                 .env
                 .generic_type_defs
@@ -1482,8 +1503,8 @@ impl TypeChecker {
     /// 取所有权层输入：类型账本（#256）+ 调用点所有权解析表（#335 G3）。
     ///
     /// `body_checker` 缺失 ⇒ 空输入——所有权分析退化为「什么都不冲突」
-    /// （**静默不动作**，RFC-039 D59 C 类 / 02 §S5 (d)）。返回值第三项即该降级的
-    /// 留痕诊断（WBS 4.4.3），调用方经 warnings 通道发射（不阻断编译）。
+    /// （**静默不动作**，语义修正分流 C 类 / 02 §S5 (d)）。返回值第三项即该降级的
+    /// 留痕诊断，调用方经 warnings 通道发射（不阻断编译）。
     ///
     /// 抽成方法而非就地 `unwrap_or_default()`：生产路径上 `init_body_checker`
     /// 先于所有权阶段执行、输入恒存在，降级分支**不可达**——只有把判据抽出来
@@ -1502,7 +1523,7 @@ impl TypeChecker {
                 body_checker.call_ownership.clone(),
                 None,
             ),
-            // WBS 4.4.3：降级必须留痕——空账本照跑（保守方向不变），
+            // 降级必须留痕——空账本照跑（保守方向不变），
             // 但诊断随 warnings 通道上抛（02 §S5 (d) 的「无警告」缺口）
             None => (
                 HashMap::new(),
@@ -1516,37 +1537,18 @@ impl TypeChecker {
         }
     }
 
-    /// 获取 body_checker 的可变引用
+    /// 取 body_checker 的可变引用。
+    ///
+    /// **契约（#598）**：调用前必须已经 [`Self::init_body_checker`]。此前这里有一个
+    /// 「懒构造」第二入口：只注入 8 张共同表、差集 13 表传 None——同一份检查器有两条
+    /// 构造路径、两张必须同步的清单（收敛后差集已显式化为 13 个 Option 参数，
+    /// 但懒构造点仍逐字传 None）。生产不可达（唯一幸存入口是 `pub check_stmt` 直调），
+    /// 却要永久维护第二份清单，且两条路径对同一源码给不同诊断（类型/方法/运算条目表
+    /// 在懒路径缺失）。已删除：安装点唯一（`init_body_checker`），未初始化即内部缺陷。
     fn body_checker_mut(&mut self) -> &mut inference::StatementChecker {
-        if self.body_checker.is_none() {
-            // 懒构造点：不经 check_module/harvest 的 check_stmt 直达入口
-            //（仓库内幸存消费者 = tests/ambiguous_std_short_names.rs 的裸名
-            // 歧名钉测试）。差集 13 表传 `None`/`false` = 改前现状：字段停在
-            // `new()` 缺省。已核实的缺口（行为缺陷，另行处置）：类型/方法/
-            // 运算条目表在此入口缺失——同一源码
-            // `use std.result; main: () -> Void = { r = Result(Int, String).ok(5) }`
-            // 经 `check_module` 全绿，经本入口逐条 `check_stmt` 报
-            // E1001 "Unknown variable: 'Result'"（`Result` 只在主路径 pass2 的
-            // use 合并后才进 `env.types`，且差集表在此不注入）。修复 = 翻转本
-            // 调用点实参（env 侧 use 合并需一并评估），不存在第二份清单需要同步。
-            let body_checker = self.build_statement_checker(StatementCheckerBuildCtx {
-                collect_all: false,
-                vendor_root: None,
-                generic_type_defs: None,
-                method_bindings: None,
-                method_overloads: None,
-                interface_impl_registry: None,
-                sum_types: None,
-                type_defs: None,
-                type_identity_index: None,
-                proof_fn_bases: None,
-                predicate_names: None,
-                type_names: None,
-                import_watch: None,
-            });
-            self.body_checker = Some(body_checker);
-        }
-        self.body_checker.as_mut().unwrap()
+        self.body_checker
+            .as_mut()
+            .expect("body_checker 未初始化：check_stmt 须在 init_body_checker 之后调用（#598）")
     }
 
     /// 收集函数签名（第一遍扫描）
@@ -1669,6 +1671,100 @@ impl TypeChecker {
         collect_unsafe_type_defs_pub(stmt, out);
     }
 
+    /// #624：把**用户声明**的常量函数登记进类型位求值表。
+    ///
+    /// 判据：RFC-011 §「编译期确定性保证」——「编译器会自动：1. 检测类型位置上的函数
+    /// 调用 … 3. 在编译期执行求值 4. 将结果嵌入生成的类型」。此前求值表只有
+    /// `register_predefined_const_functions` 灌的两条硬编码条目，用户函数一律落到
+    /// 「未知类型」出口（E1003）。
+    ///
+    /// 登记条件（全部满足才收，宁可少收）：
+    ///
+    /// 1. 顶层 `name: <签名> = <lambda | block>`；
+    /// 2. 形参全部有**标量**注解（`Int` / `Bool`——常量值的定义域），无名形参不收；
+    /// 3. 体可转换成 `ConstExpr`（单语句 `return` / 单表达式块 / `if` 链 / 裸名调用，
+    ///    见 `convert_block_to_const_expr`）；多语句块、`match`、柯里化参数组一律不收。
+    ///
+    /// 递归由求值器自己的深度闸兜底（`ConstGenericEval::max_depth`），本函数不判终止。
+    ///
+    /// **覆盖内建**：用户写了同名函数就以用户的为准——内建表本来只是「求值入口出现
+    /// 之前」的过渡事实，让内建赢会把用户函数静默算成另一个结果。
+    fn register_user_const_function(
+        &mut self,
+        stmt: &crate::ast::Stmt,
+    ) {
+        use crate::ast::{Expr, StmtKind, Type};
+        let StmtKind::Assign {
+            target,
+            type_annotation: Some(annotation),
+            value: Some(value),
+            ..
+        } = &stmt.kind
+        else {
+            return;
+        };
+        let Expr::Var(name, _) = target.as_ref() else {
+            return;
+        };
+        // 形参：全部有名、且注解是常量值定义域里的标量。
+        let mut params = Vec::new();
+        for param in annotation.runtime_value_params() {
+            if param.name.is_empty() {
+                return;
+            }
+            let scalar = matches!(
+                param.ty.as_ref(),
+                Some(Type::Name { name, .. }) if matches!(name.as_str(), "Int" | "Bool")
+            );
+            if !scalar {
+                return;
+            }
+            params.push(param.name);
+        }
+        if params.is_empty() {
+            return;
+        }
+        // 返回位必须是**值类型**（`Int` / `Bool`）：`(x: Int) -> Type` 是谓词/证明
+        // 函数（`IsPositive: (x: Int) -> Type = x > 0`），它在类型位的应用是**谓词
+        // 判定**，不是常量函数求值——收进来会把 `IsPositive(-1)` 算成 `false` 字面量，
+        // 精化与证明管道整体失效（实测：`test_e2e_proof_fn_expression_form_fails_on_false`）。
+        let mut return_ty: &Type = annotation;
+        while let Type::Fn { return_type, .. }
+        | Type::Paren(return_type)
+        | Type::NamedParen {
+            inner: return_type, ..
+        } = return_ty
+        {
+            return_ty = return_type.as_ref();
+        }
+        let value_return = matches!(
+            return_ty,
+            Type::Name { name, .. } if matches!(name.as_str(), "Int" | "Bool")
+        );
+        if !value_return {
+            return;
+        }
+        // 函数体：lambda 体或裸块（`name: <签名> = { ... }`）。
+        let body = match value.as_ref() {
+            Expr::Lambda { body, .. } => body.as_ref(),
+            Expr::Block(block) => block,
+            _ => return,
+        };
+        let Some(const_body) =
+            crate::frontend::core::types::eval::const_eval::convert_block_to_const_expr(body)
+        else {
+            return;
+        };
+        self.env.add_const_function(
+            name.clone(),
+            crate::frontend::core::types::eval::const_eval::ConstFunction::new(
+                name.clone(),
+                params,
+                const_body,
+            ),
+        );
+    }
+
     fn collect_function_signature(
         &mut self,
         stmt: &crate::ast::Stmt,
@@ -1678,6 +1774,9 @@ impl TypeChecker {
         // 的 pass2 与 `collect_signatures`）都经这里，故登记只有这一处。
         // 函数条目的 `const_params` 留空——函数面的 q=0 事实以
         // `PolyType::const_binders` 为声明期登记口（见 `CallSiteSlots` 文档）。
+        // #624：用户声明的常量函数登记（类型位应用的求值面）。放在签名收集的
+        // **唯一入口**里，两条签名收集路径（`collect_signatures` 与 pass2）同源。
+        self.register_user_const_function(stmt);
         if let crate::ast::StmtKind::Assign {
             target,
             type_annotation,
@@ -1842,7 +1941,7 @@ impl TypeChecker {
                     // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
                     // 约束求解在实例化点查接口实现登记表
                     &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
-                    // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
+                    // const 参数可接受的类型名：唯一权威在 L3 的探针
                     &super::probe::SemanticProbe,
                 );
                 // 处理统一函数语法
@@ -1944,7 +2043,7 @@ impl TypeChecker {
                 // === 函数 const 泛型判定（量词事实） ===
                 // 判定不在这里发生：唯一分类器 `ast::classify_compile_time_value_params`
                 // 由唯一解析源 `ast::resolve_param_quantities` 调用，结论写成
-                // `Param::quantity == Some(Zero)`（D62 / issue #533）。本面只注入两个问答。
+                // `Param::quantity == Some(Zero)`（量词读数 / issue #533）。本面只注入两个问答。
                 //
                 // 扫描面 = **整棵 `type_annotation`**（SPEC type-system §7.1：
                 // 「类型位置」指声明中的全部 `Type` 子树——形参标注、返回类型、
@@ -2735,7 +2834,7 @@ impl TypeChecker {
             // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
             // 约束求解在实例化点查接口实现登记表
             &|name| super::probe::is_trait_bound_name(name, |x| self.env.has_trait(x)),
-            // const 参数可接受的类型名：唯一权威在 L3 的探针（WBS 6.6.9）
+            // const 参数可接受的类型名：唯一权威在 L3 的探针
             &super::probe::SemanticProbe,
         );
         let param_names: Vec<String> = generic_params.iter().map(|p| p.name.clone()).collect();
@@ -2797,7 +2896,7 @@ impl TypeChecker {
         }
 
         let poly = PolyType::mono(self.mono_from_annotation(&definition.clone()));
-        // 定义侧身份注入（RFC-039 D64）：本单元声明的类型名带 own_module 身份
+        // 定义侧身份注入（类型身份）：本单元声明的类型名带 own_module 身份
         // （多文件 = 单元键，单文件 = 空串/平路径，与 ImportFace::build 同开关）。
         // 名义头是**定义侧**的唯一身份来源：Struct/Enum 记录名、以及泛型模板
         // 的头部都在这里定格，引用侧（注解/构造器/变体/运算符）经导入面解析到
@@ -2835,7 +2934,16 @@ impl TypeChecker {
             poly.body.clone(),
             record_model.as_ref(),
         ));
-        self.env.add_type(name.to_string(), poly.clone());
+        // 身份由定义点显式给出（#623）：**类型别名**没有「体形状」可推身份
+        // （`IntList: Type = List(Int)` 的体是一个容器类型，不带 Nominal），
+        // 若只按 `Nominal::flat(写名)` 入表，带模块的引用（`nominal.module()` 非空，
+        // 单元键如 `p_alias2`）就查不到它——别名在限定单元里对所有「按身份查」的
+        // 消费者不可见（函数体检查器的字段/索引分发、δ 展开）。
+        let declared_identity = identity
+            .clone()
+            .unwrap_or_else(|| Nominal::flat(name).expect("已声明类型的写名必须是合法裸名"));
+        self.env
+            .add_type_with_identity(name.to_string(), poly.clone(), declared_identity);
         // 记录模型的键 = 类型身份：必须在 add_type 之后登记（先有身份条目才解析得出）。
         if let Some(model) = record_model {
             self.env.add_record_model(name, model);
@@ -2995,7 +3103,7 @@ impl TypeChecker {
                 .map(|p| p.name.clone())
                 .collect();
 
-            // 量词事实的唯一解析源（D62 / issue #533）：构造器面的扫描面 = 定义体
+            // 量词事实的唯一解析源（量词读数 / issue #533）：构造器面的扫描面 = 定义体
             // （SPEC §7.1 的「类型位置」在构造器面就是类型体里的全部 `Type` 子树），
             // 与函数三面**同一分类器**；命名空间问答同样注入 `is_declared_type_name`
             // （各处同源）。本面不做谓词短路：类型体里的应用项（`Assert(N > 0)` /
@@ -3149,7 +3257,7 @@ impl TypeChecker {
             // 冲突（坑⑦，预置登记时代同一约定）。非泛型和类型无模板，跳过。
             if let Some(def) = self.env.generic_def_mut(name) {
                 def.poly.body = MonoType::Generic {
-                    // 身份与定义侧同一事实（D64）：模板头是**注解实例化**的来源，
+                    // 身份与定义侧同一事实：模板头是**注解实例化**的来源，
                     // 平路径头会让 `Result(T, E)` 注解与变体构造产物分属两种身份。
                     name: identity.clone().unwrap_or_else(|| {
                         Nominal::flat(AsRef::<str>::as_ref(&(name)))
@@ -3473,7 +3581,7 @@ impl TypeChecker {
         }
     }
 
-    /// B.3 §五 声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
+    /// B.3 §五声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
     ///
     /// 唯一校验点（判定面只判模型/槽，应用面判基名一致性）。D1 裁决：不新增码——
     /// 未知字段报 E1042，数据字段/非前提位置报 E1092。
@@ -3725,3 +3833,6 @@ mod record_model;
 mod refinement;
 mod semantic_tokens;
 mod use_import;
+
+#[cfg(test)]
+mod tests;

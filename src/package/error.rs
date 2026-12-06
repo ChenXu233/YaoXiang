@@ -34,7 +34,7 @@ pub enum PackageError {
     #[error("cache error: {0}")]
     Cache(String),
 
-    /// Not inside a YaoXiang workspace (no [workspace] in any yaoxiang.toml, RFC-014c)
+    /// Not inside a YaoXiang workspace (no `[workspace]` in any yaoxiang.toml, RFC-014c)
     #[error("not a YaoXiang workspace: [workspace] section not found")]
     NotWorkspace,
 

@@ -69,7 +69,7 @@ module
     Load v2 <- %1
     Load v3 <- int(3)
     Lt v1 <- v2, v3
-    JmpIfNot v1 -> instr(44)
+    JmpIfNot v1 -> instr(45)
     Load v4 <- %1
     Load v5 <- int(1)
     Add %1 <- v4, v5
@@ -89,7 +89,7 @@ module
     Call v15 <- string("std.list.iter") [v6] (def=d0)
     Drop v6
     Call v16 <- string("std.list.has_next") [v15] (def=d1)
-    JmpIfNot v16 -> instr(43)
+    JmpIfNot v16 -> instr(44)
     Call v17 <- string("std.list.next") [v15] (def=d2)
     Store %2 <- v17
     Load v19 <- %2
@@ -101,10 +101,11 @@ module
     Load v24 <- int(4)
     Eq v22 <- v23, v24
     JmpIfNot v22 -> instr(39)
-    Jmp -> instr(43)
+    Jmp -> instr(44)
     Load v26 <- %0
     Load v27 <- %2
     Add %0 <- v26, v27
+    Drop %2
     Jmp -> instr(25)
     Jmp -> instr(3)
     Load v30 <- %0
@@ -119,7 +120,7 @@ module
     Load v35 <- %4
     Load v36 <- int(5)
     Lt v34 <- v35, v36
-    JmpIfNot v34 -> instr(77)
+    JmpIfNot v34 -> instr(78)
     Load v37 <- %4
     Load v38 <- int(1)
     Add %4 <- v37, v38
@@ -128,7 +129,7 @@ module
     Mod v41 <- v43, v44
     Load v42 <- int(0)
     Eq v40 <- v41, v42
-    JmpIfNot v40 -> instr(75)
+    JmpIfNot v40 -> instr(76)
     Load v46 <- %4
     Load v47 <- int(10)
     Mul %5 <- v46, v47
@@ -137,9 +138,9 @@ module
     Add %3 <- v48, v49
     Drop %5
     Move v39 <- v45
-    Jmp -> instr(75)
+    Jmp -> instr(76)
     Load v33 <- void
-    Jmp -> instr(53)
+    Jmp -> instr(54)
     Load v52 <- %3
     Load v53 <- int(60)
     Eq v51 <- v52, v53

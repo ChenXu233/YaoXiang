@@ -1,6 +1,6 @@
 //! 诊断文案与 locales 同源——issue #509 残留①②③的渲染级锚（CLI 子进程级）
 //!
-//! 判据来源：issue #509（WBS 3.21.5，#469 后续残留）——诊断 message/参数位
+//! 判据来源：issue #509（#469 后续残留）——诊断 message/参数位
 //! 文案在发射点不硬编成品串，文案住 `locales/*.json`、随 `error_lang()` 渲染；
 //! zh 形态必须与迁移前硬编文案**逐字节一致**（只换载体不换文面）。
 //!
@@ -171,12 +171,12 @@ fn test_e1002_expected_expression_path_renders_shared_text_with_interface_suffix
     );
 }
 
-// ── RFC-039 D64 显示口径（用户批准方案 B）：同名不同身份限定、其余裸名 ────────
+// ── 类型身份显示口径（用户批准方案 B）：同名不同身份限定、其余裸名 ────────
 
 /// 单文件里用户类型与 std 已声明类型同名且同现**一条诊断**：两侧都按身份限定
 /// （用户侧单元键 = 文件 stem，std 侧 = 提供模块键）。
 ///
-/// 判据来源：RFC-039 D64 显示口径补条款——只按身份集合判定，不看「是否单文件」；
+/// 判据来源：类型身份显示口径补条款——只按身份集合判定，不看「是否单文件」；
 /// std 已声明类型在任何编译形态都携带模块身份（`registry.std_type_origins`），
 /// 单文件 CLI check 的用户类型同样带单元键（driver `qualify_methods = true`）。
 const SINGLE_FILE_USER_JSON_SHADOWS_STD_JSON: &str = concat!(
@@ -205,7 +205,7 @@ fn test_single_file_std_and_user_same_named_types_render_qualified_std_side() {
     // Assert：两侧都限定到各自模块键（同名不同身份 ⇒ 文本可区分）。
     assert!(
         zh.contains("std.json.Json"),
-        "std 已声明类型的身份必须参与冲突判定并限定（D64 显示口径）；got:\n{zh}"
+        "std 已声明类型的身份必须参与冲突判定并限定（类型身份显示口径）；got:\n{zh}"
     );
     assert!(
         zh.contains("same_name_std_user.Json"),

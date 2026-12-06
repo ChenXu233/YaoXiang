@@ -1011,7 +1011,7 @@ fn test_e2e_three_read_borrows_no_conflict() {
 #[test]
 fn test_e2e_read_then_write_conflict() {
     // Arrange: { mut x = 42; a = &x; b = &mut x; print(a) }
-    // #290 F2 语义（D5）：读令牌 a 在 &mut 之后仍被使用 → 活跃期覆盖写点 → 冲突。
+    // #290 F2 语义：读令牌 a 在 &mut 之后仍被使用 → 活跃期覆盖写点 → 冲突。
     //（a 若在 &mut 前已用完或从未使用 → NLL 语义不冲突，见下条测试）
 
     // Act
@@ -1712,6 +1712,49 @@ fn test_e2e_move_conservative_at_merge() {
         !move_errors.is_empty(),
         "双分支 move 后汇合使用应报 UseAfterMove，得: {:?}",
         results
+    );
+}
+
+#[test]
+fn test_e2e_for_loop_var_rebound_each_iteration_no_stale_move() {
+    // Arrange: for v in [[1],[2]] { w = v }——容器元素按 Move 语义传给 w。
+    // SPEC syntax §3.9.1：每次迭代创建**新绑定**，故第 2 轮不得沿用第 1 轮的
+    // Moved 状态（修前 Declare 在循环之前只执行一次，第 2 轮起误报 E2014）。
+    let (results, _plan, _escaped) = run_source(concat!(
+        "main: () -> Void = {\n",
+        "    for v in [[1], [2]] {\n",
+        "        w = v\n",
+        "    }\n",
+        "}\n",
+        "main()\n",
+    ));
+
+    // Assert
+    let move_errors = disproved_of_kind(&results, DisproofKind::UseAfterMove);
+    assert!(
+        move_errors.is_empty(),
+        "循环变量每轮重新绑定，不得跨迭代报 UseAfterMove，得: {move_errors:?}"
+    );
+}
+
+#[test]
+fn test_e2e_move_across_statements_still_rejected() {
+    // Arrange: 阴性对照——同作用域内 move 后继续读仍须报 UseAfterMove，
+    // 证明「循环变量逐迭代重置」没有把 move 分析整体放松
+    let (results, _plan, _escaped) = run_source(concat!(
+        "main: () -> Void = {\n",
+        "    a = [1]\n",
+        "    b = a\n",
+        "    c = a\n",
+        "}\n",
+        "main()\n",
+    ));
+
+    // Assert
+    let move_errors = disproved_of_kind(&results, DisproofKind::UseAfterMove);
+    assert!(
+        !move_errors.is_empty(),
+        "同作用域内 move 后读取必须仍报 UseAfterMove，得: {results:?}"
     );
 }
 

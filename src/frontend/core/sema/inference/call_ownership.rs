@@ -39,7 +39,7 @@ impl ParamOwnership {
 pub struct CallOwnership {
     /// 与实参按位对齐的所有权
     pub args: Vec<ParamOwnership>,
-    /// 方法接收者的所有权（impl 绑定方法 params[0]；std 容器方法的首实参）
+    /// 方法接收者的所有权（impl 绑定方法 `params[0]`；std 容器方法的首实参）
     pub receiver: Option<ParamOwnership>,
 }
 

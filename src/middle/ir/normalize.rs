@@ -1,6 +1,6 @@
-//! WBS 2.2.1 / RFC-039 P2：规范化 IR 快照的规范化器（07-equivalence-oracle 第二层判据）
+//! 规范化 IR 快照的规范化器（03-ir-and-criteria 第二层判据）
 //!
-//! 规范来源：docs/src/dev/architecture/07-equivalence-oracle.md §第二层
+//! 规范来源：docs/src/dev/architecture/03-ir-and-criteria.md §第二层
 //! 「规范化 IR 快照」。快照必须规范化，否则任何寄存器编号变化都导致全量
 //! diff 失败。规范化规则与 07 表格逐项对应：
 //!
@@ -63,7 +63,7 @@ struct FnCtx {
     locals: Renamer,
     args: Renamer,
     /// SSA 值（`Operand::Value`）：函数内首现序相对化，编号本身无语义
-    /// （04-ssa.md §值标识方式：函数内稠密编号，单调递增）。
+    /// （03-ir-and-criteria.md §值标识方式：函数内稠密编号，单调递增）。
     values: Renamer,
 }
 

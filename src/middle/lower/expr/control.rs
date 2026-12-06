@@ -1,6 +1,6 @@
 //! 控制流表达式（if / match / 模式编译 / return / break / continue / for）
 //!
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast;
 use crate::ast::Expr;
@@ -259,7 +259,7 @@ impl AstToIrGenerator {
         // 绑定进臂专属 scope（遮蔽外层，出臂恢复外层槽位映射——否则后续
         // match 以该名为 scrutinee 会读到从未写入的载荷槽 → 运行时 Void）。
         //
-        // WBS 2.1.2 实测缺陷修复：结果槽先显式预置 Void——末臂守卫失败的
+        //  实测缺陷修复：结果槽先显式预置 Void——末臂守卫失败的
         // 容错落点（fail_jumps 全跳到 end）此前依赖帧 Void 预初始化（隐式，
         // frames.rs:55），汇合点读在 CFG 上存在无定义路径（verify_loose 支配性
         // 判定无法覆盖隐式语义）。显式预置使定义显式化。行为等价：容错路径
@@ -390,7 +390,7 @@ impl AstToIrGenerator {
     }
 
     /// 测试专用入口：把模式编译（含 Union 臂的边界身份解析）暴露给 `lower::tests`
-    /// 的守卫——守卫必须真的驱动模式臂，而不是只查表（WBS 4.9.12 T2e；生产可见性不变）。
+    /// 的守卫——守卫必须真的驱动模式臂，而不是只查表（生产可见性不变）。
     #[cfg(test)]
     pub(in crate::middle::lower) fn compile_pattern_for_test(
         &mut self,
@@ -623,7 +623,7 @@ impl AstToIrGenerator {
                 ..
             } => {
                 // 和类型上下文从被匹配类型解析（载荷位可能是另一和类型）。
-                // 变体表按**类型身份**取（D64）：同名和类型（a.Color / b.Color）
+                // 变体表按**类型身份**取：同名和类型（a.Color / b.Color）
                 // 各用自己声明的变体序；组名仍取裸名（IR/显示口径不变）。
                 let mut stripped = ty.cloned();
                 while let Some(MonoType::Ref { inner, .. }) = stripped {

@@ -1,9 +1,9 @@
-//! Driver 测试 — 基于 02-stage-contract §目标设计 3/4 / RFC-039 L1
+//! Driver 测试 — 基于 01-architecture §Program 与入口 / RFC-039 L1
 //!
 //! §3: Driver 是 Program 的唯一解释器，dispatch 对 Stage 穷尽 match
 //! §4: 跳过由拓扑判定并记录原因（4.1.3：仅 DriverOutcome.skipped 内部记录，
 //!     不外发诊断——外发随 4.3 义务账本）
-//! 验收锚点（09-WBS 4.1.3）：Pipeline::run 改走 Driver 后，单文件路径
+//! 验收锚点：Pipeline::run 改走 Driver 后，单文件路径
 //! 诊断集与退出码逐字节相同。下列用例逐条钉住 pipeline.rs 原函数体的
 //! 可观测行为：错误分类映射、parse 只取首错、死代码开关与 typecheck 警告
 //! 的耦合门控、FailFast 首错即中止。
@@ -236,7 +236,7 @@ fn test_driver_run_script_rebinding_keeps_last_definition() {
 
 /// 在临时目录落一个多文件项目（yaoxiang.toml + 给定 .yx），返回 (dir 守卫, 入口路径)。
 ///
-/// 清单必须是**合法**的（含 `[package] version`）：WBS 3.23.1 / #503 起，
+/// 清单必须是**合法**的（含 `[package] version`）： / #503 起，
 /// 存在但不可读的清单报 E3024 并中止 RoleClassification 之后的死代码分析——
 /// 缺 version 的清单会把本组判据（W1001/per-file 收集）的触发前提整个换掉。
 fn make_project(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
@@ -264,7 +264,7 @@ pub(super) fn run_multi(entry: &Path) -> Result<DriverOutcome, DriverError> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WBS 3.4.8 ②（2026-10-10）：多文件单态化臂接线——行为判据
+// （2026-10-10）：多文件单态化臂接线——行为判据
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// 多文件项目夹具：写盘但**不放 manifest**——入口按 Script 角色编译，

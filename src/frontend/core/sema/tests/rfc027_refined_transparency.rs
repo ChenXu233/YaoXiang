@@ -27,8 +27,12 @@
 //!
 //! 命名实参的槽位绑定不在此重判：消费共享权威层
 //! `inference::arg_binding`（位置实参占前导槽、命名实参按名入槽）。文末「本版边界」
-//! 一节钉住四条**未修面**（绑定位开约束 / 嵌套调用 / 柯里声明 / 模块级常量引用），
-//! 每条都断言「现在不报」——它们归 6.9.4 的 Γ 等式桥与后续遍历器工作。
+//! 一节钉住三条**未修面**（绑定位开约束 / 嵌套调用 / 柯里声明），每条都断言
+//! 「现在不报」——它们归后续遍历器工作。
+//!
+//! 约束的自由变量是**模块级不可变常量**（`Eq(n, LIMIT)`、`IsPositive(LIMIT)`）时
+//! 不再是边界：SPEC `type-system.md` §7.1 的「值环境」证据源在 `sema::const_env`
+//! 单点收集，调用点义务按常量值闭合后照常判定（#557）。
 
 use crate::frontend::core::lexer::tokenize;
 use crate::frontend::core::parser::parse;
@@ -724,10 +728,15 @@ fn test_relation_call_arg_curried_declaration_is_not_checked() {
     );
 }
 
-/// 边界④：约束引用**模块级常量**（非形参名）不判。`Eq(n, LIMIT)` 的 `LIMIT`
-/// 不是调用的形参名，本路径无从把它与实参对齐，故保留既有边界。
+/// 约束的自由变量是**模块级编译期常量**（`Eq(n, LIMIT)`）：值环境里有 `LIMIT`
+/// 的值，约束由此闭合为 `Eq(10, 11)` 并产生证明义务（#557）。
+///
+/// 修复前该形态**静默通过**：自由变量 `LIMIT` 不是声明形参名，缺值闸门把整条
+/// 义务跳过（边界④）。E4018 由 pipeline 在 `check_module` 之后执行证明函数产出，
+/// 故此处断言义务本身，端到端判负见
+/// `06-compile-errors/refinement/refined_module_const_arg_violates_err.yx`。
 #[test]
-fn test_relation_call_arg_module_constant_free_var_is_not_checked() {
+fn test_relation_call_arg_module_constant_free_var_is_checked() {
     // Arrange
     let source = format!(
         "{EQ}LIMIT: Int = 11\n\
@@ -739,16 +748,20 @@ fn test_relation_call_arg_module_constant_free_var_is_not_checked() {
     let result = check_source(&source);
 
     // Assert
-    assert!(
-        !result.diagnostics.iter().any(|d| d.code == "E4018"),
-        "约束引用非形参名（模块级常量）本轮不判；若此处变红说明已接管，请改断言为报错。\
-         实际: {:#?}",
-        result.diagnostics
-    );
-    assert!(
-        !result.proof_calls().iter().any(|c| c.func_name == "Eq"),
-        "模块级常量形态不应生成证明义务；实际: {:?}",
-        result.proof_calls()
+    let obligation = result
+        .proof_calls()
+        .iter()
+        .find(|c| c.func_name == "Eq")
+        .unwrap_or_else(|| {
+            panic!(
+                "模块级常量应代入约束并产生证明义务 Eq(10, 11)；实际: {:?}",
+                result.proof_calls()
+            )
+        });
+    assert_eq!(
+        obligation.args,
+        vec![ConstValue::Int(10), ConstValue::Int(11)],
+        "约束 Eq(n, LIMIT) 应按「形参实参 + 模块常量值」闭合"
     );
 }
 
@@ -825,14 +838,16 @@ fn test_param_constraint_on_other_param_violation_reported() {
     );
 }
 
-/// 边界：约束的自由变量不是声明形参名（模块级常量 `IsPositive(LIMIT)`）⇒ 不判。
+/// 约束的自由变量是模块级常量的**闭合谓词**（`IsPositive(LIMIT)`）：按常量值判定。
 ///
-/// 本路径无从把 `LIMIT` 与实参对齐；拿被约束位的实参顶替会把判定交给错误的值。
+/// `LIMIT = -5` ⇒ `-5 > 0` 恒假 ⇒ 调用点义务判伪报 E4018。修复前该形态
+/// 静默通过（`LIMIT` 不是声明形参名 ⇒ 缺值闸门跳过）。拿被约束位的实参顶替
+/// 仍是错误方向：本位实参 1 与 `LIMIT` 无关。
 #[test]
-fn test_param_constraint_on_module_constant_is_not_checked() {
+fn test_param_constraint_on_module_constant_is_judged() {
     // Arrange
     let source = format!(
-        "{IS_POSITIVE}LIMIT: Int = 5\n\
+        "{IS_POSITIVE}LIMIT: Int = -5\n\
          h: (a: Int, b: IsPositive(LIMIT)) -> Int = {{ a }}\n\
          main: () -> Void = {{\n    x: Int = h(1, -5)\n    print(x)\n}}"
     );
@@ -842,9 +857,8 @@ fn test_param_constraint_on_module_constant_is_not_checked() {
 
     // Assert
     assert!(
-        !result.diagnostics.iter().any(|d| d.code == "E4018"),
-        "自由变量不是声明形参名（模块级常量）时保留既有边界（不判）；\
-         若此处变红说明该形态已被接管，请改断言为按常量值判定。实际: {:#?}",
+        result.diagnostics.iter().any(|d| d.code == "E4018"),
+        "LIMIT = -5 使闭合约束 -5 > 0 为假，调用点应报 E4018；实际: {:#?}",
         result.diagnostics
     );
 }

@@ -6,7 +6,7 @@
 //!   模块名访问）
 //! - docs/src/rfc/accepted/036-module-system.md §4（嵌入纯 YaoXiang std 模块与
 //!   native 模块同级注册）
-//! - issue #494（WBS 3.6.6）：三臂判据收敛为 registry 单一查询接口
+//! - issue #494：三臂判据收敛为 registry 单一查询接口
 //!   `qualified_name_is`；本面板钉**每个消费臂对每个形态的回答**——判据只改错
 //!   一处时，registry 侧面板（`src/frontend/module/tests/registry.rs`）与本面板
 //!   同红，证明各臂同源接线；有人把某臂改回本地硬编时，该臂 pin 仍绿，由

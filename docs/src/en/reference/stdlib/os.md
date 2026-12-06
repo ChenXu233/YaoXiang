@@ -1,13 +1,13 @@
 ---
 title: 'std.os'
-description: 'File handles, environment variables, and working directory'
+description: 'File handles, environment variables, and working directories'
 ---
 
 # std.os
 
-Operating system interface module: file handle read/write, environment variables, and working
-directory. Path-level file operations (whole-file read/write, directories, metadata, path
-arithmetic) are documented in [`std.fs`](fs).
+Operating system interface module: file handle reads and writes, environment variables, and working
+directories. For path-level file operations (whole-file reads and writes, directories, metadata, and
+path manipulation), see [`std.fs`](fs).
 
 ```yaoxiang
 use std.os
@@ -18,8 +18,8 @@ use std.os
 
 ## File Handle Model
 
-> **Handles are passed by reference (issue #337 fixed)**: The signatures of `read` / `write` /
-> `seek` / `tell` / `flush` / `close` are all `(file: &File, ...)`, so handles can be reused:
+> **Handles are passed by reference (#337 has been fixed)**: the signatures of `read` / `write` /
+> `seek` / `tell` / `flush` / `close` are all `(file: &File, ...)`, so a handle can be reused:
 >
 > ```yaoxiang
 > f = os.open(p, "w")
@@ -27,7 +27,7 @@ use std.os
 > os.close(f)
 > ```
 >
-> Positioned read/write (the reason `seek` exists) is also available:
+> Positioned reads and writes (the reason `seek` exists) are also available:
 >
 > ```yaoxiang
 > r = os.open(p, "r")
@@ -37,17 +37,18 @@ use std.os
 > ```
 >
 > Before the fix, the signatures had no `&`, so handles were passed by value → linear ownership →
-> invalid after one use; `open → write → close` would report `E2014`.
+> they became invalid after one use, and `open → write → close` would report `E2014`.
 
-If you want to avoid manually managing handles, you can use the handle-free convenience functions —
-they live in [`std.fs`](fs) (**not** in `std.io`): `fs.read_file` / `fs.write_file` /
-`fs.append_file`. This module (`std.os`) only provides handle-level incremental read/write, and does
-not have `append_file` (`os.append_file` reports `E1042`).
+To avoid manually managing handles, you can use the convenience functions that do not open
+handles—they are in [`std.fs`](fs) (**not** in `std.io`): `fs.read_file` / `fs.write_file` /
+`fs.append_file`. This module (`std.os`) only provides handle-level incremental reads and writes and
+has no `append_file` (`os.append_file` reports `E1042`).
 
-The return type annotation of `open` is `File` — the engine internally maintains a handle table
-(`src/std/os.rs:98`), backed by `std::fs::File`, and is an **opaque handle value** to the user.
+The return type annotation of `open` is `File`—the engine internally maintains a handle table
+(`src/std/os.rs:98`). The underlying type is `std::fs::File`, which is an **opaque handle value** to
+users.
 
-Content is flushed to disk immediately after writing, no explicit `close` is needed:
+Content is written to disk immediately after writing, with no need to explicitly call `close`:
 
 ```yaoxiang
 use std.assert
@@ -63,16 +64,16 @@ main: () -> Void = {
 }
 ```
 
-Modes supported by `open`:
+The modes supported by `open` are:
 
-| Mode | Meaning                         |
-| ---- | ------------------------------- |
-| `r`  | Read-only, file must exist      |
-| `w`  | Write-only, create or truncate  |
-| `a`  | Append, create or append to end |
-| `r+` | Read/write, file must exist     |
-| `w+` | Read/write, create or truncate  |
-| `a+` | Read/write, create or append    |
+| Mode | Meaning                             |
+| ---- | ----------------------------------- |
+| `r`  | Read-only; file must exist          |
+| `w`  | Write-only; create or truncate      |
+| `a`  | Append; create or append to the end |
+| `r+` | Read/write; file must exist         |
+| `w+` | Read/write; create or truncate      |
+| `a+` | Read/write; create or append        |
 
 ## Function Overview
 
@@ -110,15 +111,14 @@ open: (path: &String, mode: &String) -> File
 Opens a file and returns a handle.
 
 - `path` — file path (read-only borrow)
-- `mode` — open mode, see the table above
+- `mode` — open mode; see the table above
 
-Returns: a `File` handle value. **Handles are passed by reference** — the parameters of `write` /
+Returns: a `File` handle value. **Handles are passed by reference**—the parameters of `write` /
 `seek` / `read` / `tell` / `flush` / `close` are all `&File` (`src/std/os.rs:35-65`), so the same
-handle can be reused until explicit [`close`](#close). It is common to inline `open` into a single
-call to avoid cleanup.
+handle can be reused until it is explicitly [`close`](#close)ed. Usually, `open` is inlined into a
+single call to avoid cleanup.
 
-Errors: Throws `E6007` when the mode is invalid, the file does not exist, or there are insufficient
-permissions.
+Error: throws `E6007` if the mode is invalid, the file does not exist, or permission is denied.
 
 ```yaoxiang
 use std.assert
@@ -144,14 +144,15 @@ close: (file: &File) -> Void
 
 <!-- stdlib:sig:os.close end -->
 
-Closes the file handle and releases the table entry.
+Closes the file handle and releases its table entry.
 
-The parameter is `&File`, so `close` can be placed at the end of a sequence of reads and writes,
-releasing the handle after it is no longer needed. Written content is flushed to disk when
-[`write`](#write) returns (`os.open(…, "w")` goes through `OpenOptions::create(true)`), so explicit
-closing is usually unnecessary — but should be done when holding many handles for a long time.
+The parameter is `&File`, so `close` can be placed at the end of a sequence of reads and writes to
+release the handle after it has been used. Written content has already reached the disk when
+[`write`](#write) returns (`os.open(…, "w")` uses `OpenOptions::create(true)`), so explicit closing
+is usually unnecessary—however, handles should be released when holding many of them for an extended
+period.
 
-Errors: Throws `E6007` when the handle is invalid (not opened or already closed).
+Error: throws `E6007` if the handle is invalid (never opened or already closed).
 
 ```yaoxiang
 use std.fs
@@ -176,14 +177,14 @@ read: (file: &File, n: Int) -> String
 
 <!-- stdlib:sig:os.read end -->
 
-Reads **at most** `n` bytes from the current read/write position.
+Reads at most `n` bytes from the current read/write position.
 
 - `file` — file handle
-- `n` — expected number of bytes to read
+- `n` — number of bytes expected to be read
 
-Returns: the actual content read (may be shorter than `n`; returns an empty string at end-of-file).
-Invalid UTF-8 bytes are returned as replacement characters without an error. Errors: Throws `E6007`
-when the handle is invalid or the read fails.
+Returns: the content actually read (which may be shorter than `n` and is an empty string at the end
+of the file). Invalid UTF-8 bytes are returned as replacement characters without raising an error.
+Error: throws `E6007` if the handle is invalid or the read fails.
 
 ```yaoxiang
 use std.assert
@@ -210,12 +211,12 @@ write: (file: &File, content: String) -> Int
 
 <!-- stdlib:sig:os.write end -->
 
-Writes all of `content` to the current read/write position.
+Writes all `content` at the current read/write position.
 
 - `content` — passed by value
 
-Returns: the number of bytes written. Errors: Throws `E6007` when the handle is invalid or the write
-fails.
+Returns: the **number of bytes** written. Error: throws `E6007` if the handle is invalid or the
+write fails.
 
 ```yaoxiang
 use std.assert
@@ -240,13 +241,12 @@ seek: (file: &File, offset: Int) -> Bool
 
 <!-- stdlib:sig:os.seek end -->
 
-Moves the read/write position to the **absolute** offset `offset` (relative to the start of the
+Moves the read/write position to the **absolute** offset `offset` (relative to the beginning of the
 file).
 
-- `offset` — target byte offset, must be non-negative
+- `offset` — target byte offset; must be non-negative
 
-Returns: `true` on success. Errors: Throws `E6007` when the handle is invalid or the offset is
-illegal.
+Returns: `true` on success. Error: throws `E6007` if the handle is invalid or the offset is invalid.
 
 ```yaoxiang
 use std.assert
@@ -275,7 +275,7 @@ tell: (file: &File) -> Int
 
 Returns the byte offset of the current read/write position.
 
-Errors: Throws `E6007` when the handle is invalid.
+Error: throws `E6007` if the handle is invalid.
 
 ```yaoxiang
 use std.assert
@@ -302,7 +302,7 @@ flush: (file: &File) -> Void
 
 Flushes buffered content to disk.
 
-Errors: Throws `E6007` when the handle is invalid or the flush fails.
+Error: throws `E6007` if the handle is invalid or the flush fails.
 
 ```yaoxiang
 use std.assert
@@ -331,8 +331,9 @@ get_env: (name: &String) -> String
 
 Reads an environment variable.
 
-Returns: the variable value; **returns an empty string when the variable does not exist** (no
-error). Therefore you cannot distinguish between "not set" and "set to an empty string".
+Returns: the variable value; **returns an empty string if the variable does not exist** (without
+raising an error). Therefore, it is impossible to distinguish between “not set” and “set to an empty
+string.”
 
 ```yaoxiang
 use std.assert
@@ -340,11 +341,11 @@ use std.os
 use std.string
 
 main: () -> Void = {
-    // PATH is guaranteed to exist on mainstream platforms
+    // PATH always exists on mainstream platforms
     path = os.get_env("PATH")
     assert(string.len(path) > 0)
 
-    // Non-existent variables return an empty string
+    // A nonexistent variable returns an empty string
     assert(string.is_empty(os.get_env("__YX_DEFINITELY_MISSING__")))
 }
 ```
@@ -359,7 +360,7 @@ set_env: (name: &String, value: &String) -> Void
 
 <!-- stdlib:sig:os.set_env end -->
 
-Sets an environment variable (affects the current process).
+Sets an environment variable (affecting the current process).
 
 ```yaoxiang
 use std.assert
@@ -383,10 +384,10 @@ args: () -> String
 
 <!-- stdlib:sig:os.args end -->
 
-Returns command-line arguments.
+Returns the command-line arguments.
 
-Returns: a single string of all argv joined by **`\n`** (not a `List`). The first item is the
-program path itself.
+Returns: a single string containing all argv values joined with **`\n`** (not a `List`). The first
+item is the path to the program itself.
 
 ```yaoxiang
 use std.assert
@@ -411,7 +412,7 @@ chdir: (path: &String) -> Bool
 
 Changes the current working directory.
 
-Returns: `true` on success. Errors: Throws `E6007` when the directory does not exist.
+Returns: `true` on success. Error: throws `E6007` if the directory does not exist.
 
 ```yaoxiang
 use std.assert
@@ -420,7 +421,7 @@ use std.os
 main: () -> Void = {
     before = os.getcwd()
     assert(os.chdir(".."))
-    assert(os.chdir(before))     // switch back
+    assert(os.chdir(before))     // Switch back
     assert(os.getcwd() == before)
 }
 ```
@@ -437,7 +438,7 @@ getcwd: () -> String
 
 Returns the absolute path of the current working directory.
 
-Errors: Throws `E6007` when it cannot be obtained.
+Error: throws `E6007` if it cannot be retrieved.
 
 ```yaoxiang
 use std.assert
@@ -452,5 +453,5 @@ main: () -> Void = {
 
 ## Related
 
-- [`std.fs`](fs) — path-level file and directory operations
-- [Error Code Reference](../error-code/) — `E6007` generic runtime error
+- [`std.fs`](fs) — Path-level file and directory operations
+- [Error code reference](../error-code/) — `E6007` generic runtime error

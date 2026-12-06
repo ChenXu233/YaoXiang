@@ -1,6 +1,6 @@
 //! 运算符表达式（一元 / 二元 / `?`）
 //!
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast;
 use crate::ast::Expr;

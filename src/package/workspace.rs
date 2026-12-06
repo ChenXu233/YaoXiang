@@ -435,7 +435,7 @@ pub fn save_workspace_manifest(
 
 /// 从起始目录向上找最近的工作空间根（含 `[workspace]` 段的 yaoxiang.toml）。
 ///
-/// 沿途遇到普通项目根（无 [workspace] 的 yaoxiang.toml）不算命中——工作空间
+/// 沿途遇到普通项目根（无 `[workspace]` 的 yaoxiang.toml）不算命中——工作空间
 /// 根与成员包根是两种清单；成员目录向上穿越自身包根继续找是合法形态
 /// （成员包根在 workspace 根下）。
 pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {

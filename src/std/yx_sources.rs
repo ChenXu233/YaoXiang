@@ -47,7 +47,7 @@ pub fn embedded_std_module_info(
     // 注册表构建期内 TypeChecker::new 的 with_std() 处于重入保护下、看不到
     // 正在构建的嵌入模块——不注入这份基线时，签名里对其他 std 声明类型
     // （std.json 里的 `Result(...)`）的引用会解析成平路径，与导入方的身份
-    // 不一致（D64）。
+    // 不一致。
     baseline: &crate::frontend::module::registry::ModuleRegistry,
 ) -> Option<crate::frontend::module::ModuleInfo> {
     use crate::frontend::core::parser;
@@ -68,11 +68,11 @@ pub fn embedded_std_module_info(
     // 导入面对准已注册基线（见函数参数文档）：嵌入模块之间不存在前向引用，
     // 注册顺序（list → test → result → option → json）保证被引用者先注册。
     checker.env().module_registry = baseline.clone();
-    // 单元键与限定开关（WBS 4.9.10 D-4/D-8）：std 模块的方法身份**必须**带模块键
+    // 单元键与限定开关：std 模块的方法身份**必须**带模块键
     // （IR 函数表里的 std 方法名一直是 `std.result.Result.is_ok` 这类限定名）。
     checker.env().unit_key = use_path.to_string();
     checker.env().qualify_methods = true;
-    // 谓词名可见面（WBS 3.20.9 / #522）：嵌入 std 只见自身单元，scan 自身
+    // 谓词名可见面（#522）：嵌入 std 只见自身单元，scan 自身
     // 模块传入（std.yx 源里现无谓词声明，内置谓词名仍由 scan 收进）
     let namespace =
         crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module);

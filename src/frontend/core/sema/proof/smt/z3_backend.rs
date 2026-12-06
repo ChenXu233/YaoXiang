@@ -13,7 +13,7 @@ use super::ast::{SMTCommand, SMTExpr, SMTModel, SMTResult, SMTSort};
 
 /// 缓存条目上限（#375）：触顶整体清空。SMT 查询的局部性随编译阶段迁移，
 /// 全清是最简单的保守策略；命中率经 `cache_stats` 计数器观测
-/// （WBS 4.4.2 的「缓存命中率可观测」判据在此落地）。
+/// （的「缓存命中率可观测」判据在此落地）。
 pub(crate) const CACHE_CAP: usize = 8192;
 
 /// Z3 后端——封装 Z3 context 和 solver 生命周期
@@ -48,7 +48,7 @@ impl super::backend::Solver for Z3Backend {
         Z3Backend::solve(self, commands, timeout_ms)
     }
 
-    /// 缓存命中/未命中计数（WBS 4.4.2「缓存命中率可观测」判据）。
+    /// 缓存命中/未命中计数。
     ///
     /// Z3 后端有实例内缓存，故恒为 `Some`；经 `&dyn Solver` 读取时
     /// 无缓存的后端给 `None`（trait 默认实现），读取口在 `backend.rs`。
@@ -88,7 +88,7 @@ impl std::fmt::Display for Z3Error {
 /// Z3 错误处理器——替换**默认**实现。
 ///
 /// 默认实现在出错时 `printf` 后 `exit(1)`：一条 ill-sorted 命令就能杀死整个
-/// 编译器进程（WBS 3.19 的进程级崩溃面）。装上本 sink 后，出错的 API 调用按
+/// 编译器进程（的进程级崩溃面）。装上本 sink 后，出错的 API 调用按
 /// Z3 约定返回 0/null 并把错误码留在 context 里，[`Z3Backend::execute`] 在每个
 /// 关键调用后检查 `Z3_get_error_code` 并降级为 `SMTResult::Unknown`。
 ///
@@ -131,7 +131,7 @@ impl Z3Backend {
                 return Err(Z3Error::InitFailed("Z3_mk_context returned null".into()));
             }
 
-            // WBS 3.19：默认错误处理器在出错时 printf + exit(1)——整台编译器
+            // 默认错误处理器在出错时 printf + exit(1)——整台编译器
             // 随一条 ill-sorted 命令终止。换成 sink 后错误变成可检查的 error code。
             super::z3_ffi::Z3_set_error_handler(ctx, Some(z3_error_sink));
 
@@ -181,7 +181,7 @@ impl Z3Backend {
             let outcome = self.execute(solver, commands);
             super::z3_ffi::Z3_solver_dec_ref(self.ctx, solver);
             // 任何 Z3 拒绝都按**未知**降级（Solver 契约：未知一律保守方向），
-            // 绝不让错误冒泡成进程终止（WBS 3.19）
+            // 绝不让错误冒泡成进程终止
             outcome.unwrap_or_else(|failure| SMTResult::Unknown { reason: failure })
         };
 
@@ -199,7 +199,7 @@ impl Z3Backend {
     /// 在给定 solver 上执行命令序列。
     ///
     /// `Err(失败说明)` = 某次 Z3 调用被拒绝（排序/参数不合法等），调用方据此
-    /// 降级为 `SMTResult::Unknown`。这是 WBS 3.19 的硬屏障：Z3 默认错误处理器
+    /// 降级为 `SMTResult::Unknown`。这是的硬屏障：Z3 默认错误处理器
     /// 会 `exit(1)`，装了 sink 之后错误才成为可检查的 error code。
     ///
     /// 每个关键调用后都查 `Z3_get_error_code`：它读的是**最后一次 API 调用**
@@ -319,7 +319,7 @@ pub(crate) fn evict_if_full(cache: &mut HashMap<u64, SMTResult>) {
 /// `Unknown` 是**资源依赖的非确定性结果**（超时/能力外）——缓存它会把
 /// 「首次求解时的机器负载」固化为进程级事实：一次超时 → 该查询在本进程
 /// 永远 Unknown → 消费端保守降级（E2031 族/回边不切断），同一项目不同
-/// 负载下编译诊断不同。这正是 D58 单例化的硬前置：进程级缓存一旦共享，
+/// 负载下编译诊断不同。这正是求解器单例化的硬前置：进程级缓存一旦共享，
 /// 被缓存的 Unknown 还会跨编译/跨测试传播。
 ///
 /// 其余边界（写明的接受项）：
@@ -387,7 +387,7 @@ unsafe fn expr_to_z3(
             } else if s == "false" {
                 super::z3_ffi::Z3_mk_false(ctx)
             } else {
-                // 变量引用：排序取自 `DeclareConst` 那张表（WBS 3.19）。
+                // 变量引用：排序取自 `DeclareConst` 那张表。
                 // 未声明者按 Int 兜底（内联查询/独立后端的既有口径）；
                 // 声明为 Bool 的变量必须建成 Bool 常量——否则 `not`/`assert`
                 // 收到 Int 实参，Z3 会拒绝该命令。

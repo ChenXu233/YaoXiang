@@ -1,10 +1,10 @@
-//! WBS 4.10 / #493：别名在**值位置**的物化判据（导出粒度）
+//!  / #493：别名在**值位置**的物化判据（导出粒度）
 //!
 //! 规范来源:
 //! - docs/src/rfc/accepted/036-module-system.md §4（嵌入纯 YaoXiang std 模块：
 //!   std.test / std.json 等与用户模块走同一前端管道，按限定名进函数表）
 //! - docs/src/rfc/accepted/029-*.md §2（use 形态表：use lib.{item} 内联导入别名）
-//! - docs/src/dev/architecture/07-equivalence-oracle.md（静默错值属 C 类：先红后绿）
+//! - docs/src/dev/architecture/03-ir-and-criteria.md（静默错值属 C 类：先红后绿）
 //!
 //! 判据形态：use <mod>.{f} + f = <别名> 的**值位置**必须按导出实现来源分流——
 //! 函数代码物化为 MakeClosure（函数值是一等值），native 常量/函数保持零参

@@ -73,7 +73,7 @@ impl PredicateDef {
 ///
 /// 判据（自第零遍原样提纯，不得在委托方出现第二份）：
 ///
-/// - 声明形态识别复用 `probe::predicate_decl_shape`（WBS 3.20.9 / #522 起
+/// - 声明形态识别复用 `probe::predicate_decl_shape`（#522 起
 ///   shape matching 全仓单点）；本函数在其上叠加**登记侧收窄**：
 /// - 只登记单参数形态：`PredicateResolver::try_resolve` 的阶段 1 模型即
 ///   单参数，登记多参数谓词会使其调用一律撞 ArityMismatch（E1093）——

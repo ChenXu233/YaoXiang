@@ -1,6 +1,6 @@
 //! 容器与聚合表达式（tuple / index / dict / list / 内建容器 / 列表推导）
 //!
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::call::CallArgs;
 use crate::ast;

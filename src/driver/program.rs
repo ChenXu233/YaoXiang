@@ -1,5 +1,5 @@
 //! 编译程序描述：`Program` / `ProgramKind` / `Aggregation`
-//! —— 02-stage-contract §目标设计 3/5。
+//! —— 01-architecture §Program 与入口。
 //!
 //! `Program` 把「这次编译是什么形态、跑哪些阶段、诊断怎么聚合」变成
 //! 一份声明式描述；`Driver` 是唯一解释它的地方。

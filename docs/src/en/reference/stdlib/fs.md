@@ -5,23 +5,23 @@ description: 'File, directory, and path operations'
 
 # std.fs
 
-Path-level filesystem operations: whole-file read/write, directory management and traversal, file
-metadata, temporary files, and path arithmetic.
+Path-level file system operations: whole-file reading and writing, directory management and
+traversal, file metadata, temporary files, and path operations.
 
-For incremental read/write by handle (open/read/seek), use [`std.os`](os); for console input/output,
-use [`std.io`](io).
+Use [`std.os`](os) when incremental reads and writes through a handle (open/read/seek) are required;
+use [`std.io`](io) for console input and output.
 
 ```yaoxiang
 use std.fs
 ```
 
-## Platform availability
+## Platform Availability
 
-This module is **not exported** on the `wasm32` target (no filesystem semantics). `mkdtemp` /
-`tmpfile` / `temp_dir` depend on safe temporary file creation and are only available on native
-targets.
+This module is **not exported** on the `wasm32` target (there are no file system semantics).
+`mkdtemp` / `tmpfile` / `temp_dir` depend on secure temporary file creation and are available only
+on native targets.
 
-## Function overview
+## Function Overview
 
 <!-- stdlib:table:fs start -->
 
@@ -50,7 +50,9 @@ targets.
 | `path_dirname`   | `(path: &String) -> String`                 |
 | `path_extension` | `(path: &String) -> String`                 |
 
-<!-- stdlib:table:fs end -->## Functions
+<!-- stdlib:table:fs end -->
+
+## Functions
 
 ### read_file
 
@@ -62,12 +64,12 @@ read_file: (path: &String) -> String
 
 <!-- stdlib:sig:fs.read_file end -->
 
-Reads the entire file content as a string in one shot.
+Reads the entire contents of a file at once as a string.
 
-- `path` —— file path (read-only borrow)
+- `path` — File path (read-only borrow)
 
-Returns: the entire file content. Errors: throws `E6007` when the file does not exist or permission
-is denied. **Does not return an empty string**.
+Returns: The entire contents of the file. Error: Throws `E6007` if the file does not exist or access
+is denied. **Never returns an empty string**.
 
 ```yaoxiang
 use std.assert
@@ -94,14 +96,14 @@ write_file: (path: &String, content: &String) -> Bool
 
 <!-- stdlib:sig:fs.write_file end -->
 
-Writes `content` to `path`, **overwriting** the existing content; creates the file if it does not
+Writes `content` to `path`, **overwriting** any existing contents; creates the file if it does not
 exist.
 
-- `path` —— file path (read-only borrow)
-- `content` —— content to write (read-only borrow)
+- `path` — File path (read-only borrow)
+- `content` — Content to write (read-only borrow)
 
-Returns: `true` on successful write. Errors: throws `E6007` when the directory does not exist or
-permission is denied (does not return `false`).
+Returns: `true` if the write succeeds. Error: Throws `E6007` if the directory does not exist or
+access is denied (does not return `false`).
 
 ```yaoxiang
 use std.assert
@@ -126,9 +128,9 @@ append_file: (path: &String, content: &String) -> Bool
 
 <!-- stdlib:sig:fs.append_file end -->
 
-**Appends** `content` to the end of `path`; creates the file if it does not exist.
+Appends `content` to the end of `path`; creates the file if it does not exist.
 
-Returns: `true` on successful write. Errors: throws `E6007` when permission is denied.
+Returns: `true` if the write succeeds. Error: Throws `E6007` if access is denied.
 
 ```yaoxiang
 use std.assert
@@ -153,7 +155,7 @@ exists: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.exists end -->
 
-Whether the path exists (either file or directory).
+Whether the path exists (whether it is a file or a directory).
 
 ```yaoxiang
 use std.assert
@@ -178,7 +180,8 @@ is_file: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.is_file end -->
 
-Whether the path points to a regular file. Returns `false` (no error) when the path does not exist.
+Whether the path points to a regular file. Returns `false` if the path does not exist (no error is
+raised).
 
 ### is_dir
 
@@ -190,7 +193,8 @@ is_dir: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.is_dir end -->
 
-Whether the path points to a directory. Returns `false` (no error) when the path does not exist.
+Whether the path points to a directory. Returns `false` if the path does not exist (no error is
+raised).
 
 ### mkdir
 
@@ -202,10 +206,10 @@ mkdir: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.mkdir end -->
 
-Creates a **single-level** directory; the parent directory must already exist. For recursive
-creation, use [`mkdir_all`](#mkdir_all).
+Creates a **single-level** directory; the parent directory must already exist. To create directories
+recursively, use [`mkdir_all`](#mkdir-all).
 
-Returns: `true` on success. Errors: throws `E6007` when the parent directory is missing or the
+Returns: `true` on success. Error: Throws `E6007` if the parent directory is missing or the
 directory already exists.
 
 ### mkdir_all
@@ -218,10 +222,10 @@ mkdir_all: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.mkdir_all end -->
 
-Recursively creates directories; missing parent directories are created as well; an already-existing
-directory is treated as success.
+Recursively creates a directory, creating any missing parent directories as well; an existing
+directory is treated as a success.
 
-Returns: `true` on success. Errors: throws `E6007` when permission is denied.
+Returns: `true` on success. Error: Throws `E6007` if access is denied.
 
 ```yaoxiang
 use std.assert
@@ -248,7 +252,7 @@ rmdir: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.rmdir end -->
 
-Removes an **empty** directory. Deleting a non-empty directory fails and throws `E6007`.
+Deletes an **empty** directory. Deleting a non-empty directory fails and throws `E6007`.
 
 ### remove
 
@@ -260,9 +264,9 @@ remove: (path: &String) -> Bool
 
 <!-- stdlib:sig:fs.remove end -->
 
-Removes a file. To remove a directory, use [`rmdir`](#rmdir) (empty directories only).
+Deletes a file. To delete a directory, use [`rmdir`](#rmdir) (empty directories only).
 
-Returns: `true` on success. Errors: throws `E6007` when the file does not exist.
+Returns: `true` on success. Error: Throws `E6007` if the file does not exist.
 
 ```yaoxiang
 use std.assert
@@ -286,10 +290,10 @@ copy: (src: &String, dst: &String) -> Bool
 
 <!-- stdlib:sig:fs.copy end -->
 
-Copies file contents and permission bits to the destination path; overwrites the destination if it
-already exists (consistent with Rust's `fs::copy`; does not copy metadata timestamps).
+Copies the file contents and permission bits to the destination path; an existing destination is
+overwritten (consistent with Rust `fs::copy`, metadata timestamps are not copied).
 
-Returns: `true` on success. Errors: throws `E6007` when the source does not exist.
+Returns: `true` on success. Error: Throws `E6007` if the source does not exist.
 
 ### rename
 
@@ -301,8 +305,8 @@ rename: (src: &String, dst: &String) -> Bool
 
 <!-- stdlib:sig:fs.rename end -->
 
-Renames/moves a file or directory. Throws `E6007` when moving across devices (use copy followed by
-remove instead).
+Renames or moves a file or directory. Throws `E6007` when moving across devices (use copy followed
+by remove instead).
 
 Returns: `true` on success.
 
@@ -331,12 +335,12 @@ read_dir: (path: &String) -> Vec(String)
 
 <!-- stdlib:sig:fs.read_dir end -->
 
-Lists the **names** of entries in a directory (without path prefix), returning `List(String)`,
+Lists the **names** of entries in a directory (without path prefixes), returning `List(String)`
 sorted by name.
 
 > Unlike the original `std.os.read_dir` (which returned a string joined by `"\n"`), this function
-> returns a properly typed List—this is a semantic upgrade made when the `std.os` file operations
-> were migrated into `std.fs`.
+> returns a correctly typed List—a semantic upgrade from when `std.os` file operations were moved
+> into `std.fs`.
 
 ```yaoxiang
 use std.assert
@@ -371,10 +375,10 @@ walk: (path: &String) -> Vec(String)
 <!-- stdlib:sig:fs.walk end -->
 
 Recursively traverses a directory tree, returning the **full paths of all entries** as
-`List(String)`; each level is sorted by name, with directories appearing before their contents
-(depth-first). Symbolic links themselves are listed as entries but are not descended into.
+`List(String)`; each level is sorted by name, and directories appear before their contents (depth
+first). Symbolic links themselves are listed as entries but are not traversed.
 
-Errors: throws `E6007` when `path` is not a directory.
+Error: Throws `E6007` when `path` is not a directory.
 
 ```yaoxiang
 use std.assert
@@ -388,7 +392,7 @@ main: () -> Void = {
     fs.write_file(d + "/sub/b.txt", "b")
 
     paths = fs.walk(d)
-    // three entries: a.txt, sub directory, sub/b.txt
+    // a.txt, the sub directory, and sub/b.txt: three entries
     assert(list.len(paths) == 3, "2 files + 1 dir")
 
     fs.remove(d + "/a.txt")
@@ -408,17 +412,17 @@ stat: (path: &String) -> Dict(String, Any)
 
 <!-- stdlib:sig:fs.stat end -->
 
-Reads file/directory metadata, returning a dictionary:
+Reads file or directory metadata and returns a dictionary:
 
-| Key        | Type   | Meaning                             |
-| ---------- | ------ | ----------------------------------- |
-| `size`     | `Int`  | Number of bytes                     |
-| `is_dir`   | `Bool` | Whether it is a directory           |
-| `is_file`  | `Bool` | Whether it is a regular file        |
-| `readonly` | `Bool` | Whether it has read-only permission |
-| `mtime`    | `Int`  | Modification time (Unix seconds)    |
+| Key        | Type   | Meaning                              |
+| ---------- | ------ | ------------------------------------ |
+| `size`     | `Int`  | Number of bytes                      |
+| `is_dir`   | `Bool` | Whether it is a directory            |
+| `is_file`  | `Bool` | Whether it is a regular file         |
+| `readonly` | `Bool` | Whether it has read-only permissions |
+| `mtime`    | `Int`  | Modification time (Unix seconds)     |
 
-Errors: throws `E6007` when the path does not exist.
+Error: Throws `E6007` if the path does not exist.
 
 ```yaoxiang
 use std.assert
@@ -458,14 +462,14 @@ mkdtemp: (prefix: &String) -> String
 
 <!-- stdlib:sig:fs.mkdtemp end -->
 
-Creates a **unique** temporary directory (with a name starting with `prefix`) inside the system
-temporary directory, returning its full path.
+Creates a **unique** temporary directory inside the system temporary directory (with a name
+beginning with `prefix`) and returns its full path.
 
-> The directory is **not** automatically cleaned up: the script should call [`rmdir`](#rmdir) when
-> done. This semantic is intentional—an explicit lifecycle is more predictable than an implicit drop
-> hook.
+> The directory is **not** automatically reclaimed: scripts should call [`rmdir`](#rmdir) themselves
+> when finished. This behavior is intentional—an explicit lifetime is more predictable than an
+> implicit drop hook.
 
-Returns: the new directory path. Errors: throws `E6007` on creation failure.
+Returns: The path of the new directory. Error: Throws `E6007` if creation fails.
 
 ```yaoxiang
 use std.assert
@@ -488,9 +492,9 @@ tmpfile: (prefix: &String) -> String
 
 <!-- stdlib:sig:fs.tmpfile end -->
 
-Creates a **unique** empty temporary file (with a name starting with `prefix`) inside the system
-temporary directory, returning its full path. Also **not** automatically cleaned up; call
-[`remove`](#remove) when done.
+Creates a **unique** empty temporary file inside the system temporary directory (with a name
+beginning with `prefix`) and returns its full path. Likewise, it is **not** automatically reclaimed;
+call [`remove`](#remove) when finished.
 
 ```yaoxiang
 use std.assert
@@ -515,8 +519,8 @@ path_join: (base: &String, rel: &String) -> String
 
 <!-- stdlib:sig:fs.path_join end -->
 
-Joins path components. When `rel` is an absolute path, it **directly replaces** `base` (consistent
-with Rust/Python). The separator follows the platform (`\` on Windows).
+Joins path components. If `rel` is an absolute path, it **directly replaces** `base` (consistent
+with Rust/Python). The separator depends on the platform (`\` on Windows).
 
 ```yaoxiang
 use std.assert
@@ -540,8 +544,8 @@ path_basename: (path: &String) -> String
 
 <!-- stdlib:sig:fs.path_basename end -->
 
-The final component of the path; returns an empty string when there is no final component (e.g. `/`,
-`..`).
+The final component of a path; returns an empty string when there is no final component (such as `/`
+or `..`).
 
 ### path_dirname
 
@@ -553,7 +557,8 @@ path_dirname: (path: &String) -> String
 
 <!-- stdlib:sig:fs.path_dirname end -->
 
-The directory portion of the path; returns an empty string when there is no parent (e.g. `a.txt`).
+The directory portion of a path; returns an empty string when there is no parent directory (such as
+`a.txt`).
 
 ```yaoxiang
 use std.assert
@@ -577,11 +582,11 @@ path_extension: (path: &String) -> String
 
 <!-- stdlib:sig:fs.path_extension end -->
 
-The extension (without the dot, taking the last one); returns an empty string when there is no
+The extension (without the dot, taken from the last one); returns an empty string when there is no
 extension.
 
 ## Related
 
-- [`std.os`](os) —— file-handle-level incremental read/write and environment variables
-- [`std.io`](io) —— console input/output
-- [Error code reference](../error-code/) —— `E6007` general runtime error
+- [`std.os`](os) — Handle-level incremental file I/O and environment variables
+- [`std.io`](io) — Console input and output
+- [Error code reference](../error-code/) — `E6007` general runtime error

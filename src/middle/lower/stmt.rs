@@ -1,7 +1,7 @@
 //! 语句族（`AstToIrGenerator` 的语句与函数体生成）
 //!
 //! 覆盖语句入口、函数与方法体装配、语句级 span/释放计划边界、块与 if 语句。
-//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.2），语义未改。
+//! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::scope::NestedBodyGuard;
 use super::AstToIrGenerator;
@@ -148,7 +148,7 @@ impl AstToIrGenerator {
                     params,
                     return_type,
                     generic_params: generic_param_names,
-                    // 类型声明的 IR 原生收窄载体（WBS 6.6.12）：只带字段表与类型表项。
+                    // 类型声明的 IR 原生收窄载体：只带字段表与类型表项。
                     // 形参名 / 默认值表达式 / const 界 / 匿名绑定 / span 都不进 IR，
                     // 故 6.5 时代「入 IR 前剥形参名」的 `without_fn_param_names` 随之删除。
                     body: FunctionBody::TypeDecl {
@@ -169,7 +169,7 @@ impl AstToIrGenerator {
                                     .collect()
                             },
                             self_type: Self::type_decl_self_type(definition),
-                            // 定义侧身份（D64）：本单元声明的类型名 + 单元键；
+                            // 定义侧身份：本单元声明的类型名 + 单元键；
                             // 单文件（module_key=None）为平路径。与 typecheck 的
                             // `add_type_definition` 同一开关（单元键存在 ⇒ 限定）。
                             identity: Nominal::item(self.module_key.as_deref().unwrap_or(""), name)
@@ -225,7 +225,7 @@ impl AstToIrGenerator {
                 );
                 // 登记形参名，供命名参数调用（`add(b = 5, a = 3)`）重排实参。
                 //
-                // 名字取**声明形态**（WBS 6.8.2a / D54 ③）：函数收几个值、每一位叫什么
+                // 名字取**声明形态**：函数收几个值、每一位叫什么
                 // 由标注决定，实现头的名字只是体内的局部名。旧口径取 Lambda 头
                 //（`params`）的名字表，于是实现头一改名，**调用侧跟着改名**：实测
                 // `f: (a: Int) -> Int = (b) => b` 的 `f(a = 7)` 报 E1014
@@ -237,7 +237,7 @@ impl AstToIrGenerator {
                 //（类型泛型位在首、柯里值层是最内层组），故取末尾 N 位（N = 本函数的
                 // 运行期形参数）——与 `check_fn_stmt` 的 `aligned_value_params` 同源。
                 // 两处必须用同一条切分规则，否则「调用侧可用名」与「体内形参类型」
-                // 会按两套规则切同一个签名（D54 要消灭的正是这种按形态分叉）。
+                // 会按两套规则切同一个签名（声明驱动对照要消灭的正是这种按形态分叉）。
                 if is_fn_binding && !params.is_empty() {
                     // 调用侧可用名与形参**类型**同一来源（同一个 helper、同一个顺序）：
                     // 旧口径类型取前 N、名字取末尾 N，在多层柯里声明上会错位
@@ -283,7 +283,7 @@ impl AstToIrGenerator {
                     }
                     // MethodBind：签名标注是绑定语义的唯一来源（接收者位、形参名、
                     // 返回类型都取自它）。无标注时**不得**对 None 执行 unwrap——
-                    // 那会把用户写法错误变成编译器进程 panic（#451，D59 A 类：
+                    // 那会把用户写法错误变成编译器进程 panic（#451，语义修正分流 A 类：
                     // 实测 `exit=101`）；此处编译期拒绝并指明补全写法。
                     let Some(method_type) = type_annotation.as_ref() else {
                         // help 不在此硬编（issue #469 处 1）：E1110 的参数化模板
@@ -298,6 +298,7 @@ impl AstToIrGenerator {
                         &type_name,
                         &name,
                         method_type,
+                        &signature,
                         &params,
                         &body,
                         constants,
@@ -436,6 +437,7 @@ impl AstToIrGenerator {
         type_name: &str,
         method_name: &str,
         method_type: &ast::Type,
+        signature: &[ast::Param],
         params: &[ast::Param],
         body: &[ast::Stmt],
         constants: &mut Vec<ConstValue>,
@@ -464,7 +466,7 @@ impl AstToIrGenerator {
         // 的登记）在同名重载下末次覆盖，决议命中 `Temp.pick` 的调用会按末候选
         // `Temp.pick#1` 的形参名绑定（E1014 available: 错候选）。混编名与候选
         // 一一对应，调用点按决议出的名字查（`lookup_param_info` 先全名后叶名）。
-        // 名字口径与普通函数绑定**同一规则**（D54 ③：调用侧可用名取声明，实现头的
+        // 名字口径与普通函数绑定**同一规则**（声明驱动对照 ③：调用侧可用名取声明，实现头的
         // 名字只是体内局部名）。方法声明的首位是接收者位，suffix-N 仍按位置对齐。
         if !params.is_empty() {
             // 与普通函数绑定同一来源（同一个 helper）：方法声明的首位是接收者位，
@@ -485,6 +487,25 @@ impl AstToIrGenerator {
             },
         };
         self.register_type_bindings(type_name, &[binding_entry]);
+
+        // #616：返回位是 `Fn` 的**柯里方法**——层切分与闭包包装交给普通函数的
+        // 同一实现（`generate_curry_function_ir`）。此前方法面恒走「单层函数 +
+        // 实现头当形参」：`Box.get: (self: &Box, N: Int) -> (n: N) -> Int = (n) => n`
+        // 的 `n` 被当成方法自己的形参（落在 `self` 的槽），方法返回接收者本身而非
+        // 闭包，运行期 `b.get(42)(42)` 的 `CallDyn` 拿到非函数值 ⇒ 打印 Void
+        // （类型仍是 Int，故检查全绿）。
+        if matches!(method_type, ast::Type::Fn { return_type, .. }
+            if matches!(return_type.as_ref(), ast::Type::Fn { .. }))
+        {
+            return self.generate_curry_function_ir(
+                &func_name,
+                method_type,
+                signature,
+                body,
+                constants,
+                None,
+            );
+        }
 
         // 解析返回类型
         let return_type = if let ast::Type::Fn { return_type, .. } = method_type {
@@ -531,7 +552,7 @@ impl AstToIrGenerator {
             .max()
             .map_or(0, |m| m + 1);
         let local_var_start = params.len().max(used_max);
-        // WBS 7a.2：方法体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
+        // 方法体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
         // 整体摘进 guard，Drop 时原样放回。声明面入口（`enter_decl`）：方法体属于
         // 模块级声明，模块初始化序列的寄存器计数沿用既有口径（接着用子体终值），
         // 不改编号（C1 zero-diff）。#368：模块级已登记的具名槽位随 Drop 原样放回。
@@ -560,7 +581,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -576,7 +597,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // NLL Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（PlanId 键控）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }
@@ -590,7 +611,7 @@ impl AstToIrGenerator {
         // 退出作用域
         frame.exit_scope();
 
-        // WBS 2.1.2 实测缺陷修复：此前传 param_types.len()，locals 表被截断到
+        //  实测缺陷修复：此前传 param_types.len，locals 表被截断到
         // 参数数，方法体的临时槽（高水位之内）全部丢失——local_count 低估，
         // 运行时靠 Frame::set_slot 越界 resize（frames.rs:103-105）静默容错。
         // 与 generate_function_ir / generate_lambda_body_ir 对齐：以高水位为准。
@@ -653,7 +674,7 @@ impl AstToIrGenerator {
             None => MonoType::Void,
         };
 
-        // WBS 7a.2：函数体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
+        // 函数体是独立指令流——父帧的表（槽位表 / 循环栈 / 当前 span）
         // 整体摘进 guard，Drop 时原样返回；三项计数装到 local_var_start。
         // 声明面入口（`enter_decl`）：模块级声明的函数体不改模块初始化序列的计数
         // 编号（C1 zero-diff）；函数体内的嵌套定义由调用点的 guard 保护（第 7 处）。
@@ -748,7 +769,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -769,7 +790,7 @@ impl AstToIrGenerator {
                 &frame.symbols.len().to_string()
             );
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // NLL Release: 在语句边界消费释放计划并插入 Drop 指令
+            // Release: 在语句边界消费释放计划并插入 Drop 指令
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             tlog!(
                 debug,
@@ -816,8 +837,8 @@ impl AstToIrGenerator {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
             name: name.to_string(),
             // 形参类型：作者标注优先，缺标注按**函数自己的声明签名**同类位渲染
-            // （parser 不再往实现头填声明类型，声明是 IR 唯一的类型来源；D54 F1 /
-            // WBS 6.8.3）。拿不到声明类型时按 WBS 2.1.2 的惯例填 Int(64) 占位——
+            // （parser 不再往实现头填声明类型，声明是 IR 唯一的类型来源；声明驱动对照 F1）。
+            // 拿不到声明类型时填 `Int(64)` 占位——
             // filter_map 丢弃会让 params 长度与帧布局错位（verify 实测）。
             params: param_types,
             return_type,
@@ -844,13 +865,13 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 语句边界的释放计划消费（RFC-039 D20 / WBS 4.5.1）——**唯一消费点**。
+    /// 语句边界的释放计划消费（PlanId 键控）——**唯一消费点**。
     ///
     /// `ReleasePlan::consume` 命中即记账（消费台账随计划本体走），故
     /// 「查表 → 记账 → 发 Drop」是一次动作，台账不可能与真实消费漂移。
     /// 所有语句边界（函数体 / curry 层 / 方法体 / lambda 体 / 嵌套块 / 尾语句
     /// 路径）都必须经过它：漏一处，该语句的计划键就没有消费，义务账本结算
-    /// 报 W1090（D41——差集必须为空，无白名单）。
+    /// 报 W1090（消费判据——差集必须为空，无白名单）。
     pub(in crate::middle) fn emit_release_drops(
         &mut self,
         statement: PlanId,
@@ -999,7 +1020,7 @@ impl AstToIrGenerator {
                     } else {
                         Some(generic_params.iter().map(|p| p.name.clone()).collect())
                     };
-                    // WBS 7a.2 第 7 处：嵌套函数定义自带独立帧（子体在 `enter_decl` 里
+                    //  第 7 处：嵌套函数定义自带独立帧（子体在 `enter_decl` 里
                     // 自行复位计数），**父函数的帧必须在调用返回后原样恢复**——否则父体
                     // 后续语句从子体基数继续分配临时槽：槽位互踩，且父体 `locals_total`
                     // 可能小于它已引用的槽位（越界）。此前只有 curry/lambda/anon 路径与
@@ -1466,7 +1487,7 @@ impl AstToIrGenerator {
             }
             // 其他情况正常生成语句
             self.generate_local_stmt_ir(stmt, instructions, constants)?;
-            // NLL Release: 块内每条语句边界都消费释放计划（RFC-039 D20）——
+            // Release: 块内每条语句边界都消费释放计划（PlanId 键控）——
             // 嵌套块（if/for/while/块表达式的体）的语句也各有自己的条目，
             // 作用域退出的 Drop 就归属在块的最后一条语句上
             self.emit_release_drops(stmt.plan_id, instructions);

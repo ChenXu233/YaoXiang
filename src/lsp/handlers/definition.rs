@@ -49,7 +49,7 @@ pub fn handle_definition(
     // 核心路径：SemanticDB 精确解析（按文件+位置）
     let db = world.semantic_db();
     // 查库键 = 光标下标识符**自身的起点**（2026-10-16 用户裁决）：
-    // resolve_reference 按引用起点精确匹配（D55 precise-only），直接用
+    // resolve_reference 按引用起点精确匹配（LSP 语义索引 precise-only），直接用
     // 光标位置会让标识符中部的点击静默落空；ident.span 与语义事件同
     // 坐标系（lexer 1-indexed char 列），不经 UTF-16 换算
     let (line, col) = (ident.span.start.line, ident.span.start.column);

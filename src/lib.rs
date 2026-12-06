@@ -15,13 +15,18 @@
 //! - `cli`: CLI-only dependencies (REPL, LSP, hot-reload)
 
 #![doc(html_root_url = "https://docs.rs/yaoxiang")]
+// rustdoc 门禁：intra-doc 链接必须可解析、公开文档不得链到私有项。
+// pre-commit 的 `cargo doc --no-deps` 与 CI 的 Check 步共用这一口径；
+// 等效于 `RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links"`。
+#![deny(rustdoc::broken_intra_doc_links)]
+#![deny(rustdoc::private_intra_doc_links)]
 #![warn(rust_2018_idioms)]
 // ponytail: RuntimeValue 含 Arc<Mutex> 但作为 dict key 是有意设计（按值 Hash/Eq），
 // clippy 的 mutable_key_type 对本 crate 全是误报。
 #![allow(clippy::mutable_key_type)]
 
 // Public modules
-// D1（6.7.1a）：AST 是与 parser 平级的顶层数据域，被前端/语义/IR/格式化各层共享。
+// 目录分层（6.7.1a）：AST 是与 parser 平级的顶层数据域，被前端/语义/IR/格式化各层共享。
 pub mod ast;
 pub mod backends;
 pub mod driver;
@@ -192,7 +197,7 @@ pub fn run_file(path: &Path) -> Result<()> {
 /// 入口文件的 `main` 函数为程序入口。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_project(entry: &Path) -> Result<()> {
-    // WBS 3.4.6：compile_project 同时返回逐文件警告——本入口是库路径，
+    // compile_project 同时返回逐文件警告——本入口是库路径，
     // 没有诊断渲染职责（面向用户的渲染唯一在
     // `util::diagnostic::run_file_with_diagnostics`）。库路径无 yaoxiang.toml
     // 读取职责（#471：toml 灌入在 CLI run 链），显式传默认配置。

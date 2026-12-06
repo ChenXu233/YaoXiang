@@ -44,7 +44,6 @@ module
     Call %1 <- string("std.list.filter") [v8, v9] (def=d1)
     Drop v8
     Drop v9
-    Drop %0
     Load v14 <- %1
     Call v12 <- string("std.list.len") [v14] (def=d2)
     Drop v14
@@ -53,7 +52,6 @@ module
     Load v15 <- string("闭包捕获外部值 filter")
     Call v10 <- string("std.assert.assert") [v11, v15] (def=d3)
     Drop v15
-    Drop %1
     Load v18 <- @0
     Load v19 <- int(5)
     Eq v17 <- v18, v19

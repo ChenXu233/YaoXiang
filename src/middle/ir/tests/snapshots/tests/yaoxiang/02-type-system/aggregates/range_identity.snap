@@ -205,7 +205,6 @@ module
     Load v61 <- string("range survives iterator creation")
     Call v56 <- string("std.assert.assert") [v57, v61] (def=d0)
     Drop v61
-    Drop %2
     Load %3 <- int(0)
     Load v63 <- int(5)
     Load v64 <- int(0)
@@ -216,9 +215,9 @@ module
     VariantTag v68 <- v67 : Result
     Load v69 <- int(0)
     Eq v70 <- v68, v69
-    JmpIfNot v70 -> instr(102)
+    JmpIfNot v70 -> instr(101)
     VariantPayload v67 <- v67 : Result
-    Jmp -> instr(104)
+    Jmp -> instr(103)
     Call _ <- string("std.range.abort_invalid_step") [v62] (def=d5)
     Drop v62
     Call v71 <- string("std.range.has_next") [v67] (def=d6)
@@ -227,7 +226,8 @@ module
     Store %4 <- v72
     Drop v72
     Load %3 <- %4
-    Jmp -> instr(104)
+    Drop %4
+    Jmp -> instr(103)
     Load v75 <- %3
     Load v76 <- int(1)
     Eq v74 <- v75, v76
@@ -254,7 +254,7 @@ module
     Call v89 <- string("std.list.iter") [v88] (def=d7)
     Drop v88
     Call v90 <- string("std.list.has_next") [v89] (def=d8)
-    JmpIfNot v90 -> instr(161)
+    JmpIfNot v90 -> instr(163)
     Call v91 <- string("std.list.next") [v89] (def=d9)
     Store %7 <- v91
     Drop v91
@@ -269,14 +269,16 @@ module
     Call _ <- string("std.range.abort_invalid_step") [v92] (def=d5)
     Drop v92
     Call v97 <- string("std.range.has_next") [v93] (def=d6)
-    JmpIfNot v97 -> instr(160)
+    JmpIfNot v97 -> instr(161)
     Call v98 <- string("std.range.next") [v93] (def=d4)
     Store %8 <- v98
     Drop v98
     Load v99 <- %6
     Load v100 <- int(1)
     Add %6 <- v99, v100
+    Drop %8
     Jmp -> instr(151)
+    Drop %7
     Jmp -> instr(136)
     Load v103 <- %6
     Load v104 <- int(6)

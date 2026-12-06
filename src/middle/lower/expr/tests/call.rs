@@ -10,15 +10,17 @@
 //!   「expected N arguments, found M」拒绝；lowering 只在「类型检查已报错、
 //!   IR 仍在生成」的内部不一致状态下才会看到缺位。本文件的直驱夹具**故意**
 //!   驱动该状态（类型检查诊断不拦截），用来判定降级分支该不该存在。
-//! - RFC-039 D59 C 类（静默给错答案可随重构顺路修）：把静默补 0 改成响亮失败，
+//! - 语义修正分流 C 类（静默给错答案可随重构顺路修）：把静默补 0 改成响亮失败，
 //!   条件是**不改变原先成功程序的对外表现**——合法空构造的零值由
 //!   `test_struct_empty_constructor_keeps_zero_value_fill` 与语料同提交钉住。
 
-use super::super::call::CallArgs;
+use super::super::call::{get_type_fallback_string, CallArgs};
 use crate::frontend::core::lexer::tokenize;
 use crate::frontend::core::parser::parse;
 use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::probe::TypeLevelNamespace;
+use crate::frontend::core::sema::MonoType;
+use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::module::registry::ModuleRegistry;
 use crate::middle::ir::ir::{ConstValue, FunctionBody, Instruction, ModuleIR, Operand};
 use crate::middle::lower::AstToIrGenerator;
@@ -228,4 +230,41 @@ fn test_named_argument_uncovered_slot_reports_internal_error() {
         "诊断消息必须点名调用名、槽位序号与形参名，实际：{}",
         error.message
     );
+}
+
+/// #622：`print` 兜底路径的类型前缀——**有名字就给名字**，不得落成 `unknown`。
+///
+/// 判据来源：`print` 对未实现 `Stringable` 的类型走 `std.io.format_fallback(value,
+/// type_name)`；`type_name` 的取值就是本函数。此前 `MonoType::Generic` 只认七
+/// 个内置名白名单，其余（`Array` / `Vec` / 用户泛型 `Box2(Int)`）一律 `unknown`，
+/// 于是 `print(Array(Int, 3))` 印出 `unknown([1, 2, 3])`——前缀的用途正是告诉
+/// 读者「这是什么东西」，落成 `unknown` 等于没有。
+#[test]
+fn test_print_type_prefix_never_falls_back_to_unknown() {
+    // Arrange：三类来源——内置容器、用户泛型、用户记录
+    let generic = |name: &str| MonoType::Generic {
+        name: Nominal::flat(name).expect("裸类型名必须可构造 Nominal"),
+        args: Vec::new(),
+    };
+
+    // Act
+    let array = get_type_fallback_string(&generic("Array"));
+    let vec_ty = get_type_fallback_string(&generic("Vec"));
+    let user_generic = get_type_fallback_string(&generic("Box2"));
+    let list = get_type_fallback_string(&generic("List"));
+
+    // Assert：内置容器用惯用小写名，用户泛型用声明名，且没有 `unknown`
+    assert_eq!(array, "array", "Array 的类型前缀必须是 array，实际 {array}");
+    assert_eq!(vec_ty, "vec", "Vec 的类型前缀必须是 vec，实际 {vec_ty}");
+    assert_eq!(
+        user_generic, "Box2",
+        "用户泛型的类型前缀必须是声明名，实际 {user_generic}"
+    );
+    assert_eq!(list, "list", "List 的类型前缀必须是 list，实际 {list}");
+    for (name, rendered) in [("Array", &array), ("Vec", &vec_ty), ("Box2", &user_generic)] {
+        assert!(
+            rendered != "unknown",
+            "{name} 的类型前缀不得落成 unknown（#622 回归）"
+        );
+    }
 }

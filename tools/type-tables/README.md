@@ -32,8 +32,7 @@ cargo run --manifest-path tools/type-tables/Cargo.toml -- --report --root <仓�
 1. **parser 前向**——不在任何重建位置的构造点（当前全部落在 parser）；
 2. **AST→AST 重建**——把已有 `ast::Type` 重造一份（不是 `MonoType → AST`），
    由登记表 `REBUILD_FUNCTIONS` 判定。历史在册函数（`substitute_type_ast` /
-   `substitute_type_in_ast` / `mono_to_ast_type` / `without_fn_param_names`）已在
-   WBS 6.6.11 / 6.6.12 随 IR 载体收窄全部删除，**该表现为空**；
+   `substitute_type_in_ast` / `mono_to_ast_type` / `without_fn_param_names`）已随 IR 载体收窄全部删除，**该表现为空**；
 3. **反向桥**——A：`middle/bytecode/mod.rs` 的 `impl From<MonoType> for IrType`（6.7.1b 前在 middle/core/bytecode.rs）
    （按 `impl` 形态判定，不看登记表）；B：`MonoType → ast::Type` 的反向重建，
    同样由登记表判定（`mono_to_ast_type` 已删，故当前 0 点）。
@@ -43,7 +42,7 @@ cargo run --manifest-path tools/type-tables/Cargo.toml -- --report --root <仓�
 **重建位置的单一源（6.6.2，裁决 1A）**：第二类 / 反向桥 B 的归类由 `src/scan.rs` 的
 `REBUILD_FUNCTIONS` 表驱动（文件 + 函数名 → 类别），不靠名字启发式猜。
 
-**这张表是「已知清单」，不是「重建函数全集」，且核对是单向的**（WBS 6.6.20 订正）：
+**这张表是「已知清单」，不是「重建函数全集」，且核对是单向的**：
 
 | 方向 | 谁兜 | 失败形态 |
 | --- | --- | --- |
@@ -55,7 +54,7 @@ cargo run --manifest-path tools/type-tables/Cargo.toml -- --report --root <仓�
 凡属第二/三类的必须登记」**。
 
 **兜底豁免逐条登记（F1）**：前向有效计数 = 原始前向点数 − **已登记**的通配臂兜底豁免点数。
-豁免只在 `REGISTERED_ZERO_FORWARD` 里显式登记。**WBS 6.3 之后该表为空**：03 §5.2 的 13 个
+豁免只在 `REGISTERED_ZERO_FORWARD` 里显式登记。**该表为空**：03 §5.2 的 13 个
 死变体已从 `ast::Type` 删除，`Void` 的 `parser/statements/types.rs` 错误兜底随变体删除改为
 `Type::Name{"()"}`（不再需要豁免），`DEAD_VARIANTS_03` 亦已清空；
 **未登记的通配臂构造点照常计入前向**——否则真实构造点会隐身，门禁仍报「名单一致」。
@@ -68,7 +67,7 @@ T1.7 用同一口径核对四项：未登记的零构造变体、登记但已不
 | 表 | 位置 | 语义 |
 | --- | --- | --- |
 | A `from_builtin_name` | `src/frontend/core/types/mono.rs` | 名字 → `MonoType` 的解析表（每臂首写法=规范名） |
-| B `CONST_PARAM_TYPES` | `src/frontend/core/sema/probe.rs` | 可作 const 泛型参数的名字（**A 的子集**；WBS 6.6.9 从当时的 `parser/ast.rs`（6.7.1a 起为顶层 `ast/`）移回 L3） |
+| B `CONST_PARAM_TYPES` | `src/frontend/core/sema/probe.rs` | 可作 const 泛型参数的名字（**A 的子集**；现位于 L3） |
 | C LSP 内置类型名清单 | `src/lsp/world.rs` | hover/definition 展示名（**A 规范名的超集**） |
 
 三条检查：C1 B ⊆ A；C2 A 规范名 ⊆ C；C3 C ⊆ A。差异逐条给处置——处置表在

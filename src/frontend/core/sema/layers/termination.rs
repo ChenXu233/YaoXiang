@@ -190,7 +190,7 @@ pub enum MeasureVerdict {
     Unjudged,
 }
 
-/// WBS 3.4.2：统计未判定（Unjudged）的终止性义务——递减判定与良基性判定
+/// 统计未判定（Unjudged）的终止性义务——递减判定与良基性判定
 /// 两处合并计数。
 ///
 /// Unjudged 的唯一成因是无求解器（`compute_measure_verdicts`：「无求解器 →
@@ -236,7 +236,7 @@ pub struct TerminationChecker<'a> {
     results: Vec<ProofResult>,
     /// 求解器（借用进程级共享实例）——策略 1 秩函数 SMT 验证 + 显式测度义务判定
     ///
-    /// RFC-039 D58：生产在 `checker.rs` 的 `with_shared_solver` 闭包内注入
+    /// 求解器单例：生产在 `checker.rs` 的 `with_shared_solver` 闭包内注入
     /// 共享实例的借用；未注入（`None`）则 SMT 相关路径整体不执行、判定为
     /// `Unjudged`（wasm 自 #435 起同带 Z3）。生命周期参数化的原因见
     /// [`Self::with_solver`]——共享实例由 `Mutex` 保护，只能借不能持有。
@@ -393,11 +393,11 @@ impl<'a> TerminationChecker<'a> {
     }
     /// 注入求解器后端（借用进程级共享实例）
     ///
-    /// RFC-039 D58：生产路径的求解器是 `proof/smt/backend.rs` 的进程级共享
+    /// 求解器单例：生产路径的求解器是 `proof/smt/backend.rs` 的进程级共享
     /// 单例，由 `Mutex` 保护、以 `&dyn Solver` 借出——检查器**不能持有**它
     /// （`Solver` 只 `Send` 不 `Sync`，所有权不外借）。故此处参数是生命周期
     /// 参数化的借用，而非 RFC-027a T4 的 `Box<dyn Solver>` 所有权注入
-    /// （那要求每个消费点各自新建实例，D58 已裁决收敛到共享口）。
+    /// （那要求每个消费点各自新建实例，求解器单例已裁决收敛到共享口）。
     ///
     /// `None` = 求解器不可用：SMT 相关路径整体不执行，判定为 `Unjudged`
     /// （「未判」不得当「成立」，见 `compute_measure_verdicts`）。

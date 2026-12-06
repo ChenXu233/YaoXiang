@@ -52,7 +52,6 @@ module
     CallDyn %2 <- v8 [v6, v7]
     Drop v6
     Drop v7
-    Drop %1
     Load v13 <- %2
     Load v14 <- int(0)
     LoadIndex v11 <- v13[v14]

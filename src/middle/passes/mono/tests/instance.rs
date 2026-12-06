@@ -100,7 +100,7 @@ fn test_generic_arg_projections_distinguish_type_and_const() {
     );
 }
 
-// ==================== issue #474 / WBS S9.2：type_name 与 type_name_hash 输出 pin ====================
+// ==================== issue #474 / type_name 与 type_name_hash 输出 pin ====================
 //
 // 病史门（coding-rules 第七部分 7.2）：`MonoType::type_name`（frontend/core/types/mono.rs）
 // 与 `type_name_hash`（本目录 instance.rs）各自 match 全部 MonoType 变体——同一个

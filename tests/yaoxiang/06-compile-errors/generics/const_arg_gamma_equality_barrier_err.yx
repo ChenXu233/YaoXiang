@@ -1,6 +1,6 @@
 // 06-compile-errors/generics/const_arg_gamma_equality_barrier_err.yx
 // expect: compile-error E1113
-// 覆盖: RFC-039 D62 / 6.9.4（issue #534）——Γ 等式事实的**证据边界（barrier）**
+// 覆盖: 量词读数 / 6.9.4（issue #534）——Γ 等式事实的**证据边界（barrier）**
 // 验证: 两道边界都不让等式跨过去：
 //       ① **体外事实不入体**：外层守卫 `y == 42` 的事实不得进入嵌套函数体——体内
 //          同名形参是新的运行期绑定，拿外层同名事实当证据会把运行期值当常量；

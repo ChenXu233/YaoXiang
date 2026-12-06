@@ -7,7 +7,7 @@
 //! - RFC-014: 包管理系统 (init/new/add/rm/install/list/update)
 //! - RFC-029f: 编译目标角色与入口语义（Bin 入口按绑定存在性判定，#388 定案）
 //! - docs/src/design/language-spec.md: 执行与编译章节
-//! - docs/src/dev/test-specification.md §集成测试规范 规则 9.1: E2E 三条路径
+//! - docs/src/dev/test-specification.md §集成测试规范规则 9.1: E2E 三条路径
 //! - docs/superpowers/specs/2026-07-26-issue231-bytecode-run-magic-probe-design.md: 魔数探针
 //! 覆盖命令：run / build / check / init
 //! 函数级 API 契约见 `cli.rs`，本文件只验证"二进制入口"行为。
@@ -1068,7 +1068,7 @@ fn test_e2e_check_internal_unused_fn_reports() {
     // Arrange: internal.yx 无人 use、无 main → Internal 角色；其顶层函数无引用
     // （RFC-029f 包内 use 图不可达即报）
     //
-    // 声明面（WBS 4.9.1 / #334）：引用池的根 = 包目标。本夹具补 `[run].main`
+    // 声明面（#334）：引用池的根 = 包目标。本夹具补 `[run].main`
     // 指向入口文件，成为 RFC-029f 意义上的合法包——池 = 入口 discover_with_used
     // 的编译集（main.yx 未 use internal.yx ⇒ internal 仍不在包内 use 图里）。
     let tmp = TempDir::new().unwrap();
@@ -1094,7 +1094,7 @@ fn test_e2e_check_internal_unused_fn_reports() {
 #[test]
 fn test_e2e_check_internal_fn_used_elsewhere_alive() {
     // Arrange: 同样的顶层定义，但被其他文件具名导入并调用——引用池的根 =
-    // **包目标**（WBS 4.9.1 / #334「包内 use 图」）：本夹具补 `[run].main`
+    // **包目标**（#334「包内 use 图」）：本夹具补 `[run].main`
     // 指向入口文件，池 = 入口 discover_with_used 的编译集，于是使用方（入口
     // 文件）不在被检文件的发现集里也能救活这条定义。
     // （旧实现靠项目根目录递归扫描达成同一效果；本轮把扫描面改成编译面——
@@ -1423,7 +1423,7 @@ fn test_e2e_dump_lists_local_variable_names() {
     assert_eq!(code, 0, "dump should exit 0; stderr: {stderr:?}");
     // 不锚定标签文案：locales/*.json 由 i18n 自动翻译机器人维护，
     // 断言 "locals:" 会被它改名（实测已改成 "Local Variables:"）而误报。
-    // 断言值本身：名字@槽位 才是本功能的契约。
+    // 断言值本身：名字@槽位才是本功能的契约。
     assert!(
         stdout.contains("alpha@0"),
         "应列出 alpha 及其槽位号；stdout: {stdout:?}"
@@ -1654,7 +1654,7 @@ fn test_e2e_std_frame_error_names_std_virtual_path() {
     // 声明的文件中解析到行。std 源文本取自嵌入表（`<std/list>` 读盘必失败，
     // 渲染由 #327 的嵌入回填承载）。
     let std_line = std_frame_line(&combined).unwrap_or_else(|| {
-        panic!("std 栈帧应携带 <std/list>:行:列 形态的位置；combined: {combined:?}")
+        panic!("std 栈帧应携带 <std/list>:行:列形态的位置；combined: {combined:?}")
     });
     let std_source = yaoxiang::std::yx_sources::embedded_source_by_virtual_path("<std/list>")
         .expect("std/list 应在嵌入源表内（RFC-036 §4）");
@@ -2151,8 +2151,8 @@ fn test_e2e_publish_no_test_skips_failing_tests() {
     assert!(tmp.path().join("target/yxpkg/demo-1.0.0.yxpkg").is_file());
 }
 
-// run 命令 — standalone（无 manifest）编排统一（WBS 4.10.3，4.2.5 裁决 A 的 run 半边）
-// 规范来源：#413（T4 入口语义）、#356（防双跑）、02-stage-contract §3 注记
+// run 命令 — standalone（无 manifest）编排统一（4.2.5 裁决 A 的 run 半边）
+// 规范来源：#413（T4 入口语义）、#356（防双跑）、01-architecture §阶段模型
 
 #[test]
 fn test_e2e_run_standalone_relative_use_resolves() {
@@ -2273,7 +2273,7 @@ fn test_e2e_run_standalone_value_main_evaluated_at_init_exits_zero() {
 fn test_e2e_check_explicit_path_under_target_is_honored() {
     // Arrange - issue #463：默认排除表（`.git`/`.yaoxiang`/`target`）只应作用于**遍历到的子项**，
     // 不应作用于**用户显式给出的路径**——AGENTS.md 团队编排约定「验证证据」要求零散探针可放 `target/yx-scratch/<batch>/` 下直接跑。
-    // 夹具写在仓库 `target/` 下（这正是判据要覆盖的位置），含①显式文件 ②显式目录 ③嵌套默认排除子项 三形态。
+    // 夹具写在仓库 `target/` 下（这正是判据要覆盖的位置），含①显式文件 ②显式目录 ③嵌套默认排除子项三形态。
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = repo
         .join("target")
@@ -2327,9 +2327,9 @@ fn test_e2e_check_explicit_path_under_target_is_honored() {
     );
 }
 
-// ==================== 深表达式崩溃面锚（issue #540 / WBS 3.20.30） ====================
+// ==================== 深表达式崩溃面锚（issue #540） ====================
 //
-// 规范来源：RFC-013 错误码规范 E0019/E3014 + D59 C 类崩溃面直修授权
+// 规范来源：RFC-013 错误码规范 E0019/E3014 + 语义修正分流 C 类崩溃面直修授权
 // （用户裁决：编排层大栈线程 + 解析深度闸 1024）。
 //
 // 修前崩溃形态逐字留档（debug 构建 / 1MB 主线程栈实测）：
@@ -2348,7 +2348,7 @@ const STATUS_STACK_OVERFLOW: i32 = -1_073_741_571;
 ///
 /// 7b.4 起 E3014 只表示「分配后帧槽 >255」（具名基址 + 同时活跃值）：扁平左
 /// 结合链每层只活一个左值 ⇒ 活跃值是常数级 ⇒ 帧槽远小于上限。修前的崩溃形态
-/// （0xC00000FD）与「被 E3014 假拒绝」的中间态都不得再现（D59 C 类假拒绝直修，
+/// （0xC00000FD）与「被 E3014 假拒绝」的中间态都不得再现（语义修正分流 C 类假拒绝直修，
 /// 用户 2026-11-22 裁决 ②）。
 fn assert_deep_binop_chain_runs(
     terms: usize,
@@ -2446,9 +2446,9 @@ fn test_check_parser_recursive_deep_nesting_reports_e0019_once() {
 #[test]
 fn test_run_deep_fstring_interpolation_reports_e0019_not_literal_text() {
     // Arrange：顶层 f-string 内嵌 1100 层括号（外层+内层合计超解析闸 1024）。
-    // 修前实测留档（WBS 3.20.30 t1r 探针，HEAD 3dab6db6）：check 0 错误、
+    // 修前实测留档（探针，HEAD 3dab6db6）：check 0 错误、
     // run exit 0 且 stdout 输出字面插值源文本「{(((…1…)))}」——内层闸拒绝
-    // 推进内嵌实例自己的 errors、实例随字面文本回退被整体丢弃（D59 C 类
+    // 推进内嵌实例自己的 errors、实例随字面文本回退被整体丢弃（语义修正分流 C 类
     // 静默给错答案）。修后：内层拒绝传导到外层诊断集，恰 1 条 E0019。
     let dir = TempDir::new().expect("temp dir");
     let expr = format!("{}1{}", "(".repeat(1100), ")".repeat(1100));
@@ -2517,7 +2517,7 @@ fn test_check_deep_call_razor_125_compiles_in_subprocess() {
     );
 }
 
-// ── #403 主锚运行时面（WBS 3.20.33）：`List(Int)` 注解值的迭代取值 ─────────
+// ── #403 主锚运行时面：`List(Int)` 注解值的迭代取值 ─────────
 // 条款门：SPEC syntax.md §1.6.4——裸字面量与 `List(Int)` 注解落可增长列表。
 // 病史门：issue #403——修前注解落幽灵面 Generic{"List"} 被 E1002 假拒绝，
 // 程序根本无法运行；修后迭代取值/计数/求和与空构造长度在运行时逐项正确。
@@ -2570,7 +2570,7 @@ main()
 
 // run 命令 — 用户自定义 print/println 与零开销特例的分发优先级
 // 规范来源：issue #477（用户裁决乙案：用户定义优先，lower 面对齐 check 面）
-// + WBS 3.24.4（print 零开销特例入口闸：本单元已声明的函数名不走特例）。
+// +（print 零开销特例入口闸：本单元已声明的函数名不走特例）。
 
 /// 修前形态（CLI 探针实测）：用户 `print(s: String)` 的 **Var 实参**裸名调用被
 /// print 零开销特例拦截，Stringable 路直接派发 `std.io.print`——stdout 原样
@@ -2641,11 +2641,16 @@ main = () => {
     );
 }
 
-/// 对照锚：**非遮蔽** print 的零开销特例修前修后零变化——Stringable 路
-/// （Var 实参 String → `std.io.print` 原样输出）与兜底路（Var 实参 List →
-/// `std.io.format_fallback` 类型信息）输出形态不变（修前 CLI 探针实测
-/// "hi" + "unknown([1, 2])"）。本锚在 F1 闸的变异预演中必须保持绿
-/// （闸只拦本单元已声明的名字）。
+/// 对照锚：**非遮蔽** print 的两条路径都还在——Stringable 路（Var 实参 String
+/// → `std.io.print` 原样输出）与兜底路（Var 实参 List → `std.io.format_fallback`
+/// 类型前缀）。判据是**两条路径的输出形态不同**（一条原样、一条带前缀），
+/// 而不是前缀的具体拼写。
+///
+/// 历史：#622 之前兜底路对列表字面量变量印出 `unknown([1, 2])`——字面量
+/// `[1, 2]` 的静态类型是 `Vec(Int)`，不在 `get_type_fallback_string` 的白名单
+/// 里，直接落到 `unknown` 出口；#622 补上 `Array`/`Vec` 并让引用按被引用类型
+/// 取前缀后，这里变成 `vec([1, 2])`。本锚随该行为变更同步更新，仍然钉住
+/// 「兜底路带类型前缀」这一形态。
 #[test]
 fn test_e2e_std_print_stringable_and_fallback_paths_unaffected() {
     // Arrange
@@ -2675,8 +2680,8 @@ main = () => {
         "Stringable path (String var) must keep printing the value, got: {stdout:?}"
     );
     assert!(
-        stdout.contains("unknown([1, 2])"),
-        "fallback path (List var) must keep printing the type fallback, got: {stdout:?}"
+        stdout.contains("vec([1, 2])"),
+        "fallback path (list literal var) must keep printing the value with its type prefix, got: {stdout:?}"
     );
     assert!(
         !stdout.contains("[user]"),

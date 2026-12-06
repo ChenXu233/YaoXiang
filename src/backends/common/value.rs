@@ -805,18 +805,47 @@ impl Eq for RuntimeValue {}
 
 // ConstValue → RuntimeValue 转换
 
+use crate::backends::ExecutorError;
 use crate::frontend::core::types::const_data::ConstValue;
 
-/// 将 ConstValue（编译期字面量）转为 RuntimeValue（解释器值）
+/// 「编译期 FFI 描述值到达运行期值转换点」的统一错误。
+///
+/// RFC-026 §1.1/1.2：Native.c("lib") 得到 LibraryRef（符号解析器），解析器应用
+/// 符号名得到 ExternRef（外部引用）——二者都是编译期描述值：库在编译期 link、
+/// 符号在编译期解析，最终绑定由 codegen 落为 FfiBinding；描述值本身没有运行时
+/// 数据表示。它们出现在常量池装载或证明实参转换点，说明上游未在 codegen 前
+/// 消解，此处以可定位错误拒绝而非 panic。
+///
+/// 病史：[`from_const_value`] 与解释器 `load_constant` 曾对这两个变体 `todo!()`
+/// 直接 panic；.42 写侧已有同类拒绝（`src/middle/bytecode/file.rs`）。错误文案
+/// 单一来源在此——消费点不得各写一份。
+pub fn compile_time_ffi_error(description: &str) -> ExecutorError {
+    ExecutorError::runtime_only(format!(
+        "编译期 FFI 描述值 {description}：运行期没有数据表示，应在 codegen 前消解（FfiBinding）"
+    ))
+}
+
+/// 将 ConstValue（编译期字面量）转为 RuntimeValue（解释器值）。
 ///
 /// Phase 2.5: 证明函数的实参是 ConstValue，
 /// 用此函数转为解释器可消费的 RuntimeValue。
-pub fn from_const_value(cv: &ConstValue) -> RuntimeValue {
+/// 编译期 FFI 描述值（LibraryRef / ExternRef，RFC-026 §1.1/1.2）没有运行时
+/// 表示，返回可定位错误——见 [`compile_time_ffi_error`]。
+pub fn from_const_value(cv: &ConstValue) -> Result<RuntimeValue, ExecutorError> {
     match cv {
-        ConstValue::Int(n) => RuntimeValue::Int(*n as i64),
-        ConstValue::Float(f) => RuntimeValue::Float(*f as f64),
-        ConstValue::Bool(b) => RuntimeValue::Bool(*b),
-        ConstValue::LibraryRef { .. } | ConstValue::ExternRef { .. } => todo!(),
+        ConstValue::Int(n) => Ok(RuntimeValue::Int(*n as i64)),
+        ConstValue::Float(f) => Ok(RuntimeValue::Float(*f as f64)),
+        ConstValue::Bool(b) => Ok(RuntimeValue::Bool(*b)),
+        ConstValue::LibraryRef { mechanism, lib } => Err(compile_time_ffi_error(&format!(
+            "LibraryRef(mechanism={mechanism}, lib={lib})"
+        ))),
+        ConstValue::ExternRef {
+            mechanism,
+            lib,
+            symbol,
+        } => Err(compile_time_ffi_error(&format!(
+            "ExternRef(mechanism={mechanism}, lib={lib}, symbol={symbol})"
+        ))),
     }
 }
 

@@ -1,4 +1,4 @@
-//! 类型表：**身份键 + 写名正向映射同存储**（WBS 4.9.12 表键归一）。
+//! 类型表：**身份键 + 写名正向映射同存储**（表键归一）。
 //!
 //! 本模块只放一个数据形状与它的唯一查询口径——它服务两件事：
 //! 1. `TypeEnvironment` 的类型表（键 = [`Nominal`] 身份）；
@@ -12,13 +12,13 @@
 //! 三件事实、一处存储，**不存在第二份 String 键表**：
 //! - `entries`：身份 → 类型（同名不同模块各占一条）；
 //! - `identities`：**写名** → 身份（定义名与别名双登记；纯平坦名不登记，
-//!   [`Self::resolve_written`] 对它们返回 `Nominal::flat(写名)`）；
+//!   [`TypeTable::resolve_written`] 对它们返回 `Nominal::flat(写名)`）；
 //! - `index`：身份 → **首个**本地键（§7.1 派生索引；与 `entries` 同由
-//!   [`Self::insert`] / [`Self::extend_from`] 这一条写路径维护，平路径身份不入索引）。
+//!   [`TypeTable::insert`] / [`TypeTable::extend_from`] 这一条写路径维护，平路径身份不入索引）。
 //!
 //! 对外只有两个查询面：
-//! - [`Self::get`]（写名入口，内部经 [`Self::resolve_written`] 解析一次）；
-//! - [`Self::get_by_identity`]（身份入口，直接命中）。
+//! - [`TypeTable::get`]（写名入口，内部经 [`TypeTable::resolve_written`] 解析一次）；
+//! - [`TypeTable::get_by_identity`]（身份入口，直接命中）。
 
 use std::collections::HashMap;
 
@@ -43,7 +43,7 @@ impl TypeTable {
     /// 写名 → 身份：**薄包装**——规则本体是类型层自由函数
     /// [`resolve_written_in`]（该函数的判据与边界条件写在那里，此处不复述第二遍）；
     /// 本方法只把表内正向映射交给它，因此 sema 侧
-    /// [`TypeEnvironment::resolve_written`] 与本层都只经这一条链。
+    /// `TypeEnvironment::resolve_written` 与本层都只经这一条链。
     pub fn resolve_written(
         &self,
         written: &str,
@@ -96,18 +96,41 @@ impl TypeTable {
         written: String,
         poly: PolyType,
     ) {
-        let identity = identity_from_poly(&poly);
-        let key = match &identity {
-            Some(identity) => identity.clone(),
+        let identity = match identity_from_poly(&poly) {
+            Some(identity) => identity,
+            // 身份为空的定义（**类型别名**：`IntList: Type = List(Int)`）按书写名
+            // 取身份——与 `resolve_written_in` 的兜底同一口径。
             None => Nominal::flat(written.as_str()).expect("已声明类型的写名必须是合法裸名"),
         };
-        if let Some(identity) = identity {
-            self.identities.entry(written.clone()).or_insert(identity);
-            // 派生索引只收**模块化身份**（平路径不入索引，与既有口径一致：
-            // local_type_key 对平路径直接返回裸名，不查索引）。
-            self.index.entry(key.clone()).or_insert(written);
+        self.insert_with_identity(written, identity, poly);
+    }
+
+    /// 带**显式身份**的登记（#623）：别名没有「体形状」可推身份，身份只能由声明点给
+    /// （定义侧算出的 `Nominal`）。此前别名只按 `Nominal::flat(写名)` 入 `entries`、
+    /// 不进 `identities`/`index`，于是**带模块的引用**（`nominal.module()` 非空，如
+    /// 单元键 `p_alias2`）经 `index` 查不到 → 类型别名在限定单元里对所有
+    /// 「按身份查」的消费者不可见（函数体检查器、字段/索引分发、δ 展开）。
+    ///
+    /// 键的口径与 [`Self::insert`] 一致：模块化身份用身份本身，平路径用
+    /// `Nominal::flat(写名)`。写名正向映射首登记为准。
+    pub fn insert_with_identity(
+        &mut self,
+        written: String,
+        identity: Nominal,
+        poly: PolyType,
+    ) {
+        // 正向映射与派生索引只收**模块化身份**（平路径不入，与既有口径一致：
+        // `resolve_written_in` 对无映射的写名兜底 `Nominal::flat(写名)`，
+        // `local_type_key` 对平路径直接返回裸名、不查索引）。这条口径对别名同样成立，
+        // 不能因为「别名没有体形状」就放宽——放宽会让平路径写名进正向表，
+        // 与 flat 回退重复且破坏既有不变量。
+        if !identity.module().is_empty() {
+            self.identities
+                .entry(written.clone())
+                .or_insert_with(|| identity.clone());
+            self.index.entry(identity.clone()).or_insert(written);
         }
-        self.entries.insert(key, poly);
+        self.entries.insert(identity, poly);
     }
 
     /// 把另一张同型表并进本表（外部环境预载用）：身份条目与写名映射一并合并，
@@ -157,7 +180,7 @@ impl TypeTable {
     }
 }
 
-/// 「正向映射 else 平坦名」——**全仓唯一实现**（WBS 4.9.12 表键归一）。
+/// 「正向映射 else 平坦名」——**全仓唯一实现**（表键归一）。
 ///
 /// 两处消费者都只是转调本函数：
 /// 1. TypeTable::resolve_written（sema 的类型表，L2）；
