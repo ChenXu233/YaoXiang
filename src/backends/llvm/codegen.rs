@@ -69,6 +69,10 @@ struct RuntimeFunctions<'ctx> {
     str_eq: FunctionValue<'ctx>,
     /// `i64(i8*, i64, i8*, i64)`：字节字典序，返回 -1/0/1。
     str_cmp: FunctionValue<'ctx>,
+    /// `i64(ptr lhs, ptr rhs, i64 elem_kind)`：Vec 按内容逐元素判等（S4.4）。
+    /// 先比句柄（同一对象直接相等），再比 len，最后按元素种类逐元素比较；
+    /// 元素种类标签与 Dict 的 key_kind/value_kind 共用一张表。
+    vec_eq: FunctionValue<'ctx>,
     /// `void(location)`：位移量越界的失败入口（E6007 + 位置，noreturn）。
     shift_overflow: FunctionValue<'ctx>,
     /// `f64(f64, f64)`：floor 取模（符号随除数），与 VM 的 `floor_mod_f64` 同语义。
@@ -866,7 +870,55 @@ impl<'ctx> Emitter<'ctx> {
             | Instruction::Ge { dst, lhs, rhs, .. } => {
                 let left = self.read(locals, values, lhs, analysis)?;
                 let right = self.read(locals, values, rhs, analysis)?;
-                let compared = if left.ty == ScalarType::String && right.ty == ScalarType::String {
+                // S4.4：容器判等只打开同型 Vec(T) 与同形状 Tuple(...) 的 Eq/Ne；
+                // 顺序比较仍不在支持集（分析层已拒绝，这里按不变量响亮失败）。
+                let compared = if let (
+                    ScalarType::Vec(left_element),
+                    ScalarType::Vec(right_element),
+                ) = (left.ty, right.ty)
+                {
+                    if left_element != right_element {
+                        bail!(
+                            "Vec equality requires the same element type, got {left_element:?} and {right_element:?}"
+                        );
+                    }
+                    let negate = match instruction {
+                        Instruction::Eq { .. } => false,
+                        Instruction::Ne { .. } => true,
+                        other => bail!(
+                            "Vec ordering reached LLVM emission: {other:?}; analysis only accepts equality for containers"
+                        ),
+                    };
+                    self.vec_eq_value(left, right, left_element, negate)?
+                } else if let (ScalarType::Tuple(left_shape), ScalarType::Tuple(right_shape)) =
+                    (left.ty, right.ty)
+                {
+                    if left_shape != right_shape {
+                        bail!(
+                            "Tuple equality requires the same shape, got {left_shape:?} and {right_shape:?}"
+                        );
+                    }
+                    let negate = match instruction {
+                        Instruction::Eq { .. } => false,
+                        Instruction::Ne { .. } => true,
+                        other => bail!(
+                            "Tuple ordering reached LLVM emission: {other:?}; analysis only accepts equality for containers"
+                        ),
+                    };
+                    self.tuple_eq_value(left, right, left_shape, negate)?
+                } else if !matches!(
+                    left.ty,
+                    ScalarType::Int | ScalarType::Bool | ScalarType::Float | ScalarType::String
+                ) || !matches!(
+                    right.ty,
+                    ScalarType::Int | ScalarType::Bool | ScalarType::Float | ScalarType::String
+                ) {
+                    bail!(
+                        "comparison operands of type {:?} and {:?} reached LLVM emission; analysis only accepts scalar comparison or same-type container equality",
+                        left.ty,
+                        right.ty
+                    )
+                } else if left.ty == ScalarType::String && right.ty == ScalarType::String {
                     // 字符串比较走运行时：显式长度、UTF-8 字节字典序。内容相等不等于
                     // 指针相等——两个内容相同的独立字面量是两个全局，必须比较相等。
                     let (lhs_ptr, lhs_len) = self.string_parts(left)?;
@@ -2012,6 +2064,180 @@ impl<'ctx> Emitter<'ctx> {
             .basic()
             .ok_or_else(|| anyhow!("vector length returned no value"))?
             .into_int_value())
+    }
+
+    /// Vec 内容判等（S4.4）：走运行时入口，避免发射层为动态长度写循环和
+    /// 逐元素分支。入口先比句柄（同一对象直接相等，NaN 元素也因此自反），再比
+    /// len，最后按元素种类逐元素比较；Float 按 VM 容器 deep_eq 的位模式比较
+    ///（NaN 与同 bit 的 NaN 相等、0.0 与 -0.0 不等），String 按内容比较
+    ///（不看元素里的地址）。
+    fn vec_eq_value(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+        element: ContainerScalar,
+        negate: bool,
+    ) -> Result<inkwell::values::IntValue<'ctx>> {
+        let lhs = left
+            .repr
+            .ok_or_else(|| anyhow!("Vec lhs has no LLVM representation"))?
+            .into_pointer_value();
+        let rhs = right
+            .repr
+            .ok_or_else(|| anyhow!("Vec rhs has no LLVM representation"))?
+            .into_pointer_value();
+        let kind = self
+            .context
+            .i64_type()
+            .const_int(element.runtime_slot_tag(), false);
+        let call = llvm(self.builder.build_call(
+            self.runtime.vec_eq,
+            &[lhs.into(), rhs.into(), kind.into()],
+            "vec.eq",
+        ))?;
+        let equal = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("vector equality returned no value"))?
+            .into_int_value();
+        // 入口返回 1/0；Eq 看「不等于 0」，Ne 看「等于 0」。
+        let predicate = if negate {
+            IntPredicate::EQ
+        } else {
+            IntPredicate::NE
+        };
+        llvm(self.builder.build_int_compare(
+            predicate,
+            equal,
+            self.context.i64_type().const_zero(),
+            "vec.eq.result",
+        ))
+    }
+
+    /// Tuple 内容判等（S4.4）：字段数固定（1–4），按形状逐字段比较；同一
+    /// 句柄先短路为相等（与 VM 的 deep_eq 快速路径一致，含 NaN 字段时也自反）；
+    /// 不同句柄要求所有字段都相等（逐字段 AND），再与短路结果做逻辑或。
+    /// String 字段按内容比较。
+    fn tuple_eq_value(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+        shape: TupleShape,
+        negate: bool,
+    ) -> Result<inkwell::values::IntValue<'ctx>> {
+        let lhs = left
+            .repr
+            .ok_or_else(|| anyhow!("Tuple lhs has no LLVM representation"))?
+            .into_pointer_value();
+        let rhs = right
+            .repr
+            .ok_or_else(|| anyhow!("Tuple rhs has no LLVM representation"))?
+            .into_pointer_value();
+        // 句柄相同 ⇒ 相等（含 NaN 字段）。这不是优化：VM 的 deep_eq 对同一
+        // Handle 直接返回 true，逐字段比较 NaN 会给出相反结果。
+        let same_handle =
+            llvm(
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, lhs, rhs, "tuple.same"),
+            )?;
+        // 不同句柄必须**所有**字段都相等（逐字段 AND），再与同一句柄短路
+        // 结果做 OR。字段比较不能写成 OR——那会让「一个字段相等」被误判为
+        // 整个元组相等。
+        let mut fields_equal = self.context.bool_type().const_all_ones();
+        for (index, field) in shape.fields().enumerate() {
+            let left_pointer = self.tuple_field_pointer(lhs, shape, index)?;
+            let right_pointer = self.tuple_field_pointer(rhs, shape, index)?;
+            let field_ty = llvm_type(self.context, field.scalar())
+                .ok_or_else(|| anyhow!("Tuple field {field:?} has no LLVM form"))?;
+            let left_field = llvm(
+                self.builder
+                    .build_load(field_ty, left_pointer, "tuple.left"),
+            )?;
+            let right_field = llvm(self.builder.build_load(
+                field_ty,
+                right_pointer,
+                "tuple.right",
+            ))?;
+            let field_equal = match field.scalar() {
+                ScalarType::String => {
+                    let left_value = Value {
+                        ty: ScalarType::String,
+                        repr: Some(left_field),
+                    };
+                    let right_value = Value {
+                        ty: ScalarType::String,
+                        repr: Some(right_field),
+                    };
+                    let (left_data, left_len) = self.string_parts(left_value)?;
+                    let (right_data, right_len) = self.string_parts(right_value)?;
+                    let call = llvm(self.builder.build_call(
+                        self.runtime.str_eq,
+                        &[
+                            left_data.into(),
+                            left_len.into(),
+                            right_data.into(),
+                            right_len.into(),
+                        ],
+                        "tuple.str.eq",
+                    ))?;
+                    let equal = call
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| anyhow!("tuple string equality returned no value"))?
+                        .into_int_value();
+                    llvm(self.builder.build_int_compare(
+                        IntPredicate::NE,
+                        equal,
+                        self.context.i64_type().const_zero(),
+                        "tuple.str.eq.result",
+                    ))?
+                }
+                // 容器内 Float 按 VM deep_eq 的位相等比较（NaN 与同 bit 的 NaN
+                // 相等、0.0 与 -0.0 不等）；标量 Float 的 Eq/Ne 仍走 fcmp 的
+                // IEEE 谓词，两者不是同一口径。
+                ScalarType::Float => {
+                    let left_bits = llvm(self.builder.build_bit_cast(
+                        left_field,
+                        self.context.i64_type(),
+                        "tuple.float.left.bits",
+                    ))?
+                    .into_int_value();
+                    let right_bits = llvm(self.builder.build_bit_cast(
+                        right_field,
+                        self.context.i64_type(),
+                        "tuple.float.right.bits",
+                    ))?
+                    .into_int_value();
+                    llvm(self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        left_bits,
+                        right_bits,
+                        "tuple.float.eq",
+                    ))?
+                }
+                ScalarType::Int | ScalarType::Bool => llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    left_field.into_int_value(),
+                    right_field.into_int_value(),
+                    "tuple.int.eq",
+                ))?,
+                other => bail!("Tuple field {other:?} has no equality form"),
+            };
+            fields_equal = llvm(self.builder.build_and(
+                fields_equal,
+                field_equal,
+                "tuple.field.eq",
+            ))?;
+        }
+        let equal = llvm(
+            self.builder
+                .build_or(same_handle, fields_equal, "tuple.equal"),
+        )?;
+        if negate {
+            llvm(self.builder.build_not(equal, "tuple.ne"))
+        } else {
+            Ok(equal)
+        }
     }
 
     /// 读路径越界检查：`0 <= index < len`，否则 E6003 + 位置（范围内正常返回）。
@@ -3402,6 +3628,12 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&string_compare, false),
         None,
     );
+    // Vec 内容判等（S4.4）：两个状态块指针 + 元素种类标签，返回 1/0。
+    let vec_eq = module.add_function(
+        "__yx_rt_vec_eq",
+        i64_ty.fn_type(&[ptr_ty.into(), ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     // 容器（S4.1）：`ptr(elem_size, len, destroy)` 的带头分配入口（失败即退出）。
     let vec_alloc = module.add_function(
         "__yx_rt_vec_alloc",
@@ -3526,6 +3758,7 @@ fn declare_runtime<'ctx>(
         assert,
         str_eq,
         str_cmp,
+        vec_eq,
         shift_overflow,
         floor_mod_f64,
         print_i64,

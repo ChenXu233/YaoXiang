@@ -1759,16 +1759,26 @@ fn analyze_stream(
             Instruction::Eq { dst, lhs, rhs, .. } | Instruction::Ne { dst, lhs, rhs, .. } => {
                 let left = read(lhs, &result)?;
                 let right = read(rhs, &result)?;
-                // 判等接受 Int×Int、Bool×Bool、String×String；String 走运行时
-                // 内容比较（显式长度、按字节），不是指针身份。混型带位置拒绝。
-                if left != right
-                    || !matches!(
-                        left,
-                        ScalarType::Int | ScalarType::Bool | ScalarType::Float | ScalarType::String
-                    )
-                {
+                // 判等接受两同型标量（Int/Bool/Float/String），以及 S4.4 的
+                // 同型 Vec(T)/Tuple(...)。String 与容器内 String 元素都按内容
+                // 比较，不看句柄地址。字典判等不在支持集：VM 的 Dict==Dict 走
+                // 运行期类型不匹配（E6007），AOT 不把它当成成功语义。
+                let supported = match (left, right) {
+                    (ScalarType::Int, ScalarType::Int)
+                    | (ScalarType::Bool, ScalarType::Bool)
+                    | (ScalarType::Float, ScalarType::Float)
+                    | (ScalarType::String, ScalarType::String) => true,
+                    (ScalarType::Vec(left_element), ScalarType::Vec(right_element)) => {
+                        left_element == right_element
+                    }
+                    (ScalarType::Tuple(left_shape), ScalarType::Tuple(right_shape)) => {
+                        left_shape == right_shape
+                    }
+                    _ => false,
+                };
+                if !supported {
                     return Err(unsupported(format!(
-                        "equality requires two operands of the same scalar type (Int, Bool, Float or String), got {left:?} and {right:?}"
+                        "equality requires two operands of the same supported type (Int, Bool, Float, String, Vec(T) or Tuple(...)), got {left:?} and {right:?}; dictionary equality stays outside the AOT container slices"
                     )));
                 }
                 write(dst, ScalarType::Bool, &mut result, globals)?;

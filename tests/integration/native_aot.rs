@@ -6690,6 +6690,167 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_vec_equality_matches_vm() {
+        // Arrange：Int/Bool/Float/String 四种元素的同型 Vec 判等；别名与不同
+        // 长度也必须与 VM 同结果。
+        let source = concat!(
+            "use std.assert\n",
+            "nan: () -> Float = () => 0.0 / 0.0\n",
+            "main: () -> Void = {\n",
+            "    a = [1, 2]\n",
+            "    b = [1, 2]\n",
+            "    c = [1, 3]\n",
+            "    d = [1, 2, 3]\n",
+            "    assert.assert(a == b, \"vec int equal\")\n",
+            "    assert.assert(a != c, \"vec int not equal\")\n",
+            "    assert.assert(a != d, \"vec length mismatch is not equal\")\n",
+            "    assert.assert(a == a, \"vec alias equal\")\n",
+            "    bs = [true, false]\n",
+            "    assert.assert(bs == [true, false], \"vec bool equal\")\n",
+            "    assert.assert(bs != [true, true], \"vec bool not equal\")\n",
+            "    fs = [1.5, 2.5]\n",
+            "    assert.assert(fs == [1.5, 2.5], \"vec float equal\")\n",
+            "    ss = [\"a\" + \"b\", \"c\" + \"d\"]\n",
+            "    ts = [\"ab\", \"cd\"]\n",
+            "    assert.assert(ss == ts, \"vec string content equal\")\n",
+            "    assert.assert(ss != [\"ab\", \"ce\"], \"vec string not equal\")\n",
+            "    vn = [nan()]\n",
+            "    assert.assert(vn == vn, \"vec with NaN is reflexively equal to itself\")\n",
+            "    vn2 = [nan()]\n",
+            "    assert.assert(vn == vn2, \"separate vecs with NaN compare equal under bitwise deep equality\")\n",
+            "    z = [0.0]\n",
+            "    nz = [-0.0]\n",
+            "    assert.assert(z != nz, \"vec 0.0 and -0.0 differ under bitwise deep equality\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "vec_equality");
+    }
+
+    #[test]
+    fn test_native_vec_equality_string_elements_are_released_exactly_once() {
+        // Arrange：两个 Vec(String)（各自持有两个 owned 字符串）= 4 个堆对象；
+        // 判等只读元素，结束后两个容器析构各释放自己的元素与状态块。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    a = [\"a\" + \"b\", \"c\" + \"d\"]\n",
+            "    b = [\"ab\", \"cd\"]\n",
+            "    assert.assert(a == b, \"vec string equal\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "vec_equality_owned", 4);
+    }
+
+    #[test]
+    fn test_native_tuple_equality_matches_vm() {
+        // Arrange：同形状元组的字段相等 / 不等；同句柄与混合字段也纳入。
+        let source = concat!(
+            "use std.assert\n",
+            "nan: () -> Float = () => 0.0 / 0.0\n",
+            "main: () -> Void = {\n",
+            "    t1 = (1, \"x\")\n",
+            "    t2 = (1, \"x\")\n",
+            "    t3 = (1, \"y\")\n",
+            "    assert.assert(t1 == t2, \"tuple equal\")\n",
+            "    assert.assert(t1 != t3, \"tuple not equal\")\n",
+            "    assert.assert(t1 == t1, \"tuple alias equal\")\n",
+            "    assert.assert((true, 1.5) == (true, 1.5), \"tuple mixed fields equal\")\n",
+            "    tn = (nan(), 1)\n",
+            "    assert.assert(tn == tn, \"tuple with NaN is reflexively equal to itself\")\n",
+            "    tn2 = (nan(), 1)\n",
+            "    assert.assert(tn == tn2, \"separate tuples with NaN compare equal under bitwise deep equality\")\n",
+            "    tz = (0.0, 1)\n",
+            "    tnz = (-0.0, 1)\n",
+            "    assert.assert(tz != tnz, \"tuple 0.0 and -0.0 differ under bitwise deep equality\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "tuple_equality");
+    }
+
+    #[test]
+    fn test_native_tuple_equality_string_fields_are_released_exactly_once() {
+        // Arrange：两个 (String, String) 元组（各自两个 owned 字符串）= 4 个
+        // 堆对象；判等只读字段，结束后两个元组析构各释放自己的字符串。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    a = (\"a\" + \"b\", \"c\" + \"d\")\n",
+            "    b = (\"ab\", \"cd\")\n",
+            "    assert.assert(a == b, \"tuple string equal\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "tuple_equality_owned", 4);
+    }
+
+    #[test]
+    fn test_native_dict_equality_is_rejected_with_location() {
+        // Arrange：VM 对同型 Dict==Dict 在运行期报 E6007（类型不匹配），AOT 不把
+        // 它当作成功语义，在分析层带位置拒绝。
+        let dir = TempDir::new().expect("dict equality tempdir");
+        let source = dir.path().join("dict_equality.yx");
+        let executable = dir.path().join("dict_equality");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "main: () -> Void = {\n",
+                "    a = {\"k\": 1}\n",
+                "    b = {\"k\": 1}\n",
+                "    assert.assert(a == b, \"dict equal\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write dict equality fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("Dict equality must stay outside the AOT container slices");
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run VM dict equality fixture");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("dictionary equality stays outside"),
+            "AOT rejection must name the Dict equality boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:5:", source.display())),
+            "AOT rejection must carry the equality position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+        assert_eq!(
+            vm.status.code(),
+            Some(1),
+            "VM Dict equality must fail at runtime with exit 1"
+        );
+        assert!(
+            String::from_utf8_lossy(&vm.stderr).contains("E6007"),
+            "VM Dict equality must report E6007: {:?}",
+            String::from_utf8_lossy(&vm.stderr)
+        );
+    }
+
+    #[test]
     fn test_native_dict_float_key_ir_is_rejected_with_location() {
         // Arrange：Float 键在分析层带位置拒绝；源码面构造不出该类型，用合成
         // IR 的 Dict(Float, Int) 值表类型驱动同一条判定。

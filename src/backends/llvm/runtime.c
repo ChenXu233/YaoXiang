@@ -231,6 +231,13 @@ typedef struct {
 #define YX_OBJECT_KIND_VEC 4u
 #define YX_OBJECT_KIND_DICT 5u
 #define YX_OBJECT_KIND_TUPLE 6u
+// 容器槽位种类标签：Dict 的 key_kind/value_kind 与 Vec 判等入口的元素种类
+// 共用这张表。发射层 `ContainerScalar::runtime_slot_tag` 与这里逐值一致，
+// 跨 ABI 的对账见设计文档「容器（Dict）」。
+#define YX_DICT_SLOT_INT 0u
+#define YX_DICT_SLOT_BOOL 1u
+#define YX_DICT_SLOT_FLOAT 2u
+#define YX_DICT_SLOT_STRING 3u
 // 字面量对象在只读段里：计数写成哨兵，retain/release 必须在**任何写之前**
 // 短路返回——往 .rodata 写字节是进程崩溃，不是可恢复错误。
 #define YX_RC_IMMORTAL UINT64_MAX
@@ -675,6 +682,89 @@ uint64_t __yx_rt_vec_len(const void *handle) {
     return state == NULL ? 0 : state->len;
 }
 
+// Vec 内容判等（S4.4）：Eq/Ne 的运行时入口。先比句柄（同一状态块直接相等，
+// 含 NaN 元素时也自反，与 VM 的 deep_eq 快速路径一致），再比长度，最后按元素
+// 种类逐元素比较。元素种类标签与 Dict 的 key_kind/value_kind 共用同一张表
+//（发射层 ContainerScalar::runtime_slot_tag）。
+//
+// Float 元素按 VM 容器 deep_eq 的口径比较：VM 的 RuntimeValue::Float 在
+// PartialEq 里比较 to_bits（不是 IEEE 的 double ==），所以 NaN 与同 bit 的
+// NaN 相等、0.0 与 -0.0 不等。这里用 memcpy 取位模式再比，逐位对齐；标量
+// Float 的 Eq/Ne 仍走 IEEE 的 fcmp，两者不是同一口径。String 按 {ptr, len}
+// 内容比较，不看地址。
+// 本入口只读容器，不 retain/release 任何元素。
+int64_t __yx_rt_vec_eq(
+    const void *lhs_handle,
+    const void *rhs_handle,
+    uint64_t elem_kind
+) {
+    if (lhs_handle == rhs_handle) {
+        return 1;
+    }
+    const YxVecState *lhs = (const YxVecState *)lhs_handle;
+    const YxVecState *rhs = (const YxVecState *)rhs_handle;
+    if (lhs == NULL || rhs == NULL) {
+        return 0;
+    }
+    if (lhs->len != rhs->len || lhs->elem_size != rhs->elem_size) {
+        return 0;
+    }
+    const uint8_t *left_data = lhs->data;
+    const uint8_t *right_data = rhs->data;
+    for (uint64_t index = 0; index < lhs->len; index++) {
+        const uint8_t *left = left_data + index * lhs->elem_size;
+        const uint8_t *right = right_data + index * rhs->elem_size;
+        switch (elem_kind) {
+            case YX_DICT_SLOT_INT: {
+                int64_t left_value;
+                int64_t right_value;
+                memcpy(&left_value, left, sizeof left_value);
+                memcpy(&right_value, right, sizeof right_value);
+                if (left_value != right_value) {
+                    return 0;
+                }
+                break;
+            }
+            // Bool 的 Vec 元素在内存里是 1 字节（LLVM i1 的 store size），与
+            // Dict 槽位里零扩展成 8 字节的 Bool 不同；这里按 1 字节比较。
+            case YX_DICT_SLOT_BOOL: {
+                if (left[0] != right[0]) {
+                    return 0;
+                }
+                break;
+            }
+            case YX_DICT_SLOT_FLOAT: {
+                uint64_t left_bits;
+                uint64_t right_bits;
+                memcpy(&left_bits, left, sizeof left_bits);
+                memcpy(&right_bits, right, sizeof right_bits);
+                if (left_bits != right_bits) {
+                    return 0;
+                }
+                break;
+            }
+            case YX_DICT_SLOT_STRING: {
+                YxString left_value;
+                YxString right_value;
+                memcpy(&left_value, left, sizeof left_value);
+                memcpy(&right_value, right, sizeof right_value);
+                if (left_value.len != right_value.len) {
+                    return 0;
+                }
+                if (left_value.len != 0
+                    && memcmp(left_value.ptr, right_value.ptr, (size_t)left_value.len) != 0) {
+                    return 0;
+                }
+                break;
+            }
+            default:
+                fputs("error: unknown Vec element kind\n", stderr);
+                exit(1);
+        }
+    }
+    return 1;
+}
+
 // 读路径越界检查：负索引与 idx >= len 同归 E6003（与 VM 的 index_arg_at 同口径）。
 void __yx_rt_vec_read_check(const void *handle, int64_t index, YX_LOCATION_ARGS) {
     const YxVecState *state = (const YxVecState *)handle;
@@ -774,11 +864,6 @@ void __yx_rt_vec_string_destroy(void *handle) {
 // 计数归零时析构逐条目 release 键与值，然后才毒化与 free；字面量因 immortal
 // 哨兵空转。null 句柄：get 按缺键 E6008、contains/len 返回 0、insert 响亮
 // 退出，绝不空指针解引用。
-
-#define YX_DICT_SLOT_INT 0u
-#define YX_DICT_SLOT_BOOL 1u
-#define YX_DICT_SLOT_FLOAT 2u
-#define YX_DICT_SLOT_STRING 3u
 
 // 容器状态块：载荷就是这五个字段。条目区单独分配（容量 cap 个条目，整段零
 // 初始化），key_kind/value_kind 同时决定槽宽、比较与格式化口径。

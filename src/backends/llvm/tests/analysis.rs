@@ -4377,3 +4377,175 @@ fn test_native_moved_dict_slot_gets_implicit_exit_release() {
         "a moved slot has no Drop(Local) fact (the frontend marks it moved)"
     );
 }
+
+// ===================== S4.4 容器相等 =====================
+
+#[test]
+fn test_native_vec_equality_is_accepted() {
+    // Arrange：两个 Vec(Int) 的 Eq 与 Ne；结果类型是 Bool。
+    let function = function_with_locals(
+        MonoType::Void,
+        frame_slots(0),
+        vec![
+            vec_value_at(MonoType::Int(64), 0),
+            vec_value_at(MonoType::Int(64), 0),
+            bool_value_info(0),
+            bool_value_info(0),
+        ],
+        vec![
+            alloc_array(Operand::Value(ValueId(0)), 2, at(2, 5)),
+            alloc_array(Operand::Value(ValueId(1)), 2, at(3, 5)),
+            Instruction::Eq {
+                dst: Operand::Value(ValueId(2)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(4, 5),
+            },
+            Instruction::Ne {
+                dst: Operand::Value(ValueId(3)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(5, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "vec_equality.yx")
+        .expect("same-type Vec equality is inside the S4.4 support set");
+
+    // Assert
+    assert_eq!(
+        analysis.functions["f"]
+            .value_type(ValueId(2))
+            .expect("the Eq destination carries its Bool type"),
+        ScalarType::Bool,
+        "Vec Eq writes a Bool result"
+    );
+}
+
+#[test]
+fn test_native_tuple_equality_is_accepted() {
+    // Arrange：两个同形状 (Int, String) 的 Eq 与 Ne；字段值各由 Load 定义。
+    let function = function_with_locals(
+        MonoType::Void,
+        frame_slots(0),
+        vec![
+            tuple_value_at(vec![MonoType::Int(64), MonoType::make_string()], 0),
+            tuple_value_at(vec![MonoType::Int(64), MonoType::make_string()], 0),
+            int_value_info(0),
+            string_value_info(0),
+            bool_value_info(0),
+            bool_value_info(0),
+        ],
+        vec![
+            load_value(2, Operand::Const(ConstValue::Int(1))),
+            load_value(3, Operand::Const(ConstValue::String("x".to_string()))),
+            Instruction::NewTuple {
+                dst: Operand::Value(ValueId(0)),
+                items: vec![Operand::Value(ValueId(2)), Operand::Value(ValueId(3))],
+                span: at(2, 5),
+            },
+            Instruction::NewTuple {
+                dst: Operand::Value(ValueId(1)),
+                items: vec![Operand::Value(ValueId(2)), Operand::Value(ValueId(3))],
+                span: at(3, 5),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(ValueId(4)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(4, 5),
+            },
+            Instruction::Ne {
+                dst: Operand::Value(ValueId(5)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(5, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "tuple_equality.yx")
+        .expect("same-shape Tuple equality is inside the S4.4 support set");
+
+    // Assert
+    assert_eq!(
+        analysis.functions["f"]
+            .value_type(ValueId(4))
+            .expect("the Eq destination carries its Bool type"),
+        ScalarType::Bool,
+        "Tuple Eq writes a Bool result"
+    );
+}
+
+#[test]
+fn test_native_dict_equality_is_rejected_with_location() {
+    // Arrange：Dict(String, Int) 的判等不在支持集——VM 在运行期报类型不匹配
+    // （E6007），AOT 不把它当作成功语义。
+    let function = function_with_locals(
+        MonoType::Void,
+        frame_slots(0),
+        vec![
+            dict_value_at(string_mono(), MonoType::Int(64), 0),
+            dict_value_at(string_mono(), MonoType::Int(64), 0),
+            string_value_info(0),
+            int_value_info(0),
+            bool_value_info(0),
+        ],
+        vec![
+            load_value(2, Operand::Const(ConstValue::String("a".to_string()))),
+            load_value(3, Operand::Const(ConstValue::Int(1))),
+            new_dict(
+                Operand::Value(ValueId(0)),
+                vec![Operand::Value(ValueId(2))],
+                vec![Operand::Value(ValueId(3))],
+                at(2, 5),
+            ),
+            new_dict(
+                Operand::Value(ValueId(1)),
+                vec![Operand::Value(ValueId(2))],
+                vec![Operand::Value(ValueId(3))],
+                at(3, 5),
+            ),
+            Instruction::Eq {
+                dst: Operand::Value(ValueId(4)),
+                lhs: Operand::Value(ValueId(0)),
+                rhs: Operand::Value(ValueId(1)),
+                span: at(6, 7),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let error = analyze_module(&module, "dict_equality.yx")
+        .err()
+        .expect("Dict equality must stay outside the AOT container slices");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("dictionary equality stays outside"),
+        "rejection must name the Dict equality boundary: {detail}"
+    );
+    assert!(
+        detail.contains(":6:7"),
+        "rejection must carry the equality position: {detail}"
+    );
+}
