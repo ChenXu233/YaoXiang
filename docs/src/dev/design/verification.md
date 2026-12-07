@@ -1032,7 +1032,7 @@ audit 给出红态数据。
 ### 10.0 WBS（执行清单）
 
 用法：每项一句陈述句；完成打勾；编号用于提交/issue；设计理由见 §1–§9，阶段细节见 §10.1–§10.10。完成 = 产出物 + 对应测试/文档 + 门禁通过；不在此重复验收细节。
-进度：4/68（P0-00、P0-01、P0-02、P0-03 已完成）。
+进度：7/68（P0-00 至 P0-06 已完成）。
 
 #### P0 契约与测量
 
@@ -1040,11 +1040,13 @@ audit 给出红态数据。
 - [x] P0-01 写出 RFC-011c 草案（Π/Σ 核心）。
 - [x] P0-02 写出 RFC-027b 草案（L2 关系与三条规则）。
 - [x] P0-03 写出 RFC-027 修订清单（Γ/内核/SMT/证明函数）。
-- [ ] P0-04 跑 type-leak audit 并分类失败。
-- [ ] P0-05 产出 spec 特性对照矩阵。
-- [ ] P0-06 产出 canonical/legacy/删除清单。
+- [x] P0-04 跑 type-leak audit 并分类失败。
+- [x] P0-05 产出 spec 特性对照矩阵。
+- [x] P0-06 产出 canonical/legacy/删除清单。
 - [ ] P0-07 复现并记录 D1–D8 所需数据。
 - [ ] P0-08 建 P0 验收语料与基线快照。
+
+**P0-04/05/06 交付物**：[type-leak-audit.md](./type-leak-audit.md)、[spec-implementation-matrix.md](./spec-implementation-matrix.md)、[canonical-legacy-list.md](./canonical-legacy-list.md)。
 
 #### 里程碑 M1
 
@@ -1194,6 +1196,8 @@ P5 已删除（不引入 LLM/外部生成器框架）；P6/P7 编号保留。
 - RFC-039 阶段/义务修订草案；
 - type-leak audit 红态用例清单与实测结果；
 - 决策表 D1–D12 的结论。
+
+已产出：[P0-04 audit](./type-leak-audit.md)、[P0-05 矩阵](./spec-implementation-matrix.md)、[P0-06 清单](./canonical-legacy-list.md)。
 
 不做：生产代码变更；只做 scratch 批次树的临时补丁/测量。
 
