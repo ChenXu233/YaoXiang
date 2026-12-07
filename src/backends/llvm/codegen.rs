@@ -2771,7 +2771,7 @@ impl<'ctx> Emitter<'ctx> {
         func: &str,
         layout: &[ScalarType],
     ) -> Result<Option<PointerValue<'ctx>>> {
-        if !layout.iter().any(|ty| *ty == ScalarType::String) {
+        if !layout.contains(&ScalarType::String) {
             return Ok(None);
         }
         if let Some(destroyer) = self.env_destroyers.get(func) {
