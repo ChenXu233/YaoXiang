@@ -26,7 +26,7 @@
   "src/tutorial/index.md:en": "1cb8050d3655572b84e1e0d3b292672c",
   "src/design/architecture/index.md:en": "3faa8ffeb4324f934a9b89ff185b8ca0",
   "src/rfc/EXAMPLE_full_feature_proposal.md:en": "8afd58aa5b6ddc02cbfc7d698c252b2c",
-  "src/rfc/index.md:en": "e46f112f1d1d5971774d9af89b9a3824",
+  "src/rfc/index.md:en": "137a9e108ae9869704f0b82158929428",
   "src/rfc/RFC_TEMPLATE.md:en": "78c60abc3890d0595e80303c42564d43",
   "src/reference/language-spec/concurrency.md:en": "ff7a6cbf16299a745317d80edbae76a6",
   "src/reference/language-spec/index.md:en": "a5302933877d4b4419cde4871879d704",
@@ -150,7 +150,7 @@
   "src/rfc/review/026a-extensible-ffi-system.md:en": "491c8f808e0ba61ce44e10bf66ae7c21",
   "src/rfc/rejected/025-primitive-extension.md:en": "35425e7b3a2da74e7f565d78c09ac0a2",
   "src/rfc/review/032-spawn-unified-expression.md:en": "f0d0afb967305b5fb463e5112970422a",
-  "src/rfc/TRACKING.md:en": "38cf4803abb170f30328777193b1a1da",
+  "src/rfc/TRACKING.md:en": "595d9e690a88f5ef8cd6612389b88167",
   "src/rfc/draft/034-debug-toolchain.md:en": "9a1780a53a126691cd7b5cd6e5e6dce1",
   "src/rfc/draft/035-mcp-server.md:en": "0ee1dd336e0807899d6dafbe94a33273",
   "src/blog/assert-unification-discussion.md:en": "5b371a0cfe3825b91c0f89c753e9ced0",
@@ -211,5 +211,6 @@
   "src/reference/stdlib/result.md:en": "aaf4bcf6447c19ff3f2706277751ede9",
   "src/reference/stdlib/time.md:en": "6e5aee191b5c3c24ac2f6cc9705ec9d5",
   "src/dev/commit-convention.md:en": "79879a5f1fafa716b07314c519969a61",
-  "src/dev/perf/index.md:en": "b35968c4495101176837419ecaa1dcf5"
+  "src/dev/perf/index.md:en": "b35968c4495101176837419ecaa1dcf5",
+  "src/rfc/draft/027b-certificate-exchange-kernel-check.md:en": "17e100ad4b784616a8a84971a08efdfb"
 }
