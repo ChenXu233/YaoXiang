@@ -1276,12 +1276,12 @@ test_spawn_for_reads_writes	src/frontend/core/spawn/tests/analysis.rs	assert_eqx
 test_spawn_tail_expr_single_expression	src/frontend/core/spawn/tests/analysis.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_spawn_body_excludes_tail_expr_from_tasks	src/frontend/core/spawn/tests/analysis.rs	assert_eqx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_empty_module_produces_no_diagnostics	src/frontend/core/spawn/tests/placement.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-in_range_literal_recognized_as_bounds	src/frontend/core/types/eval/const_eval.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-in_range_step_recognized_with_alignment	src/frontend/core/types/eval/const_eval.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-in_non_range_container_not_converted	src/frontend/core/types/eval/const_eval.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_substitute_term_names_replaces_literal_mapped_names	src/frontend/core/types/eval/const_eval.rs	matchesx1 assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_substitute_term_names_keeps_unmapped_names	src/frontend/core/types/eval/const_eval.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_rename_term_names_swaps_names_only	src/frontend/core/types/eval/const_eval.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+in_range_literal_recognized_as_bounds	src/frontend/core/types/eval/const_eval/mod.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+in_range_step_recognized_with_alignment	src/frontend/core/types/eval/const_eval/mod.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+in_non_range_container_not_converted	src/frontend/core/types/eval/const_eval/mod.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_substitute_term_names_replaces_literal_mapped_names	src/frontend/core/types/eval/const_eval/mod.rs	matchesx1 assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_substitute_term_names_keeps_unmapped_names	src/frontend/core/types/eval/const_eval/mod.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_rename_term_names_swaps_names_only	src/frontend/core/types/eval/const_eval/mod.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_condition_bool	src/frontend/core/types/eval/tests/conditional.rs	assert_eqx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_condition_and_or_not	src/frontend/core/types/eval/tests/conditional.rs	helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_condition_is_determined	src/frontend/core/types/eval/tests/conditional.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

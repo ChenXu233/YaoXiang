@@ -5,7 +5,7 @@
 **文件**：
 - `evaluator.rs` — Evaluator：常量折叠、If/Match/Nat 归约、ConstExpr 求值、β-归约
 - `conditional.rs` — 条件类型 + MatchType
-- `const_eval.rs` — Const 泛型求值 + ConstFunction
+- `const_eval/` — Const 泛型域：`mod.rs` 编译期项的构造与变换、`eval.rs` 求值器与 `ConstFunction`、`size.rs` 尺寸计算、`literal_type.rs` 字面量类型验证
 - （已删除）`normalizer.rs` / `reducer.rs` — 生产零调用者，2026-11-12 随判等内核收口删除
 - `operations.rs` — 类型级运算
 - `type_families.rs` — 类型族

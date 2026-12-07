@@ -313,7 +313,7 @@ fn test_assert_false_evaluates_to_never() {
     );
 }
 
-// ---- 一元取负溢出（issue #559：裸 `-*n` 改 checked_neg，与 const_eval.rs #507 口径一致）----
+// ---- 一元取负溢出（issue #559：裸 `-*n` 改 checked_neg，与 `const_eval/eval.rs` 的 `eval_unop` 口径一致）----
 
 #[test]
 fn test_eval_unop_neg_i128_min_returns_arithmetic_error_not_panic() {
