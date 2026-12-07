@@ -49,9 +49,10 @@ mod enabled {
     use yaoxiang::build_native_project_with_options;
     use yaoxiang::build_native_with_options;
     use yaoxiang::frontend::config::CompileConfig;
+    use yaoxiang::frontend::core::sema::MonoType;
     use yaoxiang::middle::ir::ir::{
         BasicBlock, ConstValue, FunctionBody, FunctionIR, GlobalSlot, Instruction, LocalSlot,
-        ModuleIR, Operand,
+        ModuleIR, Operand, ValueId, ValueInfo,
     };
     use yaoxiang::util::span::{Position, Span};
 
@@ -2108,16 +2109,14 @@ mod enabled {
 
     #[test]
     fn test_native_unsupported_value_type_is_rejected() {
-        // Arrange：S4.1 只打开 Vec；Dict 等其它容器仍在支持集外（Float 自批次
-        // 4.5 起已是标量支持集成员，不能再当「不支持类型」的样例）。
+        // Arrange：容器切片只打开 Vec 与 Dict；Set/Tuple/结构体等其它容器仍在
+        // 支持集外（Float 自批次 4.5 起已是标量支持集成员，Dict 自 S4.2 起也
+        // 已进入支持集，都不能再当「不支持类型」的样例）。
         let module = simple_value_module(
             yaoxiang::frontend::core::sema::MonoType::Generic {
-                name: yaoxiang::frontend::core::types::identity::Nominal::flat("Dict")
-                    .expect("Dict is a valid bare type name"),
-                args: vec![
-                    yaoxiang::frontend::core::sema::MonoType::Int(64),
-                    yaoxiang::frontend::core::sema::MonoType::Int(64),
-                ],
+                name: yaoxiang::frontend::core::types::identity::Nominal::flat("Set")
+                    .expect("Set is a valid bare type name"),
+                args: vec![yaoxiang::frontend::core::sema::MonoType::Int(64)],
             },
             false,
         );
@@ -2127,7 +2126,7 @@ mod enabled {
 
         // Assert
         assert!(
-            detail.contains("ValueId(0)") && detail.contains("Dict"),
+            detail.contains("ValueId(0)") && detail.contains("Set"),
             "unsupported value diagnostic must name id/type: {detail}"
         );
     }
@@ -5504,7 +5503,7 @@ mod enabled {
         // Assert
         let detail = format!("{error:#}");
         assert!(
-            detail.contains("Vec element type must be Int, Bool, Float or String"),
+            detail.contains("container slot type must be Int, Bool, Float or String"),
             "rejection must name the element boundary: {detail}"
         );
         assert!(
@@ -5595,6 +5594,1014 @@ mod enabled {
         assert!(
             !executable.exists(),
             "rejected build must not write a native artifact"
+        );
+    }
+
+    // ===================== S4.2 容器（Dict）=========================
+
+    #[test]
+    fn test_native_dict_string_key_read_update_insert_matches_vm() {
+        // Arrange：Dict(String, Int) 字面量的按键读、已有键更新与缺键新增；
+        // 源码面的键只能是字符串字面量（`{ "k": v }` 文法），Int/Bool 键的
+        // 正例由下面的合成 IR 判据覆盖。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    mut d = {\"a\": 1, \"b\": 2}\n",
+            "    assert.assert(d[\"a\"] == 1, \"literal read\")\n",
+            "    assert.assert(d[\"b\"] == 2, \"second key\")\n",
+            "    d[\"a\"] = 9\n",
+            "    assert.assert(d[\"a\"] == 9, \"update existing key\")\n",
+            "    d[\"c\"] = 3\n",
+            "    assert.assert(d[\"c\"] == 3, \"insert new key\")\n",
+            "    assert.assert(d[\"b\"] == 2, \"untouched key\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "dict_read_update_insert");
+
+        // Assert
+        // assert_native_matches_vm 已逐字节比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_dict_bool_float_values_match_vm() {
+        // Arrange：Bool 与 Float 值各自的字面量、按键读与更新（Dict 的键/值
+        // 各自同型，因此两份字典分开构造）。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    mut flags = {\"b\": true}\n",
+            "    mut values = {\"f\": 1.5}\n",
+            "    assert.assert(flags[\"b\"], \"bool value\")\n",
+            "    assert.assert(values[\"f\"] == 1.5, \"float value\")\n",
+            "    values[\"f\"] = 2.5\n",
+            "    assert.assert(values[\"f\"] == 2.5, \"updated float value\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "dict_bool_float_values");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_dict_contains_true_and_false_matches_vm() {
+        // Arrange：`k in d` 是 Dict 的**键**成员判定——命中 true、未命中 false；
+        // 新增键之后立即可见。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    mut d = {\"a\": 1, \"b\": 2}\n",
+            "    assert.assert(\"a\" in d, \"key hit\")\n",
+            "    assert.assert(!(\"x\" in d), \"key miss\")\n",
+            "    d[\"c\"] = 3\n",
+            "    assert.assert(\"c\" in d, \"inserted key visible\")\n",
+            "    assert.assert(!(\"c\" in {\"a\": 1}), \"membership is per dict\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "dict_contains");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_dict_duplicate_key_last_wins_matches_vm() {
+        // Arrange：字面量里的重复键按 VM 的 HashMap::insert 语义 last-wins。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    d = {\"a\": 1, \"a\": 2}\n",
+            "    assert.assert(d[\"a\"] == 2, \"last wins\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "dict_duplicate_key");
+
+        // Assert
+        // assert_native_matches_vm 已比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
+    fn test_native_dict_missing_key_matches_vm_diagnostic() {
+        // Arrange：缺键读必须报 E6008（`key not found: {key}`）且与 VM 同码、
+        // 同文件、同行；原生侧另带列位置。
+        let dir = TempDir::new().expect("dict missing key tempdir");
+        let source = dir.path().join("dict_missing_key.yx");
+        let o0_path = dir.path().join("dict_missing_key_o0");
+        let o2_path = dir.path().join("dict_missing_key_o2");
+        std::fs::write(
+            &source,
+            concat!(
+                "main: () -> Void = {\n",
+                "    d = {\"a\": 1}\n",
+                "    v = d[\"nope\"]\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write dict missing key fixture");
+
+        // Act
+        build_native_with_options(&source, &o0_path, false, false)
+            .unwrap_or_else(|e| panic!("build dict missing key O0: {e:#}"));
+        build_native_with_options(&source, &o2_path, false, true)
+            .unwrap_or_else(|e| panic!("build dict missing key O2: {e:#}"));
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run VM dict missing key fixture");
+        let vm_line = diagnostic_line(&vm.stderr, &source);
+
+        // Assert
+        assert_eq!(vm.status.code(), Some(1), "VM missing-key exit must be 1");
+        assert_diagnostic(&vm.stderr, "E6008", &source, 3);
+        for (optimize, path) in [("O0", &o0_path), ("O2", &o2_path)] {
+            let native = run_native(path);
+            assert_eq!(
+                native.status.code(),
+                Some(1),
+                "native {optimize} missing-key exit must be 1: {}",
+                String::from_utf8_lossy(&native.stderr)
+            );
+            assert_diagnostic(&native.stderr, "E6008", &source, 3);
+            assert_eq!(
+                diagnostic_line(&native.stderr, &source),
+                vm_line,
+                "native {optimize} E6008 line must match the VM line ({vm_line:?})"
+            );
+            let text = String::from_utf8_lossy(&native.stderr);
+            assert!(
+                text.contains("key not found: nope"),
+                "E6008 must name the missing key: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_dict_alias_copy_releases_with_last_reference() {
+        // Arrange：字典句柄是共享的堆对象——callee 的形参是同一状态块，按键写
+        // 对调用方的句柄可见；引用全部释放之后字典恰好回收一次。
+        let source = concat!(
+            "use std.assert\n",
+            "fill: (m: Dict(String, Int), k: String, v: Int) -> Dict(String, Int) = (m, k, v) => {\n",
+            "    m[k] = v\n",
+            "    m\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    d = {\"a\": 1}\n",
+            "    e = fill(d, \"b\", 2)\n",
+            "    assert.assert(e[\"b\"] == 2, \"insert through the callee parameter\")\n",
+            "    assert.assert(e[\"a\"] == 1, \"first key preserved\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "dict_alias_release");
+
+        // Assert
+        // alloc == free、live == 0：别名引用全部释放后字典恰好回收一次。
+    }
+
+    #[test]
+    fn test_native_dict_string_values_are_released_exactly_once() {
+        // Arrange：String 值由字典持有——字面量填充 retain、原地替换先 retain
+        // 新值再 release 旧值、字典回收时析构逐条目 release。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    mut d = {\"k\": \"a\" + \"b\", \"j\": \"c\" + \"d\"}\n",
+            "    d[\"k\"] = \"e\" + \"f\"\n",
+            "    assert.assert(d[\"k\"] == \"ef\", \"replaced value\")\n",
+            "    assert.assert(d[\"j\"] == \"cd\", \"second value\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "dict_string_values", 4);
+
+        // Assert
+        // alloc == 4（3 个 owned 字符串 + 1 个字典）、free == alloc、live == 0。
+    }
+
+    #[test]
+    fn test_native_dict_phi_transfer_releases_exactly_once() {
+        // Arrange：两个 if 臂各分配一个 Dict，单用 incoming 把引用直接交给 Phi
+        // （S4.2 把 Dict 纳入 S3.5 的转移规则），随最后一个引用回收。
+        let source = concat!(
+            "use std.assert\n",
+            "pick: (flag: Bool) -> Dict(String, Int) = (flag) => {\n",
+            "    if flag {\n",
+            "        a = {\"a\": 1}\n",
+            "        a\n",
+            "    } else {\n",
+            "        b = {\"b\": 2}\n",
+            "        b\n",
+            "    }\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    d = pick(true)\n",
+            "    assert.assert(d[\"a\"] == 1, \"true arm\")\n",
+            "    e = pick(false)\n",
+            "    assert.assert(e[\"b\"] == 2, \"false arm\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "dict_phi_transfer");
+
+        // Assert
+        // alloc == free（每次调用执行一个 if 臂的分配）、live == 0。
+    }
+
+    #[test]
+    fn test_native_dict_nested_value_is_rejected_with_location() {
+        // Arrange：嵌套 Dict（值位置）不在 S4.2 支持集——构建期带位置拒绝、
+        // 不产生产物，不静默猜布局。
+        let dir = TempDir::new().expect("nested dict tempdir");
+        let source = dir.path().join("nested_dict.yx");
+        let executable = dir.path().join("nested_dict");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "main: () -> Void = {\n",
+                "    d = {\"a\": {\"b\": 1}}\n",
+                "    assert.assert(true, \"nested\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write nested dict fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("nested Dict values must stay outside the S4.2 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("Dict value must be Int, Bool, Float or String"),
+            "rejection must name the value boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:3:5", source.display())),
+            "rejection must carry the literal position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_dict_global_is_rejected_with_location() {
+        // Arrange：字典全局没有静态存储形态——拒绝落在写全局槽的指令上，带真实
+        // 位置；构建期拒绝且不产生产物。
+        let dir = TempDir::new().expect("dict global tempdir");
+        let source = dir.path().join("dict_global.yx");
+        let executable = dir.path().join("dict_global");
+        std::fs::write(
+            &source,
+            "use std.assert\nd: Dict(String, Int) = {\"a\": 1}\nmain: () -> Void = { \"ok\" }\nmain()\n",
+        )
+        .expect("write dict global fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("container globals must stay outside the support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("container module-level global slot"),
+            "rejection must name the container-global boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:2:", source.display())),
+            "rejection must carry the global write position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_dict_closure_env_is_rejected_with_location() {
+        // Arrange：闭包环境只收 Int/Bool/Float/String 字段；字典捕获带创建点
+        // 位置拒绝（S6.2a 的 env 边界不因 S4.2 放宽）。
+        let dir = TempDir::new().expect("dict env tempdir");
+        let source = dir.path().join("dict_env.yx");
+        let executable = dir.path().join("dict_env");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "make: (m: Dict(String, Int)) -> (() -> Int) = (m) => () => m[\"a\"]\n",
+                "main: () -> Void = {\n",
+                "    d = {\"a\": 7}\n",
+                "    f = make(d)\n",
+                "    assert.assert(f() == 7, \"captured\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write dict env fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("a Dict field in a closure environment must stay outside the support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+            "rejection must name the environment field boundary: {detail}"
+        );
+        assert!(
+            detail.contains("Dict"),
+            "rejection must name the captured container: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:", source.display())),
+            "rejection must carry a source position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_std_dict_function_is_rejected_with_location() {
+        // Arrange：`std.dict` 的库函数不在 S4.2 支持集——在调用点带位置拒绝，
+        // 不静默生成一个与 VM 行为不同的产物。
+        let dir = TempDir::new().expect("std dict tempdir");
+        let source = dir.path().join("std_dict.yx");
+        let executable = dir.path().join("std_dict");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.dict\n",
+                "main: () -> Void = {\n",
+                "    d = {\"a\": 1}\n",
+                "    n = dict.len(&d)\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write std dict fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("std.dict functions must stay outside the AOT support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("std.dict.len"),
+            "rejection must name the unsupported std function: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:4:", source.display())),
+            "rejection must carry the call position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_dict_length_field_is_frontend_rejected_like_vm() {
+        // Arrange：源码面的 `d.length` 没有生产端——前端按「非结构体字段访问」
+        // 报 E1053（VM 与原生构建同一条前端诊断）。`.length` 的条目数口径由
+        // 合成 IR 的 StringLength 判据覆盖（见下），L4 不替前端造语法。
+        let dir = TempDir::new().expect("dict length tempdir");
+        let source = dir.path().join("dict_length.yx");
+        let executable = dir.path().join("dict_length");
+        std::fs::write(
+            &source,
+            concat!(
+                "main: () -> Void = {\n",
+                "    d = {\"a\": 1}\n",
+                "    n = d.length\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write dict length fixture");
+
+        // Act
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run VM dict length fixture");
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("the frontend rejects d.length on a Dict");
+
+        // Assert
+        let vm_text = String::from_utf8_lossy(&vm.stderr);
+        let native_text = format!("{error:#}");
+        assert!(
+            vm.status.code() == Some(1) && vm_text.contains("E1053"),
+            "VM must reject the field access with E1053: {vm_text}"
+        );
+        assert!(
+            native_text.contains("E1053"),
+            "native build must surface the same frontend diagnostic: {native_text}"
+        );
+        assert!(
+            !executable.exists(),
+            "compile-rejected input must not write a native artifact"
+        );
+    }
+
+    // ── S4.2 合成 IR 判据：源码面不可达的键类型/空字典/键所有权 ──
+
+    /// 合成 IR 的 Dict 值表项。键只收 Int/Bool/String、值收四个标量——与
+    /// 分析层的支持集同一份约束（不合法处由分析层带位置拒绝）。
+    fn dict_ir_value_info(
+        key: MonoType,
+        value: MonoType,
+        block: usize,
+    ) -> ValueInfo {
+        ValueInfo {
+            ty: MonoType::make_dict(key, value),
+            debug_name: None,
+            defining_block: block,
+        }
+    }
+
+    fn ir_int_value_info(block: usize) -> ValueInfo {
+        ValueInfo {
+            ty: MonoType::Int(64),
+            debug_name: None,
+            defining_block: block,
+        }
+    }
+
+    fn ir_bool_value_info(block: usize) -> ValueInfo {
+        ValueInfo {
+            ty: MonoType::Bool,
+            debug_name: None,
+            defining_block: block,
+        }
+    }
+
+    fn ir_string_value_info(block: usize) -> ValueInfo {
+        ValueInfo {
+            ty: MonoType::make_string(),
+            debug_name: None,
+            defining_block: block,
+        }
+    }
+
+    fn module_with_entry(function: FunctionIR) -> ModuleIR {
+        let mut module = ModuleIR::default();
+        module.entry_function = Some(function.name.clone());
+        module.functions.push(function);
+        module
+    }
+
+    /// 跑一份合成 IR 的 O0/O2：两个产物都必须成功，且运行时计数 alloc == free、
+    /// live == 0（`YX_RC_TRACE` 测试通道；判据仍看退出码）。
+    fn assert_synthetic_module_releases(
+        module: &ModuleIR,
+        stem: &str,
+        expected_alloc: u64,
+    ) {
+        for (index, optimize) in [false, true].into_iter().enumerate() {
+            let (_dir, executable) = build_synthetic(module, stem, optimize);
+            let output = run_native_with_rc_trace(&executable);
+            let stage = ["O0", "O2"][index];
+            assert!(
+                output.status.success(),
+                "synthetic Dict fixture {stem} failed ({stage}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                trace.alloc, expected_alloc,
+                "fixture {stem} must allocate {expected_alloc} heap object(s) ({stage}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.free, trace.alloc,
+                "every Dict heap object must be released exactly once ({stage}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "no Dict heap object may stay live after the program ends ({stage})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_dict_int_key_ir_module_matches_expected_behavior() {
+        // Arrange：源码面的字典键只能是字符串字面量，Int 键的读取/更新/插入、
+        // contains 与 `.length`（StringLength）由合成 IR 直接驱动发射层；
+        // 断言经 `std.assert.assert` 落在产物退出码上。
+        let value = |id: u32| Operand::Value(ValueId(id));
+        let function = FunctionIR {
+            name: "dict_int".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: value(0),
+                            src: Operand::Const(ConstValue::Int(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Load {
+                            dst: value(1),
+                            src: Operand::Const(ConstValue::Int(10)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Load {
+                            dst: value(2),
+                            src: Operand::Const(ConstValue::Int(2)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Load {
+                            dst: value(3),
+                            src: Operand::Const(ConstValue::Int(20)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::NewDict {
+                            dst: value(4),
+                            keys: vec![value(0), value(2)],
+                            values: vec![value(1), value(3)],
+                            span: Span::dummy(),
+                        },
+                        Instruction::StoreIndex {
+                            dst: value(4),
+                            index: value(0),
+                            src: Operand::Const(ConstValue::Int(11)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::LoadIndex {
+                            dst: value(5),
+                            src: value(4),
+                            index: value(2),
+                            span: Span::dummy(),
+                        },
+                        Instruction::LoadIndex {
+                            dst: value(12),
+                            src: value(4),
+                            index: value(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::StringLength {
+                            dst: value(6),
+                            src: value(4),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Contains {
+                            dst: value(7),
+                            elem: value(2),
+                            container: value(4),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: value(8),
+                            lhs: value(5),
+                            rhs: Operand::Const(ConstValue::Int(20)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: value(9),
+                            lhs: value(6),
+                            rhs: Operand::Const(ConstValue::Int(2)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: value(13),
+                            lhs: value(12),
+                            rhs: Operand::Const(ConstValue::Int(11)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(7)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(8)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(9)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(13)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Contains {
+                            dst: value(10),
+                            elem: Operand::Const(ConstValue::Int(99)),
+                            container: value(4),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Not {
+                            dst: value(11),
+                            src: value(10),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(11)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: value(4),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ir_int_value_info(0),
+                    ir_int_value_info(0),
+                    ir_int_value_info(0),
+                    ir_int_value_info(0),
+                    dict_ir_value_info(MonoType::Int(64), MonoType::Int(64), 0),
+                    ir_int_value_info(0),
+                    ir_int_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_int_value_info(0),
+                    ir_bool_value_info(0),
+                ],
+                value_slots: vec![],
+            },
+        };
+        let module = module_with_entry(function);
+
+        // Act
+        assert_synthetic_module_releases(&module, "dict_int_keys", 1);
+
+        // Assert
+        // 退出码 0 即全部 assert 通过；alloc == free == 1（只有字典对象）。
+    }
+
+    #[test]
+    fn test_native_dict_empty_literal_ir_module_length_and_membership() {
+        // Arrange：空字典（源码面不可构造——`{}` 是空块）由合成 IR 钉住：
+        // NewDict 无键值 + `.length` 为 0 + contains 未命中为 false。
+        let value = |id: u32| Operand::Value(ValueId(id));
+        let function = FunctionIR {
+            name: "dict_empty".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::NewDict {
+                            dst: value(0),
+                            keys: vec![],
+                            values: vec![],
+                            span: Span::dummy(),
+                        },
+                        Instruction::StringLength {
+                            dst: value(1),
+                            src: value(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: value(2),
+                            lhs: value(1),
+                            rhs: Operand::Const(ConstValue::Int(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(2)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Contains {
+                            dst: value(3),
+                            elem: Operand::Const(ConstValue::String("x".to_string())),
+                            container: value(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Not {
+                            dst: value(4),
+                            src: value(3),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(4)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: value(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    dict_ir_value_info(MonoType::make_string(), MonoType::Int(64), 0),
+                    ir_int_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_bool_value_info(0),
+                    ir_bool_value_info(0),
+                ],
+                value_slots: vec![],
+            },
+        };
+        let module = module_with_entry(function);
+
+        // Act
+        assert_synthetic_module_releases(&module, "dict_empty_literal", 1);
+
+        // Assert
+        // alloc == free == 1（空字典对象本身）；`.length` 与 contains 的断言经
+        // `std.assert.assert` 落在退出码上。
+    }
+
+    #[test]
+    fn test_native_dict_empty_literal_missing_key_reports_e6008() {
+        // Arrange：空字典上读一个不存在的键——缺键检查发生在运行时入口，
+        // 空字典不是「静默返回空值」的例外。
+        let value = |id: u32| Operand::Value(ValueId(id));
+        let function = FunctionIR {
+            name: "dict_empty_missing".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::NewDict {
+                            dst: value(0),
+                            keys: vec![],
+                            values: vec![],
+                            span: Span::dummy(),
+                        },
+                        Instruction::LoadIndex {
+                            dst: value(1),
+                            src: value(0),
+                            index: Operand::Const(ConstValue::String("k".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    dict_ir_value_info(MonoType::make_string(), MonoType::Int(64), 0),
+                    ir_int_value_info(0),
+                ],
+                value_slots: vec![],
+            },
+        };
+        let module = module_with_entry(function);
+
+        // Act
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "dict_empty_missing", optimize);
+            let output = run_native(&executable);
+            let stage = if optimize { "O2" } else { "O0" };
+
+            // Assert
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "missing key on an empty Dict must exit 1 ({stage}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                text.contains("E6008") && text.contains("key not found: k"),
+                "missing key must report E6008 with the key ({stage}): {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_dict_owned_string_key_is_released_exactly_once() {
+        // Arrange：String 键的所有权只有合成 IR 可达（源码面的键是字面量，
+        // immortal）——owned 字符串作键：插入 retain、字典析构 release 一次。
+        let value = |id: u32| Operand::Value(ValueId(id));
+        let function = FunctionIR {
+            name: "dict_owned_key".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Add {
+                            dst: value(0),
+                            lhs: Operand::Const(ConstValue::String("a".to_string())),
+                            rhs: Operand::Const(ConstValue::String("b".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Load {
+                            dst: value(1),
+                            src: Operand::Const(ConstValue::Int(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::NewDict {
+                            dst: value(2),
+                            keys: vec![value(0)],
+                            values: vec![value(1)],
+                            span: Span::dummy(),
+                        },
+                        // lower 对键/值临时值发出 Drop(Value)；字典持有自己的引用。
+                        Instruction::Drop {
+                            src: value(0),
+                            span: Span::dummy(),
+                        },
+                        Instruction::LoadIndex {
+                            dst: value(3),
+                            src: value(2),
+                            index: Operand::Const(ConstValue::String("ab".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: value(4),
+                            lhs: value(3),
+                            rhs: Operand::Const(ConstValue::Int(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![value(4)],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: value(2),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ir_string_value_info(0),
+                    ir_int_value_info(0),
+                    dict_ir_value_info(MonoType::make_string(), MonoType::Int(64), 0),
+                    ir_int_value_info(0),
+                    ir_bool_value_info(0),
+                ],
+                value_slots: vec![],
+            },
+        };
+        let module = module_with_entry(function);
+
+        // Act
+        assert_synthetic_module_releases(&module, "dict_owned_key", 2);
+
+        // Assert
+        // alloc == free == 2（owned 键字符串 + 字典）：键的引用由字典析构释放。
+    }
+
+    #[test]
+    fn test_native_dict_float_key_ir_is_rejected_with_location() {
+        // Arrange：Float 键在分析层带位置拒绝；源码面构造不出该类型，用合成
+        // IR 的 Dict(Float, Int) 值表类型驱动同一条判定。
+        let value = |id: u32| Operand::Value(ValueId(id));
+        let function = FunctionIR {
+            name: "dict_float_key".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::NewDict {
+                            dst: value(0),
+                            keys: vec![],
+                            values: vec![],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![dict_ir_value_info(
+                    MonoType::Float(64),
+                    MonoType::Int(64),
+                    0,
+                )],
+                value_slots: vec![],
+            },
+        };
+        let module = module_with_entry(function);
+
+        // Act
+        let detail = compile_error(&module);
+
+        // Assert
+        assert!(
+            detail.contains("Float keys are outside the S4.2 slice"),
+            "rejection must name the Float-key boundary: {detail}"
+        );
+        assert!(
+            detail.contains(":0:0"),
+            "rejection must carry a source position: {detail}"
         );
     }
 }

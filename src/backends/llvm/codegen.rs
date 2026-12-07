@@ -24,8 +24,8 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owned_value_rule, owns_heap_object, FunctionAnalysis, ModuleAnalysis, OwnedSignature,
-    OwnedValueRule, ScalarType, VecElement,
+    owned_value_rule, owns_heap_object, ContainerScalar, FunctionAnalysis, ModuleAnalysis,
+    OwnedSignature, OwnedValueRule, ScalarType,
 };
 
 #[derive(Clone, Copy)]
@@ -109,6 +109,20 @@ struct RuntimeFunctions<'ctx> {
     /// `void(ptr handle)`：`Vec(String)` 的容器析构（逐元素 release + free 数据区）；
     /// 作为函数指针登记进容器对象头。
     vec_string_destroy: FunctionValue<'ctx>,
+    /// `ptr(i64 key_kind, i64 value_kind)`：字典分配（32 字节头 + 状态块
+    /// `data`/`len`/`cap`/`key_kind`/`value_kind` + 零初始化条目区，返回状态块
+    /// 地址；失败即退出）。kind 标签见 `ContainerScalar::runtime_slot_tag`。
+    dict_alloc: FunctionValue<'ctx>,
+    /// `ptr(ptr handle, ptr key, location)`：按键线性查找，返回值槽地址；
+    /// 缺键写 `key not found: {key}` 的 E6008 + 位置并 exit 1。
+    dict_get: FunctionValue<'ctx>,
+    /// `void(ptr handle, ptr key, ptr value)`：插入或更新（重复键 last-wins）。
+    /// String 键/值在这里 retain 新值、覆盖、再 release 被替换的旧值。
+    dict_insert: FunctionValue<'ctx>,
+    /// `i64(ptr handle, ptr key)`：键成员判定（1/0）；null 句柄返回 0。
+    dict_contains: FunctionValue<'ctx>,
+    /// `i64(ptr handle)`：条目数；null 句柄返回 0。
+    dict_len: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -125,6 +139,11 @@ pub(super) struct Emitter<'ctx> {
     /// 闭包环境析构：按闭包目标缓存。同一目标的 env 布局由分析层保证唯一
     /// （多站点逐位一致），因此每个目标至多发射一个析构函数，内部链接。
     env_destroyers: HashMap<String, PointerValue<'ctx>>,
+    /// Dict 键/值的栈 spill 槽（S4.2）：运行时入口按指针收键/值，每类标量一份，
+    /// 在函数入口块预分配（循环里的索引不逐迭代动态 alloca）。键与值分开两份：
+    /// `Dict(String, String)` 的键、值类型相同，共用槽会让后写的值覆盖先写的键。
+    dict_key_spill_slots: HashMap<ContainerScalar, PointerValue<'ctx>>,
+    dict_value_spill_slots: HashMap<ContainerScalar, PointerValue<'ctx>>,
     string_serial: usize,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
@@ -158,6 +177,8 @@ impl<'ctx> Emitter<'ctx> {
             globals: HashMap::new(),
             runtime,
             env_destroyers: HashMap::new(),
+            dict_key_spill_slots: HashMap::new(),
+            dict_value_spill_slots: HashMap::new(),
             string_serial: 0,
             target_data,
         }
@@ -426,6 +447,25 @@ impl<'ctx> Emitter<'ctx> {
                 }
             }
             locals.insert(slot, Slot { ty, pointer });
+        }
+
+        // Dict 的键/值在调用运行时入口前按值落到栈上（入口收指针）：这里在
+        // 入口块**预分配**每类标量一份 spill 槽，循环里的索引不会逐迭代动态
+        // alloca。类型集合由分析层按 Dict 指令形态收齐（`dict_spill_types`）。
+        self.dict_key_spill_slots.clear();
+        self.dict_value_spill_slots.clear();
+        for scalar in &analysis.dict_spill_types {
+            let llvm_ty = dict_slot_llvm_type(self.context, *scalar)?;
+            let key_pointer = llvm(
+                self.builder
+                    .build_alloca(llvm_ty, &format!("dict.key.spill.{scalar:?}")),
+            )?;
+            self.dict_key_spill_slots.insert(*scalar, key_pointer);
+            let value_pointer = llvm(
+                self.builder
+                    .build_alloca(llvm_ty, &format!("dict.value.spill.{scalar:?}")),
+            )?;
+            self.dict_value_spill_slots.insert(*scalar, value_pointer);
         }
 
         // 闭包函数 ABI 在第一位多一个隐藏 env 指针；帧前段由 env 铺入
@@ -1227,6 +1267,78 @@ impl<'ctx> Emitter<'ctx> {
                     analysis,
                 )?;
             }
+            Instruction::NewDict {
+                dst,
+                keys,
+                values: entries,
+                ..
+            } => {
+                // S4.2：字典字面量 = 一次 `dict_alloc` + 逐对 insert（重复键
+                // last-wins 由运行时的插入语义给出）。分配返回 refcount = 1 的
+                // 句柄，写入 dst 是收养（R1）；键/值的 String 引用由运行时在
+                // 插入时 retain，与 IR 对键/值临时值的 `Drop` 成对。
+                let ty = self.destination_scalar_type(Some(dst), analysis)?;
+                let ScalarType::Dict { key, value } = ty else {
+                    bail!("NewDict destination type {ty:?} is not a Dict container")
+                };
+                let call = llvm(
+                    self.builder.build_call(
+                        self.runtime.dict_alloc,
+                        &[
+                            self.context
+                                .i64_type()
+                                .const_int(key.runtime_slot_tag(), false)
+                                .into(),
+                            self.context
+                                .i64_type()
+                                .const_int(value.runtime_slot_tag(), false)
+                                .into(),
+                        ],
+                        "dict.alloc",
+                    ),
+                )?;
+                let handle = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("dictionary allocation returned no pointer"))?
+                    .into_pointer_value();
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty,
+                        repr: Some(handle.into()),
+                    },
+                    analysis,
+                )?;
+                for (key_operand, value_operand) in keys.iter().zip(entries.iter()) {
+                    let key_value = self.read(&*locals, values, key_operand, analysis)?;
+                    if key_value.ty != key.scalar() {
+                        bail!(
+                            "NewDict key is {:?} but the Dict key type is {:?}",
+                            key_value.ty,
+                            key.scalar()
+                        )
+                    }
+                    let value_value = self.read(&*locals, values, value_operand, analysis)?;
+                    if value_value.ty != value.scalar() {
+                        bail!(
+                            "NewDict value is {:?} but the Dict value type is {:?}",
+                            value_value.ty,
+                            value.scalar()
+                        )
+                    }
+                    let key_pointer = self.spill_dict_key(key_value)?;
+                    let value_pointer = self.spill_dict_value(value_value)?;
+                    llvm(self.builder.build_call(
+                        self.runtime.dict_insert,
+                        &[handle.into(), key_pointer.into(), value_pointer.into()],
+                        "",
+                    ))?;
+                }
+            }
+
             Instruction::AllocArray { dst, size, .. } => {
                 // S4.1：容器只由**列表字面量**构造（长度是常量），分配走运行时
                 // `__yx_rt_vec_alloc`：32 字节头 + 状态块（data/len/cap/elem_size）
@@ -1280,24 +1392,7 @@ impl<'ctx> Emitter<'ctx> {
                 index,
                 span,
             } => {
-                // S4.1：有符号越界检查（负索引与 `>= len` 同归 E6003，带本条指令
-                // 的位置）→ 按元素布局取地址 → 读取。String 元素读取是新持有者
-                // （R2 retain），与 lower 为索引结果插入的 Drop(Value) 成对。
                 let container = self.read(&*locals, values, src, analysis)?;
-                let ScalarType::Vec(element) = container.ty else {
-                    bail!("LoadIndex container is {:?}, not a Vec", container.ty)
-                };
-                let handle = container
-                    .repr
-                    .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
-                    .into_pointer_value();
-                let index_value = self
-                    .read(&*locals, values, index, analysis)?
-                    .repr
-                    .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
-                    .into_int_value();
-                self.vec_read_check(handle, index_value, *span)?;
-                let element_pointer = self.vec_element_pointer(handle, element, index_value)?;
                 // 值表没有类型证据的索引结果只按**借用**读取（IR 没有它的释放
                 // 事实）；出现在转移位置的结果在分析层已排除出借用集合，照常
                 // 取一份自己的引用（见 `FunctionAnalysis::borrowed_index_results`）。
@@ -1305,8 +1400,69 @@ impl<'ctx> Emitter<'ctx> {
                     dst,
                     Operand::Value(id) if analysis.borrowed_index_results.contains(&id.0)
                 );
-                let value = self.vec_element_load(element_pointer, element, !borrows)?;
-                self.write(&mut *locals, values, dst, value, analysis)?;
+                match container.ty {
+                    ScalarType::Vec(element) => {
+                        // S4.1：有符号越界检查（负索引与 `>= len` 同归 E6003，带本
+                        // 条指令的位置）→ 按元素布局取地址 → 读取。String 元素读取
+                        // 是新持有者（R2 retain），与 lower 为索引结果插入的
+                        // Drop(Value) 成对。
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
+                            .into_pointer_value();
+                        let index_value = self
+                            .read(&*locals, values, index, analysis)?
+                            .repr
+                            .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
+                            .into_int_value();
+                        self.vec_read_check(handle, index_value, *span)?;
+                        let element_pointer =
+                            self.vec_element_pointer(handle, element, index_value)?;
+                        let value = self.vec_element_load(element_pointer, element, !borrows)?;
+                        self.write(&mut *locals, values, dst, value, analysis)?;
+                    }
+                    ScalarType::Dict { key, value } => {
+                        // S4.2：按键线性查找（运行时入口）。缺键在运行时写 E6008 +
+                        // 本条指令的位置并 exit 1；命中的值槽由运行时给出，发射层
+                        // 只做一次类型化读取（String 值按 `borrows` 决定是否 retain）。
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Dict container has no LLVM representation"))?
+                            .into_pointer_value();
+                        let key_value = self.read(&*locals, values, index, analysis)?;
+                        if key_value.ty != key.scalar() {
+                            bail!(
+                                "LoadIndex key is {:?} but the Dict key type is {:?}",
+                                key_value.ty,
+                                key.scalar()
+                            )
+                        }
+                        let key_pointer = self.spill_dict_key(key_value)?;
+                        let mut arguments = vec![
+                            handle.into(),
+                            self.context
+                                .i64_type()
+                                .const_int(key.runtime_slot_tag(), false)
+                                .into(),
+                            key_pointer.into(),
+                        ];
+                        arguments.extend(self.location_args(*span)?);
+                        let call = llvm(self.builder.build_call(
+                            self.runtime.dict_get,
+                            &arguments,
+                            "dict.get",
+                        ))?;
+                        let value_pointer = call
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| anyhow!("dictionary lookup returned no value slot"))?
+                            .into_pointer_value();
+                        let value =
+                            self.load_dict_value(value_pointer, value, !borrows, "dict.value")?;
+                        self.write(&mut *locals, values, dst, value, analysis)?;
+                    }
+                    other => bail!("LoadIndex container is {other:?}, not a Vec or Dict"),
+                }
             }
             Instruction::StoreIndex {
                 dst,
@@ -1314,42 +1470,86 @@ impl<'ctx> Emitter<'ctx> {
                 src,
                 span,
             } => {
-                // S4.1：写共享容器（别名可见）。写路径检查对齐 VM 的 StoreElement：
-                // `idx > len` 报 E6003；`idx == len` 是**追加**——检查入口扩容并
-                // `len += 1`，随后按当前数据指针写入（扩容可能搬动数据区，指针
-                // 必须重新取）。String 元素先 retain 新值、再覆盖、最后 release
-                // 旧值——旧值在覆盖前已读进寄存器，释放它不会动到新值；追加槽的
-                // 旧值是零初始化的 null，release 空转；标量元素直接写。
                 let container = self.read(&*locals, values, dst, analysis)?;
-                let ScalarType::Vec(element) = container.ty else {
-                    bail!("StoreIndex container is {:?}, not a Vec", container.ty)
-                };
-                let handle = container
-                    .repr
-                    .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
-                    .into_pointer_value();
-                let index_value = self
-                    .read(&*locals, values, index, analysis)?
-                    .repr
-                    .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
-                    .into_int_value();
-                let value = self.read(&*locals, values, src, analysis)?;
-                self.vec_write_check(handle, index_value, *span)?;
-                let element_pointer = self.vec_element_pointer(handle, element, index_value)?;
-                self.vec_element_store(element_pointer, element, value)?;
+                match container.ty {
+                    ScalarType::Vec(element) => {
+                        // S4.1：写共享容器（别名可见）。写路径检查对齐 VM 的
+                        // StoreElement：`idx > len` 报 E6003；`idx == len` 是**追加**
+                        // ——检查入口扩容并 `len += 1`，随后按当前数据指针写入
+                        // （扩容可能搬动数据区，指针必须重新取）。String 元素先
+                        // retain 新值、再覆盖、最后 release 旧值；追加槽的旧值是零
+                        // 初始化的 null，release 空转；标量元素直接写。
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
+                            .into_pointer_value();
+                        let index_value = self
+                            .read(&*locals, values, index, analysis)?
+                            .repr
+                            .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
+                            .into_int_value();
+                        let value = self.read(&*locals, values, src, analysis)?;
+                        self.vec_write_check(handle, index_value, *span)?;
+                        let element_pointer =
+                            self.vec_element_pointer(handle, element, index_value)?;
+                        self.vec_element_store(element_pointer, element, value)?;
+                    }
+                    ScalarType::Dict { key, value } => {
+                        // S4.2：按键插入或更新（重复键 last-wins）。String 键/值的
+                        // 「先 retain 新值 → 覆盖 → release 旧值」由运行时插入入口
+                        // 完成——条目区的布局与所有权只有运行时一份。
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Dict container has no LLVM representation"))?
+                            .into_pointer_value();
+                        let key_value = self.read(&*locals, values, index, analysis)?;
+                        if key_value.ty != key.scalar() {
+                            bail!(
+                                "StoreIndex key is {:?} but the Dict key type is {:?}",
+                                key_value.ty,
+                                key.scalar()
+                            )
+                        }
+                        let value_value = self.read(&*locals, values, src, analysis)?;
+                        if value_value.ty != value.scalar() {
+                            bail!(
+                                "StoreIndex value is {:?} but the Dict value type is {:?}",
+                                value_value.ty,
+                                value.scalar()
+                            )
+                        }
+                        let key_pointer = self.spill_dict_key(key_value)?;
+                        let value_pointer = self.spill_dict_value(value_value)?;
+                        llvm(self.builder.build_call(
+                            self.runtime.dict_insert,
+                            &[handle.into(), key_pointer.into(), value_pointer.into()],
+                            "",
+                        ))?;
+                    }
+                    other => bail!("StoreIndex container is {other:?}, not a Vec or Dict"),
+                }
             }
             Instruction::StringLength { dst, src, .. } => {
-                // `StringLength` 对容器是元素数口径（S4.1）：元素数由运行时从
-                // 状态块的 len 读，发射层不另算一份布局。
+                // `StringLength` 对容器是元素数/条目数口径（S4.1 Vec、S4.2 Dict）：
+                // 长度由运行时从状态块的 len 读，发射层不另算一份布局。
                 let container = self.read(locals, values, src, analysis)?;
-                if !matches!(container.ty, ScalarType::Vec(_)) {
-                    bail!("StringLength container is {:?}, not a Vec", container.ty)
-                }
-                let handle = container
-                    .repr
-                    .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?
-                    .into_pointer_value();
-                let len = self.vec_len(handle, "vec.len")?;
+                let len = match container.ty {
+                    ScalarType::Vec(_) => {
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Vec container has no LLVM representation"))?;
+                        self.vec_len(handle.into_pointer_value(), "vec.len")?
+                    }
+                    ScalarType::Dict { .. } => {
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Dict container has no LLVM representation"))?;
+                        self.dict_len(handle.into_pointer_value())?
+                    }
+                    other => {
+                        bail!("StringLength container is {other:?}, not a Vec or Dict")
+                    }
+                };
                 self.write(
                     &mut *locals,
                     values,
@@ -1357,6 +1557,59 @@ impl<'ctx> Emitter<'ctx> {
                     Value {
                         ty: ScalarType::Int,
                         repr: Some(len.into()),
+                    },
+                    analysis,
+                )?;
+            }
+            Instruction::Contains {
+                dst,
+                elem,
+                container,
+                ..
+            } => {
+                // S4.2：Dict 的键成员判定（`k in d`）。命中返回 true、未命中
+                // false；null 句柄按「没有该键」返回 0（与 VM 的未命中同结果，
+                // 不释放键）。
+                let container_value = self.read(&*locals, values, container, analysis)?;
+                let ScalarType::Dict { key, .. } = container_value.ty else {
+                    bail!("Contains container is {:?}, not a Dict", container_value.ty)
+                };
+                let handle = container_value
+                    .repr
+                    .ok_or_else(|| anyhow!("Dict container has no LLVM representation"))?
+                    .into_pointer_value();
+                let element = self.read(&*locals, values, elem, analysis)?;
+                if element.ty != key.scalar() {
+                    bail!(
+                        "Contains element is {:?} but the Dict key type is {:?}",
+                        element.ty,
+                        key.scalar()
+                    )
+                }
+                let key_pointer = self.spill_dict_key(element)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.dict_contains,
+                    &[handle.into(), key_pointer.into()],
+                    "dict.contains",
+                ))?;
+                let found = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("dictionary membership returned no value"))?
+                    .into_int_value();
+                let boolean = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    found,
+                    self.context.i64_type().const_zero(),
+                    "dict.contains.bool",
+                ))?;
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty: ScalarType::Bool,
+                        repr: Some(boolean.into()),
                     },
                     analysis,
                 )?;
@@ -1448,7 +1701,7 @@ impl<'ctx> Emitter<'ctx> {
     /// `{ ptr, i64 }` 的 16 字节（与 `__yx_rt_vec_string_destroy` 的布局断言同源）。
     fn vec_element_size(
         &self,
-        element: VecElement,
+        element: ContainerScalar,
     ) -> Result<u64> {
         let llvm_ty = llvm_type(self.context, element.scalar())
             .ok_or_else(|| anyhow!("Vec element {element:?} has no LLVM form"))?;
@@ -1461,9 +1714,9 @@ impl<'ctx> Emitter<'ctx> {
     /// `Vec(String)` 登记 `__yx_rt_vec_string_destroy`（逐元素 release + free）。
     fn vec_element_destroy(
         &self,
-        element: VecElement,
+        element: ContainerScalar,
     ) -> PointerValue<'ctx> {
-        let destroy = if element == VecElement::String {
+        let destroy = if element == ContainerScalar::String {
             self.runtime.vec_string_destroy
         } else {
             self.runtime.vec_destroy
@@ -1487,6 +1740,128 @@ impl<'ctx> Emitter<'ctx> {
             .basic()
             .ok_or_else(|| anyhow!("vector data returned no pointer"))?
             .into_pointer_value())
+    }
+
+    /// 字典条目数：`__yx_rt_dict_len(handle)`（null 句柄返回 0）。
+    fn dict_len(
+        &mut self,
+        handle: PointerValue<'ctx>,
+    ) -> Result<inkwell::values::IntValue<'ctx>> {
+        let call = llvm(self.builder.build_call(
+            self.runtime.dict_len,
+            &[handle.into()],
+            "dict.len",
+        ))?;
+        Ok(call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("dictionary length returned no value"))?
+            .into_int_value())
+    }
+
+    /// 把一个 Dict 键按值落到入口块预分配的 spill 槽，返回运行时入口要的指针。
+    ///
+    /// 键与值各有一份槽位表（同一个 `Dict(String, String)` 的键、值类型相同，
+    /// 共用一个槽会让后写的值覆盖先写的键）。`Bool` 在这里先零扩展成 `i8`
+    /// 再落栈（运行时按 1 字节比较/格式化），其余类型按存储形态直接 store。
+    fn spill_dict_key(
+        &mut self,
+        value: Value<'ctx>,
+    ) -> Result<PointerValue<'ctx>> {
+        let pointer = self.dict_spill_slot(value.ty, false)?;
+        self.write_dict_spill(value, pointer)?;
+        Ok(pointer)
+    }
+
+    /// 把一个 Dict 值按值落到入口块预分配的值 spill 槽（与键槽分开）。
+    fn spill_dict_value(
+        &mut self,
+        value: Value<'ctx>,
+    ) -> Result<PointerValue<'ctx>> {
+        let pointer = self.dict_spill_slot(value.ty, true)?;
+        self.write_dict_spill(value, pointer)?;
+        Ok(pointer)
+    }
+
+    /// 取键/值各自的 spill 槽地址；槽位在函数入口块预分配（见 `emit_cfg`）。
+    fn dict_spill_slot(
+        &self,
+        ty: ScalarType,
+        value_side: bool,
+    ) -> Result<PointerValue<'ctx>> {
+        let scalar = ContainerScalar::try_from(ty)
+            .map_err(|()| anyhow!("Dict key/value type {ty:?} has no scalar slot form"))?;
+        let slots = if value_side {
+            &self.dict_value_spill_slots
+        } else {
+            &self.dict_key_spill_slots
+        };
+        slots.get(&scalar).copied().ok_or_else(|| {
+            anyhow!(
+                "Dict slot {scalar:?} has no preallocated spill slot; analysis must record every key/value type"
+            )
+        })
+    }
+
+    /// 按键/值的存储形态写进 spill 槽：`Bool` 零扩展成 `i8`，其余原样 store。
+    fn write_dict_spill(
+        &mut self,
+        value: Value<'ctx>,
+        pointer: PointerValue<'ctx>,
+    ) -> Result<()> {
+        let scalar = ContainerScalar::try_from(value.ty)
+            .map_err(|()| anyhow!("Dict key/value type {:?} has no scalar slot form", value.ty))?;
+        let repr = value
+            .repr
+            .ok_or_else(|| anyhow!("Dict key/value has no LLVM representation"))?;
+        match scalar {
+            ContainerScalar::Int | ContainerScalar::Float | ContainerScalar::String => {
+                llvm(self.builder.build_store(pointer, repr))?;
+            }
+            ContainerScalar::Bool => {
+                let widened = llvm(self.builder.build_int_z_extend(
+                    repr.into_int_value(),
+                    self.context.i64_type(),
+                    "dict.spill.bool",
+                ))?;
+                llvm(self.builder.build_store(pointer, widened))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 从运行时给出的值槽指针读出一个 Dict 值；`own` 决定 `String` 是否取走
+    /// 一份引用（R2 retain，与 IR 的释放事实配对）。
+    fn load_dict_value(
+        &mut self,
+        pointer: PointerValue<'ctx>,
+        scalar: ContainerScalar,
+        own: bool,
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let llvm_ty = dict_slot_llvm_type(self.context, scalar)?;
+        let loaded = llvm(self.builder.build_load(llvm_ty, pointer, name))?;
+        let value = if scalar == ContainerScalar::Bool {
+            // Bool 槽是零扩展的 i64：截到 i1 即得布尔值（槽里只有 0/1）。
+            let narrowed = llvm(self.builder.build_int_truncate(
+                loaded.into_int_value(),
+                self.context.bool_type(),
+                "dict.value.bool",
+            ))?;
+            Value {
+                ty: ScalarType::Bool,
+                repr: Some(narrowed.into()),
+            }
+        } else {
+            Value {
+                ty: scalar.scalar(),
+                repr: Some(loaded),
+            }
+        };
+        if own && scalar == ContainerScalar::String {
+            self.retain_owned_value(value)?;
+        }
+        Ok(value)
     }
 
     /// 容器元素数：`__yx_rt_vec_len(handle)`（null 句柄返回 0）。
@@ -1543,7 +1918,7 @@ impl<'ctx> Emitter<'ctx> {
     fn vec_element_pointer(
         &mut self,
         handle: PointerValue<'ctx>,
-        element: VecElement,
+        element: ContainerScalar,
         index: inkwell::values::IntValue<'ctx>,
     ) -> Result<PointerValue<'ctx>> {
         let llvm_ty = llvm_type(self.context, element.scalar())
@@ -1565,7 +1940,7 @@ impl<'ctx> Emitter<'ctx> {
     fn vec_element_load(
         &mut self,
         pointer: PointerValue<'ctx>,
-        element: VecElement,
+        element: ContainerScalar,
         own: bool,
     ) -> Result<Value<'ctx>> {
         let llvm_ty = llvm_type(self.context, element.scalar())
@@ -1575,7 +1950,7 @@ impl<'ctx> Emitter<'ctx> {
             ty: element.scalar(),
             repr: Some(loaded),
         };
-        if own && element == VecElement::String {
+        if own && element == ContainerScalar::String {
             self.retain_owned_value(value)?;
         }
         Ok(value)
@@ -1586,13 +1961,13 @@ impl<'ctx> Emitter<'ctx> {
     fn vec_element_store(
         &mut self,
         pointer: PointerValue<'ctx>,
-        element: VecElement,
+        element: ContainerScalar,
         value: Value<'ctx>,
     ) -> Result<()> {
         let repr = value
             .repr
             .ok_or_else(|| anyhow!("Vec element value has no LLVM representation"))?;
-        if element != VecElement::String {
+        if element != ContainerScalar::String {
             llvm(self.builder.build_store(pointer, repr))?;
             return Ok(());
         }
@@ -1869,10 +2244,10 @@ impl<'ctx> Emitter<'ctx> {
     ) -> Result<Option<PointerValue<'ctx>>> {
         let field = match value.ty {
             // 容器句柄本身就是对象头载荷指针（状态块首地址），不在结构体里。
-            ScalarType::Vec(_) => {
+            ScalarType::Vec(_) | ScalarType::Dict { .. } => {
                 let handle = value
                     .repr
-                    .ok_or_else(|| anyhow!("Vec-typed value has no LLVM representation"))?
+                    .ok_or_else(|| anyhow!("container-typed value has no LLVM representation"))?
                     .into_pointer_value();
                 return Ok(Some(handle));
             }
@@ -2475,7 +2850,7 @@ impl<'ctx> Emitter<'ctx> {
             ScalarType::Bool => Some(self.context.bool_type().get_undef().into()),
             ScalarType::Float => Some(self.context.f64_type().get_undef().into()),
             ScalarType::String => Some(string_type(self.context).get_undef().into()),
-            ScalarType::Vec(_) => Some(
+            ScalarType::Vec(_) | ScalarType::Dict { .. } => Some(
                 self.context
                     .ptr_type(AddressSpace::default())
                     .get_undef()
@@ -2599,9 +2974,12 @@ pub(super) fn llvm_type(
         ScalarType::Bool => Some(context.bool_type().into()),
         ScalarType::Float => Some(context.f64_type().into()),
         ScalarType::String => Some(string_type(context).into()),
-        // 容器值是状态块（data/len/cap/elem_size）的指针句柄（S4.1）：LLVM 形态
-        // 与 ABI 都是一根 `ptr`，元素布局只在分配/索引点按元素类型逐次取用。
-        ScalarType::Vec(_) => Some(context.ptr_type(AddressSpace::default()).into()),
+        // 容器值是状态块的指针句柄（S4.1 Vec：data/len/cap/elem_size；S4.2
+        // Dict：data/len/cap/key_kind/value_kind）：LLVM 形态与 ABI 都是一根
+        // `ptr`，元素/条目布局只在分配与运行时入口里按类型逐次取用。
+        ScalarType::Vec(_) | ScalarType::Dict { .. } => {
+            Some(context.ptr_type(AddressSpace::default()).into())
+        }
         ScalarType::Closure => Some(closure_type(context).into()),
     }
 }
@@ -2643,6 +3021,23 @@ fn string_type(context: &inkwell::context::Context) -> StructType<'_> {
         ],
         false,
     )
+}
+
+/// Dict 键/值槽位的 LLVM **存储**形态（S4.2）：运行时条目区按这个宽度布局。
+///
+/// `Int`/`Bool` 是 `i64`、`Float` 是 `f64`、`String` 是 `{ i8*, i64 }`（16 字节）。
+/// `Bool` 落栈前零扩展成 `i64`（LLVM `i1` 的内存形态不可移植）：条目槽宽恒为
+/// 8 的倍数，条目区因此保持 8 字节对齐。条目步长与对齐由运行时的槽宽表给出，
+/// 发射层不另算一份。
+fn dict_slot_llvm_type<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    scalar: ContainerScalar,
+) -> Result<BasicTypeEnum<'ctx>> {
+    match scalar {
+        ContainerScalar::Int | ContainerScalar::Bool => Ok(context.i64_type().into()),
+        ContainerScalar::Float => Ok(context.f64_type().into()),
+        ContainerScalar::String => Ok(string_type(context).into()),
+    }
 }
 
 fn function_type<'ctx>(
@@ -2838,6 +3233,46 @@ fn declare_runtime<'ctx>(
         context.void_type().fn_type(&[ptr_ty.into()], false),
         None,
     );
+    // 字典（S4.2）：分配 `ptr(i64 key_kind, i64 value_kind)`；查找/插入按指针
+    // 收键/值（发射层在入口块预分配 spill 槽），查找失败写 E6008 + 位置。
+    let dict_alloc = module.add_function(
+        "__yx_rt_dict_alloc",
+        ptr_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let dict_get = module.add_function(
+        "__yx_rt_dict_get",
+        ptr_ty.fn_type(
+            &[
+                ptr_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                location[0],
+                location[1],
+                location[2],
+                location[3],
+            ],
+            false,
+        ),
+        None,
+    );
+    let dict_insert = module.add_function(
+        "__yx_rt_dict_insert",
+        context
+            .void_type()
+            .fn_type(&[ptr_ty.into(), ptr_ty.into(), ptr_ty.into()], false),
+        None,
+    );
+    let dict_contains = module.add_function(
+        "__yx_rt_dict_contains",
+        i64_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false),
+        None,
+    );
+    let dict_len = module.add_function(
+        "__yx_rt_dict_len",
+        i64_ty.fn_type(&[ptr_ty.into()], false),
+        None,
+    );
     // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。
     let str_concat = module.add_function(
         "__yx_rt_str_concat",
@@ -2871,6 +3306,11 @@ fn declare_runtime<'ctx>(
         vec_write_check,
         vec_destroy,
         vec_string_destroy,
+        dict_alloc,
+        dict_get,
+        dict_insert,
+        dict_contains,
+        dict_len,
     }
 }
 

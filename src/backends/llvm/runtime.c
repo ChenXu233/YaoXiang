@@ -196,18 +196,20 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
 // `__yx_rt_retain` / `__yx_rt_release` 对 null 空转：非捕获闭包的 envptr
 // 是 null，创建点与释放点不必分叉。release 把计数减到 0 时回收对象。
 //
-// **析构槽（S3.4 / S4.1）**：闭包环境的字符串字段是环境对象持有的引用，容器
-// 的元素区同理是容器对象持有的引用，回收时必须逐个 release。析构函数由发射层
-// 按 env 布局生成（经 `__yx_rt_env_alloc` 的第二参数登记）、或由运行时按
-// `Vec(String)` 的元素布局提供（经 `__yx_rt_vec_alloc` 的第三参数登记）；
-// owned 字符串与字面量恒为 NULL。release 只在 ENV / VEC 计数**归零**时、在
-// 毒化与 free **之前**调用它——析构要读载荷里的字段，毒化会把字段刷成 0xDD。
-// 无可释放字段的对象登记 NULL，析构入口对 NULL 空转。
+// **析构槽（S3.4 / S4.1 / S4.2）**：闭包环境的字符串字段是环境对象持有的
+// 引用，容器的元素区/条目区同理是容器对象持有的引用，回收时必须逐个 release。
+// 析构函数由发射层按 env 布局生成（经 `__yx_rt_env_alloc` 的第二参数登记）、
+// 由运行时按 `Vec(String)` 的元素布局提供（经 `__yx_rt_vec_alloc` 的第三参数
+// 登记），或由字典分配自己登记（`__yx_rt_dict_destroy` 按状态块里的键/值
+// 种类逐条目 release）；owned 字符串与字面量恒为 NULL。release 只在
+// ENV / VEC / DICT 计数**归零**时、在毒化与 free **之前**调用它——析构要读
+// 载荷里的字段，毒化会把字段刷成 0xDD。无可释放字段的对象登记 NULL，析构
+// 入口对 NULL 空转。
 //
-// **登记边界**：本运行时分配三种托管对象——闭包环境、owned 字符串与容器
-// （Vec）——它们共用同一套头。字符串字面量也带同一套头（放在只读段里，计数
-// 为哨兵，永不释放），因此 `{ ptr, len }` 的读路径对「字面量 / owned」完全
-// 一致。
+// **登记边界**：本运行时分配四种托管对象——闭包环境、owned 字符串、`Vec`
+// 容器与 `Dict` 容器——它们共用同一套头。字符串字面量也带同一套头（放在
+// 只读段里，计数为哨兵，永不释放），因此 `{ ptr, len }` 的读路径对
+// 「字面量 / owned」完全一致。
 //
 // **测试专用诊断**（`YX_RC_TRACE=1`）：分配/释放计数、释放后毒化载荷、
 // 重复释放与已释放对象上的 retain 检测；进程退出时往 stderr 打一行计数。
@@ -227,6 +229,7 @@ typedef struct {
 #define YX_OBJECT_KIND_STRING 2u
 #define YX_OBJECT_KIND_LITERAL 3u
 #define YX_OBJECT_KIND_VEC 4u
+#define YX_OBJECT_KIND_DICT 5u
 // 字面量对象在只读段里：计数写成哨兵，retain/release 必须在**任何写之前**
 // 短路返回——往 .rodata 写字节是进程崩溃，不是可恢复错误。
 #define YX_RC_IMMORTAL UINT64_MAX
@@ -352,7 +355,8 @@ void __yx_rt_release(void *object) {
     // 无字段可释放的布局（无字符串字段的环境、标量元素容器、owned 字符串与
     // 字面量）登记 NULL，这里空转——「没有字段要 release」与「没有析构」是
     // 同一种形态。
-    if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC) &&
+    if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC ||
+         header->kind == YX_OBJECT_KIND_DICT) &&
         header->destroy != NULL) {
         header->destroy(object);
     }
@@ -708,6 +712,381 @@ void __yx_rt_vec_string_destroy(void *handle) {
     YxString *items = (YxString *)state->data;
     for (uint64_t index = 0; index < state->len; index++) {
         __yx_rt_release((void *)items[index].ptr);
+    }
+    free(state->data);
+    state->data = NULL;
+    state->len = 0;
+    state->cap = 0;
+}
+
+// ── Dict 容器（S4.2）──────────────────────────────────────────────
+//
+// 与 Vec 共用同一套 32 字节对象头；载荷是**字典状态块**（YxDictState）：
+// 条目区指针、条目数、容量与键/值种类。Dict(K, V) 的值是状态块首地址（指针
+// 句柄）——拷贝共享同一份条目区，插入/更新对所有别名可见。
+//
+// 条目区是连续的 [键槽][值槽] 记录：槽宽只由种类决定（Int/Float/Bool 8 字节、
+// String 16 字节），条目步长 = 键槽宽 + 值槽宽，恒为 8 的倍数——条目区因此
+// 保持 8 字节对齐，i64/f64 的类型化读取不会踩到未对齐访存。Bool 按零扩展的
+// i64 存 0/1（发射层落栈前完成扩展），运行时只比较/格式化这个整数。
+//
+// 布局是运行时的**单点事实**：发射层不 GEP 条目区，只把键/值落到栈上再传指针
+// 给这里的入口。种类标签（key_kind/value_kind）是跨 ABI 的常量表，与发射层
+// `ContainerScalar::runtime_slot_tag` 逐值一致，见设计文档「容器（Dict）」。
+//
+// 语义对齐 VM（`src/backends/interpreter/executor/ops/container.rs`）：
+// - 构造：按字面量顺序 insert，重复键 last-wins（HashMap::insert 同结果）；
+// - 读：线性查找，缺键报 E6008 `key not found: {key}` + 源码位置；
+// - 写：按键 insert/update（缺键新增、命中更新）；
+// - contains：键成员判定，命中 1 / 未命中 0，不报错；
+// - length：条目数。
+//
+// **String 键/值所有权**：条目区是容器对象持有的引用——插入时 retain 新键/
+// 新值（更新路径在覆盖前 retain 新值、覆盖、再 release 被替换的旧值），容器
+// 计数归零时析构逐条目 release 键与值，然后才毒化与 free；字面量因 immortal
+// 哨兵空转。null 句柄：get 按缺键 E6008、contains/len 返回 0、insert 响亮
+// 退出，绝不空指针解引用。
+
+#define YX_DICT_SLOT_INT 0u
+#define YX_DICT_SLOT_BOOL 1u
+#define YX_DICT_SLOT_FLOAT 2u
+#define YX_DICT_SLOT_STRING 3u
+
+// 容器状态块：载荷就是这五个字段。条目区单独分配（容量 cap 个条目，整段零
+// 初始化），key_kind/value_kind 同时决定槽宽、比较与格式化口径。
+typedef struct {
+    uint8_t *data;
+    uint64_t len;
+    uint64_t cap;
+    uint64_t key_kind;
+    uint64_t value_kind;
+} YxDictState;
+
+_Static_assert(sizeof(YxDictState) == 40, "the dict state block must stay 40 bytes");
+
+// 初始容量：至少 4 个条目，与 Vec 的初始容量同口径。
+#define YX_DICT_MIN_CAPACITY 4u
+
+void __yx_rt_dict_destroy(void *handle);
+
+// 槽宽表：Dict 条目布局的**单点**判据（发射层的 `dict_slot_llvm_type` 给
+// LLVM 存储形态，这里给运行时字节宽度；两侧都从同一份种类标签派生）。
+static uint64_t yx_dict_slot_size(uint64_t kind) {
+    switch (kind) {
+        case YX_DICT_SLOT_INT:
+        case YX_DICT_SLOT_FLOAT:
+        case YX_DICT_SLOT_BOOL:
+            return 8;
+        case YX_DICT_SLOT_STRING:
+            return sizeof(YxString);
+        default:
+            fputs("error: unknown dictionary slot kind\n", stderr);
+            exit(1);
+    }
+}
+
+static uint64_t yx_dict_entry_size(const YxDictState *state) {
+    return yx_dict_slot_size(state->key_kind) +
+           yx_dict_slot_size(state->value_kind);
+}
+
+// 键判等：Int/Bool（Float 键不在语言支持集内，为防御保留同一比较）按槽里的
+// 8 字节读回比较；String 按 {ptr, len} 的内容比较（与 VM 的 HashMap 键相等同
+// 口径：内容相等即可，不看地址）。
+static int yx_dict_key_equals(
+    uint64_t key_kind,
+    const uint8_t *lhs,
+    const uint8_t *rhs
+) {
+    switch (key_kind) {
+        case YX_DICT_SLOT_INT: {
+            int64_t left;
+            int64_t right;
+            memcpy(&left, lhs, sizeof left);
+            memcpy(&right, rhs, sizeof right);
+            return left == right;
+        }
+        case YX_DICT_SLOT_BOOL: {
+            int64_t left;
+            int64_t right;
+            memcpy(&left, lhs, sizeof left);
+            memcpy(&right, rhs, sizeof right);
+            return left == right;
+        }
+        case YX_DICT_SLOT_STRING: {
+            YxString left;
+            YxString right;
+            memcpy(&left, lhs, sizeof left);
+            memcpy(&right, rhs, sizeof right);
+            if (left.len != right.len) {
+                return 0;
+            }
+            if (left.len == 0) {
+                return 1;
+            }
+            return memcmp(left.ptr, right.ptr, (size_t)left.len) == 0;
+        }
+        default:
+            fputs("error: unknown dictionary key kind\n", stderr);
+            exit(1);
+    }
+}
+
+// 缺键诊断：消息与 VM 的 `format!("{}", key)` 同口径——Int 十进制、Bool
+// true/false、String 原始 UTF-8 字节（按显式长度，不以 NUL 为界）。
+__attribute__((noreturn)) static void yx_dict_key_not_found(
+    uint64_t key_kind,
+    const uint8_t *key,
+    YxLocation location
+) {
+    static const char prefix[] = "key not found: ";
+    char number[32];
+    const char *text = NULL;
+    uint64_t text_len = 0;
+    switch (key_kind) {
+        case YX_DICT_SLOT_INT: {
+            int64_t value;
+            memcpy(&value, key, sizeof value);
+            const int written = snprintf(number, sizeof number, "%" PRId64, value);
+            text = number;
+            text_len = written > 0 ? (uint64_t)written : 0;
+            break;
+        }
+        case YX_DICT_SLOT_BOOL: {
+            int64_t value;
+            memcpy(&value, key, sizeof value);
+            text = value != 0 ? "true" : "false";
+            text_len = value != 0 ? 4u : 5u;
+            break;
+        }
+        case YX_DICT_SLOT_STRING: {
+            YxString string;
+            memcpy(&string, key, sizeof string);
+            text = (const char *)string.ptr;
+            text_len = string.len;
+            break;
+        }
+        default:
+            text = "?";
+            text_len = 1;
+            break;
+    }
+    const uint64_t prefix_len = sizeof(prefix) - 1;
+    char *message = malloc((size_t)(prefix_len + text_len + 1));
+    if (message == NULL) {
+        yx_fail(6008, prefix, prefix_len, location);
+    }
+    memcpy(message, prefix, (size_t)prefix_len);
+    if (text_len != 0) {
+        memcpy(message + prefix_len, text, (size_t)text_len);
+    }
+    yx_fail(6008, message, prefix_len + text_len, location);
+}
+
+// 保证容量 >= needed：按至少 2 倍增长，新容量段清零；失败即退出。
+static void yx_dict_reserve(YxDictState *state, uint64_t needed) {
+    if (needed <= state->cap) {
+        return;
+    }
+    const uint64_t entry_size = yx_dict_entry_size(state);
+    uint64_t capacity =
+        state->cap < YX_DICT_MIN_CAPACITY ? YX_DICT_MIN_CAPACITY : state->cap;
+    while (capacity < needed) {
+        if (capacity > UINT64_MAX / 2) {
+            capacity = needed;
+            break;
+        }
+        capacity *= 2;
+    }
+    if (entry_size == 0 || capacity > UINT64_MAX / entry_size) {
+        fputs("error: dictionary entry area length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t old_bytes = state->cap * entry_size;
+    const uint64_t new_bytes = capacity * entry_size;
+    if (new_bytes > SIZE_MAX) {
+        fputs("error: dictionary entry area is too large to allocate\n", stderr);
+        exit(1);
+    }
+    uint8_t *data = realloc(state->data, (size_t)new_bytes);
+    if (data == NULL) {
+        fputs("error: out of memory while growing a dictionary\n", stderr);
+        exit(1);
+    }
+    memset(data + old_bytes, 0, (size_t)(new_bytes - old_bytes));
+    state->data = data;
+    state->cap = capacity;
+}
+
+// 分配：状态块与条目区各自零初始化（calloc）；析构登记在对象头里，按状态块
+// 的键/值种类逐条目 release。Float 键不在语言支持集内，运行时也在分配点拒绝
+// （诊断通道，正常程序走不到）。
+void *__yx_rt_dict_alloc(uint64_t key_kind, uint64_t value_kind) {
+    yx_rc_trace();
+    if (key_kind == YX_DICT_SLOT_FLOAT) {
+        fputs("error: dictionary Float keys are outside the runtime contract\n", stderr);
+        exit(1);
+    }
+    const uint64_t key_size = yx_dict_slot_size(key_kind);
+    const uint64_t value_size = yx_dict_slot_size(value_kind);
+    const uint64_t entry_size = key_size + value_size;
+    if (YX_DICT_MIN_CAPACITY > UINT64_MAX / entry_size) {
+        fputs("error: dictionary entry area length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t bytes = YX_DICT_MIN_CAPACITY * entry_size;
+    if (bytes > SIZE_MAX) {
+        fputs("error: dictionary entry area is too large to allocate\n", stderr);
+        exit(1);
+    }
+    uint8_t *data = calloc(1, (size_t)bytes);
+    if (data == NULL) {
+        fputs("error: out of memory while allocating a dictionary\n", stderr);
+        exit(1);
+    }
+    YxObjectHeader *header =
+        calloc(1, sizeof(YxObjectHeader) + sizeof(YxDictState));
+    if (header == NULL) {
+        fputs("error: out of memory while allocating a dictionary\n", stderr);
+        exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_DICT;
+    header->size = sizeof(YxDictState);
+    header->destroy = __yx_rt_dict_destroy;
+    YxDictState *state = (YxDictState *)(header + 1);
+    state->data = data;
+    state->len = 0;
+    state->cap = YX_DICT_MIN_CAPACITY;
+    state->key_kind = key_kind;
+    state->value_kind = value_kind;
+    void *handle = state;
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(handle);
+    }
+    return handle;
+}
+
+// 插入或更新。命中已有键时：String 值先 retain 新值、覆盖、再 release 旧值
+// （新值与旧值是同一对象时计数净零，不会自释放）；缺键时按键值种类 retain
+// 新键/新值后写入新条目。键的相等判据只由 `key_kind` 决定。
+void __yx_rt_dict_insert(void *handle, const uint8_t *key, const uint8_t *value) {
+    YxDictState *state = (YxDictState *)handle;
+    if (state == NULL) {
+        fputs("error: cannot insert into a null dictionary handle\n", stderr);
+        exit(1);
+    }
+    const uint64_t key_size = yx_dict_slot_size(state->key_kind);
+    const uint64_t value_size = yx_dict_slot_size(state->value_kind);
+    const uint64_t entry_size = key_size + value_size;
+    for (uint64_t index = 0; index < state->len; index++) {
+        uint8_t *entry = state->data + index * entry_size;
+        if (!yx_dict_key_equals(state->key_kind, entry, key)) {
+            continue;
+        }
+        uint8_t *slot = entry + key_size;
+        YxString previous = {NULL, 0};
+        if (state->value_kind == YX_DICT_SLOT_STRING) {
+            YxString incoming;
+            memcpy(&incoming, value, sizeof incoming);
+            memcpy(&previous, slot, sizeof previous);
+            __yx_rt_retain((void *)incoming.ptr);
+        }
+        memcpy(slot, value, (size_t)value_size);
+        if (state->value_kind == YX_DICT_SLOT_STRING) {
+            __yx_rt_release((void *)previous.ptr);
+        }
+        return;
+    }
+    yx_dict_reserve(state, state->len + 1);
+    uint8_t *entry = state->data + state->len * entry_size;
+    if (state->key_kind == YX_DICT_SLOT_STRING) {
+        YxString incoming;
+        memcpy(&incoming, key, sizeof incoming);
+        __yx_rt_retain((void *)incoming.ptr);
+    }
+    memcpy(entry, key, (size_t)key_size);
+    uint8_t *slot = entry + key_size;
+    if (state->value_kind == YX_DICT_SLOT_STRING) {
+        YxString incoming;
+        memcpy(&incoming, value, sizeof incoming);
+        __yx_rt_retain((void *)incoming.ptr);
+    }
+    memcpy(slot, value, (size_t)value_size);
+    state->len += 1;
+}
+
+// 按键查找，返回**值槽地址**；缺键写 E6008 + 位置并 exit 1。null 句柄没有
+// 键种类可读，用调用点给的 key_kind 格式化键（发射层按指令形态给出）。
+void *__yx_rt_dict_get(
+    const void *handle,
+    uint64_t key_kind,
+    const uint8_t *key,
+    YX_LOCATION_ARGS
+) {
+    const YxDictState *state = (const YxDictState *)handle;
+    if (state != NULL) {
+        if (state->key_kind != key_kind) {
+            fputs("error: dictionary key kind mismatch\n", stderr);
+            exit(1);
+        }
+        const uint64_t key_size = yx_dict_slot_size(key_kind);
+        const uint64_t entry_size = yx_dict_entry_size(state);
+        for (uint64_t index = 0; index < state->len; index++) {
+            const uint8_t *entry = state->data + index * entry_size;
+            if (yx_dict_key_equals(key_kind, entry, key)) {
+                return (void *)(entry + key_size);
+            }
+        }
+    }
+    yx_dict_key_not_found(key_kind, key, YX_LOCATION);
+}
+
+// 键成员判定：命中 1 / 未命中 0；null 句柄按空字典（0），不报错、不释放键。
+int64_t __yx_rt_dict_contains(const void *handle, const uint8_t *key) {
+    const YxDictState *state = (const YxDictState *)handle;
+    if (state == NULL) {
+        return 0;
+    }
+    const uint64_t entry_size = yx_dict_entry_size(state);
+    for (uint64_t index = 0; index < state->len; index++) {
+        const uint8_t *entry = state->data + index * entry_size;
+        if (yx_dict_key_equals(state->key_kind, entry, key)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// 条目数：null 句柄返回 0（与 retain/release 的 null 空转同口径）。
+uint64_t __yx_rt_dict_len(const void *handle) {
+    const YxDictState *state = (const YxDictState *)handle;
+    return state == NULL ? 0 : state->len;
+}
+
+// 字典析构：计数归零时逐条目 release 键与值（String 才有引用计数），再 free
+// 条目区。条目区在毒化之前仍然有效（见 __yx_rt_release）；字面量因 immortal
+// 哨兵空转。
+void __yx_rt_dict_destroy(void *handle) {
+    YxDictState *state = (YxDictState *)handle;
+    if (state == NULL) {
+        return;
+    }
+    const uint64_t key_size = yx_dict_slot_size(state->key_kind);
+    const uint64_t entry_size = yx_dict_entry_size(state);
+    for (uint64_t index = 0; index < state->len; index++) {
+        uint8_t *entry = state->data + index * entry_size;
+        if (state->key_kind == YX_DICT_SLOT_STRING) {
+            YxString key;
+            memcpy(&key, entry, sizeof key);
+            __yx_rt_release((void *)key.ptr);
+        }
+        if (state->value_kind == YX_DICT_SLOT_STRING) {
+            YxString value;
+            memcpy(&value, entry + key_size, sizeof value);
+            __yx_rt_release((void *)value.ptr);
+        }
     }
     free(state->data);
     state->data = NULL;

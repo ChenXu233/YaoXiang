@@ -151,6 +151,28 @@
         "native_aot::enabled::test_native_std_list_push_is_rejected_with_location",
         "native_aot::enabled::test_native_container_global_is_rejected"
       ]
+    },
+    {
+      "id": "dict-container",
+      "state": "supported",
+      "tests": [
+        "native_aot::enabled::test_native_dict_string_key_read_update_insert_matches_vm",
+        "native_aot::enabled::test_native_dict_bool_float_values_match_vm",
+        "native_aot::enabled::test_native_dict_contains_true_and_false_matches_vm",
+        "native_aot::enabled::test_native_dict_duplicate_key_last_wins_matches_vm",
+        "native_aot::enabled::test_native_dict_missing_key_matches_vm_diagnostic",
+        "native_aot::enabled::test_native_dict_alias_copy_releases_with_last_reference",
+        "native_aot::enabled::test_native_dict_string_values_are_released_exactly_once",
+        "native_aot::enabled::test_native_dict_phi_transfer_releases_exactly_once",
+        "native_aot::enabled::test_native_dict_int_key_ir_module_matches_expected_behavior",
+        "native_aot::enabled::test_native_dict_empty_literal_ir_module_length_and_membership",
+        "native_aot::enabled::test_native_dict_owned_string_key_is_released_exactly_once",
+        "native_aot::enabled::test_native_dict_nested_value_is_rejected_with_location",
+        "native_aot::enabled::test_native_dict_global_is_rejected_with_location",
+        "native_aot::enabled::test_native_dict_closure_env_is_rejected_with_location",
+        "native_aot::enabled::test_native_std_dict_function_is_rejected_with_location",
+        "native_aot::enabled::test_native_dict_float_key_ir_is_rejected_with_location"
+      ]
     }
   ]
 }

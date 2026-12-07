@@ -1,18 +1,19 @@
 //! 发射层类型映射的回归测试（批次 4.3）。
 //!
-//! 性质：`ScalarType` 的七个变体里，只有 `Void` 没有 LLVM 值形态，其余六个
-//! （`Int`/`Bool`/`Float`/`String`/`Vec`/`Closure`）都有值形态（S4.1 起容器句柄是 `ptr`）。
-//! 分析层只放行这七种标量，非 Void 的槽位在入口块拿到 alloca、全局槽位由
+//! 性质：`ScalarType` 的八个变体里，只有 `Void` 没有 LLVM 值形态，其余七个
+//! （`Int`/`Bool`/`Float`/`String`/`Vec`/`Dict`/`Closure`）都有值形态（S4.1 起
+//! `Vec` 句柄是 `ptr`，S4.2 起 `Dict` 句柄同为 `ptr`）。
+//! 分析层只放行这八种标量，非 Void 的槽位在入口块拿到 alloca、全局槽位由
 //! `declare_globals` 物化指针——两处「缺指针」因此只可能是 Void。该性质是
 //! 「不静默物化 Void」这条判据的证明前提，任何新增标量变体只要没有值形态就会让
 //! 本测试（枚举式 `match`）编译失败。
 
-use crate::backends::llvm::analysis::{ScalarType, VecElement};
+use crate::backends::llvm::analysis::{ContainerScalar, ScalarType};
 use crate::backends::llvm::codegen::llvm_type;
 
 #[test]
 fn test_only_void_scalar_has_no_llvm_form() {
-    // Arrange：七种标量逐个显式列出，新增变体时本 match 会要求同步。
+    // Arrange：八种标量逐个显式列出，新增变体时本 match 会要求同步。
     let context = inkwell::context::Context::create();
     let variants = [
         (ScalarType::Void, "Void"),
@@ -20,7 +21,14 @@ fn test_only_void_scalar_has_no_llvm_form() {
         (ScalarType::Bool, "Bool"),
         (ScalarType::Float, "Float"),
         (ScalarType::String, "String"),
-        (ScalarType::Vec(VecElement::Int), "Vec(Int)"),
+        (ScalarType::Vec(ContainerScalar::Int), "Vec(Int)"),
+        (
+            ScalarType::Dict {
+                key: ContainerScalar::String,
+                value: ContainerScalar::Int,
+            },
+            "Dict(String, Int)",
+        ),
         (ScalarType::Closure, "Closure"),
     ];
 
@@ -33,6 +41,7 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::Float
             | ScalarType::String
             | ScalarType::Vec(_)
+            | ScalarType::Dict { .. }
             | ScalarType::Closure => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {

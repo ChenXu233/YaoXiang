@@ -37,30 +37,37 @@ pub(super) enum ScalarType {
     String,
     /// `Vec(T)` 的指针句柄（S4.1）：LLVM 形态是 `ptr`，所有权走对象头引用
     /// 计数（`owns_heap_object` 为真），拷贝共享同一份元素区。
-    Vec(VecElement),
+    Vec(ContainerScalar),
+    /// `Dict(K, V)` 的指针句柄（S4.2）：LLVM 形态是 `ptr`，所有权走对象头
+    /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份条目区。键只收
+    /// `Int`/`Bool`/`String`，值收四个标量（`from_mono` 处判定）。
+    Dict {
+        key: ContainerScalar,
+        value: ContainerScalar,
+    },
     /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
     Closure,
 }
 
-/// `Vec(T)` 的元素类型（S4.1）。
+/// 容器槽位的标量集合（S4.1 起）：`Vec(T)` 的元素与 `Dict(K, V)` 的键/值都按
+/// 这份受限集合校验。**位置约束**在各自的容器构造点判定——`Dict` 的键不含
+/// `Float`、键/值都不能是嵌套容器——集合本体只在这里一份。
 ///
-/// 分析层把元素位置限定在四个标量上：嵌套容器、`Dict`/`Set`/`Tuple`/结构体
-/// 与函数值元素都在 `from_mono` 处带位置拒绝。这是 `ScalarType` 的**受限
-/// 子集**——两边不各写一份名单，而是用 `From`/`TryFrom` 双向转换，名单本体
-/// 仍只有 `ScalarType` 一处。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum VecElement {
+/// 这是 `ScalarType` 的**受限子集**——两边不各写一份名单，而是用
+/// `From`/`TryFrom` 双向转换。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ContainerScalar {
     Int,
     Bool,
     Float,
     String,
 }
 
-impl VecElement {
-    /// 元素位置的标量映射：只收四个标量，其余类型（含嵌套 `Vec`、聚合与
-    /// 闭包值）在这里拒绝；调用方负责补源码位置。
+impl ContainerScalar {
+    /// 槽位位置的标量映射：只收四个标量，其余类型（含嵌套容器、聚合与
+    /// 闭包值）在这里拒绝；调用方负责补源码位置与位置约束。
     fn from_mono(ty: &MonoType) -> Result<Self> {
         match ty {
             MonoType::Int(64) => Ok(Self::Int),
@@ -68,8 +75,8 @@ impl VecElement {
             MonoType::Float(64) => Ok(Self::Float),
             other if other.is_string() => Ok(Self::String),
             other => bail!(
-                "Vec element type must be Int, Bool, Float or String; got {other:?} \
-                 (nested containers, aggregates and closure values are outside the AOT container slice)"
+                "container slot type must be Int, Bool, Float or String; got {other:?} \
+                 (nested containers, aggregates and closure values are outside the AOT container slices)"
             ),
         }
     }
@@ -77,20 +84,34 @@ impl VecElement {
     pub(super) fn scalar(self) -> ScalarType {
         ScalarType::from(self)
     }
-}
 
-impl From<VecElement> for ScalarType {
-    fn from(element: VecElement) -> Self {
-        match element {
-            VecElement::Int => Self::Int,
-            VecElement::Bool => Self::Bool,
-            VecElement::Float => Self::Float,
-            VecElement::String => Self::String,
+    /// 运行时槽位种类标签（`Dict` 的 `key_kind`/`value_kind`）。
+    ///
+    /// 与 `runtime.c` 的 `YX_DICT_SLOT_*` 逐值一致，是跨 ABI 的常量表：两侧
+    /// 各写一份值、由设计文档「容器（Dict）」的 ABI 表对账——与对象头
+    /// `kind` 标签同一形态。
+    pub(super) fn runtime_slot_tag(self) -> u64 {
+        match self {
+            Self::Int => 0,
+            Self::Bool => 1,
+            Self::Float => 2,
+            Self::String => 3,
         }
     }
 }
 
-impl TryFrom<ScalarType> for VecElement {
+impl From<ContainerScalar> for ScalarType {
+    fn from(slot: ContainerScalar) -> Self {
+        match slot {
+            ContainerScalar::Int => Self::Int,
+            ContainerScalar::Bool => Self::Bool,
+            ContainerScalar::Float => Self::Float,
+            ContainerScalar::String => Self::String,
+        }
+    }
+}
+
+impl TryFrom<ScalarType> for ContainerScalar {
     type Error = ();
 
     fn try_from(ty: ScalarType) -> std::result::Result<Self, Self::Error> {
@@ -138,7 +159,27 @@ impl ScalarType {
                 let Some(element) = ty.container_element_slot() else {
                     bail!("Vec without an element type argument; got {ty:?}");
                 };
-                Ok(Self::Vec(VecElement::from_mono(element)?))
+                Ok(Self::Vec(ContainerScalar::from_mono(element)?))
+            }
+            // 容器 S4.2：Dict(K, V)。键只收 Int/Bool/String（Float 键没有本片
+            // 语义），值收四个标量；键/值位置的嵌套容器、聚合与闭包值都在
+            // `ContainerScalar::from_mono` 处拒绝，位置由调用方补。
+            MonoType::Generic { args, .. } if ty.is_dict() => {
+                if args.len() != 2 {
+                    bail!(
+                        "Dict takes exactly two type arguments; got {ty:?} \
+                         (the AOT Dict slice covers Dict(Int/Bool/String, Int/Bool/Float/String))"
+                    );
+                }
+                let key = ContainerScalar::from_mono(&args[0])?;
+                if key == ContainerScalar::Float {
+                    bail!(
+                        "Dict key type must be Int, Bool or String; got {ty:?} \
+                         (Float keys are outside the S4.2 slice)"
+                    );
+                }
+                let value = ContainerScalar::from_mono(&args[1])?;
+                Ok(Self::Dict { key, value })
             }
             MonoType::Refined { base, .. }
             | MonoType::Literal {
@@ -147,7 +188,8 @@ impl ScalarType {
             other => {
                 bail!(
                     "native AOT supports only Int, Bool, Float, String, Void, \
-                     Vec(Int/Bool/Float/String) and function values; got {other:?}"
+                     Vec(Int/Bool/Float/String), Dict(Int/Bool/String, Int/Bool/Float/String) \
+                     and function values; got {other:?}"
                 )
             }
         }
@@ -173,10 +215,10 @@ pub(super) enum OwnedValueRule {
 pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
     match ty {
         ScalarType::String => OwnedValueRule::Shared,
-        // 容器句柄是共享的堆对象（S4.1）：拷贝 retain、返回一份新引用是**复制**
-        // （与 String 同一口径）；原地写对别名可见，但那个事实属于元素区，不是
-        // 值形状的一部分。
-        ScalarType::Vec(_) => OwnedValueRule::Shared,
+        // 容器句柄是共享的堆对象（S4.1/S4.2）：拷贝 retain、返回一份新引用是
+        // **复制**（与 String 同一口径）；原地写对别名可见，但那个事实属于
+        // 元素区/条目区，不是值形状的一部分。
+        ScalarType::Vec(_) | ScalarType::Dict { .. } => OwnedValueRule::Shared,
         ScalarType::Closure => OwnedValueRule::TransferOnly,
         _ => OwnedValueRule::None,
     }
@@ -188,6 +230,53 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
 /// （String / Vec / Closure 三种）。
 pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
     owned_value_rule(ty) != OwnedValueRule::None
+}
+
+/// `Dict` 的键/值槽位类型（S4.2）；不是容器返回 `None`。
+fn dict_slots_of(ty: ScalarType) -> Option<(ContainerScalar, ContainerScalar)> {
+    match ty {
+        ScalarType::Dict { key, value } => Some((key, value)),
+        _ => None,
+    }
+}
+
+/// `Dict` 键位置的标量约束：只收 `Int`/`Bool`/`String`。
+///
+/// 与值位置共用 `ContainerScalar` 的四个标量集合，`Float` 在这里单独拒绝——
+/// 位置约束是容器自己的事实，不另立一份标量名单。
+fn dict_key_slot(ty: ScalarType) -> Result<ContainerScalar> {
+    let key = ContainerScalar::try_from(ty).map_err(|()| {
+        anyhow!(
+            "Dict key must be Int, Bool or String; got {ty:?} \
+             (nested containers, aggregates and closure values are outside the S4.2 slice)"
+        )
+    })?;
+    if key == ContainerScalar::Float {
+        bail!("Dict key must be Int, Bool or String; got {ty:?} (Float keys are outside the S4.2 slice)");
+    }
+    Ok(key)
+}
+
+/// `Dict` 值位置的标量约束：收 `Int`/`Bool`/`Float`/`String`。
+fn dict_value_slot(ty: ScalarType) -> Result<ContainerScalar> {
+    ContainerScalar::try_from(ty).map_err(|()| {
+        anyhow!(
+            "Dict value must be Int, Bool, Float or String; got {ty:?} \
+             (nested containers, aggregates and closure values are outside the S4.2 slice)"
+        )
+    })
+}
+
+/// lower 对字典字面量表达式类型的**占位形态** `Dict(Void, Void)`。
+///
+/// `get_expr_mono_type` 不推导字典键/值（见 `src/middle/lower/query.rs`），
+/// 字面量的 `ValueInfo.ty` 因此可能是这个占位；键/值的真实标量类型由
+/// `NewDict` 的键/值操作数给出。这是 IR 已有事实的投影，不是 L4 另推类型。
+fn is_dict_placeholder(ty: &MonoType) -> bool {
+    let MonoType::Generic { args, .. } = ty else {
+        return false;
+    };
+    ty.is_dict() && args.len() == 2 && args.iter().all(|arg| matches!(arg, MonoType::Void))
 }
 
 /// 单个 `std` 内建在 L4 侧的原型：每个参数位置允许的标量集合 + 返回标量类型。
@@ -298,8 +387,8 @@ pub(super) struct FunctionAnalysis {
     /// 此列，仍按「一个槽一种类型」校验。
     pub(super) temp_locals: HashSet<usize>,
     pub(super) values: Vec<MonoType>,
-    /// Phi 单用 incoming 的所有权转移事实（S3.5）：这些 `String` / `Vec` 型
-    /// SSA 值在函数内只有一个使用点，且就是某条 `Phi` 的 incoming。发射层跳过
+    /// Phi 单用 incoming 的所有权转移事实（S3.5）：这些 `String` / `Vec` / `Dict`
+    /// 型 SSA 值在函数内只有一个使用点，且就是某条 `Phi` 的 incoming。发射层跳过
     /// 该边的 R2 retain，把值持有的那一份引用直接交给 Phi；见 `phi_transfers`。
     pub(super) phi_transfers: HashSet<ValueId>,
     /// 指令形态自身的类型规则补出的值类型（S4.1）。
@@ -325,7 +414,7 @@ pub(super) struct FunctionAnalysis {
     /// （本函数里没有它的 `Drop(Local)`）。AOT 的参数 ABI 是**借用**（callee 不
     /// 拥有实参，见 R2/R3），因此这份引用仍由调用方在作用域出口释放：发射层在
     /// 每条 `Ret` 路径上对这些槽做「读槽值 → release → 写零」。集合只收
-    /// **非帧前段**、类型是 `Vec`、且没有 `Drop(Local)` 事实的槽位；帧前段槽是
+    /// **非帧前段**、类型是 `Vec`/`Dict`、且没有 `Drop(Local)` 事实的槽位；帧前段槽是
     /// 调用方借入的引用，永不在这里释放。
     pub(super) implicit_local_releases: Vec<usize>,
     /// 本函数里带 `Drop(Local)` 释放事实的槽位（S4.1，隐式出口释放的判据）。
@@ -336,6 +425,13 @@ pub(super) struct FunctionAnalysis {
     /// `Store` 仍按 R2 在**拷贝点 retain**；被移出槽位持有的那份引用由
     /// `implicit_local_releases` 在每条 `Ret` 出口补一次 release（见该字段）。
     pub(super) local_releases: HashSet<usize>,
+    /// `Dict` 指令用到的键/值标量类型（S4.2）。
+    ///
+    /// 运行时入口按指针收键/值：发射层在调用前把值落到**入口块预分配**的栈槽
+    /// 里再传地址。类型集合在这里一次收齐，发射层不按每次索引动态 alloca——
+    /// 循环里的动态 alloca 会逐迭代增长栈。集合只收 `ContainerScalar` 的四个
+    /// 标量，与 `Dict` 键/值位置的受限集合同源。
+    pub(super) dict_spill_types: Vec<ContainerScalar>,
 }
 
 impl FunctionAnalysis {
@@ -375,6 +471,17 @@ impl FunctionAnalysis {
                 id.0
             )
         })
+    }
+
+    /// 记下一次 `Dict` 键/值槽位的标量类型（S4.2）：发射层据此在入口块预分配
+    /// spill 槽。重复类型只记一次。
+    pub(super) fn note_dict_spill(
+        &mut self,
+        slot: ContainerScalar,
+    ) {
+        if !self.dict_spill_types.contains(&slot) {
+            self.dict_spill_types.push(slot);
+        }
     }
 }
 
@@ -671,9 +778,9 @@ pub(super) fn analyze_module(
                 global.index
             );
         }
-        if matches!(ty, ScalarType::Vec(_)) {
+        if matches!(ty, ScalarType::Vec(_) | ScalarType::Dict { .. }) {
             bail!(
-                "native AOT does not support container module-level global {:?} (slot {}); container globals are outside the S4.1 support set",
+                "native AOT does not support container module-level global {:?} (slot {}); container globals are outside the AOT container slices",
                 global.name,
                 global.index
             );
@@ -1033,18 +1140,28 @@ fn check_local_read_definitions(
     Ok(())
 }
 
-/// 容器槽位的元素类型事实（S4.1）。
+/// 容器槽位的类型事实（S4.1 `Vec` / S4.2 `Dict`）。
 ///
-/// 列表字面量的 `AllocArray` 可以直接写具名槽（`Operand::Local`），而指令本身
-/// 不携带元素类型；元素类型由同一函数里**带类型事实**的读写给出：
+/// 列表/字典字面量的 `AllocArray`/`NewDict` 可以直接写具名槽
+/// （`Operand::Local`），而指令本身不携带完整的容器类型；类型由同一函数里
+/// **带类型事实**的读写给出：
 ///
 /// - `Load`/`Move` 把槽读到 SSA 值时，dst 的 `ValueInfo.ty` 就是槽的类型；
 /// - `Store` 写具名槽时，src 的类型就是槽的类型；
-/// - `StoreIndex` 写具名槽时，src 的类型就是元素类型（`Vec(T)` 的 T）。
+/// - `StoreIndex` 写具名槽时，`Vec` 的 src 类型是元素类型；`Dict` 的
+///   index/src 类型是键/值类型（两种形态由槽的容器种类区分）。
 ///
-/// 这是 IR 已有事实的投影（不是推断）：取不到就保留「无事实」，冲突或落在元素
-/// 边界之外则保留原因，由 `AllocArray` 带自己的源码位置拒绝。
+/// 这是 IR 已有事实的投影（不是推断）：取不到就保留「无事实」，冲突或落在
+/// 容器边界之外则保留原因，由容器构造指令带自己的源码位置拒绝。
 type ContainerSlotHint = std::result::Result<ScalarType, String>;
+
+/// 具名槽装的是哪种容器（S4.1/S4.2）：决定 `StoreIndex` 的 index/src 是
+/// 「元素」还是「键/值」。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContainerKind {
+    Vec,
+    Dict,
+}
 
 fn container_slot_hints(
     instructions: &[&Instruction],
@@ -1060,6 +1177,33 @@ fn container_slot_hints(
             _ => None,
         }
     };
+    // 第一遍：容器种类由分配指令的写目标给出。同一个槽既被当 Vec 又被当 Dict
+    // 写 = 类型事实冲突，与下面的类型冲突同归 `conflicts`。
+    let mut kinds: HashMap<usize, ContainerKind> = HashMap::new();
+    {
+        let mut note_kind = |slot: usize, kind: ContainerKind| match kinds.get(&slot) {
+            None => {
+                kinds.insert(slot, kind);
+            }
+            Some(existing) if *existing != kind => {
+                conflicts.insert(slot);
+            }
+            Some(_) => {}
+        };
+        for instruction in instructions {
+            match instruction {
+                Instruction::AllocArray {
+                    dst: Operand::Local(slot),
+                    ..
+                } => note_kind(*slot, ContainerKind::Vec),
+                Instruction::NewDict {
+                    dst: Operand::Local(slot),
+                    ..
+                } => note_kind(*slot, ContainerKind::Dict),
+                _ => {}
+            }
+        }
+    }
     let mut note = |slot: usize, hint: ContainerSlotHint| match hints.get(&slot) {
         None => {
             hints.insert(slot, hint);
@@ -1088,7 +1232,7 @@ fn container_slot_hints(
                 ..
             } => {
                 if let Some(mono) = value_types.get(id.0 as usize) {
-                    if mono.is_vec() {
+                    if mono.is_vec() || mono.is_dict() {
                         note(
                             *slot,
                             ScalarType::from_mono(mono).map_err(|e| e.to_string()),
@@ -1102,7 +1246,7 @@ fn container_slot_hints(
                 ..
             } => {
                 if let Some(mono) = operand_mono(src) {
-                    if mono.is_vec() {
+                    if mono.is_vec() || mono.is_dict() {
                         note(
                             *slot,
                             ScalarType::from_mono(&mono).map_err(|e| e.to_string()),
@@ -1112,13 +1256,31 @@ fn container_slot_hints(
             }
             Instruction::StoreIndex {
                 dst: Operand::Local(slot),
+                index,
                 src,
                 ..
             } => {
-                if let Some(mono) = operand_mono(src) {
+                if kinds.get(slot) == Some(&ContainerKind::Dict) {
+                    // Dict 槽：index 是键、src 是值；两侧都要有类型事实才能合成
+                    // 容器类型，缺一侧就保留「无事实」，由 StoreIndex 自己拒绝。
+                    if let (Some(key_mono), Some(value_mono)) =
+                        (operand_mono(index), operand_mono(src))
+                    {
+                        let hint = (|| -> Result<ScalarType> {
+                            let key = ScalarType::from_mono(&key_mono)?;
+                            let value = ScalarType::from_mono(&value_mono)?;
+                            Ok(ScalarType::Dict {
+                                key: dict_key_slot(key)?,
+                                value: dict_value_slot(value)?,
+                            })
+                        })()
+                        .map_err(|e| e.to_string());
+                        note(*slot, hint);
+                    }
+                } else if let Some(mono) = operand_mono(src) {
                     note(
                         *slot,
-                        VecElement::from_mono(&mono)
+                        ContainerScalar::from_mono(&mono)
                             .map(ScalarType::Vec)
                             .map_err(|e| e.to_string()),
                     );
@@ -1133,7 +1295,7 @@ fn container_slot_hints(
                 ..
             } => {
                 if let Some(global) = module_globals.iter().find(|global| global.index == *index) {
-                    if global.ty.is_vec() {
+                    if global.ty.is_vec() || global.ty.is_dict() {
                         note(
                             *slot,
                             ScalarType::from_mono(&global.ty).map_err(|e| e.to_string()),
@@ -1429,10 +1591,10 @@ fn analyze_stream(
                             "Float module-level global slot {slot} is outside the AOT support set"
                         )));
                     }
-                    // S4.1：容器是运行期长度的堆句柄，没有静态存储形态。
-                    if matches!(ty, ScalarType::Vec(_)) {
+                    // S4.1/S4.2：容器是运行期长度的堆句柄，没有静态存储形态。
+                    if matches!(ty, ScalarType::Vec(_) | ScalarType::Dict { .. }) {
                         return Err(unsupported(format!(
-                            "container module-level global slot {slot} is outside the AOT support set (S4.1 covers function-local containers only)"
+                            "container module-level global slot {slot} is outside the AOT support set (the container slices cover function-local containers only)"
                         )));
                     }
                     if let Some(old) = globals.insert(*slot, ty) {
@@ -1683,6 +1845,128 @@ fn analyze_stream(
                     }
                 }
             }
+            Instruction::NewDict {
+                dst, keys, values, ..
+            } => {
+                // S4.2：字典字面量。键只收 Int/Bool/String、值收四个标量，同一
+                // 字面量的键/值各自同型。键/值的标量类型是 IR 已有事实（键/值
+                // 操作数的值与值表类型）；目标位是值表占位 `Dict(Void, Void)`
+                // 时以操作数事实为准——lower 的表达式类型推导不覆盖字典键值。
+                if keys.len() != values.len() {
+                    return Err(unsupported(format!(
+                        "NewDict has {} key(s) but {} value(s); a dictionary literal is built from key/value pairs",
+                        keys.len(),
+                        values.len()
+                    )));
+                }
+                let mut derived: Option<(ContainerScalar, ContainerScalar)> = None;
+                for (position, (key, value)) in keys.iter().zip(values).enumerate() {
+                    let key_slot = dict_key_slot(read(key, &result)?)
+                        .map_err(|e| unsupported(e.to_string()))?;
+                    let value_slot = dict_value_slot(read(value, &result)?)
+                        .map_err(|e| unsupported(e.to_string()))?;
+                    match derived {
+                        None => derived = Some((key_slot, value_slot)),
+                        Some((expected_key, expected_value))
+                            if expected_key == key_slot && expected_value == value_slot => {}
+                        Some((expected_key, expected_value)) => {
+                            return Err(unsupported(format!(
+                                "NewDict pair {position} is ({key_slot:?}, {value_slot:?}) but an earlier pair is ({expected_key:?}, {expected_value:?}); a Dict literal is homogeneous in its key and value types"
+                            )));
+                        }
+                    }
+                }
+                let destination = match dst {
+                    Operand::Value(id) => {
+                        let mono = result.value_mono(*id)?.clone();
+                        if is_dict_placeholder(&mono) {
+                            // 占位类型没有键/值事实：用指令形态补齐，并把补出的
+                            // 类型记进分析层副本（`write` 的下一条核对读它，不回写
+                            // IR）。空字面量仍然没有事实，交给下面的统一拒绝。
+                            if let Some((key, value)) = derived {
+                                result
+                                    .instruction_typed_values
+                                    .insert(id.0, ScalarType::Dict { key, value });
+                            }
+                            derived
+                        } else {
+                            let declared = ScalarType::from_mono(&mono)
+                                .map_err(|e| unsupported(e.to_string()))?;
+                            let Some(declared) = dict_slots_of(declared) else {
+                                return Err(unsupported(format!(
+                                    "NewDict destination ValueId({}) is {mono:?}, not a Dict container",
+                                    id.0
+                                )));
+                            };
+                            if let Some(derived) = derived {
+                                if derived != declared {
+                                    return Err(unsupported(format!(
+                                        "NewDict writes ValueId({}) whose declared type says {declared:?} but its key/value operands say {derived:?}",
+                                        id.0
+                                    )));
+                                }
+                            }
+                            Some(declared)
+                        }
+                    }
+                    Operand::Local(slot) => {
+                        let declared = match result.locals.get(slot).copied() {
+                            Some(ty) => match dict_slots_of(ty) {
+                                Some(declared) => Some(declared),
+                                None => {
+                                    return Err(unsupported(format!(
+                                        "NewDict writes Local({slot}), whose established type {ty:?} is not a Dict container"
+                                    )));
+                                }
+                            },
+                            None => None,
+                        };
+                        match (derived, declared) {
+                            (Some(derived), Some(declared)) if derived != declared => {
+                                return Err(unsupported(format!(
+                                    "NewDict writes Local({slot}) whose established type says {declared:?} but its key/value operands say {derived:?}"
+                                )));
+                            }
+                            (Some(_), Some(declared)) => Some(declared),
+                            (Some(derived), None) => Some(derived),
+                            (None, Some(declared)) => Some(declared),
+                            (None, None) => {
+                                if container_conflicts.contains(slot) {
+                                    return Err(unsupported(format!(
+                                        "NewDict writes Local({slot}), whose container type facts conflict (the same slot is written as more than one container type)"
+                                    )));
+                                }
+                                match container_slots.get(slot).cloned() {
+                                    Some(Ok(ty)) => dict_slots_of(ty),
+                                    Some(Err(reason)) => return Err(unsupported(reason)),
+                                    None => None,
+                                }
+                            }
+                        }
+                    }
+                    Operand::Global(slot) => {
+                        return Err(unsupported(format!(
+                            "NewDict writes a Dict container into global slot {slot}; container globals are outside the native AOT support set (a container is a runtime-length heap handle with no static storage form)"
+                        )));
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "NewDict destination {other:?} is outside the AOT support set"
+                        )));
+                    }
+                };
+                let Some((key, value)) = destination else {
+                    return Err(unsupported(
+                        "NewDict has no IR type fact for its key/value types (an empty literal without a typed read/write of its destination); an empty dictionary without a provable key/value type is outside the AOT Dict slice"
+                            .to_string(),
+                    ));
+                };
+                let ty = ScalarType::Dict { key, value };
+                result.note_dict_spill(key);
+                result.note_dict_spill(value);
+                write(dst, ty, &mut result, globals)?;
+            }
+
             Instruction::AllocArray { dst, size, .. } => {
                 // S4.1 只收**列表字面量**：长度必须是常量。运行期长度的构造
                 // （`Vec(T)()` 的空缓冲 + `len = n` 的 StoreField 路径）依赖可
@@ -1751,27 +2035,44 @@ fn analyze_stream(
             Instruction::LoadIndex {
                 dst, src, index, ..
             } => {
-                // S4.1：容器只收 Vec(T)；索引必须是有符号 Int（范围检查在
-                // 运行时，越界报 E6003 并带本条指令的位置）。
+                // S4.1/S4.2：容器只收 Vec(T) / Dict(K, V)。Vec 的索引必须是有
+                // 符号 Int（范围检查在运行时，越界报 E6003 并带本条指令的位置）；
+                // Dict 的索引是键，必须是键类型（缺键在运行时 E6008，带本条指令
+                // 的位置）。
                 let container = read(src, &result)?;
-                let ScalarType::Vec(element) = container else {
-                    return Err(unsupported(format!(
-                        "LoadIndex requires a Vec container operand; got {container:?} (Dict/Set/Tuple/Struct/Range indexing is outside the S4.1 slice)"
-                    )));
+                let element_ty = match container {
+                    ScalarType::Vec(element) => {
+                        require_type(read(index, &result)?, ScalarType::Int, "index")
+                            .map_err(|e| unsupported(e.to_string()))?;
+                        element.scalar()
+                    }
+                    ScalarType::Dict { key, value } => {
+                        let key_ty = key.scalar();
+                        let index_ty = read(index, &result)?;
+                        if index_ty != key_ty {
+                            return Err(unsupported(format!(
+                                "LoadIndex key is {index_ty:?} but the Dict's key type is {key_ty:?}; a Dict's key type is fixed at construction"
+                            )));
+                        }
+                        result.note_dict_spill(key);
+                        value.scalar()
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "LoadIndex requires a Vec or Dict container operand; got {other:?} (Set/Tuple/Struct/Range indexing is outside the AOT container slices)"
+                        )));
+                    }
                 };
-                require_type(read(index, &result)?, ScalarType::Int, "index")
-                    .map_err(|e| unsupported(e.to_string()))?;
-                let element_ty = element.scalar();
                 // 值表对索引结果没有类型证据（lower 的前向推导不覆盖索引形态）：
-                // 元素类型由指令形态给出，补在分析层副本里（不回写 IR）。
+                // 元素/值类型由指令形态给出，补在分析层副本里（不回写 IR）。
                 if let Operand::Value(id) = dst {
                     if result.is_explicit_unknown_value(*id)? {
                         result.instruction_typed_values.insert(id.0, element_ty);
-                        // String 元素是堆类型：值表没有类型证据 → lower 不会为它发
-                        // `Drop(Value)`。因此 AOT 只在**转移位置**（Ret / Phi 单用
+                        // String 元素/值是堆类型：值表没有类型证据 → lower 不会为它
+                        // 发 `Drop(Value)`。因此 AOT 只在**转移位置**（Ret / Phi 单用
                         // incoming）替它持有一份引用；其余消费点按借用处理（比较 /
                         // 打印 / 长度只读；写入别的持有者时由那个持有者 retain）。
-                        if element == VecElement::String
+                        if element_ty == ScalarType::String
                             && !transferred_values.contains(&id.0)
                             && !phi_transfers.contains(id)
                         {
@@ -1785,32 +2086,89 @@ fn analyze_stream(
                 dst, index, src, ..
             } => {
                 let container = read(dst, &result)?;
-                let ScalarType::Vec(element) = container else {
-                    return Err(unsupported(format!(
-                        "StoreIndex requires a Vec container destination; got {container:?} (Dict/Set/Tuple/Struct field writes are outside the S4.1 slice)"
-                    )));
-                };
-                require_type(read(index, &result)?, ScalarType::Int, "index")
-                    .map_err(|e| unsupported(e.to_string()))?;
-                let value = read(src, &result)?;
-                let element_ty = element.scalar();
-                if value != element_ty {
-                    return Err(unsupported(format!(
-                        "StoreIndex element is {element_ty:?} but the stored value is {value:?}; a Vec's element type is fixed at allocation"
-                    )));
+                match container {
+                    ScalarType::Vec(element) => {
+                        require_type(read(index, &result)?, ScalarType::Int, "index")
+                            .map_err(|e| unsupported(e.to_string()))?;
+                        let value = read(src, &result)?;
+                        let element_ty = element.scalar();
+                        if value != element_ty {
+                            return Err(unsupported(format!(
+                                "StoreIndex element is {element_ty:?} but the stored value is {value:?}; a Vec's element type is fixed at allocation"
+                            )));
+                        }
+                    }
+                    ScalarType::Dict { key, value } => {
+                        let key_ty = key.scalar();
+                        let index_ty = read(index, &result)?;
+                        if index_ty != key_ty {
+                            return Err(unsupported(format!(
+                                "StoreIndex key is {index_ty:?} but the Dict's key type is {key_ty:?}; a Dict's key type is fixed at construction"
+                            )));
+                        }
+                        let expected = value.scalar();
+                        let value_ty = read(src, &result)?;
+                        if value_ty != expected {
+                            return Err(unsupported(format!(
+                                "StoreIndex value is {value_ty:?} but the Dict's value type is {expected:?}; a Dict's value type is fixed at construction"
+                            )));
+                        }
+                        result.note_dict_spill(key);
+                        result.note_dict_spill(value);
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "StoreIndex requires a Vec or Dict container destination; got {other:?} (Set/Tuple/Struct field writes are outside the AOT container slices)"
+                        )));
+                    }
                 }
             }
+            Instruction::Contains {
+                dst,
+                elem,
+                container,
+                ..
+            } => {
+                // S4.2：只打开 Dict 的键成员判定（`k in d`）；Vec 的元素成员
+                // 判定不在本片（S4.1 未登记 contains）。
+                let container_ty = read(container, &result)?;
+                let ScalarType::Dict { key, .. } = container_ty else {
+                    return Err(unsupported(format!(
+                        "Contains in native AOT checks Dict key membership; got {container_ty:?} (Vec/String membership is outside the S4.2 slice)"
+                    )));
+                };
+                let key_ty = key.scalar();
+                let element_ty = read(elem, &result)?;
+                if element_ty != key_ty {
+                    return Err(unsupported(format!(
+                        "Contains element is {element_ty:?} but the Dict's key type is {key_ty:?}; `in` on a Dict checks key membership"
+                    )));
+                }
+                result.note_dict_spill(key);
+                // `Contains` 的结果类型同样是**指令形态**唯一确定的（谓词恒为
+                // Bool）：lower 不给它记值表类型，与 `std.assert` 的返回类型、
+                // `LoadIndex` 的元素类型同一形态规则，补在分析层副本里。
+                if let Operand::Value(id) = dst {
+                    if result.is_explicit_unknown_value(*id)? {
+                        result
+                            .instruction_typed_values
+                            .insert(id.0, ScalarType::Bool);
+                    }
+                }
+                write(dst, ScalarType::Bool, &mut result, globals)?;
+            }
             Instruction::StringLength { dst, src, .. } => {
-                // `StringLength` 在 IR 里已泛化为「长度读取」：AOT 只打开 Vec
-                // 的元素数口径（S4.1）；String 的字节数口径没有本片生产端。
+                // `StringLength` 在 IR 里已泛化为「长度读取」：AOT 只打开容器
+                // 的元素数/条目数口径（S4.1 Vec、S4.2 Dict）；String 的字节数
+                // 口径没有本片生产端。
                 let container = read(src, &result)?;
                 match container {
-                    ScalarType::Vec(_) => {
+                    ScalarType::Vec(_) | ScalarType::Dict { .. } => {
                         write(dst, ScalarType::Int, &mut result, globals)?;
                     }
                     other => {
                         return Err(unsupported(format!(
-                            "StringLength in native AOT reads the element count of a Vec container; got {other:?} (String length is outside the S4.1 slice)"
+                            "StringLength in native AOT reads the element/entry count of a Vec or Dict container; got {other:?} (String length is outside the AOT container slices)"
                         )));
                     }
                 }
@@ -2056,7 +2414,7 @@ fn analyze_stream(
         .iter()
         .filter(|(slot, ty)| {
             **slot >= frame_prefix
-                && matches!(ty, ScalarType::Vec(_))
+                && matches!(ty, ScalarType::Vec(_) | ScalarType::Dict { .. })
                 && !result.local_releases.contains(slot)
         })
         .map(|(slot, _)| *slot)
@@ -2068,14 +2426,14 @@ fn analyze_stream(
 
 /// Phi 单用 incoming 的所有权转移事实（S3.5）。
 ///
-/// 集合里是满足全部守卫的 `String` / `Vec` 型 SSA 值。发射层对命中的 Phi 边
+/// 集合里是满足全部守卫的 `String` / `Vec` / `Dict` 型 SSA 值。发射层对命中的 Phi 边
 /// 跳过 R2 的边 retain：该值持有的那一份引用直接转移给 Phi，而不是「边再
 /// retain 一次、源值在函数内却没有任何释放点」。
 ///
 /// 守卫（任一不满足都不入集合）：
 ///
-/// 1. 值类型是带对象头的 `String` 或 `Vec`（`Closure` 与其它类型不纳入；S4.1
-///    把 Vec 的指针句柄纳入同一转移规则）；
+/// 1. 值类型是带对象头的 `String`、`Vec` 或 `Dict`（`Closure` 与其它类型不纳入；
+///    S4.1/S4.2 把容器句柄纳入同一转移规则）；
 /// 2. 全函数对该值恰好一次使用（`Instruction::use_operands` 的全部出现，含
 ///    `Drop`、`Ret`、调用实参与 Phi incoming）；
 /// 3. 这次使用是某条 `Phi` 的 incoming，且 incoming 的前驱块就是值的定义块
@@ -2128,7 +2486,7 @@ pub(super) fn phi_transfers(
         // 守卫 1：只有 String / Vec 参与本转移（闭包值沿用 R2 边 retain）。
         if !matches!(
             ScalarType::from_mono(&value.ty),
-            Ok(ScalarType::String) | Ok(ScalarType::Vec(_))
+            Ok(ScalarType::String) | Ok(ScalarType::Vec(_)) | Ok(ScalarType::Dict { .. })
         ) {
             continue;
         }
