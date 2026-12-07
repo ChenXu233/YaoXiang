@@ -1,0 +1,179 @@
+module
+  fn Maybe(MetaType { universe_level: UniverseLevel { level: "0" }, type_params: [] }) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    generic_params: ["T"]
+    type_decl [just: Fn { params: [TypeRef("T")], return_type: Generic { name: "Maybe", args: [TypeRef("T")] } } ; nothing: Fn { params: [], return_type: Generic { name: "Maybe", args: [TypeRef("T")] } }]
+  fn pick(Generic { name: "Maybe", args: [Int(64)] }) -> Int(64)
+    slot[0] m : Int(64) @depth1
+    slot[1] n : Int(64) @depth2
+    locals_total=7
+    values_total=18
+    value v0: Void @block0
+    value v1: Generic { name: "Maybe", args: [Int(64)] } @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Bool @block0
+    value v5: TypeRef("?") @block0
+    value v6: Int(64) @block0
+    value v7: Bool @block0
+    value v8: Int(64) @block0
+    value v9: TypeRef("?") @block0
+    value v10: Int(64) @block0
+    value v11: Bool @block0
+    value v12: TypeRef("?") @block0
+    value v13: Int(64) @block0
+    value v14: TypeRef("?") @block0
+    value v15: Int(64) @block0
+    value v16: Bool @block0
+    value v17: Int(64) @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    VariantTag v2 <- v1 : Maybe
+    Load v3 <- int(0)
+    Eq v4 <- v2, v3
+    JmpIfNot v4 -> instr(14)
+    VariantPayload v5 <- v1 : Maybe
+    Load v6 <- int(5)
+    Eq v7 <- v5, v6
+    JmpIfNot v7 -> instr(14)
+    Load v8 <- int(5)
+    Move v0 <- v8
+    Jmp -> instr(32)
+    VariantTag v9 <- v1 : Maybe
+    Load v10 <- int(0)
+    Eq v11 <- v9, v10
+    JmpIfNot v11 -> instr(24)
+    VariantPayload v12 <- v1 : Maybe
+    Drop v1
+    Move %1 <- v12
+    Load v13 <- %1
+    Move v0 <- v13
+    Jmp -> instr(32)
+    VariantTag v14 <- v1 : Maybe
+    Drop v1
+    Load v15 <- int(1)
+    Eq v16 <- v14, v15
+    JmpIfNot v16 -> instr(32)
+    Load v17 <- int(0)
+    Move v0 <- v17
+    Jmp -> instr(32)
+    Ret v0
+  fn Point() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl [x: Int(64) ; y: Int(64)]
+  fn sum_point(TypeRef("Point")) -> Int(64)
+    slot[0] p : Int(64) @depth1
+    slot[1] x : Int(64) @depth2
+    slot[2] y : Int(64) @depth2
+    locals_total=8
+    values_total=14
+    value v0: Void @block0
+    value v1: TypeRef("Point") @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Bool @block0
+    value v5: TypeRef("?") @block0
+    value v6: Int(64) @block0
+    value v7: Bool @block0
+    value v8: Int(64) @block0
+    value v9: TypeRef("?") @block0
+    value v10: TypeRef("?") @block0
+    value v11: Int(64) @block0
+    value v12: Int(64) @block0
+    value v13: Int(64) @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    LoadField v2 <- v1.0
+    Load v3 <- int(0)
+    Eq v4 <- v2, v3
+    JmpIfNot v4 -> instr(14)
+    LoadField v5 <- v1.1
+    Load v6 <- int(0)
+    Eq v7 <- v5, v6
+    JmpIfNot v7 -> instr(14)
+    Load v8 <- int(0)
+    Move v0 <- v8
+    Jmp -> instr(24)
+    LoadField v9 <- v1.0
+    Move %1 <- v9
+    LoadField v10 <- v1.1
+    Drop v1
+    Move %2 <- v10
+    Load v12 <- %1
+    Load v13 <- %2
+    Add v11 <- v12, v13
+    Move v0 <- v11
+    Jmp -> instr(24)
+    Ret v0
+  fn main() -> Void
+    locals_total=3
+    values_total=29
+    value v0: Never @block0
+    value v1: Bool @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
+    value v4: Generic { name: "Maybe", args: [Int(64)] } @block0
+    value v5: Int(64) @block0
+    value v6: Generic { name: "String", args: [] } @block0
+    value v7: Never @block0
+    value v8: Bool @block0
+    value v9: Int(64) @block0
+    value v10: Int(64) @block0
+    value v11: Generic { name: "Maybe", args: [Int(64)] } @block0
+    value v12: Int(64) @block0
+    value v13: Generic { name: "String", args: [] } @block0
+    value v14: Never @block0
+    value v15: Bool @block0
+    value v16: Int(64) @block0
+    value v17: Int(64) @block0
+    value v18: Generic { name: "Maybe", args: [Int(64)] } @block0
+    value v19: Void @block0
+    value v20: Generic { name: "String", args: [] } @block0
+    value v21: Never @block0
+    value v22: Bool @block0
+    value v23: Int(64) @block0
+    value v24: Int(64) @block0
+    value v25: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
+    value v26: Int(64) @block0
+    value v27: Int(64) @block0
+    value v28: Generic { name: "String", args: [] } @block0
+    Load v5 <- int(7)
+    CreateVariant v4 <- Maybe::0 v5
+    Call v2 <- string("pick") [v4] (def=d0)
+    Drop v4
+    Load v3 <- int(7)
+    Eq v1 <- v2, v3
+    Load v6 <- string("just(7) hits the general arm")
+    Call v0 <- string("std.assert.assert") [v1, v6] (def=d1)
+    Drop v6
+    Load v12 <- int(5)
+    CreateVariant v11 <- Maybe::0 v12
+    Call v9 <- string("pick") [v11] (def=d0)
+    Drop v11
+    Load v10 <- int(5)
+    Eq v8 <- v9, v10
+    Load v13 <- string("just(5) hits the literal arm")
+    Call v7 <- string("std.assert.assert") [v8, v13] (def=d1)
+    Drop v13
+    Load v19 <- void
+    CreateVariant v18 <- Maybe::1 v19
+    Call v16 <- string("pick") [v18] (def=d0)
+    Drop v18
+    Load v17 <- int(0)
+    Eq v15 <- v16, v17
+    Load v20 <- string("nothing hits the zero-payload arm")
+    Call v14 <- string("std.assert.assert") [v15, v20] (def=d1)
+    Drop v20
+    Load v26 <- int(2)
+    Load v27 <- int(3)
+    Call v25 <- string("Point") [v26, v27] (def=d2)
+    Call v23 <- string("sum_point") [v25] (def=d3)
+    Drop v25
+    Load v24 <- int(5)
+    Eq v22 <- v23, v24
+    Load v28 <- string("record literal arm falls through to the binding arm")
+    Call v21 <- string("std.assert.assert") [v22, v28] (def=d1)
+    Drop v28
+    Ret v21
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d4)

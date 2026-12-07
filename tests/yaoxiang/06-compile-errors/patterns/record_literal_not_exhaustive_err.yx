@@ -1,0 +1,15 @@
+// 06-compile-errors/patterns/record_literal_not_exhaustive_err.yx
+// 覆盖: RFC-010b §穷尽性与可达性
+// expect: compile-error E1030
+// 验证: Point { x: 0, y: 0 } 只覆盖一个值，不能作为记录类型的兜底
+// 状态: ❌ 应编译失败
+
+Point: Type = { x: Int, y: Int }
+
+main: () -> Void = {
+    p = Point(1, 2)
+    v = match p {
+        Point { x: 0, y: 0 } -> 0,
+    }
+    return
+}

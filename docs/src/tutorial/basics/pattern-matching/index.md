@@ -235,12 +235,14 @@ main: () -> Void = {
 Expr: Type = { literal: (Int) -> Expr, add: (Expr, Expr) -> Expr, mul: (Expr, Expr) -> Expr }
 
 // 嵌套模式：在 add 内部再匹配 literal
-// ⚠️ 每个变体只能有一条臂——写成 add(literal(0), right) 与
-// add(left, literal(0)) 两条会报 E1031 Unreachable pattern
+// 带字面量的臂只覆盖该形状；同一变体的其余形状由后面的一般臂兜住。
+// `add(literal(0), right)` 只命中 `0 + x`，`add(_, _)` 覆盖其余加法。
 simplify: (e: Expr) -> Int = match e {
     add(literal(0), right) -> 1,   // 命中 0 + x
     mul(literal(1), right) -> 2,   // 命中 1 * x
-    literal(n) -> n,              // 兜底：把字面量本身当结果
+    add(_, _) -> 3,                // 其余加法
+    mul(_, _) -> 4,                // 其余乘法
+    literal(n) -> n,               // 把字面量本身当结果
 }
 
 main: () -> Void = {
@@ -249,15 +251,17 @@ main: () -> Void = {
     one: Expr = Expr.literal(1)
     a: Expr = Expr.add(zero, five)
     b: Expr = Expr.mul(one, five)
-    print(simplify(a))     // 1
-    print(simplify(b))     // 2
-    print(simplify(five))  // 5
+    print(simplify(a))                    // 1
+    print(simplify(b))                    // 2
+    print(simplify(Expr.add(five, five))) // 3
+    print(simplify(five))                 // 5
 }
 ```
 
 `add(literal(0), right)` 中，外层是 `add` 变体模式，内层是 `literal(0)`
-字面量模式——两层嵌套，一次匹配。**代价是每个变体只能有一条臂**：想区分
-`0 + x` 和 `x + 0` 两种形状，得把判断挪进臂体里做。
+字面量模式——两层嵌套，一次匹配。带字面量的臂只覆盖该形状；同一变体的其余
+形状由后面的 `add(_, _)` / `mul(_, _)` 一般臂兜住。臂的顺序仍然重要：`0 + 0`
+会先命中第一条 `add` 臂。
 
 ## 小结
 

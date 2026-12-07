@@ -1,0 +1,37 @@
+// 02-type-system/patterns/literal_subpatterns_reachable.yx
+// 覆盖: RFC-010b §穷尽性与可达性；SPEC syntax §2.8
+// 验证: 字面量载荷/字段只覆盖该值；后续同构造一般臂可达，运行期不落 Void
+// 状态: ✅ 可运行
+
+use std.assert
+
+Maybe: (T: Type) -> Type = {
+    just: (T) -> Maybe(T),
+    nothing: () -> Maybe(T),
+}
+
+pick: (m: Maybe(Int)) -> Int = {
+    match m {
+        just(5) -> 5,
+        just(n) -> n,
+        nothing() -> 0,
+    }
+}
+
+Point: Type = { x: Int, y: Int }
+
+sum_point: (p: Point) -> Int = {
+    match p {
+        Point { x: 0, y: 0 } -> 0,
+        Point { x, y } -> x + y,
+    }
+}
+
+main: () -> Void = {
+    assert.assert(pick(Maybe(Int).just(7)) == 7, "just(7) hits the general arm")
+    assert.assert(pick(Maybe(Int).just(5)) == 5, "just(5) hits the literal arm")
+    assert.assert(pick(Maybe(Int).nothing()) == 0, "nothing hits the zero-payload arm")
+    assert.assert(sum_point(Point(2, 3)) == 5, "record literal arm falls through to the binding arm")
+}
+
+main()

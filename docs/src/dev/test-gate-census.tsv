@@ -1080,6 +1080,16 @@ test_return_in_top_level_block_value_reports_e1109	src/frontend/core/sema/tests/
 test_return_inside_named_function_body_allowed	src/frontend/core/sema/tests/rfc010a.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_return_inside_lambda_body_allowed	src/frontend/core/sema/tests/rfc010a.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_return_inside_spawn_body_allowed	src/frontend/core/sema/tests/rfc010a.rs	assertx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_rfc010b_record_literal_pattern_not_exhaustive	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_union_literal_payload_not_exhaustive	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_union_literal_then_general_arm_is_reachable	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_record_literal_then_general_arm_is_reachable	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_tuple_literal_pattern_not_exhaustive	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_duplicate_union_literal_pattern_reports_e1031	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_or_arm_with_reachable_alternative_not_unreachable	src/frontend/core/sema/tests/rfc010b.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_or_arm_all_alternatives_unreachable_reports_e1031	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_record_binding_pattern_still_catch_all	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_union_binding_payload_covers_variant	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc011_type_description_resolves_return_type	src/frontend/core/sema/tests/rfc011.rs	matchesx1 assertx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc011_type_constructor_unused_const_param_reports_e1094	src/frontend/core/sema/tests/rfc011.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc011_type_constructor_used_const_param_is_clean	src/frontend/core/sema/tests/rfc011.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

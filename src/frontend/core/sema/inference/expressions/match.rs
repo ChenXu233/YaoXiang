@@ -9,7 +9,7 @@
 //! 方法体与文档注释逐字搬自原 `inference/expressions.rs`，语义未改；仅补跨模块可见性
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。
 
-use crate::ast::Literal;
+use crate::ast::{Literal, Pattern};
 use crate::frontend::core::sema::judgement::decide;
 use crate::frontend::core::types::{MonoType, PolyType};
 use crate::util::diagnostic::{ErrorCodeDefinition, Result};
@@ -23,8 +23,9 @@ impl<'a> ExpressionInferrer<'a> {
     ///
     /// - 变体集按 scrutinee 的和类型消歧（裸变体名 `ok(v)` 无歧义）；
     /// - 载荷绑定进臂作用域（单载荷 Identifier；多载荷/复杂载荷暂 E3008）；
-    /// - 穷尽性：Union 臂覆盖全部变体，或存在 Wildcard/Identifier 兜底臂，
-    ///   否则 E1030（列出缺失变体）；兜底臂之后的臂、重复变体 → E1031；
+    /// - 穷尽性：Union 臂完整覆盖全部变体（载荷子模式不可驳斥），或存在
+    ///   不可驳斥的兜底臂，否则 E1030（列出缺失变体）；兜底臂之后的臂、
+    ///   被前臂完整覆盖的变体、结构相同的重复模式 → E1031；
     /// - 各臂 body 类型 unify 为 match 表达式的结果类型。
     pub(super) fn check_match_expr(
         &mut self,
@@ -32,7 +33,6 @@ impl<'a> ExpressionInferrer<'a> {
         arms: &[crate::ast::MatchArm],
         match_span: crate::util::span::Span,
     ) -> Result<MonoType> {
-        use crate::ast::Pattern;
         let scrutinee_ty = self.infer_expr(scrutinee)?;
         let scrutinee_ty = self.solver.resolve_type(&scrutinee_ty);
         let mut resolved = scrutinee_ty.clone();
@@ -101,6 +101,9 @@ impl<'a> ExpressionInferrer<'a> {
         // 分析（如 80..89 与 85）首版不做——E1031 的语义保持「精确重复」，
         // 区间覆盖证明登记为后续扩展。
         let mut seen_ranges: HashSet<(i128, i128)> = HashSet::new();
+        // 结构相同的无守卫模式（变体/元组/结构体）——重复臂的 E1031 判定。
+        // 字面量与范围由 seen_literals / seen_ranges 判重，不进本表。
+        let mut seen_structural: Vec<&Pattern> = Vec::new();
         let mut fallback_seen = false;
         let mut result_ty: Option<MonoType> = None;
 
@@ -111,8 +114,8 @@ impl<'a> ExpressionInferrer<'a> {
                 p => (p, None),
             };
 
-            // 兜底臂之后的任何臂都不可达（E1031）。兜底 = 无条件命中的
-            // 不可驳斥模式（Identifier/Wildcard/Tuple/Struct，未带守卫）
+            // 兜底臂之后的任何臂都不可达（E1031）。兜底 = 未带守卫且
+            // 不可驳斥的模式；不可驳斥按子模式递归判定（pattern_is_irrefutable）。
             if fallback_seen {
                 return Err(
                     ErrorCodeDefinition::unreachable_pattern(&local_pattern_label(pat))
@@ -121,31 +124,20 @@ impl<'a> ExpressionInferrer<'a> {
                 );
             }
 
-            // 无守卫臂的重复可达性：变体重复、字面量重复 → E1031
-            //（带守卫的重复臂可达——它是对前臂的细化，Rust 同规）
+            // 无守卫臂的可达性：只有全部备选都已被前臂覆盖才报 E1031。
+            // 或模式只要有一个备选可达，该臂就可达——单个备选被覆盖不报。
+            // 覆盖来源：完整覆盖的变体、重复字面量/范围、结构相同的模式。
             if guard.is_none() {
-                let alts: Vec<&Pattern> = match pat {
-                    Pattern::Or(ps) => ps.iter().collect(),
-                    p => vec![p],
-                };
-                for alt in alts {
-                    match alt {
+                let mut any_reachable = false;
+                let mut first_unreachable: Option<&Pattern> = None;
+                for alt in pattern_alts(pat) {
+                    let unreachable = match alt {
                         Pattern::Union { variant, .. } => {
-                            if seen_variants.contains(variant) {
-                                return Err(ErrorCodeDefinition::unreachable_pattern(variant)
-                                    .at(arm.span)
-                                    .build());
-                            }
+                            seen_variants.contains(variant)
+                                || seen_structural.iter().any(|prev| patterns_same(prev, alt))
                         }
                         Pattern::Literal(lit) => {
-                            let key = Self::literal_pattern_type(lit).to_string();
-                            if !seen_literals.insert(format!("{key}:{lit:?}")) {
-                                return Err(ErrorCodeDefinition::unreachable_pattern(
-                                    &local_pattern_label(alt),
-                                )
-                                .at(arm.span)
-                                .build());
-                            }
+                            seen_literals.contains(&Self::literal_seen_key(lit))
                         }
                         // issue #405：同端点的重复范围臂不可达（E1031）。
                         // 端点已由 check_pattern 限定 Int——此处折叠 i128 判重；
@@ -153,15 +145,25 @@ impl<'a> ExpressionInferrer<'a> {
                         Pattern::Range {
                             lo: Literal::Int(lo),
                             hi: Literal::Int(hi),
-                        } if !seen_ranges.insert((*lo, *hi)) => {
-                            return Err(ErrorCodeDefinition::unreachable_pattern(
-                                &local_pattern_label(alt),
-                            )
-                            .at(arm.span)
-                            .build());
+                        } => seen_ranges.contains(&(*lo, *hi)),
+                        Pattern::Tuple(_) | Pattern::Struct { .. } => {
+                            seen_structural.iter().any(|prev| patterns_same(prev, alt))
                         }
-                        _ => {}
+                        _ => false,
+                    };
+                    if unreachable {
+                        first_unreachable.get_or_insert(alt);
+                    } else {
+                        any_reachable = true;
                     }
+                }
+                if !any_reachable {
+                    let unreachable = first_unreachable.unwrap_or(pat);
+                    return Err(
+                        ErrorCodeDefinition::unreachable_pattern(&local_pattern_label(unreachable))
+                            .at(arm.span)
+                            .build(),
+                    );
                 }
             }
 
@@ -202,25 +204,39 @@ impl<'a> ExpressionInferrer<'a> {
             self.scope.exit_block();
             let arm_ty = arm_ty?;
 
-            // 穷尽性记账：带守卫的臂不计入（守卫可能不命中，Rust 同规）；
-            // Union 臂标记变体覆盖，不可驳斥臂视为兜底
+            // 穷尽性记账：带守卫的臂不计入（守卫可能不命中，Rust 同规）。
+            // 变体只在载荷子模式不可驳斥时才算完整覆盖；兜底只由真正
+            // 不可驳斥的模式置位。结构相同的模式登记进 seen_structural，
+            // 供后续臂的重复可达性判定。
             if guard.is_none() {
-                let alts: Vec<&Pattern> = match pat {
-                    Pattern::Or(ps) => ps.iter().collect(),
-                    p => vec![p],
-                };
-                for alt in alts {
+                for alt in pattern_alts(pat) {
                     match alt {
-                        Pattern::Union { variant, .. } => {
-                            seen_variants.insert(variant.clone());
+                        Pattern::Union {
+                            variant, pattern, ..
+                        } => {
+                            if pattern.as_deref().is_none_or(pattern_is_irrefutable) {
+                                seen_variants.insert(variant.clone());
+                            }
                         }
-                        Pattern::Wildcard
-                        | Pattern::Identifier(_)
-                        | Pattern::Tuple(_)
-                        | Pattern::Struct { .. } => {
-                            fallback_seen = true;
+                        Pattern::Literal(lit) => {
+                            seen_literals.insert(Self::literal_seen_key(lit));
+                        }
+                        Pattern::Range {
+                            lo: Literal::Int(lo),
+                            hi: Literal::Int(hi),
+                        } => {
+                            seen_ranges.insert((*lo, *hi));
                         }
                         _ => {}
+                    }
+                    if pattern_is_irrefutable(alt) {
+                        fallback_seen = true;
+                    }
+                    if matches!(
+                        alt,
+                        Pattern::Union { .. } | Pattern::Tuple(_) | Pattern::Struct { .. }
+                    ) {
+                        seen_structural.push(alt);
                     }
                 }
             }
@@ -301,7 +317,6 @@ impl<'a> ExpressionInferrer<'a> {
         binds: &mut Vec<(String, MonoType)>,
         span: crate::util::span::Span,
     ) -> Result<()> {
-        use crate::ast::Pattern;
         let alts: Vec<&Pattern> = match pattern {
             Pattern::Or(ps) => ps.iter().collect(),
             p => vec![p],
@@ -335,7 +350,6 @@ impl<'a> ExpressionInferrer<'a> {
         binds: &mut Vec<(String, MonoType)>,
         span: crate::util::span::Span,
     ) -> Result<()> {
-        use crate::ast::Pattern;
         let resolved = self.solver.resolve_type(ty);
         match pattern {
             Pattern::Wildcard => Ok(()),
@@ -620,6 +634,11 @@ impl<'a> ExpressionInferrer<'a> {
         }
         Ok(())
     }
+    /// 字面量模式的去重键（类型 + 字面量值）。可达性与穷尽性记账共用。
+    fn literal_seen_key(lit: &Literal) -> String {
+        let key = Self::literal_pattern_type(lit).to_string();
+        format!("{key}:{lit:?}")
+    }
     /// 字面量模式的类型（模式位置的字面量按字面类型对齐 scrutinee）
     fn literal_pattern_type(lit: &crate::frontend::core::lexer::tokens::Literal) -> MonoType {
         match lit {
@@ -630,5 +649,96 @@ impl<'a> ExpressionInferrer<'a> {
             crate::frontend::core::lexer::tokens::Literal::Char(_) => MonoType::Char,
             crate::frontend::core::lexer::tokens::Literal::Void => MonoType::Void,
         }
+    }
+}
+
+/// 无守卫臂的备选展开：`p1 | p2` 展开为两个备选，其余模式是一个备选。
+fn pattern_alts(pattern: &Pattern) -> Vec<&Pattern> {
+    match pattern {
+        Pattern::Or(patterns) => patterns.iter().collect(),
+        p => vec![p],
+    }
+}
+
+/// 模式是否为不可驳斥（匹配被匹配类型的任意值）。
+///
+/// 按结构递归判定：`_` 与标识符绑定是；元组/结构体当且仅当全部子模式是；
+/// 或模式只要有一个备选是；字面量、范围、变体模式不是。变体模式对**变体集**
+/// 的覆盖单独判定（见 `check_match_expr` 的记账），不把整个和类型当成兜底。
+fn pattern_is_irrefutable(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Wildcard | Pattern::Identifier(_) => true,
+        Pattern::Tuple(patterns) => patterns.iter().all(pattern_is_irrefutable),
+        Pattern::Struct { fields, .. } => fields
+            .iter()
+            .all(|(_, _, field_pattern)| pattern_is_irrefutable(field_pattern)),
+        Pattern::Or(patterns) => patterns.iter().any(pattern_is_irrefutable),
+        Pattern::Literal(_)
+        | Pattern::Range { .. }
+        | Pattern::Union { .. }
+        | Pattern::Guard { .. } => false,
+    }
+}
+
+/// 结构相等：重复臂的 E1031 判定。
+///
+/// 只比较匹配形状：结构体字段按名字对齐（忽略书写顺序与 `mut` 标志），
+/// 变体模式只比较变体名与载荷（忽略限定名），或模式按备选顺序比较。
+/// `Guard` 不参与（带守卫的臂不计入覆盖）。
+fn patterns_same(
+    a: &Pattern,
+    b: &Pattern,
+) -> bool {
+    match (a, b) {
+        (Pattern::Wildcard, Pattern::Wildcard) => true,
+        (Pattern::Identifier(x), Pattern::Identifier(y)) => x == y,
+        (Pattern::Literal(x), Pattern::Literal(y)) => x == y,
+        (Pattern::Tuple(xs), Pattern::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| patterns_same(x, y))
+        }
+        (
+            Pattern::Struct {
+                name: n1,
+                fields: f1,
+            },
+            Pattern::Struct {
+                name: n2,
+                fields: f2,
+            },
+        ) => {
+            n1 == n2
+                && f1.len() == f2.len()
+                && f1.iter().all(|(name, _, x)| {
+                    f2.iter()
+                        .find(|(other, _, _)| other == name)
+                        .is_some_and(|(_, _, y)| patterns_same(x, y))
+                })
+        }
+        (
+            Pattern::Union {
+                variant: v1,
+                pattern: p1,
+                ..
+            },
+            Pattern::Union {
+                variant: v2,
+                pattern: p2,
+                ..
+            },
+        ) => {
+            v1 == v2
+                && match (p1.as_deref(), p2.as_deref()) {
+                    (None, None) => true,
+                    (Some(x), Some(y)) => patterns_same(x, y),
+                    _ => false,
+                }
+        }
+        (Pattern::Or(xs), Pattern::Or(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| patterns_same(x, y))
+        }
+        (Pattern::Range { lo: l1, hi: h1 }, Pattern::Range { lo: l2, hi: h2 }) => {
+            l1 == l2 && h1 == h2
+        }
+        _ => false,
     }
 }

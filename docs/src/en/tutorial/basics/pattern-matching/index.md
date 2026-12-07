@@ -246,12 +246,15 @@ The true power of patterns comes from **nesting**—you can nest one pattern ins
 Expr: Type = { literal: (Int) -> Expr, add: (Expr, Expr) -> Expr, mul: (Expr, Expr) -> Expr }
 
 // Nested pattern: match literal again inside add
-// ⚠️ Each variant may have only one arm—writing add(literal(0), right) and
-// add(left, literal(0)) as two arms reports E1031 Unreachable pattern
+// An arm with a literal covers only that shape; the remaining shapes of the
+// same variant are covered by later general arms. `add(literal(0), right)`
+// matches only `0 + x`; `add(_, _)` covers the rest.
 simplify: (e: Expr) -> Int = match e {
     add(literal(0), right) -> 1,   // Matches 0 + x
     mul(literal(1), right) -> 2,   // Matches 1 * x
-    literal(n) -> n,              // Fallback: use the literal itself as the result
+    add(_, _) -> 3,                // Other additions
+    mul(_, _) -> 4,                // Other multiplications
+    literal(n) -> n,               // Use the literal itself as the result
 }
 
 main: () -> Void = {
@@ -260,16 +263,17 @@ main: () -> Void = {
     one: Expr = Expr.literal(1)
     a: Expr = Expr.add(zero, five)
     b: Expr = Expr.mul(one, five)
-    print(simplify(a))     // 1
-    print(simplify(b))     // 2
-    print(simplify(five))  // 5
+    print(simplify(a))                    // 1
+    print(simplify(b))                    // 2
+    print(simplify(Expr.add(five, five))) // 3
+    print(simplify(five))                 // 5
 }
 ```
 
 In `add(literal(0), right)`, the outer layer is the `add` variant pattern, while the inner layer is
-the `literal(0)` literal pattern—two levels of nesting in a single match. The **cost is that each
-variant may have only one arm**: to distinguish the two shapes `0 + x` and `x + 0`, move the check
-into the arm body.
+the `literal(0)` literal pattern—two levels of nesting in a single match. An arm with a literal
+covers only that shape; the remaining shapes of the same variant are covered by later general arms.
+Arm order still matters: `0 + 0` hits the first `add` arm.
 
 ## Summary
 
