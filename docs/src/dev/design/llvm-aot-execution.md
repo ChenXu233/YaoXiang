@@ -1317,6 +1317,12 @@ python scripts/dev/testsuite.py plan
   IR（`Load`/`CreateStruct`/`Ret`）已收拢到 `middle/lower/constructor.rs` 的唯一
   合成点：字节码翻译器消费该 `FunctionIR`；AOT 的构造调用消费与 `Struct` 值类型随
   结构体切片接入。合成本身不再由某个后端的翻译器各写一份。
+- **构造器进 IR（A 方案，独立重构批次，暂缓）**：当前 B 方案只把合成逻辑收拢到
+  `middle/lower/constructor.rs`，构造器仍不是 `ModuleIR` 的正式函数。若后续出现第三个
+  消费者、构造器需要参与 IR 级优化/快照，或其他后端也要消费 `Struct`，单独立项把构造器
+  提升为 IR 一等函数体；表示先裁决（`TypeDecl` 携带构造体，或把类型元数据移出
+  `FunctionBody`、构造器成为独立 `Code` 函数并重写调用目标）。该重构不塞进 Struct
+  类型切片，也不在 B 的提交里预埋半套 IR 表示。
 - **闭包**：`{ fnptr, envptr }`
   与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。环境释放由 S3.1 落地；`spawn`
   捕获的环境布局仍未落定（属 S9，当前 `Spawn` 指令本身被拒绝）。
