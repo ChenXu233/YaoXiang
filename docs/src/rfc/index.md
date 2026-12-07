@@ -39,6 +39,8 @@ title: "RFC 索引"
 | RFC-035 | [RFC-035: MCP Server 支持（AI Agent 集成）](draft/035-mcp-server.md) | 晨煦 | 2026-07-11 | 草案 |
 | RFC-029a | [RFC-029a: 模块缓存与增量重编译](draft/029a-module-cache-incremental.md) | 晨煦 | 2026-09-07 | 草案 |
 | RFC-027b | [RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面](draft/027b-certificate-exchange-kernel-check.md) | 晨煦 | 2026-11-30 | 草案 |
+| ↳ RFC-011c | [RFC-011c: 完整 Π/Σ 核心（依赖类型、归纳族与证明项）](draft/011c-dependently-typed-core.md) | 晨煦 | 2026-12-06 | 草案 |
+| ↳ RFC-027b | [RFC-027b: L2 关系规格（程序等价、细化与翻译验证）](draft/027b-relation-specs.md) | 晨煦 | 2026-12-07 | 草案 |
 
 ---
 

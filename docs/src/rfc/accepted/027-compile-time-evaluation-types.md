@@ -3,20 +3,8 @@ title: 'RFC-027：编译期谓词与统一静态验证'
 status: '已接受'
 author: '晨煦'
 created: '2026-06-07'
-updated: '2026-11-14'
+updated: '2026-12-07'
 impl_status: 'in-progress'
-impl_detail:
-  'Phase 1-2 完成，Phase 3 部分完成，Phase 4 部分完成。assert/Assert 统一方案 6 Phase
-  全部实现（#157-#162 已关闭）：Never 类型、IsTrue 桥接、流敏感 Γ + kill
-  set、类型级递归、宇宙分层弱检查。§11 的 dispatch 分派**语义**已由调用点义务实现
-  （`checker.rs` 三处直接调 `check_predicate`：绑定位 / 调用点实参 / 返回位），但**独立的
-  `layers/dispatch.rs` 模块已删除**——它零生产调用点，且对 `Unproven` 的处置（降级为 W1080
-  警告）与生产实做（一律报错）相冲突（#377-2）。证明内核、逻辑签名、证书与 SMT 角色按
-  RFC-039 的统一项世界重写（§4、§8、§13）：SMT/tactics/proof search 是**不可信
-  certificate producer**，`unsat` 只是搜索结果，必须构造出证书经 `Kernel::check` 验证才得
-  Proved。`predicate.rs` 当前的 `SMTResult::Unsat => Ok(())` 是裸信 SMT 的缺口，见 §8.6。
-  §14 就地补完依赖记录 Σ：proof-space 字段判据、构造器 data-only + 自动合成证据、proof family 参数 `P: T -> Proposition`、
-  `TypeDefPayload` 跨模块证据槽、`ConstExpr::FieldPath` 类型级 `b.w`、5A 不可变与四码分工。'
 impl_percent: 82
 issue_number: 90
 issue_url: 'https://github.com/ChenXu233/YaoXiang/issues/90'
@@ -43,8 +31,9 @@ issue: '#90'
 **核心论点**：类型检查在编译期唯一的工作就是构造和验证证明项。类型等式、令牌冲突、依赖类型归约、
 编译期谓词求值、霍尔逻辑蕴含——全部是编译期证明管道中的不同类型检查，共享同一条管道、同一个证明
 内核 `Kernel::check`。证明项与命题都住在同一套**统一项世界**（RFC-039）；命题由**逻辑签名**
-`LogicSignature` 赋予意义，证明项以**证书** `Certificate` 表示，证书相对签名而言，只由内核按签名
-的规则验证。SMT 求解器、tactic、proof search 都是**不可信的 certificate producer**：它们只负责找
+`LogicSignature` 赋予意义；证明项以 core proof term 表示，外部 lemma / 公理库以**证书**
+`Certificate` 编码；两种形态相对签名而言，只由内核按签名的规则验证。SMT 求解器、tactic、proof
+search 都是**不可信的 certificate producer**：它们只负责找
 证书，`unsat` 不是 `Proved`。当内核返回 Unproven 时，程序员写一个 YaoXiang 证明函数作为显式证据
 ——它就是一个证明项，内核以与验证任何函数返回类型完全相同的方式验证它。一切都是 YaoXiang 代码，
 一切由证明内核验证。
@@ -82,7 +71,7 @@ max: (T: Ord) -> ((arr: Array(T, n)) -> T) = {
 类型检查可以抽象为一个函数：
 
 ```
-Kernel::check(signature, certificate, proposition) → Proved | Disproved(Model) | Unproven
+Kernel::check(Γ, proof, proposition, signature) → Proved | Disproved(Model) | Unproven
 ```
 
 所有编译期检查——简单类型匹配、借用冲突检测、编译期谓词验证——都是这个函数的子任务。它们共享同一条证明管道，区别仅在于证明项复杂度和构造策略。
@@ -96,7 +85,8 @@ Kernel::check(signature, certificate, proposition) → Proved | Disproved(Model)
 ### 1. `{}` 是证明空间：类型即断言，验证即类型检查
 
 YaoXiang 的 `{}`
-是编译期证明空间。里面的一切都是断言，证明内核按当前 `LogicSignature` 保证每一项有可验证的证书——要么由 producer 自动找到，要么由程序员补显式证据（§4.3）。
+是编译期证明空间。里面的一切都是断言，证明内核按当前 `LogicSignature`
+保证每一项有可验证的证书——要么由 producer 自动找到，要么由程序员补显式证据（§4.3）。
 
 ```
 Point: Type = { x: Float, y: Float }
@@ -138,7 +128,9 @@ sum: (arr: Array(Int)) -> Int = {
 }
 ```
 
-编译器对循环体生成一次验证条件——归纳假设（类型标注）→ 赋值操作 → 新值是否满足类型标注。producer 为归纳步产出候选证书、`Kernel::check` 验证成立后，所有迭代自动覆盖。不需要 `: decreases`，不需要 `: Invariant`，不需要归纳证明——归纳被分解为每个赋值的局部 VC。
+编译器对循环体生成一次验证条件——归纳假设（类型标注）→ 赋值操作 → 新值是否满足类型标注。producer 为归纳步产出候选证书、`Kernel::check`
+验证成立后，所有迭代自动覆盖。不需要 `: decreases`，不需要
+`: Invariant`，不需要归纳证明——归纳被分解为每个赋值的局部 VC。
 
 ### 2. 前置/后置条件：参数类型和返回类型上的编译期谓词
 
@@ -184,19 +176,6 @@ max: (T: Ord) -> ((arr: NonEmpty(arr))) -> (result: IsMax(T, arr, result)) = {
 - **返回值形参可选**：无后置条件时不写，签名和普通函数完全一致（`-> Int`）。
 - **统一性**：参数和返回值形参是同一个概念——`形参名: 谓词调用(实参)`，区别仅在于值由调用方提供还是由
   `return` 提供。
-
-> **落地注记（2026-10-02）**：返回位形式参数的识别**严格按声明的名字**——`-> (r: P(...))` 里的
-> `r` 是唯一的返回值形参。约束里其余**不在作用域**的自由变量不再被代入返回值，而是报未定义
-> 标识符（实测：`g: () -> (r: Eq2(m, r)) = { return 7 }`（`m` 未定义）→
-> `error [E1001] Unknown variable: 'm'`）。谓词调用的实参按**实参**真正代入约束：
-> `P(r + 100)` 代入后是「返回值 + 100」，而不是「返回值」。
->
-> **已知缺口（2026-10-02）**：**返回位的多参数谓词 + 符号实参暂不支持**。触发形态：
-> `f: (b: Int) -> (r: SumUpTo(b, r)) = { return b * 2 }`（`SumUpTo: (n: Int, s: Int) -> Type = { s == n * 2 }`）
-> → `error [E2031] … the refinement type constraint of 'r': SumUpTo(b, (b * 2)) cannot be statically proven`。
-> 替代写法：把实参改成编译期可折叠的字面量（如 `SumUpTo(3, r)`），或为该谓词提供返回 `Type`
-> 的证明函数；解除条件：证明内核支持「多参数谓词 + 符号实参」的实参代入。详见
-> [RFC-027a](../accepted/027a-termination-explicit-measure.md) §实现落地记录（2026-10-02，本轮硬化）。
 
 ### 3. 路径条件传播：运行时值的编译期验证
 
@@ -286,7 +265,8 @@ if y > 0 {
   `b > 0`）
 - **赋值**：`let z = y` 时，`y` 上已有的精化条件传递到 `z`
 
-所有假设进入 `Certificate` 的 `context` 字段（`Γ`），随候选证书一并交给 `Kernel::check`；producer 需要 SMT 时，才把同一份 `Γ` 翻译为 SMT-LIB 背景断言。
+所有假设在 elaboration 时物化为 Γ 的 Proof 变量，随入口 Γ 交给
+`Kernel::check`；producer 需要 SMT 时，才把同一份 Γ 翻译为 SMT-LIB 背景断言。证书不携带假设。
 
 #### 3.4 无静态证据则编译错误
 
@@ -307,20 +287,22 @@ divide_user_input: (x: Int, y: Int) -> Int = divide(x, y)
 > 无法证明参数 `b` 在 `divide` 调用中满足 `Positive`。 `y`
 > 来自函数输入，无已证明的界。考虑用 if 分支守卫调用：`if y > 0 { divide(x, y) }`。
 
-YaoXiang 不接受运行时值直接进入精化类型参数而不提供静态证据。这不是限制——这是硬安全哲学的核心：凡 `Kernel::check` 在当前签名下验证不出证书的代码，不得通过编译。
+YaoXiang 要求运行时值进入精化类型参数时提供静态证据。这是硬安全哲学的核心：凡
+`Kernel::check` 在当前签名下验证不出证书的代码，不得通过编译。
 
 #### 3.5 与统一管道的关系
 
 路径条件传播不是额外的机制。它是编译期证明管道在控制流分析上的直接延伸：
 
-| 阶段         | 职责                                                                                                     |
-| ------------ | -------------------------------------------------------------------------------------------------------- |
-| 路径条件收集 | 编译器控制流分析阶段，为每个基本块标注假设集                                                             |
-| 验证条件生成 | 遇到需验证的类型约束时，合并路径条件 + 实参类型信息                                                      |
-| 证明管道判定 | certificate producer 产出候选证书 → `Kernel::check(signature, certificate, proposition)` → 三值 |
-| 结果         | `Proved` → 通过；`Disproved` → 编译错误 + 反例；`Unproven` → 编译错误 + 未解命题 + 补证据提示       |
+| 阶段         | 职责                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| 路径条件收集 | 编译器控制流分析阶段，为每个基本块标注假设集                                                               |
+| 验证条件生成 | 遇到需验证的类型约束时，合并路径条件 + 实参类型信息                                                        |
+| 证明管道判定 | certificate producer 产出候选 proof/certificate → `Kernel::check(Γ, proof, proposition, signature)` → 三值 |
+| 结果         | `Proved` → 通过；`Disproved` → 编译错误 + 反例；`Unproven` → 编译错误 + 未解命题 + 补证据提示              |
 
-没有新部件。没有特殊规则。路径条件就是 `LogicSignature` 的局部假设集 `Γ`，它与类型等式、借用约束共享同一条管道、同一套预算系统。
+没有新部件。没有特殊规则。路径条件就是 `LogicSignature` 的局部假设集
+`Γ`，它与类型等式、借用约束共享同一条管道、同一套预算系统。
 
 ### 4. 证明内核：`Kernel::check`
 
@@ -328,38 +310,48 @@ YaoXiang 不接受运行时值直接进入精化类型参数而不提供静态�
 
 ```text
 Kernel::check(
-    signature   : LogicSignature,
-    certificate : Certificate,
+    Γ           : Context,
+    proof       : ProofTerm | Certificate,
     proposition : Proposition,
-) -> CheckVerdict<Certificate>
+    signature   : LogicSignature,
+) -> CheckVerdict<Checked>
 ```
 
-`check` 是**纯函数**：给定同一签名、同一证书、同一命题，它永远返回同一结果；不读求解器状态、
-不读时钟、不读文件路径。它只做一件事——按 `signature` 的 `rules` 逐步重放 `certificate`
-的推导步，检查每一步的规则实例、前提、上下文与替换是否合法，并核对最终结论是否就是
-`proposition`。内核不搜索、不猜测、不补全证书；证书缺一步、用错规则、或结论对不上，都不得出
-`Proved`。
+`check` 是**纯函数**：给定同一 Γ、同一 proof、同一命题、同一签名，它永远返回同一结果；不读
+求解器状态、不读时钟、不读文件路径。它只做一件事——按 `signature` 的 `rules` 逐步重放
+`proof` 的推导步，检查每一步的规则实例、前提、Γ 成员关系与替换是否合法，并核对最终结论是否
+就是 `proposition`。内核不搜索、不猜测、不补全证明；证明缺一步、用错规则、或结论对不上，都
+不得出 `Proved`。
+
+- **Γ 是真实类型上下文**：变量绑定 + Proof 类型假设。路径条件由 elaboration 物化为 Γ 的
+  Proof 变量；假设只从这里来。
+- **proof 有两种形态**：内部证明用 core proof term（011c）；`Certificate` 是外部 lemma /
+  公理库的步骤编码。两种形态走同一入口、同一内核，不另造第二检查器。
+- **`Certificate` 不携带 `context` 字段**：证书不提供假设；`Assumption` 只引用 Γ 中的变量。
+- **签名提供规则与库**：sorts/rules/axioms/libraries/hash 都在 `signature`；`check` 只认签名里
+  登记过的规则与公理。
 
 这与 RFC-039 的**统一项世界**是同一幅图：类型位置与值位置共享同一套编译期项；命题
-`Proposition`、证明项 `Certificate`、以及签名里的 sorts/rules/axioms 全是这一套项，不另立
-第二套证明语言。判等（§12.1）是纯判定，`q=0` 槽的证据（RFC-011 §4.1）是调用侧义务，
-Σ witness（§13）是构造点义务——三者都汇入同一个 `check`，不各开一条信任通道。
+`Proposition`、证明项 `ProofTerm` / `Certificate`、以及签名里的 sorts/rules/axioms 全是这一套
+项，不另立第二套证明语言。判等（§12.1）是纯判定，`q=0` 的擦除读数按 011c §5.6 处理
+（`n: N` 钉住保留，普通绑定的调用侧证据义务退休），Σ witness（§13）是构造点义务——三者都汇入
+同一个 `check`，不各开一条信任通道。
 
-`CheckVerdict<Certificate>` 的三值与 §4.1 一致：`Proved(checked)` 携带经内核验证的证书，
-`Disproved(model)` 携带反例，`Unproven` 携带未解命题与原因。只有 `Proved(checked)` 能使义务
-通过；`checked` 是可被编译期缓存与增量复用的那一份证书。
+`CheckVerdict<Checked>` 的三值与 §4.1 一致：`Proved(checked)` 携带经内核验证的证明/证书，
+`Disproved(model)` 携带经内核确认的反例，`Unproven` 携带未解命题与原因。只有
+`Proved(checked)` 能使义务通过；`checked` 是可被编译期缓存与增量复用的那一份证明/证书。
 
 ```
 编译期义务（命题 + 当前 LogicSignature）
         │
         ├── producer 编排（都不可信，见 §8）
         │   ├── 内核直判规则：结构等价、βδι-归约、令牌活性事实
-        │   ├── Γ 等式桥 / 调用侧 q=0 证据（RFC-011 §4.1）
+        │   ├── Γ 等式事实 / q 擦除读数（011c §5.6）
         │   ├── 显式证据：证明函数、axiom library / proof library 条目
         │   └── SMT / tactics / proof search：产出候选 Certificate
         │
         ▼
-Kernel::check(signature, certificate, proposition)
+Kernel::check(Γ, proof, proposition, signature)
         │  按 signature.rules 重放每一步；不用「unsat」顶替检查
         ▼
  ┌──────────────────────────────────────────────┐
@@ -383,11 +375,19 @@ Unproven → 提示补显式证据（证明函数 / 换签名 / 补公理）
 CheckVerdict<C> = Proved(checked: C) | Disproved(model: Model) | Unproven(reason, subject)
 ```
 
-- **`Proved(checked)`** → 停机，证书已按 `signature` 逐步验证，结论等于 `proposition`。义务通过；`checked` 是编译期可缓存的那一份证书（§13）。
+- **`Proved(checked)`** → 停机，proof 已按 `signature` 逐步验证，结论等于
+  `proposition`。义务通过；`checked` 是编译期可缓存的那一份 proof/certificate（§13）。
 - **`Disproved(model)`** → 停机，存在反例 `model`。编译错误 + 反例 + 源码位置。
-- **`Unproven(reason, subject)`** → 在当前签名、证据与资源上限内，producer 没交出可验证的证书。编译错误 + 未解命题 + 原因 + **补证据提示**（§12.3 的诊断形状）。
+- **`Unproven(reason, subject)`**
+  → 在当前签名、证据与资源上限内，producer 没交出可验证的 proof/certificate。编译错误 + 未解命题 + 原因 +
+  **补证据提示**（§12.3 的诊断形状）。
 
-**Unproven ≠ False。** 内核说「算不出来」不等价于命题为假——它只说明当前 `signature` 下、当前证据集里没有一份能通过检查的证书。这是诚实，不是缺陷。
+**公共结果与实现结果**：公共类型为 `CheckVerdict<Checked>`，`Checked` 是内核验证过的 `ProofTerm` 或
+`Certificate`；实现侧 `ProofResult = Result<C, ProofFailure>` 是同一结果的载荷适配。`ProofFailure`
+统一承载失败侧（Disproved / Unproven 等），诊断层只认一种失败代数。
+
+**Unproven ≠ False。** 内核说「算不出来」不等价于命题为假——它只说明当前 `signature`
+下、当前证据集里没有一份能通过检查的证书。这是诚实，不是缺陷。
 
 **逻辑签名 `LogicSignature`** 决定「什么算一步有效推导」。它是一个可替换的数据：
 
@@ -406,17 +406,40 @@ LibraryRef {
     hash         : ContentHash                     // 对 manifest 规范字节的内容哈希
 }
 SortDecl {
-    space        : SortSpace                       // Proof | Data，见下
+    space        : SpaceExpr                       // space 模板，见下
     arity        : [SortName]                      // 该 sort 构造子接受的实参 sort
 }
-SortSpace = Proof | Data
+SortSpace = Data | Proof | TypeLevel
+SpaceExpr =
+    Const(SortSpace)
+  | Join(SpaceExpr, SpaceExpr)
+  | Param(Index)
 ```
 
-`sorts` 里每个 `SortDecl` 带一个 `space`，它是**「一个类型族应用是命题还是数据」的唯一判据**。`space = Proof` 表示该 sort 的 inhabitant 是证明项（命题 / 精化类型 / proof family 的结果），`space = Data` 表示 inhabitant 是运行期数据（`Int`、`Array`、`Vec`、普通记录）。`Pos`（`{ v > 0 }` 一类精化谓词）、`Assert`、`Terminates`，以及返回 `space=Proof` 类型的 `proof/type family`，其 `space=Proof`；`Array: (T: Type, N: Int) -> Type` 这类**数据类型族**的 `space=Data`。`space` 由库 manifest / 谓词声明登记，不由字段名、实参形态或「看起来像谓词」的语法猜；§14.1 的 evidence 分类只读这一个字段。数据类型族即使依赖严格前序字段，结果仍是数据字段。
+`sorts` 里每个 `SortDecl` 带一个 `space`
+模板，它是**「一个类型族应用是命题、数据还是类型级项」的唯一判据**。`space = Proof`
+表示该 sort 的 inhabitant 是证明项（命题 / 精化类型 / proof family 的结果），`Data`
+表示 inhabitant 是运行期数据（`Int`、`Array`、`Vec`、普通记录），`TypeLevel`
+表示编译期类型级项、运行期擦除。`Pos`（`{ v > 0 }` 一类精化谓词）、`Assert`、`Terminates`，以及返回
+`space=Proof` 类型的 `proof/type family`，其 `space=Proof`；`Array: (T: Type, N: Int) -> Type`
+这类**数据类型族**的 `space=Data`。记录/Π 的 space 按字段/返回类型 `Join`
+计算，类型族应用按模板实例化；`Proof ⊔ TypeLevel = TypeLevel`、`TypeLevel ⊔ TypeLevel = TypeLevel`，`Data`
+与任意模板 join 得 `Data`。`space` 由库 manifest
+/ 谓词声明登记模板，不由字段名、实参形态或「看起来像谓词」的语法猜；§14.1 的 evidence 分类只读这一个字段。`And(P,Q)`
+在 P/Q 为 Proof 时取 Proof，`ExistsI` 与 `Acc` 按 011c §5.7 的单例消去判据处理；`space` 未解出 ⇒
+elaboration 报错，内核只接受解析后的三值。
 
-`libraries` 是**列表**：一个签名可同时采用多个 axiom library 与多个 proof library（例：内置 `linarith` 公理库 + 用户 `zfc-core` 公理库 + `std-proofs` 证明库 + 项目私有证明库）。每个库自带 `kind`、`id`、`manifest` 与 `hash`；`axioms` 里的每一条按 `LibraryId` 归属到某个 `kind=Axiom` 的库，证明库条目按 `LibraryId` 归属到 `kind=Proof` 的库。`signature.hash` 覆盖 `sorts/rules/axioms` **与 `libraries` 的全部条目**（不止一个）；增删任一库、改任一 manifest 的一个字节，都换一个签名，缓存键、证书与增量复用全部按 `hash` 失效。
+`libraries` 是**列表**：一个签名可同时采用多个 axiom library 与多个 proof library（例：内置
+`linarith` 公理库 + 用户 `zfc-core` 公理库 + `std-proofs` 证明库 + 项目私有证明库）。每个库自带
+`kind`、`id`、`manifest` 与 `hash`；`axioms` 里的每一条按 `LibraryId` 归属到某个 `kind=Axiom`
+的库，证明库条目按 `LibraryId` 归属到 `kind=Proof` 的库。`signature.hash` 覆盖 `sorts/rules/axioms`
+**与 `libraries`
+的全部条目**（不止一个）；增删任一库、改任一 manifest 的一个字节，都换一个签名，缓存键、证书与增量复用全部按
+`hash` 失效。proof term 模式与 `Certificate`
+模式共用同一签名哈希域；签名变更同时使两种模式的缓存与证书失效。
 
-- `sorts`、`rules`、`axioms` 是签名本体；`axioms` 里的每一条都必须归属到 `libraries` 中某个 `kind=Axiom` 库的 `manifest` 登记条目，证书引用任一库登记外的公理 ⇒ `check` 拒绝。
+- `sorts`、`rules`、`axioms` 是签名本体；`axioms` 里的每一条都必须归属到 `libraries` 中某个
+  `kind=Axiom` 库的 `manifest` 登记条目，证书引用任一库登记外的公理 ⇒ `check` 拒绝。
 - `libraries` 里每个 `LibraryRef` 各自有 manifest 与内容哈希：manifest 列出条目 id、命题/规则
   形态与来源，`hash` 对 manifest 的规范字节计算；`kind` 区分 axiom library 与 proof library。
   签名 `hash` 覆盖 `sorts/rules/axioms` 与 `libraries` **全部** `LibraryRef`（不是两个）。
@@ -426,33 +449,37 @@ SortSpace = Proof | Data
 
 签名可替换，且替换是数据替换、不是换内核：
 
-| 签名 | sorts / rules 的取值 | 典型用途 |
-| --- | --- | --- |
-| 经典算术片段 | 线性算术 sorts + 无量词规则 | `x > 0`、`0 <= idx < arr.len` |
-| 经典一阶（含排中） | 经典 sequent 规则 + 排中公理 | 经典蕴含、反证 |
-| 构造主义 | 构造规则，无排中、无双否消去 | 提取见证、避免非构造证明 |
-| ZFC 片段 | 集合论 sorts + 选择/外延等登记公理 | 需要集合论词汇的命题 |
+| 签名               | sorts / rules 的取值               | 典型用途                      |
+| ------------------ | ---------------------------------- | ----------------------------- |
+| 经典算术片段       | 线性算术 sorts + 无量词规则        | `x > 0`、`0 <= idx < arr.len` |
+| 经典一阶（含排中） | 经典 sequent 规则 + 排中公理       | 经典蕴含、反证                |
+| 构造主义           | 构造规则，无排中、无双否消去       | 提取见证、避免非构造证明      |
+| ZFC 片段           | 集合论 sorts + 选择/外延等登记公理 | 需要集合论词汇的命题          |
 
 `Proved` 永远是**签名相对**的：同一命题在经典签名下 `Proved`、在构造主义签名下可能 `Unproven`。
 证书携带 `signature_hash`，`check` 先验哈希一致再重放；哈希不符直接 `Unproven`，不尝试
 「大致兼容」。
 
-**跨签名必须显式。** 设 `A`/`B` 为两个签名、`P` 为 `A` 中的命题、`certA` 为 `A` 下已验证的证书，要把结论用到 `B`，只有三条合法路径，每条都必须留下可检查的痕迹：
+**跨签名必须显式。** 设 `A`/`B` 为两个签名、`P` 为 `A` 中的命题、`certA` 为 `A`
+下已验证的证书，要把结论用到 `B`，只有三条合法路径，每条都必须留下可检查的痕迹：
 
 1. **翻译项**：给 `translate: A.Proposition → B.Proposition` 及其在 `B` 下经 `check` 验证的证书；
    得到 `Q = translate(P)`，再在 `B` 下证 `Q`。
-2. **桥接公理**：在 `B.libraries` 的某个 `kind=Axiom` 库里登记一条显式桥接公理（如「`A` 的该规则在 `B` 的该 sort 上有对应解释」），证书引用 `(LibraryId, AxiomId)`；`B.hash` 随该登记变化。
+2. **桥接公理**：在 `B.libraries` 的某个 `kind=Axiom` 库里登记一条显式桥接公理（如「`A` 的该规则在
+   `B` 的该 sort 上有对应解释」），证书引用 `(LibraryId, AxiomId)`；`B.hash` 随该登记变化。
 3. **重新证明**：在 `B` 下对 `P` 直接构造新证书。
 
-绝不允许「`A` 下 `Proved` ⇒ `B` 下 `Proved`」的隐式搬运，也不允许把 `certA` 换个签名哈希就复用。Σ 的跨模块导出（§13）与 `q=0` 证据的跨模块形态同样走这三条路径。
+绝不允许「`A` 下 `Proved` ⇒ `B` 下 `Proved`」的隐式搬运，也不允许把 `certA`
+换个签名哈希就复用。Σ 的跨模块导出（§13）与 `q` 擦除读数的跨模块形态同样走这三条路径。
 
 预算硬限制是停机问题的工程解（数值见 §8.4）。不给 knob——给了就是在问用户「你觉得你的程序
 会不会停机」，用户不知道，编译器也不知道。预算耗尽归入 `Unproven(reason=BudgetExceeded)`，
 不是 `Disproved`。
 
-#### 4.2 `Certificate`：签名相对的证明项
+#### 4.2 `ProofTerm` / `Certificate`：签名相对的证明项
 
-**证书**是「证明项」在编译期的表示，相对某个 `LogicSignature` 才有意义：
+**证书**是外部 lemma / 公理库的证明步骤编码，相对某个 `LogicSignature` 才有意义。内部证明直接用 core
+proof term（011c）；两种形态进同一内核：
 
 ```text
 Certificate {
@@ -463,22 +490,22 @@ Certificate {
 }
 ProofStep {
     rule       : RuleId                   // 必须命中 signature.rules
-    premises   : [StepId | AxiomId | GammaId | EvidenceId]
-    context    : Γ                       // 局部假设（路径条件、等式桥、q=0 证据）
+    premises   : [StepId | AxiomId | GammaVar | EvidenceId]
     conclusion : Proposition
     subst      : Substitution            // 项替换，统一项世界的项
 }
-EvidenceRef = ExplicitProof(AstNodeId)     // 证明函数 / 用户写的显式证据
+EvidenceRef = ExplicitProof(ProofTerm)     // 证明函数 / 用户写的显式证据；AstNodeId 只用于诊断
             | LibraryAxiom(LibraryId, AxiomId)
             | LibraryProof(LibraryId, ProofId)
             | ProducerHint(bytes)          // SMT/tactics/proof search 的提示，不直接信任
 ```
 
 `check` 对每个 `ProofStep` 做四件机械的事：① `rule` 在 `signature.rules` 中存在；
-② `premises` 指向早先步骤、登记公理、`Γ` 事实或显式证据，且各自可解析；
+② `premises` 指向早先步骤、登记公理、Γ 变量或显式证据，且各自可解析；`GammaVar`
+必须命中入口 Γ，证书不提供假设；
 ③把 `subst` 应用到规则模式后与 `conclusion` 同一（判等按 §12.1 的纯判定）；
-④最后一步的 `conclusion` 与 `certificate.proposition` 同一。任何一件不成立 ⇒ `Unproven`，
-并指出是哪一步；**不因为 producer 说「unsat」就跳过这四件**。
+④最后一步的 `conclusion` 与 `proof` 的结论同一。任何一件不成立 ⇒ `Unproven`，
+并指出是哪一步；producer 的 `unsat` 不跳过这四件。
 
 `ProducerHint` 只是提示：producer 可以把它附在候选证书里（例如 SMT-LIB 脚本、模型、tactic
 轨迹），内核既不执行它，也不把它当规则；提示只服务于「如何把候选补全成可检查的 `steps`」。
@@ -486,22 +513,29 @@ EvidenceRef = ExplicitProof(AstNodeId)     // 证明函数 / 用户写的显式�
 
 #### 4.3 Unproven 之后：补显式证据（证明函数是第一类）
 
-当内核返回 `Unproven` 时，诊断必须提示**补证据**，而不是把「算不出」渲染成「不成立」（诊断形状见 §12.3）。补证据的合法形态按「第一类」对待——它们就是统一项世界里的证明项，不是外挂：
+当内核返回 `Unproven`
+时，诊断必须提示**补证据**，并把「算不出」与「不成立」分开（诊断形状见 §12.3）。补证据的合法形态按「第一类」对待——它们就是统一项世界里的证明项：
 
-- **证明函数**：一个 YaoXiang 函数，其返回类型等于待证命题。它是 `ExplicitProof(AstNodeId)`，内核验证它与验证 `add(a, b): Int` 是同一个机制。
+- **证明函数**：一个 YaoXiang 函数，其返回类型等于待证命题。elaboration 把它转成 core proof
+  term；`EvidenceRef::ExplicitProof(ProofTerm)` 携带该 term，`AstNodeId`
+  只用于诊断。内核验证它与验证 `add(a, b): Int`
+  是同一个机制。迁移期允许 Bool 执行形态，需在签名登记信任假设与迁移清单；新代码要求返回命题的 proof
+  term。
 - **axiom library 条目**：在签名登记的公理，`EvidenceRef::LibraryAxiom`。
-- **proof library 条目**：命名证明（可复用、可单测、带 manifest hash），`EvidenceRef::LibraryProof`。
+- **proof library 条目**：命名证明（可复用、可单测、带 manifest
+  hash），`EvidenceRef::LibraryProof`。
 - **已有内核证书**：同一 `signature_hash` 下已 `Proved(checked)` 的证书，直接复用或作为前提。
 - **换签名 / 加公理 / 写翻译项**：按 §4.1 的跨签名三路径，显式登记后重新 `check`。
 
 ```text
 命题    = 类型（统一项世界里的 Proposition）
-证明    = 程序（该类型的一个值，即 Certificate 的 steps）
-验证    = Kernel::check(signature, certificate, proposition)
-信任    = 该签名被本次编译采用 + 证书逐步可重放；不来自求解器
+证明    = 程序（该类型的一个值，即 core proof term / Certificate 的 steps）
+验证    = Kernel::check(Γ, proof, proposition, signature)
+信任    = 该签名被本次编译采用 + 证明逐步可重放；不来自求解器
 ```
 
-SMT/tactics/proof search 产出的候选证书若补全不出 `steps`，回退到 `Unproven`——程序员补显式证据，或让 producer 换一条搜索路径。不需要 AI，不需要导出到 Coq，不需要新概念。
+SMT/tactics/proof search 产出的候选证书若补全不出 `steps`，回退到
+`Unproven`——程序员补显式证据，或让 producer 换一条搜索路径。不需要 AI，不需要导出到 Coq，不需要新概念。
 
 ```yaoxiang
 # 命题：编译器无法自动证明的精化属性
@@ -516,7 +550,8 @@ first_is_min: (T: Ord, arr: Sorted(T)) -> FirstIsMin(T, arr) = {
 }
 ```
 
-**编译期无法自动证明的属性 → 程序员补显式证据（一类证明项）→ 内核按签名验证。** 整个过程是平滑的梯度——producer 替你找简单的证书，把脑子留给难的。
+**编译期无法自动证明的属性 → 程序员补显式证据（一类证明项）→ 内核按签名验证。**
+整个过程是平滑的梯度——producer 替你找简单的证书，把脑子留给难的。
 
 #### 4.4 管道内的分层依赖
 
@@ -793,7 +828,8 @@ gcd: (a: Int, b: NonNegative(b)) -> Int = {
 > 此循环无法自动证明终止。循环变量依赖于不可分析的函数
 > `f`。请使用可被编译器分析的迭代模式，或为该循环绑定一个名字并在类型位提供测度（§6.9）。
 
-这不是编译器的失败。凡无法静态证明安全的代码，不得通过编译。即使给出显式测度，也必须为递减与良基性各交出一份经 `Kernel::check` 验证的证书——测度写得不对会被反例打回，人只能证不出来，不能证错。
+静态证明失败属预期的能力边界。凡无法静态证明安全的代码，不得通过编译。即使给出显式测度，也必须为递减与良基性各交出一份经
+`Kernel::check` 验证的证书——测度写得不对会被反例打回，人只能证不出来，不能证错。
 
 #### 6.9 显式测度：`Terminates`
 
@@ -829,26 +865,6 @@ loop: (n: Int) -> Int = {
 > `-> Int` 返回 `Void`，类型不成立。故本示例的体尾显式写出 `i`。这不改变测度的
 > 语义——测度 `n - i` 是**状态表达式**，与循环的值类型无关。
 
-> **落地注记（2026-10-02 登记；2026-10-04 更新）**：本节的循环示例**类型侧**成立
-> （`check` 0 error、回边义务 Proved）。**运行期取值缺陷（#409）已修复**：`while` 作值现在
-> 取循环体末次迭代的体块尾表达式的值，与类型侧 `block_value_ty` 同口径——
-> `loop(4) == 4`、`countdown(3) == 30` 实跑成立（`for` 同款修复）。
->
-> **已知残留（零迭代）**：循环体一次都没求值时，没有「末次迭代的体值」，循环值仍取
-> `Void`——绑定到非 `Void` 类型位并在运行期使用即报
-> `E6007 Runtime error: type mismatch in comparison Eq: Void vs Int(0)`（响亮的类型不匹配，
-> 不是静默错值）。这是**静态近似边界**：`block_value_ty` 判据给的是体尾表达式的类型，
-> 对「循环是否至少执行一次」没有判定能力（需要数据流/可证性分析），故类型侧不擅自降级
-> （降级会破坏本节 `Terminates` 循环绑定所依赖的值类型）。
-> 该残留的契约由语料 `tests/yaoxiang/02-type-system/termination/while_zero_iteration_void_err.yx`
-> （`// expect: runtime-error E6007`）钉住。**该残留已被确认为有意保留的设计边界**
-> （2026-10-04 裁定，暂不修复），故 issue
-> [#409](https://github.com/ChenXu233/YaoXiang/issues/409) 已随主形态修复关闭，不再单开跟踪项。
-> 最小复现与影响面的历史记录见
-> [RFC-027a](../accepted/027a-termination-explicit-measure.md) §示例 循环节「已知缺陷 D6」。
-> 另：终止策略 1（线性秩函数）本轮恢复生效，故本节「自动探索不出才写显式测度」的顺序不变——
-> 显式测度仍是探索失败后的兜底。
-
 **`Terminates` 是内置谓词**，与 `Int`、`Never`
 同属核心原语。它是唯一**由编译器代写函数体**的谓词——它的断言（「每个递归调用点/循环回边的测度严格递减」）长在计算结构里，用户写的谓词引用不到函数体或循环体，因此无法用「语法」节的谓词定义语法表达。内置面收敛为这一个名字。
 
@@ -864,9 +880,11 @@ loop: (n: Int) -> Int = {
 **测度不限制返回类型。**
 测度可以是任意类型的表达式（不强制自然数）；其上的「严格递减」由该类型上可用的适定序给出。测度是否良基（如返回
 `Int` 时是否
-`>= 0`）是一条**独立的义务**，与递减义务同样由 producer 产出候选证书、交 `Kernel::check` 验证；两者都推不出时，诊断**不直接拒绝**，而是建议检查方向（测度是否下界成立、递归参数是否真的朝该方向走）。
+`>= 0`）是一条**独立的义务**，与递减义务同样由 producer 产出候选证书、交 `Kernel::check`
+验证；两者都推不出时，诊断**不直接拒绝**，而是建议检查方向（测度是否下界成立、递归参数是否真的朝该方向走）。
 
-**与自动探索的关系**：显式测度不是另一条管线，而是 producer 探索失败后的输入。给出测度后仍由 producer 产出候选证书、交同一个 `Kernel::check` 验证递减与良基性；不成立则报错并附反例。
+**与自动探索的关系**：显式测度是 producer 探索失败后的输入，不另开管线。给出测度后仍由 producer 产出候选证书、交同一个
+`Kernel::check` 验证递减与良基性；不成立则报错并附反例。
 
 义务生成、判定管线、诊断方向、互递归的测度共享（SCC）等落地机制见
 [RFC-027a: 终止检查的显式测度](../accepted/027a-termination-explicit-measure.md)。
@@ -875,39 +893,43 @@ loop: (n: Int) -> Int = {
 
 SMT 求解器、tactic 脚本、proof search 过程在本设计中归属同一个角色：**certificate producer
 （证书生产者）**。它们不可信：编译器不把它们的返回值当证明，只把它们当「找到一份候选证书」
-的提示。唯一可信的是 `Kernel::check(signature, certificate, proposition)`（§4）。
+的提示。唯一可信的是 `Kernel::check(Γ, proof, proposition, signature)`（§4）。
 
 #### 8.1 信任模型
 
-- **内核是验证者**：`check` 按 `signature.rules` 重放 `certificate.steps`（§4.2）。它不调用求解器、不解析 `unsat`、不读 producer 的日志。
-- **producer 是搜索者**：给定 `signature` 与 `proposition`，producer 尽力交出一份 `Certificate`。它返回什么、说什么，都不构成 `Proved`。
+- **内核是验证者**：`check` 按 `signature.rules` 重放 `proof` 的 steps（§4.2），并核验每个
+  `GammaVar` 命中入口 Γ。它不调用求解器、不解析 `unsat`、不读 producer 的日志。
+- **producer 是搜索者**：给定 Γ、`proposition` 与 `signature`，producer 尽力交出一份 core proof
+  term 或 `Certificate`。它返回什么、说什么，都不构成 `Proved`。
 - **禁止 `Unsat ⇒ Proved`**：`unsat` 至多说明「在 producer 自己的翻译与理论下，没找到否定模型」。
-  它既不是一份证书，也不保证 `certificate.steps` 存在。把 `unsat` 直接映射成 `Proved` 等于把
+  它不构成证明，也不保证 `proof` 的 steps 存在。把 `unsat` 直接映射成 `Proved` 等于把
   信任根外包给求解器，与 §4 的纯函数内核正面冲突。**本 RFC 明确禁止该映射**。
 - **`sat` 也不是 `Disproved` 的充分条件**：`sat + model` 只是 producer 给出的候选反例；
   它必须变成 `Kernel::check` 可判的证伪证书（按 `signature` 的证伪规则重放，或由内核直判
-  规则算出「两侧归一化后不同」，见 §12.1），才能出 `Disproved(model)`。翻译失真
+  规则算出「两侧归一化后不同」，见 §12.1），才能出 `Disproved(model)`；未经内核确认的模型
+  返回 `Unproven`。翻译失真
   （例：整数字面量保真问题，issue #561）会让 `sat` 携带伪模型，裸信它会假拒绝合法程序。
-- **`unknown` / 超时 / 预算耗尽 ⇒ `Unproven`**：诊断带未解命题、原因与补证据提示（§12.3），不得降级为内部编译器错误（E8001）。
+- **`unknown` / 超时 / 预算耗尽 ⇒
+  `Unproven`**：诊断带未解命题、原因与补证据提示（§12.3），不得降级为内部编译器错误（E8001）。
 
 #### 8.2 producer 到内核的数据流
 
 ```text
-proposition + signature
+Γ + proposition + signature
         │
         ▼
 ┌───────────────────────────────────────────────┐
 │ certificate producer（不可信）                  │
 │  · 内核直判规则（结构等价、βδι、defeq）         │
-│  · Γ 等式桥 / q=0 证据（RFC-011 §4.1）         │
+│  · Γ 等式事实 / q 擦除读数（011c §5.6）        │
 │  · axiom library / proof library 条目           │
-│  · 证明函数（显式证据，§4.3）                   │
+│  · 证明函数（core proof term，§4.3）            │
 │  · SMT-LIB 2.6 / Z3 / CVC5                     │
 │  · tactics / proof search                       │
 └───────────────────────────────────────────────┘
-        │  候选 Certificate（steps 可能为空 / 只带 ProducerHint）
+        │  候选 proof term / Certificate（steps 可能为空 / 只带 ProducerHint）
         ▼
-Kernel::check(signature, certificate, proposition)
+Kernel::check(Γ, proof, proposition, signature)
         │
         ├── steps 齐备且逐步合法、结论同一 → Proved(checked)
         ├── 证伪证书经 check 确认（或内核直判）→ Disproved(model)
@@ -917,63 +939,71 @@ Kernel::check(signature, certificate, proposition)
 producer 可以并行跑、可以缓存、可以换后端；这些自由都不改变「必须交出可重放证书」这一条。
 SMT-LIB 2.6 仍是翻译目标（ISO 标准，Z3 / CVC5 / MathSAT / Yices 原生支持），默认后端 Z3、
 备选 CVC5、编译时切换——**SMT-LIB 是 producer 的输入格式，不是信任边界**。不做「通用求解器
-抽象层」，也不做「通用 producer 抽象层」：producer 只有一条出口契约「交出 `Certificate`」。
+抽象层」，也不做「通用 producer 抽象层」：producer 的出口契约是「交出 core proof term 或
+`Certificate`」。
 
 #### 8.3 从 `unsat` 到合法证书：翻译规则登记
 
 `unsat` 要变得有用，必须先把 producer 的理论折叠成 `signature` 登记过的规则。例如线性算术
-片段在 `libraries` 的某个 `kind=Axiom` 库的 `manifest` 里登记一组 `linarith` 规则（含其适用 sort 与前提形态）；SMT-LIB
+片段在 `libraries` 的某个 `kind=Axiom` 库的 `manifest` 里登记一组 `linarith`
+规则（含其适用 sort 与前提形态）；SMT-LIB
 的 `unsat` 结果经一个 **proof-producing 适配器**展开成这组规则的 `ProofStep` 序列，再交
-`check`。适配器本身也是不可信 producer：它产出的步骤照样逐步重放。
+`check`。适配器本身也是不可信 producer：它产出的步骤照样逐步重放。证明格式（Alethe 或自有
+step 格式）属实现轮裁决；内核只认签名登记过的规则。
 
 这条要求把「信任 Z3 的 unsat」改造成「信任 `linarith` 规则在签名里登记、且证书逐步可检查」。
 翻译 bug 不再靠「其他测试会暴露」这种祈祷兜底——它产出的证书缺步或用错规则，`check` 当场给
 `Unproven`。未登记理论的 `unsat` 一律不得进 `Proved` 通道。
 
 在 proof-producing 适配器落地之前，允许**保守降级**：算术片段走内核直判规则（结构等价、常量
-折叠、βδι-归约）与已登记的证明库条目；producer 的 `unsat` 只作为 `ProducerHint` 附在候选证书里，
-不单独触发 `Proved`。降级面比裸信 `unsat` 小，不 silent pass。
+折叠、βδι-归约）与已登记的证明库条目；producer 的 `unsat` 只作为 `ProducerHint` 附在候选证明里，
+不单独触发 `Proved`。缺证书一律 `Unproven`；降级范围、期限与用户可见诊断写清，D 类行为变更需裁决。
 
 #### 8.4 预算（生产者的，不是内核的）
 
 预算约束 producer 的搜索，不约束 `check` 的正确性——`check` 是确定性的重放，步数由证书长度决定。
 
-| 预算维度       | 默认值 | 说明                                                     |
-| -------------- | ------ | -------------------------------------------------------- |
-| 搜索步数       | 10,000 | producer 的求解/搜索步数上限；超了返回 `Unproven`      |
-| 时间           | 100ms  | 单义务搜索时间上限                                       |
-| 量词实例化深度 | 3      | producer 翻译的嵌套量词深度                              |
-| 证书重放步数   | 硬上限 | `check` 的最大 `steps.len()`；超限 ⇒ `Unproven`    |
+| 预算维度       | 默认值 | 说明                                              |
+| -------------- | ------ | ------------------------------------------------- |
+| 搜索步数       | 10,000 | producer 的求解/搜索步数上限；超了返回 `Unproven` |
+| 时间           | 100ms  | 单义务搜索时间上限                                |
+| 量词实例化深度 | 3      | producer 翻译的嵌套量词深度                       |
+| 证书重放步数   | 硬上限 | `check` 的最大 `steps.len()`；超限 ⇒ `Unproven`   |
 
 超预算返回 `Unproven`，编译错误 + 谓词位置 + 一行预算摘要（§12.3）。没有降级、没有运行时检查、
 没有 silent pass。依赖类型预归约（`factorial(5) → 120`、`append([1,2],[3]) → [1,2,3]`）
 是内核直判规则，不消耗 producer 预算。
 
-#### 8.5 与三值结果、Γ、q=0 证据的关系
+producer 搜索预算与内核重放步数上限独立：内核按证书长度确定性重放，不随 producer 预算缩放；
+重放步数超限同样返回 `Unproven`。
 
-`Γ` 中的常量等式事实（§12）与 `q=0` 槽的四源证据（RFC-011 §4.1：字面量、值环境、单值钉住、
-Γ 等式）都是 producer 可引用的 `EvidenceRef` 来源；它们不是另一条判定通道。§3.5 的「路径条件
-就是背景知识」在此精确化为「路径条件是 `signature` 在本地的 `Γ` 上下文，随 `Certificate` 的
-`context` 字段一并交给 `check`」。
+#### 8.5 与三值结果、Γ、q 擦除读数的关系
 
-#### 8.6 当前实现的缺口：`predicate.rs` 裸信 SMT
+`Γ` 中的常量等式事实（§12）是 producer 可引用的 Γ 事实；q 是擦除/所有权读数（011c §5.6）：
+普通绑定的调用侧 `q=0` 证据义务退休，`n: N` 钉住保留；`q=0` 证据不再作为独立的 `EvidenceRef`
+来源。§3.5 的「路径条件就是背景知识」在此精确化为「路径条件是 `signature` 在本地的 Γ 上下文，
+随入口 Γ 交给 `check`」；证书不携带 `context` 字段。
 
-本节的设计与当前生产实现不一致，缺口如实登记，不假装已落地：
-
-- `src/frontend/core/sema/layers/predicate.rs` 的 `try_implication` 把 `SMTResult::Unsat` 直接映射为 `Some(Ok(()))`；`try_smt_solve` 把 `SMTResult::Unsat` 直接映射为 `Ok(())`。`Ok(())` 就是 `ProofResult` 的 `Proved` 臂——这就是**裸信 `unsat`**，没有构造、也没有重放任何 `Certificate`。
-- 同文件的 `SMTResult::Sat { model }` 直接构造 `ProofFailure::Disproved`，反例未经内核按签名验证；翻译失真时（issue #561）会假拒绝合法程序。
-- `ProofContext`（`src/frontend/core/sema/proof/context.rs`）目前只携带 `env / assumptions / dep_graph / budget / dep_env`，**没有 `LogicSignature` 字段**；`ProofFailure`、`ProofResult` 是三值结果，但没有 `Certificate` 类型。
-- 因此当前管道是「producer 的返回值 = 判定结果」，而目标管道是「producer 交证书 → `Kernel::check` → 判定结果」。二者不是措辞差异，是信任模型差异：前者把 Z3 的结果当信任根，后者把签名与内核当信任根。
-- 修复方向（不在本文写代码）：① 引入 `LogicSignature` 与 `Certificate` 表示，并在 `ProofContext` 携带当前签名；② 把 `try_implication` / `try_smt_solve` 改造成「产出候选证书」，`unsat` 只作为 `ProducerHint`；③ 让 `Kernel::check` 成为 `Proved` 的唯一出口，`Sat` 反例也经 `check` 确认；④ 按 §8.3 登记 `linarith` 等翻译规则。落地按 RFC-039 的「证据强制 / Π/Σ 完全体」阶段推进，本轮只定契约。
-
-#### 8.7 wasm 与后端差异
+#### 8.6 wasm 与后端差异
 
 wasm 下无 Z3（SMT 代码 `cfg(not(target_arch = "wasm32"))` 排除）时，producer 少一条搜索路径，
-降级为 `Unproven`（保守、少报）。这与「签名是否一致」无关：同一 `signature` 下，native 多一个
+降级为 `Unproven`（保守、少接受）。这与「签名是否一致」无关：同一 `signature` 下，native 多一个
 producer 候选，wasm 少一个，`Kernel::check` 的行为完全相同。既有 native/wasm 差异表（§开放问题）
 按「producer 可得性」解释，不再按「判定精度」解释。
 
-程序员不需要知道 SMT 的存在。心智模型是：**编译器能按当前签名验证证书就通过，不能就报 Unproven 并提示补证据——如果自动 producer 找不到，你写个证明函数（一类显式证据）交给内核看。**
+程序员不需要知道 SMT 的存在。心智模型是：**编译器能按当前签名验证证明就通过，不能就报 Unproven 并提示补证据——如果自动 producer 找不到，你写个证明函数（一类显式证据）交给内核看。**
+
+#### 8.7 验收测试
+
+R-22 的四组验收：
+
+- **对抗测试**：伪造 Γ 假设、伪造 `GammaVar`、伪造 `unsat`、伪模型、未登记公理、跨签名复用、`space`
+  未知、证明函数类型错误；
+- **变异测试**：删一条检查（Γ 成员、签名哈希、最终结论、反例确认）必须让对应用例变红；
+- **回归**：旧 accepted 程序 + 语料差分；D 类变更同提交再生基线；
+- **作用域/诊断**：`Unproven` 三要素（命题/原因/位置）、`Disproved` 反例可核、预算一行摘要。
+
+验收目标：0 假接受；红态常驻用例覆盖上述入口；native/wasm 同签名同结论。
 
 ### 9. 编译期谓词组合
 
@@ -1043,30 +1073,15 @@ sum: (arr: Array(Int)) -> Int = {
 
 ### 11. dispatch 分派管道：编译期与运行时的统一分派
 
-> **落地注记（2026-10-03 登记，#377-2）**：本节的**语义**成立且已接入生产，但**结构**不是独立的
-> `layers/dispatch.rs` 模块。生产的分派由 `checker.rs` 的**三处调用点义务**实现——绑定位重验证
-> （`revalidate_refined`）、调用点实参（`check_call_arg_refinements`）、返回位后置条件
-> （`check_return_refinement`）；其中**直接调用** `layers::predicate::check_predicate` 的是**两处**：调用点实参与
-> 返回位后置条件共用唯一判定单元 `judge_refined_obligation`（`checker/refinement.rs`），
-> `revalidate_refined` 自带 E2030 口径。**第四处义务面在证明执行器**（`proof_execution.rs`，
-> 2026-11-14 接线，issue #537）：执行证明调用时先展开**被调证明函数自身的形参精化**（RFC-027 §3.3
-> 调用点前置条件的嵌套义务——广度优先工作清单，去重集 + §8 预算收口；闭合 Bool 约束判伪出
-> E4018，Call 形态入队继续执行）。原
-> `layers/dispatch.rs` 零生产调用点，且其对 `Unproven { ProofFunctionRequired }` 的处置是
-> 「降级为 W1080 警告并注入 Γ」，与生产实做（`Unproven` 一律报错，见 `refined_unproven`）
-> 相冲突，故已整体删除。另需注意：本节表中 Runtime 行的「插入运行时 check」在生产**尚无**
-> 发射点（`RuntimeOutcome::InsertCheck` 无消费方），Γ 注入则由 `ownership.rs` 的分支守卫与
-> `inference/expressions.rs` 独立完成。
-
 `assert` 和 `Assert` 是同一个精化类型原语的两面。分派管道 `dispatch`
 按**谓词的自由变量在编译期是否可及**自动决定走编译期证明还是运行时检查：
 
-| 判据                                                   | 模式            | 行为                                                                |
-| ------------------------------------------------------ | --------------- | ------------------------------------------------------------------- |
-| 所有自由变量编译期已知（泛型参数、编译期常量）         | **CompileTime** | 进证明管道：certificate producer 交候选证书 → `Kernel::check` → Proved 擦除 / Disproved 编译错误 / Unproven 补证据 |
-| 存在自由变量来自运行时（函数参数、外部输入、mut 变量） | **Runtime**     | 插入运行时 check，并向流敏感假设集 Γ 注入精化事实                   |
+| 判据                                                   | 模式            | 行为                                                                                                               |
+| ------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 所有自由变量编译期已知（泛型参数、编译期常量）         | **CompileTime** | 进证明管道：producer 交候选 proof term/证书 → `Kernel::check` → Proved 擦除 / Disproved 编译错误 / Unproven 补证据 |
+| 存在自由变量来自运行时（函数参数、外部输入、mut 变量） | **Runtime**     | 插入运行时 check，并向流敏感假设集 Γ 注入精化事实；运行期 Bool 检查不进入证书                                      |
 
-**关键**：「判不了」≠「证伪」。CompileTime 模式下 Unknown 要求证明（不静默降级），Runtime 模式下命题在编译期根本没有真假可言——prover 再强也无法为「用户可能输入了负数」写出恒真证明，运行时 check 是唯一 sound 选择。这不是 prover 不够强，是理论必然。
+**关键**：「判不了」与「证伪」是两种结果。CompileTime 模式下 Unknown 要求证明（不静默降级）；Runtime 模式下命题在编译期没有真假可言——prover 再强也无法为「用户可能输入了负数」写出恒真证明，运行时 check 是唯一 sound 选择。运行期 check 属值层行为，不进入证书，也不替代内核证明。
 
 ### 12. 流敏感假设集 Γ ：最强后置条件传播
 
@@ -1090,23 +1105,29 @@ mut x = x - 5       // Γ = {}  ← x > 0 被 kill
 
 **分支合流**：IF/ELSE 或 match 分支合并时，Γ 取各分支假设的交集。只有所有路径都成立的命题才带出分支。
 
-**等式桥（q=0 槽的自动证据）**：Γ 中的常量等式事实是编译期值参数（RFC-011 §4.1，q=0 槽）的
-合法证据来源。`if y == 42 { f(y)(y) }` 在守卫分支内，Γ 记 `y == 42` ⇒ y 在 q=0 槽处视作 42，
-调用按 `f(42)` 的既有路径检查。等式的两端一侧为编译期常量；无等式证据的运行期值填入 q=0 槽
-仍在调用点报告。这不是新机制——验证条件 `{y == 42} ⇒ {y ≡ 42}` 走的就是既有蕴含判定。
+**等式桥（Γ 等式事实）**：Γ 中的常量等式事实是 elaboration 与类型等式的背景知识。
+`if y == 42 { f(y)(y) }` 在守卫分支内，Γ 记 `y == 42`，调用按 `f(42)` 的既有路径检查；
+验证条件 `{y == 42} ⇒ {y ≡ 42}` 走既有蕴含判定。q 是擦除/所有权读数（011c §5.6）：普通绑定的
+调用侧 `q=0` 证据义务退休，`n: N` 钉住保留；Γ 事实随入口 Γ 交给内核，证书不携带 `context`。
 
 #### 12.1 判等的定义（defeq）
 
-本节由 RFC-039 增补：上段的等式桥给出 q=0 槽的证据来源，本节补全判等本身的定义、Unproven 在类型等式上的落点与诊断形状。
+本节由 RFC-039 增补：上段的等式桥给出 Γ 等式事实；q 按 011c
+§5.6 处理。本节补全判等本身的定义、Unproven 在类型等式上的落点与诊断形状。
 
 判等是类型上的唯一等价关系。它只由一条规则给出：两侧各自归一化后**同一**。
 
-- **归一化**由三类归约组成：δ 展开类型别名与定义；β 归约类型族与依赖类型应用；ι 把字面量类型规范化——字面量类型的身份只由值决定，源文本的拼写不参与（`03` 与 `3` 是同一类型）。
+- **归一化**由三类归约组成：δ 展开类型别名与定义；β 归约类型族与依赖类型应用；ι 把字面量类型规范化——字面量类型的身份只由值决定，源文本的拼写不参与（`03`
+  与 `3` 是同一类型）。
 - **同一性**是全结构的：类型构造器同名、实参逐一同一。判等不读缓存键、不读渲染文本，也不对精化谓词做任何推理。
-- **子类型是独立关系**：`A <: B` 由子类型规则判定；`A <: B` 与 `B <: A` 同时成立也不作为判等的定义。双向子类型会把协变与接口鸭子类型规则掺进等价，使「可赋值」与「等价」互相污染。
-- **`Refined` 的谓词不同 ⇒ Unproven**：两侧基类型相同而谓词不同时，编译器返回 Unproven，不返回 Disproved。谓词等价属假设集 Γ 层（上段的等式桥与其后的 Γ 等式规则），该层落地前编译器只能说「判不出」。
+- **子类型是独立关系**：`A <: B` 由子类型规则判定；`A <: B` 与 `B <: A`
+  同时成立也不作为判等的定义。双向子类型会把协变与接口鸭子类型规则掺进等价，使「可赋值」与「等价」互相污染。
+- **`Refined` 的谓词不同 ⇒
+  Unproven**：两侧基类型相同而谓词不同时，编译器返回 Unproven，不返回 Disproved。谓词等价属假设集 Γ 层（上段的等式桥与其后的 Γ 等式规则），该层落地前编译器只能说「判不出」。
 
-判等的失败面与 §4.1 的三值代数一致：两侧归一化成功且同一 ⇒ `Proved`；两侧归一化成功但不同 ⇒ `Disproved`；任一侧归一化失败 ⇒ `Unproven`（预算耗尽或能力边界）。**归约失败不产生 `Disproved`**——算不出不等于不相等。
+判等的失败面与 §4.1 的三值代数一致：两侧归一化成功且同一 ⇒ `Proved`；两侧归一化成功但不同 ⇒
+`Disproved`；任一侧归一化失败 ⇒ `Unproven`（预算耗尽或能力边界）。**归约失败不产生
+`Disproved`**——算不出不等于不相等。
 
 判等是纯判定：它**不绑定**类型变量，成功即接受，不留实例化。判定点（赋值、实参、返回位）先走统一；统一失败后允许改用判等，但必须先回滚统一尝试产生的部分绑定。不回滚，被判定为不等价的尝试会留下绑定并污染后续推断。
 
@@ -1114,10 +1135,15 @@ mut x = x - 5       // Γ = {}  ← x > 0 被 kill
 
 §4.1 的三值代数适用于全部义务点，类型等式是其中之一。本节把「Unproven ≠ False」落到这一层。
 
-- 义务点返回 `Unproven` 时，编译器**必须**报编译错误，不得放行。诊断必须提示补证据：精化域写证明函数或引用 proof library 条目（§4.3），等式域给出可归一化的形态；换签名 / 加桥接公理按 §4.1 的跨签名三路径。
-- `Unproven` 与 `Disproved` 必须可区分：`Disproved` 带反例（具体赋值或不等价的两侧），`Unproven` 带未解命题与其原因。把 `Unproven` 渲染成「不成立」是错误报告。
-- `Unproven` **不得**降级为内部编译器错误（E8001）。E8001 只表示编译器自身的一致性故障；预算耗尽与能力边界是编译器推理能力的边界，属用户域诊断（RFC-013「消息质量规范」5）。
-- `Unproven` **不得**静默放行。判定点以失败收场时，用户看到的诊断只能来自既有失败路径；不新增第二条诊断，也不因判不出而接受。
+- 义务点返回 `Unproven`
+  时，编译器**必须**报编译错误，不得放行。诊断必须提示补证据：精化域写证明函数或引用 proof
+  library 条目（§4.3），等式域给出可归一化的形态；换签名 / 加桥接公理按 §4.1 的跨签名三路径。
+- `Unproven` 与 `Disproved` 必须可区分：`Disproved` 带反例（具体赋值或不等价的两侧），`Unproven`
+  带未解命题与其原因。把 `Unproven` 渲染成「不成立」是错误报告。
+- `Unproven`
+  **不得**降级为内部编译器错误（E8001）。E8001 只表示编译器自身的一致性故障；预算耗尽与能力边界是编译器推理能力的边界，属用户域诊断（RFC-013「消息质量规范」5）。
+- `Unproven`
+  **不得**静默放行。判定点以失败收场时，用户看到的诊断只能来自既有失败路径；不新增第二条诊断，也不因判不出而接受。
 
 #### 12.3 诊断形状
 
@@ -1129,61 +1155,106 @@ mut x = x - 5       // Γ = {}  ← x > 0 被 kill
 
 预算细节按**一行摘要**呈现（例：「预算 10000 步，已用 10000 步」）。完整步数、求解器内部轨迹与失败形态进 verbose 通道或日志，不进默认输出。
 
-本节是对 §4.1「Unproven → 编译错误 + 未解命题 + 预算消耗报告」的**形式放松**：实质不变——用户仍必须能区分「算不动」与「不成立」；放松的只是「预算消耗报告」的呈现粒度。理由：完整步数对用户无行动价值（用户无法据此修改程序），且随实现细节漂移；限缩为一行摘要后，诊断的稳定性与可读性提高，可区分性由「原因」一栏保证。
+本节是对 §4.1「Unproven
+→ 编译错误 + 未解命题 + 预算消耗报告」的**形式放松**：实质不变——用户仍必须能区分「算不动」与「不成立」；放松的只是「预算消耗报告」的呈现粒度。理由：完整步数对用户无行动价值（用户无法据此修改程序），且随实现细节漂移；限缩为一行摘要后，诊断的稳定性与可读性提高，可区分性由「原因」一栏保证。
 
-`Unproven` 的「补证据提示」属于诊断的**原因**一栏：能力边界说明超出当前 `signature.rules`，预算耗尽给一行摘要，含未绑定符号名指出待补证据的名字。一般性 `Unproven` 与精化专用码的分工见 RFC-013 的码表草案节（E4023 / E2031）。
+`Unproven` 的「补证据提示」属于诊断的**原因**一栏：能力边界说明超出当前
+`signature.rules`，预算耗尽给一行摘要，含未绑定符号名指出待补证据的名字。一般性 `Unproven`
+与精化专用码的分工见 RFC-013 的码表草案节（E4023 / E2031）。
 
-### 13. 擦除模型：证书编译期留存、运行期擦除
+### 13. 擦除模型：证明/证书编译期留存、运行期擦除
 
-三种「擦除」必须分清，它们作用在不同对象上：
+四类「擦除」必须分清，它们作用在不同对象上：
 
-| 对象 | 编译期 | 运行期 | 依据 |
-| --- | --- | --- | --- |
-| `Certificate`（经 `Kernel::check` 验证的证明项） | 留存：`Proved(checked)` 进编译期缓存，供增量复用与 Σ 构造义务核对 | 完全擦除：不产生运行时代码、不占数据槽 | §4.1、§4.2 |
-| `q=0` 编译期值参数 / Σ witness 字段 | 作为量词事实与证据义务存在（§14） | 不占槽、`CreateStruct` 只含数据字段、值级 `b.w` 拒绝（E1114） | RFC-011 §4.1、I4/I6、§14 |
-| Runtime 模式下 dispatch 插入的 Bool check | 不是 witness、不是证书 | 保留：在值层面执行 | §11 |
+| 对象                                                         | 编译期                                                            | 运行期                                                        | 依据                  |
+| ------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------- | --------------------- |
+| `ProofTerm` / `Certificate`（经 `Kernel::check` 验证的证明） | 留存：`Proved(checked)` 进编译期缓存，供增量复用与 Σ 构造义务核对 | 完全擦除：不产生运行时代码、不占数据槽                        | §4.1、§4.2            |
+| `q=0` 编译期值参数 / `n: N` 钉住 / Σ witness 字段            | 编译期值/擦除读数存在；Σ witness 作为证据义务存在（§14）          | 不占槽、`CreateStruct` 只含数据字段、值级 `b.w` 拒绝（E1114） | 011c §5.6、I4/I6、§14 |
+| `TypeLevel` 类型级项 / 索引                                  | 作为类型/索引信息存在                                             | 完全擦除；不进入运行期布局                                    | 011c §5.7             |
+| Runtime 模式下 dispatch 插入的 Bool check                    | 属值层检查，不构成 witness / 证书                                 | 保留：在值层面执行                                            | §11                   |
 
-**证书是编译期对象。** `check` 通过后，`Proved(checked)` 只活在编译期：它钉住「该义务已按 `signature.hash` 验证」，缓存键含 `signature_hash + proposition + certificate`，签名一换即失效（§4.1）。运行期不需要、也不得携带证书——类型层面的证明已擦除，`q=0` 槽与 Σ witness 同样不占运行期布局（量词读数 I4「擦除完备」、I6「witness 擦除 ≠ runtime check」）。
+**证明/证书是编译期对象。** `check` 通过后，`Proved(checked)` 只活在编译期：它钉住「该义务已按
+`signature.hash` 验证」，缓存键含
+`signature_hash + proposition + proof`，签名一换即失效（§4.1）。运行期不需要、也不得携带证明——类型层面的证明已擦除，`q=0`
+槽、`n: N` 钉住、TypeLevel 项与 Σ
+witness 同样不占运行期布局（量词读数 I4「擦除完备」、I6「witness 擦除 ≠ runtime check」）。
 
-**Runtime check 与证书无关。** §11 分派到 Runtime 模式时插入的是值层面的 Bool 检查，它检查运行期值，不是内核验证过的证明项。保留它不违反「证书运行期擦除」；两者作用对象不同，互不替代：witness 擦除、证书擦除、check 保留。
+**Runtime check 与证明无关。**
+§11 分派到 Runtime 模式时插入的是值层面的 Bool 检查，它检查运行期值；该检查属值层行为，不进入证书。保留它不违反「证明运行期擦除」；两者作用对象不同，互不替代：witness 擦除、证明擦除、check 保留。
 
-**与统一项世界一致**：命题、证书、`q=0` 项、Σ witness 都是同一套编译期项；擦除是「编译期项不进入运行期布局」这一条后果，不是为证明项另开一套擦除规则。Σ 记录字段如何成为 evidence 义务、构造器如何产出证书、`b.w` 如何类型级使用，见 §14。§13 与 §8.6 的实现缺口并列记录：当前 `predicate.rs` 尚未产出 `Certificate`，故「证书编译期留存」尚未落地。
+**与统一项世界一致**：命题、proof/certificate、`q=0` 项、TypeLevel 项、Σ
+witness 都是同一套编译期项；擦除由「编译期项不进入运行期布局」这一条统一给出，不另开规则。Σ 记录字段如何成为 evidence 义务、构造器如何产出证明、`b.w`
+如何类型级使用，见 §14。`Proved(checked)` 按 `signature_hash + proposition + proof`
+缓存，签名变更即失效。
 
 ### 14. 依赖记录 Σ：evidence 字段、构造与类型级使用
 
-Σ 依赖记录是统一项世界里的**记录类型**：后面的字段可以引用前面字段的名字。本节的记录是 §4 证明内核的一个义务来源——构造器必须为每条 evidence 字段交出经 `Kernel::check(signature, certificate, proposition)` 验证的证书；证书按 §13 编译期留存、运行期擦除。
+Σ 依赖记录是统一项世界里的**记录类型**：后面的字段可以引用前面字段的名字。本节的记录是 §4 证明内核的一个义务来源——构造器必须为每条 evidence 字段交出经
+`Kernel::check(Γ, proof, proposition, signature)`
+验证的 proof/certificate；证明按 §13 编译期留存、运行期擦除。
 
 本节给出完整语义：位置规则（§14.1）、构造与布局（§14.2）、泛型（§14.3）、跨模块导出（§14.4）、类型级使用（§14.5）、不可变与诊断（§14.6）。泛型、跨模块、类型级使用都是本节当场定义的语义，不登记为后续。
 
-#### 14.1 字段位置规则：evidence 的 proof-space 判据
+#### 14.1 字段位置规则：space 模板判据
 
-设记录声明 `R` 的字段按源码顺序为 `f₀, f₁, …, fₙ₋₁`，字段 `fᵢ` 的类型为 `Tᵢ`。判定分三步：**先定 `space`（是命题族还是数据族），再定实参位置（前序 / 自身 / 前向），最后定字段类别**，不做跨字段推断、不按字段名猜：
+设记录声明 `R` 的字段按源码顺序为 `f₀, f₁, …, fₙ₋₁`，字段 `fᵢ` 的类型为 `Tᵢ`。判定分三步：**先定
+`space`（Data / Proof /
+TypeLevel），再定实参位置（前序 / 自身 / 前向），最后定字段类别**，不做跨字段推断、不按字段名猜：
 
-**第一步（proof-space 判据，唯一判据）。** 把 `Tᵢ` 归一化，取其结果类型族的 `SortDecl.space`（§4.1）：
+**第一步（space 模板判据，唯一判据）。** 把 `Tᵢ` 归一化，取 `SortDecl.space`
+模板（§4.1）实例化后的值：
 
-- `space = Proof`（`Tᵢ` 归约后是命题 / 精化类型 / `Assert` / `Terminates` / proof family 结果）⇒ 进入 evidence 判定；
-- `space = Data`（`Tᵢ` 是 `Int`、`Array`、`Vec`、普通记录，或**数据类型族应用**）⇒ **数据字段**，无论它引用了几个前序字段。
+- `space = Proof`（`Tᵢ` 归约后是命题 / 精化类型 / `Assert` / `Terminates` / proof
+  family 结果）⇒ 进入 evidence 判定；
+- `space = Data`（`Tᵢ` 是 `Int`、`Array`、`Vec`、普通记录，或**数据类型族应用**）⇒
+  **数据字段**，无论它引用了几个前序字段；
+- `space = TypeLevel`（类型级记录/项、索引）⇒
+  **编译期字段**，类型级使用、运行期擦除；不进入 evidence 位置规则；
+- `space` 未解出 ⇒ 声明期报错；内核与字段分类只读解析后的三值。
 
-`Array(Int, n)` 的 `n` 引用前序数据字段，改变的是「数据槽的长度」，不是「生成一条证明」。把它判成 witness 会把缓冲区从运行期布局里抹掉——这是本节要根除的误分类。`space` 由 `signature.sorts` / 库 manifest 登记，`Kernel::check` 与字段分类读同一份登记。
+`Array(Int, n)` 的 `n`
+引用前序数据字段，改变的是「数据槽的长度」，不生成证明。把它判成 witness 会把缓冲区从运行期布局里抹掉——这是本节要根除的误分类。`space`
+由 `signature.sorts` / 库 manifest 的模板计算，`Kernel::check`
+与字段分类读同一份登记；`And(P,Q)`、`ExistsI`、`Acc` 按 011c §5.7 的单例消去判据处理。
 
 **第二步（位置判据）。** 仅对 `space = Proof` 的 `Tᵢ = P(a₀,…,aₖ)` 生效，按实参指向的位置分三种：
 
-- 实参全是**严格前序数据字段** `fₕ (h < i)`、**编译期常量**、**编译期值参数**（RFC-011 §4.1 / SPEC §4.3 的 `Matrix` 的 `Rows`、`Cols` 一类 q=0 参数）或**类型参数** ⇒ 第三步定为 evidence。编译期值参数在实例化后取到具体常量，按编译期常量计（与 SPEC §8.3.1 逐字一致）；未实例化的开项留到构造点判 `Unproven`（§14.3）；
-- 实参**就是 `fᵢ` 自身**（自引用精化，如 `v: Pos(v)`）⇒ 第三步定为**数据字段（admission）**：该字段是承载值的变量，`Refined` 约束只是对它自身取值的检查，不是对别处事实的证明；
-- **前向引用**后序字段 `fₕ (h > i)`、**引用另一个 evidence 字段**、或**把 `fᵢ` 自身当 evidence 实参且与其它字段混用**（SelfMixed：`P(fᵢ, fₕ)`；纯自身 `P(fᵢ)` 是上一行的 admission，二者不混淆）⇒ 声明期拒绝。`P` 的 kind 为 data family 是另一类，由 §14.3 在声明/实例化处判。
+- 实参全是**严格前序数据字段** `fₕ (h < i)`、**编译期常量**、**编译期值参数**（RFC-011 §4.1 / SPEC
+  §4.3 的 `Matrix` 的 `Rows`、`Cols` 一类 q=0 参数）或**类型参数**
+  ⇒ 第三步定为 evidence。编译期值参数在实例化后取到具体常量，按编译期常量计（与 SPEC
+  §8.3.1 逐字一致）；未实例化的开项留到构造点判 `Unproven`（§14.3）；
+- 实参**就是 `fᵢ` 自身**（自引用精化，如
+  `v: Pos(v)`）⇒ 第三步定为**数据字段（admission）**：该字段是承载值的变量，`Refined`
+  约束只检查它自身取值，不证明别处事实；
+- **前向引用**后序字段 `fₕ (h > i)`、**引用另一个 evidence 字段**、或**把 `fᵢ`
+  自身当 evidence 实参且与其它字段混用**（SelfMixed：`P(fᵢ, fₕ)`；纯自身 `P(fᵢ)`
+  是上一行的 admission，二者不混淆）⇒ 声明期拒绝。`P` 的 kind 为 data
+  family 是另一类，由 §14.3 在声明/实例化处判。
 
-**第三步（类别判据）。** `space=Data` ⇒ 数据字段；`space=Proof` + 前序实参（含编译期值参数 / 编译期常量 / 类型参数）⇒ evidence；`space=Proof` + 自引用 ⇒ 数据字段（admission）。
+**第三步（类别判据）。** `space=Data`
+⇒ 数据字段；`space=Proof` + 前序实参（含编译期值参数 / 编译期常量 / 类型参数）⇒
+evidence；`space=Proof` + 自引用 ⇒ 数据字段（admission）；`space=TypeLevel`
+⇒ 编译期字段（类型级，擦除）。
 
-| # | 形态 | 判定 | 量词 | 运行期布局 |
-| --- | --- | --- | --- | --- |
-| 1 | `space=Proof` 且实参全为严格前序数据字段 / 编译期常量 / 编译期值参数 / 类型参数（正例 `w: Pos(v)`） | **evidence / witness 字段** | `Some(Quantity::Zero)` | 不占槽、不进 `CreateStruct`、`base` 不进运行期布局 |
-| 2 | `space=Data`：普通值类型（`n: Int`）、数据类型族应用（正例 `data: Array(Int, n)`）、普通记录 | **数据字段** | `None` | 占数据槽、进 `CreateStruct` |
-| 3 | `space=Proof` 但实参就是 `fᵢ` 自身（自引用精化 `v: Pos(v)`） | **数据字段（admission）** | `None` | 占数据槽；`Refined` 约束在构造点按 §3.1 / §3.3 既有义务检查 |
-| 4 | `space=Proof` 但**前向引用**后序字段 `fₕ (h > i)`、**引用另一个 evidence 字段**、或**把 `fᵢ` 自身当 evidence 实参且与其它字段混用**（SelfMixed；纯自身见第 3 行） | **非法**：声明期拒绝，不静默降级 | — | 不产生任何字段 |
+| #   | 形态                                                                                                                                                              | 判定                             | 量词                   | 运行期布局                                                  |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------- | ----------------------------------------------------------- |
+| 1   | `space=Proof` 且实参全为严格前序数据字段 / 编译期常量 / 编译期值参数 / 类型参数（正例 `w: Pos(v)`）                                                               | **evidence / witness 字段**      | `Some(Quantity::Zero)` | 不占槽、不进 `CreateStruct`、`base` 不进运行期布局          |
+| 2   | `space=Data`：普通值类型（`n: Int`）、数据类型族应用（正例 `data: Array(Int, n)`）、普通记录                                                                      | **数据字段**                     | `None`                 | 占数据槽、进 `CreateStruct`                                 |
+| 3   | `space=Proof` 但实参就是 `fᵢ` 自身（自引用精化 `v: Pos(v)`）                                                                                                      | **数据字段（admission）**        | `None`                 | 占数据槽；`Refined` 约束在构造点按 §3.1 / §3.3 既有义务检查 |
+| 4   | `space=Proof` 但**前向引用**后序字段 `fₕ (h > i)`、**引用另一个 evidence 字段**、或**把 `fᵢ` 自身当 evidence 实参且与其它字段混用**（SelfMixed；纯自身见第 3 行） | **非法**：声明期拒绝，不静默降级 | —                      | 不产生任何字段                                              |
+| 5   | `space=TypeLevel`（类型级记录/项、索引）                                                                                                                          | **编译期字段（类型级）**         | `Some(Quantity::Zero)` | 不占槽、不进 `CreateStruct`；不进入 evidence 位置规则       |
 
-四行互不混淆：第 2 行是「普通值类型 / 数据族」一律数据字段；第 3 行是「命题族但**纯**自引用」的 admission 数据字段；第 4 行是「命题族但位置不合法」一律声明期拒绝。**SelfMixed 落在第 4 行**：`P(fᵢ)` 纯自引用是第 3 行的 admission，`P(fᵢ, fₕ)` 把自身与其它字段混用当 evidence 实参则是声明期拒绝，两者按「自由名集合是否恰为 `{fᵢ}`」区分。**不存在「前向引用也算数据字段」这条路径**——前向引用既不占数据槽，也不进 `runtime_field_index`。
+五行互不混淆：第 2 行是「普通值类型 / 数据族」一律数据字段；第 3 行是「命题族但**纯**自引用」的 admission 数据字段；第 4 行是「命题族但位置不合法」一律声明期拒绝；第 5 行是类型级/索引的编译期字段。**SelfMixed 落在第 4 行**：`P(fᵢ)`
+纯自引用是第 3 行的 admission，`P(fᵢ, fₕ)`
+把自身与其它字段混用当 evidence 实参则是声明期拒绝，两者按「自由名集合是否恰为
+`{fᵢ}`」区分。**不存在「前向引用也算数据字段」这条路径**——前向引用既不占数据槽，也不进
+`runtime_field_index`。
 
-**witness 只能依赖严格前序数据字段。** evidence 字段 `fᵢ: P(fₕ,…)` 的实参不得引用另一个 evidence 字段、不得前向引用后序字段、不得把 `fᵢ` 自身当 evidence 实参（纯自身是表第 3 行 admission，自身混用是表第 4 行 SelfMixed 的声明期拒绝）；`P` 的 kind 判据由 §14.3 给出。这条「proof-space + 严格前序 + 只吃数据字段」保证构造点按声明序走到 `fᵢ` 时，所有实参已有编译期值，命题是闭项，可交 `check`。
+**witness 只能依赖严格前序数据字段。** evidence 字段 `fᵢ: P(fₕ,…)`
+的实参不得引用另一个 evidence 字段、不得前向引用后序字段、不得把 `fᵢ`
+自身当 evidence 实参（纯自身是表第 3 行 admission，自身混用是表第 4 行 SelfMixed 的声明期拒绝）；`P`
+的 kind 判据由 §14.3 给出。这条「space 模板 + 严格前序 + 只吃数据字段」保证构造点按声明序走到 `fᵢ`
+时，所有实参已有编译期值，命题是闭项，可交 `check`。
 
 **正例（evidence）与反例（数据族）：**
 
@@ -1193,7 +1264,7 @@ Pos: (v: Int) -> Type = { v > 0 }        // space=Proof
 Box: Type = {                            // 正例：w 是 evidence
     v: Int,          // f0 数据字段
     w: Pos(v),       // f1 evidence：P=Pos 是 Proof, 实参 v 是严格前序数据字段 => q=0
-    z: Int,          // f2 数据字段；运行期索引 = 1 (跳过 w) 
+    z: Int,          // f2 数据字段；运行期索引 = 1 (跳过 w)
 }
 
 Buf: Type = {                            // 反例：data 仍是数据字段
@@ -1203,40 +1274,71 @@ Buf: Type = {                            // 反例：data 仍是数据字段
 }
 
 Admission: Type = {                      // 自引用精化：数据字段, 不是 evidence
-    v: Pos(v),              // Proof 族但实参是自身 => admission (表第 3 行) 
+    v: Pos(v),              // Proof 族但实参是自身 => admission (表第 3 行)
 }
 
-// 编译期值参数作 evidence 实参 (RFC-011 §4.1 / SPEC §4.3、§8.3.1) 
+// 编译期值参数作 evidence 实参 (RFC-011 §4.1 / SPEC §4.3、§8.3.1)
 Matrix: (T: Type, Rows: Int, Cols: Int) -> Type = {
     _assert_rows: Assert(Rows > 0),   // Rows 是编译期值参数 (q=0) => evidence
     data: Array(Array(T, Cols), Rows), // Array 是 Data 族 => 数据字段
 }
 ```
 
-`Matrix` 的 `Rows`、`Cols` 是编译期值参数（实例化后取具体常量），`Assert(Rows > 0)` 的 `space=Proof` 且实参为编译期值参数 ⇒ `_assert_rows` 是 evidence 字段；`data` 引用同样的编译期值参数，但 `Array` 是 `space=Data` ⇒ 仍是数据字段。B.2 判定器对「编译期值参数」的判据因此明确：看它是否在类型位被引用（RFC-011 §4.1 的强度声明），不按字段名猜。
+`Matrix` 的 `Rows`、`Cols` 是编译期值参数（实例化后取具体常量），`Assert(Rows > 0)` 的 `space=Proof`
+且实参为编译期值参数 ⇒ `_assert_rows` 是 evidence 字段；`data` 引用同样的编译期值参数，但 `Array` 是
+`space=Data`
+⇒ 仍是数据字段。B.2 判定器对「编译期值参数」的判据因此明确：看它是否在类型位被引用（RFC-011
+§4.1 的强度声明），不按字段名猜。
 
-**`base` 不进运行期布局**：`w: Pos(v)` 的 `w` 不是「一个 Int 值」，而是「`Pos(v)` 的证明」。它的 `Refined.base`（`Int`）只是内核判等/归一化的类型信息，绝不为 `w` 分配运行期槽位。`StructType.fields` 用 `Vec<StructFieldInfo>{ name, ty, quantity, is_mut, has_default }` 单列表示：`quantity == Some(Quantity::Zero)` 为 witness，`None` 为数据字段；`None` 在此表示「数据字段」，不是「未解析」。
+**`base` 不进运行期布局**：`w: Pos(v)` 的 `w` 是 `Pos(v)` 的证明，不承载 Int 值。它的
+`Refined.base`（`Int`）只是内核判等/归一化的类型信息，绝不为 `w` 分配运行期槽位。`StructType.fields`
+用 `Vec<StructFieldInfo>{ name, ty, quantity, is_mut, has_default }`
+单列表示：`quantity == Some(Quantity::Zero)` 为 witness，`None` 为数据字段；`None`
+在此表示「数据字段」，不是「未解析」。
 
-**evidence 字段不得有默认值（源头条款）。** evidence 字段没有运行期值可给，§14.2 的构造视图也没有它的实参位，故 `field: Type = expression` 形态不得出现在 evidence 字段上；`StructFieldInfo.has_default` 对 witness 恒为 `false`。给 evidence 字段写默认值（`w: Pos(v) = expr`）在声明期拒绝（DefaultOnEvidence），不按「有默认值的数据字段」静默处理、也不进构造器的默认值填充。数据字段的默认值规则（构造时可选 / 无默认值必填）只作用于数据字段；SPEC §3.1.1 与 §8.3.1 的对应条款以本条为依据。
+**evidence 字段不得有默认值（源头条款）。**
+evidence 字段没有运行期值可给，§14.2 的构造视图也没有它的实参位，故 `field: Type = expression`
+形态不得出现在 evidence 字段上；`StructFieldInfo.has_default` 对 witness 恒为
+`false`。给 evidence 字段写默认值（`w: Pos(v) = expr`）在声明期拒绝（DefaultOnEvidence），不按「有默认值的数据字段」静默处理、也不进构造器的默认值填充。数据字段的默认值规则（构造时可选 / 无默认值必填）只作用于数据字段；SPEC
+§3.1.1 与 §8.3.1 的对应条款以本条为依据。
 
-表示层接口：`ast::StructField.quantity`、`mono::StructFieldInfo.quantity`、`ir::TypeDeclField.quantity` 三处同型；`mono::quantity_is_witness` / `StructFieldInfo::is_witness` / `is_witness_bearing` 是唯一判定；`mono::runtime_field_index` 是声明序 → 运行期数据序的**唯一映射点**（witness 命中返回 `None`）。分类前的 `space` 查询读 `signature.sorts` / `LibraryRef.manifest`，不是第二套分类表。
+表示层接口：`ast::StructField.quantity`、`mono::StructFieldInfo.quantity`、`ir::TypeDeclField.quantity`
+三处同型；`mono::quantity_is_witness` / `StructFieldInfo::is_witness` / `is_witness_bearing`
+是唯一判定；`mono::runtime_field_index` 是声明序 → 运行期数据序的**唯一映射点**（witness 命中返回
+`None`）。分类前的 `space` 查询读 `signature.sorts` / `LibraryRef.manifest`，不是第二套分类表。
 
 #### 14.2 构造器：源级 data-only，编译期自动合成证据
 
-**源级构造只有一个形态：`Box(v, z)`（数据参数，按声明序）。** evidence 字段**不占任何构造实参位**——既没有「把 witness 当值传进去」的写法，也没有「证据参数位」；`Box` 的 arity 只数数据字段 `v` / `z`，不数 `w`。**证据不来自构造实参，来自构造点自动生成的证明义务**。三个视图由此分清：
+**源级构造只有一个形态：`Box(v, z)`（数据参数，按声明序）。**
+evidence 字段**不占任何构造实参位**——既没有「把 witness 当值传进去」的写法，也没有「证据参数位」；`Box`
+的 arity 只数数据字段 `v` / `z`，不数
+`w`。**证据不来自构造实参，来自构造点自动生成的证明义务**。三个视图由此分清：
 
-| 视图 | 形态 | arity | 谁产出证据 |
-| --- | --- | --- | --- |
-| 源级 / 编译期构造视图 | `Box(3, 5)` | **compile-time arity = runtime arity = 数据字段数（此处 2：v、z）** | 构造点自动生成 `FieldObligation`，producer 交候选 `Certificate` → `Kernel::check` |
-| 运行期构造视图（`translator::synthesize_constructor` / `CreateStruct`） | `Box(3, 5)` | runtime arity = 2 | 无：`CreateStruct.operands` 只含数据字段局部槽 `v=3, z=5`（`z` 的运行期索引 = 1，跳过 `w`），`local_count` 按数据字段数计，没有 `w` |
+| 视图                                                                    | 形态        | arity                                                               | 谁产出证据                                                                                                                          |
+| ----------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 源级 / 编译期构造视图                                                   | `Box(3, 5)` | **compile-time arity = runtime arity = 数据字段数（此处 2：v、z）** | 构造点自动生成 `FieldObligation`，producer 交候选 `Certificate` → `Kernel::check`                                                   |
+| 运行期构造视图（`translator::synthesize_constructor` / `CreateStruct`） | `Box(3, 5)` | runtime arity = 2                                                   | 无：`CreateStruct.operands` 只含数据字段局部槽 `v=3, z=5`（`z` 的运行期索引 = 1，跳过 `w`），`local_count` 按数据字段数计，没有 `w` |
 
-自动合成的路径：把严格前序数据字段的编译期值代入 `P` 得到闭命题，producer（§8：内核直判规则 / `Γ` 证据 / proof library / SMT 搜索）交候选 `Certificate`，`Kernel::check(signature, certificate, proposition)` 验证；`Proved(checked)` 按 §13 编译期留存、运行期擦除。
+自动合成的路径：把严格前序数据字段的编译期值代入 `P` 得到闭命题，producer（§8：内核直判规则 / `Γ`
+证据 / proof library /
+SMT 搜索）交候选 proof/certificate，`Kernel::check(Γ, proof, proposition, signature)`
+验证；`Proved(checked)` 按 §13 编译期留存、运行期擦除。
 
-**默认值只服务数据字段。** 由 §14.1 的源头条款，evidence 字段不得有默认值：`bind_args_to_params` 的 `optional` 只由**数据字段**的 `has_default` 生成，witness 字段既不进 `param_names` 也不进 `optional`；`translator::synthesize_constructor` 的默认值填充、`ir_gen` 的缺省字段切片都按非 witness 字段序，不会为 evidence 字段生成默认值表达式或零值寄存器。`Box(3, 5)` 省略数据字段时按数据字段默认值/零值填充，省略 evidence 字段无从谈起——它没有实参位可供省略。
+**默认值只服务数据字段。** 由 §14.1 的源头条款，evidence 字段不得有默认值：`bind_args_to_params` 的
+`optional` 只由**数据字段**的 `has_default` 生成，witness 字段既不进 `param_names` 也不进
+`optional`；`translator::synthesize_constructor` 的默认值填充、`ir_gen`
+的缺省字段切片都按非 witness 字段序，不会为 evidence 字段生成默认值表达式或零值寄存器。`Box(3, 5)`
+省略数据字段时按数据字段默认值/零值填充，省略 evidence 字段无从谈起——它没有实参位可供省略。
 
-**显式证据不是构造实参，是独立声明。** 当自动 producer 交不出可验证证书（`Unproven`）时，程序员按 §4.3 补显式证据——写一个**独立证明函数**（返回类型等于待证命题）或在 `proof library` 登记命名证明，作为 `EvidenceRef::ExplicitProof` / `LibraryProof` 被 `FieldObligation` 引用；不改写构造表达式、不新增 `Box(..., proof)` 形态、也不给 evidence 字段写默认值（§14.1 的 DefaultOnEvidence 在声明期拒绝）。**源级构造多传一个证据实参**（`Box(3, 5, evidence)`）**不允许**：按 实参绑定单点 六条绑定规则，多出的实参落不到任何数据形参槽，报 E1010 / E1014 一族参数错误，不静默吞掉。
+**显式证据不是构造实参，是独立声明。**
+当自动 producer 交不出可验证证书（`Unproven`）时，程序员按 §4.3 补显式证据——写一个**独立证明函数**（返回类型等于待证命题）或在
+`proof library` 登记命名证明，作为 `EvidenceRef::ExplicitProof` / `LibraryProof` 被
+`FieldObligation` 引用；不改写构造表达式、不新增 `Box(..., proof)`
+形态、也不给 evidence 字段写默认值（§14.1 的 DefaultOnEvidence 在声明期拒绝）。**源级构造多传一个证据实参**（`Box(3, 5, evidence)`）**不允许**：按 实参绑定单点 六条绑定规则，多出的实参落不到任何数据形参槽，报 E1010
+/ E1014 一族参数错误，不静默吞掉。
 
-`FieldObligation` 必须能同时表示「还没产出证书」与「已验证证书」两种状态，故把原 `evidence: EvidenceRef`（只能指显式证据，装不下 producer 合成的 `Certificate`）拆成两槽：
+`FieldObligation` 必须能同时表示「还没产出证书」与「已验证证书」两种状态，故把原
+`evidence: EvidenceRef`（只能指显式证据，装不下 producer 合成的 `Certificate`）拆成两槽：
 
 ```text
 FieldObligation {
@@ -1250,15 +1352,27 @@ FieldObligation {
 CertificateRef { id: CertId, signature_hash: ContentHash }  // 指向 §13 编译期缓存里的 Proved(checked)
 ```
 
-两槽的合法组合：`(Some(ev), None)` = 显式证据待重放；`(None, Some(cr))` = 自动合成且已验证；`(None, None)` = 待 producer 搜索；`(Some, Some)` 非法（一条义务不消费两份证明）。`check` 通过后写 `certificate_ref`，`evidence_ref` 保留为来源标注。
+两槽的合法组合：`(Some(ev), None)` = 显式证据待重放；`(None, Some(cr))`
+= 自动合成且已验证；`(None, None)` = 待 producer 搜索；`(Some, Some)`
+非法（一条义务不消费两份证明）。`check` 通过后写 `certificate_ref`，`evidence_ref` 保留为来源标注。
 
-`FieldObligation` 在 `checker/refinement.rs` 的 refined walk 里生成；字段绑定复用 `bind_args_to_params`（实参绑定单点的六条规则），判定复用唯一单元 `judge_refined_obligation`。**证不出时不补值**：按 §4.3 补显式证据或返回 `Unproven`（E2031 / 一般性 E4023），没有「写错的 witness 值」这回事。
+`FieldObligation` 在 `checker/refinement.rs` 的 refined walk 里生成；字段绑定复用
+`bind_args_to_params`（实参绑定单点的六条规则），判定复用唯一单元
+`judge_refined_obligation`。**证不出时不补值**：按 §4.3 补显式证据或返回 `Unproven`（E2031
+/ 一般性 E4023），没有「写错的 witness 值」这回事。
 
-自引用精化字段（`v: Pos(v)`）是数据字段：它的 `Refined` 约束在构造点按既有调用点义务判定（§3.1 / §3.3），不是 evidence 字段，不产生 `FieldObligation`，也不改变 `runtime_field_index`。
+自引用精化字段（`v: Pos(v)`）是数据字段：它的 `Refined` 约束在构造点按既有调用点义务判定（§3.1 /
+§3.3），不是 evidence 字段，不产生 `FieldObligation`，也不改变 `runtime_field_index`。
 
 #### 14.3 泛型记录：proof family 参数 `P`（kind `T -> Proposition`）
 
-类型是「参数化记录 + **proof family 参数**」，不是「泛型 witness 留待后续」。`P` 的 kind 与 §14.1 的 proof-space 判据同源：**结果 sort 必须是 `space=Proof`**，即 `P` 是 proof/type family（命题族），不是 data family（数据类型族）。`T -> Proposition` 是 kind 记法（`Proposition` 是 §4.1 `SortSpace::Proof` 的 sort 别名），**不是源级类型名**：下面的 `yaoxiang` 块用当前解析器可接受的 `P: (T: Type) -> Type` 形态，kind 约束在声明与实例化处判定，不写进可解析代码块。
+类型是「参数化记录 + **proof family 参数**」。`P`
+的 kind 与 §14.1 的 space 模板判据同源：**结果 sort 必须是 `space=Proof`**，即 `P` 属 proof/type
+family（命题族）；data family（数据类型族）的 kind 与它不符。`T -> Proposition`
+是 kind 记法（`Proposition`
+是 §4.1 `SortSpace::Proof` 的 sort 别名），**源级类型名位置不出现它**：下面的 `yaoxiang`
+块用当前解析器可接受的 `P: (T: Type) -> Type`
+形态，kind 约束在声明与实例化处判定，不写进可解析代码块。
 
 ```yaoxiang
 Pos: (v: Int) -> Type = { v > 0 }
@@ -1270,15 +1384,30 @@ Cell: (T: Type, P: (T: Type) -> Type) -> Type = {
 }
 ```
 
-- **kind 判据**（正文记法，不是源级语法）：`P: T -> Proposition` 中 `Proposition` 是 `SortSpace::Proof` 的 sort 别名（§4.1）；等价于 `P` 的应用结果 `space=Proof`。`Array: (T: Type, N: Int) -> Type` 的 `space=Data`，把它传给 `Cell` 是 **kind 不符，声明期拒绝**（参数声明的 kind 就是 `T -> Proposition`，绑定 data family 是类型错误，不是「`w` 退化成数据字段」；§14.1 第 2 行只管**直接写出**数据类型族的字段）。多元形态 `(T, U) -> Proposition` 同理，实参按声明序全部落在严格前序数据字段上。
-- `P` 与 `T: Type` 同属编译期参数位（q=0，RFC-011 §4.1）。实例化 `Cell(Int, Pos)` 时 `P` 绑定到具体谓词 `Pos`（`space=Proof`），`w` 的命题变成 `Pos(v)`，位置规则与 §14.1 逐字相同；`Cell(Int, Array)` 在声明/实例化处因 kind 不符拒绝。
-- `P` 不是值参数、不占运行期槽；`P` 未绑定（泛型未实例化）时 `w` 的结果 sort 仍是 `Proof`（kind 已声明），但命题是开项，**构造点返回 `Unproven`**（不是声明期拒绝），不静默放行、也不退化成数据字段。实例化后判定按 §14.1 重跑。
-- 泛型记录的 evidence 判定在**实例化后**按 §14.1 重跑一次：`StructType` 的 `quantity` 随 `substitute` 代入 `P` 后仍为 `Some(Zero)`；`mono::substitute` 与 `types::solver` 的 Struct 臂按字段透传 `quantity`，不另造第二份判定。
-- 泛型 `Cell` 的导出随 `TypeDefPayload` 携带 `P` 的 kind（`T -> Proposition` 记法）与字段 obligation 模板（§14.4）；源级 `(T) -> Type` 与 kind 记法的对应由声明/实例化处的判据给出。
+- **kind 判据**（正文记法，不是源级语法）：`P: T -> Proposition` 中 `Proposition` 是
+  `SortSpace::Proof` 的 sort 别名（§4.1）；等价于 `P` 的应用结果
+  `space=Proof`。`Array: (T: Type, N: Int) -> Type` 的 `space=Data`，把它传给 `Cell` 是
+  **kind 不符，声明期拒绝**（参数声明的 kind 就是 `T -> Proposition`，绑定 data
+  family 是类型错误，不是「`w`
+  退化成数据字段」；§14.1 第 2 行只管**直接写出**数据类型族的字段）。多元形态
+  `(T, U) -> Proposition` 同理，实参按声明序全部落在严格前序数据字段上。
+- `P` 与 `T: Type` 同属编译期参数位（q=0，RFC-011 §4.1）。实例化 `Cell(Int, Pos)` 时 `P`
+  绑定到具体谓词 `Pos`（`space=Proof`），`w` 的命题变成
+  `Pos(v)`，位置规则与 §14.1 逐字相同；`Cell(Int, Array)` 在声明/实例化处因 kind 不符拒绝。
+- `P` 不是值参数、不占运行期槽；`P` 未绑定（泛型未实例化）时 `w` 的结果 sort 仍是
+  `Proof`（kind 已声明），但命题是开项，**构造点返回
+  `Unproven`**（不是声明期拒绝），不静默放行、也不退化成数据字段。实例化后判定按 §14.1 重跑。
+- 泛型记录的 evidence 判定在**实例化后**按 §14.1 重跑一次：`StructType` 的 `quantity` 随
+  `substitute` 代入 `P` 后仍为 `Some(Zero)`；`mono::substitute` 与 `types::solver`
+  的 Struct 臂按字段透传 `quantity`，不另造第二份判定。
+- 泛型 `Cell` 的导出随 `TypeDefPayload` 携带 `P` 的 kind（`T -> Proposition`
+  记法）与字段 obligation 模板（§14.4）；源级 `(T) -> Type`
+  与 kind 记法的对应由声明/实例化处的判据给出。
 
 #### 14.4 跨模块导出：`TypeDefPayload` 携带命题/证据槽
 
-含 evidence 字段的记录跨模块使用时，命题与证据槽必须随类型定义一起导出，不能让导入方「按字段名重猜」。载体是 `frontend::module::TypeDefPayload`：
+含 evidence 字段的记录跨模块使用时，命题与证据槽必须随类型定义一起导出，不能让导入方「按字段名重猜」。载体是
+`frontend::module::TypeDefPayload`：
 
 ```text
 TypeDefPayload {
@@ -1297,68 +1426,99 @@ TypeDefPayload {
 }
 ```
 
-- 导出面：`checker.rs` 构造 `TypeDefPayload` 时，对每个 `quantity == Some(Zero)` 的字段填一条 `EvidenceSlot`；`field_obligations` 与 `evidence_slots` 同源，不各写一份。
-- 导入面：导入方拿到 `EvidenceSlot` 后，用**自己的当前 `LogicSignature`** 验证——`signature_hash` 不符时按 §4.1 的跨签名三路径处理（翻译项 / 桥接公理 / 重新证明），不得直接复用导出方的 `Proved`；`libraries` 里引用到的库必须出现在导入方 `libraries` 列表里，否则 `Unproven` 并提示登记该库或写桥接。
-- 多文件/多模块构造点复用同一 `judge_refined_obligation`；跨模块不新增第二套判定入口（RFC-039 的静默通道禁令）。
+- 导出面：`checker.rs` 构造 `TypeDefPayload` 时，对每个 `quantity == Some(Zero)` 的字段填一条
+  `EvidenceSlot`；`field_obligations` 与 `evidence_slots` 同源，不各写一份。
+- 导入面：导入方拿到 `EvidenceSlot` 后，用**自己的当前 `LogicSignature`** 验证——`signature_hash`
+  不符时按 §4.1 的跨签名三路径处理（翻译项 / 桥接公理 / 重新证明），不得直接复用导出方的
+  `Proved`；`libraries` 里引用到的库必须出现在导入方 `libraries` 列表里，否则 `Unproven`
+  并提示登记该库或写桥接。
+- 多文件/多模块构造点复用同一
+  `judge_refined_obligation`；跨模块不新增第二套判定入口（RFC-039 的静默通道禁令）。
 
 #### 14.5 类型级 `b.w`：`ConstExpr::FieldPath` + evidence term
 
-witness 字段**只能类型级使用**（`b.w` 是用户可写的类型级语法，见本节末对 4A 的取代说明），值级读取一律拒绝：
+witness 字段**只能类型级使用**（`b.w`
+是用户可写的类型级语法，见本节末对 4A 的取代说明），值级读取一律拒绝：
 
-- **项表示**：`ConstExpr::FieldPath { base: Box<ConstExpr>, field: FieldId }` 是统一项世界里的字段路径项。`b.w` 在类型位置解析为 `FieldPath(NamedVar("b"), "w")`；它指称的不是运行期值，而是 `EvidenceSlot.evidence_ref` 对应的 **evidence term**（证明项）。
-- **evidence term**：`EvidenceTerm(FieldPath, EvidenceRef, signature_hash)` 是 `Certificate` 的一个 `EvidenceRef` 来源（§4.2），对应 `FieldObligation.evidence_ref` / `certificate_ref` 两槽（§14.2）里的显式证据或已验证证书。把 `b.w` 用于另一个命题（如 `Q(b.w)`）时，producer 把 `EvidenceTerm` 作为候选证书的前提，`Kernel::check` 按签名重放；`signature_hash` 不符则不复用。
-- **类型级用途**：`FieldPath` 可出现在谓词实参、类型构造实参位、另一命题的 evidence term 前提、以及 `TypeDefPayload.evidence_slots[i].proposition`（逐槽索引）。注意：`FieldPath` 指向 witness 时是**证明项前提**，不是「数据字段实参」——§14.1 的「evidence 字段实参只吃严格前序数据字段」约束的是 `P` 的数据实参，不禁止把前序 evidence 的证明项当作新命题的前提（后者经 `EvidenceTerm` 交 `check` 重放）。`b.w` 不产生运行期值、不占数据槽。
-- **值级拒绝**：`b.w` 出现在值表达式（`FieldAccess` 的 `Struct` 臂与 `TypeRef→Struct` 臂）报 **E1114**（`witness_field_not_readable`）。`FieldPath` 不是值项，`Evaluator` 与 IR 生成都不为它产物化值。
-- `ConstExpr` 的穷尽 `match` 补臂点（`const_eval::substitute`、`free_names`、`Display`、`translate::` 系列、`proof_execution`、`fold_proof_call_arg` 等）必须处理 `FieldPath`；未支持项语言的求值器遇到 `FieldPath` 返回 `Unproven`，不静默当 `NamedVar`。
+- **项表示**：`ConstExpr::FieldPath { base: Box<ConstExpr>, field: FieldId }`
+  是统一项世界里的字段路径项。`b.w` 在类型位置解析为
+  `FieldPath(NamedVar("b"), "w")`；它指称 `EvidenceSlot.evidence_ref` 对应的
+  **evidence term**（证明项）。
+- **evidence term**：`EvidenceTerm(FieldPath, EvidenceRef, signature_hash)` 是 `Certificate` 的一个
+  `EvidenceRef` 来源（§4.2），对应 `FieldObligation.evidence_ref` / `certificate_ref`
+  两槽（§14.2）里的显式证据或已验证证书。把 `b.w` 用于另一个命题（如 `Q(b.w)`）时，producer 把
+  `EvidenceTerm` 作为候选证书的前提，`Kernel::check` 按签名重放；`signature_hash` 不符则不复用。
+- **类型级用途**：`FieldPath` 可出现在谓词实参、类型构造实参位、另一命题的 evidence term 前提、以及
+  `TypeDefPayload.evidence_slots[i].proposition`（逐槽索引）。注意：`FieldPath`
+  指向 witness 时是**证明项前提**，落在数据字段实参之外——§14.1 的「evidence 字段实参只吃严格前序数据字段」约束的是
+  `P` 的数据实参，不禁止把前序 evidence 的证明项当作新命题的前提（后者经 `EvidenceTerm` 交 `check`
+  重放）。`b.w` 不产生运行期值、不占数据槽。
+- **值级拒绝**：`b.w` 出现在值表达式（`FieldAccess` 的 `Struct` 臂与 `TypeRef→Struct` 臂）报
+  **E1114**（`witness_field_not_readable`）。`FieldPath` 不是值项，`Evaluator`
+  与 IR 生成都不为它产物化值。
+- `ConstExpr` 的穷尽 `match`
+  补臂点（`const_eval::substitute`、`free_names`、`Display`、`translate::`
+  系列、`proof_execution`、`fold_proof_call_arg` 等）必须处理 `FieldPath`；未支持项语言的求值器遇到
+  `FieldPath` 返回 `Unproven`，不静默当 `NamedVar`。
 
 ```text
-// 设计示意（非可编译片段：Proved / FieldPath / evidence term 是内核项，见本节的接口定义）
-// 类型级使用：把 b.w 当证据前提, 不是取值
+// 设计示意：b.w 在类型位置解析为 FieldPath + evidence term
+// 类型级使用：把 b.w 当证据前提
 useWitness: (b: Box) -> Type = { Proved(b.w) }   // b.w 解析为 FieldPath + evidence term
 // 值级 b.w => E1114
 ```
 
-> **取代 4A 的「类型级无用户语法」**。4A 裁决（任务 6.9.5 的提交信息H0 裁决，2026-11-13）的前提是「`b.w` 需要 `ConstExpr::FieldPath` 与 proof token，属独立 term 语言设计，现在加会造第二 term world」，故裁定 V1 不提供用户 `b.w` 投影。`ConstExpr::FieldPath`、`EvidenceTerm`、`TypeDefPayload.evidence_slots` 都属于**同一套统一项世界**（§4，不是第二 term world），该前提不成立：**类型级 `b.w` 是用户可用语法**（上例 `useWitness`），4A 的「类型级 `b.w` 无用户语法」一条由本节取代，不再有效。4A 的其余两条——witness 是编译期字段、构造时证明、运行期擦除；字段表示 `quantity` + 命题类型——继续成立。值级 `b.w` 仍按 4A 拒绝（E1114）。`FieldPath` 只活在类型/命题位置，不是运行期字段路径，不构成「A 式运行期字段」。
-
 #### 14.6 不可变、擦除与诊断码
 
-- **5A 整体不可变**：含任一 evidence 字段的记录整体不可变——数据字段不得声明 `mut`、不得字段赋值、不得 `&mut` 借用、不得作为写方法接收者（含自动 `WriteBorrow`）。否则 witness 命题可能因字段改写失效，且当前无 runtime check / revalidation；违反报 **E1115**（`witness_record_immutable`）。更细粒度的线性/唯一性设计另案。
-- **擦除**：evidence 字段的 `quantity=Zero` ⇒ 不占运行期槽；`CreateStruct` / `GetField` / `SetField` / `resolve_field_index` 只认 `runtime_field_index` 的数据序；`Proved(checked)` 证书按 §13 编译期留存、运行期擦除；Runtime 模式的 Bool check 与 witness 无关。
+- **5A 整体不可变**：含任一 evidence 字段的记录整体不可变——数据字段不得声明
+  `mut`、不得字段赋值、不得 `&mut` 借用、不得作为写方法接收者（含自动
+  `WriteBorrow`）。否则 witness 命题可能因字段改写失效，且当前无 runtime check /
+  revalidation；违反报 **E1115**（`witness_record_immutable`）。更细粒度的线性/唯一性设计另案。
+- **擦除**：evidence 字段的 `quantity=Zero` ⇒ 不占运行期槽；`CreateStruct` / `GetField` / `SetField`
+  / `resolve_field_index` 只认 `runtime_field_index` 的数据序；`Proved(checked)`
+  证书按 §13 编译期留存、运行期擦除；Runtime 模式的 Bool check 与 witness 无关。
 - **诊断码分工**（各码各管一面，不借码、不静默）：
 
-| 码 | 触发 | 语义 |
-| --- | --- | --- |
-| **E4018** | 构造点 evidence 命题被判伪（经 `check` 确认的反例 / 内核直判） | 精化谓词违反，带反例 |
-| **E2031** | 构造点 evidence 命题 `Unproven`（精化通道，带 `assigned`/`var`/`constraint` 三槽） | 精化约束无法证明，提示补显式证据（§4.3） |
-| **E1114** | 值级读取 witness 字段 `b.w` | witness 字段不可值级读取 |
-| **E1115** | witness-bearing 记录的 `mut` / 字段赋值 / `&mut` / 写接收者 | 记录整体不可变 |
-| **E4023** | 非精化通道的一般性 `Unproven`（如 `FieldPath` 求值器不支持） | 一般性无法证明，带命题/原因/位置（§12.3） |
+| 码        | 触发                                                                               | 语义                                      |
+| --------- | ---------------------------------------------------------------------------------- | ----------------------------------------- |
+| **E4018** | 构造点 evidence 命题被判伪（经 `check` 确认的反例 / 内核直判）                     | 精化谓词违反，带反例                      |
+| **E2031** | 构造点 evidence 命题 `Unproven`（精化通道，带 `assigned`/`var`/`constraint` 三槽） | 精化约束无法证明，提示补显式证据（§4.3）  |
+| **E1114** | 值级读取 witness 字段 `b.w`                                                        | witness 字段不可值级读取                  |
+| **E1115** | witness-bearing 记录的 `mut` / 字段赋值 / `&mut` / 写接收者                        | 记录整体不可变                            |
+| **E4023** | 非精化通道的一般性 `Unproven`（如 `FieldPath` 求值器不支持）                       | 一般性无法证明，带命题/原因/位置（§12.3） |
 
-`ProofFunctionRequired` 仍走 E4020；一般性 `Unproven` 与 E2031 的分工不变（§12.3、RFC-013）。**声明期拒绝清单**（与 §14.1 第 4 行 + §14.3 的 kind 判据逐条对齐，共四类）：
+`ProofFunctionRequired` 仍走 E4020；一般性 `Unproven`
+与 E2031 的分工不变（§12.3、RFC-013）。**声明期拒绝清单**（与 §14.1 第 4 行 +
+§14.3 的 kind 判据逐条对齐，共四类）：
 
-| # | 拒绝形态 | 说明 |
-| --- | --- | --- |
-| 1 | `space=Proof` 但**前向引用**后序字段 `fₕ (h > i)` | 位置非法 |
-| 2 | **引用另一个 evidence 字段**作实参 | 位置非法 |
-| 3 | **把 `fᵢ` 自身当 evidence 实参且与其它字段混用**（SelfMixed：`P(fᵢ, fₕ)`） | 位置非法；纯自身 `P(fᵢ)` 是 §14.1 第 3 行的 admission 数据字段，不拒绝 |
-| 4 | `P` 的 **kind 为 data family**（§14.3） | kind 不符，声明/实例化处类型错误 |
+| #   | 拒绝形态                                                                   | 说明                                                                   |
+| --- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 1   | `space=Proof` 但**前向引用**后序字段 `fₕ (h > i)`                          | 位置非法                                                               |
+| 2   | **引用另一个 evidence 字段**作实参                                         | 位置非法                                                               |
+| 3   | **把 `fᵢ` 自身当 evidence 实参且与其它字段混用**（SelfMixed：`P(fᵢ, fₕ)`） | 位置非法；纯自身 `P(fᵢ)` 是 §14.1 第 3 行的 admission 数据字段，不拒绝 |
+| 4   | `P` 的 **kind 为 data family**（§14.3）                                    | kind 不符，声明/实例化处类型错误                                       |
 
-**此外，给 evidence 字段写默认值**（`w: Pos(v) = expr`，DefaultOnEvidence，§14.1 源头条款 / §14.2 构造条款）也在声明期拒绝——它没有运行期值可给，不静默按数据字段处理。上表（1）–（3）是 §14.1 第 4 行的位置非法形态（第 3 项即 SelfMixed），第（4）项是 §14.3 的 kind 不符；四者共同构成四类声明期拒绝。默认值是独立的字段声明检查，不与四类合并计数。
+**此外，给 evidence 字段写默认值**（`w: Pos(v) = expr`，DefaultOnEvidence，§14.1 源头条款 /
+§14.2 构造条款）也在声明期拒绝——它没有运行期值可给，不静默按数据字段处理。上表（1）–（3）是 §14.1 第 4 行的位置非法形态（第 3 项即 SelfMixed），第（4）项是 §14.3 的 kind 不符；四者共同构成四类声明期拒绝。默认值是独立的字段声明检查，不与四类合并计数。
 
-以上各项在声明处直接拒绝，不进构造点、不静默降级为数据字段。`space=Data` 的数据类型族应用（含 `Array(Int, n)`）与 `space=Proof` 的纯自引用精化（`v: Pos(v)`，admission）都是合法数据字段。**泛型未实例化不属声明期拒绝**：按 §14.3，`P` 未绑定时 `w` 的结果 sort 仍是 `Proof`、命题为开项，在**构造点**返回 `Unproven`（E2031 / E4023），不静默放行、也不退化成数据字段。声明期诊断码的归属（新增声明期码或复用 E1001/E1114/E1092）按实现轮 D2 裁决处理，本节只定拒绝清单与语义，不预占码位。
+以上各项在声明处直接拒绝，不进构造点、不静默降级为数据字段。`space=Data` 的数据类型族应用（含
+`Array(Int, n)`）与 `space=Proof`
+的纯自引用精化（`v: Pos(v)`，admission）都是合法数据字段。**泛型未实例化不属声明期拒绝**：按 §14.3，`P`
+未绑定时 `w` 的结果 sort 仍是 `Proof`、命题为开项，在**构造点**返回 `Unproven`（E2031 /
+E4023），不静默放行、也不退化成数据字段。声明期诊断码的归属（新增声明期码或复用 E1001/E1114/E1092）按实现轮 D2 裁决处理，本节只定拒绝清单与语义，不预占码位。
 
 ## 详细设计
 
 ### 语法变化
 
-| 之前 (RFC-022)                        | 之后 (本 RFC)                                                                |
-| ------------------------------------- | ---------------------------------------------------------------------------- |
-| `//! requires: NonEmpty(n) = n > 0`   | 编译期谓词作为参数类型 `(b: Positive(b))`                                    |
-| `//! ensures: ExistsMax(result, arr)` | 返回类型使用返回值形参 `-> (result: IsMax(T, arr, result))`                  |
-| `/*! invariant: ... !*/`              | 变量上的编译期谓词类型标注——Floyd-Hoare 不变式                               |
-| `//! decreases: n`                    | 测度写在精化类型位（`Terminates`）；编译器先自动探索，探索不出才要求显式给出 |
-| 规约是注释                            | 规约是类型系统                                                               |
-| `/*! invariant: ... !*/` 之外无记录证据 | 依赖记录 Σ：按 proof-space 判据区分 evidence 字段（q=0）与数据族字段，见 §14   |
+| 之前 (RFC-022)                          | 之后 (本 RFC)                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| `//! requires: NonEmpty(n) = n > 0`     | 编译期谓词作为参数类型 `(b: Positive(b))`                                              |
+| `//! ensures: ExistsMax(result, arr)`   | 返回类型使用返回值形参 `-> (result: IsMax(T, arr, result))`                            |
+| `/*! invariant: ... !*/`                | 变量上的编译期谓词类型标注——Floyd-Hoare 不变式                                         |
+| `//! decreases: n`                      | 测度写在精化类型位（`Terminates`）；编译器先自动探索，探索不出才要求显式给出           |
+| 规约是注释                              | 规约是类型系统                                                                         |
+| `/*! invariant: ... !*/` 之外无记录证据 | 依赖记录 Σ：按 space 模板区分 evidence 字段（quantity Zero / q=0）与数据族字段，见 §14 |
 
 ### 语法
 
@@ -1404,13 +1564,18 @@ predicate ::= identifier ':' params '->' 'Type' '=' '{' assertions '}'
 - **泛型交互**：编译期谓词可带泛型参数，如 `NonEmpty: (T: Type) -> (arr: Array(T)) -> Type`
 - **所有权交互**：编译期谓词中的表达式遵守所有权规则，只能读不能写
 - **类型推导**：编译期谓词的参数参与 HM 类型推导
-- **依赖记录 Σ**：记录字段按 §14 的 proof-space + 位置规则分为数据字段与 evidence 字段（`Quantity::Zero`）；proof family 参数 `P: T -> Proposition` 与 `TypeDefPayload.evidence_slots` 给出泛型与跨模块的完整语义
+- **依赖记录 Σ**：记录字段按 §14 的 space 模板 + 位置规则分为数据字段与 evidence 字段（`Quantity::Zero`）；proof
+  family 参数 `P: T -> Proposition` 与 `TypeDefPayload.evidence_slots` 给出泛型与跨模块的完整语义
 
 ### 运行时表示
 
 编译期谓词在运行时**按 dispatch 分派结果处理**：
 
-- **CompileTime 模式**（所有自由变量编译期已知）：`Kernel::check` 验证证书后，`Proved(checked)` 在编译期留存、运行期完全擦除。`Positive: (x: Int) -> Type = { x > 0 }`——参数 `b: Positive(5)` 在运行时的表示就是 `Int`；精化条件 `{ 5 > 0 }` 已通过，证书不进入运行期布局。Σ evidence 字段按 §14 同此：`base` 不进布局、`CreateStruct` data-only、值级 `b.w` 报 E1114。
+- **CompileTime 模式**（所有自由变量编译期已知）：`Kernel::check(Γ, proof, proposition, signature)`
+  验证 proof 后，`Proved(checked)`
+  在编译期留存、运行期完全擦除。`Positive: (x: Int) -> Type = { x > 0 }`——参数 `b: Positive(5)`
+  在运行时的表示就是 `Int`；精化条件 `{ 5 > 0 }` 已通过，proof/certificate 不进入运行期布局。Σ
+  evidence 字段按 §14 同此：`base` 不进布局、`CreateStruct` data-only、值级 `b.w` 报 E1114。
 - **Runtime 模式**（存在运行时自由变量）：保留运行时 check——在值层面执行 Bool 检查，注入流敏感假设集 Γ。详见 §11 的 dispatch 分派管道与 §13 的擦除模型。
 
 将编译期谓词放在类型位置（如 `f(x: Positive(x))`）不产生包装类型、不分配额外内存。但 `x`
@@ -1422,10 +1587,18 @@ predicate ::= identifier ':' params '->' 'Type' '=' '{' assertions '}'
 ### 编译器改动
 
 1. **解析器**：编译期谓词与证明函数使用标准函数语法，无需额外解析规则
-2. **证明内核**：`Kernel::check(signature, certificate, proposition)` 与 `CheckVerdict`；按 `signature.rules` 重放 `Certificate.steps`，是 `Proved` 的唯一出口
-3. **逻辑签名与库**：`LogicSignature`（sorts / rules / axioms / `libraries: [LibraryRef]` / hash），每个 `LibraryRef` 带 `kind/id/manifest/hash`，签名 hash 覆盖全部库；签名可替换，跨签名走显式翻译或桥接公理
-4. **Certificate producer**（不可信）：内核直判规则、Γ/`q=0` 证据、证明函数、SMT-LIB 2.6 翻译（默认 Z3、备选 CVC5）、tactics、proof search；全部只交候选 `Certificate`，`unsat` 不直达 `Proved`（§8）
-5. **验证条件生成**：WP/SP 演算、循环不变式、以及 §14 记录构造的 `FieldObligation`（字段位置规则 / `bind_args_to_params` / `judge_refined_obligation`），产出命题与候选证书，不自行判定
+2. **证明内核**：`Kernel::check(Γ, proof, proposition, signature)` 与 `CheckVerdict`；按
+   `signature.rules` 重放 proof 的 steps（core proof term 或 `Certificate`），核验 `GammaVar`
+   命中入口 Γ，是 `Proved` 的唯一出口
+3. **逻辑签名与库**：`LogicSignature`（sorts / rules / axioms / `libraries: [LibraryRef]` /
+   hash），每个 `LibraryRef` 带
+   `kind/id/manifest/hash`，签名 hash 覆盖全部库；签名可替换，跨签名走显式翻译或桥接公理
+4. **Certificate producer**（不可信）：内核直判规则、Γ 等式事实、q 擦除读数、证明函数、SMT-LIB
+   2.6 翻译（默认 Z3、备选 CVC5）、tactics、proof search；全部只交候选 proof term /
+   `Certificate`，`unsat` 不直达 `Proved`（§8）
+5. **验证条件生成**：WP/SP 演算、循环不变式、以及 §14 记录构造的 `FieldObligation`（字段位置规则 /
+   `bind_args_to_params` /
+   `judge_refined_obligation`），产出命题与候选 proof/certificate，不自行判定
 6. **错误报告**：反例（经 `check` 确认）+ 未解命题 + 原因 + 补证据提示 + 源码位置关联（§12.3）
 
 ### 向后兼容性
@@ -1434,6 +1607,13 @@ predicate ::= identifier ':' params '->' 'Type' '=' '{' assertions '}'
 - ✅ 编译期谓词在 CompileTime 模式下零运行时开销，Runtime 模式下仅保留必要的 Bool 检查
 - ⚠️ RFC-022 的 `//!` 语法不再支持——但 022 从未被实现，无迁移负担
 - ⚠️ 记录类型新增 §14 的 evidence 字段位置规则：原先「字段名恰好是谓词应用、静默当数据字段」的程序转为编译期 witness 判定（值级读取 E1114、witness-bearing 记录不可变 E1115），属对外行为变更，按语义修正分流的 D/E 类登记
+- ⚠️ 内核入口改为
+  `Kernel::check(Γ, proof, proposition, signature)`：旧三参数调用点走一个版本的兼容层；`Certificate.context`
+  退役，假设只来自 Γ
+- ⚠️ `space` 扩为 `Data/Proof/TypeLevel` + 模板：按家族登记的二值 `SortSpace`
+  程序需重新分类；未知 space 报错
+- ⚠️ `q=0` 的调用侧证据义务退休，`n: N` 钉住保留；q 视图按 011c §5.6 迁移
+- ✅ 旧 accepted 程序行为保持；D 类变更逐条登记，基线同提交再生并人工 review
 
 ## 权衡
 
@@ -1443,81 +1623,102 @@ predicate ::= identifier ':' params '->' 'Type' '=' '{' assertions '}'
 - **统一性**：编译期谓词与普通函数使用完全相同的语法，无概念分裂
 - **producer 透明**：程序员不需要知道 SMT 的存在，心智模型是「补显式证据 → 内核按签名验证」；后端可替换
 - **渐进式采用**：可从一个编译期谓词开始，逐步增加覆盖
-- **最小运行时开销**：证书与 `q=0` 项编译期留存、运行期擦除；Runtime 模式仅保留必要的 Bool 检查
+- **最小运行时开销**：proof/certificate 与
+  `q=0`/`n:N`/TypeLevel 项编译期留存、运行期擦除；Runtime 模式仅保留必要的 Bool 检查
 
 ### 缺点
 
-- **编译时间**：certificate producer 的搜索与内核重放都增加编译时间，但 producer 预算（§8.4）与证书步数上限保证可控
-- **自动证明边界**：producer 交不出可验证证书时内核返回 `Unproven` 并提示补证据。这不是语言缺陷——这是停机问题的必然结论。内核诚实区分「算不出」与「不成立」
+- **编译时间**：certificate
+  producer 的搜索与内核重放都增加编译时间，但 producer 预算（§8.4）与证书步数上限保证可控
+- **自动证明边界**：producer 交不出可验证证书时内核返回 `Unproven`
+  并提示补证据。这属停机问题的必然结论。内核诚实区分「算不出」与「不成立」
 - **学习曲线**：编写有效的编译期谓词、证明函数与选择逻辑签名需要理解 Curry-Howard 同构与「签名相对」的基本直觉
 - **实现复杂度**：编译期证明管道的统一需要精心设计
 
 ### 风险缓解
 
-- producer 预算硬限制（搜索步数 10,000 / 时间 100ms / 实例化深度 3）与证书重放步数上限，超预算返回 `Unproven`（§8.4）
+- producer 预算硬限制（搜索步数 10,000 / 时间 100ms / 实例化深度 3）与证书重放步数上限，超预算返回
+  `Unproven`（§8.4）
 - 依赖类型预归约：确定性的值计算由内核直判规则先吃掉，producer 只啃非确定部分
-- `Unproven` 不是死路：补显式证据（证明函数、proof library 条目、换签名 / 桥接公理，§4.3）；终止域在类型位给出测度（§6.9）——全部经 `Kernel::check` 验证
-- 增量验证：`Proved(checked)` 按 `signature_hash + proposition + certificate` 缓存，仅重算签名变更或证书失效的模块
+- `Unproven` 不是死路：补显式证据（证明函数、proof
+  library 条目、换签名 / 桥接公理，§4.3）；终止域在类型位给出测度（§6.9）——全部经 `Kernel::check`
+  验证
+- 增量验证：`Proved(checked)` 按 `signature_hash + proposition + certificate`
+  缓存，仅重算签名变更或证书失效的模块
 - 清晰的错误信息 + 经 `check` 确认的反例 + 未解命题 + 原因 + 补证据提示 + 一行预算摘要（§12.3）
 
 ## 替代方案
 
-| 方案                               | 为什么不选择                                                                                                |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| RFC-022：`//!` 注释式规约          | 规约与类型分裂，违反 Curry-Howard 同构                                                                      |
-| 独立规约文件（如 CVL）             | 规约与代码分离，增加维护成本                                                                                |
-| 仅运行时断言                       | 无法静态保证正确性                                                                                          |
+| 方案                               | 为什么不选择                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| RFC-022：`//!` 注释式规约          | 规约与类型分裂，违反 Curry-Howard 同构                                                                                                       |
+| 独立规约文件（如 CVL）             | 规约与代码分离，增加维护成本                                                                                                                 |
+| 仅运行时断言                       | 无法静态保证正确性                                                                                                                           |
 | 外部证明助手（如 Coq）             | 与编译器割裂，需要独立的证明语言和信任边界。YaoXiang 的选择：证明就是 YaoXiang 代码，证书经 `Kernel::check` 按可替换签名验证，不硬编码信任根 |
-| **本方案：编译期谓词作为一等公民** | ✅                                                                                                          |
+| **本方案：编译期谓词作为一等公民** | ✅                                                                                                                                           |
 
 ## 实现策略
 
 ### 阶段划分
 
-| 阶段       | 内容                                                                                                       |
-| ---------- | ---------------------------------------------------------------------------------------------------------- |
-| **阶段 1** | `Kernel::check` + `LogicSignature` + `Certificate` + `CheckVerdict`；内核直判规则（结构等价、βδι-归约、defeq） |
-| **阶段 2** | axiom library / proof library 的 manifest 与哈希；证明函数与显式证据接入；proof-producing 适配器把 `unsat` 展开成登记规则的 `ProofStep` |
-| **阶段 3** | 循环不变式 VC 生成 + 终止检查（§6、§6.9）+ 依赖记录 Σ 的字段位置规则、构造义务、`FieldPath` 类型级使用（§14）走同一 `check` |
-| **阶段 4** | 按 `signature_hash` 的证书缓存 + 增量验证 + `TypeDefPayload` 跨模块证据槽 + 跨签名翻译/桥接公理 + IDE 支持（§14.4） |
+| 阶段       | 内容                                                                                                                                                                              |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **阶段 1** | `Kernel::check(Γ, proof, proposition, signature)` + `LogicSignature` + `ProofTerm`/`Certificate` + `CheckVerdict`；space 三值与模板；内核直判规则（结构等价、βδι-归约、defeq）    |
+| **阶段 2** | axiom library / proof library 的 manifest 与哈希；证明函数转 core proof term；proof-producing 适配器把 `unsat` 展开成登记规则的 `ProofStep`；阶段 1 SMT 保守降级为 `ProducerHint` |
+| **阶段 3** | 循环不变式 VC 生成 + 终止检查（§6、§6.9）+ 依赖记录 Σ 的字段位置规则、构造义务、`FieldPath` 类型级使用（§14）走同一 `check`                                                       |
+| **阶段 4** | 按 `signature_hash` 的证书缓存 + 增量验证 + `TypeDefPayload` 跨模块证据槽 + 跨签名翻译/桥接公理 + IDE 支持（§14.4）                                                               |
 
 ### 依赖关系
 
 - RFC-010: 统一类型语法 — 编译期谓词基于 `name: type = value`
 - RFC-011: 泛型系统 — 编译期谓词可带泛型参数
 - RFC-009: 所有权模型 — 编译期谓词表达式遵守所有权规则
+- RFC-011c: 完整 Π/Σ 核心 — proof term、space 三值、擦除与内核（草案）
+- RFC-027a: 终止测度 — `Terminates` 与显式测度（草案/已接受）
+- RFC-027b: L2 关系规格 — State/Hoare/关系验证（草案）
 
 ## 开放问题
 
-- [x] **wasm32 目标的 Z3 可用性**：wasm 下无 Z3（SMT 代码全部 `cfg(not(target_arch = "wasm32"))` 排除）。
+- [x] **wasm32 目标的 Z3 可用性**：wasm 下无 Z3（SMT 代码全部 `cfg(not(target_arch = "wasm32"))`
+      排除）。
       影响范围与降级方向：
       - `ownership.rs` `smt_cut` 恒返回 `false` → 回边穿越 → **保守拒绝**（sound 方向，只是少收窄）
       - 终止检查策略 1、谓词第 2b/3 级整体跳过
 
-  **修正（2026-10-01）**：原文称这些路径「当前**不可达**」（理由是 `predicate_defs`
-  生产从无填充、`parser` 不产生 `MonoType::Refined`、`with_solver` 生产从不调用），
-  已不成立——三处都已落地（谓词定义注册 #377-3；精化类型正格化；生产管线注入
-  求解器）。故 wasm 与 native 的差异不再仅限于 `smt_cut` 的精度：
+  wasm 与 native 的差异：
 
-  | 路径 | native | wasm | 降级方向 |
-  | --- | --- | --- | --- |
-  | 终止检查显式测度判定 | 判定 | `Unjudged` | 不报 E4022（少报） |
-  | 良基性判定 | 判定 | `Unjudged` | 不报 E4022（少报） |
-  | 精化谓词的 SMT 蕴含级 | 执行 | 跳过 | 落到 `Unproven` |
+  | 路径                  | native | wasm       | 降级方向           |
+  | --------------------- | ------ | ---------- | ------------------ |
+  | 终止检查显式测度判定  | 判定   | `Unjudged` | 不报 E4022（少报） |
+  | 良基性判定            | 判定   | `Unjudged` | 不报 E4022（少报） |
+  | 精化谓词的 SMT 蕴含级 | 执行   | 跳过       | 落到 `Unproven`    |
 
-  均为**保守**方向（producer 少一条搜索路径 ⇒ 候选证书少 ⇒ `Unproven`，`Kernel::check` 本身不变），不影响 soundness。按 §8.7 的口径，下表按「producer 可得性」解释，不再按「判定精度」解释。若要精度一致，
+  均为**保守**方向（producer 少一条搜索路径 ⇒ 候选证书少 ⇒ `Unproven`，`Kernel::check`
+  本身不变），不影响 soundness。按 §8.6 的口径，下表按「producer 可得性」解释。若要精度一致，
   方案与代价见 issue #376（结论：优先 JS 侧 Z3 实例，而非把 Z3 链进主 wasm——
   后者需换 emcc 构建体系且产物从 3 MB 涨到 ~20 MB）。
-- [x] **SMT 求解器选择**：默认 Z3（MIT 协议，最广泛验证）。CVC5 作为 SMT-LIB 兼容备选，编译器标志切换。SMT-LIB 2.6 是 producer 的翻译目标——它是候选证书的输入格式，不是信任边界；`Proved` 的唯一出口仍是 `Kernel::check`（§8）。不做自定义通用求解器接口，也不把 `unsat` 当判定结果。
-- [x] **求解预算的具体数值**：producer 搜索步数 10,000 / 时间 100ms / 量词实例化深度 3，另设证书重放步数上限（§8.4）。编译器内部固定，不给 knob。实际使用中如有真实用例证明不够（非「用户写错了」），再调整。
-- [x] **量词支持范围**：语言层面不限制量词阶数。编译期谓词接受 Type 参数——Type 包括函数类型——因此高阶量词是类型系统的自然推论，不需要特殊语法。producer 可处理一阶量词（forall/exists，支持交错嵌套，由预算深度 3 限制）并交出候选证书；高阶量词交不出可验证证书时，内核返回 `Unproven` 并提示补显式证据——写一个返回类型等于该命题的 YaoXiang 证明函数（§4.3），由 `Kernel::check` 按当前签名验证。不需要外部导出，不需要 AI，不需要交互式证明模式。一切都是 YaoXiang 代码，一切由证明内核验证。
-- [x] **反例格式化**：源码变量名直接用作 SMT 变量名（加上模块前缀避免冲突）。producer 返回的 `sat + model` 是候选反例，必须经 `Kernel::check` 确认使命题为假后才渲染。输出格式：变量名 = 具体值 + 源码位置 + 谓词定义位置。不做复杂映射层。
+
+- [x] **SMT 求解器选择**：默认 Z3（MIT 协议，最广泛验证）。CVC5 作为 SMT-LIB 兼容备选，编译器标志切换。SMT-LIB
+      2.6 是 producer 的翻译目标——它只作候选证书的输入格式，信任边界在签名与内核；`Proved`
+      的唯一出口仍是
+      `Kernel::check`（§8）。不做自定义通用求解器接口，也不把 `unsat` 当判定结果。
+- [x] **求解预算的具体数值**：producer 搜索步数 10,000 / 时间 100ms
+      / 量词实例化深度 3，另设证书重放步数上限（§8.4）。编译器内部固定，不给 knob。实际使用中如有真实用例证明不够（非「用户写错了」），再调整。
+- [x] **量词支持范围**：语言层面不限制量词阶数。编译期谓词接受 Type 参数——Type 包括函数类型——因此高阶量词是类型系统的自然推论，不需要特殊语法。producer 可处理一阶量词（forall/exists，支持交错嵌套，由预算深度 3 限制）并交出候选证书；高阶量词交不出可验证证书时，内核返回
+      `Unproven` 并提示补显式证据——写一个返回类型等于该命题的 YaoXiang 证明函数（§4.3），由
+      `Kernel::check`
+      按当前签名验证。不需要外部导出，不需要 AI，不需要交互式证明模式。一切都是 YaoXiang 代码，一切由证明内核验证。
+- [x] **反例格式化**：源码变量名直接用作 SMT 变量名（加上模块前缀避免冲突）。producer 返回的
+      `sat + model` 是候选反例，必须经 `Kernel::check`
+      确认使命题为假后才渲染。输出格式：变量名 = 具体值 + 源码位置 + 谓词定义位置。不做复杂映射层。
 - [x] ~~**与 `ref` 智能指针的编译期谓词交互？**~~
       → 已决策：编译期谓词只允许不可变借用或已转移所有权的值。可变借用的值不可出现在编译期谓词中。
 - [x] **`forall` 谓词违反计数量度对非相邻操作的扩展？**
-      → 不扩展。当前覆盖范围（相邻交换、相邻移动）由策略 1（线性秩函数）互补覆盖——快排外层区间收缩由策略 1 兜底，堆排序由策略 1（数组索引模式）兜底。不能由任何策略证明终止的循环，编译器直接报错——这是硬安全哲学，不是缺陷。如果未来有真实场景（非学术构造）的算法四种策略都无法覆盖，再重新讨论。→
-      **再讨论已触发（2026-09-14，#318）**：非结构递归（gcd 类非直接递减、相互递归、归并分区）即本条款预期的真实场景——测度探索的模板序列无法自动拿下它们，且它们无法在不破坏可读性的前提下改写为可分析的迭代模式。结论：硬安全哲学不变（测度写得不对仍被经 `check` 确认的反例打回，人只能证不出来、不能证错），但「探索不出即拒绝」放宽为「探索不出可由程序员在类型位显式给出测度」——见 §6.9。
-- [x] **线性秩函数枚举组合爆炸**：候选枚举上限为 3 个有界变量。≤3 时枚举所有线性组合、逐个产出候选证书交 `Kernel::check`。>3 时只尝试单变量度量（`v_i`、`u_i - v_i`），失败直接报编译错误——提示程序员「循环有 >3 个有界变量，自动 producer 无法合成多变量度量，请补显式证据」。这不是工程妥协——是迫使程序员写更简单的循环。
+      → 不扩展模板序列。非结构递归（gcd 类非直接递减、相互递归、归并分区）由程序员在类型位显式给出测度（§6.9）；硬安全哲学不变（测度写得不对仍被经
+      `check`
+      确认的反例打回，人只能证不出来、不能证错）。
+- [x] **线性秩函数枚举组合爆炸**：候选枚举上限为 3 个有界变量。≤3 时枚举所有线性组合、逐个产出候选证书交
+      `Kernel::check`。>3 时只尝试单变量度量（`v_i`、`u_i - v_i`），失败直接报编译错误——提示程序员「循环有 >3 个有界变量，自动 producer 无法合成多变量度量，请补显式证据」。这是为了迫使程序员写更简单的循环。
 
 ## 参考文献
 
