@@ -38,6 +38,7 @@ title: "RFC 索引"
 | RFC-034 | [RFC-034: 统一调试工具链](draft/034-debug-toolchain.md) | 晨煦 | 2026-07-06 | 草案 |
 | RFC-035 | [RFC-035: MCP Server 支持（AI Agent 集成）](draft/035-mcp-server.md) | 晨煦 | 2026-07-11 | 草案 |
 | RFC-029a | [RFC-029a: 模块缓存与增量重编译](draft/029a-module-cache-incremental.md) | 晨煦 | 2026-09-07 | 草案 |
+| RFC-027b | [RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面](draft/027b-certificate-exchange-kernel-check.md) | 晨煦 | 2026-11-30 | 草案 |
 
 ---
 
