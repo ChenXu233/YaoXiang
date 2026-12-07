@@ -691,10 +691,17 @@ impl Translator {
         type_func: &FunctionIR,
         body: &crate::middle::ir::ir::TypeDeclBody,
     ) -> Result<crate::middle::bytecode::file::FunctionCode, Diagnostic> {
-        let fields = &body.fields;
         let struct_name = &type_func.name;
 
-        if fields.is_empty() {
+        // 构造器 IR 的唯一合成点是 lower::constructor。本翻译器只负责把
+        // 那份 FunctionIR 翻成字节码；字段筛选、witness 跳过和运行期槽位
+        // 映射都不在这里重写。
+        let Some(temp_func) = crate::middle::lower::constructor_ir(
+            struct_name,
+            type_func.def,
+            body,
+            type_func.return_type.clone(),
+        ) else {
             // 无字段类型（如枚举）——返回空构造函数
             return Ok(crate::middle::bytecode::file::FunctionCode {
                 name: struct_name.clone(),
@@ -707,74 +714,6 @@ impl Translator {
                 local_names: HashMap::new(),
                 debug_map: HashMap::new(),
             });
-        }
-
-        // 6.9.5-B.1b / H2：构造参数与运行期槽**只含数据字段**。
-        //
-        // witness 字段是编译期证据、运行期无数据槽，故不占构造参数位
-        //（`Box(v0)`，不是 `Box(v0, w0)`）；声明序 → 运行期序的映射只走
-        // `runtime_field_index`（唯一映射点，见 `types/mono.rs`）。
-        // B.1a 保证生产路径不产出 `Some(Zero)`，故对现存程序是恒等变换。
-        let quantities: Vec<_> = fields.iter().map(|field| field.quantity).collect();
-        let data_field_count =
-            crate::frontend::core::types::mono::runtime_field_count(quantities.iter().copied());
-
-        // 构造函数 IR 指令序列：Load(每个数据字段) + CreateStruct + Ret
-        let mut ir_instructions = Vec::new();
-        let mut field_operands = Vec::new();
-        let mut param_types: Vec<MonoType> = Vec::new();
-
-        for (declared_index, field) in fields.iter().enumerate() {
-            let Some(runtime_index) = crate::frontend::core::types::mono::runtime_field_index(
-                quantities.iter().copied(),
-                declared_index,
-            ) else {
-                continue;
-            };
-            ir_instructions.push(Instruction::Load {
-                dst: Operand::Local(runtime_index),
-                src: Operand::Arg(runtime_index),
-                // 合成构造函数：无源码对应语句，位置诚实留空
-                span: Span::dummy(),
-            });
-            field_operands.push(Operand::Local(runtime_index));
-            param_types.push(field.ty.clone());
-        }
-
-        let result_reg = data_field_count;
-        ir_instructions.push(Instruction::CreateStruct {
-            dst: Operand::Local(result_reg),
-            type_name: struct_name.clone(),
-            fields: field_operands,
-            span: Span::dummy(),
-        });
-        ir_instructions.push(Instruction::Ret {
-            value: Some(Operand::Local(result_reg)),
-            span: Span::dummy(),
-        });
-
-        // 创建临时 FunctionIR 用于 translate_instruction
-        let mut locals: Vec<LocalSlot> = param_types.iter().cloned().map(LocalSlot::temp).collect();
-        // 临时槽类型 = 声明类型的身份（lower 随 TypeDeclBody 携带）。
-        // 不按 IR 函数名的点号反解身份：名字是投影的像，反解会引入第二套编码。
-        locals.push(LocalSlot::temp(MonoType::TypeRef(body.identity.clone())));
-
-        let temp_func = FunctionIR {
-            name: struct_name.clone(),
-            // 构造器与类型同一绑定身份：调用 Point(...) 解析到类型的 DefId
-            def: type_func.def,
-            params: param_types,
-            return_type: type_func.return_type.clone(),
-            generic_params: None,
-            body: FunctionBody::Code {
-                // 合成构造函数体没有跳转：`partition_blocks` 给出单块 + 空出边，
-                // 与手工构造等价（块构造走唯一入口，见 `ir::ir::partition_blocks`）。
-                blocks: crate::middle::ir::ir::partition_blocks(ir_instructions.clone()),
-                entry: 0,
-                locals: locals.clone(),
-                values: Vec::new(),
-                value_slots: Vec::new(),
-            },
         };
 
         // 设置临时当前函数，调用 translate_function 完成翻译

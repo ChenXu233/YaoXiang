@@ -8,6 +8,7 @@
 //! - `release.rs` — `super::super::release`（#591 值释放事实的 CFG 规划与插入）
 
 mod budget;
+mod constructor;
 mod identity_keys;
 mod pattern_range;
 mod query;

@@ -20,6 +20,7 @@
 //! impl 文件，拆成 lower 子模块后仍要跨文件读写同一份生成器状态。
 
 mod const_eval;
+mod constructor;
 mod curry;
 mod expr;
 mod globals;
@@ -32,6 +33,8 @@ pub(in crate::middle) mod release;
 mod scope;
 mod stmt;
 mod synth;
+
+pub(crate) use constructor::constructor_ir;
 
 #[cfg(test)]
 mod tests;

@@ -1313,8 +1313,10 @@ python scripts/dev/testsuite.py plan
   `Dict(K, V)` 的第一片**（字面量、键查/写、`contains`、`.length`、E6008 缺键、`String`
   键值所有权与别名；见「容器（Dict）」）；**S4.3 已落地 `Tuple` 的第一片**（1–4 个
   标量/`String` 字段、常量索引、字段所有权；见「容器（Tuple）」）。`Set`/结构体/`Range`、迭代/嵌套容器、
-  `std.list`/`std.dict` 库函数、容器全局与容器闭包 env 留给后续切片。结构体构造函数目前在字节码翻译期由 `TypeDeclBody`
-  合成，AOT 若要构造结构体，先裁决合成点的归属，不在两个后端各写一份。
+  `std.list`/`std.dict` 库函数、容器全局与容器闭包 env 留给后续切片。结构体构造器的
+  IR（`Load`/`CreateStruct`/`Ret`）已收拢到 `middle/lower/constructor.rs` 的唯一
+  合成点：字节码翻译器消费该 `FunctionIR`；AOT 的构造调用消费与 `Struct` 值类型随
+  结构体切片接入。合成本身不再由某个后端的翻译器各写一份。
 - **闭包**：`{ fnptr, envptr }`
   与隐藏 env 指针的 ABI 已由批次 5.1 与 S6.2a 固定（见「闭包值」与「闭包环境（curry）」）。环境释放由 S3.1 落地；`spawn`
   捕获的环境布局仍未落定（属 S9，当前 `Spawn` 指令本身被拒绝）。
