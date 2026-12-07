@@ -230,6 +230,7 @@ typedef struct {
 #define YX_OBJECT_KIND_LITERAL 3u
 #define YX_OBJECT_KIND_VEC 4u
 #define YX_OBJECT_KIND_DICT 5u
+#define YX_OBJECT_KIND_TUPLE 6u
 // 字面量对象在只读段里：计数写成哨兵，retain/release 必须在**任何写之前**
 // 短路返回——往 .rodata 写字节是进程崩溃，不是可恢复错误。
 #define YX_RC_IMMORTAL UINT64_MAX
@@ -356,7 +357,7 @@ void __yx_rt_release(void *object) {
     // 字面量）登记 NULL，这里空转——「没有字段要 release」与「没有析构」是
     // 同一种形态。
     if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC ||
-         header->kind == YX_OBJECT_KIND_DICT) &&
+         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE) &&
         header->destroy != NULL) {
         header->destroy(object);
     }
@@ -401,6 +402,33 @@ void *__yx_rt_env_alloc(uint64_t bytes, YxEnvDestroy destroy) {
         yx_rc_track(environment);
     }
     return environment;
+}
+
+// ── 元组（S4.3）────────────────────────────────────────────────────
+//
+// 元组载荷是按形状排序的固定字段区；字段偏移与字节数由发射层按目标数据布局
+// 取 store size，运行时只负责带头分配、零初始化与析构登记。String 字段的
+// release 由发射层按形状生成的 `void(ptr)` 完成，析构槽与 Vec/Dict 同一条
+// release 路径（计数归零、毒化/free 之前）。
+
+void *__yx_rt_tuple_alloc(uint64_t bytes, YxEnvDestroy destroy) {
+    yx_rc_trace();
+    const uint64_t payload = bytes == 0 ? 1 : bytes;
+    YxObjectHeader *header = calloc(1, sizeof(YxObjectHeader) + (size_t)payload);
+    if (header == NULL) {
+        fputs("error: out of memory while allocating a tuple\n", stderr);
+        exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_TUPLE;
+    header->size = bytes;
+    header->destroy = destroy;
+    void *payload_pointer = (void *)(header + 1);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(payload_pointer);
+    }
+    return payload_pointer;
 }
 
 // ── 字符串（批次 4.1）──────────────────────────────────────────────

@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER = ROOT / "tests" / "aot-ledger.json"
 TARGET = "native_aot"
-EXPECTED_ENTRIES = 17
+EXPECTED_ENTRIES = 18
 STATES = {"supported", "expected-reject"}
 EXPECTED = [
     ("branch-no-phi", "supported"),
@@ -39,6 +39,7 @@ EXPECTED = [
     ("env-field-release", "supported"),
     ("vec-container", "supported"),
     ("dict-container", "supported"),
+    ("tuple-container", "supported"),
 ]
 RESULT_PATTERN = re.compile(
     r"^test result: ok\. 1 passed; 0 failed", re.MULTILINE

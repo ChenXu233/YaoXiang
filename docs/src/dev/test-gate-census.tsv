@@ -162,6 +162,10 @@ test_native_non_exit_block_local_drop_is_release_point	src/backends/llvm/tests/a
 test_native_parameter_slot_drop_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_unnamed_temp_drop_is_release_point	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_int_local_drop_is_no_op	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_scalar_and_string_fields_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_owns_heap_object_and_signature	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx2 is_somex1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_nested_field_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_constant_index_out_of_range_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_vec_scalar_literal_index_and_length_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_vec_string_element_read_into_untyped_value_is_borrowed	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_vec_string_element_returned_is_owned	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
@@ -203,7 +207,7 @@ test_native_contains_on_vec_is_rejected_with_location	src/backends/llvm/tests/an
 test_native_dict_load_index_key_type_mismatch_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_dict_store_index_value_type_mismatch_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_moved_dict_slot_gets_implicit_exit_release	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_only_void_scalar_has_no_llvm_form	src/backends/llvm/tests/codegen.rs	matchesx1 assertx3 is_somex1 is_nonex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_only_void_scalar_has_no_llvm_form	src/backends/llvm/tests/codegen.rs	matchesx1 assertx3 is_somex1 is_nonex1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 cancelled_task_waits_for_control_deps_to_preserve_resource_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx4 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
@@ -2987,6 +2991,11 @@ test_native_dict_int_key_ir_module_matches_expected_behavior	tests/integration/n
 test_native_dict_empty_literal_ir_module_length_and_membership	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_dict_empty_literal_missing_key_reports_e6008	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_dict_owned_string_key_is_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_arities_and_alias_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_string_fields_are_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_parameter_and_return_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_nested_field_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_global_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_dict_float_key_ir_is_rejected_with_location	tests/integration/native_aot.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_build_without_llvm_never_falls_back	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_issue_fixture_85_prints_b	tests/integration/pattern_range.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

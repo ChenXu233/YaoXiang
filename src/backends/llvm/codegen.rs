@@ -25,7 +25,7 @@ use crate::util::span::Span;
 
 use super::analysis::{
     owned_value_rule, owns_heap_object, ContainerScalar, FunctionAnalysis, ModuleAnalysis,
-    OwnedSignature, OwnedValueRule, ScalarType,
+    OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -123,6 +123,9 @@ struct RuntimeFunctions<'ctx> {
     dict_contains: FunctionValue<'ctx>,
     /// `i64(ptr handle)`：条目数；null 句柄返回 0。
     dict_len: FunctionValue<'ctx>,
+    /// `ptr(i64 size, ptr destroy)`：元组分配（32 字节头 + 固定字段区，零初始化，
+    /// 返回载荷指针；第二参数是按形状生成的 `void(ptr)` 析构）。
+    tuple_alloc: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -144,6 +147,8 @@ pub(super) struct Emitter<'ctx> {
     /// `Dict(String, String)` 的键、值类型相同，共用槽会让后写的值覆盖先写的键。
     dict_key_spill_slots: HashMap<ContainerScalar, PointerValue<'ctx>>,
     dict_value_spill_slots: HashMap<ContainerScalar, PointerValue<'ctx>>,
+    /// 元组析构：按形状缓存；每个形状至多发射一个内部链接的 `void(ptr)`。
+    tuple_destroyers: HashMap<TupleShape, PointerValue<'ctx>>,
     string_serial: usize,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
@@ -179,6 +184,7 @@ impl<'ctx> Emitter<'ctx> {
             env_destroyers: HashMap::new(),
             dict_key_spill_slots: HashMap::new(),
             dict_value_spill_slots: HashMap::new(),
+            tuple_destroyers: HashMap::new(),
             string_serial: 0,
             target_data,
         }
@@ -1267,6 +1273,73 @@ impl<'ctx> Emitter<'ctx> {
                     analysis,
                 )?;
             }
+            Instruction::NewTuple { dst, items, .. } => {
+                // S4.3：元组字面量 = 一次 `tuple_alloc` + 逐字段存值。分配返回
+                // refcount = 1 的句柄，写入 dst 是收养（R1）；String 字段在存值前
+                // retain（R2），与字段析构的 release 成对。
+                let ty = self.destination_scalar_type(Some(dst), analysis)?;
+                let ScalarType::Tuple(shape) = ty else {
+                    bail!("NewTuple destination type {ty:?} is not a Tuple")
+                };
+                let struct_ty = tuple_struct_type(self.context, shape)?;
+                let size = self
+                    .target_data
+                    .get_store_size(&struct_ty as &dyn AnyType<'_>);
+                let destroy = self
+                    .tuple_destroyer(shape)?
+                    .map(|pointer| pointer.into())
+                    .unwrap_or_else(|| {
+                        self.context
+                            .ptr_type(AddressSpace::default())
+                            .const_null()
+                            .into()
+                    });
+                let call = llvm(self.builder.build_call(
+                    self.runtime.tuple_alloc,
+                    &[
+                        self.context.i64_type().const_int(size, false).into(),
+                        destroy,
+                    ],
+                    "tuple.alloc",
+                ))?;
+                let handle = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("tuple allocation returned no pointer"))?
+                    .into_pointer_value();
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty,
+                        repr: Some(handle.into()),
+                    },
+                    analysis,
+                )?;
+                for (position, item) in items.iter().enumerate() {
+                    let value = self.read(&*locals, values, item, analysis)?;
+                    let expected = shape
+                        .field(position)
+                        .expect("analysis checked tuple arity")
+                        .scalar();
+                    if value.ty != expected {
+                        bail!(
+                            "NewTuple field {position} is {:?} but the tuple shape says {:?}",
+                            value.ty,
+                            expected
+                        );
+                    }
+                    if value.ty == ScalarType::String {
+                        self.retain_owned_value(value)?;
+                    }
+                    let field_pointer = self.tuple_field_pointer(handle, shape, position)?;
+                    let representation = value
+                        .repr
+                        .ok_or_else(|| anyhow!("NewTuple field {position} has no LLVM value"))?;
+                    llvm(self.builder.build_store(field_pointer, representation))?;
+                }
+            }
             Instruction::NewDict {
                 dst,
                 keys,
@@ -1420,6 +1493,66 @@ impl<'ctx> Emitter<'ctx> {
                             self.vec_element_pointer(handle, element, index_value)?;
                         let value = self.vec_element_load(element_pointer, element, !borrows)?;
                         self.write(&mut *locals, values, dst, value, analysis)?;
+                    }
+                    ScalarType::Tuple(shape) => {
+                        // S4.3：常量索引直接按形状做类型化 GEP；索引与边界在分析层
+                        // 已按指令形态判定，这里只取常量值。
+                        let handle = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Tuple container has no LLVM representation"))?
+                            .into_pointer_value();
+                        let index_value = self
+                            .read(&*locals, values, index, analysis)?
+                            .repr
+                            .ok_or_else(|| anyhow!("Tuple index has no LLVM value"))?
+                            .into_int_value();
+                        let constant = index_value
+                            .get_zero_extended_constant()
+                            .ok_or_else(|| anyhow!("Tuple index is not a compile-time constant"))?
+                            as usize;
+                        let field = shape
+                            .field(constant)
+                            .ok_or_else(|| {
+                                anyhow!("Tuple index {constant} is outside the tuple shape")
+                            })?
+                            .scalar();
+                        let field_pointer = self.tuple_field_pointer(handle, shape, constant)?;
+                        let field_ty = llvm_type(self.context, field)
+                            .ok_or_else(|| anyhow!("Tuple field {field:?} has no LLVM form"))?;
+                        let loaded = llvm(self.builder.build_load(
+                            field_ty,
+                            field_pointer,
+                            "tuple.field",
+                        ))?;
+                        if field == ScalarType::String && !borrows {
+                            let handle_pointer = llvm(self.builder.build_struct_gep(
+                                string_type(self.context),
+                                field_pointer,
+                                0,
+                                "tuple.string.handle",
+                            ))?;
+                            let string_handle = llvm(self.builder.build_load(
+                                self.context.ptr_type(AddressSpace::default()),
+                                handle_pointer,
+                                "tuple.string",
+                            ))?
+                            .into_pointer_value();
+                            llvm(self.builder.build_call(
+                                self.runtime.retain,
+                                &[string_handle.into()],
+                                "tuple.string.retain",
+                            ))?;
+                        }
+                        self.write(
+                            &mut *locals,
+                            values,
+                            dst,
+                            Value {
+                                ty: field,
+                                repr: Some(loaded),
+                            },
+                            analysis,
+                        )?;
                     }
                     ScalarType::Dict { key, value } => {
                         // S4.2：按键线性查找（运行时入口）。缺键在运行时写 E6008 +
@@ -2244,7 +2377,7 @@ impl<'ctx> Emitter<'ctx> {
     ) -> Result<Option<PointerValue<'ctx>>> {
         let field = match value.ty {
             // 容器句柄本身就是对象头载荷指针（状态块首地址），不在结构体里。
-            ScalarType::Vec(_) | ScalarType::Dict { .. } => {
+            ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => {
                 let handle = value
                     .repr
                     .ok_or_else(|| anyhow!("container-typed value has no LLVM representation"))?
@@ -2465,6 +2598,88 @@ impl<'ctx> Emitter<'ctx> {
         self.env_destroyers
             .insert(func.to_string(), destroyer_pointer);
         Ok(Some(destroyer_pointer))
+    }
+
+    /// 元组形状的析构：按形状缓存。只有 String 字段需要释放；没有 String 字段
+    /// 时返回 `None`（运行时析构槽登记 NULL 并空转）。
+    fn tuple_destroyer(
+        &mut self,
+        shape: TupleShape,
+    ) -> Result<Option<PointerValue<'ctx>>> {
+        if !shape
+            .fields()
+            .any(|field| field.scalar() == ScalarType::String)
+        {
+            return Ok(None);
+        }
+        if let Some(destroyer) = self.tuple_destroyers.get(&shape) {
+            return Ok(Some(*destroyer));
+        }
+        let pointer_type = self.context.ptr_type(AddressSpace::default());
+        let name = format!("tuple{}.destroy", self.string_serial);
+        self.string_serial += 1;
+        let destroyer = self.module.add_function(
+            &name,
+            self.context
+                .void_type()
+                .fn_type(&[pointer_type.into()], false),
+            Some(Linkage::Internal),
+        );
+        let block = self.context.append_basic_block(destroyer, "entry");
+        let resume_at = self.builder.get_insert_block();
+        self.builder.position_at_end(block);
+        let payload = destroyer
+            .get_first_param()
+            .ok_or_else(|| anyhow!("tuple destroyer has no payload parameter"))?
+            .into_pointer_value();
+        for (index, field) in shape.fields().enumerate() {
+            if field.scalar() != ScalarType::String {
+                continue;
+            }
+            let field_pointer = self.tuple_field_pointer(payload, shape, index)?;
+            let handle_pointer = llvm(self.builder.build_struct_gep(
+                string_type(self.context),
+                field_pointer,
+                0,
+                "tuple.string.handle",
+            ))?;
+            let handle = llvm(self.builder.build_load(
+                pointer_type,
+                handle_pointer,
+                "tuple.string",
+            ))?
+            .into_pointer_value();
+            llvm(self.builder.build_call(
+                self.runtime.release,
+                &[handle.into()],
+                "tuple.string.release",
+            ))?;
+        }
+        llvm(self.builder.build_return(None))?;
+        if let Some(resume_at) = resume_at {
+            self.builder.position_at_end(resume_at);
+        }
+        let pointer = destroyer.as_global_value().as_pointer_value();
+        self.tuple_destroyers.insert(shape, pointer);
+        Ok(Some(pointer))
+    }
+
+    /// 元组第 `index` 个字段的地址（按形状做类型化 GEP）。
+    fn tuple_field_pointer(
+        &self,
+        payload: PointerValue<'ctx>,
+        shape: TupleShape,
+        index: usize,
+    ) -> Result<PointerValue<'ctx>> {
+        let struct_ty = tuple_struct_type(self.context, shape)?;
+        let zero = self.context.i32_type().const_zero();
+        let field = self.context.i32_type().const_int(index as u64, false);
+        // SAFETY: 字段索引由分析层按形状校验，GEP 的结构体类型与分配时的
+        // store size 同源（同一份目标数据布局）。
+        llvm(unsafe {
+            self.builder
+                .build_gep(struct_ty, payload, &[zero, field], "tuple.field")
+        })
     }
 
     /// 闭包环境的字节大小：按目标数据布局取 `store size`（不手算字段偏移）。
@@ -2850,7 +3065,7 @@ impl<'ctx> Emitter<'ctx> {
             ScalarType::Bool => Some(self.context.bool_type().get_undef().into()),
             ScalarType::Float => Some(self.context.f64_type().get_undef().into()),
             ScalarType::String => Some(string_type(self.context).get_undef().into()),
-            ScalarType::Vec(_) | ScalarType::Dict { .. } => Some(
+            ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => Some(
                 self.context
                     .ptr_type(AddressSpace::default())
                     .get_undef()
@@ -2977,7 +3192,7 @@ pub(super) fn llvm_type(
         // 容器值是状态块的指针句柄（S4.1 Vec：data/len/cap/elem_size；S4.2
         // Dict：data/len/cap/key_kind/value_kind）：LLVM 形态与 ABI 都是一根
         // `ptr`，元素/条目布局只在分配与运行时入口里按类型逐次取用。
-        ScalarType::Vec(_) | ScalarType::Dict { .. } => {
+        ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => {
             Some(context.ptr_type(AddressSpace::default()).into())
         }
         ScalarType::Closure => Some(closure_type(context).into()),
@@ -2987,6 +3202,22 @@ pub(super) fn llvm_type(
 /// 函数值（非捕获闭包）的 LLVM 形态：`{ fnptr, envptr }`；非捕获时 `envptr` 为 null。
 /// 与 VM 的闭包值一致：调用点取两个字段做间接调用，隐藏 env 参数在闭包函数 ABI
 /// 的第一位（非捕获函数体忽略它）。
+/// 元组载荷的 LLVM 结构体：字段顺序与 `TupleShape` 一致，字段类型由标量映射
+/// 逐位取得。分配大小走目标数据布局的 store size，不手算偏移。
+fn tuple_struct_type<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    shape: TupleShape,
+) -> Result<StructType<'ctx>> {
+    let fields = shape
+        .fields()
+        .map(|field| {
+            llvm_type(context, field.scalar())
+                .ok_or_else(|| anyhow!("tuple field {:?} has no LLVM form", field.scalar()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(context.struct_type(&fields, false))
+}
+
 fn closure_type(context: &inkwell::context::Context) -> StructType<'_> {
     context.struct_type(
         &[
@@ -3273,6 +3504,12 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into()], false),
         None,
     );
+    // 元组（S4.3）：`ptr(size, destroy)` 的带头分配入口；字段区零初始化。
+    let tuple_alloc = module.add_function(
+        "__yx_rt_tuple_alloc",
+        ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
+        None,
+    );
     // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。
     let str_concat = module.add_function(
         "__yx_rt_str_concat",
@@ -3311,6 +3548,7 @@ fn declare_runtime<'ctx>(
         dict_insert,
         dict_contains,
         dict_len,
+        tuple_alloc,
     }
 }
 

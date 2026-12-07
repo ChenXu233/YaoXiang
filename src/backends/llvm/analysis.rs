@@ -45,6 +45,10 @@ pub(super) enum ScalarType {
         key: ContainerScalar,
         value: ContainerScalar,
     },
+    /// `Tuple(...)` 的指针句柄（S4.3）：LLVM 形态是 `ptr`，所有权走对象头
+    /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。字段数
+    /// 1–4，字段只收 `Int`/`Bool`/`Float`/`String`（`TupleShape` 处判定）。
+    Tuple(TupleShape),
     /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
@@ -125,6 +129,52 @@ impl TryFrom<ScalarType> for ContainerScalar {
     }
 }
 
+/// `Tuple(...)` 的形状（S4.3）：字段数 1–4，字段只收 `ContainerScalar` 的
+/// 四个标量。用定长数组而不是堆表，`ScalarType` 保持 `Copy`，分析层与发射层
+/// 共享同一份形状值；字段类型不另写第二份名单。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct TupleShape {
+    fields: [ContainerScalar; 4],
+    len: u8,
+}
+
+impl TupleShape {
+    fn from_mono(ty: &MonoType) -> Result<Self> {
+        let MonoType::Generic { args, .. } = ty else {
+            bail!("Tuple shape requires a tuple type; got {ty:?}");
+        };
+        if args.is_empty() || args.len() > 4 {
+            bail!(
+                "Tuple must have 1 to 4 fields; got {ty:?} \
+                 (arbitrary-arity tuples are outside the S4.3 slice)"
+            );
+        }
+        let mut fields = [ContainerScalar::Int; 4];
+        for (index, arg) in args.iter().enumerate() {
+            fields[index] = ContainerScalar::from_mono(arg)?;
+        }
+        Ok(Self {
+            fields,
+            len: args.len() as u8,
+        })
+    }
+
+    pub(super) fn len(self) -> usize {
+        self.len as usize
+    }
+
+    pub(super) fn field(
+        self,
+        index: usize,
+    ) -> Option<ContainerScalar> {
+        (index < self.len()).then_some(self.fields[index])
+    }
+
+    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 4>> {
+        self.fields.into_iter().take(self.len())
+    }
+}
+
 impl ScalarType {
     pub(super) fn from_mono(ty: &MonoType) -> Result<Self> {
         match ty {
@@ -181,6 +231,11 @@ impl ScalarType {
                 let value = ContainerScalar::from_mono(&args[1])?;
                 Ok(Self::Dict { key, value })
             }
+            // 容器 S4.3：Tuple(...)。字段 1–4，字段只收四个标量/String；
+            // 嵌套 Tuple、Struct/Set/Dict 与闭包字段在 `ContainerScalar` 处拒绝。
+            MonoType::Generic { .. } if ty.is_tuple() => {
+                Ok(Self::Tuple(TupleShape::from_mono(ty)?))
+            }
             MonoType::Refined { base, .. }
             | MonoType::Literal {
                 base_type: base, ..
@@ -188,8 +243,8 @@ impl ScalarType {
             other => {
                 bail!(
                     "native AOT supports only Int, Bool, Float, String, Void, \
-                     Vec(Int/Bool/Float/String), Dict(Int/Bool/String, Int/Bool/Float/String) \
-                     and function values; got {other:?}"
+                     Vec(Int/Bool/Float/String), Dict(Int/Bool/String, Int/Bool/Float/String), \
+                     Tuple(1-4 scalar/String fields) and function values; got {other:?}"
                 )
             }
         }
@@ -218,7 +273,9 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
         // 容器句柄是共享的堆对象（S4.1/S4.2）：拷贝 retain、返回一份新引用是
         // **复制**（与 String 同一口径）；原地写对别名可见，但那个事实属于
         // 元素区/条目区，不是值形状的一部分。
-        ScalarType::Vec(_) | ScalarType::Dict { .. } => OwnedValueRule::Shared,
+        ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => {
+            OwnedValueRule::Shared
+        }
         ScalarType::Closure => OwnedValueRule::TransferOnly,
         _ => OwnedValueRule::None,
     }
@@ -1497,6 +1554,9 @@ fn analyze_stream(
 
     let mut terminated = false;
     let mut seen_non_phi = false;
+    // S4.3：元组索引必须是编译期常量；lower 把字面量索引先落进 `Load` 的
+    // 临时值，因此这里记录 `Load Const Int` 的定义，供 `LoadIndex` 解析。
+    let mut int_constants: HashMap<u32, i128> = HashMap::new();
     for (index, instruction) in instructions.iter().enumerate() {
         // 每块独立检查终止性：前一 Ret/Jmp 不吞掉下一块。
         if block_starts.contains(&index) {
@@ -1534,6 +1594,14 @@ fn analyze_stream(
             return Err(unsupported(
                 "only one trailing Ret(None) may follow a function's first return".to_string(),
             ));
+        }
+        if let Instruction::Load {
+            dst: Operand::Value(id),
+            src: Operand::Const(ConstValue::Int(value)),
+            ..
+        } = instruction
+        {
+            int_constants.insert(id.0, *value);
         }
         let read = |op: &Operand, result: &FunctionAnalysis| {
             operand_type(op, result, globals, params, module)
@@ -1574,6 +1642,17 @@ fn analyze_stream(
                     if ty == ScalarType::Void && result.is_explicit_unknown_value(*id)? {
                         return Ok(());
                     }
+                    // S4.3：lower 给 NewTuple 的 ValueInfo 常是 `Tuple(Void, Void)`
+                    // 占位；形状由 `NewTuple` 指令形态给出，补在分析层副本里。
+                    if matches!(ty, ScalarType::Tuple(_))
+                        && result
+                            .value_mono(*id)
+                            .map(MonoType::is_tuple)
+                            .unwrap_or(false)
+                    {
+                        result.instruction_typed_values.insert(id.0, ty);
+                        return Ok(());
+                    }
                     let declared = result.value_type(*id)?;
                     if declared != ty {
                         return Err(unsupported(format!(
@@ -1592,7 +1671,10 @@ fn analyze_stream(
                         )));
                     }
                     // S4.1/S4.2：容器是运行期长度的堆句柄，没有静态存储形态。
-                    if matches!(ty, ScalarType::Vec(_) | ScalarType::Dict { .. }) {
+                    if matches!(
+                        ty,
+                        ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_)
+                    ) {
                         return Err(unsupported(format!(
                             "container module-level global slot {slot} is outside the AOT support set (the container slices cover function-local containers only)"
                         )));
@@ -1845,6 +1927,30 @@ fn analyze_stream(
                     }
                 }
             }
+            Instruction::NewTuple { dst, items, .. } => {
+                // S4.3：字段数 1–4，字段类型取各操作数的已定类型；字段位置只收
+                // 四个标量/String。形状值直接由指令形态给出，不依赖 lower 回写。
+                if items.is_empty() || items.len() > 4 {
+                    return Err(unsupported(format!(
+                        "NewTuple must have 1 to 4 fields; got {} fields (arbitrary-arity tuples are outside the S4.3 slice)",
+                        items.len()
+                    )));
+                }
+                let mut fields = [ContainerScalar::Int; 4];
+                for (position, item) in items.iter().enumerate() {
+                    let ty = read(item, &result)?;
+                    fields[position] = ContainerScalar::try_from(ty).map_err(|()| {
+                        unsupported(format!(
+                            "NewTuple field {position} is {ty:?}; tuple fields cover Int, Bool, Float and String only"
+                        ))
+                    })?;
+                }
+                let shape = TupleShape {
+                    fields,
+                    len: items.len() as u8,
+                };
+                write(dst, ScalarType::Tuple(shape), &mut result, globals)?;
+            }
             Instruction::NewDict {
                 dst, keys, values, ..
             } => {
@@ -2046,6 +2152,35 @@ fn analyze_stream(
                             .map_err(|e| unsupported(e.to_string()))?;
                         element.scalar()
                     }
+                    ScalarType::Tuple(shape) => {
+                        // 元组索引必须是编译期常量：字段类型异构，运行期索引无法在
+                        // 分析层确定结果类型。lower 把字面量索引落进 `Load` 临时值，
+                        // 因此同时接受直接常量与已记录的常量定义。
+                        let constant = match index {
+                            Operand::Const(ConstValue::Int(value)) => *value,
+                            Operand::Value(id) => int_constants.get(&id.0).copied().ok_or_else(|| {
+                                unsupported(format!(
+                                    "Tuple index ValueId({}) is not a compile-time constant; tuple indexing requires a constant field index",
+                                    id.0
+                                ))
+                            })?,
+                            other => {
+                                return Err(unsupported(format!(
+                                    "Tuple index {other:?} is not a compile-time constant; tuple indexing requires a constant field index"
+                                )));
+                            }
+                        };
+                        if constant < 0 || constant as usize >= shape.len() {
+                            return Err(unsupported(format!(
+                                "Tuple index {constant} is out of range for a {}-field tuple; tuple indexing is checked at compile time",
+                                shape.len()
+                            )));
+                        }
+                        shape
+                            .field(constant as usize)
+                            .expect("index checked against tuple arity")
+                            .scalar()
+                    }
                     ScalarType::Dict { key, value } => {
                         let key_ty = key.scalar();
                         let index_ty = read(index, &result)?;
@@ -2223,9 +2358,56 @@ fn analyze_stream(
                     )));
                 }
                 // 类型证据取 `ValueInfo.ty`：显式未知/不支持类型在这里带 id 拒绝。
-                let phi_type = result
-                    .value_type(*id)
+                // S4.3：lower 对元组 Phi 常写 `Tuple(Void, Void)` 占位；形状由
+                // incoming 的 `NewTuple` 值反推，要求所有已知 incoming 同形。
+                let raw_phi_type = result
+                    .value_mono(*id)
                     .map_err(|e| unsupported(e.to_string()))?;
+                let phi_type = match ScalarType::from_mono(raw_phi_type) {
+                    Ok(ty) => ty,
+                    Err(_error) if raw_phi_type.is_tuple() => {
+                        let mut inferred: Option<TupleShape> = None;
+                        for (label, operand) in incoming {
+                            let Operand::Value(source) = operand else {
+                                continue;
+                            };
+                            if result
+                                .is_explicit_unknown_value(*source)
+                                .map_err(|e| unsupported(e.to_string()))?
+                            {
+                                continue;
+                            }
+                            if let Ok(ScalarType::Tuple(shape)) = result.value_type(*source) {
+                                match inferred {
+                                    None => inferred = Some(shape),
+                                    Some(previous) if previous == shape => {}
+                                    Some(previous) => {
+                                        return Err(unsupported(format!(
+                                            "Phi ValueId({}) merges tuple shapes {previous:?} and {shape:?} from predecessor {label}; a Tuple Phi needs one shape",
+                                            id.0
+                                        )));
+                                    }
+                                }
+                            }
+                        }
+                        let Some(shape) = inferred else {
+                            return Err(unsupported(format!(
+                                "Phi ValueId({}) has an unknown tuple type {raw_phi_type:?} and no typed incoming; AOT cannot infer the tuple shape",
+                                id.0
+                            )));
+                        };
+                        result
+                            .instruction_typed_values
+                            .insert(id.0, ScalarType::Tuple(shape));
+                        ScalarType::Tuple(shape)
+                    }
+                    Err(error) => {
+                        return Err(unsupported(format!(
+                            "ValueId({}) has unsupported type {raw_phi_type:?} for native AOT: {error}",
+                            id.0
+                        )));
+                    }
+                };
                 let mut unknown_incoming: Option<usize> = None;
                 for (label, operand) in incoming {
                     // 生产端的 Phi 输入只有 SSA 值与常量（`materialize_undef` 的
@@ -2414,7 +2596,10 @@ fn analyze_stream(
         .iter()
         .filter(|(slot, ty)| {
             **slot >= frame_prefix
-                && matches!(ty, ScalarType::Vec(_) | ScalarType::Dict { .. })
+                && matches!(
+                    ty,
+                    ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_)
+                )
                 && !result.local_releases.contains(slot)
         })
         .map(|(slot, _)| *slot)
@@ -2486,7 +2671,10 @@ pub(super) fn phi_transfers(
         // 守卫 1：只有 String / Vec 参与本转移（闭包值沿用 R2 边 retain）。
         if !matches!(
             ScalarType::from_mono(&value.ty),
-            Ok(ScalarType::String) | Ok(ScalarType::Vec(_)) | Ok(ScalarType::Dict { .. })
+            Ok(ScalarType::String)
+                | Ok(ScalarType::Vec(_))
+                | Ok(ScalarType::Dict { .. })
+                | Ok(ScalarType::Tuple(_))
         ) {
             continue;
         }

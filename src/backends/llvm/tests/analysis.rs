@@ -2547,6 +2547,199 @@ fn test_native_int_local_drop_is_no_op() {
     );
 }
 
+// ===================== S4.3 容器（Tuple）=========================
+
+fn tuple_mono(fields: Vec<MonoType>) -> MonoType {
+    MonoType::make_tuple(fields)
+}
+
+fn tuple_value_at(
+    fields: Vec<MonoType>,
+    defining_block: usize,
+) -> ValueInfo {
+    ValueInfo {
+        ty: tuple_mono(fields),
+        debug_name: None,
+        defining_block,
+    }
+}
+
+#[test]
+fn test_native_tuple_scalar_and_string_fields_are_accepted() {
+    // Arrange: (Int, String) 元组字面量；LoadIndex 的结果值表显式未知，
+    // 字段类型由 Tuple 形状给出。
+    let function = function_with_locals(
+        MonoType::Int(64),
+        frame_slots(0),
+        vec![
+            tuple_value_at(vec![MonoType::Int(64), MonoType::make_string()], 0),
+            int_value_info(0),
+            string_value_info(0),
+            unknown_value_at(0),
+        ],
+        vec![
+            load_value(1, Operand::Const(ConstValue::Int(1))),
+            load_value(2, Operand::Const(ConstValue::String("x".to_string()))),
+            Instruction::NewTuple {
+                dst: Operand::Value(ValueId(0)),
+                items: vec![Operand::Value(ValueId(1)), Operand::Value(ValueId(2))],
+                span: at(2, 5),
+            },
+            Instruction::LoadIndex {
+                dst: Operand::Value(ValueId(3)),
+                src: Operand::Value(ValueId(0)),
+                index: Operand::Const(ConstValue::Int(0)),
+                span: at(3, 5),
+            },
+            ret_value(3),
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let analysis = analyze_module(&module, "tuple_fields.yx")
+        .expect("a (Int, String) tuple with a constant field read is in the support set");
+
+    // Assert
+    assert_eq!(
+        analysis.functions["f"].instruction_typed_values.get(&3),
+        Some(&ScalarType::Int),
+        "the tuple field read must take its type from the tuple shape"
+    );
+}
+
+#[test]
+fn test_native_tuple_owns_heap_object_and_signature() {
+    // Arrange
+    let tuple_type = tuple_mono(vec![MonoType::Int(64), MonoType::make_string()]);
+    let scalar = ScalarType::from_mono(&tuple_type).expect("tuple type is in the support set");
+    let signature_type = MonoType::Fn {
+        params: vec![tuple_type.clone()],
+        return_type: Box::new(tuple_type),
+    };
+
+    // Act
+    let signature = fn_signature(&signature_type).expect("tuple signature is supported");
+
+    // Assert
+    assert!(
+        owns_heap_object(scalar),
+        "a Tuple handle carries an object header and must participate in retain/release"
+    );
+    assert_eq!(
+        owned_value_rule(scalar),
+        OwnedValueRule::Shared,
+        "Tuple handles use shared ownership like String/Vec/Dict"
+    );
+    assert!(
+        signature.is_some(),
+        "a function taking and returning a Tuple must have a supported signature"
+    );
+}
+
+#[test]
+fn test_native_tuple_nested_field_is_rejected_with_location() {
+    // Arrange: 外层元组的第 0 个字段本身是 Tuple。
+    let function = function_with_locals(
+        MonoType::Void,
+        frame_slots(0),
+        vec![
+            tuple_value_at(vec![MonoType::Int(64), MonoType::Int(64)], 0),
+            tuple_value_at(
+                vec![
+                    tuple_mono(vec![MonoType::Int(64), MonoType::Int(64)]),
+                    MonoType::Int(64),
+                ],
+                0,
+            ),
+            int_value_info(0),
+        ],
+        vec![
+            load_value(2, Operand::Const(ConstValue::Int(3))),
+            Instruction::NewTuple {
+                dst: Operand::Value(ValueId(0)),
+                items: vec![Operand::Value(ValueId(2)), Operand::Value(ValueId(2))],
+                span: at(2, 5),
+            },
+            Instruction::NewTuple {
+                dst: Operand::Value(ValueId(1)),
+                items: vec![Operand::Value(ValueId(0)), Operand::Value(ValueId(2))],
+                span: at(2, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let error = analyze_module(&module, "tuple_nested.yx")
+        .err()
+        .expect("nested tuple fields must stay outside the support set");
+
+    // Assert
+    let detail = format!("{error:#}");
+    assert!(
+        detail.contains("NewTuple field 0 is Tuple"),
+        "rejection must name the nested tuple field: {detail}"
+    );
+    assert!(
+        detail.contains(":2:5"),
+        "rejection must carry the tuple literal position: {detail}"
+    );
+}
+
+#[test]
+fn test_native_tuple_constant_index_out_of_range_is_rejected_with_location() {
+    // Arrange: 2 字段元组的常量索引 2。
+    let function = function_with_locals(
+        MonoType::Void,
+        frame_slots(0),
+        vec![
+            tuple_value_at(vec![MonoType::Int(64), MonoType::Int(64)], 0),
+            int_value_info(0),
+            unknown_value_at(0),
+        ],
+        vec![
+            load_value(1, Operand::Const(ConstValue::Int(7))),
+            Instruction::NewTuple {
+                dst: Operand::Value(ValueId(0)),
+                items: vec![Operand::Value(ValueId(1)), Operand::Value(ValueId(1))],
+                span: at(2, 5),
+            },
+            Instruction::LoadIndex {
+                dst: Operand::Value(ValueId(2)),
+                src: Operand::Value(ValueId(0)),
+                index: Operand::Const(ConstValue::Int(2)),
+                span: at(3, 5),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let module = module_with(function);
+
+    // Act
+    let error = analyze_module(&module, "tuple_oob.yx")
+        .err()
+        .expect("a tuple index outside the shape must be rejected");
+
+    // Assert
+    let detail = format!("{error:#}");
+    assert!(
+        detail.contains("Tuple index 2 is out of range"),
+        "rejection must name the tuple index boundary: {detail}"
+    );
+    assert!(
+        detail.contains(":3:5"),
+        "rejection must carry the LoadIndex position: {detail}"
+    );
+}
+
 // ===================== S4.1 容器（Vec）=========================
 
 /// Vec(T) 的 MonoType（源名 List 已由前端归一为 Vec，见

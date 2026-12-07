@@ -6552,6 +6552,144 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_tuple_arities_and_alias_match_vm() {
+        // Arrange: 1–4 个字段的元组、别名保活与 Int/Bool/String 字段读取。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    a = (7,)\n",
+            "    b = (1, 2.5)\n",
+            "    c = (true, \"x\" + \"y\", 3)\n",
+            "    d = (1, 2, 3, 4)\n",
+            "    u = c\n",
+            "    io.println(a[0])\n",
+            "    io.println(b[0])\n",
+            "    io.println(u[1])\n",
+            "    io.println(u[2])\n",
+            "    io.println(d[3])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert: 原生 O0/O2 与 VM 的退出码、stdout 逐字节一致。
+        assert_native_matches_vm(source, "tuple_arities");
+    }
+
+    #[test]
+    fn test_native_tuple_string_fields_are_released_exactly_once() {
+        // Arrange: 两个 owned String 字段 + 元组对象本身 = 3 个堆对象；别名读取
+        // 不改变计数，字段与对象都必须在结束前各释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    t = (\"a\" + \"b\", \"c\" + \"d\")\n",
+            "    u = t\n",
+            "    io.println(u[0])\n",
+            "    io.println(u[1])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "tuple_owned", 3);
+    }
+
+    #[test]
+    fn test_native_tuple_parameter_and_return_match_vm() {
+        // Arrange: 元组作为形参与返回值，走 R2 拷贝与 R3 返回记账。
+        let source = concat!(
+            "use std.io\n",
+            "id: ((Int, String)) -> (Int, String) = (t) => t\n",
+            "main: () -> Void = {\n",
+            "    a = (1, \"x\")\n",
+            "    b = id(a)\n",
+            "    io.println(b[0])\n",
+            "    io.println(b[1])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "tuple_param_return");
+    }
+
+    #[test]
+    fn test_native_tuple_nested_field_is_rejected_with_location() {
+        // Arrange: 嵌套 Tuple 字段不在支持集，必须在分析层带位置拒绝。
+        let dir = TempDir::new().expect("nested tuple tempdir");
+        let source = dir.path().join("nested_tuple.yx");
+        let executable = dir.path().join("nested_tuple");
+        std::fs::write(
+            &source,
+            concat!(
+                "main: () -> Void = {\n",
+                "    t = ((1, 2), 3)\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write nested tuple fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("nested tuple fields must stay outside the support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("NewTuple field 0 is Tuple"),
+            "rejection must name the nested tuple field boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:2:5", source.display())),
+            "rejection must carry the tuple literal position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_tuple_global_is_rejected_with_location() {
+        // Arrange: 容器全局没有静态存储形态，元组全局必须在写全局槽处拒绝。
+        let dir = TempDir::new().expect("tuple global tempdir");
+        let source = dir.path().join("tuple_global.yx");
+        let executable = dir.path().join("tuple_global");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.io\n",
+                "g: (Int, Int) = (1, 2)\n",
+                "main: () -> Void = {\n",
+                "    io.println(g[0])\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write tuple global fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("tuple globals must stay outside the support set");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("container module-level global slot"),
+            "rejection must name the container-global boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:2:17", source.display())),
+            "rejection must carry the global declaration position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write a native artifact"
+        );
+    }
+
+    #[test]
     fn test_native_dict_float_key_ir_is_rejected_with_location() {
         // Arrange：Float 键在分析层带位置拒绝；源码面构造不出该类型，用合成
         // IR 的 Dict(Float, Int) 值表类型驱动同一条判定。

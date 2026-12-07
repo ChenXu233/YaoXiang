@@ -10,6 +10,7 @@
 
 use crate::backends::llvm::analysis::{ContainerScalar, ScalarType};
 use crate::backends::llvm::codegen::llvm_type;
+use crate::frontend::core::sema::MonoType;
 
 #[test]
 fn test_only_void_scalar_has_no_llvm_form() {
@@ -30,6 +31,14 @@ fn test_only_void_scalar_has_no_llvm_form() {
             "Dict(String, Int)",
         ),
         (ScalarType::Closure, "Closure"),
+        (
+            ScalarType::from_mono(&MonoType::make_tuple(vec![
+                MonoType::Int(64),
+                MonoType::make_string(),
+            ]))
+            .expect("Tuple(Int, String) is in the support set"),
+            "Tuple(Int, String)",
+        ),
     ];
 
     // Act & Assert
@@ -42,6 +51,7 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::String
             | ScalarType::Vec(_)
             | ScalarType::Dict { .. }
+            | ScalarType::Tuple(_)
             | ScalarType::Closure => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {

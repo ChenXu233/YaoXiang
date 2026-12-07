@@ -173,6 +173,17 @@
         "native_aot::enabled::test_native_std_dict_function_is_rejected_with_location",
         "native_aot::enabled::test_native_dict_float_key_ir_is_rejected_with_location"
       ]
+    },
+    {
+      "id": "tuple-container",
+      "state": "supported",
+      "tests": [
+        "native_aot::enabled::test_native_tuple_arities_and_alias_match_vm",
+        "native_aot::enabled::test_native_tuple_string_fields_are_released_exactly_once",
+        "native_aot::enabled::test_native_tuple_parameter_and_return_match_vm",
+        "native_aot::enabled::test_native_tuple_nested_field_is_rejected_with_location",
+        "native_aot::enabled::test_native_tuple_global_is_rejected_with_location"
+      ]
     }
   ]
 }
