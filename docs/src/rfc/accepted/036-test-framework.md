@@ -15,7 +15,8 @@ issue: '#94, #95, #221, #319'
 为 YaoXiang 引入标准测试框架 `std.test` 模块和 `yaoxiang test` CLI 子命令。测试文件是普通的 `.yx`
 文件，以子进程 exit code 判定整体通过/失败；文件内部支持多个测试函数——断言失败以 `Err`
 值表达（值语义），由套件收集 per-test 判定（§7）。`std.test` 模块用纯 YaoXiang 实现，是第一个
-dogfooding 库。`yaoxiang test` 是 CLI 工具，非编译器特性——不涉及 parser、IR、字节码或执行器的任何改动。
+dogfooding 库。`yaoxiang test`
+是 CLI 工具，非编译器特性——不涉及 parser、IR、字节码或执行器的任何改动。
 
 ## 动机
 
@@ -105,7 +106,14 @@ Categories: 2 behavior, 0 compile-error, 0 runtime-error
 
 ```json
 {
-  "summary": { "total": 3, "passed": 2, "failed": 1, "skipped": 0, "by_kind": { "behavior": 3, "compile-error": 0, "runtime-error": 0, "invalid": 0 }, "time_secs": 0.006 },
+  "summary": {
+    "total": 3,
+    "passed": 2,
+    "failed": 1,
+    "skipped": 0,
+    "by_kind": { "behavior": 3, "compile-error": 0, "runtime-error": 0, "invalid": 0 },
+    "time_secs": 0.006
+  },
   "files": [
     { "file": "tests/math_test.yx", "kind": "behavior", "passed": true, "time_secs": 0.002 },
     {
@@ -137,9 +145,9 @@ Categories: 2 behavior, 0 compile-error, 0 runtime-error
 - 官方 CI（`.github/workflows/ci.yml` test job）即按此消费：cargo 侧跑
   `--test integration`（CLI 集成）与 `--test yx_runner`（双根语料守卫），随后
   `yaoxiang test --json --parallel` 分层实跑——默认模式（语言语料）与显式
-  `src/std/tests`（库层）各产出一份报告；汇总表（total / passed / failed /
-  skipped / time_secs 与 by_kind）写入 job summary，失败文件打印 `kind` /
-  `exit_code` / `stderr` 取证，任一套件非零退出即判红
+  `src/std/tests`（库层）各产出一份报告；汇总表（total / passed / failed / skipped /
+  time_secs 与 by_kind）写入 job summary，失败文件打印 `kind` / `exit_code` / `stderr`
+  取证，任一套件非零退出即判红
 
 ### 2. yaoxiang.toml 配置
 
@@ -165,7 +173,7 @@ parallel = true                   # 并行执行（与 --parallel flag 取或）
 ### 3. std.test 模块（纯 YaoXiang）
 
 ```yaoxiang
-// std/test.yx — 纯 YaoXiang 测试断言库（值语义标准形态，2026-09-03 落地）
+// std/test.yx — 纯 YaoXiang 测试断言库（值语义标准形态，落地）
 // 第一个 dogfooding 库：YaoXiang 的测试库用 YaoXiang 写。
 
 use std.result
@@ -191,13 +199,13 @@ assert_true: (cond: Bool) -> Result(Void, String) = (cond) => {
 - 断言函数为**值语义**：返回 `Result(Void, String)`，失败以 `Err(诊断信息)` 表达，
   不 abort 进程——§7 套件据此收集 per-test 判定。`std.assert.assert` 的进程级
   abort 语义保留给运行时守卫，不进入测试断言路径。Ok 载荷为 `Void`
-  （type-system.md 规范 unit；`()` 是空 Tuple，两者不混用——2026-09-03 定案）
-- **函数族 7 个（2026-09-03 已交付，abort 过渡版删除）**：值化
+  （type-system.md 规范 unit；`()` 是空 Tuple，两者不混用——定案）
+- **函数族 7 个（已交付，abort 过渡版删除）**：值化
   `assert_eq` / `assert_ne` / `assert_true` / `assert_false` + `assert_not`
   （与 assert_false 同体，为 `!assert` 换装预留）+ `assert_err`（§8.1）
   - `assert_err_code`（§8.1 错误码断言）
-  - `assert_approx_eq(a: Float, b: Float, eps: Float)`（Phase 3，2026-09-07
-    交付）：`|a - b| <= eps` 判定，eps 由调用方**显式给出**——容差是测试契约的
+  - `assert_approx_eq(a: Float, b: Float, eps: Float)`（Phase 3）：`|a - b| <= eps`
+    判定，eps 由调用方**显式给出**——容差是测试契约的
     一部分，不设隐藏默认值；负 eps 声明处即 Err，NaN 恒 Err
 - `assert_eq` / `assert_ne` 用 **Any 标注参数**——`==`/`!=` 与 f-string 插值在
   Any 上工作正常，不依赖泛型系统。注意参数**必须显式标注**：无标注参数
@@ -222,7 +230,7 @@ pub const STD_YX_FILES: &[(&str, &str)] = &[
 ];
 ```
 
-模块系统（RFC-029，2026-08-02 已完整落地）提供接入点：Registry 同时持有 native 模块与源模块，
+模块系统（RFC-029）提供接入点：Registry 同时持有 native 模块与源模块，
 orchestrator 负责多文件编排。`use std.test` 的解析顺序：
 
 1. 先查 Rust native 模块（现有机制，如 `std.assert`）
@@ -245,7 +253,7 @@ Registry 中共存，跨种类依赖天然成立。嵌入模块**按需编译**�
 
 ### 5. 发现与执行
 
-**前置条件（2026-08-02 审核决议）**：CLI `run` 接入 orchestrator。现状 CLI `run` 走单文件管道
+**前置条件（审核决议）**：CLI `run` 接入 orchestrator。现状 CLI `run` 走单文件管道
 （`run_file_with_diagnostics`），无法解析用户模块导入；而 `yaoxiang test` 的子进程模型继承
 CLI 能力，测试文件导入项目模块是核心场景。因此 Phase 1 先将 CLI `Run` 的源码分支委托给
 `run_project`（orchestrator，目录递归发现）；沿 use 按需发现之后作为纯性能优化叠加。
@@ -283,7 +291,7 @@ CLI 能力，测试文件导入项目模块是核心场景。因此 Phase 1 先�
 4. 捕获 stdout/stderr 用于报告
 5. 默认串行；`--parallel`（或 `[tool.test].parallel`）按可用核数起 worker 池，
    每文件仍是一个独立子进程——skip/invalid 按发现序先行处理，执行结果按完成序
-   流式输出，JSON 按路径排序（Phase 3，2026-09-07 交付）
+   流式输出，JSON 按路径排序（Phase 3）
 6. 如果 `--fail-fast`，遇到第一个 FAIL 立即停止调度新文件；并行模式下在途文件
    跑完并计入
 
@@ -301,7 +309,7 @@ CLI 能力，测试文件导入项目模块是核心场景。因此 Phase 1 先�
 
 ### 7. 套件与多测试（值化模型）
 
-一个测试文件可包含多个测试。文件内组织方式（2026-09-03 已落地）：
+一个测试文件可包含多个测试。文件内组织方式（已落地）：
 
 ```yaoxiang
 // tests/list_test.yx
@@ -341,7 +349,7 @@ main: () -> Void = {
   对 runner 透明——零编译器改动原则不受影响
 - 明确不采用：进程内 catch 边界（17 关键字铁律）；runner 逐函数入口调用（仅限
   §8.2 编译失败等内部场景）
-- API 形态已定案（2026-09-03）：`suite(tests: List((String, () -> Result(Void, String)))) -> Void`；
+- API 形态已定案：`suite(tests: List((String, () -> Result(Void, String)))) -> Void`；
   重名不检测（名字仅用于报告展示）；`--filter` 按文件名过滤、不感知套件内测试名
 
 ### 8. 负向测试（预期失败）三层设计
@@ -361,7 +369,7 @@ test.assert_eq(result.code(e), "E6009")
 test.assert_err_code(r, "E6009")
 ```
 
-- `assert_not` / `assert_err` / `assert_err_code` 已随值语义族交付（2026-09-03，§3）；
+- `assert_not` / `assert_err` / `assert_err_code` 已随值语义族交付（§3）；
   `!assert` 一元形态待 not 语法落地后提供（与 `assert_false` 的 `cond == false`
   同款约束）
 - 错误码断言依赖 `Error` 值携带机器可读 `code` 字段——已落地：
@@ -376,7 +384,7 @@ test.assert_err_code(r, "E6009")
 
 编译是全文件全有全无，无法在文件内表达"这行不该编译"；运行期失败同样需要文件级
 表达（如套件含必失败测试）。文件头部以**结构化指令**声明期望，runner 按期望类别
-**分流判定**（2026-09-03 定案分流；2026-09-06 指令文法定案并落地）。
+**分流判定**（分流与指令文法已定案）。
 
 头部指令文法（`// key: value`，前 16 行内，严格 token 匹配）：
 
@@ -387,8 +395,8 @@ test.assert_err_code(r, "E6009")
 // mode: embedded|standard|full              子进程 --runtime 模式（仅 run 步消费）
 ```
 
-- 无 `expect:` 指令 = 行为测试。`expect:` 是期望的**唯一声明**——2026-09-06
-  定案弃用 `[test:error]` 布尔标记与中文 `预期:` 散文抠码：布尔标记与期望行是
+- 无 `expect:` 指令 = 行为测试。`expect:` 是期望的**唯一声明**——定案弃用 `[test:error]`
+  布尔标记与中文 `预期:` 散文抠码：布尔标记与期望行是
   两个松耦合事实，靠纪律保持一致必然漂移；英文严格 token 文法让 runner 机械
   解析（kind + 码全为固定 token，码后跟任何多余 token 即解析失败），解析失败
   = 不执行直接 FAIL——指令声明错误的静默退化通道不存在（构造期拒绝）
@@ -398,15 +406,15 @@ test.assert_err_code(r, "E6009")
 - **运行时错误类**：两步判定——`check` 必须**成功**（编译期无辜），`run` 必须
   失败且输出含全部 `[EXXXX]`。编译期就炸 = FAIL（与编译错误类方向相反的关键
   判定，防止「编译意外通过、运行侥幸失败」漏检）
-- 与业界同构：Rust compiletest `//~ ERROR`、Go `// ERROR "regexp"`、GCC
-  `dg-error`、Clang `expected-error` 均在 fixture 注释内声明期望并由 harness
+- 与业界同构：Rust compiletest `//~ ERROR`、Go `// ERROR "regexp"`、GCC `dg-error`、Clang
+  `expected-error` 均在 fixture 注释内声明期望并由 harness
   双向比对；它们采用行级锚定是因为多诊断编译器需要区分同文件多期望，本编译器
   首错即停、一文件一诊断，文件级即与编译器现实同构——错误恢复落地后可在文法
   上追加行锚形态（Cranelift filetests 的文件头指令 + 函数级期望是同款混合形态）
 - 已知渲染债：parse 期诊断当前以 Debug 形态输出（`code: "E0012"` 而非
   `[E0012]`），码扫描对两种形态都接受；诊断渲染统一后收回严格形态
 - **仅服务本仓库语料，不是用户测试框架的一部分**；双 runner 判定约定已收口
-  （2026-09-03）：yx_runner（cargo test）与 `yaoxiang test` 共用
+  ：yx_runner（cargo test）与 `yaoxiang test` 共用
   `src/util/test_markers.rs` 解析头部指令，06-compile-errors 的目录约定废弃。
   报告层给出类别计数：人类汇总附 `Categories:` 行，JSON summary 附
   `by_kind`（behavior / compile-error / runtime-error / invalid，skipped 另计），
@@ -420,7 +428,7 @@ test.assert_err_code(r, "E6009")
 **尚不可 Result 化操作**的文件级验证通道，与本节的语义方向不矛盾——后者是终点，
 前者是迁移期通道）
 
-### 9. 测试体系分层：语言语料与库测试（2026-09-03 定案）
+### 9. 测试体系分层：语言语料与库测试（定案）
 
 测试按**被测对象**分两层，各有归属与维护方；标记系统（§8.2）与断言库（§3）两级通用：
 
@@ -449,22 +457,21 @@ test.assert_err_code(r, "E6009")
 - 发现不进默认 patterns（默认 `tests/**/*.yx` 只覆盖语言层）：库测试层经显式路径
   （`yaoxiang test src/std/tests`）或包配置发现；CI 分层运行
 
-迁移注记：**已迁移（2026-09-06）**——原 `tests/yaoxiang/07-std/` 的 19 个文件
-逐个甄别后全部为库测试（被测对象均为 std 模块的 API 契约；`?` 传播、自动借用、
-泛型实例化等语言特性在其中的角色是载体而非被测对象），整体迁入 `src/std/tests/`
-并撤销 07-std 目录；yx_runner 改双根发现（`tests/yaoxiang/` + `src/std/tests/`），
-默认 patterns 不含库层（集成测试固化该契约）。语言语料自此零 std-API 测试。
+`src/std/tests/` 承载库测试：原 `tests/yaoxiang/07-std/` 的 19 个文件全部是库测试
+（被测对象为 std 模块的 API 契约；`?` 传播、自动借用、泛型实例化在其中的角色是载体）。
+yx_runner 采用双根发现（`tests/yaoxiang/` + `src/std/tests/`），默认 patterns 只覆盖语言层，
+集成测试固化库层契约；语言语料只保留语言特性测试。
 
 ## 与现有系统关系
 
-| 项目                                          | 关系                              |
-| --------------------------------------------- | --------------------------------- |
-| Rust `#[test]`                                | 不动，编译器内部测试继续用 Rust   |
-| 现有 `.yx` 集成测试（`tests/yaoxiang/`）      | 被 `yaoxiang test` 发现并执行     |
-| `std.assert.assert(cond)`                     | 保留给运行时守卫；`std.test` 值语义断言族改基于 `std.result`（§3、§7） |
-| 模块系统（RFC-029）                            | 嵌入源模块经 Registry/orchestrator 接入；CLI `run` 接 orchestrator 是前置 |
-| 语料重构（`io.println` → `assert.assert`） | 与 `yaoxiang test` 完全一致的方向 |
-| `@` 注解                                      | 不使用，不引入 `@test`            |
+| 项目                                       | 关系                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------- |
+| Rust `#[test]`                             | 不动，编译器内部测试继续用 Rust                                           |
+| 现有 `.yx` 集成测试（`tests/yaoxiang/`）   | 被 `yaoxiang test` 发现并执行                                             |
+| `std.assert.assert(cond)`                  | 保留给运行时守卫；`std.test` 值语义断言族改基于 `std.result`（§3、§7）    |
+| 模块系统（RFC-029）                        | 嵌入源模块经 Registry/orchestrator 接入；CLI `run` 接 orchestrator 是前置 |
+| 语料重构（`io.println` → `assert.assert`） | 与 `yaoxiang test` 完全一致的方向                                         |
+| `@` 注解                                   | 不使用，不引入 `@test`                                                    |
 
 ## 实现策略
 
@@ -472,7 +479,8 @@ test.assert_err_code(r, "E6009")
 
 改动范围：
 
-- `src/util/diagnostic/mod.rs` / `src/main.rs` — CLI `Run` 源码分支委托 `run_project`（多文件运行前置）
+- `src/util/diagnostic/mod.rs` / `src/main.rs` — CLI `Run` 源码分支委托
+  `run_project`（多文件运行前置）
 - `src/main.rs` — 新增 `Test` 子命令
 - `src/std/test.yx` — 新增纯 YaoXiang 模块
 - `build.rs` — 嵌入 `std/*.yx` 到二进制
@@ -494,7 +502,7 @@ test.assert_err_code(r, "E6009")
 - `--list` 选项
 - `--no-progress` 选项
 
-### Phase 3：进阶（2026-09-07 已交付）
+### Phase 3：进阶（已交付）
 
 - `--parallel` 并行执行（worker 池 + 每文件独立子进程；`[tool.test].parallel` 配置键同效）
 - `[tool.test].exclude` 配置（前缀命中剔除，`--list` 同样剔除）
@@ -502,43 +510,43 @@ test.assert_err_code(r, "E6009")
 
 ## 风险与缓解
 
-| 风险                                    | 概率 | 缓解                                        |
-| --------------------------------------- | ---- | ------------------------------------------- |
-| `f"..."` 在 Any 上插值失败              | 无   | 2026-08-02 已实证（Int/String 均正常）      |
-| `yaoxiang.toml` 配置解析不在当前 CLI 中 | 低   | 简单扩展，不影响核心功能                    |
-| CLI run 接 orchestrator 引入行为回归    | 低   | 无 import 单文件路径等价；集成测试已覆盖 orchestrator |
-| 嵌入 `.yx` 源文件到二进制增加体积       | 低   | `.yx` 源文件极小，可忽略                    |
+| 风险                                    | 概率 | 缓解                                                                                                            |
+| --------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------- |
+| `f"..."` 在 Any 上插值失败              | 无   | 已实证（Int/String 均正常）                                                                                     |
+| `yaoxiang.toml` 配置解析不在当前 CLI 中 | 低   | 简单扩展，不影响核心功能                                                                                        |
+| CLI run 接 orchestrator 引入行为回归    | 低   | 无 import 单文件路径等价；集成测试已覆盖 orchestrator                                                           |
+| 嵌入 `.yx` 源文件到二进制增加体积       | 低   | `.yx` 源文件极小，可忽略                                                                                        |
 | 测试回路耗时随语料增长                  | 高   | 主项是每文件全量编译（185 文件实测 11.3s），非子进程启动；`--parallel` 只缓解进程侧，编译成本需测试回路缓存切片 |
 
 ## 开放问题
 
-- [x] `std/test.yx` 中 `use std.assert` 的引用能否正确解析？——**已解决（2026-08-02）**。
+- [x] `std/test.yx` 中 `use std.assert` 的引用能否正确解析？——**已解决**。
       模块系统（RFC-029）落地后 native 与源模块在 Registry 中共存，resolver 统一解析，跨种类依赖天然成立
-- [x] 测试输出中 `f"..."` 的泛型 `to_string` 是否引入新类型约束？——**已解决（2026-08-02）**。
+- [x] 测试输出中 `f"..."` 的泛型 `to_string` 是否引入新类型约束？——**已解决**。
       实证无标注参数（Any）上 `==`/`!=` 与 f-string 插值均工作（Int/String 验证通过），不引入新约束
-- [x] `?` 泛型参数可行性？——**已解决（2026-08-02）**：`?` 类型语法当前不存在（且会被静默吞掉，
+- [x] `?` 泛型参数可行性？——**已解决**：`?` 类型语法当前不存在（且会被静默吞掉，
       已单开 issue 跟踪），Phase 1 断言函数用无标注参数，不依赖泛型系统
 
 ## 设计决策记录
 
-| 决策         | 决定                                      | 日期       | 理由                       |
-| ------------ | ----------------------------------------- | ---------- | -------------------------- |
-| 测试标记方式 | 不使用 `@test` 注解，测试文件是普通 `.yx` | 2026-07-26 | 零编译器改动，子进程即隔离 |
-| 断言方式     | `std.test` 模块纯 YaoXiang 函数           | 2026-07-26 | 自举，无 native 代码       |
-| 测试执行模型 | 子进程 `yaoxiang run <file>` + exit code  | 2026-07-26 | 进程级隔离，零编译器改动   |
-| 标准库加载   | 当前嵌入二进制，未来文件系统              | 2026-07-26 | 版本绑定，单文件可用       |
-| 断言参数类型 | 无标注参数（Any），不依赖泛型系统         | 2026-08-02 | `?` 类型语法不存在；Any 实证可比较、可插值 |
-| 多文件运行   | CLI `run` 委托 `run_project`（orchestrator）作为前置 | 2026-08-02 | 子进程模型继承 CLI 能力；沿 use 按需发现退化为纯性能优化 |
-| 报告源码位置 | 运行时错误默认携带                        | 2026-09-07 | debug_map 默认生成，stack trace 输出 `file:line:col`；经嵌入模块（std.test）中转的帧归属不在此保证内，属 RFC-034 |
-| 负向测试分层 | 值级反向通用 / 编译失败 runner 结构化标记（仅内部）/ 硬失败归 Result 化 | 2026-09-02 | 值化模型定案；取代隐式 [test:error] 约定 |
-| 文件内多测试 | 值化标准模型：测试函数返回 Result，套件收集 per-test 判定 | 2026-09-02 | 无 catch、非入口调用（入口仅限内部场景） |
-| Error 码 | Error 增加机器可读 `code` 字段            | 2026-09-02 | 支撑错误码断言；编译期码走 runner 比对 |
-| 断言库形态 | 值语义族 7 函数落地，`Result(Void, String)` 契约；abort 过渡版删除 | 2026-09-03 | Void 是规范 unit（`()` 是空 Tuple 不混用）；嵌套位 Any 刚性、无标注参数过不了 native 泛型检查——参数必须显式标注（R1 探针实证） |
-| 测试体系分层 | 语言语料（`tests/yaoxiang/`）与库测试（随库走，std → `src/std/tests/`）分两层；std 在语料中只作断言工具 | 2026-09-03 | 被测对象决定归属与维护方；库测试随包布局为 RFC-014 预演 |
-| 发现语义：工程目录 ≠ 散测试集 | 递归发现遇到含 `yaoxiang.toml` 的目录只取其约定入口 `main.yx`；同目录其余 `.yx` 是工程模块，不作为独立测试目标。不属任何工程目录的 `.yx` 按测试目标处理（残口见 §5 点 7） | 2026-10-16 | 判定「这是测试」原为纯扩展名匹配（`util/test_runner.rs` 的 `collect_yx_recursive`），不成立：把非测试的 `.yx`（夹具、库模块）放在 `tests/` 下是合法布局。同一规则已逼出两次逃离（库测试层移出 `tests/`、项目夹具层靠 CI 显式给路径绕开），按 D3 应改规则而非再绕一次；行业惯例同向（Cargo 只把 `tests/` 顶层 `.rs` 当集成测试目标、pytest 按 `test_*.py` 命名约定收集）。先红后绿：无路径参数的 `yaoxiang test` 由 321 passed / 10 failed → 321 passed / 0 failed，`tests/yaoxiang`（CI 口径）持平 311/0 |
-| 负向标记分流判定 | 按期望类别分流：编译错误类 `check` 必须失败、运行时错误类 `check` 必须过 + `run` 必须失败；报告给出类别计数 | 2026-09-03（09-06 落地） | 类别混判会让「编译意外通过、运行侥幸失败」漏检；预期码钉死阶段，语法报错不单设类别 |
-| 头部指令文法 | 期望以英文结构化指令声明（`// expect:` / `// skip:` / `// mode:`，严格 token 文法，解析失败直接 FAIL）；弃用 `[test:error]` 布尔标记与中文 `预期:` 散文抠码 | 2026-09-06 | 期望是 fixture 内容的属性，in-fixture 声明与业界同构（compiletest / Go / GCC / Clang 均如此），中央清单必腐烂；布尔标记 + 期望行双事实靠纪律耦合是缺陷面；结构化文法让 runner 机械判定无人工参与 |
-| 并行执行模型 | `--parallel` 起每核 worker 池（每文件仍独立子进程），skip/invalid 先行按发现序处理、执行结果按完成序流式输出、JSON 按路径排序；`--fail-fast` 停止调度（在途跑完计入）；CWD 仍共享、不扩展隔离边界 | 2026-09-07 | 子进程模型下并行 = OS 线程调度 spawn，无需 yx 层并发；耗时主项是每文件全量编译（风险表），并行只缓解进程侧——测试回路缓存切片才是主缓解 |
+| 决策                          | 决定                                                                                                                                                                                              | 理由                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 测试标记方式                  | 不使用 `@test` 注解，测试文件是普通 `.yx`                                                                                                                                                         | 零编译器改动，子进程即隔离                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 断言方式                      | `std.test` 模块纯 YaoXiang 函数                                                                                                                                                                   | 自举，无 native 代码                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 测试执行模型                  | 子进程 `yaoxiang run <file>` + exit code                                                                                                                                                          | 进程级隔离，零编译器改动                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 标准库加载                    | 当前嵌入二进制，未来文件系统                                                                                                                                                                      | 版本绑定，单文件可用                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 断言参数类型                  | 无标注参数（Any），不依赖泛型系统                                                                                                                                                                 | `?` 类型语法不存在；Any 实证可比较、可插值                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 多文件运行                    | CLI `run` 委托 `run_project`（orchestrator）作为前置                                                                                                                                              | 子进程模型继承 CLI 能力；沿 use 按需发现退化为纯性能优化                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 报告源码位置                  | 运行时错误默认携带                                                                                                                                                                                | debug_map 默认生成，stack trace 输出 `file:line:col`；经嵌入模块（std.test）中转的帧归属不在此保证内，属 RFC-034                                                                                                                                                                                                                                                                                                                                                                                         |
+| 负向测试分层                  | 值级反向通用 / 编译失败 runner 结构化标记（仅内部）/ 硬失败归 Result 化                                                                                                                           | 值化模型定案；取代隐式 [test:error] 约定                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 文件内多测试                  | 值化标准模型：测试函数返回 Result，套件收集 per-test 判定                                                                                                                                         | 无 catch、非入口调用（入口仅限内部场景）                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Error 码                      | Error 增加机器可读 `code` 字段                                                                                                                                                                    | 支撑错误码断言；编译期码走 runner 比对                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 断言库形态                    | 值语义族 7 函数落地，`Result(Void, String)` 契约；abort 过渡版删除                                                                                                                                | Void 是规范 unit（`()` 是空 Tuple 不混用）；嵌套位 Any 刚性、无标注参数过不了 native 泛型检查——参数必须显式标注（R1 探针实证）                                                                                                                                                                                                                                                                                                                                                                           |
+| 测试体系分层                  | 语言语料（`tests/yaoxiang/`）与库测试（随库走，std → `src/std/tests/`）分两层；std 在语料中只作断言工具                                                                                           | 被测对象决定归属与维护方；库测试随包布局为 RFC-014 预演                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 发现语义：工程目录 ≠ 散测试集 | 递归发现遇到含 `yaoxiang.toml` 的目录只取其约定入口 `main.yx`；同目录其余 `.yx` 是工程模块，不作为独立测试目标。不属任何工程目录的 `.yx` 按测试目标处理（残口见 §5 点 7）                         | 判定「这是测试」原为纯扩展名匹配（`util/test_runner.rs` 的 `collect_yx_recursive`），不成立：把非测试的 `.yx`（夹具、库模块）放在 `tests/` 下是合法布局。同一规则已逼出两次逃离（库测试层移出 `tests/`、项目夹具层靠 CI 显式给路径绕开），按 D3 应改规则而非再绕一次；行业惯例同向（Cargo 只把 `tests/` 顶层 `.rs` 当集成测试目标、pytest 按 `test_*.py` 命名约定收集）。先红后绿：无路径参数的 `yaoxiang test` 由 321 passed / 10 failed → 321 passed / 0 failed，`tests/yaoxiang`（CI 口径）持平 311/0 |
+| 负向标记分流判定              | 按期望类别分流：编译错误类 `check` 必须失败、运行时错误类 `check` 必须过 + `run` 必须失败；报告给出类别计数                                                                                       | 类别混判会让「编译意外通过、运行侥幸失败」漏检；预期码钉死阶段，语法报错不单设类别                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 头部指令文法                  | 期望以英文结构化指令声明（`// expect:` / `// skip:` / `// mode:`，严格 token 文法，解析失败直接 FAIL）；弃用 `[test:error]` 布尔标记与中文 `预期:` 散文抠码                                       | 期望是 fixture 内容的属性，in-fixture 声明与业界同构（compiletest / Go / GCC / Clang 均如此），中央清单必腐烂；布尔标记 + 期望行双事实靠纪律耦合是缺陷面；结构化文法让 runner 机械判定无人工参与                                                                                                                                                                                                                                                                                                         |
+| 并行执行模型                  | `--parallel` 起每核 worker 池（每文件仍独立子进程），skip/invalid 先行按发现序处理、执行结果按完成序流式输出、JSON 按路径排序；`--fail-fast` 停止调度（在途跑完计入）；CWD 仍共享、不扩展隔离边界 | 子进程模型下并行 = OS 线程调度 spawn，无需 yx 层并发；耗时主项是每文件全量编译（风险表），并行只缓解进程侧——测试回路缓存切片才是主缓解                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## 参考文献
 
