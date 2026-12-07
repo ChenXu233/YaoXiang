@@ -6552,6 +6552,302 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_struct_construction_and_field_write_match_vm() {
+        // Arrange: 1–4 个标量字段的 Struct 构造、字段读与原地字段写。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Mixed: Type = { enabled: Bool, ratio: Float }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    assert.assert(p.x == 1, \"x\")\n",
+            "    assert.assert(p.y == 2, \"y\")\n",
+            "    p.x = 5\n",
+            "    assert.assert(p.x == 5, \"x written\")\n",
+            "    assert.assert(p.y == 2, \"y after write\")\n",
+            "    m = Mixed(true, 1.5)\n",
+            "    assert.assert(m.enabled == true, \"bool field\")\n",
+            "    assert.assert(m.ratio == 1.5, \"float field\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_fields");
+    }
+
+    #[test]
+    fn test_native_struct_parameter_return_and_phi_match_vm() {
+        // Arrange: Struct 作形参/返回、if 两臂的 Phi 汇合，以及字段读。
+        let source = concat!(
+            "use std.io\n",
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "id: (Point) -> Point = (p) => p\n",
+            "choose: (c: Bool) -> Point = (c) => if c { Point(1, 2) } else { Point(3, 4) }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(5, 6)\n",
+            "    q = id(p)\n",
+            "    io.println(q.x)\n",
+            "    io.println(q.y)\n",
+            "    r = choose(true)\n",
+            "    io.println(r.y)\n",
+            "    s = choose(false)\n",
+            "    io.println(s.x)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_param_return_phi");
+    }
+
+    #[test]
+    fn test_native_struct_alias_releases_with_last_reference() {
+        // Arrange: 构造一个 Struct，再经别名读取；堆对象应只分配一次并在
+        // 最后一个引用释放时回收。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    q = p\n",
+            "    assert.assert(q.x == 1, \"alias x\")\n",
+            "    assert.assert(q.y == 2, \"alias y\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_alias", 1);
+    }
+
+    #[test]
+    fn test_native_struct_string_field_is_rejected_with_location() {
+        // Arrange: 第一片只收 Int/Bool/Float 数据字段；String 字段在构造点
+        // 带位置拒绝，不静默按标量布局分配。
+        let dir = TempDir::new().expect("struct string field tempdir");
+        let source = dir.path().join("struct_string_field.yx");
+        let executable = dir.path().join("struct_string_field");
+        std::fs::write(
+            &source,
+            concat!(
+                "Point: Type = { name: String, x: Int }\n",
+                "main: () -> Void = { p = Point(\"a\", 1) }\n",
+                "main()\n",
+            ),
+        )
+        .expect("write struct string field fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("Struct String fields must stay outside the S4.5 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("Struct String fields are outside"),
+            "rejection must name the String field boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:2:", source.display())),
+            "rejection must carry the construction position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write an artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_struct_global_is_rejected() {
+        // Arrange: Struct 是堆句柄，没有静态存储形态；模块级 Struct 全局拒绝。
+        let dir = TempDir::new().expect("struct global tempdir");
+        let source = dir.path().join("struct_global.yx");
+        let executable = dir.path().join("struct_global");
+        std::fs::write(
+            &source,
+            concat!(
+                "Point: Type = { x: Int, y: Int }\n",
+                "g: Point = Point(1, 2)\n",
+                "main: () -> Void = { }\n",
+                "main()\n",
+            ),
+        )
+        .expect("write struct global fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("Struct globals must stay outside the S4.5 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("container module-level global"),
+            "rejection must name the Struct global boundary: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write an artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_struct_equality_is_rejected_with_location() {
+        // Arrange: Struct 判等不在本片，Eq 在分析层带位置拒绝。
+        let dir = TempDir::new().expect("struct equality tempdir");
+        let source = dir.path().join("struct_equality.yx");
+        let executable = dir.path().join("struct_equality");
+        std::fs::write(
+            &source,
+            concat!(
+                "use std.assert\n",
+                "Point: Type = { x: Int, y: Int }\n",
+                "main: () -> Void = {\n",
+                "    p = Point(1, 2)\n",
+                "    q = Point(1, 2)\n",
+                "    assert.assert(p == q, \"eq\")\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write struct equality fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("Struct equality must stay outside the S4.5 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("equality requires two operands"),
+            "rejection must go through the equality boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:6:", source.display())),
+            "rejection must carry the equality position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write an artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_struct_nested_field_is_rejected_with_location() {
+        // Arrange: Struct 字段暂不收嵌套 Struct；构造 Line 时带位置拒绝。
+        let dir = TempDir::new().expect("nested struct tempdir");
+        let source = dir.path().join("nested_struct.yx");
+        let executable = dir.path().join("nested_struct");
+        std::fs::write(
+            &source,
+            concat!(
+                "Point: Type = { x: Int, y: Int }\n",
+                "Line: Type = { a: Point, b: Point }\n",
+                "main: () -> Void = { l = Line(Point(1, 2), Point(3, 4)) }\n",
+                "main()\n",
+            ),
+        )
+        .expect("write nested struct fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("nested Struct fields must stay outside the S4.5 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("Struct type \"Line\" is outside the S4.5 slice")
+                && detail.contains("field \"a\""),
+            "rejection must name the nested field: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:3:", source.display())),
+            "rejection must carry the construction position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write an artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_struct_as_vec_element_is_rejected_with_location() {
+        // Arrange: Vec 元素只收标量/String，Struct 元素在构造点拒绝。
+        let dir = TempDir::new().expect("struct vec element tempdir");
+        let source = dir.path().join("struct_vec_element.yx");
+        let executable = dir.path().join("struct_vec_element");
+        std::fs::write(
+            &source,
+            concat!(
+                "Point: Type = { x: Int, y: Int }\n",
+                "main: () -> Void = { xs = [Point(1, 2)] }\n",
+                "main()\n",
+            ),
+        )
+        .expect("write struct vec element fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("Struct Vec elements must stay outside the S4.5 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("container slot type must be Int, Bool, Float or String"),
+            "rejection must name the Vec element boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:2:", source.display())),
+            "rejection must carry the construction position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write an artifact"
+        );
+    }
+
+    #[test]
+    fn test_native_struct_closure_env_is_rejected_with_location() {
+        // Arrange: Struct 不是闭包 env 支持集的字段类型；捕获 Struct 的闭包
+        // 在创建点带位置拒绝。
+        let dir = TempDir::new().expect("struct closure env tempdir");
+        let source = dir.path().join("struct_closure_env.yx");
+        let executable = dir.path().join("struct_closure_env");
+        std::fs::write(
+            &source,
+            concat!(
+                "Point: Type = { x: Int, y: Int }\n",
+                "make: (p: Point) -> (() -> Int) = (p) => () => p.x\n",
+                "main: () -> Void = {\n",
+                "    f = make(Point(1, 2))\n",
+                "}\n",
+                "main()\n",
+            ),
+        )
+        .expect("write struct closure env fixture");
+
+        // Act
+        let error = build_native_with_options(&source, &executable, false, false)
+            .expect_err("Struct closure env must stay outside the S4.5 slice");
+
+        // Assert
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+            "rejection must name the closure env boundary: {detail}"
+        );
+        assert!(
+            detail.contains(&format!("{}:3:", source.display())),
+            "rejection must carry the closure creation position: {detail}"
+        );
+        assert!(
+            !executable.exists(),
+            "rejected build must not write an artifact"
+        );
+    }
+
+    #[test]
     fn test_native_tuple_arities_and_alias_match_vm() {
         // Arrange: 1–4 个字段的元组、别名保活与 Int/Bool/String 字段读取。
         let source = concat!(

@@ -24,8 +24,8 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owned_value_rule, owns_heap_object, ContainerScalar, FunctionAnalysis, ModuleAnalysis,
-    OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
+    owned_value_rule, owns_heap_object, ConstructorSpec, ContainerScalar, FunctionAnalysis,
+    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -130,6 +130,9 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i64 size, ptr destroy)`：元组分配（32 字节头 + 固定字段区，零初始化，
     /// 返回载荷指针；第二参数是按形状生成的 `void(ptr)` 析构）。
     tuple_alloc: FunctionValue<'ctx>,
+    /// `ptr(i64 bytes)`：Struct 分配（32 字节头 + 固定字段区，零初始化；
+    /// 第一片只有标量字段，析构槽为 NULL）。
+    struct_alloc: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -201,12 +204,31 @@ impl<'ctx> Emitter<'ctx> {
         self.source_files = ir.source_files.clone();
         self.declare_globals(ir)?;
         let reachable = self.analysis.reachable.clone();
+        let constructors: Vec<(String, ConstructorSpec)> = self
+            .analysis
+            .constructors
+            .iter()
+            .map(|(name, spec)| (name.clone(), spec.clone()))
+            .collect();
         for function in ir
             .functions
             .iter()
             .filter(|function| reachable.contains(&function.name))
         {
+            if matches!(function.body, FunctionBody::TypeDecl { .. }) {
+                continue;
+            }
             self.declare_function(function)?;
+        }
+        // S4.5：构造器由分析层从共享 builder 预生成，ModuleIR 里没有对应的
+        // Code FunctionIR；这里按同一份签名与 blocks 声明内部函数。
+        for (name, spec) in &constructors {
+            let value = self.module.add_function(
+                &mangle(name),
+                function_type(self.context, &spec.signature),
+                Some(Linkage::Internal),
+            );
+            self.functions.insert(name.clone(), value);
         }
         let init_signature = OwnedSignature {
             params: Vec::new(),
@@ -226,7 +248,7 @@ impl<'ctx> Emitter<'ctx> {
             .filter(|function| reachable.contains(&function.name))
         {
             let FunctionBody::Code { blocks, .. } = &function.body else {
-                bail!("type declaration reached LLVM emission")
+                continue;
             };
             // 签名（含闭包 env 布局）只由分析层给：发射层不再按 FunctionIR 重算
             // 一份，避免形参与 env 布局两处各说一套。
@@ -248,6 +270,28 @@ impl<'ctx> Emitter<'ctx> {
                 &signature,
                 blocks,
                 &self.analysis.functions[&function.name].clone(),
+                Some(&function_source),
+                None,
+            )?;
+        }
+
+        // S4.5：发射分析层预生成的结构体构造器。函数体不是 ModuleIR 的
+        // FunctionIR，但 blocks 来自 lower::constructor 的共享合成。
+        for (name, spec) in &constructors {
+            let value = self.functions[name];
+            let signature = spec.signature.clone();
+            let body = self.analysis.functions[name].clone();
+            let function_source = ir
+                .function_files
+                .get(name)
+                .and_then(|file_id| ir.source_files.get(*file_id))
+                .cloned()
+                .unwrap_or_else(|| self.source_name.clone());
+            self.emit_cfg(
+                value,
+                &signature,
+                &spec.blocks,
+                &body,
                 Some(&function_source),
                 None,
             )?;
@@ -1223,6 +1267,7 @@ impl<'ctx> Emitter<'ctx> {
                     // 引用的 SSA 值照旧按转移处理。
                     if owned_value_rule(signature.return_type) == OwnedValueRule::Shared
                         && !matches!(value.as_ref(), Some(Operand::Value(_)))
+                        && !analysis.is_constructor
                     {
                         self.retain_owned_value(returned)?;
                     }
@@ -1324,6 +1369,58 @@ impl<'ctx> Emitter<'ctx> {
                     },
                     analysis,
                 )?;
+            }
+            Instruction::CreateStruct { dst, fields, .. } => {
+                // S4.5：结构体构造 = 一次 `struct_alloc` + 逐字段存值。分配
+                // 返回 refcount = 1 的句柄，写入 dst 是收养（R1）；第一片只有
+                // 标量字段，没有字段 retain/release。
+                let ty = self.destination_scalar_type(Some(dst), analysis)?;
+                let ScalarType::Struct(shape) = ty else {
+                    bail!("CreateStruct destination type {ty:?} is not a Struct")
+                };
+                let struct_ty = tuple_struct_type(self.context, shape)?;
+                let size = self
+                    .target_data
+                    .get_store_size(&struct_ty as &dyn AnyType<'_>);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.struct_alloc,
+                    &[self.context.i64_type().const_int(size, false).into()],
+                    "struct.alloc",
+                ))?;
+                let handle = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("struct allocation returned no pointer"))?
+                    .into_pointer_value();
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty,
+                        repr: Some(handle.into()),
+                    },
+                    analysis,
+                )?;
+                for (position, operand) in fields.iter().enumerate() {
+                    let value = self.read(&*locals, values, operand, analysis)?;
+                    let expected = shape
+                        .field(position)
+                        .expect("analysis checked struct arity")
+                        .scalar();
+                    if value.ty != expected {
+                        bail!(
+                            "CreateStruct field {position} is {:?} but the struct shape says {:?}",
+                            value.ty,
+                            expected
+                        );
+                    }
+                    let field_pointer = self.tuple_field_pointer(handle, shape, position)?;
+                    let representation = value.repr.ok_or_else(|| {
+                        anyhow!("CreateStruct field {position} has no LLVM value")
+                    })?;
+                    llvm(self.builder.build_store(field_pointer, representation))?;
+                }
             }
             Instruction::NewTuple { dst, items, .. } => {
                 // S4.3：元组字面量 = 一次 `tuple_alloc` + 逐字段存值。分配返回
@@ -1510,6 +1607,81 @@ impl<'ctx> Emitter<'ctx> {
                     },
                     analysis,
                 )?;
+            }
+            Instruction::LoadField {
+                dst, src, field, ..
+            } => {
+                // S4.5：字段读按 StructShape 做类型化 GEP + load；第一片只有
+                // 标量字段，读出的值不涉及 retain/release。
+                let container = self.read(&*locals, values, src, analysis)?;
+                let ScalarType::Struct(shape) = container.ty else {
+                    bail!("LoadField source is {:?}, not a Struct", container.ty)
+                };
+                let field_ty = shape
+                    .field(*field)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "LoadField index {field} is out of range for a {}-field struct",
+                            shape.len()
+                        )
+                    })?
+                    .scalar();
+                let handle = container
+                    .repr
+                    .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?
+                    .into_pointer_value();
+                let field_pointer = self.tuple_field_pointer(handle, shape, *field)?;
+                let llvm_ty = llvm_type(self.context, field_ty)
+                    .ok_or_else(|| anyhow!("Struct field {field_ty:?} has no LLVM form"))?;
+                let loaded = llvm(
+                    self.builder
+                        .build_load(llvm_ty, field_pointer, "struct.field"),
+                )?;
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty: field_ty,
+                        repr: Some(loaded),
+                    },
+                    analysis,
+                )?;
+            }
+            Instruction::StoreField {
+                dst, field, src, ..
+            } => {
+                // S4.5：字段写是原地写共享 Struct；接收者可以是 Ref<Struct>
+                // （lower 的自动借用），分析层把它透明映射成 Struct。
+                let container = self.read(&*locals, values, dst, analysis)?;
+                let ScalarType::Struct(shape) = container.ty else {
+                    bail!("StoreField destination is {:?}, not a Struct", container.ty)
+                };
+                let field_ty = shape
+                    .field(*field)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "StoreField index {field} is out of range for a {}-field struct",
+                            shape.len()
+                        )
+                    })?
+                    .scalar();
+                let value = self.read(&*locals, values, src, analysis)?;
+                if value.ty != field_ty {
+                    bail!(
+                        "StoreField writes {:?} but the struct field type is {field_ty:?}",
+                        value.ty
+                    );
+                }
+                let handle = container
+                    .repr
+                    .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?
+                    .into_pointer_value();
+                let field_pointer = self.tuple_field_pointer(handle, shape, *field)?;
+                let representation = value
+                    .repr
+                    .ok_or_else(|| anyhow!("StoreField value has no LLVM value"))?;
+                llvm(self.builder.build_store(field_pointer, representation))?;
             }
             Instruction::LoadIndex {
                 dst,
@@ -2603,7 +2775,10 @@ impl<'ctx> Emitter<'ctx> {
     ) -> Result<Option<PointerValue<'ctx>>> {
         let field = match value.ty {
             // 容器句柄本身就是对象头载荷指针（状态块首地址），不在结构体里。
-            ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => {
+            ScalarType::Vec(_)
+            | ScalarType::Dict { .. }
+            | ScalarType::Tuple(_)
+            | ScalarType::Struct(_) => {
                 let handle = value
                     .repr
                     .ok_or_else(|| anyhow!("container-typed value has no LLVM representation"))?
@@ -3291,7 +3466,10 @@ impl<'ctx> Emitter<'ctx> {
             ScalarType::Bool => Some(self.context.bool_type().get_undef().into()),
             ScalarType::Float => Some(self.context.f64_type().get_undef().into()),
             ScalarType::String => Some(string_type(self.context).get_undef().into()),
-            ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => Some(
+            ScalarType::Vec(_)
+            | ScalarType::Dict { .. }
+            | ScalarType::Tuple(_)
+            | ScalarType::Struct(_) => Some(
                 self.context
                     .ptr_type(AddressSpace::default())
                     .get_undef()
@@ -3418,9 +3596,10 @@ pub(super) fn llvm_type(
         // 容器值是状态块的指针句柄（S4.1 Vec：data/len/cap/elem_size；S4.2
         // Dict：data/len/cap/key_kind/value_kind）：LLVM 形态与 ABI 都是一根
         // `ptr`，元素/条目布局只在分配与运行时入口里按类型逐次取用。
-        ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) => {
-            Some(context.ptr_type(AddressSpace::default()).into())
-        }
+        ScalarType::Vec(_)
+        | ScalarType::Dict { .. }
+        | ScalarType::Tuple(_)
+        | ScalarType::Struct(_) => Some(context.ptr_type(AddressSpace::default()).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
     }
 }
@@ -3742,6 +3921,13 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
         None,
     );
+    // Struct 分配（S4.5）：32 字节头 + 固定字段区，第一片没有 String 字段，
+    // 不需要析构槽。
+    let struct_alloc = module.add_function(
+        "__yx_rt_struct_alloc",
+        ptr_ty.fn_type(&[i64_ty.into()], false),
+        None,
+    );
     // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。
     let str_concat = module.add_function(
         "__yx_rt_str_concat",
@@ -3782,6 +3968,7 @@ fn declare_runtime<'ctx>(
         dict_contains,
         dict_len,
         tuple_alloc,
+        struct_alloc,
     }
 }
 

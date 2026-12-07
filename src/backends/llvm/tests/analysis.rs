@@ -4549,3 +4549,75 @@ fn test_native_dict_equality_is_rejected_with_location() {
         "rejection must carry the equality position: {detail}"
     );
 }
+
+// ===================== S4.5 容器（Struct）=====================
+
+fn struct_mono(
+    name: &str,
+    fields: Vec<(&str, MonoType)>,
+) -> MonoType {
+    let body = crate::frontend::core::types::mono::StructBody::new(
+        Vec::new(),
+        fields
+            .into_iter()
+            .map(
+                |(field_name, ty)| crate::frontend::core::types::mono::StructFieldInfo {
+                    name: field_name.to_string(),
+                    ty,
+                    quantity: None,
+                    is_mut: false,
+                    has_default: false,
+                },
+            )
+            .collect(),
+        std::collections::HashMap::new(),
+        Vec::new(),
+    );
+    MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+        Nominal::flat(name).expect("struct name is bare"),
+        Vec::new(),
+        std::sync::Arc::new(body),
+        crate::frontend::core::types::mono::Shape::Nominal,
+    ))
+}
+
+#[test]
+fn test_native_struct_shape_accepts_scalar_fields() {
+    // Arrange: 两个 Int 字段的 Struct。
+    let ty = struct_mono(
+        "Point",
+        vec![("x", MonoType::Int(64)), ("y", MonoType::Int(64))],
+    );
+
+    // Act
+    let scalar = ScalarType::from_mono(&ty).expect("scalar Struct is inside the S4.5 shape set");
+
+    // Assert
+    let ScalarType::Struct(shape) = scalar else {
+        panic!("Struct must map to ScalarType::Struct, got {scalar:?}");
+    };
+    assert_eq!(shape.len(), 2, "the shape must keep both data fields");
+    assert_eq!(
+        shape.field(0).map(|field| field.scalar()),
+        Some(ScalarType::Int),
+        "the first field must keep its Int type"
+    );
+}
+
+#[test]
+fn test_native_struct_shape_rejects_string_field() {
+    // Arrange: 第一片只收 Int/Bool/Float 数据字段。
+    let ty = struct_mono(
+        "Point",
+        vec![("name", MonoType::make_string()), ("x", MonoType::Int(64))],
+    );
+
+    // Act
+    let error = ScalarType::from_mono(&ty).expect_err("String fields must be rejected");
+
+    // Assert
+    assert!(
+        error.to_string().contains("String fields are outside"),
+        "the rejection must name the String field boundary: {error}"
+    );
+}

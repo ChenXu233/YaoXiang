@@ -195,6 +195,21 @@
         "native_aot::enabled::test_native_tuple_equality_string_fields_are_released_exactly_once",
         "native_aot::enabled::test_native_dict_equality_is_rejected_with_location"
       ]
+    },
+    {
+      "id": "struct-container",
+      "state": "supported",
+      "tests": [
+        "native_aot::enabled::test_native_struct_construction_and_field_write_match_vm",
+        "native_aot::enabled::test_native_struct_parameter_return_and_phi_match_vm",
+        "native_aot::enabled::test_native_struct_alias_releases_with_last_reference",
+        "native_aot::enabled::test_native_struct_string_field_is_rejected_with_location",
+        "native_aot::enabled::test_native_struct_global_is_rejected",
+        "native_aot::enabled::test_native_struct_equality_is_rejected_with_location",
+        "native_aot::enabled::test_native_struct_nested_field_is_rejected_with_location",
+        "native_aot::enabled::test_native_struct_as_vec_element_is_rejected_with_location",
+        "native_aot::enabled::test_native_struct_closure_env_is_rejected_with_location"
+      ]
     }
   ]
 }

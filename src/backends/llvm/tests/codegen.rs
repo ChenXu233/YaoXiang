@@ -52,6 +52,7 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::Vec(_)
             | ScalarType::Dict { .. }
             | ScalarType::Tuple(_)
+            | ScalarType::Struct(_)
             | ScalarType::Closure => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {

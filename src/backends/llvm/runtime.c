@@ -202,12 +202,12 @@ double __yx_rt_floor_mod_f64(double lhs, double rhs) {
 // 由运行时按 `Vec(String)` 的元素布局提供（经 `__yx_rt_vec_alloc` 的第三参数
 // 登记），或由字典分配自己登记（`__yx_rt_dict_destroy` 按状态块里的键/值
 // 种类逐条目 release）；owned 字符串与字面量恒为 NULL。release 只在
-// ENV / VEC / DICT 计数**归零**时、在毒化与 free **之前**调用它——析构要读
+// ENV / VEC / DICT / TUPLE 计数**归零**时、在毒化与 free **之前**调用它——析构要读
 // 载荷里的字段，毒化会把字段刷成 0xDD。无可释放字段的对象登记 NULL，析构
 // 入口对 NULL 空转。
 //
-// **登记边界**：本运行时分配四种托管对象——闭包环境、owned 字符串、`Vec`
-// 容器与 `Dict` 容器——它们共用同一套头。字符串字面量也带同一套头（放在
+// **登记边界**：本运行时分配六种托管对象——闭包环境、owned 字符串、`Vec`
+// 容器、`Dict` 容器、`Tuple` 与 `Struct`——它们共用同一套头。字符串字面量也带同一套头（放在
 // 只读段里，计数为哨兵，永不释放），因此 `{ ptr, len }` 的读路径对
 // 「字面量 / owned」完全一致。
 //
@@ -231,6 +231,7 @@ typedef struct {
 #define YX_OBJECT_KIND_VEC 4u
 #define YX_OBJECT_KIND_DICT 5u
 #define YX_OBJECT_KIND_TUPLE 6u
+#define YX_OBJECT_KIND_STRUCT 7u
 // 容器槽位种类标签：Dict 的 key_kind/value_kind 与 Vec 判等入口的元素种类
 // 共用这张表。发射层 `ContainerScalar::runtime_slot_tag` 与这里逐值一致，
 // 跨 ABI 的对账见设计文档「容器（Dict）」。
@@ -436,6 +437,36 @@ void *__yx_rt_tuple_alloc(uint64_t bytes, YxEnvDestroy destroy) {
         yx_rc_track(payload_pointer);
     }
     return payload_pointer;
+}
+
+// ── Struct（S4.5 第一片）──────────────────────────────────────────
+//
+// 结构体与 Tuple 共用「32 字节头 + 固定字段区」的载荷形态；对象 kind 单独
+// 记为 STRUCT（7），字段区按发射层的 StructShape 顺序排列。第一片只收
+// Int/Bool/Float 标量字段，没有需要 release 的字段，析构槽登记 NULL；
+// String 字段留后续切片。
+void *__yx_rt_struct_alloc(uint64_t bytes) {
+    yx_rc_trace();
+    if (bytes > SIZE_MAX - sizeof(YxObjectHeader)) {
+        fputs("error: struct payload is too large to allocate\n", stderr);
+        exit(1);
+    }
+    const size_t total = sizeof(YxObjectHeader) + (size_t)bytes;
+    YxObjectHeader *header = calloc(1, total);
+    if (header == NULL) {
+        fputs("error: out of memory while allocating a struct\n", stderr);
+        exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_STRUCT;
+    header->size = bytes;
+    header->destroy = NULL;
+    void *payload = (void *)(header + 1);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(payload);
+    }
+    return payload;
 }
 
 // ── 字符串（批次 4.1）──────────────────────────────────────────────
