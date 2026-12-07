@@ -916,7 +916,7 @@ pub fn emit_mut_predicate(
 /// 分支守卫在 walk_if/walk_while 中注入 `ctx.assumptions`（FlowSensitiveGamma
 /// 的首个消费者），后续系统谓词可携带路径条件送入验证。
 ///
-/// 由 checker.rs 在遍历函数体时调用。
+/// 由 checker/orchestration.rs 在遍历函数体时调用。
 pub fn check_ownership(
     ctx: &mut ProofContext<'_>,
     module: &Module,

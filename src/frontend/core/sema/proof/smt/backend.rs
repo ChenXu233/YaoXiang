@@ -23,7 +23,7 @@
 //!
 //! 生产路径**唯一**的获取口是 [`with_shared_solver`]：`LazyLock<Mutex<Option<Box<dyn Solver>>>>`
 //! 持进程级单例，闭包内借用求解器。三个消费点——精化谓词（`layers/predicate.rs`）、
-//! 终止判定（`layers/termination.rs`，由 `checker.rs` 在共享口内注入）、
+//! 终止判定（`layers/termination.rs`，由 `checker/orchestration.rs` 在共享口内注入）、
 //! 所有权回边切断（`layers/ownership.rs`）——全部走这一口。
 //!
 //! 单例化的意义在**缓存可观测**：缓存是实例内的（`z3_backend.rs`），每消费点
@@ -149,7 +149,7 @@ pub fn default_solver() -> Option<Box<dyn Solver>> {
 pub enum SolverConsumer {
     /// 精化谓词证明（`layers/predicate.rs`）
     Predicate,
-    /// 终止性判定（`layers/termination.rs`，经 `checker.rs` 注入）
+    /// 终止性判定（`layers/termination.rs`，经 `checker/orchestration.rs` 注入）
     Termination,
     /// 所有权回边切断判定（`layers/ownership.rs`）
     Ownership,

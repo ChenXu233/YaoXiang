@@ -10,7 +10,10 @@
 //!   `collect_termination_measures_in_expr`，以及 `terminates_measure`（测度提取）；
 //! - **kind oracle**：[`RecordKindOracle`]（B.2b 族实参定种，注解面与精化 walk 面共用）。
 //!
-//! 执行面在 `checker/refinement.rs`，本文件只收声明面。状态全走 `&self` / `&mut self`
+//! 执行面在 `checker/refinement.rs`；RFC-027 阶段 1 的**集成面**（`resolve_terminates_base`、
+//! `lookup_proof_fn_base_type`、`mono_type_to_const_expr`、`refined_usage_diagnostic`、
+//! `validate_predicate_witness_paths` 与四个 `collect_*` 驱动）在本文件末尾。
+//! 状态全走 `&self` / `&mut self`
 //! 的既有字段，不新增字段、不新增判据。可见面：`mono_from_annotation` 保持迁出前的
 //! `pub`，其余入口 `pub(super)`——与迁出前「`checker` 模块内私有」的有效可见面等价。
 
@@ -477,5 +480,337 @@ impl TypeChecker {
             Type::ConstExpr(expr) => convert_expr_to_const_expr(expr),
             _ => None,
         }
+    }
+}
+
+impl TypeChecker {
+    // ============ RFC-027 阶段 1：编译期谓词集成 ============
+
+    /// 把 `Terminates` 精化的占位 base 换成**新类型变量**（RFC-027a）。
+    ///
+    /// `resolve_type_annotation` 是 `&self`，不能 mint 类型变量，故用 `Void`
+    /// 作占位；此处（`&mut self`）就地替换，使 `Terminates` 标注**不约束**
+    /// 被标注计算的值类型：`gcd` 返 `Int`、`is_even` 返 `Bool` 都能与 base 统一。
+    /// 若不用占位而取固定 `Int`，返回 `Bool` 的函数会撞 E1002。
+    pub(super) fn resolve_terminates_base(
+        &mut self,
+        ty: MonoType,
+    ) -> MonoType {
+        match ty {
+            MonoType::Refined { base, constraint } => {
+                let is_terminates = matches!(
+                    &constraint,
+                    ConstExpr::Call { func, .. } if is_builtin_predicate_name(func)
+                );
+                if is_terminates && matches!(base.as_ref(), MonoType::Void) {
+                    return MonoType::Refined {
+                        base: Box::new(self.env.solver().new_var()),
+                        constraint,
+                    };
+                }
+                MonoType::Refined { base, constraint }
+            }
+            MonoType::Fn {
+                params,
+                return_type,
+            } => MonoType::Fn {
+                params: params
+                    .into_iter()
+                    .map(|p| self.resolve_terminates_base(p))
+                    .collect(),
+                return_type: Box::new(self.resolve_terminates_base(*return_type)),
+            },
+            other => other,
+        }
+    }
+
+    /// 注解面的 B.2b kind 检查：泛型记录的 proof family 位绑定 data family 时发 E1002。
+    ///
+    /// 构造面在 refined walk 里用同一 oracle 判定（那里是 kind 的唯一发射点）；
+    /// 未知名不在这里预判——实例化不到构造点才发 E2031。
+    fn check_record_family_kind_annotation(
+        &self,
+        ty: &MonoType,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        let MonoType::Generic { name, args, .. } = ty else {
+            return;
+        };
+        let Some(model) = self.env.record_model_by_nominal(name) else {
+            return;
+        };
+        let actuals: Vec<Option<String>> = args
+            .iter()
+            .map(|arg| match arg {
+                MonoType::TypeRef(actual) => Some(actual.bare().to_string()),
+                MonoType::Generic { name, .. } => Some(name.bare().to_string()),
+                _ => None,
+            })
+            .collect();
+        if actuals.len() != model.type_params.len() {
+            return;
+        }
+        let oracle = predicates::RecordKindOracle::Environment {
+            types: &self.env.types,
+            generic_type_defs: &self.env.generic_type_defs,
+            predicate_defs: &self.env.predicate_defs,
+            namespace_predicates: &self.type_level_namespace.predicates,
+            dep_env: &self.dependent_type_env,
+        };
+        if let Some(actual) = oracle.family_kind_error(model, &actuals) {
+            diags.push(record_family_kind_error(&actual).build());
+        }
+    }
+
+    /// 将谓词/证明函数用法非法映射为诊断（#263：结构化错误，i18n 文案不混排）
+    fn refined_usage_diagnostic(
+        name: &str,
+        err: &crate::frontend::core::sema::predicate_resolver::PredicateResolveError,
+    ) -> Diagnostic {
+        use crate::frontend::core::sema::predicate_resolver::PredicateResolveError;
+        match err {
+            PredicateResolveError::ArityMismatch { expected, found } => {
+                ErrorCodeDefinition::refined_arity_mismatch(name, *expected, *found).build()
+            }
+            PredicateResolveError::ArgNotConst => {
+                ErrorCodeDefinition::refined_arg_not_const(name).build()
+            }
+            // D1 裁决：不新增码，沿用 E1092（类型位的字段路径不是可判定的证据前提）
+            PredicateResolveError::WitnessPathBaseMismatch => {
+                ErrorCodeDefinition::refined_arg_not_const(name).build()
+            }
+        }
+    }
+
+    /// B.3 §五声明面：证据字段路径必须是「谓词唯一形参名 + 该记录类型的 evidence 字段」。
+    ///
+    /// 唯一校验点（判定面只判模型/槽，应用面判基名一致性）。D1 裁决：不新增码——
+    /// 未知字段报 E1042，数据字段/非前提位置报 E1092。
+    pub(super) fn validate_predicate_witness_paths(
+        &mut self,
+        module_span: crate::util::span::Span,
+    ) {
+        use crate::frontend::core::types::const_data::ConstExpr;
+        // 整棵树含 FieldPath 的条目都进校验（不是只看根形态）：与 SMT gate 共用
+        // predicate.rs 的单一收集器（禁令一 B，不写第二份遍历）。
+        let entries: Vec<(String, String, MonoType, ConstExpr)> = self
+            .env
+            .predicate_defs
+            .iter()
+            .filter(|(_, def)| {
+                crate::frontend::core::sema::layers::predicate::contains_field_path(&def.constraint)
+            })
+            .map(|(name, def)| {
+                (
+                    name.clone(),
+                    def.param_name.clone(),
+                    def.param_type.clone(),
+                    def.constraint.clone(),
+                )
+            })
+            .collect();
+        let _span_guard = crate::util::diagnostic::push_current_span(module_span);
+        for (name, param_name, param_type, constraint) in entries {
+            // 契约 §五：整条 constraint 必须**恰为** FieldPath{ base == 唯一形参名, field ∈ evidence }。
+            let ConstExpr::FieldPath { base, field } = &constraint else {
+                // 含路径但不满足「整条恰为 FieldPath」的形态 ⇒ 硬诊断，不落到判定面。
+                self.add_error(ErrorCodeDefinition::refined_arg_not_const(&name).build());
+                continue;
+            };
+            let base_is_param = matches!(base.as_ref(), ConstExpr::NamedVar(n) if n == &param_name);
+            let Some(model) = crate::frontend::core::sema::record_model::resolve_record_model(
+                &self.env.types,
+                &self.env.record_models,
+                &param_type,
+            )
+            .cloned() else {
+                self.add_error(ErrorCodeDefinition::refined_arg_not_const(&name).build());
+                continue;
+            };
+            if !base_is_param {
+                self.add_error(ErrorCodeDefinition::refined_arg_not_const(&name).build());
+                continue;
+            }
+            let Some(index) = model.field_index(field) else {
+                self.add_error(ErrorCodeDefinition::field_not_found(field, &model.name).build());
+                continue;
+            };
+            if !model.evidence.iter().any(|slot| slot.field == index) {
+                self.add_error(ErrorCodeDefinition::refined_arg_not_const(&name).build());
+            }
+        }
+    }
+
+    /// 查找证明函数的基类型（三值结果，#263）
+    ///
+    /// 检查 `name` 是否在环境中定义为返回 Type 的函数：
+    /// - `None`：不是证明函数（调用方继续其他解析路径）
+    /// - `Some(Ok(base))`：是证明函数，返回第一个参数的类型作为基类型
+    /// - `Some(Err(err))`：是证明函数但实参个数不匹配（#263：不得静默放行）
+    pub(super) fn lookup_proof_fn_base_type(
+        &self,
+        name: &str,
+        args: &[MonoType],
+    ) -> Option<
+        Result<MonoType, crate::frontend::core::sema::predicate_resolver::PredicateResolveError>,
+    > {
+        // 查找函数定义
+        let poly = self.env.get_var(name)?;
+        let fn_ty = &poly.body;
+
+        // 检查是否是函数类型，且返回类型是 MetaType（Type）
+        if let MonoType::Fn {
+            params,
+            return_type,
+        } = fn_ty
+        {
+            // 检查返回类型是否是 MetaType（表示返回 Type）
+            if matches!(return_type.as_ref(), MonoType::MetaType { .. })
+                || matches!(return_type.as_ref(), MonoType::TypeRef(ref name) if name == "Type")
+            {
+                // #263：实参个数不匹配是非法用法，不得与「不是证明函数」混淆
+                if params.len() != args.len() {
+                    return Some(Err(
+                        crate::frontend::core::sema::predicate_resolver::PredicateResolveError::ArityMismatch {
+                            expected: params.len(),
+                            found: args.len(),
+                        },
+                    ));
+                }
+                // 返回第一个参数的类型作为基类型（此处 params 与 args 等长且非空）
+                return Some(Ok(params[0].clone()));
+            }
+        }
+        None
+    }
+
+    /// 将 MonoType 转换为 ConstExpr
+    ///
+    /// 用于将类型参数转换为约束表达式中的常量表达式。
+    pub(super) fn mono_type_to_const_expr(
+        &self,
+        ty: &MonoType,
+    ) -> Option<ConstExpr> {
+        match ty {
+            // 字面量值
+            MonoType::Literal { value, .. } => Some(ConstExpr::Lit(value.clone())),
+            // 变量引用
+            MonoType::TypeRef(name) => Some(ConstExpr::NamedVar(name.clone().bare().to_string())),
+            // 递归处理 Generic 中的参数
+            MonoType::Generic { name: _, args } if args.len() == 1 => {
+                self.mono_type_to_const_expr(&args[0])
+            }
+            _ => None,
+        }
+    }
+
+    /// 两阶段精化类型检查（RFC-027 Phase 3.1）
+    ///
+    /// 阶段 1：遍历模块，构建 TypeDepGraph + 检查初始化绑定
+    /// 阶段 2：遍历赋值点，查询依赖图，生成 VC
+    /// 收集带精化标注的**变量名**（RFC-027 §7 验证模式的判据）
+    ///
+    /// 只做「该绑定是否解析为精化类型」的判定，不复用
+    /// `collect_refined_binding_checks`——后者会顺带执行证明调用与依赖图构建，
+    /// 此处重复调用会产生两遍副作用。故独立走一遍轻量遍历。
+    ///
+    /// 只处理变量绑定（`y: T = ...`）与函数签名（参数/返回类型精化，供递归
+    /// 终止使用）。判据是 `resolve_type_annotation` 的结果为 `Refined`——与
+    /// 生成 E4018 的那条路径同一真相源。
+    pub(super) fn collect_refined_var_names(
+        &self,
+        module: &Module,
+    ) -> std::collections::HashSet<String> {
+        let mut names = std::collections::HashSet::new();
+        for stmt in &module.items {
+            // #324：本遍历会调用 resolve_type_annotation，它会发 E1092/E1093 类
+            // 需 span 的诊断。这些诊断此处丢弃（另一遍负责报出），但**构造**过程
+            // 在 debug 下会因缺 span 而 panic——故须挂 walk 上下文，与
+            // collect_refined_binding_checks 同款。
+            let _span_guard = crate::util::diagnostic::push_current_span(stmt.span);
+            self.collect_refined_var_names_in_stmt(stmt, &mut names);
+        }
+        names
+    }
+
+    /// 收集全模块的**显式测度**表：被标注的绑定/函数名 → 测度表达式（RFC-027a §2）。
+    ///
+    /// 从 **AST** 提取而不从已解析的 `MonoType` 取：`MonoType::from` 是有损
+    /// 转换，T1 调查中它把 `Terminates(b)` 的测度解析成 `Int(64)`，测度表达式
+    /// 在到达消费端前就丢了。AST 是测度的无损来源。
+    ///
+    /// 两种标注位都收（RFC-027a §2.1）：
+    /// - 函数返回类型位 `gcd: (a: Int, b: Int) -> Terminates(b)` → 键 `gcd`
+    /// - 变量绑定位 `acc: Terminates(n - i) = ...` → 键 `acc`
+    ///
+    /// 无 `Terminates` 标注时返回空表。
+    /// 收集函数**前置条件**：各函数带精化的形参约束（RFC-027a §良基性）。
+    ///
+    /// 源是 env 里已解析的函数类型——形参位已由 `resolve_type_annotation` 规范化
+    /// 为 `Refined`，且谓词定义注册后约束是**谓词体**（`b: NonNegative(b)` →
+    /// `b >= 0`）。故这里取的与判定同一份形态，不必再从 AST 提取。
+    ///
+    /// 键 = 函数名，值 = 其精化形参的约束；`Terminates` 除外（那是终止测度，
+    /// 不是值约束）。
+    pub(crate) fn collect_param_refinements(
+        &self
+    ) -> std::collections::HashMap<String, Vec<crate::frontend::core::types::const_data::ConstExpr>>
+    {
+        let mut out: std::collections::HashMap<String, Vec<_>> = std::collections::HashMap::new();
+        for (name, poly) in &self.env.vars {
+            let MonoType::Fn { params, .. } = &poly.body else {
+                continue;
+            };
+            let constraints: Vec<_> = params
+                .iter()
+                .filter(|p| matches!(p, MonoType::Refined { .. }) && !constraint_is_terminates(p))
+                .filter_map(|p| match p {
+                    MonoType::Refined { constraint, .. } => Some(constraint.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !constraints.is_empty() {
+                out.insert(name.clone(), constraints);
+            }
+        }
+        out
+    }
+
+    /// 登记编译期谓词定义（#377-3）。
+    ///
+    /// 谓词 = 返回 `Type` 的**单参数**声明，其体表达式即约束模板：
+    ///
+    /// ```text
+    /// IsPositive: (x: Int) -> Type = { x > 0 }
+    /// ```
+    ///
+    /// 登记后 `IsPositive(-5)` 解析为 `Refined { constraint: -5 > 0 }` 而非
+    /// 不透明应用 `IsPositive(-5)`。这是精化约束第一次**可符号推理**的前提
+    /// （SMT 与假设合证；终止检查良基性 `b >= 0` 就依赖它）。
+    ///
+    /// def 构建（形态识别、单参数收窄、参数默认口径）已提纯为自由函数
+    /// `predicate_resolver::collect_predicate_defs`（#524：Registry 导出
+    /// 提取是第二个委托方，判据不得出现第二份）；本遍只负责并入本单元的
+    /// `env.predicate_defs`。
+    pub(super) fn collect_predicate_defs(
+        &mut self,
+        module: &Module,
+    ) {
+        for (name, def) in
+            crate::frontend::core::sema::predicate_resolver::collect_predicate_defs(module)
+        {
+            self.env.predicate_defs.insert(name, def);
+        }
+    }
+    pub(crate) fn collect_termination_measures(
+        &self,
+        module: &Module,
+    ) -> std::collections::HashMap<String, crate::frontend::core::types::const_data::ConstExpr>
+    {
+        let mut measures = std::collections::HashMap::new();
+        for stmt in &module.items {
+            self.collect_termination_measures_in_stmt(stmt, &mut measures);
+        }
+        measures
     }
 }
