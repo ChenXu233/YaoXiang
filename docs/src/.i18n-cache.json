@@ -118,7 +118,7 @@
   "src/rfc/deprecated/001-concurrent-model-error-handling.md:en": "f2549b82302bb6d50673e40c0b9f1469",
   "src/rfc/rejected/003-version-planning.md:en": "1d56d5466979443b93548c083a3341bc",
   "src/rfc/rejected/016-quantum-native-support.md:en": "68981030a5be1fa66f6ce8ef0692029e",
-  "src/reference/language-spec/ffi.md:en": "ad274c648722cd926bd0f73b2fe11284",
+  "src/reference/language-spec/ffi.md:en": "06e0f356f47c322b39854f202db59aab",
   "src/rfc/deprecated/020-dynamic-modules-ffi.md:en": "5c77d7f13c69905f73e519e71c5c6622",
   "src/rfc/deprecated/021-library-driven-ffi-extension.md:en": "e62d41d476ac9fafb85d762b1209ad2f",
   "src/rfc/deprecated/022-hoare-logic-static-verification.md:en": "978647fff36bb3f565e61a68442b2dac",
