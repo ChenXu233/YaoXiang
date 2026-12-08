@@ -13,16 +13,16 @@ group: 'rfc-011'
 >
 > **This RFC supplements and supersedes the interface-constraint portion of RFC-011 §2.1-2.4.**
 
-## Abstract
+## Summary
 
-RFC-011 defined the generic type system but did not specify the interface implementation mechanism
-in detail. This document supplements it with:
+RFC-011 defines the generics system, but does not specify the interface implementation mechanism in
+detail. This document supplements it as follows:
 
-1. **Interface declaration**: An interface is a parameterized type—`(Self: Type) -> Type`; a
-   concrete type is passed in during implementation
-2. **Method implementation**: Both internal and external declarations are supported
-3. **Overloading rules**: Different signatures may be overloaded; identical signatures produce an
-   error (overriding is prohibited)
+1. **Interface declarations**: An interface is a parameterized type—`(Self: Type) -> Type`—and a
+   concrete type is passed when implementing it
+2. **Method implementations**: Both internal and external declarations are supported
+3. **Overloading rules**: Different signatures may overload; identical signatures produce an error
+   (overriding is forbidden)
 4. **Default values**: Write `= value` directly after a field
 5. **Dynamic dispatch**: Compile-time type collection + interface matching, with no vtable
 
@@ -37,11 +37,11 @@ Animal: (Self: Type) -> Type = {
 # Type definition (internal declaration)
 Dog: Type = {
     x: Int = 10,
-    Animal(Dog),  # Interface instantiation, Self ↦ Dog
+    Animal(Dog),  # Interface instantiation; Self ↦ Dog
     speak: (self: &Dog) -> String = "Woof",
 }
 
-# External declaration (overload)
+# External declaration (overloading)
 Dog.speak: (self: &Dog, volume: Int) -> String = "WOOF"
 
 # Heterogeneous container (dynamic dispatch)
@@ -49,74 +49,73 @@ animals: List(Animal) = [Dog.new(), Cat.new()]
 animals[0].speak()  # "Woof"
 ```
 
-**Receiver spelling conventions** (aligned with RFC-009 ownership semantics):
+**Receiver spelling convention** (used in conjunction with RFC-009 ownership semantics):
 
-- A method receiver follows the semantics of its signature: `&Self` = borrow (the interface's
-  default convention—method calls do not consume the receiver), `&mut Self` = mutable borrow, and
-  by-value `Self` = consume the receiver (Move, RFC-009).
-- `Self` in an impl-side signature is an alias for the impl type: interface `speak: (self: &Self)`
-  and impl `(self: &Dog)` / `(self: &Self)` both match (they are identical after replacing Self with
-  the impl type, §3).
-- By-value receiver spellings in historical examples (`(self: Self)`) meant borrowing; this document
-  has uniformly migrated them to explicit `&Self`. From now on, by-value spelling consistently
-  retains the "consume" semantics and is no longer mixed with borrowing.
+- The method receiver follows signature semantics: `&Self` = borrow (the interface default—method
+  calls do not consume the receiver), `&mut Self` = mutable borrow, and by-value `Self` = consume
+  the receiver (Move, RFC-009).
+- `Self` in an impl-side signature is an alias for the impl type: the interface
+  `speak: (self: &Self)` matches either impl signature `(self: &Dog)` or `(self: &Self)` (after
+  substituting `Self` with the impl type, they are exactly identical; §3).
+- By-value receiver spelling in historical examples (`(self: Self)`) meant borrow; this document has
+  uniformly migrated to explicit `&Self`. From now on, by-value spelling retains "consume" semantics
+  and is no longer used interchangeably.
 
-**Complexities eliminated**:
+**Eliminated complexity**:
 
 - ❌ No `impl` keyword
 - ❌ No `Self` magic keyword (`Self` is an explicit type parameter, no different from `T`)
-- ❌ No `dyn Trait + 'a` annotation
+- ❌ No `dyn Trait + 'a` annotations
 - ❌ No vtable (compile-time type collection + enum wrapping)
-- ❌ No overriding (unified overload rules)
+- ❌ No overriding (a unified set of overloading rules)
 
 ---
 
 ## Motivation
 
-### Limitations of RFC-011
+### Shortcomings of RFC-011
 
-RFC-011 defined the generic type system but did not specify the following in detail:
+RFC-011 defines the generics system, but does not specify the following in detail:
 
-| Issue                          | Explanation                                         |
+| Issue                          | Description                                         |
 | ------------------------------ | --------------------------------------------------- |
 | Interface declaration syntax   | How to declare that a type implements an interface? |
 | Method implementation location | Internal declaration or external declaration?       |
 | Overloading rules              | How are methods with the same name handled?         |
 | Default value syntax           | How are default values assigned to fields?          |
-| Dynamic dispatch               | How is a heterogeneous container implemented?       |
+| Dynamic dispatch               | How are heterogeneous containers implemented?       |
 
 ### Design goals
 
-1. **Simplicity**: No `impl` keyword is required
-2. **Flexibility**: Method implementations may be internal or external
-3. **Consistency**: Uniform overloading rules
-4. **Convenience**: Simple default-value syntax
+1. **Concise**: No `impl` keyword is required
+2. **Flexible**: Method implementations are supported both internally and externally
+3. **Unified**: Consistent overloading rules
+4. **Convenient**: Concise default value syntax
 5. **Zero overhead**: No vtable; compile-time type collection
 
 ### Comparison with Rust
 
-| Feature                 | Rust                                 | YaoXiang                                         |
-| ----------------------- | ------------------------------------ | ------------------------------------------------ |
-| Interface declaration   | `impl Animal for Dog { ... }`        | `Dog: Type = { Animal(Dog), ... }`               |
-| Method implementation   | In an `impl` block                   | Internal or external                             |
-| Overloading             | Not supported                        | Supported (different signatures)                 |
-| Default values          | Requires `#[default]`                | Write `= value` directly                         |
-| Heterogeneous container | `Vec<Box<dyn Animal + 'a>>`          | `List(Animal)`                                   |
-| Dynamic dispatch        | Vtable lookup                        | Compile-time type collection                     |
-| Self keyword            | Magic keyword, implicitly quantified | Explicit type parameter, on equal footing with T |
+| Feature                 | Rust                                 | YaoXiang                            |
+| ----------------------- | ------------------------------------ | ----------------------------------- |
+| Interface declaration   | `impl Animal for Dog { ... }`        | `Dog: Type = { Animal(Dog), ... }`  |
+| Method implementation   | In an `impl` block                   | Internal or external                |
+| Overloading             | Not supported                        | Supported (different signatures)    |
+| Default value           | Requires `#[default]`                | Write `= value` directly            |
+| Heterogeneous container | `Vec<Box<dyn Animal + 'a>>`          | `List(Animal)`                      |
+| Dynamic dispatch        | Vtable lookup                        | Compile-time type collection        |
+| Self keyword            | Magic keyword, implicitly quantified | Explicit type parameter, equal to T |
 
 ---
 
 ## Proposal
 
-### 1. Interface declaration
+### 1. Interface declarations
 
-**Core rule**: An interface is a parameterized type `(Self: Type) -> Type`; `Self` is an explicit
-type parameter, not a magic keyword. During implementation, the interface is called with a concrete
-type.
+**Core rule**: An interface is a parameterized type `(Self: Type) -> Type`. `Self` is an explicit
+type parameter, not a magic keyword. To implement an interface, call it with a concrete type.
 
 ```yaoxiang
-# Interface definition (fully consistent with RFC-011 generics)
+# Interface definition (exactly matches RFC-011 generic types)
 Animal: (Self: Type) -> Type = {
     speak: (self: &Self) -> String,
 }
@@ -124,25 +123,24 @@ Animal: (Self: Type) -> Type = {
 # Type declaration implements the interface
 Dog: Type = {
     x: Int,
-    Animal(Dog),  # Interface instantiation, Self ↦ Dog
+    Animal(Dog),  # Instantiate the interface; Self ↦ Dog
 }
 ```
 
 **Compiler processing**:
 
-1. Recognize that `Animal(Dog)` is an instantiation of `(Self: Type) -> Type`
-2. Perform the `Self ↦ Dog` substitution: expand `Animal(Dog)` into
-   `{ speak: (self: &Dog) -> String }`
-3. Check whether `Dog` provides all required methods (signature matching)
+1. Recognize `Animal(Dog)` as an instantiation call of `(Self: Type) -> Type`
+2. Perform the `Self ↦ Dog` substitution: expand `Animal(Dog)` → `{ speak: (self: &Dog) -> String }`
+3. Check whether `Dog` provides every required method (signature matching)
 4. If it passes → generate an implementation proof
-5. If it fails → compilation error
+5. If it fails → compile error
 
-**Equivalent expansion**:
+**Expansion equivalence**:
 
 ```yaoxiang
 Dog: Type = {
     x: Int,
-    Animal(Dog),  # Expands to Animal's methods, preserving source markers
+    Animal(Dog),  # Expanded into Animal's methods, retaining the source marker
 }
 
 # Equivalent to (preserving source information)
@@ -158,7 +156,7 @@ Dog: Type = {
 - Source markers are used to generate implementation proofs
 - At runtime, the proof locates the correct method
 
-#### 1.1 Self type parameter and type-checking timing
+#### 1.1 The Self type parameter and type-checking timing
 
 `Self` is an explicit type parameter of the interface, not a magic keyword.
 `Animal: (Self: Type) -> Type` and `List: (T: Type) -> Type` are the same kind of
@@ -166,19 +164,19 @@ thing—`(Type) -> Type` type constructors.
 
 **Type-checking timing**:
 
-- **At interface definition**: `Self` in `{ speak: (self: &Self) -> String }` is an abstract type
-  parameter, and only a syntactic check is performed.
-- **At the instantiation point**: When `Animal(Dog)` is evaluated, `Self ↦ Dog` is applied, followed
-  by a full type check (signature matching and method existence).
+- **When the interface is defined**: `Self` in `{ speak: (self: &Self) -> String }` is an abstract
+  type parameter and undergoes syntax checking only.
+- **At the instantiation point**: `Self ↦ Dog` is performed for `Animal(Dog)`, followed by complete
+  type checking (signature matching and method existence).
 
-This avoids the problem of `Self` acting as an implicit magic keyword in RFC-011—`Self` does not
-appear in type definitions; it appears only once in the interface parameter list and is exactly
-equal in status to `T`.
+This avoids the problem of `Self` acting as an implicit magic keyword in RFC-011. `Self` does not
+appear in type definitions; it appears exactly once, in the interface's parameter list, and is
+completely equal to `T`.
 
-#### 1.2 Namespace for field and method names
+#### 1.2 The namespace for field and method names
 
-A type's field names and method names share the same namespace. After an interface is expanded, if
-an interface method name conflicts with a type field name, **compilation fails**:
+A type's field names and method names share the same namespace. After an interface is expanded, an
+interface method name that conflicts with a type field name causes a **compile error**:
 
 ```yaoxiang
 Drawable: (Self: Type) -> Type = {
@@ -187,28 +185,28 @@ Drawable: (Self: Type) -> Type = {
 
 Point: Type = {
     x: Int,                     // Field also named x
-    Drawable(Point),            // ❌ Compilation error: Drawable requires method x, which conflicts with field x
+    Drawable(Point),            // ❌ Compile error: Drawable requires method x, which conflicts with field x
 }
 ```
 
-Field access `point.x` and method call `point.x()` cannot be distinguished syntactically. A unified
+Field access `point.x` and method call `point.x()` are syntactically indistinguishable. A unified
 namespace avoids ambiguity.
 
-### 2. Method implementation
+### 2. Method implementations
 
-**Core rule**: Both internal and external method declarations are supported.
+**Core rule**: Method implementations are supported in both internal and external declarations.
 
-#### 2.1 Internal declaration
+#### 2.1 Internal declarations
 
 ```yaoxiang
 Dog: Type = {
     x: Int = 10,
     Animal(Dog),
-    speak: (self: &Dog) -> String = "Woof",  # Method implementation is internal
+    speak: (self: &Dog) -> String = "Woof",  # Method implemented internally
 }
 ```
 
-#### 2.2 External declaration
+#### 2.2 External declarations
 
 ```yaoxiang
 Dog: Type = {
@@ -216,7 +214,7 @@ Dog: Type = {
     Animal(Dog),
 }
 
-# Method implementation is external
+# Method implemented externally
 Dog.speak: (self: &Dog) -> String = "Woof"
 ```
 
@@ -235,18 +233,18 @@ Dog.play: (self: &Dog) -> Void = { ... }
 
 **Compiler processing**:
 
-1. Collect all definitions (internal and external)
+1. Collect all definitions (both internal and external)
 2. Group them by signature (overloading)
-3. Check for overrides (report an error)
+3. Check for overriding (report an error)
 4. Check interface completeness
 5. Generate an implementation proof
 
 ### 3. Overloading and overriding
 
-**Core rule**:
+**Core rules**:
 
-- Different signatures → overload → allowed
-- Identical signatures → override → error
+- Different signatures → overloading → allowed
+- Identical signatures → overriding → error
 
 #### 3.1 Overloading (allowed)
 
@@ -256,10 +254,10 @@ Dog.speak: (self: &Dog) -> String = "Woof"
 Dog.speak: (self: &Dog, volume: Int) -> String = "WOOF"
 ```
 
-#### 3.2 Overriding (prohibited)
+#### 3.2 Overriding (forbidden)
 
 ```yaoxiang
-# Identical signatures; overriding is prohibited
+# Exactly the same signature; overriding is forbidden
 Dog.speak: (self: &Dog) -> String = "Woof"
 Dog.speak: (self: &Dog) -> String = "Bark"  # ❌ Error: overriding is not allowed
 ```
@@ -291,16 +289,16 @@ Dog: Type = {
     speak: (self: &Dog) -> String = "Woof",
 }
 
-# External declaration (overload, allowed)
+# External declaration (overloading; allowed)
 Dog.speak: (self: &Dog, volume: Int) -> String = "WOOF"
 
-# External declaration (override, prohibited)
+# External declaration (overriding; forbidden)
 Dog.speak: (self: &Dog) -> String = "Bark"  # ❌ Error
 ```
 
 ### 4. Default values
 
-**Core rule**: Write `= value` directly after a field, eliminating the need to write constructors.
+**Core rule**: Write `= value` directly after a field, eliminating the need for a constructor.
 
 ```yaoxiang
 Dog: Type = {
@@ -316,11 +314,11 @@ Dog: Type = {
 # All fields have default values → generate a no-argument constructor
 Dog.new: () -> Dog = { x: 10, y: 20 }
 
-# Some fields have default values → generate a partially parameterized constructor
+# Some fields have default values → generate a constructor with some parameters
 Dog.new: (x: Int) -> Dog = { x: x, y: 20 }
 Dog.new: (y: Int) -> Dog = { x: 10, y: y }
 
-# Fully parameterized constructor
+# Constructor taking all arguments
 Dog.new: (x: Int, y: Int) -> Dog = { x: x, y: y }
 ```
 
@@ -333,7 +331,7 @@ Dog: Type = {
     Animal(Dog),
 }
 
-# External declaration default values
+# External declaration with a default value
 Dog.x: Int = 10
 Dog.y: Int = 20
 ```
@@ -342,7 +340,7 @@ Dog.y: Int = 20
 
 ### 5. Compiler implementation
 
-#### 5.1 Interface descriptor
+#### 5.1 Interface descriptors
 
 ```rust
 // Compiler internals: interface descriptor
@@ -353,7 +351,7 @@ struct InterfaceDescriptor {
 }
 ```
 
-#### 5.2 Type definition
+#### 5.2 Type definitions
 
 ```rust
 // Compiler internals: type definition
@@ -366,12 +364,12 @@ struct TypeDefinition {
 // Interface instantiation (Self ↦ ConcreteType)
 struct InterfaceInstantiation {
     interface: InterfaceId,
-    self_type: TypeId,          // Concrete type substituted for Self
+    self_type: TypeId,          // The concrete type substituted for Self
     methods: HashMap<MethodId, FunctionBody>,
 }
 ```
 
-#### 5.3 Implementation proof
+#### 5.3 Implementation proofs
 
 ```rust
 // Compiler internals: implementation proof
@@ -401,9 +399,9 @@ struct ImplementationProof {
 
 #### 6.1 Heterogeneous containers
 
-`Animal` is a `(Self: Type) -> Type`. `List(Animal)` uses an uninstantiated interface type
-constructor as an **existential type**: `∃S. Animal(S)`—"there exists some type S such that S
-implements Animal(S)."
+`Animal` is a `(Self: Type) -> Type`. `List(Animal)` uses the uninstantiated interface type
+constructor as an **existential type**: `∃S. Animal(S)`—"there exists some type S that implements
+Animal(S)".
 
 ```yaoxiang
 # Interface definition
@@ -430,20 +428,20 @@ animals[0].speak()  # "Woof"
 animals[1].speak()  # "Meow"
 ```
 
-**Ownership semantics**: Inserting a value into a heterogeneous container uses Move semantics
+**Ownership semantics**: Placing a value into a heterogeneous container uses Move semantics
 (RFC-009). `Dog.new()` is moved into the `AnimalGroup::Dog` enum variant, and the original variable
 is no longer usable.
 
 ```yaoxiang
 dog = Dog.new()
 animals: List(Animal) = [dog]
-# dog.speak()  ← ❌ Compilation error: dog has been moved
+# dog.speak()  ← ❌ Compile error: dog has been moved
 ```
 
 #### 6.2 Compile-time type collection
 
-**Core strategy: ownership tracking with incremental construction.** Rather than scanning every type
-that implements the interface at compile time, types are collected incrementally at each **ownership
+**Core strategy: ownership tracking with incremental construction.** Rather than scanning all types
+that implement the interface at compile time, types are collected incrementally at each **ownership
 operation point** of every `List(Animal)`:
 
 ```yaoxiang
@@ -451,20 +449,20 @@ operation point** of every `List(Animal)`:
 animals: List(Animal) = [Dog.new()]       // AnimalGroup = { Dog(Dog) }
 
 // append point
-animals.append(Cat.new())                  // The compiler sees Cat at append → expands to { Dog, Cat }
-animals.append(Bird.new())                 // Expand again to { Dog, Cat, Bird }
+animals.append(Cat.new())                  // The compiler sees Cat at append → expands it to { Dog, Cat }
+animals.append(Bird.new())                 // Expand it further to { Dog, Cat, Bird }
 ```
 
 **Compiler processing** (incremental):
 
-1. When a `List(Animal)` is first constructed → generate an initial enum (all construction types
-   known within the current compilation unit)
-2. On every `append` / `push` / index assignment → check whether the value's type is already present
-   in the enum; if not, add an enum variant
+1. When `List(Animal)` is constructed for the first time → generate the initial enum (all
+   construction types known within the current compilation unit)
+2. On every `append` / `push` / indexed assignment → check whether the value's type is already
+   present in the enum; if not, add an enum variant
 3. Generate monomorphized `match` dispatch code for the final enum
-4. Across compilation units: depend on LTO (link-time optimization) to merge enum variants. When
-   `Animal` is passed as an existential type across compilation-unit boundaries, each unit generates
-   a partial set of enum variants, which are merged into a complete enum during the link stage.
+4. Across compilation units: rely on LTO (link-time optimization) to merge enum variants. When
+   `Animal` is passed as an existential type across a compilation-unit boundary, each unit generates
+   a partial set of enum variants, and the link stage merges them into the complete enum.
 
 **Automatically generated enum**:
 
@@ -481,7 +479,7 @@ AnimalGroup: Type = {
 
 #### 6.3 Interface matching checks
 
-**Key insight**: Interface matching is checked at compile time, even when the type comes from a
+**Key insight**: Interface matching is checked at compile time, even if the type comes from a
 dynamically loaded plugin.
 
 ```yaoxiang
@@ -489,23 +487,23 @@ dynamically loaded plugin.
 plugin = load_plugin("bird.so")
 
 # Compiler check: the return type of plugin.create_bird() must implement Animal
-bird: Animal = plugin.create_bird()  # Compile-time check, existential type
+bird: Animal = plugin.create_bird()  # Compile-time check; existential type
 
-# Put into a heterogeneous container — the append point triggers enum expansion
+# Place into the heterogeneous container — the append point triggers enum expansion
 animals: List(Animal) = [Dog.new(), Cat.new()]
-animals.append(bird)                 # Compiler: (1) verify bird implements Animal (2) extend the enum
+animals.append(bird)                 # Compiler: (1) verify bird implements Animal (2) expand the enum
 ```
 
 **Compiler processing**:
 
 1. Check the return type of the `append` argument
 2. Verify that the type implements the target interface
-3. If it passes → extend the enum and permit insertion
-4. If it fails → compilation error
+3. If it passes → expand the enum and permit insertion
+4. If it fails → compile error
 
 #### 6.4 Runtime dispatch
 
-**Call flow (compile-time enum match; ImplementationProof has been erased):**
+**Invocation flow (compile-time enum match; ImplementationProof has been erased):**
 
 ```
 animals[0].speak()
@@ -519,77 +517,76 @@ animals[0].speak()
 ```
 
 **Brand projection** (interaction with RFC-009a): The match pattern binding `AnimalGroup.Dog(d)`
-produces a `#animals[0].Dog` child brand in the brand tree, equivalent to a field projection
+produces a `#animals[0].Dog` child brand in the brand tree, equivalent to field projection
 (`#42.field_x`). The `ReadToken(d)` brand chain created by `d.speak()` is
-`animals → animals[0] → d → ReadToken(d)`, and the borrow checker validates conflicts through prefix
-matching in the brand tree.
+`animals → animals[0] → d → ReadToken(d)`, and the borrow checker validates conflicts through
+brand-tree prefix matching.
 
-**Subscript access type**: `animals[0]` returns `&AnimalGroup` (the compiler-generated enum type);
+**Indexed access type**: `animals[0]` returns `&AnimalGroup` (the compiler-generated enum type);
 users cannot directly obtain `&mut Animal`. Mutable access is implemented indirectly through
-interface methods (for example, `animals[0].mutate()` expands internally to
+interface methods (for example, `animals[0].mutate()` internally expands to
 `AnimalGroup::Dog(d) => d.mutate()`).
 
 **Comparison with vtables**:
 
-|                         | Vtable (Rust)                   | Compile-time enum (YaoXiang)                       |
-| ----------------------- | ------------------------------- | -------------------------------------------------- |
-| Lookup method           | Vtable pointer → method pointer | Enum match → direct call                           |
-| Runtime overhead        | One indirect lookup             | Branch (may be optimized by CPU branch prediction) |
-| Compile-time generation | Vtable                          | Enum + match                                       |
-| User annotation         | Requires `dyn Trait + 'a`       | Not required                                       |
-| ImplementationProof     | Not applicable                  | Erased at compile time; absent at runtime          |
+|                         | Vtable (Rust)                   | Compile-time enum (YaoXiang)                               |
+| ----------------------- | ------------------------------- | ---------------------------------------------------------- |
+| Lookup method           | Vtable pointer → method pointer | Enum match → direct call                                   |
+| Runtime overhead        | One indirect lookup             | A branch (which can be optimized by CPU branch prediction) |
+| Compile-time generation | Vtable                          | Enum + match                                               |
+| User annotation         | Requires `dyn Trait + 'a`       | Not needed                                                 |
+| ImplementationProof     | Not applicable                  | Erased at compile time; does not exist at runtime          |
 
 **YaoXiang advantages**:
 
 - No brand annotations are required
 - Compile-time type safety
-- Transparent to users (no need to write `dyn Animal`)
-- ImplementationProof is a pure compile-time concept with zero runtime overhead
+- Transparent to users (there is no need to write `dyn Animal`)
+- ImplementationProof is a compile-time-only concept with zero runtime overhead
 
 #### 6.5 Limitations and scope
 
-**Within the current phase (a single compilation unit):** Full support. Ownership tracking covers
-every `append`/construction point, and the enum is built incrementally.
+**Within the current phase (a single compilation unit):** Fully supported. Ownership tracking covers
+every `append`/construction point, and enum construction is incremental.
 
-**Across compilation units:** Depends on LTO (link-time optimization) to merge enum variants.
+**Across compilation units:** Relies on LTO (link-time optimization) to merge enum variants.
 `Animal` is passed as an existential type (`∃S. Animal(S)`) across compilation-unit boundaries. Each
 unit generates a partial set of enum variants, which are merged during the link stage.
 
-**Not supported:** Runtime dynamic types (full duck typing). The type set is completely known at
-compile time.
+**Not supported:** Runtime dynamic types (full duck typing). The type set is fully known at compile
+time.
 
-#### 6.6 Implementation notes (Phase 3, implemented in v1)
+#### 6.6 Implementation form
 
-The semantics of §6 (heterogeneous containers, compile-time membership checks, dispatch by actual
-type, and a compile-time closed type set) have all been implemented. At the mechanism level, the
-implementation makes the following concrete refinements:
+The implementation form in §6 is concretized at the mechanism level as follows:
 
-- **Type collection**: Collect the set of implementing types across the entire compilation unit in
-  one pass according to `ImplementationProof`, replacing §6.2's "incremental collection at each
-  ownership operation point". The two are semantically equivalent within a single compilation unit
-  (the additional dead variants are harmless); the value of incremental collection lies in
-  cross-unit scenarios, which are deferred to v2.
+- **Type collection**: Collect the implementation type set for the entire compilation unit in one
+  pass according to `ImplementationProof`, replacing the "incremental collection at each ownership
+  operation point" described in §6.2. The two approaches are semantically equivalent within a single
+  compilation unit (additional dead variants are harmless). The value of incremental collection lies
+  in cross-unit scenarios and is deferred to v2.
 - **Representation**: The compiler synthesizes an `Animal$Group` variant type as a pure
   IR/bytecode/runtime artifact (instructions `CreateVariant`/`VariantTag`/`VariantPayload`, runtime
   value `RuntimeValue::Enum`). MonoType is unaware of it—the user-visible type at the typecheck
-  layer remains the interface name. Every concrete value entering an existential type position is
-  automatically wrapped as a variant value (a uniform opaque representation, §6.4 semantics).
-- **Wrapping points**: Typecheck performs targeted traversal at locations where the "concrete vs.
+  layer remains the interface name. Every concrete value that enters an existential-type position is
+  automatically wrapped as a variant value (a uniform opaque representation with the semantics
+  described in §6.4).
+- **Wrapping point**: Typecheck performs a targeted traversal at points where the "concrete vs.
   existential" distinction is made (annotated let/call argument/return/list literal element),
-  producing a span-keyed enforcement table; IR generation injects wrappers according to the span. A
-  missed wrapper is loudly rejected by a runtime guard (`VariantTag`/`VariantPayload` validates that
-  the value must be a variant value of the named group); at worst, this produces an explicit runtime
-  error during testing, and incorrect data is never silently emitted.
-- **Dispatch**: A variant-number comparison jump chain unpacks the payload in each arm and then
-  makes a static call to the concrete method; the RFC-004 rebinding form (`Type.method = fn[n]`) is
-  reordered according to binding position and likewise participates in dispatch.
-- **Isolation**: Legacy trait constraints (the `Drawable: Type = {..}` form, with no generic
-  parameters) do not use variant dispatch, and their behavior is unchanged.
+  producing a span-keyed mandatory table. IR generation injects wrapping according to the span.
+  Missing wrapping is loudly rejected by a runtime guard (`VariantTag`/`VariantPayload` must verify
+  that the value is a variant value belonging to the named group). In the worst case, this produces
+  an explicit runtime error during testing; it never silently produces incorrect data.
+- **Dispatch**: A jump chain of variant-number comparisons unpacks the payload in each arm and then
+  makes a static call to the concrete method. The RFC-004 rebinding form (`Type.method = fn[n]`)
+  likewise participates in dispatch after being reordered according to the binding site.
+- **Isolation**: Legacy trait constraints (such as `Drawable: Type = {..}`, without generic
+  parameters) do not use variant dispatch, and their behavior remains unchanged.
 
-**v1 boundaries (later phases)**: Cross-unit LTO variant merging (§6.5); pattern matching on Group
-values (dependent on IR support for match with variant patterns); reflection interaction;
-Move-into-container semantics; `Any`/type-variable forwarding flows and inferred-type lambda
-boundaries (fallback = runtime guard).
+**v1 boundary (later stages)**: Cross-unit LTO variant merging (§6.5); pattern matching on Group
+values (dependent on IR support for variant patterns in `match`); reflection interactions;
+Move-into-container semantics; `Any`/type-variable forwarding and inference-type lambda boundaries
+(fallback = runtime guard).
 
 ---
 
@@ -642,7 +639,7 @@ dog.speak()  # "Woof"
 dog.name()   # "Buddy"
 ```
 
-### Generic interface
+### Generic interfaces
 
 ```yaoxiang
 # Generic interface
@@ -660,7 +657,7 @@ IntList: Type = {
 }
 ```
 
-### Heterogeneous container
+### Heterogeneous containers
 
 ```yaoxiang
 # Interface definition
@@ -693,7 +690,7 @@ for animal in animals {
 # Meow
 ```
 
-### Plugin system
+### Plugin systems
 
 ```yaoxiang
 # Interface definition
@@ -704,7 +701,7 @@ Plugin: (Self: Type) -> Type = {
 
 # Main program
 main: () -> Void = {
-    # Load plugins
+    # Load the plugin
     plugin1 = load_plugin("plugin1.so")
     plugin2 = load_plugin("plugin2.so")
 
@@ -725,73 +722,71 @@ main: () -> Void = {
 
 ### Advantages
 
-1. **Simplicity**: No `impl` keyword is required
-2. **Flexibility**: Method implementations may be internal or external
-3. **Consistency**: Uniform overloading rules
-4. **Convenience**: Simple default-value syntax
+1. **Concise**: No `impl` keyword is required
+2. **Flexible**: Method implementations are supported both internally and externally
+3. **Unified**: Consistent overloading rules
+4. **Convenient**: Concise default value syntax
 5. **Zero overhead**: No vtable; compile-time type collection
 6. **Type safety**: Interface matching is checked at compile time
-7. **Transparent to users**: No need to write `dyn Animal + 'a`
+7. **Transparent to users**: There is no need to write `dyn Animal + 'a`
 
 ### Disadvantages
 
-1. **Restriction**: Runtime dynamic types (full duck typing) are not supported
-2. **Compile-time overhead**: Enum variants and match dispatch code must be generated for every
+1. **Limitation**: Runtime dynamic types (full duck typing) are not supported
+2. **Compile-time overhead**: An enum variant and match dispatch code must be generated for each
    interface
-3. **Type set**: The type set must be completely known at compile time (within a single compilation
-   unit)
+3. **Type set**: The type set must be fully known at compile time (within a single compilation unit)
 
 ### Mitigations
 
 1. **Plugin systems**: Supported through compile-time interface matching checks
 2. **Type set**: Ownership tracking with incremental construction—collection occurs at each
    `append`/construction point rather than through a global scan
-3. **Across compilation units**: Enum variant sets are merged during linking, sharing the mechanism
+3. **Across compilation units**: Enum variant sets are merged at link time, sharing the mechanism
    used for link-time monomorphization
 
 ---
 
 ## Alternatives
 
-| Alternative          | Why it was not chosen             |
-| -------------------- | --------------------------------- |
-| `impl` keyword       | Adds syntactic complexity         |
-| Vtable (`dyn Trait`) | Requires brand annotations (`'a`) |
-| Full duck typing     | Runtime overhead; not type-safe   |
-| Manual enum wrapping | Heavy burden on users             |
+| Option               | Why it was not selected                  |
+| -------------------- | ---------------------------------------- |
+| `impl` keyword       | Increases syntactic complexity           |
+| Vtable (`dyn Trait`) | Requires brand annotations (`'a`)        |
+| Full duck typing     | Runtime overhead and lack of type safety |
+| Manual enum wrapping | Places a heavy burden on users           |
 
 ---
 
-## Relationship with RFC-009
+## Relationship to RFC-009
 
-**Brands and interface implementation**:
+**Brands and interface implementations**:
 
-- Interface implementations operate at the type layer and do not involve brands
-- Brands operate at the borrow-proof layer (RFC-009a)
+- Interface implementations occur at the type layer and do not involve brands
+- Brands exist at the borrow-proof layer (RFC-009a)
 - The two are orthogonal and do not affect each other
 
 **Dynamic dispatch and brands**:
 
-- Dynamic dispatch uses implementation proofs and requires no brand annotations
-- Implementation proofs are generated at compile time, with zero runtime lookups
+- Dynamic dispatch uses an implementation proof and requires no brand annotations
+- The implementation proof is generated at compile time, with zero runtime lookup
 - This avoids the complexity of `dyn Trait + 'a`
 
 **Ownership of heterogeneous containers**:
 
-- Inserting into `List(Animal)` uses Move semantics (RFC-009), and the original variable can no
-  longer be accessed
-- Subscript access `animals[0]` returns `&AnimalGroup` (a compiler-generated enum), with the brand
-  projection chain `animals → animals[0] → enum_variant → field`
-- Mutable access is implemented indirectly through interface methods and does not expose
+- Placing a value into `List(Animal)` uses Move semantics (RFC-009), and the original variable
+  cannot be accessed again
+- Indexed access `animals[0]` returns `&AnimalGroup` (the compiler-generated enum), and the brand
+  projection chain is `animals → animals[0] → enum_variant → field`
+- Mutable access is implemented indirectly through interface methods, without exposing
   `&mut AnimalGroup` to users
 
 ## Interface inheritance
 
-An interface may contain another interface. **No new syntax is introduced**—it uses exactly the same
-syntactic position as a type declaring an interface:
+Interfaces may contain other interfaces. **No new syntax is introduced**—the same syntactic position
+used when a type declares an interface is used:
 
 ```yaoxiang
-# Interface definition
 Animal: (Self: Type) -> Type = {
     speak: (self: &Self) -> String,
 }
@@ -801,7 +796,7 @@ Pet: (Self: Type) -> Type = {
     name: (self: &Self) -> String,
 }
 
-# When Dog implements Pet, it must satisfy all methods of both Animal and Pet
+# When Dog implements Pet, it must satisfy all methods of Animal and Pet
 Dog: Type = {
     x: Int,
     Pet(Dog),
@@ -810,44 +805,45 @@ Dog: Type = {
 }
 ```
 
-**Design principles:** Inheritance exists, but its abuse is discouraged. The primary composition
+**Design principles:** Inheritance exists, but should not be overused. The primary composition
 mechanism is multiple interface instantiation (`Dog: Type = { Animal(Dog), Pet(Dog), ... }`). A type
-may directly declare every interface it satisfies without expressing this through an inheritance
-tree. Interface inheritance should be used only where there is a clear "is-a" hierarchy.
+can directly declare every interface it satisfies without expressing the relationship through an
+inheritance tree. Interface inheritance should only be used when there is an explicit "is-a"
+hierarchy.
 
-**Compiler processing:** Expand the inheritance chain. `Pet(Self)` expands into
+**Compiler processing:** Expand the inheritance chain. `Pet(Self)` expands to
 `{ all methods of Animal(Self), name: ... }`. When `Dog` declares `Pet(Dog)`, `Self ↦ Dog` is
-applied, and the compiler verifies that `Dog` satisfies all methods of both `Animal(Dog)` and
+substituted, and the compiler verifies that `Dog` satisfies all methods of both `Animal(Dog)` and
 `Pet(Dog)`.
 
 **Self substitution in interface inheritance**: In
-`Pet: (Self: Type) -> Type = { Animal(Self), ... }`, the `Self` in `Animal(Self)` is the `Self`
-parameter of `Pet`—it is substituted lazily. When `Dog` implements `Pet(Dog)`, `Self ↦ Dog`, and
-`Animal(Self)` becomes `Animal(Dog)`. This is exactly consistent with the parameter-passing
-semantics of generic functions.
+`Pet: (Self: Type) -> Type = { Animal(Self), ... }`, the `Self` in `Animal(Self)` is `Pet`'s `Self`
+parameter and is substituted later. When `Dog` implements `Pet(Dog)`, `Self ↦ Dog`, and
+`Animal(Self)` becomes `Animal(Dog)`. This is exactly consistent with the argument-passing semantics
+of generic functions.
 
 ## Default method implementations
 
-An interface may provide default implementations of methods. An implementing type may choose to
-override or inherit the default implementation:
+Interfaces may provide default method implementations. Implementing types may choose to override
+them or inherit the default implementation:
 
 ```yaoxiang
 fmt: (Self: Type) -> Type = {
     display: (self: &Self) -> String,                      # Must be implemented
-    debug: (self: &Self) -> String = self.display(),       # ✅ References a method in the same interface
-    summary: (self: &Self) -> String = f"<{self.name}>",  # ❌ Compilation error: self.name is not in fmt
+    debug: (self: &Self) -> String = self.display(),       # ✅ References a method from the same interface
+    summary: (self: &Self) -> String = f"<{self.name}>",  # ❌ Compile error: self.name is not in fmt
 }
 ```
 
-**Core constraint: An interface cannot assume that a parent implementation exists.** A default
-method may reference only methods already declared in the same interface. Fields of the concrete
-type and methods from other interfaces are not visible to default methods—an interface is a closed
-contract and cannot reach into the implementing type's pockets. Violating this constraint produces
-an error immediately at **interface definition time**.
+**Core constraint: an interface cannot assume anything about its implementations.** A default method
+may only reference methods already declared in the same interface. Fields of the concrete type and
+methods from other interfaces are invisible to default methods—the interface is a closed contract
+and cannot reach into the implementing type's pockets. Violating this constraint is reported
+directly at **interface definition time**.
 
-**Inheritance can rely on inherited methods:** When interface `Pet(Self)` inherits `Animal(Self)`, a
-default method of `Pet` may use methods declared by `Animal` because inheritance guarantees their
-availability.
+**Inheritance can assume base-interface implementations:** When interface `Pet(Self)` inherits
+`Animal(Self)`, `Pet`'s default methods may use methods declared by `Animal`, because inheritance
+guarantees their presence.
 
 ```yaoxiang
 Animal: (Self: Type) -> Type = {
@@ -857,7 +853,7 @@ Animal: (Self: Type) -> Type = {
 Pet: (Self: Type) -> Type = {
     Animal(Self),                                              # Inheritance
     name: (self: &Self) -> String,
-    introduce: (self: &Self) -> String = self.name() + " says " + self.speak(),  # ✅ speak comes from inherited Animal
+    introduce: (self: &Self) -> String = self.name() + " says " + self.speak(),  # ✅ speak comes from the inherited Animal
 }
 ```
 
@@ -867,11 +863,11 @@ as follows:
 1. The type provides it → use the type's method
 2. The type does not provide it, but the interface has a default → inline the default implementation
    into the type (zero vtable overhead)
-3. The type does not provide it, and the interface has no default → compilation error
+3. The type does not provide it, and the interface has no default → compile error
 
-**Design principles:** Default methods are similar to the automatic derivation of `Copy`/`Clone`—the
-compiler generates them when needed, and users may override them. No `virtual`/`override`/`super`
-keywords are introduced.
+**Design principle:** Default methods are similar to the automatic derivation mechanism for
+`Copy`/`Clone`—the compiler generates them when needed, and users may override them. No
+`virtual`/`override`/`super` keywords are introduced.
 
 ---
 
@@ -881,7 +877,7 @@ keywords are introduced.
 | -------- | --------------------------------------------------------------------------- | ------------ |
 | Phase 1  | Interface declaration syntax (`(Self: Type) -> Type`) + Self type parameter | RFC-011      |
 | Phase 2  | Interface instantiation (`Animal(Dog)`) + Self ↦ ConcreteType substitution  | Phase 1      |
-| Phase 3  | Internal/external method implementation declarations                        | Phase 2      |
+| Phase 3  | Internal/external method declarations                                       | Phase 2      |
 | Phase 4  | Overloading and overriding rules                                            | Phase 3      |
 | Phase 5  | Default value syntax                                                        | Phase 3      |
 | Phase 6  | Interface inheritance                                                       | Phase 4      |
@@ -894,52 +890,52 @@ keywords are introduced.
 
 ## Design decision record
 
-| Decision                          | Resolution                                                                                                                 | Rationale                                                                                                                                                     | Date       |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| Interface declaration syntax      | Interfaces are parameterized types `(Self: Type) -> Type`, instantiated during implementation                              | Eliminates the `Self` magic keyword and is fully unified with the RFC-011 generic type system                                                                 | 2026-06-14 |
-| Self type parameter               | Explicit type parameter; only a syntactic check at interface definition and a full check at the instantiation point        | Avoids free type variables in HM inference                                                                                                                    | 2026-06-14 |
-| Dynamic dispatch                  | Compile-time type collection + automatic enum generation                                                                   | No vtable, zero runtime lookups, transparent to users                                                                                                         | 2026-06-14 |
-| External method declarations      | Supported                                                                                                                  | As flexible as internal declarations; the compiler collects definitions across files                                                                          | 2026-06-14 |
-| Overriding                        | Prohibited (identical signatures produce an error)                                                                         | Overriding leads to unpredictable behavior; the overloading rules cover all cases                                                                             | 2026-06-14 |
-| Interface inheritance             | Supported, with no new syntax                                                                                              | Uses the same syntactic position as type-declared interfaces. Favors composition (multiple interface instantiations) and discourages deep inheritance trees   | 2026-07-03 |
-| Default method implementations    | Supported, similar to automatic Copy/Clone derivation                                                                      | The interface provides a default body and the compiler inlines it into the implementing type; users may override it. No virtual/override keywords             | 2026-07-03 |
-| Default method constraints        | Validated at interface definition: only same-interface methods may be referenced; parent implementations cannot be assumed | An interface is a closed contract. Inheritance can rely on inherited implementations, but an interface cannot rely on fields/methods of the implementing type | 2026-07-03 |
-| Type collection strategy          | Ownership tracking with incremental construction—collection at each append/construction point                              | Not a global scan of all implementors; the enum is expanded incrementally at ownership operation points                                                       | 2026-07-03 |
-| ImplementationProof               | Pure compile-time concept, erased at runtime                                                                               | Runtime dispatch uses an enum match; the proof is used only for compile-time verification                                                                     | 2026-07-03 |
-| Across compilation units          | LTO merges enum variants                                                                                                   | Existential types pass across compilation-unit boundaries; each unit generates a partial enum, merged during LTO                                              | 2026-07-03 |
-| Field/method namespace            | Unified namespace; conflicts produce errors                                                                                | Field access `point.x` and method call `point.x()` cannot be distinguished syntactically; unification avoids ambiguity                                        | 2026-07-03 |
-| Heterogeneous container ownership | Move semantics; the original variable is unavailable after insertion                                                       | Consistent with the RFC-009 ownership model                                                                                                                   | 2026-07-03 |
-| Brand projection                  | A match pattern binding produces a child brand, equivalent to a field projection                                           | Consistent with the RFC-009a brand tree mechanism; enum variant projection is a valid brand tree path                                                         | 2026-07-03 |
-| Receiver spelling convention      | `&Self` borrow / `&mut Self` mutable borrow / by value = Move                                                              | The receiver follows signature semantics (RFC-009), and interfaces default to borrowing; historical by-value spellings have been migrated to &Self            | 2026-08-30 |
+| Decision                          | Resolution                                                                                                                       | Rationale                                                                                                                                                                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Interface declaration syntax      | Interfaces are parameterized types `(Self: Type) -> Type` and are instantiated during implementation                             | Eliminates the `Self` magic keyword and fully aligns with RFC-011's generics system                                                                                                  |
+| Self type parameter               | Explicit type parameter; only syntax checking at interface definition and complete checking at instantiation points              | Avoids free type variables in HM inference                                                                                                                                           |
+| Dynamic dispatch                  | Compile-time type collection + automatic enum generation                                                                         | No vtable, zero runtime lookup, and transparent to users                                                                                                                             |
+| External method declaration       | Supported                                                                                                                        | As flexible as internal declarations; the compiler collects definitions across files                                                                                                 |
+| Overriding                        | Forbidden (identical signatures produce an error)                                                                                | Overriding leads to unpredictable behavior, while overloading covers all cases                                                                                                       |
+| Interface inheritance             | Supported, with no new syntax                                                                                                    | Uses the same syntactic position as a type declaring an interface. Composition through multiple interface instantiations is encouraged, while deep inheritance trees are discouraged |
+| Default method implementation     | Supported, similar to automatic Copy/Clone derivation                                                                            | The interface provides a default body that the compiler inlines into the implementing type; users may override it. No virtual/override keywords are introduced                       |
+| Default method constraint         | Validated at interface definition: only methods from the same interface may be referenced, and implementations cannot be assumed | An interface is a closed contract. Inheritance may assume base-interface implementations, but an interface cannot assume the implementation type's fields/methods                    |
+| Type collection strategy          | Ownership tracking with incremental construction—collection occurs at each append/construction point                             | Rather than globally scanning every implementor, enum variants are expanded incrementally at ownership operation points                                                              |
+| ImplementationProof               | Compile-time-only concept; erased at runtime                                                                                     | Runtime dispatch uses enum matching, and the proof is used only for compile-time validation                                                                                          |
+| Across compilation units          | LTO merges enum variants                                                                                                         | Existential types cross compilation-unit boundaries; each unit generates partial enums, which are merged during the LTO stage                                                        |
+| Field/method namespace            | Unified namespace; conflicts produce an error                                                                                    | Field access `point.x` and method call `point.x()` are syntactically indistinguishable, so a unified namespace avoids ambiguity                                                      |
+| Heterogeneous container ownership | Move semantics; the original variable is unusable after insertion                                                                | Consistent with the RFC-009 ownership model                                                                                                                                          |
+| Brand projection                  | Match pattern bindings produce child brands equivalent to field projection                                                       | Consistent with the RFC-009a brand-tree mechanism; enum variant projections are valid brand-tree paths                                                                               |
+| Receiver spelling convention      | `&Self` borrow / `&mut Self` mutable borrow / by-value = Move                                                                    | The receiver follows signature semantics (RFC-009); interfaces borrow by default, and historical by-value spellings have been migrated to `&Self`                                    |
 
 ## Open questions
 
-- [x] ~~Interface inheritance (an interface may inherit other interfaces)~~ → Supported, with no new
+- [x] ~~Interface inheritance (an interface can inherit other interfaces)~~ → Supported, with no new
       syntax. `Pet: (Self: Type) -> Type = { Animal(Self), ... }`
-- [x] ~~Default method implementations (an interface may provide default implementations)~~ →
-      Supported, similar to automatic Copy derivation. The interface provides a body, and the
-      compiler inlines it as needed
+- [x] ~~Default method implementations (interfaces can provide default implementations)~~ →
+      Supported, similar to automatic Copy derivation. The interface provides the body, which the
+      compiler inlines on demand
 - [x] ~~Self as an implicit magic keyword~~ → Eliminated. `Self` is an explicit type parameter, and
       an interface is `(Self: Type) -> Type`
 - [ ] Advanced uses of interface constraints (associated types, GAT)—associated types are
       implemented through generic interface parameters (`Container: (Self: Type, T: Type) -> Type`),
       while GAT requires further design
-- [ ] Interaction with closures (closures implementing interfaces)—the initial strategy is for
-      closures not to implement interfaces directly and to require a wrapper type. Anonymous-type
-      interface implementations are deferred to a future RFC
+- [ ] Interaction with closures (closures implementing interfaces)—the initial strategy is that
+      closures cannot directly implement interfaces and require a wrapper type. Interface
+      implementations for anonymous types are deferred to a later RFC
 
 ---
 
 ## References
 
-- [RFC-011: Generic Type System Design](011-generic-type-system.md) — Parent RFC
-- [RFC-009: Ownership Model Design](009-ownership-model.md) — Ownership system
-- [RFC-009a: Borrow Proof Pipeline](009a-borrow-proof-pipeline.md) — Brand mechanism
-- [RFC-010: Unified Type Syntax](010-unified-type-syntax.md) — Unified syntax
+- [RFC-011: Generic Type System Design](011-generic-type-system.md) — parent RFC
+- [RFC-009: Ownership Model Design](009-ownership-model.md) — ownership system
+- [RFC-009a: Borrow Proof Pipeline](009a-borrow-proof-pipeline.md) — brand mechanism
+- [RFC-010: Unified Type Syntax](010-unified-type-syntax.md) — unified syntax
 
 ---
 
-## Lifecycle and final destination
+## Lifecycle and disposition
 
 | Status       | Location                    | Description            |
 | ------------ | --------------------------- | ---------------------- |

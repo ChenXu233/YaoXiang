@@ -42,8 +42,10 @@
 | 022-hoare-logic-static-verification.md | RFC 022: 霍尔逻辑静态验证支持（规约注释与规约类型） | 已废弃 | -- | deprecated\022-hoare-logic-static-verification.md | -- | -- | -- | -- |
 | 023-closure-capture-model.md | RFC-023: 闭包捕获模型 | 已废弃 | -- | deprecated\023-closure-capture-model.md | -- | -- | -- | -- |
 | 002-cross-platform-io-libuv.md | RFC-002：基于 libuv 的资源类型 IO 实现层 | 草案 | -- | draft\002-cross-platform-io-libuv.md | #102 | -- | -- | -- |
+| 011c-dependently-typed-core.md | RFC-011c: 完整 Π/Σ 核心（依赖类型、归纳族与证明项） | 草案 | 未开始 | draft\011c-dependently-typed-core.md | #603 | -- | -- | -- |
 | 026b-yx-bindgen.md | RFC-026b: yx-bindgen 工具链 | 草案 | -- | draft\026b-yx-bindgen.md | -- | -- | -- | -- |
 | 027b-certificate-exchange-kernel-check.md | RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面 | 草案 | 未开始 | draft\027b-certificate-exchange-kernel-check.md | #15 | -- | -- | -- |
+| 027c-relation-specs.md | RFC-027c: L2 关系规格（程序等价、细化与翻译验证） | 草案 | 未开始 | draft\027c-relation-specs.md | #603 | -- | -- | -- |
 | 028-jit-compiler.md | RFC-028：JIT 编译器 — VM 内多级执行引擎 | 草案 | 未开始 | draft\028-jit-compiler.md | #101 | -- | -- | -- |
 | 029a-module-cache-incremental.md | RFC-029a: 模块缓存与增量重编译 | 草案 | -- | draft\029a-module-cache-incremental.md | #293 | -- | -- | -- |
 | 031-optimization-levels.md | RFC-031：优化级别与 Pass 管理器 | 草案 | -- | draft\031-optimization-levels.md | -- | -- | -- | -- |

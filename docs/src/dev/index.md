@@ -22,6 +22,8 @@ description: '贡献者与维护者入口：改代码、改文档、架构文档
 收录 RFC-039 重构的附属设计文档：01 功能路由、02 阶段契约、03 类型表示、04
 SSA、05 前端范式、06 清理清单、07 等价性判据、08 维护机制。
 
+- [design/verification.md](./design/verification.md)：验证核心（Π/Σ、路径敏感 Hoare、证书内核、程序等价）的设计与实施纲要。
+
 ## 性能与基准
 
 - [性能趋势](./perf/index.md)：nightly 基准的跨夜趋势，数据来自 `benches/history/*.jsonl`
