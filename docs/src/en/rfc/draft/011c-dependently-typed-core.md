@@ -1028,12 +1028,12 @@ against 027c's semantic objects as its precondition.
 
 **Trust structure**:
 
-| Layer                         | Contents                                                                                                     | Rationale for trust                                               | Failure consequence                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | -------------------------------------------------------------------- |
-| TCB-0 Kernel                  | Type checking, defeq, universes, positivity, space, elimination restrictions                                 | Small, pure, auditable; rule tests/mutation tests                 | A false proof is accepted (logical unsoundness)                      |
-| TCB-1 Signature/Axioms        | Prelude, `Eq`/`Le`/`Acc`, classical axioms, SMT lemmas, external certificate rules                           | Explicit registration, hashing, auditing; fewer axioms are better | A false axiom makes the logic unsound                                |
+| Layer                         | Contents                                                                                                         | Rationale for trust                                               | Failure consequence                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------- |
+| TCB-0 Kernel                  | Type checking, defeq, universes, positivity, space, elimination restrictions                                     | Small, pure, auditable; rule tests/mutation tests                 | A false proof is accepted (logical unsoundness)                      |
+| TCB-1 Signature/Axioms        | Prelude, `Eq`/`Le`/`Acc`, classical axioms, SMT lemmas, external certificate rules                               | Explicit registration, hashing, auditing; fewer axioms are better | A false axiom makes the logic unsound                                |
 | TCB-2 Elaborator              | Source → core translation (including implicit arguments, index unification, coverage and termination heuristics) | Auditing/testing; the kernel checks the core terms it produces    | The source-level meaning is mistranslated (not caught by the kernel) |
-| TCB-3 Erasure/Code generation | Core → IR/machine code                                                                                       | Testing/auditing; affects only runtime behavior                   | Incorrect runtime behavior; the `Proved` exit remains in the kernel  |
+| TCB-3 Erasure/Code generation | Core → IR/machine code                                                                                           | Testing/auditing; affects only runtime behavior                   | Incorrect runtime behavior; the `Proved` exit remains in the kernel  |
 
 Producers (SMT/tactics/proof search) are outside the TCB: they provide candidates only; a
 certificate affects `Proved` only after passing the kernel.
