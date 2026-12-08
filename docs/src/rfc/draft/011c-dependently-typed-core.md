@@ -3,10 +3,10 @@ title: 'RFC-011c: 完整 Π/Σ 核心（依赖类型、归纳族与证明项）'
 status: '草案'
 author: '晨煦'
 created: '2026-12-06'
-updated: '2026-12-06'
+updated: '2026-12-08'
 issue: '#603'
 group: 'rfc-011'
-impl_status: 'not-started'
+impl_status: 'partial'
 ---
 
 # RFC-011c: 完整 Π/Σ 核心（依赖类型、归纳族与证明项）

@@ -33,6 +33,9 @@
 // 字节码域（opcode 词表 + .42 容器/序列化 + 字节码 IR）
 pub mod bytecode;
 
+// 依赖类型核心（Π/Σ 核心，RFC-011c；位于前端语义与 IR 之间）
+pub mod dep_core;
+
 // IR 定义与规范化（目录分层 6.7.1c：core/ → ir/）
 pub mod ir;
 
