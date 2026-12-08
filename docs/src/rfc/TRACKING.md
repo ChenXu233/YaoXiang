@@ -45,7 +45,7 @@
 | 018-llvm-aot-compiler.md | RFC-018：LLVM AOT 编译器设计 | 草案 | -- | draft\018-llvm-aot-compiler.md | #14 | -- | -- | -- |
 | 026b-yx-bindgen.md | RFC-026b: yx-bindgen 工具链 | 草案 | -- | draft\026b-yx-bindgen.md | -- | -- | -- | -- |
 | 027b-certificate-exchange-kernel-check.md | RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面 | 草案 | 未开始 | draft\027b-certificate-exchange-kernel-check.md | #15 | -- | -- | -- |
-| 027b-relation-specs.md | RFC-027b: L2 关系规格（程序等价、细化与翻译验证） | 草案 | 未开始 | draft\027b-relation-specs.md | #603 | -- | -- | -- |
+| 027c-relation-specs.md | RFC-027c: L2 关系规格（程序等价、细化与翻译验证） | 草案 | 未开始 | draft\027c-relation-specs.md | #603 | -- | -- | -- |
 | 028-jit-compiler.md | RFC-028：JIT 编译器 — VM 内多级执行引擎 | 草案 | 未开始 | draft\028-jit-compiler.md | #101 | -- | -- | -- |
 | 029a-module-cache-incremental.md | RFC-029a: 模块缓存与增量重编译 | 草案 | -- | draft\029a-module-cache-incremental.md | #293 | -- | -- | -- |
 | 031-optimization-levels.md | RFC-031：优化级别与 Pass 管理器 | 草案 | -- | draft\031-optimization-levels.md | -- | -- | -- | -- |

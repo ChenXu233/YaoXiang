@@ -17,7 +17,7 @@ impl_status: 'not-started'
 > [RFC-027: 编译期谓词与统一静态验证](../accepted/027-compile-time-evaluation-types.md)、
 > [RFC-039: 编译器架构](../accepted/039-compiler-architecture.md)。
 >
-> **同批评审**：子 RFC-027b（关系规格，草案待起草）。两者分工：011c 给出语言/证明项的核心类型论，027b 给出程序逻辑与关系语义。
+> **同批评审**：子 RFC-027c（关系规格，草案待起草）。两者分工：011c 给出语言/证明项的核心类型论，027c 给出程序逻辑与关系语义。
 >
 > **状态**：草案。本文定义核心规则与信任边界；一致性、强规范化与内核正确性留待后续形式化与审计。实现按设计纲要的 A/B/C 三轨推进。
 
@@ -62,7 +62,7 @@ family，字段类型尚非任意依赖类型；Σ 的**数据**部分（`snd: B
 
 验证层的目标是**验收 AI/LLM/人写的代码**，判据是**证明能被独立检查**。这要求：
 
-1. **值依赖量词**：027b 的关系规格要写
+1. **值依赖量词**：027c 的关系规格要写
    `forall n: Nat, Vec(T, n) -> ...`、`forall s: State, {P(s)} c {Q(s)}`。这些量词超出只有编译期常量的类型族的表达范围。
 2. **证明项**：命题 = 类型、证明 = 项，内核像检查 `add(a, b): Int`
    一样按同一套规则检查证明。证书保留给外部 lemma/公理库。
@@ -89,7 +89,7 @@ family，字段类型尚非任意依赖类型；Σ 的**数据**部分（`snd: B
 
 - 规格关键字集合保持现状（`theorem`/`requires`/`ensures`/`Prop`/`by` 等均缺席）；
 - 验证层与程序共用同一套项、同一套文件后缀；导出到 Coq/Lean 的翻译管道属后续工作；
-- 程序逻辑与关系语义由 027b 承载；
+- 程序逻辑与关系语义由 027c 承载；
 - tactic 语言、SMT 证明生产器与 IDE 属实现轮；
 - 内核形式化验证与 Lean 4 成熟度对齐属后续工作。
 
@@ -352,7 +352,7 @@ f: (x: Int) -> (r: NonNegative(r)) = ...
 ### 4.8 三个跨域例子
 
 **业务（购物车总价）**：`TotalOptEquiv` 是命题类型，`total_opt_equiv`
-是证明函数；实现与参考实现的关系由 027b 定义，011c 只保证类型能表达、证明项能被检查。
+是证明函数；实现与参考实现的关系由 027c 定义，011c 只保证类型能表达、证明项能被检查。
 
 ```yaoxiang
 TotalOptEquiv: (cart: Cart) -> Type = {
@@ -799,17 +799,17 @@ Kernel::check(Γ, term, type, signature) -> Result<(), CheckError>
 | RFC-039 阶段契约         | 12 个阶段的穷举枚举                        | 新增 `CoreElaboration`/`CoreCheck` 候选阶段；等价性判据按 03 的 C1–C6 取并集                                              |
 | issue #529 的裁决        | 类型位只接受编译期值                       | 推翻（普通绑定与类型族）；`n: N` 编译期语义保留                                                                           |
 
-### 5.9 与 027b 程序逻辑的接口
+### 5.9 与 027c 程序逻辑的接口
 
-011c 只提供**元逻辑**：Π/Σ/归纳族/宇宙/证明项/擦除。027b 提供**程序逻辑**：
+011c 只提供**元逻辑**：Π/Σ/归纳族/宇宙/证明项/擦除。027c 提供**程序逻辑**：
 
 - 状态、堆、资源、观察等价/迹等价、Hoare 三元组、`impl ≡ ref` 的语义；
-- 程序作为项的表示（deep embedding 或语义函数）由 027b 定；
-- 011c 保证 027b 需要的类型能写：`State` 记录、`Hoare` 类型族、`forall`/`exists`、等式/归纳；
-- 027b 的证明义务进同一个内核；证明检查器只有内核一个。
+- 程序作为项的表示（deep embedding 或语义函数）由 027c 定；
+- 011c 保证 027c 需要的类型能写：`State` 记录、`Hoare` 类型族、`forall`/`exists`、等式/归纳；
+- 027c 的证明义务进同一个内核；证明检查器只有内核一个。
 
 **边界**：`State`/`Hoare`/`Program`
-的具体类型由 027b 定义；011c 只保证它们可以落在 Π/Σ/归纳族上。027b 草案待起草（设计纲要 P0-02），本文的值依赖量词能力以 027b 的语义对象为验收前提。
+的具体类型由 027c 定义；011c 只保证它们可以落在 Π/Σ/归纳族上。027c 草案待起草（设计纲要 P0-02），本文的值依赖量词能力以 027c 的语义对象为验收前提。
 
 ### 5.10 与 HM/`MonoType`/单态化的迁移
 
@@ -886,7 +886,7 @@ Producer（SMT/tactics/proof search）在 TCB 外：只交候选；证书通过�
 
 ### 6.1 优点
 
-- **表达力**：027b 关系规格的值依赖量词、`Vec`/`Eq`/`Fin`/`Le`、程序关系都能写；
+- **表达力**：027c 关系规格的值依赖量词、`Vec`/`Eq`/`Fin`/`Le`、程序关系都能写；
 - **可信**：小内核 + proof term + TCB 外的 producer；`Proved` 的唯一出口是内核 `check`；
 - **统一**：类型/命题/证明/程序一套项；关键字与规格语法集合保持；Σ/归纳族复用现有记录/变体规则；
 - **兼容**：旧 q=0 子集是特例；`n: N` 保留；未命中归纳族重分类的旧 accepted 程序行为保持；
@@ -950,7 +950,7 @@ A0–A4 对应设计纲要 §10.0 的 A-01..A-10（P0.5/P0.6）：A0 ≈ A-01..A
   签名、`space`（二值扩三值 + 模板）、`ProofStep.context`、`CheckVerdict` 命名的修订（§5.8）；
 - 依赖 RFC-039 的阶段/义务账本/缓存；新增 `CoreElaboration`/`CoreCheck`
   候选阶段，等价性判据按 03 的 C1–C6 取并集（§5.10）；
-- 与 027b 同批：011c 提供核心，027b 提供程序逻辑；027b 草案待起草（设计纲要 P0-02），本文评审以 027b 起草为前置；
+- 与 027c 同批：011c 提供核心，027c 提供程序逻辑；027c 草案待起草（设计纲要 P0-02），本文评审以 027c 起草为前置；
 - 与 RFC-009/009a：q/所有权/资源在擦除与借用层接线，core 类型规则里只留 q 读数；RFC-009
   §量词接线那句同提交修订（§5.6）。
 
@@ -1052,7 +1052,7 @@ issue `#529`
 本文是**草案**。评审通过后：
 
 - 移入 `rfc/review/`，更新 RFC 索引与 `TRACKING.md`（脚本生成）；
-- 与 027b 同批评审（027b 草案待起草）；依赖的 RFC-010/011/027/009 修订在对应正文就地落地；
+- 与 027c 同批评审（027c 草案待起草）；依赖的 RFC-010/011/027/009 修订在对应正文就地落地；
 - 本文用现在时陈述设计规则；实现完成后补实现状态与 PR；
 - 条款在 RFC 接受后生效；SPEC 随后同步；本文的依据链只向上（RFC → SPEC）。
 
@@ -1064,7 +1064,7 @@ issue `#529`
   irrelevance、singleton elimination。
 - Agda: _Programming Language Foundations in Agda_；inductive families、GADTs、coverage。
 - Idris 2: quantitative type theory（QTT）；q=0/1/ω 与擦除的参考。
-- A. Chlipala, _Formal Reasoning About Programs_；Hoare/关系语义（027b 背景）。
+- A. Chlipala, _Formal Reasoning About Programs_；Hoare/关系语义（027c 背景）。
 - [RFC-010 统一类型语法](../accepted/010-unified-type-syntax.md)、[RFC-011 泛型类型系统](../accepted/011-generic-type-system.md)、[RFC-027 编译期谓词与统一静态验证](../accepted/027-compile-time-evaluation-types.md)、[RFC-039 编译器架构](../accepted/039-compiler-architecture.md)。
 - [RFC-009 所有权模型](../accepted/009-ownership-model.md)、[RFC-009a 借用证明管道](../accepted/009a-borrow-proof-pipeline.md)（q/所有权接线）。
 - [RFC-013 错误码规范](../accepted/013-error-code-specification.md)（§码分配规则）、[RFC-027a 终止检查的显式测度](../accepted/027a-termination-explicit-measure.md)、[RFC-010b 模式匹配完备性](../accepted/010b-pattern-matching-completeness.md)。

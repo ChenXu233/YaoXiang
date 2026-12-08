@@ -33,7 +33,7 @@ description: '类型系统与验证层的同义写法收敛、legacy 保留条�
 | C17 | 函数类型      | 表面 `->`                              | `Fn` / `DepFn` 内部表示                  | 保留内部表示；用户表面只写 `->`               | 011c；不新增关键字           |
 | C18 | 断言          | `Assert(...)` 类型 + `assert` 函数     | 布尔断言/`assert_eq` 系列                | 两角色保留；测试库函数不算别名                | RFC-027 §8.4；036            |
 | C19 | 证据字段      | `quantity = Some(Quantity::Zero)`      | “witness 当数据字段”                     | 删除误分类；E1114/E1115                       | 027 §14                      |
-| C20 | 关系规格      | `Type` 家族 + proof function           | `equiv` / `Hoare` 关键字                 | 不引入；prelude 类型名保留                    | 027b；D12                    |
+| C20 | 关系规格      | `Type` 家族 + proof function           | `equiv` / `Hoare` 关键字                 | 不引入；prelude 类型名保留                    | 027c；D12                    |
 
 ## 2. 删除分级
 

@@ -1675,7 +1675,7 @@ predicate ::= identifier ':' params '->' 'Type' '=' '{' assertions '}'
 - RFC-009: 所有权模型 — 编译期谓词表达式遵守所有权规则
 - RFC-011c: 完整 Π/Σ 核心 — proof term、space 三值、擦除与内核（草案）
 - RFC-027a: 终止测度 — `Terminates` 与显式测度（草案/已接受）
-- RFC-027b: L2 关系规格 — State/Hoare/关系验证（草案）
+- RFC-027c: L2 关系规格 — State/Hoare/关系验证（草案）
 
 ## 开放问题
 

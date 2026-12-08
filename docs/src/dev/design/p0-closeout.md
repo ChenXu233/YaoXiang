@@ -15,7 +15,7 @@ description: 'P0 产出物、提交、门禁与待裁决项汇总'
 | ----- | ------------------------------------------------------------------------- | ------------ |
 | P0-00 | 设计纲要、三条规则、WBS                                                   | 已提交       |
 | P0-01 | [RFC-011c](../../rfc/draft/011c-dependently-typed-core.md)                | 草案         |
-| P0-02 | [RFC-027b](../../rfc/draft/027b-relation-specs.md)                        | 草案         |
+| P0-02 | [RFC-027c](../../rfc/draft/027c-relation-specs.md)                        | 草案         |
 | P0-03 | [RFC-027 修订清单](./rfc-027-revisions.md)                                | 已批准并落地 |
 | P0-04 | [type-leak audit](./type-leak-audit.md)                                   | 静态审计     |
 | P0-05 | [规格-实现矩阵](./spec-implementation-matrix.md)                          | 22 项        |

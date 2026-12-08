@@ -10,10 +10,10 @@ description: 'RFC-027 的 Γ、内核、SMT 与证明函数逐条修订、兼容
 > **性质**：P0-03 交付物；逐条修订清单。用户已批准 B，RFC-027 正文已按本清单落地；清单保留为验收依据。SPEC 随后同步。
 >
 > **依赖**：[RFC-011c 草案](../../rfc/draft/011c-dependently-typed-core.md)
-> §5.8、[RFC-027b 草案](../../rfc/draft/027b-relation-specs.md) §8.5、[设计纲要](./verification.md)
+> §5.8、[RFC-027c 草案](../../rfc/draft/027c-relation-specs.md) §8.5、[设计纲要](./verification.md)
 > §9.2 与 D1–D12。
 >
-> **原则**：修改为主、新增为辅；每条给现状、修订、依据、兼容与验收；新语义对象由 011c/027b 承载，027 保留内核/证书/生产者的契约。
+> **原则**：修改为主、新增为辅；每条给现状、修订、依据、兼容与验收；新语义对象由 011c/027c 承载，027 保留内核/证书/生产者的契约。
 
 ## 1. 范围与不变量
 
@@ -21,7 +21,7 @@ description: 'RFC-027 的 Γ、内核、SMT 与证明函数逐条修订、兼容
 
 | 组       | 内容                                                | 依据                     |
 | -------- | --------------------------------------------------- | ------------------------ |
-| Γ        | 内核入口的上下文、路径条件、假设                    | D1；011c §5.8；027b §8.5 |
+| Γ        | 内核入口的上下文、路径条件、假设                    | D1；011c §5.8；027c §8.5 |
 | 内核     | 证明项/证书、判等、space、擦除                      | 011c §5.1–§5.11          |
 | SMT      | 不可信 producer、proof-producing 适配器、降级、预算 | 027 §8；D7/D11           |
 | 证明函数 | `ExplicitProof` 到 core proof term、Bool 迁移、信任 | D4；027 §4.3             |
@@ -79,10 +79,10 @@ Kernel::check(Γ, proof, proposition, signature) -> CheckVerdict<Checked>
 - `proof` 接受 core proof term 与 `Certificate` 两种形态；`Certificate`
   是外部 lemma/公理库的步骤编码；
 - `proposition` 是 proof 的类型；`signature` 提供 sorts/rules/axioms/libraries/hash；
-- 参数顺序以本清单为准；011c §5.8、027b §8.5、设计纲要 §4.9 同步；
+- 参数顺序以本清单为准；011c §5.8、027c §8.5、设计纲要 §4.9 同步；
 - `check` 保持纯函数、确定性、无搜索；fuel/步数耗尽返回失败。
 
-**依据**：设计纲要 D1；011c §5.8；027b §8.5；当前 §4.2 的 `context` 未与真实 Γ 对账。
+**依据**：设计纲要 D1；011c §5.8；027c §8.5；当前 §4.2 的 `context` 未与真实 Γ 对账。
 
 **验收**：
 
@@ -168,7 +168,7 @@ Kernel::check(Γ, proof, proposition, signature) -> CheckVerdict<Checked>
 - 证书按登记规则重放；内核检查两者，不另造第二检查器；
 - 证书的 `signature_hash`/`proposition`/`steps` 保留；上下文来自入口 Γ。
 
-**依据**：011c §5.8；027 §4.2；027b §8.5。
+**依据**：011c §5.8；027 §4.2；027c §8.5。
 
 **验收**：内部证明、外部 lemma、SMT lemma 三种形态都过同一内核；未登记公理被拒。
 
@@ -383,7 +383,7 @@ Kernel::check(Γ, proof, proposition, signature) -> CheckVerdict<Checked>
 - 用户批准 B；RFC-027 正文已按本清单就地改写；
 - SPEC 在 RFC 修订接受后同步；RFC 保持 SPEC 上游；
 - D 类变更逐条登记，旧 accepted 程序行为保持，基线同提交再生；
-- 011c/027b 草案与 027 修订同批评审；新语义对象由子 RFC 承载；
+- 011c/027c 草案与 027 修订同批评审；新语义对象由子 RFC 承载；
 - 关键字集合保持；三规则保持。
 
 **依据**：设计纲要 §9.1；RFC-039；D12。
@@ -434,7 +434,7 @@ Kernel::check(Γ, proof, proposition, signature) -> CheckVerdict<Checked>
 | Q4  | SMT 策略       | 小内核+证书/验证求解器 | 小内核+证书默认                             | 已批准（B） |
 | Q5  | SMT 证明格式   | Alethe/自有 step       | 实现轮定；内核只认登记规则                  | 实现轮定    |
 | Q6  | 证书缓存       | 阶段 1 树内/跨阶段     | 阶段 1 树内；阶段 4 缓存                    | 否（工程）  |
-| Q7  | 与 027b 的边界 | 027 修订/子 RFC        | 语义对象进 027b；内核/证书进 027            | 已批准（B） |
+| Q7  | 与 027c 的边界 | 027 修订/子 RFC        | 语义对象进 027c；内核/证书进 027            | 已批准（B） |
 | Q8  | 旧三参数调用点 | 立即删/兼容层          | 兼容层一个版本；之后删                      | 实现轮定    |
 
 **建议落地顺序**：S1/S2 先打通「真 Γ + proof
