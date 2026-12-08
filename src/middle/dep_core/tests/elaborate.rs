@@ -32,7 +32,7 @@ fn test_implicit_type_argument_inferred_from_argument() {
     let signature = signature_with_identity();
     let mut elaborator = Elaborator::new(&signature).expect("elaborator 应能建立");
     let empty = Context::new();
-    let application = Term::app(Term::constant("id"), Term::constant("zero"));
+    let application = Term::app(Term::constant("id"), Term::constant("Nat.zero"));
 
     // Act
     let (term, ty) = elaborator
@@ -48,7 +48,7 @@ fn test_implicit_type_argument_inferred_from_argument() {
         term,
         Term::apps(
             Term::constant("id"),
-            vec![Term::constant("Nat"), Term::constant("zero")]
+            vec![Term::constant("Nat"), Term::constant("Nat.zero")]
         ),
         "隐式 T 应由实参推断为 Nat"
     );
@@ -90,11 +90,11 @@ fn test_constructor_index_inferred_from_expected_type() {
     let signature = prelude();
     let mut elaborator = Elaborator::new(&signature).expect("elaborator 应能建立");
     let empty = Context::new();
-    let expected = vec_type(Term::constant("Nat"), Term::constant("zero"));
+    let expected = vec_type(Term::constant("Nat"), Term::constant("Nat.zero"));
 
     // Act
     let elaborated = elaborator
-        .check(&empty, &Term::constant("nil"), &expected)
+        .check(&empty, &Term::constant("Vec.nil"), &expected)
         .expect("应能从期望类型推断空向量的元素类型");
     let elaborated = elaborator
         .finish(empty.len(), &elaborated)
@@ -103,7 +103,7 @@ fn test_constructor_index_inferred_from_expected_type() {
     // Assert
     assert_eq!(
         elaborated,
-        Term::app(Term::constant("nil"), Term::constant("Nat")),
+        Term::app(Term::constant("Vec.nil"), Term::constant("Nat")),
         "隐式 T 应被推断为 Nat"
     );
 }
@@ -115,7 +115,10 @@ fn test_constructor_indices_inferred_for_cons() {
     let mut elaborator = Elaborator::new(&signature).expect("elaborator 应能建立");
     let empty = Context::new();
     let expected = vec_type(Term::constant("Nat"), nat(1));
-    let term = Term::apps(Term::constant("cons"), vec![nat(0), Term::constant("nil")]);
+    let term = Term::apps(
+        Term::constant("Vec.cons"),
+        vec![nat(0), Term::constant("Vec.nil")],
+    );
 
     // Act
     let elaborated = elaborator
@@ -129,12 +132,12 @@ fn test_constructor_indices_inferred_for_cons() {
     assert_eq!(
         elaborated,
         Term::apps(
-            Term::constant("cons"),
+            Term::constant("Vec.cons"),
             vec![
                 Term::constant("Nat"),
                 nat(0),
                 nat(0),
-                Term::app(Term::constant("nil"), Term::constant("Nat")),
+                Term::app(Term::constant("Vec.nil"), Term::constant("Nat")),
             ]
         ),
         "T 应为 Nat、k 应为 0"
@@ -177,7 +180,7 @@ fn test_index_mismatch_is_rejected() {
     let expected = vec_type(Term::constant("Nat"), nat(1));
 
     // Act
-    let result = elaborator.check(&empty, &Term::constant("nil"), &expected);
+    let result = elaborator.check(&empty, &Term::constant("Vec.nil"), &expected);
 
     // Assert
     assert!(
@@ -200,18 +203,18 @@ fn test_recursor_elaboration_checks_cases() {
             Term::constant("Nat"),
         ),
         vec![
-            Term::constant("zero"),
+            Term::constant("Nat.zero"),
             Term::lam(
                 Binder::named("pred"),
                 Term::constant("Nat"),
                 Term::lam(
                     Binder::named("ih"),
                     Term::constant("Nat"),
-                    Term::app(Term::constant("succ"), Term::var(0)),
+                    Term::app(Term::constant("Nat.succ"), Term::var(0)),
                 ),
             ),
         ],
-        Term::constant("zero"),
+        Term::constant("Nat.zero"),
     );
 
     // Act

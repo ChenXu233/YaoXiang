@@ -31,7 +31,7 @@ fn test_declare_nat_registers_constructors_in_order() {
     // Arrange
     let signature = super::support::prelude();
     let nat = ConstId::new("Nat");
-    let succ = ConstId::new("succ");
+    let succ = ConstId::new("Nat.succ");
 
     // Act
     let inductive = signature.inductive(&nat).expect("Nat 应已登记");
@@ -40,12 +40,12 @@ fn test_declare_nat_registers_constructors_in_order() {
     assert_eq!(inductive.ctors.len(), 2, "Nat 应有两个构造子");
     assert_eq!(
         inductive.ctors[0].name.as_str(),
-        "zero",
+        "Nat.zero",
         "zero 应是第 0 个构造子"
     );
     assert_eq!(
         inductive.ctors[1].name.as_str(),
-        "succ",
+        "Nat.succ",
         "succ 应是第 1 个构造子"
     );
     assert_eq!(
@@ -119,7 +119,7 @@ fn test_constructor_index_type_mismatch_is_rejected() {
         .declare_axiom("Nat", Term::sort(0), None)
         .expect("Nat 公理应能登记");
     signature
-        .declare_axiom("zero", Term::constant("Nat"), None)
+        .declare_axiom("Nat.zero", Term::constant("Nat"), None)
         .expect("zero 公理应能登记");
     let q = Inductive::new(
         "Q",
@@ -132,7 +132,7 @@ fn test_constructor_index_type_mismatch_is_rejected() {
             vec![],
             vec![],
             vec![],
-            vec![Term::constant("zero")],
+            vec![Term::constant("Nat.zero")],
         )],
         SpaceRule::Constant(Space::Data),
     );

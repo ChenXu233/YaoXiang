@@ -66,6 +66,22 @@ pub enum CheckError {
     CannotInferRecord,
     /// 不透明定义不能在 defeq 中展开。
     OpaqueDefinition { name: ConstId },
+    /// 无法在不给期望类型时推断 match 的动机。
+    CannotInferMatch { family: ConstId },
+    /// match 缺少某个构造子的分支。
+    MissingCase { family: ConstId, ctor: ConstId },
+    /// match 分支的构造子不属于被消去的族。
+    UnknownConstructor { family: ConstId, ctor: ConstId },
+    /// match 分支重复。
+    DuplicateCase { ctor: ConstId },
+    /// Proof/TypeLevel 族的消去目标违反消去矩阵或单例消去判据。
+    EliminationRestriction { family: ConstId, detail: String },
+    /// 无法确定类型/族的用途读数。
+    CannotDetermineSpace { ty: Term },
+    /// 引用了未登记审计的 opaque 常量。
+    UnregisteredOpaque { name: ConstId },
+    /// 擦除无法在不改变运行期行为的前提下完成。
+    ErasureRestriction { detail: String },
     /// 归约/检查燃料耗尽。
     FuelExhausted,
 }
@@ -189,6 +205,46 @@ impl fmt::Display for CheckError {
                 f,
                 "不透明定义不能展开：{}（规则：只有 transparent 定义参与 δ；修法：在证明里经公理/契约使用）",
                 name
+            ),
+            CheckError::CannotInferMatch { family } => write!(
+                f,
+                "无法推断族 {} 的 match 动机（规则：match 只在已知期望类型时推断动机；修法：给期望类型或显式动机）",
+                family
+            ),
+            CheckError::MissingCase { family, ctor } => write!(
+                f,
+                "match 缺少分支：族 {} 的构造子 {}（规则：递归子要求每个构造子一个 case；修法：补分支）",
+                family, ctor
+            ),
+            CheckError::UnknownConstructor { family, ctor } => write!(
+                f,
+                "match 分支的构造子 {} 不属于族 {}（规则：case 与族的构造子一一对应；修法：改分支或换族）",
+                ctor, family
+            ),
+            CheckError::DuplicateCase { ctor } => write!(
+                f,
+                "match 分支重复：{}（规则：每个构造子至多一个 case；修法：合并分支）",
+                ctor
+            ),
+            CheckError::EliminationRestriction { family, detail } => write!(
+                f,
+                "消去限制：族 {} 的消去目标不合法：{}（规则：Proof/TypeLevel 的消去受消去矩阵与单例消去判据约束；修法：把动机结果改为 Proof/TypeLevel，或改用索引化写法）",
+                family, detail
+            ),
+            CheckError::CannotDetermineSpace { ty } => write!(
+                f,
+                "无法确定用途读数：{}（规则：内核只接受 Data/Proof/TypeLevel 三种读数；修法：给类型标注或让 elaboration 先解出 space）",
+                ty
+            ),
+            CheckError::UnregisteredOpaque { name } => write!(
+                f,
+                "未登记的不透明常量：{}（规则：opaque 常量等同公理，必须登记审计后才能出现在证明里；修法：调用 Signature::audit_opaque 或改用 transparent 定义）",
+                name
+            ),
+            CheckError::ErasureRestriction { detail } => write!(
+                f,
+                "擦除受限：{}（规则：擦除不得丢掉运行期数据；修法：先把项归约到构造子，或改写运行期表示）",
+                detail
             ),
             CheckError::FuelExhausted => write!(
                 f,

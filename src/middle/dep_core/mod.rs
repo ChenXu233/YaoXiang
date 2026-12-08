@@ -16,7 +16,10 @@
 pub mod check;
 pub mod context;
 pub mod elaborate;
+pub mod erase;
 pub mod error;
+pub mod matching;
+pub mod prelude;
 pub mod reduce;
 pub mod signature;
 pub mod term;
@@ -24,7 +27,10 @@ pub mod term;
 pub use check::{Checked, Kernel, Proof, RecursorShape};
 pub use context::{Context, Entry};
 pub use elaborate::Elaborator;
+pub use erase::{erase, ErasedField, ErasedRecursor, ErasedTerm};
 pub use error::CheckError;
+pub use matching::{Match, MatchArm};
+pub use prelude::core_prelude;
 pub use reduce::{is_defeq, normalize};
 pub use signature::{ConstDecl, Constructor, Inductive, Signature, SpaceRule, Transparency};
 pub use term::{

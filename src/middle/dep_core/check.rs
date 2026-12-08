@@ -4,13 +4,13 @@
 //! §5.8（内核入口）。内核是 TCB-0：确定性、不搜索、不补证书；元变量在入口被拒绝。
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::middle::dep_core::context::Context;
 use crate::middle::dep_core::error::CheckError;
 use crate::middle::dep_core::reduce::{is_defeq, whnf};
 use crate::middle::dep_core::signature::{
-    ConstDecl, Constructor, Inductive, Signature, SpaceRule, Transparency,
+    opaque_fingerprint, ConstDecl, Constructor, Inductive, Signature, SpaceRule, Transparency,
 };
 use crate::middle::dep_core::term::{join_space, Binder, ConstId, Space, Term, Universe};
 
@@ -55,6 +55,7 @@ pub struct RecursorShape {
 pub struct Kernel<'signature> {
     signature: &'signature Signature,
     fuel: Cell<u64>,
+    fuel_limit: u64,
 }
 
 impl<'signature> Kernel<'signature> {
@@ -63,8 +64,25 @@ impl<'signature> Kernel<'signature> {
         let kernel = Kernel {
             signature,
             fuel: Cell::new(DEFAULT_FUEL),
+            fuel_limit: DEFAULT_FUEL,
         };
         kernel.validate()?;
+        Ok(kernel)
+    }
+
+    /// 用受限燃料构造内核（对抗测试用）：签名校验用默认燃料，之后的检查用给定上限。
+    pub fn with_fuel(
+        signature: &'signature Signature,
+        fuel_limit: u64,
+    ) -> Result<Self, CheckError> {
+        let mut kernel = Kernel {
+            signature,
+            fuel: Cell::new(DEFAULT_FUEL),
+            fuel_limit: DEFAULT_FUEL,
+        };
+        kernel.validate()?;
+        kernel.fuel_limit = fuel_limit;
+        kernel.fuel.set(fuel_limit);
         Ok(kernel)
     }
 
@@ -84,7 +102,7 @@ impl<'signature> Kernel<'signature> {
     }
 
     fn reset_fuel(&self) {
-        self.fuel.set(DEFAULT_FUEL);
+        self.fuel.set(self.fuel_limit);
     }
 
     /// 推断项的类型。
@@ -138,6 +156,7 @@ impl<'signature> Kernel<'signature> {
             });
         }
         self.check_at(context, proof, proposition, 0)?;
+        self.require_audited(&[proposition, proof])?;
         Ok(Proof {
             proposition: proposition.clone(),
             proof: Checked {
@@ -439,7 +458,7 @@ impl<'signature> Kernel<'signature> {
                     detail: format!("motive 类型缺少第 {} 个索引参数", index),
                 });
             };
-            let expected_domain = inductive.param_types[index].shift(0, context.len() as u32);
+            let expected_domain = inductive.param_types[index].clone();
             if !is_defeq(self, &inner, &domain, &expected_domain)? {
                 return Err(CheckError::RecursorShape {
                     detail: format!(
@@ -456,7 +475,7 @@ impl<'signature> Kernel<'signature> {
                 detail: "motive 类型缺少被消去的值参数".to_string(),
             });
         };
-        let expected_value = inductive.family_applied().shift(0, context.len() as u32);
+        let expected_value = inductive.family_applied();
         if !is_defeq(self, &inner, &value_domain, &expected_value)? {
             return Err(CheckError::RecursorShape {
                 detail: format!(
@@ -501,22 +520,256 @@ impl<'signature> Kernel<'signature> {
                 ),
             });
         }
+        let index_terms: Vec<Term> = arguments
+            .iter()
+            .map(|argument| (*argument).clone())
+            .collect();
         let result_ty = Term::apps(
             motive.clone(),
-            arguments
+            index_terms
                 .iter()
-                .map(|argument| (*argument).clone())
+                .cloned()
                 .chain(std::iter::once(scrutinee.clone())),
         );
+        self.check_elimination(context, inductive, &index_terms, &result_ty, depth + 1)?;
         let mut case_types = Vec::with_capacity(inductive.ctors.len());
         for constructor in &inductive.ctors {
-            case_types.push(self.case_type_at(context, inductive, constructor, motive)?);
+            case_types.push(self.case_type_at(
+                context,
+                inductive,
+                constructor,
+                motive,
+                &index_terms,
+                depth + 1,
+            )?);
         }
         Ok(RecursorShape {
             case_types,
             result_ty,
             universe,
         })
+    }
+
+    // ===================== 消去限制（RFC-011c §5.7） =====================
+
+    /// 消去矩阵与单例消去判据。
+    ///
+    /// Data 族可消去到任意空间；Proof 族只能消去到 Proof，大消去（TypeLevel）
+    /// 只放行满足单例消去判据的族；TypeLevel 族不得消去到 Data。
+    fn check_elimination(
+        &self,
+        context: &Context,
+        inductive: &Inductive,
+        indices: &[Term],
+        result_ty: &Term,
+        depth: u32,
+    ) -> Result<(), CheckError> {
+        let family_space = self.rule_space_at(context, &inductive.space, indices, depth + 1)?;
+        let Some(family_space) = family_space else {
+            return Err(CheckError::CannotDetermineSpace {
+                ty: inductive.family_applied(),
+            });
+        };
+        if family_space == Space::Data {
+            return Ok(());
+        }
+        let result_space = self.space_of_at(context, result_ty, depth + 1)?;
+        match (family_space, result_space) {
+            (Space::Proof, Some(Space::Proof)) => Ok(()),
+            (Space::Proof, Some(Space::TypeLevel)) => {
+                if self.large_elimination_allowed(context, inductive, indices, depth + 1)? {
+                    Ok(())
+                } else {
+                    Err(CheckError::EliminationRestriction {
+                        family: inductive.family.clone(),
+                        detail: "Proof 族的大消去要求至多一个构造子，且非 Proof 字段都能由索引恢复"
+                            .to_string(),
+                    })
+                }
+            }
+            (Space::Proof, Some(Space::Data)) => {
+                if self.family_has_no_information(inductive)? {
+                    Ok(())
+                } else {
+                    Err(CheckError::EliminationRestriction {
+                        family: inductive.family.clone(),
+                        detail: "Proof 族不能消去到 Data（Never/Void 这类无信息族除外）"
+                            .to_string(),
+                    })
+                }
+            }
+            (Space::Proof, None) => Err(CheckError::CannotDetermineSpace {
+                ty: result_ty.clone(),
+            }),
+            (Space::TypeLevel, Some(Space::Data)) => Err(CheckError::EliminationRestriction {
+                family: inductive.family.clone(),
+                detail: "TypeLevel 族不能消去到 Data".to_string(),
+            }),
+            (Space::TypeLevel, _) => Ok(()),
+            (Space::Data, _) => Ok(()),
+        }
+    }
+
+    /// 族是否不携带信息：零构造子，或唯一构造子的全部字段都在 Proof 空间。
+    fn family_has_no_information(
+        &self,
+        inductive: &Inductive,
+    ) -> Result<bool, CheckError> {
+        if inductive.ctors.is_empty() {
+            return Ok(true);
+        }
+        if inductive.ctors.len() > 1 {
+            return Ok(false);
+        }
+        let constructor = &inductive.ctors[0];
+        if constructor.fields.is_empty() {
+            return Ok(true);
+        }
+        let mut context = Context::new();
+        for (binder, ty) in constructor
+            .binders
+            .iter()
+            .zip(constructor.binder_types.iter())
+        {
+            context = context.push_binder(binder, ty.clone());
+        }
+        for (binder, ty) in constructor
+            .fields
+            .iter()
+            .zip(constructor.field_types.iter())
+        {
+            if self.space_of_at(&context, ty, 0)? != Some(Space::Proof) {
+                return Ok(false);
+            }
+            context = context.push_binder(binder, ty.clone());
+        }
+        Ok(true)
+    }
+
+    /// 单例消去判据：至多一个构造子，且每个非 Proof 字段都能由索引恢复。
+    fn large_elimination_allowed(
+        &self,
+        context: &Context,
+        inductive: &Inductive,
+        indices: &[Term],
+        depth: u32,
+    ) -> Result<bool, CheckError> {
+        if inductive.ctors.len() > 1 {
+            return Ok(false);
+        }
+        let Some(constructor) = inductive.ctors.first() else {
+            return Ok(true);
+        };
+        let Some(solutions) = self.solve_constructor_binders(context, constructor, indices)? else {
+            return Ok(false);
+        };
+        let recoverable = self.recoverable_fields(constructor);
+        for position in 0..constructor.fields.len() {
+            if recoverable.contains(&position) {
+                continue;
+            }
+            let Some(field_ty) = self.instantiated_field_type(constructor, position, &solutions)?
+            else {
+                return Ok(false);
+            };
+            if self.space_of_at(context, &field_ty, depth + 1)? != Some(Space::Proof) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 从被消去项的索引解出构造子的自由索引变量；解不出即保守拒绝。
+    fn solve_constructor_binders(
+        &self,
+        context: &Context,
+        constructor: &Constructor,
+        indices: &[Term],
+    ) -> Result<Option<Vec<Term>>, CheckError> {
+        let binders = constructor.binders.len();
+        let fields = constructor.fields.len();
+        if constructor.indices.len() != indices.len() {
+            return Ok(None);
+        }
+        let mut solutions: Vec<Option<Term>> = vec![None; binders];
+        for (position, index) in constructor.indices.iter().enumerate() {
+            let scrutinee_index = &indices[position];
+            let Term::Var(variable) = index else {
+                return Ok(None);
+            };
+            let variable = *variable as usize;
+            if variable < fields {
+                continue;
+            }
+            let binder_position = variable - fields;
+            if binder_position >= binders {
+                return Ok(None);
+            }
+            let binder = binders - 1 - binder_position;
+            if let Some(existing) = &solutions[binder] {
+                if !self.is_defeq(context, existing, scrutinee_index)? {
+                    return Ok(None);
+                }
+            } else {
+                solutions[binder] = Some(scrutinee_index.clone());
+            }
+        }
+        let mut result = Vec::with_capacity(binders);
+        for solution in solutions {
+            let Some(solution) = solution else {
+                return Ok(None);
+            };
+            result.push(solution);
+        }
+        Ok(Some(result))
+    }
+
+    /// 结果索引直接引用的字段位置（这些字段可由索引恢复）。
+    fn recoverable_fields(
+        &self,
+        constructor: &Constructor,
+    ) -> Vec<usize> {
+        let fields = constructor.fields.len();
+        let mut recoverable = Vec::new();
+        for index in &constructor.indices {
+            let Term::Var(variable) = index else {
+                continue;
+            };
+            let variable = *variable as usize;
+            if variable < fields {
+                let position = fields - 1 - variable;
+                if !recoverable.contains(&position) {
+                    recoverable.push(position);
+                }
+            }
+        }
+        recoverable
+    }
+
+    /// 把构造子的字段类型实例化：自由索引变量用解出的索引代入，前序字段用占位符代入。
+    /// 字段类型引用前序字段时返回 None（无法在不给字段值的情况下确定它的空间）。
+    fn instantiated_field_type(
+        &self,
+        constructor: &Constructor,
+        position: usize,
+        solutions: &[Term],
+    ) -> Result<Option<Term>, CheckError> {
+        if position >= constructor.field_types.len() {
+            return Ok(None);
+        }
+        let field_ty = &constructor.field_types[position];
+        if field_ty
+            .free_variables()
+            .into_iter()
+            .any(|variable| (variable as usize) < position)
+        {
+            return Ok(None);
+        }
+        let mut arguments = solutions.to_vec();
+        for _ in 0..position {
+            arguments.push(Term::constant("_field"));
+        }
+        Ok(Some(Term::instantiate(field_ty, &arguments)))
     }
 
     /// 推断动机的类型：动机常写成 lambda 望远镜，逐层对齐族的索引与被消去值的类型。
@@ -534,7 +787,7 @@ impl<'signature> Kernel<'signature> {
         let mut inner = context.clone();
         let mut telescope: Vec<(Binder, Term)> = Vec::new();
         for index in 0..inductive.params.len() {
-            let expected = inductive.param_types[index].shift(0, context.len() as u32);
+            let expected = inductive.param_types[index].clone();
             let Term::Lam(binder, domain, body) = current else {
                 return Err(CheckError::RecursorShape {
                     detail: format!("动机缺少第 {} 个索引参数", index),
@@ -552,7 +805,7 @@ impl<'signature> Kernel<'signature> {
             telescope.push((binder, (*domain).clone()));
             current = (*body).clone();
         }
-        let expected_value = inductive.family_applied().shift(0, context.len() as u32);
+        let expected_value = inductive.family_applied();
         let Term::Lam(binder, domain, body) = current else {
             return Err(CheckError::RecursorShape {
                 detail: "动机缺少被消去的值参数".to_string(),
@@ -590,16 +843,30 @@ impl<'signature> Kernel<'signature> {
         inductive: &Inductive,
         constructor: &Constructor,
         motive: &Term,
+        scrutinee_indices: &[Term],
+        depth: u32,
     ) -> Result<Term, CheckError> {
-        let Some(constructor_type) = self.signature.const_type(&constructor.name) else {
+        let uniform = uniform_prefix(inductive);
+        let Some(constructor_type) = self.signature.const_type(&constructor.name).cloned() else {
             return Err(CheckError::UnboundConstant {
                 name: constructor.name.clone(),
             });
         };
-        let mut current = constructor_type.shift(0, context.len() as u32);
+        // 前 uniform 个头部参数按参数处理：用被消去项的索引把它们实例化，
+        // 之后的分支就不再对这些参数做全称抽象（否则 append 的 nil 分支无法使用 ys）。
+        let mut current = if uniform == 0 {
+            constructor_type.shift(0, context.len() as u32)
+        } else {
+            let applied = Term::apps(
+                Term::Const(constructor.name.clone()),
+                scrutinee_indices[..uniform].iter().cloned(),
+            );
+            self.infer_at(context, &applied, depth + 1)?
+        };
+        let binders = constructor.binders.len() - uniform;
+        let fields = constructor.fields.len();
         let mut telescope: Vec<(Binder, Term)> = Vec::new();
-        let total = constructor.binders.len() + constructor.fields.len();
-        for index in 0..total {
+        for index in 0..binders + fields {
             let reduced = whnf(self, &current)?;
             let Term::Pi(binder, domain, codomain) = reduced else {
                 return Err(CheckError::RecursorShape {
@@ -640,9 +907,6 @@ impl<'signature> Kernel<'signature> {
             });
         }
 
-        let base_len = context.len();
-        let binders = constructor.binders.len();
-        let fields = constructor.fields.len();
         let mut induction_hypotheses: Vec<(Binder, Term)> = Vec::new();
         for position in 0..fields {
             let field_type = &telescope[binders + position].1;
@@ -652,7 +916,7 @@ impl<'signature> Kernel<'signature> {
             let (_, recursive_indices) = field_type.head_arguments();
             let ih_count = induction_hypotheses.len() as u32;
             let shift_amount = (fields - position) as u32 + ih_count;
-            let depth_now = (base_len + telescope.len()) as u32 + ih_count;
+            let depth_now = telescope.len() as u32 + ih_count;
             let moved_motive = motive.shift(0, depth_now);
             let moved_indices = recursive_indices
                 .iter()
@@ -666,13 +930,16 @@ impl<'signature> Kernel<'signature> {
         }
 
         let ih_total = induction_hypotheses.len() as u32;
-        let final_depth = (base_len + telescope.len()) as u32 + ih_total;
+        let final_depth = telescope.len() as u32 + ih_total;
         let moved_motive = motive.shift(0, final_depth);
         let moved_indices = index_terms
             .iter()
             .map(|index| index.clone().shift(0, ih_total));
         let constructor_applied = {
             let mut applied = Term::Const(constructor.name.clone());
+            for index in &scrutinee_indices[..uniform] {
+                applied = Term::app(applied, index.clone().shift(0, final_depth));
+            }
             for position in 0..telescope.len() {
                 let index = (telescope.len() - 1 - position) as u32 + ih_total;
                 applied = Term::app(applied, Term::var(index));
@@ -755,7 +1022,16 @@ impl<'signature> Kernel<'signature> {
             return self.rule_space_at(context, &inductive.space, arguments, depth + 1);
         }
         match self.signature.const_decl(name) {
-            Some(ConstDecl::Axiom { space, .. }) => Ok(*space),
+            Some(ConstDecl::Axiom { ty, space }) => {
+                let arity = leading_pi_count(ty);
+                if arguments.len() < arity {
+                    Ok(Some(Space::TypeLevel))
+                } else if arguments.len() > arity {
+                    Ok(None)
+                } else {
+                    Ok(*space)
+                }
+            }
             _ => Ok(None),
         }
     }
@@ -828,7 +1104,69 @@ impl<'signature> Kernel<'signature> {
         for (_, inductive) in self.signature.iter_inductives() {
             self.validate_inductive(inductive)?;
         }
-        self.validate_transparent_acyclic()
+        self.validate_transparent_acyclic()?;
+        self.validate_opaque_audits()
+    }
+
+    /// 证明项只能引用已审计的 opaque 常量（RFC-011c §5.5）。
+    fn require_audited(
+        &self,
+        terms: &[&Term],
+    ) -> Result<(), CheckError> {
+        let mut pending: Vec<ConstId> = Vec::new();
+        for term in terms {
+            term.collect_consts(&mut pending);
+        }
+        let mut seen: BTreeSet<ConstId> = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            match self.signature.const_decl(&name) {
+                Some(ConstDecl::Definition {
+                    transparency: Transparency::Opaque,
+                    ..
+                }) => {
+                    if self.signature.opaque_audit(&name).is_none() {
+                        return Err(CheckError::UnregisteredOpaque { name });
+                    }
+                }
+                Some(ConstDecl::Definition {
+                    transparency: Transparency::Transparent,
+                    body,
+                    ..
+                }) => {
+                    body.collect_consts(&mut pending);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// 审计指纹必须与当前声明一致；声明被改写后旧审计立即失效。
+    fn validate_opaque_audits(&self) -> Result<(), CheckError> {
+        for (name, recorded) in self.signature.iter_opaque_audits() {
+            let Some(ConstDecl::Definition {
+                ty,
+                body,
+                transparency: Transparency::Opaque,
+            }) = self.signature.const_decl(name)
+            else {
+                return Err(CheckError::InvalidDeclaration {
+                    name: name.clone(),
+                    reason: "审计记录指向的声明不是 opaque 定义".to_string(),
+                });
+            };
+            let current = opaque_fingerprint(name, ty, body);
+            if current != *recorded {
+                return Err(CheckError::InvalidDeclaration {
+                    name: name.clone(),
+                    reason: "opaque 审计指纹与声明不符；声明被改写后必须重新审计".to_string(),
+                });
+            }
+        }
+        Ok(())
     }
 
     fn validate_inductive(
@@ -844,6 +1182,12 @@ impl<'signature> Kernel<'signature> {
             .zip(inductive.param_types.iter())
             .enumerate()
         {
+            if ty.contains_const(&name) {
+                return Err(CheckError::PositiveOccurrence {
+                    family: name.clone(),
+                    detail: format!("族出现在自己的第 {} 个索引参数类型里", index),
+                });
+            }
             self.require_sort_at(&context, ty, 0).map_err(|error| {
                 CheckError::InvalidDeclaration {
                     name: name.clone(),
@@ -876,6 +1220,12 @@ impl<'signature> Kernel<'signature> {
             .zip(constructor.binder_types.iter())
             .enumerate()
         {
+            if ty.contains_const(&inductive.family) {
+                return Err(CheckError::PositiveOccurrence {
+                    family: inductive.family.clone(),
+                    detail: format!("族出现在第 {} 个自由索引变量的类型里", index),
+                });
+            }
             self.require_sort_at(&context, ty, 0).map_err(|error| {
                 CheckError::InvalidDeclaration {
                     name: name.clone(),
@@ -1043,4 +1393,37 @@ impl<'signature> Kernel<'signature> {
 enum VisitState {
     Visiting,
     Done,
+}
+/// 头部参数里按参数处理的前缀：每个构造子的第 p 个结果索引必须正好是第 p 个 binder。
+///
+/// 这些参数由被消去项的索引唯一确定，递归子的 case 类型可以先把它们实例化，
+/// 不必对它们做全称抽象（否则依赖参数的证明无法使用同类型的值）。
+fn uniform_prefix(inductive: &Inductive) -> usize {
+    let mut prefix = 0;
+    'params: for position in 0..inductive.params.len() {
+        for constructor in &inductive.ctors {
+            let binders = constructor.binders.len();
+            let fields = constructor.fields.len();
+            if position >= binders {
+                break 'params;
+            }
+            let expected = Term::var((fields + (binders - 1 - position)) as u32);
+            if constructor.indices.get(position) != Some(&expected) {
+                break 'params;
+            }
+        }
+        prefix += 1;
+    }
+    prefix
+}
+
+/// 类型开头的 Π 个数（公理的应用元数）。
+fn leading_pi_count(ty: &Term) -> usize {
+    let mut count = 0;
+    let mut current = ty;
+    while let Term::Pi(_, _, codomain) = current {
+        count += 1;
+        current = codomain.as_ref();
+    }
+    count
 }

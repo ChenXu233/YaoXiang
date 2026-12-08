@@ -38,12 +38,12 @@ fn test_subst_top_replaces_innermost_binding() {
     let body = Term::app(Term::var(0), Term::var(1));
 
     // Act
-    let substituted = Term::subst_top(&body, &Term::constant("zero"));
+    let substituted = Term::subst_top(&body, &Term::constant("Nat.zero"));
 
     // Assert
     assert_eq!(
         substituted,
-        Term::app(Term::constant("zero"), Term::var(0)),
+        Term::app(Term::constant("Nat.zero"), Term::var(0)),
         "#0 应替换为实参，外层变量应下移一层"
     );
 }

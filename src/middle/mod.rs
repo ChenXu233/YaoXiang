@@ -36,6 +36,9 @@ pub mod bytecode;
 // 依赖类型核心（Π/Σ 核心，RFC-011c；位于前端语义与 IR 之间）
 pub mod dep_core;
 
+// 前端类型到依赖核心的迁移接口（A-05）
+pub mod dep_bridge;
+
 // IR 定义与规范化（目录分层 6.7.1c：core/ → ir/）
 pub mod ir;
 

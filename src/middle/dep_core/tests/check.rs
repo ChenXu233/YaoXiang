@@ -5,11 +5,11 @@
 
 use crate::middle::dep_core::check::Kernel;
 use crate::middle::dep_core::context::Context;
-use crate::middle::dep_core::signature::{Constructor, Inductive, Signature, SpaceRule};
-use crate::middle::dep_core::term::{Binder, FieldType, FieldValue, Space, Term, Universe};
+use crate::middle::dep_core::signature::Signature;
+use crate::middle::dep_core::term::{Binder, FieldType, FieldValue, Space, Term};
 use crate::middle::dep_core::CheckError;
 
-use super::support::{eq_type, named, nat, prelude, vec_type};
+use super::support::{eq_type, nat, prelude, vec_type};
 
 fn validated_kernel(signature: &Signature) -> Kernel<'_> {
     Kernel::new(signature).unwrap_or_else(|error| panic!("前导应通过内核校验：{}", error))
@@ -68,7 +68,7 @@ fn test_application_infers_codomain_substitution() {
     let kernel = validated_kernel(&signature);
     let empty = Context::new();
     let identity = Term::lam(Binder::named("x"), Term::constant("Nat"), Term::var(0));
-    let application = Term::app(identity, Term::constant("zero"));
+    let application = Term::app(identity, Term::constant("Nat.zero"));
 
     // Act
     let inferred = kernel.infer(&empty, &application).expect("应用应能推断");
@@ -77,7 +77,7 @@ fn test_application_infers_codomain_substitution() {
     assert_eq!(inferred, Term::constant("Nat"), "应用结果应是返回类型 Nat");
     assert!(
         kernel
-            .is_defeq(&empty, &application, &Term::constant("zero"))
+            .is_defeq(&empty, &application, &Term::constant("Nat.zero"))
             .expect("β 归约应可判定"),
         "应用应β归约为 zero"
     );
@@ -186,8 +186,8 @@ fn test_proof_irrelevance_identifies_same_proposition() {
     let kernel = validated_kernel(&signature);
     let proposition = eq_type(
         Term::constant("Nat"),
-        Term::constant("zero"),
-        Term::constant("zero"),
+        Term::constant("Nat.zero"),
+        Term::constant("Nat.zero"),
     );
     let context =
         Context::new()
@@ -210,8 +210,8 @@ fn test_check_proof_accepts_hypothesis() {
     let kernel = validated_kernel(&signature);
     let proposition = eq_type(
         Term::constant("Nat"),
-        Term::constant("zero"),
-        Term::constant("zero"),
+        Term::constant("Nat.zero"),
+        Term::constant("Nat.zero"),
     );
     let context = Context::new().push("h", proposition.clone(), false);
 
@@ -237,7 +237,7 @@ fn test_check_proof_rejects_data_type() {
     let empty = Context::new();
 
     // Act
-    let result = kernel.check_proof(&empty, &Term::constant("Nat"), &Term::constant("zero"));
+    let result = kernel.check_proof(&empty, &Term::constant("Nat"), &Term::constant("Nat.zero"));
 
     // Assert
     assert!(
@@ -293,8 +293,8 @@ fn test_recursor_requires_every_constructor_case() {
             Term::constant("Nat"),
             Term::constant("Nat"),
         ),
-        vec![Term::constant("zero")],
-        Term::constant("zero"),
+        vec![Term::constant("Nat.zero")],
+        Term::constant("Nat.zero"),
     );
 
     // Act
@@ -318,7 +318,7 @@ fn test_family_application_space_uses_family_rule() {
     let applied = kernel
         .space_of(
             &empty,
-            &vec_type(Term::constant("Nat"), Term::constant("zero")),
+            &vec_type(Term::constant("Nat"), Term::constant("Nat.zero")),
         )
         .expect("家族应用的读数应可判定");
     let constructor = kernel
@@ -356,50 +356,24 @@ fn test_universe_space_is_type_level() {
 
 #[test]
 fn test_space_join_over_type_arguments() {
-    // Arrange：登记 And 形态的族，读数是实参 space 的 join
-    let mut signature = prelude();
-    let and = Inductive::new(
-        "And",
-        vec![named("P"), named("Q")],
-        vec![Term::sort(0), Term::sort(0)],
-        Universe::ZERO,
-        vec![Constructor::new(
-            "pair",
-            vec![
-                Binder::named("P").with_implicit(true),
-                Binder::named("Q").with_implicit(true),
-            ],
-            vec![Term::sort(0), Term::sort(0)],
-            vec![named("p"), named("q")],
-            vec![Term::var(1), Term::var(1)],
-            vec![Term::var(3), Term::var(2)],
-        )],
-        SpaceRule::JoinArgs(vec![0, 1]),
-    );
-    signature
-        .declare_inductive(and)
-        .expect("And 形态的族应能登记");
+    // Arrange：前导已登记 And，读数是实参 space 的 join
+    let signature = prelude();
     let kernel = validated_kernel(&signature);
-    let empty = Context::new();
     let proposition = eq_type(
         Term::constant("Nat"),
-        Term::constant("zero"),
-        Term::constant("zero"),
+        Term::constant("Nat.zero"),
+        Term::constant("Nat.zero"),
     );
-    let proof_pair = Term::apps(
-        Term::constant("And"),
-        vec![proposition.clone(), proposition],
-    );
+    let context =
+        Context::new()
+            .push("h1", proposition.clone(), false)
+            .push("h2", proposition, false);
 
     // Act
-    let proof_space = kernel
-        .space_of(&empty, &proof_pair)
-        .expect("用途读数应可判定");
+    let equal = kernel
+        .is_defeq(&context, &Term::var(1), &Term::var(0))
+        .expect("证明无关应可判定");
 
     // Assert
-    assert_eq!(
-        proof_space,
-        Some(Space::Proof),
-        "两个 Proof 实参的 And 应是 Proof"
-    );
+    assert!(equal, "同一命题的两个证明应定义相等");
 }

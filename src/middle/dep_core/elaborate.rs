@@ -7,12 +7,17 @@
 //! 元变量的作用域：创建时记录上下文长度；求解时把解下移到该长度（解不能引用创建之后
 //! 才入栈的绑定），出现时按当前深度上移。内核不接受任何元变量。
 
+use std::collections::BTreeMap;
+
 use crate::middle::dep_core::check::Kernel;
 use crate::middle::dep_core::context::Context;
 use crate::middle::dep_core::error::CheckError;
+use crate::middle::dep_core::matching::Match;
 use crate::middle::dep_core::reduce::whnf;
-use crate::middle::dep_core::signature::Signature;
-use crate::middle::dep_core::term::{Binder, FieldType, FieldValue, MetaId, Term, Universe};
+use crate::middle::dep_core::signature::{Inductive, Signature};
+use crate::middle::dep_core::term::{
+    Binder, ConstId, FieldType, FieldValue, MetaId, Term, Universe,
+};
 
 /// 统一/elaboration 的递归深度上限。
 const MAX_ELAB_DEPTH: u32 = 2048;
@@ -651,6 +656,248 @@ impl<'signature> Elaborator<'signature> {
                 Ok(Term::rec(recursor.family.clone(), motive, cases, scrutinee))
             }
         }
+    }
+
+    // ===================== match（A-07） =====================
+
+    /// 按期望类型检查 match，返回编译后的递归子项。
+    pub fn check_match(
+        &mut self,
+        context: &Context,
+        matching: &Match,
+        expected: &Term,
+    ) -> Result<Term, CheckError> {
+        let prepared = self.prepare_match(context, matching, Some(expected), 0)?;
+        let snapshot = self.snapshot();
+        if self
+            .unify_at(context, &prepared.result_ty, expected, 0)
+            .is_err()
+        {
+            self.restore(snapshot);
+            if !self
+                .kernel
+                .is_subtype(context, &prepared.result_ty, expected)?
+            {
+                return Err(CheckError::TypeMismatch {
+                    expected: expected.clone(),
+                    found: prepared.result_ty,
+                });
+            }
+        }
+        Ok(prepared.term)
+    }
+
+    /// 推断 match 的类型；必须给动机。
+    pub fn infer_match(
+        &mut self,
+        context: &Context,
+        matching: &Match,
+    ) -> Result<(Term, Term), CheckError> {
+        let prepared = self.prepare_match(context, matching, None, 0)?;
+        Ok((prepared.term, prepared.result_ty))
+    }
+
+    fn prepare_match(
+        &mut self,
+        context: &Context,
+        matching: &Match,
+        expected: Option<&Term>,
+        depth: u32,
+    ) -> Result<PreparedMatch, CheckError> {
+        let (scrutinee_elaborated, scrutinee_type) =
+            self.infer_at(context, &matching.scrutinee, depth + 1)?;
+        let scrutinee = self.finish(context.len(), &scrutinee_elaborated)?;
+        let scrutinee_type = self.zonk(context.len(), &scrutinee_type, 0)?;
+        let reduced = whnf(&self.kernel, &scrutinee_type)?;
+        let (head, arguments) = reduced.head_arguments();
+        let Term::Const(family) = head else {
+            return Err(CheckError::NotAnInductive {
+                name: matching.family.clone(),
+            });
+        };
+        if family != &matching.family {
+            return Err(CheckError::RecursorShape {
+                detail: format!(
+                    "被消去项属于族 {}，与 match 声明的族 {} 不符",
+                    family, matching.family
+                ),
+            });
+        }
+        let Some(inductive) = self.kernel.signature().inductive(&matching.family).cloned() else {
+            return Err(CheckError::NotAnInductive {
+                name: matching.family.clone(),
+            });
+        };
+        if arguments.len() != inductive.params.len() {
+            return Err(CheckError::RecursorShape {
+                detail: format!(
+                    "被消去项的索引个数不符：期望 {}，实际 {}",
+                    inductive.params.len(),
+                    arguments.len()
+                ),
+            });
+        }
+        let motive = match &matching.motive {
+            Some(motive) => self.finish(context.len(), motive)?,
+            None => {
+                let expected = expected.ok_or_else(|| CheckError::CannotInferMatch {
+                    family: matching.family.clone(),
+                })?;
+                self.abstract_motive(context, &inductive, &scrutinee, expected)
+            }
+        };
+        let shape = self
+            .kernel
+            .recursor_shape(context, &matching.family, &motive, &scrutinee)?;
+
+        let mut positions: BTreeMap<ConstId, usize> = BTreeMap::new();
+        for (position, arm) in matching.arms.iter().enumerate() {
+            if positions.insert(arm.ctor.clone(), position).is_some() {
+                return Err(CheckError::DuplicateCase {
+                    ctor: arm.ctor.clone(),
+                });
+            }
+        }
+        let mut cases = Vec::with_capacity(inductive.ctors.len());
+        for (constructor, case_type) in inductive.ctors.iter().zip(shape.case_types.iter()) {
+            let Some(position) = positions.remove(&constructor.name) else {
+                return Err(CheckError::MissingCase {
+                    family: matching.family.clone(),
+                    ctor: constructor.name.clone(),
+                });
+            };
+            cases.push(self.check_case(context, case_type, &matching.arms[position].body)?);
+        }
+        if let Some((ctor, _)) = positions.into_iter().next() {
+            return Err(CheckError::UnknownConstructor {
+                family: matching.family.clone(),
+                ctor,
+            });
+        }
+        let term = Term::rec(matching.family.clone(), motive, cases, scrutinee);
+        Ok(PreparedMatch {
+            term,
+            result_ty: shape.result_ty,
+        })
+    }
+
+    /// 分支体是 core 项：由内核直接检查（不接受元变量），不再做隐式实参插入。
+    fn check_case(
+        &mut self,
+        context: &Context,
+        case_type: &Term,
+        body: &Term,
+    ) -> Result<Term, CheckError> {
+        let mut inner = context.clone();
+        let mut telescope: Vec<(Binder, Term)> = Vec::new();
+        let mut current = case_type.clone();
+        loop {
+            let reduced = whnf(&self.kernel, &current)?;
+            let Term::Pi(binder, domain, codomain) = reduced else {
+                break;
+            };
+            inner = inner.push_binder(&binder, (*domain).clone());
+            telescope.push((binder, (*domain).clone()));
+            current = (*codomain).clone();
+        }
+        let body = self.finish(inner.len(), body)?;
+        self.kernel.check(&inner, &body, &current)?;
+        let mut term = body;
+        for (binder, domain) in telescope.into_iter().rev() {
+            term = Term::lam(binder, domain, term);
+        }
+        Ok(term)
+    }
+
+    fn abstract_motive(
+        &mut self,
+        context: &Context,
+        inductive: &Inductive,
+        scrutinee: &Term,
+        expected: &Term,
+    ) -> Term {
+        let index_count = inductive.params.len() as u32;
+        let abstracted = abstract_over(expected, scrutinee, 0);
+        let mut motive = abstracted.shift(1, index_count);
+        motive = Term::lam(Binder::anonymous(), inductive.family_applied(), motive);
+        for index in (0..inductive.params.len()).rev() {
+            let domain = inductive.param_types[index].shift(0, context.len() as u32);
+            motive = Term::lam(Binder::anonymous(), domain, motive);
+        }
+        motive
+    }
+}
+
+/// match 编译的中间结果。
+struct PreparedMatch {
+    term: Term,
+    result_ty: Term,
+}
+
+/// 把期望类型抽象成动机体：把 scrutinee 的出现替换为最内层绑定，其余自由变量上移一层。
+fn abstract_over(
+    term: &Term,
+    target: &Term,
+    depth: u32,
+) -> Term {
+    let shifted_target = target.shift(0, depth);
+    if term == &shifted_target {
+        return Term::var(depth);
+    }
+    match term {
+        Term::Var(index) => {
+            if *index >= depth {
+                Term::var(index + 1)
+            } else {
+                term.clone()
+            }
+        }
+        Term::Const(_) | Term::Sort(_) | Term::Meta(_) => term.clone(),
+        Term::Pi(binder, domain, codomain) => Term::pi(
+            binder.clone(),
+            abstract_over(domain, target, depth),
+            abstract_over(codomain, target, depth + 1),
+        ),
+        Term::Lam(binder, domain, body) => Term::lam(
+            binder.clone(),
+            abstract_over(domain, target, depth),
+            abstract_over(body, target, depth + 1),
+        ),
+        Term::App(function, argument) => Term::app(
+            abstract_over(function, target, depth),
+            abstract_over(argument, target, depth),
+        ),
+        Term::RecordType(fields) => {
+            let mut result = Vec::with_capacity(fields.len());
+            for (index, field) in fields.iter().enumerate() {
+                result.push(FieldType::new(
+                    field.name.clone(),
+                    abstract_over(&field.ty, target, depth + index as u32),
+                ));
+            }
+            Term::record_type(result)
+        }
+        Term::Record(fields) => {
+            let mut result = Vec::with_capacity(fields.len());
+            for field in fields {
+                result.push(FieldValue::new(
+                    field.name.clone(),
+                    abstract_over(&field.value, target, depth),
+                ));
+            }
+            Term::record(result)
+        }
+        Term::Proj(record, field) => Term::proj(abstract_over(record, target, depth), *field),
+        Term::Rec(recursor) => Term::rec(
+            recursor.family.clone(),
+            abstract_over(&recursor.motive, target, depth),
+            recursor
+                .cases
+                .iter()
+                .map(|case| abstract_over(case, target, depth))
+                .collect(),
+            abstract_over(&recursor.scrutinee, target, depth),
+        ),
     }
 }
 

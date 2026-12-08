@@ -7,7 +7,9 @@
 //! `(p_0 : P_0) -> ... -> (p_n : P_n) -> Type_k`；构造子的自由索引变量隐式量化，
 //! 结果索引引用这些自由变量与构造子字段。
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 
 use crate::middle::dep_core::error::CheckError;
 use crate::middle::dep_core::term::{Binder, ConstId, Space, Term, Universe};
@@ -189,6 +191,7 @@ pub struct Signature {
     consts: BTreeMap<ConstId, ConstDecl>,
     inductives: BTreeMap<ConstId, Inductive>,
     ctor_family: BTreeMap<ConstId, (ConstId, usize)>,
+    opaque_audits: BTreeMap<ConstId, u64>,
 }
 
 impl Signature {
@@ -198,6 +201,7 @@ impl Signature {
             consts: BTreeMap::new(),
             inductives: BTreeMap::new(),
             ctor_family: BTreeMap::new(),
+            opaque_audits: BTreeMap::new(),
         }
     }
 
@@ -269,6 +273,45 @@ impl Signature {
         }
         self.inductives.insert(family.clone(), inductive);
         Ok(family)
+    }
+
+    /// 审计一个 opaque 定义：记录类型与体的指纹，内核据此拒绝未登记或已漂移的 opaque 引用。
+    pub fn audit_opaque(
+        &mut self,
+        name: &ConstId,
+    ) -> Result<u64, CheckError> {
+        let Some(declaration) = self.consts.get(name) else {
+            return Err(CheckError::UnboundConstant { name: name.clone() });
+        };
+        let ConstDecl::Definition {
+            ty,
+            body,
+            transparency: Transparency::Opaque,
+        } = declaration
+        else {
+            return Err(CheckError::InvalidDeclaration {
+                name: name.clone(),
+                reason:
+                    "只有 opaque 定义需要审计；transparent 定义参与 δ，公理用 declare_axiom 登记"
+                        .to_string(),
+            });
+        };
+        let fingerprint = opaque_fingerprint(name, ty, body);
+        self.opaque_audits.insert(name.clone(), fingerprint);
+        Ok(fingerprint)
+    }
+
+    /// 已登记的 opaque 审计指纹。
+    pub fn opaque_audit(
+        &self,
+        name: &ConstId,
+    ) -> Option<u64> {
+        self.opaque_audits.get(name).copied()
+    }
+
+    /// 遍历已登记的 opaque 审计。
+    pub fn iter_opaque_audits(&self) -> impl Iterator<Item = (&ConstId, &u64)> {
+        self.opaque_audits.iter()
     }
 
     fn ensure_fresh(
@@ -345,4 +388,17 @@ impl Signature {
     pub fn const_count(&self) -> usize {
         self.consts.len()
     }
+}
+
+/// opaque 常量的审计指纹：名字、类型与体一起哈希。
+pub fn opaque_fingerprint(
+    name: &ConstId,
+    ty: &Term,
+    body: &Term,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    ty.hash(&mut hasher);
+    body.hash(&mut hasher);
+    hasher.finish()
 }
