@@ -40,7 +40,7 @@ run）。完整基线仍以 `corpus-parity.jsonl` 为准。
 # 只核对 P0 子集；完整基线另跑 check-corpus-parity.py
 python scripts/ci/check-corpus-parity.py \
   tests/baselines/p0-acceptance.jsonl \
-  target/corpus-current.jsonl
+  corpus-current.jsonl
 ```
 
 完整语料的行为探针命令见 `examples/corpus_probe.rs` 文件头；本子集不替代完整基线门禁。

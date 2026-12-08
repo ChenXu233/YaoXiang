@@ -1032,7 +1032,7 @@ audit 给出红态数据。
 ### 10.0 WBS（执行清单）
 
 用法：每项一句陈述句；完成打勾；编号用于提交/issue；设计理由见 §1–§9，阶段细节见 §10.1–§10.10。完成 = 产出物 + 对应测试/文档 + 门禁通过；不在此重复验收细节。
-进度：9/68（P0-00 至 P0-08 已完成）。
+进度：10/69（P0-00 至 P0-09 已完成）。
 
 #### P0 契约与测量
 
@@ -1045,10 +1045,11 @@ audit 给出红态数据。
 - [x] P0-06 产出 canonical/legacy/删除清单。
 - [x] P0-07 复现并记录 D1–D8 所需数据。
 - [x] P0-08 建 P0 验收语料与基线快照。
+- [x] P0-09 P0 收口：产出物、门禁与待裁决项汇总。
 
 **P0-04/05/06 交付物**：[type-leak-audit.md](./type-leak-audit.md)、[spec-implementation-matrix.md](./spec-implementation-matrix.md)、[canonical-legacy-list.md](./canonical-legacy-list.md)。
 
-**P0-07/08 交付物**：[d1-d8-measurements.md](./d1-d8-measurements.md)、[p0-acceptance.md](./p0-acceptance.md)、`tests/baselines/p0-acceptance.jsonl`。
+**P0-07/08/09 交付物**：[d1-d8-measurements.md](./d1-d8-measurements.md)、[p0-acceptance.md](./p0-acceptance.md)、[p0-closeout.md](./p0-closeout.md)、`tests/baselines/p0-acceptance.jsonl`。
 
 #### 里程碑 M1
 
