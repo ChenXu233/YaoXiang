@@ -60,38 +60,14 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                 let instr = &func.instructions[ip];
                 // Decode the instruction based on opcode
                 match instr.opcode {
-                    opcode::LABEL => {
-                        if !instr.operands.is_empty() {
-                            let label = op_u32(&instr.operands, 0).unwrap_or(0);
-                            labels.insert(Label(label), decoded_instructions.len());
-                        }
-                    }
-                    opcode::JMP => {
-                        if !instr.operands.is_empty() {
-                            let target = op_u32(&instr.operands, 0).unwrap_or(0);
-                            decoded_instructions.push(BytecodeInstr::Jmp {
-                                target: Label(target),
-                            });
-                        }
-                    }
-                    opcode::JMP_IF => {
-                        if instr.operands.len() >= 5 {
-                            let cond = instr.operands[0] as u16;
-                            let target = op_u32(&instr.operands, 1).unwrap_or(0);
-                            decoded_instructions.push(BytecodeInstr::JmpIf {
-                                cond: Reg(cond),
-                                target: Label(target),
-                            });
-                        }
-                    }
-                    opcode::JMP_IF_NOT => {
-                        if instr.operands.len() >= 5 {
-                            let cond = instr.operands[0] as u16;
-                            let target = op_u32(&instr.operands, 1).unwrap_or(0);
-                            decoded_instructions.push(BytecodeInstr::JmpIfNot {
-                                cond: Reg(cond),
-                                target: Label(target),
-                            });
+                    0x00..=0x0F => {
+                        if !decode_control(
+                            instr.opcode,
+                            &instr.operands,
+                            &mut labels,
+                            &mut decoded_instructions,
+                        ) {
+                            unknown_opcode_panic(instr.opcode, &func.name, ip);
                         }
                     }
                     opcode::I64_ADD => {
@@ -499,166 +475,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             decoded_instructions.push(BytecodeInstr::Nop);
                         }
                     }
-                    opcode::RETURN => {
-                        decoded_instructions.push(BytecodeInstr::Return);
-                    }
-                    opcode::YIELD => {
-                        decoded_instructions.push(BytecodeInstr::Yield);
-                    }
-                    opcode::SPAWN => {
-                        // Spawn: dst(2) + closures.len(4) + closures(2*len)
-                        // + task_deps.len(4) + for each task: deps.len(4) + deps(4*each)
-                        // + task_resources.len(4) + for each task: res.len(4) + for each res: str.len(4) + str_bytes
-                        if instr.operands.len() >= 8 {
-                            let dst = op_u16(&instr.operands, 0).unwrap_or(0);
-                            let closures_count = op_u32(&instr.operands, 2).unwrap_or(0) as usize;
-                            let mut closures = Vec::with_capacity(closures_count);
-                            for i in 0..closures_count {
-                                let offset = 6 + i * 2;
-                                if offset + 1 < instr.operands.len() {
-                                    let reg = op_u16(&instr.operands, offset).unwrap_or(0);
-                                    closures.push(Reg(reg));
-                                }
-                            }
-                            let mut pos = 6 + closures_count * 2;
-                            // Read task_deps
-                            let mut task_deps: Vec<Vec<u32>> = Vec::new();
-                            if pos + 3 < instr.operands.len() {
-                                let deps_len = op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                pos += 4;
-                                task_deps.reserve(deps_len);
-                                for _ in 0..deps_len {
-                                    if pos + 3 < instr.operands.len() {
-                                        let dep_count =
-                                            op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                        pos += 4;
-                                        let mut deps = Vec::with_capacity(dep_count);
-                                        for _ in 0..dep_count {
-                                            if pos + 3 < instr.operands.len() {
-                                                let dep = op_u32(&instr.operands, pos).unwrap_or(0);
-                                                deps.push(dep);
-                                                pos += 4;
-                                            }
-                                        }
-                                        task_deps.push(deps);
-                                    }
-                                }
-                            }
-                            // Read task_resources
-                            let mut task_resources: Vec<Vec<String>> = Vec::new();
-                            if pos + 3 < instr.operands.len() {
-                                let res_len = op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                pos += 4;
-                                task_resources.reserve(res_len);
-                                for _ in 0..res_len {
-                                    if pos + 3 < instr.operands.len() {
-                                        let str_count =
-                                            op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                        pos += 4;
-                                        let mut resources = Vec::with_capacity(str_count);
-                                        for _ in 0..str_count {
-                                            if pos + 3 < instr.operands.len() {
-                                                let str_len = op_u32(&instr.operands, pos)
-                                                    .unwrap_or(0)
-                                                    as usize;
-                                                pos += 4;
-                                                if pos + str_len <= instr.operands.len() {
-                                                    let s = String::from_utf8_lossy(
-                                                        &instr.operands[pos..pos + str_len],
-                                                    )
-                                                    .to_string();
-                                                    resources.push(s);
-                                                    pos += str_len;
-                                                }
-                                            }
-                                        }
-                                        task_resources.push(resources);
-                                    }
-                                }
-                            }
-                            decoded_instructions.push(BytecodeInstr::Spawn {
-                                dst: Reg(dst),
-                                closures,
-                                task_deps,
-                                task_resources,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::SPAWN_FROM_LIST => {
-                        // SpawnFromList: dst(2) + closures_list(2)
-                        // + task_deps.len(4) + for each task: deps.len(4) + deps(4*each)
-                        // + task_resources.len(4) + for each task: res.len(4) + for each res: str.len(4) + str_bytes
-                        if instr.operands.len() >= 4 {
-                            let dst = op_u16(&instr.operands, 0).unwrap_or(0);
-                            let closures_list = op_u16(&instr.operands, 2).unwrap_or(0);
-                            let mut pos = 4;
-                            // Read task_deps
-                            let mut task_deps: Vec<Vec<u32>> = Vec::new();
-                            if pos + 3 < instr.operands.len() {
-                                let deps_len = op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                pos += 4;
-                                task_deps.reserve(deps_len);
-                                for _ in 0..deps_len {
-                                    if pos + 3 < instr.operands.len() {
-                                        let dep_count =
-                                            op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                        pos += 4;
-                                        let mut deps = Vec::with_capacity(dep_count);
-                                        for _ in 0..dep_count {
-                                            if pos + 3 < instr.operands.len() {
-                                                let dep = op_u32(&instr.operands, pos).unwrap_or(0);
-                                                deps.push(dep);
-                                                pos += 4;
-                                            }
-                                        }
-                                        task_deps.push(deps);
-                                    }
-                                }
-                            }
-                            // Read task_resources
-                            let mut task_resources: Vec<Vec<String>> = Vec::new();
-                            if pos + 3 < instr.operands.len() {
-                                let res_len = op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                pos += 4;
-                                task_resources.reserve(res_len);
-                                for _ in 0..res_len {
-                                    if pos + 3 < instr.operands.len() {
-                                        let str_count =
-                                            op_u32(&instr.operands, pos).unwrap_or(0) as usize;
-                                        pos += 4;
-                                        let mut resources = Vec::with_capacity(str_count);
-                                        for _ in 0..str_count {
-                                            if pos + 3 < instr.operands.len() {
-                                                let str_len = op_u32(&instr.operands, pos)
-                                                    .unwrap_or(0)
-                                                    as usize;
-                                                pos += 4;
-                                                if pos + str_len <= instr.operands.len() {
-                                                    let s = String::from_utf8_lossy(
-                                                        &instr.operands[pos..pos + str_len],
-                                                    )
-                                                    .to_string();
-                                                    resources.push(s);
-                                                    pos += str_len;
-                                                }
-                                            }
-                                        }
-                                        task_resources.push(resources);
-                                    }
-                                }
-                            }
-                            decoded_instructions.push(BytecodeInstr::SpawnFromList {
-                                dst: Reg(dst),
-                                closures_list: Reg(closures_list),
-                                task_deps,
-                                task_resources,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
                     opcode::LOAD_CONST => {
                         // LoadConst: dst(1) + const_idx(2)
                         if instr.operands.len() >= 3 {
@@ -833,20 +649,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             });
                         } else {
                             decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::RETURN_VALUE => {
-                        // ReturnValue: value(1) [legacy], or value(2)
-                        if instr.operands.len() >= 2 {
-                            let value = op_u16(&instr.operands, 0).unwrap_or(0);
-                            decoded_instructions
-                                .push(BytecodeInstr::ReturnValue { value: Reg(value) });
-                        } else if instr.operands.len() == 1 {
-                            let value = instr.operands[0] as u16;
-                            decoded_instructions
-                                .push(BytecodeInstr::ReturnValue { value: Reg(value) });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Return);
                         }
                     }
                     opcode::NEW_LIST_WITH_CAP => {
@@ -1228,9 +1030,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                     // Nop 是合法的填充指令（编译器用于对齐/占位），显式识别。
                     // 此前无分支 → 落到静默兜底「未知 opcode 用 Nop」而侥幸正确；
                     // 该兜底改为 panic 后必须显式处理，否则合法字节码也会失败。
-                    opcode::NOP => {
-                        decoded_instructions.push(BytecodeInstr::Nop);
-                    }
                     // ── 引用计数族 ─────────────────────────────────────
                     // **字节布局依据编码器**（`translator.rs` 的 `translate_*`）：
                     // 编码器经 `to_reg` 产出寄存器号，上限 255（`operand.rs`
@@ -1345,19 +1144,7 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             decoded_instructions.push(BytecodeInstr::Nop);
                         }
                     }
-                    unknown => {
-                        // 未知 opcode 不再静默变 Nop（#271 静默兜底族）：
-                        // 静默吞掉会让「编码器与解码器漂移」表现为功能莫名失效，
-                        // 且丢失全部定位信息。此处显式 panic 并给出 opcode 值。
-                        //
-                        // 注：`From` trait 无法返回 `Result`，故用 panic 而非错误返回。
-                        // 后续应把该转换改为 `TryFrom`（调用点 13 处），使未知 opcode
-                        // 可被上层诊断渲染而非终止进程。
-                        panic!(
-                            "字节码解码遇到未知 opcode 0x{unknown:02X}（函数 '{}'，指令 #{ip}）——                             编码器与解码器可能已漂移，请核对 opcode.rs 与 bytecode.rs 的分支表",
-                            func.name
-                        );
-                    }
+                    unknown => unknown_opcode_panic(unknown, &func.name, ip),
                 }
                 ip += 1;
             }
@@ -1424,4 +1211,237 @@ fn resolve_const_string(
     } else {
         String::new()
     }
+}
+
+/// 控制流族（opcode 高半字节 0x0）的解码：跳转、返回、yield、spawn 与 nop。
+///
+/// 返回 `false` 表示该 opcode 不在本族（含本族未定义的字节）——由调用方按未知
+/// opcode 处理。
+fn decode_control(
+    op: u8,
+    operands: &[u8],
+    labels: &mut std::collections::HashMap<Label, usize>,
+    out: &mut Vec<BytecodeInstr>,
+) -> bool {
+    match op {
+        opcode::LABEL => {
+            if !operands.is_empty() {
+                let label = op_u32(operands, 0).unwrap_or(0);
+                labels.insert(Label(label), out.len());
+            }
+        }
+        opcode::JMP => {
+            if !operands.is_empty() {
+                let target = op_u32(operands, 0).unwrap_or(0);
+                out.push(BytecodeInstr::Jmp {
+                    target: Label(target),
+                });
+            }
+        }
+        opcode::JMP_IF => {
+            if operands.len() >= 5 {
+                let cond = operands[0] as u16;
+                let target = op_u32(operands, 1).unwrap_or(0);
+                out.push(BytecodeInstr::JmpIf {
+                    cond: Reg(cond),
+                    target: Label(target),
+                });
+            }
+        }
+        opcode::JMP_IF_NOT => {
+            if operands.len() >= 5 {
+                let cond = operands[0] as u16;
+                let target = op_u32(operands, 1).unwrap_or(0);
+                out.push(BytecodeInstr::JmpIfNot {
+                    cond: Reg(cond),
+                    target: Label(target),
+                });
+            }
+        }
+        opcode::RETURN => {
+            out.push(BytecodeInstr::Return);
+        }
+        opcode::YIELD => {
+            out.push(BytecodeInstr::Yield);
+        }
+        opcode::SPAWN => {
+            // Spawn: dst(2) + closures.len(4) + closures(2*len)
+            // + task_deps.len(4) + for each task: deps.len(4) + deps(4*each)
+            // + task_resources.len(4) + for each task: res.len(4) + for each res: str.len(4) + str_bytes
+            if operands.len() >= 8 {
+                let dst = op_u16(operands, 0).unwrap_or(0);
+                let closures_count = op_u32(operands, 2).unwrap_or(0) as usize;
+                let mut closures = Vec::with_capacity(closures_count);
+                for i in 0..closures_count {
+                    let offset = 6 + i * 2;
+                    if offset + 1 < operands.len() {
+                        let reg = op_u16(operands, offset).unwrap_or(0);
+                        closures.push(Reg(reg));
+                    }
+                }
+                let mut pos = 6 + closures_count * 2;
+                // Read task_deps
+                let mut task_deps: Vec<Vec<u32>> = Vec::new();
+                if pos + 3 < operands.len() {
+                    let deps_len = op_u32(operands, pos).unwrap_or(0) as usize;
+                    pos += 4;
+                    task_deps.reserve(deps_len);
+                    for _ in 0..deps_len {
+                        if pos + 3 < operands.len() {
+                            let dep_count = op_u32(operands, pos).unwrap_or(0) as usize;
+                            pos += 4;
+                            let mut deps = Vec::with_capacity(dep_count);
+                            for _ in 0..dep_count {
+                                if pos + 3 < operands.len() {
+                                    let dep = op_u32(operands, pos).unwrap_or(0);
+                                    deps.push(dep);
+                                    pos += 4;
+                                }
+                            }
+                            task_deps.push(deps);
+                        }
+                    }
+                }
+                // Read task_resources
+                let mut task_resources: Vec<Vec<String>> = Vec::new();
+                if pos + 3 < operands.len() {
+                    let res_len = op_u32(operands, pos).unwrap_or(0) as usize;
+                    pos += 4;
+                    task_resources.reserve(res_len);
+                    for _ in 0..res_len {
+                        if pos + 3 < operands.len() {
+                            let str_count = op_u32(operands, pos).unwrap_or(0) as usize;
+                            pos += 4;
+                            let mut resources = Vec::with_capacity(str_count);
+                            for _ in 0..str_count {
+                                if pos + 3 < operands.len() {
+                                    let str_len = op_u32(operands, pos).unwrap_or(0) as usize;
+                                    pos += 4;
+                                    if pos + str_len <= operands.len() {
+                                        let s =
+                                            String::from_utf8_lossy(&operands[pos..pos + str_len])
+                                                .to_string();
+                                        resources.push(s);
+                                        pos += str_len;
+                                    }
+                                }
+                            }
+                            task_resources.push(resources);
+                        }
+                    }
+                }
+                out.push(BytecodeInstr::Spawn {
+                    dst: Reg(dst),
+                    closures,
+                    task_deps,
+                    task_resources,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::SPAWN_FROM_LIST => {
+            // SpawnFromList: dst(2) + closures_list(2)
+            // + task_deps.len(4) + for each task: deps.len(4) + deps(4*each)
+            // + task_resources.len(4) + for each task: res.len(4) + for each res: str.len(4) + str_bytes
+            if operands.len() >= 4 {
+                let dst = op_u16(operands, 0).unwrap_or(0);
+                let closures_list = op_u16(operands, 2).unwrap_or(0);
+                let mut pos = 4;
+                // Read task_deps
+                let mut task_deps: Vec<Vec<u32>> = Vec::new();
+                if pos + 3 < operands.len() {
+                    let deps_len = op_u32(operands, pos).unwrap_or(0) as usize;
+                    pos += 4;
+                    task_deps.reserve(deps_len);
+                    for _ in 0..deps_len {
+                        if pos + 3 < operands.len() {
+                            let dep_count = op_u32(operands, pos).unwrap_or(0) as usize;
+                            pos += 4;
+                            let mut deps = Vec::with_capacity(dep_count);
+                            for _ in 0..dep_count {
+                                if pos + 3 < operands.len() {
+                                    let dep = op_u32(operands, pos).unwrap_or(0);
+                                    deps.push(dep);
+                                    pos += 4;
+                                }
+                            }
+                            task_deps.push(deps);
+                        }
+                    }
+                }
+                // Read task_resources
+                let mut task_resources: Vec<Vec<String>> = Vec::new();
+                if pos + 3 < operands.len() {
+                    let res_len = op_u32(operands, pos).unwrap_or(0) as usize;
+                    pos += 4;
+                    task_resources.reserve(res_len);
+                    for _ in 0..res_len {
+                        if pos + 3 < operands.len() {
+                            let str_count = op_u32(operands, pos).unwrap_or(0) as usize;
+                            pos += 4;
+                            let mut resources = Vec::with_capacity(str_count);
+                            for _ in 0..str_count {
+                                if pos + 3 < operands.len() {
+                                    let str_len = op_u32(operands, pos).unwrap_or(0) as usize;
+                                    pos += 4;
+                                    if pos + str_len <= operands.len() {
+                                        let s =
+                                            String::from_utf8_lossy(&operands[pos..pos + str_len])
+                                                .to_string();
+                                        resources.push(s);
+                                        pos += str_len;
+                                    }
+                                }
+                            }
+                            task_resources.push(resources);
+                        }
+                    }
+                }
+                out.push(BytecodeInstr::SpawnFromList {
+                    dst: Reg(dst),
+                    closures_list: Reg(closures_list),
+                    task_deps,
+                    task_resources,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::RETURN_VALUE => {
+            // ReturnValue: value(1) [legacy], or value(2)
+            if operands.len() >= 2 {
+                let value = op_u16(operands, 0).unwrap_or(0);
+                out.push(BytecodeInstr::ReturnValue { value: Reg(value) });
+            } else if operands.len() == 1 {
+                let value = operands[0] as u16;
+                out.push(BytecodeInstr::ReturnValue { value: Reg(value) });
+            } else {
+                out.push(BytecodeInstr::Return);
+            }
+        }
+        opcode::NOP => {
+            out.push(BytecodeInstr::Nop);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// 未知 opcode 的响亮失败（#271 静默兜底族）。
+///
+/// 静默吞掉会让「编码器与解码器漂移」表现为功能莫名失效，且丢失全部定位信息。
+/// 此处显式 panic 并给出 opcode 值。
+///
+/// 注：`From` trait 无法返回 `Result`，故用 panic 而非错误返回。后续应把该转换改为
+/// `TryFrom`（调用点 13 处），使未知 opcode 可被上层诊断渲染而非终止进程。
+fn unknown_opcode_panic(
+    unknown: u8,
+    func_name: &str,
+    ip: usize,
+) -> ! {
+    panic!(
+        "字节码解码遇到未知 opcode 0x{unknown:02X}（函数 '{}'，指令 #{ip}）——                             编码器与解码器可能已漂移，请核对 opcode.rs 与 bytecode.rs 的分支表",
+        func_name
+    );
 }
