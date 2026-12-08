@@ -61,7 +61,7 @@ module
     Move %2 <- v9
     Load v12 <- %2
     Load v13 <- %2
-    Load v14 <- string("unknown")
+    Load v14 <- string("int")
     Call v15 <- string("std.io.format_fallback") [v13, v14] (def=d2)
     Drop v14
     Call v11 <- string("std.io.print") [v15] (def=d3)

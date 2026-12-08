@@ -14,15 +14,12 @@ pub mod statements;
 // ✅ 从 checking/ 移入的模块
 pub mod bounds;
 
-pub mod patterns;
-
 // RFC-011a §6 存在类型强制点收集
 pub mod existential;
 
 // 重新导出核心类型
 pub use bounds::BoundsChecker;
 pub use expressions::ExpressionInferrer;
-pub use patterns::PatternInferrer;
 pub use scope::ScopeManager;
 pub use statements::StatementChecker;
 
@@ -54,7 +51,7 @@ pub(super) fn mono_type_is_witness_bearing(
         MonoType::Struct(struct_type) => is_witness_bearing(&struct_type.instantiated_fields()),
         MonoType::TypeRef(name) => {
             // 名义类型 → 本地表键（身份索引；平路径回落裸名）——与其余消费者
-            // 同一口径（D64）；带模块却无索引项 = 查不到，不按裸名猜。
+            // 同一口径；带模块却无索引项 = 查不到，不按裸名猜。
             let local = if name.module().is_empty() {
                 Some(name.bare())
             } else {

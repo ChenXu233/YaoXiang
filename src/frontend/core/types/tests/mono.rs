@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 借用形 ↔ 值形的同形态判据（WBS 6.8.3 病灶 B 的**承重判据**，单元级）
+// 借用形 ↔ 值形的同形态判据（病灶 B 的**承重判据**，单元级）
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // 端到端判据区分不了这条判据：6.8.3 把体内绑定改成取声明标注原文后，出口 unify 直接
@@ -62,7 +62,7 @@ fn test_borrow_value_forms_match_aligns_only_generic_positions() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 容器注解的**长度槽 / 元素槽**分离（WBS 6.8.7-3 的承重判据，单元级）
+// 容器注解的**长度槽 / 元素槽**分离（的承重判据，单元级）
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // 端到端只看得到「`v: Vec(3) = [1,2,3]` 是否通过」，区分不了「字面量实参按长度读」
@@ -166,7 +166,7 @@ fn test_container_length_slot_reads_only_literal_arguments() {
 
 // §3.2-§3.17: From<ast::Type> 转换
 
-/// 内建类型在 AST 里的唯一写法：Name（WBS 6.3 删除了 Int/Float/… 专用变体）。
+/// 内建类型在 AST 里的唯一写法：Name（删除了 Int/Float/… 专用变体）。
 fn name_ty(name: &str) -> ast::Type {
     ast::Type::Name {
         name: name.to_string(),
@@ -293,8 +293,8 @@ fn test_from_ast_type_tuple() {
 
 #[test]
 fn test_from_ast_type_fn_drops_untyped_param_as_loss() {
-    // Arrange: 一个带类型形参 + 一个**无标注形参**（`ty = None`）。D53 之后
-    // `ty = None` 只来自无标注的值形参（lambda 头 / HM 推断位）——D53 之前还有
+    // Arrange: 一个带类型形参 + 一个**无标注形参**（`ty = None`）。裸类型项之后
+    // `ty = None` 只来自无标注的值形参（lambda 头 / HM 推断位）——裸类型项之前还有
     // 参数位裸标识符（`(Int64)`）这一来源，现已按类型解析并带 `ty`。
     let ast_ty = ast::Type::Fn {
         params: vec![
@@ -314,7 +314,7 @@ fn test_from_ast_type_fn_drops_untyped_param_as_loss() {
     // Assert: **有损**——`From<ast::Type> for MonoType` 的 Fn 臂用
     // `.filter_map(|p| p.ty)`，`ty = None` 的形参被直接丢掉，故 2 个只剩 1 个。
     //
-    // 为什么不在本轮改行为（WBS 6.6.15）：给无名形参合成占位类型会改变
+    // 为什么不在本轮改行为：给无名形参合成占位类型会改变
     // `MonoType::Fn` 的形参数，进而改变函数类型相等性（E1002 的误报面）、重载解析
     // 与 IR 快照 / 语料基线——属 D 类可观察变更，须先经裁决。本测试只把这条损失
     // **钉成可失败的断言**：实现若改成「保留全部形参」，下面的差值为 0、断言红。
@@ -667,7 +667,7 @@ fn test_universe_level_cmp() {
     assert_eq!(UniverseLevel::new("999").succ().level, "1000");
 }
 
-// §3.18: canonical_name ↔ from_builtin_name 逐名互逆（WBS 6.3）
+// §3.18: canonical_name ↔ from_builtin_name 逐名互逆
 
 /// 已定稿的 15 个内置类型名（from_builtin_name 的接受面）。
 const CANONICAL_NAMES: &[&str] = &[
@@ -766,7 +766,7 @@ fn test_mono_type_option_variant() {
     );
 }
 
-// ─── WBS 6.1.2 / SPEC §2.1：内置类型名表（15 名；DateTime 已随 P10 S11 迁出）───
+// ─── 内置类型名表（15 名；DateTime 已随 P10 S11 迁出）───
 
 #[test]
 fn test_from_builtin_name_rejects_datetime_after_s11_migration() {
@@ -781,7 +781,7 @@ fn test_from_builtin_name_rejects_datetime_after_s11_migration() {
         upper, None,
         "裸 DateTime 注解必须报未知类型（P10 S11 / issue #513 迁出后不得再静默收成 Int(64)）"
     );
-    assert_eq!(lower, None, "小写 datetime 已随 WBS 6.1.2 删除，仍不得接受");
+    assert_eq!(lower, None, "小写 datetime 不是类型名，不得接受");
 }
 
 // ===== 6.9.5-B.1a：StructType 表示收敛的契约判据（H1 + H10）=====
@@ -894,7 +894,7 @@ fn test_struct_type_debug_keeps_legacy_field_tuple_form() {
 
 /// R2/R5：AST 的 `quantity` 必须原样穿到 `MonoType` 的字段记录（默认 `None`）。
 ///
-/// 判据锚：量词读数是槽位分配的唯一输入（D62-I1）；若转换处丢掉它，
+/// 判据锚：量词读数是槽位分配的唯一输入（量词读数-I1）；若转换处丢掉它，
 /// B.2 的 witness 会在字面量之外自成一套账。
 #[test]
 fn test_struct_field_quantity_survives_ast_to_mono() {

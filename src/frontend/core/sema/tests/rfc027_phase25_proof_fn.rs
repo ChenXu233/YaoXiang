@@ -136,7 +136,7 @@ use crate::frontend::core::sema::TypeCheckResult;
 use crate::frontend::proof_execution::execute_proof_calls;
 use crate::util::span::Span;
 
-/// 内建类型在 AST 里的唯一写法：Name（WBS 6.3 删除了 Int/Float/… 专用变体）。
+/// 内建类型在 AST 里的唯一写法：Name（删除了 Int/Float/… 专用变体）。
 fn builtin_ty(name: &str) -> AstType {
     AstType::Name {
         name: name.to_string(),

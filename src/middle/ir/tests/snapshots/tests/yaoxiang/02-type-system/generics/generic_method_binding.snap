@@ -2,7 +2,8 @@ module
   fn Box(MetaType { universe_level: UniverseLevel { level: "0" }, type_params: [] }) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     generic_params: ["T"]
     type_decl [v: TypeRef("T")]
-  fn Box.get(Ref { mutable: false, inner: Generic { name: "Box", args: [TypeRef("T")] } }) -> Fn { params: [Ref { mutable: false, inner: Generic { name: "Box", args: [TypeRef("T")] } }], return_type: TypeRef("T") }
+  fn Box.get(Ref { mutable: false, inner: Generic { name: "Box", args: [TypeRef("T")] } }) -> TypeRef("T")
+    slot[0] self : Int(64) @depth1
     locals_total=3
     values_total=2
     value v0: TypeRef("?") @block0
@@ -14,7 +15,9 @@ module
   fn MyList(MetaType { universe_level: UniverseLevel { level: "0" }, type_params: [] }) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     generic_params: ["T"]
     type_decl [data: Generic { name: "Vec", args: [TypeRef("T")] } ; length: Int(64)]
-  fn MyList.push(Ref { mutable: true, inner: Generic { name: "MyList", args: [TypeRef("T")] } }, TypeRef("T")) -> Fn { params: [Ref { mutable: true, inner: Generic { name: "MyList", args: [TypeRef("T")] } }, TypeRef("T")], return_type: Void }
+  fn MyList.push(Ref { mutable: true, inner: Generic { name: "MyList", args: [TypeRef("T")] } }, TypeRef("T")) -> Void
+    slot[0] self : Int(64) @depth1
+    slot[1] item : Int(64) @depth1
     locals_total=6
     values_total=11
     value v0: TypeRef("?") @block0
@@ -42,7 +45,9 @@ module
     Add v7 <- v8, v9
     StoreField v6.1 <- v7 (type=None, name=Some("length"))
     Ret
-  fn MyList.get(Ref { mutable: false, inner: Generic { name: "MyList", args: [TypeRef("T")] } }, Int(64)) -> Fn { params: [Ref { mutable: false, inner: Generic { name: "MyList", args: [TypeRef("T")] } }, Int(64)], return_type: TypeRef("T") }
+  fn MyList.get(Ref { mutable: false, inner: Generic { name: "MyList", args: [TypeRef("T")] } }, Int(64)) -> TypeRef("T")
+    slot[0] self : Int(64) @depth1
+    slot[1] i : Int(64) @depth1
     locals_total=5
     values_total=4
     value v0: TypeRef("?") @block0
@@ -193,7 +198,5 @@ module
     Call v5 <- string("std.assert.assert") [v6, v9] (def=d4)
     Drop v9
     Ret v5
-  init (locals=2)
-    islot[0] self : Int(64) @depth1
-    islot[1] i : Int(64) @depth1
+  init (locals=0)
     Call %0 <- string("main") [] (def=d8)

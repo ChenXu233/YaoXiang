@@ -1,4 +1,4 @@
-//! Program 测试 — 基于 02-stage-contract §目标设计 3/5 / RFC-039 L1
+//! Program 测试 — 基于 01-architecture §Program 与入口 / RFC-039 L1
 //!
 //! §3: Program.stages 只能来自 ProgramKind::stages() 的 6 个预定义组合
 //! §5: Aggregation 是 Program 字段；各 kind 的默认聚合对应现状
@@ -104,7 +104,7 @@ fn test_program_stage_coverage() {
         assert_eq!(
             kind.stages(),
             expected_stages(kind),
-            "ProgramKind::{kind:?} stage table diverges from 02-stage-contract §现状归并"
+            "ProgramKind::{kind:?} stage table diverges from 01-architecture §阶段模型"
         );
     }
 }

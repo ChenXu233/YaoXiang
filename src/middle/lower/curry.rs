@@ -1,7 +1,7 @@
 //! 柯里化族（`AstToIrGenerator` 的 curry 切层与生成）
 //!
 //! `split_curry` 按 `Type::Fn` 链切层，`generate_curry_*` 生成中间层/最内层与完整 IR 链；
-//! `CurryLayer` 是一层签名的载体。方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.3），语义未改。
+//! `CurryLayer` 是一层签名的载体。方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::scope::NestedBodyGuard;
 use super::AstToIrGenerator;
@@ -46,7 +46,7 @@ impl AstToIrGenerator {
                     return_type,
                 } => {
                     let start = cursor;
-                    // 运行期形参位只数**带类型**的形参：D53（WBS 8.9.1）归一后
+                    // 运行期形参位只数**带类型**的形参：裸类型项归一后
                     // 裸类型项（`(Int64)`）按类型解析、带 `ty`，因此占位；
                     // `ty = None` 只剩无标注值形参（lambda 头 / HM 推断位），仍不占位
                     //（口径单点：`Param::occupies_runtime_param_slot`，
@@ -172,7 +172,7 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 一层 curry 的**形参 IR 类型表**：作者标注 → `Int(64)` 占位（WBS 2.1.2——
+    /// 一层 curry 的**形参 IR 类型表**：作者标注 → `Int(64)` 占位（
     /// 长度必须与帧布局一致）。中间层、最内层与包装层返回值的 Fn 类型**共用**这一份，
     /// 于是 `MakeClosure` dst 的类型与下一层 FunctionIR 的签名逐项相等（#600）。
     fn curry_layer_param_types(layer: &CurryLayer) -> Vec<MonoType> {
@@ -248,7 +248,7 @@ impl AstToIrGenerator {
         });
 
         // 5. 构建 FunctionIR
-        // WBS 2.1.2：同上——无注解参数占位而非丢弃
+        // 同上——无注解参数占位而非丢弃
         let param_types = Self::curry_layer_param_types(layer);
         let return_type: MonoType = layer.return_type.clone().into();
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
@@ -285,7 +285,7 @@ impl AstToIrGenerator {
         generic_params: Option<Vec<String>>,
     ) -> Result<FunctionIR, Diagnostic> {
         let env_count = env_params.len();
-        // WBS 7a.2：curry 最内层是独立指令流——父帧（curry 函数那一层）整体摘进
+        // curry 最内层是独立指令流——父帧（curry 函数那一层）整体摘进
         // guard，Drop 时原样返回。
         let mut frame = NestedBodyGuard::enter(self);
 
@@ -326,7 +326,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -342,7 +342,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（PlanId 键控）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }
@@ -353,7 +353,7 @@ impl AstToIrGenerator {
             });
         }
 
-        // WBS 2.1.2：同上——无注解参数占位而非丢弃
+        // 同上——无注解参数占位而非丢弃
         let param_types = Self::curry_layer_param_types(layer);
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
         let body = frame.finalize_code_body(instructions, &param_types)?;
@@ -409,7 +409,7 @@ impl AstToIrGenerator {
         // env 追踪携带**完整形参**（名字 + 量词事实），不是名字平行数组。
         let mut env_params: Vec<ast::Param> = Vec::new();
 
-        // WBS 7a.2：curry 的各层是独立指令流——父帧整体摘进 guard，Drop 时原样
+        // curry 的各层是独立指令流——父帧整体摘进 guard，Drop 时原样
         // 返回；每一层在循环内自设基态（见下）。
         let mut frame = NestedBodyGuard::enter(self);
 

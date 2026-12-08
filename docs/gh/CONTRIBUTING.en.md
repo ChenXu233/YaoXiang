@@ -172,7 +172,7 @@ Every change passes through five gates in order (each is a decidable boolean; st
 | D1 | Can the new concept be expressed with "existing concepts + parameters"? | Yes → ⛔ do not add it |
 | D2 | Same semantics as an existing concept (variant-name overlap ≥ half)? | No From/TryFrom → ⛔ merge into one; no import-alias bridging |
 | D3 | Duplication in ≥2 places / new entry point / ≥3 synonymous mappings? | Hit → ⛔ stop for the design process; otherwise → local patch allowed + regression test |
-| D4 | Does the new code belong to the target module's **existing responsibility categories**? (responsibility table in [01-routing.md](../src/en/dev/architecture/01-routing.md)) | Second category or beyond → ⛔ create a new module |
+| D4 | Does the new code belong to the target module's **existing responsibility categories**? (responsibility table in [01-architecture.md](../src/en/dev/architecture/01-architecture.md)) | Second category or beyond → ⛔ create a new module |
 
 ### Hard Rules (review rejects on sight)
 

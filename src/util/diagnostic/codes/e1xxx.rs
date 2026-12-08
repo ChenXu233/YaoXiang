@@ -115,13 +115,13 @@ define_codes!(E1XXX, {
     ("E1105", TypeCheck, false, variant_used_as_field(type_: &str, variant: &str) => .param("type", type_) .param("variant", variant)),
     // E1106 约束方法派发失败（发射面：mono 特化改写——src/middle/passes/mono/mod.rs
     // specialize_function 的派发改写循环。2026-11-01 用户裁决甲案续篇，
-    // issue #519 / WBS 3.20.7）：约束泛型定义体的 `T.add` 按类型实参改写为
+    // issue #519）：约束泛型定义体的 `T.add` 按类型实参改写为
     // `实现.add` 时，改写名不在全程序函数表——mono 不再把裸名放进 IR 等
     // 运行期 E6006，而是当场报本码（首个未命中即报，fail-fast）。detail 按
     // 全表后缀命中做**提示性**区分（判据不区分同名异型、看不见函数表外
     // 来源，归因句为可能性非断言）：全表无同名登记 = 通常即约束未满足
     // （成因 A）；存在其他单元键下的同名条目 = 可能为跨模块类型身份缺口
-    // （成因 B，WBS 3.18，候选键随诊断列出），同名异型时条目无关。
+    // （成因 B，候选键随诊断列出），同名异型时条目无关。
     ("E1106", TypeCheck, false, constraint_dispatch_failed(dispatch: &str, detail: &str) => .param("dispatch", dispatch) .param("detail", detail)),
     // E1107 方法重载歧义（RFC-011a §3：多候选且无期望类型可区分）
     ("E1107", TypeCheck, false, ambiguous_method_overload(key: &str, count: usize) => .param("key", key) .param("count", count.to_string())),
@@ -132,7 +132,7 @@ define_codes!(E1XXX, {
     // 函数边界，Script 顶层=模块初始化层没有函数边界——编译期拒绝，
     // 不再运行期静默终止初始化、跳过后续顶层语句）
     ("E1109", TypeCheck, false, return_outside_function() => ),
-    // E1110 方法绑定缺少签名标注（WBS 3.13.1 / issue #451，D59 A 类：旧行为是
+    // E1110 方法绑定缺少签名标注（issue #451，语义修正分流 A 类：旧行为是
     // ir_gen 对 None 标注执行 `unwrap()` ⇒ 进程 panic、exit 101）。方法绑定的
     // 签名是绑定语义的唯一来源（接收者位、形参名、返回类型都取自它）：无标注时
     // 既不能生成方法 IR、也无法确定重绑定位置，故编译期公开拒绝而非崩溃。
@@ -141,26 +141,26 @@ define_codes!(E1XXX, {
     // 「命名实参之后又写位置实参」两类，用户每个实参只写了一次，用「参数重复
     // 指定」（E1015）描述与代码事实矛盾；E1015 只保留字面重复命名）。
     ("E1111", TypeCheck, false, argument_order_invalid(func: &str, name: &str) => .param("func", func) .param("name", name)),
-    // E1112 实现形参个数超出声明（WBS 6.8.2a / D54：声明驱动的 Fn 标注 ↔ 函数体
+    // E1112 实现形参个数超出声明（声明驱动的 Fn 标注 ↔ 函数体
     // 对照）。声明是权威源：函数能收几个运行期值由**声明**的形参位决定，实现头
     // （=> 之后的形参表）只是位置绑定器。实现写的形参多于声明的运行期形参位时，
     // 多出的位没有值可绑——旧行为是静默接受：实测 f: () -> Int = (a: Int) => a
     // check 绿，运行期 f() 拿到 void、f() + 1 到运行期才报 E6007。
     // 反向（实现少于声明）不报：缺席的位由声明名补上，函数照常按声明元数调用。
     ("E1112", TypeCheck, false, implementation_param_count_mismatch(name: &str, expected: usize, found: usize) => .param("name", name) .param("expected", expected.to_string()) .param("found", found.to_string())),
-    // E1113 编译期值参数缺少编译期证据（RFC-039 D62 / issue #533，6.9.2-B；
+    // E1113 编译期值参数缺少编译期证据（量词读数 / issue #533，6.9.2-B；
     // 2026-11-10 用户裁决甲案新增）。q=0 形参的实参必须是**编译期可确定**的值
     // （字面量 / 值环境 / 单值钉住 / 可求值单值表达式）——特化与依赖类型等式都
     // 建立在「这个值在编译期已知」之上。旧行为是静默按运行期传参：`f(y)` 里
     // `y` 未定时内层 `n: N` 的约束从未生效（静默失败），且特化永不发生。
     ("E1113", TypeCheck, false, missing_compile_time_evidence(param: &str) => .param("param", param)),
-    // E1114 witness 字段不可值级读取（6.9.5-B.1b / B.2；RFC-039 D62 / issue #536 的 B 路线，
+    // E1114 witness 字段不可值级读取（6.9.5-B.1b / B.2；量词读数 / issue #536 的 B 路线，
     // H0=B）。witness = 记录层 q=0 字段，运行期没有数据槽；**类型级**使用（`b.w` 作证据项
     // 参与证明）是合法方向（RFC-027 §14.5，B.3 落 `ConstExpr::FieldPath`），本码只拒绝
     // **值级读取**：`b.w` 出现在任何取值位置一律报本码，而不是生成一个读不到数据槽的
     // LoadField。B.2 起声明期分类产出 witness，本码用户可达。
     ("E1114", TypeCheck, false, witness_field_not_readable(type_: &str, field: &str) => .param("type", type_) .param("field", field)),
-    // E1115 witness-bearing 记录不可变（6.9.5-B.1c / 5A 整体不可变；RFC-039 D62 /
+    // E1115 witness-bearing 记录不可变（6.9.5-B.1c / 5A 整体不可变；量词读数 /
     // issue #536）。witness 记录的证据依赖「构造后字段不变」，故四类写入点统一
     // 拒绝：声明 mut 字段、字段赋值、&mut 借用、需要写借用的方法接收者。这些写法
     // 在无 witness 的记录上本来就合法，本码只对 witness-bearing 记录生效；B.2 起

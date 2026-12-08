@@ -1,6 +1,6 @@
 //! YaoXiang Programming Language - CLI
 
-// rustdoc 门禁（WBS 0.2.7）：与 lib 同口径（bin 的文档也随 `cargo doc --no-deps` 构建）。
+// rustdoc 门禁：与 lib 同口径（bin 的文档也随 `cargo doc --no-deps` 构建）。
 #![deny(rustdoc::broken_intra_doc_links)]
 #![deny(rustdoc::private_intra_doc_links)]
 

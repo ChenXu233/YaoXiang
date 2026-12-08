@@ -59,7 +59,7 @@ fn int_lit(
     Expr::Lit(crate::frontend::core::lexer::tokens::Literal::Int(n), span)
 }
 
-/// 内建类型在 AST 里的唯一写法：Name（WBS 6.3 删除了 Int/Float/… 专用变体）。
+/// 内建类型在 AST 里的唯一写法：Name（删除了 Int/Float/… 专用变体）。
 fn builtin_ty(name: &str) -> AstType {
     AstType::Name {
         name: name.to_string(),
@@ -267,12 +267,12 @@ main: () -> Int = {
     );
 }
 
-// ==================== WBS 4.4.3：所有权层降级留痕（02 §S5 (d)） ====================
+// ==================== 所有权层降级留痕（02 §S5 (d)） ====================
 
-/// 无 `body_checker` 时所有权层输入降级 → **必须**有诊断（WBS 4.4.3）
+/// 无 `body_checker` 时所有权层输入降级 → **必须**有诊断
 ///
 /// 事实：`body_checker` 为 `None` 时所有权层拿到空类型账本 + 空调用点所有权表，
-/// 分析退化为「什么都不冲突」——**静默不动作**（RFC-039 D59 C 类 / 02 §S5 (d)）。
+/// 分析退化为「什么都不冲突」——**静默不动作**（语义修正分流 C 类 / 02 §S5 (d)）。
 /// 生产路径上 `init_body_checker` 先于所有权阶段执行、输入恒存在，故降级分支
 /// 不可达；判据抽在 `TypeChecker::ownership_inputs` 上，本用例即它的钉子。
 #[test]
@@ -288,7 +288,7 @@ fn test_ownership_inputs_without_body_checker_reports_degradation_warning() {
         ledger.is_empty() && call_ownership.is_empty(),
         "无 body_checker 时输入必须是空账本 + 空调用表（保守方向不变）"
     );
-    let warning = degradation.expect("无 body_checker 时所有权降级必须留诊断（WBS 4.4.3）");
+    let warning = degradation.expect("无 body_checker 时所有权降级必须留诊断");
     assert_eq!(
         warning.code, "W1082",
         "降级诊断须用专用码（既有 W 码事实不重叠：W1081 专指求解器缺失）"

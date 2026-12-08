@@ -180,7 +180,7 @@ fn test_render_runtime_function_not_found_with_span() {
 
 #[test]
 fn test_render_runtime_stack_overflow_carries_real_limit() {
-    // Arrange — WBS 3.9.1：E6004 的 limit 必须来自配置真实上限（修复前恒传 0）
+    // Arrange — E6004 的 limit 必须来自配置真实上限（修复前恒传 0）
     let module = BytecodeModule::new("stack_overflow_limit_test".to_string());
     let err = ExecutorError::stack_overflow(8191, vec![]);
 

@@ -255,6 +255,9 @@ def cmd_render_chart(args: argparse.Namespace) -> int:
     public 目录。docs/src/.vitepress/public/ **不是**——实测该目录不被拷贝
     （站点里的 wasm 是靠 docs/build.js 手工复制才到位的）。放错地方不会报错，
     只是部署后页面 404。
+
+    页面在 docs/src/dev/perf/，由 PerformanceTrends.vue 读取本文件；页面本身
+    不解析 JSONL。
     """
     hist = pathlib.Path(args.history_dir)
     runs = {}
@@ -282,8 +285,10 @@ def cmd_render_chart(args: argparse.Namespace) -> int:
                 )
             else:
                 sid = "criterion/{}".format(r.get("bench"))
+            # 6 位小数保留亚 100ns 的 Criterion 读数；4 位会把它们舍入成 0，
+            # 对数纵轴上直接消失。
             series.setdefault(sid, []).append(
-                [int(run_id) if run_id.isdigit() else 0, round(float(v), 4)]
+                [int(run_id) if run_id.isdigit() else 0, round(float(v), 6)]
             )
 
     releases = [

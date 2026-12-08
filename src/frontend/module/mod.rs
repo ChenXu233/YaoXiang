@@ -106,7 +106,7 @@ pub struct Export {
     /// 变体构造、match 变体解构在导入方即失败。载荷随导出传播，导入方
     /// `register_use_export` 据此写入同构的三张表。
     pub type_payload: Option<TypeDefPayload>,
-    /// 该导出在**定义文件**中的名源位置（WBS 4.6.1）：用户/embedded-yx 模块
+    /// 该导出在**定义文件**中的名源位置：用户/embedded-yx 模块
     /// 由签名收集（`orchestrator::extract_module_info`）从 AST 标识符节点填
     /// `Some`，与 typecheck 定义事件（`VarInfo.definition_span`）同源同值；
     /// native std 导出无源码位置，为 `None`——导入方跨文件 `resolves_to`
@@ -219,18 +219,18 @@ pub struct ModuleInfo {
     /// 方法绑定（方法身份 → 函数类型）。
     /// RFC-029：跨文件方法调用解析——导入一个类型时也带来它的方法签名。
     ///
-    /// 键是 [`crate::frontend::core::types::identity::DefPath`]（WBS 4.9.10 D-1/D-2）：
+    /// 键是 [`crate::frontend::core::types::identity::DefPath`]：
     /// 用户类型带模块键、内建类型无模块归属；同名类型分属两个单元时各有路径，
     /// 合并不会互相覆盖。
     pub method_bindings: HashMap<DefPath, MonoType>,
     /// 方法**重载候选**表（方法身份 → 候选组，定义侧声明序）。
-    /// RFC-029f 改进 4 / WBS 4.9.7（issue #464）：`method_bindings` 是单值表
+    /// RFC-029f 改进 4（issue #464）：`method_bindings` 是单值表
     /// （同名多定义互相覆盖），跨单元的方法调用决议需要**逐候选的有序表**；
     /// 本字段是它跨单元通路的载体（注入面 = 注册表全部模块除本单元）。
     ///
     /// 由签名收集一趟产出（`orchestrator::extract_module_info`），与
     /// `method_bindings` 同一处导出；std 模块的构造路径不填此表（候选面
-    /// 当前只覆盖用户单元，WBS 4.9.7 的登记边界）。
+    /// 当前只覆盖用户单元， 的登记边界）。
     pub method_overloads: HashMap<DefPath, MethodOverloadCandidates>,
     /// 方法面的**调用点槽位事实**（方法身份投影 → 槽位表；issue #568）。
     ///
@@ -254,7 +254,7 @@ pub struct ModuleInfo {
     yx_defined_exports: HashSet<String>,
     /// 子模块名称列表
     pub submodules: Vec<String>,
-    /// 模块的**定义文件**（WBS 4.6.1）：Registry 臂按 `DiscoveredFile` 填
+    /// 模块的**定义文件**：Registry 臂按 `DiscoveredFile` 填
     /// `Some`（含 vendor 依赖——vendor 文件同样是磁盘真实文件）；
     /// std 虚拟模块为 `None`。跨文件 `resolves_to` 的文件身份与 4.9.4 的
     /// use 项路径解析都以此为唯一来源。

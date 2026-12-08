@@ -36,6 +36,10 @@
           "link": "/dev/"
         },
         {
+          "text": "Performance",
+          "link": "/en/dev/perf/"
+        },
+        {
           "text": "Playground",
           "link": "/playground/"
         },
@@ -321,40 +325,16 @@
             "link": "/dev/architecture/"
           },
           {
-            "text": "01 Routing & Dependency Rules",
-            "link": "/dev/architecture/01-routing"
+            "text": "01 Architecture & Routing",
+            "link": "/dev/architecture/01-architecture"
           },
           {
-            "text": "02 Stage Contracts",
-            "link": "/dev/architecture/02-stage-contract"
+            "text": "02 Frontend & Types",
+            "link": "/dev/architecture/02-frontend"
           },
           {
-            "text": "03 Type Representation Unification",
-            "link": "/dev/architecture/03-type-unification"
-          },
-          {
-            "text": "04 SSA Intermediate Representation",
-            "link": "/dev/architecture/04-ssa"
-          },
-          {
-            "text": "05 Frontend Paradigm",
-            "link": "/dev/architecture/05-frontend-paradigm"
-          },
-          {
-            "text": "06 Dead Code & Empty Design Cleanup",
-            "link": "/dev/architecture/06-cleanup-inventory"
-          },
-          {
-            "text": "07 Equivalence Oracle",
-            "link": "/dev/architecture/07-equivalence-oracle"
-          },
-          {
-            "text": "08 Maintenance Mechanism",
-            "link": "/dev/architecture/08-maintenance-mechanism"
-          },
-          {
-            "text": "09 Execution WBS",
-            "link": "/dev/architecture/09-execution-wbs"
+            "text": "03 IR & Equivalence Criteria",
+            "link": "/dev/architecture/03-ir-and-criteria"
           }
         ]
       },
@@ -437,6 +417,15 @@
           {
             "text": "CLI Specification",
             "link": "/dev/design/formatter/cli"
+          }
+        ]
+      },
+      {
+        "text": "Performance & Benchmarks",
+        "items": [
+          {
+            "text": "Performance Trends",
+            "link": "/en/dev/perf/"
           }
         ]
       },

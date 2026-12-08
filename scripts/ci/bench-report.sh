@@ -164,11 +164,27 @@ if crit_dir.is_dir():
             "name": "/".join(parts),
             "mean_ns": mean_ns,
             "median_ns": median_ns,
-            "mean_ms": round(mean_ns / 1e6, 4),
-            "median_ms": round(median_ns / 1e6, 4) if median_ns is not None else None,
+            # 6 位小数（纳秒级）保留 add / mul 这类亚 100ns 基准；
+            # 4 位小数会把它们一律舍入成 0，趋势图与汇总表都读不出变化。
+            "mean_ms": round(mean_ns / 1e6, 6),
+            "median_ms": round(median_ns / 1e6, 6) if median_ns is not None else None,
         })
 
 rows.sort(key=lambda r: r["name"])
+
+
+def fmt_ms(ms):
+    """按量级选单位：亚毫秒读数不再统一显示成 0.0000 ms。"""
+    if ms is None:
+        return "—"
+    if abs(ms) >= 1000:
+        return f"{ms / 1000:.2f} s"
+    if abs(ms) >= 1:
+        return f"{ms:.2f} ms"
+    if abs(ms) >= 0.001:
+        return f"{ms * 1000:.1f} µs"
+    return f"{ms * 1e6:.0f} ns"
+
 
 lines = ["## 基准结果", ""]
 if rows:
@@ -179,8 +195,8 @@ if rows:
         "|---|---|---|",
     ]
     for r in rows:
-        med = f"{r['median_ms']:.4f} ms" if r["median_ns"] is not None else "—"
-        lines.append(f"| `{r['name']}` | {r['mean_ms']:.4f} ms | {med} |")
+        med = fmt_ms(r["median_ms"]) if r["median_ns"] is not None else "—"
+        lines.append(f"| `{r['name']}` | {fmt_ms(r['mean_ms'])} | {med} |")
     lines.append("")
 else:
     lines += [

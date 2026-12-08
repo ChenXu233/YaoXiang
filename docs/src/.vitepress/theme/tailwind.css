@@ -1,11 +1,25 @@
 @import "tailwindcss";
 
-/* ===== 自定义主题：yaoxiang-latte（亮色/宣纸朱印） ===== */
-@plugin "daisyui/theme" {
-  name: "yaoxiang-latte";
-  default: true;
-  prefersdark: false;
-  color-scheme: "light";
+/* ===== 主题色：唯一真相源 =====
+ * daisyUI 只用来提供组件类（btn / badge / mockup-* 等）与颜色工具类
+ * （bg-base-100、text-primary 等），它的主题系统不启用：daisyUI 5 的
+ * themes 由 prefers-color-scheme 与 [data-theme] 驱动，而本站唯一的
+ * 外观开关是 VitePress 的 html.dark 类。两套开关并存时，系统深色会把
+ * :root 的 token 恒定成暗色，页面上的切换按钮因此完全失效。
+ * 因此主题 token 在下面的 :root / .dark 中直接定义。
+ */
+@plugin "daisyui" {
+  themes: false;
+  exclude: rootscrollgutter;
+}
+
+/* ===== 暗色模式适配（VitePress .dark class） ===== */
+@variant dark (&:where(.dark, .dark *));
+
+/* ===== VitePress 全量变量映射到 daisyUI ===== */
+:root {
+  color-scheme: light;
+  /* 宣纸朱印（yaoxiang-latte）：亮色 token */
   --color-base-100: oklch(98% 0.008 85);
   --color-base-200: oklch(93% 0.016 85);
   --color-base-300: oklch(88% 0.03 85);
@@ -31,51 +45,6 @@
   --radius-field: 0rem;
   --radius-toggle: 0rem;
   --radius-btn: 0px;
-}
-
-/* ===== 自定义主题：yaoxiang-coal（暗色/碑石拓本） ===== */
-@plugin "daisyui/theme" {
-  name: "yaoxiang-coal";
-  default: false;
-  prefersdark: true;
-  color-scheme: "dark";
-  --color-base-100: oklch(14% 0.008 250);
-  --color-base-200: oklch(20% 0.01 250);
-  --color-base-300: oklch(26% 0.015 250);
-  --color-base-content: oklch(82% 0.01 250);
-  --color-primary: oklch(58% 0.20 18);
-  --color-primary-content: oklch(98% 0.005 85);
-  --color-secondary: oklch(48% 0.04 245);
-  --color-secondary-content: oklch(98% 0.01 250);
-  --color-accent: oklch(60% 0.10 185);
-  --color-accent-content: oklch(15% 0.02 185);
-  --color-neutral: oklch(10% 0.008 250);
-  --color-neutral-content: oklch(80% 0.01 250);
-  --color-info: oklch(55% 0.12 250);
-  --color-info-content: oklch(95% 0.01 250);
-  --color-success: oklch(55% 0.15 155);
-  --color-success-content: oklch(95% 0.01 155);
-  --color-warning: oklch(60% 0.15 75);
-  --color-warning-content: oklch(97% 0.01 75);
-  --color-error: oklch(50% 0.18 25);
-  --color-error-content: oklch(97% 0.01 25);
-  --radius-box: 0rem;
-  --radius-selector: 0rem;
-  --radius-field: 0rem;
-  --radius-toggle: 0rem;
-  --radius-btn: 0px;
-}
-
-/* ===== daisyUI 主配置 ===== */
-@plugin "daisyui" {
-  themes: yaoxiang-latte --default, yaoxiang-coal;
-    exclude: rootscrollgutter;
-}
-
-/* ===== 暗色模式适配（VitePress .dark class） ===== */
-@variant dark (&:where(.dark, .dark *));
-/* ===== VitePress 全量变量映射到 daisyUI ===== */
-:root {
   /* 品牌色 */
   --vp-c-brand-1: var(--color-primary);
   --vp-c-brand-2: var(--color-secondary);
@@ -124,6 +93,33 @@
 }
 
 .dark {
+  color-scheme: dark;
+  /* 碑石拓本（yaoxiang-coal）：暗色 token */
+  --color-base-100: oklch(14% 0.008 250);
+  --color-base-200: oklch(20% 0.01 250);
+  --color-base-300: oklch(26% 0.015 250);
+  --color-base-content: oklch(82% 0.01 250);
+  --color-primary: oklch(58% 0.20 18);
+  --color-primary-content: oklch(98% 0.005 85);
+  --color-secondary: oklch(48% 0.04 245);
+  --color-secondary-content: oklch(98% 0.01 250);
+  --color-accent: oklch(60% 0.10 185);
+  --color-accent-content: oklch(15% 0.02 185);
+  --color-neutral: oklch(10% 0.008 250);
+  --color-neutral-content: oklch(80% 0.01 250);
+  --color-info: oklch(55% 0.12 250);
+  --color-info-content: oklch(95% 0.01 250);
+  --color-success: oklch(55% 0.15 155);
+  --color-success-content: oklch(95% 0.01 155);
+  --color-warning: oklch(60% 0.15 75);
+  --color-warning-content: oklch(97% 0.01 75);
+  --color-error: oklch(50% 0.18 25);
+  --color-error-content: oklch(97% 0.01 25);
+  --radius-box: 0rem;
+  --radius-selector: 0rem;
+  --radius-field: 0rem;
+  --radius-toggle: 0rem;
+  --radius-btn: 0px;
   --vp-c-brand-1: var(--color-primary);
   --vp-c-brand-2: var(--color-secondary);
   --vp-c-brand-3: var(--color-accent);
@@ -197,4 +193,13 @@
 /* ===== nprogress 颜色 ===== */
 #nprogress .bar {
   background: oklch(55% 0.24 28) !important;
+}
+
+/* ===== 性能趋势数据页：图表需要比默认正文更宽 ===== */
+.perf-page .VPDoc .container {
+  max-width: 1240px;
+}
+
+.perf-page .VPDoc:not(.has-aside) .content {
+  max-width: none;
 }

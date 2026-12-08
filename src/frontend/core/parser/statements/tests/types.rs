@@ -6,7 +6,7 @@
 //! - §3.3 记录/接口类型（含和类型新语法）
 //! - §3.8 泛型类型
 //! - RFC-010 废弃语法的错误路径回归
-//! - 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`（WBS 6.6.7：非 Fn 注解报诊断）
+//! - 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`（非 Fn 注解报诊断）
 
 use crate::ast::{
     BinOp, BindingKind, Expr, Param, Stmt, StmtKind, StructField, Type, TypeBodyItem,
@@ -660,12 +660,12 @@ fn test_type_fn_params_carry_name_and_type_on_same_node() {
     );
 }
 
-// RFC-039 D53 / WBS 8.9.1：参数位形态归一
+// 裸类型项 / 参数位形态归一
 // `Param ::= Identifier ':' TypeExpr | TypeExpr`（SPEC type-system §3.5）——
 // 裸标识符按**类型**解析为**未命名带型参数**，不再是「名为 Int 的无标注形参」。
 
 /// 裸类型项 = 未命名带型参数：`(Int, Int) -> Int` 的两个形参各带 Int 类型、
-/// 名字槽为空（名字属于实现，由 lambda 头提供，RFC-007 §47）。
+/// 名字槽为空（名字属于实现，由 lambda 头提供，RFC-003-ir-and-criteria §47）。
 ///
 /// 覆盖条款：SPEC type-system §3.5 / syntax §2.3。
 #[test]
@@ -801,7 +801,7 @@ fn test_curry_groups_carry_unnamed_typed_params() {
     );
 }
 
-/// 括号返回位（RFC-004）：`-> ((Int) -> Int)` 的内层形参组同样走 D53 产生式。
+/// 括号返回位（RFC-004）：`-> ((Int) -> Int)` 的内层形参组同样走裸类型项产生式。
 ///
 /// 顺带钉住既有 E0010 误报的消失：括号返回位只由「配平后是箭头」判定，
 /// 元组返回位 `-> ((Int, Int))` 不再误入内层解析（见下一条对照）。
@@ -877,7 +877,7 @@ fn test_bare_type_param_accepts_type_expression() {
     );
 }
 
-// 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`（WBS 6.6.7）
+// 记录类型体里的匿名函数绑定 `name: FnType[pos] = lambda`
 //
 // 形参与返回类型由注解提供。注解（剥掉透明的 `Paren` / `NamedParen` 后）是函数类型时
 // 取真实签名；不是函数类型时必须报诊断——旧行为伪造 `Type::Name{"()"}` 当返回类型

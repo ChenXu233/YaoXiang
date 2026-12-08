@@ -363,7 +363,7 @@ pub enum RecordRejection {
 
 /// 声明期拒绝 → 诊断（**唯一码位落点**，D2 裁决后只改这里）。
 ///
-/// 当前用契约 §三 的 fallback 映射（前向 → E1001、引用 evidence → E1114、
+/// 当前用契约 §三的 fallback 映射（前向 → E1001、引用 evidence → E1114、
 /// 自身混用 → E1001、默认值 → E1092）；它们不是 RFC 新码，D2 若裁新增声明期码，
 /// 只替换本函数的 `match` 臂，调用点与检测逻辑零改动。
 pub fn record_rejection_diagnostic(

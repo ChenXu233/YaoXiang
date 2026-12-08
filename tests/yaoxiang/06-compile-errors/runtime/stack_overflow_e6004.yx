@@ -1,5 +1,5 @@
 // 06-compile-errors/stack_overflow_e6004.yx
-// 覆盖: WBS 3.9.1 运行期栈守卫可达性（E6004 栈溢出）
+// 覆盖: 运行期栈守卫可达性（E6004 栈溢出）
 // expect: runtime-error E6004
 // 验证: 解释器调用深度超限必然报 E6004（报文 limit = 配置真实上限），
 //       而不是先耗尽进程原生栈、以 0xC00000FD / SIGSEGV 崩掉整个进程。

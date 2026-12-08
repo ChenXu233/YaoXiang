@@ -301,7 +301,7 @@ pub struct OperatorDispatch {
     pub type_name: String,
     /// 派发方法名（如 "equal"）
     pub method: String,
-    /// **IR 最终函数名**（WBS 4.9.10 D-8）：`{module}.{Type}.{method}` 或单文件裸名。
+    /// **IR 最终函数名**：`{module}.{Type}.{method}` 或单文件裸名。
     ///
     /// 由 typecheck 在记录派发点时按接收者**身份**（D-6）定名——IR 生成直接用它，
     /// 不再在 lower 侧按短名二次查表（那等于按名字猜单元）。与 `type_name`/
@@ -329,7 +329,7 @@ pub struct OperatorDispatch {
 pub struct TryExprInfo {
     /// Try 实现所在类型的**身份**（module + 定义名；`Result` / `Option` / 用户类型）。
     /// IR 据此命名四方法：跨模块同名 Try 类型的调用名按定义模块限定，单文件投影
-    /// 为裸名（D64 口径）。
+    /// 为裸名（类型身份口径）。
     pub impl_identity: Nominal,
     /// 成功载荷（`success` 的返回位，也是 `?` 表达式的值类型）
     pub ok_ty: MonoType,
@@ -585,7 +585,7 @@ pub fn query_exact_template(
     None
 }
 
-/// 模板 Self 形状与 scrutinee 的对齐绑定：返回 形参名→实参。
+/// 模板 Self 形状与 scrutinee 的对齐绑定：返回形参名→实参。
 /// 两种 scrutinee 形态：Generic（同形按位绑定）、裸 Struct（构造器/注解
 /// 的代入产物——实例化 Self 形状后 Struct-unify 绑参）。
 fn bind_template_self(
@@ -637,7 +637,7 @@ fn bind_template_self(
     }
 }
 
-/// 约束方法派发的**最终 IR 名**（D64）：类型的身份投影。
+/// 约束方法派发的**最终 IR 名**：类型的身份投影。
 ///
 /// 用户类型从名义头取 (module, 定义名) 直接投影成 `{module}.{Type}.{method}`
 /// （单文件 module="" 即 `Type.method`，与既有 IR 名逐字相同）；原语/内建

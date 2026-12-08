@@ -1,5 +1,5 @@
 // 06-compile-errors/fn-binding/fn_annotation_impl_arity_err.yx
-// D54 / WBS 6.8.2a ①：实现写的形参多于声明的运行期形参位 → E1112——
+// 声明驱动对照 / 实现写的形参多于声明的运行期形参位 → E1112——
 //   旧行为 check 绿：多出的形参没有值可绑，运行期 f() 拿到 void
 //   （`f() + 1` 拖到运行期才报 E6007）。
 // expect: compile-error E1112

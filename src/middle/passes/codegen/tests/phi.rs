@@ -1,4 +1,4 @@
-//! translator `Phi` 臂（方案 A）判据 — 基于 04-ssa.md §「`Phi` 的字节码形态」
+//! translator `Phi` 臂（方案 A）判据 — 基于 03-ir-and-criteria.md §「`Phi` 的字节码形态」
 //! 方案 A
 //!
 //! 方案 A：`Phi` 是 IR-only 伪指令，translator 按**前驱**把它展开为汇合块入口的

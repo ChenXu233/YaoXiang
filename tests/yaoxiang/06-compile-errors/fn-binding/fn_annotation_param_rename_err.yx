@@ -1,5 +1,5 @@
 // 06-compile-errors/fn-binding/fn_annotation_param_rename_err.yx
-// D54 / WBS 6.8.2a ①：实现头改名的形参必须按位拿到**声明**的类型——
+// 声明驱动对照 / 实现头改名的形参必须按位拿到**声明**的类型——
 //   此前按名字交集合并（交集为空就整段跳过），b 成了 fresh var，
 //   `b + "s"` 顺利统一成 String：check 绿、运行期 E6007。
 // expect: compile-error E1002

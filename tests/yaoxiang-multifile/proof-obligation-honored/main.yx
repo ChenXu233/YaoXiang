@@ -1,5 +1,5 @@
 // proof-obligation-honored/main.yx
-// 覆盖: RFC-027 §4.2 Phase 2.5 + 02-stage-contract §正确性漏洞（证明义务静默丢弃）
+// 覆盖: RFC-027 §4.2 Phase 2.5 + 01-architecture §义务账本（证明义务静默丢弃）
 // 验证: 返回位证明义务 SumUpTo(3, 7) 在**多文件项目路径**同样被执行——
 //       证明函数返回 false 必须报 E4018（P3 修复前多文件路径静默通过，漏洞实锤）
 // 状态: ❌ 应被编译期拒绝

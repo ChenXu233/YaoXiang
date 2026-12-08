@@ -1,0 +1,81 @@
+module
+  global[0] a : Generic { name: "Array", args: [Int(64), Generic { name: "factorial", args: [Literal { name: "3", base_type: Int(64), value: Int(3) }] }] }
+  global[1] b : Generic { name: "Array", args: [Int(64), Literal { name: "6", base_type: Int(64), value: Int(6) }] }
+  fn factorial(Int(64)) -> Int(64)
+    slot[0] n : Int(64) @depth1
+    locals_total=5
+    values_total=13
+    value v0: Int(64) @block1
+    value v1: Bool @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block1
+    value v5: Int(64) @block2
+    value v6: Int(64) @block2
+    value v7: Int(64) @block2
+    value v8: Int(64) @block2
+    value v9: Int(64) @block2
+    value v10: Int(64) @block2
+    value v11: Int(64) @block2
+    value v12: Int(64) @block3
+    Load %0 <- arg%0
+    Load v2 <- %0
+    Load v3 <- int(0)
+    Eq v1 <- v2, v3
+    JmpIfNot v1 -> instr(8)
+    Load v4 <- int(1)
+    Move v0 <- v4
+    Jmp -> instr(15)
+    Load v6 <- %0
+    Load v9 <- %0
+    Load v10 <- int(1)
+    Sub v8 <- v9, v10
+    Call v7 <- string("factorial") [v8] (def=d0)
+    Mul v5 <- v6, v7
+    Move v11 <- v5
+    Phi v12 <- [1: v0, 2: v11]
+    Ret v12
+  fn main() -> Void
+    locals_total=3
+    values_total=7
+    value v0: Never @block0
+    value v1: Bool @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Generic { name: "Array", args: [Int(64), Literal { name: "6", base_type: Int(64), value: Int(6) }] } @block0
+    value v5: Int(64) @block0
+    value v6: Generic { name: "String", args: [] } @block0
+    Load v4 <- @0
+    Load v5 <- int(5)
+    LoadIndex v2 <- v4[v5]
+    Drop v4
+    Load v3 <- int(6)
+    Eq v1 <- v2, v3
+    Load v6 <- string("类型位 factorial(3) 应求值为 6（长度槽与元素数量对上）")
+    Call v0 <- string("std.assert.assert") [v1, v6] (def=d1)
+    Drop v6
+    Ret v0
+  init (locals=0)
+    AllocArray %0 size=int(6), elem=int(1)
+    Load %1 <- int(1)
+    Load %2 <- int(0)
+    StoreIndex %0[%2] <- %1
+    Load %3 <- int(2)
+    Load %4 <- int(1)
+    StoreIndex %0[%4] <- %3
+    Load %5 <- int(3)
+    Load %6 <- int(2)
+    StoreIndex %0[%6] <- %5
+    Load %7 <- int(4)
+    Load %8 <- int(3)
+    StoreIndex %0[%8] <- %7
+    Load %9 <- int(5)
+    Load %10 <- int(4)
+    StoreIndex %0[%10] <- %9
+    Load %11 <- int(6)
+    Load %12 <- int(5)
+    StoreIndex %0[%12] <- %11
+    Store @1 <- %0
+    Load %13 <- @1
+    Store @0 <- %13
+    Call %14 <- string("main") [] (def=d2)

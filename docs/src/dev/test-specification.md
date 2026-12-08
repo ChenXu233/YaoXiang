@@ -289,7 +289,6 @@ src/frontend/core/typecheck/
 │   ├── mod.rs                      # #[cfg(test)] mod tests; ——声明同级 tests/
 │   ├── expressions.rs
 │   ├── statements.rs
-│   ├── patterns.rs
 │   ├── bounds.rs
 │   ├── subtyping.rs
 │   ├── generics.rs

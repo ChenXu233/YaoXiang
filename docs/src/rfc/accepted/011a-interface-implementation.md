@@ -801,6 +801,7 @@ Pet: (Self: Type) -> Type = {
 
 **设计原则：** 默认方法类似 `Copy`/`Clone`
 的自动派生机制——编译器在需要时自动生成，用户可覆盖。不引入 `virtual`/`override`/`super` 关键字。
+
 ---
 
 ## 实现阶段

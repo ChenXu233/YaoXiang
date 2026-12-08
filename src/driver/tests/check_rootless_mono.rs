@@ -1,4 +1,4 @@
-//! rootless 多文件 check 的单态化命名同源钉测试 — 基于 02-stage-contract §3 注记 #14 第③点
+//! rootless 多文件 check 的单态化命名同源钉测试 — 基于 01-architecture §阶段模型
 //!
 //! 形态：**无项目根**（standalone / Script 语义）的多文件 check。3.4.8 ③ 回归
 //! 修复后，`ir_generation_check` 逐单元传**单元键**限定名 + `with_script_mode(true)`
@@ -7,7 +7,7 @@
 //!（良构静默、病态泛型递归编译期报 E3005），合并也不会把跨单元同名函数判成
 //!「模块限定名冲突」。
 //!
-//! 判据来源：WBS 3.4.8 ③（02 §3 注记 #14 第③点）；t3 独立验证登记的 F1 缺口；
+//! 判据来源：（02 §3 注记 #14 第③点）；t3 独立验证登记的 F1 缺口；
 //! t11 回归（rootless 未限定名 → 跨单元同名合并报冲突，文档示例门禁 10 项红）。
 
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ pub(super) fn make_rootless_project(files: &[(&str, &str)]) -> (tempfile::TempDi
 
 /// 同夹具但**带 manifest**（Bin 语义：`module_key=Some`，E3023 开关打开）——
 /// 用来证明「Script 语义未被打开 E3023」的断言不是空转。
-/// 清单合法（含 version）：WBS 3.23.1 / #503 起坏清单报 E3024 中止。
+/// 清单合法（含 version）： / #503 起坏清单报 E3024 中止。
 pub(super) fn make_bin_project(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create tempdir");
     std::fs::write(

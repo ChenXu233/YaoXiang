@@ -1,4 +1,4 @@
-//! 编译期值参数的**证据判定**（RFC-039 D62 / 6.9.2-B，issue #533）
+//! 编译期值参数的**证据判定**（量词读数 / 6.9.2-B，issue #533）
 //!
 //! q=0 形参的实参必须是编译期可确定的值。改动前 `collect_const_arg_instantiation_request`
 //! 用 `Option` 把「非目标调用」与「目标调用缺证据」混成一个 `None`：后者被静默按运行期
@@ -225,7 +225,7 @@ const NON_PINNED_PARAM: &str = concat!(
     "}\n",
 );
 
-/// F3（tripwire 已翻面，WBS 3.20.21 / issue #538 修复）：**方法面**（`接收者.方法(...)`
+/// F3（tripwire 已翻面， / issue #538 修复）：**方法面**（`接收者.方法()`
 /// 的 `FieldAccess` 形态）现在与函数面共用同一证据检查——`y` 是**真运行期值**
 /// （`mut` 绑定，6.8.5-2a 不登记），填进 q=0 槽必须报 E1113。
 ///
@@ -421,7 +421,7 @@ fn test_const_arg_value_env_shadowed_by_match_arm_is_not_evidence() {
 /// 6.9.2-C1 ⑥：**闭项求值失败**（`1 / 0`）必须拒绝。
 ///
 /// 旧行为（B 步）：`1 / 0` 结构上是编译期项，检查期不求值 ⇒ 静默接受，运行期才炸。
-/// C1 起：归一化返回 `Disproved` ⇒ 与「缺证据」同一出口（E1113）拒绝（D59 C 类）。
+/// C1 起：归一化返回 `Disproved` ⇒ 与「缺证据」同一出口（E1113）拒绝（语义修正分流 C 类）。
 const CLOSED_TERM_THAT_FAILS: &str = concat!(
     "f: (N: Int) -> (n: N) -> Int = (n) => n\n",
     "main: () -> Void = {\n",

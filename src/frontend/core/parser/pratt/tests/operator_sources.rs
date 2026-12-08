@@ -1,9 +1,9 @@
-//! 两套 BinOp 表示的同源互校（WBS 8.3.1）。
+//! 两套 BinOp 表示的同源互校。
 //!
 //! - 第一套：`ast::BinOp` —— parser 产出的语言级算子（表 `pratt/precedence.rs` 的
 //!   `op` 字段是 token → 算子的**唯一**声明）。
 //! - 第二套：`types::const_data::BinOp` —— 编译期常量求值的算子（18 变体）。
-//!   唯一映射点 = `types/eval/const_eval.rs::convert_ast_binop`（私有）；
+//!   唯一映射点 = `types/eval/const_eval/mod.rs::convert_ast_binop`（私有）；
 //!   公共可观测入口 = `types/eval::convert_expr_to_const_expr`。
 //!
 //! 本测试是「同源互校」的执行面（生产唯一映射点 + **测试侧手写期望表**互校）：

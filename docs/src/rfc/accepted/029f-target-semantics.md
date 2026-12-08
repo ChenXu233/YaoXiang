@@ -322,9 +322,9 @@ fn classify(files, manifest, entry_reach) -> Map<File, Role>:
 - RFC-036 测试框架（Test 角色规则来源）
 - #321 M2 警告码独立发射通道（定案 B 与方案 A 的出处）
 
-## 已知缺陷：已落地（2026-10-16，WBS 4.9 轮 1）
+## 已知缺陷：已落地（2026-10-16， 轮 1）
 
-> 上一版（2026-10-09）将下列三项列为「引用池的三处设计缺陷」。三项已由 WBS 4.9 轮 1（提交 `3863a9ff0`）逐条落地；`collect_project_refs` 与 `orchestrator.rs` 已随 P4 4.2.9 拆分移入 `src/driver/{state,arms,helpers}.rs`，下表所有 file:line 均在被引用 revision 上重取。
+> 上一版（2026-10-09）将下列三项列为「引用池的三处设计缺陷」。三项已由 轮 1（提交 `3863a9ff0`）逐条落地；`collect_project_refs` 与 `orchestrator.rs` 已随 P4 4.2.9 拆分移入 `src/driver/{state,arms,helpers}.rs`，下表所有 file:line 均在被引用 revision 上重取。
 
 ### 引用池的三处设计缺陷 —— 修正状态
 
@@ -334,31 +334,31 @@ fn classify(files, manifest, entry_reach) -> Map<File, Role>:
 | 2 | 粒度是项目级裸名，无模块维度 | **池类型 = `HashMap<String, HashSet<String>>`**：键 = 模块键、值 = 该模块的引用名集合；消费端在 `arms.rs:603-609` 把「除本单元外」的所有模块条目并集后送给 `DeadCodeAnalyzer`，模块自有名（顶层定义与局部绑定，`use` 导入名例外）不再豁免别的模块同名定义 | `src/driver/arms.rs:603-609`（消费端 `other_module_refs`）；装配唯一入口 `src/driver/helpers.rs:429-449`（`collect_ref_pool`） |
 | 3 | Script 复用 Lib 的池（违反单文件语义） | **Script 不接池**：`arms.rs:611-623` 的 `match us.role` 只对 `Bin`/`Internal`（`set_exempt_pub`）与 `Lib`（`set_cross_file_refs`）装配，Script/Test 走 `_ => {}` 默认臂；后者只按文件内定义-使用图判定 | `src/driver/arms.rs:611-623` |
 
-**后续改进 4 / 5 —— 修正状态（2026-10-16，WBS 4.9 轮 2）**
+**后续改进 4 / 5 —— 修正状态（2026-10-16， 轮 2）**
 
-> 本节两项原列「待 P4 4.9 落地」。两项已由 WBS 4.9 轮 2 落地（提交 `e6cf1aeaa`，2026-10-17 推送）；下表 file:line 均在 revision `e9675c9dd` 上重取（2026-10-17 轮 3 收口补注——轮 2 落地后的修复轮与收口轮改动了同批锚点文件，行号以重取值为准；轮 1 教训：push 前的本地哈希会被 `pull --rebase` 重写）。
+> 本节两项原列「待 P4 4.9 落地」。两项已由 轮 2 落地（提交 `e6cf1aeaa`，2026-10-17 推送）；下表 file:line 均在 revision `e9675c9dd` 上重取（2026-10-17 轮 3 收口补注——轮 2 落地后的修复轮与收口轮改动了同批锚点文件，行号以重取值为准；轮 1 教训：push 前的本地哈希会被 `pull --rebase` 重写）。
 
 | # | 原改进 | 现状（2026-10-16） | 落地代码 |
 |---|--------|-------------------|----------|
 | 4 | 消费定义细化：区分「被 import」和「被 import 后真实使用」（仅后者算消费） | **消费判据 = 「被 import 后真实使用」**：一条消费记录 = 某模块用 `use` 把名字 n 从模块 M 带进作用域**且在使用点真的引用了 n**，只记到 M（`RefPool::consumed_from`）；只出现在 use 项里（无使用点）、别的模块对**同名**标识符的引用都不算消费。import 的目标模块按发现期的模块键集合判定（`resolve_import_module`，**不另起一套路径解析**——复用 4.6.1 已交付的发现期解析产物，见 `39546020`）；命名空间形态（`use lib` + `lib.foo()`）同样归因 | `src/driver/helpers.rs:442-447`（`RefPool`）；`src/driver/helpers.rs:449-506` + `:511-524`（`collect_ref_pool` + `resolve_import_module`）；`src/frontend/core/typecheck/passes/dead_code.rs:186-200`（`ModuleNames`）、`:384`（`collect_module_names`）、`:132-184`（`ImportFace` / `collect_import_face`） |
 | 5 | 测试池分离：tests/ 的引用不豁免生产代码（src/） | **`FileRole::Test` 不贡献消费面**：Test 模块的引用单独成池（Test 自身不参与死代码判定，故其引用不外溢），生产代码的定义只被生产代码的消费救活。角色由 `roles::classify` 单点判定（测试发现规则 RFC-036） | `src/driver/helpers.rs:463-466`（`collect_ref_pool` 的 Test 短路）；`src/driver/helpers.rs:707-708`（`roles::classify` 单点判定）；`src/driver/arms.rs:633-635`（退化与声明面两条路径共用的 Test 跳过；角色喂池见 `:661-672`） |
 
-**残留面（登记，不阻塞）**：① 字段/方法位引用（`obj.render()` 只有短名）在 AST 层无法归因到接收者类型所属模块——基名命中命名空间导入时按 import 归因、模块限定构造 `ns.T` 按**类型名面**归入方法归因（见下节 4.9.7），其余按名字维度保守计入 `RefPool::field_names`（`src/driver/helpers.rs` 的 `collect_ref_pool`）；② 方法可达性：按 D20 决议产物**逐候选 + 按定义单元**收窄（`resolved_method_marks`）——**同单元内**未被命中的兄弟重载如实报 W1005；**跨单元同名同序的未调用定义在可达形态下**同样如实报（WBS 4.9.7 / issue #464，已收口，机制与实测见下节；引用产出侧提交 `b8b3cc3f6`）。**残余边界（登记，不得宣称全域；全部按实测）**：(a) 单独 `check <定义文件>`（该文件无调用点、调用方不在单元集）⇒ 没有决议条目 ⇒ 回落池的**名字级豁免**（`RefPool::field_names` 全局平铺）⇒ **不报**；(b) 同一个裸类型名被多个模块带进作用域（源程序在名字层已歧义，入口另报 E5006）⇒ 候选面整名跳过 ⇒ 无决议条目 ⇒ 同名同序组不报；(c) 调用方在本单元对另一单元类型名做过**任意方法调用**时（即便不命中该另侧定义），该另侧定义按**可能归属**并入（`typed_owners` 规则②）⇒ 不报；双侧都只构造、无任何方法调用时 `typed_owners` 不生效，两侧如实报 W1005（t20 实测夹具：双侧只构造 ⇒ 2 条 W1005）；(d) 整体导入 `use M` 不让裸类型名进作用域、std 模块的候选面未接入——两形态都不产条目，回落名字级豁免。回落边界：某名字组在本单元无任何决议记录时（如调用点歧义 E1107、不经决议的调用形态）回落短名共判（宁漏报方向）——因此不宣称「未被调用的方法一律如实报」。
+**残留面（登记，不阻塞）**：① 字段/方法位引用（`obj.render` 只有短名）在 AST 层无法归因到接收者类型所属模块——基名命中命名空间导入时按 import 归因、模块限定构造 `ns.T` 按**类型名面**归入方法归因（见下节 4.9.7），其余按名字维度保守计入 `RefPool::field_names`（`src/driver/helpers.rs` 的 `collect_ref_pool`）；② 方法可达性：按 PlanId 键控的决议产物**逐候选 + 按定义单元**收窄（`resolved_method_marks`）——**同单元内**未被命中的兄弟重载如实报 W1005；**跨单元同名同序的未调用定义在可达形态下**同样如实报（issue #464，已收口，机制与实测见下节；引用产出侧提交 `b8b3cc3f6`）。**残余边界（登记，不得宣称全域；全部按实测）**：(a) 单独 `check <定义文件>`（该文件无调用点、调用方不在单元集）⇒ 没有决议条目 ⇒ 回落池的**名字级豁免**（`RefPool::field_names` 全局平铺）⇒ **不报**；(b) 同一个裸类型名被多个模块带进作用域（源程序在名字层已歧义，入口另报 E5006）⇒ 候选面整名跳过 ⇒ 无决议条目 ⇒ 同名同序组不报；(c) 调用方在本单元对另一单元类型名做过**任意方法调用**时（即便不命中该另侧定义），该另侧定义按**可能归属**并入（`typed_owners` 规则②）⇒ 不报；双侧都只构造、无任何方法调用时 `typed_owners` 不生效，两侧如实报 W1005（t20 实测夹具：双侧只构造 ⇒ 2 条 W1005）；(d) 整体导入 `use M` 不让裸类型名进作用域、std 模块的候选面未接入——两形态都不产条目，回落名字级豁免。回落边界：某名字组在本单元无任何决议记录时（如调用点歧义 E1107、不经决议的调用形态）回落短名共判（宁漏报方向）——因此不宣称「未被调用的方法一律如实报」。
 
-### 引用计数失真（WBS 4.9.6 / issue #450）—— 修正状态（2026-10-16）
+### 引用计数失真（issue #450）—— 修正状态（2026-10-16）
 
-> 原登记：重载方法**被调用且决议生效，仍被误报 `W1005 Unused method`**（引用计数对重载调用失真）。2026-10-16 用户裁决 A 将其登记为独立三级任务并入 WBS 4.9 轮 2；本项属 D 类（删掉误报即改变诊断对外面），已授权落地。
+> 原登记：重载方法**被调用且决议生效，仍被误报 `W1005 Unused method`**（引用计数对重载调用失真）。2026-10-16 用户裁决 A 将其登记为独立三级任务并入 轮 2；本项属 D 类（删掉误报即改变诊断对外面），已授权落地。
 
 | 环节 | 原缺陷 | 现状 | 落地代码 |
 |------|--------|------|----------|
-| 可达性探针 | 扫描按**限定名**查引用（`Point.render`），而引用点收集到的是**短名**（`obj.render()` 只有 `render`）⇒ 被调用的方法永远不可达，无项目根路径下误报 W1005 | 方法按**短名探针**判定调用面，并以 **D20 决议产物**做逐候选收窄（`resolved_methods` + `resolved_groups`；未被决议命中的兄弟重载仍报 W1005）。作用域边界：**同单元内**逐候选成立；**跨单元（registry 解析）调用**在产出侧（`b8b3cc3f6`）与驱动侧归因（本批）落地后，**在可达形态下**同样逐候选 + 逐定义单元成立（见残留面②与下节 4.9.7） | `src/frontend/core/typecheck/passes/dead_code.rs:782-792`（探针）；`:815-877`（逐定义判定与豁免闸） |
+| 可达性探针 | 扫描按**限定名**查引用（`Point.render`），而引用点收集到的是**短名**（`obj.render()` 只有 `render`）⇒ 被调用的方法永远不可达，无项目根路径下误报 W1005 | 方法按**短名探针**判定调用面，并以 **PlanId 键控的决议产物**做逐候选收窄（`resolved_methods` + `resolved_groups`；未被决议命中的兄弟重载仍报 W1005）。作用域边界：**同单元内**逐候选成立；**跨单元（registry 解析）调用**在产出侧（`b8b3cc3f6`）与驱动侧归因（本批）落地后，**在可达形态下**同样逐候选 + 逐定义单元成立（见残留面②与下节 4.9.7） | `src/frontend/core/typecheck/passes/dead_code.rs:782-792`（探针）；`:815-877`（逐定义判定与豁免闸） |
 | 定义表键控 | `all_defs` 按限定名键控 ⇒ **同名重载互相覆盖**（两个重载只剩一条，只报 1 条） | 定义表**逐定义一条**：方法追加、同名非方法绑定按名字去重保留最后一次（重载是各自独立的定义，顶层重赋值是同一个绑定） | `src/frontend/core/typecheck/passes/dead_code.rs:304-322`（`record_definition`）、`:28-29`（字段） |
 
 **不在 P3.5 改的理由（与上一版一致）**：模块级解析需要 `use` 项的路径解析完成（`use a::foo` → foo 来自模块 a），属 P4 阶段契约与 Driver 统一的范畴。
 
-### 跨单元方法可达性归因（WBS 4.9.7 / issue #464）—— 修正状态（2026-10-17）
+### 跨单元方法可达性归因（issue #464）—— 修正状态（2026-10-17）
 
-> 原登记（残留面②）：跨单元（registry 解析）的方法调用不产生 D20 决议条目 ⇒ 该名字组回落池的**名字级**
+> 原登记（残留面②）：跨单元（registry 解析）的方法调用不产生 PlanId 键控的决议条目 ⇒ 该名字组回落池的**名字级**
 > 豁免 ⇒ **跨单元同名同序的未调用方法不被报**。本条分两笔落地：**产出侧**（跨单元方法调用产生决议条目，
 > 提交 `b8b3cc3f6`；其注入面在修复轮按名字归属逐对过滤，见下表）与**驱动侧归因**（按定义单元给出可达性标记并停用名字级豁免）。下表 file:line 取于
 > **驱动侧归因工作树**——提交 `d5c00235a`；产出侧提交 `b8b3cc3f6`（见上）。本节全部 file:line 统一取于 revision `e9675c9dd`（2026-10-17 轮 3 收口时重取，覆盖 `d5c00235a` 落地后被修复轮 `d5dd1a37b` 平移的注入面区间）；提交号一律 push 后真值（push 前的本地哈希会被 `pull --rebase` 重写，见。
@@ -422,12 +422,12 @@ scope 里的提供模块」的候选组）——单点在 `visible_method_overlo
 每笔只 +1 条 behavior 记录、既有行逐字节不变（基线 `tests/baselines/corpus-parity.jsonl` 在
 `e9675c9dd` 共 348 行）。
 
-### 跨单元同名类型的方法派发归因（WBS 4.9.8 / issue #465）—— 修正状态（2026-10-25）
+### 跨单元同名类型的方法派发归因（issue #465）—— 修正状态（2026-10-25）
 
 > 现象：两个编译单元各自定义**同名类型** `Temp` 与同名方法 `Temp.tag`（实现可区分：a = `v + 1.0`、
 > b = `v * 10.0`），入口用裸名引入 a（`use a.{Temp}`）、再用**内联别名**（`use b.{Temp as TempB}`）或
 > **模块限定构造**（`b.Temp(..)`）引入 b。两侧**构造都正确**（字段值对），但 `u.tag()` 派发到 a 的实现；
-> `run` 退出 1（断言失败）——静默错值（D59 C 类）。`check` 的警告面取决于**清单是否可读**：issue 给出的
+> `run` 退出 1（断言失败）——静默错值（语义修正分流 C 类）。`check` 的警告面取决于**清单是否可读**：issue 给出的
 > 清单形态（`[package]` 只有 `name`、缺 `version`）实为 **2 条 `W1002 unused type`**（`a.yx:1:1` /
 > `b.yx:1:1`），补上 `version` 才是 0 warning；清单解析失败 / 缺必填字段时**静默退化**（残余边界 4），
 > 与死代码判据本身无关。
@@ -436,10 +436,10 @@ scope 里的提供模块」的候选组）——单点在 `visible_method_overlo
 |------|--------|------|----------|
 | 派发名来源 | 派发名 = **定义侧裸类型名** + 方法名（`Temp.tag`）。typecheck 的 `MonoType` 对导入类型只留定义侧裸名（`Temp`），两单元的同名类型在类型层不可区分 | 派发名先按**接收者写出的类型名**归因到定义单元：`Temp.tag` → `b.Temp.tag`（写出名 → 导入面 → 定义单元限定名）。**方法调用与算子接口（Index / Equal）同一判据** | `src/middle/core/ir_gen.rs:1265`（`method_dispatch_name`，**唯一判据**）、`:1232`（`imported_type_owner`：`use_aliases` + `Resolver::resolve_namespace` + 注册表 `ExportKind::Type` 单一来源；**权威限定名精确命中即返回、不再解析**）、`:1188`（`constructor_written_type_name`，纯语法提取）、`:1169`（`written_type_name_of`，注解写出名） |
 | 写出名的记录 | 无此概念：`ir_gen` 只按 `MonoType` 的裸名派发 | 局部变量记在符号表条目（`SymbolEntry.written_type`，作用域自随符号表）；顶层绑定记在逐单元表（`global_written_types`，Script 形态 `t = Temp(1.0)` 是全局槽位）；形参注解同链记录 | `src/middle/core/ir_gen.rs:1115`（`note_local_written_type`）、`:1129`（`note_param_written_types`）、`:1159`（`binding_written_type`：先局部后顶层）、`:109`（`SymbolEntry.written_type` 字段）、`:3255`（顶层登记点） |
-| 五处生产路径 | 三条方法命名路径（RFC-004 绑定 / D20 重载决议 / 裸名推导）各产各的名字；两个算子接口臂（Index → `Type.index`、Equal → `Type.equal`）另拼短类型名，完全绕过归因（修复轮 R1 实测） | 五条路径都经 `method_dispatch_name` 产出最终调用名（判据只此一份，D3） | `src/middle/core/ir_gen.rs:8318`（绑定臂）、`:8379`（决议臂）、`:8532`（裸名臂）、`:6444`（Index 臂）、`:7858`（**二元接口共享臂**：Equal + Add/Subtract/Multiply/Divide/Modulo） |
+| 五处生产路径 | 三条方法命名路径（RFC-004 绑定 / PlanId 键控重载决议 / 裸名推导）各产各的名字；两个算子接口臂（Index → `Type.index`、Equal → `Type.equal`）另拼短类型名，完全绕过归因（修复轮 R1 实测） | 五条路径都经 `method_dispatch_name` 产出最终调用名（判据只此一份，D3） | `src/middle/core/ir_gen.rs:8318`（绑定臂）、`:8379`（决议臂）、`:8532`（裸名臂）、`:6444`（Index 臂）、`:7858`（**二元接口共享臂**：Equal + Add/Subtract/Multiply/Divide/Modulo） |
 
 **机制判别（判别实验，先于修复）**：issue #465 列了两条候选机制——(a) `type_bindings` 以**短类型名**键控，
-同名单元互相覆盖；(b) D20 决议覆盖 `binding.function`。在本形态上只有 (b) 成立：入口单元的 `type_bindings`
+同名单元互相覆盖；(b) PlanId 键控决议覆盖 `binding.function`。在本形态上只有 (b) 成立：入口单元的 `type_bindings`
 为空（类型体里没有内联外部绑定），两处方法调用都命中 `overload_resolutions`，决议名都是**定义侧裸名**
 `Temp.tag`；随后 `qualify_names` 按别名前缀把裸名前缀 `Temp` 解析到**裸名提供者** a（`use a.{Temp}`），
 于是两个调用点同落 `a.Temp.tag`——与 issue 的 8 组对照一致（赢家 = 裸名属主；与 import 顺序、与是否有 a 侧
@@ -494,4 +494,4 @@ scope 里的提供模块」的候选组）——单点在 `visible_method_overlo
 4. **清单解析失败 / 缺必填字段时静默退化**（实测）：`[package]` 缺 `version`（issue #465 给出的清单形态）时，
    `check` 报 2 条 `W1002 unused type`（`a.yx:1:1` / `b.yx:1:1`）——两个类型都被入口引用，属**误报**；
    补上 `version` 即 0 条，清单是**非法 TOML** 时同样静默退化。根因在清单解析失败的静默退化路径，
-   不在死代码判据本身（登记；另开 WBS 任务 / issue 由队长办，本批不修）。
+ 不在死代码判据本身（登记为独立 issue，本批不修）。

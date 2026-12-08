@@ -113,7 +113,7 @@ fn test_parse_block() {
 
 // Prefix parsers: f-string（RFC-012）
 //
-// 插值内 AST 节点的 span 必须是源文件绝对位置（#574 / WBS 8.2.3）。
+// 插值内 AST 节点的 span 必须是源文件绝对位置（#574）。
 // 门依据：病史（issue #574——多行/嵌套 f-string 报错位置落到文件首行）+
 // 证明（性质：插值子解析的 token span 以插值段 base 为原点，AST span 继承
 // 自 token span——诊断与 LSP 语义 token 都按 span 定位，相对位置必然报错；

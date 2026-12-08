@@ -4,7 +4,7 @@
 //! 故本文件是放置跨 target 共享代码的标准位置（与 tests/integration/ 同构）。
 //!
 //! 禁令三合规：`yaoxiang-rs` 二进制定位与 check/run 子进程拉起全仓只有这一处
-//! 实现，单文件语料（yx_runner）与多文件语料（yx_multifile_runner，RFC-039 D48）
+//! 实现，单文件语料（yx_runner）与多文件语料（yx_multifile_runner，多文件语料位置）
 //! 两个运行器共用；判定契约（头部指令）则由 `util::test_markers::TestFileSpec`
 //! 在库侧单点实现。
 #![allow(dead_code)]

@@ -4,8 +4,8 @@ status: 'Accepted'
 author: 'Chenxu'
 created: '2026-06-13'
 updated:
-  '2026-07-30 (Rewritten: based on review discussion, established module=record semantics, removed
-  visibility mechanism)'
+  '2026-07-30 (Rewrite: based on review discussions, established module = record semantics, and
+  removed the visibility mechanism)'
 issue: '#232'
 ---
 
@@ -13,46 +13,49 @@ issue: '#232'
 
 ## Summary
 
-Plug the module system into the compilation pipeline, enabling multi-file compilation.
+Integrate the module system into the compilation pipeline to support multi-file compilation.
 
-**Core definition**: A module = all top-level bindings of one `.yx` file. The type of a module = the
-types of those bindings (inferred). `use` = record destructuring. No `pub`, no `private`, no
-`export`, no visibility mechanism.
+**Core definition**: A module = all top-level bindings in a single `.yx` file. The type of a module
+= the types of those bindings (inferred). `use` = record destructuring. There is no `pub`, no
+`private`, no `export`, and no visibility mechanism.
 
 **Core principles**:
 
-- The type checker only queries the pre-built ModuleRegistry, never touches the disk
-- Files within a package merge into a single compilation unit (AST splicing); intra-package circular
-  references are naturally allowed
-- Registry loads on demand: only modules reachable from the entry point along `use` are loaded
+- The type checker queries only the prebuilt ModuleRegistry and never touches disk
+- Files within a package are merged into a single compilation unit (AST concatenation), so circular
+  references between files within a package are naturally allowed
+- The Registry is loaded on demand: it loads only modules reachable from the entry point through
+  `use`
 
-**Not included**: caching, file watching, hot reload, incremental recompilation, cross-package
-circular dependency handling.
+**Not included**: Caching, file watching, hot reload, incremental recompilation, or handling
+cross-package circular dependencies.
 
 ## Motivation
 
-### Current Problems
+### Current Issues
 
-1. **Compiler only supports single file**: `Pipeline::run(name, source)` takes a string, can't
-   handle cross-file dependencies
-2. **`use` can only resolve std modules**: `use` between local files all report "Unknown variable"
-3. **Module resolver is in the wrong place**: The only path resolution logic lives in
-   `package/source/module_resolver.rs`; `frontend/module/resolver.rs` is actually compile-time
-   predicate strict normalization (RFC-027)
+1. **The compiler supports only a single file**: `Pipeline::run(name, source)` receives one string
+   and cannot handle cross-file dependencies
+2. **`use` can only resolve std modules**: All local `use` declarations between files report
+   "Unknown variable"
+3. **The module resolver is in the wrong place**: The only path-resolution logic is in
+   `package/source/module_resolver.rs`, while `frontend/module/resolver.rs` actually performs
+   compile-time predicate normalization (RFC-027)
 
 ### Design Goals
 
-- One project can compile multiple `.yx` files
-- `use` statement semantics are clear: record destructuring, not a special mechanism
-- Single-file continues to work, no `yaoxiang.toml` required
-- Pipeline (`Pipeline`) is unchanged; multi-file support is the orchestrator layer's job
-- No new keywords, no new AST nodes, no new concepts
+- A project can compile multiple `.yx` files
+- The semantics of `use` statements are clear: record destructuring, not a special mechanism
+- Single-file usage continues to work without requiring `yaoxiang.toml`
+- The pipeline (`Pipeline`) requires no changes; multi-file support is the orchestration layer's
+  responsibility
+- No new keywords, AST nodes, or concepts are introduced
 
 ## Proposal
 
-### 1. Module = record of bindings
+### 1. Module = Record of Bindings
 
-A **module** is all top-level bindings of one `.yx` file.
+A **module** is all top-level bindings in a `.yx` file.
 
 ```yaoxiang
 // math/geometry.yx
@@ -60,174 +63,180 @@ Point: Type = { x: Float, y: Float }
 distance: (a: Point, b: Point) -> Float = { ... }
 ```
 
-The contents of this module is `{ Point: Type, distance: (Point, Point) -> Float }`.
+The contents of this module are `{ Point: Type, distance: (Point, Point) -> Float }`.
 
 A module is not a special entity. It is an instance of the `name: type = value` model—a record that
-happens to be defined at the file boundary. The module's type is inferred from the bindings;
-explicit annotation is never needed.
+happens to be defined at a file boundary. A module's type is inferred from its bindings and never
+requires an explicit annotation.
 
-Bindings brought in by `use` are **also** part of the module's contents:
+Bindings introduced by `use` are also part of the module's contents:
 
 ```yaoxiang
 // math/mod.yx
 use geometry.{Point, distance}
 ```
 
-The contents of the `math` module = `{ Point: Type, distance: (Point, Point) -> Float }`. External
-`use math.{Point}` can get it. `use math.geometry.{Point}` can also get it. Both paths point to the
-same binding.
+The contents of the `math` module = `{ Point: Type, distance: (Point, Point) -> Float }`. Outside
+the module, `use math.{Point}` can obtain the binding. `use math.geometry.{Point}` can obtain it as
+well. Both paths point to the same binding.
 
-### 2. use = record destructuring
+### 2. use = Record Destructuring
 
-All `use` forms are record field access + binding:
+Every form of `use` consists of record field access plus binding:
 
 ```yaoxiang
 use math.geometry.{Point, distance}
 ```
 
-is equivalent to:
+This is equivalent to:
 
 ```yaoxiang
 Point = math.geometry.Point
 distance = math.geometry.distance
 ```
 
-| Syntax              | Semantics                                                                  |
-| ------------------- | -------------------------------------------------------------------------- |
-| `use path.{item}`   | Take the `item` field of the `path` record, bind it into the current scope |
-| `use path.{a, b}`   | Take multiple fields                                                       |
-| `use path`          | Take the `path` record itself, bind it to the last segment name            |
-| `use path as alias` | Take the `path` record itself, bind it to `alias`                          |
+| Syntax              | Semantics                                                                       |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `use path.{item}`   | Retrieve the `item` field of the `path` record and bind it in the current scope |
+| `use path.{a, b}`   | Retrieve multiple fields                                                        |
+| `use path`          | Retrieve the `path` record itself and bind it to the last path segment's name   |
+| `use path as alias` | Retrieve the `path` record itself and bind it to `alias`                        |
 
 #### Nonexistent Syntax
 
-- ~~`use path.*`~~: wildcard import. Not needed; list bindings explicitly.
-- ~~`from path use item`~~: Python-style. Not adopted.
-- ~~`use path.{item as alias}`~~: alias inside braces. Optional for Phase 4, doesn't block the main
-  path.
+- ~~`use path.*`~~: Wildcard import. Not needed; list bindings explicitly.
+- ~~`from path use item`~~: Python style. Not adopted.
+- ~~`use path.{item as alias}`~~: Aliases inside braces. Optional in Phase 4 and does not block the
+  main path.
 
 #### Import Conflicts
 
-Same-name bindings directly error:
+Bindings with the same name produce an immediate error:
 
 ```
-Name `Point` conflicts:
+名字 `Point` 冲突：
   math.geometry.Point
   graphics.shapes.Point
-Please use different names or module aliases.
+请使用不同名字或模块别名。
 ```
 
-### 3. Visibility: does not exist
+### 3. Visibility: None
 
-**This RFC introduces no visibility mechanism.** All top-level bindings are visible to any code that
-can write a path to them.
+**This RFC does not introduce any visibility mechanism.** Every top-level binding is visible to all
+code that can construct its path.
 
 This is an intentional design decision, not an oversight.
 
-#### Design Rationale
+#### Rationale
 
-| What you want to express    | How to do it                     | Mechanism    |
+| Intended Meaning            | How                              | Mechanism    |
 | --------------------------- | -------------------------------- | ------------ |
-| "This is an API"            | Put it in a published package    | Distribution |
+| "This is the API"           | Put it in a published package    | Distribution |
 | "This is internal"          | Put it in an unpublished package | Distribution |
-| "This is inside a function" | Write it inside a function body  | Scope        |
+| "This is inside a function" | Write it in the function body    | Scope        |
 
-All three layers are existing mechanisms: package, file, scope. Nothing new is needed.
+All three rely on existing mechanisms: packages, files, and scopes. Nothing new is needed.
 
-#### Why no `pub`
+#### Why No `pub`
 
-- Things you don't want others to use shouldn't sit at the top level (put them in local scope)
-- Helper functions shared across multiple files go in a separate, unpublished package
-- "Whether it can be prevented" and "whether there should be a signal" are two different things. At
-  the current stage, with no third-party ecosystem, the signal is meaningless
-- The door isn't locked. Going through the door is polite, climbing the wall is freedom. The
-  language doesn't govern politeness
+- Anything you do not want others to use should not be placed at the top level (put it in a local
+  scope)
+- Put helper functions shared by multiple files in a separate, unpublished package
+- "Whether it can be prevented" and "whether there should be a signal" are two different things.
+  There is no third-party ecosystem at the current stage, so a signal is meaningless
+- Doors do not lock. Using the door is courtesy; climbing over the wall is freedom. The language
+  does not govern courtesy
 
 #### Future
 
-When the ecosystem matures and enforced boundaries are needed, they can be introduced via a separate
-RFC. Adding restrictions is backward-compatible (default public → explicitly mark as internal). But
-this RFC does not presuppose that direction, nor does it promise it will come.
+Once the ecosystem matures and enforced boundaries are needed, they may be introduced through a
+separate RFC. Adding restrictions is backward compatible (public by default → explicitly marked as
+internal). However, this RFC neither presupposes that direction nor promises that it will happen.
 
 ### 4. Path Resolution
 
-#### Module path → file
+#### Module Path → File
 
 ```
 use math.geometry.{Point}
 ```
 
-Lookup order:
+The lookup order is:
 
-1. **Registry-registered module**: `math.geometry` is already in the Registry → use it directly
-2. **Standard library**: `std` or `std.*` → built-in modules
+1. **Module already registered in the Registry**: `math.geometry` is already in the Registry → use
+   it directly
+2. **Standard library**: `std` or `std.*` → built-in module
 3. **Importer's directory**: `<importer_dir>/math/geometry.yx` (local modules take priority)
-4. **Project root** (nearest `yaoxiang.toml` ancestor): `<project_root>/math/geometry.yx`
-5. **vendor directory**: `.yaoxiang/vendor/<pkg>-*/src/` (future)
+4. **Project root** (the nearest ancestor containing `yaoxiang.toml`):
+   `<project_root>/math/geometry.yx`
+5. **Vendor directory**: `.yaoxiang/vendor/<pkg>-*/src/` (future)
 
-File location attempt order:
+File locations are attempted in this order:
 
 ```
 base/name.yx
 base/name/mod.yx
 ```
 
-Stop at the first one found. If both exist → error:
+Stop as soon as the first match is found. If both exist → report an error:
 
 ```
-Module path ambiguous: `math.geometry` matches both:
+模块路径歧义：`math.geometry` 同时匹配：
   src/math/geometry.yx
   src/math/geometry/mod.yx
-Please delete one.
+请删除其中一个。
 ```
 
-The same module key hits a file in **two roots** and both are referenced (e.g. `tests/lib.yx` and
-`<root>/lib.yx` referenced by the tests/ entry and the root entry respectively) → also report an
-ambiguity error, not silent shadowing.
+Likewise, if the same module key matches one file under each of two roots and both are
+referenced—for example, `tests/lib.yx` and `<root>/lib.yx` are referenced by the `tests/` entry
+point and the root entry point respectively—report the same ambiguity error rather than silently
+shadowing one.
 
-> Revised 2026-08-03 (driven by RFC-036): discovery follows implementation. Discovery follows `use`
-> (the protocol established in §5 of this RFC), replacing the directory recursion of the original
-> implementation—compilation errors in unrelated files no longer block execution, and the test file
-> isolation of `yaoxiang test` only works this way. The "importer directory priority" rule in the
-> two-root rule guarantees unchanged same-directory project behavior; "project root fallback" lets
-> subdirectory entries (e.g. `tests/foo_test.yx`) import project-root modules. The `src/` layout
-> (RFC-014 package) is handled together with the vendor layer and doesn't affect local dual roots.
+> Revised on 2026-08-03 (driven by RFC-036): Discovery and resolution have been implemented as
+> described. Discovery follows `use` tracing (the protocol established in §5 of this RFC), replacing
+> the directory recursion of the initial implementation—compile errors in unrelated files no longer
+> block execution, which is what makes test-file isolation under `yaoxiang test` possible. In the
+> dual-root rule, "importer directory takes priority" preserves the behavior of projects in the same
+> directory; "project-root fallback" lets a subdirectory entry point such as `tests/foo_test.yx`
+> import modules from the project root. When the `src/` layout (the RFC-014 package) is implemented,
+> it will be handled at the vendor layer as well and will not affect local dual roots.
 
-#### mod.yx = directory entry (convention)
+#### mod.yx = Directory Entry (Convention)
 
-`mod.yx` is the entry file of a directory. When `use math` is invoked, `src/math/mod.yx` is loaded.
+`mod.yx` is the entry file for a directory. Using `use math` loads `src/math/mod.yx`.
 
-This is a **convention, not an enforcement**. Users can directly `use math.geometry` to pierce
-through to subfiles. `mod.yx` is the "recommended entry" (door number), not the "only entry" (lock).
+This is a **convention, not a requirement**. Users can directly `use math.geometry` to reach a child
+file. `mod.yx` is the "recommended entry" (the street number), not the "only entry" (the lock).
 
 #### Unified Resolver
 
-The only path resolution logic currently lives in `package/source/module_resolver.rs`. Move it to
-`frontend/module/resolver.rs` (replacing the current misnamed predicate strict normalization file;
-predicate strict normalization moves to `frontend/core/types/eval/`).
+The only current path-resolution logic is in `package/source/module_resolver.rs`. Move it to
+`frontend/module/resolver.rs`, replacing the currently misnamed predicate-normalization file;
+predicate normalization moves to `frontend/core/types/eval/`.
 
 ### 5. Project Compilation Flow
 
-#### Path A: Merge AST
+#### Path A: Merge ASTs
 
-All files in a package merge into a **single compilation unit**. Zero changes to the pipeline.
+All files within a package are merged into a **single compilation unit**. The pipeline requires zero
+changes.
 
 ```
-Orchestrator (on top of Pipeline):
-  1. Determine the entry file
-  2. Parse the entry file's use statements (only read use lines, don't parse function bodies)
-  3. Discover files along the use path, add to queue
-  4. For files in the queue, parse their use statements
-  5. Repeat 3-4 until the queue is empty (on-demand discovery)
-  6. Fully parse all discovered files → multiple ASTs
-  7. Merge into one Module (all top-level items spliced, Span preserves source file)
-  8. Feed to Pipeline::run() (pipeline doesn't know there are multiple files)
+编排器（Pipeline 之上）：
+  1. 确定入口文件
+  2. 解析入口文件的 use 语句（只读 use 行，不解析函数体）
+  3. 沿 use 路径发现文件，加入队列
+  4. 对队列中的文件，解析它们的 use 语句
+  5. 重复 3-4 直到队列为空（按需发现）
+  6. 逐个完整解析所有发现的文件 → 多个 AST
+  7. 合并为一个 Module（所有顶层 items 拼接，Span 保留来源文件）
+  8. 喂给 Pipeline::run()（管线不知道有多个文件）
 ```
 
-#### Intra-package circular references: allowed
+#### Circular References Within a Package: Allowed
 
-Because all files merge into one AST, mutual `use` between files within a package is equivalent to
-mutual references within the same file:
+Because all files are merged into one AST, mutual `use` declarations between files within a package
+are equivalent to mutual references within a single file:
 
 ```yaoxiang
 // tree.yx
@@ -239,131 +248,136 @@ use tree.{Tree}
 Node: Type = { value: Int, parent: Tree }
 ```
 
-After merging, this is just two mutually referencing type definitions in one AST. The compiler
-already supports this.
+After merging, the AST contains two type definitions that refer to each other. The compiler already
+supports this.
 
-#### Inter-package circular: TBD
+#### Cross-Package Cycles: To Be Reconsidered
 
-Packages are distribution units; inter-package needs a topological order. Currently no third-party
-package ecosystem; not handled for now. When encountered, just error out directly.
+Packages are the unit of distribution, and cross-package dependencies require a topological order.
+There is currently no third-party package ecosystem, so this is not handled for now. If one is
+encountered, simply report an error.
 
 #### Entry File Selection
 
-Priority:
+The priorities are:
 
 1. `[run].main` (yaoxiang.toml)
-2. `[[bin]]` first entry's `path`
-3. `src/main.yx` (default convention)
+2. The `path` of the first `[[bin]]`
+3. `src/main.yx` (the conventional default)
 
-When there's no `yaoxiang.toml`: compile the given file directly. The Registry only has std. This is
-not "single-file mode"—it is "the natural result of an empty discovery".
+Without a `yaoxiang.toml`, compile the provided file directly. The Registry contains only std. This
+is not a "single-file mode"—it is the "natural result of an empty discovery result."
 
-#### Registry Loads on Demand
+#### On-Demand Registry Loading
 
-The Registry's contents = all modules reachable from the entry along `use`. Unreachable modules are
-not parsed, not registered, don't exist. **This is not an optimization; it is the definition.**
+The contents of the Registry = all modules reachable from the entry point through `use`. Unreachable
+modules are not parsed, not registered, and do not exist. **This is not an optimization; it is the
+definition.**
 
-### 6. std modules and user modules are homogeneous
+### 6. std Modules and User Modules Are Equivalent
 
-For typecheck, `use std.io.{println}` and `use math.geometry.{Point}` operate identically:
+For type checking, `use std.io.{println}` and `use math.geometry.{Point}` operate exactly the same
+way:
 
 1. Find the module record in the Registry
-2. Take the field
-3. Bind to the current scope
+2. Retrieve the field
+3. Bind it in the current scope
 
-The source (Std / User / Vendor) is metadata and doesn't affect resolution logic. Special handling
-of native functions is deferred to the IR gen / codegen layer.
+Source (Std / User / Vendor) is metadata and does not affect resolution logic. Special handling of
+native functions is deferred to the IR gen / codegen layer.
 
 ## Compiler Changes
 
-| Component                                    | Change                                                                                                                                                                                                     |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `frontend/module/resolver.rs`                | **Rewrite**: currently predicate strict normalization (RFC-027), move to `frontend/core/types/eval/`. This file changes to real module path resolution (migrated from `package/source/module_resolver.rs`) |
-| `frontend/module/mod.rs`                     | Extend: supplement source file tracking needed for AST merging (Span carries filename)                                                                                                                     |
-| `frontend/module/registry.rs`                | Extend: support registering user modules (currently only std is registered)                                                                                                                                |
-| `frontend/module/orchestrator.rs`            | **New**: multi-file orchestrator (discover → parse → merge → call Pipeline)                                                                                                                                |
-| `frontend/pipeline.rs`                       | **Unchanged**                                                                                                                                                                                              |
-| `frontend/core/parser/statements/imports.rs` | Unchanged (`use` parsing is already implemented)                                                                                                                                                           |
-| `package/source/module_resolver.rs`          | **Delete**, logic migrates to `frontend/module/resolver.rs`                                                                                                                                                |
-| `frontend/core/typecheck/`                   | `use` handling changes to query Registry (currently only queries std)                                                                                                                                      |
-| AST `is_pub: bool`                           | ~~Unchanged~~ (029g has ruled to overturn: removed along with the deletion of the `pub` keyword; **landed 2026-10-08**, see [029g](029g-remove-pub-and-auto-bind.md) and WBS §P3.5)                        |
+| Component                                    | Change                                                                                                                                                                                                                              |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `frontend/module/resolver.rs`                | **Rewrite**: It currently contains predicate normalization (RFC-027), which moves to `frontend/core/types/eval/`. This file will instead implement actual module path resolution, migrated from `package/source/module_resolver.rs` |
+| `frontend/module/mod.rs`                     | Extend: Add the source-file tracking needed to merge ASTs (Span carries the file name)                                                                                                                                              |
+| `frontend/module/registry.rs`                | Extend: Support registering user modules (currently only std is registered)                                                                                                                                                         |
+| `frontend/module/orchestrator.rs`            | **New**: Multi-file orchestrator (discovery → parsing → merging → invoking Pipeline)                                                                                                                                                |
+| `frontend/pipeline.rs`                       | No changes                                                                                                                                                                                                                          |
+| `frontend/core/parser/statements/imports.rs` | No changes (`use` parsing is already implemented)                                                                                                                                                                                   |
+| `package/source/module_resolver.rs`          | **Delete**; move the logic to `frontend/module/resolver.rs`                                                                                                                                                                         |
+| `frontend/core/typecheck/`                   | Change `use` handling to query the Registry (currently only std is queried)                                                                                                                                                         |
+| AST `is_pub: bool`                           | ~~No change~~ (overturned by 029g: it is removed together with the `pub` keyword; **implemented on 2026-10-08**, see [029g](029g-remove-pub-and-auto-bind.md))                                                                      |
 
-### Files That Don't Exist (older RFC versions claimed "already implemented" but they don't)
+### Nonexistent Files (the Old RFC Claimed They Were "Implemented", but They Do Not Actually Exist)
 
-- ~~`frontend/module/loader.rs`~~ — doesn't exist, responsibilities handled by the orchestrator
-- ~~`frontend/module/dep_graph.rs`~~ — doesn't exist, packages don't need topological sort (merge
-  AST)
-- ~~`frontend/module/cache.rs`~~ — doesn't exist, belongs to sub-RFC 029a
-- ~~`frontend/module/hot_reload.rs`~~ — doesn't exist, belongs to sub-RFC 029b
+- ~~`frontend/module/loader.rs`~~ — Does not exist; its responsibilities are handled by the
+  orchestrator
+- ~~`frontend/module/dep_graph.rs`~~ — Does not exist; no topological sorting is needed within a
+  package (AST merging)
+- ~~`frontend/module/cache.rs`~~ — Does not exist; it belongs to sub-RFC 029a
+- ~~`frontend/module/hot_reload.rs`~~ — Does not exist; it belongs to sub-RFC 029b
 
 ## Implementation Strategy
 
-### Phase 1: Unify path resolution
+### Phase 1: Unified Path Resolution
 
-1. Move predicate strict normalization from `frontend/module/resolver.rs` to
-   `frontend/core/types/eval/`
-2. Migrate the path resolution logic of `package/source/module_resolver.rs` to
+1. Move predicate normalization from `frontend/module/resolver.rs` to `frontend/core/types/eval/`
+2. Migrate the path-resolution logic from `package/source/module_resolver.rs` to
    `frontend/module/resolver.rs`
-3. Module path ambiguity detection (both `name.yx` and `name/mod.yx` exist → error)
+3. Detect ambiguous module paths (both `name.yx` and `name/mod.yx` exist → report an error)
 
-### Phase 2: Multi-file orchestrator
+### Phase 2: Multi-File Orchestrator
 
 4. Create `frontend/module/orchestrator.rs`
-5. Implement on-demand discovery (recursive along use from the entry)
-6. Implement AST merging (multi-file item splicing, Span carries source file)
-7. Add `compile_project(project_root)` to `compiler.rs` to call the orchestrator
+5. Implement on-demand discovery (recursively following `use` from the entry point)
+6. Implement AST merging (concatenating items from multiple files, with Span retaining the source
+   file)
+7. Add `compile_project(project_root)` to `compiler.rs` to invoke the orchestrator
 
-### Phase 3: use name resolution
+### Phase 3: use Name Resolution
 
-8. `process_use_stmt` in typecheck changes to query Registry (no longer only queries std)
-9. Import conflict detection (same name errors)
-10. E2E tests: multi-file project `use`s local modules
+8. Change `process_use_stmt` in typecheck to query the Registry (no longer only std)
+9. Add import conflict detection (report an error for identical names)
+10. Add an E2E test: use local modules in a multi-file project
 
-### Phase 4 (optional, doesn't block the main line)
+### Phase 4 (Optional, Does Not Block the Main Path)
 
-11. `use path.{item as alias}` alias inside braces
-12. vendor directory resolution (paired with RFC-014)
+11. Aliases inside braces: `use path.{item as alias}`
+12. Vendor directory resolution (in conjunction with RFC-014)
 
 ### Dependencies
 
-- RFC-014 (package manager) — `yaoxiang.toml` fields, vendor directory structure (needed only for
+- RFC-014 (Package Manager) — `yaoxiang.toml` fields and vendor directory structure (needed only in
   Phase 4)
 - No other prerequisite dependencies
 
-## Sub-RFC Planning
+## Sub-RFC Plan
 
-| Sub-RFC | Capability                                                                                  | Prerequisite           |
-| ------- | ------------------------------------------------------------------------------------------- | ---------------------- |
-| 029a    | Module caching and incremental recompilation                                                | Orchestrator stable    |
-| 029b    | File watching and hot reload                                                                | 029a                   |
-| 029d    | CLI `--entry` overrides entry                                                               | Orchestrator available |
-| 029e    | Multi-file diagnostic `--json` output                                                       | Diagnostic aggregation |
-| 029f    | Compile target role and import surface semantics (accepted 2026-09-13, #334)                | Orchestrator stable    |
-| 029g    | Remove `pub` keyword and auto-bind (visibility mechanism final ruling; accepted 2026-10-02) | None                   |
+| Sub-RFC | Capability                                                                                                    | Prerequisite           |
+| ------- | ------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| 029a    | Module caching and incremental recompilation                                                                  | Stable orchestrator    |
+| 029b    | File watching and hot reload                                                                                  | 029a                   |
+| 029d    | CLI `--entry` entry-point override                                                                            | Orchestrator available |
+| 029e    | Multi-file diagnostics with `--json` output                                                                   | Diagnostic aggregation |
+| 029f    | Compilation target roles and import-surface semantics (accepted 2026-09-13, #334)                             | Stable orchestrator    |
+| 029g    | Remove the `pub` keyword and automatic binding (final decision on visibility mechanisms; accepted 2026-10-02) | None                   |
 
-Deleted: ~~029c (re-export)~~ — not needed. `use` is re-export; there is no "pub use" concept.
+Deleted: ~~029c (re-export)~~ — Unnecessary. `use` is re-exporting; there is no "pub use" concept.
 
-## Design Decision Log
+## Design Decision Record
 
-| Decision               | Conclusion                                    | Date       | Rationale                                                                                 |
-| ---------------------- | --------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------- |
-| What is a module       | record of file top-level bindings             | 2026-07-30 | RFC-010 `name: type = value` unified model                                                |
-| `use` semantics        | record destructuring                          | 2026-07-30 | No new mechanism; reuse existing record semantics                                         |
-| Visibility             | Does not exist                                | 2026-07-30 | Scope + distribution boundary cover all scenarios; no new keyword needed                  |
-| `pub` keyword          | No                                            | 2026-07-30 | "Don't want others to use it? Don't put it at the top level / don't publish that package" |
-| mod.yx semantics       | Directory entry (convention, not enforcement) | 2026-07-30 | Python `__init__.py` model: the door isn't locked                                         |
-| Module type annotation | Not needed                                    | 2026-07-30 | Internal bindings already carry their types; annotation is redundant                      |
-| Intra-package circular | Allowed (merge AST)                           | 2026-07-30 | Path A: zero pipeline changes; Rust crate internal model                                  |
-| Inter-package circular | Not handled for now                           | 2026-07-30 | No third-party ecosystem; just error when encountered                                     |
-| Registry loading       | On demand (only load reachable modules)       | 2026-07-30 | Not an optimization; it is the definition                                                 |
-| Single file vs project | Same mechanism                                | 2026-07-30 | Registry contents differ; lookup logic is the same                                        |
+| Decision                | Resolution                                  | Date       | Rationale                                                                                     |
+| ----------------------- | ------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------- |
+| What a module is        | A record of a file's top-level bindings     | 2026-07-30 | Unified `name: type = value` model from RFC-010                                               |
+| `use` semantics         | Record destructuring                        | 2026-07-30 | No new mechanism; reuses existing record semantics                                            |
+| Visibility              | None                                        | 2026-07-30 | Scope + distribution boundaries cover all scenarios; no new keywords are needed               |
+| `pub` keyword           | Do not use                                  | 2026-07-30 | "If you do not want others to use it, do not put it at the top level or publish that package" |
+| `mod.yx` semantics      | Directory entry (convention, not mandatory) | 2026-07-30 | Python `__init__.py` model: doors do not lock                                                 |
+| Module type annotations | Not needed                                  | 2026-07-30 | Internal bindings already carry types; annotations are redundant                              |
+| Within-package cycles   | Allowed (merged AST)                        | 2026-07-30 | Path A: zero pipeline changes, the model within a Rust crate                                  |
+| Cross-package cycles    | Not handled for now                         | 2026-07-30 | No third-party ecosystem; report an error when encountered                                    |
+| Registry loading        | On demand (only reachable modules)          | 2026-07-30 | Not an optimization, but the definition                                                       |
+| Single file vs. project | Same mechanism                              | 2026-07-30 | Registry contents differ; lookup logic is the same                                            |
 
 ## References
 
 - [RFC-010: Unified Type Syntax](010-unified-type-syntax.md) — `name: type = value` model
-- [RFC-009: Ownership Model](009-ownership-model.md) — Import is compile-time name resolution
-- [RFC-011: Generic Type System](011-generic-type-system.md) — Structural types
-- [RFC-014: Package Management System Design](014-package-manager.md) — Package name, vendor
+- [RFC-009: Ownership Model](009-ownership-model.md) — Imports are compile-time name resolution
+- [RFC-011: Generic Type System](011-generic-type-system.md) — Structured types
+- [RFC-014: Package Management System Design](014-package-manager.md) — Package names and vendor
   directory
-- [RFC-026: FFI Core Mechanism](026-ffi-core-mechanism.md) — StdModule registration
-- [RFC-030: assert Mechanism](030-assert-mechanism.md) — StdModule unified registration precedent
+- [RFC-026: Core FFI Mechanism](026-ffi-core-mechanism.md) — StdModule registration
+- [RFC-030: assert Assertion Mechanism](030-assert-mechanism.md) — Precedent for unified StdModule
+  registration

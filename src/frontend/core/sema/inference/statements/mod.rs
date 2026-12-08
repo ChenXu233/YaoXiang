@@ -97,7 +97,7 @@ macro_rules! flow_back_expr_delegation {
         $self
             .match_scrutinee_types
             .extend($inferrer.match_scrutinee_types);
-        // 调用点结果类型表随委托回流（D20 同一身份键）
+        // 调用点结果类型表随委托回流（PlanId 键控同一身份键）
         $self.expr_result_types.extend($inferrer.expr_result_types);
     }};
 }
@@ -209,7 +209,7 @@ pub struct StatementChecker {
     type_identity_index: HashMap<Nominal, String>,
     /// 实例化请求（收集所有泛型函数实例化需求）
     pub instantiation_requests: Vec<InstantiationRequest>,
-    /// WBS 3.4.1：编译期不可求值的 const 泛型约束（span + 约束描述）——
+    /// 编译期不可求值的 const 泛型约束（span + 约束描述）——
     /// 回收 ExpressionInferrer 同名收集字段，checker 汇聚发射 W1063
     pub unevaluable_const_constraints: Vec<(crate::util::span::Span, String)>,
     /// #335 G3 类型信息流接口：调用点所有权解析表（按调用 span 键控）
@@ -226,7 +226,7 @@ pub struct StatementChecker {
         crate::frontend::core::types::identity::DefPath,
         crate::frontend::core::sema::environment::MethodOverloadCandidates,
     >,
-    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；RFC-039 D20）
+    /// RFC-011a §3：重载决议点（**调用点 PlanId** → 混编 IR 名；PlanId 键控）
     pub overload_resolutions: Vec<(
         crate::util::plan_id::PlanId,
         crate::frontend::core::sema::types::MethodResolution,
@@ -241,7 +241,7 @@ pub struct StatementChecker {
         Vec<crate::frontend::core::sema::operator_interfaces::OperatorDispatch>,
     /// #389：match scrutinee 推断类型（match 节点 span 键控，ir_gen 回查）
     pub match_scrutinee_types: HashMap<crate::util::span::Span, MonoType>,
-    /// 调用点结果类型（**调用点 `PlanId` 键控**，RFC-039 D20）：ExpressionInferrer
+    /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控）：ExpressionInferrer
     /// 在 `infer_call_expr` 返回处落表，随委托回流此处，由 checker 交给 IR 生成。
     pub expr_result_types: HashMap<crate::util::plan_id::PlanId, MonoType>,
     /// 流敏感假设集 Γ（可选 — None 在测试或未启用证明管道时使用）
@@ -271,6 +271,14 @@ pub struct StatementChecker {
     /// 见 `const_param::used_as_const_in_annotation` 的口径说明）。不含内置名 / 编译器
     /// 容器 / 接口名 / std 导出类型——那些属 `env.resolves_type_name` 的另一个问题。
     type_names: HashSet<String>,
+    /// 预定义**常量函数**表（`env.const_functions`）。
+    ///
+    /// 用途单点：类型位的常量函数应用在编译期求值（SPEC §7.1 规范示例
+    /// `Array(Int, factorial(5))` ⇒ 长度槽 120）。类型位的 `factorial(5)` 与
+    /// `Array(Int, N)` 是同一个 AST 形态（`Generic`），转换层只能靠这张表判断
+    /// 「这是常量函数应用，不是类型构造」；表由 `init_body_checker` 注入，
+    /// 与 `TypeChecker::mono_from_annotation` 走同一个 helper。
+    const_functions: HashMap<String, crate::frontend::core::types::eval::const_eval::ConstFunction>,
     /// 循环嵌套深度（#311）：语句级 for 由本 walker 递归走体，循环上下文在此追踪。
     /// 委托表达式检查给 ExpressionInferrer 时经 set_loop_depth 传入，保证
     /// E1102（break/continue 循环外）判定跨两个 walker 一致。
@@ -302,11 +310,11 @@ pub struct StatementChecker {
     /// （E5001）且缺的是依赖包时，help 追加「运行 `yaoxiang install`」。
     /// 由 orchestrator 注入（单文件模式为 None，不加提示）。
     vendor_root: Option<std::path::PathBuf>,
-    /// 语义导入事件（#433/D55）：process_use_stmt 登记的 use 语句，
+    /// 语义导入事件（#433/LSP 语义索引）：process_use_stmt 登记的 use 语句，
     /// 由 TypeChecker 排空进 SemanticDB 的 imports 表。
     /// 定义/引用事件走 ScopeManager 漏斗（scope.rs），不经此缓冲。
     semantic_imports: Vec<SemanticImportEvent>,
-    /// 跨文件导入项的真实定义位置（WBS 4.6.1）：use 行绑定名源 span →
+    /// 跨文件导入项的真实定义位置：use 行绑定名源 span →
     /// （定义文件， 定义名源 span）。import_binding 在导出携带
     /// `definition_span` 且模块携带 `definition_file` 时登记；std/native
     /// 导出不登记（回退现状：resolves_to 落 use 行）。TypeChecker 排空
@@ -338,7 +346,7 @@ pub(in crate::frontend::core::sema) fn use_item_locals(
         .collect()
 }
 
-/// 语义导入事件：一条 use 语句（#433/D55）。
+/// 语义导入事件：一条 use 语句（#433/LSP 语义索引）。
 #[derive(Debug, Clone)]
 pub struct SemanticImportEvent {
     /// 例如 `"std.io"`
@@ -408,6 +416,7 @@ impl StatementChecker {
             proof_fn_bases: HashMap::new(),
             predicate_names: HashSet::new(),
             type_names: HashSet::new(),
+            const_functions: HashMap::new(),
             loop_depth: 0,
             import_watch: HashMap::new(),
             imported_used: HashSet::new(),
@@ -431,7 +440,13 @@ impl StatementChecker {
         &self,
         ty: &crate::ast::Type,
     ) -> MonoType {
-        self.import_face.mono_from_annotation(ty)
+        let mono = self.import_face.mono_from_annotation(ty);
+        // SPEC type-system §7.1：类型位的常量函数应用在编译期求值（与 checker 侧
+        // `TypeChecker::mono_from_annotation` 同一 helper、同一张表）。
+        crate::frontend::core::types::eval::const_eval::evaluate_const_call_in_type_position(
+            &mono,
+            &self.const_functions,
+        )
     }
     /// #321 W1003：取走导入使用跟踪数据（函数体级导入记录 + 已使用名集合）
     pub fn drain_import_tracking(
@@ -588,6 +603,13 @@ impl StatementChecker {
     ) {
         self.type_names = names;
     }
+    /// 注入预定义常量函数表（类型位常量函数应用的求值判据，SPEC §7.1）。
+    pub fn set_const_functions(
+        &mut self,
+        functions: HashMap<String, crate::frontend::core::types::eval::const_eval::ConstFunction>,
+    ) {
+        self.const_functions = functions;
+    }
     /// 尝试实例化泛型类型
     ///
     /// 当 type_annotation 为 `List(Int)` 时，查找 `List` 的泛型模板，
@@ -740,12 +762,12 @@ impl StatementChecker {
     pub fn solver(&mut self) -> &mut TypeConstraintSolver {
         &mut self.solver
     }
-    /// 取走累积的语义导入事件（#433/D55）：check 收尾时由 TypeChecker 调用一次。
+    /// 取走累积的语义导入事件（#433/LSP 语义索引）：check 收尾时由 TypeChecker 调用一次。
     /// 定义/引用事件走 ScopeManager 漏斗（`take_binding_events`/`take_reference_events`）。
     pub fn take_import_events(&mut self) -> Vec<SemanticImportEvent> {
         std::mem::take(&mut self.semantic_imports)
     }
-    /// 取走跨文件导入项的真实定义位置表（WBS 4.6.1）：use 行绑定名源 span →
+    /// 取走跨文件导入项的真实定义位置表：use 行绑定名源 span →
     /// （定义文件， 定义名源 span）。TypeChecker 排空引用事件时查表重写
     /// `resolves_to` 的 DefId。
     pub fn take_import_def_locations(
@@ -753,11 +775,11 @@ impl StatementChecker {
     ) -> HashMap<crate::util::span::Span, (String, crate::util::span::Span)> {
         std::mem::take(&mut self.import_def_locations)
     }
-    /// 取走作用域累积的定义事件（#433/D55）：转发 ScopeManager 采集漏斗
+    /// 取走作用域累积的定义事件（#433/LSP 语义索引）：转发 ScopeManager 采集漏斗
     pub fn take_binding_events(&mut self) -> Vec<super::scope::BindingEvent> {
         self.scope.take_binding_events()
     }
-    /// 取走作用域累积的引用事件（#433/D55）：转发 ScopeManager 采集漏斗
+    /// 取走作用域累积的引用事件（#433/LSP 语义索引）：转发 ScopeManager 采集漏斗
     pub fn take_reference_events(&mut self) -> Vec<super::scope::SemanticRefEvent> {
         self.scope.take_reference_events()
     }
@@ -951,7 +973,7 @@ impl StatementChecker {
     }
 }
 
-/// 精化纯函数的对外面（WBS S13.3）：调用方沿用 `statements::X` 路径；
+/// 精化纯函数的对外面：调用方沿用 `statements::X` 路径；
 /// 实现已迁至 `refine.rs`，此处只重导出，不复制实现。
 pub(super) use refine::{
     ambiguous_std_export_diag, contains_unresolved_param, refine_binding_annotation,

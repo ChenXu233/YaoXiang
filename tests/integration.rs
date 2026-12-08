@@ -60,7 +60,7 @@ mod cli_e2e;
 #[path = "integration/lsp_analysis.rs"]
 mod lsp_analysis;
 
-/// #471（WBS 3.21.3）：yaoxiang.toml `[mono]` 节贯通到单态化深度闸（端到端）
+/// #471：yaoxiang.toml `[mono]` 节贯通到单态化深度闸（端到端）
 #[path = "integration/mono_config.rs"]
 mod mono_config;
 
@@ -68,11 +68,11 @@ mod mono_config;
 #[path = "integration/config_error.rs"]
 mod config_error;
 
-/// RFC-039 WBS 3.6.1：局部函数类型值按名调用走间接调用（先红后绿）
+/// RFC-039 局部函数类型值按名调用走间接调用（先红后绿）
 #[path = "integration/fn_value_call.rs"]
 mod fn_value_call;
 
-/// issue #509（WBS 3.21.5）：诊断文案与 locales 同源——E4018/E1002 迁移面的
+/// issue #509：诊断文案与 locales 同源——E4018/E1002 迁移面的
 /// 渲染级锚（CLI 子进程级，YAOXIANG_LANG 钉语言）
 #[path = "integration/diagnostic_i18n.rs"]
 mod diagnostic_i18n;

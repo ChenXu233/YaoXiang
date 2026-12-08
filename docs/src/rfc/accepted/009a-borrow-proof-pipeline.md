@@ -431,7 +431,7 @@ O(depth) 字符串前缀比较，深度 ≤ 3。常数级。
           result = smt_fallback(path_cond, loop_cond)   # ← 慢速通道
           if result == Proved:
             continue                    # 逻辑切断
-        # 无路径条件 或 SMT 证不出来 → 穿越回边
+        # 无路径条件或 SMT 证不出来 → 穿越回边
         # fall through
 
       if pred ∉ unsafe:

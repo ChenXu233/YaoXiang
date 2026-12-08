@@ -13,7 +13,7 @@ use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::types::identity::{DefKind, DefPath};
 use crate::frontend::core::types::mono::MonoType;
 
-/// 「限定名指向什么」的关注面——issue #494（WBS 3.6.6）三臂收敛后的查询参数。
+/// 「限定名指向什么」的关注面——issue #494三臂收敛后的查询参数。
 ///
 /// 收敛前「这个限定名指向什么」在三处各答一次：原生名判定（原
 /// `ModuleRegistry::is_native_name`）/ 命名空间臂（lower 侧
@@ -144,7 +144,7 @@ impl ModuleRegistry {
         }
         for method_key in module.method_bindings.keys() {
             // 键即方法路径：模块键 / 归属段 / 裸名三段在 typecheck 侧已经由
-            // `TypeEnvironment::resolve_method_key` 定死（WBS 4.9.10 D-1/D-2），
+            // `TypeEnvironment::resolve_method_key` 定死，
             // 这里只登记身份，不再拆字符串（拆名是反解，投影语法只归 `DefPath`）。
             self.symbols.borrow_mut().intern_method(method_key.clone());
         }
@@ -176,7 +176,7 @@ impl ModuleRegistry {
 
     /// 获取所有模块的方法绑定（RFC-029 跨文件方法调用）。
     ///
-    /// 键是方法身份 [`DefPath`]（WBS 4.9.10 D-1/D-2）：不同单元的同名类型各有
+    /// 键是方法身份 [`DefPath`]：不同单元的同名类型各有
     /// 一条路径，合并**不会互相覆盖**——确定性来自身份而不是装配顺序，故本表
     /// 没有排序依赖（旧实现按模块键升序 + 后者覆盖，是字符串键空间的补丁）。
     pub fn all_method_bindings(&self) -> HashMap<DefPath, MonoType> {
@@ -205,7 +205,7 @@ impl ModuleRegistry {
         slots
     }
 
-    /// 跨单元方法候选的**注入面**（WBS 4.9.10 D-1）：注册表全部模块**除本单元**。
+    /// 跨单元方法候选的**注入面**：注册表全部模块**除本单元**。
     ///
     /// 键是方法身份，同名类型分属两个单元也各有路径 ⇒ 不需要按名字裁剪作用域
     /// （旧的 `merge_method_overloads(scoped)` 是字符串键空间的补丁）。本单元
@@ -264,7 +264,7 @@ impl ModuleRegistry {
                 continue;
             }
             for (name, export) in &module.exports {
-                // D64「凡有模块且经 TypeDefinition 声明的类型一律携带模块」：
+                // 类型身份「凡有模块且经 TypeDefinition 声明的类型一律携带模块」：
                 // 判据是**有声明**（mono_type 来自 yx 声明），不是 kind==Type。
                 // 幻名与类型族导出（std 的 File / Error / IsTrue / Assert）同样是
                 // ExportKind::Type，但 mono_type=None——它们不构成类型身份，
@@ -365,7 +365,7 @@ impl ModuleRegistry {
             .collect()
     }
 
-    /// 限定名指向什么——registry 侧单一查询接口（issue #494 / WBS 3.6.6）。
+    /// 限定名指向什么——registry 侧单一查询接口（issue #494）。
     ///
     /// 收敛前三份判据（原生名 / lower 侧 `qualified_export_is_code`（#479/#493）/
     /// lower 侧命名空间臂 `symbols().def_by_projection + DefKind`）各答一次「这个限定名指向
@@ -678,7 +678,7 @@ mod tests {
         }
     }
 
-    /// WBS 4.9.10 D-1：**同名类型分属两个单元**时，候选按方法身份各归各家。
+    /// **同名类型分属两个单元**时，候选按方法身份各归各家。
     ///
     /// 判据（取代字符串键空间的 `merge_method_overloads(scoped)` 钉板）：
     /// ① 注入面 = 注册表全部模块**除本单元**——本单元自己的候选由本单元登记，
@@ -748,7 +748,7 @@ mod tests {
             "候选与形参名必须逐个对齐"
         );
     }
-    /// WBS 4.9.10 D-1：`all_method_bindings` 的**同名类型不互相覆盖**。
+    /// `all_method_bindings` 的**同名类型不互相覆盖**。
     ///
     /// 旧判据（病史门）钉的是字符串键空间里的覆盖顺序缺陷：两个模块定义同名
     /// `Temp.tag` 时按 HashMap 迭代序后者覆盖前者，同一输入跨进程给出不同单绑定。

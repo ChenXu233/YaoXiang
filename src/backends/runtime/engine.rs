@@ -18,7 +18,7 @@ use crate::backends::common::value::TaskId;
 /// Shared, thread-safe payload used by the runtime.
 pub type SyncValue = Arc<dyn Any + Send + Sync>;
 
-/// 任务失败载荷——**结构化错误**，单通道（WBS 3.11.1 / issue #448）。
+/// 任务失败载荷——**结构化错误**，单通道（issue #448）。
 ///
 /// 背景：此前 `TaskResult` 的错误侧与本类型同形（都是 `SyncValue`），解释器先把
 /// `ExecutorError` `format!("{e}")` 成字符串再塞进来——错误码身份

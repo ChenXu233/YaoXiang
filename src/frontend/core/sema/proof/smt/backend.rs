@@ -19,26 +19,26 @@
 //! 声称 `Sync` 会让 `&Z3Backend` 被多线程并发调用 `solve`，造成 Z3 context
 //! 与 `RefCell` 的数据竞争。并发访问必须经 `Mutex` 串行化。
 //!
-//! # 获取面：进程级共享单例（RFC-039 D58）
+//! # 获取面：进程级共享单例（求解器单例）
 //!
 //! 生产路径**唯一**的获取口是 [`with_shared_solver`]：`LazyLock<Mutex<Option<Box<dyn Solver>>>>`
 //! 持进程级单例，闭包内借用求解器。三个消费点——精化谓词（`layers/predicate.rs`）、
-//! 终止判定（`layers/termination.rs`，由 `checker.rs` 在共享口内注入）、
+//! 终止判定（`layers/termination.rs`，由 `checker/orchestration.rs` 在共享口内注入）、
 //! 所有权回边切断（`layers/ownership.rs`）——全部走这一口。
 //!
 //! 单例化的意义在**缓存可观测**：缓存是实例内的（`z3_backend.rs`），每消费点
-//! 新建实例会让命中率计数与 `CACHE_CAP` 空转（WBS 4.4.2）。共享实例下
+//! 新建实例会让命中率计数与 `CACHE_CAP` 空转。共享实例下
 //! [`shared_solver_cache_stats`] 给出实例累计的命中/未命中数字，
 //! [`shared_solver_consumer_stats`] / [`shared_solver_thread_consumer_stats`]
 //! 给出按消费点切片的观测账（进程累计 / 当前线程两个口径）。
 //!
 //! [`default_solver`]（新建实例）只保留给测试与独立场景。
 //!
-//! **D58 禁令**：闭包内禁止再次获取共享求解器——`Mutex` 不可重入，嵌套即死锁；
+//! **求解器单例禁令**：闭包内禁止再次获取共享求解器——`Mutex` 不可重入，嵌套即死锁；
 //! 调用链 termination / ownership / predicate 串行不嵌套。禁令由
 //! [`with_shared_solver`] 的同线程重入检测机制化：违反时 panic 而非挂死。
 //!
-//! # 观测账的读写面契约（WBS 4.4.4；2026-10-24 用户裁决 ① 保留）
+//! # 观测账的读写面契约（2026-10-24 用户裁决 ① 保留）
 //!
 //! [`ConsumerStats`] / `CONSUMER_STATS` 是**可观测判据的载体**，不是业务状态。
 //! 三条契约：
@@ -52,7 +52,7 @@
 //!    自 #514 起判据读数走镜像口，进程累计口保留为该口径的读取口）。
 //! 3. [`SolverConsumer::ALL`] 是**测试专用常量**，生产代码不得依赖。
 //!
-//! 为什么保留：4.4.2（D58 共享单例）的验收判据以这份读数为载体——「三点共享
+//! 为什么保留：4.4.2（求解器单例共享单例）的验收判据以这份读数为载体——「三点共享
 //! 同一实例、命中率按消费点可观测」只能靠它证明；删掉它就得同时改写 4.4.2 的
 //! 验收判据，故用户 2026-10-24 裁决 ① 保留，并把上面三条固化为契约
 //! （issue [#475](https://github.com/ChenXu233/YaoXiang/issues/475)）。
@@ -94,7 +94,7 @@ pub trait Solver: Send + std::fmt::Debug {
     ///
     /// 观测面而非求解面：默认实现返回 `None`，因此「有缓存」不是后端必须
     /// 履行的职责（RFC-027 §8 的抽象面仍只保证 `solve`）。Z3 后端给出进程
-    /// 累计值（见 `z3_backend.rs` 的缓存契约），WBS 4.4.2 的
+    /// 累计值（见 `z3_backend.rs` 的缓存契约）， 的
     /// 「缓存命中率可观测」经共享口的读取口 [`shared_solver_cache_stats`] 落地。
     fn cache_stats(&self) -> Option<(u64, u64)> {
         None
@@ -126,7 +126,7 @@ fn new_backend() -> Option<Box<dyn Solver>> {
     }
 }
 
-/// 新建一个**独立**的求解器后端实例（测试与独立场景专用，RFC-039 D58）。
+/// 新建一个**独立**的求解器后端实例（测试与独立场景专用，求解器单例）。
 ///
 /// 生产路径**不得**调用本函数：每次调用新建实例，缓存计数与 `CACHE_CAP`
 /// 随实例空转（缓存是实例内的，见 `z3_backend.rs`），且多实例并存不符合
@@ -138,9 +138,9 @@ fn new_backend() -> Option<Box<dyn Solver>> {
 pub fn default_solver() -> Option<Box<dyn Solver>> {
     new_backend()
 }
-// ==================== 进程级共享单例（RFC-039 D58） ====================
+// ==================== 进程级共享单例（求解器单例） ====================
 
-/// SMT 消费点标签（WBS 4.4.2：命中率**按消费点**可观测）。
+/// SMT 消费点标签（命中率**按消费点**可观测）。
 ///
 /// 标签只参与观测——不改变获取语义（仍是单口、单实例、`Mutex` 串行）。
 /// 命中率按消费点分开统计，是为了让「三点共享同一实例」这件事可读：
@@ -149,7 +149,7 @@ pub fn default_solver() -> Option<Box<dyn Solver>> {
 pub enum SolverConsumer {
     /// 精化谓词证明（`layers/predicate.rs`）
     Predicate,
-    /// 终止性判定（`layers/termination.rs`，经 `checker.rs` 注入）
+    /// 终止性判定（`layers/termination.rs`，经 `checker/orchestration.rs` 注入）
     Termination,
     /// 所有权回边切断判定（`layers/ownership.rs`）
     Ownership,
@@ -206,7 +206,7 @@ pub struct ConsumerStats {
     /// 这些获取期间后端缓存未命中（真求解）的次数
     pub misses: u64,
 }
-/// 进程级共享求解器实例（D58 唯一实例）。
+/// 进程级共享求解器实例（求解器单例唯一实例）。
 ///
 /// `Mutex` 是必须的而非可选的：`Solver` 只 `Send` 不 `Sync`（见模块顶部
 /// 线程约束），并发访问必须串行化。首次使用时惰性初始化——`default_solver`
@@ -234,7 +234,7 @@ static CONSUMER_STATS: Mutex<[ConsumerStats; 3]> = Mutex::new(
 thread_local! {
     /// 本线程是否正处在 [`with_shared_solver`] 的闭包内。
     ///
-    /// D58 禁令的执行机制：`Mutex` 不可重入，闭包内再次获取即死锁——
+    /// 求解器单例禁令的执行机制：`Mutex` 不可重入，闭包内再次获取即死锁——
     /// 死锁没有诊断信息且挂死整个编译/测试进程；本标志把违反变成显式 panic。
     static IN_SHARED_SOLVER: Cell<bool> = const { Cell::new(false) };
 
@@ -263,24 +263,24 @@ thread_local! {
         }; 3])
     };
 }
-/// 在**进程级共享求解器**上执行 `f`——生产路径唯一的求解器获取口（D58）。
+/// 在**进程级共享求解器**上执行 `f`——生产路径唯一的求解器获取口。
 ///
 /// `f` 收到 `None` 表示后端不可用（Z3 缺失/初始化失败），调用方按各自的
 /// 保守方向降级（谓词与终止判定 → 未知/未判定；所有权 → 回边穿越）。
 ///
-/// # D58 禁令（闭包内禁止再次获取）
+/// # 求解器单例禁令（闭包内禁止再次获取）
 ///
 /// `Mutex` 不可重入：闭包内再次调用本函数（直接或经另一个消费点间接）
 /// 会自锁死。调用链 termination / ownership / predicate 在共享口上
 /// **串行不嵌套**——三点由 `TypeChecker::check_module` 顺序调用，彼此无调用关系。
 ///
-/// 禁令不是只写在注释里：本函数检测同线程重入并 panic（消息含 `D58`），
+/// 禁令不是只写在注释里：本函数检测同线程重入并 panic（消息含 `求解器单例`），
 /// 使违反变成可诊断的失败而不是无信息的挂死。跨线程并发不受影响——
 /// 不同线程各自进入，由 `Mutex` 串行化等待。
 ///
 /// # 消费点标签
 ///
-/// `consumer` 只用于观测（WBS 4.4.2：命中率按消费点可观测），不改变获取
+/// `consumer` 只用于观测（命中率按消费点可观测），不改变获取
 /// 语义——单一实例、唯一获取口、`Mutex` 串行的语义与标签无关。
 pub fn with_shared_solver<R>(
     consumer: SolverConsumer,
@@ -298,7 +298,7 @@ pub fn with_shared_solver<R>(
     IN_SHARED_SOLVER.with(|flag| {
         assert!(
             !flag.get(),
-            "D58 禁令违反：with_shared_solver 闭包内不得再次获取共享求解器（Mutex 不可重入，嵌套即死锁；调用链 termination/ownership/predicate 必须串行不嵌套）"
+            "求解器单例禁令违反：with_shared_solver 闭包内不得再次获取共享求解器（Mutex 不可重入，嵌套即死锁；调用链 termination/ownership/predicate 必须串行不嵌套）"
         );
         flag.set(true);
     });
@@ -353,11 +353,11 @@ fn record_consumer_use(
 
 /// 共享实例自身的进程累计缓存计数（命中, 未命中）。
 ///
-/// 读取口（WBS 4.4.2）。返回 `None` 有两种情形：共享实例不可用（Z3 缺失），
+/// 读取口。返回 `None` 有两种情形：共享实例不可用（Z3 缺失），
 /// 或后端未实现缓存统计（[`Solver::cache_stats`] 默认实现）。
 ///
 /// **不得在 [`with_shared_solver`] 闭包内调用**：读取口与获取口共用同一把锁，
-/// 闭包内调用即自锁（与 D58 禁令同源，重入检测只覆盖获取口）。
+/// 闭包内调用即自锁（与求解器单例禁令同源，重入检测只覆盖获取口）。
 pub fn shared_solver_cache_stats() -> Option<(u64, u64)> {
     let guard = SHARED_SOLVER
         .lock()
@@ -365,7 +365,7 @@ pub fn shared_solver_cache_stats() -> Option<(u64, u64)> {
     guard.as_deref().and_then(Solver::cache_stats)
 }
 
-/// 单个消费点的**进程累计**观测值（WBS 4.4.2：命中率按消费点可观测）。
+/// 单个消费点的**进程累计**观测值（命中率按消费点可观测）。
 ///
 /// 与 [`shared_solver_cache_stats`] 的差别：这里只统计**经共享口**发生的
 /// 求解，且按消费点分开；与共享实例计数共同构成「三点共享同一实例」的
@@ -387,7 +387,7 @@ pub fn shared_solver_consumer_stats(consumer: SolverConsumer) -> ConsumerStats {
     stats[consumer.index()]
 }
 
-/// 当前线程的观测镜像累计值（WBS 4.4.2；issue #514 的并发安全读数通道）。
+/// 当前线程的观测镜像累计值（issue #514 的并发安全读数通道）。
 ///
 /// 与 [`shared_solver_consumer_stats`] 的差别：这里只累计**当前线程**经
 /// 共享口发生的获取（镜像见 `THREAD_CONSUMER_STATS`）。在执行编译的

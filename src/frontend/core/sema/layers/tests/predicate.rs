@@ -101,9 +101,9 @@ fn test_implication_unrelated_assumption_falls_through_to_level3() {
     );
 }
 
-// WBS 3.3.1 / 02-stage-contract §改动清单：`.expect()` → SMTResult::Unknown + 诊断
+// `.expect` → SMTResult::Unknown + 诊断
 
-/// WBS 3.3.1：求解器不可用的降级结果是 SMTResult::Unknown（保守方向）且原因
+/// 求解器不可用的降级结果是 SMTResult::Unknown（保守方向）且原因
 /// 文本指明 Z3——不再以 expect 崩溃进程。端到端（Z3 真实缺失下 check_predicate
 /// 返回 Unproven）受进程级单例限制无法在本进程模拟，结构性证据见提交信息。
 #[cfg(not(target_arch = "wasm32"))]
@@ -288,16 +288,16 @@ fn test_check_predicate_neg_overflow_constraint_proved_after_smt_literal_faithfu
     );
 }
 
-// ============ WBS 3.19：Bool 守卫与 Bool 等式不得让 Z3 杀死进程 ============
+// ============ Bool 守卫与 Bool 等式不得让 Z3 杀死进程 ============
 //
-// 病史门（WBS 3.19，来源 = 4.4.2 施工期探针 + 独立复现）：精化谓词的 SMT 翻译把
+// 病史门（来源 = 4.4.2 施工期探针 + 独立复现）：精化谓词的 SMT 翻译把
 // Bool 变量建成 Int 常量（`expr_to_z3` 的 Atom 分支 + `infer_var_sorts` 的
 // NamedVar 默认 Int），Bool 字面量却建成 true/false；一旦该变量进入 `not(...)`
 // 或作为断言，Z3 的默认错误处理器打印 `Error: Sort mismatch ...` /
 // `Error: invalid argument` 后 **exit(1)**——整台编译器无诊断终止。
 // 三条判据分别钉：否定守卫、裸守卫、Bool 等式反例模型。
 
-/// WBS 3.19 判据①（`if !b` 守卫形态）：Bool 变量经 `!b` 注入假设栈后，
+///  判据①（`if !b` 守卫形态）：Bool 变量经 `!b` 注入假设栈后，
 /// 与 Int 约束同场判定不得终止进程。
 ///
 /// 修前：b 被记成 Int、`not(b)` 触发 Z3 `Sort mismatch` → 进程 exit(1)，
@@ -325,7 +325,7 @@ fn test_bool_guard_negated_variable_judged_without_process_abort() {
     );
 }
 
-/// WBS 3.19 判据②（裸 `if b` 守卫形态）：Bool 变量作为**整条假设**时同理。
+///  判据②（裸 `if b` 守卫形态）：Bool 变量作为**整条假设**时同理。
 ///
 /// 修前：`assert(b)` 收到 Int 常量 → Z3 `Error: invalid argument` → 进程 exit(1)；
 /// 修后：b 是 Bool 常量，断言良构 → 目标未被蕴含 → Disproved。
@@ -347,7 +347,7 @@ fn test_bool_guard_bare_variable_judged_without_process_abort() {
     );
 }
 
-/// WBS 3.19 判据③（Bool 等式形态）：`b: Bool` 与 Bool 字面量的等式必须按 Bool
+///  判据③（Bool 等式形态）：`b: Bool` 与 Bool 字面量的等式必须按 Bool
 /// 判定，反例模型也是 Bool 值。
 ///
 /// 修前：b 建成 Int，`(= b true)` 是混合排序等式——Z3 4.16 容忍并给出整数模型

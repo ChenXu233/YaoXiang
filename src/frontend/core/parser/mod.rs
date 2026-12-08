@@ -11,7 +11,7 @@ pub mod tests;
 pub use parser_state::{parse_msg, ParserState};
 pub use pratt::*;
 pub use probe::{NameKind, NullProbe, TypeEnvProbe};
-// D1（6.7.1a）：AST 顶层化后 parser 不再拥有 ast 子模块，只把顶层 `crate::ast` 的项
+// 目录分层（6.7.1a）：AST 顶层化后 parser 不再拥有 ast 子模块，只把顶层 `crate::ast` 的项
 // 再导出，使 `parser::Stmt` / `parser::Module` 这类既有路径继续成立。
 pub use crate::ast::*;
 pub use crate::frontend::core::lexer::tokens::*;
@@ -32,7 +32,7 @@ fn find_first(state: &ParserState<'_>) -> Option<Diagnostic> {
 /// 解析一个编译单元（**无类型环境**的语法入口）。
 ///
 /// 只做语法：[`NullProbe`] 对一切「这个名字是什么」回答「不知道」，故 parser 不
-/// 产出任何类型名 / 谓词名 / 约束名知识（WBS 6.6.9：L2 不再持有名字表）。
+/// 产出任何类型名 / 谓词名 / 约束名知识（L2 不再持有名字表）。
 ///
 /// **生产入口必须用 [`parse_with_probe`] 注入 L3 的语义探针**（`SemanticProbe`）：
 /// 否则 `(N: Int)` 这类 const 参数、`Add` 这类约束名的定种全部落空——而失败形态是

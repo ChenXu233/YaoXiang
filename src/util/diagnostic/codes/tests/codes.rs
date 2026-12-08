@@ -4,7 +4,7 @@
 //! §4.6: error! 宏简化
 //! RFC-013 §错误码注册表：`DiagnosticBuilder::with_help` 的按站点 help 覆盖
 //! （同码在不同位置需不同出路提示时的机制）
-//! issue #469/#509（WBS 3.21.2/3.21.5）：per-site 平键机制——诊断 message/help
+//! issue #469/#509：per-site 平键机制——诊断 message/help
 //! 文案在 locales、随 error_lang 渲染，发射点不硬编成品串；判据门 = 病史
 //! （#469 六处硬编 help 迁移、#509 五项残留：E8001 降级文案 / E4018 constraint
 //! 参数位 / render_key 护栏 / 四语言占位）。
@@ -118,7 +118,7 @@ fn test_with_help_overrides_code_default_help() {
     );
 }
 
-// ============ issue #509 残留锚（WBS 3.21.5）============
+// ============ issue #509 残留锚============
 
 /// 判据（issue #509 残留①）：E8001 span-violation 降级诊断的 message 文案
 /// 在 locales（E8001.span_missing.message），随 error_lang 渲染；zh 形态必须

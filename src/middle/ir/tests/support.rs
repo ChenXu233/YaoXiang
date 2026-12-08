@@ -53,7 +53,7 @@ pub(crate) fn compile_ir(source: &str) -> ModuleIR {
 /// 「前缀阶段失败」（读不到 / 词法或语法错误 / 语义诊断 / IR 生成失败）折成
 /// `None`——`skip:` 与 `expect: compile-error` 的语料本就不到达 IR 生成。
 ///
-/// 返回 `TypeCheckResult` 的理由：D20/D41 判据要在生成**之后**读它自己的
+/// 返回 `TypeCheckResult` 的理由：PlanId 键控/消费判据要在生成**之后**读它自己的
 /// 消费台账（`ReleasePlan::unconsumed`）——台账与产出表 `Arc` 同体，克隆共享。
 pub(crate) fn compile_corpus(path: &Path) -> Option<(TypeCheckResult, ModuleIR)> {
     let source = std::fs::read_to_string(path).ok()?;

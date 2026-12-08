@@ -21,7 +21,7 @@
 
 use std.assert
 
-// RFC-027 §示例 的循环形态（体尾显式写出 `i`）
+// RFC-027 §示例的循环形态（体尾显式写出 `i`）
 loop: (n: Int) -> Int = {
     mut i = 0
     acc: Terminates(n - i) = while i < n {

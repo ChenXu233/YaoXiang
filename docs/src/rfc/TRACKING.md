@@ -22,6 +22,7 @@
 | 014c-workspace.md | RFC-014c: 工作空间支持 | 已接受 | -- | accepted\014c-workspace.md | #113 | -- | -- | -- |
 | 015-configuration-system.md | RFC-015: YaoXiang 配置系统设计 | 已接受 | -- | accepted\015-configuration-system.md | #133 | -- | -- | -- |
 | 017-lsp-support.md | RFC-017: 语言服务器协议（LSP）支持设计 | 已接受 | 已完成 | accepted\017-lsp-support.md | #11 | -- | -- | -- |
+| 018-llvm-aot-compiler.md | RFC-018：LLVM AOT 编译器设计 | 已接受 | -- | accepted\018-llvm-aot-compiler.md | #14 | -- | -- | -- |
 | 024-concurrency-model.md | RFC-024：基于 spawn 的并发运行时语义 | 已接受 | -- | accepted\024-concurrency-model.md | #89 | -- | -- | -- |
 | 026-ffi-core-mechanism.md | RFC-026：FFI 核心机制 | 已接受 | -- | accepted\026-ffi-core-mechanism.md | #93 | -- | -- | -- |
 | 027-compile-time-evaluation-types.md | RFC-027：编译期谓词与统一静态验证 | 已接受 | 进行中 | accepted\027-compile-time-evaluation-types.md | #90 | -- | -- | -- |
@@ -33,7 +34,7 @@
 | 036-test-framework.md | RFC-036: std.test 测试框架与 yaoxiang test 命令 | 已接受 | -- | accepted\036-test-framework.md | #94, #95, #221, #319 | -- | -- | -- |
 | 037-industrial-packaging.md | RFC-037: 工业化分发方案 — 基于 cargo-dist 的编译器/工具链打包 | 已接受 | -- | accepted\037-industrial-packaging.md | #230 | -- | -- | -- |
 | 038-statement-termination.md | RFC-038: 语句终止与换行规则（Statement Termination & Newline Rules） | 已接受 | -- | accepted\038-statement-termination.md | #258 | #258 | -- | -- |
-| 039-compiler-architecture.md | RFC-039: 编译器架构重构（总纲） | 已接受 | -- | accepted\039-compiler-architecture.md | #430 | -- | -- | -- |
+| 039-compiler-architecture.md | RFC-039: 编译器架构 | 已接受 | -- | accepted\039-compiler-architecture.md | #430 | -- | -- | -- |
 | 001-concurrent-model-error-handling.md | RFC-001：并作模型与错误处理系统 | 已废弃 | -- | deprecated\001-concurrent-model-error-handling.md | -- | -- | -- | -- |
 | 019-typed-homoiconicity.md | RFC-019: 类型级同像性 (Typed Homoiconicity) - 语法即类型 | 已废弃 | -- | deprecated\019-typed-homoiconicity.md | -- | -- | -- | -- |
 | 020-dynamic-modules-ffi.md | RFC-020：动态模块与 FFI 集成 | 已废弃 | -- | deprecated\020-dynamic-modules-ffi.md | -- | -- | -- | -- |
@@ -41,8 +42,8 @@
 | 022-hoare-logic-static-verification.md | RFC 022: 霍尔逻辑静态验证支持（规约注释与规约类型） | 已废弃 | -- | deprecated\022-hoare-logic-static-verification.md | -- | -- | -- | -- |
 | 023-closure-capture-model.md | RFC-023: 闭包捕获模型 | 已废弃 | -- | deprecated\023-closure-capture-model.md | -- | -- | -- | -- |
 | 002-cross-platform-io-libuv.md | RFC-002：基于 libuv 的资源类型 IO 实现层 | 草案 | -- | draft\002-cross-platform-io-libuv.md | #102 | -- | -- | -- |
-| 018-llvm-aot-compiler.md | RFC-018：LLVM AOT 编译器设计 | 草案 | -- | draft\018-llvm-aot-compiler.md | #14 | -- | -- | -- |
 | 026b-yx-bindgen.md | RFC-026b: yx-bindgen 工具链 | 草案 | -- | draft\026b-yx-bindgen.md | -- | -- | -- | -- |
+| 027b-certificate-exchange-kernel-check.md | RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面 | 草案 | 未开始 | draft\027b-certificate-exchange-kernel-check.md | #15 | -- | -- | -- |
 | 028-jit-compiler.md | RFC-028：JIT 编译器 — VM 内多级执行引擎 | 草案 | 未开始 | draft\028-jit-compiler.md | #101 | -- | -- | -- |
 | 029a-module-cache-incremental.md | RFC-029a: 模块缓存与增量重编译 | 草案 | -- | draft\029a-module-cache-incremental.md | #293 | -- | -- | -- |
 | 031-optimization-levels.md | RFC-031：优化级别与 Pass 管理器 | 草案 | -- | draft\031-optimization-levels.md | -- | -- | -- | -- |

@@ -1,4 +1,4 @@
-//! 编译期常量数据测试 — 基于 RFC-011 §4
+//! 编译期常量数据测试 — 基于 RFC-011 §4；编译期 FFI 描述值（kind() 返回 None）基于 RFC-026 §1.1/1.2
 
 use crate::frontend::core::types::{BinOp, ConstKind, ConstValue, ConstVarDef, UnOp};
 
@@ -6,7 +6,7 @@ use crate::frontend::core::types::{BinOp, ConstKind, ConstValue, ConstVarDef, Un
 fn test_const_value_int_creation() {
     let v = ConstValue::Int(42);
     assert!(v.is_numeric());
-    assert_eq!(v.kind(), ConstKind::Int(None));
+    assert_eq!(v.kind(), Some(ConstKind::Int(None)));
     assert_eq!(format!("{}", v), "42");
 }
 
@@ -122,5 +122,35 @@ fn test_const_expr_neg_int_literal_displays_by_value() {
     assert_eq!(
         rendered, "-5",
         "UnOp::Neg 应用于 Int 字面量必须按值打印（issue #469 处 2b 判据：-3 > 0 形态）"
+    );
+}
+
+/// 编译期 FFI 描述值（LibraryRef / ExternRef，RFC-026 §1.1/1.2）不是 Const
+/// 泛型值、没有值类型——kind() 返回 None，不是 panic。
+///
+/// 病史门：此函数曾对这两个变体 `todo!()`。
+#[test]
+fn test_kind_compile_time_ffi_variants_return_none() {
+    // Arrange
+    let library_ref = ConstValue::LibraryRef {
+        mechanism: "Native".to_string(),
+        lib: "sqlite3".to_string(),
+    };
+    let extern_ref = ConstValue::ExternRef {
+        mechanism: "Native".to_string(),
+        lib: "sqlite3".to_string(),
+        symbol: "sqlite3_open".to_string(),
+    };
+
+    // Act & Assert
+    assert_eq!(
+        library_ref.kind(),
+        None,
+        "LibraryRef 是编译期描述值，必须没有值类型（None）"
+    );
+    assert_eq!(
+        extern_ref.kind(),
+        None,
+        "ExternRef 是编译期描述值，必须没有值类型（None）"
     );
 }

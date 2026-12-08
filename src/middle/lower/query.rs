@@ -1,7 +1,7 @@
 //! 纯查询族（`AstToIrGenerator` 的只读判定与提取）
 //!
 //! 共同形态：`&self` 或关联函数，只读生成器状态 / AST / `MonoType`，不写槽位、
-//! 不发 IR。方法体逐字搬自原 `middle/ir/ir_gen.rs`（WBS 7.0.1），语义未改。
+//! 不发 IR。方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use super::AstToIrGenerator;
 use crate::ast::{self, Expr};
@@ -141,13 +141,13 @@ impl AstToIrGenerator {
     ///    这层同源是 t14 的要点：ir_gen 曾硬编全必需位 ⇒ 合法省略可选位的命名调用
     ///    被共享判据误报 E1010（实测 `assert.assert(cond = 1 == 1)`）。
     ///
-    /// **方法面的名字不从这里取**（WBS 4.9.10 D-3）：方法是类型成员、不占模块
+    /// **方法面的名字不从这里取**：方法是类型成员、不占模块
     /// 导出位，名字随重载决议载荷（`MethodResolution::param_names`）直达 IR 生成。
     /// 旧「来源 2」（`method_param_info`：按 IR 调用名反查投影索引再回候选组）
     /// 已随之删除——名字只有一条通路，不再有第二份来源。
     ///
     /// `full_path` 是解析后的限定名（如 `std.list.push`；跨单元方法形如
-    /// `lib.Point.scale_by`，由 typecheck 的方法身份直出，见 WBS 4.9.10 D-8）；
+    /// `lib.Point.scale_by`，由 typecheck 的方法身份直出，见）；
     /// `leaf` 是短名。
     pub(in crate::middle) fn lookup_param_info(
         &self,
@@ -196,7 +196,7 @@ impl AstToIrGenerator {
     /// 声明**返回位**若是完整 Fn（括号返回 / 闭包包装形态），取该内层 Fn 的
     /// 运行期形参（名字, 类型）；否则空表。
     ///
-    /// 用途：闭包 IR 的形参定型。parser 不再往实现头填声明类型（D54 修复轮 F1），
+    /// 用途：闭包 IR 的形参定型。parser 不再往实现头填声明类型（声明驱动对照修复轮 F1），
     /// 闭包自己拿不到外层声明，只能由正在生成的函数把「返回位声明的形参」递下来。
     /// 编译期槽的剔除口径与别处同源（`extract_generic_param_names`）。
     /// **探针注入**：谓词问答取本单元声明面（`self.type_level`），不取静态
@@ -237,13 +237,13 @@ impl AstToIrGenerator {
     ///
     /// 与 typecheck 的绑定位对齐**同一条规则**（值级签名前 N 位），切法单点在
     /// `ast::Type::runtime_value_params`（沿柯里链走到最内层值组、再剔除编译期位）。
-    /// IR 只**渲染**声明写下的类型与名字，不参与判定（WBS 6.8.2 / D54 修复轮 F1）。
+    /// IR 只**渲染**声明写下的类型与名字，不参与判定（修复轮 F1）。
     ///
     /// 一切「实现头第 i 位的声明信息」都从这里取：形参**类型**（`impl_param_types`）与
     /// **调用侧可用名**（`self.fn_param_names` 的登记）——同一 helper、同一顺序，
     /// 不得各自再切一次。
     ///
-    /// （形参「写出类型名」那条链已随 WBS 4.9.10 F1 退役：方法身份改由 typecheck 的
+    /// （形参「写出类型名」那条链已随退役：方法身份改由 typecheck 的
     /// `ImportFace`（D-5/D-6）判定，IR 生成侧不再留任何「写出的类型名」存储。）
     /// SPEC §7.1 分类器的**真注入**：候选类型取 L3 权威表；类型命名空间与谓词集
     /// 由 `generate_module_ir` 入口从 AST 扫出，不使用保守假值。
@@ -276,7 +276,7 @@ impl AstToIrGenerator {
         if bindable.len() == call_seq.len() {
             return (0..bindable.len()).collect();
         }
-        // 按名对位必须**带游标**：未命名形参（D53 的裸类型项）名字槽是空串，
+        // 按名对位必须**带游标**：未命名形参（裸类型项的裸类型项）名字槽是空串，
         // 多个空串用 `position` 会全落到第一个空名下标上（同签名里两个
         // `Array(Int, N)` 位会得到同一个槽）。游标让同名/同空名的多个位按
         // 声明序一位一位往后对。（未命名位不可能是编译期值参数——const 候选
@@ -340,7 +340,7 @@ impl AstToIrGenerator {
     }
 
     /// 实现头形参的 IR 类型表：作者标注优先，缺标注按声明同类位渲染，都没有时
-    /// 按 WBS 2.1.2 的惯例填 `Int(64)` 占位（`filter_map` 丢弃会让 params 长度与
+    /// 按惯例填 `Int(64)` 占位（`filter_map` 丢弃会让 params 长度与
     /// 帧布局错位——verify 实测）。
     pub(in crate::middle) fn impl_param_types(
         &self,
@@ -356,7 +356,7 @@ impl AstToIrGenerator {
     /// 实现头形参的**声明类型**（逐位）：作者标注 → 声明同类位 → `None`。
     ///
     /// `None` 是「声明没给类型」，与 `Int(64)` 占位是两件事：占位只为帧布局与
-    /// 形参个数服务（WBS 2.1.2），不得当作类型事实写进值表或绑定（#609）。
+    /// 形参个数服务，不得当作类型事实写进值表或绑定（#609）。
     /// 本函数是 [`Self::impl_param_types`] 的唯一来源，也是形参绑定声明类型的来源。
     pub(in crate::middle) fn impl_param_declared_types(
         &self,
@@ -581,7 +581,7 @@ impl AstToIrGenerator {
                 .cloned(),
             ast::Expr::Call { func, plan_id, .. } => {
                 // 调用点结果类型：sema 在 `infer_call_expr` 返回处落的表（同一节点的
-                // 同一 `PlanId`，RFC-039 D20）。限定名 / native / 方法 / 泛型调用的
+                // 同一 `PlanId`，PlanId 键控）。限定名 / native / 方法 / 泛型调用的
                 // **最终**类型只有它有——按被调名反查原生签名取不到（#593）。
                 if let Some(ty) = self
                     .type_result
@@ -880,7 +880,7 @@ impl AstToIrGenerator {
 
     /// 类型声明在**字节码类型表**里的项。
     ///
-    /// 等价于原 `codegen::type_from_ast`（WBS 6.6.12 前移）：载体只带 `MonoType`，
+    /// 等价于原 `codegen::type_from_ast`（前移）：载体只带 `MonoType`，
     /// codegen 不再接触 AST。逐臂与原实现一致——`Name`→`TypeRef`、`Tuple`→`make_tuple`、
     /// `Fn`→`Fn`（丢无名形参，与原实现相同）、`Generic`→`TypeRef("Name(arg, …)")`，
     /// 其余（含 `Struct`/`NamedStruct`/`MetaType` 等）→ `Void`。
@@ -1030,10 +1030,10 @@ impl AstToIrGenerator {
         if let Expr::Var(name, _) = func {
             // 用户**本模块**定义的类型/结构体优先于 `use` 导入的 std 名字。
             // 否则 `use std.math` 后用户写 `PI: Type = { .. }; PI(7)` 会被解析成
-            // `std.math.PI`（圆周率常量）——调用常量得到 void，静默错值（D10）。
+            // `std.math.PI`（圆周率常量）——调用常量得到 void，静默错值。
             // 要访问被遮蔽的 std 名，写限定名 `math.PI` 即可。
             //
-            // 同理（issue #477 / WBS 3.8.1，用户裁决乙案），用户**本模块**定义的
+            // 同理（issue #477，用户裁决乙案），用户**本模块**定义的
             // **函数**也优先于 std native 短名：check 面（sema）按作用域解析到
             // 用户函数、按用户签名检查通过；lower 若把同名裸名改写成 std native
             // 限定名，同一调用点 check 绿、run 派发 native——修前实测两形态：
@@ -1216,7 +1216,7 @@ impl AstToIrGenerator {
     /// 槽位 → `use` 引入的跨文件值 → …）：命中就是**变量**，调用必须走 `CallDyn`
     /// （间接调用，机制已在：闭包表达式路径即此）；全未命中才是函数表条目，按名 `Call`。
     ///
-    /// 两条臂都是「值被当成函数名」的实证缺陷（WBS 3.6.1 / 3.6.2）：
+    /// 两条臂都是「值被当成函数名」的实证缺陷：
     /// - 顶层值绑定（`f = double`，查 [`Self::lookup_global`]）：它不是局部变量、
     ///   却在 typecheck 的 bindings 里（类型是 `Fn`），于是被当成函数名。而函数表
     ///   里没有叫 `f` 的代码——`f = double` 不进函数表，只占一个全局槽位（由
@@ -1548,7 +1548,7 @@ impl AstToIrGenerator {
     /// 内置容器的类型构造器名：`Vec(Int)(...)` 的内层 `Vec`。
     ///
     /// 只认 RFC-011 明确规格化的 `Vec(T)` / `Array(T, N)`。用户自有同名类型
-    /// 优先（D10 同款纪律）。
+    /// 优先（类型解析不兜底的同款纪律）。
     pub(in crate::middle) fn builtin_container_ctor_name(
         &self,
         inner: &Expr,

@@ -8,10 +8,26 @@ use std.assert
 use std.io
 use std.string
 
+// #622：结构体兜底格式化的样本类型
+Point2: Type = { x: Int, y: Int }
+
 main: () -> Void = {
     // format_fallback：带类型前缀的内部格式化
     s = io.format_fallback(42, "int")
     assert.assert(string.contains(s, "42"), "int value rendered")
+
+    // #622：结构体按字段值格式化——不打印堆地址（地址每次运行都不同）
+    p: Point2 = Point2(1, 2)
+    rendered = io.format_fallback(p, "")
+    assert.assert(string.contains(rendered, "1, 2"), "struct fallback renders field values")
+    assert.assert(string.starts_with(rendered, "("), "struct fallback wraps fields in parens")
+
+    // #622：有类型前缀时前缀在字段序列之前
+    prefixed = io.format_fallback(p, "Point2")
+    assert.assert(
+        string.starts_with(prefixed, "Point2("),
+        "struct fallback keeps the caller-supplied type prefix"
+    )
 
     // print / println：无返回值，不参与值断言（此处仅保证可调用）
     io.println("io_ops: print/println smoke")

@@ -445,7 +445,7 @@ fn test_type_name() {
 
 #[test]
 fn test_type_primitives() {
-    // WBS 6.3：内建标量不再有专用变体，parser 统一产出 Name。
+    // 内建标量不再有专用变体，parser 统一产出 Name。
     for name in [
         "Int", "Int64", "Float", "Float64", "Char", "String", "Bytes", "Bool", "Void",
     ] {

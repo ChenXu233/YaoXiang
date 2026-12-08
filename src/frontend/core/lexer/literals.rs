@@ -599,8 +599,9 @@ pub fn scan_string(lexer: &mut super::tokenizer::Lexer<'_>) -> Option<Token> {
             }
 
             '\\' => {
+                let escape_start = lexer.position();
                 lexer.advance();
-                decode_escape(lexer, &mut value, EscapeMode::Strict);
+                decode_escape(lexer, &mut value, EscapeMode::Strict, escape_start);
             }
 
             '\n' => {
@@ -731,7 +732,8 @@ fn scan_triple_quoted(
             // This is just a single quote inside the string
             value.push(c);
         } else if c == '\\' {
-            decode_escape(lexer, &mut value, kind.escape_mode());
+            // 反斜杠已被 advance 消费；Lenient 模式不报错，此锚点仅供 Strict 形态的 span 用
+            decode_escape(lexer, &mut value, kind.escape_mode(), lexer.position());
         } else {
             if matches!(kind, TripleQuoted::FString)
                 && c == '{'
@@ -765,6 +767,27 @@ pub fn scan_char(lexer: &mut super::tokenizer::Lexer<'_>) -> Option<Token> {
                     Some(c) => c,
 
                     None => {
+                        // 3.25.1：转义解码已发出的错误（如 \x1 的 InvalidEscape）优先——
+                        // 旧实现用「空字符字面量」覆盖它，同一非法形态在字符串位报 E0012、
+                        // 在字符位报「空字符」，用户看到的是错误归因。已有错误原样保留。
+                        if let Some(err) = lexer.error.as_ref() {
+                            let message = match err {
+                                crate::frontend::core::lexer::LexError::InvalidEscape {
+                                    sequence,
+                                    ..
+                                } => format!("Invalid escape sequence: {sequence}"),
+                                _ => "Invalid character literal".to_string(),
+                            };
+
+                            return Some(Token {
+                                kind: TokenKind::Error(message),
+
+                                span: since(lexer, start_pos),
+
+                                literal: None,
+                            });
+                        }
+
                         lexer.error = Some(crate::frontend::core::lexer::LexError::InvalidToken {
                             position: format!("{}:{}", start_pos.line, start_pos.column),
 
@@ -800,8 +823,9 @@ pub fn scan_char(lexer: &mut super::tokenizer::Lexer<'_>) -> Option<Token> {
             }
 
             '\\' => {
+                let escape_start = lexer.position();
                 lexer.advance();
-                decode_escape(lexer, &mut value, EscapeMode::Char);
+                decode_escape(lexer, &mut value, EscapeMode::Char, escape_start);
             }
 
             '\n' => {
@@ -982,7 +1006,7 @@ fn anchor_after_open(
 ///
 /// anchors 是扫描期记录的插值开括号锚点（[`FStringAnchor`]）：每个插值段的
 /// base 由「开括号后的绝对位置 + expr 前导空白推进」得出，插值子词法据此
-/// 落回源文件绝对行列（#574 / WBS 8.2.3）。
+/// 落回源文件绝对行列（#574）。
 fn split_fstring_segments(
     raw: &str,
     anchors: &[FStringAnchor],
@@ -1186,8 +1210,9 @@ pub fn scan_fstring(lexer: &mut super::tokenizer::Lexer<'_>) -> Option<Token> {
             }
 
             '\\' if brace_depth == 0 => {
+                let escape_start = lexer.position();
                 lexer.advance();
-                decode_escape(lexer, &mut value, EscapeMode::Strict);
+                decode_escape(lexer, &mut value, EscapeMode::Strict, escape_start);
             }
 
             '\n' if brace_depth == 0 => {
@@ -1256,10 +1281,14 @@ enum EscapeMode {
 }
 
 /// 唯一的转义解码实现。调用点已消费反斜杠；本函数消费紧随其后的转义字符。
+///
+/// `escape_start` 是反斜杠的位置（3.25.1）：InvalidEscape 的 span 从它起到当前
+/// 消费位置，诊断因此指向转义本体（字符串与字符同口径），而不是尾随字符。
 fn decode_escape(
     lexer: &mut super::tokenizer::Lexer<'_>,
     value: &mut String,
     mode: EscapeMode,
+    escape_start: Position,
 ) {
     let Some(escaped) = lexer.advance() else {
         return;
@@ -1290,13 +1319,13 @@ fn decode_escape(
         '"' => value.push('"'),
         '\'' => value.push('\''),
         '0' => value.push('\0'),
-        'x' => decode_hex_byte(lexer, value),
-        'u' => decode_unicode(lexer, value),
+        'x' => decode_hex_byte(lexer, value, escape_start),
+        'u' => decode_unicode(lexer, value, escape_start),
         other if mode == EscapeMode::Char => value.push(other),
         other => {
             lexer.error = Some(crate::frontend::core::lexer::LexError::InvalidEscape {
                 sequence: other.to_string(),
-                span: point(lexer),
+                span: since(lexer, escape_start),
             });
         }
     }
@@ -1306,6 +1335,7 @@ fn decode_escape(
 fn decode_hex_byte(
     lexer: &mut super::tokenizer::Lexer<'_>,
     value: &mut String,
+    escape_start: Position,
 ) {
     let mut hex = String::new();
     for _ in 0..2 {
@@ -1329,7 +1359,7 @@ fn decode_hex_byte(
         None => {
             lexer.error = Some(crate::frontend::core::lexer::LexError::InvalidEscape {
                 sequence: format!("\\x{hex}"),
-                span: point(lexer),
+                span: since(lexer, escape_start),
             });
         }
     }
@@ -1339,11 +1369,12 @@ fn decode_hex_byte(
 fn decode_unicode(
     lexer: &mut super::tokenizer::Lexer<'_>,
     value: &mut String,
+    escape_start: Position,
 ) {
     if lexer.peek() != Some(&'{') {
         lexer.error = Some(crate::frontend::core::lexer::LexError::InvalidEscape {
             sequence: "\\u".to_string(),
-            span: point(lexer),
+            span: since(lexer, escape_start),
         });
         return;
     }
@@ -1362,7 +1393,7 @@ fn decode_unicode(
     if lexer.peek() != Some(&'}') || hex.is_empty() {
         lexer.error = Some(crate::frontend::core::lexer::LexError::InvalidEscape {
             sequence: "\\u{".to_string(),
-            span: point(lexer),
+            span: since(lexer, escape_start),
         });
         return;
     }
@@ -1374,7 +1405,7 @@ fn decode_unicode(
         None => {
             lexer.error = Some(crate::frontend::core::lexer::LexError::InvalidEscape {
                 sequence: format!("\\u{{{hex}}}"),
-                span: point(lexer),
+                span: since(lexer, escape_start),
             });
         }
     }

@@ -22,15 +22,15 @@ use crate::frontend::core::types::eval::const_eval::ConstGenericEval;
 use crate::frontend::core::types::eval::evaluator::Evaluator;
 use crate::frontend::core::types::mono::MonoType;
 
-// 求解器获取面（RFC-039 D58）：本模块**不再**自持 `static SOLVER` 私有单例。
+// 求解器获取面（求解器单例）：本模块**不再**自持 `static SOLVER` 私有单例。
 //
-// 私有单例是 D58 点名的三形态之一：缓存是实例内的（z3_backend.rs），私有单例
+// 私有单例是求解器单例点名的三形态之一：缓存是实例内的（z3_backend.rs），私有单例
 // 使命中率计数在消费点之间分裂；且与 checker.rs / ownership.rs 的获取面并存。
 // 两个使用点（`try_implication` / `try_smt_solve`）改走进程级共享口
 // `backend::with_shared_solver`，后端不可用（Z3 未安装）时**不 panic**，
 // 按 `SMTResult::Unknown` 保守降级——`Solver` 契约（backend.rs）：未知一律
 // 保守方向，由上层决定降级形态；此处上层即 checker 的 Unproven→诊断路径
-// （E2031 族硬错误），诊断仍在、进程不崩（WBS 3.3.1，02 §改动清单）。
+// （E2031 族硬错误），诊断仍在、进程不崩（02 §改动清单）。
 
 /// 求解器不可用时的保守降级结果。
 ///
@@ -188,14 +188,14 @@ fn try_implication(
 ) -> Option<ProofResult> {
     let assumptions = ctx.assumptions.current();
     // 排序的事实源在 translate_constraint：假设侧的变量由它按同一位置规则补全
-    // （D3：调用方不再重算一份）。WBS 3.19 的 `!b` / 裸 `b` 守卫正是死在
+    // （D3：调用方不再重算一份）。 的 `!b` / 裸 `b` 守卫正是死在
     // 「调用方只给约束侧排序、假设里的 Bool 变量缺席 → 后端按 Int 建常量」。
     let var_sorts = translate::infer_var_sorts(constraint, bindings);
 
     // 不可翻译（F10）：不送空表给求解器——与「假设不蕴含」同向升级（None）
     let commands = translate::translate_constraint(constraint, &assumptions, &var_sorts)?;
 
-    // 共享口（RFC-039 D58）；求解器不可用（None）= 无法判断 →
+    // 共享口（求解器单例）；求解器不可用（None）= 无法判断 →
     // 经 `?` 返回升级（与 Unknown 同一降级方向）
     let smt_result = with_shared_solver(SolverConsumer::Predicate, |solver| {
         solver.map(|solver| solver.solve(&commands, ctx.budget.time_ms_limit()))
@@ -232,7 +232,7 @@ fn try_smt_solve(
         });
     };
 
-    // 共享口（RFC-039 D58）；Z3 缺失不 panic——按 Unknown 保守降级（WBS 3.3.1）
+    // 共享口（求解器单例）；Z3 缺失不 panic——按 Unknown 保守降级
     let smt_result = with_shared_solver(SolverConsumer::Predicate, |solver| match solver {
         Some(solver) => solver.solve(&commands, ctx.budget.time_ms_limit()),
         None => solver_unavailable_result(),

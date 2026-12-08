@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""check-corpus-parity: 语料差分门禁（09-execution-wbs 9.7，P2 引入）
+"""check-corpus-parity: 语料差分门禁
 
 逐文件比对两份 corpus_probe JSONL 记录：
 - 诊断列表（code + span.file + span.line 逐条）
 - 退出码
 - 运行时 stdout/stderr（按行排序后的多重集）
 
-**无任何分组放宽**（07-equivalence-oracle §三层判据；消息文本不参与比对的
+**无任何分组放宽**（03-ir-and-criteria §三层判据；消息文本不参与比对的
 归一化已在探针记录侧完成，本脚本只做逐字节等值判定）。
 
 用法:

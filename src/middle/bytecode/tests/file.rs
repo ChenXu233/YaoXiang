@@ -6,8 +6,8 @@
 //! - RFC-034 §「IR 调试元数据」（调试段格式）：v1 仅 ip→span；v2 增每函数
 //!   局部变量名表；v3 增全局槽位名表。读取端接受 v1/v2/v3，旧产物补空表不 panic。
 //!
-//! 本文件另覆盖 .42 主格式的升版判据（RFC-039 D17）：
-//! - **条款门**：RFC-039 D17「新增字段时把 .42 版本号从 4 升到 5」——函数记录的
+//! 本文件另覆盖 .42 主格式的升版判据（.42 升版）：
+//! - **条款门**：.42 升版「新增字段时把 .42 版本号从 4 升到 5」——函数记录的
 //!   `upvalue_count` 必须随 `.42` 往返保真；旧版本文件按既有行为拒绝。
 //!
 //! 逐条判据的准入依据写在各自测试的文档注释里（文件头只给条款来源，
@@ -72,9 +72,9 @@ fn roundtrip_debug_section(file: &BytecodeFile) -> DebugSection {
         .expect("read debug section")
         .expect("debug section should exist")
 }
-/// 病史门 + 条款门（RFC-039 D17）：`.42` 载入侧曾把 `upvalue_count` 硬编 0，
+/// 病史门 + 条款门（.42 升版）：`.42` 载入侧曾把 `upvalue_count` 硬编 0，
 /// 闭包的上值槽数经一次落盘往返就丢了，而产物与运行结果都看不出异常
-/// （WBS 7e.1 收编的数据丢失）。
+/// （收编的数据丢失）。
 #[test]
 fn test_function_upvalue_count_round_trips_through_dot42() {
     // Arrange：带 2 个上值槽的函数（闭包体读 upvalue#0 / #1）
@@ -113,7 +113,7 @@ fn test_function_upvalue_count_round_trips_through_dot42() {
     // Assert：上值槽数与源码侧一致（升版前这里恒为 0）
     assert_eq!(
         decoded.code_section.functions[0].upvalue_count, 2,
-        "upvalue_count 必须随 .42 往返保真；读到 0 说明字段未落盘（D17 的数据丢失形态）"
+        "upvalue_count 必须随 .42 往返保真；读到 0 说明字段未落盘（.42 升版的数据丢失形态）"
     );
     assert_eq!(
         decoded.code_section.functions[0].local_count, 2,
@@ -121,7 +121,7 @@ fn test_function_upvalue_count_round_trips_through_dot42() {
     );
 }
 
-/// 条款门（RFC-039 D17「升版后旧 .42 被读取侧按既有行为拒绝」）：旧版本文件必须
+/// 条款门（.42 升版「升版后旧 .42 被读取侧按既有行为拒绝」）：旧版本文件必须
 /// 得到可分类、可定位的诊断，且不得 panic、不得按新布局继续读（回归风险：
 /// 版本校验一旦失效，v4 产物的字段会按 v5 布局错位解释）。
 #[test]
@@ -155,7 +155,7 @@ fn test_old_format_version_file_is_rejected_with_diagnostic() {
     );
 }
 
-/// 条款门（RFC-039 D17 的格式完备性）+ 病史门：写侧曾对
+/// 条款门（.42 升版的格式完备性）+ 病史门：写侧曾对
 /// `ConstValue::LibraryRef` / `ExternRef` 直接 `todo!()`——可达路径上的 panic。
 ///
 /// 可达性：`middle/lower/const_eval.rs` 在编译期把 `Native.c("lib")` / `lib("sym")`
@@ -263,7 +263,7 @@ fn test_ffi_compile_time_types_are_rejected_without_panic() {
     }
 }
 
-/// 病史门 + 条款门（RFC-039 D52 的 `2341` 项）：`.42` 的全局表往返保真。
+/// 病史门 + 条款门（.42 数据保真的 `2341` 项）：`.42` 的全局表往返保真。
 ///
 /// 缺陷形态：`BytecodeFile` 没有全局表，`From<BytecodeFile>` 里 `globals: Vec::new()`——
 /// 载入后「有哪些全局、各是什么类型」整张表消失，只剩调试段里的名字。
@@ -337,7 +337,7 @@ fn test_globals_table_round_trips_through_dot42() {
     );
 }
 
-/// 条款门（D52 的「不得静默丢弃」）：全局表不携带 `initializer`，写侧必须拒绝而非丢成 None。
+/// 条款门（.42 数据保真的「不得静默丢弃」）：全局表不携带 `initializer`，写侧必须拒绝而非丢成 None。
 #[test]
 fn test_global_initializer_is_rejected_without_silent_loss() {
     // Arrange：一个带编译期初始化值的全局（IR 已把它降级成初始化序列，此处刻意构造）
@@ -729,7 +729,7 @@ fn test_debug_section_round_trip_global_names() {
 
 /// 条款门：`.42` 可逆段只覆盖**内建** `String` / `Bytes`（平路径、零实参）。
 ///
-/// 病史门：D64 之后 `Nominal` 携带模块身份；若用裸名比较，`m.String` 或带实参的
+/// 病史门：类型身份之后 `Nominal` 携带模块身份；若用裸名比较，`m.String` 或带实参的
 /// `String<T>` 会被静默编成 11/12，读回成内建无参 `String`——模块身份与实参双丢。
 #[test]
 fn test_string_and_bytes_codes_reject_non_builtin_identity() {

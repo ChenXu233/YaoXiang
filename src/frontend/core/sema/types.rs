@@ -4,7 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-// 顶部 `use` 行数**必须净零**：02 §义务字段表把字段声明行钉成锚点（门禁 F4 逐行对账）。
+// 字段名是三处对账的锚点：新增/删除字段必须同步 `INVENTORY` 与 01-architecture §义务字段；
+// 门禁按字段集合与真实读取对账，不以行号为锚。
 use crate::frontend::core::types::{MonoType, PolyType, TraitTable};
 use crate::util::consumption::ConsumptionLedger;
 use crate::util::plan_id::PlanId;
@@ -28,7 +29,7 @@ pub struct TypeCheckResult {
     /// 证明函数调用（RFC-027 Phase 2.5: 需要在编译期执行的证明函数）
     ///
     /// 读取必须经 [`Self::proof_calls`] getter——消费端盘点与 P4 Obligations
-    /// 迁移的收口点（02-stage-contract §义务字段，WBS 3.1.1）。
+    /// 迁移的收口点（01-architecture §义务字段）。
     /// 可见性 pub(super)：typecheck 树内（checker/layers/tests）共享构造权
     /// （同一生杀圈），crate 外只读 getter——#434 裁决 B 消解（pub(crate)
     /// 泄漏计数回落），全私有需改写 11 处 struct 字面量（Rust 字面量要求
@@ -48,7 +49,7 @@ pub struct TypeCheckResult {
     /// 运算符查询与约束求解的唯一判据——**树内事实**：在相位消费
     /// （operator_interfaces.rs / inference/expressions/expr.rs），跨阶段零读取
     /// （src/middle 0 命中，src/lsp 0 命中）。3.4.9 用户裁决甲改判：将来 LSP
-    /// 真需要该表时按 WBS 4.6.x 新登记，此处不再声明镜像。
+    /// 真需要该表时按新登记，此处不再声明镜像。
     pub interface_impl_registry: HashMap<String, Vec<super::environment::InterfaceImplEntry>>,
     /// RFC-010 和类型登记表（类型名 → 变体定义，声明序）
     pub sum_types: HashMap<
@@ -75,12 +76,12 @@ pub struct TypeCheckResult {
     pub type_identity_index: HashMap<crate::frontend::core::types::identity::Nominal, String>,
     /// RFC-011b 运算符派发点（span 键控；ir_gen 据此把原生指令换为方法调用）
     pub operator_dispatches: Vec<super::operator_interfaces::OperatorDispatch>,
-    /// RFC-011a §3：重载决议表（**调用点 `PlanId` 键控**，RFC-039 D20/WBS 4.5.2；
+    /// RFC-011a §3：重载决议表（**调用点 `PlanId` 键控**，PlanId 键控/；
     /// ir_gen 据此把方法调用命名为决议出的混编名——同名多候选时裸名会撞函数表）
     pub overload_resolutions: OverloadResolutions,
     /// RFC-011b `?` 表达式的 Try 结算结果（span 键控）：实现**类型身份**（module +
     /// 定义名；跨模块同名 Try 类型的四方法调用名按定义模块限定，单文件投影为裸名，
-    /// D64 显示口径）+ 成功载荷 + 残余载荷。三样同出一次结算：ir_gen 据此命名四方法
+    /// 类型身份显示口径）+ 成功载荷 + 残余载荷。三样同出一次结算：ir_gen 据此命名四方法
     /// 并落它们的结果类型（接收者是任意表达式时，这几样都别无来处）。
     pub try_expr_impls: super::operator_interfaces::TryExprImpls,
     /// #389 match scrutinee 推断类型（match 节点 span 键控；ir_gen 的
@@ -98,7 +99,7 @@ pub struct TypeCheckResult {
     /// 参数/默认值填充都从这张表读量词；消费端不得自行重算分类。
     pub record_models:
         HashMap<crate::frontend::core::types::identity::Nominal, super::record_model::RecordModel>,
-    /// 方法定义的混编 IR 名（RFC-011a §3 / WBS 7c.3）。
+    /// 方法定义的混编 IR 名（RFC-011a §3）。
     ///
     /// 键 = 方法声明语句的 [`PlanId`]（AST 结构身份；`DefId` 在 lowering 尾部
     /// `assign_defs` 才分配，typecheck 侧不存在）。typecheck 在登记重载候选的
@@ -107,7 +108,7 @@ pub struct TypeCheckResult {
     ///
     /// 消费缺失即 `E3005`（`lower/stmt.rs` 的 `generate_method_ir`），无静默回退。
     pub method_def_ir_names: HashMap<PlanId, String>,
-    /// 调用点结果类型（**调用点 `PlanId` 键控**，RFC-039 D20；ir_gen 的
+    /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控；ir_gen 的
     /// `expr_value_type` 按同一节点的同一身份回查）。
     ///
     /// 唯一产出点是 `infer_call_expr` 的返回处（`inference/expressions/expr.rs`
@@ -118,7 +119,7 @@ pub struct TypeCheckResult {
     pub expr_result_types: HashMap<PlanId, MonoType>,
 }
 
-/// 一次方法调用重载决议的**载荷**（WBS 4.9.10 D-3）。
+/// 一次方法调用重载决议的**载荷**。
 ///
 /// 两个字段是消费端的两件不同的事，且都由 typecheck 唯一产出：
 /// - `target`：**IR 函数表里真实存在的函数名**（D-8：多文件 `{模块键}.{Type}.{method}`
@@ -126,7 +127,7 @@ pub struct TypeCheckResult {
 ///   不再按短名二次查表；
 /// - `param_names`：**胜出候选**的声明期形参名（接收者居首，与候选签名同序）。
 ///   命名实参的按名入槽以它为准：产出点按方法身份（[`DefPath`]）直查候选组取得，
-///   消费端因此既不用反解名字、也不再有第二份名字表（WBS 4.9.10 删 `method_param_info`）。
+///   消费端因此既不用反解名字、也不再有第二份名字表（删 `method_param_info`）。
 ///   空表 = 声明期名字不可用（候选与形参名对不齐）——消费端不得把空表冒充「名字已核对」。
 ///
 /// [`DefPath`]: crate::frontend::core::types::identity::DefPath
@@ -149,7 +150,7 @@ impl MethodResolution {
     }
 }
 
-/// 方法级重载决议表（RFC-011a §3 / RFC-039 D20 / WBS 4.5.2）。
+/// 方法级重载决议表（RFC-011a §3 / PlanId 键控）。
 ///
 /// 键 = **调用表达式节点的 [`PlanId`]**：产出点（`inference/expressions/call/mod.rs` 的
 /// `infer_call_expr`）与消费点（`lower/expr/call.rs` 的 `generate_call_expr_ir` 两处：
@@ -205,7 +206,7 @@ impl OverloadResolutions {
     }
 
     /// **只读**枚举决议条目 `(调用点, 载荷)`——不触达 `get`、不计入消费台账
-    /// （WBS 4.9.6 / #450 逐候选归因的读取面；纯读保证不掩盖「消费必达」结算）。
+    /// （#450 逐候选归因的读取面；纯读保证不掩盖「消费必达」结算）。
     pub fn iter(&self) -> impl Iterator<Item = (&PlanId, &MethodResolution)> {
         self.entries.iter()
     }
@@ -242,7 +243,7 @@ impl TypeCheckResult {
     /// 读取待执行的证明函数义务（RFC-027 Phase 2.5）。
     ///
     /// 唯一对外读取路径：pipeline.rs 与 orchestrator 各入口的消费端经此取得
-    /// 义务并执行（02-stage-contract §正确性漏洞——义务产出后必须有人消费）。
+    /// 义务并执行（01-architecture §义务账本——义务产出后必须有人消费）。
     pub fn proof_calls(&self) -> &[ProofFunctionCall] {
         &self.proof_calls
     }

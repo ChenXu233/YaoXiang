@@ -1,11 +1,11 @@
-//! WBS 2.1 / RFC-039 P2：IR 静态校验器（07-equivalence-oracle 第一层判据）
+//! IR 静态校验器（03-ir-and-criteria 第一层判据）
 //!
 //! 规范来源：
-//! - docs/src/dev/architecture/07-equivalence-oracle.md §第一层（7 项不变量定义、
+//! - docs/src/dev/architecture/03-ir-and-criteria.md §第一层（7 项不变量定义、
 //!   verify_loose / verify_ssa 双模式语义）
-//! - docs/src/dev/architecture/04-ssa.md（批 a 准入硬前置：verify_loose 必须先在
+//! - docs/src/dev/architecture/03-ir-and-criteria.md（批 a 准入硬前置：verify_loose 必须先在
 //!   现有非 SSA IR 上跑绿；D 方案与本校验器是前置关系）
-//! - docs/src/rfc/accepted/039-compiler-architecture.md D38（verify_loose 跑不绿
+//! - verify_loose（verify_loose 跑不绿
 //!   不开豁免——跑不绿说明 lower 存在隐式「同槽多次写」依赖，必须先修缺陷）
 //!
 //! 现实语义记录（实现以现实 IR 语义为准，与 07 文本的描述性差异如实登记）：
@@ -73,7 +73,7 @@ use super::ir::{
     FunctionIR, Instruction, LocalSlot, ModuleIR, Operand, ValueInfo,
 };
 
-/// 校验模式（07 §207）：非 SSA 历史 IR 用 Loose；生产 IR 已由 7f.1 SSA 化，用 Ssa。
+/// 校验模式（03-ir-and-criteria §SSA 纪律）：非 SSA 历史 IR 用 Loose；生产 IR 已由 7f.1 SSA 化，用 Ssa。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyMode {
     /// 宽松模式：支配性 + jump 目标 + 槽位越界 + 类型一致 + 内层隔离。
@@ -84,7 +84,7 @@ pub enum VerifyMode {
     Ssa,
 }
 
-/// 不变量类别（07 §第一层表格，顺序一致）。
+/// 不变量类别（03-ir-and-criteria §SSA 纪律表格，顺序一致）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvariantKind {
     /// use-before-def：读的槽位必须有支配当前点的定义路径
@@ -164,7 +164,7 @@ impl fmt::Display for VerifyError {
 
 impl std::error::Error for VerifyError {}
 
-/// 07 §102 契约形态：verify(ir) -> Result<(), IrError>。
+/// 03-ir-and-criteria §SSA 纪律 契约形态：verify(ir) -> Result<(), IrError>。
 pub fn verify(
     ir: &ModuleIR,
     mode: VerifyMode,
@@ -390,7 +390,7 @@ fn check_fn(
 }
 
 // =====================
-// 不变量 8：量词事实自洽（D62 / issue #533）
+// 不变量 8：量词事实自洽（量词读数 / issue #533）
 // =====================
 
 /// `LocalSlot::quantity` 是**声明绑定**事实的投影：只有参数区的具名槽能携带
@@ -1218,7 +1218,7 @@ fn slot_frames(locals: &[LocalSlot]) -> BTreeMap<FrameId, Vec<usize>> {
     by_frame
 }
 
-/// 不变量 7：内层隔离（WBS 2.1.4 起**按槽身份**判定）。
+/// 不变量 7：内层隔离（**按槽身份**判定）。
 ///
 /// 判据：一个函数体（或模块初始化序列）的槽位表里出现的生成帧**至多一种**。
 /// 两种即该表被两个生成期共用——lower 的 `cur_locals` save/restore 失败，

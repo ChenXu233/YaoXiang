@@ -1,5 +1,5 @@
 // 02-type-system/functions/fn_annotation_impl_head_positional_ok.yx
-// D54 / WBS 6.8.2c ②（改判登记）：实现头是**位置**绑定器——名字不参与重排。
+// 声明驱动对照（改判登记）：实现头是**位置**绑定器——名字不参与重排。
 //   旧行为：`(b, a)` 对声明 `(a: Int, b: Int)` 被 parser 报 **E0012**
 //   （「Parameter name mismatch at position 1」）；新口径按位置绑定 ⇒ 通过。
 // 验证:

@@ -8,7 +8,7 @@
 //!   通过时只打一行摘要（`cargo:warning` 信息行，不是违规）。
 //! - `type-tables` bin：`--report` 输出 T1/T2 两节全量报告，`--json` 输出 T1 结构化结果。
 //!
-//! 两项检查（失败条件见 [03-type-unification.md] §5.7 的表）：
+//! 两项检查（失败条件见 [02-frontend.md] §5.7 的表）：
 //! - **T1 构造点分列**：`ast::Type` 的每个变体，统计三类构造点（parser 前向 / AST→AST 重建 /
 //!   反向桥重建），三类不得混算；前向零构造与全局零构造分别报。
 //! - **T2 三表一致**：`from_builtin_name`、`CONST_PARAM_TYPES`（L3 探针模块）、LSP 内置类型名清单逐名比对。
@@ -16,7 +16,7 @@
 //!   不枚举内置类型名），故门禁不把任何文档当比对对象（2026-10-30 用户裁决：比对对象不存在，
 //!   原「内置类型名 vs RFC-011 文档」一项已删除）。
 //!
-//! [03-type-unification.md]: docs/src/dev/architecture/03-type-unification.md
+//! [02-frontend.md]: docs/src/dev/architecture/02-frontend.md
 
 pub mod baseline;
 pub mod dispositions;
@@ -28,10 +28,10 @@ use std::path::Path;
 
 /// `ast::Type` 的定义家（T1 的变体清单来源）。
 ///
-/// D1（6.7.1a）：AST 顶层化——从 `frontend/core/parser/ast.rs` 迁到顶层 `ast/`，
+/// 目录分层（6.7.1a）：AST 顶层化——从 `frontend/core/parser/ast.rs` 迁到顶层 `ast/`，
 /// 与 parser 平级；变体定义行与构造点行号随纯搬移保持不变（见 baseline 的刷新记录）。
 pub const AST_REL: &str = "src/ast/mod.rs";
-/// const 参数名表 `CONST_PARAM_TYPES` 的所在文件（T2 表 B；WBS 6.6.9 从当时的
+/// const 参数名表 `CONST_PARAM_TYPES` 的所在文件（T2 表 B； 从当时的
 /// `parser/ast.rs`（6.7.1a 起为顶层 `ast/`）移回 L3 的探针模块——parser 不再持有名字表，`check-boundary.py` B6 因此清零）
 pub const TYPECHECK_PROBE_REL: &str = "src/frontend/core/sema/probe.rs";
 /// `MonoType::from_builtin_name` 的所在文件（T2 的规范名来源）
@@ -40,7 +40,7 @@ pub const MONO_REL: &str = "src/frontend/core/types/mono.rs";
 pub const LSP_REL: &str = "src/lsp/world.rs";
 /// 反向桥 A（`impl From<MonoType> for IrType`）的所在文件（T1 分列）。
 ///
-/// D1（6.7.1b）：字节码域合并——从 `middle/ir/bytecode.rs` 迁到 `middle/bytecode/mod.rs`；
+/// 目录分层（6.7.1b）：字节码域合并——从 `middle/ir/bytecode.rs` 迁到 `middle/bytecode/mod.rs`；
 /// 该 impl 已在 6.6.12 删除，本常量只作分类锚与报告文案，不参与扫描。
 pub const BYTECODE_REL: &str = "src/middle/bytecode/mod.rs";
 /// AST→AST 重建与反向桥 B（`mono_to_ast_type`）的所在文件（T1 分列）

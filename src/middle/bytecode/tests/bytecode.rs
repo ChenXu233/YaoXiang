@@ -468,10 +468,8 @@ const EXPECTED_UNENCODED: &[&str] = &[
     "RELEASE",
     // 越界检查：有解码 + 执行，ir_gen 不产出
     "BOUNDS_CHECK",
-    // 异常族：只剩 THROW 有解码 + 执行，ir_gen 不产出（RFC-030 的
-    // assert-as-raise 前向预留，P10 S6 单列待裁决）。同族另外两个 opcode 值
-    // 已随 P10 S6 从词表回收（无生产者，回收理由见 opcode.rs 的回收注释）。
-    "THROW",
+    // 异常族：TRY_BEGIN / TRY_END（0xA0/0xA1）与 THROW（0xA2）均从词表回收
+    // （无生产者；assert 走 native E6005，RFC-030 附录 B；理由见 opcode.rs 注释）。
     // 弱引用：有解码 + 执行
     "WEAK_NEW",
     "WEAK_UPGRADE",
@@ -733,7 +731,7 @@ fn test_decode_preserves_struct_in_type_table() {
 ///
 /// 历史：解码期曾把 MonoType 降级重建为 ast::Type，Ref/Struct/Enum/TypeVar/
 /// TypeRef/Union/Intersection/AssocType 与非 String|Bytes|Tuple 的 Generic
-/// 都被塌成 Void（有损桥接表见 docs/src/dev/architecture/03-type-unification.md §2.1）——
+/// 都被塌成 Void（有损桥接表见 docs/src/dev/architecture/02-frontend.md §2.1）——
 /// 该降级桥已于 6.2.2 删除，类型表与函数签名不再丢结构。
 #[test]
 fn test_decode_preserves_ref_struct_generic_signature_types() {
@@ -806,24 +804,24 @@ fn test_decode_places_fields_in_correct_positions() {
 /// `RC_NEW`(0x89) 即因此让弱引用功能静默失效（见 #D2）。兜底改为 panic 后，
 /// 遗漏会表现为运行到该指令才崩，本测试把它提前到测试期。
 ///
-/// 无例外：RFC-039 D32 回收 `SWITCH`（0x06）后，词表里每个 opcode 都有解码分支。
+/// 无例外：opcode 死路径回收 `SWITCH`（0x06）后，词表里每个 opcode 都有解码分支。
 /// 历史上 `SWITCH` 既是唯一「有定义、无解码」的 opcode，也是唯一需要白名单的项——
 /// 白名单随它的回收一并删除，判据恢复为完整子集关系。
 #[test]
 fn test_all_opcodes_have_decode_branch() {
-    // Arrange: 从源码读取 opcode 定义与 bytecode.rs 的解码分支
+    // Arrange: 从源码读取 opcode 定义与 decode.rs 的解码分支
     let opcode_src = include_str!("../opcode.rs");
-    let decoder_src = include_str!("../mod.rs");
+    let decoder_src = include_str!("../decode.rs");
     let defined = defined_opcode_names(opcode_src);
     let decoded = decoder_match_arm_opcodes(decoder_src);
 
-    // Act: 断言前者是后者的子集（无白名单：D32 回收 SWITCH 后不再有例外）。
+    // Act: 断言前者是后者的子集（无白名单：opcode 死路径回收 SWITCH 后不再有例外）。
     let missing: Vec<&String> = defined.iter().filter(|op| !decoded.contains(*op)).collect();
 
     // Assert
     assert!(
         missing.is_empty(),
-        "以下 opcode 已定义但无解码分支（会落到 panic 兜底，应在 mod.rs 的 From<BytecodeFile> 补分支）：{missing:?}\n\
+        "以下 opcode 已定义但无解码分支（会落到 panic 兜底，应在 decode.rs 的 From<BytecodeFile> 补分支）：{missing:?}\n\
          已定义 {} 个，有解码分支 {} 个",
         defined.len(),
         decoded.len()
@@ -914,7 +912,6 @@ fn test_opcode_table_covers_every_constant_with_expected_size() {
         ("StringGetChar", 5),
         ("StringFromInt", 5),
         ("StringFromFloat", 5),
-        ("Throw", 3),
         ("BoundsCheck", 5),
         ("TypeCheck", 5),
         ("Cast", 5),
@@ -981,11 +978,6 @@ fn test_instruction_size_equals_table_plus_variable_tail() {
             BytecodeInstr::ReturnValue { value: Reg(0) },
             3,
             "ReturnValue = 表 3（固定，无尾部）",
-        ),
-        (
-            BytecodeInstr::Throw { error: Reg(0) },
-            3,
-            "Throw = 表 3（固定，无尾部）",
         ),
         (
             BytecodeInstr::CallStatic {
@@ -1263,7 +1255,7 @@ fn test_opcodes_without_encoder_are_documented() {
     );
 }
 
-// -- 一元指令分码（RFC-039 D33 / issue #562）--
+// -- 一元指令分码（Not 编码 / issue #562）--
 
 /// `I64_NOT` 解码还原 `UnaryOp::Not`，dst/src 字段位置保真。
 ///
@@ -1303,7 +1295,7 @@ fn test_decode_i64_neg_restores_unary_op_neg() {
     }
 }
 
-/// `opcode()` 必须区分 `UnaryOp` 的 `op` 字段（RFC-039 D33 的直接验收）：
+/// `opcode()` 必须区分 `UnaryOp` 的 `op` 字段（Not 编码的直接验收）：
 /// Neg → `I64_NEG`，Not → `I64_NOT`，不得共用同码。
 #[test]
 fn test_opcode_method_distinguishes_unary_op_field() {

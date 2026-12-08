@@ -7,7 +7,7 @@ pub fn triple() -> Result<&'static str> {
     triple_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// (os, arch) → target triple（与 RFC-037 §平台支持 的 5 个 target 一致）
+/// (os, arch) → target triple（与 RFC-037 §平台支持的 5 个 target 一致）
 pub fn triple_for(
     os: &str,
     arch: &str,

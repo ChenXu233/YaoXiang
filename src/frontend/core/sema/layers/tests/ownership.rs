@@ -1011,7 +1011,7 @@ fn test_e2e_three_read_borrows_no_conflict() {
 #[test]
 fn test_e2e_read_then_write_conflict() {
     // Arrange: { mut x = 42; a = &x; b = &mut x; print(a) }
-    // #290 F2 语义（D5）：读令牌 a 在 &mut 之后仍被使用 → 活跃期覆盖写点 → 冲突。
+    // #290 F2 语义：读令牌 a 在 &mut 之后仍被使用 → 活跃期覆盖写点 → 冲突。
     //（a 若在 &mut 前已用完或从未使用 → NLL 语义不冲突，见下条测试）
 
     // Act

@@ -1,7 +1,7 @@
 //! 闭包与 lambda 体（lambda body / lambda 表达式）
 //!
 //! `LambdaBodyIR` 是闭包体生成的中间结果载体。方法体逐字搬自原 `middle/ir/ir_gen.rs`
-//! （WBS 7.0.3），语义未改。
+//! ，语义未改。
 
 use crate::ast;
 use crate::frontend::core::sema::MonoType;
@@ -44,7 +44,7 @@ impl AstToIrGenerator {
     ) -> Result<LambdaBodyIR, Diagnostic> {
         let env_count = env.slot_count();
         let named_env_base = env.named_slot_base();
-        // WBS 7a.2：lambda 体是独立指令流——父帧（槽位表 / 循环栈 / 当前 span /
+        // lambda 体是独立指令流——父帧（槽位表 / 循环栈 / 当前 span /
         // 三项计数）整体摘进 guard，Drop 时原样返回。
         let mut frame = NestedBodyGuard::enter(self);
 
@@ -104,7 +104,7 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（RFC-039 D20 逐案核实项）：本条语句经
+                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
                     // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
@@ -120,7 +120,7 @@ impl AstToIrGenerator {
                 }
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（RFC-039 D20）
+            // Release: 语句边界消费释放计划（PlanId 键控）
             frame.emit_release_drops(stmt.plan_id, &mut instructions);
             frame.set_cur_span(stmt.span);
         }
@@ -193,9 +193,9 @@ impl AstToIrGenerator {
         self.closure_counter += 1;
 
         // 2. 闭包签名：优先 typecheck 落的 lambda 结果类型（**同一 `PlanId`** 回查，
-        //    RFC-039 D20）。命中即整条签名（形参类型 + 返回位）都由 sema 的推断给出；
+        //    PlanId 键控）。命中即整条签名（形参类型 + 返回位）都由 sema 的推断给出；
         //    未命中（合成 lambda / 未收敛）退回既有口径：外层声明 → 作者注解 →
-        //    `Int(64)` 占位（帧布局与形参个数必须一致，WBS 2.1.2）。
+        //  `Int(64)` 占位（帧布局与形参个数必须一致）。
         let signature: Option<(Vec<MonoType>, MonoType)> = self
             .type_result
             .as_ref()

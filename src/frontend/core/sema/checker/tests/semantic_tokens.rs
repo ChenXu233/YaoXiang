@@ -5,7 +5,7 @@
 //! `Declaration` / `Mutable` 修饰符的判定依赖这个全局累积状态——同一作用域里
 //! 第一次出现的名字标 `Declaration`，此后再出现标 `Mutable`。
 //!
-//! 回归背景（issue #597）：WBS S12 批次变异 M1 把该表换成逐分支独立副本
+//! 回归背景（issue #597）： 批次变异 M1 把该表换成逐分支独立副本
 //! （`declared: &mut *self.declared` → `Box::leak(Box::new(self.declared.clone()))`）
 //! 后，全量 fast 套件仍全绿——此前无任何测试能区分「分支共享一张表」与
 //! 「每分支各自一张表」，属存量覆盖缺口（事故形态：语义静默退化而不被任何门禁发现）。

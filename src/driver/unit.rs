@@ -1,4 +1,4 @@
-//! 编译单元 —— 02-stage-contract §编译器改动清单（driver/unit.rs）。
+//! 编译单元 —— 01-architecture §目录职责（driver/unit.rs）。
 //!
 //! `PerModule` 作用域阶段的执行粒度：单文件程序 1 个单元，
 //! 多文件程序 N 个单元，嵌入 std 模块以虚拟路径（`<std.test>`）为单元。

@@ -238,7 +238,7 @@ fn build_runtime_diagnostic(
         }
         ExecutorError::Runtime(message, _) => ErrorCodeDefinition::runtime_error(message.as_str()),
         ExecutorError::Type(message, _) => ErrorCodeDefinition::runtime_error(message.as_str()),
-        // WBS 3.9.1：limit 来自错误变体携带的真实上限（单点事实源是
+        // limit 来自错误变体携带的真实上限（单点事实源是
         // `ExecutorConfig::max_stack_depth`），不再恒传 0。
         ExecutorError::StackOverflow { limit, .. } => ErrorCodeDefinition::stack_overflow(*limit),
         // #280：专用变体映射专用码，不再落通用 E6007
@@ -251,7 +251,7 @@ fn build_runtime_diagnostic(
             let def = ErrorCodeDefinition::runtime_index_out_of_bounds(*max, *index);
             // 索引来自具名变量时补上变量名：`idx` 越界比 `10` 越界更好定位。
             // 临时寄存器（无源码名）与 v1 产物（无名字表）都自然落空 → 不加该子句。
-            // 用追加而非模板参数：模板参数在无名字时会留下空的 "（变量 ）"。
+            // 用追加而非模板参数：模板参数在无名字时会留下空的 "（变量）"。
             let name = index_slot
                 .and_then(|reg| primary_frame.map(|f| (reg, f)))
                 .and_then(|(reg, frame)| resolve_index_var_name(module, frame, reg))
@@ -285,7 +285,7 @@ fn finish(
     builder.build()
 }
 
-/// 深栈回显：保留的前导帧数（WBS 3.11.2 / issue #448）。
+/// 深栈回显：保留的前导帧数（issue #448）。
 const STACK_TRACE_HEAD_FRAMES: usize = 16;
 /// 深栈回显：保留的末尾帧数（末尾 = 最靠近触发点之外的收尾链）。
 const STACK_TRACE_TAIL_FRAMES: usize = 8;
@@ -312,7 +312,7 @@ fn format_stack_frame(
 
 /// 渲染运行时栈回溯。
 ///
-/// **深栈受控回显**（WBS 3.11.2 / issue #448）：帧数超过「首段 + 末段」阈值时，
+/// **深栈受控回显**（issue #448）：帧数超过「首段 + 末段」阈值时，
 /// 只回显首尾两段并用一行计数省略中间——E6004 首次可达后曾把完整 1024 帧
 /// 全量打印（stderr 1035 行），既淹没真正的线索也放大了输出。
 /// 阈值以内**逐帧回显**：浅栈输出与修复前逐字节相同（既有断言不放宽）。
@@ -467,7 +467,7 @@ pub fn run_file_with_diagnostics(
                 return Err(anyhow::anyhow!("Compilation failed"));
             }
         };
-    // WBS 3.4.6：编译期警告按定义文件渲染到 stderr（非阻断——退出码仍由
+    // 编译期警告按定义文件渲染到 stderr（非阻断——退出码仍由
     // 执行结果决定）。与 `yaoxiang check` 同源：同一 `TextEmitter` + 同一
     // 逐文件通道，本函数只做输出，不做任何过滤判决。
     emit_compile_warnings(&warnings);
@@ -735,7 +735,7 @@ pub fn check_file_with_diagnostics(file: &std::path::PathBuf) -> anyhow::Result<
     Ok(())
 }
 
-/// 把编译期警告按**定义文件**渲染到 stderr（WBS 3.4.6）。
+/// 把编译期警告按**定义文件**渲染到 stderr。
 ///
 /// 与 `yaoxiang check` 的渲染同源：同一 `TextEmitter`、同一
 /// `render_with_source` 调用、同一逐文件条目类型
@@ -802,8 +802,8 @@ pub fn check_files_with_diagnostics(
     let mut result = CheckResult::default();
 
     // 按项目根分组（分组只影响发现起点选择的注释价值）；standalone
-    //（无项目根）与项目内文件统一走 `check_project`（Program{Check}，
-    // WBS 4.2.5）——`check_single_file` 已删除。4.2.5 裁决 A：standalone
+    //（无项目根）与项目内文件统一走 `check_project`（Program{Check}）——
+    // `check_single_file` 已删除。4.2.5 裁决 A：standalone
     // 的相对 `use` 沿导入者目录解析（与 rustc 单文件 mod 解析对齐），
     // 邻旁文件随之进入发现集。
     let mut project_groups: Vec<(std::path::PathBuf, Vec<std::path::PathBuf>)> = Vec::new();

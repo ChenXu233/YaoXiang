@@ -91,7 +91,7 @@ impl BoundsChecker {
             }));
         }
 
-        // Layer 2: 值约束求值（WBS 3.4.1 注：实参必为 Literal——
+        // Layer 2: 值约束求值（注：实参必为 Literal——
         // Layer 1 已拒绝一切非字面量实参；Unproven 只来自约束表达式
         // 求值失败（引用未绑定变量等）或求值结果非 Bool 两支）
         for (binder, arg) in const_binders.iter().zip(const_args.iter()) {
@@ -167,7 +167,7 @@ impl BoundsChecker {
             .collect();
 
         // 查找方法绑定：按身份表的**归属段**筛——`DefPath.owner` 就是方法所属
-        // 类型的裸名，字符串前缀拼接不再需要（WBS 4.9.10 D-1）
+        // 类型的裸名，字符串前缀拼接不再需要
         let method_bindings: Vec<(String, MonoType)> =
             if let (Some(env), Some(ref name)) = (env, &type_name) {
                 env.method_bindings

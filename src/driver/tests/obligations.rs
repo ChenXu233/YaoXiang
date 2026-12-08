@@ -1,5 +1,5 @@
-//! 义务账本测试 —— 基于 02-stage-contract §2「义务账本：Obligations +
-//! assert_drained()」/ RFC-039 D5 / WBS 4.3.1。
+//! 义务账本测试 —— 基于 01-architecture §义务账本（
+//! assert_drained」/ 义务结算。
 //!
 //! 钉住的判据（逐条对应契约与用户裁决）：
 //! - 三档结算表：空义务不报 / 有交付标记通过 / 非空且无标记必报；
@@ -12,7 +12,7 @@
 //!   其「不静默」由审计面 / check-obligations.py 门禁 / 02 §2 注记三处承担；
 //! - C2：同一源文件在 run（SingleFile）与 check（Check）下按键归一后一致。
 //!
-//! 红态证据（先红后绿，WBS 4.3.1 验收）：本文件先以 #[ignore] 骨架落库，并在
+//! 红态证据（先红后绿， 验收）：本文件先以 #[ignore] 骨架落库，并在
 //! 「唯一结算点未接线」时运行留档（target/impl43-evidence/red-skeleton.txt）；
 //! 转绿后另做三处「摘掉交付标记」的变异测试留档。
 
@@ -228,7 +228,7 @@ fn test_obligation_inventory_is_complete_and_drift_free() {
     assert_eq!(
         all.len(),
         16,
-        "义务条数必须等于 02 §义务字段表条数（该表由 9.2 门禁三处对账）"
+        "义务条数必须等于 01-architecture §义务字段条数（该表由 9.2 门禁三处对账）"
     );
     assert_eq!(fields.len(), 16, "字段名必须逐条唯一");
     let ir_fields: Vec<Obligation> = all
@@ -249,10 +249,10 @@ fn test_obligation_inventory_is_complete_and_drift_free() {
 /// 与门禁判据 4；因此「悄悄加回一条」在本用例下必然红。
 #[test]
 fn test_obligation_red_list_is_empty_after_cleanup() {
-    // Arrange：红名单条目（字段 / 清账 WBS / 证据指针）
+    // Arrange：红名单条目（字段 / 清账 issue / 证据指针）
     let red: Vec<(Obligation, &str, &str)> = Obligation::ALL
         .iter()
-        .filter_map(|o| o.red_list().map(|e| (*o, e.wbs, e.evidence)))
+        .filter_map(|o| o.red_list().map(|e| (*o, e.task, e.evidence)))
         .collect();
 
     // Act
@@ -265,7 +265,7 @@ fn test_obligation_red_list_is_empty_after_cleanup() {
     );
 }
 
-/// 消费必达（4.5.1 / D41）：交付标记齐、消费者也跑完了一轮，但消费台账缺一个
+/// 消费必达（4.5.1 / 消费判据）：交付标记齐、消费者也跑完了一轮，但消费台账缺一个
 /// 键 → **响亮**。
 ///
 /// 两处同时钉住：审计面出 [`UndrainedCause::NotConsumed`]（区别于「未交付」），

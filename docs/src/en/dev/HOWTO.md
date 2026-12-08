@@ -1,95 +1,94 @@
-# Implementer's Handbook (HOWTO)
+# Implementer's Guide (HOWTO)
 
-> **This page is the common entry point for every change; it is not the normative rule set.** The
-> sole authority for the rules is:
+> **This page is the unified entry point for every change; it is not the source of the rules.** The
+> sole authoritative source for the rules is:
 >
-> - Changing code → [coding-rules.md](coding-rules.md) (three prohibitions + D0–D4, the precise
->   normative rules) and [RFC-039 decision registry](../rfc/accepted/039-compiler-architecture.md)
->   (D1–D52)
+> - Changing code → [coding-rules.md](coding-rules.md) (three prohibitions + D0–D4, the precise rule
+>   source) and [RFC-039](../rfc/accepted/039-compiler-architecture.md) and the supplementary
+>   `architecture/` documents
 > - Changing documentation → [docs-rules.md](docs-rules.md) (Diátaxis classification rules +
->   wiki-style prose conventions)
+>   wiki-style language style)
 >
-> This page does only two things: **mandatory pre-work self-checks** and **determining whether a
-> change is a "patch-style fix."** If this page conflicts with the normative rule set, the normative
-> rule set takes precedence.
+> This page does only two things: **perform a mandatory self-check before starting work** and
+> **determine whether a change is a "patch-style fix."** If this page conflicts with the
+> authoritative rule source, the rule source takes precedence.
 
 ## Step 0: Determine What You Are Changing
 
-| Your change                      | Section to read | Normative rule set                 | Validation before commit  |
-| -------------------------------- | --------------- | ---------------------------------- | ------------------------- |
-| Changing code (`src/`, `tests/`) | Section 1       | [coding-rules.md](coding-rules.md) | See the end of Section 1  |
-| Changing documentation (`docs/`) | Section 2       | [docs-rules.md](docs-rules.md)     | See the end of Section 2  |
-| Changing both                    | Read both       | Follow both                        | Run both sets of commands |
+| Your change                      | Which section to read | Authoritative rule source          | Pre-submission validation |
+| -------------------------------- | --------------------- | ---------------------------------- | ------------------------- |
+| Changing code (`src/`, `tests/`) | Section 1             | [coding-rules.md](coding-rules.md) | See the end of Section 1  |
+| Changing documentation (`docs/`) | Section 2             | [docs-rules.md](docs-rules.md)     | See the end of Section 2  |
+| Changing both                    | Read both sections    | Follow both rule sources           | Run both sets of commands |
 
-Note: Changing code often requires corresponding documentation changes: error-code tables, CLI
-arguments, and user-visible behavior are all asserted in the documentation. Passing Section 1's
-acceptance criteria does not mean the work is complete. First answer: "Where is this behavior
-documented, and does it need to be updated?"
+Note: Changing code often requires documentation to be updated in parallel—error-code tables, CLI
+options, and user-visible behavior are all asserted in the documentation. Passing Section 1's
+acceptance criteria does not mean you are done. First answer: "Where is this behavior described, and
+does it need to change alongside this modification?"
 
 ## 1. Changing Code
 
-### Which Stage Are You In?
+### Which Layer Your Change Belongs To
 
-The implementation work plan is [09-execution-wbs.md](architecture/09-execution-wbs.md). **First
-locate your level-3 task entry** (such as 4.2.7) and confirm:
-
-- Whether its prerequisites are complete
-- Which acceptance-criterion level applies, C1–C6 (the criteria are defined in
-  [07](architecture/07-equivalence-oracle.md))
-- Whether it is marked as an "exclusive commit"
+First read the four-layer model and each layer's contracts in
+[RFC-039](../rfc/accepted/039-compiler-architecture.md) to determine which layer the change belongs
+to. Then use [03](architecture/03-ir-and-criteria.md) to determine which C1–C6 tier it falls under.
+For a cross-layer change or one that alters an external contract, first establish the basis in a
+resolution; if you cannot state the basis, stop and fill it in.
 
 ### Pre-Work Self-Check (Complete Every Item Before Writing Code)
 
-- [ ] I read the original level-3 entry for this task in [09](architecture/09-execution-wbs.md),
-      rather than only its title
-- [ ] I read the **actual context** of the code being changed (I opened the file instead of
-      imagining it from the task description)
-- [ ] I know this task's acceptance-criterion level (C1 zero-diff / C2 diagnostic set / C3
-      diagnostic code / C4 behavioral equivalence / C5 AST + diagnostics + behavior / C6 deletion
-      only)
-- [ ] I identified the **error category (A–F, according to RFC-039 D59)**: A/B/C categories (the old
-      behavior **did not succeed**—crash/stack overflow, silent failure, silent mismatch, or
-      silently returning the wrong answer) may be fixed alongside the refactoring, but they must
-      **go red before green** and must not change the externally visible behavior of programs that
-      previously succeeded; D/E/F categories (user-visible semantics / external contract tables /
-      RFC-level design) require a user decision first (for the criterion, see
-      [07 §Semantic-correction triage criteria](architecture/07-equivalence-oracle.md))
-- [ ] I ran **D0**: Does this change touch any table (error code/opcode/type/phase)? Which module is
-      the authoritative source? If you cannot name the module, you have not investigated
-- [ ] I ran **D1/D2**: Can newly added type/enum/constant tables be expressed with existing concepts
-      and parameters? Are they semantically equivalent to existing concepts? (When the semantics are
-      the same, do not bridge the difference with an import alias)
-- [ ] I ran **D4**: Does the new code belong to an **existing responsibility category** of the
-      target module? (For the authoritative definition of responsibility categories, see the
-      directory responsibility table in [01-routing.md](architecture/01-routing.md))
-- [ ] I ran the **trade-off criterion**: Are my rejection reasons (or the proposal author's
-      rejection reasons) based only on **correctness** and **readability**? Rejecting a proposal
-      because it is "a large change / requires a new mechanism / is expensive" is an invalid
-      rejection, and review will send it back (Part 2 of coding-rules); trade-offs requiring a user
-      decision must follow the root `AGENTS.md` and provide all four required items
-- [ ] Is my new mechanism of the "register-consume" type (one party registers data and another
-      consumes it)? If so, were the directly driven end-to-end tests for both the producer and
-      consumer delivered in the same batch? A consumer test that manually constructs registration
-      data is a silent path, and review will send it back (Part 6 of coding-rules; for a precedent,
-      see D55 in the RFC-039 decision registry)
-- [ ] If this task involves writing or changing tests: I read
-      [test-specification.md](test-specification.md)—use the `test_<what>_<scenario>` naming prefix,
-      provide a three-part AAA comment for tests longer than five lines, include custom messages in
-      assertions, match enums with `assert!(matches!(...))`, do not use `use super::*`, and do not
-      use an inline `mod tests {}`
-- [ ] If my change affects IR or corpus execution behavior (front end/ir_gen/std/corpus `.yx`): I
+- [ ] I have read the architecture document and the full text of the RFC resolution corresponding to
+      this change, rather than only the task title
+- [ ] I have read the **actual context** of the code being changed by opening the file, rather than
+      imagining it from the task description
+- [ ] I know the acceptance-criterion level for this task (C1 zero-diff / C2 diagnostic suite / C3
+      diagnostic codes / C4 behavioral equivalence / C5 AST + diagnostics + behavior / C6 pure
+      deletion)
+- [ ] I have classified the **error type (A–F, according to the triage criteria in
+      03-ir-and-criteria)**: A/B/C (the old behavior was **not successful**—crash/stack overflow,
+      silent failure, silent mismatch, or silently giving the wrong answer) may be fixed alongside
+      the refactoring, but it must go **red first, then green**, and must not change the externally
+      visible behavior of programs that previously succeeded; D/E/F (user-visible semantics /
+      external contract table / RFC-level design) must first be adjudicated by the user (see the
+      criteria in [03 § Semantic-Correction Triage](architecture/03-ir-and-criteria.md))
+- [ ] I have run **D0**: Does this change touch any table (error codes/opcodes/types/stages)? Which
+      module is the authoritative source? If you cannot name the module, you have not investigated
+- [ ] I have run **D1/D2**: Can newly added type/enum/constant tables be expressed using existing
+      concepts plus parameters? Do they have the same semantics as existing concepts? (For identical
+      semantics, using import aliases to bridge the gap is forbidden)
+- [ ] I have run **D4**: Does the new code belong to an **existing category of responsibility** in
+      the target module? (See the directory responsibility table in
+      [01-architecture.md](architecture/01-architecture.md) for the authoritative definitions)
+- [ ] I have run the **trade-off criterion**: Is my (or the proposal sponsor's) reason for rejecting
+      an option based solely on **correctness** and **readability**? Rejecting a proposal because it
+      has "a large change surface," "requires a new mechanism," or "is expensive" is an invalid
+      rejection, and the review will be sent back (Part 2 of coding-rules); for trade-offs requiring
+      a user decision, provide all four items specified by the repository-root `AGENTS.md`
+- [ ] Is my new mechanism of the "register-and-consume" type (one party registers data and another
+      consumes it)? If so, were the **directly driven** end-to-end tests for the producer and
+      consumer delivered in the same batch? A consumer test that manually constructs registered data
+      is a hidden channel, and the review will be sent back (Part 6 of coding-rules; see
+      [01-architecture](architecture/01-architecture.md) for the precedent of LSP capability
+      routing)
+- [ ] If this task requires writing or changing tests: I have read
+      [test-specification.md](test-specification.md)—the `test_<what>_<scenario>` naming prefix,
+      three-part AAA comments for tests longer than five lines, custom assertion messages, enum
+      matching with `assert!(matches!(...))`, no `use super::*`, and no inline `mod tests {}`
+- [ ] If my change affects IR or corpus execution behavior (frontend/ir_gen/std/corpus `.yx`): I
       plan to update the IR snapshots and corpus differential baselines **in the same commit** (see
-      the common-commands section of AGENTS.md), and manually review both diffs—parallel stream #385
-      once missed a snapshot update and was blocked by the gate (precedent: dabdfd96)
-- [ ] If the task says "red before green" (such as 2.4.1 and 8.8.1), I confirmed that the red
-      criterion already exists and is currently red
+      the common-commands section of AGENTS.md for the commands), and manually review both
+      diffs—parallel workstream #385 once failed to synchronize the snapshot and was blocked by the
+      gate (precedent: dabdfd96)
+- [ ] If the change follows the A/B/C triage criteria in 03-ir-and-criteria, I have confirmed that
+      the red criterion already exists and is currently red
 - [ ] I have not prepared to "delete failing tests" or "relax the criteria" merely to pass
-      acceptance—failure to satisfy them is an implementation defect and must be reported
-      truthfully, not a reason to relax them (D24/no C5′ exists)
-- [ ] I asked myself where this behavior is documented and whether this change requires a
-      corresponding documentation update (change → Section 2)
+      acceptance—**if that is impossible, the implementation is defective; report it truthfully
+      rather than relaxing the criteria** (C5′ does not exist)
+- [ ] I have asked myself where this behavior is described and whether this change requires a
+      documentation update (change → Section 2)
 
-### Is This a "Patch-Style Fix"? (D3—Stop as Soon as One Item Matches)
+### Is This a "Patch-Style Fix" (D3, Stop When One Applies)?
 
 ```
 1) 同一行为需要在 ≥2 处复制？        → 是 → ⛔ 必须提到共享层，禁止复制
@@ -98,62 +97,57 @@ locate your level-3 task entry** (such as 4.2.7) and confirm:
 4) 以上皆否                          → 允许局部补丁，但必须附带回归测试
 ```
 
-**Item 3 is why this handbook exists.**
+**The third rule is the reason this guide exists.** Changing ≥3 synonymous mappings means
+maintaining a parallel source of truth—the correct move is to eliminate the parallel source, not add
+another one.
 
-Changing ≥3 synonymous mappings means maintaining a parallel source of truth. The correct response
-is to eliminate the parallel fact, not add another one. Historical incidents include three sets of
-operator enums, five compiler entry points, and a hand-written table of type synonyms (see the
-incident table in [08](architecture/08-maintenance-mechanism.md)).
+### A Few Easy-to-Miss Hard Rules
 
-### Several Strict Rules That Are Easy to Violate
+- **Do not change code you have not read**: you may not modify anything whose file you have not
+  opened or whose references you have not grepped. Line numbers are based on the current repository
+  state because line numbers in documentation drift.
+- **Leave no deferred implementations**: core functionality must not contain `todo!()` /
+  `Vec::new() // Not implemented yet` / "fix it later in a separate issue." If you find one, fix it;
+  do not introduce new deferrals. The two real losses in `.42`—`upvalue_count` and `globals`—must be
+  persisted; `exception_handlers` is a dead field and must not be persisted.
+- **Verification items must be verified line by line**: when a task is marked "must be verified line
+  by line; equivalence must not be assumed," write your verification conclusion in the PR
+  description.
+- **Deleting tests to get a green build is a violation**: the number of tests after submission must
+  not be lower than before submission.
+- **Do not manually check mechanical issues already covered by tooling**: fmt / clippy / `build.rs`
+  gates / `scripts/ci/check-*.py`. Reviews should focus only on what machines cannot check
+  (responsibility classification, D3).
 
-- **Do not change code you have not inspected**: if you have not opened the file or searched for
-  references, you may not modify it. Use line numbers from the current repository; documentation
-  line numbers drift.
-- **Do not leave deferred implementation remnants**: core functionality must not contain `todo!()` /
-  `Vec::new() // Not implemented yet` / "a separate issue to fix later". If you find one, fix it or
-  register it as a task in the current phase—do not introduce new deferred work (D52 precedent: both
-  genuine omissions in `.42` have been incorporated into P7; re-reviewing the third,
-  `exception_handlers`, identified a false positive—a dead field that **has already been deleted
-  with P10 S6.1 (6753bbe)**).
-- **Verify required items line by line**: when a task says "verification is required line by line;
-  equivalence must not be assumed" (such as 4.2.7 and 6.1.3), record the verification conclusion in
-  the PR description.
-- **Deleting tests to turn the build green is a violation**: the DoD requires the test count at the
-  end of each phase to be no lower than it was at the beginning.
-- **Do not manually check mechanical issues already covered by tools**: fmt / clippy / `build.rs`
-  gates / `scripts/ci/check-*.py` from P0 onward. Review should focus only on what machines cannot
-  check (responsibility determination and D3).
+### What to Do When You Are Stuck
 
-### What to Do When You Are Blocked
+| Situation                                               | Correct action                                                                                                                                                 | Wrong action                                                    |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The criterion does not pass                             | Report truthfully and fix the implementation; if the criterion appears to be wrong, return to [03](architecture/03-ir-and-criteria.md) and propose changing it | Add a whitelist or exemption to the criterion                   |
+| You discover that a design premise does not hold        | Return to [RFC-039](../rfc/accepted/039-compiler-architecture.md) or [03](architecture/03-ir-and-criteria.md), change the criterion, and explain why           | Bypass the decision and proceed quietly                         |
+| The task is larger than expected                        | Split it into independently verifiable small steps, with only one criterion per step                                                                           | Use one enormous commit that mixes multiple acceptance criteria |
+| You find a contradiction between documentation and code | Trust the code first, then fix the documentation (precedent: the layer-order table in `layers/README.md` does not match the actual call order)                 | Write code according to incorrect documentation                 |
 
-| Situation                                               | Correct action                                                                                                                                                     | Incorrect action                                           |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| The acceptance criteria cannot pass                     | Report truthfully and fix the implementation; if you suspect the criterion is wrong, return to [07](architecture/07-equivalence-oracle.md) and propose changing it | Add a whitelist or exemption to the criterion              |
-| You discover that a design premise is invalid           | Return to the [RFC-039 decision registry](../rfc/accepted/039-compiler-architecture.md), change the decision, and explain why                                      | Quietly work around the decision                           |
-| The task is larger than expected                        | Break the level-3 task into smaller tasks in [09](architecture/09-execution-wbs.md)                                                                                | Put multiple acceptance criteria into one oversized commit |
-| You find a contradiction between documentation and code | Trust the code first, then fix the documentation (precedent: the layer order in `layers/README.md` was reversed, D7)                                               | Write code according to incorrect documentation            |
-
-### Pre-Commit Validation (Changing Code)
+### Pre-Submission Validation (Code Changes)
 
 ```bash
-cargo fmt                                              # Format (required)
+cargo fmt                                              # Formatting (required)
 cargo clippy --all --all-features --all-targets -- -D warnings
-python scripts/dev/testsuite.py run fast               # Required before commit: lib + integration sides, see below
-python scripts/ci/check-test-channel.py                # One source of truth across four places (this page / AGENTS.md / test-specification / pre-commit)
-python scripts/dev/test-gate-census.py --check         # The census table is consistent with the current tree (pre-commit runs this automatically when .rs / the census table changes)
+python scripts/dev/testsuite.py run fast               # Required before submission: lib + integration targets; see below
+python scripts/ci/check-test-channel.py                # One source of truth across four locations (this page / AGENTS.md / test-specification / pre-commit)
+python scripts/dev/test-gate-census.py --check         # The census table matches the current tree (pre-commit runs this automatically when .rs files / the census table change)
 ```
 
-The target set for `run fast` is explicit: `--lib` (unit tests under `src/`) plus four
-integration-side targets: `integration` / `formatter_integration` / `yx_runner` /
-`yx_multifile_runner`. The first stage of `pre-commit` runs this command, and the second stage runs
-`cargo test --all --quiet` to block the commit. Doctests (`cargo test --doc`) and corpus
-differentials are not covered by `run fast`; CI handles them. Any exclusive wave that does not fit
-the budget lists each skipped test at the end and provides a fallback path; nothing is skipped
-silently.
+The target set for `run fast` is explicit: `--lib` (unit tests under `src/`) plus four integration
+targets: `integration` / `formatter_integration` / `yx_runner` / `yx_multifile_runner`. The first
+stage of `pre-commit` runs this command, and its second stage runs `cargo test --all --quiet` to
+block the commit. Doctests (`cargo test --doc`) and corpus differentials are not covered by
+`run fast`; CI provides the backstop. Exclusive test waves that do not fit within the budget will be
+listed individually at the end as "Skipped N tests," with a fallback path; they are never silently
+skipped.
 
-Before pushing, also run the CI-specific gates. They are not in the local checklist, so they do not
-exist until you run them:
+Before pushing, also run the CI-only gates. Because they are not included in the local checklist,
+they effectively do not exist until you run them:
 
 ```bash
 python scripts/ci/check-docs-truth.py
@@ -164,48 +158,47 @@ python scripts/ci/check-docs-refs.py
 
 **The error-code reference page is a build-time artifact and is not checked in**: when the
 documentation site is built, `scripts/docs/gen-error-code-docs.py` regenerates it from the code
-registry and `locales/*.json` for both zh and en, so there is no local "regenerate and check in"
-step anymore. When changing diagnostic codes, change the authoritative sources—the `define_codes!`
-registry and the message text. A new code must also have entries in both `locales/zh.json` and
-`locales/en.json`; otherwise, the generated page displays "no entry in locales" for that code. To
-preview the generated output, run `node docs/gen-error-docs.js`.
+registry and `locales/*.json` for both zh and en, so it is no longer regenerated and checked in
+locally. When changing diagnostic codes, change the authoritative sources—the `define_codes!`
+registry and its copy: every new code must have entries in both `locales/zh.json` and
+`locales/en.json`, or the generated page will show "no locales entry" for that code. To preview the
+generated result, run `node docs/gen-error-docs.js`.
 
 ## 2. Changing Documentation
 
 ### Classification: Which Directory Does This Document Belong To?
 
-Use the decision tree in §1 of [docs-rules.md](docs-rules.md). The answer must be unique (tutorial /
-guide / reference / explanation / dev / rfc). **If you cannot give a unique answer, this document
-serves two audiences—split it before making any changes.**
+Use the decision tree in [docs-rules.md](docs-rules.md) §1 to answer; the answer must be unique
+(tutorial / guide / reference / explanation / dev / rfc). **If you cannot arrive at a unique answer,
+this document is serving two audiences—split it before making any changes.**
 
 ### Pre-Work Self-Check (Complete Every Item Before Changing Documentation)
 
 - [ ] I used the docs-rules §1 decision tree to determine the directory, and the answer is unique
-- [ ] I searched for similar content; the same content does not exist in ≥2 places (if it does,
-      merge the copies rather than adding a third)
-- [ ] I checked docs/glossary.json and the existing documentation, reused existing terminology, and
-      did not invent a new name
-- [ ] For a new document: the frontmatter `title` is present, and the page is linked from the
-      sidebar (`config.js` + `i18n/en.json`; generateSidebar scans the files in the directory, so no
-      manual registration is needed)
-- [ ] For a moved or renamed document: all six synchronization steps are complete (see "Six
-      Synchronization Steps for Moving a Document" below)
-- [ ] The prose passes docs-rules §2: active voice, declarative sentences, present tense, consistent
-      terminology, and no marketing language
+- [ ] I grepped for similar content; no content has ≥2 copies (if it does, merge the copies rather
+      than adding a third)
+- [ ] I checked `docs/glossary.json` and existing documentation, reused existing terminology, and
+      did not invent new names
+- [ ] New documentation: the frontmatter `title` has been written, and the page has been added to
+      the sidebar (`config.js` + `i18n/en.json`; `generateSidebar` scans the directory, so no manual
+      link is needed)
+- [ ] Moving or renaming documentation: all six synchronizations have been completed (see "Six
+      Synchronizations When Moving a Document" below)
+- [ ] The language style passes docs-rules §2: active voice, definitive statements, present tense,
+      consistent terminology, and no marketing language
 
-### Six Synchronization Steps for Moving a Document (Moving Means Changing the URL; Every Step Is Required)
+### Six Synchronizations When Moving a Document (Moving = Changing the URL; None May Be Omitted)
 
-1. Move the file with `git mv` (preserving file history)
-2. Update site-wide links: search for the old path and update each occurrence (the build's dead-link
-   check will catch omissions, but it will not update them for you)
-3. Update the sidebar and navigation: `docs/src/.vitepress/config.js` and
-   `docs/src/.vitepress/i18n/en.json`
-4. Update the en/ mirror: move the corresponding English file in sync
-5. Update scripts and configurations that reference the path: `scripts/`, `docs/scripts/`,
-   `.github/` workflows, `AGENTS.md`, and `README.md`
-6. Update the cache key in `docs/src/.i18n-cache.json` (the key contains the file path)
+1. Move it with `git mv` (preserving the file history)
+2. Site-wide links: grep for the old path and update every occurrence (the build's dead-link check
+   provides a backstop, but it does not do this for you)
+3. Sidebar and navigation: `docs/src/.vitepress/config.js` and `docs/src/.vitepress/i18n/en.json`
+4. The `en/` mirror: move the corresponding English file in sync
+5. Scripts and configurations that reference the path: `scripts/`, `docs/scripts/`, `.github/`
+   workflows, `AGENTS.md`, and `README.md`
+6. The cache key in `docs/src/.i18n-cache.json` (the key contains the file path)
 
-### Is This a "Patch-Style Fix"? (Documentation D3—Stop as Soon as One Item Matches)
+### Is This a "Patch-Style Fix" (Documentation Version of D3, Stop When One Applies)?
 
 ```
 1) 同一内容要改到第 2 处副本？                    → 是 → ⛔ 合并副本，只留一处
@@ -214,76 +207,69 @@ serves two audiences—split it before making any changes.**
 4) 以上皆否                                        → 允许局部修改
 ```
 
-### Pre-Commit Validation (Changing Documentation)
+### Pre-Submission Validation (Documentation Changes)
 
 ```bash
 cd docs
-pnpm docs:build                                # Zero tolerance for dead links; the build must pass
+pnpm docs:build                                # Dead links are not tolerated; the build must pass
 pnpm lint:md                                   # markdownlint
 pnpm format:md:check                           # prettier
-python ../scripts/ci/check-docs-examples.py    # Execute documentation examples for real
-python ../scripts/ci/check-docs-orphan.py      # Orphan pages and duplicate H1s
+python ../scripts/ci/check-docs-examples.py    # Documentation examples execute successfully
+python ../scripts/ci/check-docs-orphan.py      # Orphan pages and duplicate H1 headings
 python ../scripts/ci/check-docs-truth.py       # Version injection and factual reconciliation
-python ../scripts/ci/check-docs-refs.py        # Resolve reference paths (only checked-in paths count)
+python ../scripts/ci/check-docs-refs.py        # Reference paths resolve (only paths in the repository count)
 ```
 
 `markdownlint` cannot catch VitePress Vue compilation errors (angle-bracket placeholders are treated
-as elements and produce `Element is missing end tag`). In documentation-only commits, it is skipped
-with `no files to check`—**a real build is the only criterion**. Always put placeholders in
+as elements and produce `Element is missing end tag`), and in a documentation-only commit it is
+skipped with "no files to check"—**a real build is the only criterion**. Always put placeholders in
 backticks.
 
-If you changed anything under `rfc/`, add one more command:
+If you changed anything under `rfc/`, also run:
 
 ```bash
 python ../scripts/rfc/check_tracking.py        # RFC status consistency
 ```
 
-## 3. Measurement (Batch Trees)
+## 3. Validation Measurements (Batch Trees)
 
-Measurements must be performed on a **frozen revision**. Cargo fingerprints include the source
-path—**switching trees means a full rebuild, while switching revisions within the same tree is
-incremental**—so use one tree per batch, fixed at the in-repository path
-`target/yx-scratch/<batch>/tree` (already covered by `.gitignore`). Do not directly use
-`git worktree add` / `git clone` / create a directory outside the repository.
+Measurements must be performed on a **frozen revision**. Cargo fingerprints include source
+paths—**switching trees = a full rebuild; switching revisions within the same tree = an incremental
+build**. Therefore, use one tree per batch, fixed inside the repository at
+`target/yx-scratch/<batch>/tree` (already covered by `.gitignore`). Do not run `git worktree add` or
+`git clone` directly, and do not create a directory outside the repository.
 
-The workflow is: `init <batch>` creates the tree (the initial full build takes about 5 minutes / 3
-GB) → `use <batch> --rev <sha> --by <member> --task <id>` locks it and switches the revision →
-`build <batch>` performs the standardized build (use the fixed `cargo build --bin yaoxiang-rs`; do
-not invent another command) → measure → `release <batch>` unlocks it → close out with `gc` and paste
-the `status` output into the task output. For parameters, see
-`python scripts/dev/scratch.py --help`.
+Workflow: `init <batch>` creates the tree (the initial full build takes about 5 minutes / about 3
+GB) → `use <batch> --rev <sha> --by <member> --task <id>` locks the tree and switches the revision →
+`build <batch>` performs the unified build (always use `cargo build --bin yaoxiang-rs`; do not
+invent your own command) → measure → `release <batch>` unlocks it → close out with `gc` and paste
+the `status` output into the task output. See `python scripts/dev/scratch.py --help` for the
+parameters.
 
-- **Only one holder is allowed at a time**; implementers do not enter this tree because they write
-  code in the main repository working tree.
-- Only when two people genuinely need to measure different revisions in parallel should you create a
-  second `<batch>-b` tree, and you must record the reason in the batch record (the cost is another
-  full build).
-- **`trial` command forms**: `trial <batch> --patch <p> -- <command...>` (recommended; tokens after
-  `--` are used verbatim as the command, and the command may contain `-`/`--` arguments) and
-  `trial <batch> <command...> --patch <p>` (usable when the command does not contain an argument
-  beginning with `-`) are equivalent. `--patch` must appear before `--`; the command must not be
-  empty; mixing the two forms (placing commands on both sides of `--`) is rejected (exit 2).
-- **You must run `build` after `trial` before measuring**: `trial`'s mechanical restoration only
-  covers source files, and the mutation-version test has already rebuilt the batch-tree binary.
-  Without rebuilding, all subsequent measurements come from the mutated artifact.
-- Probes (`.yx`) also go in `target/yx-scratch/<batch>/` (`target/` is ignored and is not included
-  in corpus differentials). A probe is a workspace artifact, not a documentation source (see AGENTS
-  meta-rule ①).
+- **Only one holder is allowed at a time**; implementers do not enter this tree (they write code in
+  the main repository working tree).
+- Only when two people genuinely need to measure different revisions in parallel should you open a
+  second `<batch>-b` tree and record the reason in the batch record (the cost = another full build).
+- **Command forms for `trial`**: `trial <batch> --patch <p> -- <command...>` (recommended; tokens
+  after `--` are passed through as the command unchanged, and the command may contain `-`/`--`
+  arguments) and `trial <batch> <command...> --patch <p>` (usable when the command does not begin
+  with `-`) are equivalent. `--patch` must appear before `--`; the command must not be empty; mixing
+  the two forms (commands on both sides of `--`) is rejected (exit 2).
+- **After `trial`, you must run `build` before measuring**: trial's mechanical restoration covers
+  only source files, and the mutation test has already rebuilt the binary in the batch tree—without
+  another build, all subsequent measurements will come from the mutated artifact.
+- Probes (`.yx`) also belong in `target/yx-scratch/<batch>/` (`target/` is ignored and is not
+  included in corpus differentials); they are workspace artifacts, not documentation sources (see
+  AGENTS meta-rule ①).
 
 ## References
 
 - [coding-rules.md](coding-rules.md) — three prohibitions, D0–D4, red lines, and the review
-  checklist (**the normative code rules**)
-- [docs-rules.md](docs-rules.md) — Diátaxis classification rules and wiki-style prose conventions
-  (**the normative documentation rules**)
-- [08-maintenance-mechanism.md](architecture/08-maintenance-mechanism.md) — historical incident
-  table, external references, and rationale for rejected proposals (diagnostic records, not rule
-  sources)
-- [09-execution-wbs.md](architecture/09-execution-wbs.md) — level-3 task table, dependencies, and
-  parallel groups
-- [07-equivalence-oracle.md](architecture/07-equivalence-oracle.md) — definitions of the C1–C6
-  criteria
-- [01-routing.md](architecture/01-routing.md) — authoritative responsibility-category definitions
-  and target directory structure
-- [RFC-039](../rfc/accepted/039-compiler-architecture.md) — overarching design and decision registry
-  D1–D52
+  checklist (**the authoritative code rules**)
+- [docs-rules.md](docs-rules.md) — Diátaxis classification rules and wiki-style language style
+  (**the authoritative documentation rules**)
+- [03-ir-and-criteria.md](architecture/03-ir-and-criteria.md) — definitions of the C1–C6 criteria
+- [01-architecture.md](architecture/01-architecture.md) — authoritative definitions of
+  responsibility categories and the target directory structure
+- [RFC-039](../rfc/accepted/039-compiler-architecture.md) — four-layer model, phase contracts, and
+  criterion grading

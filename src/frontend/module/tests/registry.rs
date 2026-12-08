@@ -1,10 +1,10 @@
 //! 模块注册表测试 — 规范来源：docs/src/reference/language-spec/modules.md §2.2/§3.1、
 //! docs/src/rfc/accepted/036-module-system.md §4（嵌入纯 YaoXiang std 模块）、
-//! docs/src/dev/architecture/07-equivalence-oracle.md
+//! docs/src/dev/architecture/03-ir-and-criteria.md
 //!
 //! 覆盖：
 //! - #493：「纯 yx 导出」判据必须落在**导出粒度**（模块粒度会判错）
-//! - #494（WBS 3.6.6）：「限定名指向什么」单一查询接口
+//! - #494：「限定名指向什么」单一查询接口
 //!   `ModuleRegistry::qualified_name_is` 的**面板 pin**——形态全集 × 三关注面
 //!   （NativeName / FunctionCodeExport / FunctionOrMethodDef）的答案表。
 //!   三关注面对同一形态答案可以相反（native 函数导出：NativeName=是 /

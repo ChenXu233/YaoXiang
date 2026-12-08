@@ -139,9 +139,9 @@ fn test_resolve_function_name_native_arm_keeps_chain_order() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WBS 4.9.10 D-3 退役登记（coding-rules 7.3 三扇门）
+//  退役登记（coding-rules 7.3 三扇门）
 //
-// 判据 `test_method_param_info_empty_name_table_returns_none`（WBS 4.9.9）随
+// 判据 `test_method_param_info_empty_name_table_returns_none`随
 // `lower/query.rs::method_param_info` 一并退役——该函数把「IR 调用名 → 投影索引 →
 // 候选组 → 第 k 个形参名表」反查了一遍，D-3 起这条通路整体消失：名字由 typecheck
 // 随重载决议载荷（`MethodResolution::param_names`）直达 IR 生成。

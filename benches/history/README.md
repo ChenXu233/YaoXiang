@@ -56,11 +56,14 @@ python scripts/ci/bench-history.py --render-chart \
 
 ## 图表
 
-- 页面：`docs/src/public/perf/index.html`（静态页，部署后在文档站 `/perf/`）
-  注：**必须**放 `docs/src/public/`——`docs/src/.vitepress/public/` 不是 VitePress
+- 页面：`docs/src/dev/perf/index.md`（VitePress 页，部署在 `/dev/perf/`；旧 `/perf/`
+  只保留跳转）
+- 组件：`docs/src/.vitepress/theme/components/PerformanceTrends.vue`
+- 数据：`docs/src/public/perf/history.json`，由上面的 `--render-chart` 生成。
+  **必须**放 `docs/src/public/`——`docs/src/.vitepress/public/` 不是 VitePress
   的 public 目录（实测不被拷贝，站点里的 wasm 靠 `docs/build.js` 手工复制）
-- 数据：同目录 `history.json`，由上面的 `--render-chart` 生成
-- 页面可切换「相对首个点（%）」「对数纵轴」，发版竖线来自 `releases.jsonl`
+- 页面默认显示 7 次滑动平均，可切换「相对首个点（%）」「对数纵轴」；发版竖线来自
+  `releases.jsonl`
 
 `history.json` 是**派生视图**：按序列点数截断（默认 720 点）以控制体积，
 原始 JSONL 不截断，随时可重建。

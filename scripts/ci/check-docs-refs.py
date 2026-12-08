@@ -190,7 +190,7 @@ def _common_token_filters(span):
         return None
     if '://' in span:
         return None
-    # 只取形如 a/b 的前缀（去掉 :行号 / :列 之类后缀）
+    # 只取形如 a/b 的前缀（去掉 :行号 / :列之类后缀）
     token = span.split(':')[0] if re.match(r'^[A-Za-z0-9_./-]+:[0-9]', span) else span
     token = token.rstrip('.,;:)\'"')
     if '/' not in token:
@@ -360,7 +360,7 @@ def selftest():
         ('反例：通配形态', 'target/yx-scratch/yx49/*.patch', True),
         ('正例：占位符形态（规则陈述）', 'target/yx-scratch/<batch>/tree', False),
         ('正例：裸目录名', 'target/', False),
-        ('正例：入库路径', 'docs/src/dev/architecture/09-execution-wbs.md', False),
+        ('正例：入库路径', 'docs/src/dev/architecture/01-architecture.md', False),
         ('正例：URL', 'https://github.com/ChenXu233/YaoXiang/issues/475', False),
         ('正例：用户主目录路径', '~/.yaoxiang/settings.toml', False),
         ('反例：跨分批边界仍判红', 'target/yx-scratch/batch-%d/evidence.md' % 149, True),

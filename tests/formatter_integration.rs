@@ -46,7 +46,7 @@ fn test_format_mut_var_declaration() {
 
 #[test]
 fn test_format_typed_var_declaration() {
-    // RFC-010: x: Int64 = 1 语法（WBS 6.1.2：内置类型名只认规范拼写，i64 已删除）
+    // RFC-010: x: Int64 = 1 语法（内置类型名只认规范拼写，i64 已删除）
     assert_format_eq("x: Int64 = 1", "x: Int64 = 1\n");
 }
 
@@ -104,7 +104,7 @@ fn test_format_fn_type_params_preserved() {
 #[test]
 fn test_format_fn_type_named_params() {
     // §4.1 + RFC-007 完整形式: 带名 Fn 类型标注按名渲染；实现头**按源码保真**，
-    // parser 不再把签名类型并进值 lambda 参数（WBS 6.8.3），故值侧仍是 `(x) => x`。
+    // parser 不再把签名类型并进值 lambda 参数，故值侧仍是 `(x) => x`。
     assert_format_eq(
         "f: (x: Int) -> Int = (x) => x",
         "f: (x: Int) -> Int = (x) => x\n",

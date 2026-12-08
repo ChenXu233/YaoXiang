@@ -1,7 +1,7 @@
 //! 编译期值参数判定测试 — RFC-011 §4.1 两步判定的落地
 //!
 //! RFC-011: docs/src/rfc/accepted/011-generic-type-system.md §4.1
-//! D62: issue #533（量词事实与 q=0 槽位）
+//! 量词读数: issue #533（量词事实与 q=0 槽位）
 //!
 //! 测试点：
 //! - 用途命中的候选 → const_binders（index 连续，基于 Type 参数数起编）
@@ -196,7 +196,7 @@ fn test_ast_type_to_const_kind_maps_annotation_forms() {
 // 量词解析源（`ast::Type::param_quantities`）的扫描面与命名空间
 //
 // 规范：SPEC type-system §7.1——类型位置 = 声明中的全部 `Type` 子树；候选名解析到
-// **已声明类型** ⇒ 与形参无关。D62 起判定只有一份：唯一分类器由唯一解析源调用，
+// **已声明类型** ⇒ 与形参无关。量词读数起判定只有一份：唯一分类器由唯一解析源调用，
 // 语义面（`const_param`）只消费 `Param::quantity` 这一条事实。
 // ─────────────────────────────────────────────────────────────
 
@@ -276,7 +276,7 @@ fn test_param_quantities_resolve_declared_type_first() {
 // 判据来源：SPEC type-system §7.1 第 2 条「解析到**已声明类型**」= `env.types` 的键
 // （本地类型定义 + `use` 导入的类型导出）。各面注入同一集合：checker 侧经
 // `TypeChecker::is_declared_type_name`、函数体面经 `StatementChecker::type_names`。
-// D62 起这条同源是**结构性的**：解析源就是分类器的唯一调用者。
+// 量词读数起这条同源是**结构性的**：解析源就是分类器的唯一调用者。
 // ─────────────────────────────────────────────────────────────
 
 /// 两面对**同一份声明**逐候选比对：解析源（`param_quantities`）与唯一分类器同判。

@@ -52,7 +52,7 @@ if val != 42 {
 
 - 没有统一的断言机制
 - 测试代码充斥 `if` + 打印 + `return` 的模式
-- 字节码层已有 `Throw` 指令但语言层未暴露
+- 字节码层不设 `Throw` 指令（方案 A 的载体未采用，2026-12-04 删除），语言层不暴露 throw/raise
 - RFC-011 定义了编译期 `Assert(C)` 条件类型，但运行时 `assert()` 尚未实现
 
 ### 设计原则
@@ -307,6 +307,7 @@ Result 重载的合理性在于：这是错误传播最短的路径——"Result
 | 是否需要 assert_eq 等变体         | **不需要**。YAGNI，等测试框架再说                                         | 2026-07-11 | 晨煦   |
 | 是否需要单独的 raise/throw 关键字 | **不需要**。`assert(false, msg)` 等价于 raise                             | 2026-07-11 | 晨煦   |
 | assert 和 Assert 的关系           | **一体两面**。`assert: (Bool) -> Assert(IsTrue(cond))`，dispatch 自动分派 | 2026-07-12 | 晨煦   |
+| 方案 A 的 `Throw` 字节码载体      | **不保留**：assert 运行时走 native E6005（诊断含源码位置与调用栈）；无生产者的字节码 `THROW` 于 2026-12-04 删除，0xA0-0xAF 留空 | 2026-12-04 | 晨煦   |
 
 ## 参考文献
 

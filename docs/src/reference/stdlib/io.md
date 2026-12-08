@@ -28,7 +28,9 @@ use std.io
 | `read_line` | `() -> String` |
 | `format_fallback` | `(value, type_name: &String) -> String` |
 
-<!-- stdlib:table:io end -->## 函数
+<!-- stdlib:table:io end -->
+
+## 函数
 
 ### print
 
@@ -110,7 +112,9 @@ format_fallback: (value, type_name: &String) -> String
 
 <!-- stdlib:sig:io.format_fallback end -->
 
-按类型名格式化值，输出形如 `int(42)` / `list@3` 的带前缀表示。
+按类型名格式化值，输出形如 `int(42)` / `array([1, 2, 3])` 的带前缀表示。
+结构体按**字段值**输出（`Point(1, 2)`），不输出堆地址——地址每次运行都不同，
+打印它会让程序输出不可复现。
 
 这是内部辅助函数，供运行时的通用格式化路径回调使用，日常代码应直接用
 [`std.convert.to_string`](convert#to_string)。

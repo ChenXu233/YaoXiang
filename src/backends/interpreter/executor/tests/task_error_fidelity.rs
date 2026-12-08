@@ -1,12 +1,12 @@
-//! 任务错误码保真测试 — WBS 3.11.1 / issue #448（src/backends/runtime 通道变更的解释器侧判据）
+//! 任务错误码保真测试 — / issue #448（src/backends/runtime 通道变更的解释器侧判据）
 //!
 //! 规范锚点：
-//! - `docs/src/dev/architecture/09-execution-wbs.md` §3.11.1：Standard 运行时下
+//! - Standard 运行时下
 //!   任务内部错误必须**按值**跨任务边界（结构化错误），码身份保真；
 //! - 修复前：`execute_scheduled_task_from_data` 先 `format!("{e}")` 成字符串，
 //!   接收方统一 `ExecutorError::runtime(...)` ⇒ 一律落 E6007（码丢失）。
 //! - 错误码定义见 `src/util/diagnostic/codes/e6xxx.rs`。
-//! - WBS 3.12：任务解释器继承父 `ExecutorConfig`——任务内 E6004 的 `limit` 等于宿主
+//! - 任务解释器继承父 `ExecutorConfig`——任务内 E6004 的 `limit` 等于宿主
 //!   配置的 `max_stack_depth`（修复前恒为默认 1024，宿主自定义值被静默忽略）。
 
 use crate::backends::common::RuntimeValue;
@@ -166,7 +166,7 @@ fn test_standard_task_error_keeps_division_by_zero_code() {
 
 #[test]
 fn test_standard_task_error_keeps_stack_overflow_limit() {
-    // Arrange — 父配置为默认上限 1024，任务解释器继承之（WBS 3.12）；
+    // Arrange — 父配置为默认上限 1024，任务解释器继承之；
     // 入口递归 2000 层 ⇒ 在任务内触发 E6004（Embedded 蹦床，不耗原生栈）。
     let mut interp = standard_interpreter(1024);
     let image = std::sync::Arc::get_mut(&mut interp.image).expect("image 独占");
@@ -187,7 +187,7 @@ fn test_standard_task_error_keeps_stack_overflow_limit() {
     );
 }
 
-/// WBS 3.12：宿主自定义 `max_stack_depth` 必须传播到任务解释器。
+/// 宿主自定义 `max_stack_depth` 必须传播到任务解释器。
 ///
 /// 修复前任务解释器恒按 `ExecutorConfig::default()`（1024）建，父配置 64 被静默
 /// 忽略；修复后任务内超限报 `E6004 limit=64`。默认配置的回归由上方

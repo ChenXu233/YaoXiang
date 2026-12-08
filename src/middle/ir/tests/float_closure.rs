@@ -1,7 +1,7 @@
 //! #609 判据：Float 返回位函数与闭包体同模块时值表类型与指令结果一致。
 //!
 //! 规范来源：
-//! - 04-ssa.md §值标识方式 / 07-equivalence-oracle 第二层：ValueInfo.ty 是 IR 值的
+//! - 03-ir-and-criteria.md §值标识方式 / 03-ir-and-criteria 第二层：ValueInfo.ty 是 IR 值的
 //!   **唯一**类型事实，后端按它核对指令结果；
 //! - RFC-010a 规则①：函数体的值 = 尾表达式（闭包体同）。
 //!

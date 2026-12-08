@@ -75,7 +75,7 @@ fn test_environment_with_many_types() {
     assert_eq!(env.types.len(), 1000, "should have 1000 types");
 }
 
-// ===== WBS 3.4.1：const 约束 Unproven 不得静默 =====
+// ===== const 约束 Unproven 不得静默 =====
 // 规范来源：RFC-011 §4.3 编译期验证 + RFC-027 §4/§9「Unproven 不得 silent pass」。
 // environment.rs 的 Unproven 空臂（审计：全仓零登记的活体静默丢弃点）——
 // const 实参不可编译期求值时，约束检查被跳过且零信号。修复后：
@@ -178,7 +178,7 @@ fn test_instantiate_generic_type_non_literal_arg_rejected_by_layer1() {
     );
 }
 
-// ---- WBS 4.9.12：SPEC §7.1 的「已声明类型名」是**名字集合**（与类型表同笔，不同域）----
+// ---- SPEC §7.1 的「已声明类型名」是**名字集合**（与类型表同笔，不同域）----
 
 /// 构造名义头为给定身份的结构体类型（身份登记要求 Struct/Enum 顶层）。
 fn struct_poly(name: Nominal) -> PolyType {
@@ -252,7 +252,7 @@ fn test_declared_type_names_stays_write_name_domain() {
     );
 }
 
-// ---- WBS 4.9.12：类型表键 = 身份，写名经唯一解析点 ----
+// ---- 类型表键 = 身份，写名经唯一解析点 ----
 
 /// 身份入口与写名入口命中**同一条**表项；写名 → 身份只有一处解析；没有第二份
 /// String 键表（正向映射就存在表内，派生索引只是它的视图）。
@@ -293,7 +293,7 @@ fn test_type_table_keys_are_identities_and_write_names_resolve_once() {
     );
 }
 
-// ---- WBS 4.9.12：泛型模板表与标量表**同一身份口径** ----
+// ---- 泛型模板表与标量表**同一身份口径** ----
 
 /// 构造一条泛型模板（名义头 = 给定身份，声明序类型参数名 ["T"]）。
 fn generic_def_for(identity: Nominal) -> crate::frontend::core::sema::environment::GenericTypeDef {
@@ -365,7 +365,7 @@ fn test_generic_type_defs_keyed_by_identity_three_shapes() {
     );
 }
 
-// ---- WBS 4.9.12：批量预载与逐条登记维护**同一组**派生事实 ----
+// ---- 批量预载与逐条登记维护**同一组**派生事实 ----
 
 /// extend_from 把表项、写名映射与 §7.1 身份索引一并带入——不存在「表项进了表、
 /// 索引没跟上」的中间态（与 add_type 逐条登记的结果逐条相等）。
@@ -406,7 +406,7 @@ fn test_extend_from_merges_identity_index_too() {
     );
 }
 
-// ---- WBS 4.9.12：和类型表 / 记录模型表与标量表**同一身份口径** ----
+// ---- 和类型表 / 记录模型表与标量表**同一身份口径** ----
 
 /// 两表三形态：模块化身份 → 身份键；别名 → 同一身份命中；重复登记 → 去重；
 /// 平路径幻名 → 不命中且解析落平坦身份（不猜模块）。
@@ -472,7 +472,7 @@ fn test_sum_types_and_record_models_keyed_by_identity_three_shapes() {
     );
 }
 
-// ---- WBS 4.9.12 / D64：身份键表**没有**「字符串直查」通道 ----
+// ---- 身份键表**没有**「字符串直查」通道 ----
 
 /// 守卫形态说明：本仓选择**类型系统**做守卫——`Nominal` 不实现 `Borrow<str>`
 /// （见 `types/identity.rs` 的注释），因此 `HashMap<Nominal, _>::get("写名")`

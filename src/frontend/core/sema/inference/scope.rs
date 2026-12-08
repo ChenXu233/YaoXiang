@@ -183,7 +183,7 @@ pub struct VarInfo {
     pub type_identity: Option<DefPath>,
 }
 
-/// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/D55）。
+/// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/LSP 语义索引）。
 ///
 /// 采集点收敛在 [`ScopeManager`] 的四个 `add_*` 方法——所有绑定登记
 /// （顶层绑定、局部变量、参数、导入名）都经它们入链，无需在各登记点散布挂钩。
@@ -199,7 +199,7 @@ pub struct BindingEvent {
     pub type_info: Option<String>,
 }
 
-/// 语义引用事件：一次源码级标识符解析成功（#433/D55）。
+/// 语义引用事件：一次源码级标识符解析成功（#433/LSP 语义索引）。
 ///
 /// `resolves_to_span` 取命中 `VarInfo` 的 `definition_span`——与定义侧
 /// 事件同源，保证 `resolves_to: DefId` 能在 SemanticDB 里命中定义。
@@ -293,7 +293,7 @@ impl ScopeManager {
         std::mem::take(&mut self.binding_events)
     }
 
-    /// 登记一次源码级标识符引用（#433/D55）：在表达式解析臂解析成功处调用。
+    /// 登记一次源码级标识符引用（#433/LSP 语义索引）：在表达式解析臂解析成功处调用。
     ///
     /// `resolves_to_span` 取命中 `VarInfo` 的 `definition_span`；dummy 定义
     /// （导入名等）照登——排空后引用的 `resolves_to` 落空 DefId，跳转按
@@ -723,7 +723,7 @@ impl ScopeManager {
     /// 值环境里的**全部**编译期常量绑定（名字 → 值；可见面 = 全局 ∪ 参数链 ∪ 当前
     /// 局部链，由外向内，内层同名后写覆盖——与按名查找的可见性一致）。
     ///
-    /// 用途（D62 / issue #533，6.9.2-B 的第三类证据）：单值表达式（`k - 1`）的
+    /// 用途（量词读数 / issue #533，6.9.2-B 的第三类证据）：单值表达式（`k - 1`）的
     /// 编译期求值要把表达式里的自由名绑进既有 `ConstGenericEval`；求值器按名取用，
     /// 故这里给出可绑定的全集，不在调用点逐个反推自由变量。
     ///

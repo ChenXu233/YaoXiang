@@ -1,89 +1,89 @@
 ---
 title: 'Tutorial'
-description: 'Systematically learn YaoXiang core concepts'
+description: 'Learn the core concepts of YaoXiang systematically'
 ---
 
 # Welcome to the YaoXiang Universe!
 
-> "Wuji gives rise to Taiji. When Taiji moves, it generates Yang; when it rests, it generates Yin."
-> — Zhou Dunyi, _Explanation of the Diagram of the Supreme Ultimacy_
+> “From the limitless comes the Supreme Ultimate. Movement gives rise to Yang; stillness gives rise
+> to Yin.” — Zhou Dunyi, _The Taiji Diagram_
 
 This is the heart of the YaoXiang universe.
 
-In Eastern philosophy, "Yao" (爻) is the basic symbol composing hexagrams, where the transformations
-of Yin and Yang are fully contained. "Xiang" (象) is the external manifestation of the essence of
-things; all phenomena in the universe follow discernible patterns.
+In Eastern philosophy, a **yao** is the basic symbol from which trigrams are composed, embodying
+every change of Yin and Yang. A **xiang** is the outward expression of a thing’s essence; all things
+in the universe follow discernible patterns.
 
-**The YaoXiang programming language** is an attempt to integrate this ancient wisdom into the modern
+The **YaoXiang programming language** is an attempt to incorporate this ancient wisdom into a modern
 type system.
 
-## What is YaoXiang?
+## What Is YaoXiang?
 
-Imagine building with LEGO bricks:
+Imagine that you are building with LEGO bricks:
 
-| Concept       | LEGO          | YaoXiang             |
-| ------------- | ------------- | -------------------- |
-| Basic unit    | Brick         | **Type**             |
-| Composition   | Connection    | **Function mapping** |
-| Finished work | Airplane, car | **Program**          |
+| Concept       | LEGO         | YaoXiang             |
+| ------------- | ------------ | -------------------- |
+| Basic unit    | Brick        | **Type**             |
+| Combination   | Connecting   | **Function mapping** |
+| Finished item | Plane or car | **Program**          |
 
 In the world of YaoXiang, **everything is a type**:
 
-- Numbers are types, text is a type
-- A type itself is also a type (meta type)
-- A function is a bridge from one type to another
+- Numbers are types, and text is a type
+- Types themselves are also types (meta types)
+- Functions are bridges from types to types
 
 ## Core Features
 
-| Feature                  | YaoXiang                                  | Examples in Other Languages |
-| ------------------------ | ----------------------------------------- | --------------------------- |
-| Type system              | Dependent types + parametric polymorphism | TypeScript                  |
-| Memory management        | Ownership model (no GC)                   | Rust                        |
-| Asynchronous programming | Spawn model (seamless concurrency)        | async/await                 |
-| Syntax style             | Python style                              | Python                      |
+| Feature           | YaoXiang                                  | Other Language Example |
+| ----------------- | ----------------------------------------- | ---------------------- |
+| Type system       | Dependent types + parametric polymorphism | TypeScript             |
+| Memory management | Ownership model (no GC)                   | Rust                   |
+| Async programming | Spawn model (seamless concurrency)        | async/await            |
+| Syntax style      | Python-style                              | Python                 |
 
-**Summary in one sentence**: As fluid as writing Python, as safe as Rust.
+**In one sentence**: As fluid as Python, as safe as Rust.
 
 ## Learning Path
 
-### Users with a Programming Background
+### Users with Programming Experience
 
-If you already have a programming background, we suggest you start from "Quick Start for Experienced
-Developers".
+If you already have programming experience, we recommend starting with “Getting Started with Prior
+Experience.”
 
-[🚀 Quick Start →](getting-started)
+[🚀 Getting Started with Prior Experience →](getting-started)
 
-### Users without a Programming Background
+### Users without Programming Experience
 
-If you have no programming background, we suggest you start from "Beginner Tutorial".
+If you have no programming experience, we recommend starting with “Getting Started from Scratch.”
 
-[💡 Beginner Tutorial →](basics/variables/index.md)
+[💡 Getting Started from Scratch →](basics/variables/index.md)
 
-> **💡 Tip**: Having no programming background is actually an advantage — without the baggage of
-> other languages, you can most directly understand YaoXiang's design philosophy.
+> **💡 Tip**: Having no programming experience can actually be an advantage—you will not carry the
+> baggage of other languages and can understand YaoXiang’s design philosophy most directly.
 
-## Who is YaoXiang for?
+## Who Should Learn YaoXiang?
 
 - ✅ Explorers interested in programming language design
-- ✅ Fans of functional programming
+- ✅ Enthusiasts who enjoy functional programming
 - ✅ Practitioners interested in type systems
-- ✅ Developers who want to experience "seamless concurrency"
-- ❌ Teams needing to immediately ship production projects (the language is still experimental)
+- ✅ Developers who want to experience “seamless concurrency”
+- ❌ Teams that need to deploy to production immediately (the language is still experimental)
 
-> "The Tao that can be spoken is not the eternal Tao." — YaoXiang is still in an early exploration
-> stage; every pioneer is shaping its future.
+> “The Dao that can be spoken is not the eternal Dao.” — YaoXiang is still in an early stage of
+> exploration, and every pioneer is helping shape its future.
 
 ## Next Steps
 
 [🚀 Quick Start →](getting-started)
 
-Or, start from core concepts:
+Or begin with these core concepts:
 
-- [What is "everything is a type"?](basics/variables/)
-- [Why don't you need to write `await`?](getting-started#并作编程并发)
-- [What is ownership?](advanced/ownership/)
+- [What Does “Everything Is a Type” Mean?](basics/variables/)
+- [Why Don’t You Need to Write await?](getting-started#并作编程并发)
+- [What Is Ownership?](advanced/ownership/)
 
-### All Beginner Tutorial Chapters
+### All Chapters in Getting Started from Scratch
 
 - [Variables and Literals](basics/variables/index.md)
 - [Strings](basics/string/index.md)
@@ -93,15 +93,16 @@ Or, start from core concepts:
 - [Pattern Matching](basics/pattern-matching/index.md)
 - [Control Flow](basics/control-flow/index.md)
 
-### Advanced
+### Advanced Topics
 
-- [Type System](advanced/type-system/index.md) — Generics, interfaces, operator overloading
-- [Ownership](advanced/ownership/index.md) — Borrowing, references, and the ownership model
+- [Type System](advanced/type-system/index.md) - Generics, interfaces, and operator overloading
+- [Ownership](advanced/ownership/index.md) - Borrowing, references, and the ownership model
 
-We recommend starting your systematic learning journey from the [Quick Start](getting-started).
+For a systematic introduction, we recommend starting with [Quick Start](getting-started).
+
 ---
 
-> "As Heaven maintains vigor through movements, a gentleman should constantly strive for
-> self-improvement."
+> “As Heaven moves ever vigorously, so should the noble person strive unceasingly for
+> self-improvement.”
 >
-> May you discover your own Tao in the YaoXiang universe.
+> May you discover your own Dao in the YaoXiang universe.

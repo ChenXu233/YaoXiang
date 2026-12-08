@@ -359,7 +359,7 @@ impl TypeChecker {
             }
             if !matched {
                 let found = last_found.unwrap_or_else(|| candidates[0].clone());
-                // 显示口径（RFC-039 D64 补条款）：expected/found 都是函数类型、各含
+                // 显示口径（类型身份补条款）：expected/found 都是函数类型、各含
                 // 名义头，一次 `render_type_names` 取两串——同名不同身份（如 a.T vs
                 // b.T）在签名内部也按身份限定。
                 let names =
@@ -403,7 +403,7 @@ impl TypeChecker {
         if let Some(poly) = poly {
             if let MonoType::Struct(s) = &poly.body {
                 let mut s = s.clone();
-                // 接口名是名义名位（D64）：与注解里的接口写法同一解析器升格为身份
+                // 接口名是名义名位：与注解里的接口写法同一解析器升格为身份
                 // （本单元声明的接口 = 本单元模块键；native 接口/幻名保持平路径）。
                 // 只压平路径会让 Animal(Dog) 的实现面与 a: Animal 的注解面分属
                 // 两种编码，结构化子型/存在类型成员判定判异（E1101）。

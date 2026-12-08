@@ -33,8 +33,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to rebuild/re-publish (e.g. v0.8.2)'
-        required: true
+        description: 'Existing tag to rebuild/re-publish (e.g. v0.8.2; empty = normal release gate)'
+        required: false
+        default: ''
         type: string
 
 jobs:

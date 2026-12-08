@@ -48,7 +48,9 @@ use std.fs
 | `path_dirname` | `(path: &String) -> String` |
 | `path_extension` | `(path: &String) -> String` |
 
-<!-- stdlib:table:fs end -->## 函数
+<!-- stdlib:table:fs end -->
+
+## 函数
 
 ### read_file
 
@@ -198,7 +200,7 @@ mkdir: (path: &String) -> Bool
 <!-- stdlib:sig:fs.mkdir end -->
 
 创建**单层**目录，父目录必须已存在。需要递归创建时用
-[`mkdir_all`](#mkdir_all)。
+[`mkdir_all`](#mkdir-all)。
 
 返回：成功返回 `true`。错误：父目录缺失或目录已存在时抛出 `E6007`。
 

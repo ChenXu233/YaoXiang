@@ -1,7 +1,7 @@
 //! 悬停提示处理器测试
 //!
 //! 语义数据由真实 typecheck 管线产出（见 support 模块），遵守静默通道判定
-//! （RFC-039 D55 / coding-rules 第六部分）：禁止手工构造 definitions/references。
+//! （LSP 语义索引 / coding-rules 第六部分）：禁止手工构造 definitions/references。
 //!
 //! 测试覆盖：
 //! - 变量悬停显示推断类型

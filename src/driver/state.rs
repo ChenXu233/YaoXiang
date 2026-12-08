@@ -70,7 +70,7 @@ pub struct DriverOutcome {
     /// 3.4.6：MultiFile 也填本字段（只装 W 码警告——错误仍走 `failure`
     /// 契约），故 compile 与 check 两条路径的警告面同源同形。
     pub check_diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
-    /// 语义数据面（WBS 4.6.1）：仅 CollectAll 形态（LSP 项目内 / LSP 单文件
+    /// 语义数据面：仅 CollectAll 形态（LSP 项目内 / LSP 单文件
     /// 兜底）填充——目标文件的全量语义信息 + 非目标文件的顶层导出定义面；
     /// 其余形态恒空（无消费者）。文件身份为 OS 路径（`Unit.path` 的
     /// display 形态），URI 换算在 LSP 摄入边界完成。
@@ -106,13 +106,13 @@ impl fmt::Display for DriverError {
         match self {
             DriverError::StageNotWired(stage) => write!(
                 f,
-                "stage {} ({stage:?}) is not wired into the Driver yet (lands with WBS 4.2)",
+                "stage {} ({stage:?}) is not wired into the Driver yet",
                 stage.slug()
             ),
             DriverError::EmptyUnits => write!(f, "program has no compilation units"),
             DriverError::MultiUnitNotWired(stage) => write!(
                 f,
-                "stage {} ({stage:?}) supports only single-unit programs until WBS 4.2/3.4.8",
+                "stage {} ({stage:?}) supports only single-unit programs",
                 stage.slug()
             ),
         }
@@ -156,7 +156,7 @@ pub(in crate::driver) struct State {
     pub(in crate::driver) vendor_root: Option<PathBuf>,
     /// Registry 产物（多文件 Typecheck / IrGeneration 的共享注册表）
     pub(in crate::driver) registry: Option<ModuleRegistry>,
-    /// Registry 产物（跨文件方法调用解析，RFC-029）。键是方法身份（WBS 4.9.10 D-1）
+    /// Registry 产物（跨文件方法调用解析，RFC-029）。键是方法身份
     pub(in crate::driver) method_bindings:
         Option<HashMap<crate::frontend::core::types::identity::DefPath, MonoType>>,
     /// Registry 产物：方法面的**调用点槽位事实**（issue #568），与
@@ -172,7 +172,7 @@ pub(in crate::driver) struct State {
     pub(in crate::driver) merged_ir: Option<ModuleIR>,
     /// 义务账本结算结果（`assert_drained` 的产出；随 `DriverOutcome` 外发）
     pub(in crate::driver) obligations: ObligationSettlement,
-    /// 语义数据面（WBS 4.6.1）：CollectAll 形态（LSP 项目内 / LSP 单文件
+    /// 语义数据面：CollectAll 形态（LSP 项目内 / LSP 单文件
     /// 兜底）由 Typecheck 臂按单元汇入——Lsp 取目标文件（无论诊断成败，
     /// 染色/跳转在打字中间态不消失），SingleFile 兜底取唯一单元；此外
     /// Lsp 形态在臂尾从 registry 注入非目标文件的顶层导出定义面

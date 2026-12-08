@@ -1,9 +1,9 @@
-//! 语句与循环走查族（WBS S14.6）：`infer_stmt`、块、`for`、`if`、`try` 与容器族判定。
+//! 语句与循环走查族：`infer_stmt`、块、`for`、`if`、`try` 与容器族判定。
 //!
 //! 与 `super`（`expressions/mod.rs`）的分界：本文件放「语句级走查与容器族判定」；
 //! 表达式分派在 `dispatch.rs`，字面量/λ 在 `core.rs`。
 
-//! 除调用裁决族以外的全部方法（WBS 7.0.4 甲案）。
+//! 除调用裁决族以外的全部方法（甲案）。
 //!
 //! 方法体与文档注释逐字搬自原 `inference/expressions.rs`，语义未改；仅补跨模块可见性
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。

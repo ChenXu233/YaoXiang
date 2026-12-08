@@ -4,7 +4,7 @@
 //! - **A** `from_builtin_name`（`MONO_REL`）：名字 → MonoType 的解析表；每个 match 臂的**首个写法**
 //!   视为规范名，其余为别名（依据：源码每臂都把规范大写写法放首位）。
 //! - **B** `CONST_PARAM_TYPES`（`TYPECHECK_PROBE_REL`）：可作 const 泛型参数的类型名
-//!   （**A 的子集**语义；WBS 6.6.9 之前住在当时的 `parser/ast.rs`（6.7.1a 起为顶层 `ast/`），随 parser 封闭集清零移回 L3）。
+//! （**A 的子集**语义； 之前住在当时的 `parser/ast.rs`（6.7.1a 起为顶层 `ast/`），随 parser 封闭集清零移回 L3）。
 //! - **C** LSP 内置类型名清单（`LSP_REL`）：hover/definition 展示名（**A 规范名的超集**语义）。
 //!
 //! 三条检查：
@@ -22,7 +22,7 @@ use syn::{Expr, ExprLit, ImplItem, Item, Lit, Pat};
 use crate::dispositions::{self, Disposition};
 use crate::{LSP_REL, MONO_REL, TYPECHECK_PROBE_REL};
 
-/// WBS 6.1.2（2026-10-27 定稿）删除的 22 个内置名「实现内拼写」，加上
+/// （2026-10-27 定稿）删除的 22 个内置名「实现内拼写」，加上
 /// P10 S11.1（issue #513）迁出的 `DateTime` 临时兼容别名——共 23 条。
 ///
 /// 它们是 T2 的**常驻哨兵**：只要 `from_builtin_name` 再次接受其中任何一个，
@@ -69,7 +69,7 @@ pub struct NameTableReport {
     pub lsp: Vec<String>,
     pub lsp_line: usize,
     pub differences: Vec<Difference>,
-    /// 被 `from_builtin_name` 重新接受的、WBS 6.1.2 已删除的拼写（应为空）
+    /// 被 `from_builtin_name` 重新接受的、 已删除的拼写（应为空）
     pub removed_accepted: Vec<String>,
 }
 
@@ -126,20 +126,20 @@ impl NameTableReport {
                 }
             ));
         }
-        out.push_str("  权威清单（WBS 6.1.2 / SPEC §2.1）：15 个内置名。\n");
+        out.push_str("  权威清单（SPEC §2.1）：15 个内置名。\n");
         out.push_str("  15 名 = Never / Void / () / Bool / Int / Int8 / Int16 / Int32 / Int64 /\n");
         out.push_str("          Float / Float32 / Float64 / Char / String / Bytes（() 是 Void 的类型写法）。\n");
         out.push_str("  DateTime 注记：不属内置名（P10 S11 / issue #513 已迁出临时别名，\n");
         out.push_str("  解析表不接受它）；std.time 的 now / parse_time 返回类型就是 Int，\n");
         out.push_str("  LSP 清单（C）与解析表逐名一致，无已登记差异。\n");
         out.push_str(&format!(
-            "B `CONST_PARAM_TYPES`（:{}）：{} 项 —— {}\n",
+            "B `CONST_PARAM_TYPES`（{}）：{} 项 —— {}\n",
             self.const_param_line,
             self.const_param.len(),
             self.const_param.join(", ")
         ));
         out.push_str(&format!(
-            "C LSP 内置类型名清单（:{}）：{} 项 —— {}\n\n",
+            "C LSP 内置类型名清单（{}）：{} 项 —— {}\n\n",
             self.lsp_line,
             self.lsp.len(),
             self.lsp.join(", ")
@@ -318,7 +318,7 @@ pub fn check(root: &Path) -> Result<NameTableReport, String> {
     })
 }
 
-/// WBS 6.1.2 的哨兵：解析表重新接受的已删除拼写（应为空）。
+///  的哨兵：解析表重新接受的已删除拼写（应为空）。
 ///
 /// 单独成函数是为了能对「判据能红」做单元测试——`check()` 要读仓库文件，
 /// 测不到「加回一个拼写会怎样」。
@@ -477,7 +477,7 @@ fn parse_lsp_builtin_types(root: &Path) -> Result<(Vec<String>, usize), String> 
 mod tests {
     use super::*;
 
-    // WBS 6.1.2 的哨兵必须能红能绿：把 22 个拼写之一加回解析表，本门禁就要报红。
+    //  的哨兵必须能红能绿：把 22 个拼写之一加回解析表，本门禁就要报红。
     #[test]
     fn test_deprecated_acceptances_flags_reintroduced_spelling() {
         // Arrange：解析表接受了规范名 + 一个已删除拼写

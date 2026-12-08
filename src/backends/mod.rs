@@ -60,7 +60,7 @@ pub enum ExecutorError {
     Type(String, Option<Vec<StackFrame>>),
     /// Stack overflow
     ///
-    /// WBS 3.9.1：变体携带触发时的**真实**深度上限（此前恒传 0 给 E6004 的
+    /// 变体携带触发时的**真实**深度上限（此前恒传 0 给 E6004 的
     /// `limit` 参数，用户看到「递归深度超出限制 0」）。
     StackOverflow {
         /// 配置的调用深度上限（`ExecutorConfig::max_stack_depth`）
@@ -436,7 +436,7 @@ pub trait DebuggableExecutor: Executor {
 /// Configuration for an executor
 ///
 /// 配置在**任务派生时整体继承**（`Interpreter::for_task`）：任务解释器与主解释器
-/// 共用同一份配置快照，任务内 E6004 的 `limit` 因此与宿主配置同源（WBS 3.12）。
+/// 共用同一份配置快照，任务内 E6004 的 `limit` 因此与宿主配置同源。
 /// 派生路径只接收整个结构、不逐字段挑选——新增配置字段默认同样继承。
 #[derive(Debug, Clone)]
 pub struct ExecutorConfig {

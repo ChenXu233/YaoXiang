@@ -4,24 +4,23 @@ title: 'if-else-if-else'
 
 # if-else-if-else
 
-`if-else-if-else` is the most fundamental decision-making tool in programming. Its logic is very
-straightforward—**if a condition holds, execute some code; otherwise, check the next condition; if
+`if-else-if-else` is the most basic decision-making tool in programming. Its logic is very
+intuitive—**if a condition holds, execute a block of code; otherwise, check the next condition; if
 none hold, take the default path**.
 
 ## Basic Syntax
 
-In the syntax specification, the definitions of an `if` expression and an `if` statement are
-identical:
+The definitions of `if` expressions and `if` statements in the syntax specification are exactly the
+same:
 
 ```
 if Expr Block ('else' 'if' Expr Block)* ('else' Block)?
 ```
 
-Translated into everyday language: it starts with `if`, followed by a condition expression and a
-code block, then optionally zero or more `else if condition code block` clauses, and finally an
-optional `else code block`.
+In everyday language: `if` comes first, followed by a condition expression and a block of code, then
+zero or more `else if condition block` clauses, and finally an optional `else block`.
 
-The simplest form—just `if`:
+The simplest form—only `if`:
 
 <!-- docs-example: skip -->
 
@@ -43,7 +42,7 @@ if is_raining {
 }
 ```
 
-Multiple conditions with `else if`:
+Use `else if` for multiple conditions:
 
 ```yaoxiang
 score = 85
@@ -59,10 +58,10 @@ if score >= 90 {
 }
 ```
 
-## `if` as an Expression
+## if Is an Expression
 
-This is one of the most important features of YaoXiang's control flow: **`if` can be used as an
-expression that computes a value**.
+This is one of the most important features of YaoXiang control flow: **`if` can be used as an
+expression to compute a value**.
 
 ```yaoxiang
 // if expression: the value of each branch is assigned to result
@@ -75,15 +74,15 @@ result = if x > 0 {
 } else {
     "零"
 }
-// result is now one of "正数", "负数", or "零"
+// result is now one of the three possible branch values
 ```
 
-When `if` is used as an expression, the return types of all branches must be the same:
+When `if` is used as an expression, the return value types of all branches must be identical:
 
 ```yaoxiang
 score = 88
 
-// all branches return String — types match, no problem
+// All branches return String, so their types are consistent
 grade = if score >= 90 {
     "A"
 } else if score >= 80 {
@@ -96,17 +95,17 @@ grade = if score >= 90 {
 print(grade)  // "B"
 ```
 
-Inside each branch's code block, **the value of the last expression is the return value of that
-branch**. You can also use `return` to return explicitly, but in branches it's usually enough to
-just write the expression directly.
+Within the block of each branch, **the value of the final expression is the branch's return value**.
+You can also use `return` explicitly, but usually writing the expression directly in the branch is
+sufficient.
 
 ```yaoxiang
 age = 15
 
-// Write the expression directly — recommended
+// Write the expression directly—recommended
 category = if age < 18 { "未成年" } else { "成年" }
 
-// Or use explicit return — same effect
+// You can also use an explicit return—the result is the same
 category2 = if age < 18 {
     return "未成年"
 } else {
@@ -114,12 +113,12 @@ category2 = if age < 18 {
 }
 ```
 
-If you only use `if` for conditional branching and don't need a value, it's just an ordinary
-statement—fully compatible with the expression form.
+If you use `if` only for conditional execution and do not need a value, it is an ordinary
+statement—and it is fully compatible with the expression form.
 
-## Nested `if`
+## Nested if
 
-You can write another `if` inside an `if` to handle multi-level conditional checks:
+You can write another `if` inside an `if` to handle multiple levels of conditional logic:
 
 ```yaoxiang
 age = 25
@@ -136,14 +135,14 @@ if age >= 18 {
 }
 ```
 
-When expressions are nested, YaoXiang has no "dangling else" ambiguity like in C—every `else` always
+When expressions are nested, YaoXiang has no "dangling else" ambiguity like C—every `else` always
 belongs to the nearest unmatched `if`.
 
 ## Combining Conditions with Boolean Operators
 
-In conditions, you can use `and` and `or` to combine multiple checks, and the unary prefix `!` for
-negation. ⚠️ YaoXiang **does not have a `not` keyword** (only `and` / `or` are reserved words);
-writing `not is_banned` triggers a parse error `E0010`, so you must write `!is_banned`.
+You can combine multiple checks in a condition with `and` and `or`, and negate them with the unary
+prefix `!`. ⚠️ YaoXiang **does not have a `not` keyword** (the reserved words are only `and` /
+`or`); writing `not is_banned` produces the parse error `E0010`, so you must write `!is_banned`.
 
 ```yaoxiang
 username = "admin"
@@ -153,40 +152,40 @@ is_banned = false
 is_vip = true
 age = 25
 
-// and: both conditions must hold
+// and: both conditions must be true
 if username == "admin" and password == "123456" {
     print("登录成功")
 }
 
-// or: either condition holds
+// or: either condition may be true
 if role == "admin" or role == "moderator" {
     print("有管理权限")
 }
 
-// !: negation
+// !: negates the condition
 if !is_banned {
     print("允许发言")
 }
 
-// combined usage
+// Combining conditions
 if (age >= 18 and age <= 60) or is_vip {
     print("可以参加活动")
 }
 ```
 
-In terms of operator precedence, `!` is higher than `and`, and `and` is higher than `or`. If you're
-unsure, add parentheses to make your intent clearer.
+In terms of operator precedence, `!` has higher precedence than `and`, and `and` has higher
+precedence than `or`. When in doubt, add parentheses to make the intent clearer.
 
 ## Summary
 
-| Key Point       | Description                                                      |
-| --------------- | ---------------------------------------------------------------- |
-| Basic Structure | `if condition { ... } else if condition { ... } else { ... }`    |
-| `else if`       | YaoXiang uses `else if` to implement multi-way branching         |
-| Expression      | `if` can return a value; all branches must have the same type    |
-| Branch Return   | The value of the last expression in a branch is its return value |
-| Nesting         | You can write `if` inside `if`, no dangling-else ambiguity       |
-| Boolean Ops     | `and`, `or` to combine conditions, `!` to negate                 |
+| Key                 | Description                                                               |
+| ------------------- | ------------------------------------------------------------------------- |
+| Basic structure     | `if condition { ... } else if condition { ... } else { ... }`             |
+| else if             | YaoXiang uses `else if` to implement multiple branches                    |
+| Expression          | `if` can return a value, and all branches must have the same type         |
+| Branch return value | The value of the last expression in a branch block is the return value    |
+| Nesting             | You can nest an `if` inside another `if`, with no dangling-else ambiguity |
+| Boolean operations  | `and` and `or` combine conditions, while `!` negates                      |
 
-In the next chapter you'll learn about the `for` loop—the standard way to iterate over collections
-and ranges.
+In the next chapter, you will learn about the `for` loop—the standard way to iterate over
+collections and ranges.

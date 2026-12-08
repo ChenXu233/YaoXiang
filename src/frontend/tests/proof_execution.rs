@@ -11,7 +11,7 @@
 //! 实录）：静默丢义务的根因是证明执行器只求值被调函数**体**、从不检查其形参精化，
 //! 与 IR 生成器的谓词命名空间无关（负literal实参不可折叠另报 E2031，属另一既有边界）。
 //!
-//! 追加（issue #509 残留②，WBS 3.21.5）：E4018 proof_false/proof_error 形态的
+//! 追加（issue #509 残留②）：E4018 proof_false/proof_error 形态的
 //! constraint 参数位句式在 locales（E4018.proof_*.constraint）随 error_lang
 //! 渲染——端到端渲染级锚钉住 en 逐字形态。
 

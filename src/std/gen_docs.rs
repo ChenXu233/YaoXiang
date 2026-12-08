@@ -335,10 +335,15 @@ pub fn fix_stdlib_docs(root: &Path) -> Result<usize, String> {
             let actual = &out[s + start.len()..s + e_rel];
             if normalize(actual) != normalize(&body) {
                 // 区间内首尾各留一个空行：markdownlint MD058 要求表格前后有空行。
-                out.replace_range(
-                    s..s + e_rel + end.len(),
-                    &format!("{start}\n\n{body}\n\n{end}"),
-                );
+                let replacement = format!("{start}\n\n{body}\n\n{end}");
+                let end_at = s + replacement.len();
+                out.replace_range(s..s + e_rel + end.len(), &replacement);
+                // 结束标记后必须换行：否则它会把紧随其后的标题粘成
+                // `<!-- ... end -->## 函数`——该标题在 Markdown 里**不是标题**，
+                // 于是 zh/en 的标题数在翻译侧系统性差 1（issue #618 的实证之一）。
+                if !out[end_at..].starts_with('\n') {
+                    out.insert(end_at, '\n');
+                }
             }
         }
 

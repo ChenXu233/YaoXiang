@@ -9,7 +9,7 @@
 //! 编译路径：单文件 Pipeline 与 orchestrator 四入口（compile_project /
 //! check_project / analyze_source_in_project / compile_embedded_module）。
 //! 此前实现只挂在 pipeline.rs 一个方法里，orchestrator 够不到，义务在
-//! 多文件路径被静默丢弃（02-stage-contract §正确性漏洞证据链，WBS 3.1.2）。
+//! 多文件路径被静默丢弃（01-architecture §义务账本）。
 //! 禁令三要求同一行为只有一处实现，故抽为中立模块供各入口共享。
 //!
 //! # 为什么不放 sema/proof/
@@ -69,7 +69,7 @@ struct ProofExecState {
 /// 调用方契约：**仅在类型检查无错误时调用**（与 pipeline 的门控一致——
 /// 带病 AST 执行证明函数只会产出噪声诊断）。
 // pub(crate)：driver（L1）的 Stage::ProofExecution 臂是唯一新调用方
-// （WBS 4.1.3，02 §改动清单）；orchestrator 存量调用点随 4.2 迁走后归位再议
+// （02 §改动清单）；orchestrator 存量调用点随 4.2 迁走后归位再议
 /// 证明函数的**定义面**：一个单元的 AST 与该单元的检查结果。
 ///
 /// 调用点的证明义务只带裸名（约束里的 ConstExpr::Call），定义可能落在被导入的
@@ -477,7 +477,12 @@ fn execute_single_proof_fn(
     let mut bytecode_module = crate::middle::bytecode::BytecodeModule::from(bytecode_file);
     bytecode_module.entry_point = None;
 
-    let args: Vec<RuntimeValue> = call.args.iter().map(from_const_value).collect();
+    let args: Vec<RuntimeValue> = call
+        .args
+        .iter()
+        .map(from_const_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("证明函数 '{}' 实参转换失败: {}", call.func_name, e))?;
 
     let mut interpreter = Interpreter::new();
     interpreter

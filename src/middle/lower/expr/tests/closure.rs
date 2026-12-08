@@ -1,7 +1,7 @@
-//! 闭包环境直驱测试 — RFC-009a 自由变量捕获、RFC-024 spawn 与 RFC-039 D22
+//! 闭包环境直驱测试 — RFC-009a 自由变量捕获、RFC-024 spawn 与 synth 边界
 //!
 //! 准入（条款门 + 证明门）：RFC-009a 的柯里 env、RFC-024 的 spawn Move 捕获与
-//! RFC-039 D22 的显式环境边界。完整管线用例同时观察 MakeClosure.env 与消费端；
+//! synth 边界的显式环境边界。完整管线用例同时观察 MakeClosure.env 与消费端；
 //! 直接 lowering 探针只测收集器，不改变 SPEC 对普通 lambda 隐式捕获的禁止。
 //! 闭包由父函数 MakeClosure 关系、形参数和捕获槽定位，不依赖内部命名。
 //! B 类先红后绿只声明真实红过的嵌套、错误恢复、spawn-for 槽位与双运行时

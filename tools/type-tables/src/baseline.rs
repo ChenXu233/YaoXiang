@@ -28,7 +28,7 @@
 //! IR 原生收窄载体 `TypeDeclBody`）后，`REBUILD_FUNCTIONS` 里的最后两条
 //! （`substitute_type_in_ast` 与反向桥 `mono_to_ast_type`）连同 6.5 的
 //! `without_fn_param_names` 全部删除——**登记表与口径快照现均为空**（`&[]`），
-//! 基线里所有 AST→AST 与反向桥列归零（逐变体数字见 任务 6.6.12 的提交信息的门禁红态与刷新表）。
+//! 基线里所有 AST→AST 与反向桥列归零（逐变体数字见任务 6.6.12 的提交信息的门禁红态与刷新表）。
 //!
 //! **6.6.11 刷新（2026-11-01）**：删掉 `Instruction::Cast` / `Instruction::TypeTest` 两个
 //! **零生产者**死变体后，`mono/function.rs::substitute_type_ast` 失去唯一调用者并随之删除——
@@ -46,7 +46,7 @@
 //! （提交号在推送后才可取，见 commit-convention.md「提交粒度」）。
 //!
 //! 上一次冻结（6.3，删除 03 §5.2 的 13 个死变体后）见 git 历史；6.0 原始勘察冻结于
-//! `bfe2f6ba366ff0c45f517a4bec8d7e87b0a59696`（见 任务 6.0 的提交信息）。
+//! `bfe2f6ba366ff0c45f517a4bec8d7e87b0a59696`（见任务 6.0 的提交信息）。
 //!
 //! **数字必须同时钉住两样东西（6.6.3 复审 F1/F2 的修复）**：
 //! 1. **源码树**（[`SCOUT_BASELINE_REV`]）——同一份源码才谈得上同样的点数；
@@ -87,7 +87,7 @@ pub struct BaselineRow {
 /// - 6.6.12：删 `ast.rs::without_fn_param_names`（11 变体各 −1）+ `substitute_type_in_ast`
 ///   （8 变体各 −1）+ 反向桥 `mono_to_ast_type`（`Name` 反向桥 3→0、`Fn`/`Generic`/`Ref`
 ///   各 1→0）⇒ 在该树上上述各行按清单**各多 1**（`Name` 合计 5 / 反向桥 3，`Fn`/`Generic`/
-///   `Ref` 合计各多 2），逐行数字见 任务 6.6.12 的提交信息。
+///   `Ref` 合计各多 2），逐行数字见任务 6.6.12 的提交信息。
 pub const SCOUT_BASELINE_REV: &str = "343ed13b0777c5c21420a6dbcda9e80cf1c017fb";
 
 /// 口径 revision：上表的数字**按哪一代 `scan.rs` 分类登记表**量出来的。
@@ -370,20 +370,20 @@ impl BaselineMismatch {
         let mut line = match (self.measured, self.baseline) {
             (Some(m), Some(b)) => {
                 let mut head = format!(
-                    "{}：前向 实测{}(基线{}) / AST→AST 实测{}(基线{}) / 反向桥 实测{}(基线{})",
+                    "{}：前向实测{}(基线{}) / AST→AST 实测{}(基线{}) / 反向桥实测{}(基线{})",
                     self.variant, m[1], b[1], m[2], b[2], m[3], b[3]
                 );
                 if m[0] != b[0] {
-                    head.push_str(&format!("；合计 实测{}(基线{})", m[0], b[0]));
+                    head.push_str(&format!("；合计实测{}(基线{})", m[0], b[0]));
                 }
                 head
             }
             (Some(m), None) => format!(
-                "{}：基线外新增变体（实测 合计{} / 前向{} / AST→AST{} / 反向桥{}）",
+                "{}：基线外新增变体（实测合计{} / 前向{} / AST→AST{} / 反向桥{}）",
                 self.variant, m[0], m[1], m[2], m[3]
             ),
             (None, Some(b)) => format!(
-                "{}：实测缺失（基线 合计{} / 前向{} / AST→AST{} / 反向桥{}）",
+                "{}：实测缺失（基线合计{} / 前向{} / AST→AST{} / 反向桥{}）",
                 self.variant, b[0], b[1], b[2], b[3]
             ),
             (None, None) => format!("{}：实测与基线同时缺失（不应发生）", self.variant),
@@ -410,7 +410,7 @@ impl BaselineMismatch {
 ///
 /// 生产路径走本函数（基线 = [`SCOUT_BASELINE`]）；判据自测走 [`mismatches_with`]
 /// **注入自造基线表**——夹具读生产常量会在生产表变更/清空时悄悄退化成「在验证空表」
-/// （WBS 6.6.21 的教训）。
+/// （的教训）。
 pub fn mismatches(stats: &[VariantStats]) -> Vec<BaselineMismatch> {
     mismatches_with(stats, SCOUT_BASELINE)
 }
@@ -512,7 +512,7 @@ pub fn render_comparison(stats: &[VariantStats]) -> String {
             out.push_str(&format!("  {line}\n"));
         }
     }
-    out.push_str("（单元格 = 实测(=基线)；四列依次为 合计 / 前向 / AST→AST / 反向桥）\n");
+    out.push_str("（单元格 = 实测(=基线)；四列依次为合计 / 前向 / AST→AST / 反向桥）\n");
     out.push_str(&format!(
         "{:<12} {:>16} {:>16} {:>16} {:>16}\n",
         "变体", "合计", "前向", "AST→AST", "反向桥"
@@ -569,10 +569,10 @@ mod tests {
     use crate::scan::{ScanResult, SiteClass, VariantDecl};
     use crate::t1::ForwardReport;
 
-    // 守则（WBS 6.6.21）：**夹具不得依赖生产常量的当前内容**。
+    // 守则：**夹具不得依赖生产常量的当前内容**。
     //
     // 反例（本批修掉的三条）：夹具读 `REBUILD_FUNCTIONS` / `SCOUT_BASELINE_CALIBER` /
-    // `SCOUT_BASELINE` 来造期望值。生产表在 WBS 6.6.12 被清空后，这些夹具没有报错，
+    // `SCOUT_BASELINE` 来造期望值。生产表在被清空后，这些夹具没有报错，
     // 而是**悄悄退化成「在验证空表」**（map 空集 → 断言恒假 / 期望点名一个已不存在的条目），
     // 恰好把「判据是否还能失败」这件事遮掉。凡验「判据本身」的用例，一律自造输入；
     // **验生产不变量**的用例（如 `test_caliber_drift_clean_on_frozen_snapshot`）可以读

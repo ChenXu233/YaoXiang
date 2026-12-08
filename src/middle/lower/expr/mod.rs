@@ -3,7 +3,7 @@
 //! `generate_expr_ir` 是入口（存在类型包装点查表），`generate_expr_ir_inner` 是总派发器；
 //! 各类表达式按方法簇分在同目录子模块。闭包自由变量收集器（`collect_free_vars_*`）
 //! 是 lambda 体与匿名绑定共用的纯 AST 遍历。方法体逐字搬自原 `middle/ir/ir_gen.rs`
-//! （WBS 7.0.3），语义未改。
+//! ，语义未改。
 
 mod access;
 mod call;

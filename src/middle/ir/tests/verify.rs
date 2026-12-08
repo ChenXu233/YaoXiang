@@ -1,10 +1,10 @@
-//! WBS 2.1 / RFC-039 P2：IR 静态校验器判据（07-equivalence-oracle 第一层）
+//! IR 静态校验器判据（03-ir-and-criteria 第一层）
 //!
 //! 三层结构：
 //! 1. 单元测试——7 项不变量逐项正反例（手工构造 IR，正例过 / 反例必报对应类别）
-//! 2. SSA 模式负测试——现有多次定义策略下 verify_ssa 必红（D38：唯一定义是
+//! 2. SSA 模式负测试——现有多次定义策略下 verify_ssa 必红（verify_loose：唯一定义是
 //!    SSA 化要消除的能力依赖，红是正确性证据而非缺陷）
-//! 3. test_verify_loose_corpus_green（WBS 2.1.2 硬门槛判据）——全语料真实生成
+//! 3. test_verify_loose_corpus_green（硬门槛判据）——全语料真实生成
 //!    序列产出的 ModuleIR 上 verify_loose 必须跑绿，且校验面非空（9.6 门禁的
 //!    防假门禁断言：函数数与指令数必须 > 0）。
 
@@ -43,7 +43,7 @@ fn violations_of(
 // 不变量 4：jump 目标存在
 // =====================
 
-/// 不变量 4 正例：跳转目标在指令总数内合法（07 §第一层 jump 目标存在）。
+/// 不变量 4 正例：跳转目标在指令总数内合法（03-ir-and-criteria §SSA 纪律 jump 目标存在）。
 #[test]
 fn test_jump_target_in_range_passes() {
     // Arrange：Jmp -> 1（合法），随后 Ret
@@ -548,7 +548,7 @@ fn test_ssa_shaped_ir_passes_verify_ssa() {
 }
 
 // =====================
-// 不变量 7：内层隔离（WBS 2.1.4 起按**槽身份**判定：LocalSlot::origin）
+// 不变量 7：内层隔离（按**槽身份**判定：LocalSlot::origin）
 // =====================
 
 /// 不变量 7 负控（手工 IR 直驱）：一张槽位表混入**两个生成帧** ⇒ 必红。
@@ -696,7 +696,7 @@ fn test_inner_isolation_same_local_name_across_frames_pass() {
 }
 
 // =====================
-// 不变量 7 定向回归（WBS 2.1.4）：两语料形态走**生产入口**后 post-mono 必须绿
+// 不变量 7 定向回归：两语料形态走**生产入口**后 post-mono 必须绿
 // =====================
 
 /// 走生产单文件入口（lex→parse→typecheck→ir_gen→合并嵌入 std→mono→post-mono DCE）
@@ -891,14 +891,14 @@ main()
     );
 }
 // =====================
-// WBS 2.1.2 判据：verify_loose 在现有非 SSA IR 上跑绿（P7 批 a 准入硬门槛）
+//  判据：verify_loose 在现有非 SSA IR 上跑绿（P7 批 a 准入硬门槛）
 // =====================
 
 /// 全语料（tests/yaoxiang/ + src/std/tests/，剔 skip / compile-error——
 /// 不到达 IR 生成的文件不在合同面）逐文件走 lex→parse→typecheck→ir_gen
 /// 真实生成序列，产出的 ModuleIR 必须过 verify_loose。
 ///
-/// D38：跑不绿不开豁免——跑不绿说明 ir_gen 存在隐式「同槽多次写」类
+/// verify_loose：跑不绿不开豁免——跑不绿说明 ir_gen 存在隐式「同槽多次写」类
 /// 依赖，是必须登记的缺陷。本判据红 = P7 批 a  blocked，如实报告。
 ///
 /// 非空断言（门禁 9.6 防假门禁）：校验的函数数与指令数必须 > 0，
@@ -1008,7 +1008,7 @@ fn test_verify_ssa_corpus_green() {
 }
 
 // =====================
-// 不变量 8：量词事实自洽（D62 / issue #533）
+// 不变量 8：量词事实自洽（量词读数 / issue #533）
 // =====================
 
 /// 不变量 8 反例：**临时槽**不得携带 q=0 事实——量词是声明绑定的事实，

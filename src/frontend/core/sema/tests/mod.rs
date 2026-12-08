@@ -42,6 +42,7 @@ mod record_evidence_import;
 mod record_witness_term;
 mod rfc010;
 mod rfc010a;
+mod rfc010b;
 mod rfc011;
 mod rfc011a;
 pub(crate) mod rfc011a_dispatch;

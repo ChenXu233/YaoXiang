@@ -31,7 +31,7 @@ impl Interpreter {
                 Ok(StepOutcome::Continue)
             }
             BytecodeInstr::LoadConst { dst, const_idx } => {
-                let val = self.load_constant(*const_idx);
+                let val = self.load_constant(*const_idx)?;
                 self.call_stack[fi].set_slot(dst.0 as usize, val);
                 self.call_stack[fi].advance();
                 Ok(StepOutcome::Continue)
