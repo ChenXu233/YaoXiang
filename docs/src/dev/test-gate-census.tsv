@@ -1886,6 +1886,97 @@ test_builtin_string_and_bytes_codes_require_flat_identity_without_args	src/middl
 test_debug_section_round_trip	src/middle/bytecode/tests/file.rs	assert_eqx5	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_debug_section_round_trip_global_names	src/middle/bytecode/tests/file.rs	assert_eqx2 expectx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_string_and_bytes_codes_reject_non_builtin_identity	src/middle/bytecode/tests/file.rs	assert_eqx6 matchesx1 assertx1 expectx12	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_poly_type_generalization_becomes_implicit_pi	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_poly_type_const_binder_becomes_implicit_pi	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dep_fn_activation_builds_pi_telescope	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dep_fn_refined_parameter_uses_predicate_lowering	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_refined_without_predicate_lowering_is_recorded_legacy	src/middle/dep_bridge/tests/migrate.rs	assert_eqx4 assertx1 is_somex1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_migrate_type_records_core_for_supported_type	src/middle/dep_bridge/tests/migrate.rs	assert_eqx2 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ledger_rejects_two_routes_for_one_declaration	src/middle/dep_bridge/tests/migrate.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_missing_core_constant_is_a_hard_error	src/middle/dep_bridge/tests/migrate.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_int_widths_are_distinct_core_types	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 assert_nex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_with_free_variable_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_of_wrong_proposition_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unregistered_constant_in_proof_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_in_its_own_universe_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_exists_large_elimination_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_le_large_elimination_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_never_large_elimination_is_allowed	src/middle/dep_core/tests/adversarial.rs	assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_irrelevance_does_not_identify_data_types	src/middle/dep_core/tests/adversarial.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_fuel_exhaustion_reports_failure	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_valid_proof_is_reproducible_across_kernels	src/middle/dep_core/tests/adversarial.rs	assert_eqx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_reference_in_proof_requires_audit	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_audited_opaque_reference_is_accepted	src/middle/dep_core/tests/audit.rs	assert_eqx1 expectx4 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_reference_through_transparent_definition_requires_audit	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_fingerprint_changes_with_body	src/middle/dep_core/tests/audit.rs	assert_eqx1 assert_nex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_self_referential_transparent_definition_is_rejected	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_family_in_own_index_parameter_type_is_rejected	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_family_in_constructor_index_binder_type_is_rejected	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_pi_formation_uses_max_universe	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_identity_lambda_checks_against_function_type	src/middle/dep_core/tests/check.rs	assert_eqx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_application_infers_codomain_substitution	src/middle/dep_core/tests/check.rs	assert_eqx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_cumulativity_accepts_type_at_higher_universe	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_in_its_own_universe_is_rejected	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_lambda_domain_mismatch_is_rejected	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_record_projection_substitutes_previous_fields	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_record_rejects_wrong_field_type	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_irrelevance_identifies_same_proposition	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_check_proof_accepts_hypothesis	src/middle/dep_core/tests/check.rs	assert_eqx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_check_proof_rejects_data_type	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_reduces_addition	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_reduces_multiplication	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_requires_every_constructor_case	src/middle/dep_core/tests/check.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_family_application_space_uses_family_rule	src/middle/dep_core/tests/check.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_universe_space_is_type_level	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_space_join_over_type_arguments	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_list_length_by_structural_induction	src/middle/dep_core/tests/corpus.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_sigma_record_and_projection	src/middle/dep_core/tests/corpus.rs	assert_eqx2 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_fin_index_unification	src/middle/dep_core/tests/corpus.rs	assertx1 is_okx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_option_constructor_checks_against_family	src/middle/dep_core/tests/corpus.rs	assertx1 is_okx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_implicit_type_argument_inferred_from_argument	src/middle/dep_core/tests/elaborate.rs	assert_eqx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_implicit_binder_wrapped_in_check_mode	src/middle/dep_core/tests/elaborate.rs	assert_eqx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_index_inferred_from_expected_type	src/middle/dep_core/tests/elaborate.rs	assert_eqx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_indices_inferred_for_cons	src/middle/dep_core/tests/elaborate.rs	assert_eqx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unsolved_implicit_argument_is_rejected	src/middle/dep_core/tests/elaborate.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_index_mismatch_is_rejected	src/middle/dep_core/tests/elaborate.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_elaboration_checks_cases	src/middle/dep_core/tests/elaborate.rs	assertx1 expectx6 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_lambda_erases_to_nothing	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_record_drops_proof_field_and_keeps_data	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_argument_is_dropped_from_application	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_projection_index_is_remapped_after_erasure	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_vector_constructor_keeps_only_data_arguments	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_argument_is_dropped_from_polymorphic_application	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unknown_space_is_conservatively_kept	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_constructor_erases_to_nothing	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_erasure_rejects_dropped_binder_used_as_data	src/middle/dep_core/tests/erase.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_family_eliminated_into_data_is_rejected	src/middle/dep_core/tests/erase.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_on_nat_compiles_to_recursor	src/middle/dep_core/tests/matching.rs	assert_eqx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_infers_nondependent_motive_from_expected_type	src/middle/dep_core/tests/matching.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_infer_without_motive_is_rejected	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_reports_missing_constructor_case	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_reports_duplicate_constructor_case	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_reports_unknown_constructor_case	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_append_compiles_and_preserves_length	src/middle/dep_core/tests/matching.rs	assertx1 expectx6 helperx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_eq_symmetry_with_dependent_motive	src/middle/dep_core/tests/matching.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_on_empty_family_needs_no_data	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_rejects_large_elimination_of_proof_family	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_prelude_declarations_pass_kernel_validation	src/middle/dep_core/tests/prelude.rs	assertx1 is_okx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_prelude_reports_expected_spaces	src/middle/dep_core/tests/prelude.rs	assert_eqx3 expectx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_eta_equivalence_identifies_function_with_expansion	src/middle/dep_core/tests/reduce.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_transparent_definition_unfolds	src/middle/dep_core/tests/reduce.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_definition_does_not_unfold	src/middle/dep_core/tests/reduce.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_normalize_computes_addition	src/middle/dep_core/tests/reduce.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_transparent_cycle_is_rejected	src/middle/dep_core/tests/reduce.rs	assertx1 is_errx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_prelude_passes_kernel_validation	src/middle/dep_core/tests/signature.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_declare_nat_registers_constructors_in_order	src/middle/dep_core/tests/signature.rs	assert_eqx4 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_duplicate_constant_declaration_is_rejected	src/middle/dep_core/tests/signature.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_negative_occurrence_is_rejected	src/middle/dep_core/tests/signature.rs	matchesx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_index_type_mismatch_is_rejected	src/middle/dep_core/tests/signature.rs	matchesx1 assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_shift_keeps_bound_variables_unchanged	src/middle/dep_core/tests/term.rs	assert_eqx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_shift_lifts_free_variables_under_binder	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_subst_top_replaces_innermost_binding	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_instantiate_replaces_telescope_in_order	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_free_variables_ignore_bound_ones	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_yx_std_export_alias_value_is_make_closure	src/middle/ir/tests/alias_fn_value.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_method_binding_without_signature_reports_diagnostic_instead_of_panicking	src/middle/ir/tests/batch_method_bind.rs	assert_eqx1 assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_method_binding_bare_lambda_without_signature_reports_diagnostic	src/middle/ir/tests/batch_method_bind.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
