@@ -22,6 +22,7 @@
 | 014c-workspace.md | RFC-014c: 工作空间支持 | 已接受 | -- | accepted\014c-workspace.md | #113 | -- | -- | -- |
 | 015-configuration-system.md | RFC-015: YaoXiang 配置系统设计 | 已接受 | -- | accepted\015-configuration-system.md | #133 | -- | -- | -- |
 | 017-lsp-support.md | RFC-017: 语言服务器协议（LSP）支持设计 | 已接受 | 已完成 | accepted\017-lsp-support.md | #11 | -- | -- | -- |
+| 018-llvm-aot-compiler.md | RFC-018：LLVM AOT 编译器设计 | 已接受 | -- | accepted\018-llvm-aot-compiler.md | #14 | -- | -- | -- |
 | 024-concurrency-model.md | RFC-024：基于 spawn 的并发运行时语义 | 已接受 | -- | accepted\024-concurrency-model.md | #89 | -- | -- | -- |
 | 026-ffi-core-mechanism.md | RFC-026：FFI 核心机制 | 已接受 | -- | accepted\026-ffi-core-mechanism.md | #93 | -- | -- | -- |
 | 027-compile-time-evaluation-types.md | RFC-027：编译期谓词与统一静态验证 | 已接受 | 进行中 | accepted\027-compile-time-evaluation-types.md | #90 | -- | -- | -- |
@@ -42,7 +43,6 @@
 | 023-closure-capture-model.md | RFC-023: 闭包捕获模型 | 已废弃 | -- | deprecated\023-closure-capture-model.md | -- | -- | -- | -- |
 | 002-cross-platform-io-libuv.md | RFC-002：基于 libuv 的资源类型 IO 实现层 | 草案 | -- | draft\002-cross-platform-io-libuv.md | #102 | -- | -- | -- |
 | 011c-dependently-typed-core.md | RFC-011c: 完整 Π/Σ 核心（依赖类型、归纳族与证明项） | 草案 | 未开始 | draft\011c-dependently-typed-core.md | #603 | -- | -- | -- |
-| 018-llvm-aot-compiler.md | RFC-018：LLVM AOT 编译器设计 | 草案 | -- | draft\018-llvm-aot-compiler.md | #14 | -- | -- | -- |
 | 026b-yx-bindgen.md | RFC-026b: yx-bindgen 工具链 | 草案 | -- | draft\026b-yx-bindgen.md | -- | -- | -- | -- |
 | 027b-certificate-exchange-kernel-check.md | RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面 | 草案 | 未开始 | draft\027b-certificate-exchange-kernel-check.md | #15 | -- | -- | -- |
 | 027c-relation-specs.md | RFC-027c: L2 关系规格（程序等价、细化与翻译验证） | 草案 | 未开始 | draft\027c-relation-specs.md | #603 | -- | -- | -- |

@@ -15,7 +15,7 @@ updated: '2026-06-05（废弃）'
 >
 > - [RFC-001: 并作模型与错误处理系统](001-concurrent-model-error-handling.md)
 > - [RFC-008: Runtime 并发模型与调度器脱耦设计](../accepted/008-runtime-concurrency-model.md)
-> - [RFC-018: LLVM AOT 编译器与 L3 透明并发设计](../draft/018-llvm-aot-compiler.md)
+> - [RFC-018: LLVM AOT 编译器与 L3 透明并发设计](../accepted/018-llvm-aot-compiler.md)
 > - [RFC-021: 库驱动 FFI 扩展与跨语言调用支持](021-library-driven-ffi-extension.md)
 
 ## 摘要
@@ -394,7 +394,7 @@ enum NodeKind {
 
 - [RFC-001: 并作模型与错误处理系统](001-concurrent-model-error-handling.md)
 - [RFC-008: Runtime 并发模型与调度器脱耦设计](../accepted/008-runtime-concurrency-model.md)
-- [RFC-018: LLVM AOT 编译器与 L3 透明并发设计](../draft/018-llvm-aot-compiler.md)
+- [RFC-018: LLVM AOT 编译器与 L3 透明并发设计](../accepted/018-llvm-aot-compiler.md)
 - [RFC-021: 库驱动 FFI 扩展与跨语言调用支持](021-library-driven-ffi-extension.md)
 - [SSA 形式与 Phi 函数](https://en.wikipedia.org/wiki/Static_single_assignment_form)
 - [Chase-Lev 双端队列](https://en.wikipedia.org/wiki/Double-ended_queue#Chase-Lev_deque)

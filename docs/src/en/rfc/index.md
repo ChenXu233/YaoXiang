@@ -76,7 +76,7 @@ title: 'RFC Index'
 | ↳ RFC-014c | [RFC-014c: Workspace Support](accepted/014c-workspace.md)                                                                            | 晨煦      | 2026-06-11 | Accepted         |
 | RFC-015    | [RFC-015: YaoXiang Configuration System Design](accepted/015-configuration-system.md)                                                | 晨煦      | 2026-02-12 | Accepted         |
 | RFC-017    | [RFC-017: Language Server Protocol (LSP) Support Design](accepted/017-lsp-support.md)                                                | 晨煦      | 2026-02-15 | Draft            |
-| RFC-018    | [RFC-018: LLVM AOT Compiler Design](draft/018-llvm-aot-compiler.md)                                                                  | 晨煦      | 2026-02-15 | Draft            |
+| RFC-018    | [RFC-018: LLVM AOT Compiler Design](accepted/018-llvm-aot-compiler.md)                                                                  | 晨煦      | 2026-02-15 | Accepted         |
 | RFC-024    | [RFC-024: spawn-Based Concurrency Runtime Semantics](accepted/024-concurrency-model.md)                                              | 晨煦      | 2026-06-05 | Accepted         |
 | RFC-026    | [RFC-026: FFI Core Mechanism](accepted/026-ffi-core-mechanism.md)                                                                    | 晨煦      | 2026-07-03 | Accepted         |
 | ↳ RFC-026a | [RFC-026a: Extensible FFI Mechanism System](review/026a-extensible-ffi-system.md)                                                    | 晨煦      | 2026-06-05 | Under Review RFC |

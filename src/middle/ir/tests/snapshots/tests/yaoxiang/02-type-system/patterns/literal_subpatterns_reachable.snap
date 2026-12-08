@@ -6,25 +6,29 @@ module
     slot[0] m : Int(64) @depth1
     slot[1] n : Int(64) @depth2
     locals_total=7
-    values_total=18
+    values_total=22
     value v0: Void @block0
     value v1: Generic { name: "Maybe", args: [Int(64)] } @block0
     value v2: TypeRef("?") @block0
     value v3: Int(64) @block0
     value v4: Bool @block0
-    value v5: TypeRef("?") @block0
-    value v6: Int(64) @block0
-    value v7: Bool @block0
-    value v8: Int(64) @block0
-    value v9: TypeRef("?") @block0
-    value v10: Int(64) @block0
-    value v11: Bool @block0
-    value v12: TypeRef("?") @block0
-    value v13: Int(64) @block0
-    value v14: TypeRef("?") @block0
-    value v15: Int(64) @block0
-    value v16: Bool @block0
-    value v17: Int(64) @block0
+    value v5: TypeRef("?") @block1
+    value v6: Int(64) @block1
+    value v7: Bool @block1
+    value v8: Int(64) @block2
+    value v9: TypeRef("?") @block3
+    value v10: Int(64) @block3
+    value v11: Bool @block3
+    value v12: TypeRef("?") @block4
+    value v13: Int(64) @block4
+    value v14: TypeRef("?") @block5
+    value v15: Int(64) @block5
+    value v16: Bool @block5
+    value v17: Int(64) @block6
+    value v18: Void @block2
+    value v19: Void @block4
+    value v20: Void @block6
+    value v21: Void @block7
     Load %0 <- arg%0
     Load v0 <- void
     Load v1 <- %0
@@ -37,7 +41,7 @@ module
     Eq v7 <- v5, v6
     JmpIfNot v7 -> instr(14)
     Load v8 <- int(5)
-    Move v0 <- v8
+    Move v18 <- v8
     Jmp -> instr(32)
     VariantTag v9 <- v1 : Maybe
     Load v10 <- int(0)
@@ -47,7 +51,7 @@ module
     Drop v1
     Move %1 <- v12
     Load v13 <- %1
-    Move v0 <- v13
+    Move v19 <- v13
     Jmp -> instr(32)
     VariantTag v14 <- v1 : Maybe
     Drop v1
@@ -55,31 +59,35 @@ module
     Eq v16 <- v14, v15
     JmpIfNot v16 -> instr(32)
     Load v17 <- int(0)
-    Move v0 <- v17
+    Move v20 <- v17
     Jmp -> instr(32)
-    Ret v0
+    Phi v21 <- [2: v18, 4: v19, 5: v0, 6: v20]
+    Ret v21
   fn Point() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [x: Int(64) ; y: Int(64)]
   fn sum_point(TypeRef("Point")) -> Int(64)
     slot[0] p : Int(64) @depth1
     slot[1] x : Int(64) @depth2
     slot[2] y : Int(64) @depth2
-    locals_total=8
-    values_total=14
+    locals_total=7
+    values_total=17
     value v0: Void @block0
     value v1: TypeRef("Point") @block0
     value v2: TypeRef("?") @block0
     value v3: Int(64) @block0
     value v4: Bool @block0
-    value v5: TypeRef("?") @block0
-    value v6: Int(64) @block0
-    value v7: Bool @block0
-    value v8: Int(64) @block0
-    value v9: TypeRef("?") @block0
-    value v10: TypeRef("?") @block0
-    value v11: Int(64) @block0
-    value v12: Int(64) @block0
-    value v13: Int(64) @block0
+    value v5: TypeRef("?") @block1
+    value v6: Int(64) @block1
+    value v7: Bool @block1
+    value v8: Int(64) @block2
+    value v9: TypeRef("?") @block3
+    value v10: TypeRef("?") @block3
+    value v11: Int(64) @block3
+    value v12: Int(64) @block3
+    value v13: Int(64) @block3
+    value v14: Void @block2
+    value v15: Void @block3
+    value v16: Void @block4
     Load %0 <- arg%0
     Load v0 <- void
     Load v1 <- %0
@@ -92,7 +100,7 @@ module
     Eq v7 <- v5, v6
     JmpIfNot v7 -> instr(14)
     Load v8 <- int(0)
-    Move v0 <- v8
+    Move v14 <- v8
     Jmp -> instr(24)
     LoadField v9 <- v1.0
     Move %1 <- v9
@@ -102,9 +110,10 @@ module
     Load v12 <- %1
     Load v13 <- %2
     Add v11 <- v12, v13
-    Move v0 <- v11
+    Move v15 <- v11
     Jmp -> instr(24)
-    Ret v0
+    Phi v16 <- [2: v14, 3: v15]
+    Ret v16
   fn main() -> Void
     locals_total=3
     values_total=29

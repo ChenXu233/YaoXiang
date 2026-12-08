@@ -18,10 +18,38 @@ use crate::util::span::Span;
 
 /// SSA 值标识：函数内稠密编号，单调递增、永不回滚（03-ir-and-criteria.md §值标识方式）。
 ///
-/// 本批（7b.1a）只建立表示：生产构造点 0、无求值/分配语义；7b.2 起
-/// `next_temp_reg` 改产出 `Operand::Value`（提交信息）。
+/// 7b.1a 建立表示；7f.1（AOT 分支）起生产构造点已由
+/// `middle::ir::ssa::construct_ssa` 落地：按支配边界插入 Phi、按支配关系重命名
+/// 值，`Operand::Value` 与值表进入生产 IR；`ValueInfo.defining_block` 记真实
+/// 定义块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ValueId(pub u32);
+
+/// SSA 显式未知类型标记（04-ssa「值标识方式」）：IR 不发明具体类型，也不静默
+/// 用 Int(64) 占位；生产端构造 Phi 与校验端判 Phi 类型共用此判定。
+pub(crate) fn is_explicit_unknown_type(ty: &MonoType) -> bool {
+    matches!(ty, MonoType::TypeRef(name) if name == "?")
+}
+
+/// Phi incoming 的已知类型冲突：跳过显式未知，按 MonoType 精确相等比较剩余
+/// 已知输入；返回第一对冲突（双方前驱 label + 类型）。生产端（构造 Phi）与
+/// 校验端必须共用此判据，避免安全网比生产者更松，并让诊断能定位前驱。
+pub(crate) fn first_known_phi_type_conflict<'a>(
+    types: impl IntoIterator<Item = (usize, &'a MonoType)>
+) -> Option<(usize, &'a MonoType, usize, &'a MonoType)> {
+    let mut first: Option<(usize, &MonoType)> = None;
+    for (label, ty) in types {
+        if is_explicit_unknown_type(ty) {
+            continue;
+        }
+        match first {
+            None => first = Some((label, ty)),
+            Some((_, previous)) if previous == ty => {}
+            Some((previous_label, previous)) => return Some((previous_label, previous, label, ty)),
+        }
+    }
+    None
+}
 
 /// Instruction operand
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -145,18 +173,21 @@ pub enum Instruction {
         rhs: Operand,
         span: Span,
     },
+    /// 左移：低位补零；位移量按 32 位无符号解释后必须小于 64。
     Shl {
         dst: Operand,
         lhs: Operand,
         rhs: Operand,
         span: Span,
     },
+    /// 逻辑右移：高位补零。前端不产出（留给未来的无符号右移运算符）。
     Shr {
         dst: Operand,
         lhs: Operand,
         rhs: Operand,
         span: Span,
     },
+    /// 算术右移：高位补符号位。`Int` 的 `>>` 落到本变体。
     Sar {
         dst: Operand,
         lhs: Operand,
@@ -1168,8 +1199,9 @@ pub fn partition_blocks(instructions: Vec<Instruction>) -> Vec<BasicBlock> {
 /// （`Operand::Value`）——locals 的存在不违反 SSA，它就是 SSA 之外的存储部分
 /// （LLVM 的 alloca 模型）。
 ///
-/// 本批（7b.1b）只建立结构与访问器：生产侧一律空表（`Operand::Value` 的生产
-/// 归 7b.2），故 `values` 不进入任何渲染 / 翻译路径（快照零漂移）。
+/// 7b.1b 建立结构与访问器；7f.1（AOT 分支）起生产侧由
+/// `middle::ir::ssa::construct_ssa` 真实填充（Phi/重命名值与真实
+/// `defining_block`），`verify_ssa` 读取该表做一致性检查。
 #[derive(Debug, Clone)]
 pub struct ValueInfo {
     /// 值类型（收敛后的单一 `MonoType`）

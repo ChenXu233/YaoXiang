@@ -28,6 +28,8 @@ SSA、05 前端范式、06 清理清单、07 等价性判据、08 维护机制�
 
 - [性能趋势](./perf/index.md)：nightly 基准的跨夜趋势，数据来自 `benches/history/*.jsonl`
 
+- [LLVM AOT 后端接入执行计划](./design/llvm-aot-execution.md)：接入点、共享 IR 前置与施工看板
+
 ## 工具设计规范
 
 - [design/check/](./design/check/)：yx check 静态检查的设计规范（零误报原则、跨文件分析、增量检查）
