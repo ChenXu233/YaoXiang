@@ -821,7 +821,7 @@ fn test_all_opcodes_have_decode_branch() {
     // Assert
     assert!(
         missing.is_empty(),
-        "以下 opcode 已定义但无解码分支（会落到 panic 兜底，应在 decode.rs 的 From<BytecodeFile> 补分支）：{missing:?}\n\
+        "以下 opcode 已定义但无解码分支（会落到 panic 兜底，应在 decode.rs 的 From 解码臂或对应 opcode 族 helper 补分支）：{missing:?}\n\
          已定义 {} 个，有解码分支 {} 个",
         defined.len(),
         decoded.len()
