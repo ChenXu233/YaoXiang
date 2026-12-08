@@ -70,254 +70,24 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             unknown_opcode_panic(instr.opcode, &func.name, ip);
                         }
                     }
-                    opcode::I64_ADD => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Add,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
+                    0x10..=0x1F => {
+                        if !decode_data(instr.opcode, &instr.operands, &mut decoded_instructions) {
+                            unknown_opcode_panic(instr.opcode, &func.name, ip);
                         }
                     }
-                    opcode::I64_SUB => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Sub,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
+                    0x20..=0x2F => {
+                        if !decode_int_arith(
+                            instr.opcode,
+                            &instr.operands,
+                            &mut decoded_instructions,
+                        ) {
+                            unknown_opcode_panic(instr.opcode, &func.name, ip);
                         }
                     }
-                    opcode::I64_MUL => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Mul,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_DIV => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Div,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_REM => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Rem,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_AND => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::And,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_OR => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Or,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_XOR => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Xor,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_SHL => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Shl,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_SAR => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Sar,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_SHR => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::BinaryOp {
-                                op: BinaryOp::Shr,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_LT => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::Compare {
-                                cmp: CompareOp::Lt,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_LE => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::Compare {
-                                cmp: CompareOp::Le,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_GT => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::Compare {
-                                cmp: CompareOp::Gt,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_GE => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::Compare {
-                                cmp: CompareOp::Ge,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_NE => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::Compare {
-                                cmp: CompareOp::Ne,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_EQ => {
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let lhs = instr.operands[1] as u16;
-                            let rhs = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::Compare {
-                                cmp: CompareOp::Eq,
-                                dst: Reg(dst),
-                                lhs: Reg(lhs),
-                                rhs: Reg(rhs),
-                            });
-                        }
-                    }
-                    opcode::I64_NEG => {
-                        // Unary negation: -x
-                        // Operands: dst(1) + src(1)
-                        if instr.operands.len() >= 2 {
-                            let dst = instr.operands[0] as u16;
-                            let src = instr.operands[1] as u16;
-                            decoded_instructions.push(BytecodeInstr::UnaryOp {
-                                dst: Reg(dst),
-                                src: Reg(src),
-                                op: UnaryOp::Neg,
-                            });
-                        }
-                    }
-                    opcode::I64_NOT => {
-                        // Unary logical not: !x（Not 编码 / issue #562：与取负分码，
-                        // 往返保真还原 Not）
-                        // Operands: dst(1) + src(1)
-                        if instr.operands.len() >= 2 {
-                            let dst = instr.operands[0] as u16;
-                            let src = instr.operands[1] as u16;
-                            decoded_instructions.push(BytecodeInstr::UnaryOp {
-                                dst: Reg(dst),
-                                src: Reg(src),
-                                op: UnaryOp::Not,
-                            });
+                    0x60..=0x6F => {
+                        if !decode_compare(instr.opcode, &instr.operands, &mut decoded_instructions)
+                        {
+                            unknown_opcode_panic(instr.opcode, &func.name, ip);
                         }
                     }
                     opcode::CALL_STATIC => {
@@ -475,32 +245,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             decoded_instructions.push(BytecodeInstr::Nop);
                         }
                     }
-                    opcode::LOAD_CONST => {
-                        // LoadConst: dst(1) + const_idx(2)
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let const_idx = op_u16(&instr.operands, 1).unwrap_or(0);
-                            decoded_instructions.push(BytecodeInstr::LoadConst {
-                                dst: Reg(dst),
-                                const_idx,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::MOV => {
-                        // Mov: dst(1) + src(1)
-                        if instr.operands.len() >= 2 {
-                            let dst = instr.operands[0] as u16;
-                            let src = instr.operands[1] as u16;
-                            decoded_instructions.push(BytecodeInstr::Mov {
-                                dst: Reg(dst),
-                                src: Reg(src),
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
                     opcode::STRING_LENGTH => {
                         // StringLength: dst(1) + src(1)。
                         // 长度读取（String / List / Array / Tuple / Dict 共用）。
@@ -580,71 +324,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             let src = instr.operands[1] as u16;
                             decoded_instructions.push(BytecodeInstr::StringFromFloat {
                                 dst: Reg(dst),
-                                src: Reg(src),
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::LOAD_LOCAL => {
-                        // LoadLocal: dst(1) + local_idx(1)
-                        if instr.operands.len() >= 2 {
-                            let dst = instr.operands[0] as u16;
-                            let local_idx = instr.operands[1];
-                            decoded_instructions.push(BytecodeInstr::LoadLocal {
-                                dst: Reg(dst),
-                                local_idx,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::STORE_LOCAL => {
-                        // StoreLocal: local_idx(1) + src(1)
-                        if instr.operands.len() >= 2 {
-                            let local_idx = instr.operands[0];
-                            let src = instr.operands[1] as u16;
-                            decoded_instructions.push(BytecodeInstr::StoreLocal {
-                                local_idx,
-                                src: Reg(src),
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::LOAD_ARG => {
-                        // LoadArg: dst(1) + arg_idx(1)
-                        if instr.operands.len() >= 2 {
-                            let dst = instr.operands[0] as u16;
-                            let arg_idx = instr.operands[1];
-                            decoded_instructions.push(BytecodeInstr::LoadArg {
-                                dst: Reg(dst),
-                                arg_idx,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::LOAD_GLOBAL => {
-                        // LoadGlobal: dst(1) + global_idx(2, 小端)
-                        if instr.operands.len() >= 3 {
-                            let dst = instr.operands[0] as u16;
-                            let global_idx = op_u16(&instr.operands, 1).unwrap_or(0);
-                            decoded_instructions.push(BytecodeInstr::LoadGlobal {
-                                dst: Reg(dst),
-                                global_idx,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::STORE_GLOBAL => {
-                        // StoreGlobal: global_idx(2, 小端) + src(1)
-                        if instr.operands.len() >= 3 {
-                            let global_idx = op_u16(&instr.operands, 0).unwrap_or(0);
-                            let src = instr.operands[2] as u16;
-                            decoded_instructions.push(BytecodeInstr::StoreGlobal {
-                                global_idx,
                                 src: Reg(src),
                             });
                         } else {
@@ -917,21 +596,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                             decoded_instructions.push(BytecodeInstr::Nop);
                         }
                     }
-                    opcode::BORROW => {
-                        // Borrow: dst(2) + src(2) + mutable(1)
-                        if instr.operands.len() >= 5 {
-                            let dst = op_u16(&instr.operands, 0).unwrap_or(0);
-                            let src = op_u16(&instr.operands, 2).unwrap_or(0);
-                            let mutable = instr.operands[4] != 0;
-                            decoded_instructions.push(BytecodeInstr::Borrow {
-                                dst: Reg(dst),
-                                src: Reg(src),
-                                mutable,
-                            });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
                     // ── 其余曾缺解码分支的指令 ─────────────────────────
                     // 格式依据本文档 `BytecodeInstr::operand_len` 的长度表与各变体
                     // 的字段定义。此前这些 opcode 落到静默兜底变 Nop——会让
@@ -1101,15 +765,6 @@ impl From<crate::middle::bytecode::file::BytecodeFile> for BytecodeModule {
                                 dst: Reg(instr.operands[0] as u16),
                                 src: Reg(instr.operands[1] as u16),
                             });
-                        } else {
-                            decoded_instructions.push(BytecodeInstr::Nop);
-                        }
-                    }
-                    opcode::RELEASE => {
-                        // Release: src(2)
-                        if instr.operands.len() >= 2 {
-                            let src = op_u16(&instr.operands, 0).unwrap_or(0);
-                            decoded_instructions.push(BytecodeInstr::Release { src: Reg(src) });
                         } else {
                             decoded_instructions.push(BytecodeInstr::Nop);
                         }
@@ -1444,4 +1099,414 @@ fn unknown_opcode_panic(
         "字节码解码遇到未知 opcode 0x{unknown:02X}（函数 '{}'，指令 #{ip}）——                             编码器与解码器可能已漂移，请核对 opcode.rs 与 bytecode.rs 的分支表",
         func_name
     );
+}
+
+/// 数据搬运族（opcode 高半字节 0x1）的解码：mov / load / store（含全局）/ borrow / release。
+///
+/// 返回 `false` 表示该 opcode 不在本族（含本族未定义的字节）——由调用方按未知
+/// opcode 处理。
+fn decode_data(
+    op: u8,
+    operands: &[u8],
+    out: &mut Vec<BytecodeInstr>,
+) -> bool {
+    match op {
+        opcode::MOV => {
+            // Mov: dst(1) + src(1)
+            if operands.len() >= 2 {
+                let dst = operands[0] as u16;
+                let src = operands[1] as u16;
+                out.push(BytecodeInstr::Mov {
+                    dst: Reg(dst),
+                    src: Reg(src),
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::LOAD_CONST => {
+            // LoadConst: dst(1) + const_idx(2)
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let const_idx = op_u16(operands, 1).unwrap_or(0);
+                out.push(BytecodeInstr::LoadConst {
+                    dst: Reg(dst),
+                    const_idx,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::LOAD_LOCAL => {
+            // LoadLocal: dst(1) + local_idx(1)
+            if operands.len() >= 2 {
+                let dst = operands[0] as u16;
+                let local_idx = operands[1];
+                out.push(BytecodeInstr::LoadLocal {
+                    dst: Reg(dst),
+                    local_idx,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::STORE_LOCAL => {
+            // StoreLocal: local_idx(1) + src(1)
+            if operands.len() >= 2 {
+                let local_idx = operands[0];
+                let src = operands[1] as u16;
+                out.push(BytecodeInstr::StoreLocal {
+                    local_idx,
+                    src: Reg(src),
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::LOAD_ARG => {
+            // LoadArg: dst(1) + arg_idx(1)
+            if operands.len() >= 2 {
+                let dst = operands[0] as u16;
+                let arg_idx = operands[1];
+                out.push(BytecodeInstr::LoadArg {
+                    dst: Reg(dst),
+                    arg_idx,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::BORROW => {
+            // Borrow: dst(2) + src(2) + mutable(1)
+            if operands.len() >= 5 {
+                let dst = op_u16(operands, 0).unwrap_or(0);
+                let src = op_u16(operands, 2).unwrap_or(0);
+                let mutable = operands[4] != 0;
+                out.push(BytecodeInstr::Borrow {
+                    dst: Reg(dst),
+                    src: Reg(src),
+                    mutable,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::RELEASE => {
+            // Release: src(2)
+            if operands.len() >= 2 {
+                let src = op_u16(operands, 0).unwrap_or(0);
+                out.push(BytecodeInstr::Release { src: Reg(src) });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::LOAD_GLOBAL => {
+            // LoadGlobal: dst(1) + global_idx(2, 小端)
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let global_idx = op_u16(operands, 1).unwrap_or(0);
+                out.push(BytecodeInstr::LoadGlobal {
+                    dst: Reg(dst),
+                    global_idx,
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::STORE_GLOBAL => {
+            // StoreGlobal: global_idx(2, 小端) + src(1)
+            if operands.len() >= 3 {
+                let global_idx = op_u16(operands, 0).unwrap_or(0);
+                let src = operands[2] as u16;
+                out.push(BytecodeInstr::StoreGlobal {
+                    global_idx,
+                    src: Reg(src),
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// 整数算术与位运算族（opcode 高半字节 0x2）的解码。
+///
+/// 返回 `false` 表示该 opcode 不在本族（含本族未定义的字节）——由调用方按未知
+/// opcode 处理。
+fn decode_int_arith(
+    op: u8,
+    operands: &[u8],
+    out: &mut Vec<BytecodeInstr>,
+) -> bool {
+    match op {
+        opcode::I64_ADD => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Add,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            } else {
+                out.push(BytecodeInstr::Nop);
+            }
+        }
+        opcode::I64_SUB => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Sub,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_MUL => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Mul,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_DIV => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Div,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_REM => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Rem,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_AND => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::And,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_OR => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Or,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_XOR => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Xor,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_SHL => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Shl,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_SAR => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Sar,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_SHR => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::BinaryOp {
+                    op: BinaryOp::Shr,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_NEG => {
+            // Unary negation: -x
+            // Operands: dst(1) + src(1)
+            if operands.len() >= 2 {
+                let dst = operands[0] as u16;
+                let src = operands[1] as u16;
+                out.push(BytecodeInstr::UnaryOp {
+                    dst: Reg(dst),
+                    src: Reg(src),
+                    op: UnaryOp::Neg,
+                });
+            }
+        }
+        opcode::I64_NOT => {
+            // Unary logical not: !x（Not 编码 / issue #562：与取负分码，
+            // 往返保真还原 Not）
+            // Operands: dst(1) + src(1)
+            if operands.len() >= 2 {
+                let dst = operands[0] as u16;
+                let src = operands[1] as u16;
+                out.push(BytecodeInstr::UnaryOp {
+                    dst: Reg(dst),
+                    src: Reg(src),
+                    op: UnaryOp::Not,
+                });
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// 整数比较族（opcode 高半字节 0x6）的解码。
+///
+/// 返回 `false` 表示该 opcode 不在本族（含本族未定义的字节）——由调用方按未知
+/// opcode 处理。
+fn decode_compare(
+    op: u8,
+    operands: &[u8],
+    out: &mut Vec<BytecodeInstr>,
+) -> bool {
+    match op {
+        opcode::I64_EQ => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::Compare {
+                    cmp: CompareOp::Eq,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_NE => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::Compare {
+                    cmp: CompareOp::Ne,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_LT => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::Compare {
+                    cmp: CompareOp::Lt,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_LE => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::Compare {
+                    cmp: CompareOp::Le,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_GT => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::Compare {
+                    cmp: CompareOp::Gt,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        opcode::I64_GE => {
+            if operands.len() >= 3 {
+                let dst = operands[0] as u16;
+                let lhs = operands[1] as u16;
+                let rhs = operands[2] as u16;
+                out.push(BytecodeInstr::Compare {
+                    cmp: CompareOp::Ge,
+                    dst: Reg(dst),
+                    lhs: Reg(lhs),
+                    rhs: Reg(rhs),
+                });
+            }
+        }
+        _ => return false,
+    }
+    true
 }
