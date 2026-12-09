@@ -452,13 +452,18 @@ impl<'signature> Kernel<'signature> {
         let motive_type = self.motive_type_at(context, inductive, motive, depth + 1)?;
         let mut inner = context.clone();
         let mut current = whnf(self, &motive_type)?;
-        for index in 0..inductive.params.len() {
+        for (index, expected_domain) in inductive
+            .param_types
+            .iter()
+            .take(inductive.params.len())
+            .cloned()
+            .enumerate()
+        {
             let Term::Pi(pi_binder, domain, codomain) = current else {
                 return Err(CheckError::RecursorShape {
                     detail: format!("motive 类型缺少第 {} 个索引参数", index),
                 });
             };
-            let expected_domain = inductive.param_types[index].clone();
             if !is_defeq(self, &inner, &domain, &expected_domain)? {
                 return Err(CheckError::RecursorShape {
                     detail: format!(
@@ -786,8 +791,13 @@ impl<'signature> Kernel<'signature> {
         let mut current = motive.clone();
         let mut inner = context.clone();
         let mut telescope: Vec<(Binder, Term)> = Vec::new();
-        for index in 0..inductive.params.len() {
-            let expected = inductive.param_types[index].clone();
+        for (index, expected) in inductive
+            .param_types
+            .iter()
+            .take(inductive.params.len())
+            .cloned()
+            .enumerate()
+        {
             let Term::Lam(binder, domain, body) = current else {
                 return Err(CheckError::RecursorShape {
                     detail: format!("动机缺少第 {} 个索引参数", index),

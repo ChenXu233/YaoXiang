@@ -1107,11 +1107,11 @@ mod enabled {
                 value_slots: vec![],
             },
         };
-        let mut module = ModuleIR::default();
-        module.entry_function = Some("copy_closure".to_string());
-        module.functions.push(function);
-        module.functions.push(layer);
-        module
+        let module = ModuleIR {
+            entry_function: Some("copy_closure".to_string()),
+            functions: vec![function, layer],
+            ..ModuleIR::default()
+        };
     }
 
     /// 合成 IR：**字符串环境字段**在环境拷贝后的生命周期（S3.4）。
@@ -1269,11 +1269,11 @@ mod enabled {
                 value_slots: vec![],
             },
         };
-        let mut module = ModuleIR::default();
-        module.entry_function = Some("string_env_copy".to_string());
-        module.functions.push(function);
-        module.functions.push(layer);
-        module
+        let module = ModuleIR {
+            entry_function: Some("string_env_copy".to_string()),
+            functions: vec![function, layer],
+            ..ModuleIR::default()
+        };
     }
 
     fn value_module() -> ModuleIR {
@@ -3020,11 +3020,11 @@ mod enabled {
                 value_slots: vec![],
             },
         };
-        let mut module = ModuleIR::default();
-        module.entry_function = Some("copy_string".to_string());
-        module.functions.push(caller);
-        module.functions.push(borrowed);
-        module
+        let module = ModuleIR {
+            entry_function: Some("copy_string".to_string()),
+            functions: vec![caller, borrowed],
+            ..ModuleIR::default()
+        };
     }
 
     #[test]
@@ -6075,10 +6075,11 @@ mod enabled {
     }
 
     fn module_with_entry(function: FunctionIR) -> ModuleIR {
-        let mut module = ModuleIR::default();
-        module.entry_function = Some(function.name.clone());
-        module.functions.push(function);
-        module
+        let module = ModuleIR {
+            entry_function: Some(function.name.clone()),
+            functions: vec![function],
+            ..ModuleIR::default()
+        };
     }
 
     /// 跑一份合成 IR 的 O0/O2：两个产物都必须成功，且运行时计数 alloc == free、
