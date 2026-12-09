@@ -1,30 +1,29 @@
 # sema/layers/ — 证明层
 
 **职责**：RFC-027 证明检查的各层模块。每个被调用的层提供一个「证明入口」
-（返回 `ProofResult` 或 `Vec<ProofResult>`），由 `checker.rs::check_module_impl`
+（返回 `ProofResult` 或 `Vec<ProofResult>`），由 `checker/orchestration.rs::check_module_impl`
 在类型检查的各步之间按固定顺序调用。
 
 **这里没有调度器**：`mod.rs` 只做模块声明，不声明层序；本目录内部互不引用
 （本目录内 `layers::` 与 `super::<层>` 的引用零命中；对外依赖见下「规则」）。
 所谓「层序」＝ 调用点在 `check_module_impl` 里的先后。
 
-**定位以符号为锚**：下文用「函数名 / 驱动点」指路；括号里的行号按现树取、随改动平移，
-仅供快速跳读。下称 `checker.rs` = `src/frontend/core/sema/checker.rs`；
+**定位以符号为锚**：下文用「函数名 / 驱动点」指路，不写行号（行号随任何改动漂移）；
+下称 `checker/orchestration.rs` = `src/frontend/core/sema/checker/orchestration.rs`，
 其余路径均为仓库根相对路径。
 
 **实际调用顺序**：
 
-| 序 | 调用点（符号锚；括号内为现树行号） | 证明入口 | 返回 |
+| 序 | 调用点（符号锚） | 证明入口 | 返回 |
 |----|-----------------------------------|----------|------|
 | 1 | `check_module_impl` 的精化走查起点 `collect_refined_binding_checks`（`checker/refinement.rs`） | `predicate::check_predicate`（**两个**调用站点，均在 `checker/refinement.rs`：`revalidate_refined` 自带 E2030 口径；`judge_refined_obligation` 是调用点义务与返回位共用的唯一判定单元） | `ProofResult` |
-| 2 | `check_module_impl` 的终止检查块（`:1263`–`:1284`）：闭包内 `TerminationChecker::new()`（`:1272`）→ `check_module` → `count_unjudged_obligations`（`:1278`） | `termination::TerminationChecker` | `Vec<ProofResult>` |
-| 3 | `check_module_impl` 的所有权检查块（`:1296`–`:1340`）：`check_ownership`（`:1303`） | `ownership::check_ownership` | `(Vec<ProofResult>, ReleasePlan, HashSet<String>)` |
-| 4 | `check_module_impl` 尾部 `env.solver().solve()`（`:1343`） | 类型约束求解器 `TypeConstraintSolver`——**不在 `layers/`** | — |
+| 2 | `check_module_impl` 的终止检查块：闭包内 `TerminationChecker::new()` → `check_module` → `count_unjudged_obligations` | `termination::TerminationChecker` | `Vec<ProofResult>` |
+| 3 | `check_module_impl` 的所有权检查块：`check_ownership` | `ownership::check_ownership` | `(Vec<ProofResult>, ReleasePlan, HashSet<String>)` |
+| 4 | `check_module_impl` 尾部 `env.solver().solve()` | 类型约束求解器 `TypeConstraintSolver`——**不在 `layers/`** | — |
 
 **「下层失败上层不跑」不成立（本目录无此实现）**：第 1/2/3 步的结果都被逐一消费、
-不阻断后续层——终止结果循环（`:1285` 起）与所有权结果循环（`:1310` 起）
-只把失败转成诊断（`self.add_error`），`check_module_impl`（`:1153` 起）全程无
-`return` / `break` / `continue`。跨阶段的跳过另有实现：driver 的 `run` 循环按拓扑判跳过
+不阻断后续层——终止结果循环与所有权结果循环只把失败转成诊断（`self.add_error`），
+`check_module_impl` 全程无 `return` / `break` / `continue`。跨阶段的跳过另有实现：driver 的 `run` 循环按拓扑判跳过
 （`src/driver/mod.rs` 的 `first_failed_upstream` / `record_skipped`，现树 `:102` / `:103`），
 那是 `Stage` 粒度，且 `Skipped` 记录**不外发诊断**（同文件模块头，现树 `:29`）
 ——`layers/` 里没有任何 `Skipped` 机制。

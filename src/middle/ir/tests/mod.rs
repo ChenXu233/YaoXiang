@@ -25,6 +25,7 @@ mod record_evidence_layout;
 pub mod release_plan_spans;
 pub mod returned_closure_body;
 pub mod snapshot;
+pub mod ssa;
 mod support;
 pub mod type_decl;
 mod type_decl_quantity;

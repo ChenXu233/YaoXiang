@@ -91,7 +91,7 @@ python 空转就在 70–80ms 量级，而 string_concat 三档输入的中位�
 - 报告里的「相对最快」是该输入下最快语言的倍数；「geomean 比值」是各语言跨全部
   测点的几何平均——加/减一个 benchmark 不会让它跳动，适合跨夜追踪；
 - 单语言测点会在报告里显式列出（没有横比对象，只有自身读数）；
-- 跨夜趋势见 `benches/history/`（nightly 自动入库）与文档站 `/perf/` 图表。
+- 跨夜趋势见 `benches/history/`（nightly 自动入库）与文档站 `/dev/perf/` 趋势图。
 
 `failures` 记录未能产出结果的语言。必须显式保留而不是静默省略：
 `matrix` 的 yaoxiang 实现曾因 `List`→`Vec` 统一后类型报错而编译失败，

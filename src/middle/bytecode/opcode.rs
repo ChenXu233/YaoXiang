@@ -1,7 +1,7 @@
 //! Bytecode opcode definitions for YaoXiang
 //!
 //! Opcode 是 .42 文件格式的 u8 编码标签。单一词表：
-//! 编码（translator/emitter 写入 u8）与解码（mod.rs 的 `From<BytecodeFile>` 按 u8 匹配）
+//! 编码（translator/emitter 写入 u8）与解码（decode.rs 的 `From<BytecodeFile>` 按 u8 匹配）
 //! 共用同一组常量，
 //! 不再有枚举 ↔ 字节的双词表漂移。
 //!
@@ -113,7 +113,7 @@ pub const STRING_FROM_FLOAT: u8 = 0x95;
 // codegen 不产出、IR 侧没有 try/throw 语义（语言层无 throw/try/catch，RFC-036
 // 否决进程内 catch 边界；assert 走 native E6005，RFC-030 附录 B）。因此：
 //   ① 无生产者 ⇒ 任何旧 `.42` 产物都不可能含这些字节（不是丢失数据，是死路径）；
-//   ② 读取侧对未知 opcode 已是 panic（#271 的响亮失败，见 `mod.rs` 的 From 解码臂），
+//   ② 读取侧对未知 opcode 已是 panic（#271 的响亮失败，见 `decode.rs` 的 From 解码臂），
 //      旧产物即便人工拼出这些字节也会立即报错而不是被静默当成别的指令；
 //   ⇒ 回收不需要升版：`file::VERSION` 仍为 5。0xA0-0xAF 留空，不再前向保留。
 

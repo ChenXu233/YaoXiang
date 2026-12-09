@@ -8,69 +8,69 @@ updated: '2026-07-05'
 
 # RFC-031: Optimization Levels and Pass Manager
 
-> **References**:
+> **Reference**:
 >
 > - [RFC-011: Generic System Design](../accepted/011-generic-type-system.md)
 > - [RFC-028: JIT Compiler](028-jit-compiler.md)
-> - [RFC-018: LLVM AOT Compiler](018-llvm-aot-compiler.md)
+> - [RFC-018: LLVM AOT Compiler](../accepted/018-llvm-aot-compiler.md)
 
 ## Abstract
 
-This document proposes introducing an **optimization level system** and a **pass manager** into
-YaoXiang, changing compiler optimizations from an "all-or-nothing" model to configurable
-optimization bundles. The optimization levels (O0-O3) define different combinations of optimization
-strategies, while the pass manager runs optimization passes in dependency order. This document also
-defines a standard interface for optimization passes, providing an architectural foundation for
-future extensions such as monomorphization, inlining, and constant folding.
+This document proposes introducing an **optimization level system** and a **Pass Manager** into
+YaoXiang, replacing compiler optimization's "all-or-nothing" model with configurable optimization
+bundles. Optimization levels (O0-O3) define different combinations of optimization strategies, while
+the Pass Manager executes optimization Passes in dependency order. This document also defines a
+standard interface for optimization Passes, providing an architectural foundation for future
+extensions such as monomorphization, inlining, and constant folding.
 
-**Core goal: Give users a clear way to trade off compilation speed, binary size, and runtime
-performance.**
+**Core goal: enable users to make explicit trade-offs among compilation speed, binary size, and
+runtime performance.**
 
 ## Motivation
 
-### Why are optimization levels needed?
+### Why Are Optimization Levels Needed?
 
-The compiler currently has no optimization configuration, and all code goes through the same
+The compiler currently has no optimization configuration, so all code goes through the same
 processing pipeline. This leads to:
 
-1. **Poor debugging experience**: Optimization is unnecessary while debugging, but it cannot be
+1. **Poor debugging experience**: optimizations are unnecessary during debugging, but cannot be
    disabled
-2. **No control over binary size**: Generic monomorphization bloats the binary, but it cannot be
+2. **No control over binary size**: generic monomorphization bloats the binary, but cannot be
    disabled
-3. **Unpredictable compilation speed**: It is impossible to choose "fast compilation" or "deep
+3. **Unpredictable compilation speed**: it is impossible to choose "fast compilation" or "deep
    optimization" based on the scenario
-4. **Unordered optimization passes**: Future optimization passes will have dependencies on one
-   another and require centralized management
+4. **Unordered optimization Passes**: future optimization Passes will have dependencies and require
+   centralized management
 
 ### Current Problems
 
 ```yaoxiang
 # Current: all code goes through the same processing
-# - During debugging: optimization is unnecessary, but it cannot be disabled
+# - During debugging: no optimization is needed, but it cannot be disabled
 # - In production: optimization is needed, but its depth cannot be configured
-# - Generic functions: generate multiple copies of the code, but cannot be controlled
+# - Generic functions: multiple copies of code are generated, but this cannot be controlled
 
 identity: (T: Type) -> (x: T) -> T = (x) => x
-x = identity(42)        # generates identity_Int
-s = identity("hello")   # generates identity_String
-# Users cannot choose "no monomorphization" (type-erasure mode)
+x = identity(42)        # Generates identity_Int
+s = identity("hello")   # Generates identity_String
+# Users cannot choose "no monomorphization" (type erasure mode)
 ```
 
 ### Value of Optimization Levels
 
-| Scenario                    | Requirements                                          | Optimization Level |
-| --------------------------- | ----------------------------------------------------- | ------------------ |
-| Development/debugging       | Fast compilation, preserve debug information          | O0                 |
-| Day-to-day development      | Basic optimization, balance compilation speed         | O1                 |
-| Testing/CI                  | Standard optimization, validate production behavior   | O2                 |
-| Production release          | Deep optimization, maximum performance                | O3                 |
-| Scripting/rapid prototyping | Automatically selected (based on the target platform) | Auto               |
+| Scenario                  | Requirements                                         | Optimization Level |
+| ------------------------- | ---------------------------------------------------- | ------------------ |
+| Development/debugging     | Fast compilation, preserve debug information         | O0                 |
+| Day-to-day development    | Basic optimizations, balance compilation speed       | O1                 |
+| Testing/CI                | Standard optimizations, validate production behavior | O2                 |
+| Production release        | Aggressive optimizations, maximum performance        | O3                 |
+| Scripts/rapid prototyping | Automatically selected (based on target platform)    | Auto               |
 
 ## Proposal
 
 ### Core Design
 
-#### 1. Optimization Level Definitions
+#### 1. Optimization Level Definition
 
 ```rust
 /// Optimization level
@@ -78,16 +78,16 @@ s = identity("hello")   # generates identity_String
 pub enum OptLevel {
     /// O0: No optimization (debug mode)
     /// - Preserve all debug information
-    /// - Perform no optimization transformations
+    /// - Do not perform any optimization transformations
     /// - Fastest compilation speed
-    /// - Use case: development/debugging, rapid iteration
+    /// - Applicable: development/debugging, rapid iteration
     O0,
 
     /// O1: Basic optimization (default)
-    /// - Monomorphize on demand (do not generate unused specializations)
+    /// - Monomorphize on demand (do not generate unused specialized versions)
     /// - Basic constant folding
     /// - Basic dead code elimination
-    /// - Use case: day-to-day development
+    /// - Applicable: day-to-day development
     #[default]
     O1,
 
@@ -95,22 +95,22 @@ pub enum OptLevel {
     /// - Monomorphize on demand
     /// - Full constant folding
     /// - Full dead code elimination
-    /// - Inline small functions
+    /// - Inlining small functions
     /// - Tail-call optimization
-    /// - Use cases: testing, CI, production releases
+    /// - Applicable: testing, CI, production release
     O2,
 
     /// O3: Aggressive optimization
     /// - Full monomorphization (pre-generate all possible type combinations)
     /// - Aggressive inlining
-    /// - All optimization passes
+    /// - All optimization Passes
     /// - May increase compilation time and binary size
-    /// - Use case: extreme performance requirements
+    /// - Applicable: extreme performance requirements
     O3,
 
     /// Auto: Automatic selection
     /// - Automatically select an optimization strategy based on the target platform and available resources
-    /// - Use case: scripting, rapid prototyping
+    /// - Applicable: scripts, rapid prototyping
     Auto,
 }
 ```
@@ -118,20 +118,20 @@ pub enum OptLevel {
 #### 2. Optimization Pass Interface
 
 ```rust
-/// Optimization pass interface
+/// Optimization Pass interface
 pub trait OptimizationPass {
     /// Pass name (used for logging and dependency declarations)
     fn name(&self) -> &str;
 
-    /// Runs the pass
+    /// Run the Pass
     fn run(&self, module: &mut ModuleIR, config: &PassConfig) -> PassResult;
 
-    /// Other passes that this pass depends on and that must run first
+    /// Which other Passes this Pass depends on must run first
     fn dependencies(&self) -> Vec<&str> {
         vec![]
     }
 
-    /// Whether this pass should run under the current configuration
+    /// Whether this Pass should run under the current configuration
     fn should_run(&self, config: &PassConfig) -> bool {
         true
     }
@@ -164,7 +164,7 @@ pub struct PassStats {
     pub functions_inlined: usize,
     /// Number of functions monomorphized
     pub functions_monomorphized: usize,
-    /// Number of dead-code items removed
+    /// Number of dead code items removed
     pub dead_code_removed: usize,
     /// Number of constants folded
     pub constants_folded: usize,
@@ -176,29 +176,29 @@ pub struct PassStats {
 ```rust
 /// Optimizer
 pub struct Optimizer {
-    /// List of registered passes (sorted in dependency order)
+    /// List of registered Passes (sorted in dependency order)
     passes: Vec<Box<dyn OptimizationPass>>,
 }
 
 impl Optimizer {
-    /// Creates an optimizer for the specified optimization level
+    /// Create an optimizer for the specified optimization level
     pub fn for_opt_level(level: OptLevel) -> Self {
         let passes = Self::create_passes_for_level(level);
         Self { passes }
     }
 
-    /// Creates the pass list for the specified level
+    /// Create the Pass list for the specified level
     fn create_passes_for_level(level: OptLevel) -> Vec<Box<dyn OptimizationPass>> {
         match level {
             OptLevel::O0 => {
                 vec![
-                    // Debug mode: minimal optimization; perform only necessary cleanup
+                    // Debug mode: minimal optimization, performing only necessary cleanup
                     Box::new(ConstFoldPass::minimal()),
                 ]
             }
             OptLevel::O1 => {
                 vec![
-                    // Basic optimization
+                    // Basic optimizations
                     Box::new(ConstFoldPass::basic()),
                     Box::new(MonomorphizePass::on_demand()),
                     Box::new(DcePass::basic()),
@@ -206,7 +206,7 @@ impl Optimizer {
             }
             OptLevel::O2 => {
                 vec![
-                    // Standard optimization
+                    // Standard optimizations
                     Box::new(ConstFoldPass::full()),
                     Box::new(MonomorphizePass::on_demand()),
                     Box::new(DcePass::full()),
@@ -216,7 +216,7 @@ impl Optimizer {
             }
             OptLevel::O3 => {
                 vec![
-                    // Aggressive optimization
+                    // Aggressive optimizations
                     Box::new(ConstFoldPass::full()),
                     Box::new(MonomorphizePass::full()),
                     Box::new(InlinePass::aggressive()),
@@ -226,13 +226,13 @@ impl Optimizer {
                 ]
             }
             OptLevel::Auto => {
-                // Automatic selection: decide based on the target platform
+                // Automatic selection: determined by the target platform
                 Self::create_passes_for_level(OptLevel::O1)
             }
         }
     }
 
-    /// Runs all optimization passes
+    /// Run all optimization Passes
     pub fn run(&self, module: &mut ModuleIR, config: &PassConfig) -> OptimizerResult {
         let mut total_stats = OptimizerStats::default();
 
@@ -267,7 +267,7 @@ yaoxiang build
 # Production release: standard optimization
 yaoxiang build --opt-level O2
 
-# Extreme performance: aggressive optimization
+# Maximum performance: aggressive optimization
 yaoxiang build --opt-level O3
 
 # Automatic selection
@@ -305,20 +305,20 @@ let mut compiler = Compiler::with_config(config);
 
 ### Syntax Changes
 
-There are no syntax changes. Optimization levels are compiler settings and do not affect the
-language syntax.
+There are no syntax changes. The optimization level is a compiler configuration and does not affect
+the language syntax.
 
 ## Detailed Design
 
-### Mapping Between Optimization Levels and Passes
+### Optimization Level and Pass Mapping
 
 | Pass                       | O0      | O1        | O2              | O3         | Description                                   |
 | -------------------------- | ------- | --------- | --------------- | ---------- | --------------------------------------------- |
-| **Constant Folding**       | Minimal | Basic     | Full            | Full       | Evaluate constant expressions at compile time |
+| **Constant Folding**       | Minimal | Basic     | Full            | Full       | Evaluate constant expressions at compile-time |
 | **Monomorphization**       | ❌      | On demand | On demand       | Full       | Specialize generic functions                  |
 | **Dead Code Elimination**  | ❌      | Basic     | Full            | Full       | Remove unused code                            |
-| **Function Inlining**      | ❌      | ❌        | Small functions | Aggressive | Insert the function body at the call site     |
-| **Tail-Call Optimization** | ❌      | ❌        | ✅              | ✅         | Convert tail recursion into a loop            |
+| **Function Inlining**      | ❌      | ❌        | Small functions | Aggressive | Insert function bodies at call sites          |
+| **Tail-Call Optimization** | ❌      | ❌        | ✅              | ✅         | Convert tail recursion to loops               |
 | **Escape Analysis**        | ❌      | ❌        | ❌              | ✅         | Determine stack/heap allocation               |
 | **Loop Optimization**      | ❌      | ❌        | ❌              | ✅         | Loop unrolling and loop-invariant code motion |
 
@@ -328,20 +328,20 @@ language syntax.
 /// Monomorphization strategy
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum MonoStrategy {
-    /// No monomorphization — type erasure; generic functions have only one copy of the code
-    /// Advantage: smaller binary, faster compilation
-    /// Disadvantage: dynamic dispatch overhead at runtime
+    /// No monomorphization — type erasure; generic functions have only one copy of code
+    /// Advantage: small binary, fast compilation
+    /// Drawback: runtime dynamic dispatch overhead
     Erased,
 
-    /// On-demand monomorphization — generate code only for type combinations that are actually used
+    /// On-demand monomorphization — generate code only for type combinations actually used
     /// Advantage: zero-cost abstraction, no runtime overhead
-    /// Disadvantage: binary size may balloon
+    /// Drawback: binary size may grow
     #[default]
     OnDemand,
 
     /// Full monomorphization — pre-generate all possible type combinations
-    /// Advantage: all calls resolved at compile time
-    /// Disadvantage: slower compilation, larger binary
+    /// Advantage: all calls resolved at compile-time
+    /// Drawback: slow compilation, large binary
     Full,
 }
 
@@ -396,7 +396,7 @@ impl Pipeline {
         // 1. Generate the base IR
         let mut ir = middle::generate_ir(ast, type_result)?;
 
-        // 2. Run optimization passes according to the optimization level
+        // 2. Run optimization Passes according to the optimization level
         let optimizer = Optimizer::for_opt_level(self.config.optimization_level);
         let pass_config = PassConfig {
             opt_level: self.config.optimization_level,
@@ -416,7 +416,7 @@ impl Pipeline {
 
 ### Type System Impact
 
-There is no direct impact. Optimization passes operate at the IR layer and do not affect the type
+There is no direct impact. Optimization Passes operate at the IR layer and do not affect the type
 system.
 
 ### Runtime Behavior
@@ -428,104 +428,104 @@ system.
 | O2                 | Standard optimization; no debug information          |
 | O3                 | Aggressive optimization; no debug information        |
 
-**Key point: No runtime changes are required**. Optimization passes affect only the IR layer and
-code-generation layer. The runtime looks up execution by function name/ID and is unaware of the
-optimization process.
+**Key point: no runtime changes are required**. Optimization Passes only affect the IR layer and
+code-generation layer. At runtime, execution is located through the function name/ID, which is
+unaware of the optimization process.
 
 ### Compiler Changes
 
 | Component                  | Change                                      |
 | -------------------------- | ------------------------------------------- |
 | `frontend/config.rs`       | Add the `OptLevel` enum and `MonoConfig`    |
-| `frontend/pipeline.rs`     | Integrate the pass manager                  |
-| `middle/passes/optimizer/` | Add the optimization pass module            |
-| `middle/passes/mono/`      | Refactor to use the standard pass interface |
+| `frontend/pipeline.rs`     | Integrate the Pass Manager                  |
+| `middle/passes/optimizer/` | Add the optimization Pass module            |
+| `middle/passes/mono/`      | Refactor to use the standard Pass interface |
 | CLI                        | Add the `--opt-level` argument              |
 
 ### Backward Compatibility
 
 - ✅ Fully backward compatible
-- The default optimization level is O1, which preserves the current behavior
+- The default optimization level is O1, preserving the current behavior
 - Users can explicitly specify an optimization level to override the default behavior
 
 ## Trade-offs
 
 ### Advantages
 
-- **Flexibility**: Users can select an optimization strategy based on the scenario
-- **Extensibility**: The standard pass interface makes it easy to add new optimizations
-- **Predictability**: The behavior of each optimization level is clearly defined
-- **Debugging-friendly**: O0 mode preserves complete debug information
+- **Flexibility**: users can select an optimization strategy based on the scenario
+- **Extensibility**: the standard Pass interface makes it easy to add new optimizations
+- **Predictability**: the behavior of each optimization level is clearly defined
+- **Debug-friendly**: O0 mode preserves complete debug information
 
 ### Disadvantages
 
-- **Increased complexity**: Multiple optimization levels must be maintained
-- **Larger test matrix**: The behavior of every optimization level must be tested
-- **Documentation burden**: The meaning of every optimization level must be explained
+- **Increased complexity**: multiple optimization levels must be maintained
+- **Larger test matrix**: the behavior of each optimization level must be tested
+- **Documentation burden**: the meaning of each optimization level must be explained
 
 ## Alternatives
 
-| Option                              | Why It Was Not Selected                                                                                   |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Only an on/off state                | Provides no fine-grained control over optimization depth                                                  |
-| GCC/LLVM-style `-O` numbers         | Inconsistent with YaoXiang's configuration system                                                         |
-| An independent switch for each pass | Requires users to understand each pass and complicates usage                                              |
-| Deferring to v2.0                   | Monomorphization has been implemented but not integrated; the architectural issues must be resolved first |
+| Option                                           | Why It Was Not Selected                                                                                   |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Only on/off states                               | Optimization depth cannot be controlled precisely                                                         |
+| GCC/LLVM-style `-O` numbers                      | Inconsistent with YaoXiang's configuration system                                                         |
+| An independent switch for each optimization Pass | Users must understand the details of each Pass, making usage complex                                      |
+| Defer to v2.0                                    | Monomorphization has been implemented but not integrated; the architectural issue must be addressed first |
 
 ## Implementation Strategy
 
-### Phase Breakdown
+### Stage Breakdown
 
-1. **Phase 1 (current)**: Define the optimization levels and pass interface
-2. **Phase 2**: Implement the monomorphization pass (based on the existing `mono/` module)
-3. **Phase 3**: Implement the constant folding and dead code elimination passes
-4. **Phase 4**: Implement the function inlining and tail-call optimization passes
-5. **Phase 5**: Implement aggressive optimization passes (escape analysis and loop optimization)
+1. **Stage 1 (current)**: define the optimization levels and Pass interface
+2. **Stage 2**: implement the monomorphization Pass (based on the existing `mono/` module)
+3. **Stage 3**: implement the constant folding and dead code elimination Passes
+4. **Stage 4**: implement the function inlining and tail-call optimization Passes
+5. **Stage 5**: implement the aggressive optimization Passes (escape analysis and loop optimization)
 
 ### Dependencies
 
 - The monomorphization module from RFC-011 (Generic System)
-- The optimization pass interface from RFC-028 (JIT Compiler)
-- Shares its optimization pass design with RFC-018 (LLVM AOT)
+- The optimization Pass interface from RFC-028 (JIT Compiler)
+- A shared optimization Pass design with RFC-018 (LLVM AOT)
 
 ### Risks
 
-- **Performance regression**: Optimization passes may introduce bugs that cause performance
-  degradation
-- **Increased compilation time**: Optimization passes increase compilation time
-- **Binary bloat**: Monomorphization may significantly increase binary size
+- **Performance regression**: optimization Passes may introduce bugs and cause performance to
+  degrade
+- **Increased compilation time**: optimization Passes increase compilation time
+- **Binary bloat**: monomorphization may significantly increase binary size
 
 ## Open Questions
 
-- [ ] Should O3 enable escape analysis by default? (@Chenxu: performance test data is required)
+- [ ] Should escape analysis be enabled by default at O3? (@Chenxu: performance test data is needed)
 - [ ] Are `Os` (optimize for size) and `Oz` (optimize aggressively for size) levels needed?
-- [ ] Should optimization levels affect the level of debug information?
-- [ ] How should circular dependencies between optimization passes be handled?
+- [ ] Should the optimization level affect the level of detail in debug information?
+- [ ] How should circular dependencies between optimization Passes be handled?
 
 ---
 
 ## Appendix A: Design Decision Record
 
-| Decision                   | Resolution                      | Date       | Recorded by |
-| -------------------------- | ------------------------------- | ---------- | ----------- |
-| Optimization level naming  | Use O0-O3 + Auto                | 2026-06-16 | Chenxu      |
-| Default optimization level | O1 (basic optimization)         | 2026-06-16 | Chenxu      |
-| Monomorphization strategy  | Support Erased/OnDemand/Full    | 2026-06-16 | Chenxu      |
-| Pass interface design      | trait + dependency declarations | 2026-06-16 | Chenxu      |
+| Decision                   | Resolution                      | Date       | Author |
+| -------------------------- | ------------------------------- | ---------- | ------ |
+| Optimization level naming  | Use O0-O3 + Auto                | 2026-06-16 | Chenxu |
+| Default optimization level | O1 (basic optimization)         | 2026-06-16 | Chenxu |
+| Monomorphization strategy  | Support Erased/OnDemand/Full    | 2026-06-16 | Chenxu |
+| Pass interface design      | trait + dependency declarations | 2026-06-16 | Chenxu |
 
 ---
 
 ## Appendix B: Glossary
 
-| Term                       | Definition                                                                                      |
-| -------------------------- | ----------------------------------------------------------------------------------------------- |
-| **Optimization Pass**      | An independent module that performs a single transformation on IR                               |
-| **Monomorphization**       | A code-generation strategy that specializes generic functions for concrete types                |
-| **Constant Folding**       | Evaluating constant expressions at compile time                                                 |
-| **Dead Code Elimination**  | Removing unreachable or unused code from a program                                              |
-| **Function Inlining**      | Inserting a function body at the call site to avoid function-call overhead                      |
-| **Tail-Call Optimization** | Converting tail recursion into a loop to avoid stack overflow                                   |
-| **Escape Analysis**        | Determining whether a variable escapes its scope and deciding between stack and heap allocation |
+| Term                       | Definition                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| **Optimization Pass**      | An independent module that performs one transformation on the IR                    |
+| **Monomorphization**       | A code-generation strategy that specializes generic functions for concrete types    |
+| **Constant Folding**       | Evaluating constant expressions at compile-time                                     |
+| **Dead Code Elimination**  | Removing unreachable or unused code from a program                                  |
+| **Function Inlining**      | Inserting a function body at a call site to avoid function-call overhead            |
+| **Tail-Call Optimization** | Converting tail recursion into a loop to avoid stack overflow                       |
+| **Escape Analysis**        | Determining whether a variable escapes its scope and deciding stack/heap allocation |
 
 ---
 
@@ -540,8 +540,8 @@ optimization process.
 
 ## Lifecycle and Disposition
 
-This RFC defines the architecture for optimization levels and provides a unified framework for
-future optimization passes.
+This RFC defines the architectural design for optimization levels and provides a unified framework
+for future optimization Passes.
 
-**Relationship to monomorphization**: Monomorphization is one of the optimization passes and will be
-implemented as the first pass after this RFC is accepted.
+**Relationship with monomorphization**: Monomorphization is one of the optimization Passes and will
+be implemented as the first Pass after this RFC is accepted.

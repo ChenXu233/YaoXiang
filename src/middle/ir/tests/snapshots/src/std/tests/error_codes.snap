@@ -32,12 +32,12 @@ module
     value v3: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block0
     value v4: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block0
     value v5: Bool @block0
-    value v6: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v7: TypeRef("Error") @block0
-    value v8: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block0
-    value v9: Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] } @block0
-    value v10: TypeRef("Any") @block0
-    value v11: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
+    value v6: Generic { name: "Iterator", args: [TypeRef("Any")] } @block1
+    value v7: TypeRef("Error") @block2
+    value v8: Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @block2
+    value v9: Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] } @block3
+    value v10: TypeRef("Any") @block3
+    value v11: Generic { name: "Iterator", args: [TypeRef("Any")] } @block3
     Load %0 <- arg%0
     Load v0 <- int(1)
     Load v1 <- int(10)

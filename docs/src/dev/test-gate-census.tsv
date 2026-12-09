@@ -76,6 +76,10 @@ test_float_ne_negative_returns_true	src/backends/interpreter/executor/tests/floa
 test_float_gt_decimal_returns_true	src/backends/interpreter/executor/tests/float_compare.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_not_true_returns_false	src/backends/interpreter/executor/tests/logical_not.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_not_false_returns_true	src/backends/interpreter/executor/tests/logical_not.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_sar_shifts_negative_lhs_arithmetically	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_shr_shifts_negative_lhs_logically	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1 assert_nex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_shr_by_zero_keeps_negative_value	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_shr_out_of_range_amount_reports_runtime_error	src/backends/interpreter/executor/tests/shift_semantics.rs	assertx2 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_single_frame_not_duplicated	src/backends/interpreter/executor/tests/stack_frames.rs	assert_eqx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_nested_call_reports_full_chain	src/backends/interpreter/executor/tests/stack_frames.rs	assert_eqx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_empty_after_normal_return	src/backends/interpreter/executor/tests/stack_frames.rs	assertx1 unwrapx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -112,6 +116,108 @@ test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/va
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
 test_weak_upgrade_some	src/backends/interpreter/tests/weak.rs	assertx1 is_somex1 match_panicx2	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_weak_upgrade_none	src/backends/interpreter/tests/weak.rs	assertx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_native_value_type_known_scalar_passes	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_explicit_unknown_value_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_curry_env_layout_is_recorded	src/backends/llvm/tests/analysis.rs	assert_eqx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_native_function_value_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_load_upvalue_outside_env_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_store_upvalue_is_rejected_with_position	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_load_upvalue_unknown_destination_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_closure_env_layout_mismatch_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_closure_env_function_value_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_unsupported_value_type_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_multi_definition_value_is_rejected_by_verify_ssa	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_accepts_known_merge_type	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_live_unknown_incoming_is_rejected	src/backends/llvm/tests/analysis.rs	assertx3 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_dead_unknown_incoming_is_allowed	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_entry_block_without_incoming_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_local_incoming_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_unknown_destination_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_known_type_mismatch_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_single_use_string_is_transferred	src/backends/llvm/tests/analysis.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_fallthrough_predecessor_is_transferred	src/backends/llvm/tests/analysis.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_value_with_second_use_is_not_transferred	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_value_defined_outside_predecessor_is_not_transferred	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_multi_successor_predecessor_is_not_transferred	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_conditional_single_successor_is_not_transferred	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_closure_incoming_is_not_transferred	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_phi_transfer_fact_is_carried_by_function_analysis	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_local_multi_predecessor_write_is_allowed	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_local_read_without_write_on_path_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_local_sequential_write_is_allowed	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_local_loop_repeated_write_is_allowed	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_equality_comparison_is_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_ordering_comparison_is_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_mixed_comparison_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_int_bitwise_operands_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_shift_operands_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_shift_mixed_operand_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_drop_of_argument_operand_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_drop_of_constant_operand_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_ret_of_borrowed_closure_argument_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_ret_of_borrowed_closure_local_is_rejected	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_ret_of_owning_closure_value_is_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_concat_add_is_accepted	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_subtract_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_return_of_borrowed_local_is_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_exit_block_string_local_drop_is_release_point	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_drop_then_local_read_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_double_local_drop_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_non_exit_block_local_drop_is_release_point	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_parameter_slot_drop_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_unnamed_temp_drop_is_release_point	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_int_local_drop_is_no_op	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_scalar_and_string_fields_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_owns_heap_object_and_signature	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx2 is_somex1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_nested_field_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_constant_index_out_of_range_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_scalar_literal_index_and_length_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_string_element_read_into_untyped_value_is_borrowed	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_string_element_returned_is_owned	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_phi_single_use_incoming_is_transferred	src/backends/llvm/tests/analysis.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_owns_heap_object	src/backends/llvm/tests/analysis.rs	assert_eqx3 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_fn_signature_supports_parameters_and_returns	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_nested_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	（无断言）	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_dict_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_set_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_tuple_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_struct_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_closure_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	（无断言）	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_container_global_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_closure_env_vec_field_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_non_constant_length_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_string_length_on_string_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_store_index_heterogeneous_element_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_drop_of_borrowed_index_result_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_local_literal_takes_element_type_from_load_fact	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_local_literal_without_type_fact_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_moved_container_slot_gets_implicit_exit_release	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_frame_prefix_container_slot_has_no_implicit_release	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_local_release_fact_is_recorded	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_std_library_call_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_string_key_literal_read_update_insert_are_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_string_value_read_into_untyped_value_is_borrowed	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_string_value_returned_is_owned	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_phi_single_use_incoming_is_transferred	src/backends/llvm/tests/analysis.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_owns_heap_object	src/backends/llvm/tests/analysis.rs	assert_eqx3 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_fn_signature_supports_parameters_and_returns	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_nested_container_value_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_float_key_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_heterogeneous_key_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_global_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_closure_env_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx3 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_without_type_fact_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_local_literal_takes_type_from_load_fact	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_contains_on_vec_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_load_index_key_type_mismatch_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_store_index_value_type_mismatch_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_moved_dict_slot_gets_implicit_exit_release	src/backends/llvm/tests/analysis.rs	assert_eqx1 assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_vec_equality_is_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_tuple_equality_is_accepted	src/backends/llvm/tests/analysis.rs	assert_eqx1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_dict_equality_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_struct_shape_accepts_scalar_fields	src/backends/llvm/tests/analysis.rs	assert_eqx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_struct_shape_rejects_string_field	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_only_void_scalar_has_no_llvm_form	src/backends/llvm/tests/codegen.rs	matchesx1 assertx3 is_somex1 is_nonex1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 cancelled_task_waits_for_control_deps_to_preserve_resource_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx4 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
@@ -1080,6 +1186,16 @@ test_return_in_top_level_block_value_reports_e1109	src/frontend/core/sema/tests/
 test_return_inside_named_function_body_allowed	src/frontend/core/sema/tests/rfc010a.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_return_inside_lambda_body_allowed	src/frontend/core/sema/tests/rfc010a.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_return_inside_spawn_body_allowed	src/frontend/core/sema/tests/rfc010a.rs	assertx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_rfc010b_record_literal_pattern_not_exhaustive	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_union_literal_payload_not_exhaustive	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_union_literal_then_general_arm_is_reachable	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_record_literal_then_general_arm_is_reachable	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_tuple_literal_pattern_not_exhaustive	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_duplicate_union_literal_pattern_reports_e1031	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_or_arm_with_reachable_alternative_not_unreachable	src/frontend/core/sema/tests/rfc010b.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_or_arm_all_alternatives_unreachable_reports_e1031	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_record_binding_pattern_still_catch_all	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rfc010b_union_binding_payload_covers_variant	src/frontend/core/sema/tests/rfc010b.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc011_type_description_resolves_return_type	src/frontend/core/sema/tests/rfc011.rs	matchesx1 assertx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc011_type_constructor_unused_const_param_reports_e1094	src/frontend/core/sema/tests/rfc011.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_rfc011_type_constructor_used_const_param_is_clean	src/frontend/core/sema/tests/rfc011.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1266,12 +1382,12 @@ test_spawn_for_reads_writes	src/frontend/core/spawn/tests/analysis.rs	assert_eqx
 test_spawn_tail_expr_single_expression	src/frontend/core/spawn/tests/analysis.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_spawn_body_excludes_tail_expr_from_tasks	src/frontend/core/spawn/tests/analysis.rs	assert_eqx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_empty_module_produces_no_diagnostics	src/frontend/core/spawn/tests/placement.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-in_range_literal_recognized_as_bounds	src/frontend/core/types/eval/const_eval.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-in_range_step_recognized_with_alignment	src/frontend/core/types/eval/const_eval.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-in_non_range_container_not_converted	src/frontend/core/types/eval/const_eval.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_substitute_term_names_replaces_literal_mapped_names	src/frontend/core/types/eval/const_eval.rs	matchesx1 assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_substitute_term_names_keeps_unmapped_names	src/frontend/core/types/eval/const_eval.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
-test_rename_term_names_swaps_names_only	src/frontend/core/types/eval/const_eval.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+in_range_literal_recognized_as_bounds	src/frontend/core/types/eval/const_eval/mod.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+in_range_step_recognized_with_alignment	src/frontend/core/types/eval/const_eval/mod.rs	assertx2 is_somex1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+in_non_range_container_not_converted	src/frontend/core/types/eval/const_eval/mod.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_substitute_term_names_replaces_literal_mapped_names	src/frontend/core/types/eval/const_eval/mod.rs	matchesx1 assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_substitute_term_names_keeps_unmapped_names	src/frontend/core/types/eval/const_eval/mod.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_rename_term_names_swaps_names_only	src/frontend/core/types/eval/const_eval/mod.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_condition_bool	src/frontend/core/types/eval/tests/conditional.rs	assert_eqx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_condition_and_or_not	src/frontend/core/types/eval/tests/conditional.rs	helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_condition_is_determined	src/frontend/core/types/eval/tests/conditional.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1770,6 +1886,97 @@ test_builtin_string_and_bytes_codes_require_flat_identity_without_args	src/middl
 test_debug_section_round_trip	src/middle/bytecode/tests/file.rs	assert_eqx5	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_debug_section_round_trip_global_names	src/middle/bytecode/tests/file.rs	assert_eqx2 expectx3	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_string_and_bytes_codes_reject_non_builtin_identity	src/middle/bytecode/tests/file.rs	assert_eqx6 matchesx1 assertx1 expectx12	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_poly_type_generalization_becomes_implicit_pi	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_poly_type_const_binder_becomes_implicit_pi	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dep_fn_activation_builds_pi_telescope	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dep_fn_refined_parameter_uses_predicate_lowering	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_refined_without_predicate_lowering_is_recorded_legacy	src/middle/dep_bridge/tests/migrate.rs	assert_eqx4 assertx1 is_somex1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_migrate_type_records_core_for_supported_type	src/middle/dep_bridge/tests/migrate.rs	assert_eqx2 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ledger_rejects_two_routes_for_one_declaration	src/middle/dep_bridge/tests/migrate.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_missing_core_constant_is_a_hard_error	src/middle/dep_bridge/tests/migrate.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_int_widths_are_distinct_core_types	src/middle/dep_bridge/tests/migrate.rs	assert_eqx1 assert_nex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_with_free_variable_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_of_wrong_proposition_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unregistered_constant_in_proof_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_in_its_own_universe_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_exists_large_elimination_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_le_large_elimination_is_rejected	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_never_large_elimination_is_allowed	src/middle/dep_core/tests/adversarial.rs	assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_irrelevance_does_not_identify_data_types	src/middle/dep_core/tests/adversarial.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_fuel_exhaustion_reports_failure	src/middle/dep_core/tests/adversarial.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_valid_proof_is_reproducible_across_kernels	src/middle/dep_core/tests/adversarial.rs	assert_eqx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_reference_in_proof_requires_audit	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_audited_opaque_reference_is_accepted	src/middle/dep_core/tests/audit.rs	assert_eqx1 expectx4 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_reference_through_transparent_definition_requires_audit	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_fingerprint_changes_with_body	src/middle/dep_core/tests/audit.rs	assert_eqx1 assert_nex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_self_referential_transparent_definition_is_rejected	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_family_in_own_index_parameter_type_is_rejected	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_family_in_constructor_index_binder_type_is_rejected	src/middle/dep_core/tests/audit.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_pi_formation_uses_max_universe	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_identity_lambda_checks_against_function_type	src/middle/dep_core/tests/check.rs	assert_eqx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_application_infers_codomain_substitution	src/middle/dep_core/tests/check.rs	assert_eqx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_cumulativity_accepts_type_at_higher_universe	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_in_its_own_universe_is_rejected	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_lambda_domain_mismatch_is_rejected	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_record_projection_substitutes_previous_fields	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_record_rejects_wrong_field_type	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_irrelevance_identifies_same_proposition	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_check_proof_accepts_hypothesis	src/middle/dep_core/tests/check.rs	assert_eqx2 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_check_proof_rejects_data_type	src/middle/dep_core/tests/check.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_reduces_addition	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_reduces_multiplication	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_requires_every_constructor_case	src/middle/dep_core/tests/check.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_family_application_space_uses_family_rule	src/middle/dep_core/tests/check.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_universe_space_is_type_level	src/middle/dep_core/tests/check.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_space_join_over_type_arguments	src/middle/dep_core/tests/check.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_list_length_by_structural_induction	src/middle/dep_core/tests/corpus.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_sigma_record_and_projection	src/middle/dep_core/tests/corpus.rs	assert_eqx2 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_fin_index_unification	src/middle/dep_core/tests/corpus.rs	assertx1 is_okx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_corpus_option_constructor_checks_against_family	src/middle/dep_core/tests/corpus.rs	assertx1 is_okx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_implicit_type_argument_inferred_from_argument	src/middle/dep_core/tests/elaborate.rs	assert_eqx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_implicit_binder_wrapped_in_check_mode	src/middle/dep_core/tests/elaborate.rs	assert_eqx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_index_inferred_from_expected_type	src/middle/dep_core/tests/elaborate.rs	assert_eqx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_indices_inferred_for_cons	src/middle/dep_core/tests/elaborate.rs	assert_eqx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unsolved_implicit_argument_is_rejected	src/middle/dep_core/tests/elaborate.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_index_mismatch_is_rejected	src/middle/dep_core/tests/elaborate.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_recursor_elaboration_checks_cases	src/middle/dep_core/tests/elaborate.rs	assertx1 expectx6 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_lambda_erases_to_nothing	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_record_drops_proof_field_and_keeps_data	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_argument_is_dropped_from_application	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_projection_index_is_remapped_after_erasure	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_vector_constructor_keeps_only_data_arguments	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_argument_is_dropped_from_polymorphic_application	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unknown_space_is_conservatively_kept	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_constructor_erases_to_nothing	src/middle/dep_core/tests/erase.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_erasure_rejects_dropped_binder_used_as_data	src/middle/dep_core/tests/erase.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_family_eliminated_into_data_is_rejected	src/middle/dep_core/tests/erase.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_on_nat_compiles_to_recursor	src/middle/dep_core/tests/matching.rs	assert_eqx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_infers_nondependent_motive_from_expected_type	src/middle/dep_core/tests/matching.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_infer_without_motive_is_rejected	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_reports_missing_constructor_case	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_reports_duplicate_constructor_case	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_reports_unknown_constructor_case	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_append_compiles_and_preserves_length	src/middle/dep_core/tests/matching.rs	assertx1 expectx6 helperx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_eq_symmetry_with_dependent_motive	src/middle/dep_core/tests/matching.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_on_empty_family_needs_no_data	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_rejects_large_elimination_of_proof_family	src/middle/dep_core/tests/matching.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_prelude_declarations_pass_kernel_validation	src/middle/dep_core/tests/prelude.rs	assertx1 is_okx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_prelude_reports_expected_spaces	src/middle/dep_core/tests/prelude.rs	assert_eqx3 expectx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_eta_equivalence_identifies_function_with_expansion	src/middle/dep_core/tests/reduce.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_transparent_definition_unfolds	src/middle/dep_core/tests/reduce.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_opaque_definition_does_not_unfold	src/middle/dep_core/tests/reduce.rs	assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_normalize_computes_addition	src/middle/dep_core/tests/reduce.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_transparent_cycle_is_rejected	src/middle/dep_core/tests/reduce.rs	assertx1 is_errx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_prelude_passes_kernel_validation	src/middle/dep_core/tests/signature.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_declare_nat_registers_constructors_in_order	src/middle/dep_core/tests/signature.rs	assert_eqx4 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_duplicate_constant_declaration_is_rejected	src/middle/dep_core/tests/signature.rs	matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_negative_occurrence_is_rejected	src/middle/dep_core/tests/signature.rs	matchesx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_index_type_mismatch_is_rejected	src/middle/dep_core/tests/signature.rs	matchesx1 assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_shift_keeps_bound_variables_unchanged	src/middle/dep_core/tests/term.rs	assert_eqx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_shift_lifts_free_variables_under_binder	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_subst_top_replaces_innermost_binding	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_instantiate_replaces_telescope_in_order	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_free_variables_ignore_bound_ones	src/middle/dep_core/tests/term.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_generic_yx_std_export_alias_value_is_make_closure	src/middle/ir/tests/alias_fn_value.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_method_binding_without_signature_reports_diagnostic_instead_of_panicking	src/middle/ir/tests/batch_method_bind.rs	assert_eqx1 assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_method_binding_bare_lambda_without_signature_reports_diagnostic	src/middle/ir/tests/batch_method_bind.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1838,11 +2045,24 @@ test_ir_snapshots_stable	src/middle/ir/tests/snapshot.rs	assert_eqx1 assertx3	�
 test_update_ir_snapshots_via_env_guard	src/middle/ir/tests/snapshot.rs	assertx3 is_somex1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_span_stripped_makes_identical_output	src/middle/ir/tests/snapshot.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_normalize_renders_phi_incoming_sorted_by_predecessor	src/middle/ir/tests/snapshot.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_single_block_multiple_definitions_renames_uses	src/middle/ir/tests/ssa.rs	matchesx1 assertx1 expectx1 helperx1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_then_else_merge_inserts_phi	src/middle/ir/tests/ssa.rs	assert_eqx2 matchesx1 assertx1 expectx5 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_phi_incoming_sorted_by_predecessor_label	src/middle/ir/tests/ssa.rs	assert_eqx1 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_loop_backedge_inserts_phi	src/middle/ir/tests/ssa.rs	assert_eqx1 expectx3 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_nested_merge_inserts_phis	src/middle/ir/tests/ssa.rs	matchesx1 assertx1 expectx2 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_unreachable_block_is_ignored	src/middle/ir/tests/ssa.rs	assert_eqx1 matchesx1 assertx1 expectx1 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_skips_function_without_values	src/middle/ir/tests/ssa.rs	assert_eqx2 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_phi_unknown_type_is_propagated_explicitly	src/middle/ir/tests/ssa.rs	assert_eqx1 expectx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_phi_conflicting_known_inputs_reports_error	src/middle/ir/tests/ssa.rs	assertx2 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
+test_ssa_unreachable_use_is_skipped	src/middle/ir/tests/ssa.rs	assert_eqx1 matchesx1 assertx1 expectx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_partial_predecessor_undefined_is_materialized	src/middle/ir/tests/ssa.rs	assert_eqx3 matchesx1 assertx1 expectx5 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_ssa_reachable_zero_def_value_is_materialized	src/middle/ir/tests/ssa.rs	assert_eqx2 matchesx1 assertx1 expectx2 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_lowered_control_flow_values_are_single_definition_and_dominated	src/middle/ir/tests/ssa.rs	assertx1 expectx1 helperx4	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_type_decl_field_quantity_is_none_from_definition	src/middle/ir/tests/type_decl_quantity.rs	assertx2 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_value_drops_follow_last_use_in_straight_line_function	src/middle/ir/tests/value_release.rs	assertx4 expectx3	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_value_drops_emitted_in_multi_block_function	src/middle/ir/tests/value_release.rs	assert_eqx1 assertx4 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_value_release_respects_cfg_liveness_across_corpus	src/middle/ir/tests/value_release.rs	assertx4 is_nonex1 expectx1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
-test_values_production_type_block_and_index	src/middle/ir/tests/values.rs	assert_eqx2 matchesx2 assertx5 is_nonex1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_values_production_type_block_and_index	src/middle/ir/tests/values.rs	assert_eqx2 matchesx3 assertx6 is_nonex1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_normalize_renders_values_table_both_shapes	src/middle/ir/tests/values.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_jump_target_in_range_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_jump_target_out_of_range_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1857,7 +2077,7 @@ test_type_inconsistent_arith_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病
 test_ret_const_type_mismatch_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_untyped_local_slot_not_type_checked	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_int_width_family_compatible	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_duplicate_definition_loose_passes_ssa_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_local_multiple_writes_loose_and_ssa_pass	src/middle/ir/tests/verify.rs	assertx2 is_okx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ssa_shaped_ir_passes_verify_ssa	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_inner_isolation_foreign_frame_slot_rejected	src/middle/ir/tests/verify.rs	assert_eqx1 matchesx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_inner_isolation_inherited_outer_slot_rejected	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1866,7 +2086,8 @@ test_inner_isolation_independent_functions_same_local_name_pass	src/middle/ir/te
 test_inner_isolation_lifted_lambda_for_var_name_reuse_pass	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_inner_isolation_library_fn_as_value_post_mono_pass	src/middle/ir/tests/verify.rs	assertx2 is_okx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_inner_isolation_nested_lambda_frames_isolated	src/middle/ir/tests/verify.rs	assertx2 is_okx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
-test_verify_loose_corpus_green	src/middle/ir/tests/verify.rs	assertx2 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_verify_loose_corpus_green	src/middle/ir/tests/verify.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_verify_ssa_corpus_green	src/middle/ir/tests/verify.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_quantity_zero_on_temp_slot_is_rejected	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_quantity_zero_on_named_param_slot_passes	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ssa_phi_with_matching_predecessors_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1875,8 +2096,21 @@ test_ssa_phi_with_slot_dst_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病�
 test_ssa_phi_incoming_not_ascending_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ssa_phi_predecessor_count_mismatch_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ssa_phi_predecessor_set_mismatch_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_ssa_phi_incoming_type_mismatch_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_phi_incoming_type_mismatch_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ssa_phi_in_init_without_blocks_is_reported	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_value_single_definition_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_value_double_definition_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_value_use_not_dominated_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_phi_incoming_source_not_dominated_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_defining_block_mismatch_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_dangling_unused_value_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_dangling_only_unreachable_use_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_reachable_use_without_definition_fails	src/middle/ir/tests/verify.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_phi_known_conflict_with_unknown_still_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_phi_single_known_plus_unknown_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_phi_same_known_plus_unknown_passes	src/middle/ir/tests/verify.rs	assertx1 is_okx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ssa_phi_known_type_conflict_fails	src/middle/ir/tests/verify.rs	assert_eqx1 assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_verify_ssa_negative_controls	src/middle/ir/tests/verify.rs	assert_eqx12 assertx6 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_field_access_uses_runtime_data_index	src/middle/ir/tests/witness_quantity.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_type_decl_field_quantity_is_read_directly_from_ast	src/middle/ir/tests/witness_quantity.rs	assert_eqx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_namespace_constant_value_keeps_zero_arg_call	src/middle/lower/expr/tests/access.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1900,6 +2134,8 @@ test_closure_capture_early_error_does_not_leak	src/middle/lower/expr/tests/closu
 test_local_lambda_binding_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_closure_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_corpus_over_budget_forms_fit_after_allocation	src/middle/lower/tests/budget.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_constructor_ir_skips_witness_fields_and_maps_runtime_indices	src/middle/lower/tests/constructor.rs	assert_eqx10 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_ir_returns_none_for_fieldless_type	src/middle/lower/tests/constructor.rs	assertx1 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_struct_table_keys_same_named_definitions_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 expectx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_struct_table_dedupes_repeated_registration_of_same_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_sum_type_variants_identity_view_resolves_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 assertx3 is_nonex3 expectx8	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -1917,6 +2153,7 @@ test_allocator_keeps_overlapping_values_in_distinct_slots	src/middle/lower/tests
 test_allocator_keeps_phi_edge_source_live_to_predecessor_end	src/middle/lower/tests/regalloc.rs	assert_nex1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_allocator_pins_value_to_named_slot	src/middle/lower/tests/regalloc.rs	assert_eqx2 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_allocator_budget_is_judged_by_frame_slots_not_value_count	src/middle/lower/tests/regalloc.rs	assert_eqx1 assertx2 is_errx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_phi_cycle_breaker_moves_one_destination_to_fresh_slot	src/middle/lower/tests/regalloc.rs	assert_eqx2 assertx1 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_plans_one_drop_per_branch_that_kills_value	src/middle/lower/tests/release.rs	assert_eqx3 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_insertion_remaps_jump_targets_and_keeps_blocks	src/middle/lower/tests/release.rs	assert_eqx3 matchesx1 assertx1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_skipped_when_value_live_out_to_merge	src/middle/lower/tests/release.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -2726,6 +2963,168 @@ test_native_unknown_named_parameter_is_rejected_at_compile_time	tests/integratio
 test_native_named_args_may_omit_optional_parameter	tests/integration/named_args_native.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_named_args_may_omit_variadic_tail	tests/integration/named_args_native.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_named_args_with_variadic_tail_still_formats	tests/integration/named_args_native.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_build_default_remains_bytecode_during_migration	tests/integration/native_aot.rs	assert_eqx1 assertx1 expectx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_project_bin_entry_function_is_called	tests/integration/native_aot.rs	assert_eqx2 expectx2 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_script_unused_main_is_rejected	tests/integration/native_aot.rs	assert_eqx1 assertx4 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_script_without_main_still_builds	tests/integration/native_aot.rs	assertx1 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_dependency_init_diagnostic_uses_real_file	tests/integration/native_aot.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_dependency_function_diagnostic_uses_real_file	tests/integration/native_aot.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_use_constant_cli_and_api	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_subdirectory_module_cli_and_api	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_init_order_cli_and_api	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_arithmetic_matches_o0_and_o2	tests/integration/native_aot.rs	assertx1 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_assert_failure_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx2 expectx1 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_loop_division_by_zero_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx2 expectx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_division_by_zero_reports_source	tests/integration/native_aot.rs	assert_eqx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_add_overflow_reports_source	tests/integration/native_aot.rs	assert_eqx2 expectx1 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_min_divided_by_minus_one_reports_overflow	tests/integration/native_aot.rs	assert_eqx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_min_literal_negation_reports_overflow	tests/integration/native_aot.rs	assert_eqx1 assertx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_if_tail_value_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_unreachable_unsupported_function_is_ignored	tests/integration/native_aot.rs	assertx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_debug_info_is_not_silently_ignored	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_missing_linker_preserves_output	tests/integration/native_aot.rs	assert_eqx1 assertx2 expectx5 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_cli_emit_exe_uses_source_stem	tests/integration/native_aot.rs	assertx3 expectx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_multi_arm_merge_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_value_destination_readback	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_no_phi_loop_matches_vm	tests/integration/native_aot.rs	assert_eqx1 assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_no_phi_branch_executes_both_edges	tests/integration/native_aot.rs	assert_eqx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_break_continue_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_nested_if_else_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_nested_while_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_loop_local_update_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_cross_block_value_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_if_value_merge_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_while_merge_value_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_nested_merge_value_matches_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_phi_short_circuit_merge_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_phi_failure_path_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx2 expectx3 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_rejected_synthetic_ir_preserves_previous_output	tests/integration/native_aot.rs	assert_eqx1 assertx1 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_live_unknown_incoming_phi_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_explicit_unknown_value_is_rejected	tests/integration/native_aot.rs	assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_unsupported_value_type_is_rejected	tests/integration/native_aot.rs	assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multi_definition_value_is_rejected	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_phi_module_builds_and_runs	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_equality_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_ordering_matches_vm	tests/integration/native_aot.rs	helperx9	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_compare_through_return_matches_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_phi_merge_compares_by_content	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_operation_outside_slice_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_matches_vm	tests/integration/native_aot.rs	helperx9	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_of_parameters_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_return_of_borrowed_parameter_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_is_freed_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_empty_operand_is_a_new_allocation	tests/integration/native_aot.rs	assert_eqx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_phi_merge_compares_by_content	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_phi_single_use_true_arm_is_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_phi_single_use_false_arm_is_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_phi_single_use_computed_arms_is_released_exactly_once	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_through_global_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_in_closure_env_is_freed_exactly_once	tests/integration/native_aot.rs	assert_eqx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_env_with_two_string_fields_is_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_env_scalar_fields_are_not_released	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_string_field_is_released_with_environment	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_concat_local_slot_is_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_slot_in_loop_body_is_released_each_iteration	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_slot_released_at_scope_exit_after_all_reads	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_literal_local_slot_is_not_zeroed	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_copy_and_borrowed_return_survive_release	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_int_bitwise_matches_vm	tests/integration/native_aot.rs	helperx12	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_shift_left_matches_vm	tests/integration/native_aot.rs	helperx9	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_shift_right_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_shift_out_of_range_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx2 expectx3 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_shift_amount_truncates_like_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_sar_instruction_uses_arithmetic_shift	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_shr_instruction_uses_logical_shift	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_void_slot_reads_are_explicit	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_declared_int_global_read_is_materialized	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_global_string_drop_is_released_and_zeroed	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_global_scalar_drop_is_no_op	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_undeclared_global_read_is_rejected	tests/integration/native_aot.rs	assertx2 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_non_capturing_closure_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_lambda_binding_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_returned_closure_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_same_named_fn_params_match_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_float_return_and_closure_same_module_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_matches_vm	tests/integration/native_aot.rs	helperx15	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_is_freed_when_closure_dies	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_without_string_fields_is_not_released_extra	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_passed_as_argument_is_not_freed_by_callee	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_copy_keeps_environment_alive	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_env_copy_releases_fields_with_last_reference	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_closure_phi_edge_retain_is_released_exactly_once	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_env_local_slot_is_released_exactly_once	tests/integration/native_aot.rs	assert_eqx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_rc_trace_is_silent_without_env_var	tests/integration/native_aot.rs	assertx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_curry_function_env_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_expression_lambda_load_upvalue_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_embedded_nul_stdout_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_embedded_nul_comparison_matches_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_println_stdout_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_len_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_call_outside_allowlist_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_print_unsupported_arguments_are_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_float_arithmetic_matches_vm	tests/integration/native_aot.rs	helperx12	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_float_nan_and_infinity_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_float_mixed_int_operands_are_rejected	tests/integration/native_aot.rs	assert_eqx1 assertx3 expectx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_global_scalars_match_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_global_writes_from_function_match_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_project_global_mutation_matches_vm	tests/integration/native_aot.rs	assert_eqx3 expectx2 helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_unsupported_global_type_is_rejected	tests/integration/native_aot.rs	assertx2 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_int_literal_index_and_length_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_bool_float_literal_matches_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_alias_copy_releases_with_last_reference	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_string_elements_are_released_exactly_once	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_borrowed_element_read_is_not_leaked	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_string_element_returned_is_owned_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_phi_single_use_transfer_releases_exactly_once	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_index_out_of_bounds_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx3 assertx1 expectx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx2 assertx2 expectx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_append_at_length_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_repeated_append_grows_and_matches_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_append_through_parameter_alias_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_string_append_is_released_exactly_once	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_store_index_beyond_length_is_rejected_with_location	tests/integration/native_aot.rs	assert_eqx2 assertx2 expectx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_list_push_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_nested_container_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_closure_env_is_rejected_with_location	tests/integration/native_aot.rs	assertx4 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_container_global_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_string_key_read_update_insert_matches_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_bool_float_values_match_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_contains_true_and_false_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_duplicate_key_last_wins_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_missing_key_matches_vm_diagnostic	tests/integration/native_aot.rs	assert_eqx3 assertx1 expectx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_alias_copy_releases_with_last_reference	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_string_values_are_released_exactly_once	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_phi_transfer_releases_exactly_once	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_nested_value_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_global_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_closure_env_is_rejected_with_location	tests/integration/native_aot.rs	assertx4 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_dict_function_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_length_field_is_frontend_rejected_like_vm	tests/integration/native_aot.rs	assertx3 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_int_key_ir_module_matches_expected_behavior	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_empty_literal_ir_module_length_and_membership	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_empty_literal_missing_key_reports_e6008	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_owned_string_key_is_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_construction_and_field_write_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_parameter_return_and_phi_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_alias_releases_with_last_reference	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_string_field_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_global_is_rejected	tests/integration/native_aot.rs	assertx2 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_equality_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_nested_field_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_as_vec_element_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_struct_closure_env_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_arities_and_alias_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_string_fields_are_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_parameter_and_return_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_nested_field_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_global_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_equality_matches_vm	tests/integration/native_aot.rs	helperx13	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_vec_equality_string_elements_are_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_equality_matches_vm	tests/integration/native_aot.rs	helperx8	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_tuple_equality_string_fields_are_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_equality_is_rejected_with_location	tests/integration/native_aot.rs	assert_eqx1 assertx4 expectx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dict_float_key_ir_is_rejected_with_location	tests/integration/native_aot.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_build_without_llvm_never_falls_back	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_issue_fixture_85_prints_b	tests/integration/pattern_range.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_closed_bounds_hit_80_89_pass_90	tests/integration/pattern_range.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_negative_bounds_normalized	tests/integration/pattern_range.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

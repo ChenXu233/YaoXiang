@@ -30,19 +30,21 @@ module
     Ret v0
   fn fact2(Int(64)) -> Int(64)
     slot[0] n : Int(64) @depth1
-    locals_total=6
-    values_total=11
-    value v0: Int(64) @block0
+    locals_total=5
+    values_total=13
+    value v0: Int(64) @block1
     value v1: Bool @block0
     value v2: Int(64) @block0
     value v3: Int(64) @block0
-    value v4: Int(64) @block0
-    value v5: Int(64) @block0
-    value v6: Int(64) @block0
-    value v7: Int(64) @block0
-    value v8: Int(64) @block0
-    value v9: Int(64) @block0
-    value v10: Int(64) @block0
+    value v4: Int(64) @block1
+    value v5: Int(64) @block2
+    value v6: Int(64) @block2
+    value v7: Int(64) @block2
+    value v8: Int(64) @block2
+    value v9: Int(64) @block2
+    value v10: Int(64) @block2
+    value v11: Int(64) @block2
+    value v12: Int(64) @block3
     Load %0 <- arg%0
     Load v2 <- %0
     Load v3 <- int(1)
@@ -57,8 +59,9 @@ module
     Sub v8 <- v9, v10
     Call v7 <- string("fact2") [v8] (def=d0)
     Mul v5 <- v6, v7
-    Move v0 <- v5
-    Ret v0
+    Move v11 <- v5
+    Phi v12 <- [1: v0, 2: v11]
+    Ret v12
   fn main() -> Void
     locals_total=3
     values_total=21

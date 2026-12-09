@@ -1147,3 +1147,19 @@ impl TypeChecker {
         }
     }
 }
+
+impl TypeChecker {
+    // ============ 语义信息收集 ============
+
+    /// 构造器名集合的占位实现。
+    ///
+    /// Variant 语法已废弃（RFC-010，issue #203）：类型定义的构造器识别由下游类型
+    /// 系统统一处理，本函数恒返回空集合，只为保持 semantic_tokens 的 EnumMember
+    /// 识别链路有一个稳定入口。
+    fn constructor_names_from_module(_module: &Module) -> HashSet<String> {
+        // Variant 语法已废弃（RFC-010，issue #203）。
+        // 类型定义的构造器识别由下游类型系统统一处理，此处保留空集合作占位，
+        // 避免破坏 semantic_tokens 中 EnumMember 识别链路。
+        HashSet::new()
+    }
+}

@@ -61,7 +61,7 @@ module
     Drop v6
     Load v11 <- %0
     Load v12 <- int(2)
-    Shr v9 <- v11, v12
+    Sar v9 <- v11, v12
     Load v10 <- int(256)
     Eq v8 <- v9, v10
     Load v13 <- string("右移字面量")
@@ -78,7 +78,7 @@ module
     Drop v20
     Load v25 <- %0
     Load v26 <- %1
-    Shr v23 <- v25, v26
+    Sar v23 <- v25, v26
     Load v24 <- int(128)
     Eq v22 <- v23, v24
     Load v27 <- string("右移变量")
@@ -86,9 +86,9 @@ module
     Drop v27
     Load v34 <- %0
     Load v35 <- int(2)
-    Shr v32 <- v34, v35
+    Sar v32 <- v34, v35
     Load v33 <- int(2)
-    Shr v30 <- v32, v33
+    Sar v30 <- v32, v33
     Load v31 <- int(64)
     Eq v29 <- v30, v31
     Load v36 <- string("链式移位左结合")
@@ -96,7 +96,7 @@ module
     Drop v36
     Load v41 <- %0
     Load v42 <- int(2)
-    Shr v39 <- v41, v42
+    Sar v39 <- v41, v42
     Load v40 <- int(256)
     Eq v38 <- v39, v40
     Load v43 <- string("移位与比较")

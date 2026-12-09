@@ -11,127 +11,145 @@ module
     slot[8] count4 : Int(64) @depth1
     slot[9] i : Int(64) @depth2
     locals_total=15
-    values_total=120
+    values_total=138
     value v0: Int(64) @block0
     value v1: Int(64) @block0
     value v2: Int(64) @block0
-    value v3: Never @block0
+    value v3: Never @block3
     value v4: Bool @block0
     value v5: Int(64) @block0
     value v6: Generic { name: "Range", args: [Int(64)] } @block0
     value v7: TypeRef("?") @block0
     value v8: Int(64) @block0
     value v9: Bool @block0
-    value v10: Generic { name: "String", args: [] } @block0
-    value v11: Never @block0
-    value v12: Bool @block0
-    value v13: Bool @block0
-    value v14: Int(64) @block0
-    value v15: Generic { name: "Range", args: [Int(64)] } @block0
-    value v16: TypeRef("?") @block0
-    value v17: Int(64) @block0
-    value v18: Bool @block0
-    value v19: Generic { name: "String", args: [] } @block0
-    value v20: Generic { name: "Range", args: [Int(64)] } @block0
-    value v21: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v22: TypeRef("?") @block0
-    value v23: Int(64) @block0
-    value v24: Bool @block0
-    value v25: Bool @block0
-    value v26: TypeRef("Any") @block0
-    value v27: Int(64) @block0
-    value v28: Int(64) @block0
-    value v29: Never @block0
-    value v30: Bool @block0
-    value v31: Int(64) @block0
-    value v32: Int(64) @block0
-    value v33: Generic { name: "String", args: [] } @block0
-    value v34: Generic { name: "Range", args: [Int(64)] } @block0
-    value v35: Int(64) @block0
-    value v36: Int(64) @block0
-    value v37: Int(64) @block0
-    value v38: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v39: TypeRef("?") @block0
-    value v40: Int(64) @block0
-    value v41: Bool @block0
-    value v42: Bool @block0
-    value v43: TypeRef("Any") @block0
-    value v44: Int(64) @block0
-    value v45: Int(64) @block0
-    value v46: Never @block0
-    value v47: Bool @block0
-    value v48: Int(64) @block0
-    value v49: Int(64) @block0
-    value v50: Generic { name: "String", args: [] } @block0
-    value v51: Never @block0
-    value v52: Bool @block0
-    value v53: Int(64) @block0
-    value v54: Generic { name: "Range", args: [Int(64)] } @block0
-    value v55: Int(64) @block0
-    value v56: Int(64) @block0
-    value v57: Int(64) @block0
-    value v58: TypeRef("?") @block0
-    value v59: Int(64) @block0
-    value v60: Bool @block0
-    value v61: Generic { name: "String", args: [] } @block0
-    value v62: Never @block0
-    value v63: Bool @block0
-    value v64: Bool @block0
-    value v65: Int(64) @block0
-    value v66: Generic { name: "Range", args: [Int(64)] } @block0
-    value v67: Int(64) @block0
-    value v68: Int(64) @block0
-    value v69: Int(64) @block0
-    value v70: TypeRef("?") @block0
-    value v71: Int(64) @block0
-    value v72: Bool @block0
-    value v73: Generic { name: "String", args: [] } @block0
-    value v74: Generic { name: "Range", args: [Int(64)] } @block0
-    value v75: Int(64) @block0
-    value v76: Int(64) @block0
-    value v77: Int(64) @block0
-    value v78: Int(64) @block0
-    value v79: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v80: TypeRef("?") @block0
-    value v81: Int(64) @block0
-    value v82: Bool @block0
-    value v83: Bool @block0
-    value v84: TypeRef("Any") @block0
-    value v85: Int(64) @block0
-    value v86: Int(64) @block0
-    value v87: Never @block0
-    value v88: Bool @block0
-    value v89: Int(64) @block0
-    value v90: Int(64) @block0
-    value v91: Generic { name: "String", args: [] } @block0
-    value v92: Generic { name: "Range", args: [Int(64)] } @block0
-    value v93: Int(64) @block0
-    value v94: Int(64) @block0
-    value v95: Int(64) @block0
-    value v96: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v97: TypeRef("?") @block0
-    value v98: Int(64) @block0
-    value v99: Bool @block0
-    value v100: Bool @block0
-    value v101: TypeRef("Any") @block0
-    value v102: Int(64) @block0
-    value v103: Int(64) @block0
-    value v104: Never @block0
-    value v105: Bool @block0
-    value v106: Int(64) @block0
-    value v107: Int(64) @block0
-    value v108: Generic { name: "String", args: [] } @block0
-    value v109: Never @block0
-    value v110: Bool @block0
-    value v111: Int(64) @block0
-    value v112: Generic { name: "Range", args: [Int(64)] } @block0
-    value v113: Int(64) @block0
-    value v114: Int(64) @block0
-    value v115: Int(64) @block0
-    value v116: TypeRef("?") @block0
-    value v117: Int(64) @block0
-    value v118: Bool @block0
-    value v119: Generic { name: "String", args: [] } @block0
+    value v10: Generic { name: "String", args: [] } @block3
+    value v11: Never @block6
+    value v12: Bool @block6
+    value v13: Bool @block3
+    value v14: Int(64) @block3
+    value v15: Generic { name: "Range", args: [Int(64)] } @block3
+    value v16: TypeRef("?") @block3
+    value v17: Int(64) @block3
+    value v18: Bool @block3
+    value v19: Generic { name: "String", args: [] } @block6
+    value v20: Generic { name: "Range", args: [Int(64)] } @block6
+    value v21: Generic { name: "Iterator", args: [TypeRef("Any")] } @block6
+    value v22: TypeRef("?") @block6
+    value v23: Int(64) @block6
+    value v24: Bool @block6
+    value v25: Bool @block9
+    value v26: TypeRef("Any") @block10
+    value v27: Int(64) @block10
+    value v28: Int(64) @block10
+    value v29: Never @block11
+    value v30: Bool @block11
+    value v31: Int(64) @block11
+    value v32: Int(64) @block11
+    value v33: Generic { name: "String", args: [] } @block11
+    value v34: Generic { name: "Range", args: [Int(64)] } @block11
+    value v35: Int(64) @block11
+    value v36: Int(64) @block11
+    value v37: Int(64) @block11
+    value v38: Generic { name: "Iterator", args: [TypeRef("Any")] } @block11
+    value v39: TypeRef("?") @block11
+    value v40: Int(64) @block11
+    value v41: Bool @block11
+    value v42: Bool @block14
+    value v43: TypeRef("Any") @block15
+    value v44: Int(64) @block15
+    value v45: Int(64) @block15
+    value v46: Never @block16
+    value v47: Bool @block16
+    value v48: Int(64) @block16
+    value v49: Int(64) @block16
+    value v50: Generic { name: "String", args: [] } @block16
+    value v51: Never @block19
+    value v52: Bool @block16
+    value v53: Int(64) @block16
+    value v54: Generic { name: "Range", args: [Int(64)] } @block16
+    value v55: Int(64) @block16
+    value v56: Int(64) @block16
+    value v57: Int(64) @block16
+    value v58: TypeRef("?") @block16
+    value v59: Int(64) @block16
+    value v60: Bool @block16
+    value v61: Generic { name: "String", args: [] } @block19
+    value v62: Never @block22
+    value v63: Bool @block22
+    value v64: Bool @block19
+    value v65: Int(64) @block19
+    value v66: Generic { name: "Range", args: [Int(64)] } @block19
+    value v67: Int(64) @block19
+    value v68: Int(64) @block19
+    value v69: Int(64) @block19
+    value v70: TypeRef("?") @block19
+    value v71: Int(64) @block19
+    value v72: Bool @block19
+    value v73: Generic { name: "String", args: [] } @block22
+    value v74: Generic { name: "Range", args: [Int(64)] } @block22
+    value v75: Int(64) @block22
+    value v76: Int(64) @block22
+    value v77: Int(64) @block22
+    value v78: Int(64) @block22
+    value v79: Generic { name: "Iterator", args: [TypeRef("Any")] } @block22
+    value v80: TypeRef("?") @block22
+    value v81: Int(64) @block22
+    value v82: Bool @block22
+    value v83: Bool @block25
+    value v84: TypeRef("Any") @block26
+    value v85: Int(64) @block26
+    value v86: Int(64) @block26
+    value v87: Never @block27
+    value v88: Bool @block27
+    value v89: Int(64) @block27
+    value v90: Int(64) @block27
+    value v91: Generic { name: "String", args: [] } @block27
+    value v92: Generic { name: "Range", args: [Int(64)] } @block27
+    value v93: Int(64) @block27
+    value v94: Int(64) @block27
+    value v95: Int(64) @block27
+    value v96: Generic { name: "Iterator", args: [TypeRef("Any")] } @block27
+    value v97: TypeRef("?") @block27
+    value v98: Int(64) @block27
+    value v99: Bool @block27
+    value v100: Bool @block30
+    value v101: TypeRef("Any") @block31
+    value v102: Int(64) @block31
+    value v103: Int(64) @block31
+    value v104: Never @block32
+    value v105: Bool @block32
+    value v106: Int(64) @block32
+    value v107: Int(64) @block32
+    value v108: Generic { name: "String", args: [] } @block32
+    value v109: Never @block35
+    value v110: Bool @block32
+    value v111: Int(64) @block32
+    value v112: Generic { name: "Range", args: [Int(64)] } @block32
+    value v113: Int(64) @block32
+    value v114: Int(64) @block32
+    value v115: Int(64) @block32
+    value v116: TypeRef("?") @block32
+    value v117: Int(64) @block32
+    value v118: Bool @block32
+    value v119: Generic { name: "String", args: [] } @block35
+    value v120: Bool @block1
+    value v121: Bool @block4
+    value v122: Generic { name: "Iterator", args: [TypeRef("Any")] } @block7
+    value v123: Generic { name: "Iterator", args: [TypeRef("Any")] } @block12
+    value v124: Bool @block17
+    value v125: Bool @block20
+    value v126: Generic { name: "Iterator", args: [TypeRef("Any")] } @block23
+    value v127: Generic { name: "Iterator", args: [TypeRef("Any")] } @block28
+    value v128: Bool @block33
+    value v129: Bool @block3
+    value v130: Bool @block6
+    value v131: Generic { name: "Iterator", args: [TypeRef("Any")] } @block9
+    value v132: Generic { name: "Iterator", args: [TypeRef("Any")] } @block14
+    value v133: Bool @block19
+    value v134: Bool @block22
+    value v135: Generic { name: "Iterator", args: [TypeRef("Any")] } @block25
+    value v136: Generic { name: "Iterator", args: [TypeRef("Any")] } @block30
+    value v137: Bool @block35
     Load v0 <- int(1)
     Load v1 <- int(10)
     Load v2 <- int(1)
@@ -143,12 +161,13 @@ module
     Load v8 <- int(0)
     Eq v9 <- v7, v8
     JmpIfNot v9 -> instr(13)
-    VariantPayload v4 <- v4 : Result
+    VariantPayload v120 <- v4 : Result
     Jmp -> instr(15)
     Call _ <- string("std.range.abort_invalid_step") [v6] (def=d1)
     Drop v6
+    Phi v129 <- [1: v120, 2: v4]
     Load v10 <- string("5 in r")
-    Call v3 <- string("std.assert.assert") [v4, v10] (def=d2)
+    Call v3 <- string("std.assert.assert") [v129, v10] (def=d2)
     Drop v10
     Load v14 <- int(11)
     Load v15 <- %0
@@ -156,12 +175,13 @@ module
     VariantTag v16 <- v13 : Result
     Load v17 <- int(0)
     Eq v18 <- v16, v17
-    JmpIfNot v18 -> instr(27)
-    VariantPayload v13 <- v13 : Result
-    Jmp -> instr(29)
+    JmpIfNot v18 -> instr(28)
+    VariantPayload v121 <- v13 : Result
+    Jmp -> instr(30)
     Call _ <- string("std.range.abort_invalid_step") [v15] (def=d1)
     Drop v15
-    Not v12 <- v13
+    Phi v130 <- [4: v121, 5: v13]
+    Not v12 <- v130
     Load v19 <- string("11 not in r")
     Call v11 <- string("std.assert.assert") [v12, v19] (def=d2)
     Drop v19
@@ -171,21 +191,23 @@ module
     VariantTag v22 <- v21 : Result
     Load v23 <- int(0)
     Eq v24 <- v22, v23
-    JmpIfNot v24 -> instr(42)
-    VariantPayload v21 <- v21 : Result
-    Jmp -> instr(44)
+    JmpIfNot v24 -> instr(45)
+    VariantPayload v122 <- v21 : Result
+    Drop v21
+    Jmp -> instr(47)
     Call _ <- string("std.range.abort_invalid_step") [v20] (def=d1)
     Drop v20
-    Call v25 <- string("std.range.has_next") [v21] (def=d4)
-    JmpIfNot v25 -> instr(54)
-    Call v26 <- string("std.range.next") [v21] (def=d5)
+    Phi v131 <- [7: v122, 8: v21, 10: v131]
+    Call v25 <- string("std.range.has_next") [v131] (def=d4)
+    JmpIfNot v25 -> instr(58)
+    Call v26 <- string("std.range.next") [v131] (def=d5)
     Store %2 <- v26
     Drop v26
     Load v27 <- %1
     Load v28 <- int(1)
     Add %1 <- v27, v28
     Drop %2
-    Jmp -> instr(44)
+    Jmp -> instr(47)
     Load v31 <- %1
     Load v32 <- int(9)
     Eq v30 <- v31, v32
@@ -201,21 +223,23 @@ module
     VariantTag v39 <- v38 : Result
     Load v40 <- int(0)
     Eq v41 <- v39, v40
-    JmpIfNot v41 -> instr(72)
-    VariantPayload v38 <- v38 : Result
-    Jmp -> instr(74)
+    JmpIfNot v41 -> instr(77)
+    VariantPayload v123 <- v38 : Result
+    Drop v38
+    Jmp -> instr(79)
     Call _ <- string("std.range.abort_invalid_step") [v34] (def=d1)
     Drop v34
-    Call v42 <- string("std.range.has_next") [v38] (def=d4)
-    JmpIfNot v42 -> instr(84)
-    Call v43 <- string("std.range.next") [v38] (def=d5)
+    Phi v132 <- [12: v123, 13: v38, 15: v132]
+    Call v42 <- string("std.range.has_next") [v132] (def=d4)
+    JmpIfNot v42 -> instr(90)
+    Call v43 <- string("std.range.next") [v132] (def=d5)
     Store %4 <- v43
     Drop v43
     Load v44 <- %3
     Load v45 <- int(1)
     Add %3 <- v44, v45
     Drop %4
-    Jmp -> instr(74)
+    Jmp -> instr(79)
     Load v48 <- %3
     Load v49 <- int(5)
     Eq v47 <- v48, v49
@@ -231,13 +255,14 @@ module
     VariantTag v58 <- v52 : Result
     Load v59 <- int(0)
     Eq v60 <- v58, v59
-    JmpIfNot v60 -> instr(102)
-    VariantPayload v52 <- v52 : Result
-    Jmp -> instr(104)
+    JmpIfNot v60 -> instr(108)
+    VariantPayload v124 <- v52 : Result
+    Jmp -> instr(110)
     Call _ <- string("std.range.abort_invalid_step") [v54] (def=d1)
     Drop v54
+    Phi v133 <- [17: v124, 18: v52]
     Load v61 <- string("4 is aligned")
-    Call v51 <- string("std.assert.assert") [v52, v61] (def=d2)
+    Call v51 <- string("std.assert.assert") [v133, v61] (def=d2)
     Drop v61
     Load v65 <- int(5)
     Load v67 <- int(0)
@@ -248,12 +273,13 @@ module
     VariantTag v70 <- v64 : Result
     Load v71 <- int(0)
     Eq v72 <- v70, v71
-    JmpIfNot v72 -> instr(119)
-    VariantPayload v64 <- v64 : Result
-    Jmp -> instr(121)
+    JmpIfNot v72 -> instr(126)
+    VariantPayload v125 <- v64 : Result
+    Jmp -> instr(128)
     Call _ <- string("std.range.abort_invalid_step") [v66] (def=d1)
     Drop v66
-    Not v63 <- v64
+    Phi v134 <- [20: v125, 21: v64]
+    Not v63 <- v134
     Load v73 <- string("5 is not aligned")
     Call v62 <- string("std.assert.assert") [v63, v73] (def=d2)
     Drop v73
@@ -267,21 +293,23 @@ module
     VariantTag v80 <- v79 : Result
     Load v81 <- int(0)
     Eq v82 <- v80, v81
-    JmpIfNot v82 -> instr(138)
-    VariantPayload v79 <- v79 : Result
-    Jmp -> instr(140)
+    JmpIfNot v82 -> instr(147)
+    VariantPayload v126 <- v79 : Result
+    Drop v79
+    Jmp -> instr(149)
     Call _ <- string("std.range.abort_invalid_step") [v74] (def=d1)
     Drop v74
-    Call v83 <- string("std.range.has_next") [v79] (def=d4)
-    JmpIfNot v83 -> instr(150)
-    Call v84 <- string("std.range.next") [v79] (def=d5)
+    Phi v135 <- [23: v126, 24: v79, 26: v135]
+    Call v83 <- string("std.range.has_next") [v135] (def=d4)
+    JmpIfNot v83 -> instr(160)
+    Call v84 <- string("std.range.next") [v135] (def=d5)
     Store %6 <- v84
     Drop v84
     Load v85 <- %5
     Load v86 <- int(1)
     Add %5 <- v85, v86
     Drop %6
-    Jmp -> instr(140)
+    Jmp -> instr(149)
     Load v89 <- %5
     Load v90 <- int(5)
     Eq v88 <- v89, v90
@@ -298,21 +326,23 @@ module
     VariantTag v97 <- v96 : Result
     Load v98 <- int(0)
     Eq v99 <- v97, v98
-    JmpIfNot v99 -> instr(169)
-    VariantPayload v96 <- v96 : Result
-    Jmp -> instr(171)
+    JmpIfNot v99 -> instr(180)
+    VariantPayload v127 <- v96 : Result
+    Drop v96
+    Jmp -> instr(182)
     Call _ <- string("std.range.abort_invalid_step") [v92] (def=d1)
     Drop v92
-    Call v100 <- string("std.range.has_next") [v96] (def=d4)
-    JmpIfNot v100 -> instr(181)
-    Call v101 <- string("std.range.next") [v96] (def=d5)
+    Phi v136 <- [28: v127, 29: v96, 31: v136]
+    Call v100 <- string("std.range.has_next") [v136] (def=d4)
+    JmpIfNot v100 -> instr(193)
+    Call v101 <- string("std.range.next") [v136] (def=d5)
     Store %9 <- v101
     Drop v101
     Load v102 <- %8
     Load v103 <- int(1)
     Add %8 <- v102, v103
     Drop %9
-    Jmp -> instr(171)
+    Jmp -> instr(182)
     Load v106 <- %8
     Load v107 <- int(3)
     Eq v105 <- v106, v107
@@ -328,13 +358,14 @@ module
     VariantTag v116 <- v110 : Result
     Load v117 <- int(0)
     Eq v118 <- v116, v117
-    JmpIfNot v118 -> instr(199)
-    VariantPayload v110 <- v110 : Result
-    Jmp -> instr(201)
+    JmpIfNot v118 -> instr(211)
+    VariantPayload v128 <- v110 : Result
+    Jmp -> instr(213)
     Call _ <- string("std.range.abort_invalid_step") [v112] (def=d1)
     Drop v112
+    Phi v137 <- [33: v128, 34: v110]
     Load v119 <- string("6 in stepped range with var step")
-    Call v109 <- string("std.assert.assert") [v110, v119] (def=d2)
+    Call v109 <- string("std.assert.assert") [v137, v119] (def=d2)
     Drop v119
     Drop %1
     Drop %3

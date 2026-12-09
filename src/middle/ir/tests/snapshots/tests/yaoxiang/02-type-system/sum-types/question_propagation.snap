@@ -7,13 +7,13 @@ module
     value v0: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
     value v1: Ref { mutable: false, inner: Generic { name: "String", args: [] } } @block0
     value v2: Bool @block0
-    value v3: Int(64) @block0
-    value v4: TypeRef("Error") @block0
-    value v5: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
-    value v6: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
-    value v7: Int(64) @block0
-    value v8: Int(64) @block0
-    value v9: Int(64) @block0
+    value v3: Int(64) @block1
+    value v4: TypeRef("Error") @block2
+    value v5: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block2
+    value v6: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block3
+    value v7: Int(64) @block3
+    value v8: Int(64) @block3
+    value v9: Int(64) @block3
     Load %0 <- arg%0
     Load v1 <- %0
     Call v0 <- string("std.string.parse_int") [v1] (def=d0)
@@ -43,13 +43,13 @@ module
     value v0: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
     value v1: Ref { mutable: false, inner: Generic { name: "String", args: [] } } @block0
     value v2: Bool @block0
-    value v3: Int(64) @block0
-    value v4: TypeRef("Error") @block0
-    value v5: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
-    value v6: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
-    value v7: Int(64) @block0
-    value v8: Int(64) @block0
-    value v9: Int(64) @block0
+    value v3: Int(64) @block1
+    value v4: TypeRef("Error") @block2
+    value v5: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block2
+    value v6: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block3
+    value v7: Int(64) @block3
+    value v8: Int(64) @block3
+    value v9: Int(64) @block3
     Load %0 <- arg%0
     Load v1 <- %0
     Call v0 <- string("parse_double") [v1] (def=d1)

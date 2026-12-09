@@ -1,0 +1,19 @@
+// 06-compile-errors/patterns/literal_payload_not_exhaustive_err.yx
+// 覆盖: RFC-010b §穷尽性与可达性
+// expect: compile-error E1030
+// 验证: just(5) 只覆盖值 5，不能替代 just 变体的完整覆盖
+// 状态: ❌ 应编译失败
+
+Maybe: (T: Type) -> Type = {
+    just: (T) -> Maybe(T),
+    nothing: () -> Maybe(T),
+}
+
+main: () -> Void = {
+    m = Maybe(Int).just(7)
+    v = match m {
+        just(5) -> 5,
+        nothing() -> 0,
+    }
+    return
+}

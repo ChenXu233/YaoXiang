@@ -809,9 +809,9 @@ fn test_decode_places_fields_in_correct_positions() {
 /// 白名单随它的回收一并删除，判据恢复为完整子集关系。
 #[test]
 fn test_all_opcodes_have_decode_branch() {
-    // Arrange: 从源码读取 opcode 定义与 bytecode.rs 的解码分支
+    // Arrange: 从源码读取 opcode 定义与 decode.rs 的解码分支
     let opcode_src = include_str!("../opcode.rs");
-    let decoder_src = include_str!("../mod.rs");
+    let decoder_src = include_str!("../decode.rs");
     let defined = defined_opcode_names(opcode_src);
     let decoded = decoder_match_arm_opcodes(decoder_src);
 
@@ -821,7 +821,7 @@ fn test_all_opcodes_have_decode_branch() {
     // Assert
     assert!(
         missing.is_empty(),
-        "以下 opcode 已定义但无解码分支（会落到 panic 兜底，应在 mod.rs 的 From<BytecodeFile> 补分支）：{missing:?}\n\
+        "以下 opcode 已定义但无解码分支（会落到 panic 兜底，应在 decode.rs 的 From 解码臂或对应 opcode 族 helper 补分支）：{missing:?}\n\
          已定义 {} 个，有解码分支 {} 个",
         defined.len(),
         decoded.len()

@@ -5,7 +5,7 @@ title: 'Pattern Matching'
 # Pattern Matching
 
 In [match basics](../control-flow/match.md), you learned the basic uses of `match`—literals,
-identifiers, and wildcards. Now we will explore the full capabilities of YaoXiang pattern matching.
+identifiers, and wildcards. Now let's explore the full capabilities of YaoXiang pattern matching.
 
 ## Complete Pattern Types
 
@@ -15,19 +15,19 @@ According to the syntax specification, the complete definition of `Pattern` is:
 Pattern     ::= Literal       # Literal pattern: 42, "hello"
             | Identifier      # Identifier pattern: captures the value
             | Wildcard        # Wildcard: _
-            | StructPattern   # Struct pattern: destructures a record
-            | TuplePattern    # Tuple pattern: destructures a tuple
-            | EnumPattern     # Enum pattern: destructures a variant
+            | StructPattern   # Struct pattern: destructures records
+            | TuplePattern    # Tuple pattern: destructures tuples
+            | EnumPattern     # Enum pattern: destructures variants
             | OrPattern       # Or pattern: pattern1 | pattern2
 ```
 
 You have already learned the first three basic patterns in the previous chapter. This chapter
-focuses on the latter four advanced patterns.
+focuses on the last four advanced patterns.
 
 ## Enum Patterns
 
 Enum patterns are the most commonly used advanced feature of `match`. They can destructure enum
-variants and extract the data inside them.
+variants and extract their internal data.
 
 ### Basic Enum Matching
 
@@ -41,19 +41,19 @@ handle: (r: Result(Int, String)) -> String = match r {
 }
 
 main: () -> Void = {
-    // Variant constructors must be type-qualified—writing bare ok(42) reports E1001
+    // Variant constructors must be "type-qualified"—writing ok(42) bare reports E1001
     a = Result(Int, String).ok(42)
     b = Result(Int, String).err("连接超时")
 
-    print(handle(a))  // Output: 成功！得到的值是: 42
-    print(handle(b))  // Output: 出错啦: 连接超时
+    print(handle(a))  // Success! The value obtained is: 42
+    print(handle(b))  // Error: Connection timed out
 }
 ```
 
-### The Option Type
+### Option Type
 
 ```yaoxiang
-// Option comes from the standard library: use std.option first to obtain the variant set
+// Option comes from the standard library: first use std.option to obtain the variant set
 use std.option
 
 describe: (opt: Option(Int)) -> String = match opt {
@@ -62,9 +62,9 @@ describe: (opt: Option(Int)) -> String = match opt {
 }
 
 main: () -> Void = {
-    // Variant construction must likewise be type-qualified; none without a payload must be written as none()
-    print(describe(Option(Int).some(100)))  // Output: 有值: 100
-    print(describe(Option(Int).none()))     // Output: 什么也没有
+    // Variant construction must also be type-qualified; the payload-free none must be written as none()
+    print(describe(Option(Int).some(100)))  // Has a value: 100
+    print(describe(Option(Int).none()))     // Nothing at all
 }
 ```
 
@@ -81,22 +81,22 @@ to_hex: (c: Color) -> String = match c {
 }
 
 main: () -> Void = {
-    // Variant construction must be type-qualified; for a non-generic typed enum, the construction result must carry a `: Color` annotation to match
+    // Variant construction must be type-qualified; constructors for non-generic types must carry the `: Color` annotation to match
     c: Color = Color.red()
     print(to_hex(c))  // #FF0000
 }
 ```
 
-Variants without data require parentheses in pattern position (`red()`); writing bare `red` is
+Data-less variants must include parentheses in pattern position (`red()`); writing bare `red` is
 treated as an identifier pattern, and the compiler immediately reports `E1031 Unreachable pattern`.
 
 ## Struct Patterns (Record Destructuring)
 
 ⚠️ **Record destructuring patterns are not yet implemented in 0.8.2.** The syntax specification
-includes a `StructPattern` entry, but the current parser does not accept it: `{ x: 0.0, y: 0.0 }`
-reports `Expected a type, found FloatLiteral` (`E0010`), and `{ x, y }` reports
-`Unexpected token: Comma` (`E0011`). The following is the **target syntax**, provided for reading
-reference only; it will not compile if pasted into the editor:
+includes `StructPattern`, but the current parser does not accept it: `{ x: 0.0, y: 0.0 }` reports
+“Expected a type, found FloatLiteral” (`E0010`), while `{ x, y }` reports “Unexpected token: Comma”
+(`E0011`). Below is the **target syntax**, for reading reference only; it will not compile when
+pasted into the editor:
 
 <!-- docs-example: skip -->
 
@@ -114,9 +114,9 @@ print(area(r))  // 200.0
 ```
 
 `{ width: w, height: h }` means “extract the `width` field from the record and bind it to the
-variable `w`, and extract the `height` field and bind it to the variable `h`.” `x: _` and `y: _`
-mean “these fields exist, but their values do not matter.” The **shorthand form** is `{ x, y }`—it
-can be abbreviated when the field and variable names are the same.
+variable `w`, and extract the `height` field and bind it to the variable `h`”. `x: _` and `y: _`
+mean “these fields exist, but their values do not matter”. The **shorthand form** is `{ x, y }`—when
+the field name and variable name are the same, it can be abbreviated.
 
 To access a field today, simply access it directly:
 
@@ -134,8 +134,8 @@ main: () -> Void = {
 ## Tuple Patterns
 
 Tuple patterns destructure the individual elements of a tuple. Note that tuple types must be written
-**inline directly**—a tuple alias declaration such as `Pair: Type = (Int, String)` fails to parse
-with `E0012`:
+**directly inline**—a tuple alias declaration such as `Pair: Type = (Int, String)` causes the parser
+to report `E0012`:
 
 ```yaoxiang
 first: (p: (Int, String)) -> Int = match p {
@@ -161,8 +161,8 @@ Use `|` to combine multiple patterns and match any one of them:
 Token: Type = { number: (Int) -> Token, plus: () -> Token, minus: () -> Token, times: () -> Token, divide: () -> Token, eof: () -> Token }
 
 // Combine multiple variants into an "operator" category
-// Note: variants in pattern position must include parentheses; writing bare `plus | minus` is treated as an identifier pattern,
-// and reports E1033 "both sides of `|` must bind the same name set"
+// Note: variants in pattern position must have parentheses; writing bare `plus | minus` is treated as an identifier pattern,
+// reports E1033: both sides of `|` must bind the same name set
 is_operator: (t: Token) -> Bool = match t {
     plus() | minus() | times() | divide() -> true,
     _ -> false,
@@ -174,21 +174,21 @@ main: () -> Void = {
 }
 ```
 
-There are two hard rules for `|`: ① both sides must bind the **same set of variable names**
-(`circle(r) | square(r)` is valid, whereas `circle(r) | square(s)` reports `E1033`); ② an or pattern
-is used only to select one alternative **within a single match arm**—do not split it into multiple
-arms, because `ok(0) -> ...` and `ok(n) -> ...` trigger `E1031 Unreachable pattern`.
+There are two strict rules for `|`: ① both sides must bind the **same set of variable names**
+(`circle(r) | square(r)` is valid, while `circle(r) | square(s)` reports `E1033`); ② an or pattern
+is used only for **multiple choices within a single match arm**—do not split it into multiple
+arms—`ok(0) -> ...` and `ok(n) -> ...` trigger `E1031 Unreachable pattern`.
 
 ## Guard Expressions (if Guards)
 
-Add `if condition` after a match arm so that the match succeeds only when the pattern matches
+Add `if condition` after a match arm so that the match takes effect only when the pattern matches
 **and** the condition is satisfied:
 
 ```yaoxiang
 use std.result
 
-// The guard expression adds an extra condition
-// Note: an arm with `if` is not included in exhaustiveness checking; `_` must be added at the end (otherwise E1030)
+// Guard expressions add an extra condition
+// Note: arms with `if` are not counted in exhaustiveness checking; a `_` must be added at the end (otherwise E1030)
 can_drive: (a: Result(Int, String)) -> Bool = match a {
     ok(n) if n >= 18 -> true,
     _ -> false,
@@ -200,12 +200,12 @@ main: () -> Void = {
 }
 ```
 
-The variables in a guard expression come from the preceding pattern—`ok(n) if n >= 18` first
-captures the value with `n`, then checks it with `n >= 18`.
+Variables in a guard expression come from the preceding pattern—`ok(n) if n >= 18` first captures
+the value with `n`, and then checks it with `n >= 18`.
 
 ## Exhaustiveness Checking
 
-The YaoXiang compiler ensures that `match` covers every possible case. If a branch is missing, the
+The YaoXiang compiler ensures that `match` covers all possible cases. If a branch is missing, the
 compiler reports an error:
 
 ```yaoxiang
@@ -231,27 +231,29 @@ main: () -> Void = {
 //     north() -> Direction.east(),
 //     east() -> Direction.south(),
 //     south() -> Direction.west(),
-//     // west is not handled → compile error
+//     // west is unhandled → compile error
 // }
 ```
 
-This is an important mechanism for preventing unexpected behavior at runtime—once you add a new
-variant, the compiler will remind you to update every `match` where it is used.
+This is an important mechanism in YaoXiang for preventing unexpected runtime behavior—as soon as you
+add a variant, the compiler will remind you to update every `match`.
 
 ## Nested Patterns
 
-The true power of patterns comes from **nesting**—you can nest one pattern inside another:
+The real power of patterns comes from **nesting**—you can nest one pattern inside another:
 
 ```yaoxiang
 Expr: Type = { literal: (Int) -> Expr, add: (Expr, Expr) -> Expr, mul: (Expr, Expr) -> Expr }
 
 // Nested pattern: match literal again inside add
-// ⚠️ Each variant may have only one arm—writing add(literal(0), right) and
-// add(left, literal(0)) as two arms reports E1031 Unreachable pattern
+// An arm with a literal covers only that shape; the remaining shapes of the same variant are handled by the general arm below.
+// `add(literal(0), right)` matches only `0 + x`, while `add(_, _)` covers the remaining additions.
 simplify: (e: Expr) -> Int = match e {
-    add(literal(0), right) -> 1,   // Matches 0 + x
-    mul(literal(1), right) -> 2,   // Matches 1 * x
-    literal(n) -> n,              // Fallback: use the literal itself as the result
+    add(literal(0), right) -> 1,   // matches 0 + x
+    mul(literal(1), right) -> 2,   // matches 1 * x
+    add(_, _) -> 3,                // remaining additions
+    mul(_, _) -> 4,                // remaining multiplications
+    literal(n) -> n,               // use the literal itself as the result
 }
 
 main: () -> Void = {
@@ -260,29 +262,31 @@ main: () -> Void = {
     one: Expr = Expr.literal(1)
     a: Expr = Expr.add(zero, five)
     b: Expr = Expr.mul(one, five)
-    print(simplify(a))     // 1
-    print(simplify(b))     // 2
-    print(simplify(five))  // 5
+    print(simplify(a))                    // 1
+    print(simplify(b))                    // 2
+    print(simplify(Expr.add(five, five))) // 3
+    print(simplify(five))                 // 5
 }
 ```
 
 In `add(literal(0), right)`, the outer layer is the `add` variant pattern, while the inner layer is
-the `literal(0)` literal pattern—two levels of nesting in a single match. The **cost is that each
-variant may have only one arm**: to distinguish the two shapes `0 + x` and `x + 0`, move the check
-into the arm body.
+the `literal(0)` literal pattern—two levels of nesting in a single match. An arm with a literal
+covers only that shape; the remaining shapes of the same variant are handled by the later general
+arms `add(_, _)` / `mul(_, _)`. Arm order still matters: `0 + 0` will match the first `add` arm
+first.
 
 ## Summary
 
-| Pattern Type     | Syntax            | Purpose                                              |
-| ---------------- | ----------------- | ---------------------------------------------------- |
-| Literal          | `42`, `"hi"`      | Match an exact value                                 |
-| Identifier       | `x`               | Capture the matched value                            |
-| Wildcard         | `_`               | Catch-all match                                      |
-| Enum             | `ok(value)`       | Destructure enum variants                            |
-| Struct           | `{ x, y }`        | Destructure record fields (not implemented in 0.8.2) |
-| Tuple            | `(a, b)`          | Destructure tuple elements                           |
-| Or               | `a \| b \| c`     | Match one of several alternatives                    |
-| Guard expression | `pattern if cond` | Add a conditional check                              |
+| Pattern type | Syntax            | Purpose                                  |
+| ------------ | ----------------- | ---------------------------------------- |
+| Literal      | `42`, `"hi"`      | Match an exact value                     |
+| Identifier   | `x`               | Capture the matched value                |
+| Wildcard     | `_`               | Serve as a fallback match                |
+| Enum         | `ok(value)`       | Destructure an enum variant              |
+| Struct       | `{ x, y }`        | Destructure record fields (not in 0.8.2) |
+| Tuple        | `(a, b)`          | Destructure tuple elements               |
+| Or           | `a \| b \| c`     | Match one of several alternatives        |
+| Guard        | `pattern if cond` | Apply an additional condition check      |
 
 `match` + pattern matching = the most powerful control-flow tool in YaoXiang. Master it, and you
-will write safer, clearer code.
+will be able to write safer, clearer code.

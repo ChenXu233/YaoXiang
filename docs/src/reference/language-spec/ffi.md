@@ -126,7 +126,7 @@ FFI 函数的参数类型直接使用 YaoXiang 类型，编译器自动处理 C 
 > 超过 `i64::MAX`，但回传负数的上游约定需要你自己防守）。
 >
 > （`Uint` 这个名字确实出现在仓库里，但只在两处**非类型**语境：
-> `src/lsp/world.rs:176` 的补全候选表，与 `src/frontend/core/types/eval/const_eval.rs:503`
+> `src/lsp/world.rs` 的补全候选表，与 `src/frontend/core/types/eval/const_eval/eval.rs`
 > 的 `sizeof` 兜底分支。它不是可用的类型名。）
 
 ### 3.3 返回类型
