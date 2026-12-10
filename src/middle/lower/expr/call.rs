@@ -883,629 +883,753 @@ impl AstToIrGenerator {
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
         if let Expr::FieldAccess { expr, field, .. } = func {
-            // 常规方法调用（无绑定）：obj.method(args) → method(obj, args)
-            // RFC-011a §3：方法级重载决议命中时直接调用混编名
-            //（typecheck 按实参兼容 + 期望返回决议，键 = 调用点 PlanId）
-            if let Some(resolution) = self.overload_resolutions.get(call.plan_id()).cloned() {
-                // #452：命名实参调用同样消费决议（消费侧不得再带
-                // named_args.is_empty() 门——那会让决议出的名字被丢弃，
-                // 实参也按位置错配）。实参按**形参声明序**重建：位置实参占
-                // 前导槽位、命名实参按名入槽。
-                //
-                // **两件都在载荷里**——被调名（D-8 的 IR 最终
-                // 函数名）与胜出候选的声明期形参名。名字由 typecheck 按方法身份
-                // 直查候选组取得，本生成器因此既不改写被调名、也不查任何名字表
-                //（旧的 `method_param_info` / `lookup_param_info` 方法面分支已删）。
-                let dispatch_name = resolution.target.clone();
-                let leaf = Self::call_name_leaf(&dispatch_name).to_string();
-                let names = resolution.param_names.clone();
-                // F3：诊断用决议出的真实方法名（叶子段），不再硬编 <method>
-                // #456：绑定**判定**走共享判据（接收者占槽 0，实参从 1 起）；
-                // 本处只按槽位序搬运实参。
-                //
-                // `optional` 全置 true：同上一处——IR 只重放槽位绑定，不重判
-                // ⑥「缺参」。这里形参名表来自**声明**（同名重载取最后一条），
-                // 而调用按 typecheck 决议出的候选（元数可能更小）发实参；
-                // 按声明表重判缺参会把合法决议误报 E1010（`t.pick2(a = 2)`
-                // 命中一元候选、声明表是二元那条的实测）。
-                let positions =
-                    crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
-                        &leaf,
-                        &names,
-                        call.args(),
-                        call.named(),
-                        1, // 方法形态：param_names[0] 是接收者位
-                        &vec![true; names.len()],
-                        call.span(),
-                    )?;
-                let obj_reg = self.next_temp_reg();
-                self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
-                let mut call_args = vec![obj_reg.clone()];
-                call_args.extend(call.collect_regs_in_slot_order(
-                    self,
-                    &positions,
-                    instructions,
-                    constants,
-                )?);
-                instructions.push(Instruction::Call {
-                    dst: Some(result_reg.clone()),
-                    func: Operand::Const(ConstValue::String(dispatch_name)),
-                    args: call_args,
-                    span: call.span(),
-                    def: None,
-                });
-                return Ok(());
-            }
-            // 接口直接赋值优化：检查对象是否是约束变量
-            // 生成对象表达式 IR（作为第一个参数）
+            self.emit_method_call(expr, field, call, result_reg, instructions, constants)?;
+        } else {
+            self.emit_function_call(func, call, result_reg, instructions, constants)?;
+        }
+        Ok(())
+    }
+
+    /// 方法调用面：重载决议、存在类型接收者分发、接收者具体类型三路。
+    fn emit_method_call(
+        &mut self,
+        expr: &Expr,
+        field: &str,
+        call: &mut CallArgs<'_>,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        // 常规方法调用（无绑定）：obj.method(args) → method(obj, args)
+        // RFC-011a §3：方法级重载决议命中时直接调用混编名
+        //（typecheck 按实参兼容 + 期望返回决议，键 = 调用点 PlanId）
+        if self.emit_overload_resolved_call(
+            expr,
+            call,
+            result_reg.clone(),
+            instructions,
+            constants,
+        )? {
+            return Ok(());
+        }
+        // 接口直接赋值优化：检查对象是否是约束变量
+        // 生成对象表达式 IR（作为第一个参数）
+        let obj_reg = self.next_temp_reg();
+        self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
+        // 生成方法参数 IR（接收者在前，与方法形态的实参序一致）
+        call.collect_regs(self, instructions, constants)?;
+        let mut arg_regs: Vec<Operand> = Vec::with_capacity(1 + call.regs().len());
+        arg_regs.push(obj_reg.clone());
+        arg_regs.extend(call.regs().iter().cloned());
+
+        // RFC-011a §6.4: 存在类型接收者 → 编译期变体分发。
+        // 门控：接口须有本单元实现证明（隔离遗留 trait 约束路径）
+        if self.emit_existential_method_call(
+            expr,
+            field,
+            obj_reg.clone(),
+            &arg_regs,
+            result_reg.clone(),
+            call,
+            instructions,
+            constants,
+        )? {
+            return Ok(());
+        }
+
+        self.emit_receiver_method_call(
+            expr,
+            field,
+            obj_reg,
+            arg_regs,
+            call,
+            result_reg,
+            instructions,
+        )
+    }
+
+    /// 普通函数调用面：构造器默认值、命名实参重排、动态 / 静态分发。
+    fn emit_function_call(
+        &mut self,
+        func: &Expr,
+        call: &mut CallArgs<'_>,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        // 普通函数调用
+        call.collect_regs(self, instructions, constants)?;
+
+        self.emit_named_ctor_args(func, call, instructions, constants)?;
+
+        // 检查是否是结构体构造器调用，需要填充默认值
+        // 两层调用 X(类型参数)(构造参数)：func 是 Call{func: Var(name)}，
+        // 内层类型实参运行期擦除，外层实参按字段位置填充。
+        let struct_ctor_name: Option<String> = match func {
+            Expr::Var(name, _) => Some(name.clone()),
+            Expr::Call { func: inner, .. } => match inner.as_ref() {
+                Expr::Var(name, _) => Some(name.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(name) = struct_ctor_name {
+            self.emit_ctor_default_fields(&name, call, instructions, constants)?;
+        }
+
+        // 命名参数调用普通**函数**：`add(b = 5, a = 3)`。
+        //
+        // 上面的 struct 分支按字段名重排；普通函数原先无人处理 `named_args`，
+        // 于是它们被静默丢弃——实参一个不进调用，运行期报 e6007「类型不符」，
+        // 与真正的病因（参数没传进去）完全搭不上。这里按**声明序形参名**重排：
+        // 位置实参填前导槽位，命名实参按名入槽，重名/未知名报错。
+        self.emit_named_fn_args(func, call, instructions, constants)?;
+
+        // 检查是否是动态函数调用（非静态函数名的 Var）
+        self.emit_dynamic_or_static_call(func, call, result_reg, instructions, constants)
+    }
+
+    /// 方法级重载决议命中时直接按混编名调用；未命中返回 `false` 落常规路径。
+    fn emit_overload_resolved_call(
+        &mut self,
+        expr: &Expr,
+        call: &mut CallArgs<'_>,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<bool, Diagnostic> {
+        if let Some(resolution) = self.overload_resolutions.get(call.plan_id()).cloned() {
+            // #452：命名实参调用同样消费决议（消费侧不得再带
+            // named_args.is_empty() 门——那会让决议出的名字被丢弃，
+            // 实参也按位置错配）。实参按**形参声明序**重建：位置实参占
+            // 前导槽位、命名实参按名入槽。
+            //
+            // **两件都在载荷里**——被调名（D-8 的 IR 最终
+            // 函数名）与胜出候选的声明期形参名。名字由 typecheck 按方法身份
+            // 直查候选组取得，本生成器因此既不改写被调名、也不查任何名字表
+            //（旧的 `method_param_info` / `lookup_param_info` 方法面分支已删）。
+            let dispatch_name = resolution.target.clone();
+            let leaf = Self::call_name_leaf(&dispatch_name).to_string();
+            let names = resolution.param_names.clone();
+            // F3：诊断用决议出的真实方法名（叶子段），不再硬编 <method>
+            // #456：绑定**判定**走共享判据（接收者占槽 0，实参从 1 起）；
+            // 本处只按槽位序搬运实参。
+            //
+            // `optional` 全置 true：同上一处——IR 只重放槽位绑定，不重判
+            // ⑥「缺参」。这里形参名表来自**声明**（同名重载取最后一条），
+            // 而调用按 typecheck 决议出的候选（元数可能更小）发实参；
+            // 按声明表重判缺参会把合法决议误报 E1010（`t.pick2(a = 2)`
+            // 命中一元候选、声明表是二元那条的实测）。
+            let positions =
+                crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
+                    &leaf,
+                    &names,
+                    call.args(),
+                    call.named(),
+                    1, // 方法形态：param_names[0] 是接收者位
+                    &vec![true; names.len()],
+                    call.span(),
+                )?;
             let obj_reg = self.next_temp_reg();
             self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
-            // 生成方法参数 IR（接收者在前，与方法形态的实参序一致）
-            call.collect_regs(self, instructions, constants)?;
-            let mut arg_regs: Vec<Operand> = Vec::with_capacity(1 + call.regs().len());
-            arg_regs.push(obj_reg.clone());
-            arg_regs.extend(call.regs().iter().cloned());
+            let mut call_args = vec![obj_reg.clone()];
+            call_args.extend(call.collect_regs_in_slot_order(
+                self,
+                &positions,
+                instructions,
+                constants,
+            )?);
+            instructions.push(Instruction::Call {
+                dst: Some(result_reg.clone()),
+                func: Operand::Const(ConstValue::String(dispatch_name)),
+                args: call_args,
+                span: call.span(),
+                def: None,
+            });
+            return Ok(true);
+        }
+        Ok(false)
+    }
 
-            // RFC-011a §6.4: 存在类型接收者 → 编译期变体分发。
-            // 门控：接口须有本单元实现证明（隔离遗留 trait 约束路径）
-            if let Some(iface) = self.existential_receiver_interface(expr) {
-                if self.interface_variants.contains_key(&iface) {
-                    let method_args: Vec<Operand> = arg_regs[1..].to_vec();
-                    self.emit_variant_dispatch(
-                        &iface,
-                        field,
-                        obj_reg,
-                        &method_args,
-                        result_reg,
-                        call.span(),
-                        instructions,
-                        constants,
-                    )?;
-                    return Ok(());
-                }
+    /// 存在类型接收者 → 编译期变体分发；未命中返回 `false`。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_existential_method_call(
+        &mut self,
+        expr: &Expr,
+        field: &str,
+        obj_reg: Operand,
+        arg_regs: &[Operand],
+        result_reg: Operand,
+        call: &mut CallArgs<'_>,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<bool, Diagnostic> {
+        if let Some(iface) = self.existential_receiver_interface(expr) {
+            if self.interface_variants.contains_key(&iface) {
+                let method_args: Vec<Operand> = arg_regs[1..].to_vec();
+                self.emit_variant_dispatch(
+                    &iface,
+                    field,
+                    obj_reg,
+                    &method_args,
+                    result_reg,
+                    call.span(),
+                    instructions,
+                    constants,
+                )?;
+                return Ok(true);
             }
+        }
+        Ok(false)
+    }
 
-            // 检查对象是否是约束变量（接口直接赋值优化）
-            let var_name = if let Expr::Var(name, _) = expr.as_ref() {
-                Some(name.clone())
-            } else {
-                None
-            };
+    /// 接收者三路：编译期可定具体类型 → 直调；约束类型 → 虚表；其余 → 普通方法名。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_receiver_method_call(
+        &mut self,
+        expr: &Expr,
+        field: &str,
+        obj_reg: Operand,
+        arg_regs: Vec<Operand>,
+        call: &mut CallArgs<'_>,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        // 检查对象是否是约束变量（接口直接赋值优化）
+        let var_name = if let Expr::Var(name, _) = expr {
+            Some(name.clone())
+        } else {
+            None
+        };
 
-            let concrete_type = var_name
-                .as_ref()
-                .and_then(|name| self.get_constraint_var_concrete_type(name).cloned());
+        let concrete_type = var_name
+            .as_ref()
+            .and_then(|name| self.get_constraint_var_concrete_type(name).cloned());
 
-            if let Some(concrete_type_name) = concrete_type {
-                // 编译期可确定具体类型 → 直接调用（零开销）
-                // d.draw(screen) → ConcreteType.draw(d, screen)
-                let qualified_name = format!("{}.{}", concrete_type_name, field);
+        if let Some(concrete_type_name) = concrete_type {
+            // 编译期可确定具体类型 → 直接调用（零开销）
+            // d.draw(screen) → ConcreteType.draw(d, screen)
+            let qualified_name = format!("{}.{}", concrete_type_name, field);
 
-                let final_args: Vec<Operand> = arg_regs.clone();
+            let final_args: Vec<Operand> = arg_regs.clone();
 
-                instructions.push(Instruction::Call {
-                    dst: Some(result_reg.clone()),
-                    func: Operand::Const(ConstValue::String(qualified_name)),
-                    args: final_args,
-                    span: call.span(),
-                    def: None,
-                });
-            } else if var_name.as_ref().is_some_and(|name| {
-                // 检查变量的类型标注是否是约束类型（但具体类型未知）
-                self.local_var_types
-                    .get(name)
-                    .and_then(|type_name| {
-                        // 如果变量类型是约束类型且不在 constraint_var_concrete_types 中
-                        // 说明具体类型无法在编译期确定，需要 vtable 调用
-                        if !self
-                            .nominal_for_written(type_name)
-                            .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
-                            && !self.constraint_var_concrete_types.contains_key(name)
-                        {
-                            // 简单启发式：如果变量类型不是已知结构体，可能是约束类型
-                            Some(true)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(false)
-            }) {
-                // 编译期无法确定具体类型 → CallVirt（vtable 调用）
-                instructions.push(Instruction::CallVirt {
-                    dst: Some(result_reg.clone()),
-                    obj: obj_reg.clone(),
-                    method_name: field.to_string(),
-                    args: arg_regs,
-                    span: call.span(),
-                });
-            } else {
-                // 普通方法调用
-                // 优先使用类型名（而非变量名）构建函数名
-                // 例如：a.is_greater(b) 中 a 的类型是 Node
-                // → 函数名应为 "Node.is_greater" 而非 "a.is_greater"
-                let func_name = if let Expr::Var(name, _) = expr.as_ref() {
-                    if let Some(type_name) = self.local_var_types.get(name) {
-                        // #266: &mut 令牌穿透——变量类型可能是
-                        // "&mut Point"，方法名应基于底层结构体 "Point"
-                        let base = Self::strip_ref_prefix(type_name);
-                        format!("{}.{}", base, field)
-                    } else if let Some(ty) = self.get_expr_mono_type(expr) {
-                        // local_var_types 未收录时从类型检查结果取接收者
-                        // 类型名（`r.is_failure()` 的 r: Result(..)）；
-                        // std yx 方法经注册表限定名映射改写
-                        // （"Result.is_failure" → "std.result.is_failure"）。
-                        let mut ty = ty;
-                        while let crate::frontend::core::types::MonoType::Ref { inner, .. } = ty {
-                            ty = *inner;
-                        }
-                        let base = match &ty {
-                            crate::frontend::core::types::MonoType::Generic { name, .. } => {
-                                Some(name.clone())
-                            }
-                            crate::frontend::core::types::MonoType::Struct(s) => {
-                                Some(s.identity.clone())
-                            }
-                            crate::frontend::core::types::MonoType::TypeRef(n) => Some(n.clone()),
-                            _ => None,
-                        };
-                        match base {
-                            Some(base) => {
-                                // std 面方法身份查询（D-1）：旧的字符串限定名
-                                // 映射已由身份表回答同一问题——模块键取自
-                                // DefPath，不再给字符串加前缀。
-                                self.registry
-                                    .std_method_path(base.bare(), field)
-                                    .map(|path| path.project())
-                                    .unwrap_or_else(|| format!("{}.{}", base, field))
-                            }
-                            None => self.resolve_field_path(expr, field),
-                        }
+            instructions.push(Instruction::Call {
+                dst: Some(result_reg.clone()),
+                func: Operand::Const(ConstValue::String(qualified_name)),
+                args: final_args,
+                span: call.span(),
+                def: None,
+            });
+        } else if var_name.as_ref().is_some_and(|name| {
+            // 检查变量的类型标注是否是约束类型（但具体类型未知）
+            self.local_var_types
+                .get(name)
+                .and_then(|type_name| {
+                    // 如果变量类型是约束类型且不在 constraint_var_concrete_types 中
+                    // 说明具体类型无法在编译期确定，需要 vtable 调用
+                    if !self
+                        .nominal_for_written(type_name)
+                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+                        && !self.constraint_var_concrete_types.contains_key(name)
+                    {
+                        // 简单启发式：如果变量类型不是已知结构体，可能是约束类型
+                        Some(true)
                     } else {
-                        self.resolve_field_path(expr, field)
+                        None
+                    }
+                })
+                .unwrap_or(false)
+        }) {
+            // 编译期无法确定具体类型 → CallVirt（vtable 调用）
+            instructions.push(Instruction::CallVirt {
+                dst: Some(result_reg.clone()),
+                obj: obj_reg.clone(),
+                method_name: field.to_string(),
+                args: arg_regs,
+                span: call.span(),
+            });
+        } else {
+            // 普通方法调用
+            // 优先使用类型名（而非变量名）构建函数名
+            // 例如：a.is_greater(b) 中 a 的类型是 Node
+            // → 函数名应为 "Node.is_greater" 而非 "a.is_greater"
+            let func_name = if let Expr::Var(name, _) = expr {
+                if let Some(type_name) = self.local_var_types.get(name) {
+                    // #266: &mut 令牌穿透——变量类型可能是
+                    // "&mut Point"，方法名应基于底层结构体 "Point"
+                    let base = Self::strip_ref_prefix(type_name);
+                    format!("{}.{}", base, field)
+                } else if let Some(ty) = self.get_expr_mono_type(expr) {
+                    // local_var_types 未收录时从类型检查结果取接收者
+                    // 类型名（`r.is_failure()` 的 r: Result(..)）；
+                    // std yx 方法经注册表限定名映射改写
+                    // （"Result.is_failure" → "std.result.is_failure"）。
+                    let mut ty = ty;
+                    while let crate::frontend::core::types::MonoType::Ref { inner, .. } = ty {
+                        ty = *inner;
+                    }
+                    let base = match &ty {
+                        crate::frontend::core::types::MonoType::Generic { name, .. } => {
+                            Some(name.clone())
+                        }
+                        crate::frontend::core::types::MonoType::Struct(s) => {
+                            Some(s.identity.clone())
+                        }
+                        crate::frontend::core::types::MonoType::TypeRef(n) => Some(n.clone()),
+                        _ => None,
+                    };
+                    match base {
+                        Some(base) => {
+                            // std 面方法身份查询（D-1）：旧的字符串限定名
+                            // 映射已由身份表回答同一问题——模块键取自
+                            // DefPath，不再给字符串加前缀。
+                            self.registry
+                                .std_method_path(base.bare(), field)
+                                .map(|path| path.project())
+                                .unwrap_or_else(|| format!("{}.{}", base, field))
+                        }
+                        None => self.resolve_field_path(expr, field),
                     }
                 } else {
                     self.resolve_field_path(expr, field)
-                };
-
-                let final_args: Vec<Operand> = arg_regs.clone();
-
-                // 调用名即上游给出的名字（D-8）：不再按接收者二次限定
-                let dispatch_name = func_name;
-                instructions.push(Instruction::Call {
-                    dst: Some(result_reg.clone()),
-                    func: Operand::Const(ConstValue::String(dispatch_name)),
-                    args: final_args,
-                    span: call.span(),
-                    def: None,
-                });
-            }
-        } else {
-            // 普通函数调用
-            call.collect_regs(self, instructions, constants)?;
-
-            // RFC-010: 处理命名参数构造 `Point(x=1, y=2)`
-            if call.has_named() {
-                if let Expr::Var(name, _) = func {
-                    // 构造实参按**写名 → 身份**取字段表（当前树无调用点结果类型
-                    // 表；身份由 typecheck 的派生索引反查，单文件回退裸名表）。
-                    let fields_by_key = self
-                        .nominal_for_written(name)
-                        .and_then(|identity| self.struct_fields(&identity).cloned());
-                    if let Some(fields) = fields_by_key {
-                        // 生成命名参数的 IR
-                        let mut named_regs: Vec<(String, Operand)> = Vec::new();
-                        for (arg_name, arg_expr) in call.named() {
-                            let arg_reg = self.next_temp_reg();
-                            self.generate_expr_ir(
-                                arg_expr,
-                                arg_reg.clone(),
-                                instructions,
-                                constants,
-                            )?;
-                            named_regs.push((arg_name.clone(), arg_reg.clone()));
-                        }
-
-                        // 按**数据字段**顺序重排参数（witness 字段不占构造槽位）
-                        let data_fields = Self::data_ctor_fields(&fields);
-                        let mut final_args: Vec<Option<Operand>> = vec![None; data_fields.len()];
-
-                        // 先放置位置参数
-                        for (i, reg) in call.regs().iter().enumerate() {
-                            if i < data_fields.len() {
-                                final_args[i] = Some(reg.clone());
-                            }
-                        }
-
-                        // 再放置命名参数（按字段名匹配）
-                        for (name, reg) in &named_regs {
-                            if let Some(idx) = data_fields
-                                .iter()
-                                .position(|(_, field)| &field.name == name)
-                            {
-                                // 重复槽守卫（遗留）：类型检查已按 E1111 拒绝
-                                // 「同一字段既收位置实参又收命名实参」（共享判据
-                                // `arg_binding::bind_args_to_params` 规则③）。走到这里 =
-                                // 两侧判定不一致——与下方缺省值兜底同族，响亮失败，
-                                // 不得让命名实参静默顶掉位置实参。
-                                if final_args[idx].is_some() {
-                                    return Err(ErrorCodeDefinition::ir_internal_error(&format!(
-                                        "结构体 {} 的字段 {} 同时收到位置实参与命名实参——类型检查与 lowering 判定不一致",
-                                        name, data_fields[idx].1.name
-                                    ))
-                                    .at(call.span())
-                                    .build());
-                                }
-                                final_args[idx] = Some(reg.clone());
-                            }
-                        }
-
-                        // 填充默认值
-                        for (i, slot) in final_args.iter_mut().enumerate() {
-                            if slot.is_none() {
-                                let default_reg = self.next_temp_reg();
-                                if let Some(default_expr) = &data_fields[i].1.default {
-                                    self.generate_expr_ir(
-                                        default_expr,
-                                        default_reg.clone(),
-                                        instructions,
-                                        constants,
-                                    )?;
-                                } else {
-                                    // 命名式构造没有「部分构造」形态：缺位由类型检查按
-                                    // E1010 拒绝。走到这里 = 两侧判定不一致，响亮失败
-                                    // （旧行为：静默补 Int(0)，把未指定的字段当零值传下去）。
-                                    return Err(ErrorCodeDefinition::ir_internal_error(&format!(
-                                        "结构体 {} 的字段 {} 既无实参也无默认值——类型检查与 lowering 判定不一致",
-                                        name, data_fields[i].1.name
-                                    ))
-                                    .at(call.span())
-                                    .build());
-                                }
-                                *slot = Some(default_reg.clone());
-                            }
-                        }
-
-                        call.set_regs(final_args.into_iter().map(|s| s.unwrap()).collect());
-                    }
                 }
-            }
-
-            // 检查是否是结构体构造器调用，需要填充默认值
-            // 两层调用 X(类型参数)(构造参数)：func 是 Call{func: Var(name)}，
-            // 内层类型实参运行期擦除，外层实参按字段位置填充。
-            let struct_ctor_name: Option<String> = match func {
-                Expr::Var(name, _) => Some(name.clone()),
-                Expr::Call { func: inner, .. } => match inner.as_ref() {
-                    Expr::Var(name, _) => Some(name.clone()),
-                    _ => None,
-                },
-                _ => None,
+            } else {
+                self.resolve_field_path(expr, field)
             };
-            if let Some(name) = struct_ctor_name {
-                // 同命名实参分支：构造器字段表按**写名 → 身份**取；「返回结构体
-                // 的普通函数」不会命中裸名表（写名不在类型索引里）。
+
+            let final_args: Vec<Operand> = arg_regs.clone();
+
+            // 调用名即上游给出的名字（D-8）：不再按接收者二次限定
+            let dispatch_name = func_name;
+            instructions.push(Instruction::Call {
+                dst: Some(result_reg.clone()),
+                func: Operand::Const(ConstValue::String(dispatch_name)),
+                args: final_args,
+                span: call.span(),
+                def: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// 构造器命名实参：按字段名重排到槽位。
+    fn emit_named_ctor_args(
+        &mut self,
+        func: &Expr,
+        call: &mut CallArgs<'_>,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        // RFC-010: 处理命名参数构造 `Point(x=1, y=2)`
+        if call.has_named() {
+            if let Expr::Var(name, _) = func {
+                // 构造实参按**写名 → 身份**取字段表（当前树无调用点结果类型
+                // 表；身份由 typecheck 的派生索引反查，单文件回退裸名表）。
                 let fields_by_key = self
-                    .nominal_for_written(&name)
+                    .nominal_for_written(name)
                     .and_then(|identity| self.struct_fields(&identity).cloned());
                 if let Some(fields) = fields_by_key {
-                    // 这是一个结构体构造器调用
-                    // 数据字段数才是构造参数上限；witness 字段不占槽位
+                    // 生成命名参数的 IR
+                    let mut named_regs: Vec<(String, Operand)> = Vec::new();
+                    for (arg_name, arg_expr) in call.named() {
+                        let arg_reg = self.next_temp_reg();
+                        self.generate_expr_ir(arg_expr, arg_reg.clone(), instructions, constants)?;
+                        named_regs.push((arg_name.clone(), arg_reg.clone()));
+                    }
+
+                    // 按**数据字段**顺序重排参数（witness 字段不占构造槽位）
                     let data_fields = Self::data_ctor_fields(&fields);
-                    let present = call.regs().len();
-                    // 空构造（`Pair(Int)()`）的字段取**零值**，数据事后赋值——SPEC
-                    // §4.3 与语料 `generic_constructor.yx` 的「空构造」用例，零值可被
-                    // 用户程序观察到（那边断言 `z.first == 0`），属**合法零初始化**，
-                    // 不是兜底。
-                    // 部分构造（`Pair(Int)(1)`）没有对应语义：缺位由类型检查按 E1010
-                    // 拒绝，走到这里是内部不一致，响亮失败（旧行为静默补 Int(0)）。
-                    let is_empty_construction = present == 0;
-                    if present < data_fields.len() {
-                        for (data_index, (_, field)) in data_fields.iter().enumerate().skip(present)
+                    let mut final_args: Vec<Option<Operand>> = vec![None; data_fields.len()];
+
+                    // 先放置位置参数
+                    for (i, reg) in call.regs().iter().enumerate() {
+                        if i < data_fields.len() {
+                            final_args[i] = Some(reg.clone());
+                        }
+                    }
+
+                    // 再放置命名参数（按字段名匹配）
+                    for (name, reg) in &named_regs {
+                        if let Some(idx) = data_fields
+                            .iter()
+                            .position(|(_, field)| &field.name == name)
                         {
+                            // 重复槽守卫（遗留）：类型检查已按 E1111 拒绝
+                            // 「同一字段既收位置实参又收命名实参」（共享判据
+                            // `arg_binding::bind_args_to_params` 规则③）。走到这里 =
+                            // 两侧判定不一致——与下方缺省值兜底同族，响亮失败，
+                            // 不得让命名实参静默顶掉位置实参。
+                            if final_args[idx].is_some() {
+                                return Err(ErrorCodeDefinition::ir_internal_error(&format!(
+                                    "结构体 {} 的字段 {} 同时收到位置实参与命名实参——类型检查与 lowering 判定不一致",
+                                    name, data_fields[idx].1.name
+                                ))
+                                .at(call.span())
+                                .build());
+                            }
+                            final_args[idx] = Some(reg.clone());
+                        }
+                    }
+
+                    // 填充默认值
+                    for (i, slot) in final_args.iter_mut().enumerate() {
+                        if slot.is_none() {
                             let default_reg = self.next_temp_reg();
-                            match &field.default {
-                                // 有默认值：生成默认值表达式 IR
-                                Some(default_expr) => self.generate_expr_ir(
+                            if let Some(default_expr) = &data_fields[i].1.default {
+                                self.generate_expr_ir(
                                     default_expr,
                                     default_reg.clone(),
                                     instructions,
                                     constants,
-                                )?,
-                                None if is_empty_construction => {
-                                    instructions.push(Instruction::Load {
-                                        dst: default_reg.clone(),
-                                        src: Operand::Const(ConstValue::Int(0)),
-                                        span: self.cur_span,
-                                    });
-                                }
-                                None => {
-                                    return Err(ErrorCodeDefinition::ir_internal_error(&format!(
-                                        "结构体 {} 的第 {} 个数据字段 {} 既无实参也无默认值——类型检查与 lowering 判定不一致",
-                                        name, data_index, field.name
-                                    ))
-                                    .at(call.span())
-                                    .build())
-                                }
+                                )?;
+                            } else {
+                                // 命名式构造没有「部分构造」形态：缺位由类型检查按
+                                // E1010 拒绝。走到这里 = 两侧判定不一致，响亮失败
+                                // （旧行为：静默补 Int(0)，把未指定的字段当零值传下去）。
+                                return Err(ErrorCodeDefinition::ir_internal_error(&format!(
+                                    "结构体 {} 的字段 {} 既无实参也无默认值——类型检查与 lowering 判定不一致",
+                                    name, data_fields[i].1.name
+                                ))
+                                .at(call.span())
+                                .build());
                             }
-                            call.push_reg(default_reg.clone());
+                            *slot = Some(default_reg.clone());
                         }
                     }
+
+                    call.set_regs(final_args.into_iter().map(|s| s.unwrap()).collect());
                 }
             }
+        }
+        Ok(())
+    }
 
-            // 命名参数调用普通**函数**：`add(b = 5, a = 3)`。
-            //
-            // 上面的 struct 分支按字段名重排；普通函数原先无人处理 `named_args`，
-            // 于是它们被静默丢弃——实参一个不进调用，运行期报 e6007「类型不符」，
-            // 与真正的病因（参数没传进去）完全搭不上。这里按**声明序形参名**重排：
-            // 位置实参填前导槽位，命名实参按名入槽，重名/未知名报错。
-            if call.has_named() {
-                let callee = match func {
+    /// 构造器缺省字段：按字段默认值补 IR；空构造取零值，部分构造响亮失败。
+    fn emit_ctor_default_fields(
+        &mut self,
+        name: &str,
+        call: &mut CallArgs<'_>,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        // 同命名实参分支：构造器字段表按**写名 → 身份**取；「返回结构体
+        // 的普通函数」不会命中裸名表（写名不在类型索引里）。
+        let fields_by_key = self
+            .nominal_for_written(name)
+            .and_then(|identity| self.struct_fields(&identity).cloned());
+        if let Some(fields) = fields_by_key {
+            // 这是一个结构体构造器调用
+            // 数据字段数才是构造参数上限；witness 字段不占槽位
+            let data_fields = Self::data_ctor_fields(&fields);
+            let present = call.regs().len();
+            // 空构造（`Pair(Int)()`）的字段取**零值**，数据事后赋值——SPEC
+            // §4.3 与语料 `generic_constructor.yx` 的「空构造」用例，零值可被
+            // 用户程序观察到（那边断言 `z.first == 0`），属**合法零初始化**，
+            // 不是兜底。
+            // 部分构造（`Pair(Int)(1)`）没有对应语义：缺位由类型检查按 E1010
+            // 拒绝，走到这里是内部不一致，响亮失败（旧行为静默补 Int(0)）。
+            let is_empty_construction = present == 0;
+            if present < data_fields.len() {
+                for (data_index, (_, field)) in data_fields.iter().enumerate().skip(present) {
+                    let default_reg = self.next_temp_reg();
+                    match &field.default {
+                            // 有默认值：生成默认值表达式 IR
+                            Some(default_expr) => self.generate_expr_ir(
+                                default_expr,
+                                default_reg.clone(),
+                                instructions,
+                                constants,
+                            )?,
+                            None if is_empty_construction => {
+                                instructions.push(Instruction::Load {
+                                    dst: default_reg.clone(),
+                                    src: Operand::Const(ConstValue::Int(0)),
+                                    span: self.cur_span,
+                                });
+                            }
+                            None => {
+                                return Err(ErrorCodeDefinition::ir_internal_error(&format!(
+                                    "结构体 {} 的第 {} 个数据字段 {} 既无实参也无默认值——类型检查与 lowering 判定不一致",
+                                    name, data_index, field.name
+                                ))
+                                .at(call.span())
+                                .build())
+                            }
+                        }
+                    call.push_reg(default_reg.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 普通函数命名实参：按声明序形参名重排到槽位。
+    fn emit_named_fn_args(
+        &mut self,
+        func: &Expr,
+        call: &mut CallArgs<'_>,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        if call.has_named() {
+            let callee = match func {
+                Expr::Var(n, _) => Some(n.clone()),
+                // 限定名调用 `list.push(...)`：取叶子名（表中键就是声明处的短名）
+                Expr::FieldAccess { field, .. } => Some(field.clone()),
+                // 两层调用 `f(T)(...)`：外层才是传值那层
+                Expr::Call { func: inner, .. } => match inner.as_ref() {
                     Expr::Var(n, _) => Some(n.clone()),
-                    // 限定名调用 `list.push(...)`：取叶子名（表中键就是声明处的短名）
                     Expr::FieldAccess { field, .. } => Some(field.clone()),
-                    // 两层调用 `f(T)(...)`：外层才是传值那层
-                    Expr::Call { func: inner, .. } => match inner.as_ref() {
-                        Expr::Var(n, _) => Some(n.clone()),
-                        Expr::FieldAccess { field, .. } => Some(field.clone()),
-                        _ => None,
-                    },
                     _ => None,
-                };
-                let is_ctor = callee.as_ref().is_some_and(|n| {
-                    self.nominal_for_written(n)
-                        .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
-                });
-                // 本模块表 → 跨模块导出携带的 `param_names`。
-                // 限定名（`list.push`）保留完整路径去查导出。
-                let qualified = match func {
-                    Expr::FieldAccess { expr, field, .. } => {
-                        Some(self.resolve_field_path(expr, field))
-                    }
-                    _ => None,
-                };
-                if let Some(info) = callee
-                    .as_ref()
-                    .filter(|_| !is_ctor)
-                    .and_then(|n| self.lookup_param_info(qualified.as_deref().unwrap_or(n), n))
-                {
-                    let names = &info.names;
-                    // t12-F1 / t14：槽位判定收敛到共享判据（与方法与 typecheck 原生臂
-                    // 同一实现）——此前这里是第三份内联副本，槽冲突还报旧码
-                    // E1015、且缺规则④（命名后接位置）；可选位与形参名同出一源。
-                    let diag_key = callee.as_deref().unwrap_or("<fn>");
-                    let optional: Vec<bool> =
-                        (0..names.len()).map(|i| i >= info.required_min).collect();
-                    let positions =
-                        crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
-                            diag_key,
-                            names,
-                            call.args(),
-                            call.named(),
-                            0, // 命名空间调用无接收者位
-                            &optional,
-                            call.span(),
-                        )?;
-                    let slots = call.bind_named_slots(
-                        self,
-                        names.len(),
-                        &positions,
-                        instructions,
-                        constants,
+                },
+                _ => None,
+            };
+            let is_ctor = callee.as_ref().is_some_and(|n| {
+                self.nominal_for_written(n)
+                    .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+            });
+            // 本模块表 → 跨模块导出携带的 `param_names`。
+            // 限定名（`list.push`）保留完整路径去查导出。
+            let qualified = match func {
+                Expr::FieldAccess { expr, field, .. } => Some(self.resolve_field_path(expr, field)),
+                _ => None,
+            };
+            if let Some(info) = callee
+                .as_ref()
+                .filter(|_| !is_ctor)
+                .and_then(|n| self.lookup_param_info(qualified.as_deref().unwrap_or(n), n))
+            {
+                let names = &info.names;
+                // t12-F1 / t14：槽位判定收敛到共享判据（与方法与 typecheck 原生臂
+                // 同一实现）——此前这里是第三份内联副本，槽冲突还报旧码
+                // E1015、且缺规则④（命名后接位置）；可选位与形参名同出一源。
+                let diag_key = callee.as_deref().unwrap_or("<fn>");
+                let optional: Vec<bool> =
+                    (0..names.len()).map(|i| i >= info.required_min).collect();
+                let positions =
+                    crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
+                        diag_key,
+                        names,
+                        call.args(),
+                        call.named(),
+                        0, // 命名空间调用无接收者位
+                        &optional,
+                        call.span(),
                     )?;
-                    // 未覆盖的槽位 = 类型检查与 lowering 判定不一致：响亮失败，
-                    // 不补 0（旧行为把未指定的形参当零值传下去，错误无声无息）。
-                    call.require_complete_slots(diag_key, names, slots)?;
-                }
+                let slots =
+                    call.bind_named_slots(self, names.len(), &positions, instructions, constants)?;
+                // 未覆盖的槽位 = 类型检查与 lowering 判定不一致：响亮失败，
+                // 不补 0（旧行为把未指定的形参当零值传下去，错误无声无息）。
+                call.require_complete_slots(diag_key, names, slots)?;
             }
+        }
+        Ok(())
+    }
 
-            // 检查是否是动态函数调用（非静态函数名的 Var）
-            if !self.is_static_fn_name(func) {
-                // 闭包调用：先加载函数值，然后使用 CallDyn
-                let func_reg = self.next_temp_reg();
-                self.generate_expr_ir(func, func_reg.clone(), instructions, constants)?;
+    /// 动态调用（闭包值 → `CallDyn`）与静态调用（含 print/println 零开销分发）。
+    fn emit_dynamic_or_static_call(
+        &mut self,
+        func: &Expr,
+        call: &mut CallArgs<'_>,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        if !self.is_static_fn_name(func) {
+            // 闭包调用：先加载函数值，然后使用 CallDyn
+            let func_reg = self.next_temp_reg();
+            self.generate_expr_ir(func, func_reg.clone(), instructions, constants)?;
 
-                instructions.push(Instruction::CallDyn {
-                    dst: Some(result_reg.clone()),
-                    func: func_reg.clone(),
-                    args: call.take_regs(),
-                    span: call.span(),
-                });
+            instructions.push(Instruction::CallDyn {
+                dst: Some(result_reg.clone()),
+                func: func_reg.clone(),
+                args: call.take_regs(),
+                span: call.span(),
+            });
+        } else {
+            // ========== print/println 零开销分发处理 ==========
+            // 检查是否是 print 或 println 调用。入口闸一处覆盖本特例内
+            // print 名的两个计算点（Stringable 路与兜底路），判据单源 =
+            // `declared_fn_names`（与 `resolve_function_name` 的乙案臂同一
+            // 集合，query.rs）：**本单元已声明的函数名不走特例**——特例的
+            // print 名计算直接查 std 短名映射（short_to_qualified_map /
+            // format!("std.io.{}", name)），绕过 `resolve_function_name`
+            // 的用户定义优先臂；用户自定义 `print`/`println` 的 Var 实参
+            // 裸名调用会 check 绿（sema 按用户签名检查）而 run 派发
+            // std.io.print——exit 0 静默错配（issue #477，
+            // 按实测锚定：字面量实参的类型在特例入口不可取
+            // （`get_expr_mono_type` 落 `_ => None`），本就落「无法获取
+            // 类型」默认路径、乙案已覆盖；真正红态是 Var 实参形态）。
+            // 命中闸时落下方 `else` 的默认处理路径，由
+            // `resolve_function_name` / `qualify_names` 按乙案解析到用户
+            // 函数；要访问被遮蔽的 std 名，写限定名 `std.io.print`。
+            // std 嵌入单元各自做 IR 生成（`declared_fn_names` 按单元填充），
+            // std 源内部无裸名 print 调用点，std 面语义零变化。
+            let is_print_call = if let Expr::Var(name, _) = func {
+                matches!(
+                    name.as_str(),
+                    "print" | "println" | "std.io.print" | "std.io.println"
+                ) && !self.declared_fn_names.contains(name)
             } else {
-                // ========== print/println 零开销分发处理 ==========
-                // 检查是否是 print 或 println 调用。入口闸一处覆盖本特例内
-                // print 名的两个计算点（Stringable 路与兜底路），判据单源 =
-                // `declared_fn_names`（与 `resolve_function_name` 的乙案臂同一
-                // 集合，query.rs）：**本单元已声明的函数名不走特例**——特例的
-                // print 名计算直接查 std 短名映射（short_to_qualified_map /
-                // format!("std.io.{}", name)），绕过 `resolve_function_name`
-                // 的用户定义优先臂；用户自定义 `print`/`println` 的 Var 实参
-                // 裸名调用会 check 绿（sema 按用户签名检查）而 run 派发
-                // std.io.print——exit 0 静默错配（issue #477，
-                // 按实测锚定：字面量实参的类型在特例入口不可取
-                // （`get_expr_mono_type` 落 `_ => None`），本就落「无法获取
-                // 类型」默认路径、乙案已覆盖；真正红态是 Var 实参形态）。
-                // 命中闸时落下方 `else` 的默认处理路径，由
-                // `resolve_function_name` / `qualify_names` 按乙案解析到用户
-                // 函数；要访问被遮蔽的 std 名，写限定名 `std.io.print`。
-                // std 嵌入单元各自做 IR 生成（`declared_fn_names` 按单元填充），
-                // std 源内部无裸名 print 调用点，std 面语义零变化。
-                let is_print_call = if let Expr::Var(name, _) = func {
-                    matches!(
-                        name.as_str(),
-                        "print" | "println" | "std.io.print" | "std.io.println"
-                    ) && !self.declared_fn_names.contains(name)
-                } else {
-                    false
-                };
+                false
+            };
 
-                // 如果是 print/println 且有参数，尝试零开销分发
-                if is_print_call && !call.args().is_empty() {
-                    let arg_expr = &call.args()[0];
-                    // 获取参数的类型信息
-                    let arg_type = self.get_expr_mono_type(arg_expr);
+            // 如果是 print/println 且有参数，尝试零开销分发
+            if is_print_call && !call.args().is_empty() {
+                let arg_expr = &call.args()[0];
+                // 获取参数的类型信息
+                let arg_type = self.get_expr_mono_type(arg_expr);
 
-                    if let Some(mono_type) = arg_type {
-                        // 检查类型是否实现了 Stringable（to_string 方法）
-                        if type_implements_stringable(&mono_type) {
-                            // 零开销路径：直接调用 to_string 方法
-                            // 生成: arg.to_string()
-                            // 调用名 = 短类型名 + 方法名（D-8）：std 面由身份表给限定名，
-                            // 基础类型 / 本单元类型保持裸名。
-                            let base = get_type_fallback_string(&mono_type);
-                            let short_name = format!("{}.to_string", base);
-                            let func_name = self
-                                .registry
-                                .std_method_path(&base, "to_string")
-                                .map(|path| path.project())
-                                .unwrap_or(short_name);
-                            let mut arg_regs_for_method = Vec::new();
+                if let Some(mono_type) = arg_type {
+                    // 检查类型是否实现了 Stringable（to_string 方法）
+                    if type_implements_stringable(&mono_type) {
+                        // 零开销路径：直接调用 to_string 方法
+                        // 生成: arg.to_string()
+                        // 调用名 = 短类型名 + 方法名（D-8）：std 面由身份表给限定名，
+                        // 基础类型 / 本单元类型保持裸名。
+                        let base = get_type_fallback_string(&mono_type);
+                        let short_name = format!("{}.to_string", base);
+                        let func_name = self
+                            .registry
+                            .std_method_path(&base, "to_string")
+                            .map(|path| path.project())
+                            .unwrap_or(short_name);
+                        let mut arg_regs_for_method = Vec::new();
 
-                            // 先计算参数值
-                            let arg_reg = self.next_temp_reg();
-                            self.generate_expr_ir(
-                                arg_expr,
-                                arg_reg.clone(),
-                                instructions,
-                                constants,
-                            )?;
-                            arg_regs_for_method.push(arg_reg.clone());
+                        // 先计算参数值
+                        let arg_reg = self.next_temp_reg();
+                        self.generate_expr_ir(arg_expr, arg_reg.clone(), instructions, constants)?;
+                        arg_regs_for_method.push(arg_reg.clone());
 
-                            // 调用 to_string 方法（合成调用：Stringable 的
-                            // `to_string` 声明返回位恒为 String）
-                            let to_string_reg = self.next_temp_reg();
-                            instructions.push(Instruction::Call {
-                                dst: Some(to_string_reg.clone()),
-                                func: Operand::Const(ConstValue::String(func_name)),
-                                args: arg_regs_for_method,
-                                span: call.span(),
-                                def: None,
-                            });
-                            self.note_value_type(
-                                &to_string_reg,
-                                MonoType::Generic {
-                                    name: Nominal::flat("String").expect("String 是裸类型名"),
-                                    args: Vec::new(),
-                                },
-                            );
+                        // 调用 to_string 方法（合成调用：Stringable 的
+                        // `to_string` 声明返回位恒为 String）
+                        let to_string_reg = self.next_temp_reg();
+                        instructions.push(Instruction::Call {
+                            dst: Some(to_string_reg.clone()),
+                            func: Operand::Const(ConstValue::String(func_name)),
+                            args: arg_regs_for_method,
+                            span: call.span(),
+                            def: None,
+                        });
+                        self.note_value_type(
+                            &to_string_reg,
+                            MonoType::Generic {
+                                name: Nominal::flat("String").expect("String 是裸类型名"),
+                                args: Vec::new(),
+                            },
+                        );
 
-                            // 然后调用 std.io.print 输出字符串
-                            // 使用 resolved name
-                            let print_func_name = if let Expr::Var(name, _) = func {
-                                if name == "print" || name == "println" {
-                                    if let Some(qualified) =
-                                        self.registry.short_to_qualified_map().get(name)
-                                    {
-                                        qualified.clone()
-                                    } else {
-                                        DefPath::item("std.io", name).project()
-                                    }
+                        // 然后调用 std.io.print 输出字符串
+                        // 使用 resolved name
+                        let print_func_name = if let Expr::Var(name, _) = func {
+                            if name == "print" || name == "println" {
+                                if let Some(qualified) =
+                                    self.registry.short_to_qualified_map().get(name)
+                                {
+                                    qualified.clone()
                                 } else {
-                                    name.clone()
+                                    DefPath::item("std.io", name).project()
                                 }
                             } else {
-                                "std.io.print".to_string()
-                            };
-
-                            instructions.push(Instruction::Call {
-                                dst: Some(result_reg.clone()),
-                                func: Operand::Const(ConstValue::String(print_func_name)),
-                                args: vec![to_string_reg.clone()],
-                                span: call.span(),
-                                def: None,
-                            });
+                                name.clone()
+                            }
                         } else {
-                            // 兜底路径：类型未实现 Stringable，调用 std.io.print 输出类型信息
-                            // 生成: std.io.format_fallback(arg, type_name)
-                            let type_name = get_type_fallback_string(&mono_type);
+                            "std.io.print".to_string()
+                        };
 
-                            // 先计算参数值
-                            let arg_reg = self.next_temp_reg();
-                            self.generate_expr_ir(
-                                arg_expr,
-                                arg_reg.clone(),
-                                instructions,
-                                constants,
-                            )?;
-
-                            // 调用 format_fallback 获取类型信息字符串
-                            // 类型名常量先 Load 进寄存器——Call 参数必须寄存器态
-                            // （Const 直传会被 codegen to_reg 拒收，老 bug，tuple 同款）
-                            let type_name_reg = self.next_temp_reg();
-                            instructions.push(Instruction::Load {
-                                dst: type_name_reg.clone(),
-                                src: Operand::Const(ConstValue::String(type_name.clone())),
-                                span: self.cur_span,
-                            });
-                            let fallback_reg = self.next_temp_reg();
-                            instructions.push(Instruction::Call {
-                                dst: Some(fallback_reg.clone()),
-                                func: Operand::Const(ConstValue::String(
-                                    "std.io.format_fallback".to_string(),
-                                )),
-                                args: vec![arg_reg.clone(), type_name_reg.clone()],
-                                span: call.span(),
-                                def: None,
-                            });
-                            // 合成调用：声明签名 `format_fallback -> String`
-                            self.note_value_type(
-                                &fallback_reg,
-                                MonoType::Generic {
-                                    name: Nominal::flat("String").expect("String 是裸类型名"),
-                                    args: Vec::new(),
-                                },
-                            );
-
-                            // 然后调用 std.io.print 输出
-                            let print_func_name = if let Expr::Var(name, _) = func {
-                                if name == "print" || name == "println" {
-                                    if let Some(qualified) =
-                                        self.registry.short_to_qualified_map().get(name)
-                                    {
-                                        qualified.clone()
-                                    } else {
-                                        DefPath::item("std.io", name).project()
-                                    }
-                                } else {
-                                    name.clone()
-                                }
-                            } else {
-                                "std.io.print".to_string()
-                            };
-
-                            instructions.push(Instruction::Call {
-                                dst: Some(result_reg.clone()),
-                                func: Operand::Const(ConstValue::String(print_func_name)),
-                                args: vec![fallback_reg.clone()],
-                                span: call.span(),
-                                def: None,
-                            });
-                        }
-                    } else {
-                        // 无法获取类型，使用默认处理
-                        let func_operand = self.resolve_function_name(func)?;
                         instructions.push(Instruction::Call {
                             dst: Some(result_reg.clone()),
-                            func: func_operand,
-                            args: call.take_regs(),
+                            func: Operand::Const(ConstValue::String(print_func_name)),
+                            args: vec![to_string_reg.clone()],
+                            span: call.span(),
+                            def: None,
+                        });
+                    } else {
+                        // 兜底路径：类型未实现 Stringable，调用 std.io.print 输出类型信息
+                        // 生成: std.io.format_fallback(arg, type_name)
+                        let type_name = get_type_fallback_string(&mono_type);
+
+                        // 先计算参数值
+                        let arg_reg = self.next_temp_reg();
+                        self.generate_expr_ir(arg_expr, arg_reg.clone(), instructions, constants)?;
+
+                        // 调用 format_fallback 获取类型信息字符串
+                        // 类型名常量先 Load 进寄存器——Call 参数必须寄存器态
+                        // （Const 直传会被 codegen to_reg 拒收，老 bug，tuple 同款）
+                        let type_name_reg = self.next_temp_reg();
+                        instructions.push(Instruction::Load {
+                            dst: type_name_reg.clone(),
+                            src: Operand::Const(ConstValue::String(type_name.clone())),
+                            span: self.cur_span,
+                        });
+                        let fallback_reg = self.next_temp_reg();
+                        instructions.push(Instruction::Call {
+                            dst: Some(fallback_reg.clone()),
+                            func: Operand::Const(ConstValue::String(
+                                "std.io.format_fallback".to_string(),
+                            )),
+                            args: vec![arg_reg.clone(), type_name_reg.clone()],
+                            span: call.span(),
+                            def: None,
+                        });
+                        // 合成调用：声明签名 `format_fallback -> String`
+                        self.note_value_type(
+                            &fallback_reg,
+                            MonoType::Generic {
+                                name: Nominal::flat("String").expect("String 是裸类型名"),
+                                args: Vec::new(),
+                            },
+                        );
+
+                        // 然后调用 std.io.print 输出
+                        let print_func_name = if let Expr::Var(name, _) = func {
+                            if name == "print" || name == "println" {
+                                if let Some(qualified) =
+                                    self.registry.short_to_qualified_map().get(name)
+                                {
+                                    qualified.clone()
+                                } else {
+                                    DefPath::item("std.io", name).project()
+                                }
+                            } else {
+                                name.clone()
+                            }
+                        } else {
+                            "std.io.print".to_string()
+                        };
+
+                        instructions.push(Instruction::Call {
+                            dst: Some(result_reg.clone()),
+                            func: Operand::Const(ConstValue::String(print_func_name)),
+                            args: vec![fallback_reg.clone()],
                             span: call.span(),
                             def: None,
                         });
                     }
                 } else {
-                    // 非 print 调用或无参数，使用默认处理
-                    // ========== 默认函数调用处理 ==========
-                    let final_args = call.take_regs();
-
+                    // 无法获取类型，使用默认处理
                     let func_operand = self.resolve_function_name(func)?;
                     instructions.push(Instruction::Call {
                         dst: Some(result_reg.clone()),
                         func: func_operand,
-                        args: final_args,
+                        args: call.take_regs(),
                         span: call.span(),
                         def: None,
                     });
                 }
+            } else {
+                // 非 print 调用或无参数，使用默认处理
+                // ========== 默认函数调用处理 ==========
+                let final_args = call.take_regs();
+
+                let func_operand = self.resolve_function_name(func)?;
+                instructions.push(Instruction::Call {
+                    dst: Some(result_reg.clone()),
+                    func: func_operand,
+                    args: final_args,
+                    span: call.span(),
+                    def: None,
+                });
             }
         }
         Ok(())
