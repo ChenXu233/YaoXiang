@@ -413,7 +413,6 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
-          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -428,11 +427,14 @@ jobs:
           restore-keys: |
             msrv-${{ runner.os }}-cargo-
 
+      # 2026-12-10 按 coding-rules 第七部分 7.3 退役本步的 fmt / clippy 两行：
+      # 三扇门均不过——无条款（docs 全库无「MSRV 侧需跑 fmt/clippy」的要求）、
+      # 无病史增量（stable 侧 Check job 同提交执行完全相同的两条命令；只有
+      # 「MSRV 工具链的 lint 集与 stable 不同」才有信息量，而那是工具链行为
+      # 冻结，按 7.1 换个版本即红）、证明门同样不成立。MSRV 语义本体
+      # 「最低工具链能编译且测试通过」由本步 cargo check 与下方 Test with MSRV 完整覆盖。
       - name: Check MSRV compatibility
-        run: |
-          cargo check --all-features
-          cargo fmt --check --all
-          cargo clippy --all --all-features --all-targets -- -D warnings
+        run: cargo check --all-features
 
       - name: Test with MSRV
         run: |
