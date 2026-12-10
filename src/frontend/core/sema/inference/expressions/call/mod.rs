@@ -1320,29 +1320,117 @@ impl<'a> ExpressionInferrer<'a> {
         // 效应消费：成功调用后向流敏感 Γ 注入谓词
         // （如 std.assert(x > 0) 成功后把 x > 0 加入 Γ）
         if let crate::ast::Expr::Var(ref fn_name, _) = *func {
-            if let Some(dep_env) = self.dep_env {
-                if let Some(spec) = dep_env.get_effect_spec(fn_name) {
-                    // `Effect` 目前只有一个变体 GammaAssume——直接解构，
-                    // 不用 `if let`（那需要 `#[allow(irrefutable_let_patterns)]`，
-                    // 而那个 allow 掩盖的是「本可写成 let 的多余判断」）。
-                    for crate::frontend::core::types::eval::dependent_types::Effect::GammaAssume { predicate_arg } in &spec.effects {
-                            if let Some(arg_expr) = args.get(*predicate_arg) {
-                                if let Some(pred) = crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(arg_expr) {
-                                    // F-1：证据面事实带**绑定身份快照**（自由名逐个按值
-                                    // 环境同一解析链取最内层绑定），读取侧据此校验。
-                                    let snapshot = crate::frontend::core::sema::proof::assumptions::binding_snapshot(self.scope, &pred);
-                                    if let Some(gamma) = self.gamma.as_deref_mut() {
-                                        gamma.inject_boundings(pred, snapshot);
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
+            self.inject_effect_assumptions(fn_name, args);
         }
         // #271#1：统一参数个数检查（构造器缺参/超参、函数缺参/超参）。
         // 泛型类型构造器（List(1,2,3) 值构造）豁免——其参数语义是类型参数+值参数，
         // 不适用字段计数（RFC-011），在 match 前拦下。
+        if let Some(ty) = self.check_function_arity(
+            func,
+            &func_ty,
+            &mono_func_ty,
+            &arg_types,
+            &named_types,
+            args,
+            named_args,
+            span,
+        )? {
+            return Ok(ty);
+        }
+        // #317：方法调用 arity 检查——#271#1 的 Var 门槛覆盖不到 FieldAccess
+        // 形态。接收者占 params[0]，实参数须等于 params.len()-1；不符拦为
+        // 编译期 E1010（原先缺参拖到运行时 E6007、超参/类型错整体静默跳过，
+        // 超参仅因 3==params.len() 错位对齐意外报错）
+        // #452 / F1：命名实参同样计入——此前的 `named_args.is_empty()` 门让
+        // 「带命名实参 + 决议零命中」整段跳过元数结算（实参被静默丢弃或补零）。
+        // 期望元数取自**判定出的形参表**（bound_arity / 候选元数集合），拿不到
+        // 才退回当前签名；只对元数明显不符响亮，元数相符的形态交给上面的
+        // bind_named_args（缺参 E1010 / 未知名 E1014 / 撞槽 E1111）与逐参类型
+        // 检查（E1002）报更精确的码。
+        if let Some(method_key) = &method_key {
+            self.check_method_arity(
+                method_key,
+                &mono_func_ty,
+                bound_arity,
+                &arg_types,
+                named_args,
+                span,
+            )?;
+        }
+        // #387：命名空间限定调用 arity 同规。RFC-029 §1/§6——模块 = record of
+        // bindings，对 typecheck 而言 `use std.io.{println}` 与用户模块操作完全
+        // 一样，native 特殊处理只属于 IR gen / codegen；此前 FieldAccess 形态
+        // 绕过 #271#1（Var 臂）与 #317（method_key 臂），超签实参静默接受、
+        // 落 ownership 层按 Move 兜底、运行时丢弃。判别两态：
+        // - 命中 native arity 表（直接或 `std.` 前缀回退）→ 命名空间 native，
+        //   区间严格，无接收者豁免（表区间与签名参数数矛盾视为同名遮蔽，回退
+        //   严格计数）；
+        // - 未命中表 → 先判命名空间还是值接收者：限定名根段命中模块别名
+        //   （判定与 E1043 同款，#396）即模块限定调用——RFC-029 §6 模块同质，
+        //   无接收者，严格计数；`+1` 启发式（显式实参数+1==形参数，接收者占
+        //   params[0]，接口派发/impl 方法/Try 方法同族，#317 同款约定）只属于
+        //   值接收者形态。params 为空（计数不可靠）维持跳过。
+        if method_key.is_none() {
+            self.check_namespace_arity(func, &mono_func_ty, args, named_args, &arg_types, span)?;
+        }
+        // 分发
+        self.dispatch_call_by_callee_type(
+            mono_func_ty,
+            args,
+            named_args,
+            &arg_types,
+            &named_types,
+            &param_positions,
+            &method_key,
+            span,
+        )
+    }
+
+    /// 效应消费：成功调用后向流敏感 Γ 注入谓词（如 `std.assert(x > 0)` 成功后把
+    /// `x > 0` 加入 Γ）。
+    fn inject_effect_assumptions(
+        &mut self,
+        fn_name: &str,
+        args: &[crate::ast::Expr],
+    ) {
+        if let Some(dep_env) = self.dep_env {
+            if let Some(spec) = dep_env.get_effect_spec(fn_name) {
+                // `Effect` 目前只有一个变体 GammaAssume——直接解构，
+                // 不用 `if let`（那需要 `#[allow(irrefutable_let_patterns)]`，
+                // 而那个 allow 掩盖的是「本可写成 let 的多余判断」）。
+                for crate::frontend::core::types::eval::dependent_types::Effect::GammaAssume {
+                    predicate_arg,
+                } in &spec.effects
+                {
+                    if let Some(arg_expr) = args.get(*predicate_arg) {
+                        if let Some(pred) = crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(arg_expr) {
+                                // F-1：证据面事实带**绑定身份快照**（自由名逐个按值
+                                // 环境同一解析链取最内层绑定），读取侧据此校验。
+                                let snapshot = crate::frontend::core::sema::proof::assumptions::binding_snapshot(self.scope, &pred);
+                                if let Some(gamma) = self.gamma.as_deref_mut() {
+                                    gamma.inject_boundings(pred, snapshot);
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 统一参数个数检查（#271#1）：构造器缺参/超参、函数缺参/超参；泛型类型构造器
+    /// 值构造豁免。命中 native 签名时返回其返回位类型。
+    #[allow(clippy::too_many_arguments)]
+    fn check_function_arity(
+        &mut self,
+        func: &crate::ast::Expr,
+        func_ty: &MonoType,
+        mono_func_ty: &MonoType,
+        arg_types: &[MonoType],
+        named_types: &[&MonoType],
+        args: &[crate::ast::Expr],
+        named_args: &[(String, crate::ast::Expr)],
+        span: crate::util::span::Span,
+    ) -> Result<Option<MonoType>> {
         if let crate::ast::Expr::Var(ref fn_name, _) = *func {
             // 豁免：泛型类型构造器（List(1,2,3) 值构造是 RFC-011 语义，非字段计数）。
             if self.generic_def_by_written(fn_name).is_none() {
@@ -1395,10 +1483,11 @@ impl<'a> ExpressionInferrer<'a> {
                             // （environment.rs 的 add_native_signature），命中即按该签名
                             // 的返回位给结果类型。未命中（导出面 Struct 的其它形态）
                             // 保持旧的命名空间类型。
-                            return Ok(match self.native_signatures.get(fn_name) {
+                            let ty = match self.native_signatures.get(fn_name) {
                                 Some(MonoType::Fn { return_type, .. }) => (**return_type).clone(),
                                 _ => func_ty.clone(),
-                            });
+                            };
+                            return Ok(Some(ty));
                         }
                         // 普通 struct 构造器：Point(1.0, 2.0)。构造参数 = **数据字段**
                         // （witness 字段不占槽位，B.2）；位置/命名/争槽/未知名/重复名/
@@ -1487,53 +1576,7 @@ impl<'a> ExpressionInferrer<'a> {
                 }
             }
         }
-        // #317：方法调用 arity 检查——#271#1 的 Var 门槛覆盖不到 FieldAccess
-        // 形态。接收者占 params[0]，实参数须等于 params.len()-1；不符拦为
-        // 编译期 E1010（原先缺参拖到运行时 E6007、超参/类型错整体静默跳过，
-        // 超参仅因 3==params.len() 错位对齐意外报错）
-        // #452 / F1：命名实参同样计入——此前的 `named_args.is_empty()` 门让
-        // 「带命名实参 + 决议零命中」整段跳过元数结算（实参被静默丢弃或补零）。
-        // 期望元数取自**判定出的形参表**（bound_arity / 候选元数集合），拿不到
-        // 才退回当前签名；只对元数明显不符响亮，元数相符的形态交给上面的
-        // bind_named_args（缺参 E1010 / 未知名 E1014 / 撞槽 E1111）与逐参类型
-        // 检查（E1002）报更精确的码。
-        if let Some(method_key) = &method_key {
-            self.check_method_arity(
-                method_key,
-                &mono_func_ty,
-                bound_arity,
-                &arg_types,
-                named_args,
-                span,
-            )?;
-        }
-        // #387：命名空间限定调用 arity 同规。RFC-029 §1/§6——模块 = record of
-        // bindings，对 typecheck 而言 `use std.io.{println}` 与用户模块操作完全
-        // 一样，native 特殊处理只属于 IR gen / codegen；此前 FieldAccess 形态
-        // 绕过 #271#1（Var 臂）与 #317（method_key 臂），超签实参静默接受、
-        // 落 ownership 层按 Move 兜底、运行时丢弃。判别两态：
-        // - 命中 native arity 表（直接或 `std.` 前缀回退）→ 命名空间 native，
-        //   区间严格，无接收者豁免（表区间与签名参数数矛盾视为同名遮蔽，回退
-        //   严格计数）；
-        // - 未命中表 → 先判命名空间还是值接收者：限定名根段命中模块别名
-        //   （判定与 E1043 同款，#396）即模块限定调用——RFC-029 §6 模块同质，
-        //   无接收者，严格计数；`+1` 启发式（显式实参数+1==形参数，接收者占
-        //   params[0]，接口派发/impl 方法/Try 方法同族，#317 同款约定）只属于
-        //   值接收者形态。params 为空（计数不可靠）维持跳过。
-        if method_key.is_none() {
-            self.check_namespace_arity(func, &mono_func_ty, args, named_args, &arg_types, span)?;
-        }
-        // 分发
-        self.dispatch_call_by_callee_type(
-            mono_func_ty,
-            args,
-            named_args,
-            &arg_types,
-            &named_types,
-            &param_positions,
-            &method_key,
-            span,
-        )
+        Ok(None)
     }
 
     /// 方法级命名实参结算：未知名预检（E1014）、名字来源回退、元数与槽位落定。
