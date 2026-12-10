@@ -308,6 +308,19 @@ impl Interpreter {
                 stack,
             ));
         }
+        // func_id 越界的帧进不了栈：这是全解释器唯一的 func_id 校验点。
+        // 生产路径上所有 func_id 都经 local_count_of 验证后取得，此检查
+        // 防的是宿主/测试直接构造 Frame 的旁路；执行期（step_one）因此
+        // 免除逐指令重验（错误类型 C：非法帧从「第一条指令时报错」提前
+        // 到「进帧时报错」，成功程序零差）。
+        let fid = frame.func_id as usize;
+        if fid >= self.image.functions_by_id.len() {
+            let stack = self.capture_stack();
+            return Err(ExecutorError::function_not_found(
+                format!("Frame holds invalid func_id {fid}"),
+                stack,
+            ));
+        }
         self.call_stack.push(frame);
         Ok(())
     }
@@ -932,28 +945,43 @@ impl Interpreter {
         op: BinaryOp,
         fi: usize,
     ) -> ExecutorResult<()> {
-        tlog!(
-            debug,
-            MSG::DebugRegisters,
-            &self.call_stack[fi].local_count(),
-            &(lhs.0 as usize),
-            &(rhs.0 as usize)
-        );
+        // 标量直通臂：操作数槽位已是 Int/Int 时零 clone 就地运算（含溢出/除零
+        // 检查，判据与下方通用路径逐项一致；溢出情形直接落穿通用路径，错误文本
+        // 与错误码仍由 int_op 单点生成）。非 Int 组合一律回落通用路径——那里
+        // 保留 force_slot 的 Async 强制与全部类型对，行为零变化。
+        // 依据：BinaryOp 的操作数由前端类型检查保证为标量/容器，Async 只出现在
+        // codegen 显式产出的槽位（Spawn/Call 链），直通臂按值匹配 Int 即天然安全。
+        {
+            let frame = &self.call_stack[fi];
+            if let (Some(RuntimeValue::Int(a)), Some(RuntimeValue::Int(b))) = (
+                frame.get_slot(lhs.0 as usize),
+                frame.get_slot(rhs.0 as usize),
+            ) {
+                let (a, b) = (*a, *b);
+                let fast = match op {
+                    BinaryOp::Add => a.checked_add(b),
+                    BinaryOp::Sub => a.checked_sub(b),
+                    BinaryOp::Mul => a.checked_mul(b),
+                    BinaryOp::Div if b != 0 => a.checked_div(b),
+                    BinaryOp::Rem if b != 0 => crate::util::arith::floor_mod_i64(a, b),
+                    BinaryOp::Shl => a.checked_shl(b as u32),
+                    BinaryOp::Sar => a.checked_shr(b as u32),
+                    BinaryOp::Shr => (a as u64).checked_shr(b as u32).map(|v| v as i64),
+                    BinaryOp::And => Some(a & b),
+                    BinaryOp::Or => Some(a | b),
+                    BinaryOp::Xor => Some(a ^ b),
+                    // Div/Rem 的 b == 0 与一切 checked 失败：落穿通用路径，
+                    // 复用既有的 division_by_zero / int_op 错误构造（单点）
+                    _ => None,
+                };
+                if let Some(v) = fast {
+                    self.call_stack[fi].set_slot(dst.0 as usize, RuntimeValue::Int(v));
+                    return Ok(());
+                }
+            }
+        }
         let a = self.force_slot(fi, lhs)?;
         let b = self.force_slot(fi, rhs)?;
-
-        tlog!(
-            debug,
-            MSG::DebugBinaryOp,
-            &format!("{:?}", a),
-            &format!("{:?}", b)
-        );
-
-        tlog!(
-            debug,
-            MSG::DebugExecBinaryOp,
-            &format!("{:?}, {:?}, {:?}", a, b, op)
-        );
 
         let result = match (op, a, b) {
             (BinaryOp::Add, RuntimeValue::Int(l), RuntimeValue::Int(r)) => {

@@ -139,24 +139,25 @@ impl Interpreter {
         }
         let fi = self.call_stack.len() - 1;
 
+        // func_id 合法性在进帧单点（push_frame）验证，此处不再逐条重验：
+        // 生产路径只有 push_frame 能把帧放上调用栈，fid 越界的帧进不了栈
+        // （错误类型 C：旧行为「执行到该帧第一条指令才报」，新行为「进帧即报」，
+        // 均为失败路径，成功程序可观察表现不变——判据 C1 零差）。
         let fid = self.call_stack[fi].func_id as usize;
-        if fid >= self.image.functions_by_id.len() {
-            let stack = self.capture_stack();
-            return Err(ExecutorError::function_not_found(
-                format!("Frame holds invalid func_id {fid}"),
-                stack,
-            ));
-        }
 
-        if self.call_stack[fi].ip >= self.image.functions_by_id[fid].instructions.len() {
+        // Arc 分离借用：指令数据在共享只读 image 里，克隆 self.image 的 Arc 后
+        // 帧（&mut call_stack）与指令（&Image）借用互不重叠，逐指令 clone 消除。
+        let image = self.image.clone();
+        let instructions = &image.functions_by_id[fid].instructions;
+        if self.call_stack[fi].ip >= instructions.len() {
             // 指令耗尽 = 无返回值返回（Void）：返回值去向同 Return 指令
             self.return_from_frame(RuntimeValue::Void)?;
             return Ok(StepOutcome::Returned);
         }
 
         let ip = self.call_stack[fi].ip;
-        let instr = self.image.functions_by_id[fid].instructions[ip].clone();
-        self.execute_instr(fi, &instr)
+        let instr = &instructions[ip];
+        self.execute_instr(fi, instr)
     }
 
     /// Execute until a stop condition (breakpoint, return, or completion).
