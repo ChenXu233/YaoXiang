@@ -1,0 +1,15 @@
+// 06-compile-errors/patterns/record_pattern_missing_field_err.yx
+// 覆盖: RFC-010b §结构体模式——无 `..` 时声明字段必须完整覆盖
+// expect: compile-error E1034
+// 验证: Point { x } 未写 `..`，缺 y → E1034
+// 状态: ❌ 应编译失败
+
+Point: Type = { x: Int, y: Int }
+
+main: () -> Void = {
+    p = Point(1, 2)
+    v = match p {
+        Point { x } -> x,
+    }
+    return
+}

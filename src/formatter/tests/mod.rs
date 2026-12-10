@@ -1,4 +1,5 @@
 //! Formatter 测试模块
+mod canonical;
 mod command;
 mod idempotency;
 mod properties;

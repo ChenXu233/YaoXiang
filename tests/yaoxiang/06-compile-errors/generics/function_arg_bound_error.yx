@@ -1,0 +1,22 @@
+// 06-compile-errors/generics/function_arg_bound_error.yx
+// 覆盖: RFC-011 §2.1 类型参数约束（B-01 函数签名面）
+// expect: compile-error E4001
+// 验证: 函数形参标注 Pair(NoAdd) 与类型定义走同一约束校验
+// 状态: ❌ 应编译失败
+
+Pair: (T: Add) -> Type = {
+    a: T,
+    b: T,
+}
+
+NoAdd: Type = {
+    x: Int,
+}
+
+bad: (p: Pair(NoAdd)) -> Int = 1
+
+main: () -> Void = {
+    return
+}
+
+main()

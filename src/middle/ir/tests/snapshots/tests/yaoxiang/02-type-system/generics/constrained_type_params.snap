@@ -1,0 +1,188 @@
+module
+  fn Vec3() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl [x: Float(64) ; y: Float(64) ; z: Float(64)]
+  fn Vec3.add(Ref { mutable: false, inner: TypeRef("Vec3") }, Ref { mutable: false, inner: TypeRef("Vec3") }) -> TypeRef("Vec3")
+    locals_total=7
+    values_total=16
+    value v0: Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] }) @block0
+    value v1: TypeRef("?") @block0
+    value v2: TypeRef("?") @block0
+    value v3: TypeRef("?") @block0
+    value v4: Ref { mutable: false, inner: TypeRef("Vec3") } @block0
+    value v5: Ref { mutable: false, inner: TypeRef("Vec3") } @block0
+    value v6: TypeRef("?") @block0
+    value v7: TypeRef("?") @block0
+    value v8: TypeRef("?") @block0
+    value v9: Ref { mutable: false, inner: TypeRef("Vec3") } @block0
+    value v10: Ref { mutable: false, inner: TypeRef("Vec3") } @block0
+    value v11: TypeRef("?") @block0
+    value v12: TypeRef("?") @block0
+    value v13: TypeRef("?") @block0
+    value v14: Ref { mutable: false, inner: TypeRef("Vec3") } @block0
+    value v15: Ref { mutable: false, inner: TypeRef("Vec3") } @block0
+    Load v4 <- %0
+    LoadField v2 <- v4.0
+    Load v5 <- %1
+    LoadField v3 <- v5.0
+    Add v1 <- v2, v3
+    Load v9 <- %0
+    LoadField v7 <- v9.1
+    Load v10 <- %1
+    LoadField v8 <- v10.1
+    Add v6 <- v7, v8
+    Load v14 <- %0
+    LoadField v12 <- v14.2
+    Load v15 <- %1
+    LoadField v13 <- v15.2
+    Add v11 <- v12, v13
+    Call v0 <- string("Vec3") [v1, v6, v11] (def=d0)
+    Ret v0
+    Ret v0
+  fn Pair(TypeRef("Add")) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    generic_params: ["T"]
+    type_decl [a: TypeRef("T") ; b: TypeRef("T")]
+  fn sum_pair(Generic { name: "Pair", args: [TypeRef("T")] }) -> TypeRef("T")
+    generic_params: ["T"]
+    slot[0] p : Int(64) @depth1
+    locals_total=4
+    values_total=5
+    value v0: TypeRef("T") @block0
+    value v1: TypeRef("?") @block0
+    value v2: TypeRef("?") @block0
+    value v3: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v4: Generic { name: "Pair", args: [Int(64)] } @block0
+    Load v3 <- %0
+    LoadField v1 <- v3.0
+    Drop v3
+    Load v4 <- %0
+    LoadField v2 <- v4.1
+    Drop v4
+    Call v0 <- string("T.add") [v1, v2] (def=_)
+    Ret v0
+  fn Nest(TypeRef("Add")) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    generic_params: ["T"]
+    type_decl [inner: Generic { name: "Pair", args: [TypeRef("T")] } ; tag: Int(64)]
+  fn sum_nest(Generic { name: "Nest", args: [Int(64)] }) -> Int(64)
+    slot[0] n : Int(64) @depth1
+    locals_total=3
+    values_total=3
+    value v0: Int(64) @block0
+    value v1: TypeRef("?") @block0
+    value v2: Generic { name: "Nest", args: [Int(64)] } @block0
+    Load %0 <- arg%0
+    Load v2 <- %0
+    LoadField v1 <- v2.0
+    Drop v2
+    Call v0 <- string("sum_pair") [v1] (def=d1)
+    Ret v0
+  fn sum_vecs(Generic { name: "Pair", args: [TypeRef("Vec3")] }) -> TypeRef("Vec3")
+    slot[0] p : Int(64) @depth1
+    locals_total=6
+    values_total=22
+    value v0: Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] }) @block0
+    value v1: TypeRef("?") @block0
+    value v2: TypeRef("?") @block0
+    value v3: TypeRef("?") @block0
+    value v4: TypeRef("?") @block0
+    value v5: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v6: TypeRef("?") @block0
+    value v7: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v8: TypeRef("?") @block0
+    value v9: TypeRef("?") @block0
+    value v10: TypeRef("?") @block0
+    value v11: TypeRef("?") @block0
+    value v12: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v13: TypeRef("?") @block0
+    value v14: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v15: TypeRef("?") @block0
+    value v16: TypeRef("?") @block0
+    value v17: TypeRef("?") @block0
+    value v18: TypeRef("?") @block0
+    value v19: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v20: TypeRef("?") @block0
+    value v21: Generic { name: "Pair", args: [Int(64)] } @block0
+    Load %0 <- arg%0
+    Load v5 <- %0
+    LoadField v4 <- v5.0
+    Drop v5
+    LoadField v2 <- v4.0
+    Load v7 <- %0
+    LoadField v6 <- v7.1
+    Drop v7
+    LoadField v3 <- v6.0
+    Add v1 <- v2, v3
+    Load v12 <- %0
+    LoadField v11 <- v12.0
+    Drop v12
+    LoadField v9 <- v11.1
+    Load v14 <- %0
+    LoadField v13 <- v14.1
+    Drop v14
+    LoadField v10 <- v13.1
+    Add v8 <- v9, v10
+    Load v19 <- %0
+    LoadField v18 <- v19.0
+    Drop v19
+    LoadField v16 <- v18.2
+    Load v21 <- %0
+    LoadField v20 <- v21.1
+    Drop v21
+    LoadField v17 <- v20.2
+    Add v15 <- v16, v17
+    Call v0 <- string("Vec3") [v1, v8, v15] (def=d0)
+    Ret v0
+  fn main() -> Void
+    slot[0] p : Int(64) @depth1
+    slot[1] p2 : Int(64) @depth1
+    slot[2] n : Int(64) @depth1
+    locals_total=6
+    values_total=18
+    value v0: Int(64) @block0
+    value v1: Int(64) @block0
+    value v2: Never @block0
+    value v3: Bool @block0
+    value v4: Int(64) @block0
+    value v5: Int(64) @block0
+    value v6: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v7: Generic { name: "String", args: [] } @block0
+    value v8: Int(64) @block0
+    value v9: Int(64) @block0
+    value v10: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v11: Int(64) @block0
+    value v12: Never @block0
+    value v13: Bool @block0
+    value v14: Int(64) @block0
+    value v15: Int(64) @block0
+    value v16: Generic { name: "Nest", args: [Int(64)] } @block0
+    value v17: Generic { name: "String", args: [] } @block0
+    Load v0 <- int(1)
+    Load v1 <- int(2)
+    Call %0 <- string("Pair") [v0, v1] (def=d2)
+    Load v6 <- %0
+    Call v4 <- string("sum_pair") [v6] (def=d1)
+    Drop v6
+    Load v5 <- int(3)
+    Eq v3 <- v4, v5
+    Load v7 <- string("Pair(Int) 的字段与约束实例化")
+    Call v2 <- string("std.assert.assert") [v3, v7] (def=d3)
+    Drop v7
+    Load v8 <- int(3)
+    Load v9 <- int(4)
+    Call %1 <- string("Pair") [v8, v9] (def=d2)
+    Load v10 <- %1
+    Load v11 <- int(1)
+    Call %2 <- string("Nest") [v10, v11] (def=d4)
+    Drop v10
+    Load v16 <- %2
+    Call v14 <- string("sum_nest") [v16] (def=d5)
+    Drop v16
+    Load v15 <- int(7)
+    Eq v13 <- v14, v15
+    Load v17 <- string("Nest(Int) 的字段是 Pair(Int)")
+    Call v12 <- string("std.assert.assert") [v13, v17] (def=d3)
+    Drop v17
+    Ret v12
+  init (locals=2)
+    islot[0] self : Int(64) @depth1
+    islot[1] other : Int(64) @depth1
+    Call %0 <- string("main") [] (def=d6)

@@ -1,0 +1,136 @@
+module
+  fn Box(MetaType { universe_level: UniverseLevel { level: "0" }, type_params: [] }) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    generic_params: ["T"]
+    type_decl [v: TypeRef("T")]
+  fn Wrap(MetaType { universe_level: UniverseLevel { level: "0" }, type_params: [] }) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    generic_params: ["T"]
+    type_decl [value: TypeRef("T") ; tag: Int(64)]
+  fn unbox(Generic { name: "Box", args: [Int(64)] }) -> Int(64)
+    slot[0] b : Int(64) @depth1
+    slot[1] v : Int(64) @depth2
+    locals_total=4
+    values_total=5
+    value v0: Void @block0
+    value v1: Generic { name: "Box", args: [Int(64)] } @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Void @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    LoadField v2 <- v1.0
+    Drop v1
+    Move %1 <- v2
+    Load v3 <- %1
+    Move v4 <- v3
+    Jmp -> instr(9)
+    Ret v4
+  fn unbox_nested(Generic { name: "Box", args: [Generic { name: "Box", args: [Int(64)] }] }) -> Int(64)
+    slot[0] b : Int(64) @depth1
+    slot[1] v : Int(64) @depth2
+    locals_total=4
+    values_total=6
+    value v0: Void @block0
+    value v1: Generic { name: "Box", args: [Int(64)] } @block0
+    value v2: TypeRef("?") @block0
+    value v3: TypeRef("?") @block0
+    value v4: Int(64) @block0
+    value v5: Void @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    LoadField v2 <- v1.0
+    Drop v1
+    LoadField v3 <- v2.0
+    Move %1 <- v3
+    Load v4 <- %1
+    Move v5 <- v4
+    Jmp -> instr(10)
+    Ret v5
+  fn wrap_tag(Generic { name: "Wrap", args: [Int(64)] }) -> Int(64)
+    slot[0] w : Int(64) @depth1
+    slot[1] tag : Int(64) @depth2
+    locals_total=4
+    values_total=5
+    value v0: Void @block0
+    value v1: Generic { name: "Wrap", args: [Int(64)] } @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Void @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    LoadField v2 <- v1.1
+    Drop v1
+    Move %1 <- v2
+    Load v3 <- %1
+    Move v4 <- v3
+    Jmp -> instr(9)
+    Ret v4
+  fn main() -> Void
+    slot[0] b : Int(64) @depth1
+    slot[1] inner : Int(64) @depth1
+    slot[2] outer : Int(64) @depth1
+    slot[3] w : Int(64) @depth1
+    locals_total=7
+    values_total=23
+    value v0: Int(64) @block0
+    value v1: Never @block0
+    value v2: Bool @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block0
+    value v5: Generic { name: "Box", args: [Int(64)] } @block0
+    value v6: Generic { name: "String", args: [] } @block0
+    value v7: Int(64) @block0
+    value v8: Generic { name: "Box", args: [Int(64)] } @block0
+    value v9: Never @block0
+    value v10: Bool @block0
+    value v11: Int(64) @block0
+    value v12: Int(64) @block0
+    value v13: Generic { name: "Box", args: [Generic { name: "Box", args: [Int(64)] }] } @block0
+    value v14: Generic { name: "String", args: [] } @block0
+    value v15: Int(64) @block0
+    value v16: Int(64) @block0
+    value v17: Never @block0
+    value v18: Bool @block0
+    value v19: Int(64) @block0
+    value v20: Int(64) @block0
+    value v21: Generic { name: "Wrap", args: [Int(64)] } @block0
+    value v22: Generic { name: "String", args: [] } @block0
+    Load v0 <- int(7)
+    Call %0 <- string("Box") [v0] (def=d0)
+    Load v5 <- %0
+    Call v3 <- string("unbox") [v5] (def=d1)
+    Drop v5
+    Load v4 <- int(7)
+    Eq v2 <- v3, v4
+    Load v6 <- string("generic record pattern binds the substituted field")
+    Call v1 <- string("std.assert.assert") [v2, v6] (def=d2)
+    Drop v6
+    Load v7 <- int(9)
+    Call %1 <- string("Box") [v7] (def=d0)
+    Load v8 <- %1
+    Call %2 <- string("Box") [v8] (def=d0)
+    Drop v8
+    Load v13 <- %2
+    Call v11 <- string("unbox_nested") [v13] (def=d3)
+    Drop v13
+    Load v12 <- int(9)
+    Eq v10 <- v11, v12
+    Load v14 <- string("nested generic record pattern substitutes field types")
+    Call v9 <- string("std.assert.assert") [v10, v14] (def=d2)
+    Drop v14
+    Load v15 <- int(11)
+    Load v16 <- int(3)
+    Call %3 <- string("Wrap") [v15, v16] (def=d4)
+    Load v21 <- %3
+    Call v19 <- string("wrap_tag") [v21] (def=d5)
+    Drop v21
+    Load v20 <- int(3)
+    Eq v18 <- v19, v20
+    Load v22 <- string("generic record pattern with rest reads the written field")
+    Call v17 <- string("std.assert.assert") [v18, v22] (def=d2)
+    Drop v22
+    Ret v17
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d6)

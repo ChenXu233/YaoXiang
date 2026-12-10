@@ -1,0 +1,46 @@
+// 02-type-system/generics/constrained_type_params.yx
+// 覆盖: RFC-011 §2.1 类型参数约束（B-01 记录字段/嵌套）
+// 验证: Pair(Int) 合法；函数的 Pair(T)/Nest(Int) 签名可用；约束不误杀合法实现
+// 状态: ✅ 可运行
+
+use std.assert
+
+Vec3: Type = {
+    x: Float,
+    y: Float,
+    z: Float,
+    Add(Vec3, Vec3, Vec3),
+}
+
+Vec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {
+    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)
+}
+
+Pair: (T: Add) -> Type = {
+    a: T,
+    b: T,
+}
+
+sum_pair: (T: Add) -> (p: Pair(T)) -> T = p.a + p.b
+
+Nest: (T: Add) -> Type = {
+    inner: Pair(T),
+    tag: Int,
+}
+
+sum_nest: (n: Nest(Int)) -> Int = sum_pair(n.inner)
+
+// 用户类型实现 Add 后，Pair(Vec3) 的声明面校验必须通过（本地 impl 与跨模块同判据）。
+sum_vecs: (p: Pair(Vec3)) -> Vec3 = Vec3(p.a.x + p.b.x, p.a.y + p.b.y, p.a.z + p.b.z)
+
+main: () -> Void = {
+    p: Pair(Int) = Pair(1, 2)
+    assert.assert(sum_pair(p) == 3, "Pair(Int) 的字段与约束实例化")
+
+    // 嵌套应用只出现在签名位：约束校验走类型签名遍历，不依赖构造推断。
+    p2: Pair(Int) = Pair(3, 4)
+    n: Nest(Int) = Nest(p2, 1)
+    assert.assert(sum_nest(n) == 7, "Nest(Int) 的字段是 Pair(Int)")
+}
+
+main()

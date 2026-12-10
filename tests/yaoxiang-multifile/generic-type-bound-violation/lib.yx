@@ -1,0 +1,8 @@
+Pair: (T: Add) -> Type = {
+    a: T,
+    b: T,
+}
+
+NoAdd: Type = {
+    x: Int,
+}

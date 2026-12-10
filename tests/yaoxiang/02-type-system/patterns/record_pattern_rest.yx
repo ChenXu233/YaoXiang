@@ -1,0 +1,37 @@
+// 02-type-system/patterns/record_pattern_rest.yx
+// 覆盖: RFC-010b §结构体模式——末尾 `..` 剩余字段省略
+// 验证: Point { x, .. } / Point { .. } 解析、类型检查与运行；省略字段不读取且不绑定；
+//       带字面量字段的 rest 臂可驳斥、全绑定字段的 rest 臂兜底
+// 状态: ✅ 可运行
+
+use std.assert
+
+Point: Type = { x: Int, y: Int }
+
+sum: (p: Point) -> Int = {
+    match p {
+        Point { x: 0, .. } -> 0,
+        Point { x, .. } -> x,
+    }
+}
+
+ignore_all: (p: Point) -> Int = {
+    match p {
+        Point { .. } -> 10,
+    }
+}
+
+read_second: (p: Point) -> Int = {
+    match p {
+        Point { y, .. } -> y,
+    }
+}
+
+main: () -> Void = {
+    assert.assert(sum(Point(0, 5)) == 0, "rest arm with literal x == 0 matches first")
+    assert.assert(sum(Point(4, 5)) == 4, "rest arm with x binding catches the rest")
+    assert.assert(ignore_all(Point(7, 8)) == 10, "rest-only pattern is a catch-all")
+    assert.assert(read_second(Point(7, 8)) == 8, "rest pattern reads the written field by name")
+}
+
+main()

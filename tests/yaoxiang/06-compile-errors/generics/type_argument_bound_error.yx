@@ -1,0 +1,24 @@
+// 06-compile-errors/generics/type_argument_bound_error.yx
+// 覆盖: RFC-011 §2.1 类型参数约束（B-01）
+// expect: compile-error E4001
+// 验证: NoAdd 未实现 Add，Pair(NoAdd) 在类型定义字段位置必须被拒
+// 状态: ❌ 应编译失败
+
+Pair: (T: Add) -> Type = {
+    a: T,
+    b: T,
+}
+
+NoAdd: Type = {
+    x: Int,
+}
+
+Bad: Type = {
+    p: Pair(NoAdd),
+}
+
+main: () -> Void = {
+    return
+}
+
+main()

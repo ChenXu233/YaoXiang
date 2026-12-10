@@ -1,0 +1,16 @@
+// 06-compile-errors/patterns/record_pattern_dotdot_not_last_err.yx
+// 覆盖: RFC-010b §结构体模式——`..` 只能出现一次且必须在字段表末尾
+// expect: compile-error E0012
+// 验证: Point { .., x } 的 `..` 之后还有字段 → 语法错误 E0012
+// 状态: ❌ 应编译失败
+
+Point: Type = { x: Int, y: Int }
+
+main: () -> Void = {
+    p = Point(1, 2)
+    v = match p {
+        Point { .., x } -> x,
+        _ -> 0,
+    }
+    return
+}

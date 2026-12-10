@@ -1,0 +1,13 @@
+// expect: compile-error E4001
+// 覆盖: B-01 跨模块类型参数约束（Pair 的约束随 type_def 导出）
+// 验证: 导入的 NoAdd 未实现 Add，Pair(NoAdd) 在导入方仍必须被拒
+
+use lib.{Pair, NoAdd}
+
+Bad: Type = {
+    p: Pair(NoAdd),
+}
+
+main: () -> Void = {
+    return
+}

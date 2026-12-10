@@ -1,0 +1,150 @@
+module
+  fn Point() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl [x: Int(64) ; y: Int(64)]
+  fn sum(TypeRef("Point")) -> Int(64)
+    slot[0] p : Int(64) @depth1
+    slot[1] x : Int(64) @depth2
+    locals_total=6
+    values_total=11
+    value v0: Void @block0
+    value v1: TypeRef("Point") @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Bool @block0
+    value v5: Int(64) @block1
+    value v6: TypeRef("?") @block2
+    value v7: Int(64) @block2
+    value v8: Void @block1
+    value v9: Void @block2
+    value v10: Void @block3
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    LoadField v2 <- v1.0
+    Load v3 <- int(0)
+    Eq v4 <- v2, v3
+    JmpIfNot v4 -> instr(10)
+    Load v5 <- int(0)
+    Move v8 <- v5
+    Jmp -> instr(16)
+    LoadField v6 <- v1.0
+    Drop v1
+    Move %1 <- v6
+    Load v7 <- %1
+    Move v9 <- v7
+    Jmp -> instr(16)
+    Phi v10 <- [1: v8, 2: v9]
+    Ret v10
+  fn ignore_all(TypeRef("Point")) -> Int(64)
+    slot[0] p : Int(64) @depth1
+    locals_total=3
+    values_total=4
+    value v0: Void @block0
+    value v1: TypeRef("Point") @block0
+    value v2: Int(64) @block0
+    value v3: Void @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    Load v2 <- int(10)
+    Move v3 <- v2
+    Jmp -> instr(6)
+    Ret v3
+  fn read_second(TypeRef("Point")) -> Int(64)
+    slot[0] p : Int(64) @depth1
+    slot[1] y : Int(64) @depth2
+    locals_total=4
+    values_total=5
+    value v0: Void @block0
+    value v1: TypeRef("Point") @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Void @block0
+    Load %0 <- arg%0
+    Load v0 <- void
+    Load v1 <- %0
+    LoadField v2 <- v1.1
+    Drop v1
+    Move %1 <- v2
+    Load v3 <- %1
+    Move v4 <- v3
+    Jmp -> instr(9)
+    Ret v4
+  fn main() -> Void
+    locals_total=3
+    values_total=32
+    value v0: Never @block0
+    value v1: Bool @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
+    value v4: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
+    value v5: Int(64) @block0
+    value v6: Int(64) @block0
+    value v7: Generic { name: "String", args: [] } @block0
+    value v8: Never @block0
+    value v9: Bool @block0
+    value v10: Int(64) @block0
+    value v11: Int(64) @block0
+    value v12: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
+    value v13: Int(64) @block0
+    value v14: Int(64) @block0
+    value v15: Generic { name: "String", args: [] } @block0
+    value v16: Never @block0
+    value v17: Bool @block0
+    value v18: Int(64) @block0
+    value v19: Int(64) @block0
+    value v20: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
+    value v21: Int(64) @block0
+    value v22: Int(64) @block0
+    value v23: Generic { name: "String", args: [] } @block0
+    value v24: Never @block0
+    value v25: Bool @block0
+    value v26: Int(64) @block0
+    value v27: Int(64) @block0
+    value v28: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
+    value v29: Int(64) @block0
+    value v30: Int(64) @block0
+    value v31: Generic { name: "String", args: [] } @block0
+    Load v5 <- int(0)
+    Load v6 <- int(5)
+    Call v4 <- string("Point") [v5, v6] (def=d0)
+    Call v2 <- string("sum") [v4] (def=d1)
+    Drop v4
+    Load v3 <- int(0)
+    Eq v1 <- v2, v3
+    Load v7 <- string("rest arm with literal x == 0 matches first")
+    Call v0 <- string("std.assert.assert") [v1, v7] (def=d2)
+    Drop v7
+    Load v13 <- int(4)
+    Load v14 <- int(5)
+    Call v12 <- string("Point") [v13, v14] (def=d0)
+    Call v10 <- string("sum") [v12] (def=d1)
+    Drop v12
+    Load v11 <- int(4)
+    Eq v9 <- v10, v11
+    Load v15 <- string("rest arm with x binding catches the rest")
+    Call v8 <- string("std.assert.assert") [v9, v15] (def=d2)
+    Drop v15
+    Load v21 <- int(7)
+    Load v22 <- int(8)
+    Call v20 <- string("Point") [v21, v22] (def=d0)
+    Call v18 <- string("ignore_all") [v20] (def=d3)
+    Drop v20
+    Load v19 <- int(10)
+    Eq v17 <- v18, v19
+    Load v23 <- string("rest-only pattern is a catch-all")
+    Call v16 <- string("std.assert.assert") [v17, v23] (def=d2)
+    Drop v23
+    Load v29 <- int(7)
+    Load v30 <- int(8)
+    Call v28 <- string("Point") [v29, v30] (def=d0)
+    Call v26 <- string("read_second") [v28] (def=d4)
+    Drop v28
+    Load v27 <- int(8)
+    Eq v25 <- v26, v27
+    Load v31 <- string("rest pattern reads the written field by name")
+    Call v24 <- string("std.assert.assert") [v25, v31] (def=d2)
+    Drop v31
+    Ret v24
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d5)

@@ -1,0 +1,17 @@
+Vec3: Type = {
+    x: Float,
+    y: Float,
+    z: Float,
+    Add(Vec3, Vec3, Vec3),
+}
+
+Vec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {
+    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)
+}
+
+Pair: (T: Add) -> Type = {
+    a: T,
+    b: T,
+}
+
+sum_pair: (T: Add) -> (p: Pair(T)) -> T = p.a + p.b

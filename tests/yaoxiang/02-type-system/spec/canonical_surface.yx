@@ -1,0 +1,33 @@
+// 02-type-system/spec/canonical_surface.yx
+// 覆盖: 设计纲要 §5.1a 三条规则 + 两条约定（canonical 写法）
+// 验证: 大写类型/小写函数；记录/类型族/约束/精化/记录模式；格式化不动点
+// 状态: ✅ 可运行
+
+use std.assert
+
+Money: Type = { amount: Int, currency: String }
+
+Pair: (T: Type) -> Type = { a: T, b: T }
+
+sum: (T: Add) -> (a: T, b: T) -> T = (a: T, b: T) => { a + b }
+
+IsPositive: (x: Int) -> Type = { x > 0 }
+
+double: (b: IsPositive(b)) -> IsPositive(b) = (b: Int) => { b * 2 }
+
+Point: Type = { x: Int, y: Int }
+
+sum_x: (p: Point) -> Int = (p: Point) => { match p {
+        Point { x, .. } -> { x },
+    } }
+
+main: () -> Void = {
+    p: Pair(Int) = Pair(1, 2)
+    m: Money = Money(amount=10, currency="CNY")
+    assert.assert(sum(p.a, p.b) == 3, "canonical surface")
+    assert.assert(m.amount == 10, "canonical record type")
+    assert.assert(double(5) == 10, "canonical refinement")
+    assert.assert(sum_x(Point(7, 8)) == 7, "canonical record pattern")
+}
+
+main()

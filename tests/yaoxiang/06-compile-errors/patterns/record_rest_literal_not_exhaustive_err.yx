@@ -1,0 +1,15 @@
+// 06-compile-errors/patterns/record_rest_literal_not_exhaustive_err.yx
+// 覆盖: RFC-010b §穷尽性与可达性——rest 模式的可驳斥性按子模式判定
+// expect: compile-error E1030
+// 验证: Point { x: 0, .. } 的字面量字段可驳斥，单臂不构成穷尽 → E1030
+// 状态: ❌ 应编译失败
+
+Point: Type = { x: Int, y: Int }
+
+main: () -> Void = {
+    p = Point(1, 2)
+    v = match p {
+        Point { x: 0, .. } -> 0,
+    }
+    return
+}

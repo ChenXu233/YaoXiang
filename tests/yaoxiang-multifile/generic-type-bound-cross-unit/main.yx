@@ -1,0 +1,13 @@
+use lib.{Vec3, Pair, sum_pair}
+use std.assert
+
+// 跨模块类型定义里的约束应用：Vec3 的 Add 实现随类型载荷导入，
+// Pair(Vec3) 必须通过实例化校验（不得因登记表缺项误杀）。
+Holder: Type = {
+    p: Pair(Vec3),
+    n: Int,
+}
+
+main: () -> Void = {
+    assert.assert(1 == 1, "跨模块 Pair(Vec3) 约束实例化（仅声明面校验）")
+}
