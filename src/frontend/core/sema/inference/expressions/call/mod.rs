@@ -1617,36 +1617,14 @@ impl<'a> ExpressionInferrer<'a> {
         // bind_named_args（缺参 E1010 / 未知名 E1014 / 撞槽 E1111）与逐参类型
         // 检查（E1002）报更精确的码。
         if let Some(method_key) = &method_key {
-            // 候选形参表按元数分组（每组首候选作代表；空表不构成证据）
-            let arity_groups: Vec<(usize, Vec<String>)> = self
-                .overload_param_names(method_key)
-                .map(|lists| Self::candidate_arity_groups(lists))
-                .unwrap_or_default();
-            let bind_names: Option<&Vec<String>> = arity_groups.first().map(|(_, n)| n);
-            let expected_arity: Option<usize> = bound_arity.or_else(|| match bind_names {
-                // 有候选表：以候选的元数集合为权威。全为空表（名字不可用，
-                // 如类型体绑定形态）⇒ 元数无可信来源，不报。
-                Some(names) => Some(names.len() - 1),
-                // 无候选表（调用点为单签名）：退回当前签名
-                None => match &mono_func_ty {
-                    MonoType::Fn { params, .. } if !params.is_empty() => Some(params.len() - 1),
-                    _ => None,
-                },
-            });
-            let total_args = arg_types.len() + named_args.len();
-            // #466：未知名的预检已前移到槽位绑定之前（全候选名并集版）——
-            // 这里只结算元数；名字层面的判定不得再以元数组首候选名表为据。
-            if let Some(expected) = expected_arity {
-                if total_args != expected {
-                    return Err(ErrorCodeDefinition::argument_count_mismatch(
-                        &method_key.project(),
-                        expected,
-                        total_args,
-                    )
-                    .at(span)
-                    .build());
-                }
-            }
+            self.check_method_arity(
+                method_key,
+                &mono_func_ty,
+                bound_arity,
+                &arg_types,
+                named_args,
+                span,
+            )?;
         }
         // #387：命名空间限定调用 arity 同规。RFC-029 §1/§6——模块 = record of
         // bindings，对 typecheck 而言 `use std.io.{println}` 与用户模块操作完全
@@ -1662,109 +1640,193 @@ impl<'a> ExpressionInferrer<'a> {
         //   params[0]，接口派发/impl 方法/Try 方法同族，#317 同款约定）只属于
         //   值接收者形态。params 为空（计数不可靠）维持跳过。
         if method_key.is_none() {
-            if let crate::ast::Expr::FieldAccess {
-                expr: obj, field, ..
-            } = func
-            {
-                if let MonoType::Fn { params, .. } = &mono_func_ty {
-                    let ns_key = extract_namespace_path(obj).map(|p| format!("{p}.{field}"));
-                    // #387：native arity 区间（直接命中或 std. 前缀回退）
-                    let table_range = ns_key
+            self.check_namespace_arity(func, &mono_func_ty, args, named_args, &arg_types, span)?;
+        }
+        // 分发
+        self.dispatch_call_by_callee_type(
+            mono_func_ty,
+            args,
+            named_args,
+            &arg_types,
+            &named_types,
+            &param_positions,
+            &method_key,
+            span,
+        )
+    }
+
+    /// 方法级调用的元数结算：候选形参表按元数分组，与实参数（位置 + 命名）对账。
+    fn check_method_arity(
+        &mut self,
+        method_key: &DefPath,
+        mono_func_ty: &MonoType,
+        bound_arity: Option<usize>,
+        arg_types: &[MonoType],
+        named_args: &[(String, crate::ast::Expr)],
+        span: crate::util::span::Span,
+    ) -> Result<()> {
+        // 候选形参表按元数分组（每组首候选作代表；空表不构成证据）
+        let arity_groups: Vec<(usize, Vec<String>)> = self
+            .overload_param_names(method_key)
+            .map(|lists| Self::candidate_arity_groups(lists))
+            .unwrap_or_default();
+        let bind_names: Option<&Vec<String>> = arity_groups.first().map(|(_, n)| n);
+        let expected_arity: Option<usize> = bound_arity.or_else(|| match bind_names {
+            // 有候选表：以候选的元数集合为权威。全为空表（名字不可用，
+            // 如类型体绑定形态）⇒ 元数无可信来源，不报。
+            Some(names) => Some(names.len() - 1),
+            // 无候选表（调用点为单签名）：退回当前签名
+            None => match &mono_func_ty {
+                MonoType::Fn { params, .. } if !params.is_empty() => Some(params.len() - 1),
+                _ => None,
+            },
+        });
+        let total_args = arg_types.len() + named_args.len();
+        // #466：未知名的预检已前移到槽位绑定之前（全候选名并集版）——
+        // 这里只结算元数；名字层面的判定不得再以元数组首候选名表为据。
+        if let Some(expected) = expected_arity {
+            if total_args != expected {
+                return Err(ErrorCodeDefinition::argument_count_mismatch(
+                    &method_key.project(),
+                    expected,
+                    total_args,
+                )
+                .at(span)
+                .build());
+            }
+        }
+        Ok(())
+    }
+
+    /// 命名空间限定调用的元数结算（RFC-029 §1/§6）：native arity 表命中按区间，
+    /// 未命中时模块别名根段严格计数，值接收者形态放行。
+    fn check_namespace_arity(
+        &mut self,
+        func: &crate::ast::Expr,
+        mono_func_ty: &MonoType,
+        args: &[crate::ast::Expr],
+        named_args: &[(String, crate::ast::Expr)],
+        arg_types: &[MonoType],
+        span: crate::util::span::Span,
+    ) -> Result<()> {
+        if let crate::ast::Expr::FieldAccess {
+            expr: obj, field, ..
+        } = func
+        {
+            if let MonoType::Fn { params, .. } = &mono_func_ty {
+                let ns_key = extract_namespace_path(obj).map(|p| format!("{p}.{field}"));
+                // #387：native arity 区间（直接命中或 std. 前缀回退）
+                let table_range = ns_key
+                    .as_deref()
+                    .and_then(|k| self.native_arity.get(k).copied())
+                    .or_else(|| {
+                        ns_key
+                            .as_deref()
+                            .map(|k| DefPath::item("std", k).project())
+                            .and_then(|k| self.native_arity.get(k.as_str()).copied())
+                    });
+                // #454 / t12-F1 / t14：原生导出与方法级调用**同一套判据**——
+                // 收敛到共享实现 `arg_binding::bind_args_to_params`。形参名与
+                // **必需下限**同出一源：`signature::export_signature_param_info`
+                // （同一签名串的解析出口），调用点不再各算一份——两侧各算曾
+                // 实体分歧（ir_gen 硬编全必需位 ⇒ 省略可选位的合法调用被误报 E1010）。
+                if !named_args.is_empty() {
+                    if let Some(info) = ns_key
                         .as_deref()
-                        .and_then(|k| self.native_arity.get(k).copied())
+                        .and_then(|k| self.native_param_names.get(k))
                         .or_else(|| {
                             ns_key
                                 .as_deref()
                                 .map(|k| DefPath::item("std", k).project())
-                                .and_then(|k| self.native_arity.get(k.as_str()).copied())
-                        });
-                    // #454 / t12-F1 / t14：原生导出与方法级调用**同一套判据**——
-                    // 收敛到共享实现 `arg_binding::bind_args_to_params`。形参名与
-                    // **必需下限**同出一源：`signature::export_signature_param_info`
-                    // （同一签名串的解析出口），调用点不再各算一份——两侧各算曾
-                    // 实体分歧（ir_gen 硬编全必需位 ⇒ 省略可选位的合法调用被误报 E1010）。
-                    if !named_args.is_empty() {
-                        if let Some(info) = ns_key
-                            .as_deref()
-                            .and_then(|k| self.native_param_names.get(k))
-                            .or_else(|| {
-                                ns_key
-                                    .as_deref()
-                                    .map(|k| DefPath::item("std", k).project())
-                                    .and_then(|k| self.native_param_names.get(k.as_str()))
-                            })
-                        {
-                            let diag_name = ns_key.as_deref().unwrap_or(field);
-                            // 可选位：第 `required_min` 位及其后（`?name` / `...args` 尾位）
-                            let optional: Vec<bool> = (0..info.names.len())
-                                .map(|i| i >= info.required_min)
-                                .collect();
-                            arg_binding::bind_args_to_params(
-                                diag_name,
-                                &info.names,
-                                args,
-                                named_args,
-                                0, // 命名空间调用无接收者位
-                                &optional,
-                                span,
-                            )?;
+                                .and_then(|k| self.native_param_names.get(k.as_str()))
+                        })
+                    {
+                        let diag_name = ns_key.as_deref().unwrap_or(field);
+                        // 可选位：第 `required_min` 位及其后（`?name` / `...args` 尾位）
+                        let optional: Vec<bool> = (0..info.names.len())
+                            .map(|i| i >= info.required_min)
+                            .collect();
+                        arg_binding::bind_args_to_params(
+                            diag_name,
+                            &info.names,
+                            args,
+                            named_args,
+                            0, // 命名空间调用无接收者位
+                            &optional,
+                            span,
+                        )?;
+                    }
+                }
+                let total = arg_types.len() + named_args.len();
+                let range = match table_range {
+                    Some((min, max)) => {
+                        if min <= params.len() && max.is_none_or(|m| params.len() <= m) {
+                            Some((min, max))
+                        } else if params.is_empty() {
+                            None
+                        } else {
+                            // 用户同名遮蔽：按遮蔽者签名严格计数
+                            Some((params.len(), Some(params.len())))
                         }
                     }
-                    let total = arg_types.len() + named_args.len();
-                    let range = match table_range {
-                        Some((min, max)) => {
-                            if min <= params.len() && max.is_none_or(|m| params.len() <= m) {
-                                Some((min, max))
-                            } else if params.is_empty() {
-                                None
-                            } else {
-                                // 用户同名遮蔽：按遮蔽者签名严格计数
-                                Some((params.len(), Some(params.len())))
-                            }
+                    None => {
+                        // #387：缺参形态此前被 `+1` 启发式误吞——命名空间
+                        // 调用没有接收者，`total+1==params.len()` 纯属巧合
+                        // 命中，少传的实参落运行期以 Void 兜底填充炸 E6007，
+                        // 报错点位还在被调函数内部。根段是模块别名的限定
+                        // 调用一律严格计数。
+                        let is_namespace_call = ns_key
+                            .as_deref()
+                            .and_then(|k| k.split('.').next())
+                            .is_some_and(|root| {
+                                self.module_aliases
+                                    .is_some_and(|aliases| aliases.contains(root))
+                            });
+                        if params.is_empty() {
+                            // 计数不可靠：维持跳过
+                            None
+                        } else if is_namespace_call || total + 1 != params.len() {
+                            Some((params.len(), Some(params.len())))
+                        } else {
+                            // 值接收者形态：放行
+                            None
                         }
-                        None => {
-                            // #387：缺参形态此前被 `+1` 启发式误吞——命名空间
-                            // 调用没有接收者，`total+1==params.len()` 纯属巧合
-                            // 命中，少传的实参落运行期以 Void 兜底填充炸 E6007，
-                            // 报错点位还在被调函数内部。根段是模块别名的限定
-                            // 调用一律严格计数。
-                            let is_namespace_call = ns_key
-                                .as_deref()
-                                .and_then(|k| k.split('.').next())
-                                .is_some_and(|root| {
-                                    self.module_aliases
-                                        .is_some_and(|aliases| aliases.contains(root))
-                                });
-                            if params.is_empty() {
-                                // 计数不可靠：维持跳过
-                                None
-                            } else if is_namespace_call || total + 1 != params.len() {
-                                Some((params.len(), Some(params.len())))
-                            } else {
-                                // 值接收者形态：放行
-                                None
-                            }
-                        }
-                    };
-                    if let Some((min_arity, max_arity)) = range {
-                        if total < min_arity || max_arity.is_some_and(|m| total > m) {
-                            let name = ns_key.unwrap_or_else(|| field.clone());
-                            let expected = if total < min_arity {
-                                min_arity
-                            } else {
-                                max_arity.unwrap_or(min_arity)
-                            };
-                            return Err(ErrorCodeDefinition::argument_count_mismatch(
-                                &name, expected, total,
-                            )
-                            .at(span)
-                            .build());
-                        }
+                    }
+                };
+                if let Some((min_arity, max_arity)) = range {
+                    if total < min_arity || max_arity.is_some_and(|m| total > m) {
+                        let name = ns_key.unwrap_or_else(|| field.clone());
+                        let expected = if total < min_arity {
+                            min_arity
+                        } else {
+                            max_arity.unwrap_or(min_arity)
+                        };
+                        return Err(ErrorCodeDefinition::argument_count_mismatch(
+                            &name, expected, total,
+                        )
+                        .at(span)
+                        .build());
                     }
                 }
             }
         }
-        // 分发
+        Ok(())
+    }
+
+    /// 按被调方类型分发：函数值 → 逐参类型检查并收敛返回类型；类型构造器 →
+    /// 原样返回；其余 → 新鲜类型变量。
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_call_by_callee_type(
+        &mut self,
+        mono_func_ty: MonoType,
+        args: &[crate::ast::Expr],
+        named_args: &[(String, crate::ast::Expr)],
+        arg_types: &[MonoType],
+        named_types: &[&MonoType],
+        param_positions: &Option<Vec<usize>>,
+        method_key: &Option<DefPath>,
+        span: crate::util::span::Span,
+    ) -> Result<MonoType> {
         match mono_func_ty {
             MonoType::Fn {
                 params,
