@@ -21,6 +21,7 @@ title: '发版模板'
 - **发版时**：把该「未发布（dev）」小节改写为本次版本小节（标题 `## :bookmark: V<版本号>: <标题>`），**并删除文件中其它所有历史版本小节**；发版前自检 `grep -c '^## ' CHANGELOG.md` 须为 1。
 - **为什么必须删**：本次发版的三处产物都取自这个文件——PR 正文、版本 bump 提交正文、merge commit 正文，以及 CI 生成的 GitHub Release 正文（`scripts/release/generate-commit-list.ts --changelog CHANGELOG.md`，读的是打 tag 时该提交上的文件）。留着旧版本小节 = 旧版本的变更说明会出现在**本次发版**里。
 - **历史版本去哪查**：每个版本的完整 changelog 随 GitHub Release 发布；任一历史版本的文件内容也可经 `git show <tag>:CHANGELOG.md` 取回。仓库里的当前文件因此不必充当历史档案。
+- **正文不得包含字面 CI 跳过指令**（`[skip ci]` / `[ci skip]` / `[no ci]` / `[skip actions]` / `[actions skip]`）。CHANGELOG 全文会被拼进 PR 正文、版本 bump 提交正文与 merge commit 正文；GitHub 对 commit message 做字面扫描，命中任何一处都会让那次 push 的**全部** Actions workflow 静默跳过（实证：v0.9.0 发版，merge commit `0d5785ce4` 因「夜间性能数据入库：3 笔（`[skip ci]`）」一行被整体跳过，发版靠 `workflow_dispatch` 空 tag 通道恢复）。描述此类提交时写「带跳过标记的夜间数据提交」即可，不引用标记本体。发版前自检相应加一条：`grep -E '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' CHANGELOG.md` 必须无命中，否则不许创建 PR。
 
 **为什么这样定**：这份文件的读者是「现在这个版本改了什么」，跨版本追溯由 Release 页与 git 承担；文件不随版本增长，也就避免了「哪几个小节该留」这种没有判据的裁剪争议。
 
