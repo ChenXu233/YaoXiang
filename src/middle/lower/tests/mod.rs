@@ -16,6 +16,7 @@ mod range_loop;
 mod record_pattern;
 mod regalloc;
 mod release;
+mod vec_append;
 mod vec_loop;
 
 use crate::frontend::core::lexer::tokenize;

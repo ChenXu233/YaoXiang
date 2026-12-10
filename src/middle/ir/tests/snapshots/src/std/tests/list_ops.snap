@@ -30,7 +30,7 @@ module
     Ret v8
   fn main() -> Void
     locals_total=4
-    values_total=157
+    values_total=158
     value v0: Never @block0
     value v1: Bool @block0
     value v2: Int(64) @block0
@@ -126,68 +126,69 @@ module
     value v92: Generic { name: "Vec", args: [Int(64)] } @block0
     value v93: Generic { name: "Vec", args: [Int(64)] } @block0
     value v94: Int(64) @block0
-    value v95: Generic { name: "String", args: [] } @block0
-    value v96: Never @block0
-    value v97: Bool @block0
-    value v98: Int(64) @block0
+    value v95: Int(64) @block0
+    value v96: Generic { name: "String", args: [] } @block0
+    value v97: Never @block0
+    value v98: Bool @block0
     value v99: Int(64) @block0
-    value v100: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v100: Int(64) @block0
     value v101: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v102: Int(64) @block0
-    value v103: Generic { name: "String", args: [] } @block0
-    value v104: Never @block0
-    value v105: Bool @block0
-    value v106: Int(64) @block0
+    value v102: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v103: Int(64) @block0
+    value v104: Generic { name: "String", args: [] } @block0
+    value v105: Never @block0
+    value v106: Bool @block0
     value v107: Int(64) @block0
-    value v108: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v108: Int(64) @block0
     value v109: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v110: Int(64) @block0
-    value v111: Generic { name: "String", args: [] } @block0
-    value v112: Never @block0
-    value v113: Bool @block0
-    value v114: Int(64) @block0
+    value v110: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v111: Int(64) @block0
+    value v112: Generic { name: "String", args: [] } @block0
+    value v113: Never @block0
+    value v114: Bool @block0
     value v115: Int(64) @block0
-    value v116: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v116: Int(64) @block0
     value v117: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v118: Int(64) @block0
+    value v118: Generic { name: "Vec", args: [Int(64)] } @block0
     value v119: Int(64) @block0
-    value v120: Generic { name: "String", args: [] } @block0
-    value v121: Never @block0
-    value v122: Bool @block0
-    value v123: Int(64) @block0
+    value v120: Int(64) @block0
+    value v121: Generic { name: "String", args: [] } @block0
+    value v122: Never @block0
+    value v123: Bool @block0
     value v124: Int(64) @block0
-    value v125: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v125: Int(64) @block0
     value v126: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v127: Int(64) @block0
+    value v127: Generic { name: "Vec", args: [Int(64)] } @block0
     value v128: Int(64) @block0
-    value v129: Generic { name: "String", args: [] } @block0
-    value v130: Never @block0
-    value v131: Bool @block0
-    value v132: TypeRef("?") @block0
-    value v133: Void @block0
-    value v134: Generic { name: "String", args: [] } @block0
-    value v135: Never @block0
-    value v136: Bool @block0
-    value v137: Int(64) @block0
+    value v129: Int(64) @block0
+    value v130: Generic { name: "String", args: [] } @block0
+    value v131: Never @block0
+    value v132: Bool @block0
+    value v133: TypeRef("?") @block0
+    value v134: Void @block0
+    value v135: Generic { name: "String", args: [] } @block0
+    value v136: Never @block0
+    value v137: Bool @block0
     value v138: Int(64) @block0
-    value v139: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v139: Int(64) @block0
     value v140: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v141: Int(64) @block0
+    value v141: Generic { name: "Vec", args: [Int(64)] } @block0
     value v142: Int(64) @block0
-    value v143: Generic { name: "String", args: [] } @block0
-    value v144: Never @block0
-    value v145: Bool @block0
-    value v146: Int(64) @block0
+    value v143: Int(64) @block0
+    value v144: Generic { name: "String", args: [] } @block0
+    value v145: Never @block0
+    value v146: Bool @block0
     value v147: Int(64) @block0
-    value v148: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v148: Int(64) @block0
     value v149: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v150: Generic { name: "String", args: [] } @block0
-    value v151: Never @block0
-    value v152: Bool @block0
-    value v153: TypeRef("?") @block0
+    value v150: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v151: Generic { name: "String", args: [] } @block0
+    value v152: Never @block0
+    value v153: Bool @block0
     value v154: TypeRef("?") @block0
-    value v155: Void @block0
-    value v156: Generic { name: "String", args: [] } @block0
+    value v155: TypeRef("?") @block0
+    value v156: Void @block0
+    value v157: Generic { name: "String", args: [] } @block0
     Call v4 <- string("mk") [] (def=d0)
     Call v2 <- string("std.list.len") [v4] (def=d1)
     Drop v4
@@ -312,97 +313,99 @@ module
     Drop v87
     Call v93 <- string("mk") [] (def=d0)
     Load v94 <- int(3)
-    Call v92 <- string("std.list.push") [v93, v94] (def=d17)
+    StringLength v95 <- v93
+    StoreIndex v93[v95] <- v94
+    Move v92 <- v93
     Drop v93
     Call v90 <- string("std.list.len") [v92] (def=d1)
     Drop v92
     Load v91 <- int(5)
     Eq v89 <- v90, v91
-    Load v95 <- string("push returns new len 5")
-    Call v88 <- string("std.assert.assert") [v89, v95] (def=d2)
-    Drop v95
-    Call v101 <- string("mk") [] (def=d0)
-    Load v102 <- int(0)
-    Call v100 <- string("std.list.prepend") [v101, v102] (def=d18)
+    Load v96 <- string("push returns new len 5")
+    Call v88 <- string("std.assert.assert") [v89, v96] (def=d2)
+    Drop v96
+    Call v102 <- string("mk") [] (def=d0)
+    Load v103 <- int(0)
+    Call v101 <- string("std.list.prepend") [v102, v103] (def=d17)
+    Drop v102
+    Call v99 <- string("std.list.len") [v101] (def=d1)
     Drop v101
-    Call v98 <- string("std.list.len") [v100] (def=d1)
-    Drop v100
-    Load v99 <- int(5)
-    Eq v97 <- v98, v99
-    Load v103 <- string("prepend returns new len 5")
-    Call v96 <- string("std.assert.assert") [v97, v103] (def=d2)
-    Drop v103
-    Call v109 <- string("mk") [] (def=d0)
-    Load v110 <- int(0)
-    Call v108 <- string("std.list.remove_at") [v109, v110] (def=d19)
+    Load v100 <- int(5)
+    Eq v98 <- v99, v100
+    Load v104 <- string("prepend returns new len 5")
+    Call v97 <- string("std.assert.assert") [v98, v104] (def=d2)
+    Drop v104
+    Call v110 <- string("mk") [] (def=d0)
+    Load v111 <- int(0)
+    Call v109 <- string("std.list.remove_at") [v110, v111] (def=d18)
+    Drop v110
+    Call v107 <- string("std.list.len") [v109] (def=d1)
     Drop v109
-    Call v106 <- string("std.list.len") [v108] (def=d1)
-    Drop v108
-    Load v107 <- int(3)
-    Eq v105 <- v106, v107
-    Load v111 <- string("remove_at drops one")
-    Call v104 <- string("std.assert.assert") [v105, v111] (def=d2)
-    Drop v111
-    Call v117 <- string("mk") [] (def=d0)
-    Load v118 <- int(0)
-    Load v119 <- int(9)
-    Call v116 <- string("std.list.set") [v117, v118, v119] (def=d20)
+    Load v108 <- int(3)
+    Eq v106 <- v107, v108
+    Load v112 <- string("remove_at drops one")
+    Call v105 <- string("std.assert.assert") [v106, v112] (def=d2)
+    Drop v112
+    Call v118 <- string("mk") [] (def=d0)
+    Load v119 <- int(0)
+    Load v120 <- int(9)
+    Call v117 <- string("std.list.set") [v118, v119, v120] (def=d19)
+    Drop v118
+    Call v115 <- string("std.list.len") [v117] (def=d1)
     Drop v117
-    Call v114 <- string("std.list.len") [v116] (def=d1)
-    Drop v116
-    Load v115 <- int(4)
-    Eq v113 <- v114, v115
-    Load v120 <- string("set keeps len")
-    Call v112 <- string("std.assert.assert") [v113, v120] (def=d2)
-    Drop v120
-    Call v126 <- string("mk") [] (def=d0)
-    Load v127 <- int(0)
-    Load v128 <- int(9)
-    Call v125 <- string("std.list.set") [v126, v127, v128] (def=d20)
+    Load v116 <- int(4)
+    Eq v114 <- v115, v116
+    Load v121 <- string("set keeps len")
+    Call v113 <- string("std.assert.assert") [v114, v121] (def=d2)
+    Drop v121
+    Call v127 <- string("mk") [] (def=d0)
+    Load v128 <- int(0)
+    Load v129 <- int(9)
+    Call v126 <- string("std.list.set") [v127, v128, v129] (def=d19)
+    Drop v127
+    Call v124 <- string("std.list.first") [v126] (def=d4)
     Drop v126
-    Call v123 <- string("std.list.first") [v125] (def=d4)
-    Drop v125
-    Load v124 <- int(9)
-    Eq v122 <- v123, v124
-    Load v129 <- string("set writes slot")
-    Call v121 <- string("std.assert.assert") [v122, v129] (def=d2)
-    Drop v129
-    Load v133 <- void
-    Call v132 <- string("std.list.empty") [v133] (def=d21)
-    Call v131 <- string("std.list.is_empty") [v132] (def=d8)
-    Load v134 <- string("empty is empty")
-    Call v130 <- string("std.assert.assert") [v131, v134] (def=d2)
-    Drop v134
-    Call v140 <- string("mk") [] (def=d0)
-    Load v141 <- int(0)
-    Load v142 <- int(2)
-    Call v139 <- string("std.list.slice") [v140, v141, v142] (def=d22)
+    Load v125 <- int(9)
+    Eq v123 <- v124, v125
+    Load v130 <- string("set writes slot")
+    Call v122 <- string("std.assert.assert") [v123, v130] (def=d2)
+    Drop v130
+    Load v134 <- void
+    Call v133 <- string("std.list.empty") [v134] (def=d20)
+    Call v132 <- string("std.list.is_empty") [v133] (def=d8)
+    Load v135 <- string("empty is empty")
+    Call v131 <- string("std.assert.assert") [v132, v135] (def=d2)
+    Drop v135
+    Call v141 <- string("mk") [] (def=d0)
+    Load v142 <- int(0)
+    Load v143 <- int(2)
+    Call v140 <- string("std.list.slice") [v141, v142, v143] (def=d21)
+    Drop v141
+    Call v138 <- string("std.list.len") [v140] (def=d1)
     Drop v140
-    Call v137 <- string("std.list.len") [v139] (def=d1)
-    Drop v139
-    Load v138 <- int(2)
-    Eq v136 <- v137, v138
-    Load v143 <- string("slice len == 2")
-    Call v135 <- string("std.assert.assert") [v136, v143] (def=d2)
-    Drop v143
-    Call v149 <- string("mk") [] (def=d0)
-    Call v148 <- string("std.list.pop") [v149] (def=d23)
-    Drop v149
-    Call v146 <- string("std.list.len") [v148] (def=d1)
-    Drop v148
-    Load v147 <- int(3)
-    Eq v145 <- v146, v147
-    Load v150 <- string("pop drops last")
-    Call v144 <- string("std.assert.assert") [v145, v150] (def=d2)
+    Load v139 <- int(2)
+    Eq v137 <- v138, v139
+    Load v144 <- string("slice len == 2")
+    Call v136 <- string("std.assert.assert") [v137, v144] (def=d2)
+    Drop v144
+    Call v150 <- string("mk") [] (def=d0)
+    Call v149 <- string("std.list.pop") [v150] (def=d22)
     Drop v150
-    Load v155 <- void
-    Call v154 <- string("std.list.empty") [v155] (def=d21)
-    Call v153 <- string("std.list.pop") [v154] (def=d23)
-    Call v152 <- string("std.list.is_empty") [v153] (def=d8)
-    Load v156 <- string("pop empty stays empty")
-    Call v151 <- string("std.assert.assert") [v152, v156] (def=d2)
-    Drop v156
-    Ret v151
+    Call v147 <- string("std.list.len") [v149] (def=d1)
+    Drop v149
+    Load v148 <- int(3)
+    Eq v146 <- v147, v148
+    Load v151 <- string("pop drops last")
+    Call v145 <- string("std.assert.assert") [v146, v151] (def=d2)
+    Drop v151
+    Load v156 <- void
+    Call v155 <- string("std.list.empty") [v156] (def=d20)
+    Call v154 <- string("std.list.pop") [v155] (def=d22)
+    Call v153 <- string("std.list.is_empty") [v154] (def=d8)
+    Load v157 <- string("pop empty stays empty")
+    Call v152 <- string("std.assert.assert") [v153, v157] (def=d2)
+    Drop v157
+    Ret v152
   fn closure_0(Int(64)) -> Int(64)
     slot[0] x : Int(64) @depth2
     locals_total=4
@@ -445,4 +448,4 @@ module
     Add v1 <- v2, v3
     Ret v1
   init (locals=0)
-    Call %0 <- string("main") [] (def=d24)
+    Call %0 <- string("main") [] (def=d23)
