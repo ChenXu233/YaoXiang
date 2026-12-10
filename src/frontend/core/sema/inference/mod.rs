@@ -23,9 +23,6 @@ pub use expressions::ExpressionInferrer;
 pub use scope::ScopeManager;
 pub use statements::StatementChecker;
 
-// 向后兼容别名
-pub use expressions::ExprInferrer;
-
 pub use crate::frontend::core::types::{MonoType, PolyType, TypeConstraintSolver};
 
 /// 类型级 witness-bearing 判定（6.9.5-B.1c / 5A 的唯一读取点）。

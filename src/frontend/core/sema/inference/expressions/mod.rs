@@ -637,9 +637,6 @@ impl<'a> ExpressionInferrer<'a> {
     }
 }
 
-/// 向后兼容：ExprInferrer 是 ExpressionInferrer 的类型别名
-pub type ExprInferrer<'a> = ExpressionInferrer<'a>;
-
 /// 提取命名空间路径前缀：Var("io") → "io"，FieldAccess(FieldAccess(a,b),c) → "a.b.c"
 /// （FieldAccess 推断臂与 #317 方法调用探测共用）
 pub(super) fn extract_namespace_path(expr: &crate::ast::Expr) -> Option<String> {

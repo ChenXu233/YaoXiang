@@ -55,9 +55,6 @@ struct GammaEntry {
     bindings: Option<BindingSnapshot>,
 }
 
-/// 向后兼容别名
-pub type AssumptionStack = FlowSensitiveGamma;
-
 impl FlowSensitiveGamma {
     pub fn new() -> Self {
         Self {
@@ -291,21 +288,6 @@ impl FlowSensitiveGamma {
             .entries
             .iter()
             .any(|e| Self::is_visible(e, self.barrier_depth))
-    }
-
-    /// 向后兼容 —— 等价于 inject
-    #[deprecated(note = "use inject() instead")]
-    pub fn push(
-        &mut self,
-        cond: ConstExpr,
-    ) {
-        self.inject(cond);
-    }
-
-    /// 向后兼容 —— 等价于 exit_scope
-    #[deprecated(note = "use exit_scope() instead")]
-    pub fn pop(&mut self) {
-        self.exit_scope();
     }
 }
 
