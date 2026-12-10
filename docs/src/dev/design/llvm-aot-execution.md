@@ -417,6 +417,12 @@ RFC-018 附录 B 登记了构建产物的终态。`--emit exe` 进入原型原�
 | `yx build demo.yx --emit bytecode`   | 生成 `.42`；未指定 `-o` 时把输入扩展名替换为 `.42`。         |
 | `yx run demo.yx` 或 `yx run demo.42` | 保持现有 VM 行为；字节码继续按内容魔数识别。                 |
 
+原生路径的 `--opt-level` 目前只接受 `O0` 与 `O2`：默认 `O0` 保持既有行为，
+`O2` 运行 LLVM `default<O2>`。该选项只对 `--emit exe` 有效；与
+`--emit bytecode` 组合时显式报错，不静默忽略。`O1`/`O3`/`Auto` 属于
+[RFC-031](../../rfc/draft/031-optimization-levels.md) 的完整优化级别系统，尚未实现，
+CLI 不接受。
+
 迁移分两步：
 
 1. 首批实现 `--emit exe` 和 `--emit bytecode`，裸 `build` 暂时保持 `.42`
