@@ -175,8 +175,12 @@ impl Interpreter {
     ) -> ExecutorResult<RuntimeValue> {
         let entry_depth = self.call_stack.len();
         self.push_frame(frame)?;
+        // image 的 Arc 克隆提升到驱动循环外：循环内每条指令经共享只读引用
+        // 读取，帧（&mut call_stack）与指令（&Image）借用分离，逐指令不再
+        // 有原子计数操作，也不再克隆指令变体。
+        let image = self.image.clone();
         loop {
-            match self.step_one()? {
+            match self.step_one_with_image(&image)? {
                 super::debug::StepOutcome::Continue => {}
                 super::debug::StepOutcome::Returned => {
                     if self.call_stack.len() <= entry_depth {

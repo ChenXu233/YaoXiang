@@ -5,6 +5,7 @@
 
 use super::executor::Interpreter;
 use crate::backends::common::RuntimeValue;
+use crate::backends::interpreter::image::Image;
 use crate::backends::{DebuggableExecutor, ExecutorError, ExecutorResult};
 use crate::middle::bytecode::{BytecodeInstr, ConstValue, Label};
 
@@ -133,7 +134,10 @@ impl Interpreter {
     /// 附带修正：调用者帧全程留在栈上，栈帧捕获可拿到完整调用链。
     ///
     /// 指令数据统一经 `image` 读取——`Frame` 只持 `func_id`，不按值携带函数体。
-    pub(super) fn step_one(&mut self) -> ExecutorResult<StepOutcome> {
+    pub(super) fn step_one_with_image(
+        &mut self,
+        image: &Image,
+    ) -> ExecutorResult<StepOutcome> {
         if self.call_stack.is_empty() {
             return Ok(StepOutcome::Returned);
         }
@@ -144,10 +148,6 @@ impl Interpreter {
         // （错误类型 C：旧行为「执行到该帧第一条指令才报」，新行为「进帧即报」，
         // 均为失败路径，成功程序可观察表现不变——判据 C1 零差）。
         let fid = self.call_stack[fi].func_id as usize;
-
-        // Arc 分离借用：指令数据在共享只读 image 里，克隆 self.image 的 Arc 后
-        // 帧（&mut call_stack）与指令（&Image）借用互不重叠，逐指令 clone 消除。
-        let image = self.image.clone();
         let instructions = &image.functions_by_id[fid].instructions;
         if self.call_stack[fi].ip >= instructions.len() {
             // 指令耗尽 = 无返回值返回（Void）：返回值去向同 Return 指令
@@ -160,13 +160,21 @@ impl Interpreter {
         self.execute_instr(fi, instr)
     }
 
+    /// 兼容入口（调试器单步等低频路径）：自取 image 后单步。
+    pub(super) fn step_one(&mut self) -> ExecutorResult<StepOutcome> {
+        let image = self.image.clone();
+        self.step_one_with_image(&image)
+    }
+
     /// Execute until a stop condition (breakpoint, return, or completion).
     pub(super) fn run_until_stop(&mut self) -> ExecutorResult<StopReason> {
+        // Arc 克隆提升到循环外（与 drive_frame 同理）
+        let image = self.image.clone();
         loop {
             if self.has_breakpoint() {
                 return Ok(StopReason::Breakpoint);
             }
-            match self.step_one()? {
+            match self.step_one_with_image(&image)? {
                 StepOutcome::Continue => {}
                 StepOutcome::Returned => {
                     if self.call_stack.is_empty() {
