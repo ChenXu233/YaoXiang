@@ -372,6 +372,32 @@ impl Interpreter {
         Ok(resolved)
     }
 
+    /// 消费已收集的实参 Vec：非 Async 值直接移动，Async 值就地强制。
+    pub(super) fn resolve_args_owned(
+        &mut self,
+        mut args: Vec<RuntimeValue>,
+    ) -> ExecutorResult<Vec<RuntimeValue>> {
+        for arg in &mut args {
+            if matches!(arg, RuntimeValue::Async(_)) {
+                let pending = std::mem::replace(arg, RuntimeValue::Void);
+                *arg = self.force_value_clone(&pending)?;
+            }
+        }
+        Ok(args)
+    }
+
+    /// native 实参在纯非 Async 时直接借用原切片；只有需要强制时才分配 Vec。
+    pub(super) fn resolve_native_args<'a>(
+        &mut self,
+        args: &'a [RuntimeValue],
+    ) -> ExecutorResult<std::borrow::Cow<'a, [RuntimeValue]>> {
+        if args.iter().any(|arg| matches!(arg, RuntimeValue::Async(_))) {
+            Ok(std::borrow::Cow::Owned(self.resolve_args(args)?))
+        } else {
+            Ok(std::borrow::Cow::Borrowed(args))
+        }
+    }
+
     /// 按寄存器表收集实参（Embedded 直通臂用）：零所有权拷贝地读取槽位值。
     ///
     /// `RuntimeValue` 的容器变体本就是 `Arc` 句柄、标量按位复制——这里的
@@ -404,9 +430,15 @@ impl Interpreter {
         call: PendingCall,
     ) -> ExecutorResult<()> {
         let local_count = self.local_count_of(call.func_id)?;
-        let mut frame = Frame::with_args(call.func_id.0, local_count, &call.args);
-        *frame.upvalues_mut() = call.upvalues;
-        frame.set_return_target(call.target);
+        let PendingCall {
+            func_id,
+            args,
+            upvalues,
+            target,
+        } = call;
+        let mut frame = Frame::with_owned_args(func_id.0, local_count, args);
+        *frame.upvalues_mut() = upvalues;
+        frame.set_return_target(target);
         self.push_frame(frame)
     }
 
@@ -889,9 +921,7 @@ impl Interpreter {
         func_name: &str,
         call_args: &[RuntimeValue],
     ) -> ExecutorResult<RuntimeValue> {
-        let resolved = self.resolve_args(call_args)?;
-
-        let stack = self.capture_stack();
+        let resolved = self.resolve_native_args(call_args)?;
         let interp_ptr = std::ptr::addr_of_mut!(*self);
         let mut call_fn = move |func: &RuntimeValue,
                                 args: &[RuntimeValue]|
@@ -911,10 +941,11 @@ impl Interpreter {
                 ))
             }
         };
-        let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
-        self.ffi
-            .call(func_name, &resolved, &mut ctx)
-            .map_err(|e| e.with_stack(stack))
+        let result = {
+            let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
+            self.ffi.call(func_name, resolved.as_ref(), &mut ctx)
+        };
+        result.map_err(|e| e.with_stack(self.capture_stack()))
     }
 
     pub(super) fn call_native_with_ffi_meta(
@@ -925,14 +956,11 @@ impl Interpreter {
         symbol: &str,
         call_args: &[RuntimeValue],
     ) -> ExecutorResult<RuntimeValue> {
-        let resolved = self.resolve_args(call_args)?;
-
         // If no mechanism is specified (old format), fall back to direct name lookup
         if mechanism.is_empty() {
-            return self.call_native_by_name(func_name, &resolved);
+            return self.call_native_by_name(func_name, call_args);
         }
-
-        let stack = self.capture_stack();
+        let resolved = self.resolve_native_args(call_args)?;
         let interp_ptr = std::ptr::addr_of_mut!(*self);
         let mut call_fn = move |func: &RuntimeValue,
                                 args: &[RuntimeValue]|
@@ -952,10 +980,18 @@ impl Interpreter {
                 ))
             }
         };
-        let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
-        self.ffi
-            .call_with_mechanism(mechanism, lib, symbol, func_name, &resolved, &mut ctx)
-            .map_err(|e| e.with_stack(stack))
+        let result = {
+            let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
+            self.ffi.call_with_mechanism(
+                mechanism,
+                lib,
+                symbol,
+                func_name,
+                resolved.as_ref(),
+                &mut ctx,
+            )
+        };
+        result.map_err(|e| e.with_stack(self.capture_stack()))
     }
 
     /// 按函数表索引调用字节码函数（**任务入口**：Standard/Full 模式的任务闭包

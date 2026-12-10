@@ -53,12 +53,10 @@ impl Interpreter {
                     // 蹦床：实参解析后就地压入被调帧，返回值落点由帧携带
                     // （`ReturnTarget`）——不再进入宿主驱动循环 `drive_frame`，
                     // 解释型深度因此不消耗原生栈，深度守卫必然可达。
-                    // 实参取自调用者槽位时按值零拷贝收集（slot_args），
-                    // 仍走 resolve_args 做一次 Async 强制（Task 值可经全局槽位
-                    // 流入实参——Standard 模式的合法值形态），但其内部跳过
-                    // 非 Async 值的 clone（resolve_args_borrowed）。
+                    // slot_args 从调用者槽位收集一次；resolve_args_owned 随后消费
+                    // 同一个 Vec，非 Async 值直接移动，Async 值就地强制。
                     let call_args = self.slot_args(fi, arg_regs)?;
-                    let resolved = self.resolve_args(&call_args)?;
+                    let resolved = self.resolve_args_owned(call_args)?;
                     // 调用者 ip 暂不越过调用指令：被调帧返回时由 `return_from_frame`
                     // 推进（期间 ip 停在调用点，栈帧捕获才能定位到调用处——与原递归实现一致）。
                     self.start_call(PendingCall::function(func_id, resolved, *dst))?;
@@ -121,8 +119,8 @@ impl Interpreter {
                 if matches!(runtime, crate::backends::runtime::RuntimeMode::Embedded) {
                     // Embedded 直通：实参槽位由前端保证为非 Async 标量/容器值
                     //（Async 只经 codegen 显式产出的 Spawn/Call 链槽位出现），
-                    // 省去克隆实参 Vec 与 resolve_args 的逐值强制。native 实参
-                    // 约定按引用借用（&[RuntimeValue]），无需所有权副本。
+                    // 非 Async 实参直接借用原切片，只有 Async 才强制并分配。
+                    // native 约定按引用借用（&[RuntimeValue]），无需所有权副本。
                     let call_args = self.slot_args(fi, arg_regs)?;
                     let result = self
                         .call_native_with_ffi_meta(func_name, mechanism, lib, symbol, &call_args)?;
