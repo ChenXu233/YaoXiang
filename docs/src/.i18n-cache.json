@@ -214,8 +214,8 @@
   "src/dev/perf/index.md:en": "b35968c4495101176837419ecaa1dcf5",
   "src/rfc/draft/027b-certificate-exchange-kernel-check.md:en": "17e100ad4b784616a8a84971a08efdfb",
   "src/dev/design/rfc-027-revisions.md:en": "338c45be5e96db59454657b044f6c80e",
-  "src/dev/design/verification.md:en": "07a8de8d74fbddd96ac5b9cfdaaf50b5",
-  "src/rfc/draft/011c-dependently-typed-core.md:en": "efbfa8ffab0cf6689080d30a9045aab5",
+  "src/dev/design/verification.md:en": "838c24d1ed995a0bd47fb9f70beb1bfe",
+  "src/rfc/draft/011c-dependently-typed-core.md:en": "2e2649874682ccbb797b07a1d6447df7",
   "src/rfc/draft/027c-relation-specs.md:en": "b7c53f10d87f42f6faf9659ac8bd170e",
   "src/rfc/accepted/018-llvm-aot-compiler.md:en": "bad40c9dddfe849154269ca8093928cd"
 }
