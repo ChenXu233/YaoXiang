@@ -190,8 +190,8 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
-        // 字面量 `a..b` 走单位归纳变量快速路径；Range 变量与显式 step
-        // 仍统一走迭代器协议（std.range.iter/has_next/next）。
+        // 字面量 `a..b` 走单位归纳变量路径，Vec/List 走直接索引路径；
+        // Range 变量、显式 step 与其他类型仍统一走迭代器协议。
         if let Some(_iter_ty) = self.get_expr_mono_type(iterable).filter(|t| {
             // #299 去特殊化：List/Tuple/Dict 为 Generic，Range 仍为原生变体
             t.is_list() || t.is_tuple() || t.is_dict() || t.is_range()
@@ -375,7 +375,7 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    /// 迭代协议「取迭代器」的**唯一**实现（for / 列表推导 / spawn-for 共用）。
+    /// 迭代协议「取迭代器」的**唯一**实现（需要协议的 for / 列表推导 / spawn-for 共用）。
     ///
     /// 协议函数名（Range → `std.range.*`，其余 → `std.list.*`）、结果类型
     /// （[`Self::iterator_protocol_types`]）、Range 的 `Result` 解包——三件都在
@@ -656,6 +656,113 @@ impl AstToIrGenerator {
         Ok(())
     }
 
+    /// 为 Vec/List 生成直接索引循环，不创建解释型 Iter 状态。
+    #[allow(clippy::too_many_arguments)]
+    fn generate_vec_for_loop_ir(
+        &mut self,
+        var_name: &str,
+        iterable_reg: Operand,
+        element_ty: MonoType,
+        body: &ast::Block,
+        result_reg: Option<Operand>,
+        for_span: Span,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        let zero_reg = self.next_temp_reg();
+        instructions.push(Instruction::Load {
+            dst: zero_reg.clone(),
+            src: Operand::Const(ConstValue::Int(0)),
+            span: for_span,
+        });
+        let index_reg = Operand::Local(self.next_local_slot());
+        instructions.push(Instruction::Store {
+            dst: index_reg.clone(),
+            src: zero_reg,
+            span: for_span,
+        });
+        let one_reg = self.next_temp_reg();
+        instructions.push(Instruction::Load {
+            dst: one_reg.clone(),
+            src: Operand::Const(ConstValue::Int(1)),
+            span: for_span,
+        });
+
+        let var_reg = self.next_local_slot();
+        self.register_local(var_name, var_reg);
+        let loop_start_idx = instructions.len();
+        self.enter_loop_targets(loop_start_idx);
+
+        // 每轮重新读取当前长度，与 has_next 的 pos < buf.length 一致；
+        // 不缓存长度，也不要求额外的别名或突变证明。
+        let len_reg = self.next_temp_reg();
+        self.note_value_type(&len_reg, MonoType::Int(64));
+        instructions.push(Instruction::StringLength {
+            dst: len_reg.clone(),
+            src: iterable_reg.clone(),
+            span: for_span,
+        });
+        let has_more_reg = self.next_temp_reg();
+        self.note_value_type(&has_more_reg, MonoType::Bool);
+        instructions.push(Instruction::Lt {
+            dst: has_more_reg.clone(),
+            lhs: index_reg.clone(),
+            rhs: len_reg,
+            span: for_span,
+        });
+        let jump_end_idx = instructions.len();
+        instructions.push(Instruction::JmpIfNot {
+            cond: has_more_reg,
+            target: 0,
+            span: self.cur_span,
+        });
+
+        // LoadIndex 保留既有边界检查与 E6003；推进放在循环体前以支持 continue。
+        let element_reg = self.next_temp_reg();
+        self.note_value_type(&element_reg, element_ty);
+        instructions.push(Instruction::LoadIndex {
+            dst: element_reg.clone(),
+            src: iterable_reg,
+            index: index_reg.clone(),
+            span: for_span,
+        });
+        instructions.push(Instruction::Store {
+            dst: Operand::Local(var_reg),
+            src: element_reg,
+            span: for_span,
+        });
+        let next_reg = self.next_temp_reg();
+        instructions.push(Instruction::Add {
+            dst: next_reg.clone(),
+            lhs: index_reg.clone(),
+            rhs: one_reg,
+            span: for_span,
+        });
+        instructions.push(Instruction::Store {
+            dst: index_reg,
+            src: next_reg,
+            span: for_span,
+        });
+
+        self.generate_block_ir(body, result_reg, instructions, constants)?;
+        instructions.push(Instruction::Jmp {
+            target: loop_start_idx,
+            span: self.cur_span,
+        });
+        let end_idx = instructions.len();
+        if let Instruction::JmpIfNot {
+            cond: _,
+            ref mut target,
+            span: _,
+        } = instructions[jump_end_idx]
+        {
+            *target = end_idx;
+        }
+        self.exit_loop_targets(end_idx, instructions);
+        self.exit_scope();
+        Ok(())
+    }
+
     /// 这是新的迭代器协议实现，调用 iter()/next()/has_next() 方法
     #[allow(clippy::too_many_arguments)]
     fn generate_iterator_for_loop_ir(
@@ -702,6 +809,25 @@ impl AstToIrGenerator {
             .get_expr_mono_type(iterable)
             .map(|t| t.is_range())
             .unwrap_or(false);
+
+        // Vec/List 直接按索引迭代；其他类型保留通用迭代协议。
+        let direct_element_ty = if is_range {
+            None
+        } else {
+            self.iterator_protocol_types(iterable, false).0
+        };
+        if let Some(element_ty) = direct_element_ty {
+            return self.generate_vec_for_loop_ir(
+                var_name,
+                iterable_reg,
+                element_ty,
+                body,
+                result_reg,
+                for_span,
+                instructions,
+                constants,
+            );
+        }
 
         // 1.6 协议三调用 + 结果类型：唯一实现见 `emit_iteration_protocol`。
         let (iterator_reg, element_ty, has_next_fn, next_fn) = self.emit_iteration_protocol(

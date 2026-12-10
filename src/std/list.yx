@@ -259,7 +259,7 @@ reduce: (T: Type, Acc: Type) -> (list: &Vec(T), f: (acc: Acc, item: T) -> Acc, i
 
 /// 迭代器状态：缓冲 + 当前下标。
 ///
-/// 用具名字段（而非 `(Vec(T), Int)` 元组）是**必需**的：`for x in list` 的脱糖
+/// 用具名字段（而非 `(Vec(T), Int)` 元组）是**必需**的：通用协议消费者
 /// 只把 `next(it)` 的**返回值**当元素用，迭代器本身靠**原地推进**——
 /// 元组不可变，`next` 无法把下标写回，会导致 `has_next` 恒真而死循环。
 Iter: (T: Type) -> Type = {

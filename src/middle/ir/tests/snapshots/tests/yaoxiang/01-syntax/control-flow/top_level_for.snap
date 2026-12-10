@@ -1,7 +1,7 @@
 module
   global[0] total : Int(64)
-  init (locals=10)
-    islot[9] n : Int(64) @depth1
+  init (locals=12)
+    islot[11] n : Int(64) @depth1
     Load %0 <- int(0)
     Store @0 <- %0
     AllocArray %1 size=int(3), elem=int(1)
@@ -14,18 +14,23 @@ module
     Load %6 <- int(30)
     Load %7 <- int(2)
     StoreIndex %1[%7] <- %6
-    Call %8 <- string("std.list.iter") [%1] (def=d0)
-    Call %9 <- string("std.list.has_next") [%8] (def=d1)
-    JmpIfNot %9 -> instr(22)
-    Call %10 <- string("std.list.next") [%8] (def=d2)
-    Store %11 <- %10
-    Load %12 <- @0
-    Load %13 <- %11
-    Add %14 <- %12, %13
-    Store @0 <- %14
-    Jmp -> instr(13)
-    Load %15 <- @0
-    Load %16 <- int(60)
-    Eq %17 <- %15, %16
-    Load %18 <- string("顶层 for 累加 10+20+30 == 60")
-    Call %19 <- string("std.assert.assert") [%17, %18] (def=d3)
+    Load %8 <- int(0)
+    Store %9 <- %8
+    Load %10 <- int(1)
+    StringLength %11 <- %1
+    Lt %12 <- %9, %11
+    JmpIfNot %12 -> instr(27)
+    LoadIndex %13 <- %1[%9]
+    Store %14 <- %13
+    Add %15 <- %9, %10
+    Store %9 <- %15
+    Load %16 <- @0
+    Load %17 <- %14
+    Add %18 <- %16, %17
+    Store @0 <- %18
+    Jmp -> instr(15)
+    Load %19 <- @0
+    Load %20 <- int(60)
+    Eq %21 <- %19, %20
+    Load %22 <- string("顶层 for 累加 10+20+30 == 60")
+    Call %23 <- string("std.assert.assert") [%21, %22] (def=d0)

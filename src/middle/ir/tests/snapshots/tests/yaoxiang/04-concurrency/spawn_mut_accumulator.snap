@@ -6,9 +6,9 @@ module
     slot[4] i : Int(64) @depth2
     slot[5] sum : Int(64) @depth1
     slot[6] items : Int(64) @depth1
-    slot[7] n : Int(64) @depth2
-    locals_total=12
-    values_total=37
+    slot[8] n : Int(64) @depth2
+    locals_total=13
+    values_total=40
     value v0: Int(64) @block0
     value v1: Never @block0
     value v2: Bool @block0
@@ -36,16 +36,19 @@ module
     value v24: Int(64) @block3
     value v25: Int(64) @block3
     value v26: Generic { name: "Vec", args: [Int(64)] } @block3
-    value v27: Generic { name: "Iter", args: [Int(64)] } @block3
-    value v28: Bool @block4
-    value v29: Int(64) @block5
-    value v30: Int(64) @block5
+    value v27: Int(64) @block3
+    value v28: Int(64) @block3
+    value v29: Int(64) @block4
+    value v30: Bool @block4
     value v31: Int(64) @block5
-    value v32: Never @block6
-    value v33: Bool @block6
-    value v34: Int(64) @block6
-    value v35: Int(64) @block6
-    value v36: Generic { name: "String", args: [] } @block6
+    value v32: TypeRef("?") @block5
+    value v33: Int(64) @block5
+    value v34: Int(64) @block5
+    value v35: Never @block6
+    value v36: Bool @block6
+    value v37: Int(64) @block6
+    value v38: Int(64) @block6
+    value v39: Generic { name: "String", args: [] } @block6
     Load %0 <- int(42)
     Spawn %1 <- [] plan(groups=[], deps=[], resources=[])
     Load v0 <- %0
@@ -92,28 +95,32 @@ module
     Load v25 <- int(3)
     StoreIndex %6[v25] <- v24
     Load v26 <- %6
-    Call v27 <- string("std.list.iter") [v26] (def=d1)
-    Drop v26
-    Call v28 <- string("std.list.has_next") [v27] (def=d2)
-    JmpIfNot v28 -> instr(57)
-    Call v29 <- string("std.list.next") [v27] (def=d3)
-    Store %7 <- v29
-    Load v30 <- %5
-    Load v31 <- %7
-    Add %5 <- v30, v31
-    Drop %7
-    Jmp -> instr(48)
-    Load v34 <- %5
-    Load v35 <- int(100)
-    Eq v33 <- v34, v35
-    Load v36 <- string("for list sum 10+20+30+40 == 100")
-    Call v32 <- string("std.assert.assert") [v33, v36] (def=d0)
-    Drop v36
+    Load v27 <- int(0)
+    Store %7 <- v27
+    Load v28 <- int(1)
+    StringLength v29 <- v26
+    Lt v30 <- %7, v29
+    JmpIfNot v30 -> instr(61)
+    LoadIndex v31 <- v26[%7]
+    Store %8 <- v31
+    Add v32 <- %7, v28
+    Store %7 <- v32
+    Load v33 <- %5
+    Load v34 <- %8
+    Add %5 <- v33, v34
+    Drop %8
+    Jmp -> instr(49)
+    Load v37 <- %5
+    Load v38 <- int(100)
+    Eq v36 <- v37, v38
+    Load v39 <- string("for list sum 10+20+30+40 == 100")
+    Call v35 <- string("std.assert.assert") [v36, v39] (def=d0)
+    Drop v39
     Drop %0
     Drop %6
     Drop %1
     Drop %5
     Drop %2
-    Ret v32
+    Ret v35
   init (locals=0)
-    Call %0 <- string("main") [] (def=d4)
+    Call %0 <- string("main") [] (def=d1)

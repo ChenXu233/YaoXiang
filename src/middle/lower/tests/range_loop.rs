@@ -3,23 +3,8 @@
 //! 判据：省略 step 的 a..b 恒为正向单位步长，直接生成归纳变量循环；
 //! 显式 step 保留通用迭代协议，覆盖正／负及动态 step 的既有语义。
 
-use super::generate_ir;
-use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
-
-fn contains_protocol_call(
-    instructions: &[Instruction],
-    name: &str,
-) -> bool {
-    instructions.iter().any(|instruction| {
-        matches!(
-            instruction,
-            Instruction::Call {
-                func: Operand::Const(ConstValue::String(function)),
-                ..
-            } if function == name
-        )
-    })
-}
+use super::{contains_protocol_call, generate_ir};
+use crate::middle::ir::ir::Instruction;
 
 #[test]
 fn test_unit_range_loop_skips_iterator_protocol() {
