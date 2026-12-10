@@ -39,6 +39,9 @@ pub mod dep_core;
 // 前端类型到依赖核心的迁移接口（A-05）
 pub mod dep_bridge;
 
+// 验证层原型（C-01/C-02/C-04；RFC-027b、设计纲要 §10.0 C 轨道）
+pub mod verification;
+
 // IR 定义与规范化（目录分层 6.7.1c：core/ → ir/）
 pub mod ir;
 
