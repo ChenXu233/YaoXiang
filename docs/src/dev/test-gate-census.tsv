@@ -2161,6 +2161,8 @@ test_range_pattern_compiles_to_closed_ge_le_chain	src/middle/lower/tests/pattern
 test_range_pattern_negative_bounds_compile_to_negative_constants	src/middle/lower/tests/pattern_range.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_view_type_args_normalize_list_to_vec	src/middle/lower/tests/query.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_resolve_function_name_native_arm_keeps_chain_order	src/middle/lower/tests/query.rs	assert_eqx2 match_panicx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_unit_range_loop_skips_iterator_protocol	src/middle/lower/tests/range_loop.rs	matchesx2 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_stepped_range_loop_keeps_iterator_protocol	src/middle/lower/tests/range_loop.rs	matchesx1 assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_record_pattern_rest_loads_only_written_fields	src/middle/lower/tests/record_pattern.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_generic_record_pattern_substitutes_field_type_for_nested_pattern	src/middle/lower/tests/record_pattern.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_allocator_reuses_slot_for_disjoint_intervals	src/middle/lower/tests/regalloc.rs	assert_eqx3 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判

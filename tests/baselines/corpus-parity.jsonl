@@ -43,6 +43,7 @@
 {"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/list_comp.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/match.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/pattern_matching.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/range_break_continue.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/top_level_for.yx","run":{"diagnostics":[["W1003","tests/yaoxiang/01-syntax/control-flow/top_level_for.yx",9],["W1004","tests/yaoxiang/01-syntax/control-flow/top_level_for.yx",12]],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/while.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"tests/yaoxiang/01-syntax/control-flow/while_body_nested.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}

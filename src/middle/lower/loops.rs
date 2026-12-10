@@ -190,8 +190,8 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
-        // #302：Range 特判已删——`for i in 0..10` / `for i in r` 统一走迭代器协议
-        // （std.range.iter/has_next/next，由下方按静态类型派发）
+        // 字面量 `a..b` 走单位归纳变量快速路径；Range 变量与显式 step
+        // 仍统一走迭代器协议（std.range.iter/has_next/next）。
         if let Some(_iter_ty) = self.get_expr_mono_type(iterable).filter(|t| {
             // #299 去特殊化：List/Tuple/Dict 为 Generic，Range 仍为原生变体
             t.is_list() || t.is_tuple() || t.is_dict() || t.is_range()
@@ -223,6 +223,45 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 将 Range 构造分解为起点、终点与可选步长。
+    ///
+    /// `(a..b)..c` 的左操作数本身已是 Range，因此 `c` 是显式步长；
+    /// 其余 `a..b` 使用默认单位步长。循环快速路径与值构造共用这一判定。
+    fn range_expr_parts<'a>(
+        left: &'a ast::Expr,
+        right: &'a ast::Expr,
+    ) -> (&'a ast::Expr, &'a ast::Expr, Option<&'a ast::Expr>) {
+        if let ast::Expr::BinOp {
+            op: ast::BinOp::Range,
+            left: inner_start,
+            right: inner_end,
+            ..
+        } = left
+        {
+            (inner_start.as_ref(), inner_end.as_ref(), Some(right))
+        } else {
+            (left, right, None)
+        }
+    }
+
+    /// 识别可安全使用 checked 算术的单位 Range：`a..b`。
+    ///
+    /// 单位步长下 `cur < end` 蕴含 `cur + 1 <= end`，不会溢出；
+    /// 显式 step 仍走通用迭代协议，避免改变原生递增的边界行为。
+    fn unit_range_bounds(iterable: &ast::Expr) -> Option<(&ast::Expr, &ast::Expr)> {
+        let ast::Expr::BinOp {
+            op: ast::BinOp::Range,
+            left,
+            right,
+            ..
+        } = iterable
+        else {
+            return None;
+        };
+        let (start, end, step) = Self::range_expr_parts(left, right);
+        step.is_none().then_some((start, end))
+    }
+
     /// #300 I 项：Range 值构造——三槽 [start, end, step]
     ///
     /// `(a..b)..c` 是 step 形态（左操作数已是 Range 构造）；否则 step 默认 1。
@@ -238,18 +277,8 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
-        // 解构 step 形态：左操作数本身是 Range 构造
-        let (start_expr, end_expr, step_expr) = if let ast::Expr::BinOp {
-            op: ast::BinOp::Range,
-            left: inner_start,
-            right: inner_end,
-            ..
-        } = left
-        {
-            (inner_start.as_ref(), inner_end.as_ref(), Some(right))
-        } else {
-            (left, right, None)
-        };
+        // 解构 step 形态：与单位 Range 循环共用同一判定。
+        let (start_expr, end_expr, step_expr) = Self::range_expr_parts(left, right);
 
         let start_reg = self.next_temp_reg();
         let end_reg = self.next_temp_reg();
@@ -527,6 +556,106 @@ impl AstToIrGenerator {
     }
 
     /// 生成基于迭代器协议的 For 循环 IR
+    /// 为单位 Range 生成直接归纳变量循环，不物化 Range 或调用迭代协议。
+    #[allow(clippy::too_many_arguments)]
+    fn generate_unit_range_for_loop_ir(
+        &mut self,
+        var_name: &str,
+        start_expr: &ast::Expr,
+        end_expr: &ast::Expr,
+        body: &ast::Block,
+        result_reg: Option<Operand>,
+        for_span: Span,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        // 与通用 for 一致：零迭代时结果值为 Void。
+        if let Some(reg) = result_reg.clone() {
+            instructions.push(Instruction::Load {
+                dst: reg.clone(),
+                src: Operand::Const(ConstValue::Void),
+                span: self.cur_span,
+            });
+        }
+
+        // 起点与终点只求值一次，求值顺序与原 Range 构造一致。
+        let start_reg = self.next_temp_reg();
+        self.generate_expr_ir(start_expr, start_reg.clone(), instructions, constants)?;
+        let end_reg = self.next_temp_reg();
+        self.generate_expr_ir(end_expr, end_reg.clone(), instructions, constants)?;
+        let current_reg = Operand::Local(self.next_local_slot());
+        instructions.push(Instruction::Store {
+            dst: current_reg.clone(),
+            src: start_reg,
+            span: for_span,
+        });
+
+        let one_reg = self.next_temp_reg();
+        instructions.push(Instruction::Load {
+            dst: one_reg.clone(),
+            src: Operand::Const(ConstValue::Int(1)),
+            span: for_span,
+        });
+
+        let var_reg = self.next_local_slot();
+        self.register_local(var_name, var_reg);
+        let loop_start_idx = instructions.len();
+        self.enter_loop_targets(loop_start_idx);
+
+        // 单位步长只需 cur < end；此条件同时证明 cur + 1 不溢出。
+        let cond_reg = self.next_temp_reg();
+        instructions.push(Instruction::Lt {
+            dst: cond_reg.clone(),
+            lhs: current_reg.clone(),
+            rhs: end_reg,
+            span: for_span,
+        });
+        let jump_end_idx = instructions.len();
+        instructions.push(Instruction::JmpIfNot {
+            cond: cond_reg,
+            target: 0,
+            span: self.cur_span,
+        });
+
+        // next 先返回旧 cur 再推进。递增必须放在循环体之前，
+        // 使 continue 跳到条件检查时不会重复使用同一个元素。
+        instructions.push(Instruction::Store {
+            dst: Operand::Local(var_reg),
+            src: current_reg.clone(),
+            span: for_span,
+        });
+        let next_reg = self.next_temp_reg();
+        instructions.push(Instruction::Add {
+            dst: next_reg.clone(),
+            lhs: current_reg.clone(),
+            rhs: one_reg,
+            span: for_span,
+        });
+        instructions.push(Instruction::Store {
+            dst: current_reg,
+            src: next_reg,
+            span: for_span,
+        });
+        self.generate_block_ir(body, result_reg, instructions, constants)?;
+        instructions.push(Instruction::Jmp {
+            target: loop_start_idx,
+            span: self.cur_span,
+        });
+
+        let end_idx = instructions.len();
+        if let Instruction::JmpIfNot {
+            cond: _,
+            ref mut target,
+            span: _,
+        } = instructions[jump_end_idx]
+        {
+            *target = end_idx;
+        }
+        self.exit_loop_targets(end_idx, instructions);
+        self.exit_scope();
+        Ok(())
+    }
+
     /// 这是新的迭代器协议实现，调用 iter()/next()/has_next() 方法
     #[allow(clippy::too_many_arguments)]
     fn generate_iterator_for_loop_ir(
@@ -540,6 +669,18 @@ impl AstToIrGenerator {
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
         self.enter_scope();
+        if let Some((start_expr, end_expr)) = Self::unit_range_bounds(iterable) {
+            return self.generate_unit_range_for_loop_ir(
+                var_name,
+                start_expr,
+                end_expr,
+                body,
+                result_reg,
+                for_span,
+                instructions,
+                constants,
+            );
+        }
 
         // #409：零迭代兜底——先给值寄存器写 Void（等价于 block_value_ty 的
         // 「空块 ⇒ Void」分支），随后每轮由体尾表达式覆写。与 while 同款语义

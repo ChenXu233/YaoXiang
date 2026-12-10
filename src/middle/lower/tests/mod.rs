@@ -12,6 +12,42 @@ mod constructor;
 mod identity_keys;
 mod pattern_range;
 mod query;
+mod range_loop;
 mod record_pattern;
 mod regalloc;
 mod release;
+
+use crate::frontend::core::lexer::tokenize;
+use crate::frontend::core::parser::parse_with_probe;
+use crate::frontend::core::sema::checker::TypeChecker;
+use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
+use crate::frontend::module::registry::ModuleRegistry;
+use crate::middle::ir::ir::Instruction;
+use crate::middle::lower::AstToIrGenerator;
+
+/// 跑完整管线生成模块 IR，供 lowering 各文件的直驱测试共用。
+pub(super) fn generate_ir(source: &str) -> Vec<Instruction> {
+    let tokens = tokenize(source).expect("tokenize failed");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(!parsed.has_errors, "parse failed: {:?}", parsed.errors);
+    let mut checker = TypeChecker::new("lower_loop_test");
+    let type_result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        type_result.diagnostics.is_empty(),
+        "typecheck failed: {:?}",
+        type_result.diagnostics
+    );
+    let mut generator = AstToIrGenerator::new_with_type_result(
+        &type_result,
+        ModuleRegistry::with_std(),
+        None,
+        TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    let module_ir = generator
+        .generate_module_ir(&parsed.module)
+        .expect("IR generation failed");
+    module_ir.init
+}
