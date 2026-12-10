@@ -138,3 +138,28 @@ fn test_format_keeps_each_comment_exactly_once() {
         );
     }
 }
+
+/// RFC-010b §结构体模式：带 `..` 的记录模式输出是格式化不动点。
+#[test]
+fn test_format_record_pattern_rest_is_fixed_point() {
+    // Arrange：包含 `..` 略名、字段简写与字面量字段的记录模式源。
+    let source = "\
+        Point: Type = { x: Int, y: Int }\n\
+        pick = match Point(0, 5) {\n\
+            Point { x: 0, .. } -> 0,\n\
+            Point { x: x, .. } -> x,\n\
+        }\n\
+        whole = match Point(7, 8) {\n\
+            Point { .. } -> 0,\n\
+        }\n";
+
+    // Act
+    let first = format_or_panic(source);
+    let second = format_or_panic(&first);
+
+    // Assert
+    assert_eq!(
+        first, second,
+        "record-pattern formatting must be idempotent:\n--- p1 ---\n{first}--- p2 ---\n{second}"
+    );
+}

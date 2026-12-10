@@ -415,6 +415,45 @@ impl AstToIrGenerator {
         )
     }
 
+    /// 结构体模式 scrutinee 的实例化实参（泛型记录模式用）。
+    ///
+    /// `Box { v }` 于 `Box(Int)` 值：被匹配值的静态类型是
+    /// `MonoType::Generic { name: Box, args: [Int] }`（或已实例化的
+    /// `MonoType::Struct { identity: Box, args: [Int] }`），两种形态都携带实参。
+    /// 名义头先按 lower 的写名边界归一成登记身份再比对（`flat(name)` 与模块化
+    /// 身份不能按串猜）。不匹配 / 无实参 → 空表（非泛型模式恒等路径）。
+    fn struct_pattern_type_args(
+        &self,
+        ty: Option<&MonoType>,
+        identity: &crate::frontend::core::types::identity::Nominal,
+    ) -> Vec<MonoType> {
+        let mut current = ty;
+        while let Some(MonoType::Ref { inner, .. }) = current {
+            current = Some(inner.as_ref());
+        }
+        let Some(ty) = current else {
+            return Vec::new();
+        };
+        let Some(nominal) = Self::mono_nominal(ty) else {
+            return Vec::new();
+        };
+        let matches_identity = if nominal == identity {
+            true
+        } else if nominal.module().is_empty() {
+            self.nominal_for_written(nominal.bare()).as_ref() == Some(identity)
+        } else {
+            false
+        };
+        if !matches_identity {
+            return Vec::new();
+        }
+        match ty {
+            MonoType::Generic { args, .. } => args.clone(),
+            MonoType::Struct(s) => s.args.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// RFC-010b：递归模式编译——按 `pattern` 匹配 `reg` 中的值。
     ///
     /// 失败路径：每处比较发射 JmpIfNot 占位，调用方回填 target = 下一臂起点；
@@ -582,21 +621,40 @@ impl AstToIrGenerator {
                 }
                 Ok(())
             }
-            ast::Pattern::Struct { name, fields } => {
-                // 非泛型结构体（struct_definitions 只收非泛型；泛型结构体
-                // 模式由 typecheck 前置拒绝——此处防御性报 unsupported）
-                let Some(decl_fields) = self
-                    .nominal_for_written(name)
-                    .and_then(|identity| self.struct_definitions.get(&identity))
-                    .cloned()
-                else {
+            ast::Pattern::Struct { name, fields, .. } => {
+                // 结构体字段位置按**声明序**从 struct_definitions 取（模板字段表，
+                // 泛型实参不会重排字段）；只对写出的字段发 LoadField——末尾
+                // `..` 省略的字段不读取、不绑定（RFC-010b）。
+                let Some(identity) = self.nominal_for_written(name) else {
                     return Err(unsupported(name));
                 };
+                let Some(decl_fields) = self.struct_definitions.get(&identity).cloned() else {
+                    return Err(unsupported(name));
+                };
+                // 泛型记录模式 `Box { v }` 于 `Box(Int)` 值：模板字段类型里的
+                // 类型形参（`v: T`）要按 scrutinee 实参代入，嵌套模式才能继续解析
+                // 更深层的被匹配类型（`Box { v: Box { v } }`）。形参名表与字段表
+                // 同点登记；实参取自值类型的 Generic / Struct 两种实例形态。
+                let type_param_names: Vec<String> = self
+                    .struct_type_params
+                    .get(&identity)
+                    .cloned()
+                    .unwrap_or_default();
+                let type_args = self.struct_pattern_type_args(ty, &identity);
                 for (fname, _fmut, fpat) in fields {
                     let Some(pos) = decl_fields.iter().position(|f| &f.name == fname) else {
                         return Err(unsupported(fname));
                     };
-                    let field_ty = MonoType::from(decl_fields[pos].ty.clone());
+                    let template_ty = MonoType::from(decl_fields[pos].ty.clone());
+                    let field_ty = if type_param_names.is_empty() || type_args.is_empty() {
+                        template_ty
+                    } else {
+                        crate::frontend::core::sema::TypeEnvironment::replace_type_params(
+                            &template_ty,
+                            &type_param_names,
+                            &type_args,
+                        )
+                    };
                     let elem_reg = self.next_temp_reg();
                     instructions.push(Instruction::LoadField {
                         dst: elem_reg.clone(),

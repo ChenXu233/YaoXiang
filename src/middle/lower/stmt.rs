@@ -49,7 +49,7 @@ impl AstToIrGenerator {
                 let type_positions: Vec<&ast::Type> = type_annotation.iter().collect();
                 let generic_params =
                     extract_generic_param_names(&signature, &type_positions, &self.type_level);
-                let generic_param_names = if generic_params.is_empty() {
+                let generic_param_names: Option<Vec<String>> = if generic_params.is_empty() {
                     None
                 } else {
                     Some(generic_params.iter().map(|p| p.name.clone()).collect())
@@ -83,6 +83,10 @@ impl AstToIrGenerator {
                         let identity =
                             Nominal::item(self.module_key.as_deref().unwrap_or(""), struct_name)
                                 .expect("类型定义名不含点且非空");
+                        if let Some(names) = &generic_param_names {
+                            self.struct_type_params
+                                .insert(identity.clone(), names.clone());
+                        }
                         self.register_struct_definition(identity, fields.clone());
                     }
                     ast::Type::Struct { body } => {
@@ -110,6 +114,10 @@ impl AstToIrGenerator {
                         let identity =
                             Nominal::item(self.module_key.as_deref().unwrap_or(""), name)
                                 .expect("类型定义名不含点且非空");
+                        if let Some(names) = &generic_param_names {
+                            self.struct_type_params
+                                .insert(identity.clone(), names.clone());
+                        }
                         self.register_struct_definition(identity, fields);
                         // 记录绑定信息（用于方法调用时的参数重排，RFC-004）
                         self.register_type_bindings(name, &bindings);

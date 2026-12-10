@@ -1107,7 +1107,7 @@
     "title": "Missing field in struct pattern",
     "message": "Struct pattern does not cover field '{field}'",
     "template": "Struct pattern missing field '{field}' (all fields of '{struct}' must be fully covered)",
-    "help": "Struct patterns must list all fields; the `..` shorthand is not yet supported"
+    "help": "Struct patterns must list all fields; write `..` at the end of the field list to omit the rest (e.g. `Point { x, .. }`)"
   },
   "E1106": {
     "title": "Constrained method dispatch failed",

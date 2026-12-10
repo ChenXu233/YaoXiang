@@ -12,5 +12,6 @@ mod constructor;
 mod identity_keys;
 mod pattern_range;
 mod query;
+mod record_pattern;
 mod regalloc;
 mod release;

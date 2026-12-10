@@ -173,6 +173,15 @@ pub struct AstToIrGenerator {
     /// RFC-010 和类型的类型参数名（载荷类型替换用；**键 = 类型身份**）
     pub(super) sum_type_param_names:
         HashMap<crate::frontend::core::types::identity::Nominal, Vec<String>>,
+    /// 泛型结构体的类型形参名（**键 = 类型身份**；声明序）。
+    ///
+    /// `struct_definitions` 存的是**模板**字段类型（`Box { v: T }` 的 `T` 保持
+    /// `TypeRef`），而嵌套模式的字段类型必须按 scrutinee 实参代入后才能继续解析
+    /// 更深层的被匹配类型（`Box { v: Box { v } }`）。本表与
+    /// `struct_definitions` 同点登记（[`Self::register_struct_definition`] 的相邻
+    /// 调用处，TypeDecl 生成时写入），字段顺序不随类型实参变，故只登记名字。
+    pub(super) struct_type_params:
+        HashMap<crate::frontend::core::types::identity::Nominal, Vec<String>>,
     /// 本模块声明的**全部**类型名（含泛型类型定义）。
     ///
     /// 类型声明（含泛型，`E: (T: Type) -> Type = ..`）一律走 TypeDecl 函数路径；
@@ -491,6 +500,7 @@ impl AstToIrGenerator {
                 })
                 .collect(),
             sum_type_param_names: type_result.sum_type_param_names.clone(),
+            struct_type_params: HashMap::new(),
             interface_variants: {
                 let mut map: HashMap<String, Vec<String>> = HashMap::new();
                 for proof in &type_result.implementation_proofs {

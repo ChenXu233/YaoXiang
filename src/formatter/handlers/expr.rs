@@ -635,10 +635,20 @@ pub fn format_pattern(
                 .collect();
             format!("({})", items.join(", "))
         }
-        Pattern::Struct { name, fields } => {
-            let field_strs: Vec<String> = fields
+        Pattern::Struct { name, fields, rest } => {
+            let mut field_strs: Vec<String> = fields
                 .iter()
                 .map(|(field_name, is_mut, pat)| {
+                    // 简写绑定还原：解析器把 `x` 展开成 `x: Identifier(x)`，
+                    // 输出侧写回 `x`（`x: x` 与 `x` 同义，简写才是幂等形态）。
+                    if !*is_mut
+                        && matches!(
+                            pat.as_ref(),
+                            Pattern::Identifier(bound) if bound == field_name
+                        )
+                    {
+                        return field_name.clone();
+                    }
                     let mut_str = if *is_mut { "mut " } else { "" };
                     format!(
                         "{}{}: {}",
@@ -648,7 +658,14 @@ pub fn format_pattern(
                     )
                 })
                 .collect();
-            format!("{} {{ {} }}", name, field_strs.join(", "))
+            if *rest {
+                field_strs.push("..".to_string());
+            }
+            if field_strs.is_empty() {
+                format!("{} {{}}", name)
+            } else {
+                format!("{} {{ {} }}", name, field_strs.join(", "))
+            }
         }
         Pattern::Union {
             name,

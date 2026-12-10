@@ -190,3 +190,64 @@ fn test_match_range_pattern_non_literal_upper_bound_rejected() {
         codes
     );
 }
+
+#[test]
+fn test_struct_pattern_parses_rest_flag() {
+    // Arrange：RFC-010b §结构体模式——末尾 `..` 略名（`Point { x, .. }` / `Point { .. }`）
+    let source = r#"
+        r = match p {
+            Point { x, .. } -> x,
+            Point { .. } -> 0,
+        }
+    "#;
+
+    // Act
+    let arms = parse_match_arms(source);
+
+    // Assert：两臂都解析成 rest=true；`..` 不产生字段项
+    assert_eq!(
+        arms.len(),
+        2,
+        "fixture should have two arms, got {:?}",
+        arms
+    );
+    assert!(
+        matches!(
+            &arms[0],
+            Pattern::Struct { name, fields, rest }
+                if name == "Point" && *rest && fields.len() == 1 && fields[0].0 == "x"
+        ),
+        "Point {{ x, .. }} should be Struct{{rest: true, fields: [x]}}, got {:?}",
+        arms[0]
+    );
+    assert!(
+        matches!(
+            &arms[1],
+            Pattern::Struct { name, fields, rest }
+                if name == "Point" && *rest && fields.is_empty()
+        ),
+        "Point {{ .. }} should be Struct{{rest: true, fields: []}}, got {:?}",
+        arms[1]
+    );
+}
+
+#[test]
+fn test_struct_pattern_dotdot_not_last_rejected() {
+    // Arrange：`..` 只能出现一次且必须在字段表末尾
+    let source = r#"
+        r = match p {
+            Point { .., x } -> x,
+            _ -> 0,
+        }
+    "#;
+
+    // Act
+    let codes = parse_error_codes(source);
+
+    // Assert：非末尾 `..` 报语法错误 E0012（不静默接受成别的字段形状）
+    assert!(
+        codes.iter().any(|c| c == "E0012"),
+        "non-terminal '..' should report E0012, got {:?}",
+        codes
+    );
+}

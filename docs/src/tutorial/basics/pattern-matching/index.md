@@ -90,30 +90,69 @@ main: () -> Void = {
 
 ## 结构体模式（记录解构）
 
-⚠️ **0.8.2 尚未实现记录解构模式。** 语法规范里有 `StructPattern` 这一项，但当前解析器
-不接受它：`{ x: 0.0, y: 0.0 }` 报「Expected a type, found FloatLiteral」(`E0010`)，
-`{ x, y }` 报「Unexpected token: Comma」(`E0011`)。下面是**目标语法**，只作阅读参考，
-粘进编辑器编译不过：
+结构体模式按字段名解构记录，模式头写类型名。字段可以写成简写绑定（`x`）或
+`字段名: 子模式`（如 `x: 0`）：
 
-<!-- docs-example: skip -->
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
 Rect: Type = { x: Float, y: Float, width: Float, height: Float }
 
-// 目标语法：结构体模式解构
+// 取出全部字段：width/height 绑定到同名变量，x/y 用通配符忽略
 area: (shape: Rect) -> Float = match shape {
-    { x: _, y: _, width: w, height: h } -> w * h,
+    Rect { x: _, y: _, width: w, height: h } -> w * h,
 }
 
-r = Rect(x= 0.0, y= 0.0, width= 10.0, height= 20.0)
-print(area(r))  // 200.0
+main: () -> Void = {
+    r = Rect(x= 0.0, y= 0.0, width= 10.0, height= 20.0)
+    print(area(r))  // 200.0
+}
 ```
 
-`{ width: w, height: h }` 意味着"从记录中取出 `width` 字段绑定到变量 `w`，取出 `height`
-字段绑定到变量 `h`"。`x: _` 和 `y: _` 表示"这些字段存在但不关心值"。**简化写法**是
-`{ x, y }`——字段名与变量名相同时可缩写。
+`Rect { width: w, height: h }` 意味着「从记录中取出 `width` 字段绑定到变量 `w`，
+取出 `height` 字段绑定到变量 `h`」。`x: _` 和 `y: _` 表示「这些字段存在但不关心值」。
+**简化写法**是 `Rect { x, y }`——字段名与变量名相同时可缩写。
 
-今天想取字段，直接访问即可：
+在字段表末尾写 `..` 省略其余字段：只读取写出的字段，省略的字段既不读取也不绑定：
+
+```yaoxiang
+Rect: Type = { x: Float, y: Float, width: Float, height: Float }
+
+area: (shape: Rect) -> Float = match shape {
+    Rect { width: w, height: h, .. } -> w * h,
+}
+
+main: () -> Void = {
+    r = Rect(x= 0.0, y= 0.0, width= 10.0, height= 20.0)
+    print(area(r))  // 200.0
+}
+```
+
+`..` 只能出现一次，且必须在字段表末尾；`Rect { .., width }` 报语法错误（E0012）。
+不带 `..` 时声明字段必须完整覆盖，缺字段报 E1034。未知字段报 E1042，同一字段重复
+出现报 E1032。`..` 本身不绑定任何名字。
+
+字段子模式全是绑定或通配符（不含字面量）时，结构体模式不可驳斥，可作兜底臂；
+`Rect { .. }` 没有字段子模式，同样不可驳斥。含字面量的字段使模式可驳斥。
+
+泛型记录同样可以解构——字段类型按被匹配值的类型实参代入：
+
+```yaoxiang
+Box: (T: Type) -> Type = { v: T }
+
+unbox: (b: Box(Int)) -> Int = match b {
+    Box { v } -> v,
+}
+
+main: () -> Void = {
+    b: Box(Int) = Box(42)
+    print(unbox(b))  // 42
+}
+```
+
+嵌套模式按代入后的字段类型继续解构：`Box(Box(Int))` 的值可以用
+`Box { v: Box { v } }` 一次取出两层载荷。
+
+不需要解构时，直接访问字段即可：
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
@@ -265,15 +304,15 @@ main: () -> Void = {
 
 ## 小结
 
-| 模式类型 | 语法              | 用途         |
-| -------- | ----------------- | ------------ |
-| 字面量   | `42`, `"hi"`      | 精确匹配值   |
-| 标识符   | `x`               | 捕获匹配的值 |
-| 通配符   | `_`               | 兜底匹配     |
-| 枚举     | `ok(value)`       | 解构枚举变体 |
-| 结构体   | `{ x, y }`        | 解构记录字段（0.8.2 未实现） |
-| 元组     | `(a, b)`          | 解构元组元素 |
-| 或       | `a \| b \| c`     | 多选一匹配   |
-| 卫表达式 | `pattern if cond` | 附加条件判断 |
+| 模式类型 | 语法              | 用途                            |
+| -------- | ----------------- | ------------------------------- |
+| 字面量   | `42`, `"hi"`      | 精确匹配值                      |
+| 标识符   | `x`               | 捕获匹配的值                    |
+| 通配符   | `_`               | 兜底匹配                        |
+| 枚举     | `ok(value)`       | 解构枚举变体                    |
+| 结构体   | `Point { x, y }`  | 解构记录字段；`..` 省略其余字段 |
+| 元组     | `(a, b)`          | 解构元组元素                    |
+| 或       | `a \| b \| c`     | 多选一匹配                      |
+| 卫表达式 | `pattern if cond` | 附加条件判断                    |
 
 `match` + 模式匹配 = YaoXiang 中最强的控制流工具。掌握它，你将写出更安全、更清晰的代码。

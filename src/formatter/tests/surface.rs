@@ -84,3 +84,43 @@ fn test_formatter_emits_semicolon_for_same_line_statements() {
         "同行多语句必须以 `; ` 分隔：\n{out}"
     );
 }
+
+/// RFC-010b §结构体模式：`..` 略名与字段简写必须输出成可再解析的源码
+/// （`x: x` 简写还原为 `x`，`..` 保持在字段表末尾）。
+#[test]
+fn test_formatter_emits_record_pattern_rest_and_shorthand() {
+    // Arrange：三种 rest 形态 + 一个显式 `x: x`（与简写同义，输出侧应收敛成简写）。
+    let source = "\
+        Point: Type = { x: Int, y: Int }\n\
+        pick = match Point(0, 5) {\n\
+            Point { x: 0, .. } -> 0,\n\
+            Point { x, .. } -> x,\n\
+        }\n\
+        whole = match Point(7, 8) {\n\
+            Point { .. } -> 0,\n\
+        }\n\
+        shorthand = match Point(3, 4) {\n\
+            Point { x: x, .. } -> x,\n\
+        }\n";
+
+    // Act
+    let out = format_or_panic(source);
+
+    // Assert：`..` 原样输出，字段简写不被展开成 `x: x`
+    assert!(
+        out.contains("Point { x, .. }"),
+        "rest pattern must keep the written field and trailing '..':\n{out}"
+    );
+    assert!(
+        out.contains("Point { .. }"),
+        "rest-only pattern must render as 'Point {{ .. }}':\n{out}"
+    );
+    assert!(
+        out.contains("Point { x: 0, .. }"),
+        "literal field with rest must keep its sub-pattern:\n{out}"
+    );
+    assert!(
+        !out.contains("x: x"),
+        "same-name field binding must use the shorthand form:\n{out}"
+    );
+}

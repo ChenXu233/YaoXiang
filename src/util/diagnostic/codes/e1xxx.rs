@@ -33,7 +33,8 @@ define_codes!(E1XXX, {
     ("E1032", TypeCheck, false, duplicate_pattern_binding(name: &str) => .param("name", name)),
     // E1033 或模式绑定不一致（RFC-010b：各备选绑定的名字集不同）
     ("E1033", TypeCheck, false, or_pattern_binding_mismatch() => ),
-    // E1034 结构体模式缺字段（RFC-010b：字段须完整覆盖，`..` 略名未支持）
+    // E1034 结构体模式缺字段（RFC-010b：不带 `..` 时字段须完整覆盖；
+    // 要省略其余字段，在字段表末尾写 `..`）
     ("E1034", TypeCheck, false, struct_pattern_missing_field(struct_: &str, field: &str) => .param("struct", struct_) .param("field", field)),
     // E1040 不支持的操作
     ("E1040", TypeCheck, false, unsupported_operation(op: &str, type_: &str) => .param("op", op).param("type", type_)),

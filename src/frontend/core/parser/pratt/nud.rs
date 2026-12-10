@@ -1097,7 +1097,35 @@ impl<'a> ParserState<'a> {
             if let Expr::Var(name, _) = &probe {
                 self.bump(); // {
                 let mut fields: Vec<(String, bool, Box<Pattern>)> = Vec::new();
+                // RFC-010b：末尾 `..` 略名标志（`Point { x, .. }` / `Point { .. }`）。
+                // 只允许出现在字段表末尾且至多一次——`..` 之后除可选的尾逗号外
+                // 只接 `}`；非法形态在此一次性报 E0012，不交给后续期望诊断级联。
+                let mut rest = false;
                 while !self.at(&TokenKind::RBrace) && !self.at_end() {
+                    if self.at(&TokenKind::DotDot) {
+                        self.bump(); // consume '..'
+                        rest = true;
+                        self.skip(&TokenKind::Comma);
+                        if !self.at(&TokenKind::RBrace) {
+                            let found = format!(
+                                "{:?}",
+                                self.current()
+                                    .map(|t| t.kind.clone())
+                                    .unwrap_or(TokenKind::Eof)
+                            );
+                            self.error(
+                                ErrorCodeDefinition::invalid_syntax(&format!(
+                                    "`..` must be the last field of a struct pattern, found {found}"
+                                ))
+                                .at(self.span())
+                                .build(),
+                            );
+                            // 恢复边界：跳过 `..` 之后的非法字段内容，停在臂的
+                            // 闭合 `}` 上，避免后续 expect 逐 token 级联 E0011。
+                            self.synchronize();
+                        }
+                        break;
+                    }
                     let fname = match self.current().map(|t| &t.kind) {
                         Some(TokenKind::Identifier(n)) => n.clone(),
                         _ => return None,
@@ -1117,6 +1145,7 @@ impl<'a> ParserState<'a> {
                 return Some(Pattern::Struct {
                     name: name.clone(),
                     fields,
+                    rest,
                 });
             }
         }
@@ -1232,6 +1261,7 @@ impl<'a> ParserState<'a> {
                             return Pattern::Struct {
                                 name: name.clone(),
                                 fields,
+                                rest: false,
                             };
                         }
                         Pattern::Union {
@@ -1260,6 +1290,7 @@ impl<'a> ParserState<'a> {
                 Pattern::Struct {
                     name: String::new(), // Anonymous struct
                     fields,
+                    rest: false,
                 }
             }
             // 处理字段访问模式: `obj.field` 作为字段名

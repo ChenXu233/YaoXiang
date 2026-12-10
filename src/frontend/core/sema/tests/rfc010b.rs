@@ -311,3 +311,217 @@ fn test_rfc010b_union_binding_payload_covers_variant() {
         result.diagnostics
     );
 }
+
+#[test]
+fn test_rfc010b_generic_record_pattern_checks_with_substituted_fields() {
+    // Arrange：泛型记录模式（RFC-010b §结构体模式）——`Box { v }` 于 `Box(Int)` 值，
+    // 以及嵌套 `Box { v: Box { v } }` 于 `Box(Box(Int))`：字段类型按实参代入后再递归
+    let source = r#"
+        Box: (T: Type) -> Type = { v: T }
+
+        unbox: (b: Box(Int)) -> Int = {
+            match b {
+                Box { v } -> v,
+            }
+        }
+
+        unbox_nested: (b: Box(Box(Int))) -> Int = {
+            match b {
+                Box { v: Box { v } } -> v,
+            }
+        }
+
+        main: () -> Void = {
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：泛型结构体模式通过检查（此前报 E1002 Expected type 'Box'）
+    assert!(
+        result.diagnostics.is_empty(),
+        "generic record patterns should typecheck, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_rest_omits_declared_fields() {
+    // Arrange：`Point { x, .. }` 允许省略声明字段（RFC-010b §结构体模式）
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x, .. } -> x,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：不再报缺字段（E1034）
+    assert!(
+        !has_code(&result, "E1034"),
+        "rest pattern omits y and must not report E1034, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_without_rest_still_reports_missing_field() {
+    // Arrange：无 `..` 时声明字段必须完整覆盖
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x } -> x,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：保持 E1034（不放宽既有判据）
+    assert!(
+        has_code(&result, "E1034"),
+        "a record pattern without '..' must fully cover declared fields; expected E1034, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_literal_with_rest_not_exhaustive() {
+    // Arrange：`Point { x: 0, .. }` 的字面量字段可驳斥，单臂不构成穷尽
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x: 0, .. } -> 0,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：报 E1030
+    assert!(
+        has_code(&result, "E1030"),
+        "a rest pattern with a literal field is refutable; expected E1030, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_rest_binding_arm_is_exhaustive() {
+    // Arrange：`Point { x, .. }` 的字段子模式全是绑定 → 不可驳斥，单臂穷尽
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x, .. } -> x,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：不报 E1030（省略字段不改变兜底判定）
+    assert!(
+        !has_code(&result, "E1030"),
+        "Point {{ x, .. }} is irrefutable and must not report E1030, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_rest_duplicate_field_reports_e1032() {
+    // Arrange：同一字段在 `..` 之前重复出现
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x, x, .. } -> x,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：仍报 E1032（与既有口径一致）
+    assert!(
+        has_code(&result, "E1032"),
+        "a repeated field must still report E1032, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_rest_flag_keeps_identical_field_shapes_distinct() {
+    // Arrange：两臂字段形状相同、仅 `..` 标志不同——保守判重不把它们算作重复
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x: 0, y: 0, .. } -> 0,
+                Point { x: 0, y: 0 } -> 1,
+                _ -> 2,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：E1031 只在 rest 标志相同且字段形状相同时才成立
+    assert!(
+        !has_code(&result, "E1031"),
+        "a rest and a non-rest arm with the same field shape must not be treated as duplicates, got {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_rfc010b_record_identical_rest_shape_reports_e1031() {
+    // Arrange：两臂字段形状与 `..` 标志都相同——重复臂
+    let source = r#"
+        Point: Type = { x: Int, y: Int }
+        main: () -> Void = {
+            p = Point(1, 2)
+            v = match p {
+                Point { x: 0, y: 0, .. } -> 0,
+                Point { x: 0, y: 0, .. } -> 1,
+                _ -> 2,
+            }
+            return
+        }
+    "#;
+
+    // Act
+    let result = check_source(source);
+
+    // Assert：结构相同（含 rest 标志）的第二臂不可达 E1031
+    assert!(
+        has_code(&result, "E1031"),
+        "two structurally identical rest arms must report E1031, got {:?}",
+        result.diagnostics
+    );
+}

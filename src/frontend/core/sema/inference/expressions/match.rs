@@ -468,10 +468,38 @@ impl<'a> ExpressionInferrer<'a> {
                 }
                 Ok(())
             }
-            Pattern::Struct { name, fields } => {
-                // 解析结构体类型：Struct 直接用；TypeRef 经类型镜像复核
+            Pattern::Struct { name, fields, rest } => {
+                // 解析结构体类型。三种 scrutinee 形态（RFC-010b 泛型结构体模式）：
+                // - `Struct`：实例（args 非空）由 `instantiated_fields()` 按实参代入；
+                // - `Generic`：泛型记录尚未实例化的值类型（`Box(Int)`），查泛型定义
+                //   体的 Struct 模板，按实参实例化后再递归检查字段子模式；
+                // - `TypeRef`：非泛型定义 / 类型镜像，经类型定义表复核。
+                // 和类型名的 Generic 不在此列（struct 模式不投入和类型变体集）。
                 let struct_ty: crate::frontend::core::types::mono::StructType = match &resolved {
                     MonoType::Struct(s) if &s.identity == name => s.clone(),
+                    MonoType::Generic {
+                        name: generic_name,
+                        args,
+                    } if generic_name == name && self.sum_variants(generic_name).is_none() => {
+                        let body = self
+                            .generic_def(generic_name)
+                            .map(|definition| &definition.poly.body);
+                        match body {
+                            Some(MonoType::Struct(template)) if &template.identity == name => {
+                                crate::frontend::core::types::mono::instantiate_struct(
+                                    template, args,
+                                )
+                            }
+                            _ => {
+                                return Err(ErrorCodeDefinition::type_mismatch(
+                                    name,
+                                    &resolved.to_string(),
+                                )
+                                .at(span)
+                                .build());
+                            }
+                        }
+                    }
                     MonoType::TypeRef(n) if n == name => match self.type_def(n).map(|p| &p.body) {
                         Some(MonoType::Struct(s)) => s.clone(),
                         _ => {
@@ -489,13 +517,18 @@ impl<'a> ExpressionInferrer<'a> {
                             .build());
                     }
                 };
-                // 声明字段必须被完整覆盖（`..` 略名尚未支持）；未知字段拒绝
+                // 字段覆盖：不带 `..` 时声明字段必须被完整覆盖（E1034）；带 `..`
+                // 时允许省略（省略字段不读取、不绑定）。未知字段仍拒绝（E1042），
+                // 同一字段写两次仍报重复绑定（E1032）。
                 for field_info in struct_ty.instantiated_fields() {
                     let fname = &field_info.name;
                     let fty = &field_info.ty;
                     let matched: Vec<&(String, bool, Box<Pattern>)> =
                         fields.iter().filter(|(n, _, _)| n == fname).collect();
                     if matched.is_empty() {
+                        if *rest {
+                            continue;
+                        }
                         return Err(
                             ErrorCodeDefinition::struct_pattern_missing_field(name, fname)
                                 .at(span)
@@ -700,13 +733,19 @@ fn patterns_same(
             Pattern::Struct {
                 name: n1,
                 fields: f1,
+                rest: r1,
             },
             Pattern::Struct {
                 name: n2,
                 fields: f2,
+                rest: r2,
             },
         ) => {
+            // RFC-010b：`..` 只做保守判重——rest 标志相同且字段形状相同才算
+            // 结构相同（`Point { x, .. }` 与 `Point { x, y }` 视作不同形状，
+            // 宁可漏报不误报）。
             n1 == n2
+                && r1 == r2
                 && f1.len() == f2.len()
                 && f1.iter().all(|(name, _, x)| {
                     f2.iter()

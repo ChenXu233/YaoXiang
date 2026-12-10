@@ -1243,6 +1243,9 @@ pub enum Pattern {
         name: String,
         /// 字段模式列表：(字段名, 是否可变, 模式)
         fields: Vec<(String, bool, Box<Pattern>)>,
+        /// RFC-010b：末尾 `..` 略名标志。为真时允许省略声明字段（缺字段不再报
+        /// E1034），`..` 本身不绑定任何名字；为假时声明字段必须完整覆盖。
+        rest: bool,
     },
     Union {
         name: String,
