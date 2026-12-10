@@ -161,43 +161,10 @@ impl<'a> ExpressionInferrer<'a> {
             ..
         } = func
         {
-            // 两种 base 形态：泛型 `Call(Var(名), 类型实参)` / 非泛型 `Var(名)`
-            let inner = if let crate::ast::Expr::Call {
-                func: inner_func, ..
-            } = base_expr.as_ref()
+            if let Some(ty) =
+                self.try_variant_ctor_call(base_expr, variant_name, args, named_args, span)?
             {
-                inner_func
-            } else {
-                base_expr.as_ref()
-            };
-            if let crate::ast::Expr::Var(type_name, _) = inner {
-                if self.has_sum_type(type_name) {
-                    let concrete = match base_expr.as_ref() {
-                        crate::ast::Expr::Var(_, _) => Vec::new(),
-                        _ => {
-                            let base_ty = self.infer_expr(base_expr)?;
-                            match self.solver.resolve_type(&base_ty) {
-                                MonoType::Generic { args, .. } => args,
-                                other => {
-                                    return Err(ErrorCodeDefinition::type_mismatch(
-                                        "和类型实例化结果",
-                                        &format!("{}", other),
-                                    )
-                                    .at(span)
-                                    .build())
-                                }
-                            }
-                        }
-                    };
-                    return self.infer_variant_ctor_call(
-                        type_name,
-                        variant_name,
-                        concrete,
-                        args,
-                        named_args,
-                        span,
-                    );
-                }
+                return Ok(ty);
             }
         }
 
@@ -242,33 +209,8 @@ impl<'a> ExpressionInferrer<'a> {
         // e.g. sqlite3("sqlite3_open") where sqlite3: LibraryRef
         // Returns ExternRef at compile time
         let func_ty_resolved = self.solver.resolve_type(&func_ty);
-        if let MonoType::LibraryRef { mechanism, .. } = &func_ty_resolved {
-            if args.len() == 1 {
-                if let Some(sym) = extract_string_literal_from_expr(&args[0]) {
-                    return Ok(MonoType::ExternRef {
-                        mechanism: mechanism.clone(),
-                        lib: String::new(), // filled at IR gen
-                        symbol: sym,
-                    });
-                }
-                return Err(ErrorCodeDefinition::type_mismatch(
-                    "String",
-                    &format!(
-                        "{}",
-                        self.infer_expr(&args[0])
-                            .unwrap_or_else(|_| self.solver.new_var())
-                    ),
-                )
-                .at(span)
-                .build());
-            }
-            return Err(ErrorCodeDefinition::argument_count_mismatch(
-                "LibraryRef callable",
-                1,
-                args.len(),
-            )
-            .at(span)
-            .build());
+        if let Some(ty) = self.try_library_ref_call(&func_ty_resolved, args, span)? {
+            return Ok(ty);
         }
 
         // 闭包作实参的期望类型传播（议题 1 机制的 Call 臂延伸）：
@@ -345,30 +287,8 @@ impl<'a> ExpressionInferrer<'a> {
         }
 
         // 重载解析
-        if let crate::ast::Expr::Var(ref name, _) = *func {
-            if overload::has_overloads(self.overload_candidates, name) {
-                match overload::resolve_overload_from_env(
-                    self.overload_candidates,
-                    name,
-                    &arg_types,
-                ) {
-                    Ok(candidate) => {
-                        return Ok(candidate.return_type.clone());
-                    }
-                    Err(_e) => {
-                        if let Some(generic_candidate) = overload::resolve_generic_fallback(
-                            self.overload_candidates,
-                            name,
-                            &arg_types,
-                        ) {
-                            let return_type =
-                                overload::instantiate_return_type(generic_candidate, &arg_types);
-                            return Ok(return_type);
-                        }
-                        return Ok(self.solver.new_var());
-                    }
-                }
-            }
+        if let Some(ty) = self.try_overload_resolution(func, &arg_types)? {
+            return Ok(ty);
         }
 
         // RFC-010: 和类型的类型实参应用——`Result(Int, String)`。
@@ -1384,6 +1304,128 @@ impl<'a> ExpressionInferrer<'a> {
             &method_key,
             span,
         )
+    }
+
+    /// 变体构造拦截（RFC-010）：`Result(Int, String).ok(5)` / `Color.red()`，
+    /// 在 infer(func) 之前处理，避免 FieldAccess 臂的变体字段拒绝。
+    fn try_variant_ctor_call(
+        &mut self,
+        base_expr: &crate::ast::Expr,
+        variant_name: &str,
+        args: &[crate::ast::Expr],
+        named_args: &[(String, crate::ast::Expr)],
+        span: crate::util::span::Span,
+    ) -> Result<Option<MonoType>> {
+        // 两种 base 形态：泛型 `Call(Var(名), 类型实参)` / 非泛型 `Var(名)`
+        let inner = if let crate::ast::Expr::Call {
+            func: inner_func, ..
+        } = base_expr
+        {
+            inner_func
+        } else {
+            base_expr
+        };
+        if let crate::ast::Expr::Var(type_name, _) = inner {
+            if self.has_sum_type(type_name) {
+                let concrete = match base_expr {
+                    crate::ast::Expr::Var(_, _) => Vec::new(),
+                    _ => {
+                        let base_ty = self.infer_expr(base_expr)?;
+                        match self.solver.resolve_type(&base_ty) {
+                            MonoType::Generic { args, .. } => args,
+                            other => {
+                                return Err(ErrorCodeDefinition::type_mismatch(
+                                    "和类型实例化结果",
+                                    &format!("{}", other),
+                                )
+                                .at(span)
+                                .build())
+                            }
+                        }
+                    }
+                };
+                let ty = self.infer_variant_ctor_call(
+                    type_name,
+                    variant_name,
+                    concrete,
+                    args,
+                    named_args,
+                    span,
+                )?;
+                return Ok(Some(ty));
+            }
+        }
+        Ok(None)
+    }
+
+    /// LibraryRef 可调用规则：`sqlite3("sqlite3_open")` 编译期返回 ExternRef。
+    fn try_library_ref_call(
+        &mut self,
+        func_ty: &MonoType,
+        args: &[crate::ast::Expr],
+        span: crate::util::span::Span,
+    ) -> Result<Option<MonoType>> {
+        if let MonoType::LibraryRef { mechanism, .. } = func_ty {
+            if args.len() == 1 {
+                if let Some(sym) = extract_string_literal_from_expr(&args[0]) {
+                    let ty = MonoType::ExternRef {
+                        mechanism: mechanism.clone(),
+                        lib: String::new(), // filled at IR gen
+                        symbol: sym,
+                    };
+                    return Ok(Some(ty));
+                }
+                return Err(ErrorCodeDefinition::type_mismatch(
+                    "String",
+                    &format!(
+                        "{}",
+                        self.infer_expr(&args[0])
+                            .unwrap_or_else(|_| self.solver.new_var())
+                    ),
+                )
+                .at(span)
+                .build());
+            }
+            return Err(ErrorCodeDefinition::argument_count_mismatch(
+                "LibraryRef callable",
+                1,
+                args.len(),
+            )
+            .at(span)
+            .build());
+        }
+        Ok(None)
+    }
+
+    /// 重载解析：候选命中返回其返回类型；泛型回退实例化；零命中给新鲜变量。
+    fn try_overload_resolution(
+        &mut self,
+        func: &crate::ast::Expr,
+        arg_types: &[MonoType],
+    ) -> Result<Option<MonoType>> {
+        if let crate::ast::Expr::Var(ref name, _) = *func {
+            if overload::has_overloads(self.overload_candidates, name) {
+                match overload::resolve_overload_from_env(self.overload_candidates, name, arg_types)
+                {
+                    Ok(candidate) => {
+                        return Ok(Some(candidate.return_type.clone()));
+                    }
+                    Err(_e) => {
+                        if let Some(generic_candidate) = overload::resolve_generic_fallback(
+                            self.overload_candidates,
+                            name,
+                            arg_types,
+                        ) {
+                            let return_type =
+                                overload::instantiate_return_type(generic_candidate, arg_types);
+                            return Ok(Some(return_type));
+                        }
+                        return Ok(Some(self.solver.new_var()));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// 效应消费：成功调用后向流敏感 Γ 注入谓词（如 `std.assert(x > 0)` 成功后把
