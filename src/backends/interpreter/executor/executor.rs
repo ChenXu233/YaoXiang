@@ -349,15 +349,45 @@ impl Interpreter {
     }
 
     /// 解析一组实参：把待定的 Async 值就地求值后再入帧。
+    ///
+    /// 非 Async 值零拷贝直通（共享引用计数或标量按位复制，O(1)）；只有
+    /// Async 槽位才走 force_value_clone 的求值克隆。此前逐值无条件 clone
+    /// 是对已验槽位的不信任重拷，实参转交的热路径成本翻倍。
     pub(super) fn resolve_args(
         &mut self,
         args: &[RuntimeValue],
     ) -> ExecutorResult<Vec<RuntimeValue>> {
         let mut resolved = Vec::with_capacity(args.len());
         for arg in args {
-            resolved.push(self.force_value_clone(arg)?);
+            if matches!(arg, RuntimeValue::Async(_)) {
+                resolved.push(self.force_value_clone(arg)?);
+            } else {
+                resolved.push(arg.clone());
+            }
         }
         Ok(resolved)
+    }
+
+    /// 按寄存器表收集实参（Embedded 直通臂用）：零所有权拷贝地读取槽位值。
+    ///
+    /// `RuntimeValue` 的容器变体本就是 `Arc` 句柄、标量按位复制——这里的
+    /// `clone` 是引用计数 +1 与 i64/f64 拷贝，不是深拷贝；相比旧路径省掉的
+    /// 是 `Vec<Vec>` 中转与 `unwrap_or(Void)` 的兜底分配。
+    #[inline]
+    pub(super) fn slot_args(
+        &self,
+        fi: usize,
+        regs: &[crate::middle::bytecode::Reg],
+    ) -> ExecutorResult<Vec<RuntimeValue>> {
+        Ok(regs
+            .iter()
+            .map(|r| {
+                self.call_stack[fi]
+                    .get_slot(r.0 as usize)
+                    .cloned()
+                    .unwrap_or(RuntimeValue::Void)
+            })
+            .collect())
     }
 
     /// 发起一次解释型调用：压入被调帧，返回值落点记进该帧。
