@@ -4,8 +4,8 @@ title: 'Release Template'
 
 # Release Template
 
-> The `/release` command generates the changelog following this template.  
-> The changelog is a **change description written for humans**, not a commit list.
+> The `/release` command generates the changelog according to this template.  
+> A changelog is **change notes for humans**, not a list of commits.
 
 ## Format Specification
 
@@ -15,44 +15,55 @@ title: 'Release Template'
 
 ## Scope of CHANGELOG.md
 
-`CHANGELOG.md` **only keeps the current version section**—after release, the file contains only the
-current version section.
+`CHANGELOG.md` **retains only the current release section**—after a release, the file contains only
+the current release section.
 
-- **During development**: Maintain an "Unreleased (dev)" section at the top of the file,
-  accumulating the change descriptions to be written for this release. This section is created by
-  the first commit that accumulates changes during development and is not part of the release
-  process—if it does not exist at release time, simply create a new section for this version.
-- **At release time**: Rewrite the "Unreleased (dev)" section as the current version section
-  (heading `## :bookmark: V<version>: <title>`), **and delete all other historical version sections
-  in the file**; before release, self-check `grep -c '^## ' CHANGELOG.md` must be 1.
-- **Why it must be deleted**: The three artifacts for this release all come from this file—the PR
-  body, the version bump commit body, the merge commit body, and the GitHub Release body generated
-  by CI (`scripts/release/generate-commit-list.ts --changelog CHANGELOG.md`, which reads the file at
-  the commit when the tag is created). Keeping old version sections = the old version's change
-  descriptions will appear in **this release**.
-- **Where to find historical versions**: The complete changelog for each version is published with
-  the GitHub Release; the file contents of any historical version can also be retrieved via
+- **During development**: Maintain an “Unreleased (dev)” section at the top of the file to
+  accumulate the change notes for the upcoming release. This section is created by the first commit
+  that accumulates a change during development and is not part of the release process—if it does not
+  exist at release time, simply create the section for the current release.
+- **At release time**: Rewrite that “Unreleased (dev)” section as the current release section
+  (heading `## :bookmark: V<版本号>: <标题>`), **and delete every other historical release section
+  from the file**; before the release, the self-check `grep -c '^## ' CHANGELOG.md` must return 1.
+- **Why deletion is mandatory**: All three of this release’s artifacts come from this file—the PR
+  body, version bump commit body, and merge commit body—as well as the CI-generated GitHub Release
+  body (`scripts/release/generate-commit-list.ts --changelog CHANGELOG.md`, which reads the file at
+  the commit being tagged). Keeping old release sections = change notes from previous releases will
+  appear in **this release**.
+- **Where to find historical versions**: The complete changelog for each release is published with
+  its GitHub Release; the file contents for any historical release can also be retrieved with
   `git show <tag>:CHANGELOG.md`. The current file in the repository therefore does not need to serve
   as a historical archive.
+- **The body must not contain literal CI skip directives** (`[skip ci]` / `[ci skip]` / `[no ci]` /
+  `[skip actions]` / `[actions skip]`). The entire changelog is concatenated into the PR body,
+  version bump commit body, and merge commit body; GitHub performs a literal scan of commit
+  messages, and a match anywhere causes **all** Actions workflows for that push to be silently
+  skipped (observed in practice: during the v0.9.0 release, merge commit `0d5785ce4` was skipped in
+  its entirety because of the line “nightly performance data ingestion: 3 records (`[skip ci]`),”
+  and the release was recovered through the `workflow_dispatch` empty-tag channel). When describing
+  such a commit, write “nightly data commit with a skip marker” without quoting the marker itself.
+  Before the release, add the corresponding self-check:
+  `grep -E '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]' CHANGELOG.md`; it must return no
+  matches, otherwise no PR may be created.
 
-**Why this is specified this way**: The readers of this file are concerned with "what changed in the
-current version"; cross-version tracing is handled by the Release page and git; the file does not
-grow with versions, thereby avoiding the unsolvable judgment issue of "which sections should be
-kept".
+**Why this is defined**: The readers of this file want to know “what changed in the current
+version”; cross-version traceability is handled by the Release page and git. Since the file does not
+grow with each release, it also avoids disputes over “which sections should be kept” that have no
+objective criterion.
 
 > Step 4 of the `/release` skill follows this section.
 
 ## 📦 Version Information
 
-| Item           | Value                             |
-| -------------- | --------------------------------- |
-| Release Date   | YYYY-MM-DD                        |
-| Version Change | `<old version>` → `<new version>` |
-| Commits        | N commits                         |
+| Item           | Value                   |
+| -------------- | ----------------------- |
+| Release date   | YYYY-MM-DD              |
+| Version change | `<旧版本>` → `<新版本>` |
+| Commit count   | N commits               |
 
-## 📋 Release Summary
+## 📋 Summary of This Update
 
-Use 2-3 sentences to summarize the core content and significance of this release.
+Summarize the core content and significance of this release in 2–3 sentences.
 
 ## ✨ New Features
 
@@ -74,7 +85,7 @@ Use 2-3 sentences to summarize the core content and significance of this release
 
 ### `<Fix Area>`
 
-`<Description of what was fixed and the scope of impact>`
+`<Explain what problem was fixed and the scope of its impact>`
 
 - Specific fix 1
 - Specific fix 2
@@ -83,13 +94,13 @@ Use 2-3 sentences to summarize the core content and significance of this release
 
 ### `<Refactoring Direction>`
 
-`<Description of why the refactoring was done and the benefits>`
+`<Explain why the refactoring was done and what benefits it brings>`
 
 - Specific change
 
 ## Title Rules
 
-Summarize the core change in one sentence, no more than 50 characters:
+Summarize the core change in a single sentence, using no more than 50 characters:
 
 ```
 :bookmark: V0.7.2: REPL 重写与类型系统改进
@@ -99,23 +110,23 @@ Summarize the core change in one sentence, no more than 50 characters:
 
 ## Classification Rules
 
-Classify by `type` prefix, omit empty categories:
+Classify by the `type` prefix; omit empty categories:
 
-|    type    |     Category     |        Prefix        |
-| :--------: | :--------------: | :------------------: |
-|   `feat`   | ✨ New Features  |     `:sparkles:`     |
-|   `fix`    |   🐛 Bug Fixes   |       `:bug:`        |
-| `refactor` |  ♻️ Refactoring  |     `:recycle:`      |
-|   `perf`   |  ⚡ Performance  |       `:zap:`        |
-|   `docs`   | 📝 Documentation |       `:memo:`       |
-|  `style`   |     🎨 Style     |       `:art:`        |
-|   `test`   |     ✅ Tests     | `:white_check_mark:` |
-|  `chore`   |  🔧 Build/Tools  |      `:wrench:`      |
-|    `ci`    |     💚 CI/CD     |   `:green_heart:`    |
+|    type    |            Category             |        Prefix        |
+| :--------: | :-----------------------------: | :------------------: |
+|   `feat`   |         ✨ New Features         |     `:sparkles:`     |
+|   `fix`    |          🐛 Bug Fixes           |       `:bug:`        |
+| `refactor` | ♻️ Refactoring and Optimization |     `:recycle:`      |
+|   `perf`   |   ⚡ Performance Optimization   |       `:zap:`        |
+|   `docs`   |        📝 Documentation         |       `:memo:`       |
+|  `style`   |          🎨 Formatting          |       `:art:`        |
+|   `test`   |           ✅ Testing            | `:white_check_mark:` |
+|  `chore`   |        🔧 Build/Tooling         |      `:wrench:`      |
+|    `ci`    |            💚 CI/CD             |   `:green_heart:`    |
 
 ## Complete Example
 
-`:bookmark: V0.7.3: Type system fixes and ownership model improvements`
+`:bookmark: V0.7.3: 类型系统修复与所有权模型改进`
 
 ```markdown
 ## 📦 版本信息
@@ -195,8 +206,9 @@ Classify by `type` prefix, omit empty categories:
 
 ### 并发模型简化
 
-移除 Send/Sync 约束系统，`spawn {}` 重构为分组执行模型。移除 `@block`/`@eager`/`@auto`
-装饰器相关代码（RFC-024 phase 1）。简化并发模型，为后续可扩展并发原语设计铺路。
+移除 Send/Sync 约束系统，`spawn {}` 重构为分组执行模型。移除
+`@block`/`@eager`/`@auto` 装饰器相关代码（RFC-024 phase 1）。
+简化并发模型，为后续可扩展并发原语设计铺路。
 ```
 
 ## Process Overview
@@ -205,4 +217,4 @@ Classify by `type` prefix, omit empty categories:
 收集提交 → 生成 changelog → 创建 PR → 等待 CI 全绿 → bump 版本 → 合并
 ```
 
-See `.claude/commands/release.md` for details
+For details, see `.claude/commands/release.md`
