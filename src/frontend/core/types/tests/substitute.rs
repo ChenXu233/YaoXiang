@@ -567,6 +567,7 @@ fn test_instantiate_generic_type_shares_def_body() {
             body: MonoType::Struct(decl.clone()),
         },
         type_param_names: vec!["T".to_string()],
+        type_param_bounds: vec![Vec::new()],
     };
 
     // Act — 走生产实例化入口

@@ -725,6 +725,7 @@ Instruction::VariantTag { group: "Result".to_string(), .. }
 | `%` 语义定性         | 缺陷修正（文档已承诺取模），不留兼容期               | `reference/index.md`「乘除取模」为先证                                                                  | 2026-09-22 |
 | `Result` 归 std 依据 | 引 RFC-013 既有定位，不再引用不存在的编号            | RFC-013 已写「std 库 `Result(T, Error)`」                                                               | 2026-09-22 |
 | 调用点约束复检删除   | 甲案：删除调用点复检死码与 `generic_fn_constraints` 传播链；E1106 注册码保留、转暂未发射 | 结构性死码：复检到达时 `last_type_args` 恒空 ⇒ `get(idx)` 恒 `None` ⇒ `continue` 短路 ⇒ E1106 全路径不可达；且复检判据（接口实现登记表查询）与活执行面（mono 按函数表改写 `Call "T.add"`）在「约束同判据」原则下本就发散。实证：约束未实现时 check 0 error、失败推迟至运行期（改写目标不在函数表），可用「约束类型 + 未实现接口 + 调用」语料复现。约束未实现时的检查层位与判据归 issue #519 登记待设计 | 2026-10-31 |
+| 类型参数约束校验 | 约束随 `GenericTypeDef.type_param_bounds` 登记并导出；模块尾 finalize 遍历本模块类型体与顶层签名，对泛型应用判 E4001。函数运算符约束仍只由 mono 派发改写（E1106）承担 | 这是**声明面**校验（`Pair: (T: Add) -> Type` 的实例化 `Pair(NoAdd)`），不是 2026-10-31 删除的**调用点**复检：不重新引入 `last_type_args` 通道，也不改变函数约束的执行面。放在 finalize 之后是因为用户类型的接口实现条目此时才齐；提前判会误杀合法的 `Pair(Vec3)` | 2026-12-10 |
 
 ## 附录C：术语表
 

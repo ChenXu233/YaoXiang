@@ -95,6 +95,8 @@ pub struct TypeChecker {
     /// RFC-011a: 已注册类型定义的 AST 体项（接口展开需要原始应用项；
     /// MonoType 转换会丢弃 Expr/Binding 项，故单独留存）。
     type_definition_bodies: HashMap<String, Vec<crate::ast::TypeBodyItem>>,
+    /// 本模块类型定义名 → 声明语句 span（B-01 约束校验的诊断定位）。
+    type_definition_spans: HashMap<String, crate::util::span::Span>,
     /// RFC-011a: 类型体中的接口实例化待决记录（阶段 2 延迟完整性检查）。
     pending_interface_instantiations: Vec<interface::PendingInterfaceInstantiation>,
     /// RFC-011a §3: 已声明方法签名 (类型名, 方法名) -> 签名。
@@ -279,6 +281,7 @@ impl TypeChecker {
             module_namespaces: HashMap::new(),
             pending_body_bindings: Vec::new(),
             type_definition_bodies: HashMap::new(),
+            type_definition_spans: HashMap::new(),
             pending_interface_instantiations: Vec::new(),
             declared_methods: HashMap::new(),
             method_def_ir_names: HashMap::new(),
@@ -345,6 +348,7 @@ impl TypeChecker {
                     body,
                 },
                 type_param_names: params.iter().map(|p| p.to_string()).collect(),
+                type_param_bounds: vec![Vec::new(); params.len()],
             };
             env.add_generic_type_def(name.to_string(), def);
         }

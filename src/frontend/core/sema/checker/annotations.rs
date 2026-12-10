@@ -141,12 +141,14 @@ impl TypeChecker {
             if let Some(ty) = p.ty.as_ref() {
                 if !matches!(ty, T::MetaType { .. }) {
                     self.check_type_names_in(ty, &generic_names);
+                    self.check_type_bounds_in(ty);
                 }
             }
         }
         // 顶层注解（含函数返回位）
         if let Some(ty) = type_annotation {
             self.check_type_names_in(ty, &generic_names);
+            self.check_type_bounds_in(ty);
         }
         // 类型定义体（字段类型就是 #372 的另一半）。
         //
@@ -259,7 +261,12 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::Lambda { body, .. } => {
+            Expr::Lambda { params, body, .. } => {
+                for param in params {
+                    if let Some(param_ty) = param.ty.as_ref() {
+                        self.check_type_bounds_in(param_ty);
+                    }
+                }
                 for s in &body.stmts {
                     self.check_annotation_type_names_with(s, inherited);
                 }
@@ -320,6 +327,113 @@ impl TypeChecker {
                 other => Self::index_expr_head(other),
             },
             _ => None,
+        }
+    }
+
+    /// B-01：注解里泛型应用的约束校验（与类型定义面的 finalize 校验同一判据）。
+    ///
+    /// 只查**写出来的**泛型应用（Pair(NoAdd)），不查推断产物；类型参数（T）
+    /// 与未声明类型跳过。类型定义体不在此面（由 finalize 的 MonoType 遍历统一判，
+    /// 避免同一违规在声明面与注解面各发一次）。
+    fn check_type_bounds_in(
+        &mut self,
+        ty: &crate::ast::Type,
+    ) {
+        use crate::ast::{BindingKind, Type as T, TypeBodyItem};
+        match ty {
+            T::Generic {
+                name,
+                name_span,
+                args,
+            } => {
+                let bounds = self
+                    .env
+                    .generic_def(name)
+                    .map(|def| def.type_param_bounds.clone())
+                    .unwrap_or_default();
+                if bounds.iter().any(|param_bounds| !param_bounds.is_empty()) {
+                    for (index, arg) in args.iter().enumerate() {
+                        let Some(param_bounds) = bounds.get(index) else {
+                            break;
+                        };
+                        if param_bounds.is_empty() {
+                            continue;
+                        }
+                        let arg_mono = self.mono_from_annotation(arg);
+                        for bound in param_bounds {
+                            if self.type_param_bound_status(&arg_mono, bound) != Some(false) {
+                                continue;
+                            }
+                            self.add_error(
+                                ErrorCodeDefinition::trait_bound_not_satisfied(
+                                    &arg_mono.type_name(),
+                                    &bound.type_name(),
+                                )
+                                .at(*name_span)
+                                .build(),
+                            );
+                        }
+                    }
+                }
+                for arg in args {
+                    self.check_type_bounds_in(arg);
+                }
+            }
+            T::Fn {
+                params,
+                return_type,
+            } => {
+                for param in params {
+                    if let Some(param_ty) = param.ty.as_ref() {
+                        self.check_type_bounds_in(param_ty);
+                    }
+                }
+                self.check_type_bounds_in(return_type);
+            }
+            T::Tuple(items) => {
+                for item in items {
+                    self.check_type_bounds_in(item);
+                }
+            }
+            T::MetaType { args, .. } => {
+                for arg in args {
+                    self.check_type_bounds_in(arg);
+                }
+            }
+            T::Struct { body } => {
+                for item in body {
+                    match item {
+                        TypeBodyItem::Field(field) => self.check_type_bounds_in(&field.ty),
+                        TypeBodyItem::Expr(inner) => self.check_type_bounds_in(inner),
+                        TypeBodyItem::Binding(binding) => {
+                            if let BindingKind::Anonymous {
+                                params,
+                                return_type,
+                                ..
+                            } = &binding.kind
+                            {
+                                for param in params {
+                                    if let Some(param_ty) = param.ty.as_ref() {
+                                        self.check_type_bounds_in(param_ty);
+                                    }
+                                }
+                                self.check_type_bounds_in(return_type);
+                            }
+                        }
+                        TypeBodyItem::Interface(_) => {}
+                    }
+                }
+            }
+            T::NamedStruct { fields, .. } => {
+                for field in fields {
+                    self.check_type_bounds_in(&field.ty);
+                }
+            }
+            T::Ptr(inner) | T::Paren(inner) => self.check_type_bounds_in(inner),
+            T::NamedParen { inner, .. } => self.check_type_bounds_in(inner),
+            T::Ref { inner, .. } => self.check_type_bounds_in(inner),
+            T::Literal { base_type, .. } => self.check_type_bounds_in(base_type),
+            T::Name { .. } | T::ConstExpr(_) => {}
         }
     }
 

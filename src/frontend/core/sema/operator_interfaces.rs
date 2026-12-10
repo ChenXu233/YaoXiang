@@ -134,6 +134,7 @@ pub fn register_try_interface_def(env: &mut TypeEnvironment) {
         GenericTypeDef {
             poly: PolyType::new(type_binders, body),
             type_param_names: vec!["Self".to_string(), "T".to_string(), "E".to_string()],
+            type_param_bounds: vec![Vec::new(); 3],
         },
     );
 }
@@ -221,6 +222,7 @@ pub fn register_interface_defs(env: &mut TypeEnvironment) {
             GenericTypeDef {
                 poly: PolyType::new(type_binders, body),
                 type_param_names: spec.params.iter().map(|s| s.to_string()).collect(),
+                type_param_bounds: vec![Vec::new(); spec.params.len()],
             },
         );
     }

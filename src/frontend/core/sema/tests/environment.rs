@@ -104,6 +104,7 @@ fn constrained_type_def(
             ),
         ),
         type_param_names: vec!["T".to_string()],
+        type_param_bounds: vec![Vec::new()],
     }
 }
 
@@ -314,6 +315,7 @@ fn generic_def_for(identity: Nominal) -> crate::frontend::core::sema::environmen
             )),
         },
         type_param_names: vec!["T".to_string()],
+        type_param_bounds: vec![Vec::new()],
     }
 }
 

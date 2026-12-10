@@ -515,6 +515,11 @@ impl TypeChecker {
         // RFC-011a 阶段2: 接口实例化完整性检查（Self 替换 + 签名匹配 + 实现证明）
         self.finalize_interface_instantiations();
 
+        // B-01：接口实现登记完整后，校验本模块泛型应用的类型参数约束（E4001）。
+        // 放在 finalize 之后：用户类型的接口实现条目此时才齐（提前判会误杀
+        // `Pair(Vec3)` 这类合法实例化）。
+        self.finalize_type_param_bounds(module.span);
+
         // 收集所有导出项
 
         // #371/#372：注解里的类型名校验。

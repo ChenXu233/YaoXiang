@@ -17,6 +17,8 @@
 
 use super::*;
 
+use std::collections::HashSet;
+
 /// RFC-011a: 类型体应用项 `Animal(Dog)` 的待决接口实例化。
 pub(super) struct PendingInterfaceInstantiation {
     pub(super) impl_type: String,
@@ -68,6 +70,238 @@ impl TypeChecker {
                 &args,
                 inst.span,
             );
+        }
+    }
+
+    /// B-01：类型参数约束的模块尾校验（须在 finalize_interface_instantiations 之后）。
+    ///
+    /// 声明期 `GenericTypeDef::type_param_bounds` 只登记约束，不立即判：用户类型的接口
+    /// 实现条目在 finalize 阶段才齐，提前判会把合法的 `Pair(Vec3)` 误杀。本方法在实现
+    /// 登记完整后遍历本模块的类型体与顶层函数签名，对每个泛型应用检查实参是否满足被应用
+    /// 模板的约束；未解出的类型（TypeVar/裸参数）跳过——宁可少报，不可错猜。
+    ///
+    /// 约束来源是声明本身（`(T: Add)`），不是调用点推断；因此本校验只改变「非法
+    /// 实例化在 check 期被拒」的可观察行为，不改变任何合法程序。
+    pub fn finalize_type_param_bounds(
+        &mut self,
+        fallback_span: crate::util::span::Span,
+    ) {
+        let mut roots: Vec<(MonoType, crate::util::span::Span)> = Vec::new();
+        let type_names: Vec<String> = self.type_definition_bodies.keys().cloned().collect();
+        for name in type_names {
+            if let Some(poly) = self.env.types.get(&name) {
+                let span = self
+                    .type_definition_spans
+                    .get(&name)
+                    .copied()
+                    .unwrap_or(fallback_span);
+                roots.push((poly.body.clone(), span));
+            }
+        }
+        let mut diagnostics = Vec::new();
+        let mut reported: HashSet<String> = HashSet::new();
+        for (root, span) in &roots {
+            let mut visited: HashSet<Nominal> = HashSet::new();
+            self.validate_bounds_in_type(
+                root,
+                *span,
+                &mut visited,
+                0,
+                &mut diagnostics,
+                &mut reported,
+            );
+        }
+        for diagnostic in diagnostics {
+            self.add_error(diagnostic);
+        }
+    }
+
+    fn validate_bounds_in_type(
+        &self,
+        ty: &MonoType,
+        span: crate::util::span::Span,
+        visited: &mut HashSet<Nominal>,
+        depth: usize,
+        diagnostics: &mut Vec<Diagnostic>,
+        reported: &mut HashSet<String>,
+    ) {
+        const MAX_BOUNDS_WALK_DEPTH: usize = 64;
+        if depth > MAX_BOUNDS_WALK_DEPTH {
+            return;
+        }
+        match ty {
+            MonoType::Generic { name, args } => {
+                self.check_type_application_bounds(name, args, span, diagnostics, reported);
+                for arg in args {
+                    self.validate_bounds_in_type(
+                        arg,
+                        span,
+                        visited,
+                        depth + 1,
+                        diagnostics,
+                        reported,
+                    );
+                }
+            }
+            MonoType::Struct(structure) => {
+                // 名义类型只展开一次：自引用记录（`Node { next: Box(Node) }`）不得递归
+                // 展开成无限树。字段表按实例实参现算，故实例的类型实参也要校验。
+                if !visited.insert(structure.identity.clone()) {
+                    return;
+                }
+                if structure.is_instance() {
+                    self.check_type_application_bounds(
+                        &structure.identity,
+                        &structure.args,
+                        span,
+                        diagnostics,
+                        reported,
+                    );
+                }
+                for field in structure.instantiated_fields() {
+                    self.validate_bounds_in_type(
+                        &field.ty,
+                        span,
+                        visited,
+                        depth + 1,
+                        diagnostics,
+                        reported,
+                    );
+                }
+            }
+            _ => {
+                for child in ty.type_children() {
+                    self.validate_bounds_in_type(
+                        child,
+                        span,
+                        visited,
+                        depth + 1,
+                        diagnostics,
+                        reported,
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_type_application_bounds(
+        &self,
+        name: &Nominal,
+        args: &[MonoType],
+        span: crate::util::span::Span,
+        diagnostics: &mut Vec<Diagnostic>,
+        reported: &mut HashSet<String>,
+    ) {
+        let Some(def) = self
+            .env
+            .generic_type_def_by_nominal(name)
+            .or_else(|| self.env.generic_def(name.bare()))
+        else {
+            return;
+        };
+        for (index, arg) in args.iter().enumerate() {
+            let Some(bounds) = def.type_param_bounds.get(index) else {
+                // 实参数多于模板登记的类型参数：arity 由既有诊断负责，这里不重复。
+                break;
+            };
+            for bound in bounds {
+                if self.type_param_bound_status(arg, bound) != Some(false) {
+                    continue;
+                }
+                let Some(head) = self.arg_head_name(arg) else {
+                    continue;
+                };
+                let bound_name = Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
+                let key = format!("{head}|{bound_name}");
+                if !reported.insert(key) {
+                    continue;
+                }
+                diagnostics.push(
+                    ErrorCodeDefinition::trait_bound_not_satisfied(&head, &bound_name)
+                        .at(span)
+                        .build(),
+                );
+            }
+        }
+    }
+
+    /// 实参是否满足一条声明约束：`Some(true/false)` 为确定结论，`None` 为「无法判定」。
+    ///
+    /// 判定源与接口实现登记表同源（`InterfaceImplEntry.impl_type`）；Clone/Debug 等
+    /// 内建可派生 trait 由 `TraitTable::satisfies` 兜底。约束名本身未登记任何实现
+    /// （既不在接口登记表、也不是已知 trait）时返回 `None`——规范未定义该接口，
+    /// 不在这里发明错误。
+    pub(super) fn type_param_bound_status(
+        &self,
+        arg: &MonoType,
+        bound: &MonoType,
+    ) -> Option<bool> {
+        // 裸 TypeRef 有两种来源：未解出的类型参数（T）与尚未解析成 Struct 的
+        // 已声明类型（NoAdd）。前者查不到声明表、必须跳过；后者要按声明体取
+        // 名义头继续判定。判据 = 名字在 env.types 是否有声明。
+        let head = self.arg_head_name(arg)?;
+        let bound_name = Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
+        // 带实参的约束（如 `T: Iterator(Int)`）需要按接口实参维度匹配；当前
+        // 实现登记表只按 impl_type 头查，无法区分同一接口的不同实例化——返回
+        // 无法判定，交给后续按实参维度实现，不在本批误杀合法类型。
+        if !bound.type_children().is_empty() {
+            return None;
+        }
+        let known = self.env.interface_impl_registry.contains_key(&bound_name)
+            || self.env.has_trait(&bound_name);
+        if !known {
+            return None;
+        }
+        if self
+            .env
+            .interface_impl_registry
+            .get(&bound_name)
+            .is_some_and(|entries| entries.iter().any(|entry| entry.impl_type == head))
+        {
+            return Some(true);
+        }
+        if self.env.trait_table.satisfies(&bound_name, arg) {
+            return Some(true);
+        }
+        Some(false)
+    }
+
+    /// 实参的名义头：TypeRef 先经声明表解析成实际声明体；查不到声明的 TypeRef
+    /// 是类型参数，返回 `None`（无法判定）。其余形态与 [Self::mono_head_name] 同口径。
+    fn arg_head_name(
+        &self,
+        ty: &MonoType,
+    ) -> Option<String> {
+        let mut current = ty;
+        while let MonoType::Ref { inner, .. } = current {
+            current = inner;
+        }
+        if let MonoType::TypeRef(name) = current {
+            let body = self.env.types.get(name.bare())?;
+            return Self::mono_head_name(&body.body).or_else(|| Some(name.bare().to_string()));
+        }
+        Self::mono_head_name(current)
+    }
+
+    /// 名义头显示名（约束判定口径）；无名义头的类型（TypeVar/MetaType 等）返回 `None`，
+    /// 即「未解出 / 无法判定」。引用剥到底类型，与 `operator_type_display` 同口径。
+    fn mono_head_name(ty: &MonoType) -> Option<String> {
+        let mut current = ty;
+        while let MonoType::Ref { inner, .. } = current {
+            current = inner;
+        }
+        match current {
+            MonoType::Struct(s) => Some(s.identity.bare().to_string()),
+            MonoType::Enum(e) => Some(e.name.bare().to_string()),
+            MonoType::TypeRef(n) => Some(n.bare().to_string()),
+            MonoType::Generic { name, .. } => Some(name.bare().to_string()),
+            MonoType::Int(_) => Some("Int".to_string()),
+            MonoType::Float(_) => Some("Float".to_string()),
+            MonoType::Bool => Some("Bool".to_string()),
+            MonoType::Char => Some("Char".to_string()),
+            MonoType::Void => Some("Void".to_string()),
+            MonoType::Never => Some("Never".to_string()),
+            _ => None,
         }
     }
 

@@ -317,6 +317,7 @@ impl TypeChecker {
         }
 
         // RFC-011a 阶段1: 类型体 AST 项留存（接口展开需要原始应用项，MonoType 转换会丢弃）
+        self.type_definition_spans.insert(name.to_string(), span);
         if let crate::ast::Type::Struct { body } = definition {
             self.type_definition_bodies
                 .insert(name.to_string(), body.clone());
@@ -389,6 +390,19 @@ impl TypeChecker {
                 .iter()
                 .filter(|p| matches!(p.kind, GenericParamKind::Type))
                 .map(|p| p.name.clone())
+                .collect();
+            // 约束随模板登记（B-01）：声明形参的 constraints 是「类型参数满足哪些
+            // 接口」的唯一事实源；实例化/应用面消费它判 E4001，跨模块随 type_def
+            // 导出。此处保持与 type_param_names 同序同长（同样的 Type 过滤）。
+            let type_param_bounds: Vec<Vec<MonoType>> = generic_params
+                .iter()
+                .filter(|p| matches!(p.kind, GenericParamKind::Type))
+                .map(|p| {
+                    p.constraints
+                        .iter()
+                        .map(|c| self.mono_from_annotation(c))
+                        .collect()
+                })
                 .collect();
 
             // 量词事实的唯一解析源（量词读数 / issue #533）：构造器面的扫描面 = 定义体
@@ -517,6 +531,7 @@ impl TypeChecker {
                     body: def_body,
                 },
                 type_param_names,
+                type_param_bounds,
             };
             // 装配后 generic_def 与（未被覆盖的）登记槽共用同一份 body。
             if let MonoType::Struct(def_s) = &def.poly.body {

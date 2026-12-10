@@ -31,6 +31,12 @@ pub struct GenericTypeDef {
     /// 类型参数名，按声明顺序，与 poly.type_binders 一一对应
     /// 用于实例化时匹配模板体中的 TypeRef 占位符
     pub type_param_names: Vec<String>,
+    /// 每个类型参数声明的接口约束（与 type_param_names 同序同长）。
+    ///
+    /// 元素来自声明形参的 constraints（如 `(T: Add + Multiply)` 的 Add/Multiply）；
+    /// 空内层表 = 该参数无约束。实例化与应用面用它判「实参是否满足约束」；
+    /// 跨模块随 Export::type_payload 的 GenericTypeDef 一起携带，不另造平行表。
+    pub type_param_bounds: Vec<Vec<MonoType>>,
 }
 
 /// #454 / t14：原生导出一个签名的**形参名 + 必需下限**（同一签名串的两个事实）。
