@@ -40,19 +40,20 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
+      # rust-cache（v2.9.3，pin commit SHA）：保存前清理 target 增量产物。
+      # 旧 actions/cache 全量打包 target，实测 test 族 5840MB，把 check 族挤出仓库
+      # 10GB 缓存配额（2026-12-09 实测配额内已无 check- 条目）。.z3 是 build.rs
+      # 首次构建下载的 Z3 工具链，rust-cache 不自动覆盖，显式声明。
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
+          prefix-key: v1-rust-check
+          workspaces: |
+            .
+            tools/type-tables
+          cache-directories: |
             .z3
-            tools/type-tables/target
-          key: check-${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            check-${{ runner.os }}-cargo-
+
 
       - name: Format check
         run: cargo fmt --check --all
@@ -250,18 +251,14 @@ jobs:
         with:
           toolchain: stable
 
+      # rust-cache：同 check job 注释；test 不构建 type-tables 子工作区。
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
+          prefix-key: v1-rust-test
+          cache-directories: |
             .z3
-          key: test-${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            test-${{ runner.os }}-cargo-
+
 
       # 测试目标集与本地 fast 通道（scripts/dev/testsuite.py 的 EXPLICIT_TARGETS）同源。
       # `--test formatter_integration` 曾在此漏掉：那 52 条只在 pre-commit 跑、CI 不跑，
@@ -414,18 +411,14 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
 
+      # rust-cache：同 check job 注释；msrv 不构建 type-tables 子工作区。
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
+          prefix-key: v1-rust-msrv
+          cache-directories: |
             .z3
-          key: msrv-${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            msrv-${{ runner.os }}-cargo-
+
 
       # 2026-12-10 按 coding-rules 第七部分 7.3 退役本步的 fmt / clippy 两行：
       # 三扇门均不过——无条款（docs 全库无「MSRV 侧需跑 fmt/clippy」的要求）、
