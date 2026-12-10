@@ -451,23 +451,7 @@ impl<'a> ExpressionInferrer<'a> {
         // 可用，但签名形参在 mono 后已知，按位预扫：空块实参 × 容器形参
         // 直接报引导诊断（其余形态不受影响；期望为 Fn 的块实参是合法的
         // 块作值形态，容器判定天然排除）。
-        if let MonoType::Fn {
-            params: sig_params, ..
-        } = self.solver.resolve_type(&mono_func_ty)
-        {
-            for (idx, arg) in args.iter().enumerate() {
-                let Some(param_ty) = sig_params.get(idx) else {
-                    break;
-                };
-                if Self::is_empty_block_expr(arg)
-                    && Self::is_container_family(&self.solver.resolve_type(param_ty))
-                {
-                    return Err(ErrorCodeDefinition::empty_block_as_container()
-                        .at(arg.span())
-                        .build());
-                }
-            }
-        }
+        self.check_empty_block_args(&mono_func_ty, args)?;
 
         // D6.3：显式类型实参应用（`mk(Int)` 的内层）。
         //
@@ -480,89 +464,15 @@ impl<'a> ExpressionInferrer<'a> {
         //   3. 返回收敛后的 `Fn`。
         //
         // 单文件里 `A` 在作用域中是 fresh TypeVar（签名收集阶段已剥掉类型层）。
-        if !explicit_type_args.is_empty() {
-            if let MonoType::Fn {
-                params,
-                return_type,
-            } = &mono_func_ty
-            {
-                let mut slots: Vec<(usize, MonoType)> = Vec::new();
-                for p in params.iter().chain(std::iter::once(&**return_type)) {
-                    Self::collect_type_vars_positional(p, &mut slots);
-                }
-                slots.sort_by_key(|(i, _)| *i);
-                slots.dedup_by_key(|(i, _)| *i);
-                // 声明序的类型参数名（跨模块导出的登记口；单文件函数在签名收集期填表）。
-                let declared_names: Vec<String> = fn_name_for_mono
-                    .and_then(|f| self.generic_fn_type_params.get(f).cloned())
-                    .unwrap_or_default();
-                // 构造器参数（高阶类型参数）在值级签名里**没有槽位**：它的类型实参绑定
-                // 到类型应用头部（`F(A)` → `Box(Int)`），不占槽。判据 = 声明的类型参数
-                // 个数多于签名中实际出现的类型变量槽位数，且该实参是构造器引用。
-                let has_ctor_params = declared_names.len() > slots.len();
-                let mut ctor_heads: HashMap<String, String> = HashMap::new();
-                let mut slot_cursor = 0usize;
-                for (i, ta) in explicit_type_args.iter().enumerate() {
-                    if has_ctor_params {
-                        if let (Some(dn), Some(head)) = (
-                            declared_names.get(i),
-                            crate::frontend::core::types::substitute::ctor_head_name(ta),
-                        ) {
-                            if is_ctor_reference(ta, self.generic_type_defs) {
-                                ctor_heads.insert(dn.clone(), head);
-                                continue;
-                            }
-                        }
-                    }
-                    if let Some((_, slot)) = slots.get(slot_cursor) {
-                        let _ = self.solver.unify(slot, ta);
-                        slot_cursor += 1;
-                    }
-                }
-                // 构造器变量的头部替换：签名里的 `F(A)` 落成真实构造器应用
-                // （`Box(Int)`），再展开成记录形态与值侧同形。
-                let expand_heads = !ctor_heads.is_empty();
-                let specialize = |ty: MonoType| -> MonoType {
-                    let ty = crate::frontend::core::types::substitute::substitute_ctor_heads(
-                        &ty,
-                        &ctor_heads,
-                    );
-                    if expand_heads {
-                        expand_ctor_applications(&ty, self.generic_type_defs)
-                    } else {
-                        ty
-                    }
-                };
-                // 类型实参不是值实参：从后续逐参校验中移除
-                let bound_params: Vec<MonoType> = params
-                    .iter()
-                    .map(|p| specialize(self.solver.resolve_type(p)))
-                    .collect();
-                let bound_ret = specialize(self.solver.resolve_type(return_type));
-                // 返回专用化后的函数：curry 尾层已是具体形参
-                if bound_params
-                    .iter()
-                    .all(|p| !matches!(p, MonoType::TypeVar(_)))
-                    && !matches!(bound_ret, MonoType::TypeVar(_))
-                {
-                    self.last_type_args = explicit_type_args.clone();
-                    let specialized = MonoType::Fn {
-                        params: bound_params,
-                        return_type: Box::new(bound_ret),
-                    };
-                    // 登记实例化请求：单态化阶段靠它特化并保留 `mk` 的
-                    // 具体版本。不登记的话 mono 会把未特化的 `mk` 删掉，
-                    // 运行时找不到 `mk`（E6006）。
-                    self.collect_instantiation_request(
-                        &func_ty,
-                        func,
-                        &explicit_type_args,
-                        &specialized,
-                        span,
-                    );
-                    return Ok(specialized);
-                }
-            }
+        if let Some(ty) = self.try_explicit_type_args(
+            &explicit_type_args,
+            &mono_func_ty,
+            fn_name_for_mono,
+            &func_ty,
+            func,
+            span,
+        )? {
+            return Ok(ty);
         }
         explicit_type_args.clear();
         // 清除探针
@@ -575,16 +485,10 @@ impl<'a> ExpressionInferrer<'a> {
         // 与显式类型实参路径（D6.3）同形。
         // 三态（6.9.2-B）：非目标 / 证据齐备（可能带特化）/ 目标但缺证据。
         // 缺证据必须**报错**（E1113），不再静默按运行期传参。
-        match self.collect_const_arg_instantiation_request(
-            func,
-            args,
-            named_args,
-            span,
-            method_binding_key,
-        ) {
-            ConstArgOutcome::NotTarget | ConstArgOutcome::Evidenced(None) => {}
-            ConstArgOutcome::Evidenced(Some(specialized)) => return Ok(specialized),
-            ConstArgOutcome::MissingEvidence(diag) => return Err(diag),
+        if let Some(ty) =
+            self.try_const_arg_specialization(func, args, named_args, span, method_binding_key)?
+        {
+            return Ok(ty);
         }
 
         // 收集实例化请求：检测泛型函数调用并记录
@@ -1304,6 +1208,154 @@ impl<'a> ExpressionInferrer<'a> {
             &method_key,
             span,
         )
+    }
+
+    /// #394：`{}` 空块落在容器形参位——调用实参位没有 current_expected 可用，
+    /// 按签名形参位预扫后直接报引导诊断（期望为 Fn 的块实参是合法形态）。
+    fn check_empty_block_args(
+        &mut self,
+        mono_func_ty: &MonoType,
+        args: &[crate::ast::Expr],
+    ) -> Result<()> {
+        if let MonoType::Fn {
+            params: sig_params, ..
+        } = self.solver.resolve_type(mono_func_ty)
+        {
+            for (idx, arg) in args.iter().enumerate() {
+                let Some(param_ty) = sig_params.get(idx) else {
+                    break;
+                };
+                if Self::is_empty_block_expr(arg)
+                    && Self::is_container_family(&self.solver.resolve_type(param_ty))
+                {
+                    return Err(ErrorCodeDefinition::empty_block_as_container()
+                        .at(arg.span())
+                        .build());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// D6.3：显式类型实参应用（`mk(Int)` 的内层）——把类型实参绑到形参/返回里的
+    /// 类型变量、从值实参里移除，返回专用化后的函数。
+    fn try_explicit_type_args(
+        &mut self,
+        explicit_type_args: &[MonoType],
+        mono_func_ty: &MonoType,
+        fn_name_for_mono: Option<&str>,
+        func_ty: &MonoType,
+        func: &crate::ast::Expr,
+        span: crate::util::span::Span,
+    ) -> Result<Option<MonoType>> {
+        if !explicit_type_args.is_empty() {
+            if let MonoType::Fn {
+                params,
+                return_type,
+            } = &mono_func_ty
+            {
+                let mut slots: Vec<(usize, MonoType)> = Vec::new();
+                for p in params.iter().chain(std::iter::once(&**return_type)) {
+                    Self::collect_type_vars_positional(p, &mut slots);
+                }
+                slots.sort_by_key(|(i, _)| *i);
+                slots.dedup_by_key(|(i, _)| *i);
+                // 声明序的类型参数名（跨模块导出的登记口；单文件函数在签名收集期填表）。
+                let declared_names: Vec<String> = fn_name_for_mono
+                    .and_then(|f| self.generic_fn_type_params.get(f).cloned())
+                    .unwrap_or_default();
+                // 构造器参数（高阶类型参数）在值级签名里**没有槽位**：它的类型实参绑定
+                // 到类型应用头部（`F(A)` → `Box(Int)`），不占槽。判据 = 声明的类型参数
+                // 个数多于签名中实际出现的类型变量槽位数，且该实参是构造器引用。
+                let has_ctor_params = declared_names.len() > slots.len();
+                let mut ctor_heads: HashMap<String, String> = HashMap::new();
+                let mut slot_cursor = 0usize;
+                for (i, ta) in explicit_type_args.iter().enumerate() {
+                    if has_ctor_params {
+                        if let (Some(dn), Some(head)) = (
+                            declared_names.get(i),
+                            crate::frontend::core::types::substitute::ctor_head_name(ta),
+                        ) {
+                            if is_ctor_reference(ta, self.generic_type_defs) {
+                                ctor_heads.insert(dn.clone(), head);
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some((_, slot)) = slots.get(slot_cursor) {
+                        let _ = self.solver.unify(slot, ta);
+                        slot_cursor += 1;
+                    }
+                }
+                // 构造器变量的头部替换：签名里的 `F(A)` 落成真实构造器应用
+                // （`Box(Int)`），再展开成记录形态与值侧同形。
+                let expand_heads = !ctor_heads.is_empty();
+                let specialize = |ty: MonoType| -> MonoType {
+                    let ty = crate::frontend::core::types::substitute::substitute_ctor_heads(
+                        &ty,
+                        &ctor_heads,
+                    );
+                    if expand_heads {
+                        expand_ctor_applications(&ty, self.generic_type_defs)
+                    } else {
+                        ty
+                    }
+                };
+                // 类型实参不是值实参：从后续逐参校验中移除
+                let bound_params: Vec<MonoType> = params
+                    .iter()
+                    .map(|p| specialize(self.solver.resolve_type(p)))
+                    .collect();
+                let bound_ret = specialize(self.solver.resolve_type(return_type));
+                // 返回专用化后的函数：curry 尾层已是具体形参
+                if bound_params
+                    .iter()
+                    .all(|p| !matches!(p, MonoType::TypeVar(_)))
+                    && !matches!(bound_ret, MonoType::TypeVar(_))
+                {
+                    self.last_type_args = explicit_type_args.to_vec();
+                    let specialized = MonoType::Fn {
+                        params: bound_params,
+                        return_type: Box::new(bound_ret),
+                    };
+                    // 登记实例化请求：单态化阶段靠它特化并保留 `mk` 的
+                    // 具体版本。不登记的话 mono 会把未特化的 `mk` 删掉，
+                    // 运行时找不到 `mk`（E6006）。
+                    self.collect_instantiation_request(
+                        func_ty,
+                        func,
+                        explicit_type_args,
+                        &specialized,
+                        span,
+                    );
+                    return Ok(Some(specialized));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// const 实参的编译期特化（6.8.5-1 A 路径 + 6.8.7）：命中即返回特化后的返回类型。
+    fn try_const_arg_specialization(
+        &mut self,
+        func: &crate::ast::Expr,
+        args: &[crate::ast::Expr],
+        named_args: &[(String, crate::ast::Expr)],
+        span: crate::util::span::Span,
+        method_binding_key: Option<DefPath>,
+    ) -> Result<Option<MonoType>> {
+        match self.collect_const_arg_instantiation_request(
+            func,
+            args,
+            named_args,
+            span,
+            method_binding_key,
+        ) {
+            ConstArgOutcome::NotTarget | ConstArgOutcome::Evidenced(None) => {}
+            ConstArgOutcome::Evidenced(Some(specialized)) => return Ok(Some(specialized)),
+            ConstArgOutcome::MissingEvidence(diag) => return Err(diag),
+        }
+        Ok(None)
     }
 
     /// 变体构造拦截（RFC-010）：`Result(Int, String).ok(5)` / `Color.red()`，
