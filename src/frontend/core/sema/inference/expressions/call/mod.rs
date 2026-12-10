@@ -984,152 +984,33 @@ impl<'a> ExpressionInferrer<'a> {
         // 不随默认绑定的末候选：名字所在的候选才是用户写的那个重载。
         let mut fallback_sig: Option<MonoType> = None;
         if let Some(key) = &method_key {
-            // #466：未知名预检（名称优先于元数与槽位绑定）——名字不在**任何**
-            // 候选的形参表里时，E1010/槽位错配都是误导，先报 E1014；available
-            // 列出全部候选形参名的并集——只列首候选（旧预检读元数组首候选名表）
-            // 会把用户往错误的重载上引（#466 复现即被 `(available: n)` 误导）。
-            // 名字可用的候选一个都没有（全空表）⇒ 无可信名字来源，不检。
-            if let Some(lists) = self.overload_param_names(key) {
-                if lists.iter().any(|l| !l.is_empty()) {
-                    let mut known: Vec<&str> = Vec::new();
-                    for name in lists.iter().flat_map(|l| l.iter().skip(1)) {
-                        if !name.is_empty() && !known.contains(&name.as_str()) {
-                            known.push(name.as_str());
-                        }
-                    }
-                    if let Some((bad, _)) = named_args
-                        .iter()
-                        .find(|(n, _)| !known.contains(&n.as_str()))
-                    {
-                        return Err(ErrorCodeDefinition::unknown_argument(
-                            &key.project(),
-                            bad,
-                            &known.join(", "),
-                        )
-                        .at(span)
-                        .build());
-                    }
-                }
-            }
-            // 名字来源（按可信度）：① 决议选中的候选（多候选时唯一可信）；
-            // ② 该键下只有一条候选签名（缺参/超参正是要报的形态，不能拿实参数
-            //    去筛形参表，否则「缺参」这一格永远筛不到名字）⇒ 取它的名字；
-            // ③ 元数与实参数相符的候选中按 [`Self::names_support_named_args`]
-            //    筛（与决议循环同一判据）：唯一相容 ⇒ 名字与签名都随它；
-            //    全不相容（名字存在于其它元数的候选）⇒ 取该元数组首候选的
-            //    名字，E1014 报在元数相符的重载上；多个相容且名字全同 ⇒ 取之；
-            //    多个相容而名字互异 ⇒ 名字不可判定，留空不猜；
-            // ④ 其余（无元数相符组——缺参/超参）⇒ 取首个非空名表，让元数结算
-            //    （E1010 的期望元数）有上下文。
-            //
-            // #452 / F1：②③④ 是「多候选但无一命中」路径的落点——决议零命中时
-            // 名字不随签名带出，若就此留空，逐参类型检查与元数结算会被整段跳过，
-            // 命名实参调用在编译期静默通过（实测 run 打印错值 / void）。
-            let names: Option<Vec<String>> = match selected_param_names {
-                Some(names) => Some(names),
-                None => {
-                    let lists = self.overload_param_names(key);
-                    match lists {
-                        None => None,
-                        Some(lists) => {
-                            let total_args = arg_types.len() + named_args.len();
-                            let cands = self.overload_candidates(key);
-                            let (names, sig) = Self::fallback_named_arg_context(
-                                lists, cands, total_args, named_args,
-                            );
-                            fallback_sig = sig;
-                            names
-                        }
-                    }
-                }
-            };
-            if let Some(names) = names {
-                // 空表 = 名字不可用（登记期对不齐留空）：此时**只能**从选中候选的
-                // 签名结算元数，不能把空表读成「元数 0」
-                bound_arity = if names.is_empty() {
-                    selected_params_len.map(|len| len - 1)
-                } else {
-                    // names 含接收者位 self（下标 0）——绑定与 IR 重排同用全形参表坐标
-                    Some(names.len() - 1)
-                };
-                if !names.is_empty() {
-                    param_positions = Some(Self::bind_named_args(
-                        &key.project(),
-                        &names,
-                        args,
-                        named_args,
-                        span,
-                    )?);
-                }
-            }
+            self.settle_method_named_args(
+                key,
+                selected_param_names,
+                selected_params_len,
+                &arg_types,
+                named_args,
+                args,
+                span,
+                &mut fallback_sig,
+                &mut bound_arity,
+                &mut param_positions,
+            )?;
         }
         let mono_func_ty = selected_overload.or(fallback_sig).unwrap_or(mono_func_ty);
 
         // 两层调用：Container(Int)(42, 43) —— func 是泛型类型构造调用，
         // 内层已完成实例化（func_ty 是具体 Struct），外层实参是构造参数。
-        if let crate::ast::Expr::Call {
-            func: inner_func, ..
-        } = func
-        {
-            if let crate::ast::Expr::Var(inner_name, _) = &**inner_func {
-                if self.generic_def_by_written(inner_name).is_some() {
-                    if let MonoType::Struct(st) = &func_ty {
-                        // 空构造 X(参数)()：字段取默认值/零值（RFC §9.3 模式），合法
-                        if arg_types.is_empty() && named_args.is_empty() {
-                            return Ok(func_ty.clone());
-                        }
-                        // 构造参数 = **数据字段**（witness 不占槽位）；位置/命名/缺参/
-                        // 超参/争槽全部交共享判据（与普通构造同一入口），逐字段类型
-                        // 检查同源（`check_ctor_field_type`，Vec 字面量豁免只留一处）。
-                        let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
-                            st.instantiated_fields()
-                                .iter()
-                                .filter(|field| {
-                                    !crate::frontend::core::types::mono::quantity_is_witness(
-                                        field.quantity,
-                                    )
-                                })
-                                .cloned()
-                                .collect();
-                        let param_names: Vec<String> =
-                            data_fields.iter().map(|field| field.name.clone()).collect();
-                        let optional: Vec<bool> =
-                            data_fields.iter().map(|field| field.has_default).collect();
-                        let positions = Self::bind_record_ctor_args(
-                            inner_name,
-                            &param_names,
-                            &optional,
-                            args,
-                            named_args,
-                            span,
-                        )?;
-                        for (arg_index, slot) in positions.iter().enumerate() {
-                            let named_offset = arg_index.saturating_sub(arg_types.len());
-                            let arg_ty = if arg_index < arg_types.len() {
-                                arg_types[arg_index].clone()
-                            } else {
-                                named_types
-                                    .get(named_offset)
-                                    .map(|ty| (**ty).clone())
-                                    .unwrap_or(MonoType::Void)
-                            };
-                            let arg_expr = if arg_index < args.len() {
-                                &args[arg_index]
-                            } else {
-                                match named_args.get(named_offset) {
-                                    Some((_, expr)) => expr,
-                                    None => continue,
-                                }
-                            };
-                            let Some(field) = data_fields.get(*slot) else {
-                                continue;
-                            };
-                            self.check_ctor_field_type(&field.ty, &arg_ty, arg_expr, span)?;
-                        }
-                        return Ok(func_ty.clone());
-                    }
-                }
-            }
+        if let Some(ty) = self.check_nested_ctor_call(
+            func,
+            &func_ty,
+            args,
+            named_args,
+            &arg_types,
+            &named_types,
+            span,
+        )? {
+            return Ok(ty);
         }
 
         // 泛型类型构造调用分派（SPEC type-system.md §4.3）：
@@ -1653,6 +1534,180 @@ impl<'a> ExpressionInferrer<'a> {
             &method_key,
             span,
         )
+    }
+
+    /// 方法级命名实参结算：未知名预检（E1014）、名字来源回退、元数与槽位落定。
+    #[allow(clippy::too_many_arguments)]
+    fn settle_method_named_args(
+        &self,
+        key: &DefPath,
+        selected_param_names: Option<Vec<String>>,
+        selected_params_len: Option<usize>,
+        arg_types: &[MonoType],
+        named_args: &[(String, crate::ast::Expr)],
+        args: &[crate::ast::Expr],
+        span: crate::util::span::Span,
+        fallback_sig: &mut Option<MonoType>,
+        bound_arity: &mut Option<usize>,
+        param_positions: &mut Option<Vec<usize>>,
+    ) -> Result<()> {
+        // #466：未知名预检（名称优先于元数与槽位绑定）——名字不在**任何**
+        // 候选的形参表里时，E1010/槽位错配都是误导，先报 E1014；available
+        // 列出全部候选形参名的并集——只列首候选（旧预检读元数组首候选名表）
+        // 会把用户往错误的重载上引（#466 复现即被 `(available: n)` 误导）。
+        // 名字可用的候选一个都没有（全空表）⇒ 无可信名字来源，不检。
+        if let Some(lists) = self.overload_param_names(key) {
+            if lists.iter().any(|l| !l.is_empty()) {
+                let mut known: Vec<&str> = Vec::new();
+                for name in lists.iter().flat_map(|l| l.iter().skip(1)) {
+                    if !name.is_empty() && !known.contains(&name.as_str()) {
+                        known.push(name.as_str());
+                    }
+                }
+                if let Some((bad, _)) = named_args
+                    .iter()
+                    .find(|(n, _)| !known.contains(&n.as_str()))
+                {
+                    return Err(ErrorCodeDefinition::unknown_argument(
+                        &key.project(),
+                        bad,
+                        &known.join(", "),
+                    )
+                    .at(span)
+                    .build());
+                }
+            }
+        }
+        // 名字来源（按可信度）：① 决议选中的候选（多候选时唯一可信）；
+        // ② 该键下只有一条候选签名（缺参/超参正是要报的形态，不能拿实参数
+        //    去筛形参表，否则「缺参」这一格永远筛不到名字）⇒ 取它的名字；
+        // ③ 元数与实参数相符的候选中按 [`Self::names_support_named_args`]
+        //    筛（与决议循环同一判据）：唯一相容 ⇒ 名字与签名都随它；
+        //    全不相容（名字存在于其它元数的候选）⇒ 取该元数组首候选的
+        //    名字，E1014 报在元数相符的重载上；多个相容且名字全同 ⇒ 取之；
+        //    多个相容而名字互异 ⇒ 名字不可判定，留空不猜；
+        // ④ 其余（无元数相符组——缺参/超参）⇒ 取首个非空名表，让元数结算
+        //    （E1010 的期望元数）有上下文。
+        //
+        // #452 / F1：②③④ 是「多候选但无一命中」路径的落点——决议零命中时
+        // 名字不随签名带出，若就此留空，逐参类型检查与元数结算会被整段跳过，
+        // 命名实参调用在编译期静默通过（实测 run 打印错值 / void）。
+        let names: Option<Vec<String>> = match selected_param_names {
+            Some(names) => Some(names),
+            None => {
+                let lists = self.overload_param_names(key);
+                match lists {
+                    None => None,
+                    Some(lists) => {
+                        let total_args = arg_types.len() + named_args.len();
+                        let cands = self.overload_candidates(key);
+                        let (names, sig) =
+                            Self::fallback_named_arg_context(lists, cands, total_args, named_args);
+                        *fallback_sig = sig;
+                        names
+                    }
+                }
+            }
+        };
+        if let Some(names) = names {
+            // 空表 = 名字不可用（登记期对不齐留空）：此时**只能**从选中候选的
+            // 签名结算元数，不能把空表读成「元数 0」
+            *bound_arity = if names.is_empty() {
+                selected_params_len.map(|len| len - 1)
+            } else {
+                // names 含接收者位 self（下标 0）——绑定与 IR 重排同用全形参表坐标
+                Some(names.len() - 1)
+            };
+            if !names.is_empty() {
+                *param_positions = Some(Self::bind_named_args(
+                    &key.project(),
+                    &names,
+                    args,
+                    named_args,
+                    span,
+                )?);
+            }
+        }
+        Ok(())
+    }
+
+    /// 两层调用 `Container(Int)(42, 43)`：外层实参按数据字段类型检查。
+    #[allow(clippy::too_many_arguments)]
+    fn check_nested_ctor_call(
+        &mut self,
+        func: &crate::ast::Expr,
+        func_ty: &MonoType,
+        args: &[crate::ast::Expr],
+        named_args: &[(String, crate::ast::Expr)],
+        arg_types: &[MonoType],
+        named_types: &[&MonoType],
+        span: crate::util::span::Span,
+    ) -> Result<Option<MonoType>> {
+        if let crate::ast::Expr::Call {
+            func: inner_func, ..
+        } = func
+        {
+            if let crate::ast::Expr::Var(inner_name, _) = &**inner_func {
+                if self.generic_def_by_written(inner_name).is_some() {
+                    if let MonoType::Struct(st) = &func_ty {
+                        // 空构造 X(参数)()：字段取默认值/零值（RFC §9.3 模式），合法
+                        if arg_types.is_empty() && named_args.is_empty() {
+                            return Ok(Some(func_ty.clone()));
+                        }
+                        // 构造参数 = **数据字段**（witness 不占槽位）；位置/命名/缺参/
+                        // 超参/争槽全部交共享判据（与普通构造同一入口），逐字段类型
+                        // 检查同源（`check_ctor_field_type`，Vec 字面量豁免只留一处）。
+                        let data_fields: Vec<crate::frontend::core::types::mono::StructFieldInfo> =
+                            st.instantiated_fields()
+                                .iter()
+                                .filter(|field| {
+                                    !crate::frontend::core::types::mono::quantity_is_witness(
+                                        field.quantity,
+                                    )
+                                })
+                                .cloned()
+                                .collect();
+                        let param_names: Vec<String> =
+                            data_fields.iter().map(|field| field.name.clone()).collect();
+                        let optional: Vec<bool> =
+                            data_fields.iter().map(|field| field.has_default).collect();
+                        let positions = Self::bind_record_ctor_args(
+                            inner_name,
+                            &param_names,
+                            &optional,
+                            args,
+                            named_args,
+                            span,
+                        )?;
+                        for (arg_index, slot) in positions.iter().enumerate() {
+                            let named_offset = arg_index.saturating_sub(arg_types.len());
+                            let arg_ty = if arg_index < arg_types.len() {
+                                arg_types[arg_index].clone()
+                            } else {
+                                named_types
+                                    .get(named_offset)
+                                    .map(|ty| (**ty).clone())
+                                    .unwrap_or(MonoType::Void)
+                            };
+                            let arg_expr = if arg_index < args.len() {
+                                &args[arg_index]
+                            } else {
+                                match named_args.get(named_offset) {
+                                    Some((_, expr)) => expr,
+                                    None => continue,
+                                }
+                            };
+                            let Some(field) = data_fields.get(*slot) else {
+                                continue;
+                            };
+                            self.check_ctor_field_type(&field.ty, &arg_ty, arg_expr, span)?;
+                        }
+                        return Ok(Some(func_ty.clone()));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// 方法级调用的元数结算：候选形参表按元数分组，与实参数（位置 + 命名）对账。
