@@ -296,134 +296,11 @@ impl<'a> ExpressionInferrer<'a> {
         // 时收成 `Generic{名, [实参…]}`（声明序变体集保留在 sum_types，
         // 变体构造在 FieldAccess+Call 形态处理）。类型表示与 `Result(T,E)`
         // 在类型位置的既有形态一致。
-        if let crate::ast::Expr::Var(type_name, _) = func {
-            // func_ty 在此处可能是 MetaType（Var 臂开口）或 Struct（类型声明的
-            // scope 镜像先命中 Var 臂）——两者都收成 Generic 形态
-            let type_nominal = self.nominal_for(type_name);
-            if self.sum_variants(&type_nominal).is_some() {
-                let type_param_count = self
-                    .generic_def(&type_nominal)
-                    .map(|d| d.type_param_names.len())
-                    .unwrap_or(0);
-                if args.len() != type_param_count {
-                    return Err(ErrorCodeDefinition::argument_count_mismatch(
-                        type_name,
-                        type_param_count,
-                        args.len(),
-                    )
-                    .at(span)
-                    .build());
-                }
-                let concrete: Vec<MonoType> = args
-                    .iter()
-                    .zip(value_arg_types.iter())
-                    .map(|(a, ty)| {
-                        // 类型参数位（泛型方法体内 `Result(T, E)` 的 T/E）：
-                        // 解析为同一批新鲜类型变量，构造出的 Generic 与
-                        // 值级签名可直接 unify
-                        if let MonoType::TypeVar(_) = ty {
-                            return Some(ty.clone());
-                        }
-                        if !matches!(ty, MonoType::MetaType { .. }) {
-                            // 用户自定义类型名作实参（`Result(J, Error)` 的 J）：
-                            // 类型声明的 scope 镜像先命中 Var 臂，ty 是 Struct
-                            // 而非 MetaType。零类型参数的和类型收成与变体构造
-                            // 输出一致的 `Generic{名, []}`（TypeRef 与之不 unify）；
-                            // 其余按名收名义引用
-                            if let crate::ast::Expr::Var(n, _) = a {
-                                let n_nominal = self.nominal_for(n);
-                                if self.sum_variants(&n_nominal).is_some() {
-                                    let has_params = self
-                                        .generic_def(&n_nominal)
-                                        .map(|d| !d.type_param_names.is_empty())
-                                        .unwrap_or(false);
-                                    if has_params {
-                                        return Some(MonoType::TypeRef(n_nominal));
-                                    }
-                                    return Some(MonoType::Generic {
-                                        name: n_nominal,
-                                        args: vec![],
-                                    });
-                                }
-                                if self.generic_def_by_written(n).is_some()
-                                    || self.type_defs.contains_written(n)
-                                {
-                                    return Some(MonoType::TypeRef(n_nominal));
-                                }
-                            }
-                            // 元组类型实参（`Result((Json, Int), Error)`）：语法
-                            // 位置的元组即类型元组，元素按类型名收集
-                            if let crate::ast::Expr::Tuple(items, _) = a {
-                                let parts: Option<Vec<MonoType>> = items
-                                    .iter()
-                                    .map(|e| match e {
-                                        crate::ast::Expr::Var(n, _) => concrete_type_from_expr_arg(
-                                            e,
-                                            self.type_defs,
-                                            self.generic_type_defs,
-                                            self.import_face,
-                                            self.type_identity_index,
-                                        )
-                                        .or_else(|| {
-                                            let n_nominal = self.nominal_for(n);
-                                            if self.sum_variants(&n_nominal).is_some() {
-                                                let has_params = self
-                                                    .generic_def(&n_nominal)
-                                                    .map(|d| !d.type_param_names.is_empty())
-                                                    .unwrap_or(false);
-                                                if has_params {
-                                                    return Some(MonoType::TypeRef(n_nominal));
-                                                }
-                                                return Some(MonoType::Generic {
-                                                    name: n_nominal,
-                                                    args: vec![],
-                                                });
-                                            }
-                                            None
-                                        }),
-                                        _ => None,
-                                    })
-                                    .collect();
-                                if let Some(ps) = parts {
-                                    return Some(MonoType::Generic {
-                                        name: Nominal::flat(AsRef::<str>::as_ref(&("Tuple")))
-                                            .expect("type name must be bare and non-empty"),
-                                        args: ps,
-                                    });
-                                }
-                            }
-                            return None;
-                        }
-                        // 具名类型解包失败（Any 等非注册名）时保留
-                        // 名义引用 TypeRef(名)——错拼名由类型名校验拦截
-                        concrete_type_from_expr_arg(
-                            a,
-                            self.type_defs,
-                            self.generic_type_defs,
-                            self.import_face,
-                            self.type_identity_index,
-                        )
-                        .or_else(|| match a {
-                            crate::ast::Expr::Var(n, _) => Some(MonoType::TypeRef(
-                                Nominal::flat(AsRef::<str>::as_ref(&(n.clone())))
-                                    .expect("type name must be bare and non-empty"),
-                            )),
-                            _ => None,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(|| {
-                        ErrorCodeDefinition::type_mismatch(
-                            "类型实参",
-                            "值（和类型实参必须是类型名）",
-                        )
-                        .at(span)
-                        .build()
-                    })?;
-                return Ok(self.resolve_identity(MonoType::Generic {
-                    name: type_nominal,
-                    args: concrete,
-                }));
+        if let crate::ast::Expr::Var(ref type_name, _) = *func {
+            if let Some(ty) =
+                self.try_sum_type_application(type_name, args, &value_arg_types, span)?
+            {
+                return Ok(ty);
             }
         }
 
@@ -1208,6 +1085,142 @@ impl<'a> ExpressionInferrer<'a> {
             &method_key,
             span,
         )
+    }
+
+    /// RFC-010：和类型的类型实参应用——`Result(Int, String)` 收成 `Generic{名, 实参}`。
+    fn try_sum_type_application(
+        &self,
+        type_name: &str,
+        args: &[crate::ast::Expr],
+        value_arg_types: &[MonoType],
+        span: crate::util::span::Span,
+    ) -> Result<Option<MonoType>> {
+        // func_ty 在此处可能是 MetaType（Var 臂开口）或 Struct（类型声明的
+        // scope 镜像先命中 Var 臂）——两者都收成 Generic 形态
+        let type_nominal = self.nominal_for(type_name);
+        if self.sum_variants(&type_nominal).is_some() {
+            let type_param_count = self
+                .generic_def(&type_nominal)
+                .map(|d| d.type_param_names.len())
+                .unwrap_or(0);
+            if args.len() != type_param_count {
+                return Err(ErrorCodeDefinition::argument_count_mismatch(
+                    type_name,
+                    type_param_count,
+                    args.len(),
+                )
+                .at(span)
+                .build());
+            }
+            let concrete: Vec<MonoType> = args
+                .iter()
+                .zip(value_arg_types.iter())
+                .map(|(a, ty)| {
+                    // 类型参数位（泛型方法体内 `Result(T, E)` 的 T/E）：
+                    // 解析为同一批新鲜类型变量，构造出的 Generic 与
+                    // 值级签名可直接 unify
+                    if let MonoType::TypeVar(_) = ty {
+                        return Some(ty.clone());
+                    }
+                    if !matches!(ty, MonoType::MetaType { .. }) {
+                        // 用户自定义类型名作实参（`Result(J, Error)` 的 J）：
+                        // 类型声明的 scope 镜像先命中 Var 臂，ty 是 Struct
+                        // 而非 MetaType。零类型参数的和类型收成与变体构造
+                        // 输出一致的 `Generic{名, []}`（TypeRef 与之不 unify）；
+                        // 其余按名收名义引用
+                        if let crate::ast::Expr::Var(n, _) = a {
+                            let n_nominal = self.nominal_for(n);
+                            if self.sum_variants(&n_nominal).is_some() {
+                                let has_params = self
+                                    .generic_def(&n_nominal)
+                                    .map(|d| !d.type_param_names.is_empty())
+                                    .unwrap_or(false);
+                                if has_params {
+                                    return Some(MonoType::TypeRef(n_nominal));
+                                }
+                                return Some(MonoType::Generic {
+                                    name: n_nominal,
+                                    args: vec![],
+                                });
+                            }
+                            if self.generic_def_by_written(n).is_some()
+                                || self.type_defs.contains_written(n)
+                            {
+                                return Some(MonoType::TypeRef(n_nominal));
+                            }
+                        }
+                        // 元组类型实参（`Result((Json, Int), Error)`）：语法
+                        // 位置的元组即类型元组，元素按类型名收集
+                        if let crate::ast::Expr::Tuple(items, _) = a {
+                            let parts: Option<Vec<MonoType>> = items
+                                .iter()
+                                .map(|e| match e {
+                                    crate::ast::Expr::Var(n, _) => concrete_type_from_expr_arg(
+                                        e,
+                                        self.type_defs,
+                                        self.generic_type_defs,
+                                        self.import_face,
+                                        self.type_identity_index,
+                                    )
+                                    .or_else(|| {
+                                        let n_nominal = self.nominal_for(n);
+                                        if self.sum_variants(&n_nominal).is_some() {
+                                            let has_params = self
+                                                .generic_def(&n_nominal)
+                                                .map(|d| !d.type_param_names.is_empty())
+                                                .unwrap_or(false);
+                                            if has_params {
+                                                return Some(MonoType::TypeRef(n_nominal));
+                                            }
+                                            return Some(MonoType::Generic {
+                                                name: n_nominal,
+                                                args: vec![],
+                                            });
+                                        }
+                                        None
+                                    }),
+                                    _ => None,
+                                })
+                                .collect();
+                            if let Some(ps) = parts {
+                                return Some(MonoType::Generic {
+                                    name: Nominal::flat(AsRef::<str>::as_ref(&("Tuple")))
+                                        .expect("type name must be bare and non-empty"),
+                                    args: ps,
+                                });
+                            }
+                        }
+                        return None;
+                    }
+                    // 具名类型解包失败（Any 等非注册名）时保留
+                    // 名义引用 TypeRef(名)——错拼名由类型名校验拦截
+                    concrete_type_from_expr_arg(
+                        a,
+                        self.type_defs,
+                        self.generic_type_defs,
+                        self.import_face,
+                        self.type_identity_index,
+                    )
+                    .or_else(|| match a {
+                        crate::ast::Expr::Var(n, _) => Some(MonoType::TypeRef(
+                            Nominal::flat(AsRef::<str>::as_ref(&(n.clone())))
+                                .expect("type name must be bare and non-empty"),
+                        )),
+                        _ => None,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| {
+                    ErrorCodeDefinition::type_mismatch("类型实参", "值（和类型实参必须是类型名）")
+                        .at(span)
+                        .build()
+                })?;
+            return Ok(Some(self.resolve_identity(MonoType::Generic {
+                name: type_nominal,
+                args: concrete,
+            })));
+        }
+        Ok(None)
     }
 
     /// #394：`{}` 空块落在容器形参位——调用实参位没有 current_expected 可用，
