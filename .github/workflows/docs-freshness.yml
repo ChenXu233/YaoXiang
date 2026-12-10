@@ -8,6 +8,8 @@ on:
 jobs:
   freshness:
     runs-on: ubuntu-latest
+    # 历史 max 0.8min；每周一跑,10 分钟上限只为防挂起。
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:

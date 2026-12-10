@@ -6,6 +6,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # 2026-12-09 run 48327274879：runner 丢失使本 workflow 挂起 410 分钟才被判
+    # failure（GitHub 默认 6 小时兜底）。正常 p50 0.2min，10 分钟已宽裕。
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Run RFC validation

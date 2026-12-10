@@ -18,6 +18,8 @@ on:
 jobs:
   translate:
     runs-on: ubuntu-latest
+    # 同 auto-translate.yml：补 timeout，免依赖 GitHub 6 小时兜底。
+    timeout-minutes: 25
     concurrency:
       group: auto-translate-i18n-${{ github.ref }}
       cancel-in-progress: false

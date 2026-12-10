@@ -12,6 +12,8 @@ on:
 jobs:
   translate:
     runs-on: ubuntu-latest
+    # 历史 max 20.6min（2026-11-30），25 分钟留余量；缺 timeout 曾依赖 GitHub 6 小时兜底。
+    timeout-minutes: 25
     concurrency:
       group: auto-translate-${{ github.ref }}
       cancel-in-progress: false

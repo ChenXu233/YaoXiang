@@ -31,6 +31,7 @@ jobs:
     name: Build Docs
     needs: build-wasm
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # 部署已拆到 deploy-pages job：构建 job 只需读仓库，Pages 写权限与 OIDC
     # 只在真正发起部署的那个 job 上开（最小权限面）
     permissions:
@@ -88,6 +89,7 @@ jobs:
     name: Deploy Pages
     needs: build-docs
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
