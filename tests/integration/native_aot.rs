@@ -4567,7 +4567,7 @@ mod enabled {
         // Assert
         let detail = format!("{error:#}");
         assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+            detail.contains("closure environment boundary covers"),
             "rejection must name the environment type boundary: {detail}"
         );
         assert!(
@@ -5612,50 +5612,22 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_vec_closure_env_is_rejected_with_location() {
-        // Arrange：闭包环境只收 Int/Bool/Float/String 字段；容器捕获带创建点
-        // 位置拒绝。curry 包装层的 MakeClosure 由 lower 合成、span 为 0:0——
-        // 诊断仍带位置前缀，且不产生产物。
-        let dir = TempDir::new().expect("vec env tempdir");
-        let source = dir.path().join("vec_env.yx");
-        let executable = dir.path().join("vec_env");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "prefix: (p: Vec(Int)) -> (Int) -> Vec(Int) = { p }\n",
-                "main: () -> Void = {\n",
-                "    f = prefix([1, 2])\n",
-                "    xs = f(0)\n",
-                "    assert.assert(xs[0] == 1, \"captured vec\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write vec env fixture");
+    fn test_native_vec_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Vec(Int) 句柄；创建点 retain、环境析构 release，
+        // 环境对象与 Vec 对象各回收一次。
+        let source = concat!(
+            "use std.assert\n",
+            "prefix: (p: Vec(Int)) -> (Int) -> Vec(Int) = { p }\n",
+            "main: () -> Void = {\n",
+            "    f = prefix([1, 2])\n",
+            "    xs = f(0)\n",
+            "    assert.assert(xs[0] == 1, \"captured vec\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("a Vec field in a closure environment must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-            "rejection must name the environment field boundary: {detail}"
-        );
-        assert!(
-            detail.contains("Vec(Int)"),
-            "rejection must name the captured container: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:0:0", source.display())),
-            "rejection must carry a source position prefix: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "vec_env");
     }
 
     #[test]
@@ -5998,49 +5970,40 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_dict_closure_env_is_rejected_with_location() {
-        // Arrange：闭包环境只收 Int/Bool/Float/String 字段；字典捕获带创建点
-        // 位置拒绝（S6.2a 的 env 边界不因 S4.2 放宽）。
-        let dir = TempDir::new().expect("dict env tempdir");
-        let source = dir.path().join("dict_env.yx");
-        let executable = dir.path().join("dict_env");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "make: (m: Dict(String, Int)) -> (() -> Int) = (m) => () => m[\"a\"]\n",
-                "main: () -> Void = {\n",
-                "    d = {\"a\": 7}\n",
-                "    f = make(d)\n",
-                "    assert.assert(f() == 7, \"captured\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write dict env fixture");
+    fn test_native_tuple_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Tuple(Int, String)；环境析构 release 元组句柄，
+        // 元组析构再 release 自己的 String 字段。
+        let source = concat!(
+            "use std.assert\n",
+            "first: (t: (Int, String)) -> (() -> Int) = (t) => () => t[0]\n",
+            "main: () -> Void = {\n",
+            "    f = first((7, \"x\"))\n",
+            "    assert.assert(f() == 7, \"captured tuple\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("a Dict field in a closure environment must stay outside the support set");
+        // Act / Assert
+        assert_native_rc_balanced(source, "tuple_env");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-            "rejection must name the environment field boundary: {detail}"
+    #[test]
+    fn test_native_dict_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Dict(String, Int)；环境析构 release 字典句柄，
+        // 字典析构再逐条目 release 字符串键。
+        let source = concat!(
+            "use std.assert\n",
+            "make: (m: Dict(String, Int)) -> (() -> Int) = (m) => () => m[\"a\"]\n",
+            "main: () -> Void = {\n",
+            "    d = {\"a\": 7}\n",
+            "    f = make(d)\n",
+            "    assert.assert(f() == 7, \"captured\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains("Dict"),
-            "rejection must name the captured container: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:", source.display())),
-            "rejection must carry a source position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "dict_env");
     }
 
     #[test]
@@ -6941,43 +6904,22 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_struct_closure_env_is_rejected_with_location() {
-        // Arrange: Struct 不是闭包 env 支持集的字段类型；捕获 Struct 的闭包
-        // 在创建点带位置拒绝。
-        let dir = TempDir::new().expect("struct closure env tempdir");
-        let source = dir.path().join("struct_closure_env.yx");
-        let executable = dir.path().join("struct_closure_env");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { x: Int, y: Int }\n",
-                "make: (p: Point) -> (() -> Int) = (p) => () => p.x\n",
-                "main: () -> Void = {\n",
-                "    f = make(Point(1, 2))\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct closure env fixture");
+    fn test_native_struct_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Struct 句柄；环境析构 release 结构体，结构体
+        // 析构再 release 自己的拥有字段。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "make: (p: Point) -> (() -> Int) = (p) => () => p.x\n",
+            "main: () -> Void = {\n",
+            "    f = make(Point(1, 2))\n",
+            "    assert.assert(f() == 1, \"captured struct\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct closure env must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-            "rejection must name the closure env boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:3:", source.display())),
-            "rejection must carry the closure creation position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_env");
     }
 
     #[test]

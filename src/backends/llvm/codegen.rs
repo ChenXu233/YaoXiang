@@ -3050,11 +3050,11 @@ impl<'ctx> Emitter<'ctx> {
         Ok(env_pointer)
     }
 
-    /// 闭包环境的环境析构（S3.4）：按 env 布局生成 `void(ptr)`，只 release
-    /// 字符串字段，逐字段恰好一次；`Int`/`Bool`/`Float` 字段不参与引用计数，
-    /// 析构不碰它们。
+    /// 闭包环境的环境析构（S3.4/S6.2b）：按 env 布局生成 `void(ptr)`，逐字段
+    /// release 拥有堆资源的字段（String、Vec、Dict、Tuple、Struct），每个恰好
+    /// 一次；`Int`/`Bool`/`Float` 字段不参与引用计数，析构不碰它们。
     ///
-    /// 布局里没有字符串字段时返回 `None`——环境分配登记 null 析构，运行时入口
+    /// 布局里没有拥有字段时返回 `None`——环境分配登记 null 析构，运行时入口
     /// 对 null 空转。这样「没有字段要释放」不产生一个空函数，也不改变计数。
     ///
     /// 缓存键是闭包目标：分析层保证同一目标的全部创建点逐位一致
@@ -3069,7 +3069,7 @@ impl<'ctx> Emitter<'ctx> {
         func: &str,
         layout: &[ScalarType],
     ) -> Result<Option<PointerValue<'ctx>>> {
-        if !layout.contains(&ScalarType::String) {
+        if !layout.iter().any(|field| owns_heap_object(*field)) {
             return Ok(None);
         }
         if let Some(destroyer) = self.env_destroyers.get(func) {
@@ -3091,28 +3091,37 @@ impl<'ctx> Emitter<'ctx> {
             .ok_or_else(|| anyhow!("closure env destroyer has no environment parameter"))?
             .into_pointer_value();
         for (index, field) in layout.iter().enumerate() {
-            if *field != ScalarType::String {
+            if !owns_heap_object(*field) {
                 continue;
             }
-            // 字符串字段是 `{ i8*, i64 }`：句柄是第一个字段（字节首地址），
-            // 与发射层其他取句柄的地方同一形状（`rc_handle`）。
             let field_pointer = self.env_field_pointer(layout, environment, index)?;
-            let handle_pointer = llvm(self.builder.build_struct_gep(
-                string_type(self.context),
-                field_pointer,
-                0,
-                "env.string.handle",
-            ))?;
-            let handle = llvm(
+            let handle = if *field == ScalarType::String {
+                // 字符串字段是 `{ i8*, i64 }`：句柄是第一个字段（字节首地址），
+                // 与发射层其他取句柄的地方同一形状（`rc_handle`）。
+                let handle_pointer = llvm(self.builder.build_struct_gep(
+                    string_type(self.context),
+                    field_pointer,
+                    0,
+                    "env.string.handle",
+                ))?;
+                llvm(
+                    self.builder
+                        .build_load(pointer_type, handle_pointer, "env.string"),
+                )?
+                .into_pointer_value()
+            } else {
+                // Vec/Dict/Tuple/Struct 字段是 ptr 句柄；release 会按对象头
+                // 回调该对象自己的析构。
+                llvm(
+                    self.builder
+                        .build_load(pointer_type, field_pointer, "env.handle"),
+                )?
+                .into_pointer_value()
+            };
+            llvm(
                 self.builder
-                    .build_load(pointer_type, handle_pointer, "env.string"),
-            )?
-            .into_pointer_value();
-            llvm(self.builder.build_call(
-                self.runtime.release,
-                &[handle.into()],
-                "env.string.release",
-            ))?;
+                    .build_call(self.runtime.release, &[handle.into()], "env.release"),
+            )?;
         }
         llvm(self.builder.build_return(None))?;
         if let Some(resume_at) = resume_at {

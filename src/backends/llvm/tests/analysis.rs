@@ -528,7 +528,7 @@ fn test_native_closure_env_function_value_is_rejected() {
     // Assert
     let detail = error.to_string();
     assert!(
-        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+        detail.contains("closure environment boundary covers"),
         "diagnostic must name the environment type boundary: {detail}"
     );
     assert!(
@@ -3153,8 +3153,8 @@ fn test_native_container_global_is_rejected_with_location() {
 }
 
 #[test]
-fn test_native_closure_env_vec_field_is_rejected_with_location() {
-    // Arrange: 闭包环境只收 Int/Bool/Float/String 字段；容器捕获带创建点位置拒绝。
+fn test_native_closure_env_vec_field_is_accepted() {
+    // Arrange: S6.2b 起 Vec 句柄可进闭包环境；环境布局记成 Vec(Int)。
     let closure_ty = fn_type(vec![], MonoType::Int(64));
     let mut creator = base_function(
         closure_ty.clone(),
@@ -3183,7 +3183,7 @@ fn test_native_closure_env_vec_field_is_rejected_with_location() {
         vec![],
         vec![],
         vec![Instruction::Ret {
-            value: None,
+            value: Some(Operand::Const(ConstValue::Int(0))),
             span: Span::dummy(),
         }],
     );
@@ -3191,19 +3191,19 @@ fn test_native_closure_env_vec_field_is_rejected_with_location() {
     module.functions.push(layer);
 
     // Act
-    let error = analyze_module(&module, "vec_env.yx")
-        .err()
-        .expect("a Vec field in a closure environment must be rejected");
+    let analysis = analyze_module(&module, "vec_env.yx")
+        .expect("a Vec field in a closure environment must be accepted");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-        "rejection must name the environment field boundary: {detail}"
+    assert_eq!(
+        analysis.signatures["curry_layer"].closure_env.as_deref(),
+        Some(&[ScalarType::Vec(ContainerScalar::Int)][..]),
+        "the environment layout must keep the Vec(Int) handle"
     );
-    assert!(
-        detail.contains("vec_env.yx:4:9"),
-        "rejection must carry the creation-site position: {detail}"
+    assert_eq!(
+        analysis.functions["curry_layer"].locals.get(&0),
+        Some(&ScalarType::Vec(ContainerScalar::Int)),
+        "the environment slot 0 must be typed by the recorded layout"
     );
 }
 
@@ -4081,9 +4081,8 @@ fn test_native_dict_global_is_rejected_with_location() {
 }
 
 #[test]
-fn test_native_dict_closure_env_is_rejected_with_location() {
-    // Arrange: 闭包环境只收 Int/Bool/Float/String 字段；字典捕获带创建点位置
-    // 拒绝（S6.2a 的 env 边界不因 S4.2 放宽）。
+fn test_native_dict_closure_env_is_accepted() {
+    // Arrange: S6.2b 起 Dict 句柄可进闭包环境；环境布局记成 Dict(String, Int)。
     let closure_ty = fn_type(vec![], MonoType::Int(64));
     let mut creator = base_function(
         closure_ty.clone(),
@@ -4112,7 +4111,7 @@ fn test_native_dict_closure_env_is_rejected_with_location() {
         vec![],
         vec![],
         vec![Instruction::Ret {
-            value: None,
+            value: Some(Operand::Const(ConstValue::Int(0))),
             span: Span::dummy(),
         }],
     );
@@ -4120,23 +4119,27 @@ fn test_native_dict_closure_env_is_rejected_with_location() {
     module.functions.push(layer);
 
     // Act
-    let error = analyze_module(&module, "dict_env.yx")
-        .err()
-        .expect("a Dict field in a closure environment must be rejected");
+    let analysis = analyze_module(&module, "dict_env.yx")
+        .expect("a Dict field in a closure environment must be accepted");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-        "rejection must name the environment field boundary: {detail}"
+    assert_eq!(
+        analysis.signatures["curry_layer"].closure_env.as_deref(),
+        Some(
+            &[ScalarType::Dict {
+                key: ContainerScalar::String,
+                value: ContainerScalar::Int,
+            }][..]
+        ),
+        "the environment layout must keep the Dict handle"
     );
-    assert!(
-        detail.contains("Dict"),
-        "rejection must name the captured container: {detail}"
-    );
-    assert!(
-        detail.contains("dict_env.yx:4:9"),
-        "rejection must carry the creation-site position: {detail}"
+    assert_eq!(
+        analysis.functions["curry_layer"].locals.get(&0),
+        Some(&ScalarType::Dict {
+            key: ContainerScalar::String,
+            value: ContainerScalar::Int,
+        }),
+        "the environment slot 0 must be typed by the recorded layout"
     );
 }
 

@@ -3379,9 +3379,15 @@ fn analyze_stream(
                         | ScalarType::Bool
                         | ScalarType::Float
                         | ScalarType::String => layout.push(ty),
+                        // S6.2b：容器/Struct 句柄按 Shared 所有权进环境；环境析构
+                        // 逐字段 release。Closure 是 TransferOnly，捕获它需要
+                        // 另一套转移规则，仍不在支持集。
+                        other if owns_heap_object(other) && other != ScalarType::Closure => {
+                            layout.push(other);
+                        }
                         other => {
                             return Err(unsupported(format!(
-                                "MakeClosure env field {position} is {other:?}; the closure environment boundary covers Int, Bool, Float and String"
+                                "MakeClosure env field {position} is {other:?}; the closure environment boundary covers Int, Bool, Float, String, Vec, Dict, Tuple and Struct"
                             )));
                         }
                     }

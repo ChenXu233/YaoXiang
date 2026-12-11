@@ -125,7 +125,11 @@
         "native_aot::enabled::test_native_closure_env_with_two_string_fields_is_released_exactly_once",
         "native_aot::enabled::test_native_closure_env_scalar_fields_are_not_released",
         "native_aot::enabled::test_native_curry_env_without_string_fields_is_not_released_extra",
-        "native_aot::enabled::test_native_closure_env_copy_releases_fields_with_last_reference"
+        "native_aot::enabled::test_native_closure_env_copy_releases_fields_with_last_reference",
+        "native_aot::enabled::test_native_vec_closure_env_matches_vm",
+        "native_aot::enabled::test_native_dict_closure_env_matches_vm",
+        "native_aot::enabled::test_native_tuple_closure_env_matches_vm",
+        "native_aot::enabled::test_native_struct_closure_env_matches_vm"
       ]
     },
     {
@@ -147,7 +151,6 @@
         "native_aot::enabled::test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic",
         "native_aot::enabled::test_native_vec_store_index_beyond_length_is_rejected_with_location",
         "native_aot::enabled::test_native_vec_nested_container_is_rejected_with_location",
-        "native_aot::enabled::test_native_vec_closure_env_is_rejected_with_location",
         "native_aot::enabled::test_native_std_list_push_is_rejected_with_location",
         "native_aot::enabled::test_native_container_global_is_rejected"
       ]
@@ -169,7 +172,6 @@
         "native_aot::enabled::test_native_dict_owned_string_key_is_released_exactly_once",
         "native_aot::enabled::test_native_dict_nested_value_is_rejected_with_location",
         "native_aot::enabled::test_native_dict_global_is_rejected_with_location",
-        "native_aot::enabled::test_native_dict_closure_env_is_rejected_with_location",
         "native_aot::enabled::test_native_std_dict_function_is_rejected_with_location",
         "native_aot::enabled::test_native_dict_float_key_ir_is_rejected_with_location"
       ]
@@ -211,8 +213,7 @@
         "native_aot::enabled::test_native_struct_many_fields_matches_vm",
         "native_aot::enabled::test_native_struct_generic_instance_matches_vm",
         "native_aot::enabled::test_native_struct_global_is_rejected",
-        "native_aot::enabled::test_native_struct_as_vec_element_is_rejected_with_location",
-        "native_aot::enabled::test_native_struct_closure_env_is_rejected_with_location"
+        "native_aot::enabled::test_native_struct_as_vec_element_is_rejected_with_location"
       ]
     }
   ]
