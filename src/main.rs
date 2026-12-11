@@ -83,6 +83,21 @@ enum EmitKind {
     Bytecode,
 }
 
+/// Native optimization level selected by `--opt-level` (RFC-031 的 O0/O2 子集).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum OptLevelArg {
+    #[value(name = "O0")]
+    O0,
+    #[value(name = "O2")]
+    O2,
+}
+
+impl OptLevelArg {
+    fn is_o2(self) -> bool {
+        matches!(self, Self::O2)
+    }
+}
+
 /// A high-performance programming language with "everything is type" philosophy
 #[derive(Parser, Debug)]
 #[command(name = "yaoxiang-rs")]
@@ -270,6 +285,10 @@ enum Commands {
         /// Embed debug section into .42 (sources + ip->span mapping)
         #[arg(long)]
         debug_info: bool,
+
+        /// Optimization level for the native executable (O2 requires --emit exe)
+        #[arg(long = "opt-level", value_enum, default_value = "O0")]
+        opt_level: OptLevelArg,
     },
 
     /// Explain an error code
@@ -760,8 +779,14 @@ fn dispatch_command(command: Commands) -> Result<()> {
             emit,
             output,
             debug_info,
+            opt_level,
         } => match emit {
             EmitKind::Bytecode => {
+                if opt_level.is_o2() {
+                    anyhow::bail!(
+                        "--opt-level O2 requires --emit exe; bytecode has no optimization level"
+                    );
+                }
                 let output_path = output.unwrap_or_else(|| {
                     let mut path = file.clone();
                     path.set_extension("42");
@@ -771,6 +796,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
                     .with_context(|| format!("Failed to build bytecode: {}", file.display()))?;
             }
             EmitKind::Exe => {
+                let optimize = opt_level.is_o2();
                 let output_path = output.unwrap_or_else(|| {
                     let mut path = file.clone();
                     path.set_extension("");
@@ -791,14 +817,14 @@ fn dispatch_command(command: Commands) -> Result<()> {
                         &file,
                         &output_path,
                         debug_info,
-                        false,
+                        optimize,
                         project_config.compile_config(),
                     )
                     .with_context(|| {
                         format!("Failed to build native executable: {}", file.display())
                     })?;
                 } else {
-                    yaoxiang::build_native_with_options(&file, &output_path, debug_info, false)
+                    yaoxiang::build_native_with_options(&file, &output_path, debug_info, optimize)
                         .with_context(|| {
                             format!("Failed to build native executable: {}", file.display())
                         })?;

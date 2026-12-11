@@ -38,6 +38,40 @@ fn test_build_default_remains_bytecode_during_migration() {
     );
 }
 
+#[test]
+fn test_build_opt_level_o2_rejects_bytecode_emit() {
+    // Arrange
+    let dir = tempfile::TempDir::new().expect("optimize bytecode tempdir");
+    let source = dir.path().join("demo.yx");
+    let bytecode = dir.path().join("demo.42");
+    std::fs::write(&source, "main = () => { print(42) }").expect("write optimize fixture");
+
+    // Act
+    let output = std::process::Command::new(test_yx_bin())
+        .current_dir(dir.path())
+        .arg("build")
+        .arg(&source)
+        .arg("--opt-level")
+        .arg("O2")
+        .output()
+        .expect("run optimize bytecode build");
+
+    // Assert
+    assert!(
+        !output.status.success(),
+        "bytecode build must reject --opt-level O2"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--opt-level O2") && stderr.contains("--emit exe"),
+        "error should point at the native-only scope: {stderr:?}"
+    );
+    assert!(
+        !bytecode.exists(),
+        "rejected build must not create a bytecode artifact"
+    );
+}
+
 #[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
 mod enabled {
     use super::test_yx_bin;
@@ -908,6 +942,67 @@ mod enabled {
             std::fs::read(&output_path).expect("read preserved output"),
             b"previous-good-output",
             "missing linker must not overwrite previous output"
+        );
+    }
+
+    #[test]
+    fn test_native_cli_optimize_builds_equivalent_executable() {
+        // Arrange
+        let dir = TempDir::new().expect("native CLI optimize tempdir");
+        let source = dir.path().join("optimized.yx");
+        let executable = dir.path().join("optimized-o2");
+        std::fs::write(
+            &source,
+            "use std.io\nmain: () -> Void = {\n    io.println(42)\n}\nmain()\n",
+        )
+        .expect("write optimize fixture");
+
+        let vm = Command::new(test_yx_bin())
+            .current_dir(dir.path())
+            .arg("run")
+            .arg(&source)
+            .output()
+            .expect("run optimize fixture on VM");
+
+        // Act
+        let cli = Command::new(test_yx_bin())
+            .current_dir(dir.path())
+            .arg("build")
+            .arg(&source)
+            .arg("--emit")
+            .arg("exe")
+            .arg("--opt-level")
+            .arg("O2")
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .expect("run optimized CLI build");
+
+        // Assert
+        assert!(
+            vm.status.success(),
+            "VM optimize fixture failed: {}",
+            String::from_utf8_lossy(&vm.stderr)
+        );
+        assert!(
+            cli.status.success(),
+            "optimized CLI build failed: {}",
+            String::from_utf8_lossy(&cli.stderr)
+        );
+        let native = run_native(&executable);
+        assert!(
+            native.status.success(),
+            "optimized native fixture failed: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert_eq!(
+            native.status.code(),
+            vm.status.code(),
+            "optimized native/VM status mismatch"
+        );
+        assert_eq!(
+            native.stdout, vm.stdout,
+            "optimized native/VM stdout mismatch"
         );
     }
 

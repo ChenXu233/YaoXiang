@@ -3014,6 +3014,7 @@ test_native_named_args_may_omit_optional_parameter	tests/integration/named_args_
 test_native_named_args_may_omit_variadic_tail	tests/integration/named_args_native.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_named_args_with_variadic_tail_still_formats	tests/integration/named_args_native.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_build_default_remains_bytecode_during_migration	tests/integration/native_aot.rs	assert_eqx1 assertx1 expectx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_build_opt_level_o2_rejects_bytecode_emit	tests/integration/native_aot.rs	assertx3 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_project_bin_entry_function_is_called	tests/integration/native_aot.rs	assert_eqx2 expectx2 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_script_unused_main_is_rejected	tests/integration/native_aot.rs	assert_eqx1 assertx4 expectx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_script_without_main_still_builds	tests/integration/native_aot.rs	assertx1 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
@@ -3033,6 +3034,7 @@ test_native_if_tail_value_matches_vm	tests/integration/native_aot.rs	helperx3	�
 test_native_unreachable_unsupported_function_is_ignored	tests/integration/native_aot.rs	assertx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_debug_info_is_not_silently_ignored	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_missing_linker_preserves_output	tests/integration/native_aot.rs	assert_eqx1 assertx2 expectx5 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_cli_optimize_builds_equivalent_executable	tests/integration/native_aot.rs	assert_eqx2 assertx3 expectx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_cli_emit_exe_uses_source_stem	tests/integration/native_aot.rs	assertx3 expectx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_local_multi_arm_merge_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_value_destination_readback	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
