@@ -46,17 +46,23 @@ FFI、证明系统的接口：
 
 ### 2.1 已确认的事实
 
-| 位置           | 当前行为                                                                  | 证据                                            |
-| -------------- | ------------------------------------------------------------------------- | ----------------------------------------------- |
-| `MonoType`     | `Int(usize)`、`Float(usize)` 承载宽度；`Int`/`Float` 别名落到 64 位       | `src/frontend/core/types/mono.rs`               |
-| 算术结果       | `Int ⊕ Int` 返回左操作数类型；`Float ⊕ Float` 同样                        | `arithmetic_result_ty`                          |
-| 混合 Int/Float | 结果恒为 `Float(64)`                                                      | `arithmetic_result_ty`                          |
-| 判等           | `unify` 要求 `Int(n1)` 与 `Int(n2)` 的 `n1 == n2`                         | `TypeConstraintSolver::unify`                   |
-| 运算符接口     | 内建标量匹配按变体比较，宽度不敏感                                        | `operator_interfaces`                           |
-| 字面量         | 整数字面量默认 `Int(64)`；期望类型传播有限                                | 推断/签名路径                                   |
-| 解释器         | `RuntimeValue::Int(i64)` 统一表示；`int_op` 用 checked 只覆盖 i64 溢出    | `src/backends/interpreter/executor/executor.rs` |
-| `Cast` 指令    | 按运行期 type_id（Int/Float/Bool/String/Char/Void）转换，不是数值宽度转换 | `src/backends/interpreter/executor/ops/misc.rs` |
-| 精化证明       | 只有 `Refined`/evidence/规格位置进入证明管道；普通 `Int64` 不生成义务     | `src/frontend/core/sema/layers/predicate.rs`    |
+| 位置           | 当前行为                                                                                               | 证据                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| `MonoType`     | `Int(usize)`、`Float(usize)` 承载宽度；`Int`/`Float` 别名落到 64 位                                    | `src/frontend/core/types/mono.rs`               |
+| 算术结果       | `Int ⊕ Int` 返回左操作数类型；`Float ⊕ Float` 同样                                                     | `arithmetic_result_ty`                          |
+| 混合 Int/Float | 结果恒为 `Float(64)`                                                                                   | `arithmetic_result_ty`                          |
+| 判等           | `unify` 要求 `Int(n1)` 与 `Int(n2)` 的 `n1 == n2`                                                      | `TypeConstraintSolver::unify`                   |
+| 运算符接口     | 内建标量匹配按变体比较，宽度不敏感                                                                     | `operator_interfaces`                           |
+| 字面量         | 整数字面量默认 `Int(64)`；非 64 位字面量在返回/注解/实参位均被拒绝，没有期望类型传播                   | 附录 A.5                                        |
+| 赋值           | 整数赋值只接受同宽度；`Int8/16/32/64 → Float32/64` 被接受（隐式 Int→Float）；Float 宽度之间不 widening | 附录 A.4                                        |
+| 参数           | 整数宽度不同拒绝；`Int32 → Float64` 接受；`Float32 → Float64` 拒绝                                     | 附录 A.4                                        |
+| 字段           | 只接受完全同型；`Int32 → Int64`、`Int32 → Float64` 均拒绝                                              | 附录 A.4                                        |
+| 容器构造       | `Vec(T)(a)` 不检查元素类型：String 进 `Vec(Int64)`、Int64 进 `Vec(Int32)` 都通过                       | 附录 A.4                                        |
+| 常量溢出/除零  | `x: Int64 = MAX; x + 1` 通过；`1 / 0` 通过；编译期不报                                                 | 附录 A.6                                        |
+| `as`           | 解析通过，IR 生成报 E3005 unhandled expression                                                         | 附录 A.6                                        |
+| 解释器         | `RuntimeValue::Int(i64)` 统一表示；`int_op` 用 checked 只覆盖 i64 溢出                                 | `src/backends/interpreter/executor/executor.rs` |
+| `Cast` 指令    | 按运行期 type_id（Int/Float/Bool/String/Char/Void）转换，不是数值宽度转换                              | `src/backends/interpreter/executor/ops/misc.rs` |
+| 精化证明       | 只有 `Refined`/evidence/规格位置进入证明管道；普通 `Int64` 不生成义务                                  | `src/frontend/core/sema/layers/predicate.rs`    |
 
 ### 2.2 已复现的泄漏（C-03）
 
@@ -69,19 +75,23 @@ FFI、证明系统的接口：
 | `dict.new()` 的未知类型                   | IR 落 `TypeRef("?")`，check 通过 | 验证位置拒绝（P1-04）                                               |
 | SMT 裸 `unsat` / Bool 证明函数            | 直接放行                         | 内核证书/证明项，否则 Unproven（P2）                                |
 
-### 2.3 待补测矩阵
+### 2.3 审计范围与待补
 
-现状审计还需要覆盖：
+已覆盖类型检查面（附录 A）：
 
-- 4 个 Int 宽度 × 4 个 Int 宽度；
-- 2 个 Float 宽度 × 2 个 Float 宽度；
-- Int × Float；
-- 运算符 `+ - * / %`、比较、位运算、移位；
-- 字面量、赋值、参数、返回、字段、容器元素、常量折叠；
-- IR 值类型、解释器结果、AOT 结果、FFI 边界；
+- 4 个 Int 宽度 × 4 个 Int 宽度、2 个 Float 宽度 × 2、Int × Float；
+- 运算符 `+ - * / %`、比较、位运算、移位（代表宽度对）；
+- 字面量、赋值、返回、参数、字段、容器构造、常量溢出/除零、`as`。
+
+待补：
+
+- IR 值类型、解释器运行期值、AOT 宽度；
+- 常量折叠的溢出值（是否 wrap、在哪一层）；
+- Float32 实际存储/运算精度；
+- FFI 边界宽度；
 - 每个位置是否进入证明系统、是否生成 `NoOverflow`/`InRange`。
 
-审计结果进附录 A；在矩阵填满前，本设计的规则表只算“待验证的提案”。
+附录 A 的结论是 B1 规则的 before 基线；规则表不以当前行为为依据。
 
 ## 3. 类型模型
 
@@ -150,6 +160,9 @@ C 式常规算术转换的分界。
   `None`；验证代码优先用这个。
 - `InRange`/`FitsInt32` 精化：证明值在目标宽度范围内，允许隐式/受检转换。
 
+现状：`as` 解析通过，但 IR 生成报 E3005 `unhandled expression`（附录 A.6）；
+B1 实现时必须先把数值 cast 落成 IR 节点，否则 `as` 只是语法占位。
+
 ## 5. 字面量与常量求值
 
 - 有期望数值类型：字面量取期望类型，做范围检查；超范围报 E4011。
@@ -195,6 +208,8 @@ v1 只支持具体宽度 + 默认化：
 - 目标类型 `U`，源类型 `T`：要求 `T ⊑ U`，或显式转换。
 - 否则报 E1002，文案说明“从 Int64 到 Int32 需要显式 `as` 或 checked 转换”。
 - 容器元素、数组长度、FFI 参数/返回走同一规则。
+- 现状 `Vec(T)(...)` 不检查元素类型（附录 A.4）；B1 必须在容器构造入口补元素类型检查，
+  不能依赖构造器放行。
 - 函数返回位与参数位不做隐式 narrowing；向上的 widening 允许。
 
 ## 8. 溢出：T2+
@@ -373,7 +388,134 @@ B1 的验收不是“加法能过”，而是矩阵闭合。
 
 ## 附录 A：现状探测表
 
-待补。探测命令、源码、实际输出按 C-03 的格式记录，不放私有路径。
+### A.1 方法
+
+- 探测日期 2026-12-11；代码基线 `935df4612`；命令
+  `target/debug/yaoxiang-rs.exe check --json --no-progress <file>`。
+- 每个探测是一个最小 `.yx` 文件；探针文件只落本机临时目录，不入库；下表是结果本身。
+- 共 626 条：555 条主矩阵（宽度对 × 运算符 / 位置 / 字面量）+
+  71 条补充（赋值、注解、实参、容器、常量）。
+- 结果类型的读法：把期望类型写成无关类型（如 `Bool`），从 E1012 的
+  `found '<type>'` 读实际类型；`OK` 表示探测按该期望类型通过。
+- 这是“当前行为”的审计，不是规范；规范以本文第 3–8 节为准。
+
+### A.2 `+` 的结果类型
+
+| 左 \ 右 | Int8    | Int16   | Int32   | Int64   | Float32 | Float64 |
+| ------- | ------- | ------- | ------- | ------- | ------- | ------- |
+| Int8    | int8    | int8    | int8    | int8    | float64 | float64 |
+| Int16   | int16   | int16   | int16   | int16   | float64 | float64 |
+| Int32   | int32   | int32   | int32   | int32   | float64 | float64 |
+| Int64   | int64   | int64   | int64   | int64   | float64 | float64 |
+| Float32 | float64 | float64 | float64 | float64 | float32 | float32 |
+| Float64 | float64 | float64 | float64 | float64 | float64 | float64 |
+
+同族算术取左操作数；Int×Float 恒为 `Float64`；`Float32` 在右操作数时也退回左操作数。
+
+### A.3 运算符结果（代表宽度对）
+
+| 宽度对           | `+ - * / %` | `& \| ^` | `<< >>` | `< ==` |
+| ---------------- | ----------- | -------- | ------- | ------ |
+| Int32, Int32     | int32       | int32    | int32   | bool   |
+| Int32, Int64     | int32       | int32    | int32   | E1002  |
+| Int64, Int32     | int64       | int64    | int64   | E1002  |
+| Int64, Int64     | int64       | int64    | int64   | bool   |
+| Float32, Float32 | float32     | 未测     | 未测    | bool   |
+| Float32, Float64 | float32     | 未测     | 未测    | E1002  |
+| Float64, Float32 | float64     | 未测     | 未测    | E1002  |
+| Int32, Float64   | float64     | 未测     | 未测    | E1002  |
+| Float64, Int32   | float64     | 未测     | 未测    | E1002  |
+
+比较在同族同宽度下为 `Bool`；混合 Int 宽度或 Int/Float 比较均 E1002。
+
+### A.4 位置
+
+**返回位**（6×6；非对角线给出 E1012 的 `found`，即没有隐式转换）：
+
+| 源 \ 目标 | Int8    | Int16   | Int32   | Int64   | Float32 | Float64 |
+| --------- | ------- | ------- | ------- | ------- | ------- | ------- |
+| Int8      | OK      | int8    | int8    | int8    | int8    | int8    |
+| Int16     | int16   | OK      | int16   | int16   | int16   | int16   |
+| Int32     | int32   | int32   | OK      | int32   | int32   | int32   |
+| Int64     | int64   | int64   | int64   | OK      | int64   | int64   |
+| Float32   | float32 | float32 | float32 | float32 | OK      | float32 |
+| Float64   | float64 | float64 | float64 | float64 | float64 | OK      |
+
+**赋值位**（`x: 目标 = 源值`）：
+
+| 源 \ 目标 | Int8  | Int16 | Int32 | Int64 | Float32 | Float64 |
+| --------- | ----- | ----- | ----- | ----- | ------- | ------- |
+| Int8      | OK    | E1002 | E1002 | E1002 | OK      | OK      |
+| Int16     | E1002 | OK    | E1002 | E1002 | OK      | OK      |
+| Int32     | E1002 | E1002 | OK    | E1002 | OK      | OK      |
+| Int64     | E1002 | E1002 | E1002 | OK    | OK      | OK      |
+| Float32   | E1002 | E1002 | E1002 | E1002 | OK      | E1002   |
+| Float64   | E1002 | E1002 | E1002 | E1002 | E1002   | OK      |
+
+整数宽度之间没有隐式 widening；Int→Float 的赋值反而被接受；Float 宽度之间不 widening。
+
+**参数 / 字段 / 容器**（代表转换）：
+
+| 转换              | 返回    | 赋值  | 参数  | 字段  | `Vec(T)(v)` |
+| ----------------- | ------- | ----- | ----- | ----- | ----------- |
+| Int32 → Int64     | int32   | E1002 | E1002 | E1002 | OK          |
+| Int64 → Int32     | int64   | E1002 | E1002 | E1002 | OK          |
+| Int32 → Float64   | int32   | OK    | OK    | E1002 | OK          |
+| Float32 → Float64 | float32 | E1002 | E1002 | E1002 | OK          |
+| Float64 → Float32 | float64 | E1002 | E1002 | E1002 | OK          |
+
+容器构造没有元素类型检查：`String` 进 `Vec(Int64)`、`Int64` 进 `Vec(Int32)`
+都通过；`[1, 2]` 在 `Vec(Int32)` 期望下被推断为 `Vec(Int64)`。
+
+### A.5 字面量
+
+| 期望类型                      | 返回位              | 注解位              | 实参位              |
+| ----------------------------- | ------------------- | ------------------- | ------------------- |
+| `Int8 = 127`                  | E1002 found int64   | E1002 found int64   | E1002 found int64   |
+| `Int16 = 32767`               | E1002 found int64   | E1002 found int64   | E1002 found int64   |
+| `Int32 = 2147483647`          | E1002 found int64   | E1002 found int64   | E1002 found int64   |
+| `Int64 = 9223372036854775807` | OK                  | OK                  | OK                  |
+| `Float32 = 1.5`               | E1002 found float64 | E1002 found float64 | E1002 found float64 |
+| `Float64 = 1.5`               | OK                  | OK                  | OK                  |
+| `Int = 1`                     | OK                  | —                   | —                   |
+| `Float = 1.5`                 | OK                  | —                   | —                   |
+
+字面量只认 `Int64`/`Float64`；没有期望类型传播，也没有按宽度做范围检查。
+
+### A.6 特殊探测
+
+| 探测                                     | 当前结果                                         |
+| ---------------------------------------- | ------------------------------------------------ |
+| `x: Int64 = MAX; x + 1`                  | 通过；编译期不报溢出                             |
+| `1 / 0`（`Int64`）                       | 通过；编译期不报除零                             |
+| `2147483647 + 1`（无注解）               | 推断 `Int64`，不是 `Int32` 溢出探测              |
+| `a: Int32 << b: Int64`                   | 结果 `Int32`                                     |
+| `a: Int64 << b: Int32`                   | 结果 `Int64`                                     |
+| `a as Int32` / `as Int64` / `as Float64` | 解析通过，IR 生成报 E3005 `unhandled expression` |
+| `Float32 + Float64`                      | 结果 `Float32`（左操作数）                       |
+| `Int32 < Int64`                          | E1002                                            |
+
+### A.7 结论
+
+当前实现不是 B1，也不是统一的“左操作数”规则：
+
+1. 同族算术取左操作数；Int×Float 恒为 `Float64`；
+2. 返回/字段只接受完全同型；赋值/参数接受 Int→Float，但不接受整数 widening；
+3. Float 宽度之间不 widening（`Float32 → Float64` 也拒绝）；
+4. 字面量只认 64 位，没有期望类型传播；
+5. `Vec(T)(...)` 不检查元素类型，是一个独立的类型漏洞；
+6. Int64 常量溢出/除零编译期不报；
+7. `as` 语法存在但 IR 未实现。
+
+这些是 B1 规则的 before 基线；规则表不能以当前行为为依据。
+
+### A.8 待补
+
+- IR 值类型、解释器运行期值、AOT 宽度；
+- 常量折叠的溢出值（是否 wrap、在哪一层）；
+- Float32 实际存储/运算精度；
+- FFI 边界宽度；
+- 容器构造函数的类型检查缺口。
 
 ## 附录 B：宽度/join 矩阵
 
