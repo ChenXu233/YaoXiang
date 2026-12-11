@@ -76,3 +76,7 @@ mod fn_value_call;
 /// 渲染级锚（CLI 子进程级，YAOXIANG_LANG 钉语言）
 #[path = "integration/diagnostic_i18n.rs"]
 mod diagnostic_i18n;
+
+/// C-03：type-leak 红态审计（verification.md §1.2.1–§1.2.4 / §10.0 C-03）
+#[path = "integration/type_leak_audit.rs"]
+mod type_leak_audit;

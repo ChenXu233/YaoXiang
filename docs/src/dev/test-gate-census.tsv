@@ -2259,6 +2259,41 @@ test_open_chain_stops_at_bound	src/middle/passes/mono/tests/monomorphizer.rs	ass
 test_open_chain_unclosed_term_is_not_fired	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_open_term_disproved_value_is_not_fired	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_symbolic_type_request_is_not_limited_by_open_chain	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_certificate_note_does_not_change_signature_hash	src/middle/verification/tests/certificate.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verdict_predicates_are_mutually_exclusive	src/middle/verification/tests/certificate.rs	assertx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_unproven_reason_display_includes_mechanical_cause	src/middle/verification/tests/certificate.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_accepts_reflexive_equality_certificate	src/middle/verification/tests/kernel.rs	assert_eqx3 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_rejects_tampered_signature_hash	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_rejects_goal_mismatch	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_rejects_unregistered_axiom	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_accepts_registered_axiom	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_rejects_wrong_proof_term	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_budget_exhaustion_is_unproven	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_check_type_accepts_record_type	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_kernel_check_type_rejects_term_of_data_type	src/middle/verification/tests/kernel.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_obligation_set_from_specs_assigns_sequential_ids	src/middle/verification/tests/obligation.rs	assert_eqx8 assertx2 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_obligation_set_records_origin_and_context	src/middle/verification/tests/obligation.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_goal_display_names_proposition_and_expected_type	src/middle/verification/tests/obligation.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_pipeline_proves_specs_end_to_end	src/middle/verification/tests/pipeline.rs	assert_eqx3 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_obligation_generation_from_core_definition_is_kernel_checked	src/middle/verification/tests/pipeline.rs	matchesx1 assertx1 expectx4 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_verification_pipeline_marks_unsynthesizable_spec_unproven	src/middle/verification/tests/pipeline.rs	assert_eqx3 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_direct_producer_synthesizes_reflexive_equality	src/middle/verification/tests/producer.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_direct_producer_synthesizes_conjunction	src/middle/verification/tests/producer.rs	matchesx1 assertx1 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_direct_producer_returns_none_for_open_goal	src/middle/verification/tests/producer.rs	assertx1 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_direct_producer_uses_candidate_for_check_goal	src/middle/verification/tests/producer.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_logic_signature_hash_is_order_independent	src/middle/verification/tests/signature.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_logic_signature_hash_changes_with_axiom_set	src/middle/verification/tests/signature.rs	assert_nex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_logic_signature_admits_only_registered_axiom	src/middle/verification/tests/signature.rs	assert_eqx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_logic_signature_with_explicit_hash_preserves_hash	src/middle/verification/tests/signature.rs	assert_eqx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_proof_state_reports_proved_without_diagnostic	src/middle/verification/tests/state.rs	assert_eqx5 assertx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_state_reports_unproven_as_e4023_with_span	src/middle/verification/tests/state.rs	assert_eqx3 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_proof_state_reports_disproved_as_e4018	src/middle/verification/tests/state.rs	assert_eqx3 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rule1_named_record_type_and_type_family_are_types	src/middle/verification/tests/three_rules.rs	matchesx2 assertx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rule2_proof_is_function_returning_proposition	src/middle/verification/tests/three_rules.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rule2_wrong_proof_function_is_rejected	src/middle/verification/tests/three_rules.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rule3_pre_is_parameter_type_and_post_is_return_type	src/middle/verification/tests/three_rules.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rule3_wrong_postcondition_proof_is_rejected	src/middle/verification/tests/three_rules.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_rule1_record_field_uses_dependent_field_type	src/middle/verification/tests/three_rules.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_binaries_prebuilt_downloads_verifies_and_extracts	src/package/build/tests/binaries.rs	assert_eqx3 unwrapx2 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_binaries_checksum_mismatch_falls_back_to_source_build	src/package/build/tests/binaries.rs	assert_eqx1 assertx1 unwrapx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_binaries_other_platform_falls_back	src/package/build/tests/binaries.rs	assert_eqx1 unwrapx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
@@ -3197,6 +3232,10 @@ test_spawn_basic	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-
 test_spawn_ref	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_destructure	tests/integration/token_system.rs	assertx1 is_okx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_shadow_err	tests/integration/token_system.rs	assertx1 is_errx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_numeric_mixed_width_arithmetic_accepted_with_left_operand_type	tests/integration/type_leak_audit.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_path_join_drops_refinement_and_skips_post_join_obligation	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_unknown_call_result_type_enters_ir_without_rejection	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_proof_trust_accepts_bare_smt_unsat_and_bool_proof_fn	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_all_multifile_projects_pass	tests/yx_multifile_runner.rs	assertx6 helperx2 match_panicx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_all_yx_files_pass	tests/yx_runner.rs	assertx5 helperx2 match_panicx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_yx_file_headers	tests/yx_runner.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
