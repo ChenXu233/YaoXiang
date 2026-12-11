@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use crate::backends::llvm::analysis::{
     analyze_module, fn_signature, owned_value_rule, owns_heap_object, phi_transfers,
-    ContainerScalar, OwnedValueRule, ScalarType,
+    ContainerScalar, OwnedValueRule, ScalarType, StructShapeContext, StructShapeTable,
 };
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
@@ -4583,19 +4583,31 @@ fn struct_mono(
 
 #[test]
 fn test_native_struct_shape_accepts_scalar_fields() {
-    // Arrange: 两个 Int 字段的 Struct。
+    // Arrange: 两个 Int 字段的 Struct，形状经模块表驻留。
     let ty = struct_mono(
         "Point",
         vec![("x", MonoType::Int(64)), ("y", MonoType::Int(64))],
     );
+    let table = StructShapeTable::default();
+    let shapes = std::collections::HashMap::new();
+    let generic_decls = std::collections::HashMap::new();
+    let generic_params = std::collections::HashMap::new();
+    let ctx = StructShapeContext {
+        table: &table,
+        shapes: &shapes,
+        generic_type_decls: &generic_decls,
+        generic_type_params: &generic_params,
+    };
 
     // Act
-    let scalar = ScalarType::from_mono(&ty).expect("scalar Struct is inside the S4.5 shape set");
+    let scalar = ScalarType::from_mono_with(&ty, Some(ctx))
+        .expect("scalar Struct is inside the S4.6 shape set");
 
     // Assert
-    let ScalarType::Struct(shape) = scalar else {
+    let ScalarType::Struct(shape_id) = scalar else {
         panic!("Struct must map to ScalarType::Struct, got {scalar:?}");
     };
+    let shape = table.get(shape_id);
     assert_eq!(shape.len(), 2, "the shape must keep both data fields");
     assert_eq!(
         shape.field(0).map(|field| field.scalar()),
@@ -4605,19 +4617,35 @@ fn test_native_struct_shape_accepts_scalar_fields() {
 }
 
 #[test]
-fn test_native_struct_shape_rejects_string_field() {
-    // Arrange: 第一片只收 Int/Bool/Float 数据字段。
+fn test_native_struct_shape_accepts_string_field() {
+    // Arrange: S4.6 起 String 是合法数据字段。
     let ty = struct_mono(
         "Point",
         vec![("name", MonoType::make_string()), ("x", MonoType::Int(64))],
     );
+    let table = StructShapeTable::default();
+    let shapes = std::collections::HashMap::new();
+    let generic_decls = std::collections::HashMap::new();
+    let generic_params = std::collections::HashMap::new();
+    let ctx = StructShapeContext {
+        table: &table,
+        shapes: &shapes,
+        generic_type_decls: &generic_decls,
+        generic_type_params: &generic_params,
+    };
 
     // Act
-    let error = ScalarType::from_mono(&ty).expect_err("String fields must be rejected");
+    let scalar = ScalarType::from_mono_with(&ty, Some(ctx))
+        .expect("String fields are inside the S4.6 shape set");
 
     // Assert
-    assert!(
-        error.to_string().contains("String fields are outside"),
-        "the rejection must name the String field boundary: {error}"
+    let ScalarType::Struct(shape_id) = scalar else {
+        panic!("Struct must map to ScalarType::Struct, got {scalar:?}");
+    };
+    let shape = table.get(shape_id);
+    assert_eq!(
+        shape.field(0).map(|field| field.scalar()),
+        Some(ScalarType::String),
+        "the first field must keep its String type"
     );
 }

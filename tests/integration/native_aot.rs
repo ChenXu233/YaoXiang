@@ -6719,40 +6719,42 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_struct_string_field_is_rejected_with_location() {
-        // Arrange: 第一片只收 Int/Bool/Float 数据字段；String 字段在构造点
-        // 带位置拒绝，不静默按标量布局分配。
-        let dir = TempDir::new().expect("struct string field tempdir");
-        let source = dir.path().join("struct_string_field.yx");
-        let executable = dir.path().join("struct_string_field");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { name: String, x: Int }\n",
-                "main: () -> Void = { p = Point(\"a\", 1) }\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct string field fixture");
+    fn test_native_struct_string_field_matches_vm() {
+        // Arrange: String 字段的构造、读、原地写与内容比较。
+        let source = concat!(
+            "use std.io\n",
+            "use std.assert\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "main: () -> Void = {\n",
+            "    mut n = Named(\"alice\", 7)\n",
+            "    io.println(n.name)\n",
+            "    io.println(n.id)\n",
+            "    n.name = \"bob\"\n",
+            "    io.println(n.name)\n",
+            "    assert.assert(n.name == \"bob\", \"string field after write\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct String fields must stay outside the S4.5 slice");
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_string_field");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("Struct String fields are outside"),
-            "rejection must name the String field boundary: {detail}"
+    #[test]
+    fn test_native_struct_string_field_releases_exactly_once() {
+        // Arrange: 结构体持有 String 字段的一份引用；结构体回收时字段 release。
+        let source = concat!(
+            "use std.io\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "main: () -> Void = {\n",
+            "    n = Named(\"alice\", 7)\n",
+            "    io.println(n.name)\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:2:", source.display())),
-            "rejection must carry the construction position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_string_rc", 1);
     }
 
     #[test]
@@ -6789,82 +6791,117 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_struct_equality_is_rejected_with_location() {
-        // Arrange: Struct 判等不在本片，Eq 在分析层带位置拒绝。
-        let dir = TempDir::new().expect("struct equality tempdir");
-        let source = dir.path().join("struct_equality.yx");
-        let executable = dir.path().join("struct_equality");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "Point: Type = { x: Int, y: Int }\n",
-                "main: () -> Void = {\n",
-                "    p = Point(1, 2)\n",
-                "    q = Point(1, 2)\n",
-                "    assert.assert(p == q, \"eq\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct equality fixture");
+    fn test_native_struct_equality_matches_vm() {
+        // Arrange: 同形状 Struct 的 Eq/Ne；String 字段按内容比较，Float 按
+        // VM 容器 deep_eq 的位模式比较。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(Point(1, 2) == Point(1, 2), \"same ints\")\n",
+            "    assert.assert(Point(1, 2) != Point(1, 3), \"differing ints\")\n",
+            "    assert.assert(Named(\"a\", 1) == Named(\"a\", 1), \"same string content\")\n",
+            "    assert.assert(Named(\"a\", 1) != Named(\"b\", 1), \"differing string content\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct equality must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("equality requires two operands"),
-            "rejection must go through the equality boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:6:", source.display())),
-            "rejection must carry the equality position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_equality");
     }
 
     #[test]
-    fn test_native_struct_nested_field_is_rejected_with_location() {
-        // Arrange: Struct 字段暂不收嵌套 Struct；构造 Line 时带位置拒绝。
-        let dir = TempDir::new().expect("nested struct tempdir");
-        let source = dir.path().join("nested_struct.yx");
-        let executable = dir.path().join("nested_struct");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { x: Int, y: Int }\n",
-                "Line: Type = { a: Point, b: Point }\n",
-                "main: () -> Void = { l = Line(Point(1, 2), Point(3, 4)) }\n",
-                "main()\n",
-            ),
-        )
-        .expect("write nested struct fixture");
+    fn test_native_struct_nested_field_matches_vm() {
+        // Arrange: Struct 字段可以是另一个 Struct；嵌套读、写、判等都按
+        // 递归形状发射。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Line: Type = { a: Point, b: Point }\n",
+            "main: () -> Void = {\n",
+            "    mut l = Line(Point(1, 2), Point(3, 4))\n",
+            "    io.println(l.a.x)\n",
+            "    io.println(l.b.y)\n",
+            "    l.a.x = 9\n",
+            "    io.println(l.a.x)\n",
+            "    assert.assert(l.a == Point(9, 2), \"nested field eq\")\n",
+            "    assert.assert(Line(Point(1, 2), Point(3, 4)) == Line(Point(1, 2), Point(3, 4)), \"nested eq\")\n",
+            "    assert.assert(Line(Point(1, 2), Point(3, 4)) != Line(Point(1, 2), Point(3, 5)), \"nested ne\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("nested Struct fields must stay outside the S4.5 slice");
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_nested");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("Struct type \"Line\" is outside the S4.5 slice")
-                && detail.contains("field \"a\""),
-            "rejection must name the nested field: {detail}"
+    #[test]
+    fn test_native_struct_many_fields_matches_vm() {
+        // Arrange: 数据字段数不受 1–4 限制；字段类型混合四个标量。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "Wide: Type = { a: Int, b: Bool, c: Float, d: String, e: Int, f: Bool }\n",
+            "main: () -> Void = {\n",
+            "    w = Wide(1, true, 2.5, \"x\", 3, false)\n",
+            "    io.println(w.a)\n",
+            "    io.println(w.b)\n",
+            "    assert.assert(w.c == 2.5, \"float field\")\n",
+            "    io.println(w.d)\n",
+            "    io.println(w.e)\n",
+            "    io.println(w.f)\n",
+            "    assert.assert(w == Wide(1, true, 2.5, \"x\", 3, false), \"wide eq\")\n",
+            "    assert.assert(w != Wide(1, true, 2.5, \"x\", 3, true), \"wide ne\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:3:", source.display())),
-            "rejection must carry the construction position: {detail}"
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_many_fields");
+    }
+
+    #[test]
+    fn test_native_struct_generic_instance_matches_vm() {
+        // Arrange: 泛型类型声明不做 mono 特化；AOT 按调用点实参类型合成
+        // 实例形状，字段类型随实例变化，嵌套实例递归。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "Box: (T: Type) -> Type = { v: T }\n",
+            "main: () -> Void = {\n",
+            "    b: Box(Int) = Box(7)\n",
+            "    io.println(b.v)\n",
+            "    s: Box(String) = Box(\"hi\")\n",
+            "    io.println(s.v)\n",
+            "    assert.assert(b.v == 7, \"int instance\")\n",
+            "    assert.assert(s.v == \"hi\", \"string instance\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_generic");
+    }
+
+    #[test]
+    fn test_native_struct_nested_string_releases_exactly_once() {
+        // Arrange: 嵌套 Struct 的 String 字段按父子两条析构各释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "Holder: Type = { inner: Named, tag: String }\n",
+            "main: () -> Void = {\n",
+            "    h = Holder(Named(\"alice\", 7), \"tag\")\n",
+            "    io.println(h.inner.name)\n",
+            "    io.println(h.tag)\n",
+            "}\n",
+            "main()\n",
         );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_nested_rc", 2);
     }
 
     #[test]

@@ -16,7 +16,9 @@
 //! 本模块只断言这三条上游事实（`check_local_release_facts`），发射层对每条
 //! `Drop(Local)` 按槽类型执行 release + 写零（标量槽天然 no-op）。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use anyhow::{anyhow, bail, Result};
 
@@ -49,11 +51,10 @@ pub(super) enum ScalarType {
     /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。字段数
     /// 1–4，字段只收 `Int`/`Bool`/`Float`/`String`（`TupleShape` 处判定）。
     Tuple(TupleShape),
-    /// `Struct` 的指针句柄（S4.5 第一片）：LLVM 形态是 `ptr`，所有权走
-    /// 对象头引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。
-    /// 字段形状与 Tuple 共用 `TupleShape`；第一片只收 1–4 个
-    /// `Int`/`Bool`/`Float` 字段（`String` 字段留后续切片）。
-    Struct(StructShape),
+    /// `Struct` 的指针句柄（S4.5 起）：LLVM 形态是 `ptr`，所有权走对象头
+    /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。形状由
+    /// 模块级 `StructShapeTable` 按 `StructShapeId` 驻留，字段可递归嵌套。
+    Struct(StructShapeId),
     /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
@@ -143,9 +144,80 @@ pub(super) struct TupleShape {
     len: u8,
 }
 
-/// Struct 数据字段的形状（S4.5 第一片）：与 Tuple 共用同一份定长字段形状。
-/// 对象 kind 区别两者，字段布局不另写一份。
-pub(super) type StructShape = TupleShape;
+/// 结构体形状在模块表里的稳定编号（S4.6）。字段可递归引用其他形状，
+/// 因此表是模块级的事实，不把字段表塞进每个 `ScalarType` 值里。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct StructShapeId(pub(super) u32);
+
+/// 一个结构体字段的运行期形状：标量，或嵌套结构体的共享句柄。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum StructFieldShape {
+    Scalar(ContainerScalar),
+    Struct(StructShapeId),
+}
+
+impl StructFieldShape {
+    pub(super) fn scalar(self) -> ScalarType {
+        match self {
+            Self::Scalar(slot) => slot.scalar(),
+            Self::Struct(id) => ScalarType::Struct(id),
+        }
+    }
+}
+
+/// 结构体形状：任意数量的数据字段（0..N），字段可嵌套其他结构体。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct StructShape {
+    fields: Vec<StructFieldShape>,
+}
+
+impl StructShape {
+    pub(super) fn len(&self) -> usize {
+        self.fields.len()
+    }
+
+    pub(super) fn field(
+        &self,
+        index: usize,
+    ) -> Option<StructFieldShape> {
+        self.fields.get(index).copied()
+    }
+
+    pub(super) fn fields(&self) -> impl Iterator<Item = StructFieldShape> + '_ {
+        self.fields.iter().copied()
+    }
+}
+
+/// 模块级形状驻留表：相同字段序列得到同一 `StructShapeId`。内部用
+/// `RefCell`，因为泛型实例/嵌套字段在分析过程中按需登记，而读取方只拿
+/// `Copy` 的 id 或按值克隆形状。
+#[derive(Default)]
+pub(super) struct StructShapeTable {
+    shapes: RefCell<Vec<StructShape>>,
+    interned: RefCell<HashMap<StructShape, StructShapeId>>,
+}
+
+impl StructShapeTable {
+    pub(super) fn intern(
+        &self,
+        shape: StructShape,
+    ) -> StructShapeId {
+        if let Some(id) = self.interned.borrow().get(&shape) {
+            return *id;
+        }
+        let id = StructShapeId(self.shapes.borrow().len() as u32);
+        self.shapes.borrow_mut().push(shape.clone());
+        self.interned.borrow_mut().insert(shape, id);
+        id
+    }
+
+    pub(super) fn get(
+        &self,
+        id: StructShapeId,
+    ) -> StructShape {
+        self.shapes.borrow()[id.0 as usize].clone()
+    }
+}
 
 impl TupleShape {
     fn from_mono(ty: &MonoType) -> Result<Self> {
@@ -184,72 +256,310 @@ impl TupleShape {
     }
 }
 
-/// Struct 第一片的字段形状（S4.5）：类型声明与 `StructBody` 都只是
-/// `(name, ty, quantity)` 三个事实的不同载体，这里只写一份过滤与边界。
-/// 失败返回人类可读原因；调用方按需要补源码位置或类型上下文。
-fn struct_shape_from_data_fields<'a>(
-    fields: impl Iterator<Item = (&'a str, &'a MonoType, Option<crate::ast::Quantity>)>
-) -> std::result::Result<StructShape, String> {
-    let mut shape = [ContainerScalar::Int; 4];
-    let mut len = 0;
-    for (name, ty, quantity) in fields {
-        if matches!(quantity, Some(crate::ast::Quantity::Zero)) {
-            continue;
+/// 解析类型声明字段时使用的模块事实：类型声明表、形状表与已解析的形状。
+struct StructDeclResolver<'a> {
+    decls: &'a HashMap<String, &'a crate::middle::ir::ir::TypeDeclBody>,
+    generic_decls: &'a HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
+    generic_params: &'a HashMap<String, Vec<String>>,
+    table: &'a StructShapeTable,
+    shapes: &'a mut HashMap<String, StructShapeId>,
+}
+
+impl<'a> StructDeclResolver<'a> {
+    fn decl_shape(
+        &mut self,
+        name: &str,
+        visiting: &mut HashSet<String>,
+        depth: usize,
+    ) -> std::result::Result<StructShapeId, String> {
+        if let Some(id) = self.shapes.get(name) {
+            return Ok(*id);
         }
-        if len == shape.len() {
-            return Err("Struct has more than 4 data fields in the S4.5 slice".to_string());
-        }
-        let scalar =
-            ContainerScalar::from_mono(ty).map_err(|error| format!("field {name:?}: {error}"))?;
-        if scalar == ContainerScalar::String {
+        if depth > 64 {
             return Err(format!(
-                "field {name:?} is String; Struct String fields are outside the S4.5 slice"
+                "Struct {name:?} exceeds the nested shape depth limit"
             ));
         }
-        shape[len] = scalar;
-        len += 1;
+        let body = self
+            .decls
+            .get(name)
+            .ok_or_else(|| format!("unknown Struct field type {name:?}"))?;
+        if !visiting.insert(name.to_string()) {
+            return Err(format!(
+                "recursive Struct {name:?} has no finite runtime layout"
+            ));
+        }
+        let result = self.fields_shape(
+            body.fields.iter().map(|field| {
+                (
+                    field.name.as_str(),
+                    &field.ty,
+                    field.quantity,
+                    field.is_method,
+                )
+            }),
+            visiting,
+            depth + 1,
+        );
+        visiting.remove(name);
+        let id = result?;
+        self.shapes.insert(name.to_string(), id);
+        Ok(id)
     }
-    if len == 0 {
-        return Err("Struct has no data fields; the S4.5 slice needs 1-4".to_string());
+
+    fn fields_shape<'b>(
+        &mut self,
+        fields: impl Iterator<Item = (&'b str, &'b MonoType, Option<crate::ast::Quantity>, bool)>,
+        visiting: &mut HashSet<String>,
+        depth: usize,
+    ) -> std::result::Result<StructShapeId, String> {
+        let mut shape = Vec::new();
+        for (name, ty, quantity, is_method) in fields {
+            if is_method {
+                return Err(format!(
+                    "field {name:?} is a method field; methods are outside the S4.6 Struct slice"
+                ));
+            }
+            if matches!(quantity, Some(crate::ast::Quantity::Zero)) {
+                continue;
+            }
+            shape.push(self.field_shape(name, ty, visiting, depth)?);
+        }
+        if shape.is_empty() {
+            return Err(
+                "Struct has no data fields; 0-field Struct is outside the S4.6 slice".to_string(),
+            );
+        }
+        Ok(self.table.intern(StructShape { fields: shape }))
     }
-    Ok(TupleShape {
-        fields: shape,
-        len: len as u8,
-    })
+
+    fn field_shape(
+        &mut self,
+        name: &str,
+        ty: &MonoType,
+        visiting: &mut HashSet<String>,
+        depth: usize,
+    ) -> std::result::Result<StructFieldShape, String> {
+        match ty {
+            MonoType::Int(64) | MonoType::Bool | MonoType::Float(64) => {
+                Ok(StructFieldShape::Scalar(
+                    ContainerScalar::from_mono(ty)
+                        .map_err(|error| format!("field {name:?}: {error}"))?,
+                ))
+            }
+            other if other.is_string() => Ok(StructFieldShape::Scalar(ContainerScalar::String)),
+            MonoType::TypeRef(target) => Ok(StructFieldShape::Struct(
+                self.decl_shape(target.bare(), visiting, depth)?,
+            )),
+            MonoType::Generic { name, args }
+                if self.generic_decls.contains_key(name.bare()) =>
+            {
+                let bare = name.bare();
+                let body = self
+                    .generic_decls
+                    .get(bare)
+                    .cloned()
+                    .ok_or_else(|| format!("unknown generic type {bare:?}"))?;
+                let params = self
+                    .generic_params
+                    .get(bare)
+                    .cloned()
+                    .ok_or_else(|| format!("generic type {bare:?} has no type parameter names"))?;
+                if params.len() != args.len() {
+                    return Err(format!(
+                        "generic type {bare:?} expects {} type argument(s), got {}",
+                        params.len(),
+                        args.len()
+                    ));
+                }
+                let substitutions: HashMap<String, MonoType> = params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let mut substituted = Vec::new();
+                for field in &body.fields {
+                    if field.is_method
+                        || matches!(field.quantity, Some(crate::ast::Quantity::Zero))
+                    {
+                        continue;
+                    }
+                    substituted.push((
+                        field.name.clone(),
+                        field.ty.substitute(&substitutions),
+                        field.quantity,
+                        field.is_method,
+                    ));
+                }
+                let shape = self.fields_shape(
+                    substituted.iter().map(|(name, ty, quantity, is_method)| {
+                        (name.as_str(), ty, *quantity, *is_method)
+                    }),
+                    visiting,
+                    depth,
+                )?;
+                Ok(StructFieldShape::Struct(shape))
+            }
+            MonoType::Struct(st) => Ok(StructFieldShape::Struct(self.instance_shape(
+                st.instantiated_fields()
+                    .iter()
+                    .map(|field| (field.name.as_str(), &field.ty, field.quantity, false)),
+                visiting,
+                depth,
+            )?)),
+            MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
+                self.field_shape(name, inner, visiting, depth)
+            }
+            other => Err(format!(
+                "field {name:?} has type {other:?}; the S4.6 Struct slice covers Int, Bool, Float, String and nested Struct"
+            )),
+        }
+    }
+
+    fn instance_shape<'b>(
+        &mut self,
+        fields: impl Iterator<Item = (&'b str, &'b MonoType, Option<crate::ast::Quantity>, bool)>,
+        visiting: &mut HashSet<String>,
+        depth: usize,
+    ) -> std::result::Result<StructShapeId, String> {
+        self.fields_shape(fields, visiting, depth)
+    }
 }
 
-/// 从类型声明的字段表取 Struct 第一片形状，失败时返回人类可读原因
-///（调用点用它补源码位置，避免只报一个无上下文的 unknown target）。
-fn struct_shape_from_type_decl(
-    body: &crate::middle::ir::ir::TypeDeclBody
-) -> std::result::Result<StructShape, String> {
-    struct_shape_from_data_fields(
-        body.fields
-            .iter()
-            .map(|field| (field.name.as_str(), &field.ty, field.quantity)),
-    )
+/// 泛型类型实例的形状：声明字段按 `generic_params` → 实参的替换表代入后
+/// 逐字段解析。字段类型仍只收四个标量或嵌套 Struct/泛型实例。
+fn generic_instance_shape(
+    name: &crate::frontend::core::types::identity::Nominal,
+    args: &[MonoType],
+    ctx: StructShapeContext<'_>,
+    depth: usize,
+) -> std::result::Result<StructShapeId, String> {
+    if depth > 64 {
+        return Err("generic Struct exceeds the nested shape depth limit".to_string());
+    }
+    let bare = name.bare();
+    let body = ctx
+        .generic_type_decls
+        .get(bare)
+        .ok_or_else(|| format!("unknown generic type {bare:?}"))?;
+    let params = ctx
+        .generic_type_params
+        .get(bare)
+        .ok_or_else(|| format!("generic type {bare:?} has no type parameter names"))?;
+    if params.len() != args.len() {
+        return Err(format!(
+            "generic type {bare:?} expects {} type argument(s), got {}",
+            params.len(),
+            args.len()
+        ));
+    }
+    let substitutions: HashMap<String, MonoType> =
+        params.iter().cloned().zip(args.iter().cloned()).collect();
+    let mut shape = Vec::new();
+    for field in &body.fields {
+        if field.is_method || matches!(field.quantity, Some(crate::ast::Quantity::Zero)) {
+            continue;
+        }
+        let ty = field.ty.substitute(&substitutions);
+        shape.push(instance_field_shape(&field.name, &ty, ctx, depth + 1)?);
+    }
+    if shape.is_empty() {
+        return Err(
+            "Struct has no data fields; 0-field Struct is outside the S4.6 slice".to_string(),
+        );
+    }
+    Ok(ctx.table.intern(StructShape { fields: shape }))
+}
+/// 带模块事实的标量转换上下文：值表里的 `TypeRef` 与 `MonoType::Struct`
+/// 需要模块形状表才能变成 `ScalarType::Struct`。
+#[derive(Clone, Copy)]
+pub(super) struct StructShapeContext<'a> {
+    pub(super) table: &'a StructShapeTable,
+    pub(super) shapes: &'a HashMap<String, StructShapeId>,
+    pub(super) generic_type_decls: &'a HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
+    pub(super) generic_type_params: &'a HashMap<String, Vec<String>>,
 }
 
-/// 从 `MonoType::Struct` 取 Struct 第一片的字段形状。
-///
-/// 第一片只收 1–4 个数据字段，字段限 `Int`/`Bool`/`Float`；witness 字段
-///（q=0）没有运行期槽，按 `StructBody.fields` 的 quantity 过滤。`String`
-/// 字段、泛型实例、方法字段（函数类型字段）与超过 4 个数据字段的形态都
-/// 带位置拒绝——位置由 `from_mono` 的调用方补。
-fn struct_shape_from_mono(ty: &MonoType) -> Result<StructShape> {
-    let MonoType::Struct(st) = ty else {
-        bail!("Struct shape requires a struct type; got {ty:?}");
-    };
-    if !st.args.is_empty() {
-        bail!("generic struct instances are outside the S4.5 Struct slice; got {ty:?}");
+/// 从 `MonoType::Struct` 取形状：字段表用 `StructType::instantiated_fields`
+/// 代入泛型实参，嵌套 Struct 递归登记；同一形状由表规范化。
+fn struct_shape_from_mono(
+    st: &crate::frontend::core::types::mono::StructType,
+    ctx: StructShapeContext<'_>,
+) -> Result<StructShapeId> {
+    struct_instance_shape(st, ctx, 0).map_err(|reason| anyhow!("{reason}; got {st:?}"))
+}
+
+fn struct_instance_shape(
+    st: &crate::frontend::core::types::mono::StructType,
+    ctx: StructShapeContext<'_>,
+    depth: usize,
+) -> std::result::Result<StructShapeId, String> {
+    if depth > 64 {
+        return Err("Struct exceeds the nested shape depth limit".to_string());
     }
-    struct_shape_from_data_fields(
-        st.body
-            .fields
-            .iter()
-            .map(|field| (field.name.as_str(), &field.ty, field.quantity)),
-    )
-    .map_err(|reason| anyhow!("{reason}; got {ty:?}"))
+    let mut shape = Vec::new();
+    for field in st.instantiated_fields() {
+        if field.quantity == Some(crate::ast::Quantity::Zero) {
+            continue;
+        }
+        shape.push(instance_field_shape(
+            &field.name,
+            &field.ty,
+            ctx,
+            depth + 1,
+        )?);
+    }
+    if shape.is_empty() {
+        return Err(
+            "Struct has no data fields; 0-field Struct is outside the S4.6 slice".to_string(),
+        );
+    }
+    Ok(ctx.table.intern(StructShape { fields: shape }))
+}
+
+fn instance_field_shape(
+    name: &str,
+    ty: &MonoType,
+    ctx: StructShapeContext<'_>,
+    depth: usize,
+) -> std::result::Result<StructFieldShape, String> {
+    match ty {
+        MonoType::Int(64) | MonoType::Bool | MonoType::Float(64) => Ok(StructFieldShape::Scalar(
+            ContainerScalar::from_mono(ty).map_err(|error| format!("field {name:?}: {error}"))?,
+        )),
+        other if other.is_string() => Ok(StructFieldShape::Scalar(ContainerScalar::String)),
+        MonoType::TypeRef(target) => ctx
+            .shapes
+            .get(target.bare())
+            .copied()
+            .map(StructFieldShape::Struct)
+            .ok_or_else(|| {
+                format!(
+                    "field {name:?} names Struct {target:?} without a resolved shape; generic declarations need an instantiated shape context"
+                )
+            }),
+        MonoType::Generic { name, args }
+            if ctx.generic_type_decls.contains_key(name.bare()) =>
+        {
+            Ok(StructFieldShape::Struct(generic_instance_shape(
+                name,
+                args,
+                ctx,
+                depth + 1,
+            )?))
+        }
+        MonoType::Struct(inner) => Ok(StructFieldShape::Struct(struct_instance_shape(
+            inner,
+            ctx,
+            depth + 1,
+        )?)),
+        MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
+            instance_field_shape(name, inner, ctx, depth)
+        }
+        other => Err(format!(
+            "field {name:?} has type {other:?}; the S4.6 Struct slice covers Int, Bool, Float, String and nested Struct"
+        )),
+    }
 }
 
 /// 带模块事实的标量转换：函数签名里的 `TypeRef("Point")` 不是内建标量，
@@ -258,18 +568,27 @@ fn struct_shape_from_mono(ty: &MonoType) -> Result<StructShape> {
 /// 类型名当成结构体。
 fn scalar_type_with_structs(
     ty: &MonoType,
-    structs: &HashMap<String, StructShape>,
+    ctx: StructShapeContext<'_>,
 ) -> Result<ScalarType> {
-    if let MonoType::TypeRef(name) = ty {
-        if let Some(shape) = structs.get(name.as_str()) {
-            return Ok(ScalarType::Struct(*shape));
-        }
-    }
-    ScalarType::from_mono(ty)
+    ScalarType::from_mono_with(ty, Some(ctx))
 }
 
 impl ScalarType {
     pub(super) fn from_mono(ty: &MonoType) -> Result<Self> {
+        Self::from_mono_with(ty, None)
+    }
+
+    pub(super) fn from_mono_with(
+        ty: &MonoType,
+        ctx: Option<StructShapeContext<'_>>,
+    ) -> Result<Self> {
+        if let Some(ctx) = ctx {
+            if let MonoType::TypeRef(name) = ty {
+                if let Some(id) = ctx.shapes.get(name.bare()) {
+                    return Ok(Self::Struct(*id));
+                }
+            }
+        }
         match ty {
             MonoType::Never | MonoType::Void => Ok(Self::Void),
             MonoType::Bool => Ok(Self::Bool),
@@ -283,12 +602,22 @@ impl ScalarType {
                 ..
             } => {
                 for param in params {
-                    Self::from_mono(param)?;
+                    Self::from_mono_with(param, ctx)?;
                 }
-                Self::from_mono(return_type)?;
+                Self::from_mono_with(return_type, ctx)?;
                 Ok(Self::Closure)
             }
             MonoType::Generic { name, .. } if name == "String" => Ok(Self::String),
+            // 泛型类型实例（S4.6）：调用点/值表里的 `Box(Int)` 由类型声明
+            // 字段表按实参代入后登记形状。
+            MonoType::Generic { name, args }
+                if ctx.is_some_and(|ctx| ctx.generic_type_decls.contains_key(name.bare())) =>
+            {
+                let ctx = ctx.expect("guard checked the context");
+                Ok(Self::Struct(
+                    generic_instance_shape(name, args, ctx, 0).map_err(|e| anyhow!(e))?,
+                ))
+            }
             // 容器 S4.1：Vec(T)（源名 List 已由前端归一为 Vec，见
             // `MonoType::source_container_face`）。元素只收四个标量，嵌套
             // 容器/聚合/闭包元素在这里拒绝；位置由调用方（读/写/指令）补。
@@ -329,20 +658,25 @@ impl ScalarType {
             MonoType::Generic { .. } if ty.is_tuple() => {
                 Ok(Self::Tuple(TupleShape::from_mono(ty)?))
             }
-            // 结构体 S4.5 第一片：字段形状来自 StructBody，只收 1–4 个
-            // Int/Bool/Float 数据字段（String/泛型/方法字段在
-            // struct_shape_from_mono 处拒绝）。
-            MonoType::Struct(_) => Ok(Self::Struct(struct_shape_from_mono(ty)?)),
+            // 结构体 S4.5/S4.6：字段形状来自 StructBody 的实例化字段，
+            // 支持 Int/Bool/Float/String 与嵌套 Struct；方法/0 字段在
+            // 形状解析处拒绝。
+            MonoType::Struct(st) => {
+                let ctx = ctx.ok_or_else(|| {
+                    anyhow!("Struct {ty:?} needs a module shape context; pass through scalar_type_with_structs")
+                })?;
+                Ok(Self::Struct(struct_shape_from_mono(st, ctx)?))
+            }
             // 自动借用/字段写回会把 Struct 包成 Ref：Struct 本身是共享句柄，
             // Ref<Struct> 与 Struct 的 LLVM 形态相同。只对 Struct 做这层
             // 透明映射，避免把 &Int 之类的借用误当成拥有值。
             MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
-                Self::from_mono(inner)
+                Self::from_mono_with(inner, ctx)
             }
             MonoType::Refined { base, .. }
             | MonoType::Literal {
                 base_type: base, ..
-            } => Self::from_mono(base),
+            } => Self::from_mono_with(base, ctx),
             other => {
                 bail!(
                     "native AOT supports only Int, Bool, Float, String, Void, \
@@ -391,6 +725,18 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
 /// （String / Vec / Closure 三种）。
 pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
     owned_value_rule(ty) != OwnedValueRule::None
+}
+
+/// 实参标量到 Struct 字段形状：泛型实例构造只收四个标量或嵌套 Struct。
+fn struct_field_from_scalar(ty: ScalarType) -> Option<StructFieldShape> {
+    match ty {
+        ScalarType::Int => Some(StructFieldShape::Scalar(ContainerScalar::Int)),
+        ScalarType::Bool => Some(StructFieldShape::Scalar(ContainerScalar::Bool)),
+        ScalarType::Float => Some(StructFieldShape::Scalar(ContainerScalar::Float)),
+        ScalarType::String => Some(StructFieldShape::Scalar(ContainerScalar::String)),
+        ScalarType::Struct(id) => Some(StructFieldShape::Struct(id)),
+        _ => None,
+    }
 }
 
 /// `Dict` 的键/值槽位类型（S4.2）；不是容器返回 `None`。
@@ -569,6 +915,10 @@ pub(super) struct FunctionAnalysis {
     /// 别的持有者时由那个持有者 retain）。需要转移所有权的用法（`Ret`、Phi 单用
     /// 转移）则保留 retain——那些位置由调用方/Phi 收养并释放。
     pub(super) borrowed_index_results: HashSet<u32>,
+    /// 只借用的字段读结果（S4.6）：值表类型显式未知、字段是堆类型（String）且
+    /// 没有转移位置的 `LoadField` 结果。判据与 `borrowed_index_results` 同口径：
+    /// lower 不给这类值发 `Drop(Value)`，因此读取时不 retain，消费点按借用处理。
+    pub(super) borrowed_field_results: HashSet<u32>,
     /// 在作用域出口由发射层补一次 release 的容器槽位（S4.1）。
     ///
     /// 容器值的绑定/传参/返回被所有权层记成 **Move** 时，源槽不再进入释放计划
@@ -590,9 +940,17 @@ pub(super) struct FunctionAnalysis {
     /// 新对象，不能在出口按「被移出的容器槽」再 release 一次，也不能在 Ret
     /// 时按借用返回 retain。发射层用这个标记跳过两处补账。
     pub(super) is_constructor: bool,
-    /// 模块内 Struct 名字 → 形状。值表里的 `TypeRef("Point")` 只有模块上下文
+    /// 模块内 Struct 名字 → 形状 id。值表里的 `TypeRef("Point")` 只有模块上下文
     /// 能解析成 Struct，本表随函数分析一起带到发射层。
-    pub(super) struct_shapes: HashMap<String, StructShape>,
+    pub(super) struct_shapes: HashMap<String, StructShapeId>,
+    /// 模块形状驻留表；`StructShapeId` 只有配上它才能还原字段。
+    pub(super) struct_shape_table: Rc<StructShapeTable>,
+    /// 泛型类型声明：调用点按实参类型合成实例构造。
+    pub(super) generic_type_decls: HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
+    /// 泛型类型声明的类型参数名（与 `generic_type_decls` 同键）。
+    pub(super) generic_type_params: HashMap<String, Vec<String>>,
+    /// 泛型类型构造调用点 → 由实参类型合成的形状。键是调用位置与目标名。
+    pub(super) generic_struct_calls: HashMap<(usize, usize, String), StructShapeId>,
     /// 未进入第一片的 Struct 类型名 → 原因。Call 臂用它把
     /// `unknown direct call target` 变成带类型/字段边界的位置诊断。
     pub(super) struct_errors: HashMap<String, String>,
@@ -636,12 +994,18 @@ impl FunctionAnalysis {
             return Ok(*ty);
         }
         let ty = self.value_mono(id)?;
+        let ctx = StructShapeContext {
+            table: self.struct_shape_table.as_ref(),
+            shapes: &self.struct_shapes,
+            generic_type_decls: &self.generic_type_decls,
+            generic_type_params: &self.generic_type_params,
+        };
         if let MonoType::TypeRef(name) = ty {
             if let Some(shape) = self.struct_shapes.get(name.as_str()) {
                 return Ok(ScalarType::Struct(*shape));
             }
         }
-        ScalarType::from_mono(ty).map_err(|e| {
+        ScalarType::from_mono_with(ty, Some(ctx)).map_err(|e| {
             anyhow!(
                 "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
                 id.0
@@ -672,8 +1036,14 @@ pub(super) struct ConstructorSpec {
 pub(super) struct ModuleAnalysis {
     /// 本模块用 `MakeClosure` 造出来的闭包函数名（发射层据此加隐藏 env 参数）。
     pub(super) closure_functions: HashSet<String>,
-    /// 模块内可支持的结构体形状（S4.5），键是类型声明名。
-    pub(super) struct_shapes: HashMap<String, StructShape>,
+    /// 模块内可支持的结构体形状（S4.5 起），键是类型声明名。
+    pub(super) struct_shapes: HashMap<String, StructShapeId>,
+    /// 模块形状驻留表：形状 id 的唯一解码处。
+    pub(super) struct_shape_table: Rc<StructShapeTable>,
+    /// 泛型类型声明的字段表：调用点按实参类型合成实例构造。
+    pub(super) generic_type_decls: HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
+    /// 泛型类型声明的类型参数名（与 `generic_type_decls` 同键）。
+    pub(super) generic_type_params: HashMap<String, Vec<String>>,
     /// 模块内未支持的 Struct 类型名 → 原因。
     pub(super) struct_errors: HashMap<String, String>,
     /// 可达的类型声明对应的预生成构造器。
@@ -730,24 +1100,61 @@ pub(super) fn analyze_module(
     }
 
     let mut signatures = HashMap::new();
-    let mut struct_shapes: HashMap<String, StructShape> = HashMap::new();
+    let struct_shape_table = StructShapeTable::default();
+    let mut struct_shapes: HashMap<String, StructShapeId> = HashMap::new();
     let mut struct_errors: HashMap<String, String> = HashMap::new();
     let mut constructors: HashMap<String, ConstructorSpec> = HashMap::new();
     // 先扫**全部**类型声明：形状/错误是模块事实，不因类型是否可达而消失。
-    // 构造器仍只给可达的类型声明预生成（第二遍）。
-    for function in &module.functions {
-        let FunctionBody::TypeDecl { body } = &function.body else {
-            continue;
+    // 构造器仍只给可达的类型声明预生成（第二遍）。形状在模块级驻留表里
+    // 互相引用，解析失败的类型仍保留精确原因供调用点补位置。
+    let decls: HashMap<String, &crate::middle::ir::ir::TypeDeclBody> = module
+        .functions
+        .iter()
+        .filter_map(|function| match &function.body {
+            FunctionBody::TypeDecl { body } => Some((function.name.clone(), body)),
+            FunctionBody::Code { .. } => None,
+        })
+        .collect();
+    let generic_type_decls: HashMap<String, crate::middle::ir::ir::TypeDeclBody> = module
+        .functions
+        .iter()
+        .filter(|function| function.generic_params.is_some())
+        .filter_map(|function| match &function.body {
+            FunctionBody::TypeDecl { body } => Some((function.name.clone(), body.clone())),
+            FunctionBody::Code { .. } => None,
+        })
+        .collect();
+    let generic_type_params: HashMap<String, Vec<String>> = module
+        .functions
+        .iter()
+        .filter_map(
+            |function| match (&function.body, &function.generic_params) {
+                (FunctionBody::TypeDecl { .. }, Some(params)) => {
+                    Some((function.name.clone(), params.clone()))
+                }
+                _ => None,
+            },
+        )
+        .collect();
+    {
+        let mut resolver = StructDeclResolver {
+            decls: &decls,
+            generic_decls: &generic_type_decls,
+            generic_params: &generic_type_params,
+            table: &struct_shape_table,
+            shapes: &mut struct_shapes,
         };
-        match struct_shape_from_type_decl(body) {
-            Ok(shape) => {
-                struct_shapes.insert(function.name.clone(), shape);
-            }
-            Err(reason) => {
-                struct_errors.insert(function.name.clone(), reason);
+        for name in decls.keys() {
+            let mut visiting = HashSet::new();
+            match resolver.decl_shape(name, &mut visiting, 0) {
+                Ok(_) => {}
+                Err(reason) => {
+                    struct_errors.insert(name.clone(), reason);
+                }
             }
         }
     }
+    let struct_shape_table = Rc::new(struct_shape_table);
     for function in module
         .functions
         .iter()
@@ -764,7 +1171,7 @@ pub(super) fn analyze_module(
             // 构造器，并把字段形状留在模块分析里。字段形状不支持的类型
             //（String/方法/泛型/超过 4 个）不注册——调用点用 struct_errors 补
             // 精确原因和位置，定义本身不因未被使用而让整个模块失败。
-            let Some(shape) = struct_shapes.get(&function.name).copied() else {
+            let Some(shape_id) = struct_shapes.get(&function.name).copied() else {
                 continue;
             };
             let Some(constructor) = crate::middle::lower::constructor_ir(
@@ -786,9 +1193,10 @@ pub(super) fn analyze_module(
                 );
                 continue;
             };
+            let shape = struct_shape_table.get(shape_id);
             let signature = OwnedSignature {
                 params: shape.fields().map(|field| field.scalar()).collect(),
-                return_type: ScalarType::Struct(shape),
+                return_type: ScalarType::Struct(shape_id),
                 closure_env: None,
             };
             if signatures
@@ -813,9 +1221,27 @@ pub(super) fn analyze_module(
             params: function
                 .params
                 .iter()
-                .map(|ty| scalar_type_with_structs(ty, &struct_shapes))
+                .map(|ty| {
+                    scalar_type_with_structs(
+                        ty,
+                        StructShapeContext {
+                            table: &struct_shape_table,
+                            shapes: &struct_shapes,
+                            generic_type_decls: &generic_type_decls,
+                            generic_type_params: &generic_type_params,
+                        },
+                    )
+                })
                 .collect::<Result<Vec<_>>>()?,
-            return_type: scalar_type_with_structs(&function.return_type, &struct_shapes)?,
+            return_type: scalar_type_with_structs(
+                &function.return_type,
+                StructShapeContext {
+                    table: &struct_shape_table,
+                    shapes: &struct_shapes,
+                    generic_type_decls: &generic_type_decls,
+                    generic_type_params: &generic_type_params,
+                },
+            )?,
             // 闭包函数的 ABI 在第一位多一个隐藏 env 指针；env 布局由创建点的
             // `MakeClosure.env` 给出（见下文的创建者依赖序分析），这里先记空布局。
             closure_env: closure_functions.contains(&function.name).then(Vec::new),
@@ -839,7 +1265,10 @@ pub(super) fn analyze_module(
 
     let mut analysis = ModuleAnalysis {
         closure_functions,
-        struct_shapes,
+        struct_shapes: struct_shapes.clone(),
+        struct_shape_table: Rc::clone(&struct_shape_table),
+        generic_type_decls,
+        generic_type_params,
         struct_errors,
         constructors,
         globals: HashMap::new(),
@@ -874,7 +1303,10 @@ pub(super) fn analyze_module(
         &[],
         ScalarType::Void,
         &analysis.struct_shapes,
+        &analysis.struct_shape_table,
         &analysis.struct_errors,
+        &analysis.generic_type_decls,
+        &analysis.generic_type_params,
         &init_instructions,
         &[],
         &[],
@@ -991,7 +1423,10 @@ pub(super) fn analyze_module(
                 signature.env(),
                 signature.return_type,
                 &analysis.struct_shapes,
+                &analysis.struct_shape_table,
                 &analysis.struct_errors,
+                &analysis.generic_type_decls,
+                &analysis.generic_type_params,
                 &instructions,
                 &value_types,
                 &block_starts,
@@ -1052,7 +1487,10 @@ pub(super) fn analyze_module(
             &[],
             spec.signature.return_type,
             &analysis.struct_shapes,
+            &analysis.struct_shape_table,
             &analysis.struct_errors,
+            &analysis.generic_type_decls,
+            &analysis.generic_type_params,
             &instructions,
             &[],
             &starts,
@@ -1070,7 +1508,15 @@ pub(super) fn analyze_module(
         analysis.functions.insert(name, body);
     }
     for global in &module.globals {
-        let ty = scalar_type_with_structs(&global.ty, &analysis.struct_shapes)?;
+        let ty = scalar_type_with_structs(
+            &global.ty,
+            StructShapeContext {
+                table: &analysis.struct_shape_table,
+                shapes: &analysis.struct_shapes,
+                generic_type_decls: &analysis.generic_type_decls,
+                generic_type_params: &analysis.generic_type_params,
+            },
+        )?;
         // 声明了但从未被 init 读写的 Float 全局也要拒绝：全局边界只开到
         // Int/Bool/String，Float 留到后续切片（模块级全局的 f64 物化未验收）。
         // S4.1 的容器全局同样不成立：容器是运行期长度的堆句柄，没有静态存储
@@ -1744,8 +2190,11 @@ fn analyze_stream(
     params: &[ScalarType],
     frame_env: &[ScalarType],
     return_type: ScalarType,
-    struct_shapes: &HashMap<String, StructShape>,
+    struct_shapes: &HashMap<String, StructShapeId>,
+    struct_shape_table: &Rc<StructShapeTable>,
     struct_errors: &HashMap<String, String>,
+    generic_type_decls: &HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
+    generic_type_params: &HashMap<String, Vec<String>>,
     instructions: &[&Instruction],
     value_types: &[MonoType],
     block_starts: &[usize],
@@ -1763,6 +2212,9 @@ fn analyze_stream(
     let mut result = FunctionAnalysis {
         values: value_types.to_vec(),
         struct_shapes: struct_shapes.clone(),
+        struct_shape_table: Rc::clone(struct_shape_table),
+        generic_type_decls: generic_type_decls.clone(),
+        generic_type_params: generic_type_params.clone(),
         struct_errors: struct_errors.clone(),
         ..FunctionAnalysis::default()
     };
@@ -1800,6 +2252,18 @@ fn analyze_stream(
         .filter_map(|instruction| match instruction {
             Instruction::Ret {
                 value: Some(Operand::Value(id)),
+                ..
+            } => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    // 被显式 Drop 的 SSA 值：lower 已经承认这份值持有引用。字段读只有落在
+    // 这个集合里才在读取时 retain；否则按借用读（不替它另造持有者）。
+    let dropped_values: HashSet<u32> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Drop {
+                src: Operand::Value(id),
                 ..
             } => Some(id.0),
             _ => None,
@@ -2028,6 +2492,9 @@ fn analyze_stream(
                     (ScalarType::Tuple(left_shape), ScalarType::Tuple(right_shape)) => {
                         left_shape == right_shape
                     }
+                    (ScalarType::Struct(left_shape), ScalarType::Struct(right_shape)) => {
+                        left_shape == right_shape
+                    }
                     _ => false,
                 };
                 if !supported {
@@ -2093,7 +2560,54 @@ fn analyze_stream(
                     .iter()
                     .map(|arg| read(arg, &result))
                     .collect::<Result<Vec<_>>>()?;
-                let returned = if name == "std.assert.assert" {
+                // 泛型类型构造：monomorphizer 不特化类型声明函数，AOT 在调用点
+                // 按实参类型合成实例形状（只对字段类型可被实参类型直接确定的
+                // 记录/产品类型成立；函数字段、方法字段不在支持集）。
+                let generic_target = def
+                    .and_then(|id| definitions.get(&id.0))
+                    .map_or(name.as_str(), String::as_str);
+                let returned = if let Some(body) = result.generic_type_decls.get(generic_target) {
+                    let field_count = body
+                        .fields
+                        .iter()
+                        .filter(|field| {
+                            !field.is_method
+                                && !matches!(field.quantity, Some(crate::ast::Quantity::Zero))
+                        })
+                        .count();
+                    if field_count == 0 {
+                        return Err(unsupported(format!(
+                            "generic Struct {generic_target:?} has no data fields; 0-field Struct is outside the S4.6 slice"
+                        )));
+                    }
+                    if field_count != arg_types.len() {
+                        return Err(unsupported(format!(
+                            "generic Struct {generic_target:?} expects {field_count} data field(s), got {}; methods and witness fields are outside the S4.6 slice",
+                            arg_types.len()
+                        )));
+                    }
+                    let mut shape_fields = Vec::with_capacity(arg_types.len());
+                    for ty in &arg_types {
+                        let field = struct_field_from_scalar(*ty).ok_or_else(|| {
+                            unsupported(format!(
+                                "generic Struct {generic_target:?} field type {ty:?} is outside the S4.6 slice; the call-site instance needs Int, Bool, Float, String or nested Struct fields"
+                            ))
+                        })?;
+                        shape_fields.push(field);
+                    }
+                    let shape_id = result.struct_shape_table.intern(StructShape {
+                        fields: shape_fields,
+                    });
+                    result.generic_struct_calls.insert(
+                        (
+                            span.start.line,
+                            span.start.column,
+                            generic_target.to_string(),
+                        ),
+                        shape_id,
+                    );
+                    ScalarType::Struct(shape_id)
+                } else if name == "std.assert.assert" {
                     if !(arg_types.len() == 1 && arg_types[0] == ScalarType::Bool
                         || arg_types.len() == 2
                             && arg_types[0] == ScalarType::Bool
@@ -2421,11 +2935,12 @@ fn analyze_stream(
                 // S4.5：结构体字面量只由构造器体产生；形状必须来自本模块的
                 // 类型声明扫描（struct_shapes）。字段数与逐字段类型都在这里
                 // 按形状核对，位置用 CreateStruct 自己的 span。
-                let Some(shape) = struct_shapes.get(type_name) else {
+                let Some(shape_id) = struct_shapes.get(type_name).copied() else {
                     return Err(unsupported(format!(
-                        "CreateStruct type {type_name:?} has no supported Struct shape in this module (the S4.5 slice covers 1-4 Int/Bool/Float data fields)"
+                        "CreateStruct type {type_name:?} has no supported Struct shape in this module"
                     )));
                 };
+                let shape = result.struct_shape_table.get(shape_id);
                 if fields.len() != shape.len() {
                     return Err(unsupported(format!(
                         "CreateStruct {type_name:?} has {} field operand(s) but the shape has {} data field(s)",
@@ -2445,7 +2960,7 @@ fn analyze_stream(
                         )));
                     }
                 }
-                write(dst, ScalarType::Struct(*shape), &mut result, globals)?;
+                write(dst, ScalarType::Struct(shape_id), &mut result, globals)?;
             }
             Instruction::LoadField {
                 dst, src, field, ..
@@ -2454,11 +2969,12 @@ fn analyze_stream(
                 // 已按 runtime_field_index 换算）。字段类型由形状给出；lower
                 // 给字段读结果的值表类型常是显式未知，补在分析层副本里。
                 let container = read(src, &result)?;
-                let ScalarType::Struct(shape) = container else {
+                let ScalarType::Struct(shape_id) = container else {
                     return Err(unsupported(format!(
-                        "LoadField requires a Struct operand in the S4.5 slice; got {container:?} (Tuple/Vec/Dict fields are outside this slice)"
+                        "LoadField requires a Struct operand; got {container:?} (Tuple/Vec/Dict fields are outside the AOT container slices)"
                     )));
                 };
+                let shape = result.struct_shape_table.get(shape_id);
                 let Some(field_ty) = shape.field(*field) else {
                     return Err(unsupported(format!(
                         "LoadField index {field} is out of range for a {}-field Struct",
@@ -2470,6 +2986,13 @@ fn analyze_stream(
                     if result.is_explicit_unknown_value(*id)? {
                         result.instruction_typed_values.insert(id.0, field_ty);
                     }
+                    if owns_heap_object(field_ty)
+                        && !dropped_values.contains(&id.0)
+                        && !transferred_values.contains(&id.0)
+                        && !phi_transfers.contains(id)
+                    {
+                        result.borrowed_field_results.insert(id.0);
+                    }
                 }
                 write(dst, field_ty, &mut result, globals)?;
             }
@@ -2480,11 +3003,12 @@ fn analyze_stream(
                 // Ref<Struct>（lower 的自动借用），from_mono 把该 Ref 透明
                 // 映射成 Struct。
                 let container = read(dst, &result)?;
-                let ScalarType::Struct(shape) = container else {
+                let ScalarType::Struct(shape_id) = container else {
                     return Err(unsupported(format!(
-                        "StoreField requires a Struct destination in the S4.5 slice; got {container:?}"
+                        "StoreField requires a Struct destination; got {container:?}"
                     )));
                 };
+                let shape = result.struct_shape_table.get(shape_id);
                 let Some(expected) = shape.field(*field) else {
                     return Err(unsupported(format!(
                         "StoreField index {field} is out of range for a {}-field Struct",
@@ -2691,6 +3215,12 @@ fn analyze_stream(
                             id.0
                         )));
                     }
+                    Operand::Value(id) if result.borrowed_field_results.contains(&id.0) => {
+                        return Err(unsupported(format!(
+                            "Drop of ValueId({}) would release a borrowed field result; the value table has no type evidence for this LoadField result, so the IR carries no release fact for it and the read never took its own reference",
+                            id.0
+                        )));
+                    }
                     _ => {
                         read(src, &result)?;
                     }
@@ -2724,7 +3254,15 @@ fn analyze_stream(
                 let raw_phi_type = result
                     .value_mono(*id)
                     .map_err(|e| unsupported(e.to_string()))?;
-                let phi_type = match ScalarType::from_mono(raw_phi_type) {
+                let phi_type = match ScalarType::from_mono_with(
+                    raw_phi_type,
+                    Some(StructShapeContext {
+                        table: struct_shape_table.as_ref(),
+                        shapes: struct_shapes,
+                        generic_type_decls,
+                        generic_type_params,
+                    }),
+                ) {
                     Ok(ty) => ty,
                     Err(_error) if raw_phi_type.is_tuple() => {
                         let mut inferred: Option<TupleShape> = None;

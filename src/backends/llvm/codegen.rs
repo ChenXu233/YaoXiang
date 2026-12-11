@@ -14,7 +14,8 @@ use inkwell::module::{Linkage, Module};
 use inkwell::targets::TargetData;
 use inkwell::types::{AnyType, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, PhiValue, PointerValue,
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PhiValue,
+    PointerValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
@@ -25,7 +26,8 @@ use crate::util::span::Span;
 
 use super::analysis::{
     owned_value_rule, owns_heap_object, ConstructorSpec, ContainerScalar, FunctionAnalysis,
-    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
+    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, StructFieldShape, StructShapeId,
+    TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -130,8 +132,8 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i64 size, ptr destroy)`：元组分配（32 字节头 + 固定字段区，零初始化，
     /// 返回载荷指针；第二参数是按形状生成的 `void(ptr)` 析构）。
     tuple_alloc: FunctionValue<'ctx>,
-    /// `ptr(i64 bytes)`：Struct 分配（32 字节头 + 固定字段区，零初始化；
-    /// 第一片只有标量字段，析构槽为 NULL）。
+    /// `ptr(i64 bytes, ptr destroy)`：Struct 分配（32 字节头 + 固定字段区，
+    /// 零初始化；第二参数是按形状生成的 `void(ptr)` 析构）。
     struct_alloc: FunctionValue<'ctx>,
 }
 
@@ -156,6 +158,8 @@ pub(super) struct Emitter<'ctx> {
     dict_value_spill_slots: HashMap<ContainerScalar, PointerValue<'ctx>>,
     /// 元组析构：按形状缓存；每个形状至多发射一个内部链接的 `void(ptr)`。
     tuple_destroyers: HashMap<TupleShape, PointerValue<'ctx>>,
+    /// Struct 析构：按驻留形状 id 缓存；嵌套 Struct 只 release 子句柄。
+    struct_destroyers: HashMap<StructShapeId, PointerValue<'ctx>>,
     string_serial: usize,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
@@ -192,6 +196,7 @@ impl<'ctx> Emitter<'ctx> {
             dict_key_spill_slots: HashMap::new(),
             dict_value_spill_slots: HashMap::new(),
             tuple_destroyers: HashMap::new(),
+            struct_destroyers: HashMap::new(),
             string_serial: 0,
             target_data,
         }
@@ -950,6 +955,22 @@ impl<'ctx> Emitter<'ctx> {
                         ),
                     };
                     self.tuple_eq_value(left, right, left_shape, negate)?
+                } else if let (ScalarType::Struct(left_shape), ScalarType::Struct(right_shape)) =
+                    (left.ty, right.ty)
+                {
+                    if left_shape != right_shape {
+                        bail!(
+                            "Struct equality requires the same shape, got {left_shape:?} and {right_shape:?}"
+                        );
+                    }
+                    let negate = match instruction {
+                        Instruction::Eq { .. } => false,
+                        Instruction::Ne { .. } => true,
+                        other => bail!(
+                            "Struct ordering reached LLVM emission: {other:?}; analysis only accepts equality for containers"
+                        ),
+                    };
+                    self.struct_eq_value(left, right, left_shape, negate)?
                 } else if !matches!(
                     left.ty,
                     ScalarType::Int | ScalarType::Bool | ScalarType::Float | ScalarType::String
@@ -1200,7 +1221,29 @@ impl<'ctx> Emitter<'ctx> {
                 let Operand::Const(ConstValue::String(name)) = func else {
                     bail!("indirect call reached LLVM emission")
                 };
-                if name == "std.assert.assert" {
+                let resolved_target = def
+                    .and_then(|id| self.analysis.definitions.get(&id.0))
+                    .map_or(name.as_str(), String::as_str);
+                let generic_key = (
+                    span.start.line,
+                    span.start.column,
+                    resolved_target.to_string(),
+                );
+                if let Some(shape_id) = analysis.generic_struct_calls.get(&generic_key).copied() {
+                    let destination = dst.as_ref().ok_or_else(|| {
+                        anyhow!(
+                            "generic Struct construction {resolved_target:?} has no destination"
+                        )
+                    })?;
+                    self.emit_struct_create(
+                        destination,
+                        shape_id,
+                        args,
+                        &mut *locals,
+                        values,
+                        analysis,
+                    )?;
+                } else if name == "std.assert.assert" {
                     self.emit_assert(call_values, *span)?;
                     if let Some(dst) = dst {
                         self.write(&mut *locals, values, dst, Value::void(), analysis)?;
@@ -1375,52 +1418,10 @@ impl<'ctx> Emitter<'ctx> {
                 // 返回 refcount = 1 的句柄，写入 dst 是收养（R1）；第一片只有
                 // 标量字段，没有字段 retain/release。
                 let ty = self.destination_scalar_type(Some(dst), analysis)?;
-                let ScalarType::Struct(shape) = ty else {
+                let ScalarType::Struct(shape_id) = ty else {
                     bail!("CreateStruct destination type {ty:?} is not a Struct")
                 };
-                let struct_ty = tuple_struct_type(self.context, shape)?;
-                let size = self
-                    .target_data
-                    .get_store_size(&struct_ty as &dyn AnyType<'_>);
-                let call = llvm(self.builder.build_call(
-                    self.runtime.struct_alloc,
-                    &[self.context.i64_type().const_int(size, false).into()],
-                    "struct.alloc",
-                ))?;
-                let handle = call
-                    .try_as_basic_value()
-                    .basic()
-                    .ok_or_else(|| anyhow!("struct allocation returned no pointer"))?
-                    .into_pointer_value();
-                self.write(
-                    &mut *locals,
-                    values,
-                    dst,
-                    Value {
-                        ty,
-                        repr: Some(handle.into()),
-                    },
-                    analysis,
-                )?;
-                for (position, operand) in fields.iter().enumerate() {
-                    let value = self.read(&*locals, values, operand, analysis)?;
-                    let expected = shape
-                        .field(position)
-                        .expect("analysis checked struct arity")
-                        .scalar();
-                    if value.ty != expected {
-                        bail!(
-                            "CreateStruct field {position} is {:?} but the struct shape says {:?}",
-                            value.ty,
-                            expected
-                        );
-                    }
-                    let field_pointer = self.tuple_field_pointer(handle, shape, position)?;
-                    let representation = value.repr.ok_or_else(|| {
-                        anyhow!("CreateStruct field {position} has no LLVM value")
-                    })?;
-                    llvm(self.builder.build_store(field_pointer, representation))?;
-                }
+                self.emit_struct_create(dst, shape_id, fields, &mut *locals, values, analysis)?;
             }
             Instruction::NewTuple { dst, items, .. } => {
                 // S4.3：元组字面量 = 一次 `tuple_alloc` + 逐字段存值。分配返回
@@ -1611,12 +1612,14 @@ impl<'ctx> Emitter<'ctx> {
             Instruction::LoadField {
                 dst, src, field, ..
             } => {
-                // S4.5：字段读按 StructShape 做类型化 GEP + load；第一片只有
-                // 标量字段，读出的值不涉及 retain/release。
+                // S4.5/S4.6：字段读按 StructShape 做类型化 GEP + load。String
+                // 字段是拥有值：类型证据存在（lower 会发 Drop）时 retain；类型
+                // 显式未知的字段读只按借用读取（`borrowed_field_results`）。
                 let container = self.read(&*locals, values, src, analysis)?;
-                let ScalarType::Struct(shape) = container.ty else {
+                let ScalarType::Struct(shape_id) = container.ty else {
                     bail!("LoadField source is {:?}, not a Struct", container.ty)
                 };
+                let shape = self.analysis.struct_shape_table.get(shape_id);
                 let field_ty = shape
                     .field(*field)
                     .ok_or_else(|| {
@@ -1630,13 +1633,23 @@ impl<'ctx> Emitter<'ctx> {
                     .repr
                     .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?
                     .into_pointer_value();
-                let field_pointer = self.tuple_field_pointer(handle, shape, *field)?;
+                let field_pointer = self.struct_field_pointer(handle, shape_id, *field)?;
                 let llvm_ty = llvm_type(self.context, field_ty)
                     .ok_or_else(|| anyhow!("Struct field {field_ty:?} has no LLVM form"))?;
                 let loaded = llvm(
                     self.builder
                         .build_load(llvm_ty, field_pointer, "struct.field"),
                 )?;
+                let borrows = matches!(
+                    dst,
+                    Operand::Value(id) if analysis.borrowed_field_results.contains(&id.0)
+                );
+                if owns_heap_object(field_ty) && !borrows {
+                    self.retain_owned_value(Value {
+                        ty: field_ty,
+                        repr: Some(loaded),
+                    })?;
+                }
                 self.write(
                     &mut *locals,
                     values,
@@ -1654,9 +1667,10 @@ impl<'ctx> Emitter<'ctx> {
                 // S4.5：字段写是原地写共享 Struct；接收者可以是 Ref<Struct>
                 // （lower 的自动借用），分析层把它透明映射成 Struct。
                 let container = self.read(&*locals, values, dst, analysis)?;
-                let ScalarType::Struct(shape) = container.ty else {
+                let ScalarType::Struct(shape_id) = container.ty else {
                     bail!("StoreField destination is {:?}, not a Struct", container.ty)
                 };
+                let shape = self.analysis.struct_shape_table.get(shape_id);
                 let field_ty = shape
                     .field(*field)
                     .ok_or_else(|| {
@@ -1677,10 +1691,24 @@ impl<'ctx> Emitter<'ctx> {
                     .repr
                     .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?
                     .into_pointer_value();
-                let field_pointer = self.tuple_field_pointer(handle, shape, *field)?;
+                let field_pointer = self.struct_field_pointer(handle, shape_id, *field)?;
                 let representation = value
                     .repr
                     .ok_or_else(|| anyhow!("StoreField value has no LLVM value"))?;
+                if owns_heap_object(field_ty) {
+                    self.retain_owned_value(value)?;
+                    let old = llvm(self.builder.build_load(
+                        llvm_type(self.context, field_ty).ok_or_else(|| {
+                            anyhow!("StoreField old field {field_ty:?} has no LLVM form")
+                        })?,
+                        field_pointer,
+                        "struct.old.field",
+                    ))?;
+                    self.release_owned_value(Value {
+                        ty: field_ty,
+                        repr: Some(old),
+                    })?;
+                }
                 llvm(self.builder.build_store(field_pointer, representation))?;
             }
             Instruction::LoadIndex {
@@ -2330,71 +2358,8 @@ impl<'ctx> Emitter<'ctx> {
                 right_pointer,
                 "tuple.right",
             ))?;
-            let field_equal = match field.scalar() {
-                ScalarType::String => {
-                    let left_value = Value {
-                        ty: ScalarType::String,
-                        repr: Some(left_field),
-                    };
-                    let right_value = Value {
-                        ty: ScalarType::String,
-                        repr: Some(right_field),
-                    };
-                    let (left_data, left_len) = self.string_parts(left_value)?;
-                    let (right_data, right_len) = self.string_parts(right_value)?;
-                    let call = llvm(self.builder.build_call(
-                        self.runtime.str_eq,
-                        &[
-                            left_data.into(),
-                            left_len.into(),
-                            right_data.into(),
-                            right_len.into(),
-                        ],
-                        "tuple.str.eq",
-                    ))?;
-                    let equal = call
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or_else(|| anyhow!("tuple string equality returned no value"))?
-                        .into_int_value();
-                    llvm(self.builder.build_int_compare(
-                        IntPredicate::NE,
-                        equal,
-                        self.context.i64_type().const_zero(),
-                        "tuple.str.eq.result",
-                    ))?
-                }
-                // 容器内 Float 按 VM deep_eq 的位相等比较（NaN 与同 bit 的 NaN
-                // 相等、0.0 与 -0.0 不等）；标量 Float 的 Eq/Ne 仍走 fcmp 的
-                // IEEE 谓词，两者不是同一口径。
-                ScalarType::Float => {
-                    let left_bits = llvm(self.builder.build_bit_cast(
-                        left_field,
-                        self.context.i64_type(),
-                        "tuple.float.left.bits",
-                    ))?
-                    .into_int_value();
-                    let right_bits = llvm(self.builder.build_bit_cast(
-                        right_field,
-                        self.context.i64_type(),
-                        "tuple.float.right.bits",
-                    ))?
-                    .into_int_value();
-                    llvm(self.builder.build_int_compare(
-                        IntPredicate::EQ,
-                        left_bits,
-                        right_bits,
-                        "tuple.float.eq",
-                    ))?
-                }
-                ScalarType::Int | ScalarType::Bool => llvm(self.builder.build_int_compare(
-                    IntPredicate::EQ,
-                    left_field.into_int_value(),
-                    right_field.into_int_value(),
-                    "tuple.int.eq",
-                ))?,
-                other => bail!("Tuple field {other:?} has no equality form"),
-            };
+            let field_equal =
+                self.scalar_field_eq_value(left_field, right_field, field.scalar())?;
             fields_equal = llvm(self.builder.build_and(
                 fields_equal,
                 field_equal,
@@ -2412,6 +2377,164 @@ impl<'ctx> Emitter<'ctx> {
         }
     }
 
+    /// 标量字段比较：Tuple/Struct 共用。String 按内容、Float 按 VM deep_eq
+    /// 的位模式、Int/Bool 按值。
+    fn scalar_field_eq_value(
+        &mut self,
+        left_field: BasicValueEnum<'ctx>,
+        right_field: BasicValueEnum<'ctx>,
+        ty: ScalarType,
+    ) -> Result<IntValue<'ctx>> {
+        match ty {
+            ScalarType::String => {
+                let left_value = Value {
+                    ty: ScalarType::String,
+                    repr: Some(left_field),
+                };
+                let right_value = Value {
+                    ty: ScalarType::String,
+                    repr: Some(right_field),
+                };
+                let (left_data, left_len) = self.string_parts(left_value)?;
+                let (right_data, right_len) = self.string_parts(right_value)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_eq,
+                    &[
+                        left_data.into(),
+                        left_len.into(),
+                        right_data.into(),
+                        right_len.into(),
+                    ],
+                    "field.str.eq",
+                ))?;
+                let equal = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("string field equality returned no value"))?
+                    .into_int_value();
+                llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    equal,
+                    self.context.i64_type().const_zero(),
+                    "field.str.eq.result",
+                ))
+            }
+            ScalarType::Float => {
+                let left_bits = llvm(self.builder.build_bit_cast(
+                    left_field,
+                    self.context.i64_type(),
+                    "field.float.left.bits",
+                ))?
+                .into_int_value();
+                let right_bits = llvm(self.builder.build_bit_cast(
+                    right_field,
+                    self.context.i64_type(),
+                    "field.float.right.bits",
+                ))?
+                .into_int_value();
+                llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    left_bits,
+                    right_bits,
+                    "field.float.eq",
+                ))
+            }
+            ScalarType::Int | ScalarType::Bool => llvm(self.builder.build_int_compare(
+                IntPredicate::EQ,
+                left_field.into_int_value(),
+                right_field.into_int_value(),
+                "field.int.eq",
+            )),
+            other => bail!("field {other:?} has no equality form"),
+        }
+    }
+    /// Struct 内容判等（S4.6）：同一句柄短路；不同句柄逐字段 AND。标量字段
+    /// 用 `scalar_field_eq_value`；嵌套 Struct 字段递归比较。
+    fn struct_eq_value(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+        shape_id: StructShapeId,
+        negate: bool,
+    ) -> Result<IntValue<'ctx>> {
+        let lhs = left
+            .repr
+            .ok_or_else(|| anyhow!("Struct lhs has no LLVM representation"))?
+            .into_pointer_value();
+        let rhs = right
+            .repr
+            .ok_or_else(|| anyhow!("Struct rhs has no LLVM representation"))?
+            .into_pointer_value();
+        let same_handle =
+            llvm(
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, lhs, rhs, "struct.same"),
+            )?;
+        let shape = self.analysis.struct_shape_table.get(shape_id);
+        let mut fields_equal = self.context.bool_type().const_all_ones();
+        for (index, field) in shape.fields().enumerate() {
+            let left_pointer = self.struct_field_pointer(lhs, shape_id, index)?;
+            let right_pointer = self.struct_field_pointer(rhs, shape_id, index)?;
+            let field_equal = match field {
+                StructFieldShape::Scalar(slot) => {
+                    let field_ty = llvm_type(self.context, slot.scalar())
+                        .ok_or_else(|| anyhow!("Struct field {slot:?} has no LLVM form"))?;
+                    let left_field = llvm(self.builder.build_load(
+                        field_ty,
+                        left_pointer,
+                        "struct.left",
+                    ))?;
+                    let right_field = llvm(self.builder.build_load(
+                        field_ty,
+                        right_pointer,
+                        "struct.right",
+                    ))?;
+                    self.scalar_field_eq_value(left_field, right_field, slot.scalar())?
+                }
+                StructFieldShape::Struct(child) => {
+                    let pointer_type = self.context.ptr_type(AddressSpace::default());
+                    let left_child = llvm(self.builder.build_load(
+                        pointer_type,
+                        left_pointer,
+                        "struct.left.child",
+                    ))?
+                    .into_pointer_value();
+                    let right_child = llvm(self.builder.build_load(
+                        pointer_type,
+                        right_pointer,
+                        "struct.right.child",
+                    ))?
+                    .into_pointer_value();
+                    self.struct_eq_value(
+                        Value {
+                            ty: ScalarType::Struct(child),
+                            repr: Some(left_child.into()),
+                        },
+                        Value {
+                            ty: ScalarType::Struct(child),
+                            repr: Some(right_child.into()),
+                        },
+                        child,
+                        false,
+                    )?
+                }
+            };
+            fields_equal = llvm(self.builder.build_and(
+                fields_equal,
+                field_equal,
+                "struct.field.eq",
+            ))?;
+        }
+        let equal = llvm(
+            self.builder
+                .build_or(same_handle, fields_equal, "struct.equal"),
+        )?;
+        if negate {
+            llvm(self.builder.build_not(equal, "struct.ne"))
+        } else {
+            Ok(equal)
+        }
+    }
     /// 读路径越界检查：`0 <= index < len`，否则 E6003 + 位置（范围内正常返回）。
     fn vec_read_check(
         &mut self,
@@ -3065,6 +3188,191 @@ impl<'ctx> Emitter<'ctx> {
         Ok(Some(pointer))
     }
 
+    /// 一次 Struct 构造：分配 + 逐字段存值。`CreateStruct` 与泛型类型构造
+    /// 调用点共用这一条路径。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_struct_create(
+        &mut self,
+        dst: &Operand,
+        shape_id: StructShapeId,
+        fields: &[Operand],
+        locals: &mut HashMap<usize, Slot<'ctx>>,
+        values: &mut HashMap<u32, Value<'ctx>>,
+        analysis: &FunctionAnalysis,
+    ) -> Result<()> {
+        let shape = self.analysis.struct_shape_table.get(shape_id);
+        let struct_ty = self.struct_struct_type(shape_id)?;
+        let size = self
+            .target_data
+            .get_store_size(&struct_ty as &dyn AnyType<'_>);
+        let destroy = self
+            .struct_destroyer(shape_id)?
+            .map(|pointer| pointer.into())
+            .unwrap_or_else(|| {
+                self.context
+                    .ptr_type(AddressSpace::default())
+                    .const_null()
+                    .into()
+            });
+        let call = llvm(self.builder.build_call(
+            self.runtime.struct_alloc,
+            &[
+                self.context.i64_type().const_int(size, false).into(),
+                destroy,
+            ],
+            "struct.alloc",
+        ))?;
+        let handle = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("struct allocation returned no pointer"))?
+            .into_pointer_value();
+        self.write(
+            locals,
+            values,
+            dst,
+            Value {
+                ty: ScalarType::Struct(shape_id),
+                repr: Some(handle.into()),
+            },
+            analysis,
+        )?;
+        for (position, operand) in fields.iter().enumerate() {
+            let value = self.read(locals, values, operand, analysis)?;
+            let expected = shape
+                .field(position)
+                .expect("analysis checked struct arity")
+                .scalar();
+            if value.ty != expected {
+                bail!(
+                    "Struct field {position} is {:?} but the shape says {:?}",
+                    value.ty,
+                    expected
+                );
+            }
+            if owns_heap_object(value.ty) {
+                self.retain_owned_value(value)?;
+            }
+            let field_pointer = self.struct_field_pointer(handle, shape_id, position)?;
+            let representation = value
+                .repr
+                .ok_or_else(|| anyhow!("Struct field {position} has no LLVM value"))?;
+            llvm(self.builder.build_store(field_pointer, representation))?;
+        }
+        Ok(())
+    }
+    /// Struct 载荷的 LLVM 结构体：字段顺序与驻留形状一致；嵌套 Struct 字段
+    /// 的 LLVM 形态是 `ptr`，String 仍按 `{ptr, len}` 的定长布局。
+    fn struct_struct_type(
+        &self,
+        shape_id: StructShapeId,
+    ) -> Result<StructType<'ctx>> {
+        let shape = self.analysis.struct_shape_table.get(shape_id);
+        let fields = shape
+            .fields()
+            .map(|field| match field {
+                StructFieldShape::Scalar(slot) => llvm_type(self.context, slot.scalar())
+                    .ok_or_else(|| anyhow!("Struct field {slot:?} has no LLVM form")),
+                StructFieldShape::Struct(_) => {
+                    Ok(self.context.ptr_type(AddressSpace::default()).into())
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self.context.struct_type(&fields, false))
+    }
+
+    /// Struct 第 `index` 个字段的地址：按驻留形状做类型化 GEP。
+    fn struct_field_pointer(
+        &self,
+        payload: PointerValue<'ctx>,
+        shape_id: StructShapeId,
+        index: usize,
+    ) -> Result<PointerValue<'ctx>> {
+        let struct_ty = self.struct_struct_type(shape_id)?;
+        let zero = self.context.i32_type().const_zero();
+        let field = self.context.i32_type().const_int(index as u64, false);
+        llvm(unsafe {
+            self.builder
+                .build_gep(struct_ty, payload, &[zero, field], "struct.field")
+        })
+    }
+
+    /// Struct 析构：String 字段 release 父对象持有的引用；嵌套 Struct 字段
+    /// release 子句柄，由子句柄自己的析构继续。没有拥有字段时返回 None。
+    fn struct_destroyer(
+        &mut self,
+        shape_id: StructShapeId,
+    ) -> Result<Option<PointerValue<'ctx>>> {
+        if let Some(destroyer) = self.struct_destroyers.get(&shape_id) {
+            return Ok(Some(*destroyer));
+        }
+        let shape = self.analysis.struct_shape_table.get(shape_id);
+        if !shape.fields().any(|field| owns_heap_object(field.scalar())) {
+            return Ok(None);
+        }
+        self.string_serial += 1;
+        let name = format!("yx.struct.destroy.{}", self.string_serial);
+        let pointer_type = self.context.ptr_type(AddressSpace::default());
+        let destroyer = self.module.add_function(
+            &name,
+            self.context
+                .void_type()
+                .fn_type(&[pointer_type.into()], false),
+            Some(Linkage::Internal),
+        );
+        let entry = self.context.append_basic_block(destroyer, "entry");
+        let resume_at = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let payload = destroyer
+            .get_first_param()
+            .ok_or_else(|| anyhow!("Struct destroyer has no payload parameter"))?
+            .into_pointer_value();
+        for (index, field) in shape.fields().enumerate() {
+            match field {
+                StructFieldShape::Scalar(ContainerScalar::String) => {
+                    let field_pointer = self.struct_field_pointer(payload, shape_id, index)?;
+                    let loaded = llvm(self.builder.build_load(
+                        string_type(self.context),
+                        field_pointer,
+                        "struct.destroy.string",
+                    ))?;
+                    let handle = llvm(self.builder.build_extract_value(
+                        loaded.into_struct_value(),
+                        0,
+                        "struct.destroy.handle",
+                    ))?
+                    .into_pointer_value();
+                    llvm(self.builder.build_call(
+                        self.runtime.release,
+                        &[handle.into()],
+                        "struct.destroy.release",
+                    ))?;
+                }
+                StructFieldShape::Struct(_) => {
+                    let field_pointer = self.struct_field_pointer(payload, shape_id, index)?;
+                    let handle = llvm(self.builder.build_load(
+                        pointer_type,
+                        field_pointer,
+                        "struct.destroy.child",
+                    ))?
+                    .into_pointer_value();
+                    llvm(self.builder.build_call(
+                        self.runtime.release,
+                        &[handle.into()],
+                        "struct.destroy.release",
+                    ))?;
+                }
+                _ => {}
+            }
+        }
+        llvm(self.builder.build_return(None))?;
+        if let Some(resume_at) = resume_at {
+            self.builder.position_at_end(resume_at);
+        }
+        let pointer = destroyer.as_global_value().as_pointer_value();
+        self.struct_destroyers.insert(shape_id, pointer);
+        Ok(Some(pointer))
+    }
     /// 元组第 `index` 个字段的地址（按形状做类型化 GEP）。
     fn tuple_field_pointer(
         &self,
@@ -3921,11 +4229,11 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
         None,
     );
-    // Struct 分配（S4.5）：32 字节头 + 固定字段区，第一片没有 String 字段，
-    // 不需要析构槽。
+    // Struct 分配（S4.5 / S4.6）：`ptr(size, destroy)`，与元组同形；String
+    // 字段的析构由发射层按形状生成。
     let struct_alloc = module.add_function(
         "__yx_rt_struct_alloc",
-        ptr_ty.fn_type(&[i64_ty.into()], false),
+        ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
         None,
     );
     // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。

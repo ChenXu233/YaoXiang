@@ -365,7 +365,8 @@ void __yx_rt_release(void *object) {
     // 字面量）登记 NULL，这里空转——「没有字段要 release」与「没有析构」是
     // 同一种形态。
     if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC ||
-         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE) &&
+         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE ||
+         header->kind == YX_OBJECT_KIND_STRUCT) &&
         header->destroy != NULL) {
         header->destroy(object);
     }
@@ -439,19 +440,20 @@ void *__yx_rt_tuple_alloc(uint64_t bytes, YxEnvDestroy destroy) {
     return payload_pointer;
 }
 
-// ── Struct（S4.5 第一片）──────────────────────────────────────────
+// ── Struct（S4.5 / S4.6）─────────────────────────────────────────
 //
 // 结构体与 Tuple 共用「32 字节头 + 固定字段区」的载荷形态；对象 kind 单独
-// 记为 STRUCT（7），字段区按发射层的 StructShape 顺序排列。第一片只收
-// Int/Bool/Float 标量字段，没有需要 release 的字段，析构槽登记 NULL；
-// String 字段留后续切片。
-void *__yx_rt_struct_alloc(uint64_t bytes) {
+// 记为 STRUCT（7），字段区按发射层的 StructShape 顺序排列。String 字段由
+// 发射层按形状生成的析构 release，析构槽与 Tuple/Vec/Dict 同一条 release 路径
+// （计数归零、毒化/free 之前）。
+void *__yx_rt_struct_alloc(uint64_t bytes, YxEnvDestroy destroy) {
     yx_rc_trace();
-    if (bytes > SIZE_MAX - sizeof(YxObjectHeader)) {
+    const uint64_t payload_bytes = bytes == 0 ? 1 : bytes;
+    if (payload_bytes > SIZE_MAX - sizeof(YxObjectHeader)) {
         fputs("error: struct payload is too large to allocate\n", stderr);
         exit(1);
     }
-    const size_t total = sizeof(YxObjectHeader) + (size_t)bytes;
+    const size_t total = sizeof(YxObjectHeader) + (size_t)payload_bytes;
     YxObjectHeader *header = calloc(1, total);
     if (header == NULL) {
         fputs("error: out of memory while allocating a struct\n", stderr);
@@ -460,7 +462,7 @@ void *__yx_rt_struct_alloc(uint64_t bytes) {
     header->refcount = 1;
     header->kind = YX_OBJECT_KIND_STRUCT;
     header->size = bytes;
-    header->destroy = NULL;
+    header->destroy = destroy;
     void *payload = (void *)(header + 1);
     if (yx_rc_trace()) {
         yx_rc_allocs += 1;
