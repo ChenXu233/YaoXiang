@@ -17,7 +17,7 @@
   "src/explanation/manifesto.md:en": "a603bfac7c5903bf0914c4294d149d87",
   "src/dev/branch-maintenance-guide.md:en": "a700b240bcead92cf37449c33d27b3b3",
   "src/dev/contributing.md:en": "229ac79c4a4d72f31790062dcd019ae9",
-  "src/dev/index.md:en": "a58024e014c602800b2b8c108aa5a67d",
+  "src/dev/index.md:en": "67604d7cbcf9ca589ee4b2b298368116",
   "src/dev/test-specification.md:en": "e1743664a2338673265abde1e3c594f3",
   "src/guide/index.md:en": "9b77802bbd374c33a42357a5af86ab9b",
   "src/guide/packaging.md:en": "b6c597be4a8ef1fb819a12168500da75",
@@ -217,5 +217,6 @@
   "src/dev/design/verification.md:en": "8aaf766df0d890b1b1ab80a65ad67082",
   "src/rfc/draft/011c-dependently-typed-core.md:en": "2e2649874682ccbb797b07a1d6447df7",
   "src/rfc/draft/027c-relation-specs.md:en": "b7c53f10d87f42f6faf9659ac8bd170e",
-  "src/rfc/accepted/018-llvm-aot-compiler.md:en": "bad40c9dddfe849154269ca8093928cd"
+  "src/rfc/accepted/018-llvm-aot-compiler.md:en": "bad40c9dddfe849154269ca8093928cd",
+  "src/dev/design/numeric-widths.md:en": "c6cbe99e27c6bb12199892bbb69b9e1b"
 }
