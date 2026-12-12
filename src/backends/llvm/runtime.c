@@ -560,6 +560,57 @@ int64_t __yx_rt_str_cmp(
     return lhs_len < rhs_len ? -1 : 1;
 }
 
+// 子串/前后缀判定：按显式长度比较，needle 为空时 contains 恒真、
+// starts_with/ends_with 恒真；hay_len < needle_len 时 contains 与 starts_with
+// 为假。返回 1/0。
+int64_t __yx_rt_str_contains(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *needle,
+    uint64_t needle_len
+) {
+    if (needle_len == 0) {
+        return 1;
+    }
+    if (needle_len > hay_len) {
+        return 0;
+    }
+    const uint64_t last = hay_len - needle_len;
+    for (uint64_t index = 0; index <= last; index += 1) {
+        if (memcmp(hay + index, needle, (size_t)needle_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int64_t __yx_rt_str_starts_with(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *prefix,
+    uint64_t prefix_len
+) {
+    if (prefix_len > hay_len) {
+        return 0;
+    }
+    return prefix_len == 0 || memcmp(hay, prefix, (size_t)prefix_len) == 0 ? 1 : 0;
+}
+
+int64_t __yx_rt_str_ends_with(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *suffix,
+    uint64_t suffix_len
+) {
+    if (suffix_len > hay_len) {
+        return 0;
+    }
+    return suffix_len == 0 ||
+                   memcmp(hay + (hay_len - suffix_len), suffix, (size_t)suffix_len) == 0
+               ? 1
+               : 0;
+}
+
 // ── owned 字符串（S3.2）──────────────────────────────────────────
 //
 // 与闭包环境共用同一套 32 字节头：载荷是 UTF-8 字节，值仍是 { ptr, len }，

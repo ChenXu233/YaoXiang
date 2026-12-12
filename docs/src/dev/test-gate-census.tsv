@@ -2148,7 +2148,7 @@ test_local_lambda_binding_calls_match_across_runtime_modes	src/middle/lower/expr
 test_returned_closure_calls_match_across_runtime_modes	src/middle/lower/expr/tests/closure.rs	assertx1 is_okx1 helperx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_corpus_over_budget_forms_fit_after_allocation	src/middle/lower/tests/budget.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_constructor_ir_skips_witness_fields_and_maps_runtime_indices	src/middle/lower/tests/constructor.rs	assert_eqx10 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_constructor_ir_returns_none_for_fieldless_type	src/middle/lower/tests/constructor.rs	assertx1 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_constructor_ir_synthesizes_empty_struct	src/middle/lower/tests/constructor.rs	assert_eqx4 assertx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_lower_struct_table_keys_same_named_definitions_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 expectx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_struct_table_dedupes_repeated_registration_of_same_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_sum_type_variants_identity_view_resolves_by_identity	src/middle/lower/tests/identity_keys.rs	assert_eqx3 assertx3 is_nonex3 expectx8	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -3112,6 +3112,8 @@ test_native_embedded_nul_stdout_matches_vm	tests/integration/native_aot.rs	helpe
 test_native_embedded_nul_comparison_matches_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_println_stdout_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_len_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_predicates_match_vm	tests/integration/native_aot.rs	helperx13	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_predicates_owned_match_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_call_outside_allowlist_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_print_unsupported_arguments_are_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_float_arithmetic_matches_vm	tests/integration/native_aot.rs	helperx12	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

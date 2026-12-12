@@ -4708,6 +4708,54 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_predicates_match_vm() {
+        // Arrange: contains/starts_with/ends_with/is_empty 按显式字节长度比较；
+        // 空 needle/prefix/suffix 恒真，UTF-8 多字节子串按字节匹配。
+        let source = concat!(
+            "use std.string\n",
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.contains(\"abc\", \"bc\"), \"contains suffix\")\n",
+            "    assert.assert(string.contains(\"abc\", \"\"), \"empty needle\")\n",
+            "    assert.assert(!string.contains(\"abc\", \"z\"), \"missing needle\")\n",
+            "    assert.assert(string.contains(\"h\u{00e9}llo\", \"\u{00e9}\"), \"utf8 needle\")\n",
+            "    assert.assert(string.starts_with(\"abc\", \"ab\"), \"prefix\")\n",
+            "    assert.assert(string.starts_with(\"abc\", \"\"), \"empty prefix\")\n",
+            "    assert.assert(!string.starts_with(\"abc\", \"b\"), \"wrong prefix\")\n",
+            "    assert.assert(string.ends_with(\"abc\", \"bc\"), \"suffix\")\n",
+            "    assert.assert(string.ends_with(\"abc\", \"\"), \"empty suffix\")\n",
+            "    assert.assert(!string.ends_with(\"abc\", \"b\"), \"wrong suffix\")\n",
+            "    assert.assert(string.is_empty(\"\"), \"empty string\")\n",
+            "    assert.assert(!string.is_empty(\"a\"), \"non-empty string\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "string_predicates");
+    }
+
+    #[test]
+    fn test_native_string_predicates_owned_match_vm() {
+        // Arrange: owned 拼接结果作为谓词参数；谓词只读，不改变字符串引用计数。
+        let source = concat!(
+            "use std.string\n",
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    s = \"a\" + \"b\" + \"c\"\n",
+            "    assert.assert(string.contains(s, \"bc\"), \"owned contains\")\n",
+            "    assert.assert(string.starts_with(s, \"ab\"), \"owned prefix\")\n",
+            "    assert.assert(string.ends_with(s, \"bc\"), \"owned suffix\")\n",
+            "    assert.assert(!string.is_empty(s), \"owned non-empty\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_predicates_owned");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");

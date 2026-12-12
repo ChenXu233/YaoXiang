@@ -832,6 +832,18 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::String]],
             returns: ScalarType::Int,
         }),
+        // 字符串谓词：参数与返回值全部是 IR 已有的 String/Bool 事实，
+        // 由运行时按显式长度做子串/前后缀比较。
+        "std.string.contains" | "std.string.starts_with" | "std.string.ends_with" => {
+            Some(StdBuiltin {
+                params: &[&[ScalarType::String], &[ScalarType::String]],
+                returns: ScalarType::Bool,
+            })
+        }
+        "std.string.is_empty" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
         _ => None,
     }
 }

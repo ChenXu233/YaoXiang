@@ -618,6 +618,12 @@ python scripts/dev/testsuite.py plan
   口径（`src/std/string.rs` 的 `native_len`，#385 D1/D2 定案），不是 UTF-8 字节数。判据
   `test_native_println_stdout_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
+- 字符串谓词（批次 4.6 扩展）：`std.string.contains`、`std.string.starts_with`、
+  `std.string.ends_with` 接受两个 `String` 并返回 `Bool`，`std.string.is_empty` 接受一个
+  `String` 并返回 `Bool`；空 needle/prefix/suffix 恒真，`contains` 按显式字节长度做子串
+  扫描，UTF-8 多字节内容按字节匹配。运行时入口见「运行时 ABI 约定」；判据
+  `test_native_string_predicates_match_vm`（字面量与空参数）、
+  `test_native_string_predicates_owned_match_vm`（owned 拼接结果，RC 平衡）。
 - 非捕获闭包（批次 5.1，S6 阶段一）：`MakeClosure`（`env` 为空）+ `CallDyn` 间接调用。
   值形状是 `{ fnptr, envptr }`（非捕获时 `envptr` 为 null），闭包函数的 ABI 在**第一位**
   多一个隐藏的 `env` 指针，非捕获函数体不读它；目标函数按「被 `MakeClosure` 指向」识别
@@ -768,8 +774,9 @@ python scripts/dev/testsuite.py plan
   入口先红；这是 lower 侧类型覆盖缺口，补齐归 lower，不在 AOT 推断或静默 Void。判据为
   `test_native_explicit_unknown_value_is_rejected`（集成与后端单元各一条）、`test_native_multi_definition_value_is_rejected`、`test_native_unsupported_value_type_is_rejected`；失败构建不覆盖上次产物，判据为
   `test_native_rejected_synthetic_ir_preserves_previous_output`。
-- `std` 调用（批次 4.6 收窄）：只有白名单三件（`std.io.print`、`std.io.println`、
-  `std.string.len`）能编译；其余 `std` 调用（如 `std.string.chars`、`std.io.read_line`）仍带
+- `std` 调用（批次 4.6 收窄）：白名单为 `std.io.print`、`std.io.println`、
+  `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
+  `std.string.is_empty`；其余 `std` 调用（如 `std.string.chars`、`std.io.read_line`）仍带
   源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
   白名单内部也有边界：`print`/`println` 只接受**单参数** `Int`/`Bool`/`String`（VM 的多参数
   用单个空格拼接，尚未进支持集），`Float` 实参与多参数都带位置拒绝，判据
@@ -1361,6 +1368,9 @@ python scripts/dev/testsuite.py plan
 | ---------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `__yx_rt_str_eq`             | `i64(i8*, i64, i8*, i64)`                          | 长度相同且逐字节相等返回 1，否则 0                                                                                                                                                                   |
 | `__yx_rt_str_cmp`            | `i64(i8*, i64, i8*, i64)`                          | 按 UTF-8 字节字典序返回 -1 / 0 / 1                                                                                                                                                                   |
+| `__yx_rt_str_contains`       | `i64(i8*, i64, i8*, i64)`                          | 子串判定：空 needle 恒真，按显式长度逐字节扫描；命中返回 1，否则 0                                                                                                                                   |
+| `__yx_rt_str_starts_with`    | `i64(i8*, i64, i8*, i64)`                          | 前缀判定：空 prefix 恒真，hay 短于 prefix 返回 0；命中返回 1                                                                                                                                          |
+| `__yx_rt_str_ends_with`      | `i64(i8*, i64, i8*, i64)`                          | 后缀判定：空 suffix 恒真，hay 短于 suffix 返回 0；命中返回 1                                                                                                                                          |
 | `__yx_rt_floor_mod_f64`      | `f64(f64, f64)`                                    | floor 取模：符号随除数（`fmod` + 符号修正）                                                                                                                                                          |
 | `__yx_rt_print_i64`          | `void(i64, i64)`                                   | 十进制输出；第二参数非 0 时追加 `\n`                                                                                                                                                                 |
 | `__yx_rt_print_bool`         | `void(i64, i64)`                                   | `true`/`false` 输出；第二参数非 0 时追加 `\n`                                                                                                                                                        |

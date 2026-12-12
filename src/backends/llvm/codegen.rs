@@ -71,6 +71,12 @@ struct RuntimeFunctions<'ctx> {
     str_eq: FunctionValue<'ctx>,
     /// `i64(i8*, i64, i8*, i64)`：字节字典序，返回 -1/0/1。
     str_cmp: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：子串判定，返回 1/0。
+    str_contains: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：前缀判定，返回 1/0。
+    str_starts_with: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：后缀判定，返回 1/0。
+    str_ends_with: FunctionValue<'ctx>,
     /// `i64(ptr lhs, ptr rhs, i64 elem_kind)`：Vec 按内容逐元素判等（S4.4）。
     /// 先比句柄（同一对象直接相等），再比 len，最后按元素种类逐元素比较；
     /// 元素种类标签与 Dict 的 key_kind/value_kind 共用一张表。
@@ -2911,6 +2917,60 @@ impl<'ctx> Emitter<'ctx> {
                     repr: call.try_as_basic_value().basic(),
                 })
             }
+            "std.string.contains" | "std.string.starts_with" | "std.string.ends_with" => {
+                let (haystack, needle) = match args {
+                    [haystack, needle, ..] => (haystack, needle),
+                    _ => bail!("{name} expects two string arguments"),
+                };
+                let (haystack_ptr, haystack_len) = self.string_parts(*haystack)?;
+                let (needle_ptr, needle_len) = self.string_parts(*needle)?;
+                let runtime = match name {
+                    "std.string.contains" => self.runtime.str_contains,
+                    "std.string.starts_with" => self.runtime.str_starts_with,
+                    _ => self.runtime.str_ends_with,
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[
+                        haystack_ptr.into(),
+                        haystack_len.into(),
+                        needle_ptr.into(),
+                        needle_len.into(),
+                    ],
+                    "str.predicate",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let predicate = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "str.predicate.bool",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(predicate.into()),
+                })
+            }
+            "std.string.is_empty" => {
+                let argument = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.string.is_empty has no argument"))?;
+                let (_, length) = self.string_parts(*argument)?;
+                let empty = llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    length.into_int_value(),
+                    self.context.i64_type().const_zero(),
+                    "str.is_empty",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(empty.into()),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
     }
@@ -4223,6 +4283,21 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&string_compare, false),
         None,
     );
+    let str_contains = module.add_function(
+        "__yx_rt_str_contains",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_starts_with = module.add_function(
+        "__yx_rt_str_starts_with",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_ends_with = module.add_function(
+        "__yx_rt_str_ends_with",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
     // Vec 内容判等（S4.4）：两个状态块指针 + 元素种类标签，返回 1/0。
     let vec_eq = module.add_function(
         "__yx_rt_vec_eq",
@@ -4360,6 +4435,9 @@ fn declare_runtime<'ctx>(
         assert,
         str_eq,
         str_cmp,
+        str_contains,
+        str_starts_with,
+        str_ends_with,
         vec_eq,
         shift_overflow,
         floor_mod_f64,
