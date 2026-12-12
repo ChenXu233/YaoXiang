@@ -325,11 +325,6 @@ impl<'a> StructDeclResolver<'a> {
             }
             shape.push(self.field_shape(name, ty, visiting, depth)?);
         }
-        if shape.is_empty() {
-            return Err(
-                "Struct has no data fields; 0-field Struct is outside the S4.6 slice".to_string(),
-            );
-        }
         Ok(self.table.intern(StructShape { fields: shape }))
     }
 
@@ -463,11 +458,6 @@ fn generic_instance_shape(
         let ty = field.ty.substitute(&substitutions);
         shape.push(instance_field_shape(&field.name, &ty, ctx, depth + 1)?);
     }
-    if shape.is_empty() {
-        return Err(
-            "Struct has no data fields; 0-field Struct is outside the S4.6 slice".to_string(),
-        );
-    }
     Ok(ctx.table.intern(StructShape { fields: shape }))
 }
 /// 带模块事实的标量转换上下文：值表里的 `TypeRef` 与 `MonoType::Struct`
@@ -508,11 +498,6 @@ fn struct_instance_shape(
             ctx,
             depth + 1,
         )?);
-    }
-    if shape.is_empty() {
-        return Err(
-            "Struct has no data fields; 0-field Struct is outside the S4.6 slice".to_string(),
-        );
     }
     Ok(ctx.table.intern(StructShape { fields: shape }))
 }
@@ -659,8 +644,8 @@ impl ScalarType {
                 Ok(Self::Tuple(TupleShape::from_mono(ty)?))
             }
             // 结构体 S4.5/S4.6：字段形状来自 StructBody 的实例化字段，
-            // 支持 Int/Bool/Float/String 与嵌套 Struct；方法/0 字段在
-            // 形状解析处拒绝。
+            // 支持 Int/Bool/Float/String、嵌套 Struct 与 0 数据字段；方法字段
+            // 在形状解析处拒绝。
             MonoType::Struct(st) => {
                 let ctx = ctx.ok_or_else(|| {
                     anyhow!("Struct {ty:?} needs a module shape context; pass through scalar_type_with_structs")
@@ -2653,11 +2638,6 @@ fn analyze_stream(
                                 && !matches!(field.quantity, Some(crate::ast::Quantity::Zero))
                         })
                         .count();
-                    if field_count == 0 {
-                        return Err(unsupported(format!(
-                            "generic Struct {generic_target:?} has no data fields; 0-field Struct is outside the S4.6 slice"
-                        )));
-                    }
                     if field_count != arg_types.len() {
                         return Err(unsupported(format!(
                             "generic Struct {generic_target:?} expects {field_count} data field(s), got {}; methods and witness fields are outside the S4.6 slice",

@@ -34,10 +34,6 @@ pub(crate) fn constructor_ir(
     body: &TypeDeclBody,
     return_type: MonoType,
 ) -> Option<FunctionIR> {
-    if body.fields.is_empty() {
-        return None;
-    }
-
     // 构造参数与运行期槽只含数据字段：witness 字段是编译期证据，运行期没有
     // 数据槽，因此不占构造参数位（Box(v0)，不是 Box(v0, w0)）。声明序 →
     // 运行期序的映射只走 runtime_field_index（唯一映射点）。

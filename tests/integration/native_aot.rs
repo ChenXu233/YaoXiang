@@ -6841,6 +6841,22 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_empty_struct_matches_vm() {
+        // Arrange: 0 字段 Struct 仍是带头堆对象；构造、判等与析构走同一形状。
+        let source = concat!(
+            "Empty: Type = { }\n",
+            "main: () -> Void = {\n",
+            "    a = Empty()\n",
+            "    b = Empty()\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "empty_struct");
+    }
+
+    #[test]
     fn test_native_struct_method_scalar_return_and_mutation_matches_vm() {
         // Arrange: 方法体把 self 当借用接收者：标量字段读、&mut 字段写与
         // 标量返回值；调用方只丢弃自己的临时引用。

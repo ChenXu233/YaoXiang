@@ -121,8 +121,8 @@ fn test_constructor_ir_skips_witness_fields_and_maps_runtime_indices() {
 }
 
 #[test]
-fn test_constructor_ir_returns_none_for_fieldless_type() {
-    // Arrange: 无字段类型当前没有构造体（由调用方保持空构造器行为）。
+fn test_constructor_ir_synthesizes_empty_struct() {
+    // Arrange: 0 数据字段也是合法形状；构造体必须仍产生 CreateStruct + Ret。
     let body = TypeDeclBody {
         fields: Vec::new(),
         self_type: type_ref("Unit"),
@@ -130,11 +130,37 @@ fn test_constructor_ir_returns_none_for_fieldless_type() {
     };
 
     // Act
-    let function = super::super::constructor_ir("Unit", None, &body, type_ref("Unit"));
+    let function = super::super::constructor_ir("Unit", None, &body, type_ref("Unit"))
+        .expect("an empty struct must synthesize a constructor body");
 
     // Assert
     assert!(
-        function.is_none(),
-        "a fieldless type must not synthesize a CreateStruct body yet"
+        function.params.is_empty(),
+        "the empty constructor takes no parameters"
+    );
+    let FunctionBody::Code { blocks, locals, .. } = function.body else {
+        panic!("the constructor body must be a code body");
+    };
+    assert_eq!(locals.len(), 1, "only the result temporary is needed");
+    let instructions = &blocks[0].instructions;
+    let Instruction::CreateStruct {
+        dst,
+        type_name,
+        fields,
+        ..
+    } = &instructions[0]
+    else {
+        panic!("the constructor must create the struct first");
+    };
+    assert_eq!(type_name, "Unit", "CreateStruct keeps the type name");
+    assert_eq!(dst, &Operand::Local(0), "the result slot is local 0");
+    assert!(fields.is_empty(), "an empty struct has no field operands");
+    let Instruction::Ret { value, .. } = &instructions[1] else {
+        panic!("the constructor must return the constructed value");
+    };
+    assert_eq!(
+        value,
+        &Some(Operand::Local(0)),
+        "the constructor returns the result slot"
     );
 }
