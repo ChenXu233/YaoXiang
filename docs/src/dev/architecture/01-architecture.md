@@ -32,6 +32,9 @@ L2 对 L3 的合法接口是**注入**：parser 只依赖 `parser/probe.rs` 的 
 | `src/middle/lower/` | AST → ModuleIR 的唯一构造路径 | 类型检查 |
 | `src/middle/passes/` | 单态化、DCE、codegen | IR 定义 |
 | `src/middle/bytecode/` | 字节码格式、opcode 表、`.42` 序列化 | 执行策略 |
+| `src/middle/dep_core/` | Π/Σ 核心原型：核心项/类型/上下文、defeq、elaboration、归纳族、证明项检查（RFC-011c；验证核心设计纲要 A-01 至 A-10）。`pub mod` 导出，尚无生产调用点 | 生产类型检查路径、`MonoType`/HM 判定 |
+| `src/middle/dep_bridge/` | 前端类型到依赖核心的迁移接口（验证核心设计纲要 A-05）；尚无生产调用点 | 类型检查规则 |
+| `src/middle/verification/` | 验证层原型：义务、`LogicSignature`、证书、producer 候选、内核骨架（RFC-027b；验证核心设计纲要 C-01 至 C-04）。`pub mod` 导出，尚无生产调用点 | 生产判定路径、诊断发射 |
 | `src/backends/` | 解释器、运行时、FFI | 编译期语义 |
 | `src/std/` | 标准库源码与接口表 | 编译器内部表示 |
 | `src/util/` | 诊断码表、诊断发射、日志等公共设施 | 编译阶段逻辑 |
