@@ -94,6 +94,10 @@ struct RuntimeFunctions<'ctx> {
     retain: FunctionValue<'ctx>,
     /// `void(ptr)`：释放一个引用（计数归零时回收对象）；null 空转。
     release: FunctionValue<'ctx>,
+    /// `void(ptr)`：登记模块级堆根（槽位地址）；程序退出时统一 release。
+    register_global: FunctionValue<'ctx>,
+    /// `void()`：显式释放全部模块级堆根（main 返回前调用；幂等）。
+    release_globals: FunctionValue<'ctx>,
     /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
     /// 失败即退出，永远不返回操作数指针）。
     str_concat: FunctionValue<'ctx>,
@@ -161,6 +165,8 @@ pub(super) struct Emitter<'ctx> {
     /// Struct 析构：按驻留形状 id 缓存；嵌套 Struct 只 release 子句柄。
     struct_destroyers: HashMap<StructShapeId, PointerValue<'ctx>>,
     string_serial: usize,
+    /// 当前发射的函数名（模块 init 的全局 store 是转移，函数内的 store 是拷贝）。
+    current_function: String,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
 }
@@ -198,6 +204,7 @@ impl<'ctx> Emitter<'ctx> {
             tuple_destroyers: HashMap::new(),
             struct_destroyers: HashMap::new(),
             string_serial: 0,
+            current_function: String::new(),
             target_data,
         }
     }
@@ -263,6 +270,7 @@ impl<'ctx> Emitter<'ctx> {
                 .get(&function.name)
                 .cloned()
                 .ok_or_else(|| anyhow!("function {:?} has no analysis signature", function.name))?;
+            self.current_function = function.name.clone();
             let value = self.functions[&function.name];
             let function_source = ir
                 .function_files
@@ -283,6 +291,7 @@ impl<'ctx> Emitter<'ctx> {
         // S4.5：发射分析层预生成的结构体构造器。函数体不是 ModuleIR 的
         // FunctionIR，但 blocks 来自 lower::constructor 的共享合成。
         for (name, spec) in &constructors {
+            self.current_function = name.clone();
             let value = self.functions[name];
             let signature = spec.signature.clone();
             let body = self.analysis.functions[name].clone();
@@ -308,6 +317,7 @@ impl<'ctx> Emitter<'ctx> {
             successors: Vec::new(),
         };
         let init_source = self.source_name.clone();
+        self.current_function = "__yx_module_init".to_string();
         self.emit_cfg(
             init,
             &init_signature,
@@ -724,7 +734,14 @@ impl<'ctx> Emitter<'ctx> {
                 // 调用方最后一次 release 变成泄漏。
                 let parameter_binding =
                     matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
-                if !parameter_binding {
+                // 模块 init 写堆根是**转移**：init 临时值没有后续 Drop，源值的引用
+                // 直接交给全局槽；函数内的全局赋值是拷贝（源局部值仍会被 Drop），
+                // 在 store 处 retain，旧根由 write 释放。全局根统一由
+                // `__yx_rt_release_global_roots` 回收。
+                let global_move = self.current_function == "__yx_module_init"
+                    && matches!(dst, Operand::Global(_))
+                    && is_global_heap_root(value.ty);
+                if !parameter_binding && !global_move {
                     self.retain_owned_value(value)?;
                 }
                 self.write(&mut *locals, values, dst, value, analysis)?;
@@ -2779,11 +2796,26 @@ impl<'ctx> Emitter<'ctx> {
         match dst {
             None => Ok(ScalarType::Void),
             Some(Operand::Value(id)) => analysis.value_type(*id),
-            Some(Operand::Local(slot)) => analysis
-                .locals
-                .get(slot)
+            Some(Operand::Local(slot)) => {
+                let declared = analysis.locals.get(slot).copied();
+                if let Some(ty) = declared.filter(|ty| *ty != ScalarType::Void) {
+                    return Ok(ty);
+                }
+                // 模块 init 的无类型临时槽可能只在全局 store 处有类型事实；
+                // 其余 Void/缺失槽保持原有错误或 Void 语义。
+                analysis
+                    .global_local_hints
+                    .get(slot)
+                    .copied()
+                    .or(declared)
+                    .ok_or_else(|| anyhow!("CallDyn destination slot {slot} has no analysis type"))
+            }
+            Some(Operand::Global(index)) => self
+                .analysis
+                .globals
+                .get(index)
                 .copied()
-                .ok_or_else(|| anyhow!("CallDyn destination slot {slot} has no analysis type")),
+                .ok_or_else(|| anyhow!("destination global slot {index} has no analysis type")),
             Some(other) => bail!("CallDyn destination {other:?} has no scalar type"),
         }
     }
@@ -3460,9 +3492,37 @@ impl<'ctx> Emitter<'ctx> {
         let entry = self.context.append_basic_block(main, "entry");
         self.builder.position_at_end(entry);
         llvm(self.builder.build_call(init, &[], ""))?;
+        // 模块级堆根：init 写完后登记槽位，程序退出时 atexit 统一 release。
+        // 顺序按槽位排序，模块 IR 与产物确定。
+        let mut roots: Vec<(usize, ScalarType)> = self
+            .analysis
+            .globals
+            .iter()
+            .filter(|(_, ty)| is_global_heap_root(**ty))
+            .map(|(index, ty)| (*index, *ty))
+            .collect();
+        roots.sort_unstable_by_key(|(index, _)| *index);
+        for (index, _) in roots {
+            let pointer = self
+                .globals
+                .get(&index)
+                .copied()
+                .ok_or_else(|| anyhow!("global slot {index} has no LLVM storage"))?;
+            llvm(self.builder.build_call(
+                self.runtime.register_global,
+                &[pointer.into()],
+                "global.root",
+            ))?;
+        }
         if let Some(entry_function) = entry_function {
             llvm(self.builder.build_call(entry_function, &[], ""))?;
         }
+        // main 返回前显式释放模块级堆根；运行时 atexit 钩子仍保留为异常退出
+        // 的兜底，release 幂等（槽位已置 NULL）。
+        llvm(
+            self.builder
+                .build_call(self.runtime.release_globals, &[], ""),
+        )?;
         llvm(
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero())),
@@ -3610,6 +3670,20 @@ impl<'ctx> Emitter<'ctx> {
                     return Ok(());
                 }
                 let pointer = self.globals[index];
+                // 模块级容器/Struct 全局是程序生命周期的根：先 release 被覆盖的
+                // 旧根，再写入新句柄。新值的引用由调用方决定（module init 转移、
+                // 函数内全局赋值拷贝并在 Store 处 retain）。String 全局是借用
+                // 视图，不参与这条路径。
+                if is_global_heap_root(value.ty) {
+                    let pointer_type = self.context.ptr_type(AddressSpace::default());
+                    let old = llvm(self.builder.build_load(pointer_type, pointer, "global.old"))?
+                        .into_pointer_value();
+                    llvm(self.builder.build_call(
+                        self.runtime.release,
+                        &[old.into()],
+                        "global.release",
+                    ))?;
+                }
                 llvm(self.builder.build_store(pointer, value.repr.unwrap()))?;
                 Ok(())
             }
@@ -4105,6 +4179,16 @@ fn declare_runtime<'ctx>(
         context.void_type().fn_type(&[ptr_ty.into()], false),
         None,
     );
+    let register_global = module.add_function(
+        "__yx_rt_register_global",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let release_globals = module.add_function(
+        "__yx_rt_release_global_roots",
+        context.void_type().fn_type(&[], false),
+        None,
+    );
     // 浮点 floor 取模：`f64(f64, f64)`，与 VM 的 `floor_mod_f64` 同一实现语义。
     let f64_ty = context.f64_type();
     let floor_mod_f64 = module.add_function(
@@ -4271,6 +4355,8 @@ fn declare_runtime<'ctx>(
         env_alloc,
         retain,
         release,
+        register_global,
+        release_globals,
         str_concat,
         vec_alloc,
         vec_data,
@@ -4287,6 +4373,15 @@ fn declare_runtime<'ctx>(
         tuple_alloc,
         struct_alloc,
     }
+}
+
+/// 模块级堆根的类型集合：String 全局仍是借用视图，不登记退出钩子；只有
+/// Vec/Dict/Tuple/Struct 句柄由全局槽拥有并在程序退出时 release。
+fn is_global_heap_root(ty: ScalarType) -> bool {
+    matches!(
+        ty,
+        ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_) | ScalarType::Struct(_)
+    )
 }
 
 fn mangle(name: &str) -> String {

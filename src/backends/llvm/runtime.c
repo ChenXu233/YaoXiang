@@ -378,6 +378,51 @@ void __yx_rt_release(void *object) {
     free(header);
 }
 
+// ── 全局堆根（S4.7）───────────────────────────────────────────────
+//
+// 模块级容器/Struct 全局是程序生命周期的根：module init 把拥有对象写进
+// 静态槽，函数读写共享同一句柄。槽位本身是 void*，程序退出时由 atexit
+// 统一 release 一次；先注册后释放，槽位在 Drop(Global) 后置 NULL，退出
+// 钩子跳过空槽。这不让全局根参与函数帧的生命周期，也不改变局部槽的释放
+// 事实。
+static void ***yx_global_roots = NULL;
+static size_t yx_global_root_count = 0;
+static size_t yx_global_root_capacity = 0;
+
+static void yx_release_global_roots(void) {
+    for (size_t index = 0; index < yx_global_root_count; index += 1) {
+        void **slot = yx_global_roots[index];
+        if (slot == NULL || *slot == NULL) {
+            continue;
+        }
+        void *value = *slot;
+        *slot = NULL;
+        __yx_rt_release(value);
+    }
+}
+
+void __yx_rt_release_global_roots(void) {
+    yx_release_global_roots();
+}
+
+void __yx_rt_register_global(void **slot) {
+    if (yx_global_root_count == yx_global_root_capacity) {
+        size_t capacity = yx_global_root_capacity == 0 ? 8 : yx_global_root_capacity * 2;
+        void ***roots = realloc(yx_global_roots, capacity * sizeof(*roots));
+        if (roots == NULL) {
+            fputs("error: cannot allocate global heap root table\n", stderr);
+            exit(1);
+        }
+        yx_global_roots = roots;
+        yx_global_root_capacity = capacity;
+    }
+    if (yx_global_root_count == 0) {
+        atexit(yx_release_global_roots);
+    }
+    yx_global_roots[yx_global_root_count] = slot;
+    yx_global_root_count += 1;
+}
+
 // ── 闭包环境（curry）─────────────────────────────────────────────
 //
 // 捕获值由编译器按创建点的 env 布局写进一块带头堆环境，闭包值

@@ -3107,8 +3107,8 @@ fn vec_element_rejection(
 }
 
 #[test]
-fn test_native_container_global_is_rejected_with_location() {
-    // Arrange: 容器全局没有静态存储形态——分配指令写全局槽时带位置拒绝。
+fn test_native_container_global_is_accepted() {
+    // Arrange: S4.7 起 Vec 全局是程序生命周期的堆根；分配指令写全局槽。
     let mut module = ModuleIR::default();
     module.globals.push(GlobalSlot {
         name: "xs".to_string(),
@@ -3136,19 +3136,14 @@ fn test_native_container_global_is_rejected_with_location() {
     });
 
     // Act
-    let error = analyze_module(&module, "container_global.yx")
-        .err()
-        .expect("container globals must stay outside the support set");
+    let analysis = analyze_module(&module, "container_global.yx")
+        .expect("container globals are inside the AOT support set");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("container globals are outside"),
-        "rejection must name the container-global boundary: {detail}"
-    );
-    assert!(
-        detail.contains("container_global.yx:3:1"),
-        "rejection must carry the allocation position: {detail}"
+    assert_eq!(
+        analysis.globals.get(&0).copied(),
+        Some(ScalarType::Vec(ContainerScalar::Int)),
+        "the global slot must keep its Vec(Int) handle type"
     );
 }
 
@@ -4035,8 +4030,9 @@ fn test_native_dict_heterogeneous_key_is_rejected_with_location() {
 }
 
 #[test]
-fn test_native_dict_global_is_rejected_with_location() {
-    // Arrange: 字典全局没有静态存储形态——写全局槽的 NewDict 带位置拒绝。
+fn test_native_dict_global_is_accepted() {
+    // Arrange: S4.7 起 Dict 全局是程序生命周期的堆根；空字面量的键/值类型
+    // 由全局声明给出。
     let mut module = ModuleIR::default();
     module.globals.push(GlobalSlot {
         name: "d".to_string(),
@@ -4064,19 +4060,17 @@ fn test_native_dict_global_is_rejected_with_location() {
     });
 
     // Act
-    let error = analyze_module(&module, "dict_global.yx")
-        .err()
-        .expect("container globals must stay outside the support set");
+    let analysis = analyze_module(&module, "dict_global.yx")
+        .expect("container globals are inside the AOT support set");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("Dict container into global slot 0"),
-        "rejection must name the container-global boundary: {detail}"
-    );
-    assert!(
-        detail.contains("dict_global.yx:3:1"),
-        "rejection must carry the literal position: {detail}"
+    assert_eq!(
+        analysis.globals.get(&0).copied(),
+        Some(ScalarType::Dict {
+            key: ContainerScalar::String,
+            value: ContainerScalar::Int,
+        }),
+        "the global slot must keep its Dict handle type"
     );
 }
 

@@ -5631,37 +5631,21 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_container_global_is_rejected() {
-        // Arrange：容器全局（Vec）不在支持集——构建期拒绝、不静默 Void。
-        // 列表字面量的临时槽由全局声明类型定型，拒绝落在**写全局槽的 Store
-        // 指令**上（带真实位置），不落在 span 为 0:0 的构造指令上。
-        let dir = TempDir::new().expect("vec global tempdir");
-        let source = dir.path().join("vec_global.yx");
-        let executable = dir.path().join("vec_global");
-        std::fs::write(
-            &source,
-            "xs: Vec(Int) = [1, 2, 3]\nmain: () -> Void = { }\nmain()\n",
-        )
-        .expect("write vec global fixture");
+    fn test_native_vec_global_matches_vm() {
+        // Arrange：模块级 Vec 全局是程序生命周期的堆根；初始化写入、函数内
+        // 读索引，程序退出时根槽 release 一次。
+        let source = concat!(
+            "use std.io\n",
+            "xs: Vec(Int) = [1, 2, 3]\n",
+            "main: () -> Void = {\n",
+            "    io.println(xs[1])\n",
+            "    io.println(xs.length)\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("container global must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global slot"),
-            "rejection must name the container-global boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:1:16", source.display())),
-            "rejection must carry the global write position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "vec_global");
     }
 
     // ===================== S4.2 容器（Dict）=========================
@@ -5937,36 +5921,59 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_dict_global_is_rejected_with_location() {
-        // Arrange：字典全局没有静态存储形态——拒绝落在写全局槽的指令上，带真实
-        // 位置；构建期拒绝且不产生产物。
-        let dir = TempDir::new().expect("dict global tempdir");
-        let source = dir.path().join("dict_global.yx");
-        let executable = dir.path().join("dict_global");
-        std::fs::write(
-            &source,
-            "use std.assert\nd: Dict(String, Int) = {\"a\": 1}\nmain: () -> Void = { \"ok\" }\nmain()\n",
-        )
-        .expect("write dict global fixture");
+    fn test_native_vec_global_write_replaces_root_matches_vm() {
+        // Arrange：函数把新的 Vec 写进全局根；旧根在 store 时 release，新根
+        // 由程序退出钩子 release。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "mut xs: Vec(Int) = [1, 2, 3]\n",
+            "replace: () -> Void = { xs = [7, 8] }\n",
+            "main: () -> Void = {\n",
+            "    replace()\n",
+            "    io.println(xs[0])\n",
+            "    assert.assert(xs.length == 2, \"vec global replaced\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("container globals must stay outside the support set");
+        // Act / Assert
+        assert_native_rc_balanced(source, "vec_global_write");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global slot"),
-            "rejection must name the container-global boundary: {detail}"
+    #[test]
+    fn test_native_struct_global_write_replaces_root_matches_vm() {
+        // Arrange：函数替换 Struct 全局根；旧结构体在 store 时 release。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "mut g: Point = Point(1, 2)\n",
+            "replace: () -> Void = { g = Point(3, 4) }\n",
+            "main: () -> Void = {\n",
+            "    replace()\n",
+            "    assert.assert(g.x == 3 and g.y == 4, \"struct global replaced\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:2:", source.display())),
-            "rejection must carry the global write position: {detail}"
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_global_write");
+    }
+
+    #[test]
+    fn test_native_dict_global_matches_vm() {
+        // Arrange：模块级 Dict 全局是程序生命周期的堆根；函数内按键读取。
+        let source = concat!(
+            "use std.io\n",
+            "d: Dict(String, Int) = {\"a\": 1}\n",
+            "main: () -> Void = {\n",
+            "    io.println(d[\"a\"])\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "dict_global");
     }
 
     #[test]
@@ -6721,36 +6728,21 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_struct_global_is_rejected() {
-        // Arrange: Struct 是堆句柄，没有静态存储形态；模块级 Struct 全局拒绝。
-        let dir = TempDir::new().expect("struct global tempdir");
-        let source = dir.path().join("struct_global.yx");
-        let executable = dir.path().join("struct_global");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { x: Int, y: Int }\n",
-                "g: Point = Point(1, 2)\n",
-                "main: () -> Void = { }\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct global fixture");
-
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct globals must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global"),
-            "rejection must name the Struct global boundary: {detail}"
+    fn test_native_struct_global_matches_vm() {
+        // Arrange：模块级 Struct 全局是程序生命周期的堆根；函数内读字段。
+        let source = concat!(
+            "use std.io\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "g: Point = Point(1, 2)\n",
+            "main: () -> Void = {\n",
+            "    io.println(g.x)\n",
+            "    io.println(g.y)\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_global");
     }
 
     #[test]
@@ -7022,42 +7014,20 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_tuple_global_is_rejected_with_location() {
-        // Arrange: 容器全局没有静态存储形态，元组全局必须在写全局槽处拒绝。
-        let dir = TempDir::new().expect("tuple global tempdir");
-        let source = dir.path().join("tuple_global.yx");
-        let executable = dir.path().join("tuple_global");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.io\n",
-                "g: (Int, Int) = (1, 2)\n",
-                "main: () -> Void = {\n",
-                "    io.println(g[0])\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write tuple global fixture");
+    fn test_native_tuple_global_matches_vm() {
+        // Arrange：模块级 Tuple 全局是程序生命周期的堆根；函数内读索引。
+        let source = concat!(
+            "use std.io\n",
+            "g: (Int, Int) = (1, 2)\n",
+            "main: () -> Void = {\n",
+            "    io.println(g[0])\n",
+            "    io.println(g[1])\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("tuple globals must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global slot"),
-            "rejection must name the container-global boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:2:17", source.display())),
-            "rejection must carry the global declaration position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "tuple_global");
     }
 
     #[test]

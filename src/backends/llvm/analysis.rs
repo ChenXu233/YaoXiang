@@ -940,6 +940,9 @@ pub(super) struct FunctionAnalysis {
     /// 新对象，不能在出口按「被移出的容器槽」再 release 一次，也不能在 Ret
     /// 时按借用返回 retain。发射层用这个标记跳过两处补账。
     pub(super) is_constructor: bool,
+    /// 模块 init 的临时局部槽 → 全局声明类型（S4.7）：发射层在分析层槽位类型
+    /// 仍是 Void/缺失时用这份事实给容器构造目标定型。
+    pub(super) global_local_hints: HashMap<usize, ScalarType>,
     /// 模块内 Struct 名字 → 形状 id。值表里的 `TypeRef("Point")` 只有模块上下文
     /// 能解析成 Struct，本表随函数分析一起带到发射层。
     pub(super) struct_shapes: HashMap<String, StructShapeId>,
@@ -1277,6 +1280,21 @@ pub(super) fn analyze_module(
         definitions,
         reachable,
     };
+    for global in &module.globals {
+        let ty = scalar_type_with_structs(
+            &global.ty,
+            StructShapeContext {
+                table: &analysis.struct_shape_table,
+                shapes: &analysis.struct_shapes,
+                generic_type_decls: &analysis.generic_type_decls,
+                generic_type_params: &analysis.generic_type_params,
+            },
+        )?;
+        // Float 全局的类型先登记；初始化写入点由 `analyze_stream` 的
+        // `Operand::Global` 分支带位置拒绝，声明但未写入的 Float 全局在
+        // 模块收尾时拒绝（见下方 `module.globals` 检查）。
+        analysis.globals.insert(global.index, ty);
+    }
     // 闭包 env 布局：由创建点的 `MakeClosure.env` 逐位给出。同一目标的多站点必须
     // 一致（隐藏 env ABI 只有一套布局）；空布局 = 非捕获闭包。
     let mut closure_envs: HashMap<String, Vec<ScalarType>> = HashMap::new();
@@ -1508,40 +1526,12 @@ pub(super) fn analyze_module(
         analysis.functions.insert(name, body);
     }
     for global in &module.globals {
-        let ty = scalar_type_with_structs(
-            &global.ty,
-            StructShapeContext {
-                table: &analysis.struct_shape_table,
-                shapes: &analysis.struct_shapes,
-                generic_type_decls: &analysis.generic_type_decls,
-                generic_type_params: &analysis.generic_type_params,
-            },
-        )?;
-        // 声明了但从未被 init 读写的 Float 全局也要拒绝：全局边界只开到
-        // Int/Bool/String，Float 留到后续切片（模块级全局的 f64 物化未验收）。
-        // S4.1 的容器全局同样不成立：容器是运行期长度的堆句柄，没有静态存储
-        // 形态，写入点的拒绝见 `analyze_stream` 的 `Operand::Global` 分支。
-        if ty == ScalarType::Float {
+        if analysis.globals.get(&global.index) == Some(&ScalarType::Float) {
             bail!(
-                "native AOT does not support Float module-level global {:?} (slot {}); the global boundary covers Int, Bool and String",
+                "native AOT does not support Float module-level global {:?} (slot {}); the global boundary covers Int, Bool, String and container/Struct handles",
                 global.name,
                 global.index
             );
-        }
-        if matches!(
-            ty,
-            ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Struct(_)
-        ) {
-            bail!(
-                "native AOT does not support container module-level global {:?} (slot {}); container globals are outside the AOT container slices",
-                global.name,
-                global.index
-            );
-        }
-        if let std::collections::hash_map::Entry::Vacant(entry) =
-            analysis.globals.entry(global.index)
-        {
-            entry.insert(ty);
         }
     }
     Ok(analysis)
@@ -2239,6 +2229,45 @@ fn analyze_stream(
             _ => None,
         })
         .collect();
+    // 全局 init 的临时局部槽：lower 把容器字面量先写进无类型临时槽，再
+    // `Store(Global(slot), Local(temp))`。全局声明类型是唯一已证明的事实，
+    // 这里把声明类型补进临时槽，供构造指令与发射层 `destination_scalar_type`
+    // 消费；真实局部槽已有的类型不覆盖。
+    let global_local_hints: HashMap<usize, ScalarType> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Store {
+                dst: Operand::Global(slot),
+                src: Operand::Local(local),
+                ..
+            } => globals.get(slot).copied().map(|ty| (*local, ty)),
+            _ => None,
+        })
+        .collect();
+    result.global_local_hints = global_local_hints.clone();
+    for (slot, ty) in global_local_hints {
+        match result.locals.get(&slot).copied() {
+            None | Some(ScalarType::Void) => {
+                result.locals.insert(slot, ty);
+            }
+            Some(_) => {}
+        }
+    }
+    // 全局初始化值的类型提示：lower 把全局 init 表达式先写进无类型临时值，
+    // 再 `Store(Global(slot))`；容器的 `NewDict`/`AllocArray`/`NewTuple` 目标
+    // 是那个临时值，值表里常是 Void/显式未知。全局声明类型是唯一已证明的
+    // 事实，这里按 Store 的源值补进分析层副本（不回写 IR）。
+    let global_value_hints: HashMap<u32, ScalarType> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Store {
+                dst: Operand::Global(slot),
+                src: Operand::Value(id),
+                ..
+            } => globals.get(slot).copied().map(|ty| (id.0, ty)),
+            _ => None,
+        })
+        .collect();
     // 容器槽位的元素类型事实（S4.1）：`AllocArray` 可以直接写具名槽，而指令
     // 本身不携带元素类型——元素类型从同一函数的带类型读写取（见
     // `container_slot_hints`）。冲突或元素超界保留原因，由 `AllocArray` 带
@@ -2313,6 +2342,9 @@ fn analyze_stream(
                 "only one trailing Ret(None) may follow a function's first return".to_string(),
             ));
         }
+        for (id, ty) in &global_value_hints {
+            result.instruction_typed_values.entry(*id).or_insert(*ty);
+        }
         if let Instruction::Load {
             dst: Operand::Value(id),
             src: Operand::Const(ConstValue::Int(value)),
@@ -2382,19 +2414,10 @@ fn analyze_stream(
                 }
                 Operand::Global(slot) => {
                     // Float 模块级全局不在本片支持集（批次 4.4 的全局边界只开到
-                    // Int/Bool/String）：带位置拒绝，不静默按 f64 物化。
+                    // Int/Bool/String 与容器/Struct 堆句柄）：带位置拒绝，不静默按 f64 物化。
                     if ty == ScalarType::Float {
                         return Err(unsupported(format!(
                             "Float module-level global slot {slot} is outside the AOT support set"
-                        )));
-                    }
-                    // S4.1/S4.2：容器是运行期长度的堆句柄，没有静态存储形态。
-                    if matches!(
-                        ty,
-                        ScalarType::Vec(_) | ScalarType::Dict { .. } | ScalarType::Tuple(_)
-                    ) {
-                        return Err(unsupported(format!(
-                            "container module-level global slot {slot} is outside the AOT support set (the container slices cover function-local containers only)"
                         )));
                     }
                     if let Some(old) = globals.insert(*slot, ty) {
@@ -2838,11 +2861,23 @@ fn analyze_stream(
                             }
                         }
                     }
-                    Operand::Global(slot) => {
-                        return Err(unsupported(format!(
-                            "NewDict writes a Dict container into global slot {slot}; container globals are outside the native AOT support set (a container is a runtime-length heap handle with no static storage form)"
-                        )));
-                    }
+                    Operand::Global(slot) => globals.get(slot).copied().map_or_else(
+                        || {
+                            Err(unsupported(format!(
+                                "NewDict writes global slot {slot}, which has no declared Dict type"
+                            )))
+                        },
+                        |declared| {
+                            dict_slots_of(declared).map_or_else(
+                                || {
+                                    Err(unsupported(format!(
+                                        "NewDict writes global slot {slot} of type {declared:?}; the destination is not a Dict container"
+                                    )))
+                                },
+                                |slots| Ok(Some(slots)),
+                            )
+                        },
+                    )?,
                     other => {
                         return Err(unsupported(format!(
                             "NewDict destination {other:?} is outside the AOT support set"
@@ -2908,11 +2943,11 @@ fn analyze_stream(
                             }
                         }
                     }
-                    Operand::Global(slot) => {
-                        return Err(unsupported(format!(
-                            "AllocArray writes a Vec container into global slot {slot}; container globals are outside the native AOT support set (a container is a runtime-length heap handle with no static storage form)"
-                        )));
-                    }
+                    Operand::Global(slot) => globals.get(slot).copied().ok_or_else(|| {
+                        unsupported(format!(
+                            "AllocArray writes global slot {slot}, which has no declared Vec type"
+                        ))
+                    })?,
                     other => {
                         return Err(unsupported(format!(
                             "AllocArray destination {other:?} is outside the AOT support set"
