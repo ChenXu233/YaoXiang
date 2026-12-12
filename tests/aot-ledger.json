@@ -209,6 +209,10 @@
         "native_aot::enabled::test_native_struct_nested_string_releases_exactly_once",
         "native_aot::enabled::test_native_struct_many_fields_matches_vm",
         "native_aot::enabled::test_native_struct_generic_instance_matches_vm",
+        "native_aot::enabled::test_native_struct_method_scalar_return_and_mutation_matches_vm",
+        "native_aot::enabled::test_native_struct_method_temporary_receiver_matches_vm",
+        "native_aot::enabled::test_native_struct_method_returns_struct_matches_vm",
+        "native_aot::enabled::test_native_struct_method_returns_owned_string_matches_vm",
         "native_aot::enabled::test_native_struct_as_vec_element_is_rejected_with_location"
       ]
     }

@@ -741,7 +741,12 @@ impl<'ctx> Emitter<'ctx> {
                 let global_move = self.current_function == "__yx_module_init"
                     && matches!(dst, Operand::Global(_))
                     && is_global_heap_root(value.ty);
-                if !parameter_binding && !global_move {
+                // 从借用参数槽读出的值只借用调用方的引用，不在拷贝点 retain。
+                let borrowed_copy = matches!(
+                    dst,
+                    Operand::Value(id) if analysis.borrowed_values.contains(&id.0)
+                );
+                if !parameter_binding && !global_move && !borrowed_copy {
                     self.retain_owned_value(value)?;
                 }
                 self.write(&mut *locals, values, dst, value, analysis)?;
@@ -1324,9 +1329,15 @@ impl<'ctx> Emitter<'ctx> {
                     )?;
                     // R3：Shared（String）的借用返回是**复制**——先 retain 再交出，
                     // 调用方收养的是它自己的一份引用（RFC-009 的 Dup 表）。拥有
-                    // 引用的 SSA 值照旧按转移处理。
+                    // 引用的 SSA 值照旧按转移处理；从借用参数槽读出、尚未持有
+                    // 自己引用的值也按借用返回复制一次。
+                    let borrowed_return = match value.as_ref() {
+                        Some(Operand::Value(id)) => analysis.borrowed_values.contains(&id.0),
+                        Some(_) => true,
+                        None => false,
+                    };
                     if owned_value_rule(signature.return_type) == OwnedValueRule::Shared
-                        && !matches!(value.as_ref(), Some(Operand::Value(_)))
+                        && borrowed_return
                         && !analysis.is_constructor
                     {
                         self.retain_owned_value(returned)?;
@@ -2029,7 +2040,11 @@ impl<'ctx> Emitter<'ctx> {
                                 id.0
                             )
                         })?;
-                        if owns_heap_object(value.ty) {
+                        // 借用参数槽读出的值没有自己的引用；Drop 只从值表取走，
+                        // 不 release 调用方的那一份。
+                        if analysis.borrowed_values.contains(&id.0) {
+                            values.remove(&id.0);
+                        } else if owns_heap_object(value.ty) {
                             self.release_owned_value(value)?;
                             values.remove(&id.0);
                         }

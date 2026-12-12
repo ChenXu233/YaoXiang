@@ -6841,6 +6841,90 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_struct_method_scalar_return_and_mutation_matches_vm() {
+        // Arrange: 方法体把 self 当借用接收者：标量字段读、&mut 字段写与
+        // 标量返回值；调用方只丢弃自己的临时引用。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Point.sum: (self: &Point) -> Int = { return self.x + self.y }\n",
+            "Point.shift: (self: &mut Point, dx: Int, dy: Int) -> Void = {\n",
+            "    self.x = self.x + dx\n",
+            "    self.y = self.y + dy\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    p.shift(10, 20)\n",
+            "    assert.assert(p.x == 11 and p.y == 22, \"mut receiver\")\n",
+            "    assert.assert(p.sum() == 33, \"scalar method return\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_method_scalar");
+    }
+
+    #[test]
+    fn test_native_struct_method_temporary_receiver_matches_vm() {
+        // Arrange: 自动借用允许在临时构造值上直接调用方法；调用方丢弃
+        // 临时 Struct 句柄。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Point.sum: (self: &Point) -> Int = { return self.x + self.y }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(Point(1, 2).sum() == 3, \"temporary receiver\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_method_temporary");
+    }
+
+    #[test]
+    fn test_native_struct_method_returns_struct_matches_vm() {
+        // Arrange: 方法返回新 Struct；返回位置按 Shared 复制口径 retain，
+        // 调用方与源接收者各自释放自己的引用。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Point.clone: (self: &Point) -> Point = { return Point(self.x, self.y) }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    q = p.clone()\n",
+            "    assert.assert(q.x == 1 and q.y == 2, \"struct method return\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_method_clone");
+    }
+
+    #[test]
+    fn test_native_struct_method_returns_owned_string_matches_vm() {
+        // Arrange: 方法返回 String 字段；字段读按转移位置 retain，调用方
+        // 的局部槽释放自己的那份，源 Struct 析构仍释放字段原引用。
+        let source = concat!(
+            "use std.assert\n",
+            "Named: Type = { text: String, id: Int }\n",
+            "Named.read: (self: &Named) -> String = { return self.text }\n",
+            "main: () -> Void = {\n",
+            "    n = Named(\"a\" + \"b\", 1)\n",
+            "    s = n.read()\n",
+            "    assert.assert(s == \"ab\", \"string method return\")\n",
+            "    assert.assert(n.text == \"ab\", \"source field intact\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_method_string");
+    }
+
+    #[test]
     fn test_native_struct_nested_string_releases_exactly_once() {
         // Arrange: 嵌套 Struct 的 String 字段按父子两条析构各释放一次。
         let source = concat!(

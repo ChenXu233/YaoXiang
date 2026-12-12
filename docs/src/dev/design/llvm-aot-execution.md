@@ -385,6 +385,18 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `test_native_struct_global_write_replaces_root_matches_vm`；后端单元判据
       `test_native_container_global_is_accepted`、`test_native_dict_global_is_accepted`。
 
+- [x] **S4.8 方法接收者与自动借用**——方法函数 `Point.sum` / `Point.shift` 的
+      `self: &Point` / `&mut Point` 在分析层解析成 `ScalarType::Struct`；帧前段的
+      借用参数槽记进 `borrowed_frame_slots`，从该槽读出的 SSA 值记进
+      `borrowed_values`：发射层跳过拷贝 retain 与 `Drop` 释放，返回位置按 R3 的
+      复制口径补 retain。方法体的字段读写直接落在共享 Struct 句柄上；调用点与
+      普通直接调用共用 ABI，临时接收者 `Point(1, 2).sum()` 由调用方释放临时句柄。
+      判据 `test_native_struct_method_scalar_return_and_mutation_matches_vm`、
+      `test_native_struct_method_temporary_receiver_matches_vm`、
+      `test_native_struct_method_returns_struct_matches_vm`、
+      `test_native_struct_method_returns_owned_string_matches_vm`；账本条目
+      `struct-container` 收录这四条。
+
 ### 平台验收
 
 - [ ] **Linux ELF（`x86_64-unknown-linux-gnu`）**——原型能产出 ELF（`src/backends/llvm/mod.rs` 的
@@ -538,6 +550,17 @@ python scripts/dev/testsuite.py plan
   `test_native_vec_global_write_replaces_root_matches_vm`、`test_native_dict_global_matches_vm`、
   `test_native_tuple_global_matches_vm`、`test_native_struct_global_matches_vm`、
   `test_native_struct_global_write_replaces_root_matches_vm`。
+- 方法接收者与自动借用（S4.8）：`Point.sum` / `Point.shift` 这类方法函数把接收者写成
+  `self: &Point` / `&mut Point`；分析层把签名里的 `Ref<TypeRef("Point")>` 透明解析成
+  `ScalarType::Struct`，与 Struct 句柄的 LLVM 形态一致。方法体从帧前段读 `self` 是
+  **借用**：读出的 SSA 值不 retain，若在返回位置交出则由 `Ret` 按 R3 复制一次；
+  `LoadField`/`StoreField` 直接操作共享 Struct 句柄。调用点 `p.sum()` / `p.shift(...)` /
+  `Point(1, 2).sum()` 与普通直接调用共用调用 ABI；`&mut` 方法原地写字段，调用方
+  在方法返回后看到新值。`Ref<Int>` 等非 Struct 借用仍在分析层拒绝。判据
+  `test_native_struct_method_scalar_return_and_mutation_matches_vm`、
+  `test_native_struct_method_temporary_receiver_matches_vm`、
+  `test_native_struct_method_returns_struct_matches_vm`、
+  `test_native_struct_method_returns_owned_string_matches_vm`。
 - `String` 判等与顺序（批次 4.1）：`Eq`/`Ne`/`Lt`/`Le`/`Gt`/`Ge` 接受两侧同为 `String`，
   语义是按 UTF-8 字节的字典序（对合法 UTF-8 与码点序一致），内容相等不是指针相等；
   运行期入口与值形状见“运行时 ABI 约定（首版）”。判据
@@ -907,7 +930,7 @@ python scripts/dev/testsuite.py plan
 | 17  | 容器 `Dict` 字面量、键查/写与 contains | 已收口         | `test_native_dict_string_key_read_update_insert_matches_vm`、`test_native_dict_bool_float_values_match_vm`、`test_native_dict_contains_true_and_false_matches_vm`、`test_native_dict_duplicate_key_last_wins_matches_vm`、`test_native_dict_missing_key_matches_vm_diagnostic`、`test_native_dict_alias_copy_releases_with_last_reference`、`test_native_dict_string_values_are_released_exactly_once`、`test_native_dict_phi_transfer_releases_exactly_once`、`test_native_dict_int_key_ir_module_matches_expected_behavior`、`test_native_dict_empty_literal_ir_module_length_and_membership`、`test_native_dict_empty_literal_missing_key_reports_e6008`、`test_native_dict_owned_string_key_is_released_exactly_once`、`test_native_dict_float_key_ir_is_rejected_with_location`、`test_native_dict_nested_value_is_rejected_with_location`、`test_native_std_dict_function_is_rejected_with_location`、`test_native_dict_length_field_is_frontend_rejected_like_vm`    | 支持集声明：`Dict(Int/Bool/String, Int/Bool/Float/String)` 的字典字面量 + 按键读/写（缺键新增、命中更新、重复键 last-wins）+ `contains`（键成员）+ `.length`（条目数）在支持集内，值与 VM 同结果；缺键 E6008 与 VM 同码/同行（消息为 `key not found: {key}`）；容器句柄共享状态块、拷贝 retain、`Drop`/容器析构 release 恰好一次（alloc == free、live == 0）；`String` 键/值按容器持有者记账（插入 retain、更新先 retain 新值再 release 旧值、析构逐条目 release），值表无释放事实的 String 值按借用读取；嵌套 `Dict`、`Float` 键、`std.dict` 库函数与 `d.length` 字段访问带位置/同码拒绝；源码面不可达的 Int/Bool 键、空字典与条目数读取由合成 IR 判据直接驱动发射层 |
 | 18  | 容器 `Tuple` 字面量、常量索引与字段所有权 | 已收口         | `test_native_tuple_arities_and_alias_match_vm`、`test_native_tuple_string_fields_are_released_exactly_once`、`test_native_tuple_parameter_and_return_match_vm`、`test_native_tuple_nested_field_is_rejected_with_location` | 支持集声明：`Tuple`（1–4 个 `Int`/`Bool`/`Float`/`String` 字段）的字面量、编译期常量索引、参数/返回/Phi 在支持集内，字段值与 VM 同结果；元组句柄共享固定字段区、拷贝 retain、`Drop`/元组析构 release 恰好一次（alloc == free、live == 0）；`String` 字段按元组持有者记账；嵌套 Tuple、Struct/Set/Dict 字段、运行期索引带位置拒绝；源码面越界索引在前端 E1041 拒绝，合成 IR 的常量越界在分析层带位置拒绝 |
 | 19  | 容器 `Vec`/`Tuple` 判等                 | 已收口         | `test_native_vec_equality_matches_vm`、`test_native_vec_equality_string_elements_are_released_exactly_once`、`test_native_tuple_equality_matches_vm`、`test_native_tuple_equality_string_fields_are_released_exactly_once`、`test_native_dict_equality_is_rejected_with_location` | 支持集声明：同型 `Vec(T)`（T = `Int`/`Bool`/`Float`/`String`）与同形状 `Tuple`（1–4 个同类字段）的 `Eq`/`Ne` 在支持集内，值与 VM 同结果；先比句柄（同一对象恒相等），再逐元素/逐字段比较，`String` 按内容、`Float` 按 VM 容器 deep_eq 的位模式（`NaN == NaN`、`0.0 != -0.0`）；判等只读，不 retain/release、不分配，`String` 元素/字段的释放仍由容器析构负责；`Dict` 判等（VM 运行期 E6007）、异型/异形状判等与容器顺序比较带位置拒绝；嵌套容器、闭包 env 与迭代仍留后续切片 |
-| 20  | 容器 `Struct` 构造、字段读写、判等与所有权 | 已收口         | `test_native_struct_construction_and_field_write_match_vm`、`test_native_struct_parameter_return_and_phi_match_vm`、`test_native_struct_alias_releases_with_last_reference`、`test_native_struct_string_field_matches_vm`、`test_native_struct_string_field_releases_exactly_once`、`test_native_struct_equality_matches_vm`、`test_native_struct_nested_field_matches_vm`、`test_native_struct_nested_string_releases_exactly_once`、`test_native_struct_many_fields_matches_vm`、`test_native_struct_generic_instance_matches_vm`、`test_native_struct_as_vec_element_is_rejected_with_location`、`test_native_struct_closure_env_matches_vm` | 支持集声明：同模块 `Struct` 的任意数量数据字段（`Int`/`Bool`/`Float`/`String`/嵌套 `Struct`）、构造调用、字段读写、参数/返回/`Phi`、递归 `Eq`/`Ne` 与句柄所有权在支持集内，值与 VM 同结果；非泛型构造器由 `lower::constructor` 共享合成、AOT 预生成内部函数，泛型类型构造在调用点按实参类型合成实例形状；`CreateStruct` 与泛型构造共用 `emit_struct_create`，走 `__yx_rt_struct_alloc(bytes, destroy)`；`LoadField`/`StoreField` 按驻留形状做类型化 GEP，拥有字段读时按释放事实 retain/借用、写时 retain 新值并 release 旧值，析构按形状 release String/嵌套 Struct 字段；句柄 Shared，别名/拷贝 retain、局部槽/返回/`Phi` 按释放事实回收，构造器返回是转移；判等先比句柄，String 按内容、Float 按 VM 容器 deep_eq 位模式、嵌套 Struct 递归；方法字段、0 字段、Struct 作为 Vec/Dict/Tuple 元素、运行期字段索引与顺序比较带位置拒绝 |
+| 20  | 容器 `Struct` 构造、字段读写、判等与所有权 | 已收口         | `test_native_struct_construction_and_field_write_match_vm`、`test_native_struct_parameter_return_and_phi_match_vm`、`test_native_struct_alias_releases_with_last_reference`、`test_native_struct_string_field_matches_vm`、`test_native_struct_string_field_releases_exactly_once`、`test_native_struct_equality_matches_vm`、`test_native_struct_nested_field_matches_vm`、`test_native_struct_nested_string_releases_exactly_once`、`test_native_struct_many_fields_matches_vm`、`test_native_struct_generic_instance_matches_vm`、`test_native_struct_method_scalar_return_and_mutation_matches_vm`、`test_native_struct_method_temporary_receiver_matches_vm`、`test_native_struct_method_returns_struct_matches_vm`、`test_native_struct_method_returns_owned_string_matches_vm`、`test_native_struct_as_vec_element_is_rejected_with_location`、`test_native_struct_closure_env_matches_vm` | 支持集声明：同模块 `Struct` 的任意数量数据字段（`Int`/`Bool`/`Float`/`String`/嵌套 `Struct`）、构造调用、字段读写、参数/返回/`Phi`、递归 `Eq`/`Ne` 与句柄所有权在支持集内，值与 VM 同结果；非泛型构造器由 `lower::constructor` 共享合成、AOT 预生成内部函数，泛型类型构造在调用点按实参类型合成实例形状；`CreateStruct` 与泛型构造共用 `emit_struct_create`，走 `__yx_rt_struct_alloc(bytes, destroy)`；`LoadField`/`StoreField` 按驻留形状做类型化 GEP，拥有字段读时按释放事实 retain/借用、写时 retain 新值并 release 旧值，析构按形状 release String/嵌套 Struct 字段；句柄 Shared，别名/拷贝 retain、局部槽/返回/`Phi` 按释放事实回收，构造器返回是转移；判等先比句柄，String 按内容、Float 按 VM 容器 deep_eq 位模式、嵌套 Struct 递归；方法接收者 `self: &Struct` / `&mut Struct` 与自动借用（S4.8）在支持集内，方法体读 self 是借用、返回位置按 R3 复制；方法字段、0 字段、Struct 作为 Vec/Dict/Tuple 元素、运行期字段索引与顺序比较带位置拒绝 |
 
 这二十条是等价账本的最小交付边界：**已支持项不得移出集合换绿**——支持集只增不减，绿灯不得靠把已支持项移出集合获得。
 
@@ -1327,7 +1350,8 @@ python scripts/dev/testsuite.py plan
 - **分配与析构**：`__yx_rt_struct_alloc(bytes, destroy)` 分配 32 字节头 + 零初始化字段区，返回 refcount = 1 的载荷指针；析构槽由发射层按形状生成的 `void(ptr)` 填写，计数归零时先回调析构（String 字段 release、嵌套 Struct 字段 release 子句柄），再 free 载荷与头。
 - **字段读写**：`LoadField`/`StoreField` 的 `field` 是运行期数据索引（lower 已按 `runtime_field_index` 换算）；按形状做类型化 GEP。拥有字段（String/嵌套 Struct）读时按释放事实决定 retain 或借用，写时 retain 新值并 release 旧值；字段读写只原地操作共享句柄，不产生新的对象。
 - **判等**：`Eq`/`Ne` 按递归形状逐字段 AND；同一句柄先短路为相等；String 按内容、Float 按 VM 容器 `deep_eq` 的位模式、嵌套 Struct 递归。顺序比较仍不在支持集。
-- **回收与边界**：句柄按 R1–R4 记账；`Drop(Value/Local)`、R2 拷贝、R3 返回与 `Phi` 单用 incoming 的转移规则同样适用于 Struct。Struct 作参数/返回值与 `Phi` 汇合值在支持集内；Struct 全局由 S4.7 的退出钩子回收；作为 Vec/Dict/Tuple 元素、运行期字段索引与顺序比较在分析层带位置拒绝。判据见「施工顺序」S4.5 条目；后端单元判据覆盖字段形状接受/拒绝。
+- **方法接收者（S4.8）**：`Type.method` 的 `self: &Type` / `&mut Type` 在签名解析时把 `Ref<TypeRef("Point")>` 透明映射成 `ScalarType::Struct`。帧前段里的借用参数槽记进 `borrowed_frame_slots`；从该槽读出的 SSA 值记进 `borrowed_values`，发射层跳过这些值的拷贝 retain 与 `Drop` 释放；若在 `Ret` 位置交出，按 R3 的复制口径补一次 retain。`&mut` 方法的字段写直接修改共享句柄，调用方在返回后看到新值；临时接收者由调用方释放。
+- **回收与边界**：句柄按 R1–R4 记账；`Drop(Value/Local)`、R2 拷贝、R3 返回与 `Phi` 单用 incoming 的转移规则同样适用于 Struct。Struct 作参数/返回值与 `Phi` 汇合值在支持集内；Struct 全局由 S4.7 的退出钩子回收；`Ref<Struct>` 方法接收者在 S4.8 支持集内，其余 `Ref<T>` 签名在分析层拒绝；作为 Vec/Dict/Tuple 元素、运行期字段索引与顺序比较在分析层带位置拒绝。判据见「施工顺序」S4.5 条目；后端单元判据覆盖字段形状接受/拒绝。
 
 ### 比较、浮点与控制台入口（批次 4.1 / 4.5 / 4.6 与 S4.4 已实现）
 

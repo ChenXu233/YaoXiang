@@ -670,8 +670,19 @@ impl ScalarType {
             // 自动借用/字段写回会把 Struct 包成 Ref：Struct 本身是共享句柄，
             // Ref<Struct> 与 Struct 的 LLVM 形态相同。只对 Struct 做这层
             // 透明映射，避免把 &Int 之类的借用误当成拥有值。
-            MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
-                Self::from_mono_with(inner, ctx)
+            MonoType::Ref { inner, .. } => {
+                // 自动借用把接收者包成 `&Struct` / `&mut Struct`，签名里常写成
+                // `Ref<TypeRef("Point")>`；只在内部确实解析成 Struct 时透明映射，
+                // `&Int` 之类的借用仍拒绝。
+                if let Some(ctx) = ctx {
+                    if let Ok(ScalarType::Struct(shape_id)) = Self::from_mono_with(inner, Some(ctx))
+                    {
+                        return Ok(Self::Struct(shape_id));
+                    }
+                }
+                bail!(
+                    "native AOT supports only Struct through a reference (Ref<Struct>); got {ty:?}"
+                )
             }
             MonoType::Refined { base, .. }
             | MonoType::Literal {
@@ -886,6 +897,8 @@ impl OwnedSignature {
 
 #[derive(Clone, Default)]
 pub(super) struct FunctionAnalysis {
+    /// 当前函数名：只用于把值类型错误定位到函数。
+    pub(super) function_name: String,
     pub(super) locals: HashMap<usize, ScalarType>,
     /// 无类型临时槽：模块 init 序列里由 `next_temp_reg` 分配的 `Operand::Local`
     /// 临时寄存器，会在不同语句里被复用来承载不同类型的值。这里列出**观察到
@@ -919,6 +932,12 @@ pub(super) struct FunctionAnalysis {
     /// 没有转移位置的 `LoadField` 结果。判据与 `borrowed_index_results` 同口径：
     /// lower 不给这类值发 `Drop(Value)`，因此读取时不 retain，消费点按借用处理。
     pub(super) borrowed_field_results: HashSet<u32>,
+    /// 帧前段里的**借用参数**槽（方法 `self: &Struct` / `&mut Struct`）：读这类
+    /// 槽只借用调用方的引用，不 retain；值若在返回位置交出去，由 `Ret` 补一次
+    /// retain（R3 的复制口径）。
+    pub(super) borrowed_frame_slots: HashSet<usize>,
+    /// 从借用参数槽读出的 SSA 值：发射层跳过这些值的拷贝 retain 与 Drop 释放。
+    pub(super) borrowed_values: HashSet<u32>,
     /// 在作用域出口由发射层补一次 release 的容器槽位（S4.1）。
     ///
     /// 容器值的绑定/传参/返回被所有权层记成 **Move** 时，源槽不再进入释放计划
@@ -1010,8 +1029,9 @@ impl FunctionAnalysis {
         }
         ScalarType::from_mono_with(ty, Some(ctx)).map_err(|e| {
             anyhow!(
-                "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
-                id.0
+                "ValueId({}) has unsupported type {ty:?} for native AOT in {}: {e}",
+                id.0,
+                self.function_name
             )
         })
     }
@@ -2200,6 +2220,7 @@ fn analyze_stream(
     file_ids: &[usize],
 ) -> Result<FunctionAnalysis> {
     let mut result = FunctionAnalysis {
+        function_name: function_name.to_string(),
         values: value_types.to_vec(),
         struct_shapes: struct_shapes.clone(),
         struct_shape_table: Rc::clone(struct_shape_table),
@@ -2216,6 +2237,20 @@ fn analyze_stream(
     }
     for (index, ty) in params.iter().enumerate() {
         result.locals.insert(frame_env.len() + index, *ty);
+    }
+    // 方法接收者/显式 `&Struct` 形参是借用：IR 里的形参类型保留 `Ref`，
+    // 帧前段槽只借调用方的引用。记录这些槽，读出的 SSA 值不 retain；
+    // 若在 Ret 位置交出，由 Ret 按 R3 的复制口径补 retain。
+    if let Some(function) = module
+        .functions
+        .iter()
+        .find(|function| function.name == function_name)
+    {
+        for (index, ty) in function.params.iter().enumerate() {
+            if matches!(ty, MonoType::Ref { .. }) {
+                result.borrowed_frame_slots.insert(frame_env.len() + index);
+            }
+        }
     }
     // 「live」判据：Phi 的 dst 是否在本函数任一指令的操作数里出现（含其他
     // `Phi` 的 incoming）。这里取保守上界——不区分可达性，宁可拒绝也不把
@@ -2432,12 +2467,32 @@ fn analyze_stream(
                 other => Err(unsupported(format!("unsupported destination {other:?}"))),
             }
         };
+        // 指令形态给出的结果类型也是类型证据：lower 对方法体等场景常把
+        // SSA 结果留成显式未知，但算术/比较/字段读的结果类型由操作数决定。
+        // 只在写入显式未知值时补分析层副本，不把未知类型当 Void 或默认类型。
+        let write_derived = |dst: &Operand,
+                             ty: ScalarType,
+                             result: &mut FunctionAnalysis,
+                             globals: &mut HashMap<usize, ScalarType>|
+         -> Result<()> {
+            if let Operand::Value(id) = dst {
+                if result.is_explicit_unknown_value(*id)? {
+                    result.instruction_typed_values.insert(id.0, ty);
+                }
+            }
+            write(dst, ty, result, globals)
+        };
 
         match instruction {
             Instruction::Move { dst, src, .. }
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. } => {
                 let ty = read(src, &result)?;
+                if let (Operand::Value(id), Operand::Local(slot)) = (dst, src) {
+                    if result.borrowed_frame_slots.contains(slot) {
+                        result.borrowed_values.insert(id.0);
+                    }
+                }
                 write(dst, ty, &mut result, globals)?;
             }
             Instruction::Add { dst, lhs, rhs, .. } => {
@@ -2457,7 +2512,7 @@ fn analyze_stream(
                         )));
                     }
                 };
-                write(dst, ty, &mut result, globals)?;
+                write_derived(dst, ty, &mut result, globals)?;
             }
             Instruction::Sub { dst, lhs, rhs, .. }
             | Instruction::Mul { dst, lhs, rhs, .. }
@@ -2478,7 +2533,7 @@ fn analyze_stream(
                         )));
                     }
                 };
-                write(dst, ty, &mut result, globals)?;
+                write_derived(dst, ty, &mut result, globals)?;
             }
             Instruction::Neg { dst, src, .. } => {
                 let operand = read(src, &result)?;
@@ -2490,12 +2545,12 @@ fn analyze_stream(
                         )));
                     }
                 };
-                write(dst, ty, &mut result, globals)?;
+                write_derived(dst, ty, &mut result, globals)?;
             }
             Instruction::Not { dst, src, .. } => {
                 require_type(read(src, &result)?, ScalarType::Bool, "boolean operand")
                     .map_err(|e| unsupported(e.to_string()))?;
-                write(dst, ScalarType::Bool, &mut result, globals)?;
+                write_derived(dst, ScalarType::Bool, &mut result, globals)?;
             }
             Instruction::Eq { dst, lhs, rhs, .. } | Instruction::Ne { dst, lhs, rhs, .. } => {
                 let left = read(lhs, &result)?;
@@ -2525,7 +2580,7 @@ fn analyze_stream(
                         "equality requires two operands of the same supported type (Int, Bool, Float, String, Vec(T) or Tuple(...)), got {left:?} and {right:?}; dictionary equality stays outside the AOT container slices"
                     )));
                 }
-                write(dst, ScalarType::Bool, &mut result, globals)?;
+                write_derived(dst, ScalarType::Bool, &mut result, globals)?;
             }
             Instruction::Lt { dst, lhs, rhs, .. }
             | Instruction::Le { dst, lhs, rhs, .. }
@@ -2545,7 +2600,7 @@ fn analyze_stream(
                         "ordering requires two Int, two Float or two String operands, got {left:?} and {right:?}"
                     )));
                 }
-                write(dst, ScalarType::Bool, &mut result, globals)?;
+                write_derived(dst, ScalarType::Bool, &mut result, globals)?;
             }
             Instruction::And { dst, lhs, rhs, .. }
             | Instruction::Or { dst, lhs, rhs, .. }
@@ -2556,7 +2611,7 @@ fn analyze_stream(
                     .map_err(|e| unsupported(e.to_string()))?;
                 require_type(read(rhs, &result)?, ScalarType::Int, "bitwise rhs")
                     .map_err(|e| unsupported(e.to_string()))?;
-                write(dst, ScalarType::Int, &mut result, globals)?;
+                write_derived(dst, ScalarType::Int, &mut result, globals)?;
             }
             Instruction::Shl { dst, lhs, rhs, .. }
             | Instruction::Shr { dst, lhs, rhs, .. }
@@ -2567,7 +2622,7 @@ fn analyze_stream(
                     .map_err(|e| unsupported(e.to_string()))?;
                 require_type(read(rhs, &result)?, ScalarType::Int, "shift rhs")
                     .map_err(|e| unsupported(e.to_string()))?;
-                write(dst, ScalarType::Int, &mut result, globals)?;
+                write_derived(dst, ScalarType::Int, &mut result, globals)?;
             }
             Instruction::Call {
                 dst,
