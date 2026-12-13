@@ -897,3 +897,55 @@ fn test_count_unjudged_obligations_counts_both_kinds() {
     // Assert
     assert_eq!(count, 2, "两条 Unjudged（递减 1 + 良基性 1）必须都计入");
 }
+
+/// 病史 + 条款门（RFC-027 §7）：精化循环以纯只读长度调用 `list.len(nums)` 或
+/// `nums.len()` 作循环不变上界时应证明终止；若循环体修改 `nums`，则上界不再不变，
+/// 仍保守报 E4021。
+#[test]
+fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_when_mutated() {
+    use crate::frontend::core::lexer::tokenize;
+    use crate::frontend::core::parser::parse;
+    use crate::frontend::core::sema::environment::TypeEnvironment;
+    use std::collections::HashSet;
+
+    // Arrange：两个精化循环——正例 nums 不变，反例 nums 在体内被重赋
+    let ok_src = "main: () -> Void = {\n\
+                  mut k = 0\n\
+                  while k < list.len(nums) { k = k + 1 }\n\
+                  while k < nums.len() { k = k + 1 }\n\
+                  }\n";
+    let bad_src = "main: () -> Void = {\n\
+                   mut k = 0\n\
+                   while k < list.len(nums) { nums = nums; k = k + 1 }\n\
+                   }\n";
+    let ok_mod = parse(&tokenize(ok_src).expect("词法失败")).module;
+    let bad_mod = parse(&tokenize(bad_src).expect("词法失败")).module;
+    let refined: HashSet<String> = ["k".to_string()].into_iter().collect();
+
+    // Act
+    let mut ok_checker = TerminationChecker::new().set_refined_vars(refined.clone());
+    let ok_results = ok_checker.check_module(&ok_mod, &TypeEnvironment::new());
+    let mut bad_checker = TerminationChecker::new().set_refined_vars(refined);
+    let bad_results = bad_checker.check_module(&bad_mod, &TypeEnvironment::new());
+
+    // Assert
+    let ok_errs: Vec<String> = ok_results
+        .into_iter()
+        .filter_map(|r| r.into_result().err())
+        .map(|d| d.code)
+        .collect();
+    let bad_errs: Vec<String> = bad_results
+        .into_iter()
+        .filter_map(|r| r.into_result().err())
+        .map(|d| d.code)
+        .collect();
+    assert!(
+        ok_errs.is_empty(),
+        "不变容器的 list.len(nums) / nums.len() 上界应证明终止；实际错误: {ok_errs:?}"
+    );
+    assert_eq!(
+        bad_errs,
+        vec!["E4021".to_string()],
+        "循环体修改容器 nums 后上界不再不变，必须保守报 E4021；实际: {bad_errs:?}"
+    );
+}

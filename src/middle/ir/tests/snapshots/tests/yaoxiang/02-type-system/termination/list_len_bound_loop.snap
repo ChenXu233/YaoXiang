@@ -1,0 +1,59 @@
+module
+  fn NonNegative(Int(64)) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl []
+  fn main() -> Void
+    slot[0] nums : Int(64) @depth1
+    slot[1] k : Int(64) @depth1
+    locals_total=5
+    values_total=18
+    value v0: Int(64) @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block0
+    value v5: Int(64) @block0
+    value v6: Void @block0
+    value v7: Bool @block1
+    value v8: Int(64) @block1
+    value v9: Int(64) @block1
+    value v10: Generic { name: "Vec", args: [Int(64)] } @block1
+    value v11: Int(64) @block2
+    value v12: Int(64) @block2
+    value v13: Never @block3
+    value v14: Bool @block3
+    value v15: Int(64) @block3
+    value v16: Int(64) @block3
+    value v17: Generic { name: "String", args: [] } @block3
+    AllocArray %0 size=int(3), elem=int(1)
+    Load v0 <- int(10)
+    Load v1 <- int(0)
+    StoreIndex %0[v1] <- v0
+    Load v2 <- int(20)
+    Load v3 <- int(1)
+    StoreIndex %0[v3] <- v2
+    Load v4 <- int(30)
+    Load v5 <- int(2)
+    StoreIndex %0[v5] <- v4
+    Load %1 <- int(0)
+    Load v6 <- void
+    Load v8 <- %1
+    Load v10 <- %0
+    Call v9 <- string("std.list.len") [v10] (def=d0)
+    Drop v10
+    Lt v7 <- v8, v9
+    JmpIfNot v7 -> instr(22)
+    Load v11 <- %1
+    Load v12 <- int(1)
+    Add %1 <- v11, v12
+    Jmp -> instr(12)
+    Load v15 <- %1
+    Load v16 <- int(3)
+    Eq v14 <- v15, v16
+    Load v17 <- string("while k < list.len(nums) proves termination in L2")
+    Call v13 <- string("std.assert.assert") [v14, v17] (def=d1)
+    Drop v17
+    Drop %1
+    Drop %0
+    Ret v13
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d2)

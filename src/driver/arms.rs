@@ -263,6 +263,7 @@ impl Driver {
             // checker 入口由 Aggregation 驱动（4.2.7 语义）：FailFast
             // 首错即返；CollectAll（LSP 兜底）收集模式
             let mut checker = TypeChecker::new(&program.units[i].path.display().to_string());
+            checker.set_verify_level(program.config.verify);
             let mut type_result = match program.aggregation {
                 Aggregation::FailFast => checker.check_module(ast, &namespace),
                 Aggregation::CollectAll => checker.check_module_collect_all(ast, &namespace),
@@ -352,6 +353,7 @@ impl Driver {
                 program.units[i].path.display().to_string()
             };
             let mut checker = TypeChecker::new(&unit_name);
+            checker.set_verify_level(program.config.verify);
             checker.env().module_registry = registry.clone();
             // 单元键与限定开关（D-4/D-8）：与 lower 的 `module_key` 同源——多文件
             // 形态有单元键（`program.units[i].key`），单文件没有。

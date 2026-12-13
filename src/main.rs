@@ -98,6 +98,27 @@ impl OptLevelArg {
     }
 }
 
+/// Static verification tier selected by `--verify` (RFC-027 §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum VerifyLevelArg {
+    /// Fast check without Z3 (skips refinement/termination/ownership SMT)
+    L0,
+    /// Lazy refinement + explicit Terminates(m) checks (default)
+    L1,
+    /// Strict verification including automatic termination proof for refined while loops
+    L2,
+}
+
+impl From<VerifyLevelArg> for yaoxiang::frontend::config::VerifyLevel {
+    fn from(level: VerifyLevelArg) -> Self {
+        match level {
+            VerifyLevelArg::L0 => Self::L0,
+            VerifyLevelArg::L1 => Self::L1,
+            VerifyLevelArg::L2 => Self::L2,
+        }
+    }
+}
+
 /// A high-performance programming language with "everything is type" philosophy
 #[derive(Parser, Debug)]
 #[command(name = "yaoxiang-rs")]
@@ -136,6 +157,10 @@ enum Commands {
         /// Number of worker threads (0 = auto)
         #[arg(long, default_value = "0")]
         workers: usize,
+
+        /// Static verification level (l0=no Z3, l1=lazy refinement+explicit measures, l2=strict termination)
+        #[arg(long, value_enum)]
+        verify: Option<VerifyLevelArg>,
     },
 
     /// Evaluate YaoXiang code (use '-' to read from stdin)
@@ -183,6 +208,10 @@ enum Commands {
         /// Fail when a local module shadows a vendored dependency (RFC-014, W1006)
         #[arg(long)]
         deny_shadowing: bool,
+
+        /// Static verification level (l0=no Z3, l1=lazy refinement+explicit measures, l2=strict termination)
+        #[arg(long, value_enum)]
+        verify: Option<VerifyLevelArg>,
     },
 
     /// Run project tests (RFC-036)
@@ -562,6 +591,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
             file,
             runtime,
             workers,
+            verify,
         } => {
             // Load project config for runtime settings
             // #520（RFC-015 §向后兼容性「配置解析失败时显示友好错误，提示具体
@@ -590,7 +620,10 @@ fn dispatch_command(command: Commands) -> Result<()> {
             // #471：[mono] 节贯通到编译配置——run 链把 toml 读到的单态化闸门
             //（max_depth 等）传入编排。映射本体在 ProjectConfig::compile_config，
             // check 链共用同一份：同一份 yaoxiang.toml ⇒ 同一个上限
-            let compile_config = project_config.compile_config();
+            let mut compile_config = project_config.compile_config();
+            if let Some(level) = verify {
+                compile_config.verify = level.into();
+            }
 
             match run_file_with_diagnostics(&file, &runtime_mode, workers, compile_config) {
                 Ok(RunOutcome::Completed) => {}
@@ -658,6 +691,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
             no_progress,
             deny_warnings,
             deny_shadowing,
+            verify,
         } => {
             let use_colors = match color {
                 ColorChoice::Always => true,
@@ -673,6 +707,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
                 use_colors,
                 no_progress,
                 deny_shadowing,
+                verify.map(Into::into),
             ) {
                 Ok((error_count, warning_count)) => {
                     if error_count > 0 || (deny_warnings && warning_count > 0) {

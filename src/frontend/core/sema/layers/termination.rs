@@ -1044,6 +1044,46 @@ impl<'a> TerminationChecker<'a> {
             Expr::Var(name, _) => Some(BoundExpr::Var(name.clone())),
             // `s.n` / `a.b.c`：拼成稳定符号名，供 SMT 作同一变量使用
             Expr::FieldAccess { .. } => Self::render_field_path(expr).map(BoundExpr::Var),
+            // 纯只读长度调用（`list.len(nums)` / `string.len(s)` / `dict.len(d)` / `nums.len()`）：
+            // 渲染为 `{target}.len`，健全性同样由 `bound_is_loop_invariant` 按前缀根把守
+            // （循环体若修改 `nums` 则该上界不作数）。
+            Expr::Call {
+                func,
+                args,
+                named_args,
+                ..
+            } if named_args.is_empty() => {
+                Self::render_pure_length_call(func, args).map(BoundExpr::Var)
+            }
+            _ => None,
+        }
+    }
+
+    /// 把无副作用长度查询调用渲染成带根变量前缀的稳定符号名（如 `list.len(nums)` → `nums.len`）。
+    /// 仅认标准容器/字符串长度查询且参数/接收者为纯变量或字段路径；其余调用返回 None。
+    fn render_pure_length_call(
+        func: &Expr,
+        args: &[Expr],
+    ) -> Option<String> {
+        match (func, args) {
+            // 模块限定或裸调用：`list.len(nums)` / `std.list.len(nums)` / `string.len(s)` / `dict.len(d)` / `len(xs)`
+            (Expr::FieldAccess { expr, field, .. }, [arg]) if field == "len" => {
+                let prefix = Self::render_field_path(expr)?;
+                if matches!(
+                    prefix.as_str(),
+                    "list" | "std.list" | "string" | "std.string" | "dict" | "std.dict"
+                ) {
+                    return Self::render_field_path(arg).map(|target| format!("{target}.len"));
+                }
+                None
+            }
+            (Expr::Var(name, _), [arg]) if name == "len" => {
+                Self::render_field_path(arg).map(|target| format!("{target}.len"))
+            }
+            // 方法调用：`nums.len()` / `s.items.len()`
+            (Expr::FieldAccess { expr, field, .. }, []) if field == "len" => {
+                Self::render_field_path(expr).map(|target| format!("{target}.len"))
+            }
             _ => None,
         }
     }

@@ -23,10 +23,13 @@ use std::path::Path;
 use crate::util::diagnostic::emitter::ansi::strip_ansi;
 
 /// 指令扫描窗口（文件头部行数）
-const HEADER_LINES: usize = 16;
+const HEADER_LINES: usize = 20;
 
 /// 合法的 `// mode:` 值（与语料历史约定一致）
 const MODES: [&str; 3] = ["embedded", "standard", "full"];
+
+/// 合法的 `// verify:` 值（静态验证分层：l0 / l1 / l2）
+const VERIFY_LEVELS: [&str; 3] = ["l0", "l1", "l2"];
 
 /// `// expect:` 声明的期望结果 — 判定路径的唯一权威
 #[derive(Debug, Default, PartialEq)]
@@ -51,6 +54,8 @@ pub struct TestFileSpec {
     pub skip_reason: Option<String>,
     /// `// mode: <模式>` — 子进程运行时模式（仅 run 步消费）
     pub mode: Option<String>,
+    /// `// verify: l0|l1|l2` — 子进程 `--verify` 静态验证档位（check 与 run 步消费）
+    pub verify: Option<String>,
 }
 
 impl TestFileSpec {
@@ -94,6 +99,15 @@ impl TestFileSpec {
                 } else {
                     spec.invalid = Some(format!(
                         "invalid // mode: '{mode}' (expected one of {MODES:?})"
+                    ));
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("// verify:") {
+                let level = rest.trim();
+                if VERIFY_LEVELS.contains(&level) {
+                    spec.verify = Some(level.to_string());
+                } else {
+                    spec.invalid = Some(format!(
+                        "invalid // verify: '{level}' (expected one of {VERIFY_LEVELS:?})"
                     ));
                 }
             }

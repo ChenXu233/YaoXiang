@@ -10,6 +10,7 @@
 // 修法：未知位移的赋值同样收进赋值表，`delta_bounds` 视之为「不可判」并拒绝论证。
 // 对照正例见 02-type-system/termination/flag_loop_guarded_exit.yx。
 
+// verify: l2
 // expect: compile-error E4021
 
 UpTo: (n: Int, x: Int) -> Type = { x <= n }

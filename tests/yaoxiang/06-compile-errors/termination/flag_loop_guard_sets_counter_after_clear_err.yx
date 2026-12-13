@@ -9,6 +9,7 @@
 // 修法：① 守卫块内对该变量无任何赋值（含写路径不可静态判定者）；② 未知位移的赋值不再
 // 被整条跳过。对照正例见 02-type-system/termination/flag_loop_guarded_exit.yx。
 
+// verify: l2
 // expect: compile-error E4021
 
 UpTo: (n: Int, x: Int) -> Type = { x <= n }

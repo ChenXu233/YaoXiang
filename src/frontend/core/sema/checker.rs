@@ -134,6 +134,8 @@ pub struct TypeChecker {
     /// （单文件传自身；多文件传全集，过包含方向安全）。三个入口**不带
     /// 默认值**：漏接即编译错误，不存在默认空集的静默路径。
     type_level_namespace: super::probe::TypeLevelNamespace,
+    /// 静态验证分层（L0 免 Z3 / L1 默认惰性精化+显式测度 / L2 完整精化循环终止检查）
+    verify_level: crate::frontend::config::VerifyLevel,
 }
 
 /// 调用点形参名表的**条目**（E1113 的槽位判据，6.9.2-B；issue #538）。
@@ -291,7 +293,16 @@ impl TypeChecker {
             early_value_bindings: HashMap::new(),
             declared_top_fns: HashMap::new(),
             type_level_namespace: super::probe::TypeLevelNamespace::default(),
+            verify_level: crate::frontend::config::VerifyLevel::default(),
         }
+    }
+
+    /// 设置静态验证分层（L0 / L1 / L2）。
+    pub fn set_verify_level(
+        &mut self,
+        level: crate::frontend::config::VerifyLevel,
+    ) {
+        self.verify_level = level;
     }
 
     /// RFC-011a: 已通过的接口实现证明（编译期，运行时擦除）。

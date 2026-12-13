@@ -94,7 +94,7 @@ fn test_all_yx_files_pass() {
 
         match &spec.expectation {
             Expectation::Behavior => {
-                let output = spawn_run(&binary, file, spec.mode.as_ref());
+                let output = spawn_run(&binary, file, spec.mode.as_ref(), spec.verify.as_ref());
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                 let code = output.status.code().unwrap_or(-1);
@@ -104,7 +104,7 @@ fn test_all_yx_files_pass() {
                 );
             }
             Expectation::CompileError(_) => {
-                let output = spawn_check(&binary, file);
+                let output = spawn_check(&binary, file, spec.verify.as_ref());
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                 let code = output.status.code().unwrap_or(-1);
@@ -118,13 +118,13 @@ fn test_all_yx_files_pass() {
             }
             Expectation::RuntimeError(_) => {
                 // 编译必须先通过——check 失败说明语料分类错了（编译期就该报）
-                let check = spawn_check(&binary, file);
+                let check = spawn_check(&binary, file, spec.verify.as_ref());
                 let check_stderr = String::from_utf8_lossy(&check.stderr).to_string();
                 assert!(
                     check.status.code().unwrap_or(-1) == 0,
                     "Expected runtime error, but compilation rejected the file: {relative}\nSTDERR:\n{check_stderr}"
                 );
-                let output = spawn_run(&binary, file, spec.mode.as_ref());
+                let output = spawn_run(&binary, file, spec.mode.as_ref(), spec.verify.as_ref());
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                 let code = output.status.code().unwrap_or(-1);

@@ -54,6 +54,20 @@ fn default_true() -> bool {
     true
 }
 
+/// 静态验证分层（RFC-027 §7 按需开启）：
+/// - `L0`: 快速检查，免 Z3（跳过精化谓词证明、终止证明与所有权回边 SMT 切断）
+/// - `L1`: 默认惰性精化检查（仅当源码出现精化约束或显式 `Terminates(m)` 时才按需调用 Z3；
+///   普通代码零 Z3 开销，精化变量不隐式触发未标注循环的 `E4021`）
+/// - `L2`: 严格验证模式（在 L1 基础上对带精化变量的 `while` 循环启用全自动终止检查 `E4021`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VerifyLevel {
+    L0,
+    #[default]
+    L1,
+    L2,
+}
+
 /// 编译配置
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct CompileConfig {
@@ -64,6 +78,10 @@ pub struct CompileConfig {
     /// 单态化配置
     #[serde(default)]
     pub mono: MonoConfig,
+
+    /// 静态验证分层（默认 `VerifyLevel::L1`）
+    #[serde(default)]
+    pub verify: VerifyLevel,
 }
 
 impl CompileConfig {
@@ -80,6 +98,16 @@ impl CompileConfig {
         enabled: bool,
     ) -> Self {
         self.dead_code.enabled = enabled;
+        self
+    }
+
+    /// 设置静态验证分层（L0 / L1 / L2）
+    #[inline]
+    pub fn with_verify_level(
+        mut self,
+        level: VerifyLevel,
+    ) -> Self {
+        self.verify = level;
         self
     }
 }

@@ -25,6 +25,7 @@ use super::{CheckResult, EmitterConfig, TextEmitter};
 use super::{ErrorCodeDefinition, ErrorInfo, I18nRegistry, JsonEmitter};
 
 #[cfg(feature = "cli")]
+#[allow(clippy::too_many_arguments)]
 pub fn run_check_command_once(
     paths: &[PathBuf],
     excludes: &[PathBuf],
@@ -33,6 +34,7 @@ pub fn run_check_command_once(
     use_colors: bool,
     no_progress: bool,
     deny_shadowing: bool,
+    verify: Option<crate::frontend::config::VerifyLevel>,
 ) -> Result<(usize, usize)> {
     let paths = normalize_check_paths(paths)?;
     let files = collect_yx_files_from_paths(&paths, excludes)?;
@@ -47,11 +49,14 @@ pub fn run_check_command_once(
     // #471：与 run 臂同一份发现规则——读 cwd 的 yaoxiang.toml，把 [mono] 闸门
     // 灌进 check 链。同一 cwd 下 check 与 run 必须读到同一个上限；文件存在但
     // 不可读 = 显式报错（#520 与 run 同口径），不存在 = 合法默认。
-    let compile_config = crate::util::config::load_project_config_from(std::path::Path::new(
+    let mut compile_config = crate::util::config::load_project_config_from(std::path::Path::new(
         crate::package::manifest::MANIFEST_FILE,
     ))
     .with_context(|| "读取项目配置 yaoxiang.toml 失败")?
     .compile_config();
+    if let Some(level) = verify {
+        compile_config.verify = level;
+    }
 
     let mut result = check_files_with_diagnostics(&files, compile_config)?;
     // --allow（issue #499，用户 2026-10-24 裁决 A）：唯一过滤闸，必须先于全部

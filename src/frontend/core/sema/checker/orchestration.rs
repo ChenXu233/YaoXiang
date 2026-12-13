@@ -553,10 +553,12 @@ impl TypeChecker {
         }
 
         // Phase 2.5: 检查精化类型绑定
-        // 遍历所有语句，对变量绑定的精化类型执行证明检查
+        // L0（免 Z3 快速检查）跳过精化证明；L1/L2 按需对带精化标注的绑定执行证明。
         let mut proof_calls = Vec::new();
-        let refined_diags = self.collect_refined_binding_checks(module, &mut proof_calls);
-        self.env.errors.extend_errors(refined_diags);
+        if self.verify_level != crate::frontend::config::VerifyLevel::L0 {
+            let refined_diags = self.collect_refined_binding_checks(module, &mut proof_calls);
+            self.env.errors.extend_errors(refined_diags);
+        }
 
         // 收集 body_checker 中累积的错误（收集模式下产生的）
         if let Some(ref mut bc) = self.body_checker {
@@ -565,43 +567,46 @@ impl TypeChecker {
             }
         }
 
-        // RFC-027: 终止检查 — 在类型检查之后、约束求解之前运行
-        // 分析循环和递归函数，自动证明终止性
-        //
-        // §7 验证模式门控：只有带精化标注的变量参与「度量变量」判定，裸 `while`
-        // 不进验证模式。此处先收集精化变量名，再注入检查器。
-        let refined_vars = self.collect_refined_var_names(module);
-        // RFC-027a §2：显式测度（`Terminates(m)`）从 AST 提取后注入，供义务
-        // 生成按被标注名查测度。与 `refined_vars` 同源（同一遍 AST 遍历）。
-        let measures = self.collect_termination_measures(module);
-        // RFC-027a §良基性：函数前置条件（形参精化代入后的约束）——良基性
-        // `m >= 0` 的证据只能来自它（ℤ 上 `<` 不良基）。
-        let param_assumptions = self.collect_param_refinements();
-        // 终止性义务未判定数（无求解器时 Unjudged）随结果一并取出——
-        // T4「只判定并记录，不发射诊断」是静默通道，计数在 warnings 汇聚点发 W1081。
-        let (term_results, unjudged_termination_obligations) =
-            crate::frontend::core::sema::proof::smt::backend::with_shared_solver(
-                crate::frontend::core::sema::proof::smt::backend::SolverConsumer::Termination,
-                |solver| {
-                    // RFC-027a T4（即 #377-1）：生产在此注入求解器后端。
-                    // 求解器单例：注入的是进程级共享单例的借用（闭包内判定），
-                    // 不再每模块新建实例——缓存计数因此跨消费点累计。
-                    // `None`（Z3 初始化失败）时保持不注入：SMT 路径不执行、
-                    // 判定为 Unjudged，由 W1081 计数上报（wasm 自 #435 起同带 Z3）。
-                    let mut term_checker =
-                        crate::frontend::core::sema::layers::termination::TerminationChecker::new()
-                            .set_refined_vars(refined_vars)
-                            .set_measures(measures)
-                            .set_param_assumptions(param_assumptions)
-                            .with_solver(solver);
-                    let results = term_checker.check_module(module, self.env());
-                    let unjudged = crate::frontend::core::sema::layers::termination::count_unjudged_obligations(
-                        term_checker.measure_verdicts(),
-                        term_checker.well_founded_verdicts(),
-                    );
-                    (results, unjudged)
-                },
-            );
+        // RFC-027 §7 分层终止检查（在类型检查之后、约束求解之前运行）：
+        // - L0：免 Z3 快速检查，跳过终止检查；
+        // - L1（默认）：仅检查显式 `Terminates(m)` 测度义务；无显式测度时完全不获取
+        //   共享 Z3 单例（普通程序零 Z3 开销，且精化变量不隐式触发未标注循环的 E4021）；
+        // - L2：完整验证模式，同时对带精化变量的 `while` 循环与显式 `Terminates(m)`
+        //   执行终止证明；两者均空时同样跳过 Z3 单例获取。
+        let (term_results, unjudged_termination_obligations) = match self.verify_level {
+            crate::frontend::config::VerifyLevel::L0 => (Vec::new(), 0),
+            crate::frontend::config::VerifyLevel::L1 | crate::frontend::config::VerifyLevel::L2 => {
+                let refined_vars = if self.verify_level == crate::frontend::config::VerifyLevel::L2
+                {
+                    self.collect_refined_var_names(module)
+                } else {
+                    std::collections::HashSet::new()
+                };
+                let measures = self.collect_termination_measures(module);
+                if refined_vars.is_empty() && measures.is_empty() {
+                    (Vec::new(), 0)
+                } else {
+                    let param_assumptions = self.collect_param_refinements();
+                    crate::frontend::core::sema::proof::smt::backend::with_shared_solver(
+                        crate::frontend::core::sema::proof::smt::backend::SolverConsumer::Termination,
+                        |solver| {
+                            let mut term_checker =
+                                crate::frontend::core::sema::layers::termination::TerminationChecker::new()
+                                    .set_refined_vars(refined_vars)
+                                    .set_measures(measures)
+                                    .set_param_assumptions(param_assumptions)
+                                    .with_solver(solver);
+                            let results = term_checker.check_module(module, self.env());
+                            let unjudged = crate::frontend::core::sema::layers::termination::count_unjudged_obligations(
+                                term_checker.measure_verdicts(),
+                                term_checker.well_founded_verdicts(),
+                            );
+                            (results, unjudged)
+                        },
+                    )
+                }
+            }
+        };
         for result in term_results {
             match result.into_result() {
                 Ok(()) => {} // 证明通过，无需诊断
@@ -613,6 +618,7 @@ impl TypeChecker {
         // 分析借用令牌冲突、Move/Drop/Clone/Mut 语义（RFC-009a §系统谓词清单）
         // #256：类型账本从推断层移交，供 Move/Dup 分类
         // #265：经证明管线入口 check_ownership，分支守卫注入假设栈
+        // L0 模式下关闭回边 SMT 逻辑切断（保守不调 Z3，零 Z3 开销）
         let (release_plan, escaped_refs, ownership_degradation) = {
             //  (d)：输入取自 body_checker（#256 账本 +
             // #335 G3 调用点所有权表）。缺失即降级为空输入并留诊断（第三项），
@@ -620,13 +626,15 @@ impl TypeChecker {
             let (ledger, call_ownership, degradation) = self.ownership_inputs(module.span);
             let mut proof_ctx =
                 crate::frontend::core::sema::proof::context::ProofContext::new(&self.env);
+            let allow_smt = self.verify_level != crate::frontend::config::VerifyLevel::L0;
             let (ownership_results, plan, escaped_refs) =
-                crate::frontend::core::sema::layers::ownership::check_ownership(
+                crate::frontend::core::sema::layers::ownership::check_ownership_with_smt(
                     &mut proof_ctx,
                     module,
                     &self.env,
                     &ledger,
                     &call_ownership,
+                    allow_smt,
                 );
             for result in ownership_results {
                 match result {
