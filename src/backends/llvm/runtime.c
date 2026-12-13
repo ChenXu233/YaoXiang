@@ -646,6 +646,45 @@ int64_t __yx_rt_str_index_of(
     return -1;
 }
 
+// 解码一个 UTF-8 码点，返回字节宽度（1..4）；非法/截断返回 0，不改 *scalar。
+static uint64_t yx_utf8_decode(
+    const uint8_t *bytes,
+    uint64_t len,
+    uint32_t *scalar
+) {
+    if (len == 0) {
+        return 0;
+    }
+    const uint8_t lead = bytes[0];
+    uint64_t width = 1;
+    uint32_t value = 0;
+    if (lead < 0x80) {
+        value = lead;
+    } else if ((lead & 0xE0) == 0xC0) {
+        width = 2;
+        value = lead & 0x1F;
+    } else if ((lead & 0xF0) == 0xE0) {
+        width = 3;
+        value = lead & 0x0F;
+    } else if ((lead & 0xF8) == 0xF0) {
+        width = 4;
+        value = lead & 0x07;
+    } else {
+        return 0;
+    }
+    if (width > len) {
+        return 0;
+    }
+    for (uint64_t offset = 1; offset < width; offset += 1) {
+        if ((bytes[offset] & 0xC0) != 0x80) {
+            return 0;
+        }
+        value = (value << 6) | (bytes[offset] & 0x3F);
+    }
+    *scalar = value;
+    return width;
+}
+
 // 第 index 个码点的标量值（Rust `chars().nth(index)`）；越界或非法 UTF-8
 // 返回 -1。只服务于 std.string.char_code，输入按合法 UTF-8 字节流处理。
 int64_t __yx_rt_str_char_code(
@@ -659,28 +698,10 @@ int64_t __yx_rt_str_char_code(
     uint64_t target = (uint64_t)index;
     uint64_t cursor = 0;
     while (cursor < len) {
-        const uint8_t lead = bytes[cursor];
         uint32_t scalar = 0;
-        uint64_t width = 1;
-        if (lead < 0x80) {
-            scalar = lead;
-        } else if ((lead & 0xE0) == 0xC0) {
-            width = 2;
-            scalar = lead & 0x1F;
-        } else if ((lead & 0xF0) == 0xE0) {
-            width = 3;
-            scalar = lead & 0x0F;
-        } else if ((lead & 0xF8) == 0xF0) {
-            width = 4;
-            scalar = lead & 0x07;
-        } else {
+        const uint64_t width = yx_utf8_decode(bytes + cursor, len - cursor, &scalar);
+        if (width == 0) {
             return -1;
-        }
-        if (cursor + width > len) {
-            return -1;
-        }
-        for (uint64_t offset = 1; offset < width; offset += 1) {
-            scalar = (scalar << 6) | (bytes[cursor + offset] & 0x3F);
         }
         if (target == 0) {
             return (int64_t)scalar;
@@ -930,6 +951,52 @@ YxString __yx_rt_str_replace(
         memcpy(result + write_cursor, bytes + read_cursor, (size_t)(len - read_cursor));
     }
     YxString value = {result, result_len};
+    return value;
+}
+
+// Unicode White_Space 属性（Rust char::is_whitespace 的集合）：U+0009..000D、
+// U+0020、U+0085、U+00A0、U+1680、U+2000..200A、U+2028、U+2029、U+202F、
+// U+205F、U+3000。
+static int yx_is_unicode_whitespace(uint32_t scalar) {
+    return (scalar >= 0x09 && scalar <= 0x0D) || scalar == 0x20 ||
+           scalar == 0x85 || scalar == 0xA0 || scalar == 0x1680 ||
+           (scalar >= 0x2000 && scalar <= 0x200A) || scalar == 0x2028 ||
+           scalar == 0x2029 || scalar == 0x202F || scalar == 0x205F ||
+           scalar == 0x3000;
+}
+
+// std.string.trim：去掉首尾 Unicode White_Space（Rust str::trim 口径），返回
+// 新建 owned 字符串；全空白结果为独立空串。
+YxString __yx_rt_str_trim(const uint8_t *bytes, uint64_t len) {
+    uint64_t start = 0;
+    while (start < len) {
+        uint32_t scalar = 0;
+        const uint64_t width = yx_utf8_decode(bytes + start, len - start, &scalar);
+        if (width == 0 || !yx_is_unicode_whitespace(scalar)) {
+            break;
+        }
+        start += width;
+    }
+    uint64_t end = len;
+    while (end > start) {
+        uint64_t begin = end - 1;
+        while (begin > start && (bytes[begin] & 0xC0) == 0x80) {
+            begin -= 1;
+        }
+        uint32_t scalar = 0;
+        const uint64_t width = yx_utf8_decode(bytes + begin, end - begin, &scalar);
+        if (width == 0 || begin + width != end ||
+            !yx_is_unicode_whitespace(scalar)) {
+            break;
+        }
+        end = begin;
+    }
+    const uint64_t length = end - start;
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, bytes + start, (size_t)length);
+    }
+    YxString value = {result, length};
     return value;
 }
 

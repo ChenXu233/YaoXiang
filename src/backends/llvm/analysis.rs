@@ -895,6 +895,10 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             ],
             returns: ScalarType::String,
         }),
+        "std.string.trim" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
         _ => None,
     }
 }

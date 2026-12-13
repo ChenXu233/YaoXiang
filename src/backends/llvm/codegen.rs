@@ -119,6 +119,8 @@ struct RuntimeFunctions<'ctx> {
     str_split: FunctionValue<'ctx>,
     /// `{i8*, i64}(ptr, i64, ptr, i64, ptr, i64)`：替换全部不重叠出现。
     str_replace: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：去掉首尾 Unicode White_Space。
+    str_trim: FunctionValue<'ctx>,
     /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
     /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
@@ -3138,6 +3140,25 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.string.trim" => {
+                let text = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.string.trim has no argument"))?;
+                let (pointer, length) = self.string_parts(*text)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_trim,
+                    &[pointer.into(), length.into()],
+                    "str.trim",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.trim returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
     }
@@ -4689,6 +4710,11 @@ fn declare_runtime<'ctx>(
         ),
         None,
     );
+    let str_trim = module.add_function(
+        "__yx_rt_str_trim",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
@@ -4721,6 +4747,7 @@ fn declare_runtime<'ctx>(
         str_substring,
         str_split,
         str_replace,
+        str_trim,
         vec_alloc,
         vec_data,
         vec_len,

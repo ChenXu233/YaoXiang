@@ -4853,6 +4853,28 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_trim_matches_vm() {
+        // Arrange: trim 去掉首尾 Unicode White_Space（含 NBSP/表意空格），
+        // 中间空白保留；全空白得到新的空字符串。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.trim(\"  abc  \") == \"abc\", \"ascii trim\")\n",
+            "    assert.assert(string.trim(\"\\t\\nabc\\r\") == \"abc\", \"control trim\")\n",
+            "    assert.assert(string.trim(\"\u{00a0}abc\u{3000}\") == \"abc\", \"unicode trim\")\n",
+            "    assert.assert(string.trim(\"abc\") == \"abc\", \"no trim\")\n",
+            "    assert.assert(string.trim(\" \\t\\n\") == \"\", \"all whitespace\")\n",
+            "    assert.assert(string.trim(\"a b\") == \"a b\", \"inner space kept\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_trim");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");
