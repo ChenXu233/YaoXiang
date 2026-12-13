@@ -161,6 +161,11 @@ void __yx_rt_print_str(const char *ptr, uint64_t len, int64_t newline) {
     }
 }
 
+// 多参数 print/println 的参数分隔符：VM 的 format_value_with_prefix 用单个空格。
+void __yx_rt_print_space(void) {
+    fputc(' ', stdout);
+}
+
 // `std.string.len` 的口径是 Unicode 码点数（`src/std/string.rs` 的 `native_len`，
 // #385 D1/D2 定案），不是 UTF-8 字节数：合法 UTF-8 里码点数 = 非续接字节数。
 int64_t __yx_rt_str_len_codepoints(const char *ptr, uint64_t len) {

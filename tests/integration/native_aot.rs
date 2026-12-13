@@ -4683,6 +4683,24 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_multi_argument_print_matches_vm() {
+        // Arrange: 多参数按 VM 的单个空格拼接；println 只在最后一个参数后换行，
+        // print 不加换行，后续输出直接接上。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.print(\"a\", 1, true, \"\u{00e9}\")\n",
+            "    io.println(\"x\", false, 2)\n",
+            "    io.println(\"done\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "multi_print");
+    }
+
+    #[test]
     fn test_native_string_len_matches_vm() {
         // Arrange：`std.string.len` 是码点数口径（#385 D1/D2），不是 UTF-8 字节数；
         // 结果要能参与比较与断言的整型运算。
@@ -4915,31 +4933,18 @@ mod enabled {
 
     #[test]
     fn test_native_std_print_unsupported_arguments_are_rejected() {
-        // Arrange：Float 实参与多参数（VM 用空格拼接）都在单参数 Int/Bool/String 之外。
-        let fixtures: [(&str, &str, &str); 2] = [
-            (
-                "float_arg",
-                concat!(
-                    "use std.io\n",
-                    "main: () -> Void = {\n",
-                    "    io.println(1.5)\n",
-                    "}\n",
-                    "main()\n",
-                ),
-                "accepts",
+        // Arrange：Float 实参在控制台支持集（Int/Bool/String）之外；多参数已支持。
+        let fixtures: [(&str, &str, &str); 1] = [(
+            "float_arg",
+            concat!(
+                "use std.io\n",
+                "main: () -> Void = {\n",
+                "    io.println(1.5)\n",
+                "}\n",
+                "main()\n",
             ),
-            (
-                "two_args",
-                concat!(
-                    "use std.io\n",
-                    "main: () -> Void = {\n",
-                    "    io.println(1, 2)\n",
-                    "}\n",
-                    "main()\n",
-                ),
-                "expects 1 argument(s), got 2",
-            ),
-        ];
+            "accepts",
+        )];
 
         for (stem, program, expected) in fixtures {
             let dir = TempDir::new().expect("std print argument tempdir");

@@ -622,14 +622,15 @@ python scripts/dev/testsuite.py plan
   谓词，`Ne` 必须用**无序** `UNE`（`NaN != NaN` 为真，ordered `ONE` 会判成假）；`Float` 的
   局部、形参、返回与 `Phi` 汇合都在支持集内。判据 `test_native_float_arithmetic_matches_vm`、
   `test_native_float_nan_and_infinity_match_vm`；混型 Int×Float 见拒绝边界。
-- 控制台与字符串长度（批次 4.6）：`std.io.print` / `std.io.println` 接受**单参数**
-  `Int`/`Bool`/`String`，`std.string.len` 接受 `String` 并返回 `Int`；三者都是白名单，
-  参数与返回类型全部按 IR 事实（值表 `ValueInfo.ty`）核对。显示口径与 VM 的
+- 控制台与字符串长度（批次 4.6）：`std.io.print` / `std.io.println` 接受**一个或
+  多个**参数，每个参数限 `Int`/`Bool`/`String`；`std.string.len` 接受 `String` 并返回
+  `Int`。参数与返回类型全部按 IR 事实（值表 `ValueInfo.ty`）核对。显示口径与 VM 的
   `format_value_with_prefix`（`src/std/io.rs`）逐字节一致：`Int` 十进制、`Bool` 为
-  `true`/`false`、`String` 输出原始 UTF-8 字节（按显式长度，不以 NUL 为界），`println`
-  只多追加一个 `\n`，多参数拼接与 `Float` 实参见拒绝边界；`std.string.len` 是**码点数**
-  口径（`src/std/string.rs` 的 `native_len`，#385 D1/D2 定案），不是 UTF-8 字节数。判据
-  `test_native_println_stdout_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
+  `true`/`false`、`String` 输出原始 UTF-8 字节（按显式长度，不以 NUL 为界），多参数
+  之间只输出一个空格，`println` 在最后一个参数后追加一个 `\n`；`Float` 实参见拒绝
+  边界。`std.string.len` 是**码点数**口径（`src/std/string.rs` 的 `native_len`，#385
+  D1/D2 定案），不是 UTF-8 字节数。判据 `test_native_println_stdout_matches_vm`、
+  `test_native_multi_argument_print_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
 - 字符串谓词（批次 4.6 扩展）：`std.string.contains`、`std.string.starts_with`、
   `std.string.ends_with` 接受两个 `String` 并返回 `Bool`，`std.string.is_empty` 接受一个
@@ -815,9 +816,9 @@ python scripts/dev/testsuite.py plan
   此外，monomorphizer 已特化且体在支持集内的 `std.*(t)` 函数
   按普通函数分析。没有特化签名的 std 调用（如 `std.string.upper`、`std.io.read_line`）
   仍带源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
-  白名单内部也有边界：`print`/`println` 只接受**单参数** `Int`/`Bool`/`String`（VM 的多参数
-  用单个空格拼接，尚未进支持集），`Float` 实参与多参数都带位置拒绝，判据
-  `test_native_std_print_unsupported_arguments_are_rejected`。`std.assert.assert` 保持既有
+  白名单内部也有边界：`print`/`println` 的参数逐个限 `Int`/`Bool`/`String`，`Float`
+  实参带位置拒绝，判据 `test_native_std_print_unsupported_arguments_are_rejected`；
+  多参数已支持，判据 `test_native_multi_argument_print_matches_vm`。`std.assert.assert` 保持既有
   硬判（`Bool` 或 `(Bool, String)`，返回 `Void`）。
 - `Script` 定义了 `main` 却没有任何调用：构建期显式拒绝（带 `source:line:column`
   的 AOT 能力边界诊断，不产生产物），文案说明「`Script` 定义 `main`
@@ -1414,6 +1415,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_print_i64`          | `void(i64, i64)`                                   | 十进制输出；第二参数非 0 时追加 `\n`                                                                                                                                                                 |
 | `__yx_rt_print_bool`         | `void(i64, i64)`                                   | `true`/`false` 输出；第二参数非 0 时追加 `\n`                                                                                                                                                        |
 | `__yx_rt_print_str`          | `void(i8*, i64, i64)`                              | 按显式长度输出原始 UTF-8 字节；第三参数非 0 时追加 `\n`                                                                                                                                              |
+| `__yx_rt_print_space`        | `void()`                                           | 多参数 `print`/`println` 的单个空格分隔符                                                                                                                                                             |
 | `__yx_rt_str_len_codepoints` | `i64(i8*, i64)`                                    | 码点数（`std.string.len` 的口径）                                                                                                                                                                    |
 | `__yx_rt_str_concat`         | `ptr(i8*, i64, i8*, i64)`                          | owned 字符串拼接：新分配带头对象，返回载荷指针；**永远新分配**（空操作数也不复用操作数指针，否则释放结果会把操作数的缓冲区一起 free 掉）；分配失败写 stderr 并退出 1                                 |
 | `__yx_rt_str_index_of`       | `i64(i8*, i64, i8*, i64)`                          | 首次出现位置的**码点下标**（不是字节偏移）；未命中 -1，空 needle 0                                                                                                                                   |

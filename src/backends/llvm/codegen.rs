@@ -91,6 +91,8 @@ struct RuntimeFunctions<'ctx> {
     print_bool: FunctionValue<'ctx>,
     /// `void(i8*, i64, i64)`：按显式长度输出原始字节；第三参数非 0 时追加换行。
     print_str: FunctionValue<'ctx>,
+    /// `void()`：多参数 print/println 的单个空格分隔符。
+    print_space: FunctionValue<'ctx>,
     /// `i64(i8*, i64)`：码点数（UTF-8，`std.string.len` 的口径）。
     str_len_codepoints: FunctionValue<'ctx>,
     /// `ptr(i64, ptr)`：堆闭包环境的分配入口（带头分配，返回载荷指针；失败即退出）。
@@ -2832,52 +2834,23 @@ impl<'ctx> Emitter<'ctx> {
     ) -> Result<Value<'ctx>> {
         match name {
             "std.io.print" | "std.io.println" => {
-                let newline = self
-                    .context
-                    .i64_type()
-                    .const_int(u64::from(name == "std.io.println"), false);
-                let argument = args
-                    .first()
-                    .ok_or_else(|| anyhow!("{name} has no argument to print"))?;
-                let call = match argument.ty {
-                    ScalarType::Int => {
-                        let value = argument
-                            .repr
-                            .ok_or_else(|| anyhow!("print Int argument has no LLVM value"))?
-                            .into_int_value();
-                        self.builder.build_call(
-                            self.runtime.print_i64,
-                            &[value.into(), newline.into()],
-                            "print_i64",
-                        )
-                    }
-                    ScalarType::Bool => {
-                        let value = argument
-                            .repr
-                            .ok_or_else(|| anyhow!("print Bool argument has no LLVM value"))?
-                            .into_int_value();
-                        let widened = llvm(self.builder.build_int_z_extend(
-                            value,
-                            self.context.i64_type(),
-                            "print_bool_value",
+                if args.is_empty() {
+                    bail!("{name} has no argument to print");
+                }
+                for (index, argument) in args.iter().enumerate() {
+                    if index != 0 {
+                        llvm(self.builder.build_call(
+                            self.runtime.print_space,
+                            &[],
+                            "print_space",
                         ))?;
-                        self.builder.build_call(
-                            self.runtime.print_bool,
-                            &[widened.into(), newline.into()],
-                            "print_bool",
-                        )
                     }
-                    ScalarType::String => {
-                        let (pointer, length) = self.string_parts(*argument)?;
-                        self.builder.build_call(
-                            self.runtime.print_str,
-                            &[pointer.into(), length.into(), newline.into()],
-                            "print_str",
-                        )
-                    }
-                    other => bail!("{name} has no console form for {other:?}"),
-                };
-                llvm(call)?;
+                    let newline = self.context.i64_type().const_int(
+                        u64::from(index + 1 == args.len() && name == "std.io.println"),
+                        false,
+                    );
+                    self.emit_console_argument(*argument, newline)?;
+                }
                 Ok(Value::void())
             }
             "std.string.len" => {
@@ -3161,6 +3134,54 @@ impl<'ctx> Emitter<'ctx> {
             }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
+    }
+
+    /// 输出一个控制台参数；`newline` 只由最后一个 println 参数携带。
+    fn emit_console_argument(
+        &mut self,
+        argument: Value<'ctx>,
+        newline: IntValue<'ctx>,
+    ) -> Result<()> {
+        let call = match argument.ty {
+            ScalarType::Int => {
+                let value = argument
+                    .repr
+                    .ok_or_else(|| anyhow!("print Int argument has no LLVM value"))?
+                    .into_int_value();
+                self.builder.build_call(
+                    self.runtime.print_i64,
+                    &[value.into(), newline.into()],
+                    "print_i64",
+                )
+            }
+            ScalarType::Bool => {
+                let value = argument
+                    .repr
+                    .ok_or_else(|| anyhow!("print Bool argument has no LLVM value"))?
+                    .into_int_value();
+                let widened = llvm(self.builder.build_int_z_extend(
+                    value,
+                    self.context.i64_type(),
+                    "print_bool_value",
+                ))?;
+                self.builder.build_call(
+                    self.runtime.print_bool,
+                    &[widened.into(), newline.into()],
+                    "print_bool",
+                )
+            }
+            ScalarType::String => {
+                let (pointer, length) = self.string_parts(argument)?;
+                self.builder.build_call(
+                    self.runtime.print_str,
+                    &[pointer.into(), length.into(), newline.into()],
+                    "print_str",
+                )
+            }
+            other => bail!("console has no form for {other:?}"),
+        };
+        llvm(call)?;
+        Ok(())
     }
 
     /// 发射 `String + String` / `std.string.concat` 的共享实现：新建带头对象，
@@ -4472,6 +4493,11 @@ fn declare_runtime<'ctx>(
             .fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
         None,
     );
+    let print_space = module.add_function(
+        "__yx_rt_print_space",
+        context.void_type().fn_type(&[], false),
+        None,
+    );
     // 码点数：`std.string.len` 的口径（不是 UTF-8 字节数）。
     let str_len_codepoints = module.add_function(
         "__yx_rt_str_len_codepoints",
@@ -4734,6 +4760,7 @@ fn declare_runtime<'ctx>(
         print_i64,
         print_bool,
         print_str,
+        print_space,
         str_len_codepoints,
         env_alloc,
         retain,

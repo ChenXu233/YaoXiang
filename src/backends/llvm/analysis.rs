@@ -2754,6 +2754,20 @@ fn analyze_stream(
                         }
                     }
                     ScalarType::Void
+                } else if matches!(name.as_str(), "std.io.print" | "std.io.println") {
+                    // 多参数控制台：VM 用单个空格拼接，参数逐个限制在
+                    // Int/Bool/String；至少一个参数（与既有单参数通道同形）。
+                    if arg_types.is_empty() {
+                        return Err(unsupported(format!("{name} expects at least one argument")));
+                    }
+                    for (index, ty) in arg_types.iter().enumerate() {
+                        if !matches!(ty, ScalarType::Int | ScalarType::Bool | ScalarType::String) {
+                            return Err(unsupported(format!(
+                                "{name} argument {index} accepts Int/Bool/String, got {ty:?}"
+                            )));
+                        }
+                    }
+                    ScalarType::Void
                 } else if let Some(builtin) = std_builtin(name) {
                     // std 通道：参数形状按 IR 事实核对，返回类型写回时由 `write`
                     // 与值表类型核对（`Operand::Value` 分支），两处都不猜。
