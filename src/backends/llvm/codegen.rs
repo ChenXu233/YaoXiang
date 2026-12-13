@@ -117,6 +117,8 @@ struct RuntimeFunctions<'ctx> {
     str_substring: FunctionValue<'ctx>,
     /// `ptr(ptr, i64, ptr, i64)`：切分成新的 `Vec(String)` 句柄。
     str_split: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64, ptr, i64, ptr, i64)`：替换全部不重叠出现。
+    str_replace: FunctionValue<'ctx>,
     /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
     /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
@@ -3107,6 +3109,35 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.string.replace" => {
+                let (text, old, replacement) = match args {
+                    [text, old, replacement, ..] => (text, old, replacement),
+                    _ => bail!("std.string.replace expects three string arguments"),
+                };
+                let (text_ptr, text_len) = self.string_parts(*text)?;
+                let (old_ptr, old_len) = self.string_parts(*old)?;
+                let (replacement_ptr, replacement_len) = self.string_parts(*replacement)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_replace,
+                    &[
+                        text_ptr.into(),
+                        text_len.into(),
+                        old_ptr.into(),
+                        old_len.into(),
+                        replacement_ptr.into(),
+                        replacement_len.into(),
+                    ],
+                    "str.replace",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.replace returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
     }
@@ -4643,6 +4674,21 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&string_compare, false),
         None,
     );
+    let str_replace = module.add_function(
+        "__yx_rt_str_replace",
+        string_type(context).fn_type(
+            &[
+                ptr_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                i64_ty.into(),
+            ],
+            false,
+        ),
+        None,
+    );
     RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
@@ -4674,6 +4720,7 @@ fn declare_runtime<'ctx>(
         str_repeat,
         str_substring,
         str_split,
+        str_replace,
         vec_alloc,
         vec_data,
         vec_len,

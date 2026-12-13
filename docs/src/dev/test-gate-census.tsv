@@ -3118,6 +3118,7 @@ test_native_string_predicates_owned_match_vm	tests/integration/native_aot.rs	hel
 test_native_string_query_builtins_match_vm	tests/integration/native_aot.rs	helperx9	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_repeat_and_substring_match_vm	tests/integration/native_aot.rs	helperx8	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_split_and_chars_match_vm	tests/integration/native_aot.rs	helperx9	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_replace_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_call_outside_allowlist_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_print_unsupported_arguments_are_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_float_arithmetic_matches_vm	tests/integration/native_aot.rs	helperx12	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

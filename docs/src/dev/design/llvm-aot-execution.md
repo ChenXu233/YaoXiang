@@ -644,10 +644,12 @@ python scripts/dev/testsuite.py plan
   `std.string.repeat` 按次数重复并返回新建 owned 字符串；
   `std.string.substring` 按**码点**区间 `[start, end)` 切片（负 start 为空、负 end 取
   总码点数、start > end 为空），同样返回新建 owned 字符串；`std.string.split` /
-  `std.string.chars` 返回新建 `Vec(String)`（空分隔符按码点切分，非空分隔符保留空段）。
+  `std.string.chars` 返回新建 `Vec(String)`（空分隔符按码点切分，非空分隔符保留空段）；
+  `std.string.replace` 替换全部不重叠出现（空 old 返回原串的新 owned 副本）。
   运行时入口见「运行时 ABI 约定」；判据 `test_native_string_query_builtins_match_vm`、
   `test_native_string_repeat_and_substring_match_vm`、
-  `test_native_string_split_and_chars_match_vm`（UTF-8、空参数、越界、空段与 RC 平衡）。
+  `test_native_string_split_and_chars_match_vm`、`test_native_string_replace_matches_vm`
+  （UTF-8、空参数、越界、空段与 RC 平衡）。
 - std 特化函数（S4.9）：monomorphizer 生成的 `std.xxx(t)` 函数在
   `generic_params` 已清空、签名与体都落在支持集时，按普通函数建签名并分析；
   未特化的 std 泛型函数仍不在支持集，在调用点带位置拒绝。实参里的
@@ -807,7 +809,8 @@ python scripts/dev/testsuite.py plan
 - `std` 调用（批次 4.6 收窄 + S4.9）：内建白名单为 `std.io.print`、`std.io.println`、
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
   `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、`std.string.char_code`、
-  `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`；
+  `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
+  `std.string.replace`；
   此外，monomorphizer 已特化且体在支持集内的 `std.*(t)` 函数
   按普通函数分析。没有特化签名的 std 调用（如 `std.string.upper`、`std.io.read_line`）
   仍带源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
@@ -1417,6 +1420,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_str_repeat`         | `ptr(i8*, i64, i64)`                               | 按次数重复，返回新建 owned 字符串载荷指针；负次数/长度溢出写 stderr 并退出 1                                                                                                                          |
 | `__yx_rt_str_substring`      | `{i8*, i64}(i8*, i64, i64, i64)`                   | 码点区间 `[start, end)` 切片，端点按 VM clamp；返回新建 owned `{ptr, len}`                                                                                                                             |
 | `__yx_rt_str_split`          | `ptr(i8*, i64, i8*, i64)`                          | 切分成新的 `Vec(String)` 句柄；空分隔符按码点切，非空分隔符保留空段；元素为独立 owned 字符串                                                                                                          |
+| `__yx_rt_str_replace`        | `{i8*, i64}(i8*, i64, i8*, i64, i8*, i64)`         | 替换全部不重叠出现；空 old 返回原串的新 owned 副本；结果长度溢出写 stderr 并退出 1                                                                                                                    |
 | `__yx_rt_env_alloc`          | `ptr(i64, ptr)`                                    | 带头分配，返回 refcount = 1 的载荷指针；第二参数是环境析构 `void(ptr)`（按布局只 release 字符串字段，无字符串字段时为 null）；失败写 stderr 并退出 1                                                 |
 | `__yx_rt_retain`             | `void(ptr)`                                        | 取走一个引用（对象头 refcount +1）；null 空转                                                                                                                                                        |
 | `__yx_rt_release`            | `void(ptr)`                                        | 释放一个引用（计数归零时先调用析构、再毒化与 free）；null 空转                                                                                                                                       |

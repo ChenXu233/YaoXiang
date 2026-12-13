@@ -871,6 +871,68 @@ YxString __yx_rt_str_substring(
     return value;
 }
 
+// std.string.replace：替换全部**不重叠**出现（Rust str::replace 口径）；
+// old 为空时返回 s 的新 owned 副本。结果长度按出现次数结算，不改操作数。
+YxString __yx_rt_str_replace(
+    const uint8_t *bytes,
+    uint64_t len,
+    const uint8_t *old,
+    uint64_t old_len,
+    const uint8_t *replacement,
+    uint64_t replacement_len
+) {
+    uint64_t count = 0;
+    if (old_len != 0 && old_len <= len) {
+        uint64_t cursor = 0;
+        while (cursor + old_len <= len) {
+            if (memcmp(bytes + cursor, old, (size_t)old_len) == 0) {
+                count += 1;
+                cursor += old_len;
+            } else {
+                cursor += 1;
+            }
+        }
+    }
+    const uint64_t removed = count * old_len;
+    if (replacement_len != 0 && count > UINT64_MAX / replacement_len) {
+        fputs("error: string replace length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t added = count * replacement_len;
+    if (added > UINT64_MAX - (len - removed)) {
+        fputs("error: string replace length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t result_len = len - removed + added;
+    uint8_t *result = yx_string_alloc(result_len);
+    uint64_t read_cursor = 0;
+    uint64_t write_cursor = 0;
+    if (count != 0) {
+        while (read_cursor + old_len <= len) {
+            if (memcmp(bytes + read_cursor, old, (size_t)old_len) == 0) {
+                if (replacement_len != 0) {
+                    memcpy(
+                        result + write_cursor,
+                        replacement,
+                        (size_t)replacement_len
+                    );
+                    write_cursor += replacement_len;
+                }
+                read_cursor += old_len;
+            } else {
+                result[write_cursor] = bytes[read_cursor];
+                write_cursor += 1;
+                read_cursor += 1;
+            }
+        }
+    }
+    if (read_cursor < len) {
+        memcpy(result + write_cursor, bytes + read_cursor, (size_t)(len - read_cursor));
+    }
+    YxString value = {result, result_len};
+    return value;
+}
+
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
 // 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。
 typedef struct {

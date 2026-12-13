@@ -4831,6 +4831,28 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_replace_matches_vm() {
+        // Arrange: replace 是全部不重叠出现；old 为空返回 s 的新 owned 副本，
+        // 未命中、删除替换与 UTF-8 都走同一路径。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.replace(\"a,b,a\", \",\", \"-\") == \"a-b-a\", \"replace all\")\n",
+            "    assert.assert(string.replace(\"abc\", \"\", \"x\") == \"abc\", \"empty old\")\n",
+            "    assert.assert(string.replace(\"abc\", \"z\", \"y\") == \"abc\", \"missing\")\n",
+            "    assert.assert(string.replace(\"aaa\", \"aa\", \"b\") == \"ba\", \"non-overlapping\")\n",
+            "    assert.assert(string.replace(\"abc\", \"b\", \"\") == \"ac\", \"delete\")\n",
+            "    assert.assert(string.replace(\"a\u{00e9}b\", \"\u{00e9}\", \"X\") == \"aXb\", \"utf8\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_replace");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");
