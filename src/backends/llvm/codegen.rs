@@ -123,6 +123,11 @@ struct RuntimeFunctions<'ctx> {
     bool_to_string: FunctionValue<'ctx>,
     /// `{i8*, i64}(ptr, i64)`：String 的 to_string（复制为新的 owned 字符串）。
     string_copy: FunctionValue<'ctx>,
+    /// `{i8*, i64}()`：系统临时目录。
+    fs_temp_dir: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：mkdtemp / tmpfile。
+    fs_mkdtemp: FunctionValue<'ctx>,
+    fs_tmpfile: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -3286,6 +3291,45 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.fs.temp_dir" => {
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_temp_dir,
+                    &[],
+                    "fs.temp_dir",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.temp_dir returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.mkdtemp" | "std.fs.tmpfile" => {
+                let prefix = args
+                    .first()
+                    .ok_or_else(|| anyhow!("{name} has no prefix"))?;
+                let (prefix_ptr, prefix_len) = self.string_parts(*prefix)?;
+                let runtime = if name == "std.fs.mkdtemp" {
+                    self.runtime.fs_mkdtemp
+                } else {
+                    self.runtime.fs_tmpfile
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[prefix_ptr.into(), prefix_len.into()],
+                    "fs.temp",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -5177,6 +5221,21 @@ fn declare_runtime<'ctx>(
         string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
+    let fs_temp_dir = module.add_function(
+        "__yx_rt_fs_temp_dir",
+        string_type(context).fn_type(&[], false),
+        None,
+    );
+    let fs_mkdtemp = module.add_function(
+        "__yx_rt_fs_mkdtemp",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_tmpfile = module.add_function(
+        "__yx_rt_fs_tmpfile",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5545,6 +5604,9 @@ fn declare_runtime<'ctx>(
         int_to_string,
         bool_to_string,
         string_copy,
+        fs_temp_dir,
+        fs_mkdtemp,
+        fs_tmpfile,
         math_abs,
         math_max,
         math_min,

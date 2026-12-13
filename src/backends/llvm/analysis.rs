@@ -841,6 +841,14 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::Int, ScalarType::Bool, ScalarType::String]],
             returns: ScalarType::String,
         }),
+        "std.fs.temp_dir" => Some(StdBuiltin {
+            params: &[],
+            returns: ScalarType::String,
+        }),
+        "std.fs.mkdtemp" | "std.fs.tmpfile" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
         "std.io.read_line" => Some(StdBuiltin {
             params: &[],
             returns: ScalarType::String,
@@ -2861,6 +2869,9 @@ fn analyze_stream(
                     if matches!(
                         name.as_str(),
                         "std.convert.to_string"
+                            | "std.fs.temp_dir"
+                            | "std.fs.mkdtemp"
+                            | "std.fs.tmpfile"
                             | "std.io.read_line"
                             | "std.fs.read_file"
                             | "std.fs.path_join"

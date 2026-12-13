@@ -649,6 +649,9 @@ python scripts/dev/testsuite.py plan
   NUL 终止路径后走 C 文件 API，错误写 E6007 并退出 1。判据
   `test_native_fs_file_io_matches_vm`（write/append/read、exists/is_file/is_dir 与
   VM/O0/O2 stdout 一致）。
+- `std.fs` 临时目录/文件（批次 4.6 扩展）：`temp_dir` / `mkdtemp` / `tmpfile`；
+  路径由 `$TMPDIR` 或 `/tmp` + 前缀 + `mkdtemp`/`mkstemp` 随机后缀组成，
+  不自动回收。判据 `test_native_fs_temp_apis_match_vm`。
 - `std.convert.to_string` 标量分支（批次 4.6 扩展）：`Int`/`Bool`/`String`
   分别走十进制、`true`/`false` 与复制；`Float` 与容器格式化仍不在支持集。判据
   `test_native_convert_to_string_scalars_match_vm`。
@@ -841,6 +844,7 @@ python scripts/dev/testsuite.py plan
 - `std` 调用（批次 4.6 收窄 + S4.9）：内建白名单为 `std.io.print`、`std.io.println`、
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
   `std.io.read_line`、`std.convert.to_string`（Int/Bool/String）、
+  `std.fs.temp_dir`/`mkdtemp`/`tmpfile`、
   `std.fs.read_file`/`write_file`/`append_file`/`exists`/`is_file`/`is_dir`、
   `std.fs.path_join`/`path_basename`/`path_dirname`/`path_extension`、
   `std.fs.mkdir`/`mkdir_all`/`rmdir`/`remove`/`copy`/`rename`/`read_dir`/`walk`、
@@ -1457,6 +1461,9 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_int_to_string`      | `{i8*, i64}(i64)`                                  | 十进制格式化 Int，返回新建 owned 字符串                                                                                                                                                               |
 | `__yx_rt_bool_to_string`     | `{i8*, i64}(i64)`                                  | `true`/`false`，返回新建 owned 字符串                                                                                                                                                                 |
 | `__yx_rt_string_copy`        | `{i8*, i64}(i8*, i64)`                             | 复制 String，返回新建 owned 字符串                                                                                                                                                                    |
+| `__yx_rt_fs_temp_dir`        | `{i8*, i64}()`                                     | 系统临时目录（`$TMPDIR` 或 `/tmp`）                                                                                                                                                                   |
+| `__yx_rt_fs_mkdtemp`         | `{i8*, i64}(i8*, i64)`                             | 创建临时目录并返回路径（不自动回收）                                                                                                                                                                  |
+| `__yx_rt_fs_tmpfile`         | `{i8*, i64}(i8*, i64)`                             | 创建空临时文件并返回路径（不自动回收）                                                                                                                                                                |
 | `__yx_rt_fs_read_file`       | `{i8*, i64}(i8*, i64)`                             | 整体读取文件，返回新建 owned 字符串；错误 E6007 退出 1                                                                                                                                                |
 | `__yx_rt_fs_write_file`      | `i64(i8*, i64, i8*, i64, i64)`                     | 写/追加文件（最后参数 1 = append）；成功 1，错误 E6007 退出 1                                                                                                                                         |
 | `__yx_rt_fs_stat`            | `i64(i8*, i64, i64)`                               | exists/is_file/is_dir（kind 0/1/2），返回 1/0                                                                                                                                                         |

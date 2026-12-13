@@ -1,5 +1,9 @@
 // AOT-1 最小原生运行时。此文件在每次原生构建时由系统 C 编译器编译，
 // 最终产物只引用这里导出的 C ABI 与目标系统 C 基础库，不引用 Rust/VM/LLVM。
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -1526,6 +1530,73 @@ YxString __yx_rt_bool_to_string(int64_t value) {
 
 YxString __yx_rt_string_copy(const uint8_t *value, uint64_t len) {
     return yx_path_string(value, len);
+}
+
+// std.fs 临时目录/文件。路径由系统临时目录 + 前缀 + mkdtemp/mkstemp 的随机后缀
+// 组成；不自动回收，调用方自行 rmdir/remove。
+static const char *yx_system_temp_dir(void) {
+    const char *configured = getenv("TMPDIR");
+    return configured != NULL && configured[0] != '\0' ? configured : "/tmp";
+}
+
+static char *yx_temp_template(const uint8_t *prefix, uint64_t prefix_len) {
+    if (memchr(prefix, 0, (size_t)prefix_len) != NULL ||
+        memchr(prefix, '/', (size_t)prefix_len) != NULL) {
+        fputs("error: temp prefix must not contain '/' or NUL\n", stderr);
+        exit(1);
+    }
+    const char *directory = yx_system_temp_dir();
+    const size_t directory_len = strlen(directory);
+    if (directory_len > SIZE_MAX - prefix_len - 8) {
+        fputs("error: temp path is too long\n", stderr);
+        exit(1);
+    }
+    char *template = malloc(directory_len + 1 + (size_t)prefix_len + 6 + 1);
+    if (template == NULL) {
+        fputs("error: out of memory while creating a temp path\n", stderr);
+        exit(1);
+    }
+    memcpy(template, directory, directory_len);
+    size_t cursor = directory_len;
+    if (cursor != 0 && template[cursor - 1] != '/') {
+        template[cursor] = '/';
+        cursor += 1;
+    }
+    if (prefix_len != 0) {
+        memcpy(template + cursor, prefix, (size_t)prefix_len);
+        cursor += (size_t)prefix_len;
+    }
+    memcpy(template + cursor, "XXXXXX", 6);
+    cursor += 6;
+    template[cursor] = '\0';
+    return template;
+}
+
+YxString __yx_rt_fs_temp_dir(void) {
+    const char *directory = yx_system_temp_dir();
+    return yx_path_string((const uint8_t *)directory, strlen(directory));
+}
+
+YxString __yx_rt_fs_mkdtemp(const uint8_t *prefix, uint64_t prefix_len) {
+    char *template = yx_temp_template(prefix, prefix_len);
+    if (mkdtemp(template) == NULL) {
+        yx_fs_fail("create temp directory", template);
+    }
+    YxString result = yx_path_string((const uint8_t *)template, strlen(template));
+    free(template);
+    return result;
+}
+
+YxString __yx_rt_fs_tmpfile(const uint8_t *prefix, uint64_t prefix_len) {
+    char *template = yx_temp_template(prefix, prefix_len);
+    const int descriptor = mkstemp(template);
+    if (descriptor < 0) {
+        yx_fs_fail("create temp file", template);
+    }
+    close(descriptor);
+    YxString result = yx_path_string((const uint8_t *)template, strlen(template));
+    free(template);
+    return result;
 }
 
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是

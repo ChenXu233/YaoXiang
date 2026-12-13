@@ -4940,6 +4940,29 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fs_temp_apis_match_vm() {
+        // Arrange: 依次取系统临时目录、创建临时目录与临时文件，验证存在性后清理；
+        // 路径本身不比较（随机后缀不同），只比较 VM/O0/O2 的断言结果与 RC。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.fs\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(fs.is_dir(fs.temp_dir()), \"temp_dir is dir\")\n",
+            "    dir = fs.mkdtemp(\"yx-aot-temp-\")\n",
+            "    assert.assert(fs.is_dir(dir), \"mkdtemp is dir\")\n",
+            "    file = fs.tmpfile(\"yx-aot-temp-\")\n",
+            "    assert.assert(fs.is_file(file), \"tmpfile is file\")\n",
+            "    assert.assert(fs.remove(file), \"remove tmpfile\")\n",
+            "    assert.assert(fs.rmdir(dir), \"rmdir mkdtemp\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "fs_temp_apis");
+    }
+
+    #[test]
     fn test_native_fs_file_io_matches_vm() {
         // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
         // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。
