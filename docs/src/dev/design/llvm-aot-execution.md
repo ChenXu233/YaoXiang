@@ -632,6 +632,9 @@ python scripts/dev/testsuite.py plan
   D1/D2 定案），不是 UTF-8 字节数。判据 `test_native_println_stdout_matches_vm`、
   `test_native_multi_argument_print_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
+- `std.fs` 路径分量（批次 4.6 扩展）：`path_join` / `path_basename` /
+  `path_dirname` / `path_extension`；按 Linux `/` 分隔符与 Rust `Path` 的常用成功
+  路径同口径，返回新建 owned 字符串。判据 `test_native_fs_path_ops_match_vm`。
 - `std.fs` 文件整体读写（批次 4.6 扩展）：`read_file`/`write_file`/`append_file`
   与 `exists`/`is_file`/`is_dir`；路径与内容都以 `{ptr, len}` 传入，运行时复制成
   NUL 终止路径后走 C 文件 API，错误写 E6007 并退出 1。判据
@@ -826,6 +829,7 @@ python scripts/dev/testsuite.py plan
 - `std` 调用（批次 4.6 收窄 + S4.9）：内建白名单为 `std.io.print`、`std.io.println`、
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
   `std.io.read_line`、`std.fs.read_file`/`write_file`/`append_file`/`exists`/`is_file`/`is_dir`、
+  `std.fs.path_join`/`path_basename`/`path_dirname`/`path_extension`、
   `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、
   `std.string.char_code`、
   `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
@@ -1439,6 +1443,10 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_fs_read_file`       | `{i8*, i64}(i8*, i64)`                             | 整体读取文件，返回新建 owned 字符串；错误 E6007 退出 1                                                                                                                                                |
 | `__yx_rt_fs_write_file`      | `i64(i8*, i64, i8*, i64, i64)`                     | 写/追加文件（最后参数 1 = append）；成功 1，错误 E6007 退出 1                                                                                                                                         |
 | `__yx_rt_fs_stat`            | `i64(i8*, i64, i64)`                               | exists/is_file/is_dir（kind 0/1/2），返回 1/0                                                                                                                                                         |
+| `__yx_rt_fs_path_join`       | `{i8*, i64}(i8*, i64, i8*, i64)`                   | 拼接路径：rel 绝对时替换 base，空 base 取 rel；返回新建 owned 字符串                                                                                                                                    |
+| `__yx_rt_fs_path_basename`   | `{i8*, i64}(i8*, i64)`                             | 最终分量；根/dot/dotdot 返回空                                                                                                                                                                        |
+| `__yx_rt_fs_path_dirname`    | `{i8*, i64}(i8*, i64)`                             | 父目录；无分隔符返回空                                                                                                                                                                                |
+| `__yx_rt_fs_path_extension`  | `{i8*, i64}(i8*, i64)`                             | 扩展名；dotfile/无点返回空                                                                                                                                                                            |
 | `__yx_rt_math_abs_i64`       | `i64(i64)`                                         | 整数绝对值（INT64_MIN 用无符号取负，避免有符号溢出 UB）                                                                                                                                               |
 | `__yx_rt_math_max_i64`       | `i64(i64, i64)`                                    | 整数较大值                                                                                                                                                                                           |
 | `__yx_rt_math_min_i64`       | `i64(i64, i64)`                                    | 整数较小值                                                                                                                                                                                           |

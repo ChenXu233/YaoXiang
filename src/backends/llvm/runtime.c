@@ -1270,6 +1270,120 @@ int64_t __yx_rt_fs_stat(const uint8_t *path, uint64_t path_len, int64_t kind) {
     return S_ISDIR(info.st_mode) ? 1 : 0;
 }
 
+// std.fs 路径分量操作（Linux 分隔符 '/'；与 Rust Path 的常用成功路径同口径）。
+static YxString yx_path_string(const uint8_t *bytes, uint64_t len) {
+    uint8_t *result = yx_string_alloc(len);
+    if (len != 0) {
+        memcpy(result, bytes, (size_t)len);
+    }
+    YxString value = {result, len};
+    return value;
+}
+
+YxString __yx_rt_fs_path_join(
+    const uint8_t *base,
+    uint64_t base_len,
+    const uint8_t *rel,
+    uint64_t rel_len
+) {
+    if (rel_len != 0 && rel[0] == '/') {
+        return yx_path_string(rel, rel_len);
+    }
+    if (base_len == 0) {
+        return yx_path_string(rel, rel_len);
+    }
+    uint64_t base_used = base_len;
+    while (base_used > 1 && base[base_used - 1] == '/') {
+        base_used -= 1;
+    }
+    const int needs_separator = base[base_used - 1] != '/';
+    if (base_used > UINT64_MAX - rel_len - 1) {
+        fputs("error: joined path is too long\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = base_used + (needs_separator ? 1 : 0) + rel_len;
+    uint8_t *joined = malloc((size_t)length + 1);
+    if (joined == NULL) {
+        fputs("error: out of memory while joining paths\n", stderr);
+        exit(1);
+    }
+    memcpy(joined, base, (size_t)base_used);
+    uint64_t cursor = base_used;
+    if (needs_separator) {
+        joined[cursor] = '/';
+        cursor += 1;
+    }
+    if (rel_len != 0) {
+        memcpy(joined + cursor, rel, (size_t)rel_len);
+    }
+    YxString value = yx_path_string(joined, length);
+    free(joined);
+    return value;
+}
+
+YxString __yx_rt_fs_path_basename(const uint8_t *path, uint64_t path_len) {
+    uint64_t end = path_len;
+    while (end > 1 && path[end - 1] == '/') {
+        end -= 1;
+    }
+    if (end == 1 && path[0] == '/') {
+        return yx_path_string(path, 0);
+    }
+    uint64_t start = end;
+    while (start > 0 && path[start - 1] != '/') {
+        start -= 1;
+    }
+    const uint64_t length = end - start;
+    if ((length == 1 && path[start] == '.') ||
+        (length == 2 && path[start] == '.' && path[start + 1] == '.')) {
+        return yx_path_string(path, 0);
+    }
+    return yx_path_string(path + start, length);
+}
+
+YxString __yx_rt_fs_path_dirname(const uint8_t *path, uint64_t path_len) {
+    uint64_t end = path_len;
+    while (end > 1 && path[end - 1] == '/') {
+        end -= 1;
+    }
+    if (end == 0) {
+        return yx_path_string(path, 0);
+    }
+    uint64_t slash = end;
+    while (slash > 0 && path[slash - 1] != '/') {
+        slash -= 1;
+    }
+    if (slash == 0) {
+        return yx_path_string(path, 0);
+    }
+    while (slash > 1 && path[slash - 1] == '/') {
+        slash -= 1;
+    }
+    return yx_path_string(path, slash);
+}
+
+YxString __yx_rt_fs_path_extension(const uint8_t *path, uint64_t path_len) {
+    uint64_t end = path_len;
+    while (end > 1 && path[end - 1] == '/') {
+        end -= 1;
+    }
+    uint64_t start = end;
+    while (start > 0 && path[start - 1] != '/') {
+        start -= 1;
+    }
+    if (start == end || path[start] == '.') {
+        return yx_path_string(path, 0);
+    }
+    uint64_t cursor = end;
+    while (cursor > start && path[cursor - 1] != '.') {
+        cursor -= 1;
+    }
+    if (cursor == start) {
+        return yx_path_string(path, 0);
+    }
+    return yx_path_string(path + cursor, end - cursor);
+}
+
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
 // 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。
 typedef struct {

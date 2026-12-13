@@ -4772,6 +4772,32 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fs_path_ops_match_vm() {
+        // Arrange: Linux 分隔符下 path_join 的绝对/相对/空基准与尾斜杠，
+        // basename/dirname/extension 的常规与 dotfile 边界。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.fs\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(fs.path_join(\"/tmp\", \"x\") == \"/tmp/x\", \"join basic\")\n",
+            "    assert.assert(fs.path_join(\"/tmp/\", \"x\") == \"/tmp/x\", \"join trailing slash\")\n",
+            "    assert.assert(fs.path_join(\"/tmp\", \"/abs\") == \"/abs\", \"join absolute\")\n",
+            "    assert.assert(fs.path_join(\"\", \"x\") == \"x\", \"join empty base\")\n",
+            "    assert.assert(fs.path_basename(\"/a/b.txt\") == \"b.txt\", \"basename\")\n",
+            "    assert.assert(fs.path_basename(\"/a/b/\") == \"b\", \"basename trailing\")\n",
+            "    assert.assert(fs.path_dirname(\"/a/b.txt\") == \"/a\", \"dirname\")\n",
+            "    assert.assert(fs.path_dirname(\"b\") == \"\", \"dirname bare\")\n",
+            "    assert.assert(fs.path_extension(\"a.tar.gz\") == \"gz\", \"extension\")\n",
+            "    assert.assert(fs.path_extension(\".gitignore\") == \"\", \"extension dotfile\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fs_path_ops");
+    }
+
+    #[test]
     fn test_native_fs_file_io_matches_vm() {
         // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
         // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。

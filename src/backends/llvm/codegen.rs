@@ -101,6 +101,12 @@ struct RuntimeFunctions<'ctx> {
     fs_write_file: FunctionValue<'ctx>,
     /// `i64(ptr, i64, i64)`：std.fs.exists/is_file/is_dir（kind 0/1/2）。
     fs_stat: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64, ptr, i64)`：std.fs.path_join。
+    fs_path_join: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：path_basename / path_dirname / path_extension。
+    fs_path_basename: FunctionValue<'ctx>,
+    fs_path_dirname: FunctionValue<'ctx>,
+    fs_path_extension: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -3039,6 +3045,54 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(found.into()),
                 })
             }
+            "std.fs.path_join" => {
+                let (base, rel) = match args {
+                    [base, rel, ..] => (base, rel),
+                    _ => bail!("std.fs.path_join expects two string arguments"),
+                };
+                let (base_ptr, base_len) = self.string_parts(*base)?;
+                let (rel_ptr, rel_len) = self.string_parts(*rel)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_path_join,
+                    &[
+                        base_ptr.into(),
+                        base_len.into(),
+                        rel_ptr.into(),
+                        rel_len.into(),
+                    ],
+                    "fs.path_join",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.path_join returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.path_basename" | "std.fs.path_dirname" | "std.fs.path_extension" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let runtime = match name {
+                    "std.fs.path_basename" => self.runtime.fs_path_basename,
+                    "std.fs.path_dirname" => self.runtime.fs_path_dirname,
+                    _ => self.runtime.fs_path_extension,
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.path_part",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -4851,6 +4905,29 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
         None,
     );
+    let fs_path_join = module.add_function(
+        "__yx_rt_fs_path_join",
+        string_type(context).fn_type(
+            &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+            false,
+        ),
+        None,
+    );
+    let fs_path_basename = module.add_function(
+        "__yx_rt_fs_path_basename",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_path_dirname = module.add_function(
+        "__yx_rt_fs_path_dirname",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_path_extension = module.add_function(
+        "__yx_rt_fs_path_extension",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5205,6 +5282,10 @@ fn declare_runtime<'ctx>(
         fs_read_file,
         fs_write_file,
         fs_stat,
+        fs_path_join,
+        fs_path_basename,
+        fs_path_dirname,
+        fs_path_extension,
         math_abs,
         math_max,
         math_min,
