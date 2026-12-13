@@ -105,6 +105,10 @@ struct RuntimeFunctions<'ctx> {
     math_floor: FunctionValue<'ctx>,
     math_ceil: FunctionValue<'ctx>,
     math_round: FunctionValue<'ctx>,
+    math_pow: FunctionValue<'ctx>,
+    math_sin: FunctionValue<'ctx>,
+    math_cos: FunctionValue<'ctx>,
+    math_tan: FunctionValue<'ctx>,
 
     /// `i64(i8*, i64)`：码点数（UTF-8，`std.string.len` 的口径）。
     str_len_codepoints: FunctionValue<'ctx>,
@@ -2856,6 +2860,38 @@ impl<'ctx> Emitter<'ctx> {
             "std.math.floor" => self.emit_math_f64_unary(self.runtime.math_floor, args, "floor"),
             "std.math.ceil" => self.emit_math_f64_unary(self.runtime.math_ceil, args, "ceil"),
             "std.math.round" => self.emit_math_f64_unary(self.runtime.math_round, args, "round"),
+            "std.math.pow" => self.emit_math_f64_binary(self.runtime.math_pow, args, "pow"),
+            "std.math.sin" => self.emit_math_f64_unary(self.runtime.math_sin, args, "sin"),
+            "std.math.cos" => self.emit_math_f64_unary(self.runtime.math_cos, args, "cos"),
+            "std.math.tan" => self.emit_math_f64_unary(self.runtime.math_tan, args, "tan"),
+            "std.math.PI" => Ok(Value {
+                ty: ScalarType::Float,
+                repr: Some(
+                    self.context
+                        .f64_type()
+                        .const_float(std::f64::consts::PI)
+                        .into(),
+                ),
+            }),
+            "std.math.E" => Ok(Value {
+                ty: ScalarType::Float,
+                repr: Some(
+                    self.context
+                        .f64_type()
+                        .const_float(std::f64::consts::E)
+                        .into(),
+                ),
+            }),
+            "std.math.TAU" => Ok(Value {
+                ty: ScalarType::Float,
+                repr: Some(
+                    self.context
+                        .f64_type()
+                        .const_float(std::f64::consts::TAU)
+                        .into(),
+                ),
+            }),
+
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -4690,6 +4726,27 @@ fn declare_runtime<'ctx>(
         f64_ty.fn_type(&[f64_ty.into()], false),
         None,
     );
+    let math_pow = module.add_function(
+        "__yx_rt_math_pow",
+        f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
+        None,
+    );
+    let math_sin = module.add_function(
+        "__yx_rt_math_sin",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_cos = module.add_function(
+        "__yx_rt_math_cos",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_tan = module.add_function(
+        "__yx_rt_math_tan",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+
     // 码点数：`std.string.len` 的口径（不是 UTF-8 字节数）。
     let str_len_codepoints = module.add_function(
         "__yx_rt_str_len_codepoints",
@@ -4962,6 +5019,10 @@ fn declare_runtime<'ctx>(
         math_floor,
         math_ceil,
         math_round,
+        math_pow,
+        math_sin,
+        math_cos,
+        math_tan,
         str_len_codepoints,
         env_alloc,
         retain,

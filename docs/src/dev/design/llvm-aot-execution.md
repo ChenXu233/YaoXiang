@@ -633,7 +633,8 @@ python scripts/dev/testsuite.py plan
   `test_native_multi_argument_print_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
 - `std.math` 标量（批次 4.6 扩展）：整数 `abs`/`max`/`min` 与浮点
-  `fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round` 进入内置白名单；浮点入口直接
+  `fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`
+  进入内置白名单，常量 `PI`/`E`/`TAU` 以 LLVM `f64` 常量直接发射；浮点入口直接
   转 libm（链接已带 `-lm`），NaN/符号零语义与 Rust `f64` 对应函数一致。判据
   `test_native_math_scalar_builtins_match_vm`。
 - 字符串谓词（批次 4.6 扩展）：`std.string.contains`、`std.string.starts_with`、
@@ -817,7 +818,8 @@ python scripts/dev/testsuite.py plan
   `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、`std.string.char_code`、
   `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
   `std.string.replace`、`std.string.trim`、`std.math.abs`/`max`/`min`、
-  `std.math.fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`；
+  `std.math.fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`
+  与常量 `PI`/`E`/`TAU`；
   此外，monomorphizer 已特化且体在支持集内的 `std.*(t)` 函数
   按普通函数分析。没有特化签名的 std 调用（如 `std.string.upper`、`std.io.read_line`）
   仍带源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
@@ -1431,6 +1433,10 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_math_floor`         | `f64(f64)`                                         | `floor`                                                                                                                                                                                              |
 | `__yx_rt_math_ceil`          | `f64(f64)`                                         | `ceil`                                                                                                                                                                                               |
 | `__yx_rt_math_round`         | `f64(f64)`                                         | `round`（远离零取整）                                                                                                                                                                                |
+| `__yx_rt_math_pow`           | `f64(f64, f64)`                                    | `pow`                                                                                                                                                                                                |
+| `__yx_rt_math_sin`           | `f64(f64)`                                         | `sin`                                                                                                                                                                                                |
+| `__yx_rt_math_cos`           | `f64(f64)`                                         | `cos`                                                                                                                                                                                                |
+| `__yx_rt_math_tan`           | `f64(f64)`                                         | `tan`                                                                                                                                                                                                |
 | `__yx_rt_str_len_codepoints` | `i64(i8*, i64)`                                    | 码点数（`std.string.len` 的口径）                                                                                                                                                                    |
 | `__yx_rt_str_concat`         | `ptr(i8*, i64, i8*, i64)`                          | owned 字符串拼接：新分配带头对象，返回载荷指针；**永远新分配**（空操作数也不复用操作数指针，否则释放结果会把操作数的缓冲区一起 free 掉）；分配失败写 stderr 并退出 1                                 |
 | `__yx_rt_str_index_of`       | `i64(i8*, i64, i8*, i64)`                          | 首次出现位置的**码点下标**（不是字节偏移）；未命中 -1，空 needle 0                                                                                                                                   |

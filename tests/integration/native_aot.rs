@@ -4719,6 +4719,13 @@ mod enabled {
             "    assert.assert(math.ceil(1.2) == 2.0, \"ceil\")\n",
             "    assert.assert(math.round(2.5) == 3.0, \"round\")\n",
             "    assert.assert(math.round(-2.5) == -3.0, \"round negative\")\n",
+            "    assert.assert(math.pow(2.0, 3.0) == 8.0, \"pow\")\n",
+            "    assert.assert(math.sin(0.0) == 0.0, \"sin\")\n",
+            "    assert.assert(math.cos(0.0) == 1.0, \"cos\")\n",
+            "    assert.assert(math.tan(0.0) == 0.0, \"tan\")\n",
+            "    assert.assert(math.PI == 3.141592653589793, \"PI\")\n",
+            "    assert.assert(math.E == 2.718281828459045, \"E\")\n",
+            "    assert.assert(math.TAU == 6.283185307179586, \"TAU\")\n",
             "}\n",
             "main()\n",
         );

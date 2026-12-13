@@ -209,6 +209,22 @@ double __yx_rt_math_round(double value) {
     return round(value);
 }
 
+double __yx_rt_math_pow(double base, double exponent) {
+    return pow(base, exponent);
+}
+
+double __yx_rt_math_sin(double value) {
+    return sin(value);
+}
+
+double __yx_rt_math_cos(double value) {
+    return cos(value);
+}
+
+double __yx_rt_math_tan(double value) {
+    return tan(value);
+}
+
 // `std.string.len` 的口径是 Unicode 码点数（`src/std/string.rs` 的 `native_len`，
 // #385 D1/D2 定案），不是 UTF-8 字节数：合法 UTF-8 里码点数 = 非续接字节数。
 int64_t __yx_rt_str_len_codepoints(const char *ptr, uint64_t len) {

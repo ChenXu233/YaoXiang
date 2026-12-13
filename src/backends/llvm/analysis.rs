@@ -848,12 +848,16 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             returns: ScalarType::Int,
         }),
         "std.math.fabs" | "std.math.sqrt" | "std.math.floor" | "std.math.ceil"
-        | "std.math.round" => Some(StdBuiltin {
+        | "std.math.round" | "std.math.sin" | "std.math.cos" | "std.math.tan" => Some(StdBuiltin {
             params: &[&[ScalarType::Float]],
             returns: ScalarType::Float,
         }),
-        "std.math.fmax" | "std.math.fmin" => Some(StdBuiltin {
+        "std.math.fmax" | "std.math.fmin" | "std.math.pow" => Some(StdBuiltin {
             params: &[&[ScalarType::Float], &[ScalarType::Float]],
+            returns: ScalarType::Float,
+        }),
+        "std.math.PI" | "std.math.E" | "std.math.TAU" => Some(StdBuiltin {
+            params: &[],
             returns: ScalarType::Float,
         }),
         // 码点数（`src/std/string.rs` 的 `native_len`：#385 D1/D2 定案为 Unicode
@@ -2793,6 +2797,13 @@ fn analyze_stream(
                     builtin
                         .check(name, &arg_types)
                         .map_err(|e| unsupported(e.to_string()))?;
+                    // 零参数常量调用在 lower 里没有值表类型证据；这里由内建
+                    // 的返回类型直接补 Float 事实，与下面 write 的核对同源。
+                    if matches!(name.as_str(), "std.math.PI" | "std.math.E" | "std.math.TAU") {
+                        if let Some(Operand::Value(id)) = dst {
+                            result.values[id.0 as usize] = MonoType::Float(64);
+                        }
+                    }
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
