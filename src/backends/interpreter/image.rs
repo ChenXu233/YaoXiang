@@ -27,6 +27,7 @@
 //! 相对地，`heap` / `global_slots` / `rt` 等在执行期持续改写，留在可变侧。
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::backends::common::value::FunctionValue;
 use crate::middle::bytecode::{BytecodeFunction, ConstValue};
@@ -46,7 +47,8 @@ pub struct Image {
     ///
     /// 每类型的 vtable 只构建一次，消除「每次 CreateStruct 都 O(n) 扫函数表 +
     /// 向 functions_by_id 重复追加」的浪费与泄漏。
-    pub vtable_cache: HashMap<String, Vec<(String, FunctionValue)>>,
+    /// 值用 `Arc<[…]>`：实例构造只增引用计数，不拷贝方法表。
+    pub vtable_cache: HashMap<String, Arc<[(String, FunctionValue)]>>,
 }
 
 impl Image {
@@ -83,7 +85,7 @@ impl Image {
     pub fn vtable(
         &self,
         type_name: &str,
-    ) -> Vec<(String, FunctionValue)> {
+    ) -> Arc<[(String, FunctionValue)]> {
         self.vtable_cache
             .get(type_name)
             .cloned()

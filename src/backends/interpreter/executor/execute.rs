@@ -52,7 +52,7 @@ impl Executor for Interpreter {
         // 从字节码的编译期 vtables 段直建 vtable 缓存：type_name → [(裸方法名, FunctionValue)]。
         // 方法 func_id 由 codegen 写入（函数表索引），加载期零解析。
         for (type_name, methods) in &module.vtables {
-            let vt = methods
+            let vt: Arc<[(String, FunctionValue)]> = methods
                 .iter()
                 .map(|(bare, func_idx)| {
                     (

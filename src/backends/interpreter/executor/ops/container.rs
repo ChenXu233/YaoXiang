@@ -90,7 +90,7 @@ impl Interpreter {
                 end,
                 step,
             } => {
-                // #302：三标量内联记录，构造点已拦 step=0（字面量）；动态零走 std.range.contains 显式错误
+                // #302：三标量不可变记录（装箱），构造点已拦 step=0（字面量）；动态零走 std.range.contains 显式错误
                 let read = |r: &Reg| -> i64 {
                     match self.call_stack[fi].get_slot(r.0 as usize) {
                         Some(RuntimeValue::Int(n)) => *n,
@@ -100,11 +100,11 @@ impl Interpreter {
                 let (s, e, p) = (read(start), read(end), read(step));
                 self.call_stack[fi].set_slot(
                     dst.0 as usize,
-                    RuntimeValue::Range {
+                    RuntimeValue::Range(Box::new(crate::backends::common::value::RangeValue {
                         start: s,
                         end: e,
                         step: p,
-                    },
+                    })),
                 );
                 self.call_stack[fi].advance();
                 Ok(StepOutcome::Continue)
@@ -244,9 +244,12 @@ impl Interpreter {
 
                 match arr {
                     RuntimeValue::List(handle) => {
-                        let len = handle.lock().len();
-                        let idx = index_arg_at(&idx_value, "list", len, Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::List(items) = &*handle.lock() {
+                        // 单锁：同一 guard 内完成边界判定与读取（此前 lock 两次，
+                        // 两次之间句柄内容可被其它线程改变 → TOCTOU 窗口）
+                        let guard = handle.lock();
+                        let idx =
+                            index_arg_at(&idx_value, "list", guard.len(), Some(index.0 as usize))?;
+                        if let crate::backends::common::HeapValue::List(items) = &*guard {
                             if idx < items.len() {
                                 self.call_stack[fi].set_slot(dst.0 as usize, items[idx].clone());
                             } else {
@@ -262,9 +265,10 @@ impl Interpreter {
                         }
                     }
                     RuntimeValue::Tuple(handle) => {
-                        let len = handle.lock().len();
-                        let idx = index_arg_at(&idx_value, "tuple", len, Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::Tuple(items) = &*handle.lock() {
+                        let guard = handle.lock();
+                        let idx =
+                            index_arg_at(&idx_value, "tuple", guard.len(), Some(index.0 as usize))?;
+                        if let crate::backends::common::HeapValue::Tuple(items) = &*guard {
                             if idx < items.len() {
                                 self.call_stack[fi].set_slot(dst.0 as usize, items[idx].clone());
                             } else {
@@ -280,9 +284,10 @@ impl Interpreter {
                         }
                     }
                     RuntimeValue::Array(handle) => {
-                        let len = handle.lock().len();
-                        let idx = index_arg_at(&idx_value, "array", len, Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::Array(items) = &*handle.lock() {
+                        let guard = handle.lock();
+                        let idx =
+                            index_arg_at(&idx_value, "array", guard.len(), Some(index.0 as usize))?;
+                        if let crate::backends::common::HeapValue::Array(items) = &*guard {
                             if idx < items.len() {
                                 self.call_stack[fi].set_slot(dst.0 as usize, items[idx].clone());
                             } else {
@@ -334,10 +339,11 @@ impl Interpreter {
 
                 match arr {
                     RuntimeValue::List(handle) => {
-                        let len = handle.lock().len();
-                        let idx = index_arg_at(&idx_value, "list", len, Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::List(items) = &mut *handle.lock()
-                        {
+                        // 单锁：边界判定与写入在同一 guard 内完成（此前 lock 两次）
+                        let mut guard = handle.lock();
+                        let idx =
+                            index_arg_at(&idx_value, "list", guard.len(), Some(index.0 as usize))?;
+                        if let crate::backends::common::HeapValue::List(items) = &mut *guard {
                             if idx < items.len() {
                                 items[idx] = val;
                             } else if idx == items.len() {
@@ -355,11 +361,10 @@ impl Interpreter {
                         }
                     }
                     RuntimeValue::Array(handle) => {
-                        let len = handle.lock().len();
-                        let idx = index_arg_at(&idx_value, "array", len, Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::Array(items) =
-                            &mut *handle.lock()
-                        {
+                        let mut guard = handle.lock();
+                        let idx =
+                            index_arg_at(&idx_value, "array", guard.len(), Some(index.0 as usize))?;
+                        if let crate::backends::common::HeapValue::Array(items) = &mut *guard {
                             if idx < items.len() {
                                 items[idx] = val;
                             } else {

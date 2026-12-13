@@ -1,7 +1,7 @@
 //! Range 标准库模块（#302）
 //!
 //! `Range(Int)` 的迭代器协议与区间谓词。Range 值本体是三标量不可变记录
-//! （`RuntimeValue::Range { start, end, step }`，`a..b` / `a..b..c` 字面量构造），
+//! （`RuntimeValue::Range`，`a..b` / `a..b..c` 字面量构造），
 //! 本模块提供：
 //! - 迭代器协议：`iter`/`has_next`/`next`（`for i in r` 经 ir_gen 类型派发调用）
 //! - 区间谓词：`contains`（`x in r` 的运行时求值路径；证明管道直接识别命题，不走此调用）
@@ -201,7 +201,7 @@ fn native_iter(
     ctx: &mut NativeContext<'_>,
 ) -> Result<RuntimeValue, ExecutorError> {
     let (start, end, step) = match args.first() {
-        Some(RuntimeValue::Range { start, end, step }) => (*start, *end, *step),
+        Some(RuntimeValue::Range(r)) => (r.start, r.end, r.step),
         _ => {
             return Err(ExecutorError::runtime_only(
                 "std.range.iter: expected Range value",
@@ -323,7 +323,7 @@ fn native_contains(
     ctx: &mut NativeContext<'_>,
 ) -> Result<RuntimeValue, ExecutorError> {
     let (start, end, step) = match args.first() {
-        Some(RuntimeValue::Range { start, end, step }) => (*start, *end, *step),
+        Some(RuntimeValue::Range(r)) => (r.start, r.end, r.step),
         _ => {
             return Err(ExecutorError::runtime_only(
                 "std.range.contains: expected Range value",
