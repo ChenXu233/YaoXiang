@@ -41,6 +41,7 @@ test_id_stable_under_subsequent_registrations	src/backends/common/tests/value.rs
 test_from_const_value_library_ref_rejected_without_panic	src/backends/common/tests/value.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_from_const_value_extern_ref_rejected_without_panic	src/backends/common/tests/value.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_from_const_value_int_converts	src/backends/common/tests/value.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_runtime_value_size_stays_compact	src/backends/common/tests/value.rs	assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_compare_void_operand_message_keeps_prefix_and_carries_init_order_hint	src/backends/interpreter/executor/tests/comparison_type_mismatch.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_compare_without_void_operand_message_is_bare_and_has_no_hint	src/backends/interpreter/executor/tests/comparison_type_mismatch.rs	assert_eqx1 assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_compare_void_on_right_operand_message_carries_hint	src/backends/interpreter/executor/tests/comparison_type_mismatch.rs	assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -218,6 +219,10 @@ test_native_dict_equality_is_rejected_with_location	src/backends/llvm/tests/anal
 test_native_struct_shape_accepts_scalar_fields	src/backends/llvm/tests/analysis.rs	assert_eqx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_struct_shape_rejects_string_field	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_only_void_scalar_has_no_llvm_form	src/backends/llvm/tests/codegen.rs	matchesx1 assertx3 is_somex1 is_nonex1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_checked_integer_arithmetic_emits_llvm_overflow_intrinsics_without_c_arith_calls	src/backends/llvm/tests/codegen.rs	assertx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_flat_tuple_and_readonly_struct_emit_ssa_aggregate_without_heap_alloc	src/backends/llvm/tests/codegen.rs	assertx2 expectx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_flat_enum_option_int_emits_tagged_stack_struct_without_heap_alloc	src/backends/llvm/tests/codegen.rs	assertx2 expectx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_perceus_last_use_and_fbip_emit_inline_rc_fast_path_and_reuse	src/backends/llvm/tests/codegen.rs	assertx2 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 cancelled_task_waits_for_control_deps_to_preserve_resource_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx4 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
@@ -3163,6 +3168,7 @@ test_native_dict_owned_string_key_is_released_exactly_once	tests/integration/nat
 test_native_struct_construction_and_field_write_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_struct_parameter_return_and_phi_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_struct_alias_releases_with_last_reference	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_mutable_struct_alias_write_and_release_matches_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_struct_string_field_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_struct_global_is_rejected	tests/integration/native_aot.rs	assertx2 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_struct_equality_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
@@ -3180,6 +3186,12 @@ test_native_tuple_equality_matches_vm	tests/integration/native_aot.rs	helperx8	�
 test_native_tuple_equality_string_fields_are_released_exactly_once	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_dict_equality_is_rejected_with_location	tests/integration/native_aot.rs	assert_eqx1 assertx4 expectx3 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_dict_float_key_ir_is_rejected_with_location	tests/integration/native_aot.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_enum_unit_and_equality_match_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_enum_scalar_and_tuple_payloads_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_enum_option_and_result_string_rc_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_fbip_string_concat_chain_reuses_buffer_with_single_alloc	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_fbip_std_list_loop_reuses_vec_in_place_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_fbip_std_list_string_and_shared_cow_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_build_without_llvm_never_falls_back	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_issue_fixture_85_prints_b	tests/integration/pattern_range.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_closed_bounds_hit_80_89_pass_90	tests/integration/pattern_range.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

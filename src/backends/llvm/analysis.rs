@@ -2355,16 +2355,17 @@ fn collect_known_variant_tags(
             } => {
                 if let Some(&(obj_key, variant)) = eq_checks.get(&cond_id.0) {
                     let end = (*target).min(instructions.len());
-                    for pos in (idx + 1)..end {
+                    for (offset, next_instr) in instructions[idx + 1..end].iter().enumerate() {
+                        let pos = idx + 1 + offset;
                         result.entry(pos).or_default().insert(obj_key, variant);
                         if matches!(
-                            instructions[pos],
+                            next_instr,
                             Instruction::Jmp { .. } | Instruction::Ret { .. }
                         ) {
                             break;
                         }
                         if let VariantOperandKey::Local(slot) = obj_key {
-                            if instructions[pos]
+                            if next_instr
                                 .def_operands()
                                 .iter()
                                 .any(|op| matches!(op, Operand::Local(s) if *s == slot))
@@ -4223,8 +4224,10 @@ fn compute_perceus_optimizations(
             {
                 result.perceus_last_use_transfers.insert(*id);
             }
-            Instruction::CreateVariant { payload, .. } if matches!(payload, Operand::Value(v) if v.0 == *id) =>
-            {
+            Instruction::CreateVariant {
+                payload: Operand::Value(v),
+                ..
+            } if v.0 == *id => {
                 result.perceus_last_use_transfers.insert(*id);
             }
             Instruction::StoreIndex {
