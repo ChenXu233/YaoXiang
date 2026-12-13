@@ -45,15 +45,16 @@ pub(super) enum ScalarType {
         key: ContainerScalar,
         value: ContainerScalar,
     },
-    /// `Tuple(...)` 的指针句柄（S4.3）：LLVM 形态是 `ptr`，所有权走对象头
-    /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。字段数
-    /// 1–4，字段只收 `Int`/`Bool`/`Float`/`String`（`TupleShape` 处判定）。
+    /// `Tuple(...)` 的栈/寄存器扁平 SSA 值（Phase 2 A3）：LLVM 形态是扁平结构体
+    /// `{ field0, ... }`，不再分配 32B 堆对象头。纯标量元组零 RC；含 `String` 字段时
+    /// `owns_heap_object` 为真，由发射层按字段级执行 retain/release。字段数 1–4。
     Tuple(TupleShape),
-    /// `Struct` 的指针句柄（S4.5 第一片）：LLVM 形态是 `ptr`，所有权走
-    /// 对象头引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。
-    /// 字段形状与 Tuple 共用 `TupleShape`；第一片只收 1–4 个
-    /// `Int`/`Bool`/`Float` 字段（`String` 字段留后续切片）。
-    Struct(StructShape),
+    /// `Struct`（S4.5 + Phase 2 A4）：
+    /// - `layout.flat == true`（模块内从未被 `StoreField` 写入的只读记录）：
+    ///   LLVM 形态为扁平 SSA 结构体 `{ field0, ... }`，零堆分配、零 RC；
+    /// - `layout.flat == false`（存在 `StoreField` 写入的可变记录）：
+    ///   保持 `ptr` 堆句柄与对象头 RC，确保 `&mut` 别名写回对所有引用可见。
+    Struct(StructLayout),
     /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
@@ -143,6 +144,32 @@ pub(super) struct TupleShape {
     len: u8,
 }
 
+/// Struct 布局（S4.5 + Phase 2 A4）：字段形状与是否栈扁平值表示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct StructLayout {
+    pub(super) shape: StructShape,
+    /// `true` = 模块内从未被 `StoreField` 写入，映射为扁平 LLVM SSA struct（零堆分配/零 RC）；
+    /// `false` = 存在 `StoreField` 写入，保持堆对象头指针句柄以确保别名写回可见。
+    pub(super) flat: bool,
+}
+
+impl StructLayout {
+    pub(super) fn len(self) -> usize {
+        self.shape.len()
+    }
+
+    pub(super) fn field(
+        self,
+        index: usize,
+    ) -> Option<ContainerScalar> {
+        self.shape.field(index)
+    }
+
+    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 4>> {
+        self.shape.fields()
+    }
+}
+
 /// Struct 数据字段的形状（S4.5 第一片）：与 Tuple 共用同一份定长字段形状。
 /// 对象 kind 区别两者，字段布局不另写一份。
 pub(super) type StructShape = TupleShape;
@@ -181,6 +208,12 @@ impl TupleShape {
 
     pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 4>> {
         self.fields.into_iter().take(self.len())
+    }
+
+    /// 该形状是否含拥有堆资源的字段（目前为 `String`）。
+    /// 全标量 Tuple 零堆资源，不参与 retain/release。
+    pub(super) fn has_owned_fields(self) -> bool {
+        self.fields().any(|field| field == ContainerScalar::String)
     }
 }
 
@@ -252,17 +285,90 @@ fn struct_shape_from_mono(ty: &MonoType) -> Result<StructShape> {
     .map_err(|reason| anyhow!("{reason}; got {ty:?}"))
 }
 
-/// 带模块事实的标量转换：函数签名里的 `TypeRef("Point")` 不是内建标量，
-/// 但模块内的类型声明已经给出 `StructShape`。只在签名/返回类型这类有模块
-/// 上下文的入口使用；值表里的 TypeRef 仍按未知类型拒绝，避免静默把任意
-/// 类型名当成结构体。
+/// 提取 `MonoType`（含 `Ref` / `Refined` / `Literal` 包装）指向的结构体裸名。
+fn struct_type_name_of_mono(ty: &MonoType) -> Option<&str> {
+    match ty {
+        MonoType::TypeRef(name) => Some(name.as_str()),
+        MonoType::Struct(st) => Some(st.identity.bare()),
+        MonoType::Ref { inner, .. } => struct_type_name_of_mono(inner),
+        MonoType::Refined { base, .. }
+        | MonoType::Literal {
+            base_type: base, ..
+        } => struct_type_name_of_mono(base),
+        _ => None,
+    }
+}
+
+/// 扫描模块所有可达函数与 `init` 中的 `StoreField`，收集被原地写入过的结构体名。
+/// 无法静态判定目标结构体名时保守将全部已知结构体标记为可变，确保绝不丢失 `&mut` 别名写回。
+fn collect_mutated_struct_names(
+    module: &ModuleIR,
+    reachable: &HashSet<String>,
+    known_structs: &HashMap<String, StructShape>,
+) -> HashSet<String> {
+    let mut mutated = HashSet::new();
+    let mark_operand = |operand: &Operand,
+                        values: &[ValueInfo],
+                        locals: &[LocalSlot],
+                        params: &[MonoType],
+                        mutated: &mut HashSet<String>|
+     -> bool {
+        let ty = match operand {
+            Operand::Value(id) => values.get(id.0 as usize).map(|v| &v.ty),
+            Operand::Local(slot) => locals.get(*slot).map(|l| &l.ty),
+            Operand::Arg(index) => params.get(*index),
+            _ => None,
+        };
+        if let Some(name) = ty.and_then(struct_type_name_of_mono) {
+            if known_structs.contains_key(name) {
+                mutated.insert(name.to_string());
+                return true;
+            }
+        }
+        false
+    };
+    let mut scan_instructions = |instructions: &[Instruction],
+                                 values: &[ValueInfo],
+                                 locals: &[LocalSlot],
+                                 params: &[MonoType]| {
+        for instr in instructions {
+            if let Instruction::StoreField { dst, .. } = instr {
+                if !mark_operand(dst, values, locals, params, &mut mutated) {
+                    mutated.extend(known_structs.keys().cloned());
+                }
+            }
+        }
+    };
+    scan_instructions(&module.init, &[], &module.init_locals, &[]);
+    for function in module
+        .functions
+        .iter()
+        .filter(|f| reachable.contains(&f.name) && !f.name.starts_with("std."))
+    {
+        if let FunctionBody::Code {
+            blocks,
+            locals,
+            values,
+            ..
+        } = &function.body
+        {
+            for block in blocks {
+                scan_instructions(&block.instructions, values, locals, &function.params);
+            }
+        }
+    }
+    mutated
+}
+
+/// 带模块事实的标量转换：对 `TypeRef`、`Struct` 及其 `Ref` 包装统一查本模块的
+/// `struct_shapes`（含 `flat` 标志），确保同一结构体在全模块 ABI 完全一致。
 fn scalar_type_with_structs(
     ty: &MonoType,
-    structs: &HashMap<String, StructShape>,
+    structs: &HashMap<String, StructLayout>,
 ) -> Result<ScalarType> {
-    if let MonoType::TypeRef(name) = ty {
-        if let Some(shape) = structs.get(name.as_str()) {
-            return Ok(ScalarType::Struct(*shape));
+    if let Some(name) = struct_type_name_of_mono(ty) {
+        if let Some(layout) = structs.get(name) {
+            return Ok(ScalarType::Struct(*layout));
         }
     }
     ScalarType::from_mono(ty)
@@ -331,8 +437,11 @@ impl ScalarType {
             }
             // 结构体 S4.5 第一片：字段形状来自 StructBody，只收 1–4 个
             // Int/Bool/Float 数据字段（String/泛型/方法字段在
-            // struct_shape_from_mono 处拒绝）。
-            MonoType::Struct(_) => Ok(Self::Struct(struct_shape_from_mono(ty)?)),
+            // struct_shape_from_mono 处拒绝）；无模块上下文时保守按堆句柄表示。
+            MonoType::Struct(_) => Ok(Self::Struct(StructLayout {
+                shape: struct_shape_from_mono(ty)?,
+                flat: false,
+            })),
             // 自动借用/字段写回会把 Struct 包成 Ref：Struct 本身是共享句柄，
             // Ref<Struct> 与 Struct 的 LLVM 形态相同。只对 Struct 做这层
             // 透明映射，避免把 &Int 之类的借用误当成拥有值。
@@ -376,10 +485,23 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
         // 容器句柄是共享的堆对象（S4.1/S4.2）：拷贝 retain、返回一份新引用是
         // **复制**（与 String 同一口径）；原地写对别名可见，但那个事实属于
         // 元素区/条目区，不是值形状的一部分。
-        ScalarType::Vec(_)
-        | ScalarType::Dict { .. }
-        | ScalarType::Tuple(_)
-        | ScalarType::Struct(_) => OwnedValueRule::Shared,
+        ScalarType::Vec(_) | ScalarType::Dict { .. } => OwnedValueRule::Shared,
+        // 扁平 Tuple（Phase 2 A3）：无堆对象头；仅当含 String 字段时走字段级共享 RC。
+        ScalarType::Tuple(shape) => {
+            if shape.has_owned_fields() {
+                OwnedValueRule::Shared
+            } else {
+                OwnedValueRule::None
+            }
+        }
+        // Struct（Phase 2 A4）：只读扁平值零 RC；可变堆句柄走共享 RC。
+        ScalarType::Struct(layout) => {
+            if layout.flat {
+                OwnedValueRule::None
+            } else {
+                OwnedValueRule::Shared
+            }
+        }
         ScalarType::Closure => OwnedValueRule::TransferOnly,
         _ => OwnedValueRule::None,
     }
@@ -496,7 +618,16 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
 /// 从 `MonoType` 取函数签名（`(params, return)`）；不是函数值返回 `None`。
 ///
 /// 只读 IR 已有的类型事实（`ValueInfo.ty` / `LocalSlot.ty`），不在 L4 重建推断。
+#[cfg(test)]
 pub(super) fn fn_signature(ty: &MonoType) -> Result<Option<(Vec<ScalarType>, ScalarType)>> {
+    let empty_shapes = HashMap::new();
+    fn_signature_with_structs(ty, &empty_shapes)
+}
+
+pub(super) fn fn_signature_with_structs(
+    ty: &MonoType,
+    struct_shapes: &HashMap<String, StructLayout>,
+) -> Result<Option<(Vec<ScalarType>, ScalarType)>> {
     let MonoType::Fn {
         params,
         return_type,
@@ -507,9 +638,12 @@ pub(super) fn fn_signature(ty: &MonoType) -> Result<Option<(Vec<ScalarType>, Sca
     };
     let params = params
         .iter()
-        .map(ScalarType::from_mono)
+        .map(|param| scalar_type_with_structs(param, struct_shapes))
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some((params, ScalarType::from_mono(return_type)?)))
+    Ok(Some((
+        params,
+        scalar_type_with_structs(return_type, struct_shapes)?,
+    )))
 }
 
 #[derive(Clone)]
@@ -592,7 +726,7 @@ pub(super) struct FunctionAnalysis {
     pub(super) is_constructor: bool,
     /// 模块内 Struct 名字 → 形状。值表里的 `TypeRef("Point")` 只有模块上下文
     /// 能解析成 Struct，本表随函数分析一起带到发射层。
-    pub(super) struct_shapes: HashMap<String, StructShape>,
+    pub(super) struct_shapes: HashMap<String, StructLayout>,
     /// 未进入第一片的 Struct 类型名 → 原因。Call 臂用它把
     /// `unknown direct call target` 变成带类型/字段边界的位置诊断。
     pub(super) struct_errors: HashMap<String, String>,
@@ -636,9 +770,9 @@ impl FunctionAnalysis {
             return Ok(*ty);
         }
         let ty = self.value_mono(id)?;
-        if let MonoType::TypeRef(name) = ty {
-            if let Some(shape) = self.struct_shapes.get(name.as_str()) {
-                return Ok(ScalarType::Struct(*shape));
+        if let Some(name) = struct_type_name_of_mono(ty) {
+            if let Some(layout) = self.struct_shapes.get(name) {
+                return Ok(ScalarType::Struct(*layout));
             }
         }
         ScalarType::from_mono(ty).map_err(|e| {
@@ -673,7 +807,7 @@ pub(super) struct ModuleAnalysis {
     /// 本模块用 `MakeClosure` 造出来的闭包函数名（发射层据此加隐藏 env 参数）。
     pub(super) closure_functions: HashSet<String>,
     /// 模块内可支持的结构体形状（S4.5），键是类型声明名。
-    pub(super) struct_shapes: HashMap<String, StructShape>,
+    pub(super) struct_shapes: HashMap<String, StructLayout>,
     /// 模块内未支持的 Struct 类型名 → 原因。
     pub(super) struct_errors: HashMap<String, String>,
     /// 可达的类型声明对应的预生成构造器。
@@ -730,7 +864,7 @@ pub(super) fn analyze_module(
     }
 
     let mut signatures = HashMap::new();
-    let mut struct_shapes: HashMap<String, StructShape> = HashMap::new();
+    let mut raw_struct_shapes: HashMap<String, StructShape> = HashMap::new();
     let mut struct_errors: HashMap<String, String> = HashMap::new();
     let mut constructors: HashMap<String, ConstructorSpec> = HashMap::new();
     // 先扫**全部**类型声明：形状/错误是模块事实，不因类型是否可达而消失。
@@ -741,13 +875,24 @@ pub(super) fn analyze_module(
         };
         match struct_shape_from_type_decl(body) {
             Ok(shape) => {
-                struct_shapes.insert(function.name.clone(), shape);
+                raw_struct_shapes.insert(function.name.clone(), shape);
             }
             Err(reason) => {
                 struct_errors.insert(function.name.clone(), reason);
             }
         }
     }
+    // Phase 2 A4：统计全模块中被 `StoreField` 原地写入的结构体名。
+    // 从未被写入的只读结构体晋级为扁平 LLVM SSA 值（零堆分配、零 RC）；
+    // 被写入的可变结构体保留堆句柄以维持别名写回可见语义。
+    let mutated_structs = collect_mutated_struct_names(module, &reachable, &raw_struct_shapes);
+    let struct_shapes: HashMap<String, StructLayout> = raw_struct_shapes
+        .into_iter()
+        .map(|(name, shape)| {
+            let flat = !mutated_structs.contains(&name);
+            (name, StructLayout { shape, flat })
+        })
+        .collect();
     for function in module
         .functions
         .iter()
@@ -764,7 +909,7 @@ pub(super) fn analyze_module(
             // 构造器，并把字段形状留在模块分析里。字段形状不支持的类型
             //（String/方法/泛型/超过 4 个）不注册——调用点用 struct_errors 补
             // 精确原因和位置，定义本身不因未被使用而让整个模块失败。
-            let Some(shape) = struct_shapes.get(&function.name).copied() else {
+            let Some(layout) = struct_shapes.get(&function.name).copied() else {
                 continue;
             };
             let Some(constructor) = crate::middle::lower::constructor_ir(
@@ -787,8 +932,8 @@ pub(super) fn analyze_module(
                 continue;
             };
             let signature = OwnedSignature {
-                params: shape.fields().map(|field| field.scalar()).collect(),
-                return_type: ScalarType::Struct(shape),
+                params: layout.fields().map(|field| field.scalar()).collect(),
+                return_type: ScalarType::Struct(layout),
                 closure_env: None,
             };
             if signatures
@@ -1744,7 +1889,7 @@ fn analyze_stream(
     params: &[ScalarType],
     frame_env: &[ScalarType],
     return_type: ScalarType,
-    struct_shapes: &HashMap<String, StructShape>,
+    struct_shapes: &HashMap<String, StructLayout>,
     struct_errors: &HashMap<String, String>,
     instructions: &[&Instruction],
     value_types: &[MonoType],
@@ -2724,7 +2869,7 @@ fn analyze_stream(
                 let raw_phi_type = result
                     .value_mono(*id)
                     .map_err(|e| unsupported(e.to_string()))?;
-                let phi_type = match ScalarType::from_mono(raw_phi_type) {
+                let phi_type = match scalar_type_with_structs(raw_phi_type, struct_shapes) {
                     Ok(ty) => ty,
                     Err(_error) if raw_phi_type.is_tuple() => {
                         let mut inferred: Option<TupleShape> = None;
@@ -2870,8 +3015,8 @@ fn analyze_stream(
                     )));
                 };
                 let mono = result.value_mono(*id)?.clone();
-                let Some((params, returns)) =
-                    fn_signature(&mono).map_err(|e| unsupported(e.to_string()))?
+                let Some((params, returns)) = fn_signature_with_structs(&mono, struct_shapes)
+                    .map_err(|e| unsupported(e.to_string()))?
                 else {
                     return Err(unsupported(format!(
                         "CallDyn callee ValueId({}) has non-function type {mono:?}",
@@ -2957,6 +3102,7 @@ fn analyze_stream(
         .iter()
         .filter(|(slot, ty)| {
             **slot >= frame_prefix
+                && owns_heap_object(**ty)
                 && matches!(
                     ty,
                     ScalarType::Vec(_)
@@ -3032,15 +3178,10 @@ pub(super) fn phi_transfers(
 
     let mut transfers = HashSet::new();
     for (id, value) in values.iter().enumerate() {
-        // 守卫 1：只有 String / Vec 参与本转移（闭包值沿用 R2 边 retain）。
-        if !matches!(
-            ScalarType::from_mono(&value.ty),
-            Ok(ScalarType::String)
-                | Ok(ScalarType::Vec(_))
-                | Ok(ScalarType::Dict { .. })
-                | Ok(ScalarType::Tuple(_))
-                | Ok(ScalarType::Struct(_))
-        ) {
+        // 守卫 1：只有带堆所有权的 String / Vec / Dict / 含 String 元组 / 堆 Struct 参与本转移。
+        if !ScalarType::from_mono(&value.ty)
+            .is_ok_and(|ty| owns_heap_object(ty) && !matches!(ty, ScalarType::Closure))
+        {
             continue;
         }
         // 守卫 2：全函数恰好一次使用。

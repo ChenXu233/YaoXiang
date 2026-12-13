@@ -6706,8 +6706,8 @@ mod enabled {
 
     #[test]
     fn test_native_struct_alias_releases_with_last_reference() {
-        // Arrange: 构造一个 Struct，再经别名读取；堆对象应只分配一次并在
-        // 最后一个引用释放时回收。
+        // Arrange: 只读 Struct（模块内无 StoreField 写入）走栈扁平值布局，
+        // 零堆对象分配。
         let source = concat!(
             "use std.assert\n",
             "Point: Type = { x: Int, y: Int }\n",
@@ -6721,7 +6721,29 @@ mod enabled {
         );
 
         // Act / Assert
-        assert_native_owned_rc_counts(source, "struct_alias", 1);
+        assert_native_owned_rc_counts(source, "struct_alias", 0);
+    }
+
+    #[test]
+    fn test_native_mutable_struct_alias_write_and_release_matches_vm() {
+        // Arrange: 模块内被 StoreField 修改的 Struct 保留堆句柄以维护别名写回语义，
+        // 堆对象分配一次并在最后引用离开作用域时释放一次。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    q = p\n",
+            "    q.x = 9\n",
+            "    assert.assert(p.x == 9, \"mutable struct alias write-back\")\n",
+            "    assert.assert(p.y == 2, \"mutable struct untouched field\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "mutable_struct_alias");
+        assert_native_owned_rc_counts(source, "mutable_struct_alias_rc", 1);
     }
 
     #[test]
@@ -6975,8 +6997,8 @@ mod enabled {
 
     #[test]
     fn test_native_tuple_string_fields_are_released_exactly_once() {
-        // Arrange: 两个 owned String 字段 + 元组对象本身 = 3 个堆对象；别名读取
-        // 不改变计数，字段与对象都必须在结束前各释放一次。
+        // Arrange: Tuple 走栈扁平值布局（零堆对象头），仅两个动态 String 字段
+        // 为堆对象（2 个）；别名读取不增加计数，结束前两个 String 各释放一次。
         let source = concat!(
             "use std.io\n",
             "main: () -> Void = {\n",
@@ -6989,7 +7011,7 @@ mod enabled {
         );
 
         // Act / Assert
-        assert_native_owned_rc_counts(source, "tuple_owned", 3);
+        assert_native_owned_rc_counts(source, "tuple_owned", 2);
     }
 
     #[test]
@@ -7176,8 +7198,8 @@ mod enabled {
 
     #[test]
     fn test_native_tuple_equality_string_fields_are_released_exactly_once() {
-        // Arrange：两个 (String, String) 元组（各自两个 owned 字符串）= 4 个
-        // 堆对象；判等只读字段，结束后两个元组析构各释放自己的字符串。
+        // Arrange：Tuple 走栈扁平值布局，仅两个动态拼接 String（"ab"/"cd" 为永生常量）
+        // 为堆对象 = 2 个；判等只读字段，结束后两个动态字符串各释放一次。
         let source = concat!(
             "use std.assert\n",
             "main: () -> Void = {\n",
@@ -7189,7 +7211,7 @@ mod enabled {
         );
 
         // Act / Assert
-        assert_native_owned_rc_counts(source, "tuple_equality_owned", 4);
+        assert_native_owned_rc_counts(source, "tuple_equality_owned", 2);
     }
 
     #[test]

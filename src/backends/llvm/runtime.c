@@ -243,6 +243,12 @@ static int yx_rc_trace(void) {
     return yx_rc_trace_state == 1;
 }
 
+// 在进程启动时登记 YX_RC_TRACE 报告回调，使零堆分配程序也能稳定输出
+// `yx-rc: alloc=0 free=0 live=0`（未置位时零输出、无额外开销）。
+__attribute__((constructor)) static void yx_rc_trace_bootstrap(void) {
+    (void)yx_rc_trace();
+}
+
 static int yx_rc_tracked(const void *object) {
     for (size_t index = 0; index < yx_rc_live_len; index++) {
         if (yx_rc_live[index] == object) {
@@ -364,34 +370,7 @@ void *__yx_rt_env_alloc(uint64_t bytes, YxEnvDestroy destroy) {
     return environment;
 }
 
-// ── 元组（S4.3）────────────────────────────────────────────────────
-//
-// 元组载荷是按形状排序的固定字段区；字段偏移与字节数由发射层按目标数据布局
-// 取 store size，运行时只负责带头分配、零初始化与析构登记。String 字段的
-// release 由发射层按形状生成的 `void(ptr)` 完成，析构槽与 Vec/Dict 同一条
-// release 路径（计数归零、毒化/free 之前）。
-
-void *__yx_rt_tuple_alloc(uint64_t bytes, YxEnvDestroy destroy) {
-    yx_rc_trace();
-    const uint64_t payload = bytes == 0 ? 1 : bytes;
-    YxObjectHeader *header = calloc(1, sizeof(YxObjectHeader) + (size_t)payload);
-    if (header == NULL) {
-        fputs("error: out of memory while allocating a tuple\n", stderr);
-        exit(1);
-    }
-    header->refcount = 1;
-    header->kind = YX_OBJECT_KIND_TUPLE;
-    header->size = bytes;
-    header->destroy = destroy;
-    void *payload_pointer = (void *)(header + 1);
-    if (yx_rc_trace()) {
-        yx_rc_allocs += 1;
-        yx_rc_track(payload_pointer);
-    }
-    return payload_pointer;
-}
-
-// ── Struct（S4.5 第一片）──────────────────────────────────────────
+// ── Struct（S4.5 第一片 + Phase 2 A4 可变别名堆句柄）──────────────────
 //
 // 结构体与 Tuple 共用「32 字节头 + 固定字段区」的载荷形态；对象 kind 单独
 // 记为 STRUCT（7），字段区按发射层的 StructShape 顺序排列。第一片只收

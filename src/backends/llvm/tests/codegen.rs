@@ -199,3 +199,180 @@ fn test_checked_integer_arithmetic_emits_llvm_overflow_intrinsics_without_c_arit
         );
     }
 }
+
+/// 扁平值布局回归：Tuple 与无 StoreField 的只读 Struct 直接发射 SSA insertvalue/extractvalue，
+/// 不再调用堆分配函数 `__yx_rt_tuple_alloc` 或 `__yx_rt_struct_alloc`。
+#[test]
+fn test_flat_tuple_and_readonly_struct_emit_ssa_aggregate_without_heap_alloc() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::frontend::core::types::identity::Nominal;
+    use crate::frontend::core::types::mono::{Shape, StructBody, StructFieldInfo, StructType};
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand,
+        TypeDeclBody, TypeDeclField, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    // Arrange：构造一个同时创建并读取 Tuple(Int, Int) 与只读 Struct Point{x, y} 的模块 IR
+    let s = Span::dummy();
+    let tuple_ty = MonoType::make_tuple(vec![MonoType::Int(64), MonoType::Int(64)]);
+    let point_body = StructBody::new(
+        Vec::new(),
+        vec![
+            StructFieldInfo {
+                name: "x".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+            StructFieldInfo {
+                name: "y".to_string(),
+                ty: MonoType::Int(64),
+                quantity: None,
+                is_mut: false,
+                has_default: false,
+            },
+        ],
+        HashMap::new(),
+        Vec::new(),
+    );
+    let point_identity = Nominal::flat("Point").expect("flat struct name");
+    let point_ty = MonoType::Struct(StructType::new(
+        point_identity.clone(),
+        Vec::new(),
+        Arc::new(point_body),
+        Shape::Nominal,
+    ));
+    let type_decl = FunctionIR {
+        name: "Point".to_string(),
+        def: None,
+        params: vec![],
+        return_type: point_ty.clone(),
+        generic_params: None,
+        body: FunctionBody::TypeDecl {
+            body: TypeDeclBody {
+                fields: vec![
+                    TypeDeclField {
+                        name: "x".to_string(),
+                        ty: MonoType::Int(64),
+                        quantity: None,
+                        is_mut: false,
+                        has_default: false,
+                        is_method: false,
+                    },
+                    TypeDeclField {
+                        name: "y".to_string(),
+                        ty: MonoType::Int(64),
+                        quantity: None,
+                        is_mut: false,
+                        has_default: false,
+                        is_method: false,
+                    },
+                ],
+                self_type: point_ty.clone(),
+                identity: point_identity,
+            },
+        },
+    };
+    let func = FunctionIR {
+        name: "flat_agg".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64), MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::NewTuple {
+                        dst: Operand::Value(ValueId(0)),
+                        items: vec![Operand::Arg(0), Operand::Arg(1)],
+                        span: s,
+                    },
+                    Instruction::LoadIndex {
+                        dst: Operand::Value(ValueId(1)),
+                        src: Operand::Value(ValueId(0)),
+                        index: Operand::Const(ConstValue::Int(0)),
+                        span: s,
+                    },
+                    Instruction::CreateStruct {
+                        dst: Operand::Value(ValueId(2)),
+                        type_name: "Point".to_string(),
+                        fields: vec![Operand::Value(ValueId(1)), Operand::Arg(1)],
+                        span: s,
+                    },
+                    Instruction::LoadField {
+                        dst: Operand::Value(ValueId(3)),
+                        src: Operand::Value(ValueId(2)),
+                        field: 1,
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(3))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: tuple_ty,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: point_ty.clone(),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(type_decl);
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("flat_agg".to_string())),
+        args: vec![
+            Operand::Const(ConstValue::Int(1)),
+            Operand::Const(ConstValue::Int(2)),
+        ],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "flat_agg.yx").expect("emit flat aggregate IR");
+
+    // Assert
+    for required in ["insertvalue { i64, i64 }", "extractvalue { i64, i64 }"] {
+        assert!(
+            ir_text.contains(required),
+            "flat Tuple/Struct must emit SSA aggregate op {required:?}:\n{ir_text}"
+        );
+    }
+    for forbidden in ["__yx_rt_tuple_alloc", "call ptr @__yx_rt_struct_alloc"] {
+        assert!(
+            !ir_text.contains(forbidden),
+            "flat Tuple and read-only Struct must not call heap alloc {forbidden:?}:\n{ir_text}"
+        );
+    }
+}

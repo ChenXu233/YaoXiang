@@ -4593,12 +4593,12 @@ fn test_native_struct_shape_accepts_scalar_fields() {
     let scalar = ScalarType::from_mono(&ty).expect("scalar Struct is inside the S4.5 shape set");
 
     // Assert
-    let ScalarType::Struct(shape) = scalar else {
+    let ScalarType::Struct(layout) = scalar else {
         panic!("Struct must map to ScalarType::Struct, got {scalar:?}");
     };
-    assert_eq!(shape.len(), 2, "the shape must keep both data fields");
+    assert_eq!(layout.len(), 2, "the shape must keep both data fields");
     assert_eq!(
-        shape.field(0).map(|field| field.scalar()),
+        layout.field(0).map(|field| field.scalar()),
         Some(ScalarType::Int),
         "the first field must keep its Int type"
     );
