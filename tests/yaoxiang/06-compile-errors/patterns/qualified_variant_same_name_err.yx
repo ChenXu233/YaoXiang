@@ -1,0 +1,15 @@
+// 06-compile-errors/patterns/qualified_variant_same_name_err.yx
+// 覆盖: RFC-010b 限定变体模式前缀与变体同名（some.some(v)）不得绕过限定类型校验
+// expect: compile-error E1002
+
+use std.option
+
+main: () -> Void = {
+    o = Option(Int).some(7)
+    _ = match o {
+        some.some(v) -> v,
+        _ -> 0,
+    }
+}
+
+main()

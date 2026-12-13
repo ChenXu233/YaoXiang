@@ -898,9 +898,11 @@ fn test_count_unjudged_obligations_counts_both_kinds() {
     assert_eq!(count, 2, "两条 Unjudged（递减 1 + 良基性 1）必须都计入");
 }
 
-/// 病史 + 条款门（RFC-027 §7）：精化循环以纯只读长度调用 `list.len(nums)` 或
-/// `nums.len()` 作循环不变上界时应证明终止；若循环体修改 `nums`，则上界不再不变，
-/// 仍保守报 E4021。
+/// 病史 + 条款门（RFC-027 §7）：精化循环以经 sema/导入面确认的纯长度调用 `list.len(nums)` 或
+/// `nums.len()` 作循环不变上界时应证明终止；若循环体通过重赋或索引写入 `nums[nums.len()] = 0`
+/// 修改容器（含挂求解器走策略 1 的路径），或调用的是未经确认的用户自定义 `len(limit)`，
+/// 均必须保守报 E4021。
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_when_mutated() {
     use crate::frontend::core::lexer::tokenize;
@@ -908,7 +910,41 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
     use crate::frontend::core::sema::environment::TypeEnvironment;
     use std::collections::HashSet;
 
-    // Arrange：两个精化循环——正例 nums 不变，反例 nums 在体内被重赋
+    fn collect_call_plan_ids(module: &crate::ast::Module) -> HashSet<crate::util::plan_id::PlanId> {
+        let mut ids = HashSet::new();
+        for stmt in &module.items {
+            if let crate::ast::StmtKind::Assign {
+                value: Some(val), ..
+            } = &stmt.kind
+            {
+                let body = match val.as_ref() {
+                    crate::ast::Expr::Block(b) => Some(b),
+                    crate::ast::Expr::Lambda { body, .. } => Some(body.as_ref()),
+                    _ => None,
+                };
+                if let Some(b) = body {
+                    for s in &b.stmts {
+                        if let crate::ast::StmtKind::Expr(e) = &s.kind {
+                            if let crate::ast::Expr::While { condition, .. } = e.as_ref() {
+                                if let crate::ast::Expr::BinOp { right, .. } = condition.as_ref() {
+                                    if let crate::ast::Expr::Call { plan_id, .. } = right.as_ref() {
+                                        ids.insert(*plan_id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            !ids.is_empty(),
+            "测试夹具必须提取到 while 条件中的长度调用 PlanId"
+        );
+        ids
+    }
+
+    // Arrange
     let ok_src = "main: () -> Void = {\n\
                   mut k = 0\n\
                   while k < list.len(nums) { k = k + 1 }\n\
@@ -922,19 +958,49 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
                               mut k = 0\n\
                               while k < nums.len() { nums[nums.len()] = 0; k = k + 1 }\n\
                               }\n";
+    let bad_custom_len_src = "main: () -> Void = {\n\
+                              mut k = 0\n\
+                              while k < len(limit) { k = k + 1 }\n\
+                              }\n";
     let ok_mod = parse(&tokenize(ok_src).expect("词法失败")).module;
     let bad_mod = parse(&tokenize(bad_src).expect("词法失败")).module;
     let bad_index_grow_mod = parse(&tokenize(bad_index_grow_src).expect("词法失败")).module;
+    let bad_custom_len_mod = parse(&tokenize(bad_custom_len_src).expect("词法失败")).module;
     let refined: HashSet<String> = ["k".to_string()].into_iter().collect();
+    let std_ns: HashSet<String> = ["list", "std.list"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let ok_ids = collect_call_plan_ids(&ok_mod);
+    let grow_ids = collect_call_plan_ids(&bad_index_grow_mod);
+    let solver = always_unsat();
 
     // Act
-    let mut ok_checker = TerminationChecker::new().set_refined_vars(refined.clone());
+    let mut ok_checker = TerminationChecker::new()
+        .set_refined_vars(refined.clone())
+        .set_std_len_namespaces(std_ns.clone())
+        .set_builtin_len_plan_ids(ok_ids)
+        .with_solver(Some(solver.as_ref()));
     let ok_results = ok_checker.check_module(&ok_mod, &TypeEnvironment::new());
-    let mut bad_checker = TerminationChecker::new().set_refined_vars(refined.clone());
+
+    let mut bad_checker = TerminationChecker::new()
+        .set_refined_vars(refined.clone())
+        .set_std_len_namespaces(std_ns)
+        .with_solver(Some(solver.as_ref()));
     let bad_results = bad_checker.check_module(&bad_mod, &TypeEnvironment::new());
-    let mut bad_grow_checker = TerminationChecker::new().set_refined_vars(refined);
+
+    let mut bad_grow_checker = TerminationChecker::new()
+        .set_refined_vars(refined.clone())
+        .set_builtin_len_plan_ids(grow_ids)
+        .with_solver(Some(solver.as_ref()));
     let bad_grow_results =
         bad_grow_checker.check_module(&bad_index_grow_mod, &TypeEnvironment::new());
+
+    let mut bad_custom_checker = TerminationChecker::new()
+        .set_refined_vars(refined)
+        .with_solver(Some(solver.as_ref()));
+    let bad_custom_results =
+        bad_custom_checker.check_module(&bad_custom_len_mod, &TypeEnvironment::new());
 
     // Assert
     let ok_errs: Vec<String> = ok_results
@@ -952,6 +1018,11 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
         .filter_map(|r| r.into_result().err())
         .map(|d| d.code)
         .collect();
+    let bad_custom_errs: Vec<String> = bad_custom_results
+        .into_iter()
+        .filter_map(|r| r.into_result().err())
+        .map(|d| d.code)
+        .collect();
     assert!(
         ok_errs.is_empty(),
         "不变容器的 list.len(nums) / nums.len() 上界应证明终止；实际错误: {ok_errs:?}"
@@ -964,6 +1035,11 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
     assert_eq!(
         bad_grow_errs,
         vec!["E4021".to_string()],
-        "循环体通过索引写入 nums[nums.len()] = 0 增长容器时上界不再不变，必须报 E4021；实际: {bad_grow_errs:?}"
+        "即使启用策略 1 求解器，循环体索引写入 nums[nums.len()] = 0 增长容器也必须报 E4021；实际: {bad_grow_errs:?}"
+    );
+    assert_eq!(
+        bad_custom_errs,
+        vec!["E4021".to_string()],
+        "未经确认的用户自定义 len(limit) 不得被当作纯长度边界，必须报 E4021；实际: {bad_custom_errs:?}"
     );
 }

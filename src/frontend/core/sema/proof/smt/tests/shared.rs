@@ -313,8 +313,8 @@ fn test_verify_levels_skip_z3_for_plain_code_in_l1_and_all_code_in_l0() {
         res_l1.diagnostics
     );
     assert!(
-        res_l0.diagnostics.iter().all(|d| d.code == "E2018"),
-        "L0 跳过回边 SMT 切断仅应产生保守 E2018，实际: {:?}",
+        !res_l0.diagnostics.is_empty() && res_l0.diagnostics.iter().all(|d| d.code == "E2018"),
+        "L0 跳过回边 SMT 切断应保守报出至少一次 E2018 且无其它错误，实际: {:?}",
         res_l0.diagnostics
     );
     for ((consumer, b), a) in SolverConsumer::ALL

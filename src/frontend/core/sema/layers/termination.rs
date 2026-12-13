@@ -290,7 +290,12 @@ pub struct TerminationChecker<'a> {
     ///
     /// 只**加**假设、绝不减：判不出时就不压（少假设只会让证明更难，不会
     /// 造出不成立的假设）。
+    /// 路径守卫
     path_guards: Vec<crate::frontend::core::types::const_data::ConstExpr>,
+    /// 已由 sema 确认为内置容器/字符串 `.len()` 调用的 `PlanId` 集合（供纯长度边界识别）
+    builtin_len_plan_ids: std::collections::HashSet<crate::util::plan_id::PlanId>,
+    /// 已由导入面确认为标准库长度模块（`std.list` / `std.string` / `std.dict`）的命名空间前缀
+    std_len_namespaces: std::collections::HashSet<String>,
 }
 
 impl<'a> Default for TerminationChecker<'a> {
@@ -313,7 +318,30 @@ impl<'a> TerminationChecker<'a> {
             param_assumptions: std::collections::HashMap::new(),
             well_founded: std::collections::HashMap::new(),
             path_guards: Vec::new(),
+            builtin_len_plan_ids: std::collections::HashSet::new(),
+            std_len_namespaces: ["std.list", "std.string", "std.dict"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         }
+    }
+
+    /// 注入由 sema 确认为内置 `.len()` 的调用点 `PlanId` 集合。
+    pub fn set_builtin_len_plan_ids(
+        mut self,
+        ids: std::collections::HashSet<crate::util::plan_id::PlanId>,
+    ) -> Self {
+        self.builtin_len_plan_ids = ids;
+        self
+    }
+
+    /// 注入由导入面确认为 `std.list` / `std.string` / `std.dict` 的命名空间前缀集合。
+    pub fn set_std_len_namespaces(
+        mut self,
+        namespaces: std::collections::HashSet<String>,
+    ) -> Self {
+        self.std_len_namespaces = namespaces;
+        self
     }
 
     /// 注入函数前置条件（型参精化的代入后约束，RFC-027a §良基性）。
@@ -945,8 +973,21 @@ impl<'a> TerminationChecker<'a> {
         // 现按 Direction 推导：Increasing（m = bound - v）用 Δm = δbound - δv，
         // Decreasing（m = v - bound）用 Δm = δv - δbound（见 verify_rank_candidate）。
         if self.solver.is_some() {
+            // 策略 1 仅对标量变量边界（如 `i < j`）有逐赋值位移表；对含 `.` 的合成/属性
+            // 上界（如 `a.len` / `s.n`），赋值表无法精确刻画 `a[a.len()] = 0` 这类增长，
+            // 故若其根变量在循环体内被修改，必须剔除，避免把长度位移误算为 0。
+            let rank_bounds: Vec<(String, (BoundOp, BoundExpr))> = all_bounds
+                .iter()
+                .filter(|(_, (_, b))| match b {
+                    BoundExpr::Var(n) if n.contains('.') => {
+                        Self::bound_is_loop_invariant(b, condition, body)
+                    }
+                    _ => true,
+                })
+                .cloned()
+                .collect();
             if let Some(measure) = self.try_linear_rank_function(
-                &all_bounds,
+                &rank_bounds,
                 &assignments,
                 &unconditional,
                 condition,
@@ -1044,44 +1085,45 @@ impl<'a> TerminationChecker<'a> {
             Expr::Var(name, _) => Some(BoundExpr::Var(name.clone())),
             // `s.n` / `a.b.c`：拼成稳定符号名，供 SMT 作同一变量使用
             Expr::FieldAccess { .. } => Self::render_field_path(expr).map(BoundExpr::Var),
-            // 纯只读长度调用（`list.len(nums)` / `string.len(s)` / `dict.len(d)` / `nums.len()`）：
-            // 渲染为 `{target}.len`，健全性同样由 `bound_is_loop_invariant` 按前缀根把守
+            // 纯只读长度调用（已由 sema 确认为内置 `.len()` 或已导入的 `std.list`/`string`/`dict.len`）：
+            // 渲染为 `{target}.len`，健全性由 `bound_is_loop_invariant` 按前缀根把守
             // （循环体若修改 `nums` 则该上界不作数）。
             Expr::Call {
                 func,
                 args,
                 named_args,
+                plan_id,
                 ..
-            } if named_args.is_empty() => {
-                Self::render_pure_length_call(func, args).map(BoundExpr::Var)
-            }
+            } if named_args.is_empty() => self
+                .render_pure_length_call(*plan_id, func, args)
+                .map(BoundExpr::Var),
             _ => None,
         }
     }
 
-    /// 把无副作用长度查询调用渲染成带根变量前缀的稳定符号名（如 `list.len(nums)` → `nums.len`）。
-    /// 仅认标准容器/字符串长度查询且参数/接收者为纯变量或字段路径；其余调用返回 None。
+    /// 把已确认为无副作用的内置长度查询调用渲染成带根变量前缀的稳定符号名（如 `list.len(nums)` → `nums.len`）。
+    /// 不按裸拼写猜用户自定义函数：
+    /// - 模块调用 `prefix.len(arg)` 仅认经导入面确认的 `std.list`/`std.string`/`std.dict` 命名空间；
+    /// - 方法调用 `recv.len()` 仅认 sema 已落入 `builtin_len_plan_ids` 的内置调用点。
     fn render_pure_length_call(
+        &self,
+        plan_id: crate::util::plan_id::PlanId,
         func: &Expr,
         args: &[Expr],
     ) -> Option<String> {
         match (func, args) {
-            // 模块限定或裸调用：`list.len(nums)` / `std.list.len(nums)` / `string.len(s)` / `dict.len(d)` / `len(xs)`
+            // 模块限定调用：`list.len(nums)` / `std.list.len(nums)` / `string.len(s)` / `dict.len(d)`
             (Expr::FieldAccess { expr, field, .. }, [arg]) if field == "len" => {
                 let prefix = Self::render_field_path(expr)?;
-                if matches!(
-                    prefix.as_str(),
-                    "list" | "std.list" | "string" | "std.string" | "dict" | "std.dict"
-                ) {
+                if self.std_len_namespaces.contains(&prefix) {
                     return Self::render_field_path(arg).map(|target| format!("{target}.len"));
                 }
                 None
             }
-            (Expr::Var(name, _), [arg]) if name == "len" => {
-                Self::render_field_path(arg).map(|target| format!("{target}.len"))
-            }
-            // 方法调用：`nums.len()` / `s.items.len()`
-            (Expr::FieldAccess { expr, field, .. }, []) if field == "len" => {
+            // 方法调用：`nums.len()` / `s.items.len()`（仅限 sema 确认的内置调用点）
+            (Expr::FieldAccess { expr, field, .. }, [])
+                if field == "len" && self.builtin_len_plan_ids.contains(&plan_id) =>
+            {
                 Self::render_field_path(expr).map(|target| format!("{target}.len"))
             }
             _ => None,

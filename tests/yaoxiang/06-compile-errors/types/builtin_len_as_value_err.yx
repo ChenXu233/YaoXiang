@@ -1,0 +1,11 @@
+// 06-compile-errors/types/builtin_len_as_value_err.yx
+// 覆盖: 内置 `.len()` 仅作为调用形态存在，不允许把 `xs.len` 当作一等函数值取走（编译期拒绝，不逃逸到 IR E3005）
+// expect: compile-error E1053
+
+main: () -> Void = {
+    xs = [1, 2]
+    f = xs.len
+    _ = f
+}
+
+main()

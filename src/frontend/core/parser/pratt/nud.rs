@@ -1300,7 +1300,7 @@ impl<'a> ParserState<'a> {
                                 // This is a struct pattern: Name { ... }
                                 let fields = self.parse_struct_pattern_fields(block);
                                 return Pattern::Struct {
-                                    name: qualifier,
+                                    name: variant,
                                     fields,
                                     rest: false,
                                 };
@@ -1354,7 +1354,7 @@ impl<'a> ParserState<'a> {
     }
 
     /// 从变体模式构造头提取 `(qualifier, variant, is_bare)`：
-    /// - 裸变体 `ok(v)` → `("ok", "ok", true)`
+    /// - 裸变体 `ok(v)` → `("", "ok", true)`（空限定名，与同名限定 `some.some(v)` 严格区分）
     /// - 类型限定 `Result.ok(v)` → `("Result", "ok", false)`
     /// - 模块+类型限定 `result.Result.ok(v)` → `("result.Result", "ok", false)`
     fn extract_pattern_ctor_path(expr: &Expr) -> Option<(String, String, bool)> {
@@ -1368,7 +1368,7 @@ impl<'a> ParserState<'a> {
             }
         }
         match expr {
-            Expr::Var(name, _) => Some((name.clone(), name.clone(), true)),
+            Expr::Var(name, _) => Some((String::new(), name.clone(), true)),
             Expr::FieldAccess { expr, field, .. } => {
                 join_prefix(expr).map(|qualifier| (qualifier, field.clone(), false))
             }

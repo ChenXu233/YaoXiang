@@ -595,10 +595,10 @@ impl<'a> ExpressionInferrer<'a> {
                         .build());
                     }
                 };
-                // 限定变体模式（`Result.ok(v)` / `result.Result.ok(v)`）：当 `name != variant`
-                // 时校验限定类型名（及可选模块前缀）与 scrutinee 和类型一致，防止 `Option.ok(v)`
-                // 在 `Result` 上静默通过。
-                if name != variant {
+                // 限定变体模式（`Result.ok(v)` / `result.Result.ok(v)`）：`name` 非空即带限定路径，
+                // 校验限定类型名（及可选模块前缀）与 scrutinee 和类型一致，防止 `Option.ok(v)` 或
+                // 同名限定 `some.some(v)` 在和类型上静默通过。
+                if !name.is_empty() {
                     let (module_prefix, qual_type) = match name.rsplit_once('.') {
                         Some((prefix, ty_name)) => (Some(prefix), ty_name),
                         None => (None, name.as_str()),

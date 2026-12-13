@@ -168,7 +168,14 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
 
-        let func_ty = self.infer_expr(func)?;
+        let func_ty = match func {
+            crate::ast::Expr::FieldAccess {
+                expr: obj,
+                field,
+                span: field_span,
+            } => self.infer_field_access_expr(obj, field, field_span, true)?,
+            _ => self.infer_expr(func)?,
+        };
         // 方法绑定键的「解析-消费」窗口收缩到本次调用的被调方（E1113 方法面，
         // issue #538 状态位的判据收紧）：被调方是 FieldAccess 时，`infer_expr(func)`
         // 刚写入的键是本次判定唯一合法的键——立即快照（take）；此后实参推断对

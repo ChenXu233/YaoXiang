@@ -587,6 +587,31 @@ impl TypeChecker {
                     (Vec::new(), 0)
                 } else {
                     let param_assumptions = self.collect_param_refinements();
+                    let builtin_len_plan_ids: std::collections::HashSet<
+                        crate::util::plan_id::PlanId,
+                    > = self
+                        .body_checker
+                        .as_ref()
+                        .map(|bc| bc.builtin_len_calls.keys().copied().collect())
+                        .unwrap_or_default();
+                    let mut std_len_namespaces: std::collections::HashSet<String> =
+                        ["std.list", "std.string", "std.dict"]
+                            .into_iter()
+                            .map(str::to_string)
+                            .collect();
+                    for (prefix, target) in &self.module_namespaces {
+                        if matches!(target.as_str(), "std.list" | "std.string" | "std.dict") {
+                            std_len_namespaces.insert(prefix.clone());
+                        }
+                    }
+                    for alias in ["list", "string", "dict"] {
+                        let expected_mod = format!("std.{alias}");
+                        if self.env.import_face.namespace_module(alias)
+                            == Some(expected_mod.as_str())
+                        {
+                            std_len_namespaces.insert(alias.to_string());
+                        }
+                    }
                     crate::frontend::core::sema::proof::smt::backend::with_shared_solver(
                         crate::frontend::core::sema::proof::smt::backend::SolverConsumer::Termination,
                         |solver| {
@@ -595,6 +620,8 @@ impl TypeChecker {
                                     .set_refined_vars(refined_vars)
                                     .set_measures(measures)
                                     .set_param_assumptions(param_assumptions)
+                                    .set_builtin_len_plan_ids(builtin_len_plan_ids)
+                                    .set_std_len_namespaces(std_len_namespaces)
                                     .with_solver(solver);
                             let results = term_checker.check_module(module, self.env());
                             let unjudged = crate::frontend::core::sema::layers::termination::count_unjudged_obligations(
