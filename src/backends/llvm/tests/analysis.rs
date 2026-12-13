@@ -4621,3 +4621,306 @@ fn test_native_struct_shape_rejects_string_field() {
         "the rejection must name the String field boundary: {error}"
     );
 }
+
+#[test]
+fn test_native_enum_variant_payload_bypassed_guard_is_rejected() {
+    // Arrange：构造可绕过 VariantTag 守卫直接跳进 VariantPayload 块的 CFG：
+    //   bb0: JmpIf arg0 -> bb2 (unpack, flat 4)
+    //   bb1: VariantTag v0 <- arg1; Eq v1 <- v0, 1; JmpIfNot v1 -> bb3 (flat 6)
+    //   bb2: VariantPayload v2 <- arg1; Ret v2
+    //   bb3: Ret "fallback"
+    // bb2 存在绕过守卫的前驱 bb0，交集为空，分析层必须拒绝而非把 Int 载荷误当 String 解包。
+    let res_ty = MonoType::Generic {
+        name: Nominal::flat("Result").expect("Result name"),
+        args: vec![MonoType::Int(64), MonoType::make_string()],
+    };
+    let function = FunctionIR {
+        name: "f".to_string(),
+        def: None,
+        params: vec![MonoType::Bool, res_ty],
+        return_type: MonoType::make_string(),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![Instruction::JmpIf {
+                        cond: Operand::Arg(0),
+                        target: 4,
+                        span: at(1, 1),
+                    }],
+                    successors: vec![1, 2],
+                },
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![
+                        Instruction::VariantTag {
+                            dst: Operand::Value(ValueId(0)),
+                            obj: Operand::Arg(1),
+                            group: "Result".to_string(),
+                            span: at(2, 1),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Value(ValueId(0)),
+                            rhs: Operand::Const(ConstValue::Int(1)),
+                            span: at(2, 5),
+                        },
+                        Instruction::JmpIfNot {
+                            cond: Operand::Value(ValueId(1)),
+                            target: 6,
+                            span: at(2, 9),
+                        },
+                    ],
+                    successors: vec![2, 3],
+                },
+                BasicBlock {
+                    label: 2,
+                    instructions: vec![
+                        Instruction::VariantPayload {
+                            dst: Operand::Value(ValueId(2)),
+                            obj: Operand::Arg(1),
+                            group: "Result".to_string(),
+                            span: at(3, 1),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(2))),
+                            span: at(3, 5),
+                        },
+                    ],
+                    successors: vec![],
+                },
+                BasicBlock {
+                    label: 3,
+                    instructions: vec![Instruction::Ret {
+                        value: Some(Operand::Const(ConstValue::String("fallback".to_string()))),
+                        span: at(4, 1),
+                    }],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::TypeRef(Nominal::flat("?").expect("unknown marker")),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(function);
+    module.entry_function = Some("f".to_string());
+
+    // Act
+    let error = analyze_module(&module, "bypass.yx")
+        .err()
+        .expect("VariantPayload reachable via unguarded bypass edge must be rejected");
+
+    // Assert
+    let detail = error.to_string();
+    assert!(
+        detail.contains("no dominating VariantTag guard"),
+        "rejection must explain the missing dominating VariantTag guard: {detail}"
+    );
+}
+
+#[test]
+fn test_native_enum_backward_jmpifnot_does_not_panic() {
+    // Arrange：后向跳转 `JmpIfNot`（target=0 < idx）指向循环头，不能触发切片越界 panic。
+    let res_ty = MonoType::Generic {
+        name: Nominal::flat("Result").expect("Result name"),
+        args: vec![MonoType::Int(64), MonoType::make_string()],
+    };
+    let function = FunctionIR {
+        name: "loop_tag".to_string(),
+        def: None,
+        params: vec![res_ty],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::VariantTag {
+                            dst: Operand::Value(ValueId(0)),
+                            obj: Operand::Arg(0),
+                            group: "Result".to_string(),
+                            span: at(1, 1),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Value(ValueId(0)),
+                            rhs: Operand::Const(ConstValue::Int(0)),
+                            span: at(1, 5),
+                        },
+                        Instruction::JmpIfNot {
+                            cond: Operand::Value(ValueId(1)),
+                            target: 0,
+                            span: at(1, 9),
+                        },
+                    ],
+                    successors: vec![0, 1],
+                },
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![
+                        Instruction::VariantPayload {
+                            dst: Operand::Value(ValueId(2)),
+                            obj: Operand::Arg(0),
+                            group: "Result".to_string(),
+                            span: at(2, 1),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(2))),
+                            span: at(2, 5),
+                        },
+                    ],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 1,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(function);
+    module.entry_function = Some("loop_tag".to_string());
+
+    // Act
+    let analysis = analyze_module(&module, "backedge.yx")
+        .expect("backward JmpIfNot on tag guard must not panic");
+
+    // Assert
+    assert!(
+        analysis.functions["loop_tag"]
+            .variant_payloads
+            .contains_key(&3),
+        "fallthrough VariantPayload after backward JmpIfNot must resolve variant 0 cleanly"
+    );
+}
+
+#[test]
+fn test_native_local_written_from_arg_is_not_stolen() {
+    // Arrange：非帧前段局部槽 Local(1) 由 Arg(0) 直接写入后再读出拼接，
+    // 禁止触发 Perceus 局部槽窃取（防止 FBIP 误释放调用方持有的借用参数）。
+    let str_ty = MonoType::make_string();
+    let function = FunctionIR {
+        name: "f".to_string(),
+        def: None,
+        params: vec![str_ty.clone()],
+        return_type: str_ty.clone(),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Load {
+                        dst: Operand::Local(1),
+                        src: Operand::Arg(0),
+                        span: at(1, 1),
+                    },
+                    Instruction::Load {
+                        dst: Operand::Value(ValueId(0)),
+                        src: Operand::Local(1),
+                        span: at(2, 1),
+                    },
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(1)),
+                        lhs: Operand::Value(ValueId(0)),
+                        rhs: Operand::Const(ConstValue::String("".to_string())),
+                        span: at(3, 1),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(0)),
+                        span: at(4, 1),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Local(1),
+                        span: at(5, 1),
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(1))),
+                        span: at(6, 1),
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![
+                LocalSlot {
+                    name: Some("arg0".to_string()),
+                    ty: str_ty.clone(),
+                    scope_depth: 0,
+                    quantity: None,
+                    origin: None,
+                },
+                LocalSlot {
+                    name: Some("copy".to_string()),
+                    ty: str_ty.clone(),
+                    scope_depth: 1,
+                    quantity: None,
+                    origin: None,
+                },
+            ],
+            values: vec![
+                ValueInfo {
+                    ty: str_ty.clone(),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: str_ty,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(function);
+    module.entry_function = Some("f".to_string());
+
+    // Act
+    let analysis = analyze_module(&module, "arg_copy.yx").expect("valid arg copy module");
+
+    // Assert
+    assert!(
+        analysis.functions["f"].perceus_local_steals.is_empty(),
+        "local slot written from Arg must never be stolen by Perceus: {:?}",
+        analysis.functions["f"].perceus_local_steals
+    );
+}

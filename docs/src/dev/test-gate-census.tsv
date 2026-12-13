@@ -218,6 +218,9 @@ test_native_tuple_equality_is_accepted	src/backends/llvm/tests/analysis.rs	asser
 test_native_dict_equality_is_rejected_with_location	src/backends/llvm/tests/analysis.rs	assertx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_struct_shape_accepts_scalar_fields	src/backends/llvm/tests/analysis.rs	assert_eqx2 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_native_struct_shape_rejects_string_field	src/backends/llvm/tests/analysis.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_enum_variant_payload_bypassed_guard_is_rejected	src/backends/llvm/tests/analysis.rs	assertx1 expectx3	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_native_enum_backward_jmpifnot_does_not_panic	src/backends/llvm/tests/analysis.rs	assertx1 expectx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_native_local_written_from_arg_is_not_stolen	src/backends/llvm/tests/analysis.rs	assertx1 expectx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_only_void_scalar_has_no_llvm_form	src/backends/llvm/tests/codegen.rs	matchesx1 assertx3 is_somex1 is_nonex1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_checked_integer_arithmetic_emits_llvm_overflow_intrinsics_without_c_arith_calls	src/backends/llvm/tests/codegen.rs	assertx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_flat_tuple_and_readonly_struct_emit_ssa_aggregate_without_heap_alloc	src/backends/llvm/tests/codegen.rs	assertx2 expectx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -3192,6 +3195,7 @@ test_native_enum_option_and_result_string_rc_matches_vm	tests/integration/native
 test_native_fbip_string_concat_chain_reuses_buffer_with_single_alloc	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fbip_std_list_loop_reuses_vec_in_place_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fbip_std_list_string_and_shared_cow_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_fbip_std_list_shared_caller_vec_stays_unchanged_after_cow	tests/integration/native_aot.rs	assert_eqx2 assertx2 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_build_without_llvm_never_falls_back	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_issue_fixture_85_prints_b	tests/integration/pattern_range.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_closed_bounds_hit_80_89_pass_90	tests/integration/pattern_range.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

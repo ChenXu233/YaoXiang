@@ -7492,6 +7492,510 @@ mod enabled {
         assert_native_matches_vm(source, "fbip_list_string_cow");
         assert_native_rc_release(source, "fbip_list_string_cow_rc");
     }
+
+    #[test]
+    fn test_native_fbip_std_list_shared_caller_vec_stays_unchanged_after_cow() {
+        // Arrange: 合成 IR——在保留原容器局部槽 `base`（refcount >= 2）的前提下，
+        // 依次对 `base` 执行 `std.list.append` / `std.list.set` / `std.list.pop`，
+        // 随后再次通过 `std.list.len(base)` 与 `std.list.get(base, 0)` 直接观察原容器：
+        // 确认原容器长度与元素内容完全未被篡改，三个 CoW 结果各自正确，且所有动态 String
+        // 与 Vec 句柄零泄漏（alloc == free && live == 0）。
+        use yaoxiang::frontend::core::sema::MonoType;
+        use yaoxiang::middle::ir::ir::{ValueId, ValueInfo};
+
+        let string_ty = || MonoType::Generic {
+            name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                .expect("String is a valid bare type name"),
+            args: Vec::new(),
+        };
+        let vec_str = || MonoType::make_vec(string_ty());
+        let mut values = Vec::new();
+        let mut push_val = |ty: MonoType| -> ValueId {
+            let id = ValueId(values.len() as u32);
+            values.push(ValueInfo {
+                ty,
+                debug_name: None,
+                defining_block: 0,
+            });
+            id
+        };
+
+        let v_ab = push_val(string_ty());
+        let v_base_init = push_val(vec_str());
+        let v_base_1 = push_val(vec_str());
+        let v_cd = push_val(string_ty());
+        let v_appended = push_val(vec_str());
+        let v_base_2 = push_val(vec_str());
+        let v_xy = push_val(string_ty());
+        let v_updated = push_val(vec_str());
+        let v_base_3 = push_val(vec_str());
+        let v_popped = push_val(vec_str());
+        let v_base_len_arg = push_val(vec_str());
+        let v_base_len = push_val(MonoType::Int(64));
+        let v_base_len_ok = push_val(MonoType::Bool);
+        let v_base_get_arg = push_val(vec_str());
+        let v_base_elem = push_val(string_ty());
+        let v_base_elem_ok = push_val(MonoType::Bool);
+        let v_app_len_arg = push_val(vec_str());
+        let v_app_len = push_val(MonoType::Int(64));
+        let v_app_len_ok = push_val(MonoType::Bool);
+        let v_app_get_arg = push_val(vec_str());
+        let v_app_elem = push_val(string_ty());
+        let v_app_elem_ok = push_val(MonoType::Bool);
+        let v_upd_get_arg = push_val(vec_str());
+        let v_upd_elem = push_val(string_ty());
+        let v_upd_elem_ok = push_val(MonoType::Bool);
+        let v_pop_len_arg = push_val(vec_str());
+        let v_pop_len = push_val(MonoType::Int(64));
+        let v_pop_len_ok = push_val(MonoType::Bool);
+
+        let instrs = vec![
+            // base = ["a" + "b"]
+            Instruction::Add {
+                dst: Operand::Value(v_ab),
+                lhs: Operand::Const(ConstValue::String("a".to_string())),
+                rhs: Operand::Const(ConstValue::String("b".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::AllocArray {
+                dst: Operand::Value(v_base_init),
+                size: Operand::Const(ConstValue::Int(1)),
+                elem_size: Operand::Const(ConstValue::Int(1)),
+                span: Span::dummy(),
+            },
+            Instruction::StoreIndex {
+                dst: Operand::Value(v_base_init),
+                index: Operand::Const(ConstValue::Int(0)),
+                src: Operand::Value(v_ab),
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(0),
+                src: Operand::Value(v_base_init),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_init),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_ab),
+                span: Span::dummy(),
+            },
+            // appended = std.list.append(base, "c" + "d")
+            Instruction::Load {
+                dst: Operand::Value(v_base_1),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Add {
+                dst: Operand::Value(v_cd),
+                lhs: Operand::Const(ConstValue::String("c".to_string())),
+                rhs: Operand::Const(ConstValue::String("d".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_appended)),
+                func: Operand::Const(ConstValue::String("std.list.append".to_string())),
+                args: vec![Operand::Value(v_base_1), Operand::Value(v_cd)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(1),
+                src: Operand::Value(v_appended),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_appended),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_1),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_cd),
+                span: Span::dummy(),
+            },
+            // updated = std.list.set(base, 0, "x" + "y")
+            Instruction::Load {
+                dst: Operand::Value(v_base_2),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Add {
+                dst: Operand::Value(v_xy),
+                lhs: Operand::Const(ConstValue::String("x".to_string())),
+                rhs: Operand::Const(ConstValue::String("y".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_updated)),
+                func: Operand::Const(ConstValue::String("std.list.set".to_string())),
+                args: vec![
+                    Operand::Value(v_base_2),
+                    Operand::Const(ConstValue::Int(0)),
+                    Operand::Value(v_xy),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(2),
+                src: Operand::Value(v_updated),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_updated),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_2),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_xy),
+                span: Span::dummy(),
+            },
+            // popped = std.list.pop(base)
+            Instruction::Load {
+                dst: Operand::Value(v_base_3),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_popped)),
+                func: Operand::Const(ConstValue::String("std.list.pop".to_string())),
+                args: vec![Operand::Value(v_base_3)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(3),
+                src: Operand::Value(v_popped),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_popped),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_3),
+                span: Span::dummy(),
+            },
+            // 观察原容器 base：长度必须仍为 1，元素 0 必须仍为 "ab"
+            Instruction::Load {
+                dst: Operand::Value(v_base_len_arg),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_base_len)),
+                func: Operand::Const(ConstValue::String("std.list.len".to_string())),
+                args: vec![Operand::Value(v_base_len_arg)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_len_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_base_len_ok),
+                lhs: Operand::Value(v_base_len),
+                rhs: Operand::Const(ConstValue::Int(1)),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_base_len_ok),
+                    Operand::Const(ConstValue::String("base len unchanged".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Load {
+                dst: Operand::Value(v_base_get_arg),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_base_elem)),
+                func: Operand::Const(ConstValue::String("std.list.get".to_string())),
+                args: vec![
+                    Operand::Value(v_base_get_arg),
+                    Operand::Const(ConstValue::Int(0)),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_get_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_base_elem_ok),
+                lhs: Operand::Value(v_base_elem),
+                rhs: Operand::Const(ConstValue::String("ab".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_base_elem_ok),
+                    Operand::Const(ConstValue::String("base elem 0 unchanged".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_elem),
+                span: Span::dummy(),
+            },
+            // 验证 appended == ["ab", "cd"]
+            Instruction::Load {
+                dst: Operand::Value(v_app_len_arg),
+                src: Operand::Local(1),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_app_len)),
+                func: Operand::Const(ConstValue::String("std.list.len".to_string())),
+                args: vec![Operand::Value(v_app_len_arg)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_app_len_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_app_len_ok),
+                lhs: Operand::Value(v_app_len),
+                rhs: Operand::Const(ConstValue::Int(2)),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_app_len_ok),
+                    Operand::Const(ConstValue::String("appended len".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Load {
+                dst: Operand::Value(v_app_get_arg),
+                src: Operand::Local(1),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_app_elem)),
+                func: Operand::Const(ConstValue::String("std.list.get".to_string())),
+                args: vec![
+                    Operand::Value(v_app_get_arg),
+                    Operand::Const(ConstValue::Int(1)),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_app_get_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_app_elem_ok),
+                lhs: Operand::Value(v_app_elem),
+                rhs: Operand::Const(ConstValue::String("cd".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_app_elem_ok),
+                    Operand::Const(ConstValue::String("appended elem 1".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_app_elem),
+                span: Span::dummy(),
+            },
+            // 验证 updated == ["xy"]
+            Instruction::Load {
+                dst: Operand::Value(v_upd_get_arg),
+                src: Operand::Local(2),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_upd_elem)),
+                func: Operand::Const(ConstValue::String("std.list.get".to_string())),
+                args: vec![
+                    Operand::Value(v_upd_get_arg),
+                    Operand::Const(ConstValue::Int(0)),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_upd_get_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_upd_elem_ok),
+                lhs: Operand::Value(v_upd_elem),
+                rhs: Operand::Const(ConstValue::String("xy".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_upd_elem_ok),
+                    Operand::Const(ConstValue::String("updated elem 0".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_upd_elem),
+                span: Span::dummy(),
+            },
+            // 验证 popped == []
+            Instruction::Load {
+                dst: Operand::Value(v_pop_len_arg),
+                src: Operand::Local(3),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_pop_len)),
+                func: Operand::Const(ConstValue::String("std.list.len".to_string())),
+                args: vec![Operand::Value(v_pop_len_arg)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_pop_len_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_pop_len_ok),
+                lhs: Operand::Value(v_pop_len),
+                rhs: Operand::Const(ConstValue::Int(0)),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_pop_len_ok),
+                    Operand::Const(ConstValue::String("popped len".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            // 释放全部 4 个 Vec 槽
+            Instruction::Drop {
+                src: Operand::Local(3),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Local(2),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Local(1),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ];
+
+        let mut module = ModuleIR::default();
+        module.functions.push(FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: instrs,
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![
+                    LocalSlot::temp(vec_str()),
+                    LocalSlot::temp(vec_str()),
+                    LocalSlot::temp(vec_str()),
+                    LocalSlot::temp(vec_str()),
+                ],
+                values,
+                value_slots: vec![],
+            },
+        });
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("main".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+
+        // Act / Assert
+        for optimize in [false, true] {
+            let (_dir, executable) =
+                build_synthetic(&module, "fbip_list_shared_preserve", optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "shared Vec CoW preserve fixture failed (O{}): {}",
+                u8::from(optimize),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert!(
+                trace.alloc >= 7,
+                "expected base + 3 CoW Vec copies + 3 dynamic strings (alloc >= 7), got alloc={} free={} live={} (O{})",
+                trace.alloc,
+                trace.free,
+                trace.live,
+                u8::from(optimize)
+            );
+            assert_eq!(
+                trace.alloc,
+                trace.free,
+                "all dynamic strings and CoW Vec copies must balance (O{}): alloc={} free={} live={}",
+                u8::from(optimize),
+                trace.alloc,
+                trace.free,
+                trace.live
+            );
+            assert_eq!(
+                trace.live,
+                0,
+                "zero heap objects may remain live after shared CoW preserve test (O{}): alloc={} free={} live={}",
+                u8::from(optimize),
+                trace.alloc,
+                trace.free,
+                trace.live
+            );
+        }
+    }
 }
 
 #[cfg(not(all(

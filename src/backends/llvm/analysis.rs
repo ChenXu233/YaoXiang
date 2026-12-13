@@ -2289,94 +2289,228 @@ fn variant_operand_key(operand: &Operand) -> VariantOperandKey {
     }
 }
 
-/// 扫描扁平指令流中的 `VariantTag(obj) == Const(Int(k)) -> JmpIfNot target` 守卫，
-/// 在 fallthrough 区间 `(jmp_idx + 1)..target` 内为 `obj` 登记已证明的变体序号 `k`。
-/// 遇到对同一局部槽的新写入或无条件跳出臂体时自动停止传播。
+/// 基于真实基本块 CFG 的变体 tag 精化（Phase 2 A5）：
+/// 只有当某块的**全部前驱入边**都证明 `VariantTag(obj) == k`（通过 `JmpIfNot` 的
+/// fallthrough 真边建立且中途未被改写）时，才在该块登记 `obj -> k`；存在任何旁路前驱
+/// 时交集自动消去该事实，`VariantPayload` 将显式拒绝，绝不把错变体当指针解包。
+/// 全程按块索引工作，支持任意跳转方向（含后向循环边），不会发生切片越界。
 fn collect_known_variant_tags(
-    instructions: &[&Instruction]
+    instructions: &[&Instruction],
+    block_starts: &[usize],
 ) -> HashMap<usize, HashMap<VariantOperandKey, u32>> {
-    let mut tag_defs: HashMap<u32, VariantOperandKey> = HashMap::new();
-    let mut int_consts: HashMap<u32, i128> = HashMap::new();
-    let mut eq_checks: HashMap<u32, (VariantOperandKey, u32)> = HashMap::new();
-    let mut result: HashMap<usize, HashMap<VariantOperandKey, u32>> = HashMap::new();
+    if instructions.is_empty() {
+        return HashMap::new();
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    if block_starts.is_empty() {
+        ranges.push((0, instructions.len()));
+    } else {
+        for (idx, &start) in block_starts.iter().enumerate() {
+            let end = block_starts
+                .get(idx + 1)
+                .copied()
+                .unwrap_or(instructions.len());
+            if start < end {
+                ranges.push((start, end));
+            }
+        }
+    }
+    let block_count = ranges.len();
+    let mut flat_to_block: HashMap<usize, usize> = HashMap::with_capacity(block_count);
+    for (b_idx, &(start, _)) in ranges.iter().enumerate() {
+        flat_to_block.insert(start, b_idx);
+    }
 
-    for (idx, instr) in instructions.iter().enumerate() {
-        match instr {
-            Instruction::VariantTag {
-                dst: Operand::Value(id),
-                obj,
-                ..
-            } => {
-                let key = variant_operand_key(obj);
-                if key != VariantOperandKey::Other {
-                    tag_defs.insert(id.0, key);
+    // 第一遍：计算每块改写的 Local 槽、块尾条件守卫产生的 fallthrough 边事实，以及 CFG 边表。
+    type VariantIncomingEdge = (usize, Option<(VariantOperandKey, u32)>);
+    let mut block_killed_locals: Vec<HashSet<usize>> = vec![HashSet::new(); block_count];
+    let mut incoming: Vec<Vec<VariantIncomingEdge>> = vec![Vec::new(); block_count];
+    for (b_idx, &(start, end)) in ranges.iter().enumerate() {
+        let mut tag_defs: HashMap<u32, VariantOperandKey> = HashMap::new();
+        let mut int_consts: HashMap<u32, i128> = HashMap::new();
+        let mut eq_checks: HashMap<u32, (VariantOperandKey, u32)> = HashMap::new();
+
+        for &instr in &instructions[start..end] {
+            for op in instr.def_operands() {
+                if let Operand::Local(slot) = op {
+                    block_killed_locals[b_idx].insert(*slot);
+                    // 若该 Local 在块内被重新写入，失效此前基于该槽的 tag/eq 事实。
+                    let killed = VariantOperandKey::Local(*slot);
+                    tag_defs.retain(|_, v| *v != killed);
+                    eq_checks.retain(|_, (k, _)| *k != killed);
                 }
             }
-            Instruction::Load {
-                dst: Operand::Value(id),
-                src: Operand::Const(ConstValue::Int(val)),
-                ..
-            } => {
-                int_consts.insert(id.0, *val);
-            }
-            Instruction::Eq {
-                dst: Operand::Value(id),
-                lhs,
-                rhs,
-                ..
-            } => {
-                let const_of = |op: &Operand| -> Option<i128> {
-                    match op {
-                        Operand::Const(ConstValue::Int(v)) => Some(*v),
-                        Operand::Value(vid) => int_consts.get(&vid.0).copied(),
-                        _ => None,
-                    }
-                };
-                let tag_of = |op: &Operand| -> Option<VariantOperandKey> {
-                    match op {
-                        Operand::Value(vid) => tag_defs.get(&vid.0).copied(),
-                        _ => None,
-                    }
-                };
-                if let (Some(obj_key), Some(k)) = (tag_of(lhs), const_of(rhs)) {
-                    if let Ok(v) = u32::try_from(k) {
-                        eq_checks.insert(id.0, (obj_key, v));
-                    }
-                } else if let (Some(k), Some(obj_key)) = (const_of(lhs), tag_of(rhs)) {
-                    if let Ok(v) = u32::try_from(k) {
-                        eq_checks.insert(id.0, (obj_key, v));
+            match instr {
+                Instruction::VariantTag {
+                    dst: Operand::Value(id),
+                    obj,
+                    ..
+                } => {
+                    let key = variant_operand_key(obj);
+                    if key != VariantOperandKey::Other {
+                        tag_defs.insert(id.0, key);
                     }
                 }
-            }
-            Instruction::JmpIfNot {
-                cond: Operand::Value(cond_id),
-                target,
-                ..
-            } => {
-                if let Some(&(obj_key, variant)) = eq_checks.get(&cond_id.0) {
-                    let end = (*target).min(instructions.len());
-                    for (offset, next_instr) in instructions[idx + 1..end].iter().enumerate() {
-                        let pos = idx + 1 + offset;
-                        result.entry(pos).or_default().insert(obj_key, variant);
-                        if matches!(
-                            next_instr,
-                            Instruction::Jmp { .. } | Instruction::Ret { .. }
-                        ) {
-                            break;
+                Instruction::Load {
+                    dst: Operand::Value(id),
+                    src: Operand::Const(ConstValue::Int(val)),
+                    ..
+                } => {
+                    int_consts.insert(id.0, *val);
+                }
+                Instruction::Eq {
+                    dst: Operand::Value(id),
+                    lhs,
+                    rhs,
+                    ..
+                } => {
+                    let const_of = |op: &Operand| -> Option<i128> {
+                        match op {
+                            Operand::Const(ConstValue::Int(v)) => Some(*v),
+                            Operand::Value(vid) => int_consts.get(&vid.0).copied(),
+                            _ => None,
                         }
-                        if let VariantOperandKey::Local(slot) = obj_key {
-                            if next_instr
-                                .def_operands()
-                                .iter()
-                                .any(|op| matches!(op, Operand::Local(s) if *s == slot))
-                            {
-                                break;
-                            }
+                    };
+                    let tag_of = |op: &Operand| -> Option<VariantOperandKey> {
+                        match op {
+                            Operand::Value(vid) => tag_defs.get(&vid.0).copied(),
+                            _ => None,
+                        }
+                    };
+                    if let (Some(obj_key), Some(k)) = (tag_of(lhs), const_of(rhs)) {
+                        if let Ok(v) = u32::try_from(k) {
+                            eq_checks.insert(id.0, (obj_key, v));
+                        }
+                    } else if let (Some(k), Some(obj_key)) = (const_of(lhs), tag_of(rhs)) {
+                        if let Ok(v) = u32::try_from(k) {
+                            eq_checks.insert(id.0, (obj_key, v));
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
+        }
+
+        let last = instructions[end - 1];
+        let fallthrough = (b_idx + 1 < block_count).then_some(b_idx + 1);
+        match last {
+            Instruction::Jmp { target, .. } => {
+                if let Some(&dst_b) = flat_to_block.get(target) {
+                    incoming[dst_b].push((b_idx, None));
+                }
+            }
+            Instruction::JmpIf { target, .. } => {
+                if let Some(&dst_b) = flat_to_block.get(target) {
+                    incoming[dst_b].push((b_idx, None));
+                }
+                if let Some(ft_b) = fallthrough {
+                    incoming[ft_b].push((b_idx, None));
+                }
+            }
+            Instruction::JmpIfNot { cond, target, .. } => {
+                let jump_block = flat_to_block.get(target).copied();
+                if let Some(dst_b) = jump_block {
+                    incoming[dst_b].push((b_idx, None));
+                }
+                if let Some(ft_b) = fallthrough {
+                    let guard_fact = if jump_block == Some(ft_b) {
+                        None
+                    } else if let Operand::Value(cond_id) = cond {
+                        eq_checks.get(&cond_id.0).copied()
+                    } else {
+                        None
+                    };
+                    incoming[ft_b].push((b_idx, guard_fact));
+                }
+            }
+            Instruction::Ret { .. } => {}
+            _ => {
+                if let Some(ft_b) = fallthrough {
+                    incoming[ft_b].push((b_idx, None));
+                }
+            }
+        }
+    }
+
+    // 第二遍：从入口块 0 做不动点数据流交集（仅在所有可达前驱一致证明时保留变体事实）。
+    let mut reachable = vec![false; block_count];
+    let mut work = vec![0usize];
+    reachable[0] = true;
+    while let Some(b) = work.pop() {
+        for (dst_b, edges) in incoming.iter().enumerate() {
+            if !reachable[dst_b] && edges.iter().any(|(p, _)| *p == b) {
+                reachable[dst_b] = true;
+                work.push(dst_b);
+            }
+        }
+    }
+
+    let mut entry_facts: Vec<Option<HashMap<VariantOperandKey, u32>>> = vec![None; block_count];
+    entry_facts[0] = Some(HashMap::new());
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b_idx in 1..block_count {
+            if !reachable[b_idx] {
+                continue;
+            }
+            let mut merged: Option<HashMap<VariantOperandKey, u32>> = None;
+            let mut all_preds_ready = true;
+            for &(pred, edge_fact) in &incoming[b_idx] {
+                if !reachable[pred] {
+                    continue;
+                }
+                let Some(pred_in) = entry_facts[pred].as_ref() else {
+                    all_preds_ready = false;
+                    break;
+                };
+                let mut pred_out = pred_in.clone();
+                for &killed_slot in &block_killed_locals[pred] {
+                    pred_out.remove(&VariantOperandKey::Local(killed_slot));
+                }
+                if let Some((k, v)) = edge_fact {
+                    pred_out.insert(k, v);
+                }
+                match &mut merged {
+                    None => merged = Some(pred_out),
+                    Some(acc) => {
+                        acc.retain(|k, v| pred_out.get(k) == Some(v));
+                    }
+                }
+            }
+            if !all_preds_ready {
+                let empty = HashMap::new();
+                if entry_facts[b_idx].as_ref() != Some(&empty) {
+                    entry_facts[b_idx] = Some(empty);
+                    changed = true;
+                }
+                continue;
+            }
+            let next = merged.unwrap_or_default();
+            if entry_facts[b_idx].as_ref() != Some(&next) {
+                entry_facts[b_idx] = Some(next);
+                changed = true;
+            }
+        }
+    }
+
+    // 第三遍：按块内指令顺序展开事实，遇同槽新写入即时失效。
+    let mut result: HashMap<usize, HashMap<VariantOperandKey, u32>> = HashMap::new();
+    for (b_idx, &(start, end)) in ranges.iter().enumerate() {
+        let mut cur = entry_facts[b_idx].clone().unwrap_or_default();
+        if cur.is_empty() {
+            continue;
+        }
+        for (offset, &instr) in instructions[start..end].iter().enumerate() {
+            let pos = start + offset;
+            if !cur.is_empty() {
+                result.insert(pos, cur.clone());
+            }
+            for op in instr.def_operands() {
+                if let Operand::Local(slot) = op {
+                    cur.remove(&VariantOperandKey::Local(*slot));
+                }
+            }
         }
     }
     result
@@ -2523,9 +2657,9 @@ fn analyze_stream(
             }
         }
     }
-    // Phase 2 A5：基于 `VariantTag(obj) == Const(Int(k)) -> JmpIfNot` 追踪 fallthrough 区间
-    // 中每个操作数的已知变体序号，为 `VariantPayload` 提供精确变体证明。
-    let known_variant_at_instr = collect_known_variant_tags(instructions);
+    // Phase 2 A5：基于真实 CFG 全前驱交集的 `VariantTag(obj) == Const(Int(k)) -> JmpIfNot`
+    // 变体精化，为 `VariantPayload` 提供支配级变体证明。
+    let known_variant_at_instr = collect_known_variant_tags(instructions, block_starts);
     // 转移位置（S4.1）：`Ret` 的 SSA 操作数是 R3 转移——值在那里交出的必须是它
     // 自己持有的那一份引用。索引结果的「借用 or 持有」判据消费这一集合。
     let transferred_values: HashSet<u32> = instructions
@@ -3375,6 +3509,9 @@ fn analyze_stream(
                 if let Operand::Value(id) = dst {
                     if result.is_explicit_unknown_value(*id)? {
                         result.instruction_typed_values.insert(id.0, field_ty);
+                        // 字段读取在 lower 中常无前向值表类型（`TypeRef("?")`），
+                        // 将其记入已推导值集，使 `p.x + p.y` 等下游表达式可沿精确字段类型传播。
+                        variant_derived_values.insert(id.0);
                     }
                     if matches!(src, Operand::Value(src_id) if variant_derived_values.contains(&src_id.0))
                     {
@@ -3474,6 +3611,7 @@ fn analyze_stream(
                 if let Operand::Value(id) = dst {
                     if result.is_explicit_unknown_value(*id)? {
                         result.instruction_typed_values.insert(id.0, element_ty);
+                        variant_derived_values.insert(id.0);
                         // String 元素/值是堆类型：值表没有类型证据 → lower 不会为它
                         // 发 `Drop(Value)`。因此 AOT 只在**转移位置**（Ret / Phi 单用
                         // incoming）替它持有一份引用；其余消费点按借用处理（比较 /
@@ -4281,8 +4419,27 @@ fn compute_perceus_optimizations(
     //    (B) 同块内 `Load v <- %slot` 之后紧邻下一次对该槽的覆写，中间既不读该槽也不 Drop 该槽。
     let mut local_reads: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
     let mut local_writes: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut arg_written_locals: HashSet<usize> = HashSet::new();
     for (flat_idx, instr) in instructions.iter().enumerate() {
         let b_idx = instr_block[flat_idx];
+        if let Instruction::Load {
+            dst: Operand::Local(slot),
+            src: Operand::Arg(_),
+            ..
+        }
+        | Instruction::Move {
+            dst: Operand::Local(slot),
+            src: Operand::Arg(_),
+            ..
+        }
+        | Instruction::Store {
+            dst: Operand::Local(slot),
+            src: Operand::Arg(_),
+            ..
+        } = instr
+        {
+            arg_written_locals.insert(*slot);
+        }
         for op in instr.use_operands() {
             if let Operand::Local(slot) = op {
                 local_reads
@@ -4322,7 +4479,10 @@ fn compute_perceus_optimizations(
             else {
                 continue;
             };
-            if *slot < frame_prefix || result.temp_locals.contains(slot) {
+            if *slot < frame_prefix
+                || result.temp_locals.contains(slot)
+                || arg_written_locals.contains(slot)
+            {
                 continue;
             }
             let Some(slot_ty) = result.locals.get(slot).copied() else {

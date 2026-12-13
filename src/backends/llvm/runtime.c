@@ -290,16 +290,13 @@ static void yx_rc_untrack(const void *object) {
     }
 }
 
-static void yx_rc_retrack(const void *old_object, void *new_object) {
-    if (old_object == new_object) {
-        return;
-    }
+static size_t yx_rc_find_tracked(const void *object) {
     for (size_t index = 0; index < yx_rc_live_len; index++) {
-        if (yx_rc_live[index] == old_object) {
-            yx_rc_live[index] = new_object;
-            return;
+        if (yx_rc_live[index] == object) {
+            return index;
         }
     }
+    return SIZE_MAX;
 }
 
 static YxObjectHeader *yx_rc_header(void *object) {
@@ -538,6 +535,9 @@ void *__yx_rt_str_concat_reuse(
                 exit(1);
             }
             const uint64_t length = lhs_len + rhs_len;
+            // 在 realloc 之前定位追踪槽下标，避免 realloc 成功后继续比较失效旧指针（UB）。
+            const int traced = yx_rc_trace();
+            const size_t tracked_index = traced ? yx_rc_find_tracked(lhs) : SIZE_MAX;
             YxObjectHeader *grown = realloc(header, sizeof(YxObjectHeader) + (size_t)length);
             if (grown == NULL) {
                 fputs("error: out of memory while growing reused string\n", stderr);
@@ -546,8 +546,8 @@ void *__yx_rt_str_concat_reuse(
             grown->size = length;
             uint8_t *bytes = (uint8_t *)(grown + 1);
             memcpy(bytes + lhs_len, rhs, (size_t)rhs_len);
-            if (yx_rc_trace()) {
-                yx_rc_retrack(lhs, bytes);
+            if (traced && tracked_index != SIZE_MAX) {
+                yx_rc_live[tracked_index] = bytes;
             }
             return bytes;
         }

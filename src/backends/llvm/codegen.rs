@@ -762,8 +762,10 @@ impl<'ctx> Emitter<'ctx> {
                 // - `transferred_variant_payloads` / `perceus_last_use_transfers` 直接转移所有权；
                 // - `perceus_local_steals` 在 `Load v <- %slot` 处直接接管并清零 `%slot`，
                 //   不增加 refcount，使下游 FBIP 命中 `refcount == 1` 原地复用。
-                let parameter_binding =
-                    matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
+                let parameter_binding = matches!(
+                    dst,
+                    Operand::Local(slot) if *slot < signature.frame_prefix_len()
+                ) && matches!(src, Operand::Arg(_));
                 let transferred_value = matches!(
                     src,
                     Operand::Value(id)
