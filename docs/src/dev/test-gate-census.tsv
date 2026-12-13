@@ -463,6 +463,7 @@ test_fstring_multi_interpolation_var_spans_are_absolute	src/frontend/core/parser
 test_fstring_nested_interpolation_var_span_is_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_fstring_multiline_interpolation_var_span_is_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_fstring_interpolation_spanning_lines_var_spans_are_absolute	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx5	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_parse_match_qualified_union_variant_patterns	src/frontend/core/parser/pratt/tests/nud.rs	assert_eqx1 matchesx5 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_every_table_operator_maps_to_the_same_const_data_operator	src/frontend/core/parser/pratt/tests/operator_sources.rs	assert_eqx2 assertx1 is_nonex1 match_panicx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_second_representation_variants_are_enumerated_exhaustively	src/frontend/core/parser/pratt/tests/operator_sources.rs	assert_eqx1 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_precedence_ordering	src/frontend/core/parser/pratt/tests/precedence.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -879,6 +880,7 @@ test_well_founded_unjudged_without_solver	src/frontend/core/sema/layers/tests/te
 test_measure_obligation_not_proved_when_solver_reports_unknown	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_measure_disproof_emits_e4022_when_well_founded	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1 expectx1 helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_count_unjudged_obligations_counts_both_kinds	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_when_mutated	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1 assertx1 expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 native_arithmetic_matrix_queryable	src/frontend/core/sema/operator_interfaces.rs	assert_eqx4 assertx3 is_nonex2 unwrapx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 nominal_entries_match_across_representations	src/frontend/core/sema/operator_interfaces.rs	assertx3 expectx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 interface_defs_registered_for_routing	src/frontend/core/sema/operator_interfaces.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -935,6 +937,7 @@ test_z3_ffi_types_always_available	src/frontend/core/sema/proof/smt/tests/featur
 test_shared_solver_nested_acquisition_panics_instead_of_deadlocking	src/frontend/core/sema/proof/smt/tests/shared.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shared_solver_default_instance_counters_are_instance_internal	src/frontend/core/sema/proof/smt/tests/shared.rs	assert_eqx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shared_solver_serves_three_consumers_in_one_compilation	src/frontend/core/sema/proof/smt/tests/shared.rs	assert_eqx1 assertx4 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_verify_levels_skip_z3_for_plain_code_in_l1_and_all_code_in_l0	src/frontend/core/sema/proof/smt/tests/shared.rs	assert_eqx2 assertx2 expectx2 helperx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_translate_simple_constraint	src/frontend/core/sema/proof/smt/tests/translate.rs	assert_eqx2 assertx1 expectx1 helperx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_translate_expr_gt_to_smt_gt	src/frontend/core/sema/proof/smt/tests/translate.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_infer_var_sorts_from_arithmetic_constraints	src/frontend/core/sema/proof/smt/tests/translate.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1372,6 +1375,7 @@ test_std_declared_types_registered_with_module_identity	src/frontend/core/sema/t
 test_std_declared_types_enter_identity_index_with_module_key	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_user_same_named_type_identity_differs_from_std_declared	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx2 assert_nex2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_phantom_names_file_error_carry_no_type_identity	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx3 assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_path_rejects_namespace_function_exports_and_accepts_types	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_default	src/frontend/core/sema/tests/types.rs	assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_with_bindings	src/frontend/core/sema/tests/types.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_import_info_creation	src/frontend/core/sema/tests/types.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
