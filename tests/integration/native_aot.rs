@@ -4844,6 +4844,41 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fs_read_dir_matches_vm() {
+        // Arrange: 目录内放两个文件，read_dir 返回按名称排序的 Vec(String)；
+        // 结果元素与容器都必须在作用域出口释放。
+        let dir = TempDir::new().expect("fs read_dir tempdir");
+        let root = dir.path().join("entries");
+        let literal = |path: &std::path::Path| {
+            path.display()
+                .to_string()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        };
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.mkdir(\"{root}\"), \"mkdir\")\n\
+                 assert.assert(fs.write_file(fs.path_join(\"{root}\", \"b.txt\"), \"\"), \"write b\")\n\
+                 assert.assert(fs.write_file(fs.path_join(\"{root}\", \"a.txt\"), \"\"), \"write a\")\n\
+                 entries = fs.read_dir(\"{root}\")\n\
+                 assert.assert(entries.length == 2, \"length\")\n\
+                 assert.assert(entries[0] == \"a.txt\", \"first sorted\")\n\
+                 assert.assert(entries[1] == \"b.txt\", \"second sorted\")\n\
+                 assert.assert(fs.remove(fs.path_join(\"{root}\", \"a.txt\")), \"remove a\")\n\
+                 assert.assert(fs.remove(fs.path_join(\"{root}\", \"b.txt\")), \"remove b\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir\")\n\
+             }}\n\
+             main()\n",
+            root = literal(&root),
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(&source, "fs_read_dir");
+    }
+
+    #[test]
     fn test_native_fs_file_io_matches_vm() {
         // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
         // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。

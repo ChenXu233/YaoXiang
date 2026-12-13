@@ -632,6 +632,9 @@ python scripts/dev/testsuite.py plan
   D1/D2 定案），不是 UTF-8 字节数。判据 `test_native_println_stdout_matches_vm`、
   `test_native_multi_argument_print_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
+- `std.fs.read_dir`（批次 4.6 扩展）：返回按名称字节序排序的 `Vec(String)`
+  （不含 `.` / `..`），每个名称是独立 owned 字符串；判据
+  `test_native_fs_read_dir_matches_vm`。
 - `std.fs` 目录/条目操作（批次 4.6 扩展）：`mkdir`/`mkdir_all`/`rmdir`/`remove`、
   `copy`/`rename`；成功返回 `Bool`，失败 E6007 退出 1。判据
   `test_native_fs_dir_and_entry_ops_match_vm`（mkdir_all 逐层 rmdir、普通文件
@@ -834,7 +837,7 @@ python scripts/dev/testsuite.py plan
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
   `std.io.read_line`、`std.fs.read_file`/`write_file`/`append_file`/`exists`/`is_file`/`is_dir`、
   `std.fs.path_join`/`path_basename`/`path_dirname`/`path_extension`、
-  `std.fs.mkdir`/`mkdir_all`/`rmdir`/`remove`/`copy`/`rename`、
+  `std.fs.mkdir`/`mkdir_all`/`rmdir`/`remove`/`copy`/`rename`/`read_dir`、
   `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、
   `std.string.char_code`、
   `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
@@ -1457,6 +1460,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_fs_remove`          | `i64(i8*, i64)`                                    | 删除文件（unlink）；失败 E6007 退出 1                                                                                                                                                                 |
 | `__yx_rt_fs_copy`            | `i64(i8*, i64, i8*, i64)`                          | 复制文件内容；失败 E6007 退出 1                                                                                                                                                                       |
 | `__yx_rt_fs_rename`          | `i64(i8*, i64, i8*, i64)`                          | 改名/移动；失败 E6007 退出 1                                                                                                                                                                          |
+| `__yx_rt_fs_read_dir`        | `ptr(i8*, i64)`                                    | 返回排序后的 `Vec(String)`，不含 `.`/`..`；元素为独立 owned 字符串                                                                                                                                    |
 | `__yx_rt_math_abs_i64`       | `i64(i64)`                                         | 整数绝对值（INT64_MIN 用无符号取负，避免有符号溢出 UB）                                                                                                                                               |
 | `__yx_rt_math_max_i64`       | `i64(i64, i64)`                                    | 整数较大值                                                                                                                                                                                           |
 | `__yx_rt_math_min_i64`       | `i64(i64, i64)`                                    | 整数较小值                                                                                                                                                                                           |

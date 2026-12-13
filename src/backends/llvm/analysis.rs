@@ -853,6 +853,10 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::String]],
             returns: ScalarType::Bool,
         }),
+        "std.fs.read_dir" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Vec(ContainerScalar::String),
+        }),
         "std.fs.mkdir" | "std.fs.mkdir_all" | "std.fs.rmdir" | "std.fs.remove" => {
             Some(StdBuiltin {
                 params: &[&[ScalarType::String]],
@@ -2842,6 +2846,12 @@ fn analyze_stream(
                     if matches!(name.as_str(), "std.math.PI" | "std.math.E" | "std.math.TAU") {
                         if let Some(Operand::Value(id)) = dst {
                             result.values[id.0 as usize] = MonoType::Float(64);
+                        }
+                    }
+                    if name.as_str() == "std.fs.read_dir" {
+                        if let Some(Operand::Value(id)) = dst {
+                            result.values[id.0 as usize] =
+                                MonoType::make_list(MonoType::make_string());
                         }
                     }
                     if matches!(

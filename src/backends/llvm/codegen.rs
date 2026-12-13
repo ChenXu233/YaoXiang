@@ -115,6 +115,8 @@ struct RuntimeFunctions<'ctx> {
     /// `i64(ptr, i64, ptr, i64)`：copy / rename。
     fs_copy: FunctionValue<'ctx>,
     fs_rename: FunctionValue<'ctx>,
+    /// `ptr(ptr, i64)`：read_dir，返回新的 Vec(String) 句柄。
+    fs_read_dir: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -3196,6 +3198,25 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(success.into()),
                 })
             }
+            "std.fs.read_dir" => {
+                let path = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.fs.read_dir has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_read_dir,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.read_dir",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.read_dir returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Vec(ContainerScalar::String),
+                    repr: Some(result),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -5062,6 +5083,11 @@ fn declare_runtime<'ctx>(
         ),
         None,
     );
+    let fs_read_dir = module.add_function(
+        "__yx_rt_fs_read_dir",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5425,6 +5451,7 @@ fn declare_runtime<'ctx>(
         fs_remove,
         fs_copy,
         fs_rename,
+        fs_read_dir,
         math_abs,
         math_max,
         math_min,

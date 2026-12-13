@@ -1,5 +1,6 @@
 // AOT-1 最小原生运行时。此文件在每次原生构建时由系统 C 编译器编译，
 // 最终产物只引用这里导出的 C ABI 与目标系统 C 基础库，不引用 Rust/VM/LLVM。
+#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
@@ -1852,6 +1853,72 @@ void *__yx_rt_str_split(
         item += 1;
         start = end + separator_len;
     }
+    return handle;
+}
+
+// std.fs.read_dir：返回目录项名称（不含 "." / ".."），按名称字节序排序，
+// 每个名称是独立 owned 字符串，容器析构逐个 release。
+static int yx_compare_string_slices(const void *lhs, const void *rhs) {
+    const YxString *left = (const YxString *)lhs;
+    const YxString *right = (const YxString *)rhs;
+    const uint64_t common = left->len < right->len ? left->len : right->len;
+    if (common != 0) {
+        const int partial = memcmp(left->ptr, right->ptr, (size_t)common);
+        if (partial != 0) {
+            return partial;
+        }
+    }
+    if (left->len == right->len) {
+        return 0;
+    }
+    return left->len < right->len ? -1 : 1;
+}
+
+void *__yx_rt_fs_read_dir(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    DIR *directory = opendir(cpath);
+    if (directory == NULL) {
+        yx_fs_fail("read directory", cpath);
+    }
+    YxString *items = NULL;
+    uint64_t count = 0;
+    uint64_t capacity = 0;
+    struct dirent *entry = NULL;
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        if (count == capacity) {
+            capacity = capacity == 0 ? 8 : capacity * 2;
+            YxString *grown = realloc(items, (size_t)capacity * sizeof(YxString));
+            if (grown == NULL) {
+                closedir(directory);
+                free(cpath);
+                fputs("error: out of memory while listing a directory\n", stderr);
+                exit(1);
+            }
+            items = grown;
+        }
+        const uint64_t length = strlen(entry->d_name);
+        uint8_t *name = yx_string_alloc(length);
+        if (length != 0) {
+            memcpy(name, entry->d_name, (size_t)length);
+        }
+        items[count].ptr = name;
+        items[count].len = length;
+        count += 1;
+    }
+    closedir(directory);
+    free(cpath);
+    if (count > 1) {
+        qsort(items, (size_t)count, sizeof(YxString), yx_compare_string_slices);
+    }
+    void *handle = __yx_rt_vec_alloc(sizeof(YxString), count, __yx_rt_vec_string_destroy);
+    if (count != 0) {
+        YxString *destination = (YxString *)__yx_rt_vec_data(handle);
+        memcpy(destination, items, (size_t)count * sizeof(YxString));
+    }
+    free(items);
     return handle;
 }
 
