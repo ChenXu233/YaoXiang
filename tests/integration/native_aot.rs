@@ -4798,6 +4798,52 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fs_dir_and_entry_ops_match_vm() {
+        // Arrange: mkdir_all 建三层目录后逐层 rmdir；再 mkdir + write/copy/rename/
+        // remove 一个普通文件，最后清空目录。每次运行都从干净路径开始。
+        let dir = TempDir::new().expect("fs ops tempdir");
+        let root = dir.path().join("fs-ops");
+        let nested = root.join("a").join("b");
+        let file1 = root.join("one.txt");
+        let file2 = root.join("two.txt");
+        let file3 = root.join("three.txt");
+        let escape = |path: &std::path::Path| {
+            path.display()
+                .to_string()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        };
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.mkdir_all(\"{nested}\"), \"mkdir_all\")\n\
+                 assert.assert(fs.is_dir(\"{nested}\"), \"nested is_dir\")\n\
+                 assert.assert(fs.rmdir(\"{nested}\"), \"rmdir b\")\n\
+                 assert.assert(fs.rmdir(\"{root}/a\"), \"rmdir a\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir root\")\n\
+                 assert.assert(fs.mkdir(\"{root}\"), \"mkdir\")\n\
+                 assert.assert(fs.write_file(\"{file1}\", \"payload\"), \"write\")\n\
+                 assert.assert(fs.copy(\"{file1}\", \"{file2}\"), \"copy\")\n\
+                 assert.assert(fs.rename(\"{file2}\", \"{file3}\"), \"rename\")\n\
+                 assert.assert(fs.read_file(\"{file3}\") == \"payload\", \"read copied\")\n\
+                 assert.assert(fs.remove(\"{file1}\"), \"remove one\")\n\
+                 assert.assert(fs.remove(\"{file3}\"), \"remove three\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir clean\")\n\
+             }}\n\
+             main()\n",
+            nested = escape(&nested),
+            root = escape(&root),
+            file1 = escape(&file1),
+            file2 = escape(&file2),
+            file3 = escape(&file3),
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(&source, "fs_dir_ops");
+    }
+
+    #[test]
     fn test_native_fs_file_io_matches_vm() {
         // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
         // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。

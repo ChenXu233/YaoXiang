@@ -853,6 +853,16 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::String]],
             returns: ScalarType::Bool,
         }),
+        "std.fs.mkdir" | "std.fs.mkdir_all" | "std.fs.rmdir" | "std.fs.remove" => {
+            Some(StdBuiltin {
+                params: &[&[ScalarType::String]],
+                returns: ScalarType::Bool,
+            })
+        }
+        "std.fs.copy" | "std.fs.rename" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
         "std.fs.path_join" => Some(StdBuiltin {
             params: &[&[ScalarType::String], &[ScalarType::String]],
             returns: ScalarType::String,

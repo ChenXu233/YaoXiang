@@ -107,6 +107,14 @@ struct RuntimeFunctions<'ctx> {
     fs_path_basename: FunctionValue<'ctx>,
     fs_path_dirname: FunctionValue<'ctx>,
     fs_path_extension: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, i64)`：mkdir / mkdir_all（最后参数 1 = recursive）。
+    fs_mkdir: FunctionValue<'ctx>,
+    /// `i64(ptr, i64)`：rmdir / remove。
+    fs_rmdir: FunctionValue<'ctx>,
+    fs_remove: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, ptr, i64)`：copy / rename。
+    fs_copy: FunctionValue<'ctx>,
+    fs_rename: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -3093,6 +3101,101 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.fs.mkdir" | "std.fs.mkdir_all" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let recursive = self
+                    .context
+                    .i64_type()
+                    .const_int(u64::from(name == "std.fs.mkdir_all"), false);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_mkdir,
+                    &[path_ptr.into(), path_len.into(), recursive.into()],
+                    "fs.mkdir",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.mkdir.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.rmdir" | "std.fs.remove" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let runtime = if name == "std.fs.rmdir" {
+                    self.runtime.fs_rmdir
+                } else {
+                    self.runtime.fs_remove
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.remove",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.remove.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.copy" | "std.fs.rename" => {
+                let (src, dst) = match args {
+                    [src, dst, ..] => (src, dst),
+                    _ => bail!("{name} expects a source and destination"),
+                };
+                let (src_ptr, src_len) = self.string_parts(*src)?;
+                let (dst_ptr, dst_len) = self.string_parts(*dst)?;
+                let runtime = if name == "std.fs.copy" {
+                    self.runtime.fs_copy
+                } else {
+                    self.runtime.fs_rename
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[
+                        src_ptr.into(),
+                        src_len.into(),
+                        dst_ptr.into(),
+                        dst_len.into(),
+                    ],
+                    "fs.copy",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.copy.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -4928,6 +5031,37 @@ fn declare_runtime<'ctx>(
         string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
+    let fs_mkdir = module.add_function(
+        "__yx_rt_fs_mkdir",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_rmdir = module.add_function(
+        "__yx_rt_fs_rmdir",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_remove = module.add_function(
+        "__yx_rt_fs_remove",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_copy = module.add_function(
+        "__yx_rt_fs_copy",
+        i64_ty.fn_type(
+            &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+            false,
+        ),
+        None,
+    );
+    let fs_rename = module.add_function(
+        "__yx_rt_fs_rename",
+        i64_ty.fn_type(
+            &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+            false,
+        ),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5286,6 +5420,11 @@ fn declare_runtime<'ctx>(
         fs_path_basename,
         fs_path_dirname,
         fs_path_extension,
+        fs_mkdir,
+        fs_rmdir,
+        fs_remove,
+        fs_copy,
+        fs_rename,
         math_abs,
         math_max,
         math_min,

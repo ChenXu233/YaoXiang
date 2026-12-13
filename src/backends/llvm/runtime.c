@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 typedef struct {
     const char *file;
@@ -1382,6 +1383,128 @@ YxString __yx_rt_fs_path_extension(const uint8_t *path, uint64_t path_len) {
         return yx_path_string(path, 0);
     }
     return yx_path_string(path + cursor, end - cursor);
+}
+
+// std.fs 目录/条目操作。成功返回 1；失败写 E6007 并退出 1（与 VM 的
+// runtime_only 错误路径同.exit 语义）。
+static int yx_fs_mkdir_single(const char *path) {
+    if (mkdir(path, 0777) != 0 && errno != EEXIST) {
+        return -1;
+    }
+    struct stat info;
+    if (stat(path, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+    }
+    return 0;
+}
+
+static int yx_fs_mkdir_all_cstr(char *path) {
+    for (char *cursor = path + 1; *cursor != '\0'; cursor += 1) {
+        if (*cursor != '/') {
+            continue;
+        }
+        *cursor = '\0';
+        const int result = yx_fs_mkdir_single(path);
+        *cursor = '/';
+        if (result != 0) {
+            return -1;
+        }
+    }
+    return yx_fs_mkdir_single(path);
+}
+
+int64_t __yx_rt_fs_mkdir(
+    const uint8_t *path,
+    uint64_t path_len,
+    int64_t recursive
+) {
+    char *cpath = yx_path_cstr(path, path_len);
+    const int result = recursive != 0
+                           ? yx_fs_mkdir_all_cstr(cpath)
+                           : yx_fs_mkdir_single(cpath);
+    if (result != 0) {
+        yx_fs_fail("create directory", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_rmdir(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    if (rmdir(cpath) != 0) {
+        yx_fs_fail("remove directory", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_remove(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    if (unlink(cpath) != 0) {
+        yx_fs_fail("remove file", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_copy(
+    const uint8_t *src,
+    uint64_t src_len,
+    const uint8_t *dst,
+    uint64_t dst_len
+) {
+    char *csrc = yx_path_cstr(src, src_len);
+    char *cdst = yx_path_cstr(dst, dst_len);
+    FILE *input = fopen(csrc, "rb");
+    if (input == NULL) {
+        yx_fs_fail("copy from", csrc);
+    }
+    FILE *output = fopen(cdst, "wb");
+    if (output == NULL) {
+        fclose(input);
+        yx_fs_fail("copy to", cdst);
+    }
+    uint8_t buffer[8192];
+    for (;;) {
+        const size_t read = fread(buffer, 1, sizeof buffer, input);
+        if (read != 0 && fwrite(buffer, 1, read, output) != read) {
+            fclose(input);
+            fclose(output);
+            yx_fs_fail("copy to", cdst);
+        }
+        if (read < sizeof buffer) {
+            if (ferror(input)) {
+                fclose(input);
+                fclose(output);
+                yx_fs_fail("copy from", csrc);
+            }
+            break;
+        }
+    }
+    fclose(input);
+    if (fclose(output) != 0) {
+        yx_fs_fail("copy to", cdst);
+    }
+    free(csrc);
+    free(cdst);
+    return 1;
+}
+
+int64_t __yx_rt_fs_rename(
+    const uint8_t *src,
+    uint64_t src_len,
+    const uint8_t *dst,
+    uint64_t dst_len
+) {
+    char *csrc = yx_path_cstr(src, src_len);
+    char *cdst = yx_path_cstr(dst, dst_len);
+    if (rename(csrc, cdst) != 0) {
+        yx_fs_fail("rename", csrc);
+    }
+    free(csrc);
+    free(cdst);
+    return 1;
 }
 
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
