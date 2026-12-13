@@ -179,9 +179,11 @@ impl<'a> ExpressionInferrer<'a> {
             .last_method_binding_key
             .take()
             .filter(|_| matches!(func, crate::ast::Expr::FieldAccess { .. }));
-        let is_builtin_member_fn = std::mem::take(&mut self.last_builtin_member_fn)
-            && matches!(func, crate::ast::Expr::FieldAccess { .. });
-        if is_builtin_member_fn {
+        let builtin_len_kind = self
+            .last_builtin_len_kind
+            .take()
+            .filter(|_| matches!(func, crate::ast::Expr::FieldAccess { .. }));
+        if let Some(kind) = builtin_len_kind {
             let total = args.len() + named_args.len();
             if total > 0 {
                 let name = match func {
@@ -191,6 +193,9 @@ impl<'a> ExpressionInferrer<'a> {
                 return Err(ErrorCodeDefinition::argument_count_mismatch(name, 0, total)
                     .at(span)
                     .build());
+            }
+            if call_plan_id != crate::util::plan_id::PlanId::UNPLANNED {
+                self.builtin_len_calls.insert(call_plan_id, kind);
             }
         }
         // 可调用性校验：被调对象必须是函数（或 LibraryRef）。

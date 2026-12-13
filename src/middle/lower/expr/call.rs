@@ -8,10 +8,10 @@
 //! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast::Expr;
+use crate::frontend::core::sema::types::BuiltinLenKind;
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::{DefPath, Nominal};
 use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
-use crate::middle::lower::query::BuiltinLenKind;
 use crate::middle::lower::AstToIrGenerator;
 use crate::middle::lower::BindingInfo;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
@@ -914,9 +914,20 @@ impl AstToIrGenerator {
             return Ok(());
         }
         // 核心容器与字符串的统一 `.len()` 方法（Vec / Array / Dict / String）：
-        // 容器走 StringLength 读元素/条目数，String 走 std.string.len 读 UTF-8 字符数。
+        // 生产路径完全按调用点 PlanId 消费 sema 的单源决议 `builtin_len_calls`，
+        // 避免按裸名查表串型或漏判深层字段/元组接收者。
         if field == "len" && call.args().is_empty() && call.named().is_empty() {
-            if let Some(kind) = self.builtin_len_receiver_kind(expr) {
+            let kind = self
+                .builtin_len_calls
+                .get(&call.plan_id())
+                .copied()
+                .or_else(|| {
+                    self.type_result
+                        .is_none()
+                        .then(|| self.builtin_len_receiver_kind_fallback(expr))
+                        .flatten()
+                });
+            if let Some(kind) = kind {
                 let obj_reg = self.next_temp_reg();
                 self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
                 match kind {

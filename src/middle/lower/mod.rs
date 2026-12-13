@@ -318,6 +318,10 @@ pub struct AstToIrGenerator {
     /// typecheck 在登记重载候选的同一处产出（唯一权威来源）；本生成器**只读**
     /// 消费——按定义遍历序二次推导的可变计数器已删。
     pub(super) method_def_ir_names: HashMap<PlanId, String>,
+    /// 内置 `.len()` 调用点的接收者分类（`PlanId` 键控，typecheck 唯一产出）。
+    /// 生产路径完全由此表决定 `StringLength`（容器）还是 `Call "std.string.len"`（字符串）。
+    pub(super) builtin_len_calls:
+        HashMap<PlanId, crate::frontend::core::sema::types::BuiltinLenKind>,
 
     /// RFC-010: 和类型变体表（**键 = 类型身份**，变体名列表，声明序）。
     ///
@@ -485,6 +489,7 @@ impl AstToIrGenerator {
                 .collect(),
             overload_resolutions: type_result.overload_resolutions.clone(),
             method_def_ir_names: type_result.method_def_ir_names.clone(),
+            builtin_len_calls: type_result.builtin_len_calls.clone(),
             // 和类型变体表：运输面已按身份键控，直接建身份视图（不投影名字键）。
             sum_variants_by_identity: type_result
                 .sum_types

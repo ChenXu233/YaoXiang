@@ -1134,7 +1134,26 @@ impl<'a> TerminationChecker<'a> {
         })
     }
 
-    /// 收集循环体内被赋值的所有目标名（变量名或字段路径）。
+    /// 提取赋值/索引写入/可变借用目标的被修改路径（`x` / `s.items` / `nums[i]` → `nums`）。
+    fn render_mutation_target(expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Var(name, _) => Some(name.clone()),
+            Expr::FieldAccess {
+                expr: inner, field, ..
+            } => Self::render_field_path(inner)
+                .map(|p| format!("{p}.{field}"))
+                .or_else(|| Self::render_mutation_target(inner)),
+            Expr::Index { expr: base, .. }
+            | Expr::UnOp {
+                op: ast::UnOp::Deref,
+                expr: base,
+                ..
+            } => Self::render_mutation_target(base),
+            _ => None,
+        }
+    }
+
+    /// 收集循环体内被赋值或原地修改的所有目标名（变量名、字段路径、索引写入根与 `&mut` 目标）。
     fn collect_assigned_names(
         block: &ast::Block,
         out: &mut Vec<String>,
@@ -1150,23 +1169,47 @@ impl<'a> TerminationChecker<'a> {
     ) {
         use crate::ast::StmtKind;
         match &stmt.kind {
-            StmtKind::Assign { target, .. } => {
-                if let Some(path) = Self::render_field_path(target) {
+            StmtKind::Assign { target, value, .. } => {
+                if let Some(path) = Self::render_mutation_target(target) {
                     out.push(path);
                 }
+                if let Some(v) = value {
+                    Self::collect_assigned_names_from_expr(v, out);
+                }
+            }
+            StmtKind::DestructureAssign { names, rhs, .. } => {
+                for ident in names {
+                    out.push(ident.name.clone());
+                }
+                Self::collect_assigned_names_from_expr(rhs, out);
             }
             StmtKind::Expr(e) => Self::collect_assigned_names_from_expr(e, out),
-            StmtKind::If { then_branch, .. } => {
+            StmtKind::If {
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                Self::collect_assigned_names_from_expr(condition, out);
                 Self::collect_assigned_names(then_branch, out);
+                for (c, b) in else_if_branches {
+                    Self::collect_assigned_names_from_expr(c, out);
+                    Self::collect_assigned_names(b, out);
+                }
+                if let Some(eb) = else_branch {
+                    Self::collect_assigned_names(eb, out);
+                }
             }
-            StmtKind::For { body, .. } => {
+            StmtKind::For { iterable, body, .. } => {
+                Self::collect_assigned_names_from_expr(iterable, out);
                 Self::collect_assigned_names(body, out);
             }
             _ => {}
         }
     }
 
-    /// 表达式内的赋值路径收集（`i = i + 1` / `if` / `while` / `for` 体内的）。
+    /// 表达式内的赋值与原地修改路径收集（`i = i + 1`、`nums[k] = v`、`&mut x`、`if`/`match`/`while`/`for`）。
     /// 循环语句在 AST 里是 `Expr` 而非 `StmtKind`。
     fn collect_assigned_names_from_expr(
         expr: &Expr,
@@ -1176,23 +1219,72 @@ impl<'a> TerminationChecker<'a> {
             Expr::BinOp {
                 op: ast::BinOp::Assign,
                 left,
+                right,
                 ..
             } => {
-                if let Some(path) = Self::render_field_path(left) {
+                if let Some(path) = Self::render_mutation_target(left) {
                     out.push(path);
+                }
+                Self::collect_assigned_names_from_expr(right, out);
+            }
+            Expr::Borrow {
+                expr: inner,
+                mutable: true,
+                ..
+            } => {
+                if let Some(path) = Self::render_mutation_target(inner) {
+                    out.push(path);
+                }
+                Self::collect_assigned_names_from_expr(inner, out);
+            }
+            Expr::Call {
+                func,
+                args,
+                named_args,
+                ..
+            } => {
+                Self::collect_assigned_names_from_expr(func, out);
+                for a in args {
+                    Self::collect_assigned_names_from_expr(a, out);
+                }
+                for (_, a) in named_args {
+                    Self::collect_assigned_names_from_expr(a, out);
                 }
             }
             Expr::If {
+                condition,
                 then_branch,
+                else_if_branches,
                 else_branch,
                 ..
             } => {
+                Self::collect_assigned_names_from_expr(condition, out);
                 Self::collect_assigned_names(then_branch, out);
+                for (c, b) in else_if_branches {
+                    Self::collect_assigned_names_from_expr(c, out);
+                    Self::collect_assigned_names(b, out);
+                }
                 if let Some(e) = else_branch {
                     Self::collect_assigned_names(e, out);
                 }
             }
-            Expr::While { body, .. } | Expr::For { body, .. } => {
+            Expr::Match { expr, arms, .. } => {
+                Self::collect_assigned_names_from_expr(expr, out);
+                for arm in arms {
+                    if let ast::Pattern::Guard { condition, .. } = &arm.pattern {
+                        Self::collect_assigned_names_from_expr(condition, out);
+                    }
+                    Self::collect_assigned_names(&arm.body, out);
+                }
+            }
+            Expr::While {
+                condition, body, ..
+            } => {
+                Self::collect_assigned_names_from_expr(condition, out);
+                Self::collect_assigned_names(body, out);
+            }
+            Expr::For { iterable, body, .. } => {
+                Self::collect_assigned_names_from_expr(iterable, out);
                 Self::collect_assigned_names(body, out);
             }
             Expr::Block(b) => Self::collect_assigned_names(b, out),

@@ -9,6 +9,20 @@ Holder: Type = {
     label: String,
 }
 
+OuterHolder: Type = {
+    inner: Holder,
+}
+
+// 同名形参 `x` 分别绑定 String 与 Vec(Int)：验证 `.len()` 按调用点 PlanId 独立分派，
+// 不因裸名串型而对 UTF-8 字符串误走字节长度。
+str_len_param: (x: String) -> Int = {
+    return x.len()
+}
+
+vec_len_param: (x: Vec(Int)) -> Int = {
+    return x.len()
+}
+
 len_of_ref: (T: Type) -> (xs: &Vec(T)) -> Int = {
     return xs.len()
 }
@@ -56,10 +70,20 @@ main: () -> Void = {
     assert.assert("".len() == 0)
     assert.assert("中a".len() == 2)
 
-    // 结构体字段接收者
+    // 结构体字段、多层嵌套字段与元组下标接收者
     h = Holder([7, 8, 9, 10], "abc")
     assert.assert(h.items.len() == 4)
     assert.assert(h.label.len() == 3)
+    outer = OuterHolder(Holder([1, 2, 3, 4, 5], "你好"))
+    assert.assert(outer.inner.items.len() == 5)
+    assert.assert(outer.inner.label.len() == 2)
+    pair = ([10, 20], "中a")
+    assert.assert(pair.0.len() == 2)
+    assert.assert(pair.1.len() == 2)
+
+    // 跨函数同名形参不串型
+    assert.assert(str_len_param("你好") == 2)
+    assert.assert(vec_len_param([1, 2, 3]) == 3)
 }
 
 main()

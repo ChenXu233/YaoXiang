@@ -30,13 +30,25 @@ main: () -> Void = {
     }
     assert.assert(v2 == -1, "result.Result.err module-qualified match")
 
-    // 零载荷限定变体模式（Option.some / Option.none）
+    // 零载荷限定变体模式（Option.some / Option.none() 与无括号 Option.none）
     opt_none = Option(Int).none()
     v3 = match opt_none {
         Option.some(x) -> x,
         Option.none() -> 99,
     }
-    assert.assert(v3 == 99, "Option.none qualified match")
+    assert.assert(v3 == 99, "Option.none() qualified match")
+
+    opt_some = Option(Int).some(42)
+    v3b = match opt_some {
+        Option.none -> 99,
+        Option.some(x) -> x,
+    }
+    assert.assert(v3b == 42, "Option.none without parens must not wildcard-match some(42)")
+    v3c = match opt_none {
+        Option.none -> 88,
+        Option.some(x) -> x,
+    }
+    assert.assert(v3c == 88, "Option.none without parens matches none()")
 
     // 嵌套限定变体模式（Wrap.inner(Option.some(x))）
     nested = Wrap.inner(Option(Int).some(7))

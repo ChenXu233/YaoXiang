@@ -130,7 +130,7 @@ VendorConsistency → Discovery → Parsing → Registry → RoleClassification
 
 `ReleasePlan` 与 `overload_resolutions` 另带消费台账（`ConsumptionLedger`）：以 `PlanId`（语句 / 调用点的结构身份）为键，取条目即记账；一轮编译跑完后仍有未消费键，即 `W1090`。审计面 `DriverOutcome.obligations` 在每次运行时给出结算明细。
 
-### 义务字段：16 个「产出即契约」的字段
+### 义务字段：17 个「产出即契约」的字段
 
 | 字段 | 产出方 → 消费方 |
 | --- | --- |
@@ -150,6 +150,7 @@ VendorConsistency → Discovery → Parsing → Registry → RoleClassification
 | `record_models` | typecheck → IrGeneration（量词传播） |
 | `type_identity_by_local_key` | typecheck → lower（写名 → 类型身份） |
 | `expr_result_types` | typecheck → IrGeneration（`PlanId` 键控） |
+| `builtin_len_calls` | typecheck → IrGeneration（`PlanId` 键控） |
 
 ### 非义务字段
 

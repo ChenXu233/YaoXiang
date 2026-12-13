@@ -1335,12 +1335,16 @@ impl<'a> ParserState<'a> {
                     rest: false,
                 }
             }
-            // 处理字段访问模式: `obj.field` 作为字段名
-            Expr::FieldAccess { expr, field, .. } => {
-                // 将字段访问转换为模式
-                if let Expr::Var(name, _) = expr.as_ref() {
-                    // 可能是一个简单的字段模式
-                    Pattern::Identifier(format!("{}.{}", name, field))
+            // 限定路径零载荷变体模式：`Option.none` / `option.Option.none`。
+            // 不再退化为 `Pattern::Identifier`（那会把漏括号的限定变体变成匹配任意值的通配绑定），
+            // 统一落为 `Pattern::Union { pattern: None }`，交由 sema 校验类型/模块限定与变体元数。
+            Expr::FieldAccess { .. } => {
+                if let Some((qualifier, variant, false)) = Self::extract_pattern_ctor_path(expr) {
+                    Pattern::Union {
+                        name: qualifier,
+                        variant,
+                        pattern: None,
+                    }
                 } else {
                     Pattern::Wildcard
                 }

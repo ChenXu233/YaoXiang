@@ -880,7 +880,7 @@ test_well_founded_unjudged_without_solver	src/frontend/core/sema/layers/tests/te
 test_measure_obligation_not_proved_when_solver_reports_unknown	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_measure_disproof_emits_e4022_when_well_founded	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1 expectx1 helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_count_unjudged_obligations_counts_both_kinds	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_when_mutated	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx1 assertx1 expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_when_mutated	src/frontend/core/sema/layers/tests/termination.rs	assert_eqx2 assertx1 expectx3 helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 native_arithmetic_matrix_queryable	src/frontend/core/sema/operator_interfaces.rs	assert_eqx4 assertx3 is_nonex2 unwrapx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 nominal_entries_match_across_representations	src/frontend/core/sema/operator_interfaces.rs	assertx3 expectx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 interface_defs_registered_for_routing	src/frontend/core/sema/operator_interfaces.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

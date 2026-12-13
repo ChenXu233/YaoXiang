@@ -13,15 +13,6 @@ use crate::middle::ir::ir::{ConstValue, Operand};
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use crate::util::span::Span;
 
-/// 内置 `.len()` 方法的接收者分类（与 sema `container_member_type` 同口径）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::middle) enum BuiltinLenKind {
-    /// 容器元素/条目数（`Vec` / `Array` / `Dict`）：发 `Instruction::StringLength`
-    Container,
-    /// 字符串 UTF-8 字符数（`String`）：发 `Call "std.string.len"`
-    String,
-}
-
 /// 把命名空间表达式拆成「头 + 字段段列表」，供 [`Resolver`] 解析。
 ///
 /// `std.io.println`（FieldAccess 链）→ `("std", ["io", "println"])`；
@@ -1287,52 +1278,22 @@ impl AstToIrGenerator {
         }
     }
 
-    /// 判定 `expr.len()` 是否属于核心容器/字符串的内置 `.len()` 方法。
-    ///
-    /// 剥掉 `Ref` 层（RFC-009 §2.8 读透明）：`Vec` / `Array` / `Dict` 走容器长度指令
-    /// `Instruction::StringLength`；`String` 走 `std.string.len`（UTF-8 字符数，
-    /// 与 `string.len(s)` 口径一致，不走 `StringLength` 的字节数实现）。
-    pub(in crate::middle) fn builtin_len_receiver_kind(
+    /// 兜底判定 `expr.len()` 的内置接收者分类（仅用于未经过 sema 的直驱 IR 单测；
+    /// 生产路径由 `self.builtin_len_calls` 按 `PlanId` 单源权威决定）。
+    pub(in crate::middle) fn builtin_len_receiver_kind_fallback(
         &self,
         expr: &Expr,
-    ) -> Option<BuiltinLenKind> {
+    ) -> Option<crate::frontend::core::sema::types::BuiltinLenKind> {
         let mut ty = self
             .expr_value_type(expr)
-            .or_else(|| self.get_expr_mono_type(expr))
-            .or_else(|| {
-                let ast::Expr::FieldAccess {
-                    expr: obj, field, ..
-                } = expr
-                else {
-                    return None;
-                };
-                let mut owner = self
-                    .expr_value_type(obj)
-                    .or_else(|| self.get_expr_mono_type(obj))?;
-                while let MonoType::Ref { inner, .. } = owner {
-                    owner = *inner;
-                }
-                match owner {
-                    MonoType::Struct(s) => s
-                        .instantiated_fields()
-                        .iter()
-                        .find(|f| f.name == *field)
-                        .map(|f| f.ty.clone()),
-                    MonoType::TypeRef(id) => self
-                        .struct_definitions
-                        .get(&id)
-                        .and_then(|fields| fields.iter().find(|f| f.name == *field))
-                        .map(|f| MonoType::from(f.ty.clone())),
-                    _ => None,
-                }
-            })?;
+            .or_else(|| self.get_expr_mono_type(expr))?;
         while let MonoType::Ref { inner, .. } = ty {
             ty = *inner;
         }
         if ty.is_vec() || ty.is_array() || ty.is_dict() {
-            Some(BuiltinLenKind::Container)
+            Some(crate::frontend::core::sema::types::BuiltinLenKind::Container)
         } else if ty.is_string() {
-            Some(BuiltinLenKind::String)
+            Some(crate::frontend::core::sema::types::BuiltinLenKind::String)
         } else {
             None
         }

@@ -918,15 +918,23 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
                    mut k = 0\n\
                    while k < list.len(nums) { nums = nums; k = k + 1 }\n\
                    }\n";
+    let bad_index_grow_src = "main: () -> Void = {\n\
+                              mut k = 0\n\
+                              while k < nums.len() { nums[nums.len()] = 0; k = k + 1 }\n\
+                              }\n";
     let ok_mod = parse(&tokenize(ok_src).expect("词法失败")).module;
     let bad_mod = parse(&tokenize(bad_src).expect("词法失败")).module;
+    let bad_index_grow_mod = parse(&tokenize(bad_index_grow_src).expect("词法失败")).module;
     let refined: HashSet<String> = ["k".to_string()].into_iter().collect();
 
     // Act
     let mut ok_checker = TerminationChecker::new().set_refined_vars(refined.clone());
     let ok_results = ok_checker.check_module(&ok_mod, &TypeEnvironment::new());
-    let mut bad_checker = TerminationChecker::new().set_refined_vars(refined);
+    let mut bad_checker = TerminationChecker::new().set_refined_vars(refined.clone());
     let bad_results = bad_checker.check_module(&bad_mod, &TypeEnvironment::new());
+    let mut bad_grow_checker = TerminationChecker::new().set_refined_vars(refined);
+    let bad_grow_results =
+        bad_grow_checker.check_module(&bad_index_grow_mod, &TypeEnvironment::new());
 
     // Assert
     let ok_errs: Vec<String> = ok_results
@@ -939,6 +947,11 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
         .filter_map(|r| r.into_result().err())
         .map(|d| d.code)
         .collect();
+    let bad_grow_errs: Vec<String> = bad_grow_results
+        .into_iter()
+        .filter_map(|r| r.into_result().err())
+        .map(|d| d.code)
+        .collect();
     assert!(
         ok_errs.is_empty(),
         "不变容器的 list.len(nums) / nums.len() 上界应证明终止；实际错误: {ok_errs:?}"
@@ -947,5 +960,10 @@ fn test_termination_pure_length_call_bound_proves_when_invariant_and_rejects_whe
         bad_errs,
         vec!["E4021".to_string()],
         "循环体修改容器 nums 后上界不再不变，必须保守报 E4021；实际: {bad_errs:?}"
+    );
+    assert_eq!(
+        bad_grow_errs,
+        vec!["E4021".to_string()],
+        "循环体通过索引写入 nums[nums.len()] = 0 增长容器时上界不再不变，必须报 E4021；实际: {bad_grow_errs:?}"
     );
 }

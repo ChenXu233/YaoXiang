@@ -863,6 +863,11 @@ impl TypeChecker {
             Some(bc) => bc.finalize_expr_result_types(),
             None => HashMap::new(),
         };
+        let builtin_len_calls = self
+            .body_checker
+            .as_ref()
+            .map(|bc| bc.builtin_len_calls.clone())
+            .unwrap_or_default();
 
         // #321 W1003：未使用导入警告（Warning 级，不阻断编译，经 warnings 通道流出）
         let import_warnings = self.collect_unused_import_warnings(module);
@@ -910,6 +915,7 @@ impl TypeChecker {
             try_expr_impls,
             match_scrutinee_types,
             expr_result_types,
+            builtin_len_calls,
             overload_resolutions:
                 crate::frontend::core::sema::types::OverloadResolutions::from_entries(
                     self.body_checker

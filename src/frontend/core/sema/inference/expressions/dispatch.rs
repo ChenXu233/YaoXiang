@@ -694,7 +694,7 @@ impl<'a> ExpressionInferrer<'a> {
         // issue #538）；实参推断对状态位的覆盖不参与判定，非
         // FieldAccess 被调方在调用边界丢弃并清残留。
         self.last_method_binding_key = None;
-        self.last_builtin_member_fn = false;
+        self.last_builtin_len_kind = None;
         let obj_ty = self.infer_expr(obj)?;
         let obj_ty = self.solver.resolve_type(&obj_ty);
 
@@ -803,8 +803,13 @@ impl<'a> ExpressionInferrer<'a> {
             MonoType::Generic { .. } if Self::container_member_type(&resolved, field).is_some() => {
                 let member_ty =
                     Self::container_member_type(&resolved, field).expect("guard 已判定");
-                if matches!(member_ty, MonoType::Fn { .. }) {
-                    self.last_builtin_member_fn = true;
+                if matches!(member_ty, MonoType::Fn { .. }) && field == "len" {
+                    let kind = if resolved.is_string() {
+                        crate::frontend::core::sema::types::BuiltinLenKind::String
+                    } else {
+                        crate::frontend::core::sema::types::BuiltinLenKind::Container
+                    };
+                    self.last_builtin_len_kind = Some(kind);
                 }
                 Ok(member_ty)
             }

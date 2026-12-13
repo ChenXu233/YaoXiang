@@ -612,18 +612,20 @@ impl<'a> ExpressionInferrer<'a> {
                     }
                     if let Some(prefix) = module_prefix {
                         self.note_import_use(prefix);
-                        if let Some(resolved_mod) = self
+                        let resolved_mod = self
                             .import_face
-                            .and_then(|face| face.namespace_module(prefix))
-                        {
-                            if !sum_name.module().is_empty() && resolved_mod != sum_name.module() {
-                                return Err(ErrorCodeDefinition::type_mismatch(
-                                    &sum_name.project(),
-                                    &format!("{resolved_mod}.{qual_type}"),
-                                )
-                                .at(span)
-                                .build());
-                            }
+                            .and_then(|face| face.namespace_module(prefix));
+                        let module_matches = match resolved_mod {
+                            Some(m) => !sum_name.module().is_empty() && m == sum_name.module(),
+                            None => !sum_name.module().is_empty() && prefix == sum_name.module(),
+                        };
+                        if !module_matches {
+                            return Err(ErrorCodeDefinition::type_mismatch(
+                                &sum_name.project(),
+                                &format!("{prefix}.{qual_type}"),
+                            )
+                            .at(span)
+                            .build());
                         }
                     }
                 }
