@@ -1,11 +1,13 @@
 // AOT-1 最小原生运行时。此文件在每次原生构建时由系统 C 编译器编译，
 // 最终产物只引用这里导出的 C ABI 与目标系统 C 基础库，不引用 Rust/VM/LLVM。
+#include <errno.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef struct {
     const char *file;
@@ -1128,6 +1130,144 @@ YxString __yx_rt_read_line(void) {
     free(buffer);
     YxString value = {result, length};
     return value;
+}
+
+// std.fs 的 C 入口。路径是 {ptr, len}（不以 NUL 结尾），先复制成 NUL 终止
+// 的临时缓冲；嵌入 NUL 视为非法路径。文件内容按字节读写，不校验 UTF-8。
+static char *yx_path_cstr(const uint8_t *path, uint64_t path_len) {
+    if (memchr(path, 0, (size_t)path_len) != NULL) {
+        fputs("error: file path contains a NUL byte\n", stderr);
+        exit(1);
+    }
+    char *buffer = malloc((size_t)path_len + 1);
+    if (buffer == NULL) {
+        fputs("error: out of memory while copying a file path\n", stderr);
+        exit(1);
+    }
+    if (path_len != 0) {
+        memcpy(buffer, path, (size_t)path_len);
+    }
+    buffer[path_len] = '\0';
+    return buffer;
+}
+
+__attribute__((noreturn)) static void yx_fs_fail(
+    const char *operation,
+    const char *path
+) {
+    char message[512];
+    const int written = snprintf(
+        message,
+        sizeof message,
+        "Failed to %s '%s': %s",
+        operation,
+        path,
+        strerror(errno)
+    );
+    yx_fail(
+        6007,
+        message,
+        written > 0 ? (uint64_t)written : 0,
+        (YxLocation){NULL, 0, 0, 0}
+    );
+}
+
+YxString __yx_rt_fs_read_file(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    FILE *file = fopen(cpath, "rb");
+    if (file == NULL) {
+        yx_fs_fail("read file", cpath);
+    }
+    size_t capacity = 4096;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (buffer == NULL) {
+        fclose(file);
+        free(cpath);
+        fputs("error: out of memory while reading a file\n", stderr);
+        exit(1);
+    }
+    for (;;) {
+        if (length == capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                fclose(file);
+                free(buffer);
+                free(cpath);
+                fputs("error: file is too large\n", stderr);
+                exit(1);
+            }
+            capacity *= 2;
+            char *grown = realloc(buffer, capacity);
+            if (grown == NULL) {
+                fclose(file);
+                free(buffer);
+                free(cpath);
+                fputs("error: out of memory while reading a file\n", stderr);
+                exit(1);
+            }
+            buffer = grown;
+        }
+        const size_t read = fread(buffer + length, 1, capacity - length, file);
+        length += read;
+        if (read == 0) {
+            if (ferror(file)) {
+                fclose(file);
+                free(buffer);
+                free(cpath);
+                yx_fs_fail("read file", cpath);
+            }
+            break;
+        }
+    }
+    fclose(file);
+    free(cpath);
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, buffer, length);
+    }
+    free(buffer);
+    YxString value = {result, length};
+    return value;
+}
+
+int64_t __yx_rt_fs_write_file(
+    const uint8_t *path,
+    uint64_t path_len,
+    const uint8_t *content,
+    uint64_t content_len,
+    int64_t append
+) {
+    char *cpath = yx_path_cstr(path, path_len);
+    FILE *file = fopen(cpath, append != 0 ? "ab" : "wb");
+    if (file == NULL) {
+        yx_fs_fail(append != 0 ? "append to file" : "write file", cpath);
+    }
+    if (content_len != 0 && fwrite(content, 1, (size_t)content_len, file) != content_len) {
+        fclose(file);
+        yx_fs_fail("write file", cpath);
+    }
+    if (fclose(file) != 0) {
+        yx_fs_fail("close file", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_stat(const uint8_t *path, uint64_t path_len, int64_t kind) {
+    char *cpath = yx_path_cstr(path, path_len);
+    struct stat info;
+    const int found = stat(cpath, &info) == 0;
+    free(cpath);
+    if (!found) {
+        return 0;
+    }
+    if (kind == 0) {
+        return 1;
+    }
+    if (kind == 1) {
+        return S_ISREG(info.st_mode) ? 1 : 0;
+    }
+    return S_ISDIR(info.st_mode) ? 1 : 0;
 }
 
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是

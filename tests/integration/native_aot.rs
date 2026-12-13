@@ -4772,6 +4772,37 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fs_file_io_matches_vm() {
+        // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
+        // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。
+        let dir = TempDir::new().expect("fs io tempdir");
+        let path = dir.path().join("data.txt");
+        let literal = path
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             use std.io\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.write_file(\"{literal}\", \"hello\"), \"write\")\n\
+                 assert.assert(fs.append_file(\"{literal}\", \" world\"), \"append\")\n\
+                 assert.assert(fs.read_file(\"{literal}\") == \"hello world\", \"read\")\n\
+                 assert.assert(fs.exists(\"{literal}\"), \"exists\")\n\
+                 assert.assert(fs.is_file(\"{literal}\"), \"is_file\")\n\
+                 assert.assert(!fs.is_dir(\"{literal}\"), \"is_dir\")\n\
+                 io.println(fs.read_file(\"{literal}\"))\n\
+             }}\n\
+             main()\n"
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(&source, "fs_file_io");
+    }
+
+    #[test]
     fn test_native_read_line_matches_vm() {
         // Arrange: 三行输入覆盖普通行、CRLF 行与 EOF 空行；结果逐行输出，
         // 同时断言 read_line 的 owned 字符串 alloc == free。

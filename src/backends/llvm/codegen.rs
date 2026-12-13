@@ -95,6 +95,12 @@ struct RuntimeFunctions<'ctx> {
     print_space: FunctionValue<'ctx>,
     /// `{i8*, i64}()`：读一行并返回新建 owned 字符串（去行尾换行）。
     read_line: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：std.fs.read_file。
+    fs_read_file: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, ptr, i64, i64)`：std.fs.write_file/append_file（最后参数 1 = append）。
+    fs_write_file: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, i64)`：std.fs.exists/is_file/is_dir（kind 0/1/2）。
+    fs_stat: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -2943,6 +2949,96 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.fs.read_file" => {
+                let path = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.fs.read_file has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_read_file,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.read_file",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.read_file returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.write_file" | "std.fs.append_file" => {
+                let (path, content) = match args {
+                    [path, content, ..] => (path, content),
+                    _ => bail!("{name} expects a path and content"),
+                };
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let (content_ptr, content_len) = self.string_parts(*content)?;
+                let append = self
+                    .context
+                    .i64_type()
+                    .const_int(u64::from(name == "std.fs.append_file"), false);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_write_file,
+                    &[
+                        path_ptr.into(),
+                        path_len.into(),
+                        content_ptr.into(),
+                        content_len.into(),
+                        append.into(),
+                    ],
+                    "fs.write_file",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.write.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.exists" | "std.fs.is_file" | "std.fs.is_dir" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let kind = match name {
+                    "std.fs.exists" => 0,
+                    "std.fs.is_file" => 1,
+                    _ => 2,
+                };
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_stat,
+                    &[
+                        path_ptr.into(),
+                        path_len.into(),
+                        self.context.i64_type().const_int(kind, false).into(),
+                    ],
+                    "fs.stat",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let found = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.stat.found",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(found.into()),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -4731,6 +4827,30 @@ fn declare_runtime<'ctx>(
         string_type(context).fn_type(&[], false),
         None,
     );
+    let fs_read_file = module.add_function(
+        "__yx_rt_fs_read_file",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_write_file = module.add_function(
+        "__yx_rt_fs_write_file",
+        i64_ty.fn_type(
+            &[
+                ptr_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+            ],
+            false,
+        ),
+        None,
+    );
+    let fs_stat = module.add_function(
+        "__yx_rt_fs_stat",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5082,6 +5202,9 @@ fn declare_runtime<'ctx>(
         print_str,
         print_space,
         read_line,
+        fs_read_file,
+        fs_write_file,
+        fs_stat,
         math_abs,
         math_max,
         math_min,

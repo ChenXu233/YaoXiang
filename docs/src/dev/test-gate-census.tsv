@@ -3113,6 +3113,7 @@ test_native_embedded_nul_stdout_matches_vm	tests/integration/native_aot.rs	helpe
 test_native_embedded_nul_comparison_matches_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_println_stdout_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_multi_argument_print_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_fs_file_io_matches_vm	tests/integration/native_aot.rs	expectx1 helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_read_line_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_math_clamp_matches_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_math_scalar_builtins_match_vm	tests/integration/native_aot.rs	helperx19	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

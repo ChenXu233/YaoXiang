@@ -841,6 +841,18 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[],
             returns: ScalarType::String,
         }),
+        "std.fs.read_file" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.fs.write_file" | "std.fs.append_file" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
+        "std.fs.exists" | "std.fs.is_file" | "std.fs.is_dir" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
         // std.math 标量入口：整数 abs/max/min 与浮点 fabs/fmax/fmin/sqrt/
         // floor/ceil/round。参数与返回类型都是 AOT 已有的 Int/Float 事实。
         "std.math.abs" => Some(StdBuiltin {
@@ -2812,7 +2824,7 @@ fn analyze_stream(
                             result.values[id.0 as usize] = MonoType::Float(64);
                         }
                     }
-                    if name.as_str() == "std.io.read_line" {
+                    if matches!(name.as_str(), "std.io.read_line" | "std.fs.read_file") {
                         if let Some(Operand::Value(id)) = dst {
                             result.values[id.0 as usize] = MonoType::make_string();
                         }
