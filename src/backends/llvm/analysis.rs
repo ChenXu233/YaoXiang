@@ -3512,6 +3512,14 @@ fn analyze_stream(
                         // 字段读取在 lower 中常无前向值表类型（`TypeRef("?")`），
                         // 将其记入已推导值集，使 `p.x + p.y` 等下游表达式可沿精确字段类型传播。
                         variant_derived_values.insert(id.0);
+                        // 与 `LoadIndex` 同源：无类型证据的 String 字段在 lower 侧无 `Drop(Value)`，
+                        // 非转移位置记作借用（不 retain），转移位置（Ret / Phi 单用）保留独立引用。
+                        if field_ty == ScalarType::String
+                            && !transferred_values.contains(&id.0)
+                            && !phi_transfers.contains(id)
+                        {
+                            result.borrowed_index_results.insert(id.0);
+                        }
                     }
                     if matches!(src, Operand::Value(src_id) if variant_derived_values.contains(&src_id.0))
                     {

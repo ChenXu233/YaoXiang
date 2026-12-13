@@ -1809,16 +1809,18 @@ impl<'ctx> Emitter<'ctx> {
                     }
                     other => bail!("LoadField source is {other:?}, not a Struct or Tuple"),
                 };
-                self.write(
-                    &mut *locals,
-                    values,
+                let borrows = matches!(
                     dst,
-                    Value {
-                        ty: field_ty,
-                        repr: Some(loaded),
-                    },
-                    analysis,
-                )?;
+                    Operand::Value(id) if analysis.borrowed_index_results.contains(&id.0)
+                );
+                let field_val = Value {
+                    ty: field_ty,
+                    repr: Some(loaded),
+                };
+                if field_ty == ScalarType::String && !borrows {
+                    self.retain_owned_value(field_val)?;
+                }
+                self.write(&mut *locals, values, dst, field_val, analysis)?;
             }
             Instruction::StoreField {
                 dst, field, src, ..

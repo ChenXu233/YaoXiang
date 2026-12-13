@@ -4834,11 +4834,46 @@ fn test_native_enum_backward_jmpifnot_does_not_panic() {
 
 #[test]
 fn test_native_local_written_from_arg_is_not_stolen() {
-    // Arrange：非帧前段局部槽 Local(1) 由 Arg(0) 直接写入后再读出拼接，
-    // 禁止触发 Perceus 局部槽窃取（防止 FBIP 误释放调用方持有的借用参数）。
+    // Arrange：覆盖 Case A（无 Drop(Local) 单读单写）与 Case B（带 Drop(Local) 且读后覆写）
+    // 两条 Perceus 窃取候选路径：非帧前段局部槽 Local(1) 由 Arg(0) 直接写入后，
+    // 两条路径都必须因 `arg_written_locals` 守卫而禁止窃取（撤销该守卫本测试必红）。
     let str_ty = MonoType::make_string();
-    let function = FunctionIR {
-        name: "f".to_string(),
+    let make_locals = || {
+        vec![
+            LocalSlot {
+                name: Some("arg0".to_string()),
+                ty: str_ty.clone(),
+                scope_depth: 0,
+                quantity: None,
+                origin: None,
+            },
+            LocalSlot {
+                name: Some("copy".to_string()),
+                ty: str_ty.clone(),
+                scope_depth: 1,
+                quantity: None,
+                origin: None,
+            },
+        ]
+    };
+    let make_values = || {
+        vec![
+            ValueInfo {
+                ty: str_ty.clone(),
+                debug_name: None,
+                defining_block: 0,
+            },
+            ValueInfo {
+                ty: str_ty.clone(),
+                debug_name: None,
+                defining_block: 0,
+            },
+        ]
+    };
+
+    // Case A：无 Drop(Local(1))，唯一读后不再使用 Local(1)
+    let fn_case_a = FunctionIR {
+        name: "f_case_a".to_string(),
         def: None,
         params: vec![str_ty.clone()],
         return_type: str_ty.clone(),
@@ -4867,60 +4902,103 @@ fn test_native_local_written_from_arg_is_not_stolen() {
                         src: Operand::Value(ValueId(0)),
                         span: at(4, 1),
                     },
-                    Instruction::Drop {
-                        src: Operand::Local(1),
-                        span: at(5, 1),
-                    },
                     Instruction::Ret {
                         value: Some(Operand::Value(ValueId(1))),
-                        span: at(6, 1),
+                        span: at(5, 1),
                     },
                 ],
                 successors: vec![],
             }],
             entry: 0,
-            locals: vec![
-                LocalSlot {
-                    name: Some("arg0".to_string()),
-                    ty: str_ty.clone(),
-                    scope_depth: 0,
-                    quantity: None,
-                    origin: None,
-                },
-                LocalSlot {
-                    name: Some("copy".to_string()),
-                    ty: str_ty.clone(),
-                    scope_depth: 1,
-                    quantity: None,
-                    origin: None,
-                },
-            ],
-            values: vec![
-                ValueInfo {
-                    ty: str_ty.clone(),
-                    debug_name: None,
-                    defining_block: 0,
-                },
-                ValueInfo {
-                    ty: str_ty,
-                    debug_name: None,
-                    defining_block: 0,
-                },
-            ],
+            locals: make_locals(),
+            values: make_values(),
             value_slots: vec![],
         },
     };
-    let mut module = ModuleIR::default();
-    module.functions.push(function);
-    module.entry_function = Some("f".to_string());
+
+    // Case B：带 Drop(Local(1))，且读后在同一块内覆写 Local(1)
+    let fn_case_b = FunctionIR {
+        name: "f_case_b".to_string(),
+        def: None,
+        params: vec![str_ty.clone()],
+        return_type: MonoType::Void,
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Load {
+                        dst: Operand::Local(1),
+                        src: Operand::Arg(0),
+                        span: at(1, 1),
+                    },
+                    Instruction::Load {
+                        dst: Operand::Value(ValueId(0)),
+                        src: Operand::Local(1),
+                        span: at(2, 1),
+                    },
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(1)),
+                        lhs: Operand::Value(ValueId(0)),
+                        rhs: Operand::Const(ConstValue::String("!".to_string())),
+                        span: at(3, 1),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(0)),
+                        span: at(4, 1),
+                    },
+                    Instruction::Store {
+                        dst: Operand::Local(1),
+                        src: Operand::Value(ValueId(1)),
+                        span: at(5, 1),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(1)),
+                        span: at(6, 1),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Local(1),
+                        span: at(7, 1),
+                    },
+                    Instruction::Ret {
+                        value: None,
+                        span: at(8, 1),
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: make_locals(),
+            values: make_values(),
+            value_slots: vec![],
+        },
+    };
+
+    let mut module_a = ModuleIR::default();
+    module_a.functions.push(fn_case_a);
+    module_a.entry_function = Some("f_case_a".to_string());
+
+    let mut module_b = ModuleIR::default();
+    module_b.functions.push(fn_case_b);
+    module_b.entry_function = Some("f_case_b".to_string());
 
     // Act
-    let analysis = analyze_module(&module, "arg_copy.yx").expect("valid arg copy module");
+    let analysis_a = analyze_module(&module_a, "arg_copy_a.yx").expect("valid arg copy module A");
+    let analysis_b = analyze_module(&module_b, "arg_copy_b.yx").expect("valid arg copy module B");
 
     // Assert
     assert!(
-        analysis.functions["f"].perceus_local_steals.is_empty(),
-        "local slot written from Arg must never be stolen by Perceus: {:?}",
-        analysis.functions["f"].perceus_local_steals
+        analysis_a.functions["f_case_a"]
+            .perceus_local_steals
+            .is_empty(),
+        "Case A local slot written from Arg must never be stolen by Perceus: {:?}",
+        analysis_a.functions["f_case_a"].perceus_local_steals
+    );
+    assert!(
+        analysis_b.functions["f_case_b"]
+            .perceus_local_steals
+            .is_empty(),
+        "Case B local slot written from Arg must never be stolen by Perceus: {:?}",
+        analysis_b.functions["f_case_b"].perceus_local_steals
     );
 }

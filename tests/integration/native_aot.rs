@@ -7996,6 +7996,187 @@ mod enabled {
             );
         }
     }
+
+    #[test]
+    fn test_native_tuple_load_field_string_survives_tuple_drop_and_return() {
+        // Arrange: 合成 IR 复现 Tuple LoadField 读取动态 String 字段后立即 Drop 原 Tuple
+        // 再经 Ret 返回该 String 的路径——LoadField 必须为非借用 String 字段获取独立引用，
+        // 避免 Drop(Tuple) 提前释放并毒化字符串（UAF），且调用方释放后 alloc == free == 1、live == 0。
+        use yaoxiang::frontend::core::sema::MonoType;
+        use yaoxiang::middle::ir::ir::{ValueId, ValueInfo};
+
+        let string_ty = || MonoType::Generic {
+            name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                .expect("String is a valid bare type name"),
+            args: Vec::new(),
+        };
+        let tuple_ty = || MonoType::make_tuple(vec![string_ty(), MonoType::Int(64)]);
+
+        let extract_fn = FunctionIR {
+            name: "extract_str".to_string(),
+            def: None,
+            params: vec![],
+            return_type: string_ty(),
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(0)),
+                            lhs: Operand::Const(ConstValue::String("hel".to_string())),
+                            rhs: Operand::Const(ConstValue::String("lo".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::NewTuple {
+                            dst: Operand::Value(ValueId(1)),
+                            items: vec![
+                                Operand::Value(ValueId(0)),
+                                Operand::Const(ConstValue::Int(42)),
+                            ],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::LoadField {
+                            dst: Operand::Value(ValueId(2)),
+                            src: Operand::Value(ValueId(1)),
+                            field: 0,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(2))),
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ValueInfo {
+                        ty: string_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: tuple_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: string_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+
+        let main_fn = FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Call {
+                            dst: Some(Operand::Value(ValueId(0))),
+                            func: Operand::Const(ConstValue::String("extract_str".to_string())),
+                            args: vec![],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Value(ValueId(0)),
+                            rhs: Operand::Const(ConstValue::String("hello".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(ValueId(1)),
+                                Operand::Const(ConstValue::String(
+                                    "extracted string survives tuple drop".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ValueInfo {
+                        ty: string_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: MonoType::Bool,
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+
+        let mut module = ModuleIR::default();
+        module.functions.push(extract_fn);
+        module.functions.push(main_fn);
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("main".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+
+        // Act / Assert
+        for optimize in [false, true] {
+            let (_dir, executable) =
+                build_synthetic(&module, "tuple_load_field_string_survives_drop", optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "Tuple LoadField String after Drop(Tuple) failed (O{}): {}",
+                u8::from(optimize),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                (trace.alloc, trace.free, trace.live),
+                (1, 1, 0),
+                "dynamic string extracted via LoadField must be allocated and freed exactly once (O{})",
+                u8::from(optimize)
+            );
+        }
+    }
 }
 
 #[cfg(not(all(
