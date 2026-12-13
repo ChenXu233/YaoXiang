@@ -2,6 +2,7 @@
 // 最终产物只引用这里导出的 C ABI 与目标系统 C 基础库，不引用 Rust/VM/LLVM。
 #include <inttypes.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -201,6 +202,13 @@ _Static_assert(
     sizeof(YxObjectHeader) == 32,
     "the object header must keep the payload 16-byte aligned"
 );
+_Static_assert(
+    offsetof(YxObjectHeader, refcount) == 0,
+    "inline LLVM RC fast-path expects refcount at offset 0 of YxObjectHeader"
+);
+
+// 导出给 LLVM 内联 RC 快路径读取的跟踪开关（0 = 关闭，1 = 开启 YX_RC_TRACE）。
+uint8_t __yx_rt_rc_trace_flag = 0;
 
 static uint64_t yx_rc_allocs = 0;
 static uint64_t yx_rc_frees = 0;
@@ -236,6 +244,7 @@ static int yx_rc_trace(void) {
         const int enabled =
             value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
         yx_rc_trace_state = enabled ? 1 : -1;
+        __yx_rt_rc_trace_flag = enabled ? 1u : 0u;
         if (enabled) {
             atexit(yx_rc_report);
         }
@@ -281,6 +290,18 @@ static void yx_rc_untrack(const void *object) {
     }
 }
 
+static void yx_rc_retrack(const void *old_object, void *new_object) {
+    if (old_object == new_object) {
+        return;
+    }
+    for (size_t index = 0; index < yx_rc_live_len; index++) {
+        if (yx_rc_live[index] == old_object) {
+            yx_rc_live[index] = new_object;
+            return;
+        }
+    }
+}
+
 static YxObjectHeader *yx_rc_header(void *object) {
     return ((YxObjectHeader *)object) - 1;
 }
@@ -300,6 +321,26 @@ void __yx_rt_retain(void *object) {
     yx_rc_header(object)->refcount += 1;
 }
 
+// 内联 LLVM RC 快路径的冷析构慢分支（Phase 2 B1a）：仅当内联快路径把
+// refcount 从 1 减到 0 时调用，执行析构并回收内存。
+void __yx_rt_release_destroy(void *object) {
+    if (object == NULL) {
+        return;
+    }
+    YxObjectHeader *header = yx_rc_header(object);
+    if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC ||
+         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE) &&
+        header->destroy != NULL) {
+        header->destroy(object);
+    }
+    if (yx_rc_trace()) {
+        yx_rc_frees += 1;
+        yx_rc_untrack(object);
+        memset(object, YX_RC_POISON, (size_t)header->size);
+    }
+    free(header);
+}
+
 // 释放一个引用：计数归零时回收对象。null 空转。
 // immortal 判定必须在递减**之前**：字面量的头在只读段，写它就是崩溃。
 void __yx_rt_release(void *object) {
@@ -317,22 +358,7 @@ void __yx_rt_release(void *object) {
     if (header->refcount != 0) {
         return;
     }
-    // 析构先于毒化与 free（S3.4 / S4.1）：环境析构读载荷里的字符串字段、容器
-    // 析构逐元素 release，毒化会把载荷刷成 0xDD；析构期间对象自身仍然有效。
-    // 无字段可释放的布局（无字符串字段的环境、标量元素容器、owned 字符串与
-    // 字面量）登记 NULL，这里空转——「没有字段要 release」与「没有析构」是
-    // 同一种形态。
-    if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC ||
-         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE) &&
-        header->destroy != NULL) {
-        header->destroy(object);
-    }
-    if (yx_rc_trace()) {
-        yx_rc_frees += 1;
-        yx_rc_untrack(object);
-        memset(object, YX_RC_POISON, (size_t)header->size);
-    }
-    free(header);
+    __yx_rt_release_destroy(object);
 }
 
 // ── 闭包环境（curry）─────────────────────────────────────────────
@@ -493,6 +519,42 @@ void *__yx_rt_str_concat(
         yx_rc_track(bytes);
     }
     return bytes;
+}
+
+// FBIP 独占原地复用字符串拼接（Phase 2 B2）：消费 `lhs` 的所有权引用。
+// 当 `lhs` 是独占 owned 字符串（`refcount == 1`、`kind == STRING` 且非空拼接）时
+// 直接 `realloc` 原地扩展缓冲，零额外 alloc/free；共享或字面量时退回新建并释放 `lhs`。
+void *__yx_rt_str_concat_reuse(
+    const uint8_t *lhs,
+    uint64_t lhs_len,
+    const uint8_t *rhs,
+    uint64_t rhs_len
+) {
+    if (lhs != NULL && lhs_len != 0 && rhs_len != 0) {
+        YxObjectHeader *header = yx_rc_header((void *)lhs);
+        if (header->kind == YX_OBJECT_KIND_STRING && header->refcount == 1) {
+            if (lhs_len > UINT64_MAX - rhs_len) {
+                fputs("error: string concatenation length overflows\n", stderr);
+                exit(1);
+            }
+            const uint64_t length = lhs_len + rhs_len;
+            YxObjectHeader *grown = realloc(header, sizeof(YxObjectHeader) + (size_t)length);
+            if (grown == NULL) {
+                fputs("error: out of memory while growing reused string\n", stderr);
+                exit(1);
+            }
+            grown->size = length;
+            uint8_t *bytes = (uint8_t *)(grown + 1);
+            memcpy(bytes + lhs_len, rhs, (size_t)rhs_len);
+            if (yx_rc_trace()) {
+                yx_rc_retrack(lhs, bytes);
+            }
+            return bytes;
+        }
+    }
+    void *fresh = __yx_rt_str_concat(lhs, lhs_len, rhs, rhs_len);
+    __yx_rt_release((void *)lhs);
+    return fresh;
 }
 
 // ── Vec 容器（S4.1，可增长）───────────────────────────────────────
@@ -779,6 +841,53 @@ void __yx_rt_vec_destroy(void *handle) {
     state->data = NULL;
     state->len = 0;
     state->cap = 0;
+}
+
+// FBIP 独占复用 / 写时拷贝（Phase 2 B2）：消费一个 `Vec` 句柄的所有权引用。
+// - 若 `header->refcount == 1`（独占持有），直接原地返回同一状态块与元素缓冲（零分配、零拷贝）；
+// - 若 `header->refcount > 1`（被别名共享），分配独立副本并逐元素拷贝（String 元素 retain），
+//   再 release 旧句柄，确保共享别名绝不被原地篡改。
+void *__yx_rt_vec_ensure_unique(void *handle, uint64_t elem_kind) {
+    if (handle == NULL) {
+        return NULL;
+    }
+    YxObjectHeader *header = yx_rc_header(handle);
+    if (header->refcount == 1) {
+        return handle;
+    }
+    const YxVecState *old_state = (const YxVecState *)handle;
+    void *fresh_handle = __yx_rt_vec_alloc(old_state->elem_size, old_state->len, header->destroy);
+    YxVecState *new_state = yx_vec_state(fresh_handle);
+    if (old_state->len != 0) {
+        const uint64_t bytes = old_state->len * old_state->elem_size;
+        memcpy(new_state->data, old_state->data, (size_t)bytes);
+        if (elem_kind == YX_DICT_SLOT_STRING) {
+            const YxString *items = (const YxString *)new_state->data;
+            for (uint64_t index = 0; index < new_state->len; index++) {
+                __yx_rt_retain((void *)items[index].ptr);
+            }
+        }
+    }
+    __yx_rt_release(handle);
+    return fresh_handle;
+}
+
+// FBIP 值语义 `std.list.pop`（Phase 2 B2）：独占原地缩短长度（释放弹出的 String 元素），
+// 共享时先 CoW 拷贝，空列表原样返回（与 `src/std/list.yx` 同口径）。
+void *__yx_rt_vec_pop_fbip(void *handle, uint64_t elem_kind) {
+    void *unique = __yx_rt_vec_ensure_unique(handle, elem_kind);
+    YxVecState *state = yx_vec_state(unique);
+    if (state == NULL || state->len == 0) {
+        return unique;
+    }
+    state->len -= 1;
+    if (elem_kind == YX_DICT_SLOT_STRING) {
+        YxString *items = (YxString *)state->data;
+        __yx_rt_release((void *)items[state->len].ptr);
+        items[state->len].ptr = NULL;
+        items[state->len].len = 0;
+    }
+    return unique;
 }
 
 // Vec(String) 的容器析构：计数归零时逐元素 release 一次，再 free 数据区。

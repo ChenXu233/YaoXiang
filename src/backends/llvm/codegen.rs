@@ -24,8 +24,9 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owned_value_rule, owns_heap_object, ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload,
-    FunctionAnalysis, ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
+    owned_value_rule, owns_heap_object, std_list_op, ConstructorSpec, ContainerScalar, EnumLayout,
+    EnumPayload, FunctionAnalysis, ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType,
+    StdListOp, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -92,13 +93,23 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i64, ptr)`：堆闭包环境的分配入口（带头分配，返回载荷指针；失败即退出）。
     /// 第二参数是环境析构（按布局生成的 `void(ptr)`），无字符串字段时为 null。
     env_alloc: FunctionValue<'ctx>,
-    /// `void(ptr)`：取走一个引用（对象头 refcount +1）；null 空转。
+    /// `void(ptr)`：取走一个引用（对象头 refcount +1）；null 空转（YX_RC_TRACE 慢路径）。
     retain: FunctionValue<'ctx>,
-    /// `void(ptr)`：释放一个引用（计数归零时回收对象）；null 空转。
+    /// `void(ptr)`：释放一个引用（计数归零时回收对象）；null 空转（YX_RC_TRACE 慢路径）。
     release: FunctionValue<'ctx>,
+    /// `void(ptr)`：内联 RC 快路径的冷析构慢分支（仅当 refcount 归零时调用）。
+    release_destroy: FunctionValue<'ctx>,
+    /// `i8` 外部全局：运行时 `YX_RC_TRACE` 跟踪开关（0 = 快路径内联，1 = 走 C 诊断路径）。
+    rc_trace_flag: inkwell::values::GlobalValue<'ctx>,
     /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
     /// 失败即退出，永远不返回操作数指针）。
     str_concat: FunctionValue<'ctx>,
+    /// `ptr(i8*, i64, i8*, i64)`：FBIP 独占原地复用字符串拼接（Phase 2 B2）。
+    str_concat_reuse: FunctionValue<'ctx>,
+    /// `ptr(ptr handle, i64 elem_kind)`：FBIP Vec 独占复用 / 共享 CoW 拷贝（Phase 2 B2）。
+    vec_ensure_unique: FunctionValue<'ctx>,
+    /// `ptr(ptr handle, i64 elem_kind)`：FBIP Vec 值语义 `pop`（Phase 2 B2）。
+    vec_pop_fbip: FunctionValue<'ctx>,
     /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
     /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
@@ -153,6 +164,9 @@ pub(super) struct Emitter<'ctx> {
     /// 扁平 Enum 按 tag 条件 retain/release 的内部辅助函数缓存（Phase 2 A5）：
     /// 避免在调用点（含 Phi 边终结指令之前）分裂基本块。
     enum_rc_helpers: HashMap<(EnumLayout, bool), FunctionValue<'ctx>>,
+    /// 按需生成的 `alwaysinline` 内联 RC 快路径辅助函数（Phase 2 B1a）。
+    rc_retain_fast: Option<FunctionValue<'ctx>>,
+    rc_release_fast: Option<FunctionValue<'ctx>>,
     /// Dict 键/值的栈 spill 槽（S4.2）：运行时入口按指针收键/值，每类标量一份，
     /// 在函数入口块预分配（循环里的索引不逐迭代动态 alloca）。键与值分开两份：
     /// `Dict(String, String)` 的键、值类型相同，共用槽会让后写的值覆盖先写的键。
@@ -194,6 +208,8 @@ impl<'ctx> Emitter<'ctx> {
             runtime,
             env_destroyers: HashMap::new(),
             enum_rc_helpers: HashMap::new(),
+            rc_retain_fast: None,
+            rc_release_fast: None,
             dict_key_spill_slots: HashMap::new(),
             dict_value_spill_slots: HashMap::new(),
             string_globals: HashMap::new(),
@@ -220,7 +236,9 @@ impl<'ctx> Emitter<'ctx> {
             .iter()
             .filter(|function| reachable.contains(&function.name))
         {
-            if matches!(function.body, FunctionBody::TypeDecl { .. }) {
+            if function.name.starts_with("std.")
+                || matches!(function.body, FunctionBody::TypeDecl { .. })
+            {
                 continue;
             }
             self.declare_function(function)?;
@@ -252,6 +270,9 @@ impl<'ctx> Emitter<'ctx> {
             .iter()
             .filter(|function| reachable.contains(&function.name))
         {
+            if function.name.starts_with("std.") {
+                continue;
+            }
             let FunctionBody::Code { blocks, .. } = &function.body else {
                 continue;
             };
@@ -736,16 +757,26 @@ impl<'ctx> Emitter<'ctx> {
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. } => {
                 let value = self.read(&*locals, values, src, analysis)?;
-                // R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
-                // 参数绑定（`Local <- Arg`）是借用；来自 `VariantPayload` 的单用转移值
-                // 已在提取点 retain 一次且无 `Drop(Value)`，此处直接转移不再重复 retain。
+                // R2 拷贝即 retain + Phase 2 B1b Perceus 所有权转移/局部槽窃取：
+                // - 参数绑定（`Local <- Arg`）是借用；
+                // - `transferred_variant_payloads` / `perceus_last_use_transfers` 直接转移所有权；
+                // - `perceus_local_steals` 在 `Load v <- %slot` 处直接接管并清零 `%slot`，
+                //   不增加 refcount，使下游 FBIP 命中 `refcount == 1` 原地复用。
                 let parameter_binding =
                     matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
-                let transferred_payload = matches!(
+                let transferred_value = matches!(
                     src,
-                    Operand::Value(id) if analysis.transferred_variant_payloads.contains(&id.0)
+                    Operand::Value(id)
+                        if analysis.transferred_variant_payloads.contains(&id.0)
+                            || analysis.perceus_last_use_transfers.contains(&id.0)
                 );
-                if !parameter_binding && !transferred_payload {
+                let stolen_local = analysis.perceus_local_steals.contains(&instruction_index);
+                if stolen_local {
+                    if let Operand::Local(slot) = src {
+                        let entry = locals[slot];
+                        self.zero_local_slot(entry)?;
+                    }
+                } else if !parameter_binding && !transferred_value {
                     self.retain_owned_value(value)?;
                 }
                 self.write(&mut *locals, values, dst, value, analysis)?;
@@ -788,8 +819,18 @@ impl<'ctx> Emitter<'ctx> {
                     // （R1 同构），这里不再 retain。
                     let (lhs_ptr, lhs_len) = self.string_parts(left)?;
                     let (rhs_ptr, rhs_len) = self.string_parts(right)?;
+                    // Phase 2 B2：若 lhs 命中 FBIP 末次使用转移，走 `__yx_rt_str_concat_reuse`
+                    // 消费 lhs 并在 `refcount == 1` 时原地 `realloc` 复用缓冲。
+                    let concat_fn = if matches!(
+                        lhs,
+                        Operand::Value(id) if analysis.fbip_str_concat_lhs.contains(&id.0)
+                    ) {
+                        self.runtime.str_concat_reuse
+                    } else {
+                        self.runtime.str_concat
+                    };
                     let call = llvm(self.builder.build_call(
-                        self.runtime.str_concat,
+                        concat_fn,
                         &[
                             lhs_ptr.into(),
                             lhs_len.into(),
@@ -1274,38 +1315,46 @@ impl<'ctx> Emitter<'ctx> {
                     let resolved = def
                         .and_then(|id| self.analysis.definitions.get(&id.0))
                         .unwrap_or(name);
-                    let target = self.functions[resolved];
-                    let signature = &self.analysis.signatures[resolved];
-                    let return_type = signature.return_type;
-                    let mut call_args = call_values
-                        .iter()
-                        .filter_map(|value| value.repr.map(Into::into))
-                        .collect::<Vec<BasicMetadataValueEnum<'_>>>();
-                    if signature.closure_env.is_some() {
-                        // 闭包函数 ABI 的第一位是隐藏 env 指针。直接调用没有函数值
-                        // 可依，只有非捕获闭包（空布局）能走到这里——捕获闭包的直调
-                        // 已由分析层带位置拒绝。
-                        call_args.insert(
-                            0,
-                            self.context
-                                .ptr_type(AddressSpace::default())
-                                .const_null()
-                                .into(),
-                        );
-                    }
-                    let call = llvm(self.builder.build_call(target, &call_args, "call"))?;
-                    if let Some(dst) = dst {
-                        let returned = if return_type == ScalarType::Void {
-                            Value::void()
-                        } else {
-                            Value {
-                                ty: return_type,
-                                repr: call.try_as_basic_value().basic(),
-                            }
-                        };
-                        // R3 转移：callee 的 Ret 把引用交给 caller，Call 的 dst
-                        // 收养（不再 retain）。
-                        self.write(&mut *locals, values, dst, returned, analysis)?;
+                    if let Some(list_op) = std_list_op(resolved) {
+                        let returned =
+                            self.emit_std_list_op(list_op, args, &call_values, *span, analysis)?;
+                        if let Some(dst) = dst {
+                            self.write(&mut *locals, values, dst, returned, analysis)?;
+                        }
+                    } else {
+                        let target = self.functions[resolved];
+                        let signature = &self.analysis.signatures[resolved];
+                        let return_type = signature.return_type;
+                        let mut call_args = call_values
+                            .iter()
+                            .filter_map(|value| value.repr.map(Into::into))
+                            .collect::<Vec<BasicMetadataValueEnum<'_>>>();
+                        if signature.closure_env.is_some() {
+                            // 闭包函数 ABI 的第一位是隐藏 env 指针。直接调用没有函数值
+                            // 可依，只有非捕获闭包（空布局）能走到这里——捕获闭包的直调
+                            // 已由分析层带位置拒绝。
+                            call_args.insert(
+                                0,
+                                self.context
+                                    .ptr_type(AddressSpace::default())
+                                    .const_null()
+                                    .into(),
+                            );
+                        }
+                        let call = llvm(self.builder.build_call(target, &call_args, "call"))?;
+                        if let Some(dst) = dst {
+                            let returned = if return_type == ScalarType::Void {
+                                Value::void()
+                            } else {
+                                Value {
+                                    ty: return_type,
+                                    repr: call.try_as_basic_value().basic(),
+                                }
+                            };
+                            // R3 转移：callee 的 Ret 把引用交给 caller，Call 的 dst
+                            // 收养（不再 retain）。
+                            self.write(&mut *locals, values, dst, returned, analysis)?;
+                        }
                     }
                 }
             }
@@ -1549,6 +1598,7 @@ impl<'ctx> Emitter<'ctx> {
                             item,
                             Operand::Value(id)
                                 if analysis.transferred_variant_payloads.contains(&id.0)
+                                    || analysis.perceus_last_use_transfers.contains(&id.0)
                         );
                         if !transferred {
                             self.retain_owned_value(value)?;
@@ -1946,7 +1996,12 @@ impl<'ctx> Emitter<'ctx> {
                         self.vec_write_check(handle, index_value, *span)?;
                         let element_pointer =
                             self.vec_element_pointer(handle, element, index_value)?;
-                        self.vec_element_store(element_pointer, element, value)?;
+                        let retain_new = !matches!(
+                            src,
+                            Operand::Value(id)
+                                if analysis.perceus_last_use_transfers.contains(&id.0)
+                        );
+                        self.vec_element_store(element_pointer, element, value, retain_new)?;
                     }
                     ScalarType::Dict { key, value } => {
                         // S4.2：按键插入或更新（重复键 last-wins）。String 键/值的
@@ -2088,7 +2143,13 @@ impl<'ctx> Emitter<'ctx> {
                             )
                         })?;
                         if owns_heap_object(value.ty) {
-                            self.release_owned_value(value)?;
+                            // Phase 2 B1b/B2：所有权已由 Perceus/FBIP 转移给唯一消费点，跳过 release。
+                            let transferred = analysis.perceus_last_use_transfers.contains(&id.0)
+                                || analysis.fbip_str_concat_lhs.contains(&id.0)
+                                || analysis.fbip_vec_call_args.contains(&id.0);
+                            if !transferred {
+                                self.release_owned_value(value)?;
+                            }
                             dropped_in_block.insert(id.0);
                         }
                     }
@@ -2183,6 +2244,7 @@ impl<'ctx> Emitter<'ctx> {
                             payload,
                             Operand::Value(id)
                                 if analysis.transferred_variant_payloads.contains(&id.0)
+                                    || analysis.perceus_last_use_transfers.contains(&id.0)
                         );
                         if !transferred {
                             self.retain_owned_value(value)?;
@@ -2953,6 +3015,7 @@ impl<'ctx> Emitter<'ctx> {
         pointer: PointerValue<'ctx>,
         element: ContainerScalar,
         value: Value<'ctx>,
+        retain_new: bool,
     ) -> Result<()> {
         let repr = value
             .repr
@@ -2963,13 +3026,161 @@ impl<'ctx> Emitter<'ctx> {
         }
         let string_ty = string_type(self.context);
         let previous = llvm(self.builder.build_load(string_ty, pointer, "vec.previous"))?;
-        self.retain_owned_value(value)?;
+        if retain_new {
+            self.retain_owned_value(value)?;
+        }
         llvm(self.builder.build_store(pointer, repr))?;
         self.release_owned_value(Value {
             ty: ScalarType::String,
             repr: Some(previous),
         })?;
         Ok(())
+    }
+
+    /// 发射 `std.list.{len,get,append,set,pop}` 的 FBIP 原生通道（Phase 2 B2）。
+    fn emit_std_list_op(
+        &mut self,
+        op: StdListOp,
+        arg_operands: &[Operand],
+        args: &[Value<'ctx>],
+        span: Span,
+        analysis: &FunctionAnalysis,
+    ) -> Result<Value<'ctx>> {
+        let ScalarType::Vec(elem) = args[0].ty else {
+            bail!("std.list op expects Vec argument, got {:?}", args[0].ty);
+        };
+        let handle = args[0]
+            .repr
+            .ok_or_else(|| anyhow!("std.list Vec argument has no LLVM value"))?
+            .into_pointer_value();
+        let elem_kind = self
+            .context
+            .i64_type()
+            .const_int(elem.runtime_slot_tag(), false);
+        match op {
+            StdListOp::Len => {
+                let call = llvm(self.builder.build_call(
+                    self.runtime.vec_len,
+                    &[handle.into()],
+                    "list.len",
+                ))?;
+                let len = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("vec_len returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(len),
+                })
+            }
+            StdListOp::Get => {
+                let index = args[1]
+                    .repr
+                    .ok_or_else(|| anyhow!("std.list.get index has no LLVM value"))?
+                    .into_int_value();
+                self.vec_read_check(handle, index, span)?;
+                let ptr = self.vec_element_pointer(handle, elem, index)?;
+                let elem_ty = elem.scalar();
+                let llvm_ty = llvm_type(self.context, elem_ty)
+                    .ok_or_else(|| anyhow!("Vec element {elem_ty:?} has no LLVM type"))?;
+                let loaded = llvm(self.builder.build_load(llvm_ty, ptr, "list.get"))?;
+                let out = Value {
+                    ty: elem_ty,
+                    repr: Some(loaded),
+                };
+                self.retain_owned_value(out)?;
+                Ok(out)
+            }
+            StdListOp::Append => {
+                let transferred = matches!(
+                    arg_operands.first(),
+                    Some(Operand::Value(id)) if analysis.fbip_vec_call_args.contains(&id.0)
+                );
+                if !transferred {
+                    self.retain_owned_value(args[0])?;
+                }
+                let unique_call = llvm(self.builder.build_call(
+                    self.runtime.vec_ensure_unique,
+                    &[handle.into(), elem_kind.into()],
+                    "list.unique",
+                ))?;
+                let unique = unique_call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("vec_ensure_unique returned no pointer"))?
+                    .into_pointer_value();
+                let len_call = llvm(self.builder.build_call(
+                    self.runtime.vec_len,
+                    &[unique.into()],
+                    "list.append.len",
+                ))?;
+                let len = len_call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("vec_len returned no value"))?
+                    .into_int_value();
+                self.vec_write_check(unique, len, span)?;
+                let elem_ptr = self.vec_element_pointer(unique, elem, len)?;
+                self.vec_element_store(elem_ptr, elem, args[1], true)?;
+                Ok(Value {
+                    ty: args[0].ty,
+                    repr: Some(unique.into()),
+                })
+            }
+            StdListOp::Set => {
+                let transferred = matches!(
+                    arg_operands.first(),
+                    Some(Operand::Value(id)) if analysis.fbip_vec_call_args.contains(&id.0)
+                );
+                if !transferred {
+                    self.retain_owned_value(args[0])?;
+                }
+                let unique_call = llvm(self.builder.build_call(
+                    self.runtime.vec_ensure_unique,
+                    &[handle.into(), elem_kind.into()],
+                    "list.unique",
+                ))?;
+                let unique = unique_call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("vec_ensure_unique returned no pointer"))?
+                    .into_pointer_value();
+                let index = args[1]
+                    .repr
+                    .ok_or_else(|| anyhow!("std.list.set index has no LLVM value"))?
+                    .into_int_value();
+                self.vec_write_check(unique, index, span)?;
+                let elem_ptr = self.vec_element_pointer(unique, elem, index)?;
+                self.vec_element_store(elem_ptr, elem, args[2], true)?;
+                Ok(Value {
+                    ty: args[0].ty,
+                    repr: Some(unique.into()),
+                })
+            }
+            StdListOp::Pop => {
+                let transferred = matches!(
+                    arg_operands.first(),
+                    Some(Operand::Value(id)) if analysis.fbip_vec_call_args.contains(&id.0)
+                );
+                if !transferred {
+                    self.retain_owned_value(args[0])?;
+                }
+                let pop_call = llvm(self.builder.build_call(
+                    self.runtime.vec_pop_fbip,
+                    &[handle.into(), elem_kind.into()],
+                    "list.pop",
+                ))?;
+                let unique = pop_call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("vec_pop_fbip returned no pointer"))?
+                    .into_pointer_value();
+                Ok(Value {
+                    ty: args[0].ty,
+                    repr: Some(unique.into()),
+                })
+            }
+        }
     }
 
     /// 被移出的容器局部槽在作用域出口补一次 release（S4.1）。
@@ -3466,10 +3677,8 @@ impl<'ctx> Emitter<'ctx> {
         let Some(handle) = self.rc_handle(value)? else {
             return Ok(());
         };
-        llvm(
-            self.builder
-                .build_call(self.runtime.retain, &[handle.into()], "rc.retain"),
-        )?;
+        let fast = self.ensure_rc_retain_fast()?;
+        llvm(self.builder.build_call(fast, &[handle.into()], "rc.retain"))?;
         Ok(())
     }
 
@@ -3518,11 +3727,177 @@ impl<'ctx> Emitter<'ctx> {
         let Some(handle) = self.rc_handle(value)? else {
             return Ok(());
         };
+        let fast = self.ensure_rc_release_fast()?;
         llvm(
             self.builder
-                .build_call(self.runtime.release, &[handle.into()], "rc.release"),
+                .build_call(fast, &[handle.into()], "rc.release"),
         )?;
         Ok(())
+    }
+
+    /// 按需生成 `alwaysinline` 内联 retain 快路径 `@__yx_rc_retain_fast(ptr)`（Phase 2 B1a）：
+    /// 非 trace 模式下在调用点内联展开 null/immortal 判定与非原子 `refcount += 1`，零 C 调用开销；
+    /// `YX_RC_TRACE=1` 时走原有 `__yx_rt_retain` 保留全部诊断语义。
+    fn ensure_rc_retain_fast(&mut self) -> Result<FunctionValue<'ctx>> {
+        if let Some(existing) = self.rc_retain_fast {
+            return Ok(existing);
+        }
+        let ptr_ty = self.context.ptr_type(AddressSpace::default());
+        let i8_ty = self.context.i8_type();
+        let i64_ty = self.context.i64_type();
+        let fn_ty = self.context.void_type().fn_type(&[ptr_ty.into()], false);
+        let helper =
+            self.module
+                .add_function("__yx_rc_retain_fast", fn_ty, Some(Linkage::Internal));
+        let alwaysinline = inkwell::attributes::Attribute::get_named_enum_kind_id("alwaysinline");
+        helper.add_attribute(
+            inkwell::attributes::AttributeLoc::Function,
+            self.context.create_enum_attribute(alwaysinline, 0),
+        );
+        self.rc_retain_fast = Some(helper);
+
+        let b = self.context.create_builder();
+        let entry = self.context.append_basic_block(helper, "entry");
+        let check_trace = self.context.append_basic_block(helper, "check_trace");
+        let trace_slow = self.context.append_basic_block(helper, "trace_slow");
+        let fast_path = self.context.append_basic_block(helper, "fast_path");
+        let inc_bb = self.context.append_basic_block(helper, "inc");
+        let done = self.context.append_basic_block(helper, "done");
+
+        let obj = helper
+            .get_first_param()
+            .expect("retain fast param")
+            .into_pointer_value();
+        b.position_at_end(entry);
+        let is_null = llvm(b.build_int_compare(
+            IntPredicate::EQ,
+            llvm(b.build_ptr_to_int(obj, i64_ty, "obj.int"))?,
+            i64_ty.const_zero(),
+            "is.null",
+        ))?;
+        llvm(b.build_conditional_branch(is_null, done, check_trace))?;
+
+        b.position_at_end(check_trace);
+        let flag = llvm(b.build_load(
+            i8_ty,
+            self.runtime.rc_trace_flag.as_pointer_value(),
+            "trace.flag",
+        ))?
+        .into_int_value();
+        let is_traced =
+            llvm(b.build_int_compare(IntPredicate::NE, flag, i8_ty.const_zero(), "is.traced"))?;
+        llvm(b.build_conditional_branch(is_traced, trace_slow, fast_path))?;
+
+        b.position_at_end(trace_slow);
+        llvm(b.build_call(self.runtime.retain, &[obj.into()], ""))?;
+        llvm(b.build_unconditional_branch(done))?;
+
+        b.position_at_end(fast_path);
+        let neg32 = i64_ty.const_int((-32i64) as u64, true);
+        let rc_ptr = unsafe { llvm(b.build_in_bounds_gep(i8_ty, obj, &[neg32], "rc.ptr"))? };
+        let rc = llvm(b.build_load(i64_ty, rc_ptr, "rc"))?.into_int_value();
+        let is_immortal = llvm(b.build_int_compare(
+            IntPredicate::EQ,
+            rc,
+            i64_ty.const_int(u64::MAX, false),
+            "is.immortal",
+        ))?;
+        llvm(b.build_conditional_branch(is_immortal, done, inc_bb))?;
+
+        b.position_at_end(inc_bb);
+        let next_rc = llvm(b.build_int_add(rc, i64_ty.const_int(1, false), "rc.inc"))?;
+        llvm(b.build_store(rc_ptr, next_rc))?;
+        llvm(b.build_unconditional_branch(done))?;
+
+        b.position_at_end(done);
+        llvm(b.build_return(None))?;
+        Ok(helper)
+    }
+
+    /// 按需生成 `alwaysinline` 内联 release 快路径 `@__yx_rc_release_fast(ptr)`（Phase 2 B1a）：
+    /// 非 trace 模式下内联展开 null/immortal 判定与 `refcount -= 1`，仅当归零时调冷分支
+    /// `__yx_rt_release_destroy`。
+    fn ensure_rc_release_fast(&mut self) -> Result<FunctionValue<'ctx>> {
+        if let Some(existing) = self.rc_release_fast {
+            return Ok(existing);
+        }
+        let ptr_ty = self.context.ptr_type(AddressSpace::default());
+        let i8_ty = self.context.i8_type();
+        let i64_ty = self.context.i64_type();
+        let fn_ty = self.context.void_type().fn_type(&[ptr_ty.into()], false);
+        let helper =
+            self.module
+                .add_function("__yx_rc_release_fast", fn_ty, Some(Linkage::Internal));
+        let alwaysinline = inkwell::attributes::Attribute::get_named_enum_kind_id("alwaysinline");
+        helper.add_attribute(
+            inkwell::attributes::AttributeLoc::Function,
+            self.context.create_enum_attribute(alwaysinline, 0),
+        );
+        self.rc_release_fast = Some(helper);
+
+        let b = self.context.create_builder();
+        let entry = self.context.append_basic_block(helper, "entry");
+        let check_trace = self.context.append_basic_block(helper, "check_trace");
+        let trace_slow = self.context.append_basic_block(helper, "trace_slow");
+        let fast_path = self.context.append_basic_block(helper, "fast_path");
+        let dec_bb = self.context.append_basic_block(helper, "dec");
+        let destroy_bb = self.context.append_basic_block(helper, "destroy");
+        let done = self.context.append_basic_block(helper, "done");
+
+        let obj = helper
+            .get_first_param()
+            .expect("release fast param")
+            .into_pointer_value();
+        b.position_at_end(entry);
+        let is_null = llvm(b.build_int_compare(
+            IntPredicate::EQ,
+            llvm(b.build_ptr_to_int(obj, i64_ty, "obj.int"))?,
+            i64_ty.const_zero(),
+            "is.null",
+        ))?;
+        llvm(b.build_conditional_branch(is_null, done, check_trace))?;
+
+        b.position_at_end(check_trace);
+        let flag = llvm(b.build_load(
+            i8_ty,
+            self.runtime.rc_trace_flag.as_pointer_value(),
+            "trace.flag",
+        ))?
+        .into_int_value();
+        let is_traced =
+            llvm(b.build_int_compare(IntPredicate::NE, flag, i8_ty.const_zero(), "is.traced"))?;
+        llvm(b.build_conditional_branch(is_traced, trace_slow, fast_path))?;
+
+        b.position_at_end(trace_slow);
+        llvm(b.build_call(self.runtime.release, &[obj.into()], ""))?;
+        llvm(b.build_unconditional_branch(done))?;
+
+        b.position_at_end(fast_path);
+        let neg32 = i64_ty.const_int((-32i64) as u64, true);
+        let rc_ptr = unsafe { llvm(b.build_in_bounds_gep(i8_ty, obj, &[neg32], "rc.ptr"))? };
+        let rc = llvm(b.build_load(i64_ty, rc_ptr, "rc"))?.into_int_value();
+        let is_immortal = llvm(b.build_int_compare(
+            IntPredicate::EQ,
+            rc,
+            i64_ty.const_int(u64::MAX, false),
+            "is.immortal",
+        ))?;
+        llvm(b.build_conditional_branch(is_immortal, done, dec_bb))?;
+
+        b.position_at_end(dec_bb);
+        let next_rc = llvm(b.build_int_sub(rc, i64_ty.const_int(1, false), "rc.dec"))?;
+        llvm(b.build_store(rc_ptr, next_rc))?;
+        let reached_zero =
+            llvm(b.build_int_compare(IntPredicate::EQ, next_rc, i64_ty.const_zero(), "rc.zero"))?;
+        llvm(b.build_conditional_branch(reached_zero, destroy_bb, done))?;
+
+        b.position_at_end(destroy_bb);
+        llvm(b.build_call(self.runtime.release_destroy, &[obj.into()], ""))?;
+        llvm(b.build_unconditional_branch(done))?;
+
+        b.position_at_end(done);
+        llvm(b.build_return(None))?;
+        Ok(helper)
     }
 
     /// 按需生成模块内部辅助函数 `@__yx_enum_{retain,release}.N(enum_val)`，
@@ -4584,6 +4959,18 @@ fn declare_runtime<'ctx>(
         context.void_type().fn_type(&[ptr_ty.into()], false),
         None,
     );
+    let release_destroy = module.add_function(
+        "__yx_rt_release_destroy",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let cold_kind = inkwell::attributes::Attribute::get_named_enum_kind_id("cold");
+    release_destroy.add_attribute(
+        inkwell::attributes::AttributeLoc::Function,
+        context.create_enum_attribute(cold_kind, 0),
+    );
+    let rc_trace_flag = module.add_global(context.i8_type(), None, "__yx_rt_rc_trace_flag");
+    rc_trace_flag.set_linkage(Linkage::External);
     // 浮点 floor 取模：`f64(f64, f64)`，与 VM 的 `floor_mod_f64` 同一实现语义。
     let f64_ty = context.f64_type();
     let floor_mod_f64 = module.add_function(
@@ -4723,6 +5110,21 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&string_compare, false),
         None,
     );
+    let str_concat_reuse = module.add_function(
+        "__yx_rt_str_concat_reuse",
+        ptr_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let vec_ensure_unique = module.add_function(
+        "__yx_rt_vec_ensure_unique",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let vec_pop_fbip = module.add_function(
+        "__yx_rt_vec_pop_fbip",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     RuntimeFunctions {
         sadd_overflow,
         ssub_overflow,
@@ -4742,7 +5144,12 @@ fn declare_runtime<'ctx>(
         env_alloc,
         retain,
         release,
+        release_destroy,
+        rc_trace_flag,
         str_concat,
+        str_concat_reuse,
+        vec_ensure_unique,
+        vec_pop_fbip,
         vec_alloc,
         vec_data,
         vec_len,

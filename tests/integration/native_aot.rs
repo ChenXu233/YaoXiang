@@ -7417,6 +7417,81 @@ mod enabled {
         assert_native_matches_vm(source, "enum_option_result_string");
         assert_native_owned_rc_counts(source, "enum_option_result_string_rc", 2);
     }
+
+    #[test]
+    fn test_native_fbip_string_concat_chain_reuses_buffer_with_single_alloc() {
+        // Arrange: 链式拼接 `(("a" + "b") + "c") + "d"` 通过 Perceus 转移 + FBIP
+        // `__yx_rt_str_concat_reuse` 原地 realloc 复用同一块堆缓冲：全程仅 1 次 alloc / 1 次 free。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    s = ((\"a\" + \"b\") + \"c\") + \"d\"\n",
+            "    assert.assert(s == \"abcd\", \"chained fbip concat\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_str_chain");
+        assert_native_owned_rc_counts(source, "fbip_str_chain_rc", 1);
+    }
+
+    #[test]
+    fn test_native_fbip_std_list_loop_reuses_vec_in_place_matches_vm() {
+        // Arrange: 循环中对独占 `Vec(Int)` 反复执行 `list.append` / `list.set` / `list.pop`，
+        // Perceus 局部槽窃取保证每次调用 `refcount == 1`，全程仅 1 个 Vec 堆对象（零拷贝复用）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    mut xs = [10]\n",
+            "    mut i = 0\n",
+            "    while i < 8 {\n",
+            "        xs = list.append(xs, i)\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    xs = list.set(xs, 0, 99)\n",
+            "    xs = list.pop(xs)\n",
+            "    assert.assert(list.len(xs) == 8, \"fbip list len\")\n",
+            "    assert.assert(list.get(xs, 0) == 99, \"fbip list set 0\")\n",
+            "    assert.assert(list.get(xs, 7) == 6, \"fbip list pop last\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_list_loop");
+        assert_native_owned_rc_counts(source, "fbip_list_loop_rc", 1);
+    }
+
+    #[test]
+    fn test_native_fbip_std_list_string_and_shared_cow_match_vm() {
+        // Arrange: `Vec(String)` 走 `list.append` / `list.set` / `list.pop` 并在函数借用参数
+        // 共享（`refcount > 1`）时自动触发写时拷贝，不篡改调用方原容器且零泄漏。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "extend_copy: (xs: Vec(String)) -> Vec(String) = (xs) => {\n",
+            "    ys = list.append(xs, \"c\" + \"d\")\n",
+            "    return ys\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    base = [\"a\" + \"b\"]\n",
+            "    out = extend_copy(base)\n",
+            "    assert.assert(list.len(out) == 2, \"extended len\")\n",
+            "    assert.assert(list.get(out, 0) == \"ab\", \"extended elem 0\")\n",
+            "    assert.assert(list.get(out, 1) == \"cd\", \"extended elem 1\")\n",
+            "    shrunk = list.pop(out)\n",
+            "    assert.assert(list.len(shrunk) == 1, \"popped len\")\n",
+            "    assert.assert(list.get(shrunk, 0) == \"ab\", \"popped elem 0\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_list_string_cow");
+        assert_native_rc_release(source, "fbip_list_string_cow_rc");
+    }
 }
 
 #[cfg(not(all(

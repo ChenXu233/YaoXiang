@@ -495,3 +495,121 @@ fn test_flat_enum_option_int_emits_tagged_stack_struct_without_heap_alloc() {
         );
     }
 }
+
+/// Perceus 末次使用消除与内联 RC 快路径回归（Phase 2 B1a/B1b/B2）：
+/// - `("a" + "b") + "c"` 命中 FBIP 复用发射 `__yx_rt_str_concat_reuse`；
+/// - `Move %0 <- v` 后接 `Drop v` 消除成对 retain/release；
+/// - 释放路径发射 `alwaysinline` 的 `@__yx_rc_release_fast` 与冷析构 `__yx_rt_release_destroy`。
+#[test]
+fn test_perceus_last_use_and_fbip_emit_inline_rc_fast_path_and_reuse() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR,
+        Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange：构造 `v0 = "a" + "b"; v1 = v0 + "c"; Drop v0; Move %0 <- v1; Drop v1; Drop %0; Ret`
+    let s = Span::dummy();
+    let str_ty = MonoType::make_string();
+    let func = FunctionIR {
+        name: "perceus_chain".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Void,
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(0)),
+                        lhs: Operand::Const(ConstValue::String("a".to_string())),
+                        rhs: Operand::Const(ConstValue::String("b".to_string())),
+                        span: s,
+                    },
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(1)),
+                        lhs: Operand::Value(ValueId(0)),
+                        rhs: Operand::Const(ConstValue::String("c".to_string())),
+                        span: s,
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(0)),
+                        span: s,
+                    },
+                    Instruction::Move {
+                        dst: Operand::Local(0),
+                        src: Operand::Value(ValueId(1)),
+                        span: s,
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(1)),
+                        span: s,
+                    },
+                    Instruction::Drop {
+                        src: Operand::Local(0),
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: None,
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![LocalSlot {
+                name: Some("s".to_string()),
+                ty: str_ty.clone(),
+                scope_depth: 1,
+                quantity: None,
+                origin: None,
+            }],
+            values: vec![
+                ValueInfo {
+                    ty: str_ty.clone(),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: str_ty,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("perceus_chain".to_string())),
+        args: vec![],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "perceus.yx").expect("emit Perceus/FBIP IR");
+
+    // Assert
+    for required in [
+        "call ptr @__yx_rt_str_concat_reuse",
+        "define internal void @__yx_rc_release_fast(ptr %0)",
+        "alwaysinline",
+        "@__yx_rt_rc_trace_flag",
+        "@__yx_rt_release_destroy",
+    ] {
+        assert!(
+            ir_text.contains(required),
+            "Perceus/FBIP IR must contain {required:?}:\n{ir_text}"
+        );
+    }
+    assert!(
+        !ir_text.contains("call void @__yx_rc_retain_fast"),
+        "Perceus last-use transfer must eliminate retain on Move %0 <- v1:\n{ir_text}"
+    );
+}

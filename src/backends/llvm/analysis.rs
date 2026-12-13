@@ -862,6 +862,29 @@ impl StdBuiltin {
     }
 }
 
+/// `std.list` 原生 FBIP 通道（Phase 2 B2）：只覆盖 `len`/`get`/`append`/`set`/`pop`，
+/// 保留 `std.list.push` 拒绝以维持 20 项 AOT 等价账本边界。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StdListOp {
+    Len,
+    Get,
+    Append,
+    Set,
+    Pop,
+}
+
+pub(super) fn std_list_op(resolved: &str) -> Option<StdListOp> {
+    let base = resolved.split('(').next().unwrap_or(resolved);
+    match base {
+        "std.list.len" => Some(StdListOp::Len),
+        "std.list.get" => Some(StdListOp::Get),
+        "std.list.append" => Some(StdListOp::Append),
+        "std.list.set" => Some(StdListOp::Set),
+        "std.list.pop" => Some(StdListOp::Pop),
+        _ => None,
+    }
+}
+
 /// `std` 通道的白名单。返回 `None` 表示该名字不在支持集内（继续走用户函数解析）。
 ///
 /// 参数与返回类型全部按 IR 事实判定：实参类型取 `ValueInfo.ty`（或槽位类型），
@@ -1012,6 +1035,18 @@ pub(super) struct FunctionAnalysis {
     /// `match` 表达式预置的 `Load v <- Const(Void)` 哨兵 SSA 值（`control.rs:269`）：
     /// 进入全臂同型的 `Phi` 时作为不可达容错边按 `const_zero` 物化，不视为 live unknown。
     pub(super) match_preinit_void_values: HashSet<u32>,
+    /// Perceus 末次使用所有权转移集合（Phase 2 B1b）：同块内仅出现「唯一消费拷贝 + Drop(Value)」
+    /// 两处的 owned SSA 值，消除成对 retain + release。
+    pub(super) perceus_last_use_transfers: HashSet<u32>,
+    /// FBIP 字符串拼接复用集合（Phase 2 B2）：同块内仅出现「String Add 的 lhs + Drop(Value)」
+    /// 两处的 owned String SSA 值，转移给 `__yx_rt_str_concat_reuse` 并跳过 Drop。
+    pub(super) fbip_str_concat_lhs: HashSet<u32>,
+    /// FBIP Vec 列表调用复用集合（Phase 2 B2）：同块内仅出现「`std.list.{append,set,pop}`
+    /// 的首个实参 + Drop(Value)」两处的 owned Vec SSA 值，转移给运行时并跳过 Drop。
+    pub(super) fbip_vec_call_args: HashSet<u32>,
+    /// Perceus 局部槽窃取集合（Phase 2 B1b/B2）：扁平指令序号对应的 `Load v <- %slot`
+    /// 直接接管槽位所有权并清零 `%slot`（不额外 retain），使被消费容器/字符串在运行时保持 `rc == 1`。
+    pub(super) perceus_local_steals: HashSet<usize>,
     /// `Dict` 指令用到的键/值标量类型（S4.2）。
     ///
     /// 运行时入口按指针收键/值：发射层在调用前把值落到**入口块预分配**的栈槽
@@ -2890,45 +2925,136 @@ fn analyze_stream(
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
-                    // std 库函数（上面三个内建通道之外）不在 AOT 支持集：在**调用点**
-                    // 带位置拒绝，而不是分析库函数体时给无位置的内部错误。
-                    // StoreIndex 的写路径已支持可增长追加（xs[xs.length] = v），
-                    // 但 std.list.push/append 等库函数本身留后续切片。
-                    if resolved.starts_with("std.") {
+                    if let Some(list_op) = std_list_op(resolved) {
+                        match list_op {
+                            StdListOp::Len => {
+                                if arg_types.len() != 1
+                                    || !matches!(arg_types[0], ScalarType::Vec(_))
+                                {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                ScalarType::Int
+                            }
+                            StdListOp::Get => {
+                                if arg_types.len() != 2 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T), Int), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::Vec(elem) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Vec(T) as first argument, got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                require_type(arg_types[1], ScalarType::Int, "std.list.get index")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                let elem_ty = elem.scalar();
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, elem_ty);
+                                    }
+                                }
+                                elem_ty
+                            }
+                            StdListOp::Append => {
+                                if arg_types.len() != 2 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T), T), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::Vec(elem) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Vec(T) as first argument, got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                require_type(arg_types[1], elem.scalar(), "std.list.append item")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, arg_types[0]);
+                                    }
+                                }
+                                arg_types[0]
+                            }
+                            StdListOp::Set => {
+                                if arg_types.len() != 3 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T), Int, T), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::Vec(elem) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Vec(T) as first argument, got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                require_type(arg_types[1], ScalarType::Int, "std.list.set index")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                require_type(arg_types[2], elem.scalar(), "std.list.set value")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, arg_types[0]);
+                                    }
+                                }
+                                arg_types[0]
+                            }
+                            StdListOp::Pop => {
+                                if arg_types.len() != 1
+                                    || !matches!(arg_types[0], ScalarType::Vec(_))
+                                {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, arg_types[0]);
+                                    }
+                                }
+                                arg_types[0]
+                            }
+                        }
+                    } else if resolved.starts_with("std.") {
                         return Err(anyhow!(
                             "native AOT unsupported input at {source_name}:{}:{} in {function_name}: std library function {resolved:?} is outside the AOT support set; growable append is supported on StoreIndex (xs[xs.length] = v), but std.list functions are not part of this slice",
                             span.start.line,
                             span.start.column
                         ));
-                    }
-                    let signature = match signatures.get(resolved) {
-                        Some(signature) => signature,
-                        None => {
-                            if let Some(reason) = result.struct_errors.get(resolved) {
+                    } else {
+                        let signature = match signatures.get(resolved) {
+                            Some(signature) => signature,
+                            None => {
+                                if let Some(reason) = result.struct_errors.get(resolved) {
+                                    return Err(unsupported(format!(
+                                        "Struct type {resolved:?} is outside the S4.5 slice: {reason}"
+                                    )));
+                                }
                                 return Err(unsupported(format!(
-                                    "Struct type {resolved:?} is outside the S4.5 slice: {reason}"
+                                    "unknown direct call target {resolved:?}"
                                 )));
                             }
+                        };
+                        if signature.params != arg_types {
                             return Err(unsupported(format!(
-                                "unknown direct call target {resolved:?}"
+                                "call {resolved:?} expects {:?}, got {arg_types:?}",
+                                signature.params
                             )));
                         }
-                    };
-                    if signature.params != arg_types {
-                        return Err(unsupported(format!(
-                            "call {resolved:?} expects {:?}, got {arg_types:?}",
-                            signature.params
-                        )));
+                        // 直接调用无法提供闭包环境：捕获闭包只能经 `CallDyn` 调用
+                        // （`envptr` 来自函数值本身）。
+                        if !signature.env().is_empty() {
+                            return Err(unsupported(format!(
+                                "direct call to closure function {resolved:?}, which captures {} value(s); only an indirect call (CallDyn) can supply the environment",
+                                signature.env().len()
+                            )));
+                        }
+                        signature.return_type
                     }
-                    // 直接调用无法提供闭包环境：捕获闭包只能经 `CallDyn` 调用
-                    // （`envptr` 来自函数值本身）。
-                    if !signature.env().is_empty() {
-                        return Err(unsupported(format!(
-                            "direct call to closure function {resolved:?}, which captures {} value(s); only an indirect call (CallDyn) can supply the environment",
-                            signature.env().len()
-                        )));
-                    }
-                    signature.return_type
                 };
                 if let Some(dst) = dst {
                     write(dst, returned, &mut result, globals)?;
@@ -3987,7 +4113,264 @@ fn analyze_stream(
         .collect();
     implicit.sort_unstable();
     result.implicit_local_releases = implicit;
+    // Phase 2 B1b/B2：Perceus 末次使用所有权转移、局部槽窃取与 FBIP 独占复用分析。
+    compute_perceus_optimizations(
+        instructions,
+        block_starts,
+        frame_prefix,
+        definitions,
+        phi_transfers,
+        &match_preinit_locals,
+        &mut result,
+    );
     Ok(result)
+}
+
+/// Phase 2 B1b / B2：Perceus 末次使用 RC 对消除与 FBIP 所有权转移分析。
+///
+/// 全部判定仅依赖当前函数已验证的 SSA 指令流、槽位类型与释放事实，绝不改变任何
+/// 外部可观测语义；仅消除同块内数学上严格等价的 `retain + Drop` 对，以及可证明
+/// 后续无读写的局部槽窃取，使运行期 `header->refcount == 1` 命中原地复用。
+fn compute_perceus_optimizations(
+    instructions: &[&Instruction],
+    block_starts: &[usize],
+    frame_prefix: usize,
+    definitions: &HashMap<u32, String>,
+    phi_transfers: &HashSet<ValueId>,
+    match_preinit_locals: &HashSet<usize>,
+    result: &mut FunctionAnalysis,
+) {
+    if instructions.is_empty() {
+        return;
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    if block_starts.is_empty() {
+        ranges.push((0, instructions.len()));
+    } else {
+        for (idx, &start) in block_starts.iter().enumerate() {
+            let end = block_starts
+                .get(idx + 1)
+                .copied()
+                .unwrap_or(instructions.len());
+            if start < end {
+                ranges.push((start, end));
+            }
+        }
+    }
+    let mut instr_block: Vec<usize> = vec![0; instructions.len()];
+    for (b_idx, &(start, end)) in ranges.iter().enumerate() {
+        for slot in instr_block.iter_mut().take(end).skip(start) {
+            *slot = b_idx;
+        }
+    }
+
+    // 1. 收集每个 SSA 值在全函数的所有使用点 `(block_idx, flat_idx)`。
+    let mut value_uses: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
+    for (flat_idx, instr) in instructions.iter().enumerate() {
+        let b_idx = instr_block[flat_idx];
+        for op in instr.use_operands() {
+            if let Operand::Value(id) = op {
+                value_uses.entry(id.0).or_default().push((b_idx, flat_idx));
+            }
+        }
+    }
+
+    for (id, sites) in &value_uses {
+        if sites.len() != 2 || sites[0].0 != sites[1].0 || sites[0].1 >= sites[1].1 {
+            continue;
+        }
+        let Ok(ty) = result.value_type(ValueId(*id)) else {
+            continue;
+        };
+        if !owns_heap_object(ty) {
+            continue;
+        }
+        if result.borrowed_index_results.contains(id)
+            || phi_transfers.contains(&ValueId(*id))
+            || result.transferred_variant_payloads.contains(id)
+            || result.dead_variant_payloads.contains(id)
+        {
+            continue;
+        }
+        let use_idx = sites[0].1;
+        let drop_idx = sites[1].1;
+        let Instruction::Drop {
+            src: Operand::Value(drop_id),
+            ..
+        } = instructions[drop_idx]
+        else {
+            continue;
+        };
+        if drop_id.0 != *id {
+            continue;
+        }
+        match instructions[use_idx] {
+            Instruction::Move { dst, src, .. }
+            | Instruction::Store { dst, src, .. }
+            | Instruction::Load { dst, src, .. }
+                if matches!(dst, Operand::Local(_) | Operand::Value(_))
+                    && matches!(src, Operand::Value(v) if v.0 == *id) =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::NewTuple { items, .. }
+                if ty == ScalarType::String
+                    && items
+                        .iter()
+                        .filter(|item| matches!(item, Operand::Value(v) if v.0 == *id))
+                        .count()
+                        == 1 =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::CreateVariant { payload, .. } if matches!(payload, Operand::Value(v) if v.0 == *id) =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::StoreIndex {
+                dst, index, src, ..
+            } if ty == ScalarType::String
+                && matches!(src, Operand::Value(v) if v.0 == *id)
+                && !matches!(dst, Operand::Value(v) if v.0 == *id)
+                && !matches!(index, Operand::Value(v) if v.0 == *id)
+                && matches!(
+                    match dst {
+                        Operand::Local(s) => result.locals.get(s).copied(),
+                        Operand::Value(v) => result.value_type(*v).ok(),
+                        _ => None,
+                    },
+                    Some(ScalarType::Vec(ContainerScalar::String))
+                ) =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::Add { lhs, rhs, .. }
+                if ty == ScalarType::String
+                    && matches!(lhs, Operand::Value(v) if v.0 == *id)
+                    && !matches!(rhs, Operand::Value(v) if v.0 == *id) =>
+            {
+                result.fbip_str_concat_lhs.insert(*id);
+            }
+            Instruction::Call {
+                func: Operand::Const(ConstValue::String(name)),
+                def,
+                args,
+                ..
+            } if matches!(ty, ScalarType::Vec(_)) => {
+                let resolved = def.and_then(|d| definitions.get(&d.0)).unwrap_or(name);
+                if matches!(
+                    std_list_op(resolved),
+                    Some(StdListOp::Append | StdListOp::Set | StdListOp::Pop)
+                ) && matches!(args.first(), Some(Operand::Value(v)) if v.0 == *id)
+                    && !args[1..]
+                        .iter()
+                        .any(|arg| matches!(arg, Operand::Value(v) if v.0 == *id))
+                {
+                    result.fbip_vec_call_args.insert(*id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 2. 局部槽 Perceus 窃取：
+    //    (A) 非帧前段、无 Drop(Local)（位于 implicit_local_releases）、全函数仅 1 读 1 写且同块先写后读；
+    //    (B) 同块内 `Load v <- %slot` 之后紧邻下一次对该槽的覆写，中间既不读该槽也不 Drop 该槽。
+    let mut local_reads: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut local_writes: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for (flat_idx, instr) in instructions.iter().enumerate() {
+        let b_idx = instr_block[flat_idx];
+        for op in instr.use_operands() {
+            if let Operand::Local(slot) = op {
+                local_reads
+                    .entry(*slot)
+                    .or_default()
+                    .push((b_idx, flat_idx));
+            }
+        }
+        // `Load %slot <- void` 是 match 预初始化哨兵，不计入正式写。
+        let is_void_preinit = matches!(
+            instr,
+            Instruction::Load {
+                dst: Operand::Local(s),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } if match_preinit_locals.contains(s)
+        );
+        if !is_void_preinit {
+            for op in instr.def_operands() {
+                if let Operand::Local(slot) = op {
+                    local_writes
+                        .entry(*slot)
+                        .or_default()
+                        .push((b_idx, flat_idx));
+                }
+            }
+        }
+    }
+
+    for &(start, end) in &ranges {
+        for i in start..end {
+            let Instruction::Load {
+                dst: Operand::Value(_),
+                src: Operand::Local(slot),
+                ..
+            } = instructions[i]
+            else {
+                continue;
+            };
+            if *slot < frame_prefix || result.temp_locals.contains(slot) {
+                continue;
+            }
+            let Some(slot_ty) = result.locals.get(slot).copied() else {
+                continue;
+            };
+            if !owns_heap_object(slot_ty) || matches!(slot_ty, ScalarType::Closure) {
+                continue;
+            }
+            // Case A：单读单写同块且无 Drop(Local) 的被移出槽（如 `xs = [1,2]; ys = list.append(xs, 3)`）。
+            let case_a = !result.local_releases.contains(slot)
+                && local_reads.get(slot).is_some_and(|r| r.len() == 1)
+                && local_writes
+                    .get(slot)
+                    .is_some_and(|w| w.len() == 1 && w[0].0 == instr_block[i] && w[0].1 < i);
+            if case_a {
+                result.perceus_local_steals.insert(i);
+                continue;
+            }
+            // Case B：同块读后覆写（如循环体 `xs = list.append(xs, i)` 或 `s = s + "x"`）。
+            let mut case_b = false;
+            for instr in instructions.iter().take(end).skip(i + 1) {
+                let reads_slot = instr
+                    .use_operands()
+                    .iter()
+                    .any(|op| matches!(op, Operand::Local(s) if s == slot));
+                if reads_slot {
+                    break;
+                }
+                let writes_slot = matches!(
+                    instr,
+                    Instruction::Move { dst: Operand::Local(s), .. }
+                        | Instruction::Store { dst: Operand::Local(s), .. }
+                        | Instruction::Load { dst: Operand::Local(s), .. }
+                        | Instruction::Call { dst: Some(Operand::Local(s)), .. }
+                        | Instruction::AllocArray { dst: Operand::Local(s), .. }
+                        | Instruction::NewDict { dst: Operand::Local(s), .. }
+                        | Instruction::NewTuple { dst: Operand::Local(s), .. }
+                        | Instruction::CreateStruct { dst: Operand::Local(s), .. }
+                        | Instruction::CreateVariant { dst: Operand::Local(s), .. }
+                        if s == slot
+                );
+                if writes_slot {
+                    case_b = true;
+                    break;
+                }
+            }
+            if case_b {
+                result.perceus_local_steals.insert(i);
+            }
+        }
+    }
 }
 
 /// Phi 单用 incoming 的所有权转移事实（S3.5）。
