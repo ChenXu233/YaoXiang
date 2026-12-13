@@ -115,6 +115,8 @@ struct RuntimeFunctions<'ctx> {
     str_repeat: FunctionValue<'ctx>,
     /// `{i8*, i64}(i8*, i64, i64, i64)`：码点区间切片，返回新建 owned 字符串。
     str_substring: FunctionValue<'ctx>,
+    /// `ptr(ptr, i64, ptr, i64)`：切分成新的 `Vec(String)` 句柄。
+    str_split: FunctionValue<'ctx>,
     /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
     /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
@@ -3054,6 +3056,57 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.string.split" => {
+                let (text, separator) = match args {
+                    [text, separator, ..] => (text, separator),
+                    _ => bail!("std.string.split expects two string arguments"),
+                };
+                let (text_ptr, text_len) = self.string_parts(*text)?;
+                let (separator_ptr, separator_len) = self.string_parts(*separator)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_split,
+                    &[
+                        text_ptr.into(),
+                        text_len.into(),
+                        separator_ptr.into(),
+                        separator_len.into(),
+                    ],
+                    "str.split",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.split returned no vector"))?;
+                Ok(Value {
+                    ty: ScalarType::Vec(ContainerScalar::String),
+                    repr: Some(result),
+                })
+            }
+            "std.string.chars" => {
+                let text = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.string.chars has no argument"))?;
+                let (text_ptr, text_len) = self.string_parts(*text)?;
+                let empty = self.context.ptr_type(AddressSpace::default()).const_null();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_split,
+                    &[
+                        text_ptr.into(),
+                        text_len.into(),
+                        empty.into(),
+                        self.context.i64_type().const_zero().into(),
+                    ],
+                    "str.chars",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.chars returned no vector"))?;
+                Ok(Value {
+                    ty: ScalarType::Vec(ContainerScalar::String),
+                    repr: Some(result),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
     }
@@ -4585,6 +4638,11 @@ fn declare_runtime<'ctx>(
         ),
         None,
     );
+    let str_split = module.add_function(
+        "__yx_rt_str_split",
+        ptr_ty.fn_type(&string_compare, false),
+        None,
+    );
     RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
@@ -4615,6 +4673,7 @@ fn declare_runtime<'ctx>(
         str_char_code,
         str_repeat,
         str_substring,
+        str_split,
         vec_alloc,
         vec_data,
         vec_len,

@@ -4804,6 +4804,33 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_split_and_chars_match_vm() {
+        // Arrange: split 返回 Vec(String)，空段保留；chars 按码点切成单字符
+        // 字符串，UTF-8 多字节字符占一个元素。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    parts = string.split(\"a,b,c\", \",\")\n",
+            "    assert.assert(parts.length == 3, \"split length\")\n",
+            "    assert.assert(parts[0] == \"a\", \"split first\")\n",
+            "    assert.assert(parts[2] == \"c\", \"split last\")\n",
+            "    empty = string.split(\"a,,b\", \",\")\n",
+            "    assert.assert(empty.length == 3, \"split empty segment length\")\n",
+            "    assert.assert(empty[1] == \"\", \"split empty segment\")\n",
+            "    chars = string.chars(\"a\u{00e9}\")\n",
+            "    assert.assert(chars.length == 2, \"chars length\")\n",
+            "    assert.assert(chars[0] == \"a\", \"chars ascii\")\n",
+            "    assert.assert(chars[1] == \"\u{00e9}\", \"chars utf8\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_split_chars");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");
@@ -4815,7 +4842,7 @@ mod enabled {
                 "use std.string\n",
                 "main: () -> Void = {\n",
                 "    n = string.len(\"abc\")\n",
-                "    chars = string.chars(\"abc\")\n",
+                "    upper = string.upper(\"abc\")\n",
                 "}\n",
                 "main()\n",
             ),
@@ -4829,7 +4856,7 @@ mod enabled {
         // Assert
         let detail = format!("{error:#}");
         assert!(
-            detail.contains("std.string.chars"),
+            detail.contains("std.string.upper"),
             "rejection must name the unsupported std call: {detail}"
         );
         assert!(

@@ -1136,6 +1136,89 @@ void __yx_rt_vec_string_destroy(void *handle) {
     state->cap = 0;
 }
 
+// std.string.split / chars：构造新的 Vec(String)。空分隔符按码点切分（与
+// src/std/string.rs 的 native_split 同义）；非空分隔符保留首尾/连续空段
+//（Rust str::split 口径）。每个元素是独立 owned 字符串，容器析构负责逐个
+// release；结果句柄由调用方收养。
+static uint64_t yx_utf8_width(uint8_t lead) {
+    if ((lead & 0xF8) == 0xF0) {
+        return 4;
+    }
+    if ((lead & 0xF0) == 0xE0) {
+        return 3;
+    }
+    if ((lead & 0xE0) == 0xC0) {
+        return 2;
+    }
+    return 1;
+}
+
+static void yx_split_store(
+    void *handle,
+    uint64_t index,
+    const uint8_t *bytes,
+    uint64_t length
+) {
+    YxString *items = (YxString *)__yx_rt_vec_data(handle);
+    uint8_t *copy = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(copy, bytes, (size_t)length);
+    }
+    items[index].ptr = copy;
+    items[index].len = length;
+}
+
+void *__yx_rt_str_split(
+    const uint8_t *bytes,
+    uint64_t len,
+    const uint8_t *separator,
+    uint64_t separator_len
+) {
+    uint64_t count = 1;
+    if (separator_len == 0) {
+        count = __yx_utf8_prefix_codepoints(bytes, len);
+    } else if (separator_len <= len) {
+        const uint64_t last = len - separator_len;
+        for (uint64_t index = 0; index <= last; index += 1) {
+            if (memcmp(bytes + index, separator, (size_t)separator_len) == 0) {
+                count += 1;
+                index += separator_len - 1;
+            }
+        }
+    }
+    void *handle =
+        __yx_rt_vec_alloc(sizeof(YxString), count, __yx_rt_vec_string_destroy);
+    if (separator_len == 0) {
+        uint64_t cursor = 0;
+        uint64_t index = 0;
+        while (cursor < len && index < count) {
+            const uint64_t width = yx_utf8_width(bytes[cursor]);
+            yx_split_store(
+                handle,
+                index,
+                bytes + cursor,
+                width <= len - cursor ? width : 1
+            );
+            cursor += width <= len - cursor ? width : 1;
+            index += 1;
+        }
+        return handle;
+    }
+    uint64_t start = 0;
+    uint64_t item = 0;
+    while (start <= len && item < count) {
+        uint64_t end = start;
+        while (end + separator_len <= len &&
+               memcmp(bytes + end, separator, (size_t)separator_len) != 0) {
+            end += 1;
+        }
+        yx_split_store(handle, item, bytes + start, end - start);
+        item += 1;
+        start = end + separator_len;
+    }
+    return handle;
+}
+
 // ── Dict 容器（S4.2）──────────────────────────────────────────────
 //
 // 与 Vec 共用同一套 32 字节对象头；载荷是**字典状态块**（YxDictState）：

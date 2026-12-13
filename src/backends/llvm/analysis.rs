@@ -879,6 +879,14 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             ],
             returns: ScalarType::String,
         }),
+        "std.string.split" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Vec(ContainerScalar::String),
+        }),
+        "std.string.chars" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Vec(ContainerScalar::String),
+        }),
         _ => None,
     }
 }
