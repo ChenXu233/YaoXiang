@@ -5,7 +5,7 @@
 //! 发射时按前驱 label 登记；`Local` 槽位的 alloca 统一提到入口块，多前驱写—
 //! 汇合读由入口块 alloca 支配，分支里只保留 store。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use anyhow::{anyhow, bail, Result};
@@ -24,8 +24,8 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owned_value_rule, owns_heap_object, ConstructorSpec, ContainerScalar, FunctionAnalysis,
-    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
+    owned_value_rule, owns_heap_object, ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload,
+    FunctionAnalysis, ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -150,6 +150,9 @@ pub(super) struct Emitter<'ctx> {
     /// 闭包环境析构：按闭包目标缓存。同一目标的 env 布局由分析层保证唯一
     /// （多站点逐位一致），因此每个目标至多发射一个析构函数，内部链接。
     env_destroyers: HashMap<String, PointerValue<'ctx>>,
+    /// 扁平 Enum 按 tag 条件 retain/release 的内部辅助函数缓存（Phase 2 A5）：
+    /// 避免在调用点（含 Phi 边终结指令之前）分裂基本块。
+    enum_rc_helpers: HashMap<(EnumLayout, bool), FunctionValue<'ctx>>,
     /// Dict 键/值的栈 spill 槽（S4.2）：运行时入口按指针收键/值，每类标量一份，
     /// 在函数入口块预分配（循环里的索引不逐迭代动态 alloca）。键与值分开两份：
     /// `Dict(String, String)` 的键、值类型相同，共用槽会让后写的值覆盖先写的键。
@@ -190,6 +193,7 @@ impl<'ctx> Emitter<'ctx> {
             globals: HashMap::new(),
             runtime,
             env_destroyers: HashMap::new(),
+            enum_rc_helpers: HashMap::new(),
             dict_key_spill_slots: HashMap::new(),
             dict_value_spill_slots: HashMap::new(),
             string_globals: HashMap::new(),
@@ -573,6 +577,7 @@ impl<'ctx> Emitter<'ctx> {
         for (ordinal, block) in blocks.iter().enumerate() {
             self.builder.position_at_end(llvm_blocks[ordinal]);
             let mut terminated = false;
+            let mut dropped_in_block: HashSet<u32> = HashSet::new();
             // lower 在显式返回后追加的仅含 Ret(None) 无前驱块是标量函数的
             // 不可达填充；生成 unreachable，不产生类型错误的 ret void。
             if ordinal > 0
@@ -653,13 +658,17 @@ impl<'ctx> Emitter<'ctx> {
                         let (flow_terminated, split_exit) = self.emit_instruction(
                             &mut locals,
                             &mut values,
+                            &mut dropped_in_block,
                             signature,
                             instruction,
+                            instruction_index,
                             analysis,
                             env_pointer,
                         )?;
                         if let Some(exit) = split_exit {
                             block_exit[ordinal] = exit;
+                        } else if let Some(current) = self.builder.get_insert_block() {
+                            block_exit[ordinal] = current;
                         }
                         if flow_terminated {
                             terminated = true;
@@ -702,25 +711,41 @@ impl<'ctx> Emitter<'ctx> {
         &mut self,
         locals: &mut HashMap<usize, Slot<'ctx>>,
         values: &mut HashMap<u32, Value<'ctx>>,
+        dropped_in_block: &mut HashSet<u32>,
         signature: &OwnedSignature,
         instruction: &Instruction,
+        instruction_index: usize,
         analysis: &FunctionAnalysis,
         env_pointer: Option<PointerValue<'ctx>>,
     ) -> Result<(bool, Option<LlvmBlock<'ctx>>)> {
         let mut split_exit: Option<LlvmBlock<'ctx>> = None;
         match instruction {
+            Instruction::Load {
+                dst: Operand::Local(slot),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } if locals
+                .get(slot)
+                .is_some_and(|entry| entry.ty != ScalarType::Void) =>
+            {
+                // `match` 结果槽的预初始化哨兵：槽已按实际分支类型物化，直接清零即可。
+                let entry = locals[slot];
+                self.zero_local_slot(entry)?;
+            }
             Instruction::Move { dst, src, .. }
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. } => {
                 let value = self.read(&*locals, values, src, analysis)?;
                 // R2 拷贝即 retain：把带对象头的值写进新位置前取走一个引用。
-                // 参数绑定（`Store`/`Load`/`Move` 的 `Local <- Arg` 形态）是借用——
-                // 实参的引用属于调用方，callee 的帧槽不增加持有者；帧前段槽由
-                // #614 的 D1（帧前段不释放）在分析层拒绝，在这里 retain 只会把
-                // 调用方最后一次 release 变成泄漏。
+                // 参数绑定（`Local <- Arg`）是借用；来自 `VariantPayload` 的单用转移值
+                // 已在提取点 retain 一次且无 `Drop(Value)`，此处直接转移不再重复 retain。
                 let parameter_binding =
                     matches!(dst, Operand::Local(_)) && matches!(src, Operand::Arg(_));
-                if !parameter_binding {
+                let transferred_payload = matches!(
+                    src,
+                    Operand::Value(id) if analysis.transferred_variant_payloads.contains(&id.0)
+                );
+                if !parameter_binding && !transferred_payload {
                     self.retain_owned_value(value)?;
                 }
                 self.write(&mut *locals, values, dst, value, analysis)?;
@@ -969,6 +994,22 @@ impl<'ctx> Emitter<'ctx> {
                         ),
                     };
                     self.tuple_eq_value(left, right, left_shape, negate)?
+                } else if let (ScalarType::Enum(left_layout), ScalarType::Enum(right_layout)) =
+                    (left.ty, right.ty)
+                {
+                    if left_layout != right_layout {
+                        bail!(
+                            "Enum equality requires the same layout, got {left_layout:?} and {right_layout:?}"
+                        );
+                    }
+                    let negate = match instruction {
+                        Instruction::Eq { .. } => false,
+                        Instruction::Ne { .. } => true,
+                        other => bail!(
+                            "Enum ordering reached LLVM emission: {other:?}; analysis only accepts equality for enums"
+                        ),
+                    };
+                    self.enum_eq_value(left, right, left_layout, negate)?
                 } else if !matches!(
                     left.ty,
                     ScalarType::Int | ScalarType::Bool | ScalarType::Float | ScalarType::String
@@ -1504,7 +1545,14 @@ impl<'ctx> Emitter<'ctx> {
                         );
                     }
                     if value.ty == ScalarType::String {
-                        self.retain_owned_value(value)?;
+                        let transferred = matches!(
+                            item,
+                            Operand::Value(id)
+                                if analysis.transferred_variant_payloads.contains(&id.0)
+                        );
+                        if !transferred {
+                            self.retain_owned_value(value)?;
+                        }
                     }
                     let representation = value
                         .repr
@@ -1650,38 +1698,64 @@ impl<'ctx> Emitter<'ctx> {
             Instruction::LoadField {
                 dst, src, field, ..
             } => {
-                // S4.5 + Phase 2 A4：只读扁平 Struct 直接 extractvalue；可变堆 Struct 走 GEP + load。
+                // S4.5 + Phase 2 A4/A5：只读扁平 Struct 与扁平 Tuple 直接 extractvalue；
+                // 可变堆 Struct 走 GEP + load。
                 let container = self.read(&*locals, values, src, analysis)?;
-                let ScalarType::Struct(layout) = container.ty else {
-                    bail!("LoadField source is {:?}, not a Struct", container.ty)
-                };
-                let field_ty = layout
-                    .field(*field)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "LoadField index {field} is out of range for a {}-field struct",
-                            layout.len()
-                        )
-                    })?
-                    .scalar();
-                let repr = container
-                    .repr
-                    .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?;
-                let loaded = if layout.flat {
-                    llvm(self.builder.build_extract_value(
-                        repr.into_struct_value(),
-                        *field as u32,
-                        "struct.field",
-                    ))?
-                } else {
-                    let handle = repr.into_pointer_value();
-                    let field_pointer = self.tuple_field_pointer(handle, layout.shape, *field)?;
-                    let llvm_ty = llvm_type(self.context, field_ty)
-                        .ok_or_else(|| anyhow!("Struct field {field_ty:?} has no LLVM form"))?;
-                    llvm(
-                        self.builder
-                            .build_load(llvm_ty, field_pointer, "struct.field"),
-                    )?
+                let (field_ty, loaded) = match container.ty {
+                    ScalarType::Struct(layout) => {
+                        let field_ty = layout
+                            .field(*field)
+                            .ok_or_else(|| {
+                                anyhow!(
+                                    "LoadField index {field} is out of range for a {}-field struct",
+                                    layout.len()
+                                )
+                            })?
+                            .scalar();
+                        let repr = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?;
+                        let loaded = if layout.flat {
+                            llvm(self.builder.build_extract_value(
+                                repr.into_struct_value(),
+                                *field as u32,
+                                "struct.field",
+                            ))?
+                        } else {
+                            let handle = repr.into_pointer_value();
+                            let field_pointer =
+                                self.tuple_field_pointer(handle, layout.shape, *field)?;
+                            let llvm_ty = llvm_type(self.context, field_ty).ok_or_else(|| {
+                                anyhow!("Struct field {field_ty:?} has no LLVM form")
+                            })?;
+                            llvm(
+                                self.builder
+                                    .build_load(llvm_ty, field_pointer, "struct.field"),
+                            )?
+                        };
+                        (field_ty, loaded)
+                    }
+                    ScalarType::Tuple(shape) => {
+                        let field_ty = shape
+                            .field(*field)
+                            .ok_or_else(|| {
+                                anyhow!(
+                                    "LoadField index {field} is out of range for a {}-field tuple",
+                                    shape.len()
+                                )
+                            })?
+                            .scalar();
+                        let repr = container
+                            .repr
+                            .ok_or_else(|| anyhow!("Tuple value has no LLVM representation"))?;
+                        let loaded = llvm(self.builder.build_extract_value(
+                            repr.into_struct_value(),
+                            *field as u32,
+                            "tuple.field",
+                        ))?;
+                        (field_ty, loaded)
+                    }
+                    other => bail!("LoadField source is {other:?}, not a Struct or Tuple"),
                 };
                 self.write(
                     &mut *locals,
@@ -2001,6 +2075,12 @@ impl<'ctx> Emitter<'ctx> {
                 // 已释放的句柄。
                 match src {
                     Operand::Value(id) => {
+                        if dropped_in_block.contains(&id.0) {
+                            bail!(
+                                "Drop of ValueId({}) has no live LLVM definition; a value can be released at most once",
+                                id.0
+                            );
+                        }
                         let value = values.get(&id.0).copied().ok_or_else(|| {
                             anyhow!(
                                 "Drop of ValueId({}) has no live LLVM definition; a value can be released at most once",
@@ -2009,7 +2089,7 @@ impl<'ctx> Emitter<'ctx> {
                         })?;
                         if owns_heap_object(value.ty) {
                             self.release_owned_value(value)?;
-                            values.remove(&id.0);
+                            dropped_in_block.insert(id.0);
                         }
                     }
                     // Drop(Local)：L3 释放事实的唯一来源（#614）保证每槽恰好一条、
@@ -2061,6 +2141,166 @@ impl<'ctx> Emitter<'ctx> {
                     other => bail!(
                         "Drop of a borrowed operand reached LLVM emission: {other:?}; analysis rejects Arg/Const operands"
                     ),
+                }
+            }
+            Instruction::CreateVariant {
+                dst,
+                variant,
+                payload,
+                ..
+            } => {
+                // Phase 2 A5：和类型构造走栈扁平标签联合 `{ i32 }` 或 `{ i32, [N x i64] }`，
+                // 零堆分配、零 32B 对象头；owned 载荷按 R2 retain（或接收单用转移）。
+                let ty = self.destination_scalar_type(Some(dst), analysis)?;
+                let ScalarType::Enum(layout) = ty else {
+                    bail!("CreateVariant destination type {ty:?} is not an Enum");
+                };
+                let enum_ty = enum_struct_type(self.context, layout);
+                let tag = self.context.i32_type().const_int(*variant as u64, false);
+                let aggregate: BasicValueEnum<'ctx> = if layout.payload_words() == 0 {
+                    llvm(self.builder.build_insert_value(
+                        enum_ty.const_zero(),
+                        tag,
+                        0,
+                        "enum.tag.insert",
+                    ))?
+                    .as_basic_value_enum()
+                } else {
+                    let scratch = self.entry_alloca(enum_ty.into(), "enum.ctor.tmp")?;
+                    llvm(self.builder.build_store(scratch, enum_ty.const_zero()))?;
+                    let tag_ptr =
+                        llvm(
+                            self.builder
+                                .build_struct_gep(enum_ty, scratch, 0, "enum.tag.ptr"),
+                        )?;
+                    llvm(self.builder.build_store(tag_ptr, tag))?;
+                    let payload_shape = layout
+                        .variant(*variant as usize)
+                        .ok_or_else(|| anyhow!("CreateVariant variant {variant} out of range"))?;
+                    if payload_shape != EnumPayload::Void {
+                        let value = self.read(&*locals, values, payload, analysis)?;
+                        let transferred = matches!(
+                            payload,
+                            Operand::Value(id)
+                                if analysis.transferred_variant_payloads.contains(&id.0)
+                        );
+                        if !transferred {
+                            self.retain_owned_value(value)?;
+                        }
+                        let repr = value.repr.ok_or_else(|| {
+                            anyhow!("CreateVariant non-Void payload has no LLVM representation")
+                        })?;
+                        let payload_ptr = llvm(self.builder.build_struct_gep(
+                            enum_ty,
+                            scratch,
+                            1,
+                            "enum.payload.ptr",
+                        ))?;
+                        llvm(self.builder.build_store(payload_ptr, repr))?;
+                    }
+                    llvm(self.builder.build_load(enum_ty, scratch, "enum.val"))?
+                };
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty,
+                        repr: Some(aggregate),
+                    },
+                    analysis,
+                )?;
+            }
+            Instruction::VariantTag { dst, obj, .. } => {
+                let value = self.read(&*locals, values, obj, analysis)?;
+                let aggregate = value
+                    .repr
+                    .ok_or_else(|| anyhow!("VariantTag operand has no LLVM representation"))?
+                    .into_struct_value();
+                let tag_i32 = llvm(self.builder.build_extract_value(aggregate, 0, "enum.tag"))?
+                    .into_int_value();
+                let tag_i64 = llvm(self.builder.build_int_z_extend(
+                    tag_i32,
+                    self.context.i64_type(),
+                    "enum.tag.i64",
+                ))?;
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty: ScalarType::Int,
+                        repr: Some(tag_i64.into()),
+                    },
+                    analysis,
+                )?;
+            }
+            Instruction::VariantPayload { dst, obj, .. } => {
+                let value = self.read(&*locals, values, obj, analysis)?;
+                let ScalarType::Enum(layout) = value.ty else {
+                    bail!("VariantPayload operand type {:?} is not an Enum", value.ty);
+                };
+                let payload_shape = analysis
+                    .variant_payloads
+                    .get(&instruction_index)
+                    .copied()
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "VariantPayload at instruction {instruction_index} has no resolved payload shape"
+                        )
+                    })?;
+                let payload_ty = payload_shape.as_scalar_type();
+                let is_dead = matches!(
+                    dst,
+                    Operand::Value(id) if analysis.dead_variant_payloads.contains(&id.0)
+                );
+                if payload_shape == EnumPayload::Void {
+                    self.write(&mut *locals, values, dst, Value::void(), analysis)?;
+                } else if is_dead {
+                    let zero = llvm_type(self.context, payload_ty)
+                        .ok_or_else(|| {
+                            anyhow!("dead VariantPayload {payload_ty:?} has no LLVM type")
+                        })?
+                        .const_zero();
+                    self.write(
+                        &mut *locals,
+                        values,
+                        dst,
+                        Value {
+                            ty: payload_ty,
+                            repr: Some(zero),
+                        },
+                        analysis,
+                    )?;
+                } else {
+                    let enum_ty = enum_struct_type(self.context, layout);
+                    let scratch = self.entry_alloca(enum_ty.into(), "enum.unpack.tmp")?;
+                    let enum_val = value.repr.ok_or_else(|| {
+                        anyhow!("VariantPayload operand has no LLVM representation")
+                    })?;
+                    llvm(self.builder.build_store(scratch, enum_val))?;
+                    let payload_ptr = llvm(self.builder.build_struct_gep(
+                        enum_ty,
+                        scratch,
+                        1,
+                        "enum.payload.ptr",
+                    ))?;
+                    let payload_llvm_ty = llvm_type(self.context, payload_ty).ok_or_else(|| {
+                        anyhow!("VariantPayload {payload_ty:?} has no LLVM representation")
+                    })?;
+                    let extracted = llvm(self.builder.build_load(
+                        payload_llvm_ty,
+                        payload_ptr,
+                        "enum.payload",
+                    ))?;
+                    let extracted_val = Value {
+                        ty: payload_ty,
+                        repr: Some(extracted),
+                    };
+                    // 载荷提取后先 retain（后续常见指令即 Drop(obj)，避免 UAF）；
+                    // 单用无 Drop 的场景由 transferred_variant_payloads 跳过下游二次 retain。
+                    self.retain_owned_value(extracted_val)?;
+                    self.write(&mut *locals, values, dst, extracted_val, analysis)?;
                 }
             }
             Instruction::Phi { .. } => {
@@ -2414,6 +2654,220 @@ impl<'ctx> Emitter<'ctx> {
             llvm(self.builder.build_not(fields_equal, "tuple.ne"))
         } else {
             Ok(fields_equal)
+        }
+    }
+
+    /// 在当前函数入口块首部插入 `alloca`，供扁平 Enum 构造/拆包/结构判等使用。
+    /// 放在入口块确保循环内不增长栈帧，并允许 LLVM SROA/mem2reg 提升为寄存器。
+    fn entry_alloca(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>> {
+        let current_block = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| anyhow!("entry_alloca called without an active basic block"))?;
+        let function = current_block
+            .get_parent()
+            .ok_or_else(|| anyhow!("entry_alloca basic block has no parent function"))?;
+        let entry = function
+            .get_first_basic_block()
+            .ok_or_else(|| anyhow!("entry_alloca function has no entry block"))?;
+        let entry_builder = self.context.create_builder();
+        if let Some(first_inst) = entry.get_first_instruction() {
+            entry_builder.position_before(&first_inst);
+        } else {
+            entry_builder.position_at_end(entry);
+        }
+        llvm(entry_builder.build_alloca(ty, name))
+    }
+
+    /// Enum 扁平结构判等（Phase 2 A5）：先比 tag；全单位枚举直接出结果，
+    /// 带载荷枚举在 tag 相等时按 tag switch 逐变体比较载荷。
+    fn enum_eq_value(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+        layout: EnumLayout,
+        negate: bool,
+    ) -> Result<inkwell::values::IntValue<'ctx>> {
+        let lhs = left
+            .repr
+            .ok_or_else(|| anyhow!("Enum lhs has no LLVM representation"))?
+            .into_struct_value();
+        let rhs = right
+            .repr
+            .ok_or_else(|| anyhow!("Enum rhs has no LLVM representation"))?
+            .into_struct_value();
+        let lhs_tag =
+            llvm(self.builder.build_extract_value(lhs, 0, "enum.lhs.tag"))?.into_int_value();
+        let rhs_tag =
+            llvm(self.builder.build_extract_value(rhs, 0, "enum.rhs.tag"))?.into_int_value();
+        let tags_eq = llvm(self.builder.build_int_compare(
+            IntPredicate::EQ,
+            lhs_tag,
+            rhs_tag,
+            "enum.tags.eq",
+        ))?;
+        let equal = if layout.payload_words() == 0 {
+            tags_eq
+        } else {
+            let current_block = self
+                .builder
+                .get_insert_block()
+                .ok_or_else(|| anyhow!("enum_eq_value has no active basic block"))?;
+            let function = current_block
+                .get_parent()
+                .ok_or_else(|| anyhow!("enum_eq_value block has no parent function"))?;
+            let enum_ty = enum_struct_type(self.context, layout);
+            let lhs_slot = self.entry_alloca(enum_ty.into(), "enum.eq.lhs")?;
+            let rhs_slot = self.entry_alloca(enum_ty.into(), "enum.eq.rhs")?;
+            llvm(self.builder.build_store(lhs_slot, lhs))?;
+            llvm(self.builder.build_store(rhs_slot, rhs))?;
+
+            let dispatch_bb = self
+                .context
+                .append_basic_block(function, "enum.eq.dispatch");
+            let merge_bb = self.context.append_basic_block(function, "enum.eq.merge");
+            llvm(
+                self.builder
+                    .build_conditional_branch(tags_eq, dispatch_bb, merge_bb),
+            )?;
+            let mut phi_inputs: Vec<(inkwell::values::IntValue<'ctx>, LlvmBlock<'ctx>)> =
+                vec![(self.context.bool_type().const_zero(), current_block)];
+
+            self.builder.position_at_end(dispatch_bb);
+            let mut cases: Vec<(inkwell::values::IntValue<'ctx>, LlvmBlock<'ctx>)> = Vec::new();
+            for (variant_index, payload) in layout.variants().enumerate() {
+                if payload == EnumPayload::Void {
+                    continue;
+                }
+                let arm_bb = self
+                    .context
+                    .append_basic_block(function, &format!("enum.eq.v{variant_index}"));
+                cases.push((
+                    self.context
+                        .i32_type()
+                        .const_int(variant_index as u64, false),
+                    arm_bb,
+                ));
+            }
+            llvm(self.builder.build_switch(lhs_tag, merge_bb, &cases))?;
+            phi_inputs.push((self.context.bool_type().const_all_ones(), dispatch_bb));
+
+            let mut case_iter = cases.into_iter();
+            for (variant_index, payload) in layout.variants().enumerate() {
+                if payload == EnumPayload::Void {
+                    continue;
+                }
+                let (_, arm_bb) = case_iter.next().expect("case matches non-Void variant");
+                self.builder.position_at_end(arm_bb);
+                let payload_ty = payload.as_scalar_type();
+                let payload_llvm_ty = llvm_type(self.context, payload_ty)
+                    .ok_or_else(|| anyhow!("Enum eq payload {payload_ty:?} has no LLVM type"))?;
+                let lp =
+                    llvm(
+                        self.builder
+                            .build_struct_gep(enum_ty, lhs_slot, 1, "enum.eq.lhs.ptr"),
+                    )?;
+                let rp =
+                    llvm(
+                        self.builder
+                            .build_struct_gep(enum_ty, rhs_slot, 1, "enum.eq.rhs.ptr"),
+                    )?;
+                let lv = llvm(self.builder.build_load(payload_llvm_ty, lp, "enum.eq.lv"))?;
+                let rv = llvm(self.builder.build_load(payload_llvm_ty, rp, "enum.eq.rv"))?;
+                let arm_eq = match payload {
+                    EnumPayload::Void => unreachable!(),
+                    EnumPayload::Scalar(ContainerScalar::Int | ContainerScalar::Bool) => {
+                        llvm(self.builder.build_int_compare(
+                            IntPredicate::EQ,
+                            lv.into_int_value(),
+                            rv.into_int_value(),
+                            &format!("enum.eq.v{variant_index}.scalar"),
+                        ))?
+                    }
+                    EnumPayload::Scalar(ContainerScalar::Float) => {
+                        let lb = llvm(self.builder.build_bit_cast(
+                            lv,
+                            self.context.i64_type(),
+                            "enum.eq.lbits",
+                        ))?
+                        .into_int_value();
+                        let rb = llvm(self.builder.build_bit_cast(
+                            rv,
+                            self.context.i64_type(),
+                            "enum.eq.rbits",
+                        ))?
+                        .into_int_value();
+                        llvm(self.builder.build_int_compare(
+                            IntPredicate::EQ,
+                            lb,
+                            rb,
+                            &format!("enum.eq.v{variant_index}.float"),
+                        ))?
+                    }
+                    EnumPayload::Scalar(ContainerScalar::String) => {
+                        let (ld, ll) = self.string_parts(Value {
+                            ty: ScalarType::String,
+                            repr: Some(lv),
+                        })?;
+                        let (rd, rl) = self.string_parts(Value {
+                            ty: ScalarType::String,
+                            repr: Some(rv),
+                        })?;
+                        let call = llvm(self.builder.build_call(
+                            self.runtime.str_eq,
+                            &[ld.into(), ll.into(), rd.into(), rl.into()],
+                            "enum.str.eq",
+                        ))?;
+                        let eq = call
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| anyhow!("enum string eq returned no value"))?
+                            .into_int_value();
+                        llvm(self.builder.build_int_compare(
+                            IntPredicate::NE,
+                            eq,
+                            self.context.i64_type().const_zero(),
+                            "enum.str.eq.bool",
+                        ))?
+                    }
+                    EnumPayload::Tuple(shape) => self.tuple_eq_value(
+                        Value {
+                            ty: ScalarType::Tuple(shape),
+                            repr: Some(lv),
+                        },
+                        Value {
+                            ty: ScalarType::Tuple(shape),
+                            repr: Some(rv),
+                        },
+                        shape,
+                        false,
+                    )?,
+                };
+                let arm_end = self
+                    .builder
+                    .get_insert_block()
+                    .expect("arm has active basic block");
+                llvm(self.builder.build_unconditional_branch(merge_bb))?;
+                phi_inputs.push((arm_eq, arm_end));
+            }
+            self.builder.position_at_end(merge_bb);
+            let phi = llvm(
+                self.builder
+                    .build_phi(self.context.bool_type(), "enum.eq.phi"),
+            )?;
+            for (val, pred) in phi_inputs {
+                phi.add_incoming(&[(&val, pred)]);
+            }
+            phi.as_basic_value().into_int_value()
+        };
+        if negate {
+            llvm(self.builder.build_not(equal, "enum.ne"))
+        } else {
+            Ok(equal)
         }
     }
 
@@ -2995,6 +3449,20 @@ impl<'ctx> Emitter<'ctx> {
             }
             return Ok(());
         }
+        if let ScalarType::Enum(layout) = value.ty {
+            if !layout.has_owned_payloads() {
+                return Ok(());
+            }
+            let helper = self.ensure_enum_rc_helper(layout, true)?;
+            let arg = value
+                .repr
+                .ok_or_else(|| anyhow!("Enum value has no LLVM representation"))?;
+            llvm(
+                self.builder
+                    .build_call(helper, &[arg.into()], "enum.retain"),
+            )?;
+            return Ok(());
+        }
         let Some(handle) = self.rc_handle(value)? else {
             return Ok(());
         };
@@ -3005,7 +3473,7 @@ impl<'ctx> Emitter<'ctx> {
         Ok(())
     }
 
-    /// R4 释放即取走：消费一个带对象头的值持有的引用（扁平 Tuple 按字段级 release）。
+    /// R4 释放即取走：消费一个带对象头的值持有的引用（扁平 Tuple/Enum 按字段级 release）。
     fn release_owned_value(
         &mut self,
         value: Value<'ctx>,
@@ -3033,6 +3501,20 @@ impl<'ctx> Emitter<'ctx> {
             }
             return Ok(());
         }
+        if let ScalarType::Enum(layout) = value.ty {
+            if !layout.has_owned_payloads() {
+                return Ok(());
+            }
+            let helper = self.ensure_enum_rc_helper(layout, false)?;
+            let arg = value
+                .repr
+                .ok_or_else(|| anyhow!("Enum value has no LLVM representation"))?;
+            llvm(
+                self.builder
+                    .build_call(helper, &[arg.into()], "enum.release"),
+            )?;
+            return Ok(());
+        }
         let Some(handle) = self.rc_handle(value)? else {
             return Ok(());
         };
@@ -3041,6 +3523,101 @@ impl<'ctx> Emitter<'ctx> {
                 .build_call(self.runtime.release, &[handle.into()], "rc.release"),
         )?;
         Ok(())
+    }
+
+    /// 按需生成模块内部辅助函数 `@__yx_enum_{retain,release}.N(enum_val)`，
+    /// 使用独立 builder 构建，绝不干扰调用点（如 Phi 边终结指令之前）的插入位置。
+    fn ensure_enum_rc_helper(
+        &mut self,
+        layout: EnumLayout,
+        is_retain: bool,
+    ) -> Result<FunctionValue<'ctx>> {
+        if let Some(&existing) = self.enum_rc_helpers.get(&(layout, is_retain)) {
+            return Ok(existing);
+        }
+        let enum_ty = enum_struct_type(self.context, layout);
+        let serial = self.enum_rc_helpers.len();
+        let name = if is_retain {
+            format!("__yx_enum_retain.{serial}")
+        } else {
+            format!("__yx_enum_release.{serial}")
+        };
+        let fn_ty = self.context.void_type().fn_type(&[enum_ty.into()], false);
+        let helper = self
+            .module
+            .add_function(&name, fn_ty, Some(Linkage::Internal));
+        self.enum_rc_helpers.insert((layout, is_retain), helper);
+
+        let b = self.context.create_builder();
+        let entry = self.context.append_basic_block(helper, "entry");
+        let merge = self.context.append_basic_block(helper, "done");
+        b.position_at_end(entry);
+        let param = helper
+            .get_first_param()
+            .expect("enum rc helper has one parameter")
+            .into_struct_value();
+        let scratch = llvm(b.build_alloca(enum_ty, "enum.tmp"))?;
+        llvm(b.build_store(scratch, param))?;
+        let tag = llvm(b.build_extract_value(param, 0, "tag"))?.into_int_value();
+        let rc_fn = if is_retain {
+            self.runtime.retain
+        } else {
+            self.runtime.release
+        };
+
+        let mut cases = Vec::new();
+        for (variant_index, payload) in layout.variants().enumerate() {
+            if !payload.has_owned_fields() {
+                continue;
+            }
+            let arm = self
+                .context
+                .append_basic_block(helper, &format!("v{variant_index}"));
+            cases.push((
+                self.context
+                    .i32_type()
+                    .const_int(variant_index as u64, false),
+                arm,
+            ));
+        }
+        llvm(b.build_switch(tag, merge, &cases))?;
+        let mut case_iter = cases.into_iter();
+        for payload in layout.variants() {
+            if !payload.has_owned_fields() {
+                continue;
+            }
+            let (_, arm) = case_iter.next().expect("case matches owned variant");
+            b.position_at_end(arm);
+            let payload_ptr = llvm(b.build_struct_gep(enum_ty, scratch, 1, "payload.ptr"))?;
+            match payload {
+                EnumPayload::Scalar(ContainerScalar::String) => {
+                    let str_val =
+                        llvm(b.build_load(string_type(self.context), payload_ptr, "str"))?
+                            .into_struct_value();
+                    let data_ptr = llvm(b.build_extract_value(str_val, 0, "str.ptr"))?;
+                    llvm(b.build_call(rc_fn, &[data_ptr.into()], "rc"))?;
+                }
+                EnumPayload::Tuple(shape) => {
+                    let tup_ty = tuple_struct_type(self.context, shape)?;
+                    let tup_val =
+                        llvm(b.build_load(tup_ty, payload_ptr, "tup"))?.into_struct_value();
+                    for (field_idx, field) in shape.fields().enumerate() {
+                        if field == ContainerScalar::String {
+                            let str_val =
+                                llvm(b.build_extract_value(tup_val, field_idx as u32, "tup.str"))?
+                                    .into_struct_value();
+                            let data_ptr = llvm(b.build_extract_value(str_val, 0, "str.ptr"))?;
+                            llvm(b.build_call(rc_fn, &[data_ptr.into()], "rc"))?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            llvm(b.build_unconditional_branch(merge))?;
+        }
+        b.position_at_end(merge);
+        llvm(b.build_return(None))?;
+        Ok(helper)
     }
 
     /// 局部槽释放后的写零兜底：把槽重新写成零值（String 为 `{null, 0}`、
@@ -3576,12 +4153,28 @@ impl<'ctx> Emitter<'ctx> {
                         phi_slot.ty,
                         value.ty
                     ),
-                    None => self.undef_value(phi_slot.ty).ok_or_else(|| {
-                        anyhow!(
-                            "Phi ValueId({}) has no LLVM type for undef materialization",
-                            phi_slot.id
-                        )
-                    })?,
+                    None => {
+                        if matches!(
+                            operand,
+                            Operand::Value(id) if analysis.match_preinit_void_values.contains(&id.0)
+                        ) {
+                            llvm_type(self.context, phi_slot.ty)
+                                .ok_or_else(|| {
+                                    anyhow!(
+                                        "Phi ValueId({}) has no LLVM type for match preinit zero",
+                                        phi_slot.id
+                                    )
+                                })?
+                                .const_zero()
+                        } else {
+                            self.undef_value(phi_slot.ty).ok_or_else(|| {
+                                anyhow!(
+                                    "Phi ValueId({}) has no LLVM type for undef materialization",
+                                    phi_slot.id
+                                )
+                            })?
+                        }
+                    }
                 };
                 if retain_incoming {
                     // 插入点已在块首移到终结指令之前（见函数头注释）。
@@ -3632,6 +4225,9 @@ impl<'ctx> Emitter<'ctx> {
                             .into(),
                     )
                 }
+            }
+            ScalarType::Enum(layout) => {
+                Some(enum_struct_type(self.context, layout).get_undef().into())
             }
             ScalarType::Closure => Some(closure_type(self.context).get_undef().into()),
         }
@@ -3771,7 +4367,29 @@ pub(super) fn llvm_type(
                 Some(context.ptr_type(AddressSpace::default()).into())
             }
         }
+        ScalarType::Enum(layout) => Some(enum_struct_type(context, layout).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
+    }
+}
+
+/// 扁平和类型的 LLVM 结构体形态（Phase 2 A5）：
+/// - 全单位枚举（`payload_words == 0`）→ `{ i32 }`；
+/// - 带载荷枚举（`payload_words == N`）→ `{ i32, [N x i64] }`（8 字节对齐）。
+fn enum_struct_type(
+    context: &inkwell::context::Context,
+    layout: EnumLayout,
+) -> StructType<'_> {
+    let words = layout.payload_words();
+    if words == 0 {
+        context.struct_type(&[context.i32_type().into()], false)
+    } else {
+        context.struct_type(
+            &[
+                context.i32_type().into(),
+                context.i64_type().array_type(words as u32).into(),
+            ],
+            false,
+        )
     }
 }
 

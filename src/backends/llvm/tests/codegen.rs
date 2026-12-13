@@ -53,6 +53,7 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::Dict { .. }
             | ScalarType::Tuple(_)
             | ScalarType::Struct(_)
+            | ScalarType::Enum(_)
             | ScalarType::Closure => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {
@@ -373,6 +374,124 @@ fn test_flat_tuple_and_readonly_struct_emit_ssa_aggregate_without_heap_alloc() {
         assert!(
             !ir_text.contains(forbidden),
             "flat Tuple and read-only Struct must not call heap alloc {forbidden:?}:\n{ir_text}"
+        );
+    }
+}
+
+/// 扁平和类型布局回归（Phase 2 A5）：Option(Int) 映射为 `{ i32, [1 x i64] }` 栈值，
+/// 零堆分配、零 RC 调用。
+#[test]
+fn test_flat_enum_option_int_emits_tagged_stack_struct_without_heap_alloc() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::frontend::core::types::identity::Nominal;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
+        ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange：构造 Option(Int).some(arg0) 并读取其 VariantTag 与 VariantPayload
+    let s = Span::dummy();
+    let opt_int = MonoType::Generic {
+        name: Nominal::flat("Option").expect("Option name"),
+        args: vec![MonoType::Int(64)],
+    };
+    let func = FunctionIR {
+        name: "opt_roundtrip".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::CreateVariant {
+                        dst: Operand::Value(ValueId(0)),
+                        group: "Option".to_string(),
+                        variant: 0,
+                        payload: Operand::Arg(0),
+                        span: s,
+                    },
+                    Instruction::VariantTag {
+                        dst: Operand::Value(ValueId(1)),
+                        obj: Operand::Value(ValueId(0)),
+                        group: "Option".to_string(),
+                        span: s,
+                    },
+                    Instruction::VariantPayload {
+                        dst: Operand::Value(ValueId(2)),
+                        obj: Operand::Value(ValueId(0)),
+                        group: "Option".to_string(),
+                        span: s,
+                    },
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(3)),
+                        lhs: Operand::Value(ValueId(1)),
+                        rhs: Operand::Value(ValueId(2)),
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(3))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: opt_int,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("opt_roundtrip".to_string())),
+        args: vec![Operand::Const(ConstValue::Int(42))],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "opt.yx").expect("emit flat Enum IR");
+
+    // Assert
+    assert!(
+        ir_text.contains("{ i32, [1 x i64] }"),
+        "Option(Int) must emit flat tagged stack layout {{ i32, [1 x i64] }}:\n{ir_text}"
+    );
+    for forbidden in [
+        "call void @__yx_rt_retain",
+        "call void @__yx_rt_release",
+        "call ptr @__yx_rt_struct_alloc",
+    ] {
+        assert!(
+            !ir_text.contains(forbidden),
+            "scalar Option(Int) must not emit heap/RC call {forbidden:?}:\n{ir_text}"
         );
     }
 }

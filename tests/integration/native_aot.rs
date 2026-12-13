@@ -7323,6 +7323,100 @@ mod enabled {
             "rejection must carry a source position: {detail}"
         );
     }
+
+    #[test]
+    fn test_native_enum_unit_and_equality_match_vm() {
+        // Arrange: 纯单位和类型走 `{ i32 }` 栈扁平表示，零堆分配、零 RC。
+        let source = concat!(
+            "use std.assert\n",
+            "Color: Type = {\n",
+            "    red: () -> Color,\n",
+            "    green: () -> Color,\n",
+            "    blue: () -> Color,\n",
+            "}\n",
+            "score: (c: Color) -> Int = (c) => match c {\n",
+            "    Color.red -> 1,\n",
+            "    Color.green -> 2,\n",
+            "    Color.blue -> 3,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(Color.green() == Color.green(), \"same unit variant equal\")\n",
+            "    assert.assert(Color.green() != Color.blue(), \"different unit variants not equal\")\n",
+            "    assert.assert(score(Color.green()) == 2, \"match unit enum param\")\n",
+            "    assert.assert(score(Color.blue()) == 3, \"match unit enum blue\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "enum_unit_eq");
+        assert_native_owned_rc_counts(source, "enum_unit_rc", 0);
+    }
+
+    #[test]
+    fn test_native_enum_scalar_and_tuple_payloads_match_vm() {
+        // Arrange: 含标量与多字段 Tuple 载荷的和类型走扁平栈联合体 `{ i32, [N x i64] }`，零堆分配。
+        let source = concat!(
+            "use std.assert\n",
+            "Shape: Type = {\n",
+            "    circle: (Int) -> Shape,\n",
+            "    rect: (Int, Int) -> Shape,\n",
+            "    empty: () -> Shape,\n",
+            "}\n",
+            "area: (s: Shape) -> Int = (s) => match s {\n",
+            "    Shape.circle(r) -> r * r * 3,\n",
+            "    Shape.rect(w, h) -> w * h,\n",
+            "    Shape.empty -> 0,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(area(Shape.circle(4)) == 48, \"circle area\")\n",
+            "    assert.assert(area(Shape.rect(5, 6)) == 30, \"rect area\")\n",
+            "    assert.assert(area(Shape.empty()) == 0, \"empty area\")\n",
+            "    assert.assert(Shape.circle(4) == Shape.circle(4), \"payload eq true\")\n",
+            "    assert.assert(Shape.rect(5, 6) != Shape.rect(5, 7), \"payload ne true\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "enum_payload_match");
+        assert_native_owned_rc_counts(source, "enum_payload_rc", 0);
+    }
+
+    #[test]
+    fn test_native_enum_option_and_result_string_rc_matches_vm() {
+        // Arrange: Option(String) 与 Result(Int, String) 的和类型本体走栈扁平布局，
+        // 仅内部两个动态拼接 String 为堆对象（alloc == 2, free == 2, live == 0）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.option\n",
+            "use std.result\n",
+            "unwrap_or_zero: (r: Result(Int, String)) -> Int = (r) => match r {\n",
+            "    Result.ok(v) -> v,\n",
+            "    Result.err(_) -> 0,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    o1 = Option(String).some(\"he\" + \"llo\")\n",
+            "    o2 = Option(String).none()\n",
+            "    msg = match o1 {\n",
+            "        Option.some(s) -> s,\n",
+            "        Option.none -> \"fallback\",\n",
+            "    }\n",
+            "    io.println(msg)\n",
+            "    assert.assert(o2 == Option(String).none(), \"option none equal\")\n",
+            "    r1 = Result(Int, String).ok(42)\n",
+            "    r2 = Result(Int, String).err(\"bad\" + \"!\")\n",
+            "    assert.assert(unwrap_or_zero(r1) == 42, \"result ok match\")\n",
+            "    assert.assert(unwrap_or_zero(r2) == 0, \"result err wildcard match\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "enum_option_result_string");
+        assert_native_owned_rc_counts(source, "enum_option_result_string_rc", 2);
+    }
 }
 
 #[cfg(not(all(
