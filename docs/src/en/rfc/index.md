@@ -33,7 +33,6 @@ title: 'RFC Index'
 | Number     | Title                                                                                                                                                            | Author  | Date Created | Status |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------------ | ------ |
 | RFC-002    | [RFC-002: libuv-Based Resource Type IO Implementation Layer](draft/002-cross-platform-io-libuv.md)                                                               | Chen Xu | 2026-01-05   | Draft  |
-| RFC-028    | [RFC-028: JIT Compiler — Multi-Level Execution Engine Within the VM](draft/028-jit-compiler.md)                                                                  | Chen Xu | 2026-06-11   | Draft  |
 | RFC-031    | [RFC-031: Optimization Levels and Pass Manager](draft/031-optimization-levels.md)                                                                                | Chen Xu | 2026-06-16   | Draft  |
 | RFC-033    | [RFC-033: `^^` Reflection Operator](draft/033-reflection-operator.md)                                                                                            | Chen Xu | 2026-06-16   | Draft  |
 | RFC-034    | [RFC-034: Unified Debugging Toolchain](draft/034-debug-toolchain.md)                                                                                             | Chen Xu | 2026-07-06   | Draft  |
@@ -116,6 +115,7 @@ title: 'RFC Index'
 | RFC-005 | [RFC-005: Automated CVE Security Scanning System](rejected/005-automated-cve-scanning.md)               | Chen Xu | 2025-01-05   | Rejected |
 | RFC-016 | [RFC 016: Quantum-Native Support and Multi-Backend Integration](rejected/016-quantum-native-support.md) | Chen Xu | 2026-02-13   | Rejected |
 | RFC-025 | [RFC-025: Extensible Primitive Type Mechanism](rejected/025-primitive-extension.md)                     | Chen Xu | 2026-06-05   | Rejected |
+| RFC-028 | [RFC-028: JIT Compiler — Multi-Level Execution Engine Within the VM](rejected/028-jit-compiler.md)      | Chen Xu | 2026-06-11   | Rejected |
 
 ---
 

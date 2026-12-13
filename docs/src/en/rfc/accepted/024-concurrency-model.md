@@ -54,6 +54,13 @@ Synchronous blocking to wait for results              ← the only behavior
 
 > **User mental model**: your ordinary code runs sequentially. When you want multiple things to
 > happen together, put them inside `spawn <expr>`. No callbacks, no `await`, no strange annotations.
+>
+> **Evolution boundary (convergence on explicit structured concurrency)**: parallelism occurs only
+> at explicit concurrency primitives and will not expand toward whole-program or implicit
+> cross-statement DAG auto-parallelization. Existing intra-block expression-DAG decomposition under
+> `spawn` is frozen in maintenance mode with no new implicit heuristics; subsequent native backend
+> (LLVM AOT) and standard library evolution converges on explicit structured concurrency (scoped
+> task groups, explicit parallel iterators, and channels).
 
 ## Design Provenance
 
