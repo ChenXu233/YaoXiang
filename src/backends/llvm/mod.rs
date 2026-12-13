@@ -111,3 +111,39 @@ pub fn compile_ir_to_executable(
     let linker = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| OsString::from("cc"));
     link_executable(&object, output, &linker)
 }
+
+/// 测试辅助：执行分析、发射与 LLVM `verify`，返回可读 LLVM IR 文本（不落盘/不链接）。
+#[cfg(test)]
+pub(super) fn emit_ir_text_for_test(
+    ir: &ModuleIR,
+    source_name: &str,
+) -> Result<String> {
+    let analysis = analyze_module(ir, source_name)?;
+    initialize_host_target();
+    let triple = TargetTriple::create(TARGET_TRIPLE);
+    let target = Target::from_triple(&triple)
+        .map_err(|e| anyhow!("failed to select LLVM target {TARGET_TRIPLE}: {e}"))?;
+    let machine = target
+        .create_target_machine(
+            &triple,
+            TARGET_CPU,
+            "",
+            OptimizationLevel::None,
+            RelocMode::PIC,
+            CodeModel::Default,
+        )
+        .ok_or_else(|| anyhow!("failed to create LLVM target machine for {TARGET_TRIPLE}"))?;
+    let context = inkwell::context::Context::create();
+    let emitter = Emitter::new(
+        &context,
+        analysis,
+        source_name,
+        &triple,
+        machine.get_target_data(),
+    );
+    let module = emitter.emit(ir)?;
+    module
+        .verify()
+        .map_err(|e| anyhow!("LLVM verify failed in test helper: {e}"))?;
+    Ok(module.print_to_string().to_string())
+}

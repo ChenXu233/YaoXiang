@@ -58,12 +58,16 @@ struct PhiSlot<'ctx> {
 }
 
 struct RuntimeFunctions<'ctx> {
-    add: FunctionValue<'ctx>,
-    sub: FunctionValue<'ctx>,
-    mul: FunctionValue<'ctx>,
-    div: FunctionValue<'ctx>,
-    rem: FunctionValue<'ctx>,
-    neg: FunctionValue<'ctx>,
+    /// `llvm.sadd.with.overflow.i64`：有符号 64 位受检加法内建（返回 `{ i64, i1 }`）。
+    sadd_overflow: FunctionValue<'ctx>,
+    /// `llvm.ssub.with.overflow.i64`：有符号 64 位受检减法/取负内建（返回 `{ i64, i1 }`）。
+    ssub_overflow: FunctionValue<'ctx>,
+    /// `llvm.smul.with.overflow.i64`：有符号 64 位受检乘法内建（返回 `{ i64, i1 }`）。
+    smul_overflow: FunctionValue<'ctx>,
+    /// `void(location)`：整数溢出冷路径失败入口（E6007 + 位置，cold + noreturn）。
+    overflow_trap: FunctionValue<'ctx>,
+    /// `void(location)`：整数除零/取模除零冷路径失败入口（E6001 + 位置，cold + noreturn）。
+    div_zero_trap: FunctionValue<'ctx>,
     assert: FunctionValue<'ctx>,
     /// `i64(i8*, i64, i8*, i64)`：内容判等，返回 1/0（显式长度，按字节比较）。
     str_eq: FunctionValue<'ctx>,
@@ -156,6 +160,8 @@ pub(super) struct Emitter<'ctx> {
     dict_value_spill_slots: HashMap<ContainerScalar, PointerValue<'ctx>>,
     /// 元组析构：按形状缓存；每个形状至多发射一个内部链接的 `void(ptr)`。
     tuple_destroyers: HashMap<TupleShape, PointerValue<'ctx>>,
+    /// 只读字符串全局驻留缓存（避免每条算术/诊断点为同一源文件名重复建全局）。
+    string_globals: HashMap<String, PointerValue<'ctx>>,
     string_serial: usize,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
@@ -192,6 +198,7 @@ impl<'ctx> Emitter<'ctx> {
             dict_key_spill_slots: HashMap::new(),
             dict_value_spill_slots: HashMap::new(),
             tuple_destroyers: HashMap::new(),
+            string_globals: HashMap::new(),
             string_serial: 0,
             target_data,
         }
@@ -846,20 +853,37 @@ impl<'ctx> Emitter<'ctx> {
                         .repr
                         .ok_or_else(|| anyhow!("integer operand has no LLVM value"))?
                         .into_int_value();
-                    let runtime = match instruction {
-                        Instruction::Add { .. } => self.runtime.add,
-                        Instruction::Sub { .. } => self.runtime.sub,
-                        Instruction::Mul { .. } => self.runtime.mul,
-                        Instruction::Div { .. } => self.runtime.div,
-                        Instruction::Mod { .. } => self.runtime.rem,
+                    let (repr, exit_block) = match instruction {
+                        Instruction::Add { .. } => self.emit_checked_overflow_op(
+                            self.runtime.sadd_overflow,
+                            left,
+                            right,
+                            *span,
+                        )?,
+                        Instruction::Sub { .. } => self.emit_checked_overflow_op(
+                            self.runtime.ssub_overflow,
+                            left,
+                            right,
+                            *span,
+                        )?,
+                        Instruction::Mul { .. } => self.emit_checked_overflow_op(
+                            self.runtime.smul_overflow,
+                            left,
+                            right,
+                            *span,
+                        )?,
+                        Instruction::Div { .. } => {
+                            self.emit_checked_div_mod(left, right, false, *span)?
+                        }
+                        Instruction::Mod { .. } => {
+                            self.emit_checked_div_mod(left, right, true, *span)?
+                        }
                         _ => unreachable!(),
                     };
-                    let mut args = vec![left.into(), right.into()];
-                    args.extend(self.location_args(*span)?);
-                    let call = llvm(self.builder.build_call(runtime, &args, "checked"))?;
+                    split_exit = Some(exit_block);
                     Value {
                         ty: ScalarType::Int,
-                        repr: call.try_as_basic_value().basic(),
+                        repr: Some(repr.into()),
                     }
                 };
                 self.write(&mut *locals, values, dst, value, analysis)?;
@@ -880,16 +904,17 @@ impl<'ctx> Emitter<'ctx> {
                         .repr
                         .ok_or_else(|| anyhow!("integer operand has no LLVM value"))?
                         .into_int_value();
-                    let mut args = vec![value.into()];
-                    args.extend(self.location_args(*span)?);
-                    let call = llvm(self.builder.build_call(
-                        self.runtime.neg,
-                        &args,
-                        "checked_neg",
-                    ))?;
+                    let zero = self.context.i64_type().const_zero();
+                    let (repr, exit_block) = self.emit_checked_overflow_op(
+                        self.runtime.ssub_overflow,
+                        zero,
+                        value,
+                        *span,
+                    )?;
+                    split_exit = Some(exit_block);
                     Value {
                         ty: ScalarType::Int,
-                        repr: call.try_as_basic_value().basic(),
+                        repr: Some(repr.into()),
                     }
                 };
                 self.write(&mut *locals, values, dst, result, analysis)?;
@@ -2542,6 +2567,159 @@ impl<'ctx> Emitter<'ctx> {
         }
         Ok(())
     }
+    /// 受检整数加/减/乘/取负：使用 LLVM 原生 `llvm.s{add,sub,mul}.with.overflow.i64`
+    /// 内建指令；正常路径零函数调用，仅在溢出位为 1 时跳入冷失败块调
+    /// `__yx_rt_overflow_trap`（E6007 + 位置 + noreturn）并 `unreachable`。
+    ///
+    /// 返回 `(运算结果, 切块后的新出口块)`，调用方必须更新 `split_exit` 以保证后继
+    /// `Phi` 登记到真实前驱。
+    fn emit_checked_overflow_op(
+        &mut self,
+        intrinsic: FunctionValue<'ctx>,
+        lhs: inkwell::values::IntValue<'ctx>,
+        rhs: inkwell::values::IntValue<'ctx>,
+        span: Span,
+    ) -> Result<(inkwell::values::IntValue<'ctx>, LlvmBlock<'ctx>)> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| anyhow!("checked arithmetic needs an enclosing function"))?;
+        let call = llvm(self.builder.build_call(
+            intrinsic,
+            &[lhs.into(), rhs.into()],
+            "arith.ovf",
+        ))?;
+        let pair = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("overflow intrinsic returned no struct"))?
+            .into_struct_value();
+        let value = llvm(self.builder.build_extract_value(pair, 0, "arith.val"))?.into_int_value();
+        let overflowed =
+            llvm(self.builder.build_extract_value(pair, 1, "arith.flag"))?.into_int_value();
+
+        let fail_block = self.context.append_basic_block(function, "arith.fail");
+        let ok_block = self.context.append_basic_block(function, "arith.ok");
+        llvm(
+            self.builder
+                .build_conditional_branch(overflowed, fail_block, ok_block),
+        )?;
+
+        self.builder.position_at_end(fail_block);
+        let args = self.location_args(span)?;
+        llvm(
+            self.builder
+                .build_call(self.runtime.overflow_trap, &args, ""),
+        )?;
+        llvm(self.builder.build_unreachable())?;
+
+        self.builder.position_at_end(ok_block);
+        Ok((value, ok_block))
+    }
+
+    /// 受检整数除/取模：先内联守卫除零（E6001）与 `INT64_MIN / -1` 溢出（E6007），
+    /// 正常路径直接发射 `sdiv` / `srem`；取模按 YaoXiang / VM 的 floor 取模语义
+    /// （余数符号随除数）用无分支 `select` 修正。
+    fn emit_checked_div_mod(
+        &mut self,
+        lhs: inkwell::values::IntValue<'ctx>,
+        rhs: inkwell::values::IntValue<'ctx>,
+        is_mod: bool,
+        span: Span,
+    ) -> Result<(inkwell::values::IntValue<'ctx>, LlvmBlock<'ctx>)> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| anyhow!("checked div/mod needs an enclosing function"))?;
+        let i64_ty = self.context.i64_type();
+        let zero = i64_ty.const_zero();
+
+        let is_zero =
+            llvm(
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, rhs, zero, "div.is_zero"),
+            )?;
+        let zero_block = self.context.append_basic_block(function, "div.zero");
+        let nonzero_block = self.context.append_basic_block(function, "div.nonzero");
+        llvm(
+            self.builder
+                .build_conditional_branch(is_zero, zero_block, nonzero_block),
+        )?;
+
+        self.builder.position_at_end(zero_block);
+        let args = self.location_args(span)?;
+        llvm(
+            self.builder
+                .build_call(self.runtime.div_zero_trap, &args, ""),
+        )?;
+        llvm(self.builder.build_unreachable())?;
+
+        self.builder.position_at_end(nonzero_block);
+        let min_i64 = i64_ty.const_int(i64::MIN as u64, true);
+        let neg_one = i64_ty.const_int(-1i64 as u64, true);
+        let lhs_is_min =
+            llvm(
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, lhs, min_i64, "div.lhs_min"),
+            )?;
+        let rhs_is_neg1 =
+            llvm(
+                self.builder
+                    .build_int_compare(IntPredicate::EQ, rhs, neg_one, "div.rhs_neg1"),
+            )?;
+        let is_ovf = llvm(
+            self.builder
+                .build_and(lhs_is_min, rhs_is_neg1, "div.is_ovf"),
+        )?;
+        let ovf_block = self.context.append_basic_block(function, "div.ovf");
+        let ok_block = self.context.append_basic_block(function, "div.ok");
+        llvm(
+            self.builder
+                .build_conditional_branch(is_ovf, ovf_block, ok_block),
+        )?;
+
+        self.builder.position_at_end(ovf_block);
+        let args = self.location_args(span)?;
+        llvm(
+            self.builder
+                .build_call(self.runtime.overflow_trap, &args, ""),
+        )?;
+        llvm(self.builder.build_unreachable())?;
+
+        self.builder.position_at_end(ok_block);
+        let result = if is_mod {
+            let rem = llvm(self.builder.build_int_signed_rem(lhs, rhs, "mod.rem"))?;
+            let rem_nz =
+                llvm(
+                    self.builder
+                        .build_int_compare(IntPredicate::NE, rem, zero, "mod.rem_nz"),
+                )?;
+            let rem_neg =
+                llvm(
+                    self.builder
+                        .build_int_compare(IntPredicate::SLT, rem, zero, "mod.rem_neg"),
+                )?;
+            let rhs_neg =
+                llvm(
+                    self.builder
+                        .build_int_compare(IntPredicate::SLT, rhs, zero, "mod.rhs_neg"),
+                )?;
+            let sign_diff = llvm(self.builder.build_xor(rem_neg, rhs_neg, "mod.sign_diff"))?;
+            let needs_fix = llvm(self.builder.build_and(rem_nz, sign_diff, "mod.needs_fix"))?;
+            let adjusted = llvm(self.builder.build_int_add(rem, rhs, "mod.adjusted"))?;
+            llvm(
+                self.builder
+                    .build_select(needs_fix, adjusted, rem, "mod.floor"),
+            )?
+            .into_int_value()
+        } else {
+            llvm(self.builder.build_int_signed_div(lhs, rhs, "div.quot"))?
+        };
+        Ok((result, ok_block))
+    }
+
     /// 受检移位：位移量先截断成 `u32`（与 VM 的 `b as u32` 同口径），只有 `< 64`
     /// 才发射移位指令；越界进入带位置的运行时失败块（E6007），不静默 wrap。
     ///
@@ -3543,6 +3721,9 @@ impl<'ctx> Emitter<'ctx> {
         &mut self,
         value: &str,
     ) -> Result<PointerValue<'ctx>> {
+        if let Some(&cached) = self.string_globals.get(value) {
+            return Ok(cached);
+        }
         self.string_serial += 1;
         let i64_type = self.context.i64_type();
         let header_type = i64_type.array_type(4);
@@ -3576,6 +3757,7 @@ impl<'ctx> Emitter<'ctx> {
                 ],
             )
         };
+        self.string_globals.insert(value.to_string(), payload);
         Ok(payload)
     }
 }
@@ -3696,6 +3878,17 @@ fn function_type<'ctx>(
     )
 }
 
+fn mark_cold_noreturn(
+    context: &inkwell::context::Context,
+    func: FunctionValue<'_>,
+) {
+    use inkwell::attributes::{Attribute, AttributeLoc};
+    let cold = context.create_enum_attribute(Attribute::get_named_enum_kind_id("cold"), 0);
+    let noreturn = context.create_enum_attribute(Attribute::get_named_enum_kind_id("noreturn"), 0);
+    func.add_attribute(AttributeLoc::Function, cold);
+    func.add_attribute(AttributeLoc::Function, noreturn);
+}
+
 fn declare_runtime<'ctx>(
     context: &'ctx inkwell::context::Context,
     module: &Module<'ctx>,
@@ -3703,21 +3896,16 @@ fn declare_runtime<'ctx>(
     let i64_ty = context.i64_type();
     let ptr_ty = context.ptr_type(AddressSpace::default());
     let location = [ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()];
-    let binary = [
-        i64_ty.into(),
-        i64_ty.into(),
-        location[0],
-        location[1],
-        location[2],
-        location[3],
-    ];
-    let unary = [
-        i64_ty.into(),
-        location[0],
-        location[1],
-        location[2],
-        location[3],
-    ];
+    let ovf_ret = context.struct_type(&[i64_ty.into(), context.bool_type().into()], false);
+    let ovf_fn_ty = ovf_ret.fn_type(&[i64_ty.into(), i64_ty.into()], false);
+    let sadd_overflow = module.add_function("llvm.sadd.with.overflow.i64", ovf_fn_ty, None);
+    let ssub_overflow = module.add_function("llvm.ssub.with.overflow.i64", ovf_fn_ty, None);
+    let smul_overflow = module.add_function("llvm.smul.with.overflow.i64", ovf_fn_ty, None);
+    let trap_ty = context.void_type().fn_type(&location, false);
+    let overflow_trap = module.add_function("__yx_rt_overflow_trap", trap_ty, None);
+    mark_cold_noreturn(context, overflow_trap);
+    let div_zero_trap = module.add_function("__yx_rt_div_zero_trap", trap_ty, None);
+    mark_cold_noreturn(context, div_zero_trap);
     let assert = module.add_function(
         "__yx_rt_assert",
         context.void_type().fn_type(
@@ -3742,6 +3930,7 @@ fn declare_runtime<'ctx>(
             .fn_type(&[location[0], location[1], location[2], location[3]], false),
         None,
     );
+    mark_cold_noreturn(context, shift_overflow);
     // 控制台输出（批次 4.6）：Int/Bool/String 三种显示口径 + 换行开关。
     let print_i64 = module.add_function(
         "__yx_rt_print_i64",
@@ -3935,12 +4124,11 @@ fn declare_runtime<'ctx>(
         None,
     );
     RuntimeFunctions {
-        add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
-        sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
-        mul: module.add_function("__yx_rt_mul_i64", i64_ty.fn_type(&binary, false), None),
-        div: module.add_function("__yx_rt_div_i64", i64_ty.fn_type(&binary, false), None),
-        rem: module.add_function("__yx_rt_mod_i64", i64_ty.fn_type(&binary, false), None),
-        neg: module.add_function("__yx_rt_neg_i64", i64_ty.fn_type(&unary, false), None),
+        sadd_overflow,
+        ssub_overflow,
+        smul_overflow,
+        overflow_trap,
+        div_zero_trap,
         assert,
         str_eq,
         str_cmp,

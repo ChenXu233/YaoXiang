@@ -47,60 +47,12 @@ static void yx_division_by_zero(YxLocation location) {
 #define YX_LOCATION_ARGS const char *file, uint64_t file_len, uint64_t line, uint64_t column
 #define YX_LOCATION ((YxLocation){file, file_len, line, column})
 
-int64_t __yx_rt_add_i64(int64_t lhs, int64_t rhs, YX_LOCATION_ARGS) {
-    int64_t result;
-    if (__builtin_add_overflow(lhs, rhs, &result)) {
-        yx_overflow(YX_LOCATION);
-    }
-    return result;
+__attribute__((noreturn)) void __yx_rt_overflow_trap(YX_LOCATION_ARGS) {
+    yx_overflow(YX_LOCATION);
 }
 
-int64_t __yx_rt_sub_i64(int64_t lhs, int64_t rhs, YX_LOCATION_ARGS) {
-    int64_t result;
-    if (__builtin_sub_overflow(lhs, rhs, &result)) {
-        yx_overflow(YX_LOCATION);
-    }
-    return result;
-}
-
-int64_t __yx_rt_mul_i64(int64_t lhs, int64_t rhs, YX_LOCATION_ARGS) {
-    int64_t result;
-    if (__builtin_mul_overflow(lhs, rhs, &result)) {
-        yx_overflow(YX_LOCATION);
-    }
-    return result;
-}
-
-int64_t __yx_rt_neg_i64(int64_t value, YX_LOCATION_ARGS) {
-    int64_t result;
-    if (__builtin_sub_overflow((int64_t)0, value, &result)) {
-        yx_overflow(YX_LOCATION);
-    }
-    return result;
-}
-
-int64_t __yx_rt_div_i64(int64_t lhs, int64_t rhs, YX_LOCATION_ARGS) {
-    if (rhs == 0) {
-        yx_division_by_zero(YX_LOCATION);
-    }
-    if (lhs == INT64_MIN && rhs == -1) {
-        yx_overflow(YX_LOCATION);
-    }
-    return lhs / rhs;
-}
-
-int64_t __yx_rt_mod_i64(int64_t lhs, int64_t rhs, YX_LOCATION_ARGS) {
-    if (rhs == 0) {
-        yx_division_by_zero(YX_LOCATION);
-    }
-    if (lhs == INT64_MIN && rhs == -1) {
-        yx_overflow(YX_LOCATION);
-    }
-    int64_t result = lhs % rhs;
-    if (result != 0 && ((result < 0) != (rhs < 0))) {
-        result += rhs;
-    }
-    return result;
+__attribute__((noreturn)) void __yx_rt_div_zero_trap(YX_LOCATION_ARGS) {
+    yx_division_by_zero(YX_LOCATION);
 }
 
 void __yx_rt_assert(
