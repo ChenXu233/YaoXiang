@@ -4781,6 +4781,29 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_repeat_and_substring_match_vm() {
+        // Arrange: repeat 按字节重复；substring 的端点是码点下标并按 VM 语义
+        // clamp（负 start 空、负 end 取总数、start > end 空）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.repeat(\"ab\", 3) == \"ababab\", \"repeat\")\n",
+            "    assert.assert(string.repeat(\"\", 5) == \"\", \"repeat empty\")\n",
+            "    assert.assert(string.repeat(\"x\", 0) == \"\", \"repeat zero\")\n",
+            "    assert.assert(string.substring(\"a\u{00e9}bc\", 1, 3) == \"\u{00e9}b\", \"substring utf8\")\n",
+            "    assert.assert(string.substring(\"abc\", -1, 2) == \"\", \"negative start\")\n",
+            "    assert.assert(string.substring(\"abc\", 1, -1) == \"bc\", \"negative end\")\n",
+            "    assert.assert(string.substring(\"abc\", 2, 1) == \"\", \"start after end\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_repeat_substring");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");

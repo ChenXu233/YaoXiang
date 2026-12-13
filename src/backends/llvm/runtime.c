@@ -706,22 +706,14 @@ int64_t __yx_rt_str_char_code(
 // stderr 并退出 1，不返回 null——null 会被两个入口的 null 空转吞掉，变成
 // 「看起来成功、内容为空」的静默错值。
 
-void *__yx_rt_str_concat(
-    const uint8_t *lhs,
-    uint64_t lhs_len,
-    const uint8_t *rhs,
-    uint64_t rhs_len
-) {
+// 分配一个新的 owned 字符串对象，返回载荷首地址（refcount = 1，空串也占
+// 1 字节载荷，指针唯一）。分配失败写 stderr 并退出 1——调用方按非空处理。
+static uint8_t *yx_string_alloc(uint64_t length) {
     yx_rc_trace();
-    if (lhs_len > UINT64_MAX - rhs_len) {
-        fputs("error: string concatenation length overflows\n", stderr);
-        exit(1);
-    }
-    const uint64_t length = lhs_len + rhs_len;
     const uint64_t payload = length == 0 ? 1 : length;
     YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
     if (header == NULL) {
-        fputs("error: out of memory while concatenating strings\n", stderr);
+        fputs("error: out of memory while allocating string\n", stderr);
         exit(1);
     }
     header->refcount = 1;
@@ -729,17 +721,58 @@ void *__yx_rt_str_concat(
     header->size = length;
     header->destroy = NULL;
     uint8_t *bytes = (uint8_t *)(header + 1);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(bytes);
+    }
+    return bytes;
+}
+
+void *__yx_rt_str_concat(
+    const uint8_t *lhs,
+    uint64_t lhs_len,
+    const uint8_t *rhs,
+    uint64_t rhs_len
+) {
+    if (lhs_len > UINT64_MAX - rhs_len) {
+        fputs("error: string concatenation length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = lhs_len + rhs_len;
+    uint8_t *bytes = yx_string_alloc(length);
     if (lhs_len != 0) {
         memcpy(bytes, lhs, (size_t)lhs_len);
     }
     if (rhs_len != 0) {
         memcpy(bytes + lhs_len, rhs, (size_t)rhs_len);
     }
-    if (yx_rc_trace()) {
-        yx_rc_allocs += 1;
-        yx_rc_track(bytes);
-    }
     return bytes;
+}
+
+// std.string.repeat：`s.repeat(n)` 的字节级重复；n < 0 在 VM 侧会被转成
+// 巨大 usize，这里按长度溢出/分配失败显式退出，不返回部分对象。
+void *__yx_rt_str_repeat(
+    const uint8_t *bytes,
+    uint64_t len,
+    int64_t count
+) {
+    if (count < 0) {
+        fputs("error: string repeat count is negative\n", stderr);
+        exit(1);
+    }
+    const uint64_t repeats = (uint64_t)count;
+    if (repeats != 0 && len > UINT64_MAX / repeats) {
+        fputs("error: string repeat length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = len * repeats;
+    uint8_t *result = yx_string_alloc(length);
+    for (uint64_t index = 0; index < repeats; index += 1) {
+        if (len != 0) {
+            memcpy(result + index * len, bytes, (size_t)len);
+        }
+    }
+    return result;
 }
 
 // ── Vec 容器（S4.1，可增长）───────────────────────────────────────
@@ -780,6 +813,63 @@ typedef struct {
 } YxString;
 
 _Static_assert(sizeof(YxString) == 16, "Vec(String) elements must stay 16 bytes");
+
+// 码点下标 → UTF-8 字节偏移；下标超过总数时返回 len。只按前导/续字节
+// 走宽度，输入按合法 UTF-8 处理（与 std.string.substring 的 VM 口径一致）。
+static uint64_t yx_utf8_offset(
+    const uint8_t *bytes,
+    uint64_t len,
+    uint64_t codepoints
+) {
+    uint64_t cursor = 0;
+    uint64_t remaining = codepoints;
+    while (cursor < len && remaining != 0) {
+        const uint8_t lead = bytes[cursor];
+        uint64_t width = 1;
+        if ((lead & 0xF8) == 0xF0) {
+            width = 4;
+        } else if ((lead & 0xF0) == 0xE0) {
+            width = 3;
+        } else if ((lead & 0xE0) == 0xC0) {
+            width = 2;
+        }
+        if (cursor + width > len) {
+            width = 1;
+        }
+        cursor += width;
+        remaining -= 1;
+    }
+    return cursor;
+}
+
+// std.string.substring：码点区间 [start, end)，端点按 VM 语义 clamp；
+// 负 start 等价于起点被 clamp 到末尾（结果为空），负 end 取总码点数。
+// 返回新建 owned 字符串，空结果也是独立对象。
+YxString __yx_rt_str_substring(
+    const uint8_t *bytes,
+    uint64_t len,
+    int64_t start_raw,
+    int64_t end_raw
+) {
+    const uint64_t total = __yx_utf8_prefix_codepoints(bytes, len);
+    uint64_t end = end_raw < 0 ? total : (uint64_t)end_raw;
+    if (end > total) {
+        end = total;
+    }
+    uint64_t start = start_raw < 0 ? total : (uint64_t)start_raw;
+    if (start > end) {
+        start = end;
+    }
+    const uint64_t start_offset = yx_utf8_offset(bytes, len, start);
+    const uint64_t end_offset = yx_utf8_offset(bytes, len, end);
+    const uint64_t length = end_offset - start_offset;
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, bytes + start_offset, (size_t)length);
+    }
+    YxString value = {result, length};
+    return value;
+}
 
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
 // 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。

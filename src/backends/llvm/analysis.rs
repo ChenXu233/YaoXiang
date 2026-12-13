@@ -867,6 +867,18 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::String], &[ScalarType::Int]],
             returns: ScalarType::Int,
         }),
+        "std.string.repeat" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::Int]],
+            returns: ScalarType::String,
+        }),
+        "std.string.substring" => Some(StdBuiltin {
+            params: &[
+                &[ScalarType::String],
+                &[ScalarType::Int],
+                &[ScalarType::Int],
+            ],
+            returns: ScalarType::String,
+        }),
         _ => None,
     }
 }

@@ -111,6 +111,10 @@ struct RuntimeFunctions<'ctx> {
     str_index_of: FunctionValue<'ctx>,
     /// `i64(i8*, i64, i64)`：第 index 个码点的标量值；越界/非法 -1。
     str_char_code: FunctionValue<'ctx>,
+    /// `ptr(i8*, i64, i64)`：按次数重复，返回新建 owned 字符串载荷指针。
+    str_repeat: FunctionValue<'ctx>,
+    /// `{i8*, i64}(i8*, i64, i64, i64)`：码点区间切片，返回新建 owned 字符串。
+    str_substring: FunctionValue<'ctx>,
     /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
     /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
@@ -2996,6 +3000,60 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.string.repeat" => {
+                let (text, count) = match args {
+                    [text, count, ..] => (text, count),
+                    _ => bail!("std.string.repeat expects a string and an int"),
+                };
+                let (pointer, length) = self.string_parts(*text)?;
+                let count = count
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.repeat count has no LLVM value"))?
+                    .into_int_value();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_repeat,
+                    &[pointer.into(), length.into(), count.into()],
+                    "str.repeat",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.repeat returned no pointer"))?;
+                let byte_len = llvm(self.builder.build_int_mul(
+                    length.into_int_value(),
+                    count,
+                    "str.repeat.byte_len",
+                ))?;
+                self.owned_string_value(result, byte_len.into())
+            }
+            "std.string.substring" => {
+                let (text, start, end) = match args {
+                    [text, start, end, ..] => (text, start, end),
+                    _ => bail!("std.string.substring expects a string and two ints"),
+                };
+                let (pointer, length) = self.string_parts(*text)?;
+                let start = start
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.substring start has no LLVM value"))?
+                    .into_int_value();
+                let end = end
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.substring end has no LLVM value"))?
+                    .into_int_value();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_substring,
+                    &[pointer.into(), length.into(), start.into(), end.into()],
+                    "str.substring",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.substring returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
     }
@@ -3028,15 +3086,25 @@ impl<'ctx> Emitter<'ctx> {
             rhs_len.into_int_value(),
             "str.concat.byte_len",
         ))?;
+        self.owned_string_value(pointer, length.into())
+    }
+
+    /// 把运行时返回的 owned 载荷指针与字节长度组成 String 值。
+    /// 所有权由调用方收养（R1 同构），这里不 retain。
+    fn owned_string_value(
+        &self,
+        pointer: BasicValueEnum<'ctx>,
+        length: BasicValueEnum<'ctx>,
+    ) -> Result<Value<'ctx>> {
         let repr = llvm(self.builder.build_insert_value(
             string_type(self.context).get_undef(),
             pointer,
             0,
-            "str.concat.ptr",
+            "str.owned.ptr",
         ))?;
         let repr = llvm(
             self.builder
-                .build_insert_value(repr, length, 1, "str.concat.len"),
+                .build_insert_value(repr, length, 1, "str.owned.len"),
         )?;
         Ok(Value {
             ty: ScalarType::String,
@@ -4504,6 +4572,19 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
         None,
     );
+    let str_repeat = module.add_function(
+        "__yx_rt_str_repeat",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let str_substring = module.add_function(
+        "__yx_rt_str_substring",
+        string_type(context).fn_type(
+            &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()],
+            false,
+        ),
+        None,
+    );
     RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
@@ -4532,6 +4613,8 @@ fn declare_runtime<'ctx>(
         str_concat,
         str_index_of,
         str_char_code,
+        str_repeat,
+        str_substring,
         vec_alloc,
         vec_data,
         vec_len,
