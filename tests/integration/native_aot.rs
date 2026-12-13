@@ -4879,6 +4879,47 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fs_walk_matches_vm() {
+        // Arrange: 目录树 root/a.txt + root/sub/b.txt；walk 先推目录项自身，
+        // 再深度优先进入子目录，层内按名称排序。
+        let dir = TempDir::new().expect("fs walk tempdir");
+        let root = dir.path().join("tree");
+        let literal = |path: &std::path::Path| {
+            path.display()
+                .to_string()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        };
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.mkdir(\"{root}\"), \"mkdir root\")\n\
+                 sub = fs.path_join(\"{root}\", \"sub\")\n\
+                 assert.assert(fs.mkdir(sub), \"mkdir sub\")\n\
+                 a = fs.path_join(\"{root}\", \"a.txt\")\n\
+                 b = fs.path_join(sub, \"b.txt\")\n\
+                 assert.assert(fs.write_file(a, \"\"), \"write a\")\n\
+                 assert.assert(fs.write_file(b, \"\"), \"write b\")\n\
+                 entries = fs.walk(\"{root}\")\n\
+                 assert.assert(entries.length == 3, \"length\")\n\
+                 assert.assert(entries[0] == a, \"file first\")\n\
+                 assert.assert(entries[1] == sub, \"dir second\")\n\
+                 assert.assert(entries[2] == b, \"nested file third\")\n\
+                 assert.assert(fs.remove(a), \"remove a\")\n\
+                 assert.assert(fs.remove(b), \"remove b\")\n\
+                 assert.assert(fs.rmdir(sub), \"rmdir sub\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir root\")\n\
+             }}\n\
+             main()\n",
+            root = literal(&root),
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(&source, "fs_walk");
+    }
+
+    #[test]
     fn test_native_fs_file_io_matches_vm() {
         // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
         // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。

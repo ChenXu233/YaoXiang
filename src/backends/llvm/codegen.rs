@@ -115,8 +115,9 @@ struct RuntimeFunctions<'ctx> {
     /// `i64(ptr, i64, ptr, i64)`：copy / rename。
     fs_copy: FunctionValue<'ctx>,
     fs_rename: FunctionValue<'ctx>,
-    /// `ptr(ptr, i64)`：read_dir，返回新的 Vec(String) 句柄。
+    /// `ptr(ptr, i64)`：read_dir / walk，返回新的 Vec(String) 句柄。
     fs_read_dir: FunctionValue<'ctx>,
+    fs_walk: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -3198,20 +3199,23 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(success.into()),
                 })
             }
-            "std.fs.read_dir" => {
-                let path = args
-                    .first()
-                    .ok_or_else(|| anyhow!("std.fs.read_dir has no path"))?;
+            "std.fs.read_dir" | "std.fs.walk" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
                 let (path_ptr, path_len) = self.string_parts(*path)?;
+                let runtime = if name == "std.fs.read_dir" {
+                    self.runtime.fs_read_dir
+                } else {
+                    self.runtime.fs_walk
+                };
                 let call = llvm(self.builder.build_call(
-                    self.runtime.fs_read_dir,
+                    runtime,
                     &[path_ptr.into(), path_len.into()],
-                    "fs.read_dir",
+                    "fs.entries",
                 ))?;
                 let result = call
                     .try_as_basic_value()
                     .basic()
-                    .ok_or_else(|| anyhow!("std.fs.read_dir returned no value"))?;
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?;
                 Ok(Value {
                     ty: ScalarType::Vec(ContainerScalar::String),
                     repr: Some(result),
@@ -5088,6 +5092,11 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
+    let fs_walk = module.add_function(
+        "__yx_rt_fs_walk",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5452,6 +5461,7 @@ fn declare_runtime<'ctx>(
         fs_copy,
         fs_rename,
         fs_read_dir,
+        fs_walk,
         math_abs,
         math_max,
         math_min,

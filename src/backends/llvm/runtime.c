@@ -1922,6 +1922,142 @@ void *__yx_rt_fs_read_dir(const uint8_t *path, uint64_t path_len) {
     return handle;
 }
 
+// std.fs.walk：按层排序的深度优先遍历，收集目录项自身与所有后代路径。
+typedef struct {
+    char *name;
+    int is_dir;
+} YxWalkEntry;
+
+static int yx_walk_entry_compare(const void *lhs, const void *rhs) {
+    const YxWalkEntry *left = (const YxWalkEntry *)lhs;
+    const YxWalkEntry *right = (const YxWalkEntry *)rhs;
+    return strcmp(left->name, right->name);
+}
+
+static void yx_walk_append(
+    YxString **items,
+    uint64_t *count,
+    uint64_t *capacity,
+    const char *path
+) {
+    const uint64_t length = strlen(path);
+    if (*count == *capacity) {
+        *capacity = *capacity == 0 ? 8 : *capacity * 2;
+        YxString *grown = realloc(*items, (size_t)*capacity * sizeof(YxString));
+        if (grown == NULL) {
+            fputs("error: out of memory while walking a directory\n", stderr);
+            exit(1);
+        }
+        *items = grown;
+    }
+    uint8_t *copy = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(copy, path, (size_t)length);
+    }
+    (*items)[*count].ptr = copy;
+    (*items)[*count].len = length;
+    *count += 1;
+}
+
+static void yx_walk_collect(
+    const char *directory,
+    YxString **items,
+    uint64_t *count,
+    uint64_t *capacity
+) {
+    DIR *handle = opendir(directory);
+    if (handle == NULL) {
+        yx_fs_fail("walk directory", directory);
+    }
+    YxWalkEntry *entries = NULL;
+    uint64_t entry_count = 0;
+    uint64_t entry_capacity = 0;
+    struct dirent *entry = NULL;
+    while ((entry = readdir(handle)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        if (entry_count == entry_capacity) {
+            entry_capacity = entry_capacity == 0 ? 8 : entry_capacity * 2;
+            YxWalkEntry *grown =
+                realloc(entries, (size_t)entry_capacity * sizeof(YxWalkEntry));
+            if (grown == NULL) {
+                closedir(handle);
+                fputs("error: out of memory while walking a directory\n", stderr);
+                exit(1);
+            }
+            entries = grown;
+        }
+        const size_t name_len = strlen(entry->d_name);
+        entries[entry_count].name = malloc(name_len + 1);
+        if (entries[entry_count].name == NULL) {
+            closedir(handle);
+            fputs("error: out of memory while walking a directory\n", stderr);
+            exit(1);
+        }
+        memcpy(entries[entry_count].name, entry->d_name, name_len + 1);
+        entries[entry_count].is_dir = 0;
+        entry_count += 1;
+    }
+    closedir(handle);
+    if (entry_count > 1) {
+        qsort(entries, (size_t)entry_count, sizeof(YxWalkEntry), yx_walk_entry_compare);
+    }
+    const size_t directory_len = strlen(directory);
+    const int needs_separator =
+        directory_len == 0 || directory[directory_len - 1] != '/';
+    for (uint64_t index = 0; index < entry_count; index += 1) {
+        const size_t name_len = strlen(entries[index].name);
+        const size_t full_len =
+            directory_len + (needs_separator ? 1 : 0) + name_len;
+        char *full = malloc(full_len + 1);
+        if (full == NULL) {
+            fputs("error: out of memory while walking a directory\n", stderr);
+            exit(1);
+        }
+        memcpy(full, directory, directory_len);
+        size_t cursor = directory_len;
+        if (needs_separator) {
+            full[cursor] = '/';
+            cursor += 1;
+        }
+        memcpy(full + cursor, entries[index].name, name_len);
+        full[full_len] = '\0';
+        struct stat info;
+        entries[index].is_dir =
+            stat(full, &info) == 0 && S_ISDIR(info.st_mode) ? 1 : 0;
+        yx_walk_append(items, count, capacity, full);
+        if (entries[index].is_dir != 0) {
+            yx_walk_collect(full, items, count, capacity);
+        }
+        free(entries[index].name);
+        free(full);
+    }
+    free(entries);
+}
+
+void *__yx_rt_fs_walk(const uint8_t *path, uint64_t path_len) {
+    char *root = yx_path_cstr(path, path_len);
+    struct stat info;
+    if (stat(root, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        free(root);
+        fputs("error: walk expects a directory\n", stderr);
+        exit(1);
+    }
+    YxString *items = NULL;
+    uint64_t count = 0;
+    uint64_t capacity = 0;
+    yx_walk_collect(root, &items, &count, &capacity);
+    free(root);
+    void *handle = __yx_rt_vec_alloc(sizeof(YxString), count, __yx_rt_vec_string_destroy);
+    if (count != 0) {
+        YxString *destination = (YxString *)__yx_rt_vec_data(handle);
+        memcpy(destination, items, (size_t)count * sizeof(YxString));
+    }
+    free(items);
+    return handle;
+}
+
 // ── Dict 容器（S4.2）──────────────────────────────────────────────
 //
 // 与 Vec 共用同一套 32 字节对象头；载荷是**字典状态块**（YxDictState）：
