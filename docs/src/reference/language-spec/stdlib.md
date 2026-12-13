@@ -69,12 +69,15 @@ Option: (T: Type) -> Type = {
 | `success`             | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷         | `assert(false)`   |
 | `residual`            | `(T: Type)(self: &Option(T)) -> Void`          | `assert(false)`  | 返回 `void`       |
 | `from_error`          | `(T: Type)(v: Void) -> Option(T)`              | 恒返回 `none()`  | 恒返回 `none()`   |
+| `is_some`             | `(T: Type)(self: &Option(T)) -> Bool`          | `true`           | `false`           |
+| `is_none`             | `(T: Type)(self: &Option(T)) -> Bool`          | `false`          | `true`            |
+| `unwrap`              | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷         | `assert(false)`   |
+| `unwrap_or`           | `(T: Type)(self: &Option(T), default: T) -> T` | 返回载荷         | 返回 `default`    |
 
 `assert(false)` 分支是 `Never` 型的死路（`Never <: T`，见
 [类型系统 §2.2](type-system.md)），运行时报 `E6005`。
 
-> **没有 `is_some` / `is_none` / `unwrap` / `unwrap_or` / `map`**——这些名字在
-> `src/` 全仓 0 命中。判定失败用 `is_failure()`，取载荷用 `success()`。
+> **没有 `map`**。
 >
 > **`?` 传播在 `Option` 上当前不可用**：类型体虽实例化了 `Try(Option(T), T, Void)`，
 > 类型检查器只承认 `Result`（`o?` 报 `E1081`）。`from_error` 是 `?` 的内部桥，
@@ -99,9 +102,9 @@ Result: (T: Type, E: Type) -> Type = {
 | `Result.ok`    | `Result(Int, String).ok(5)`     | 成功值 |
 | `Result.err`   | `Result(Int, String).err("e")`  | 错误值 |
 
-**方法**：类型体的 `Try` 四方法（`is_failure` / `success` / `residual` /
-`from_error`，只能以方法语法调用）＋ native 的 8 个工具导出
-（`src/std/result.rs:71-126`）：
+**方法与工具导出**：类型体提供 `Try` 四方法（`is_failure` / `success` / `residual` /
+`from_error`）以及常用方法（`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err`），
+均可直接以方法调用语法 `r.unwrap_or(default)` 访问；同时 `src/std/result.rs` 导出 8 个模块级 native 工具函数：
 
 ```
 is_ok:      (T: Type, E: Type)(self: &Result(T, E)) -> Bool

@@ -11,6 +11,7 @@
 {"expectation":"behavior","file":"src/std/tests/math_ops.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"check":{"diagnostics":[],"exit":0},"expectation":"runtime-error","file":"src/std/tests/net_http_error.yx","run":{"diagnostics":[["E6007","src/std/tests/net_http_error.yx",16]],"exit":1,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"src/std/tests/net_ops.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
+{"expectation":"behavior","file":"src/std/tests/option_ops.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"src/std/tests/os_ops.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"src/std/tests/range_ops.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}
 {"expectation":"behavior","file":"src/std/tests/range_result_step0.yx","run":{"diagnostics":[],"exit":0,"stderr":[],"stdout":[]}}

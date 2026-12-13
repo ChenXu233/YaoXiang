@@ -86,6 +86,10 @@ pub struct ImportFace {
     conflicted: HashSet<String>,
     /// 命名空间前缀 → 模块键（`use lib` / `use lib as l`）
     namespaces: HashMap<String, String>,
+    /// 已导入命名空间模块导出的类型名集合（模块键 → `ExportKind::Type` 导出名）。
+    /// `type_path("prefix.rest")` 仅在 `rest` 确为该模块的类型导出时返回类型身份，
+    /// 防止普通模块函数调用（如 `string.parse_int("42")`）被 D-6 误记为类型身份。
+    namespace_types: HashMap<String, HashSet<String>>,
 }
 
 impl ImportFace {
@@ -151,9 +155,17 @@ impl ImportFace {
                 };
             register(local, &mut face, &origin);
         }
-        // ③ 整体导入：只有命名空间前缀（`lib.Temp` 的 `lib`）
+        // ③ 整体导入：只有命名空间前缀（`lib.Temp` 的 `lib`），同时登记该模块的类型导出名集合
         for (local, module_path) in &names.namespaces {
             face.namespaces.insert(local.clone(), module_path.clone());
+            if let Some(exports) = registry.get_exports(module_path) {
+                let type_names: HashSet<String> = exports
+                    .iter()
+                    .filter(|(_, export)| export.kind == ExportKind::Type)
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                face.namespace_types.insert(module_path.clone(), type_names);
+            }
         }
         // ④ std 类型基线：std 的类型名在每个单元都可见（与 `TypeChecker::new`
         //    注入全部 std 方法绑定同源）。排序后再插入 ⇒ 同输入同结果，
@@ -266,6 +278,13 @@ impl ImportFace {
                 return None;
             }
             let module = self.namespace_module(prefix)?;
+            if !self
+                .namespace_types
+                .get(module)
+                .is_some_and(|types| types.contains(rest))
+            {
+                return None;
+            }
             return Some(DefPath::item(module, rest));
         }
         let origin = self.type_origin(written)?;

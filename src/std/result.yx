@@ -46,3 +46,38 @@ Result.residual: (T: Type, E: Type) -> ((self: &Result(T, E)) -> E) = (self) => 
 Result.from_error: (T: Type, E: Type) -> ((e: E) -> Result(T, E)) = (e) => {
     Result(T, E).err(e)
 }
+
+Result.is_ok: (T: Type, E: Type) -> ((self: &Result(T, E)) -> Bool) = (self) => {
+    match self {
+        ok(_) -> true,
+        err(_) -> false,
+    }
+}
+
+Result.is_err: (T: Type, E: Type) -> ((self: &Result(T, E)) -> Bool) = (self) => {
+    match self {
+        err(_) -> true,
+        ok(_) -> false,
+    }
+}
+
+Result.unwrap: (T: Type, E: Type) -> ((self: &Result(T, E)) -> T) = (self) => {
+    match self {
+        ok(v) -> v,
+        err(_) -> assert.assert(false, "unwrap called on Err value"),
+    }
+}
+
+Result.unwrap_or: (T: Type, E: Type) -> ((self: &Result(T, E), default: T) -> T) = (self, default) => {
+    match self {
+        ok(v) -> v,
+        err(_) -> default,
+    }
+}
+
+Result.unwrap_err: (T: Type, E: Type) -> ((self: &Result(T, E)) -> E) = (self) => {
+    match self {
+        err(e) -> e,
+        ok(_) -> assert.assert(false, "unwrap_err called on Ok value"),
+    }
+}
