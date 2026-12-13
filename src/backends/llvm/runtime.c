@@ -1086,6 +1086,50 @@ YxString __yx_rt_str_trim(const uint8_t *bytes, uint64_t len) {
     return value;
 }
 
+// std.io.read_line：读一行（去掉尾部 \n，若为 CRLF 再去掉 \r），EOF 返回空串。
+// 返回新建 owned 字符串；读失败写 stderr 并退出 1。
+YxString __yx_rt_read_line(void) {
+    size_t capacity = 128;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (buffer == NULL) {
+        fputs("error: out of memory while reading a line\n", stderr);
+        exit(1);
+    }
+    int ch = 0;
+    while ((ch = fgetc(stdin)) != EOF && ch != '\n') {
+        if (length + 1 == capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                fputs("error: input line is too long\n", stderr);
+                exit(1);
+            }
+            capacity *= 2;
+            char *grown = realloc(buffer, capacity);
+            if (grown == NULL) {
+                fputs("error: out of memory while reading a line\n", stderr);
+                exit(1);
+            }
+            buffer = grown;
+        }
+        buffer[length] = (char)ch;
+        length += 1;
+    }
+    if (ch == EOF && ferror(stdin)) {
+        fputs("error: failed to read a line\n", stderr);
+        exit(1);
+    }
+    if (length != 0 && buffer[length - 1] == '\r') {
+        length -= 1;
+    }
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, buffer, length);
+    }
+    free(buffer);
+    YxString value = {result, length};
+    return value;
+}
+
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
 // 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。
 typedef struct {

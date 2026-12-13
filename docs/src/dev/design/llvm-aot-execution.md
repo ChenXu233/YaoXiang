@@ -632,6 +632,10 @@ python scripts/dev/testsuite.py plan
   D1/D2 定案），不是 UTF-8 字节数。判据 `test_native_println_stdout_matches_vm`、
   `test_native_multi_argument_print_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
+- `std.io.read_line`（批次 4.6 扩展）：`() -> String`，读一行并去掉行尾
+  `\n`/`\r\n`，EOF 返回空串；返回新建 owned 字符串，未读入内容时也分配独立
+  empty 对象。判据 `test_native_read_line_matches_vm`（stdin 逐行、CRLF、EOF 与
+  RC 平衡）。
 - `std.math` 标量（批次 4.6 扩展）：整数 `abs`/`max`/`min` 与浮点
   `fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`
   进入内置白名单，常量 `PI`/`E`/`TAU` 以 LLVM `f64` 常量直接发射；整数 `clamp`
@@ -816,7 +820,8 @@ python scripts/dev/testsuite.py plan
   `test_native_rejected_synthetic_ir_preserves_previous_output`。
 - `std` 调用（批次 4.6 收窄 + S4.9）：内建白名单为 `std.io.print`、`std.io.println`、
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
-  `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、`std.string.char_code`、
+  `std.io.read_line`、`std.string.is_empty`、`std.string.concat`、`std.string.index_of`、
+  `std.string.char_code`、
   `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
   `std.string.replace`、`std.string.trim`、`std.math.abs`/`max`/`min`、
   `std.math.fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`、
@@ -1424,6 +1429,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_print_bool`         | `void(i64, i64)`                                   | `true`/`false` 输出；第二参数非 0 时追加 `\n`                                                                                                                                                        |
 | `__yx_rt_print_str`          | `void(i8*, i64, i64)`                              | 按显式长度输出原始 UTF-8 字节；第三参数非 0 时追加 `\n`                                                                                                                                              |
 | `__yx_rt_print_space`        | `void()`                                           | 多参数 `print`/`println` 的单个空格分隔符                                                                                                                                                             |
+| `__yx_rt_read_line`          | `{i8*, i64}()`                                     | 读一行（去 `\n`/`\r\n`），EOF 返回空串；返回新建 owned 字符串                                                                                                                                        |
 | `__yx_rt_math_abs_i64`       | `i64(i64)`                                         | 整数绝对值（INT64_MIN 用无符号取负，避免有符号溢出 UB）                                                                                                                                               |
 | `__yx_rt_math_max_i64`       | `i64(i64, i64)`                                    | 整数较大值                                                                                                                                                                                           |
 | `__yx_rt_math_min_i64`       | `i64(i64, i64)`                                    | 整数较小值                                                                                                                                                                                           |

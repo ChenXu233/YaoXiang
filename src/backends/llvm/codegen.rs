@@ -93,6 +93,8 @@ struct RuntimeFunctions<'ctx> {
     print_str: FunctionValue<'ctx>,
     /// `void()`：多参数 print/println 的单个空格分隔符。
     print_space: FunctionValue<'ctx>,
+    /// `{i8*, i64}()`：读一行并返回新建 owned 字符串（去行尾换行）。
+    read_line: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -2927,6 +2929,20 @@ impl<'ctx> Emitter<'ctx> {
                 ),
             }),
 
+            "std.io.read_line" => {
+                let call = llvm(
+                    self.builder
+                        .build_call(self.runtime.read_line, &[], "read_line"),
+                )?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.io.read_line returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -4710,6 +4726,11 @@ fn declare_runtime<'ctx>(
         context.void_type().fn_type(&[], false),
         None,
     );
+    let read_line = module.add_function(
+        "__yx_rt_read_line",
+        string_type(context).fn_type(&[], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5060,6 +5081,7 @@ fn declare_runtime<'ctx>(
         print_bool,
         print_str,
         print_space,
+        read_line,
         math_abs,
         math_max,
         math_min,

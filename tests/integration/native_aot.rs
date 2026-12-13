@@ -75,8 +75,9 @@ fn test_build_opt_level_o2_rejects_bytecode_emit() {
 #[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
 mod enabled {
     use super::test_yx_bin;
+    use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Output};
+    use std::process::{Command, Output, Stdio};
 
     use tempfile::TempDir;
     use yaoxiang::backends::llvm::compile_ir_to_executable;
@@ -126,6 +127,76 @@ mod enabled {
             .env("YX_RC_TRACE", "1")
             .output()
             .unwrap_or_else(|e| panic!("run traced native executable {}: {e}", path.display()))
+    }
+
+    fn run_command_with_stdin(
+        mut command: Command,
+        input: &[u8],
+    ) -> Output {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("spawn stdin fixture");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin fixture pipe")
+            .write_all(input)
+            .expect("write stdin fixture");
+        child.wait_with_output().expect("wait stdin fixture")
+    }
+
+    fn assert_native_matches_vm_with_stdin(
+        source: &str,
+        stem: &str,
+        input: &[u8],
+    ) {
+        let (_vm_dir, vm_source, _) = build(source, &format!("{stem}_vm"), false);
+        let mut vm_command = Command::new(test_yx_bin());
+        vm_command.arg("run").arg(&vm_source);
+        let vm = run_command_with_stdin(vm_command, input);
+        assert!(
+            vm.status.success(),
+            "VM stdin fixture {stem} failed: {}",
+            String::from_utf8_lossy(&vm.stderr)
+        );
+
+        for optimize in [false, true] {
+            let (_dir, _source, executable) = build(source, stem, optimize);
+            let mut native_command = Command::new(&executable);
+            native_command.env("YX_RC_TRACE", "1");
+            let native = run_command_with_stdin(native_command, input);
+            assert!(
+                native.status.success(),
+                "native stdin fixture {stem} failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&native.stderr)
+            );
+            assert_eq!(
+                native.status.code(),
+                vm.status.code(),
+                "VM/native status mismatch for {stem} (optimize={optimize})"
+            );
+            assert_eq!(
+                native.stdout, vm.stdout,
+                "VM/native stdout mismatch for {stem} (optimize={optimize})"
+            );
+            let trace = parse_rc_trace(&native.stderr);
+            assert!(
+                trace.alloc > 0,
+                "read_line must allocate owned strings (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.alloc, trace.free,
+                "read_line strings must be released exactly once (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "read_line strings must not stay live (optimize={optimize})"
+            );
+        }
     }
 
     fn parse_rc_trace(stderr: &[u8]) -> RcTrace {
@@ -4698,6 +4769,24 @@ mod enabled {
 
         // Act / Assert
         assert_native_matches_vm(source, "multi_print");
+    }
+
+    #[test]
+    fn test_native_read_line_matches_vm() {
+        // Arrange: 三行输入覆盖普通行、CRLF 行与 EOF 空行；结果逐行输出，
+        // 同时断言 read_line 的 owned 字符串 alloc == free。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.println(io.read_line())\n",
+            "    io.println(io.read_line())\n",
+            "    io.println(io.read_line())\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm_with_stdin(source, "read_line", b"hello\nworld\r\n");
     }
 
     #[test]
