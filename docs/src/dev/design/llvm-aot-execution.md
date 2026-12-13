@@ -237,15 +237,16 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic`、
       `test_native_vec_store_index_beyond_length_is_rejected_with_location`、
       `test_native_vec_nested_container_is_rejected_with_location`、
-      `test_native_std_list_push_is_rejected_with_location`、
-      `test_native_container_global_is_rejected`；后端单元判据覆盖标量元素接受集、
+      `test_native_std_list_push_and_append_match_vm`、
+      `test_native_std_list_borrowed_queries_match_vm`；后端单元判据覆盖标量元素接受集、
       `fn_signature`、所有权口径、元素边界（嵌套/`Dict`/`Set`/结构体/
       闭包）、非常量长度、`StringLength` 的 `String` 口、
       异型元素写入、借用索引结果的 `Drop`、具名槽的加载类型事实与释放事实。
       账本条目 `vec-container`。容器只覆盖**函数局部**的值；`Set`/`Range`、
       Struct 作为容器元素、
-      迭代/`contains`/嵌套容器、运行期长度构造、
-      `std.list` 库函数留后续切片。
+      迭代/嵌套容器与运行期长度构造留后续切片。`std.list` 的
+      `push`/`append`/`len`/`contains` 经 mono 特化后进入支持集；其余
+      `std.list`（如尚未特化的 `get`）与 `std.dict` 库函数仍带位置拒绝。
 
 - [x] **S4.2 `Dict` 容器第一片**——`Dict(K, V)`（K = `Int`/`Bool`/`String`、
       V = `Int`/`Bool`/`Float`/`String`）的字面量构造、按键读/写（插入/更新，
@@ -398,6 +399,18 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `test_native_struct_method_returns_struct_matches_vm`、
       `test_native_struct_method_returns_owned_string_matches_vm`；账本条目
       `struct-container` 收录这四条。
+
+- [x] **S4.9 std 特化函数体泛型替换**——mono 的 `specialize_function` 除
+      `TypeVar` 与声明名映射外，从签名/返回/局部/值表的结构同一性推断 lower
+      留下的单字母占位（`Vec(T)` 对声明 `Vec(A)`），把占位并入 `name_map` 后再
+      递归替换 `TypeRef`/`Generic`；`Ref` 在推断中单边透明。AOT 侧只为
+      `generic_params` 已清空的 std 特化函数建签名并分析函数体；
+      `Ref<Vec/Dict/Tuple/String>` 与不可变标量 `Ref` 透明映射到同形态，
+      `&mut` 标量仍拒绝。判据
+      `test_specialize_infers_body_placeholder_from_signature`、
+      `test_native_std_list_push_and_append_match_vm`、
+      `test_native_std_list_borrowed_queries_match_vm`；账本条目 `vec-container`
+      收录后两条。
 
 ### 平台验收
 
@@ -624,6 +637,12 @@ python scripts/dev/testsuite.py plan
   扫描，UTF-8 多字节内容按字节匹配。运行时入口见「运行时 ABI 约定」；判据
   `test_native_string_predicates_match_vm`（字面量与空参数）、
   `test_native_string_predicates_owned_match_vm`（owned 拼接结果，RC 平衡）。
+- std 特化函数（S4.9）：monomorphizer 生成的 `std.xxx(t)` 函数在
+  `generic_params` 已清空、签名与体都落在支持集时，按普通函数建签名并分析；
+  未特化的 std 泛型函数仍不在支持集，在调用点带位置拒绝。实参里的
+  `Ref<Vec/Dict/Tuple/String>` 与不可变标量 `Ref` 透明映射到同形态（借用帧槽
+  按 S4.8 记账），`&mut` 标量仍拒绝。`std.list` 的
+  `push`/`append`/`len`/`contains` 已由该通道进入支持集。
 - 非捕获闭包（批次 5.1，S6 阶段一）：`MakeClosure`（`env` 为空）+ `CallDyn` 间接调用。
   值形状是 `{ fnptr, envptr }`（非捕获时 `envptr` 为 null），闭包函数的 ABI 在**第一位**
   多一个隐藏的 `env` 指针，非捕获函数体不读它；目标函数按「被 `MakeClosure` 指向」识别
@@ -774,10 +793,11 @@ python scripts/dev/testsuite.py plan
   入口先红；这是 lower 侧类型覆盖缺口，补齐归 lower，不在 AOT 推断或静默 Void。判据为
   `test_native_explicit_unknown_value_is_rejected`（集成与后端单元各一条）、`test_native_multi_definition_value_is_rejected`、`test_native_unsupported_value_type_is_rejected`；失败构建不覆盖上次产物，判据为
   `test_native_rejected_synthetic_ir_preserves_previous_output`。
-- `std` 调用（批次 4.6 收窄）：白名单为 `std.io.print`、`std.io.println`、
+- `std` 调用（批次 4.6 收窄 + S4.9）：内建白名单为 `std.io.print`、`std.io.println`、
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
-  `std.string.is_empty`；其余 `std` 调用（如 `std.string.chars`、`std.io.read_line`）仍带
-  源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
+  `std.string.is_empty`；此外，monomorphizer 已特化且体在支持集内的 `std.*(t)` 函数
+  按普通函数分析。没有特化签名的 std 调用（如 `std.string.chars`、`std.io.read_line`）
+  仍带源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
   白名单内部也有边界：`print`/`println` 只接受**单参数** `Int`/`Bool`/`String`（VM 的多参数
   用单个空格拼接，尚未进支持集），`Float` 实参与多参数都带位置拒绝，判据
   `test_native_std_print_unsupported_arguments_are_rejected`。`std.assert.assert` 保持既有
@@ -935,7 +955,7 @@ python scripts/dev/testsuite.py plan
 | 13  | `String` 动态所有权                    | 已收口         | `test_native_string_concat_matches_vm`、`test_native_string_concat_of_parameters_matches_vm`、`test_native_string_concat_return_of_borrowed_parameter_matches_vm`、`test_native_string_concat_is_freed_exactly_once`、`test_native_string_concat_phi_single_use_true_arm_is_released_exactly_once`、`test_native_string_concat_phi_single_use_false_arm_is_released_exactly_once`、`test_native_string_concat_phi_single_use_computed_arms_is_released_exactly_once`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `String + String` 每次新分配；`Phi` 单用 incoming 的 `String` 值按 S3.5 转移引用（不再重复 retain）；字面量在只读段带 immortal 哨兵头；拷贝点（含 `LoadUpvalue` 与环境字符串字段）retain、借用 `Ret` 是复制；值路径恰好释放一次；局部槽按 #614 唯一事实在作用域出口释放（S3.3），环境字段按 S3.4 由环境析构释放，全局槽的回收仍未落定                                                                                                                                                                                                                                                                                                                                                         |
 | 14  | 局部槽释放                             | 已收口         | `test_native_string_concat_local_slot_is_released_exactly_once`、`test_native_curry_env_local_slot_is_released_exactly_once`、`test_native_local_slot_released_at_scope_exit_after_all_reads`、`test_native_string_literal_local_slot_is_not_zeroed`、`test_native_local_slot_in_loop_body_is_released_each_iteration`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | #614 后 `Drop(Local)` 的唯一事实是每槽恰好一条、作用域出口、之后不再读；L4 不再过滤，对带对象头槽读值 → release → 写零，标量槽 no-op。L4 只断言帧前段不释放、重复 Drop 拒绝、Drop 后读拒绝；写零把「读已释放槽位」从 UAF 退化成确定性空值                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 15  | 闭包 env 字段释放                      | 已收口         | `test_native_string_concat_in_closure_env_is_freed_exactly_once`、`test_native_curry_env_string_field_is_released_with_environment`、`test_native_closure_env_with_two_string_fields_is_released_exactly_once`、`test_native_closure_env_scalar_fields_are_not_released`、`test_native_curry_env_without_string_fields_is_not_released_extra`、`test_native_closure_env_copy_releases_fields_with_last_reference`、`test_native_vec_closure_env_matches_vm`、`test_native_dict_closure_env_matches_vm`、`test_native_tuple_closure_env_matches_vm`、`test_native_struct_closure_env_matches_vm` | 环境对象持有拥有字段的一份引用：创建点 retain，计数归零时环境析构逐字段 release 恰好一次（String 取 `{ptr, len}` 的句柄，Vec/Dict/Tuple/Struct 取 `ptr` 句柄；标量字段不动），析构在毒化与 free 之前执行；无拥有字段的布局登记 null 析构；字段随**最后一个**环境引用释放。S6.2b 起容器/Struct 句柄可进环境，`Closure` 仍拒绝。alloc == free、live == 0 |
-| 16  | 容器 `Vec` 字面量、索引与可增长追加    | 已收口         | `test_native_vec_int_literal_index_and_length_matches_vm`、`test_native_vec_bool_float_literal_matches_vm`、`test_native_vec_append_at_length_matches_vm`、`test_native_vec_repeated_append_grows_and_matches_vm`、`test_native_vec_append_through_parameter_alias_matches_vm`、`test_native_vec_alias_copy_releases_with_last_reference`、`test_native_vec_string_elements_are_released_exactly_once`、`test_native_vec_string_append_is_released_exactly_once`、`test_native_vec_borrowed_element_read_is_not_leaked`、`test_native_vec_string_element_returned_is_owned_exactly_once`、`test_native_vec_phi_single_use_transfer_releases_exactly_once`、`test_native_vec_index_out_of_bounds_matches_vm_diagnostic`、`test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic`、`test_native_vec_store_index_beyond_length_is_rejected_with_location`、`test_native_vec_nested_container_is_rejected_with_location`、`test_native_std_list_push_is_rejected_with_location` | 支持集声明：`Vec(Int/Bool/Float/String)` 列表字面量（常量长度）+ 索引读写 + `.length` + **可增长追加**（写 `idx == len`：至少 2 倍扩容、`len += 1`、别名可见）在支持集内，值与 VM 同结果；容器句柄共享状态块、拷贝 retain、`Drop`/容器析构 release 恰好一次（alloc == free、live == 0），扩容不改变容器对象计数；`String` 元素按容器持有者记账、值表无释放事实的索引结果按借用读取；读 `idx >= len`、写 `idx > len` 与负索引 E6003 与 VM 同码（VM 的元素写诊断缺源码位置，原生侧仍带位置）；嵌套容器与运行期长度带位置拒绝；`std.list` 库函数在调用点带位置拒绝                                                                                                      |
+| 16  | 容器 `Vec` 字面量、索引与可增长追加    | 已收口         | `test_native_vec_int_literal_index_and_length_matches_vm`、`test_native_vec_bool_float_literal_matches_vm`、`test_native_vec_append_at_length_matches_vm`、`test_native_vec_repeated_append_grows_and_matches_vm`、`test_native_vec_append_through_parameter_alias_matches_vm`、`test_native_vec_alias_copy_releases_with_last_reference`、`test_native_vec_string_elements_are_released_exactly_once`、`test_native_vec_string_append_is_released_exactly_once`、`test_native_vec_borrowed_element_read_is_not_leaked`、`test_native_vec_string_element_returned_is_owned_exactly_once`、`test_native_vec_phi_single_use_transfer_releases_exactly_once`、`test_native_vec_index_out_of_bounds_matches_vm_diagnostic`、`test_native_vec_store_index_out_of_bounds_matches_vm_diagnostic`、`test_native_vec_store_index_beyond_length_is_rejected_with_location`、`test_native_vec_nested_container_is_rejected_with_location`、`test_native_std_list_push_and_append_match_vm`、`test_native_std_list_borrowed_queries_match_vm` | 支持集声明：`Vec(Int/Bool/Float/String)` 列表字面量（常量长度）+ 索引读写 + `.length` + **可增长追加**（写 `idx == len`：至少 2 倍扩容、`len += 1`、别名可见）在支持集内，值与 VM 同结果；容器句柄共享状态块、拷贝 retain、`Drop`/容器析构 release 恰好一次（alloc == free、live == 0），扩容不改变容器对象计数；`String` 元素按容器持有者记账、值表无释放事实的索引结果按借用读取；读 `idx >= len`、写 `idx > len` 与负索引 E6003 与 VM 同码（VM 的元素写诊断缺源码位置，原生侧仍带位置）；嵌套容器与运行期长度带位置拒绝；`std.list` 的 push/append/len/contains 经 mono 特化后按普通函数分析，其余库函数带位置拒绝                                                                                                      |
 | 17  | 容器 `Dict` 字面量、键查/写与 contains | 已收口         | `test_native_dict_string_key_read_update_insert_matches_vm`、`test_native_dict_bool_float_values_match_vm`、`test_native_dict_contains_true_and_false_matches_vm`、`test_native_dict_duplicate_key_last_wins_matches_vm`、`test_native_dict_missing_key_matches_vm_diagnostic`、`test_native_dict_alias_copy_releases_with_last_reference`、`test_native_dict_string_values_are_released_exactly_once`、`test_native_dict_phi_transfer_releases_exactly_once`、`test_native_dict_int_key_ir_module_matches_expected_behavior`、`test_native_dict_empty_literal_ir_module_length_and_membership`、`test_native_dict_empty_literal_missing_key_reports_e6008`、`test_native_dict_owned_string_key_is_released_exactly_once`、`test_native_dict_float_key_ir_is_rejected_with_location`、`test_native_dict_nested_value_is_rejected_with_location`、`test_native_std_dict_function_is_rejected_with_location`、`test_native_dict_length_field_is_frontend_rejected_like_vm`    | 支持集声明：`Dict(Int/Bool/String, Int/Bool/Float/String)` 的字典字面量 + 按键读/写（缺键新增、命中更新、重复键 last-wins）+ `contains`（键成员）+ `.length`（条目数）在支持集内，值与 VM 同结果；缺键 E6008 与 VM 同码/同行（消息为 `key not found: {key}`）；容器句柄共享状态块、拷贝 retain、`Drop`/容器析构 release 恰好一次（alloc == free、live == 0）；`String` 键/值按容器持有者记账（插入 retain、更新先 retain 新值再 release 旧值、析构逐条目 release），值表无释放事实的 String 值按借用读取；嵌套 `Dict`、`Float` 键、`std.dict` 库函数与 `d.length` 字段访问带位置/同码拒绝；源码面不可达的 Int/Bool 键、空字典与条目数读取由合成 IR 判据直接驱动发射层 |
 | 18  | 容器 `Tuple` 字面量、常量索引与字段所有权 | 已收口         | `test_native_tuple_arities_and_alias_match_vm`、`test_native_tuple_string_fields_are_released_exactly_once`、`test_native_tuple_parameter_and_return_match_vm`、`test_native_tuple_nested_field_is_rejected_with_location` | 支持集声明：`Tuple`（1–4 个 `Int`/`Bool`/`Float`/`String` 字段）的字面量、编译期常量索引、参数/返回/Phi 在支持集内，字段值与 VM 同结果；元组句柄共享固定字段区、拷贝 retain、`Drop`/元组析构 release 恰好一次（alloc == free、live == 0）；`String` 字段按元组持有者记账；嵌套 Tuple、Struct/Set/Dict 字段、运行期索引带位置拒绝；源码面越界索引在前端 E1041 拒绝，合成 IR 的常量越界在分析层带位置拒绝 |
 | 19  | 容器 `Vec`/`Tuple` 判等                 | 已收口         | `test_native_vec_equality_matches_vm`、`test_native_vec_equality_string_elements_are_released_exactly_once`、`test_native_tuple_equality_matches_vm`、`test_native_tuple_equality_string_fields_are_released_exactly_once`、`test_native_dict_equality_is_rejected_with_location` | 支持集声明：同型 `Vec(T)`（T = `Int`/`Bool`/`Float`/`String`）与同形状 `Tuple`（1–4 个同类字段）的 `Eq`/`Ne` 在支持集内，值与 VM 同结果；先比句柄（同一对象恒相等），再逐元素/逐字段比较，`String` 按内容、`Float` 按 VM 容器 deep_eq 的位模式（`NaN == NaN`、`0.0 != -0.0`）；判等只读，不 retain/release、不分配，`String` 元素/字段的释放仍由容器析构负责；`Dict` 判等（VM 运行期 E6007）、异型/异形状判等与容器顺序比较带位置拒绝；嵌套容器、闭包 env 与迭代仍留后续切片 |
@@ -1179,7 +1199,8 @@ python scripts/dev/testsuite.py plan
   命中的 Phi 单用边）、局部槽（S3.3）、env 字段（S3.4）、容器（S4.1/S4.2：句柄路径
   与元素区/条目区按各自的释放事实/容器析构回收）与容器/Struct 全局根（S4.7：main
   返回前/atexit 释放）按各自的释放事实回收」。容器侧的已知边界：`Vec` 的可增长追加（写 `idx == len`）与 `Dict`
-  的键成员 `contains` 已支持；迭代/嵌套容器、运行期长度构造、`std.list` 与
+  的键成员 `contains` 已支持；`std.list` 的 `push`/`append`/`len`/`contains`
+  经 mono 特化后已支持；迭代/嵌套容器、运行期长度构造、其余 `std.list` 与
   `std.dict` 库函数与 `d.length` 字段访问不在支持集（库函数在调用点带位置拒绝）；值表
   显式未知的 `String` 索引结果按借用读取（IR 无释放事实），
   作转移位置时才有自己的引用；dead def 与 wrapped 的保守缺口仍是「只泄漏、不提前
@@ -1287,9 +1308,10 @@ python scripts/dev/testsuite.py plan
   `alloc == free`、`live == 0`。
 - **覆盖边界**：分配面只覆盖列表字面量与容器构造（常量长度）；**可增长追加已支持**
   （写 `idx == len`，至少 2 倍扩容、别名可见）。迭代/`contains`/嵌套容器、运行期
-  长度构造（`Vec(T)()` 的 `len = n`）留后续切片；`std.list`
-  的库函数（`push`/`append` 等）不在支持集——调用点在分析层**带位置拒绝**，指令级的
-  可增长追加可直接写 `xs[xs.length] = v`。
+  长度构造（`Vec(T)()` 的 `len = n`）留后续切片。`std.list` 的
+  `push`/`append`/`len`/`contains` 在 mono 特化后由 AOT 按普通函数分析并发射；
+  尚未特化的函数（如 `get`）与 `.length` 之外的其余库 API 仍在调用点带位置拒绝，
+  指令级的可增长追加可直接写 `xs[xs.length] = v`。
 
 ### 容器（Dict，S4.2）
 
@@ -1443,8 +1465,9 @@ python scripts/dev/testsuite.py plan
   标量/`String` 字段、常量索引、字段所有权；见「容器（Tuple）」）；**S4.4 已落地
   容器判等**（`Vec`/`Tuple` 的 `Eq`/`Ne`）；**S4.5 已落地 `Struct`，S4.6 扩展到
   `String`/嵌套/任意字段数/泛型实例与递归判等**（构造调用、字段读写、参数/返回/`Phi`、
-  句柄所有权）。`Set`/`Range`、迭代/嵌套容器、`std.list`/`std.dict` 库函数
-   留给后续切片。结构体构造器的 IR
+  句柄所有权）。`Set`/`Range`、迭代/嵌套容器与其余 `std.list`/`std.dict` 库函数
+   留给后续切片；`std.list` 的 `push`/`append`/`len`/`contains` 已随 S4.9 进入
+   支持集。结构体构造器的 IR
   （`Load`/`CreateStruct`/`Ret`）已收拢到 `middle/lower/constructor.rs` 的唯一
   合成点：字节码翻译器消费该 `FunctionIR`，AOT 在分析期把同一份 blocks 预生成成
   内部构造器发射；S4.5 的 Struct 值类型已接上。合成本身不再由某个后端的翻译器

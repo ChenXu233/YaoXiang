@@ -652,21 +652,32 @@ impl ScalarType {
                 })?;
                 Ok(Self::Struct(struct_shape_from_mono(st, ctx)?))
             }
-            // 自动借用/字段写回会把 Struct 包成 Ref：Struct 本身是共享句柄，
-            // Ref<Struct> 与 Struct 的 LLVM 形态相同。只对 Struct 做这层
-            // 透明映射，避免把 &Int 之类的借用误当成拥有值。
-            MonoType::Ref { inner, .. } => {
-                // 自动借用把接收者包成 `&Struct` / `&mut Struct`，签名里常写成
-                // `Ref<TypeRef("Point")>`；只在内部确实解析成 Struct 时透明映射，
-                // `&Int` 之类的借用仍拒绝。
+            // 自动借用把接收者/只读参数包成 Ref：堆句柄本身是共享指针，
+            // `&Vec` / `&String` / `&Struct` 与句柄同 LLVM 形态；借用语义由
+            // 帧前段借槽与调用 ABI 记账。标量只接受**不可变** `&Int/Bool/Float`
+            // （按值读），`&mut Int` 需要真正的间接写回，仍拒绝。
+            MonoType::Ref { mutable, inner } => {
                 if let Some(ctx) = ctx {
-                    if let Ok(ScalarType::Struct(shape_id)) = Self::from_mono_with(inner, Some(ctx))
-                    {
-                        return Ok(Self::Struct(shape_id));
+                    if let Ok(inner_ty) = Self::from_mono_with(inner, Some(ctx)) {
+                        if matches!(
+                            inner_ty,
+                            ScalarType::Struct(_)
+                                | ScalarType::Vec(_)
+                                | ScalarType::Dict { .. }
+                                | ScalarType::Tuple(_)
+                                | ScalarType::String
+                        ) || (!mutable
+                            && matches!(
+                                inner_ty,
+                                ScalarType::Int | ScalarType::Bool | ScalarType::Float
+                            ))
+                        {
+                            return Ok(inner_ty);
+                        }
                     }
                 }
                 bail!(
-                    "native AOT supports only Struct through a reference (Ref<Struct>); got {ty:?}"
+                    "native AOT supports only heap values or immutable scalar reads through a reference; got {ty:?}"
                 )
             }
             MonoType::Refined { base, .. }
@@ -1180,10 +1191,10 @@ pub(super) fn analyze_module(
         .iter()
         .filter(|function| reachable.contains(&function.name))
     {
-        // std 库函数不在 AOT 支持集：调用点在 Call 臂带位置拒绝，这里不为它们
-        // 建签名——库函数体仍带泛型/借用形态，进入 AOT 类型面只会产生无位置的
-        // 内部错误（见 Call 臂的 std 拒绝）。
-        if function.name.starts_with("std.") {
+        // 未特化的 std 泛型函数不建签名：调用点在 Call 臂按白名单/签名缺失
+        // 带位置拒绝。特化实例（名字带实参、generic_params 已清空）已经是
+        // 具体函数，签名与体都可进入 AOT 类型面。
+        if function.name.starts_with("std.") && function.generic_params.is_some() {
             continue;
         }
         if let FunctionBody::TypeDecl { body } = &function.body {
@@ -1394,9 +1405,9 @@ pub(super) fn analyze_module(
         deferred.clear();
         for index in std::mem::take(&mut remaining) {
             let function = &module.functions[index];
-            // std 库函数体不分析：用户调用点已带位置拒绝（Call 臂），库函数体
-            // 可能仍是泛型/借用形态，其内部值表不保证有 AOT 可用的类型证据。
-            if function.name.starts_with("std.") {
+            // 未特化的 std 泛型函数体不分析（其值表仍带符号类型）；特化实例
+            // 已由 mono 替换成具体类型，按普通函数分析。
+            if function.name.starts_with("std.") && function.generic_params.is_some() {
                 analyzed_names.insert(function.name.clone());
                 progressed = true;
                 continue;
@@ -2708,23 +2719,17 @@ fn analyze_stream(
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
-                    // std 库函数（上面三个内建通道之外）不在 AOT 支持集：在**调用点**
-                    // 带位置拒绝，而不是分析库函数体时给无位置的内部错误。
-                    // StoreIndex 的写路径已支持可增长追加（xs[xs.length] = v），
-                    // 但 std.list.push/append 等库函数本身留后续切片。
-                    if resolved.starts_with("std.") {
-                        return Err(anyhow!(
-                            "native AOT unsupported input at {source_name}:{}:{} in {function_name}: std library function {resolved:?} is outside the AOT support set; growable append is supported on StoreIndex (xs[xs.length] = v), but std.list functions are not part of this slice",
-                            span.start.line,
-                            span.start.column
-                        ));
-                    }
                     let signature = match signatures.get(resolved) {
                         Some(signature) => signature,
                         None => {
                             if let Some(reason) = result.struct_errors.get(resolved) {
                                 return Err(unsupported(format!(
                                     "Struct type {resolved:?} is outside the S4.5 slice: {reason}"
+                                )));
+                            }
+                            if resolved.starts_with("std.") {
+                                return Err(unsupported(format!(
+                                    "std library function {resolved:?} has no specialized AOT signature; only monomorphized std functions whose body is in the support set are callable"
                                 )));
                             }
                             return Err(unsupported(format!(

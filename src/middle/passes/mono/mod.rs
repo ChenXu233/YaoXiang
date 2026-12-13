@@ -881,11 +881,30 @@ impl Monomorphizer {
         // 声明名 → 类型实参（按声明序）：IR 里由 **AST 直译**的类型仍带声明名
         // （`(x: F(A))` 的 `A` 是 `TypeRef("A")`，未经 solver 替换），只做
         // TypeVar 位替换会把它留成悬空的名字。名字是声明侧与实例化的唯一对应。
-        let name_map: std::collections::HashMap<String, MonoType> = type_params
+        let mut name_map: std::collections::HashMap<String, MonoType> = type_params
             .iter()
             .enumerate()
             .filter_map(|(i, n)| type_args.get(i).map(|a| (n.clone(), a.clone())))
             .collect();
+        // 体值表可能保留 lower 的通用占位（`Vec(T)` 而声明参数是 `A`）：
+        // 用签名/返回/局部/值表的**结构同一性**推断占位 → 声明参数的别名，
+        // 再合并进 name_map。只对复合类型里的单字母占位做推断，裸 TypeRef
+        // 不参与，避免把具体类型名误当泛型参数。
+        let declared: std::collections::HashSet<&str> =
+            type_params.iter().map(String::as_str).collect();
+        let aliases = infer_generic_aliases(generic, &declared);
+        for (placeholder, parameter) in aliases {
+            if name_map.contains_key(&placeholder) {
+                continue;
+            }
+            let Some(index) = type_params.iter().position(|name| name == &parameter) else {
+                continue;
+            };
+            let Some(argument) = type_args.get(index) else {
+                continue;
+            };
+            name_map.insert(placeholder, argument.clone());
+        }
         let substitute_heads = |ty: &MonoType| {
             crate::frontend::core::types::substitute::substitute_ctor_heads(
                 &ty.substitute(&name_map),
@@ -1473,6 +1492,140 @@ impl Default for Monomorphizer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// 从签名/返回/局部/值表的结构同一性推断 lower 占位名 → 声明泛型参数名。
+///
+/// lower 的表达式类型推导对部分容器操作会留下与声明不同的单字母占位
+/// （例：声明泛型参数 `A`，体值表却是 `Vec(T)`）。这里只比较**复合类型**
+/// （`Generic`/`Ref`/`Fn`）的对应位置：声明参数在形式侧、单字母占位在体侧时
+/// 建立别名；裸 `TypeRef` 不参与，避免把具体类型名误当泛型参数。
+fn infer_generic_aliases(
+    generic: &FunctionIR,
+    declared: &HashSet<&str>,
+) -> HashMap<String, String> {
+    let mut aliases = HashMap::new();
+    let mut body_types: Vec<&MonoType> = Vec::new();
+    if let FunctionBody::Code { locals, values, .. } = &generic.body {
+        body_types.extend(locals.iter().map(|slot| &slot.ty));
+        body_types.extend(values.iter().map(|info| &info.ty));
+    }
+    let mut formal_types: Vec<&MonoType> = generic.params.iter().collect();
+    formal_types.push(&generic.return_type);
+    for body in body_types {
+        if !is_composite_type(body) {
+            continue;
+        }
+        for formal in &formal_types {
+            if !is_composite_type(formal) {
+                continue;
+            }
+            let _ = unify_generic_alias(body, formal, declared, &mut aliases);
+        }
+    }
+    aliases
+}
+
+fn is_composite_type(ty: &MonoType) -> bool {
+    matches!(
+        ty,
+        MonoType::Generic { .. } | MonoType::Ref { .. } | MonoType::Fn { .. }
+    )
+}
+
+fn unify_generic_alias(
+    body: &MonoType,
+    formal: &MonoType,
+    declared: &HashSet<&str>,
+    aliases: &mut HashMap<String, String>,
+) -> bool {
+    match (body, formal) {
+        (MonoType::TypeRef(body_name), MonoType::TypeRef(formal_name)) => {
+            if body_name == formal_name {
+                return true;
+            }
+            if !is_generic_placeholder(body_name.bare()) || !declared.contains(formal_name.bare()) {
+                return false;
+            }
+            match aliases.get(body_name.bare()) {
+                Some(existing) if existing != formal_name.bare() => false,
+                _ => {
+                    aliases.insert(body_name.bare().to_string(), formal_name.bare().to_string());
+                    true
+                }
+            }
+        }
+        (
+            MonoType::Generic {
+                name: body_name,
+                args: body_args,
+            },
+            MonoType::Generic {
+                name: formal_name,
+                args: formal_args,
+            },
+        ) => {
+            body_name == formal_name
+                && body_args.len() == formal_args.len()
+                && body_args
+                    .iter()
+                    .zip(formal_args)
+                    .all(|(body_arg, formal_arg)| {
+                        unify_generic_alias(body_arg, formal_arg, declared, aliases)
+                    })
+        }
+        (
+            MonoType::Ref {
+                mutable: body_mutable,
+                inner: body_inner,
+            },
+            MonoType::Ref {
+                mutable: formal_mutable,
+                inner: formal_inner,
+            },
+        ) => {
+            body_mutable == formal_mutable
+                && unify_generic_alias(body_inner, formal_inner, declared, aliases)
+        }
+        // Ref 是编译期零大小层：体侧/形式侧单边带 Ref 时按内部类型继续比较。
+        (
+            body,
+            MonoType::Ref {
+                inner: formal_inner,
+                ..
+            },
+        ) => unify_generic_alias(body, formal_inner, declared, aliases),
+        (
+            MonoType::Ref {
+                inner: body_inner, ..
+            },
+            formal,
+        ) => unify_generic_alias(body_inner, formal, declared, aliases),
+        (
+            MonoType::Fn {
+                params: body_params,
+                return_type: body_return,
+            },
+            MonoType::Fn {
+                params: formal_params,
+                return_type: formal_return,
+            },
+        ) => {
+            body_params.len() == formal_params.len()
+                && body_params
+                    .iter()
+                    .zip(formal_params)
+                    .all(|(body_param, formal_param)| {
+                        unify_generic_alias(body_param, formal_param, declared, aliases)
+                    })
+                && unify_generic_alias(body_return, formal_return, declared, aliases)
+        }
+        _ => body == formal,
+    }
+}
+
+fn is_generic_placeholder(name: &str) -> bool {
+    name.len() == 1 && name.chars().all(|ch| ch.is_ascii_uppercase())
 }
 
 #[cfg(test)]

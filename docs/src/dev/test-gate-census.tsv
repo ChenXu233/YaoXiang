@@ -2235,6 +2235,7 @@ test_type_name_pin_renders_frozen_strings_for_all_variants	src/middle/passes/mon
 test_type_name_hash_pin_freezes_hash_values_for_all_variants	src/middle/passes/mono/tests/instance.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_specialize_identity_with_int	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx7 assertx2 is_somex1 is_nonex1 unwrapx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_specialize_substitutes_value_types_and_keeps_slots	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx4 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_specialize_infers_body_placeholder_from_signature	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx5 expectx7	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_specialize_preserves_block_successors	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx2 assertx1 expectx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_specialize_missing_generic_function_returns_none	src/middle/passes/mono/tests/monomorphizer.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fire_deferred_evaluates_placeholder_args	src/middle/passes/mono/tests/monomorphizer.rs	assert_eqx4 unwrapx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -3137,7 +3138,8 @@ test_native_vec_repeated_append_grows_and_matches_vm	tests/integration/native_ao
 test_native_vec_append_through_parameter_alias_matches_vm	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_vec_string_append_is_released_exactly_once	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_vec_store_index_beyond_length_is_rejected_with_location	tests/integration/native_aot.rs	assert_eqx2 assertx2 expectx3 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
-test_native_std_list_push_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_list_push_and_append_match_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_list_borrowed_queries_match_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_vec_nested_container_is_rejected_with_location	tests/integration/native_aot.rs	assertx3 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_vec_closure_env_matches_vm	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_vec_global_matches_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

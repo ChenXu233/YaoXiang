@@ -5580,44 +5580,45 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_std_list_push_is_rejected_with_location() {
-        // Arrange：std.list.push 的库函数体不在本片支持集（泛型 + 借用形态），
-        // 但 StoreIndex 的写路径已支持可增长追加。结论是**调用点带位置拒绝**，
-        // 不静默生成一个与 VM 行为不同的产物。
-        let dir = TempDir::new().expect("std list push tempdir");
-        let source = dir.path().join("std_list_push.yx");
-        let executable = dir.path().join("std_list_push");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.list\n",
-                "main: () -> Void = {\n",
-                "    xs = [1, 2]\n",
-                "    ys = list.push(xs, 3)\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write std.list.push fixture");
+    fn test_native_std_list_push_and_append_match_vm() {
+        // Arrange：mono 特化后的 std.list.push / append 体进入 AOT 分析；
+        // 值语义由 VM 定义，调用方只保留返回的新列表引用。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    ys = list.push(xs, 4)\n",
+            "    assert.assert(list.len(ys) == 4, \"push length\")\n",
+            "    assert.assert(list.contains(ys, 3), \"contains\")\n",
+            "    zs = list.append(ys, 5)\n",
+            "    assert.assert(list.len(zs) == 5, \"append length\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("std.list.push must stay outside the AOT support set");
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_push");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("std.list.push"),
-            "rejection must name the unsupported std function: {detail}"
+    #[test]
+    fn test_native_std_list_borrowed_queries_match_vm() {
+        // Arrange：len / contains 的 &Vec 参数映射成借用句柄；查询只读，
+        // 不改变列表的引用计数。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [10, 20, 30]\n",
+            "    assert.assert(list.len(xs) == 3, \"len\")\n",
+            "    assert.assert(list.contains(xs, 20), \"contains hit\")\n",
+            "    assert.assert(!list.contains(xs, 99), \"contains miss\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:4:", source.display())),
-            "rejection must carry the call position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_queries");
     }
 
     #[test]
