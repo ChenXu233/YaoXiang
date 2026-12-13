@@ -93,6 +93,19 @@ struct RuntimeFunctions<'ctx> {
     print_str: FunctionValue<'ctx>,
     /// `void()`：多参数 print/println 的单个空格分隔符。
     print_space: FunctionValue<'ctx>,
+    /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
+    math_abs: FunctionValue<'ctx>,
+    math_max: FunctionValue<'ctx>,
+    math_min: FunctionValue<'ctx>,
+    /// `f64(f64)` / `f64(f64, f64)`：std.math 浮点入口。
+    math_fabs: FunctionValue<'ctx>,
+    math_fmax: FunctionValue<'ctx>,
+    math_fmin: FunctionValue<'ctx>,
+    math_sqrt: FunctionValue<'ctx>,
+    math_floor: FunctionValue<'ctx>,
+    math_ceil: FunctionValue<'ctx>,
+    math_round: FunctionValue<'ctx>,
+
     /// `i64(i8*, i64)`：码点数（UTF-8，`std.string.len` 的口径）。
     str_len_codepoints: FunctionValue<'ctx>,
     /// `ptr(i64, ptr)`：堆闭包环境的分配入口（带头分配，返回载荷指针；失败即退出）。
@@ -2833,6 +2846,16 @@ impl<'ctx> Emitter<'ctx> {
         _builtin: &super::analysis::StdBuiltin,
     ) -> Result<Value<'ctx>> {
         match name {
+            "std.math.abs" => self.emit_math_i64_unary(self.runtime.math_abs, args, "abs"),
+            "std.math.max" => self.emit_math_i64_binary(self.runtime.math_max, args, "max"),
+            "std.math.min" => self.emit_math_i64_binary(self.runtime.math_min, args, "min"),
+            "std.math.fabs" => self.emit_math_f64_unary(self.runtime.math_fabs, args, "fabs"),
+            "std.math.fmax" => self.emit_math_f64_binary(self.runtime.math_fmax, args, "fmax"),
+            "std.math.fmin" => self.emit_math_f64_binary(self.runtime.math_fmin, args, "fmin"),
+            "std.math.sqrt" => self.emit_math_f64_unary(self.runtime.math_sqrt, args, "sqrt"),
+            "std.math.floor" => self.emit_math_f64_unary(self.runtime.math_floor, args, "floor"),
+            "std.math.ceil" => self.emit_math_f64_unary(self.runtime.math_ceil, args, "ceil"),
+            "std.math.round" => self.emit_math_f64_unary(self.runtime.math_round, args, "round"),
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -3134,6 +3157,124 @@ impl<'ctx> Emitter<'ctx> {
             }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
+    }
+
+    fn emit_math_i64_unary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let argument = args
+            .first()
+            .ok_or_else(|| anyhow!("std.math.{name} has no argument"))?
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} argument has no LLVM value"))?
+            .into_int_value();
+        let call = llvm(
+            self.builder
+                .build_call(function, &[argument.into()], "math.unary"),
+        )?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Int,
+            repr: Some(value),
+        })
+    }
+
+    fn emit_math_i64_binary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let (lhs, rhs) = match args {
+            [lhs, rhs, ..] => (lhs, rhs),
+            _ => bail!("std.math.{name} expects two arguments"),
+        };
+        let lhs = lhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} lhs has no LLVM value"))?
+            .into_int_value();
+        let rhs = rhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} rhs has no LLVM value"))?
+            .into_int_value();
+        let call = llvm(self.builder.build_call(
+            function,
+            &[lhs.into(), rhs.into()],
+            "math.binary",
+        ))?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Int,
+            repr: Some(value),
+        })
+    }
+
+    fn emit_math_f64_unary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let argument = args
+            .first()
+            .ok_or_else(|| anyhow!("std.math.{name} has no argument"))?
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} argument has no LLVM value"))?
+            .into_float_value();
+        let call = llvm(
+            self.builder
+                .build_call(function, &[argument.into()], "math.unary"),
+        )?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Float,
+            repr: Some(value),
+        })
+    }
+
+    fn emit_math_f64_binary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let (lhs, rhs) = match args {
+            [lhs, rhs, ..] => (lhs, rhs),
+            _ => bail!("std.math.{name} expects two arguments"),
+        };
+        let lhs = lhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} lhs has no LLVM value"))?
+            .into_float_value();
+        let rhs = rhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} rhs has no LLVM value"))?
+            .into_float_value();
+        let call = llvm(self.builder.build_call(
+            function,
+            &[lhs.into(), rhs.into()],
+            "math.binary",
+        ))?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Float,
+            repr: Some(value),
+        })
     }
 
     /// 输出一个控制台参数；`newline` 只由最后一个 println 参数携带。
@@ -4498,6 +4639,57 @@ fn declare_runtime<'ctx>(
         context.void_type().fn_type(&[], false),
         None,
     );
+    let f64_ty = context.f64_type();
+    let math_abs = module.add_function(
+        "__yx_rt_math_abs_i64",
+        i64_ty.fn_type(&[i64_ty.into()], false),
+        None,
+    );
+    let math_max = module.add_function(
+        "__yx_rt_math_max_i64",
+        i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let math_min = module.add_function(
+        "__yx_rt_math_min_i64",
+        i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let math_fabs = module.add_function(
+        "__yx_rt_math_fabs",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_fmax = module.add_function(
+        "__yx_rt_math_fmax",
+        f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
+        None,
+    );
+    let math_fmin = module.add_function(
+        "__yx_rt_math_fmin",
+        f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
+        None,
+    );
+    let math_sqrt = module.add_function(
+        "__yx_rt_math_sqrt",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_floor = module.add_function(
+        "__yx_rt_math_floor",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_ceil = module.add_function(
+        "__yx_rt_math_ceil",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_round = module.add_function(
+        "__yx_rt_math_round",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
     // 码点数：`std.string.len` 的口径（不是 UTF-8 字节数）。
     let str_len_codepoints = module.add_function(
         "__yx_rt_str_len_codepoints",
@@ -4533,7 +4725,6 @@ fn declare_runtime<'ctx>(
         None,
     );
     // 浮点 floor 取模：`f64(f64, f64)`，与 VM 的 `floor_mod_f64` 同一实现语义。
-    let f64_ty = context.f64_type();
     let floor_mod_f64 = module.add_function(
         "__yx_rt_floor_mod_f64",
         f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
@@ -4761,6 +4952,16 @@ fn declare_runtime<'ctx>(
         print_bool,
         print_str,
         print_space,
+        math_abs,
+        math_max,
+        math_min,
+        math_fabs,
+        math_fmax,
+        math_fmin,
+        math_sqrt,
+        math_floor,
+        math_ceil,
+        math_round,
         str_len_codepoints,
         env_alloc,
         retain,

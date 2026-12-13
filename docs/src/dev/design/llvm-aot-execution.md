@@ -632,6 +632,10 @@ python scripts/dev/testsuite.py plan
   D1/D2 定案），不是 UTF-8 字节数。判据 `test_native_println_stdout_matches_vm`、
   `test_native_multi_argument_print_matches_vm`（stdout 逐字节比对 VM 与 O0/O2）、
   `test_native_string_len_matches_vm`。
+- `std.math` 标量（批次 4.6 扩展）：整数 `abs`/`max`/`min` 与浮点
+  `fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round` 进入内置白名单；浮点入口直接
+  转 libm（链接已带 `-lm`），NaN/符号零语义与 Rust `f64` 对应函数一致。判据
+  `test_native_math_scalar_builtins_match_vm`。
 - 字符串谓词（批次 4.6 扩展）：`std.string.contains`、`std.string.starts_with`、
   `std.string.ends_with` 接受两个 `String` 并返回 `Bool`，`std.string.is_empty` 接受一个
   `String` 并返回 `Bool`；空 needle/prefix/suffix 恒真，`contains` 按显式字节长度做子串
@@ -812,7 +816,8 @@ python scripts/dev/testsuite.py plan
   `std.string.len`、`std.string.contains`、`std.string.starts_with`、`std.string.ends_with`、
   `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、`std.string.char_code`、
   `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
-  `std.string.replace`、`std.string.trim`；
+  `std.string.replace`、`std.string.trim`、`std.math.abs`/`max`/`min`、
+  `std.math.fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`；
   此外，monomorphizer 已特化且体在支持集内的 `std.*(t)` 函数
   按普通函数分析。没有特化签名的 std 调用（如 `std.string.upper`、`std.io.read_line`）
   仍带源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
@@ -1416,6 +1421,16 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_print_bool`         | `void(i64, i64)`                                   | `true`/`false` 输出；第二参数非 0 时追加 `\n`                                                                                                                                                        |
 | `__yx_rt_print_str`          | `void(i8*, i64, i64)`                              | 按显式长度输出原始 UTF-8 字节；第三参数非 0 时追加 `\n`                                                                                                                                              |
 | `__yx_rt_print_space`        | `void()`                                           | 多参数 `print`/`println` 的单个空格分隔符                                                                                                                                                             |
+| `__yx_rt_math_abs_i64`       | `i64(i64)`                                         | 整数绝对值（INT64_MIN 用无符号取负，避免有符号溢出 UB）                                                                                                                                               |
+| `__yx_rt_math_max_i64`       | `i64(i64, i64)`                                    | 整数较大值                                                                                                                                                                                           |
+| `__yx_rt_math_min_i64`       | `i64(i64, i64)`                                    | 整数较小值                                                                                                                                                                                           |
+| `__yx_rt_math_fabs`          | `f64(f64)`                                         | `fabs`                                                                                                                                                                                               |
+| `__yx_rt_math_fmax`          | `f64(f64, f64)`                                    | `fmax`（IEEE maxNum）                                                                                                                                                                                |
+| `__yx_rt_math_fmin`          | `f64(f64, f64)`                                    | `fmin`（IEEE minNum）                                                                                                                                                                                |
+| `__yx_rt_math_sqrt`          | `f64(f64)`                                         | `sqrt`                                                                                                                                                                                               |
+| `__yx_rt_math_floor`         | `f64(f64)`                                         | `floor`                                                                                                                                                                                              |
+| `__yx_rt_math_ceil`          | `f64(f64)`                                         | `ceil`                                                                                                                                                                                               |
+| `__yx_rt_math_round`         | `f64(f64)`                                         | `round`（远离零取整）                                                                                                                                                                                |
 | `__yx_rt_str_len_codepoints` | `i64(i8*, i64)`                                    | 码点数（`std.string.len` 的口径）                                                                                                                                                                    |
 | `__yx_rt_str_concat`         | `ptr(i8*, i64, i8*, i64)`                          | owned 字符串拼接：新分配带头对象，返回载荷指针；**永远新分配**（空操作数也不复用操作数指针，否则释放结果会把操作数的缓冲区一起 free 掉）；分配失败写 stderr 并退出 1                                 |
 | `__yx_rt_str_index_of`       | `i64(i8*, i64, i8*, i64)`                          | 首次出现位置的**码点下标**（不是字节偏移）；未命中 -1，空 needle 0                                                                                                                                   |

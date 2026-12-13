@@ -4701,6 +4701,33 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_math_scalar_builtins_match_vm() {
+        // Arrange: std.math 的整数 abs/max/min 与浮点 fabs/fmax/fmin/sqrt/
+        // floor/ceil/round 直接转 libm；NaN/符号零不计入本判据。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.math\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(math.abs(-5) == 5, \"abs\")\n",
+            "    assert.assert(math.max(2, 7) == 7, \"max\")\n",
+            "    assert.assert(math.min(2, 7) == 2, \"min\")\n",
+            "    assert.assert(math.fabs(-1.5) == 1.5, \"fabs\")\n",
+            "    assert.assert(math.fmax(1.0, 2.0) == 2.0, \"fmax\")\n",
+            "    assert.assert(math.fmin(1.0, 2.0) == 1.0, \"fmin\")\n",
+            "    assert.assert(math.sqrt(9.0) == 3.0, \"sqrt\")\n",
+            "    assert.assert(math.floor(1.7) == 1.0, \"floor\")\n",
+            "    assert.assert(math.ceil(1.2) == 2.0, \"ceil\")\n",
+            "    assert.assert(math.round(2.5) == 3.0, \"round\")\n",
+            "    assert.assert(math.round(-2.5) == -3.0, \"round negative\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "math_scalars");
+    }
+
+    #[test]
     fn test_native_string_len_matches_vm() {
         // Arrange：`std.string.len` 是码点数口径（#385 D1/D2），不是 UTF-8 字节数；
         // 结果要能参与比较与断言的整型运算。

@@ -166,6 +166,49 @@ void __yx_rt_print_space(void) {
     fputc(' ', stdout);
 }
 
+// std.math 的整数/浮点标量入口。Int.abs 用无符号取负，避免 INT64_MIN
+// 的有符号溢出 UB；Float 直接转 libm，NaN/符号零语义与 Rust f64 对应函数一致
+// （fmax/fmin 为 IEEE maxNum/minNum，单个 NaN 时返回另一个操作数）。
+int64_t __yx_rt_math_abs_i64(int64_t value) {
+    return value < 0 ? (int64_t)(0u - (uint64_t)value) : value;
+}
+
+int64_t __yx_rt_math_max_i64(int64_t lhs, int64_t rhs) {
+    return lhs > rhs ? lhs : rhs;
+}
+
+int64_t __yx_rt_math_min_i64(int64_t lhs, int64_t rhs) {
+    return lhs < rhs ? lhs : rhs;
+}
+
+double __yx_rt_math_fabs(double value) {
+    return fabs(value);
+}
+
+double __yx_rt_math_fmax(double lhs, double rhs) {
+    return fmax(lhs, rhs);
+}
+
+double __yx_rt_math_fmin(double lhs, double rhs) {
+    return fmin(lhs, rhs);
+}
+
+double __yx_rt_math_sqrt(double value) {
+    return sqrt(value);
+}
+
+double __yx_rt_math_floor(double value) {
+    return floor(value);
+}
+
+double __yx_rt_math_ceil(double value) {
+    return ceil(value);
+}
+
+double __yx_rt_math_round(double value) {
+    return round(value);
+}
+
 // `std.string.len` 的口径是 Unicode 码点数（`src/std/string.rs` 的 `native_len`，
 // #385 D1/D2 定案），不是 UTF-8 字节数：合法 UTF-8 里码点数 = 非续接字节数。
 int64_t __yx_rt_str_len_codepoints(const char *ptr, uint64_t len) {

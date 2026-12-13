@@ -837,6 +837,25 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::Int, ScalarType::Bool, ScalarType::String]],
             returns: ScalarType::Void,
         }),
+        // std.math 标量入口：整数 abs/max/min 与浮点 fabs/fmax/fmin/sqrt/
+        // floor/ceil/round。参数与返回类型都是 AOT 已有的 Int/Float 事实。
+        "std.math.abs" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
+        "std.math.max" | "std.math.min" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int], &[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
+        "std.math.fabs" | "std.math.sqrt" | "std.math.floor" | "std.math.ceil"
+        | "std.math.round" => Some(StdBuiltin {
+            params: &[&[ScalarType::Float]],
+            returns: ScalarType::Float,
+        }),
+        "std.math.fmax" | "std.math.fmin" => Some(StdBuiltin {
+            params: &[&[ScalarType::Float], &[ScalarType::Float]],
+            returns: ScalarType::Float,
+        }),
         // 码点数（`src/std/string.rs` 的 `native_len`：#385 D1/D2 定案为 Unicode
         // 标量值口径，UTF-8 字节数不是它的语义）。
         "std.string.len" => Some(StdBuiltin {
