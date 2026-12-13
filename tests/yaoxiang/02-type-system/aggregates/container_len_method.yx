@@ -1,0 +1,65 @@
+// expectation: behavior
+// verify: l2
+// 容器与字符串统一 `.len()` 方法（Vec / Array / Dict / String）
+
+use std.assert
+
+Holder: Type = {
+    items: Vec(Int),
+    label: String,
+}
+
+len_of_ref: (T: Type) -> (xs: &Vec(T)) -> Int = {
+    return xs.len()
+}
+
+sum_all: (nums: Vec(Int)) -> Int = {
+    mut acc = 0
+    mut i = 0
+    while i < nums.len() {
+        acc = acc + nums[i]
+        i = i + 1
+    }
+    acc
+}
+
+main: () -> Void = {
+    // Vec: 多次复用不 move + L2 终止循环边界
+    nums = [10, 20, 30]
+    assert.assert(nums.len() == 3)
+    assert.assert(nums.len() == 3)
+    assert.assert(len_of_ref(nums) == 3)
+    assert.assert(sum_all(nums) == 60)
+
+    // 嵌套索引接收者
+    matrix = [[1, 2], [3, 4, 5]]
+    assert.assert(matrix.len() == 2)
+    assert.assert(matrix[0].len() == 2)
+    assert.assert(matrix[1].len() == 3)
+
+    // Array
+    arr: Array(Int, 4) = [1, 2, 3, 4]
+    assert.assert(arr.len() == 4)
+    assert.assert(arr.length == 4)
+
+    // Dict
+    d = {"a": 1, "b": 2}
+    assert.assert(d.len() == 2)
+    assert.assert(d.len() == 2)
+
+    // String（含多字节 UTF-8 码点计数与字面量接收者）
+    s = "hello"
+    zh = "你好世界"
+    assert.assert(s.len() == 5)
+    assert.assert(s.len() == 5)
+    assert.assert(zh.len() == 4)
+    assert.assert("".len() == 0)
+    assert.assert("中a".len() == 2)
+
+    // 结构体字段接收者
+    h = Holder([7, 8, 9, 10], "abc")
+    assert.assert(h.items.len() == 4)
+    assert.assert(h.label.len() == 3)
+}
+
+main()

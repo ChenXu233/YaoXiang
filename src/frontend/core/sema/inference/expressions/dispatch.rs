@@ -694,6 +694,7 @@ impl<'a> ExpressionInferrer<'a> {
         // issue #538）；实参推断对状态位的覆盖不参与判定，非
         // FieldAccess 被调方在调用边界丢弃并清残留。
         self.last_method_binding_key = None;
+        self.last_builtin_member_fn = false;
         let obj_ty = self.infer_expr(obj)?;
         let obj_ty = self.solver.resolve_type(&obj_ty);
 
@@ -796,11 +797,16 @@ impl<'a> ExpressionInferrer<'a> {
                     .build()),
                 }
             }
-            // RFC-011 容器命名分层：容器成员面单点（见 container_member_type）。
+            // RFC-011 容器命名分层：容器与字符串成员面单点（见 container_member_type）。
             // `Array(T, N)` 的 N 编译期已知但统一走同一读取路径，避免两套语义；
             // `List(T)` 的 length 由库类型自持、走下方方法查找，不经此处。
             MonoType::Generic { .. } if Self::container_member_type(&resolved, field).is_some() => {
-                Ok(Self::container_member_type(&resolved, field).expect("guard 已判定"))
+                let member_ty =
+                    Self::container_member_type(&resolved, field).expect("guard 已判定");
+                if matches!(member_ty, MonoType::Fn { .. }) {
+                    self.last_builtin_member_fn = true;
+                }
+                Ok(member_ty)
             }
             // #302：Range 具名字段（start/end/step）
             MonoType::Generic { ref name, .. } if name == "Range" => {

@@ -37,6 +37,12 @@
 | `String`             | `std.string`         | 字符串；`std.string` 提供操作函数        |
 | `Array(T, N)`        | 核心原语             | 固定大小数组（语法见 [语法规范 §1.6.4](syntax.md)） |
 
+**统一长度方法 `.len()`**：`Vec(T)` / `Array(T, N)` / `Dict(K, V)` / `String` 均支持零参方法 `x.len() -> Int`（无需先导入对应 `std.*` 模块，也不消费接收者）：
+
+- `Vec(T)` / `Array(T, N)` / `Dict(K, V)` 返回元素或条目数；
+- `String` 返回 UTF-8 字符（码点）数，与 `string.len(s)` 同口径；
+- 模块级函数 `list.len(v)` / `dict.len(d)` / `string.len(s)` 以及 `Vec` / `Array` 的 `.length` 字段保持可用。
+
 > **`List(T)` / `Map(K, V)` 不是标准库类型**。`std.list` 是**模块级函数集合**，
 > 底座是核心原语 `Vec(T)`（`src/std/list.yx:1-21`）；`std.dict` 同样是一组
 > 操作 `Dict(K, V)` 的模块级函数（`src/std/dict.rs`）。写 `List(T)` /

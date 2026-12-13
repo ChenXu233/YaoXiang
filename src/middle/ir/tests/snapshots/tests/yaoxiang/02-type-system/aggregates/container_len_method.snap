@@ -1,0 +1,400 @@
+module
+  fn Holder() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl [items: Generic { name: "Vec", args: [Int(64)] } ; label: Generic { name: "String", args: [] }]
+  fn len_of_ref(Ref { mutable: false, inner: Generic { name: "Vec", args: [TypeRef("T")] } }) -> Int(64)
+    generic_params: ["T"]
+    slot[0] xs : Int(64) @depth1
+    locals_total=3
+    values_total=2
+    value v0: Int(64) @block0
+    value v1: Ref { mutable: false, inner: Generic { name: "Vec", args: [TypeRef("T")] } } @block0
+    Load v1 <- %0
+    StringLength v0 <- v1
+    Ret v0
+    Ret v0
+  fn sum_all(Generic { name: "Vec", args: [Int(64)] }) -> Int(64)
+    slot[0] nums : Int(64) @depth1
+    slot[1] acc : Int(64) @depth1
+    slot[2] i : Int(64) @depth1
+    locals_total=7
+    values_total=12
+    value v0: Void @block0
+    value v1: Bool @block1
+    value v2: Int(64) @block1
+    value v3: Int(64) @block1
+    value v4: Generic { name: "Vec", args: [Int(64)] } @block1
+    value v5: Int(64) @block2
+    value v6: TypeRef("?") @block2
+    value v7: Generic { name: "Vec", args: [Int(64)] } @block2
+    value v8: Int(64) @block2
+    value v9: Int(64) @block2
+    value v10: Int(64) @block2
+    value v11: Int(64) @block3
+    Load %0 <- arg%0
+    Load %1 <- int(0)
+    Load %2 <- int(0)
+    Load v0 <- void
+    Load v2 <- %2
+    Load v4 <- %0
+    StringLength v3 <- v4
+    Drop v4
+    Lt v1 <- v2, v3
+    JmpIfNot v1 -> instr(20)
+    Load v5 <- %1
+    Load v7 <- %0
+    Load v8 <- %2
+    LoadIndex v6 <- v7[v8]
+    Drop v7
+    Add %1 <- v5, v6
+    Load v9 <- %2
+    Load v10 <- int(1)
+    Add %2 <- v9, v10
+    Jmp -> instr(4)
+    Load v11 <- %1
+    Drop %1
+    Drop %2
+    Ret v11
+  fn main() -> Void
+    slot[0] nums : Int(64) @depth1
+    slot[1] matrix : Int(64) @depth1
+    slot[2] arr : Int(64) @depth1
+    slot[3] d : Int(64) @depth1
+    slot[4] s : Int(64) @depth1
+    slot[5] zh : Int(64) @depth1
+    slot[6] h : Int(64) @depth1
+    locals_total=12
+    values_total=138
+    value v0: Int(64) @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
+    value v3: Int(64) @block0
+    value v4: Int(64) @block0
+    value v5: Int(64) @block0
+    value v6: Never @block0
+    value v7: Bool @block0
+    value v8: Int(64) @block0
+    value v9: Int(64) @block0
+    value v10: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v11: Never @block0
+    value v12: Bool @block0
+    value v13: Int(64) @block0
+    value v14: Int(64) @block0
+    value v15: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v16: Never @block0
+    value v17: Bool @block0
+    value v18: Int(64) @block0
+    value v19: Int(64) @block0
+    value v20: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v21: Never @block0
+    value v22: Bool @block0
+    value v23: Int(64) @block0
+    value v24: Int(64) @block0
+    value v25: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v26: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v27: Int(64) @block0
+    value v28: Int(64) @block0
+    value v29: Int(64) @block0
+    value v30: Int(64) @block0
+    value v31: Int(64) @block0
+    value v32: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v33: Int(64) @block0
+    value v34: Int(64) @block0
+    value v35: Int(64) @block0
+    value v36: Int(64) @block0
+    value v37: Int(64) @block0
+    value v38: Int(64) @block0
+    value v39: Int(64) @block0
+    value v40: Never @block0
+    value v41: Bool @block0
+    value v42: Int(64) @block0
+    value v43: Int(64) @block0
+    value v44: Generic { name: "Vec", args: [Generic { name: "Vec", args: [Int(64)] }] } @block0
+    value v45: Never @block0
+    value v46: Bool @block0
+    value v47: Int(64) @block0
+    value v48: Int(64) @block0
+    value v49: TypeRef("?") @block0
+    value v50: Generic { name: "Vec", args: [Generic { name: "Vec", args: [Int(64)] }] } @block0
+    value v51: Int(64) @block0
+    value v52: Never @block0
+    value v53: Bool @block0
+    value v54: Int(64) @block0
+    value v55: Int(64) @block0
+    value v56: TypeRef("?") @block0
+    value v57: Generic { name: "Vec", args: [Generic { name: "Vec", args: [Int(64)] }] } @block0
+    value v58: Int(64) @block0
+    value v59: Int(64) @block0
+    value v60: Int(64) @block0
+    value v61: Int(64) @block0
+    value v62: Int(64) @block0
+    value v63: Int(64) @block0
+    value v64: Int(64) @block0
+    value v65: Int(64) @block0
+    value v66: Int(64) @block0
+    value v67: Never @block0
+    value v68: Bool @block0
+    value v69: Int(64) @block0
+    value v70: Int(64) @block0
+    value v71: Generic { name: "Array", args: [Int(64), Literal { name: "4", base_type: Int(64), value: Int(4) }] } @block0
+    value v72: Never @block0
+    value v73: Bool @block0
+    value v74: Int(64) @block0
+    value v75: Int(64) @block0
+    value v76: Generic { name: "Array", args: [Int(64), Literal { name: "4", base_type: Int(64), value: Int(4) }] } @block0
+    value v77: Generic { name: "String", args: [] } @block0
+    value v78: Int(64) @block0
+    value v79: Generic { name: "String", args: [] } @block0
+    value v80: Int(64) @block0
+    value v81: Never @block0
+    value v82: Bool @block0
+    value v83: Int(64) @block0
+    value v84: Int(64) @block0
+    value v85: Generic { name: "Dict", args: [Generic { name: "String", args: [] }, Int(64)] } @block0
+    value v86: Never @block0
+    value v87: Bool @block0
+    value v88: Int(64) @block0
+    value v89: Int(64) @block0
+    value v90: Generic { name: "Dict", args: [Generic { name: "String", args: [] }, Int(64)] } @block0
+    value v91: Never @block0
+    value v92: Bool @block0
+    value v93: Int(64) @block0
+    value v94: Int(64) @block0
+    value v95: Generic { name: "String", args: [] } @block0
+    value v96: Never @block0
+    value v97: Bool @block0
+    value v98: Int(64) @block0
+    value v99: Int(64) @block0
+    value v100: Generic { name: "String", args: [] } @block0
+    value v101: Never @block0
+    value v102: Bool @block0
+    value v103: Int(64) @block0
+    value v104: Int(64) @block0
+    value v105: Generic { name: "String", args: [] } @block0
+    value v106: Never @block0
+    value v107: Bool @block0
+    value v108: Int(64) @block0
+    value v109: Int(64) @block0
+    value v110: Generic { name: "String", args: [] } @block0
+    value v111: Never @block0
+    value v112: Bool @block0
+    value v113: Int(64) @block0
+    value v114: Int(64) @block0
+    value v115: Generic { name: "String", args: [] } @block0
+    value v116: Generic { name: "Vec", args: [Int(64)] } @block0
+    value v117: Int(64) @block0
+    value v118: Int(64) @block0
+    value v119: Int(64) @block0
+    value v120: Int(64) @block0
+    value v121: Int(64) @block0
+    value v122: Int(64) @block0
+    value v123: Int(64) @block0
+    value v124: Int(64) @block0
+    value v125: Generic { name: "String", args: [] } @block0
+    value v126: Never @block0
+    value v127: Bool @block0
+    value v128: Int(64) @block0
+    value v129: Int(64) @block0
+    value v130: TypeRef("?") @block0
+    value v131: Struct(StructType { name: "Holder", fields: [("items", Generic { name: "Vec", args: [Int(64)] }), ("label", Generic { name: "String", args: [] })], methods: {}, interfaces: [] }) @block0
+    value v132: Never @block0
+    value v133: Bool @block0
+    value v134: Int(64) @block0
+    value v135: Int(64) @block0
+    value v136: TypeRef("?") @block0
+    value v137: Struct(StructType { name: "Holder", fields: [("items", Generic { name: "Vec", args: [Int(64)] }), ("label", Generic { name: "String", args: [] })], methods: {}, interfaces: [] }) @block0
+    AllocArray %0 size=int(3), elem=int(1)
+    Load v0 <- int(10)
+    Load v1 <- int(0)
+    StoreIndex %0[v1] <- v0
+    Load v2 <- int(20)
+    Load v3 <- int(1)
+    StoreIndex %0[v3] <- v2
+    Load v4 <- int(30)
+    Load v5 <- int(2)
+    StoreIndex %0[v5] <- v4
+    Load v10 <- %0
+    StringLength v8 <- v10
+    Drop v10
+    Load v9 <- int(3)
+    Eq v7 <- v8, v9
+    Call v6 <- string("std.assert.assert") [v7] (def=d0)
+    Load v15 <- %0
+    StringLength v13 <- v15
+    Drop v15
+    Load v14 <- int(3)
+    Eq v12 <- v13, v14
+    Call v11 <- string("std.assert.assert") [v12] (def=d0)
+    Load v20 <- %0
+    Call v18 <- string("len_of_ref") [v20] (def=d1)
+    Drop v20
+    Load v19 <- int(3)
+    Eq v17 <- v18, v19
+    Call v16 <- string("std.assert.assert") [v17] (def=d0)
+    Load v25 <- %0
+    Call v23 <- string("sum_all") [v25] (def=d2)
+    Drop v25
+    Load v24 <- int(60)
+    Eq v22 <- v23, v24
+    Call v21 <- string("std.assert.assert") [v22] (def=d0)
+    AllocArray %1 size=int(2), elem=int(1)
+    AllocArray v26 size=int(2), elem=int(1)
+    Load v27 <- int(1)
+    Load v28 <- int(0)
+    StoreIndex v26[v28] <- v27
+    Load v29 <- int(2)
+    Load v30 <- int(1)
+    StoreIndex v26[v30] <- v29
+    Load v31 <- int(0)
+    StoreIndex %1[v31] <- v26
+    Drop v26
+    AllocArray v32 size=int(3), elem=int(1)
+    Load v33 <- int(3)
+    Load v34 <- int(0)
+    StoreIndex v32[v34] <- v33
+    Load v35 <- int(4)
+    Load v36 <- int(1)
+    StoreIndex v32[v36] <- v35
+    Load v37 <- int(5)
+    Load v38 <- int(2)
+    StoreIndex v32[v38] <- v37
+    Load v39 <- int(1)
+    StoreIndex %1[v39] <- v32
+    Drop v32
+    Load v44 <- %1
+    StringLength v42 <- v44
+    Drop v44
+    Load v43 <- int(2)
+    Eq v41 <- v42, v43
+    Call v40 <- string("std.assert.assert") [v41] (def=d0)
+    Load v50 <- %1
+    Load v51 <- int(0)
+    LoadIndex v49 <- v50[v51]
+    Drop v50
+    StringLength v47 <- v49
+    Load v48 <- int(2)
+    Eq v46 <- v47, v48
+    Call v45 <- string("std.assert.assert") [v46] (def=d0)
+    Load v57 <- %1
+    Load v58 <- int(1)
+    LoadIndex v56 <- v57[v58]
+    Drop v57
+    StringLength v54 <- v56
+    Load v55 <- int(3)
+    Eq v53 <- v54, v55
+    Call v52 <- string("std.assert.assert") [v53] (def=d0)
+    Load v59 <- int(1)
+    Load v60 <- int(2)
+    Load v61 <- int(3)
+    Load v62 <- int(4)
+    AllocFixedArray %2 count=4
+    Load v63 <- int(0)
+    StoreIndex %2[v63] <- v59
+    Load v64 <- int(1)
+    StoreIndex %2[v64] <- v60
+    Load v65 <- int(2)
+    StoreIndex %2[v65] <- v61
+    Load v66 <- int(3)
+    StoreIndex %2[v66] <- v62
+    Load v71 <- %2
+    StringLength v69 <- v71
+    Drop v71
+    Load v70 <- int(4)
+    Eq v68 <- v69, v70
+    Call v67 <- string("std.assert.assert") [v68] (def=d0)
+    Load v76 <- %2
+    StringLength v74 <- v76
+    Drop v76
+    Load v75 <- int(4)
+    Eq v73 <- v74, v75
+    Call v72 <- string("std.assert.assert") [v73] (def=d0)
+    Load v77 <- string("a")
+    Load v78 <- int(1)
+    Load v79 <- string("b")
+    Load v80 <- int(2)
+    NewDict %3 <- keys=[v77, v79] values=[v78, v80]
+    Drop v77
+    Drop v79
+    Load v85 <- %3
+    StringLength v83 <- v85
+    Drop v85
+    Load v84 <- int(2)
+    Eq v82 <- v83, v84
+    Call v81 <- string("std.assert.assert") [v82] (def=d0)
+    Load v90 <- %3
+    StringLength v88 <- v90
+    Drop v90
+    Load v89 <- int(2)
+    Eq v87 <- v88, v89
+    Call v86 <- string("std.assert.assert") [v87] (def=d0)
+    Load %4 <- string("hello")
+    Load %5 <- string("你好世界")
+    Load v95 <- %4
+    Call v93 <- string("std.string.len") [v95] (def=d3)
+    Drop v95
+    Load v94 <- int(5)
+    Eq v92 <- v93, v94
+    Call v91 <- string("std.assert.assert") [v92] (def=d0)
+    Load v100 <- %4
+    Call v98 <- string("std.string.len") [v100] (def=d3)
+    Drop v100
+    Load v99 <- int(5)
+    Eq v97 <- v98, v99
+    Call v96 <- string("std.assert.assert") [v97] (def=d0)
+    Load v105 <- %5
+    Call v103 <- string("std.string.len") [v105] (def=d3)
+    Drop v105
+    Load v104 <- int(4)
+    Eq v102 <- v103, v104
+    Call v101 <- string("std.assert.assert") [v102] (def=d0)
+    Load v110 <- string("")
+    Call v108 <- string("std.string.len") [v110] (def=d3)
+    Drop v110
+    Load v109 <- int(0)
+    Eq v107 <- v108, v109
+    Call v106 <- string("std.assert.assert") [v107] (def=d0)
+    Load v115 <- string("中a")
+    Call v113 <- string("std.string.len") [v115] (def=d3)
+    Drop v115
+    Load v114 <- int(2)
+    Eq v112 <- v113, v114
+    Call v111 <- string("std.assert.assert") [v112] (def=d0)
+    AllocArray v116 size=int(4), elem=int(1)
+    Load v117 <- int(7)
+    Load v118 <- int(0)
+    StoreIndex v116[v118] <- v117
+    Load v119 <- int(8)
+    Load v120 <- int(1)
+    StoreIndex v116[v120] <- v119
+    Load v121 <- int(9)
+    Load v122 <- int(2)
+    StoreIndex v116[v122] <- v121
+    Load v123 <- int(10)
+    Load v124 <- int(3)
+    StoreIndex v116[v124] <- v123
+    Load v125 <- string("abc")
+    Call %6 <- string("Holder") [v116, v125] (def=d4)
+    Drop v116
+    Drop v125
+    Load v131 <- %6
+    LoadField v130 <- v131.0
+    Drop v131
+    StringLength v128 <- v130
+    Load v129 <- int(4)
+    Eq v127 <- v128, v129
+    Call v126 <- string("std.assert.assert") [v127] (def=d0)
+    Load v137 <- %6
+    LoadField v136 <- v137.1
+    Drop v137
+    Call v134 <- string("std.string.len") [v136] (def=d3)
+    Load v135 <- int(3)
+    Eq v133 <- v134, v135
+    Call v132 <- string("std.assert.assert") [v133] (def=d0)
+    Drop %2
+    Drop %3
+    Drop %6
+    Drop %1
+    Drop %4
+    Drop %5
+    Ret v132
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d5)

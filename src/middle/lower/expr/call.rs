@@ -11,6 +11,7 @@ use crate::ast::Expr;
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::{DefPath, Nominal};
 use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
+use crate::middle::lower::query::BuiltinLenKind;
 use crate::middle::lower::AstToIrGenerator;
 use crate::middle::lower::BindingInfo;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
@@ -911,6 +912,33 @@ impl AstToIrGenerator {
             constants,
         )? {
             return Ok(());
+        }
+        // 核心容器与字符串的统一 `.len()` 方法（Vec / Array / Dict / String）：
+        // 容器走 StringLength 读元素/条目数，String 走 std.string.len 读 UTF-8 字符数。
+        if field == "len" && call.args().is_empty() && call.named().is_empty() {
+            if let Some(kind) = self.builtin_len_receiver_kind(expr) {
+                let obj_reg = self.next_temp_reg();
+                self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
+                match kind {
+                    BuiltinLenKind::Container => {
+                        instructions.push(Instruction::StringLength {
+                            dst: result_reg,
+                            src: obj_reg,
+                            span: call.span(),
+                        });
+                    }
+                    BuiltinLenKind::String => {
+                        instructions.push(Instruction::Call {
+                            dst: Some(result_reg),
+                            func: Operand::Const(ConstValue::String("std.string.len".to_string())),
+                            args: vec![obj_reg],
+                            span: call.span(),
+                            def: None,
+                        });
+                    }
+                }
+                return Ok(());
+            }
         }
         // 接口直接赋值优化：检查对象是否是约束变量
         // 生成对象表达式 IR（作为第一个参数）

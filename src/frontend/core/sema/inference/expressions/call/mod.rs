@@ -179,6 +179,20 @@ impl<'a> ExpressionInferrer<'a> {
             .last_method_binding_key
             .take()
             .filter(|_| matches!(func, crate::ast::Expr::FieldAccess { .. }));
+        let is_builtin_member_fn = std::mem::take(&mut self.last_builtin_member_fn)
+            && matches!(func, crate::ast::Expr::FieldAccess { .. });
+        if is_builtin_member_fn {
+            let total = args.len() + named_args.len();
+            if total > 0 {
+                let name = match func {
+                    crate::ast::Expr::FieldAccess { field, .. } => field.as_str(),
+                    _ => "len",
+                };
+                return Err(ErrorCodeDefinition::argument_count_mismatch(name, 0, total)
+                    .at(span)
+                    .build());
+            }
+        }
         // 可调用性校验：被调对象必须是函数（或 LibraryRef）。
         //
         // 此前完全不检——`x = 5; x()` 编译期静默通过，到运行时才报
