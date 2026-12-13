@@ -1,0 +1,52 @@
+// 02-type-system/sum-types/sum_type_qualified_match.yx
+// 覆盖: RFC-010b match 限定变体模式（Result.ok(v) / result.Result.err(_) / Option.none()）
+// 验证: 类型限定、模块+类型限定、零载荷限定、嵌套限定变体解构与穷尽性
+// 状态: ✅ 可运行
+
+use std.assert
+use std.option
+use std.result
+use std.string
+
+Wrap: Type = {
+    inner: (Option(Int)) -> Wrap,
+    empty: () -> Wrap,
+}
+
+main: () -> Void = {
+    // 类型限定变体模式（Result.ok / Result.err）
+    parsed_ok = string.parse_int("42")
+    v1 = match parsed_ok {
+        Result.ok(v) -> v,
+        Result.err(_) -> 0,
+    }
+    assert.assert(v1 == 42, "Result.ok qualified match")
+
+    // 模块 + 类型限定变体模式（result.Result.ok / result.Result.err）
+    parsed_err = string.parse_int("oops")
+    v2 = match parsed_err {
+        result.Result.ok(v) -> v,
+        result.Result.err(_) -> -1,
+    }
+    assert.assert(v2 == -1, "result.Result.err module-qualified match")
+
+    // 零载荷限定变体模式（Option.some / Option.none）
+    opt_none = Option(Int).none()
+    v3 = match opt_none {
+        Option.some(x) -> x,
+        Option.none() -> 99,
+    }
+    assert.assert(v3 == 99, "Option.none qualified match")
+
+    // 嵌套限定变体模式（Wrap.inner(Option.some(x))）
+    nested = Wrap.inner(Option(Int).some(7))
+    v4 = match nested {
+        Wrap.inner(Option.some(x)) -> x,
+        Wrap.inner(Option.none()) -> 0,
+        Wrap.empty() -> -1,
+        _ -> -2,
+    }
+    assert.assert(v4 == 7, "nested qualified variant match")
+}
+
+main()

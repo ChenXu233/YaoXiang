@@ -556,7 +556,9 @@ impl<'a> ExpressionInferrer<'a> {
                 Ok(())
             }
             Pattern::Union {
-                variant, pattern, ..
+                name,
+                variant,
+                pattern,
             } => {
                 let (sum_name, variants, param_names, concrete) = match &resolved {
                     MonoType::Generic { name, args } if self.sum_variants(name).is_some() => {
@@ -593,6 +595,38 @@ impl<'a> ExpressionInferrer<'a> {
                         .build());
                     }
                 };
+                // 限定变体模式（`Result.ok(v)` / `result.Result.ok(v)`）：当 `name != variant`
+                // 时校验限定类型名（及可选模块前缀）与 scrutinee 和类型一致，防止 `Option.ok(v)`
+                // 在 `Result` 上静默通过。
+                if name != variant {
+                    let (module_prefix, qual_type) = match name.rsplit_once('.') {
+                        Some((prefix, ty_name)) => (Some(prefix), ty_name),
+                        None => (None, name.as_str()),
+                    };
+                    if qual_type != sum_name.bare() {
+                        return Err(
+                            ErrorCodeDefinition::type_mismatch(sum_name.bare(), qual_type)
+                                .at(span)
+                                .build(),
+                        );
+                    }
+                    if let Some(prefix) = module_prefix {
+                        self.note_import_use(prefix);
+                        if let Some(resolved_mod) = self
+                            .import_face
+                            .and_then(|face| face.namespace_module(prefix))
+                        {
+                            if !sum_name.module().is_empty() && resolved_mod != sum_name.module() {
+                                return Err(ErrorCodeDefinition::type_mismatch(
+                                    &sum_name.project(),
+                                    &format!("{resolved_mod}.{qual_type}"),
+                                )
+                                .at(span)
+                                .build());
+                            }
+                        }
+                    }
+                }
                 // 变体解构消费的是该类型的**变体集**——变体集
                 // 随 use 导入成文（register_type_payload 写入 sum_types），
                 // 和类型名经成员监视集回指到导入（note_import_use），于是

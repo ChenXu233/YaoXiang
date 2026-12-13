@@ -668,6 +668,9 @@ impl DeadCodeAnalyzer {
                 }
                 Pattern::Union { name, pattern, .. } => {
                     referenced.insert(name.clone());
+                    if let Some(head) = name.split('.').next() {
+                        referenced.insert(head.to_string());
+                    }
                     if let Some(p) = pattern {
                         collect_pattern_refs(p, referenced);
                     }

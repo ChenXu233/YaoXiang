@@ -1086,15 +1086,55 @@ impl<'a> ParserState<'a> {
             };
             return Some(Pattern::Range { lo, hi });
         }
-        if self.at(&TokenKind::LParen) && matches!(&probe, Expr::Var(_, _)) {
-            let called = match self.parse_call(probe.clone(), 0) {
+        // 限定变体路径模式：`Result.ok(v)` / `result.Result.err(_)` / `Option.none()`。
+        // `BP_PATTERN_PROBE` 高于 `.` 的中缀绑定力，pratt 探测停在首段标识符，
+        // 此处按 `. Ident` 续接成 FieldAccess 链，再交由 `parse_call` 收载荷括号。
+        let mut head = probe;
+        if matches!(&head, Expr::Var(_, _)) && self.at(&TokenKind::Dot) {
+            while self.at(&TokenKind::Dot) {
+                self.bump(); // consume '.'
+                let field_span = self.span();
+                let Some(TokenKind::Identifier(field)) = self.current().map(|t| t.kind.clone())
+                else {
+                    self.error(
+                        ErrorCodeDefinition::expected_token(
+                            "identifier after '.' in qualified pattern",
+                            &format!(
+                                "{:?}",
+                                self.current()
+                                    .map(|t| t.kind.clone())
+                                    .unwrap_or(TokenKind::Eof)
+                            ),
+                        )
+                        .at(field_span)
+                        .build(),
+                    );
+                    return None;
+                };
+                self.bump();
+                let head_span = match &head {
+                    Expr::Var(_, s) | Expr::FieldAccess { span: s, .. } => *s,
+                    _ => field_span,
+                };
+                let span = Span::new(head_span.start, field_span.end);
+                head = Expr::FieldAccess {
+                    expr: Box::new(head),
+                    field,
+                    span,
+                };
+            }
+        }
+        if self.at(&TokenKind::LParen)
+            && matches!(&head, Expr::Var(_, _) | Expr::FieldAccess { .. })
+        {
+            let called = match self.parse_call(head.clone(), 0) {
                 Some(c) => c,
-                None => probe,
+                None => head,
             };
             return Some(self.expr_to_pattern(&called));
         }
         if self.at(&TokenKind::LBrace) {
-            if let Expr::Var(name, _) = &probe {
+            if let Expr::Var(name, _) = &head {
                 self.bump(); // {
                 let mut fields: Vec<(String, bool, Box<Pattern>)> = Vec::new();
                 // RFC-010b：末尾 `..` 略名标志（`Point { x, .. }` / `Point { .. }`）。
@@ -1149,7 +1189,7 @@ impl<'a> ParserState<'a> {
                 });
             }
         }
-        Some(self.expr_to_pattern(&probe))
+        Some(self.expr_to_pattern(&head))
     }
 
     /// 范围模式上界端点：token 直读一个字面量（负号前缀归一化为负值）。
@@ -1239,34 +1279,36 @@ impl<'a> ParserState<'a> {
                 Pattern::Tuple(patterns)
             }
             Expr::Call { func, args, .. } => {
-                // Constructor pattern: Name(patterns)
-                if let Expr::Var(name, _) = func.as_ref() {
-                    // 零载荷变体模式：`none()` 空括号 = 无载荷绑定（Union 内
+                // Constructor pattern: `ok(v)` / `Result.ok(v)` / `result.Result.ok(v)`
+                if let Some((qualifier, variant, is_bare)) = Self::extract_pattern_ctor_path(func) {
+                    // 零载荷变体模式：`none()` / `Option.none()` 空括号 = 无载荷绑定（Union 内
                     // 模式为 None）。此前空参落进下方多参分支被编码成空元组
                     // 内模式，L3 的类型检查 / IR 按「尚未实现的元组模式」拒绝——
                     // 零载荷变体从此无法 match。
                     if args.is_empty() {
                         return Pattern::Union {
-                            name: name.clone(),
-                            variant: name.clone(),
+                            name: qualifier,
+                            variant,
                             pattern: None,
                         };
                     }
                     // Check if this looks like a struct pattern: Name { field, field, ... }
                     // This would be parsed as a call with the struct literal
                     if args.len() == 1 {
-                        if let Expr::Block(block) = &args[0] {
-                            // This is a struct pattern: Name { ... }
-                            let fields = self.parse_struct_pattern_fields(block);
-                            return Pattern::Struct {
-                                name: name.clone(),
-                                fields,
-                                rest: false,
-                            };
+                        if is_bare {
+                            if let Expr::Block(block) = &args[0] {
+                                // This is a struct pattern: Name { ... }
+                                let fields = self.parse_struct_pattern_fields(block);
+                                return Pattern::Struct {
+                                    name: qualifier,
+                                    fields,
+                                    rest: false,
+                                };
+                            }
                         }
                         Pattern::Union {
-                            name: name.clone(),
-                            variant: name.clone(),
+                            name: qualifier,
+                            variant,
                             pattern: Some(Box::new(self.expr_to_pattern(&args[0]))),
                         }
                     } else {
@@ -1274,8 +1316,8 @@ impl<'a> ParserState<'a> {
                         let tuple_pattern =
                             Pattern::Tuple(args.iter().map(|e| self.expr_to_pattern(e)).collect());
                         Pattern::Union {
-                            name: name.clone(),
-                            variant: name.clone(),
+                            name: qualifier,
+                            variant,
                             pattern: Some(Box::new(tuple_pattern)),
                         }
                     }
@@ -1304,6 +1346,29 @@ impl<'a> ParserState<'a> {
                 }
             }
             _ => Pattern::Wildcard,
+        }
+    }
+
+    /// 从变体模式构造头提取 `(qualifier, variant, is_bare)`：
+    /// - 裸变体 `ok(v)` → `("ok", "ok", true)`
+    /// - 类型限定 `Result.ok(v)` → `("Result", "ok", false)`
+    /// - 模块+类型限定 `result.Result.ok(v)` → `("result.Result", "ok", false)`
+    fn extract_pattern_ctor_path(expr: &Expr) -> Option<(String, String, bool)> {
+        fn join_prefix(e: &Expr) -> Option<String> {
+            match e {
+                Expr::Var(name, _) => Some(name.clone()),
+                Expr::FieldAccess { expr, field, .. } => {
+                    join_prefix(expr).map(|prefix| format!("{prefix}.{field}"))
+                }
+                _ => None,
+            }
+        }
+        match expr {
+            Expr::Var(name, _) => Some((name.clone(), name.clone(), true)),
+            Expr::FieldAccess { expr, field, .. } => {
+                join_prefix(expr).map(|qualifier| (qualifier, field.clone(), false))
+            }
+            _ => None,
         }
     }
 

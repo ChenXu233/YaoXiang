@@ -1,0 +1,17 @@
+// 06-compile-errors/patterns/qualified_variant_type_mismatch_err.yx
+// 覆盖: RFC-010b 限定变体模式的限定类型名校验（Option.ok 匹配 Result 必须报 E1002）
+// expect: compile-error E1002
+
+use std.option
+use std.result
+use std.string
+
+main: () -> Void = {
+    parsed = string.parse_int("42")
+    _ = match parsed {
+        Option.some(v) -> v,
+        Result.err(_) -> 0,
+    }
+}
+
+main()

@@ -4,7 +4,7 @@
 //! unary ops, control flow, ref, unsafe, eval block, spawn, f-string
 //! interpolation spans.
 
-use crate::ast::{Expr, FStringSegment, UnOp};
+use crate::ast::{Expr, FStringSegment, Pattern, UnOp};
 use crate::frontend::core::lexer::tokenize;
 use crate::frontend::core::parser::{NullProbe, ParserState};
 use crate::util::span::Span;
@@ -215,4 +215,48 @@ fn test_fstring_interpolation_spanning_lines_var_spans_are_absolute() {
     assert_eq!(vars[0].1.start.column, 4, "跨行插值第一个 Var 的源文件列号");
     assert_eq!(vars[1].1.start.line, 2, "跨行插值第二个 Var 的源文件行号");
     assert_eq!(vars[1].1.start.column, 1, "跨行插值第二个 Var 的源文件列号");
+}
+
+/// 条款门（RFC-010b）：match 臂支持类型限定与模块限定变体模式
+/// （`Result.ok(v)` / `result.Result.err(_)` / `Option.none()`）。
+#[test]
+fn test_parse_match_qualified_union_variant_patterns() {
+    // Arrange
+    let source = "match r { Result.ok(v) -> v, result.Result.err(_) -> 0, Option.none() -> 1 }";
+
+    // Act
+    let expr = parse_expr(source);
+
+    // Assert
+    let Expr::Match { arms, .. } = expr else {
+        panic!("expected Expr::Match, got {expr:?}");
+    };
+    assert_eq!(arms.len(), 3, "match 应解析出 3 个限定变体臂");
+    assert!(
+        matches!(
+            &arms[0].pattern,
+            Pattern::Union { name, variant, pattern: Some(inner) }
+                if name == "Result" && variant == "ok" && matches!(inner.as_ref(), Pattern::Identifier(id) if id == "v")
+        ),
+        "第 1 臂应解析为 Result.ok(v)，实际: {:?}",
+        arms[0].pattern
+    );
+    assert!(
+        matches!(
+            &arms[1].pattern,
+            Pattern::Union { name, variant, pattern: Some(inner) }
+                if name == "result.Result" && variant == "err" && matches!(inner.as_ref(), Pattern::Wildcard)
+        ),
+        "第 2 臂应解析为 result.Result.err(_)，实际: {:?}",
+        arms[1].pattern
+    );
+    assert!(
+        matches!(
+            &arms[2].pattern,
+            Pattern::Union { name, variant, pattern: None }
+                if name == "Option" && variant == "none"
+        ),
+        "第 3 臂应解析为无载荷 Option.none()，实际: {:?}",
+        arms[2].pattern
+    );
 }
