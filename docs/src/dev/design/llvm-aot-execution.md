@@ -634,9 +634,10 @@ python scripts/dev/testsuite.py plan
   `test_native_string_len_matches_vm`。
 - `std.math` 标量（批次 4.6 扩展）：整数 `abs`/`max`/`min` 与浮点
   `fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`
-  进入内置白名单，常量 `PI`/`E`/`TAU` 以 LLVM `f64` 常量直接发射；浮点入口直接
-  转 libm（链接已带 `-lm`），NaN/符号零语义与 Rust `f64` 对应函数一致。判据
-  `test_native_math_scalar_builtins_match_vm`。
+  进入内置白名单，常量 `PI`/`E`/`TAU` 以 LLVM `f64` 常量直接发射；整数 `clamp`
+  的 `min > max` 走运行时 E6007 + 调用点位置。浮点入口直接转 libm（链接已带
+  `-lm`），NaN/符号零语义与 Rust `f64` 对应函数一致。判据
+  `test_native_math_scalar_builtins_match_vm`、`test_native_math_clamp_matches_vm`。
 - 字符串谓词（批次 4.6 扩展）：`std.string.contains`、`std.string.starts_with`、
   `std.string.ends_with` 接受两个 `String` 并返回 `Bool`，`std.string.is_empty` 接受一个
   `String` 并返回 `Bool`；空 needle/prefix/suffix 恒真，`contains` 按显式字节长度做子串
@@ -818,8 +819,8 @@ python scripts/dev/testsuite.py plan
   `std.string.is_empty`、`std.string.concat`、`std.string.index_of`、`std.string.char_code`、
   `std.string.repeat`、`std.string.substring`、`std.string.split`、`std.string.chars`、
   `std.string.replace`、`std.string.trim`、`std.math.abs`/`max`/`min`、
-  `std.math.fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`
-  与常量 `PI`/`E`/`TAU`；
+  `std.math.fabs`/`fmax`/`fmin`/`sqrt`/`floor`/`ceil`/`round`/`pow`/`sin`/`cos`/`tan`、
+  `std.math.clamp` 与常量 `PI`/`E`/`TAU`；
   此外，monomorphizer 已特化且体在支持集内的 `std.*(t)` 函数
   按普通函数分析。没有特化签名的 std 调用（如 `std.string.upper`、`std.io.read_line`）
   仍带源码位置显式拒绝并点名目标，判据 `test_native_std_call_outside_allowlist_is_rejected`。
@@ -1426,6 +1427,7 @@ python scripts/dev/testsuite.py plan
 | `__yx_rt_math_abs_i64`       | `i64(i64)`                                         | 整数绝对值（INT64_MIN 用无符号取负，避免有符号溢出 UB）                                                                                                                                               |
 | `__yx_rt_math_max_i64`       | `i64(i64, i64)`                                    | 整数较大值                                                                                                                                                                                           |
 | `__yx_rt_math_min_i64`       | `i64(i64, i64)`                                    | 整数较小值                                                                                                                                                                                           |
+| `__yx_rt_math_clamp_i64`     | `i64(i64, i64, i64, i8*, i64, i64, i64)`           | 整数 clamp；`min > max` 写 E6007 + 位置并退出 1                                                                                                                                                       |
 | `__yx_rt_math_fabs`          | `f64(f64)`                                         | `fabs`                                                                                                                                                                                               |
 | `__yx_rt_math_fmax`          | `f64(f64, f64)`                                    | `fmax`（IEEE maxNum）                                                                                                                                                                                |
 | `__yx_rt_math_fmin`          | `f64(f64, f64)`                                    | `fmin`（IEEE minNum）                                                                                                                                                                                |

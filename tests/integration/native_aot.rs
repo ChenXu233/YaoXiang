@@ -4701,6 +4701,25 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_math_clamp_matches_vm() {
+        // Arrange: clamp 的 in-range/below/above 三条路径；min > max 的诊断
+        // 由运行时 E6007 入口负责，本判据只覆盖成功语义。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.math\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(math.clamp(5, 1, 10) == 5, \"inside\")\n",
+            "    assert.assert(math.clamp(-1, 0, 10) == 0, \"below\")\n",
+            "    assert.assert(math.clamp(20, 0, 10) == 10, \"above\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "math_clamp");
+    }
+
+    #[test]
     fn test_native_math_scalar_builtins_match_vm() {
         // Arrange: std.math 的整数 abs/max/min 与浮点 fabs/fmax/fmin/sqrt/
         // floor/ceil/round 直接转 libm；NaN/符号零不计入本判据。

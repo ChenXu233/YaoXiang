@@ -97,6 +97,7 @@ struct RuntimeFunctions<'ctx> {
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
     math_min: FunctionValue<'ctx>,
+    math_clamp: FunctionValue<'ctx>,
     /// `f64(f64)` / `f64(f64, f64)`：std.math 浮点入口。
     math_fabs: FunctionValue<'ctx>,
     math_fmax: FunctionValue<'ctx>,
@@ -1274,7 +1275,7 @@ impl<'ctx> Emitter<'ctx> {
                         self.write(&mut *locals, values, dst, Value::void(), analysis)?;
                     }
                 } else if let Some(builtin) = super::analysis::std_builtin(name) {
-                    let returned = self.emit_std_builtin(name, &call_values, &builtin)?;
+                    let returned = self.emit_std_builtin(name, &call_values, &builtin, *span)?;
                     if let Some(dst) = dst {
                         self.write(&mut *locals, values, dst, returned, analysis)?;
                     }
@@ -2848,10 +2849,44 @@ impl<'ctx> Emitter<'ctx> {
         name: &str,
         args: &[Value<'ctx>],
         _builtin: &super::analysis::StdBuiltin,
+        span: Span,
     ) -> Result<Value<'ctx>> {
         match name {
             "std.math.abs" => self.emit_math_i64_unary(self.runtime.math_abs, args, "abs"),
             "std.math.max" => self.emit_math_i64_binary(self.runtime.math_max, args, "max"),
+            "std.math.clamp" => {
+                let (value, min, max) = match args {
+                    [value, min, max, ..] => (value, min, max),
+                    _ => bail!("std.math.clamp expects three arguments"),
+                };
+                let value = value
+                    .repr
+                    .ok_or_else(|| anyhow!("std.math.clamp value has no LLVM value"))?
+                    .into_int_value();
+                let min = min
+                    .repr
+                    .ok_or_else(|| anyhow!("std.math.clamp min has no LLVM value"))?
+                    .into_int_value();
+                let max = max
+                    .repr
+                    .ok_or_else(|| anyhow!("std.math.clamp max has no LLVM value"))?
+                    .into_int_value();
+                let mut call_args = vec![value.into(), min.into(), max.into()];
+                call_args.extend(self.location_args(span)?);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.math_clamp,
+                    &call_args,
+                    "math.clamp",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.math.clamp returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(result),
+                })
+            }
             "std.math.min" => self.emit_math_i64_binary(self.runtime.math_min, args, "min"),
             "std.math.fabs" => self.emit_math_f64_unary(self.runtime.math_fabs, args, "fabs"),
             "std.math.fmax" => self.emit_math_f64_binary(self.runtime.math_fmax, args, "fmax"),
@@ -4691,6 +4726,22 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
         None,
     );
+    let math_clamp = module.add_function(
+        "__yx_rt_math_clamp_i64",
+        i64_ty.fn_type(
+            &[
+                i64_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+            ],
+            false,
+        ),
+        None,
+    );
     let math_fabs = module.add_function(
         "__yx_rt_math_fabs",
         f64_ty.fn_type(&[f64_ty.into()], false),
@@ -5012,6 +5063,7 @@ fn declare_runtime<'ctx>(
         math_abs,
         math_max,
         math_min,
+        math_clamp,
         math_fabs,
         math_fmax,
         math_fmin,

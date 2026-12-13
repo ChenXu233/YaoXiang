@@ -847,6 +847,10 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::Int], &[ScalarType::Int]],
             returns: ScalarType::Int,
         }),
+        "std.math.clamp" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int], &[ScalarType::Int], &[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
         "std.math.fabs" | "std.math.sqrt" | "std.math.floor" | "std.math.ceil"
         | "std.math.round" | "std.math.sin" | "std.math.cos" | "std.math.tan" => Some(StdBuiltin {
             params: &[&[ScalarType::Float]],

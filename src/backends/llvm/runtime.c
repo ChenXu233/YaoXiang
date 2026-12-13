@@ -209,6 +209,28 @@ double __yx_rt_math_round(double value) {
     return round(value);
 }
 
+// std.math.clamp：min > max 是调用方实参错误；VM 报 E6007 + 位置，这里用
+// 同一码与位置走运行时诊断，不 panic/不返回错值。
+int64_t __yx_rt_math_clamp_i64(
+    int64_t value,
+    int64_t min,
+    int64_t max,
+    YX_LOCATION_ARGS
+) {
+    if (min > max) {
+        char message[128];
+        const int written = snprintf(
+            message,
+            sizeof message,
+            "math.clamp: min must be <= max, got min = %" PRId64 ", max = %" PRId64,
+            min,
+            max
+        );
+        yx_fail(6007, message, written > 0 ? (uint64_t)written : 0, YX_LOCATION);
+    }
+    return value < min ? min : (value > max ? max : value);
+}
+
 double __yx_rt_math_pow(double base, double exponent) {
     return pow(base, exponent);
 }
