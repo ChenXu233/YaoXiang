@@ -118,6 +118,11 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(ptr, i64)`：read_dir / walk，返回新的 Vec(String) 句柄。
     fs_read_dir: FunctionValue<'ctx>,
     fs_walk: FunctionValue<'ctx>,
+    /// `{i8*, i64}(i64)`：Int/Bool 的 to_string。
+    int_to_string: FunctionValue<'ctx>,
+    bool_to_string: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：String 的 to_string（复制为新的 owned 字符串）。
+    string_copy: FunctionValue<'ctx>,
     /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
     math_abs: FunctionValue<'ctx>,
     math_max: FunctionValue<'ctx>,
@@ -3221,6 +3226,66 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(result),
                 })
             }
+            "std.convert.to_string" => {
+                let argument = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.convert.to_string has no argument"))?;
+                let call = match argument.ty {
+                    ScalarType::Int => {
+                        let raw = argument
+                            .repr
+                            .ok_or_else(|| anyhow!("integer to_string has no value"))?
+                            .into_int_value();
+                        let widened = if raw.get_type().get_bit_width() < 64 {
+                            llvm(self.builder.build_int_s_extend(
+                                raw,
+                                self.context.i64_type(),
+                                "to_string.int",
+                            ))?
+                        } else {
+                            raw
+                        };
+                        llvm(self.builder.build_call(
+                            self.runtime.int_to_string,
+                            &[widened.into()],
+                            "to_string.int",
+                        ))?
+                    }
+                    ScalarType::Bool => {
+                        let raw = argument
+                            .repr
+                            .ok_or_else(|| anyhow!("bool to_string has no value"))?
+                            .into_int_value();
+                        let widened = llvm(self.builder.build_int_z_extend(
+                            raw,
+                            self.context.i64_type(),
+                            "to_string.bool",
+                        ))?;
+                        llvm(self.builder.build_call(
+                            self.runtime.bool_to_string,
+                            &[widened.into()],
+                            "to_string.bool",
+                        ))?
+                    }
+                    ScalarType::String => {
+                        let (value_ptr, value_len) = self.string_parts(*argument)?;
+                        llvm(self.builder.build_call(
+                            self.runtime.string_copy,
+                            &[value_ptr.into(), value_len.into()],
+                            "to_string.string",
+                        ))?
+                    }
+                    other => bail!("std.convert.to_string does not support {other:?}"),
+                };
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.convert.to_string returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             "std.io.print" | "std.io.println" => {
                 if args.is_empty() {
                     bail!("{name} has no argument to print");
@@ -5097,6 +5162,21 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
+    let int_to_string = module.add_function(
+        "__yx_rt_int_to_string",
+        string_type(context).fn_type(&[i64_ty.into()], false),
+        None,
+    );
+    let bool_to_string = module.add_function(
+        "__yx_rt_bool_to_string",
+        string_type(context).fn_type(&[i64_ty.into()], false),
+        None,
+    );
+    let string_copy = module.add_function(
+        "__yx_rt_string_copy",
+        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5462,6 +5542,9 @@ fn declare_runtime<'ctx>(
         fs_rename,
         fs_read_dir,
         fs_walk,
+        int_to_string,
+        bool_to_string,
+        string_copy,
         math_abs,
         math_max,
         math_min,

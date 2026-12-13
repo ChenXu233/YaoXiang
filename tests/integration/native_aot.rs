@@ -4920,6 +4920,26 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_convert_to_string_scalars_match_vm() {
+        // Arrange: Int/Bool/String 三个标量分支分别格式化后输出；
+        // 结果都是新建 owned 字符串，作用域出口必须全部释放。
+        let source = concat!(
+            "use std.convert\n",
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.println(convert.to_string(42))\n",
+            "    io.println(convert.to_string(true))\n",
+            "    io.println(convert.to_string(false))\n",
+            "    io.println(convert.to_string(\"hello\"))\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "convert_to_string");
+    }
+
+    #[test]
     fn test_native_fs_file_io_matches_vm() {
         // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
         // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。

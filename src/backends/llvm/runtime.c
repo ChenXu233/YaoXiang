@@ -1508,6 +1508,26 @@ int64_t __yx_rt_fs_rename(
     return 1;
 }
 
+// std.convert.to_string 的标量分支：Int/Bool/String。Float 的格式化仍未纳入。
+YxString __yx_rt_int_to_string(int64_t value) {
+    char buffer[32];
+    const int written = snprintf(buffer, sizeof buffer, "%" PRId64, value);
+    if (written < 0) {
+        fputs("error: failed to format an integer\n", stderr);
+        exit(1);
+    }
+    return yx_path_string((const uint8_t *)buffer, (uint64_t)written);
+}
+
+YxString __yx_rt_bool_to_string(int64_t value) {
+    const char *text = value != 0 ? "true" : "false";
+    return yx_path_string((const uint8_t *)text, strlen(text));
+}
+
+YxString __yx_rt_string_copy(const uint8_t *value, uint64_t len) {
+    return yx_path_string(value, len);
+}
+
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
 // 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。
 typedef struct {

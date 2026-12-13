@@ -837,6 +837,10 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::Int, ScalarType::Bool, ScalarType::String]],
             returns: ScalarType::Void,
         }),
+        "std.convert.to_string" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int, ScalarType::Bool, ScalarType::String]],
+            returns: ScalarType::String,
+        }),
         "std.io.read_line" => Some(StdBuiltin {
             params: &[],
             returns: ScalarType::String,
@@ -2856,7 +2860,8 @@ fn analyze_stream(
                     }
                     if matches!(
                         name.as_str(),
-                        "std.io.read_line"
+                        "std.convert.to_string"
+                            | "std.io.read_line"
                             | "std.fs.read_file"
                             | "std.fs.path_join"
                             | "std.fs.path_basename"
