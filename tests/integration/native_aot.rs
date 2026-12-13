@@ -72,7 +72,13 @@ fn test_build_opt_level_o2_rejects_bytecode_emit() {
     );
 }
 
-#[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "llvm",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )
+))]
 mod enabled {
     use super::test_yx_bin;
     use std::path::{Path, PathBuf};
@@ -7297,7 +7303,13 @@ mod enabled {
     }
 }
 
-#[cfg(not(all(feature = "llvm", target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(
+    feature = "llvm",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )
+)))]
 mod unavailable {
     use tempfile::TempDir;
     use yaoxiang::build_native_with_options;

@@ -27,9 +27,24 @@ use analysis::analyze_module;
 use codegen::Emitter;
 use linker::link_executable;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const TARGET_TRIPLE: &str = "x86_64-unknown-linux-gnu";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const TARGET_CPU: &str = "x86-64";
 
-/// 将最终模块 IR 编译为 Linux x86-64 可执行文件。
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const TARGET_TRIPLE: &str = "aarch64-apple-darwin";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const TARGET_CPU: &str = "apple-m1";
+
+fn initialize_host_target() {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Target::initialize_x86(&InitializationConfig::default());
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Target::initialize_aarch64(&InitializationConfig::default());
+}
+
+/// 将最终模块 IR 编译为宿主原生可执行文件（Linux x86-64 / macOS arm64）。
 ///
 /// `optimize` 为 false 时保留 O0，true 时运行 LLVM `default<O2>`。
 /// 所有输出在链接成功后原子替换既有文件。
@@ -42,7 +57,7 @@ pub fn compile_ir_to_executable(
     let analysis = analyze_module(ir, source_name)?;
     // 目标机器在**发射前**建好：模块的 triple 与数据布局要跟着它落定，闭包环境的
     // 字节大小（`store size`）因此与最终目标机器同一份 ABI。
-    Target::initialize_x86(&InitializationConfig::default());
+    initialize_host_target();
     let triple = TargetTriple::create(TARGET_TRIPLE);
     let target = Target::from_triple(&triple)
         .map_err(|e| anyhow!("failed to select LLVM target {TARGET_TRIPLE}: {e}"))?;
@@ -54,7 +69,7 @@ pub fn compile_ir_to_executable(
     let machine = target
         .create_target_machine(
             &triple,
-            "x86-64",
+            TARGET_CPU,
             "",
             level,
             RelocMode::PIC,
