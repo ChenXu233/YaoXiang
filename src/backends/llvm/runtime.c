@@ -611,6 +611,86 @@ int64_t __yx_rt_str_ends_with(
                : 0;
 }
 
+// UTF-8 前缀码点数（合法 UTF-8 上等于 Rust `chars().count()`；只数
+// 非续字节，不做解码校验）。std.string.index_of 返回码点下标，不是字节偏移。
+static uint64_t __yx_utf8_prefix_codepoints(const uint8_t *bytes, uint64_t len) {
+    uint64_t count = 0;
+    for (uint64_t index = 0; index < len; index += 1) {
+        if ((bytes[index] & 0xC0) != 0x80) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// 子串首次出现位置，返回**码点下标**（与 src/std/string.rs 的 native_index_of
+// 同口径）；未命中返回 -1，空 needle 返回 0。
+int64_t __yx_rt_str_index_of(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *needle,
+    uint64_t needle_len
+) {
+    if (needle_len == 0) {
+        return 0;
+    }
+    if (needle_len > hay_len) {
+        return -1;
+    }
+    const uint64_t last = hay_len - needle_len;
+    for (uint64_t index = 0; index <= last; index += 1) {
+        if (memcmp(hay + index, needle, (size_t)needle_len) == 0) {
+            return (int64_t)__yx_utf8_prefix_codepoints(hay, index);
+        }
+    }
+    return -1;
+}
+
+// 第 index 个码点的标量值（Rust `chars().nth(index)`）；越界或非法 UTF-8
+// 返回 -1。只服务于 std.string.char_code，输入按合法 UTF-8 字节流处理。
+int64_t __yx_rt_str_char_code(
+    const uint8_t *bytes,
+    uint64_t len,
+    int64_t index
+) {
+    if (index < 0) {
+        return -1;
+    }
+    uint64_t target = (uint64_t)index;
+    uint64_t cursor = 0;
+    while (cursor < len) {
+        const uint8_t lead = bytes[cursor];
+        uint32_t scalar = 0;
+        uint64_t width = 1;
+        if (lead < 0x80) {
+            scalar = lead;
+        } else if ((lead & 0xE0) == 0xC0) {
+            width = 2;
+            scalar = lead & 0x1F;
+        } else if ((lead & 0xF0) == 0xE0) {
+            width = 3;
+            scalar = lead & 0x0F;
+        } else if ((lead & 0xF8) == 0xF0) {
+            width = 4;
+            scalar = lead & 0x07;
+        } else {
+            return -1;
+        }
+        if (cursor + width > len) {
+            return -1;
+        }
+        for (uint64_t offset = 1; offset < width; offset += 1) {
+            scalar = (scalar << 6) | (bytes[cursor + offset] & 0x3F);
+        }
+        if (target == 0) {
+            return (int64_t)scalar;
+        }
+        target -= 1;
+        cursor += width;
+    }
+    return -1;
+}
+
 // ── owned 字符串（S3.2）──────────────────────────────────────────
 //
 // 与闭包环境共用同一套 32 字节头：载荷是 UTF-8 字节，值仍是 { ptr, len }，

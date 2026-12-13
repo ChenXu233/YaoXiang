@@ -4756,6 +4756,31 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_query_builtins_match_vm() {
+        // Arrange: concat 新建 owned 字符串；index_of 返回码点下标（不是字节偏移）；
+        // char_code 返回第 i 个码点，越界为 -1。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    s = string.concat(\"ab\", \"cd\")\n",
+            "    assert.assert(s == \"abcd\", \"concat\")\n",
+            "    assert.assert(string.concat(\"\", \"\") == \"\", \"empty concat\")\n",
+            "    assert.assert(string.index_of(\"a\u{00e9}bc\", \"bc\") == 2, \"index_of utf8\")\n",
+            "    assert.assert(string.index_of(\"abc\", \"\") == 0, \"empty needle\")\n",
+            "    assert.assert(string.index_of(\"abc\", \"z\") == -1, \"missing\")\n",
+            "    assert.assert(string.char_code(\"a\u{00e9}\", 0) == 97, \"ascii code\")\n",
+            "    assert.assert(string.char_code(\"a\u{00e9}\", 1) == 233, \"utf8 code\")\n",
+            "    assert.assert(string.char_code(\"a\", 1) == -1, \"out of range\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_query");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");

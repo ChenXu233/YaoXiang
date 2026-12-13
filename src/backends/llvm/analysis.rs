@@ -855,6 +855,18 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::String]],
             returns: ScalarType::Bool,
         }),
+        "std.string.concat" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.string.index_of" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Int,
+        }),
+        "std.string.char_code" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
         _ => None,
     }
 }

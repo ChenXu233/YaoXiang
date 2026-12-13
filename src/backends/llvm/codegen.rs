@@ -107,6 +107,10 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
     /// 失败即退出，永远不返回操作数指针）。
     str_concat: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：首次出现位置的码点下标；未命中 -1。
+    str_index_of: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i64)`：第 index 个码点的标量值；越界/非法 -1。
+    str_char_code: FunctionValue<'ctx>,
     /// `ptr(i64 elem_size, i64 len, ptr destroy)`：容器分配（32 字节头 + 状态块 +
     /// 至少 4 个元素容量的零初始化数据区，返回状态块地址；失败即退出）。
     vec_alloc: FunctionValue<'ctx>,
@@ -790,45 +794,9 @@ impl<'ctx> Emitter<'ctx> {
                 let left = self.read(locals, values, lhs, analysis)?;
                 let right = self.read(locals, values, rhs, analysis)?;
                 let value = if left.ty == ScalarType::String && right.ty == ScalarType::String {
-                    // S3.2：String + String 新建带头对象（__yx_rt_str_concat），长度是
-                    // 两段字节数之和（与运行时头里的 size 同源）。结果由 dst 收养
-                    // （R1 同构），这里不再 retain。
-                    let (lhs_ptr, lhs_len) = self.string_parts(left)?;
-                    let (rhs_ptr, rhs_len) = self.string_parts(right)?;
-                    let call = llvm(self.builder.build_call(
-                        self.runtime.str_concat,
-                        &[
-                            lhs_ptr.into(),
-                            lhs_len.into(),
-                            rhs_ptr.into(),
-                            rhs_len.into(),
-                        ],
-                        "str.concat",
-                    ))?;
-                    let pointer = call
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or_else(|| anyhow!("string concat runtime returned no pointer"))?;
-                    let length = llvm(self.builder.build_int_add(
-                        lhs_len.into_int_value(),
-                        rhs_len.into_int_value(),
-                        "str.concat.byte_len",
-                    ))?;
-                    let repr = llvm(self.builder.build_insert_value(
-                        string_type(self.context).get_undef(),
-                        pointer,
-                        0,
-                        "str.concat.ptr",
-                    ))?;
-                    let repr =
-                        llvm(
-                            self.builder
-                                .build_insert_value(repr, length, 1, "str.concat.len"),
-                        )?;
-                    Value {
-                        ty: ScalarType::String,
-                        repr: Some(repr.as_basic_value_enum()),
-                    }
+                    // S3.2：String + String 新建带头对象（__yx_rt_str_concat），结果由
+                    // dst 收养（R1 同构），这里不再 retain。
+                    self.emit_string_concat(left, right)?
                 } else if left.ty == ScalarType::Float && right.ty == ScalarType::Float {
                     let lhs = left
                         .repr
@@ -2971,8 +2939,109 @@ impl<'ctx> Emitter<'ctx> {
                     repr: Some(empty.into()),
                 })
             }
+            "std.string.concat" => {
+                let (left, right) = match args {
+                    [left, right, ..] => (left, right),
+                    _ => bail!("std.string.concat expects two string arguments"),
+                };
+                self.emit_string_concat(*left, *right)
+            }
+            "std.string.index_of" => {
+                let (haystack, needle) = match args {
+                    [haystack, needle, ..] => (haystack, needle),
+                    _ => bail!("std.string.index_of expects two string arguments"),
+                };
+                let (haystack_ptr, haystack_len) = self.string_parts(*haystack)?;
+                let (needle_ptr, needle_len) = self.string_parts(*needle)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_index_of,
+                    &[
+                        haystack_ptr.into(),
+                        haystack_len.into(),
+                        needle_ptr.into(),
+                        needle_len.into(),
+                    ],
+                    "str.index_of",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.index_of returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(result),
+                })
+            }
+            "std.string.char_code" => {
+                let (text, index) = match args {
+                    [text, index, ..] => (text, index),
+                    _ => bail!("std.string.char_code expects a string and an int"),
+                };
+                let (pointer, length) = self.string_parts(*text)?;
+                let index = index
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.char_code index has no LLVM value"))?
+                    .into_int_value();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_char_code,
+                    &[pointer.into(), length.into(), index.into()],
+                    "str.char_code",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.char_code returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(result),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
+    }
+
+    /// 发射 `String + String` / `std.string.concat` 的共享实现：新建带头对象，
+    /// 返回 `{ ptr, len }`；结果所有权由调用方收养（R1 同构），这里不 retain。
+    fn emit_string_concat(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+    ) -> Result<Value<'ctx>> {
+        let (lhs_ptr, lhs_len) = self.string_parts(left)?;
+        let (rhs_ptr, rhs_len) = self.string_parts(right)?;
+        let call = llvm(self.builder.build_call(
+            self.runtime.str_concat,
+            &[
+                lhs_ptr.into(),
+                lhs_len.into(),
+                rhs_ptr.into(),
+                rhs_len.into(),
+            ],
+            "str.concat",
+        ))?;
+        let pointer = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("string concat runtime returned no pointer"))?;
+        let length = llvm(self.builder.build_int_add(
+            lhs_len.into_int_value(),
+            rhs_len.into_int_value(),
+            "str.concat.byte_len",
+        ))?;
+        let repr = llvm(self.builder.build_insert_value(
+            string_type(self.context).get_undef(),
+            pointer,
+            0,
+            "str.concat.ptr",
+        ))?;
+        let repr = llvm(
+            self.builder
+                .build_insert_value(repr, length, 1, "str.concat.len"),
+        )?;
+        Ok(Value {
+            ty: ScalarType::String,
+            repr: Some(repr.as_basic_value_enum()),
+        })
     }
 
     /// 取 String 值的 `(ptr, len)` 两个字段。
@@ -4425,6 +4494,16 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&string_compare, false),
         None,
     );
+    let str_index_of = module.add_function(
+        "__yx_rt_str_index_of",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_char_code = module.add_function(
+        "__yx_rt_str_char_code",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
     RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
@@ -4451,6 +4530,8 @@ fn declare_runtime<'ctx>(
         register_global,
         release_globals,
         str_concat,
+        str_index_of,
+        str_char_code,
         vec_alloc,
         vec_data,
         vec_len,
