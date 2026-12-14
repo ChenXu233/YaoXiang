@@ -57,10 +57,7 @@ impl McpServer {
         };
 
         // JSON-RPC 2.0 notification（无 id）不回包
-        if id.is_none() {
-            return None;
-        }
-        let req_id = id.expect("checked Some above");
+        let req_id = id?;
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
 
         match method {

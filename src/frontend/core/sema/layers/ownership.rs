@@ -19,9 +19,9 @@ use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
 use std::collections::{HashMap, HashSet};
 
-use crate::frontend::core::sema::proof::smt::ast::{SMTResult, SMTSort};
+use crate::frontend::core::sema::proof::smt::ast::SMTResult;
 use crate::frontend::core::sema::proof::smt::backend::{with_shared_solver, SolverConsumer};
-use crate::frontend::core::sema::proof::smt::translate::translate_constraint;
+use crate::frontend::core::sema::proof::smt::translate::{infer_var_sorts, translate_constraint};
 
 // ── ReleasePlan ───────────────────────────────────────────
 
@@ -689,8 +689,9 @@ pub(crate) fn smt_cut(
             expr: Box::new(conj.clone()),
         };
 
-        let mut var_sorts: HashMap<String, SMTSort> = HashMap::new();
-        collect_var_sorts(&conj, &mut var_sorts);
+        // 排序推断复用 `proof/smt/translate.rs` 的唯一单源（Phase 3 Slice 3.4），
+        // 避免所有权层另写一套与翻译器存在细微偏差的排序规则。
+        let var_sorts = infer_var_sorts(&conj, &HashMap::new());
 
         // 不可翻译（F10）：判不了就不切断（保守方向 = 回边穿越），不送空表给求解器
         let Some(commands) = translate_constraint(&constraint, &[], &var_sorts) else {
@@ -705,98 +706,6 @@ pub(crate) fn smt_cut(
             };
             matches!(solver.solve(&commands, 100), SMTResult::Unsat)
         })
-    }
-}
-
-/// 收集 ConstExpr 中出现的 NamedVar 及其 SMT 排序。
-///
-/// 排序推断：算术/比较运算的操作数为数值（Int）；其余上下文默认 Bool。
-/// 判据保守——排序错误的查询会求解失败 → Unknown → 回边穿越（sound 方向）。
-fn collect_var_sorts(
-    expr: &ConstExpr,
-    sorts: &mut HashMap<String, SMTSort>,
-) {
-    const NUMERIC_OPS: &[BinOp] = &[
-        BinOp::Add,
-        BinOp::Sub,
-        BinOp::Mul,
-        BinOp::Div,
-        BinOp::Mod,
-        BinOp::Lt,
-        BinOp::Le,
-        BinOp::Gt,
-        BinOp::Ge,
-    ];
-
-    fn collect_numeric(
-        expr: &ConstExpr,
-        sorts: &mut HashMap<String, SMTSort>,
-    ) {
-        match expr {
-            ConstExpr::NamedVar(name) => {
-                sorts.insert(name.clone(), SMTSort::Int);
-            }
-            ConstExpr::BinOp { left, right, .. } => {
-                collect_numeric(left, sorts);
-                collect_numeric(right, sorts);
-            }
-            ConstExpr::UnOp { expr, .. } => collect_numeric(expr, sorts),
-            ConstExpr::Call { args, .. } => {
-                for arg in args {
-                    collect_numeric(arg, sorts);
-                }
-            }
-            ConstExpr::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                collect_numeric(condition, sorts);
-                collect_numeric(then_branch, sorts);
-                collect_numeric(else_branch, sorts);
-            }
-            ConstExpr::Range { start, end } => {
-                collect_numeric(start, sorts);
-                collect_numeric(end, sorts);
-            }
-            _ => {}
-        }
-    }
-
-    match expr {
-        ConstExpr::NamedVar(_) => {}
-        ConstExpr::Lit(_) | ConstExpr::Var(_) => {}
-        ConstExpr::BinOp { op, left, right } => {
-            if NUMERIC_OPS.contains(op) {
-                collect_numeric(left, sorts);
-                collect_numeric(right, sorts);
-            } else {
-                collect_var_sorts(left, sorts);
-                collect_var_sorts(right, sorts);
-            }
-        }
-        ConstExpr::UnOp { expr, .. } => collect_var_sorts(expr, sorts),
-        ConstExpr::Call { args, .. } => {
-            for arg in args {
-                collect_var_sorts(arg, sorts);
-            }
-        }
-        ConstExpr::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            // 条件与两分支递归：两分支可能是数值或布尔，交给各自子树判据
-            collect_var_sorts(condition, sorts);
-            collect_var_sorts(then_branch, sorts);
-            collect_var_sorts(else_branch, sorts);
-        }
-        ConstExpr::Range { start, end } => {
-            collect_numeric(start, sorts);
-            collect_numeric(end, sorts);
-        }
-        // 证据字段路径不是 ownership 约束的变量：不登记 sort（编译完整性补臂）
-        ConstExpr::FieldPath { .. } => {}
     }
 }
 

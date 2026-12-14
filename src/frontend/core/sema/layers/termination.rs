@@ -133,7 +133,7 @@ impl LinearMeasure {
 // 1. 识别直接递归调用
 // 2. 检查调用参数是否严格递减（`f(n-1)` where `n-1 < n`）
 
-use super::super::proof::smt::ast::{SMTCommand, SMTExpr, SMTResult, SMTSort};
+use super::super::proof::smt::ast::SMTResult;
 use super::super::proof::smt::backend::Solver;
 use crate::ast::{self, BinOp, Expr, Stmt, StmtKind, Type};
 use crate::frontend::core::sema::environment::TypeEnvironment;
@@ -1790,27 +1790,40 @@ impl<'a> TerminationChecker<'a> {
             return false;
         }
 
-        let mut commands = Vec::new();
-        commands.push(SMTCommand::DeclareConst("m".into(), SMTSort::Int));
-        let m = SMTExpr::Atom("m".into());
-        // `m + Δm`：Δm < 0 时写成减法，避免把负数字面量塞进 `+` 的参数位
-        let m_prime = SMTExpr::App(
-            "-".into(),
-            vec![m.clone(), SMTExpr::Atom((-delta_m).to_string())],
+        // 经 `proof/smt/translate.rs` 单源构造 `m - (-delta_m) < m` 的否定查询，
+        // 保证确定性命令序并复用跨进程持久化 Z3 缓存（Phase 3 Slice 3.4）。
+        use crate::frontend::core::types::const_data::{
+            BinOp as ConstBinOp, ConstExpr, ConstValue,
+        };
+        let m_var = ConstExpr::NamedVar("m".to_string());
+        let step_abs = -delta_m;
+        let m_prime = ConstExpr::BinOp {
+            op: ConstBinOp::Sub,
+            left: Box::new(m_var.clone()),
+            right: Box::new(ConstExpr::Lit(ConstValue::Int(step_abs))),
+        };
+        let goal = ConstExpr::BinOp {
+            op: ConstBinOp::Lt,
+            left: Box::new(m_prime),
+            right: Box::new(m_var),
+        };
+        let empty_bindings = std::collections::HashMap::new();
+        let var_sorts = crate::frontend::core::sema::proof::smt::translate::infer_var_sorts(
+            &goal,
+            &empty_bindings,
         );
-        // assert (not (< m' m))：m' = m + Δm
-        let not_decreasing = SMTExpr::App(
-            "not".into(),
-            vec![SMTExpr::App("<".into(), vec![m_prime, m])],
-        );
-        commands.push(SMTCommand::Assert(not_decreasing));
-        commands.push(SMTCommand::CheckSat);
+        let Some(commands) =
+            crate::frontend::core::sema::proof::smt::translate::translate_constraint(
+                &goal,
+                &[],
+                &var_sorts,
+            )
+        else {
+            return false;
+        };
 
         // unsat = m + Δm < m 在所有情况下成立 → 严格递减
-        matches!(
-            solver.solve(&commands, 50),
-            crate::frontend::core::sema::proof::smt::ast::SMTResult::Unsat
-        )
+        matches!(solver.solve(&commands, 50), SMTResult::Unsat)
     }
 
     /// 策略 1b：**标志循环**（guarded exit）的秩函数

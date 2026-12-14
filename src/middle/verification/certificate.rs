@@ -132,6 +132,34 @@ impl<T> CheckVerdict<T> {
     pub fn is_disproved(&self) -> bool {
         matches!(self, CheckVerdict::Disproved(_))
     }
+
+    /// 无损桥接到 `sema/proof` 的统一三值裁决 [`crate::frontend::core::sema::proof::verdict::ProofResult`]
+    /// （Phase 3 Slice 3.4）：保持 `middle/verification`（TCB-0 内核验证）与前端证明管道
+    /// 在诊断与反例模型口径上完全单源对齐。
+    pub fn to_proof_result(
+        &self,
+        span: Option<crate::util::span::Span>,
+    ) -> crate::frontend::core::sema::proof::verdict::ProofResult {
+        use crate::frontend::core::sema::proof::verdict::{
+            BudgetReport, ProofFailure, UnprovenReason as SemaUnprovenReason,
+        };
+        match self {
+            CheckVerdict::Proved(_) => Ok(()),
+            CheckVerdict::Disproved(disproof) => {
+                Err(ProofFailure::Disproved(disproof.to_disproof_model(span)))
+            }
+            CheckVerdict::Unproven(reason) => Err(ProofFailure::Unproven {
+                reason: SemaUnprovenReason::BeyondKernel(reason.to_string()),
+                proof_calls: Vec::new(),
+                budget: BudgetReport {
+                    steps_used: 0,
+                    steps_limit: 0,
+                },
+                subject: None,
+                span,
+            }),
+        }
+    }
 }
 
 /// 已核验反例（模型只进诊断，不进任何哈希）。
@@ -161,6 +189,21 @@ impl Disproof {
     /// 被证伪的约束文本。
     pub fn constraint(&self) -> &str {
         &self.constraint
+    }
+
+    /// 转换为前端证明管道共享的 [`crate::frontend::core::sema::proof::verdict::DisproofModel`]。
+    pub fn to_disproof_model(
+        &self,
+        span: Option<crate::util::span::Span>,
+    ) -> crate::frontend::core::sema::proof::verdict::DisproofModel {
+        use crate::frontend::core::sema::proof::verdict::{DisproofKind, DisproofModel};
+        DisproofModel {
+            kind: DisproofKind::PredicateViolation,
+            assignments: self.model.clone(),
+            constraint: self.constraint.clone(),
+            span,
+            predicate_span: None,
+        }
     }
 }
 

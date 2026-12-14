@@ -386,7 +386,7 @@ pub enum ConsumptionState {
 }
 
 impl Obligation {
-    /// 全部 16 个义务（顺序 = 01-architecture §义务字段）。
+    /// 全部 17 个义务（顺序 = 01-architecture §义务字段）。
     pub const ALL: &'static [Obligation] = &[
         Obligation::ProofCalls,
         Obligation::ReleasePlan,

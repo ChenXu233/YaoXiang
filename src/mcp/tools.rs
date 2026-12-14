@@ -348,8 +348,10 @@ fn tool_format_source(args: &Value) -> Result<Value, McpError> {
 fn tool_check_source(args: &Value) -> Result<Value, McpError> {
     let source = require_string(args, "source")?;
     let verify = parse_verify_level(args)?;
-    let mut config = CompileConfig::default();
-    config.verify = verify;
+    let config = CompileConfig {
+        verify,
+        ..CompileConfig::default()
+    };
 
     // 独立临时目录（隔离宿主项目的 yaoxiang.toml，退出作用域自动清理），复用 Driver 的 Lsp 分析管线。
     let tmp_dir = tempfile::TempDir::new().map_err(|err| {
