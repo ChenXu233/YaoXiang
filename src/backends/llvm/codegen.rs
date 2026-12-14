@@ -915,34 +915,70 @@ impl<'ctx> Emitter<'ctx> {
                         .repr
                         .ok_or_else(|| anyhow!("integer operand has no LLVM value"))?
                         .into_int_value();
+                    let no_overflow = analysis.pgo.no_overflow_arith.contains(&instruction_index);
+                    let no_div_zero = analysis.pgo.no_div_zero.contains(&instruction_index);
+                    let no_div_overflow = analysis.pgo.no_div_overflow.contains(&instruction_index);
                     let (repr, exit_block) = match instruction {
-                        Instruction::Add { .. } => self.emit_checked_overflow_op(
-                            self.runtime.sadd_overflow,
-                            left,
-                            right,
-                            *span,
-                        )?,
-                        Instruction::Sub { .. } => self.emit_checked_overflow_op(
-                            self.runtime.ssub_overflow,
-                            left,
-                            right,
-                            *span,
-                        )?,
-                        Instruction::Mul { .. } => self.emit_checked_overflow_op(
-                            self.runtime.smul_overflow,
-                            left,
-                            right,
-                            *span,
-                        )?,
-                        Instruction::Div { .. } => {
-                            self.emit_checked_div_mod(left, right, false, *span)?
+                        Instruction::Add { .. } if no_overflow => (
+                            llvm(self.builder.build_int_nsw_add(left, right, "pgo.add"))?,
+                            None,
+                        ),
+                        Instruction::Add { .. } => {
+                            let (v, b) = self.emit_checked_overflow_op(
+                                self.runtime.sadd_overflow,
+                                left,
+                                right,
+                                *span,
+                            )?;
+                            (v, Some(b))
                         }
-                        Instruction::Mod { .. } => {
-                            self.emit_checked_div_mod(left, right, true, *span)?
+                        Instruction::Sub { .. } if no_overflow => (
+                            llvm(self.builder.build_int_nsw_sub(left, right, "pgo.sub"))?,
+                            None,
+                        ),
+                        Instruction::Sub { .. } => {
+                            let (v, b) = self.emit_checked_overflow_op(
+                                self.runtime.ssub_overflow,
+                                left,
+                                right,
+                                *span,
+                            )?;
+                            (v, Some(b))
                         }
+                        Instruction::Mul { .. } if no_overflow => (
+                            llvm(self.builder.build_int_nsw_mul(left, right, "pgo.mul"))?,
+                            None,
+                        ),
+                        Instruction::Mul { .. } => {
+                            let (v, b) = self.emit_checked_overflow_op(
+                                self.runtime.smul_overflow,
+                                left,
+                                right,
+                                *span,
+                            )?;
+                            (v, Some(b))
+                        }
+                        Instruction::Div { .. } => self.emit_checked_div_mod(
+                            left,
+                            right,
+                            false,
+                            no_div_zero,
+                            no_div_overflow,
+                            *span,
+                        )?,
+                        Instruction::Mod { .. } => self.emit_checked_div_mod(
+                            left,
+                            right,
+                            true,
+                            no_div_zero,
+                            no_div_overflow,
+                            *span,
+                        )?,
                         _ => unreachable!(),
                     };
-                    split_exit = Some(exit_block);
+                    if let Some(exit) = exit_block {
+                        split_exit = Some(exit);
+                    }
                     Value {
                         ty: ScalarType::Int,
                         repr: Some(repr.into()),
@@ -1318,8 +1354,14 @@ impl<'ctx> Emitter<'ctx> {
                         .and_then(|id| self.analysis.definitions.get(&id.0))
                         .unwrap_or(name);
                     if let Some(list_op) = std_list_op(resolved) {
-                        let returned =
-                            self.emit_std_list_op(list_op, args, &call_values, *span, analysis)?;
+                        let returned = self.emit_std_list_op(
+                            list_op,
+                            args,
+                            &call_values,
+                            *span,
+                            instruction_index,
+                            analysis,
+                        )?;
                         if let Some(dst) = dst {
                             self.write(&mut *locals, values, dst, returned, analysis)?;
                         }
@@ -1888,7 +1930,13 @@ impl<'ctx> Emitter<'ctx> {
                             .repr
                             .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
                             .into_int_value();
-                        self.vec_read_check(handle, index_value, *span)?;
+                        if !analysis
+                            .pgo
+                            .in_bounds_vec_reads
+                            .contains(&instruction_index)
+                        {
+                            self.vec_read_check(handle, index_value, *span)?;
+                        }
                         let element_pointer =
                             self.vec_element_pointer(handle, element, index_value)?;
                         let value = self.vec_element_load(element_pointer, element, !borrows)?;
@@ -1997,7 +2045,13 @@ impl<'ctx> Emitter<'ctx> {
                             .ok_or_else(|| anyhow!("Vec index has no LLVM value"))?
                             .into_int_value();
                         let value = self.read(&*locals, values, src, analysis)?;
-                        self.vec_write_check(handle, index_value, *span)?;
+                        if !analysis
+                            .pgo
+                            .in_bounds_vec_writes
+                            .contains(&instruction_index)
+                        {
+                            self.vec_write_check(handle, index_value, *span)?;
+                        }
                         let element_pointer =
                             self.vec_element_pointer(handle, element, index_value)?;
                         let retain_new = !matches!(
@@ -3048,6 +3102,7 @@ impl<'ctx> Emitter<'ctx> {
         arg_operands: &[Operand],
         args: &[Value<'ctx>],
         span: Span,
+        instruction_index: usize,
         analysis: &FunctionAnalysis,
     ) -> Result<Value<'ctx>> {
         let ScalarType::Vec(elem) = args[0].ty else {
@@ -3082,7 +3137,13 @@ impl<'ctx> Emitter<'ctx> {
                     .repr
                     .ok_or_else(|| anyhow!("std.list.get index has no LLVM value"))?
                     .into_int_value();
-                self.vec_read_check(handle, index, span)?;
+                if !analysis
+                    .pgo
+                    .in_bounds_vec_reads
+                    .contains(&instruction_index)
+                {
+                    self.vec_read_check(handle, index, span)?;
+                }
                 let ptr = self.vec_element_pointer(handle, elem, index)?;
                 let elem_ty = elem.scalar();
                 let llvm_ty = llvm_type(self.context, elem_ty)
@@ -3153,7 +3214,13 @@ impl<'ctx> Emitter<'ctx> {
                     .repr
                     .ok_or_else(|| anyhow!("std.list.set index has no LLVM value"))?
                     .into_int_value();
-                self.vec_write_check(unique, index, span)?;
+                if !analysis
+                    .pgo
+                    .in_bounds_vec_writes
+                    .contains(&instruction_index)
+                {
+                    self.vec_write_check(unique, index, span)?;
+                }
                 let elem_ptr = self.vec_element_pointer(unique, elem, index)?;
                 self.vec_element_store(elem_ptr, elem, args[2], true)?;
                 Ok(Value {
@@ -3270,13 +3337,18 @@ impl<'ctx> Emitter<'ctx> {
     /// 受检整数除/取模：先内联守卫除零（E6001）与 `INT64_MIN / -1` 溢出（E6007），
     /// 正常路径直接发射 `sdiv` / `srem`；取模按 YaoXiang / VM 的 floor 取模语义
     /// （余数符号随除数）用无分支 `select` 修正。
+    ///
+    /// Phase 3 Slice 3.2（PGO）：当 `skip_div_zero` / `skip_div_overflow` 由证明驱动分析
+    /// 静态成立时，按需省略对应守卫分支与冷 trap，两者皆省时零切块。
     fn emit_checked_div_mod(
         &mut self,
         lhs: inkwell::values::IntValue<'ctx>,
         rhs: inkwell::values::IntValue<'ctx>,
         is_mod: bool,
+        skip_div_zero: bool,
+        skip_div_overflow: bool,
         span: Span,
-    ) -> Result<(inkwell::values::IntValue<'ctx>, LlvmBlock<'ctx>)> {
+    ) -> Result<(inkwell::values::IntValue<'ctx>, Option<LlvmBlock<'ctx>>)> {
         let function = self
             .builder
             .get_insert_block()
@@ -3284,60 +3356,71 @@ impl<'ctx> Emitter<'ctx> {
             .ok_or_else(|| anyhow!("checked div/mod needs an enclosing function"))?;
         let i64_ty = self.context.i64_type();
         let zero = i64_ty.const_zero();
+        let mut last_exit: Option<LlvmBlock<'ctx>> = None;
 
-        let is_zero =
+        if !skip_div_zero {
+            let is_zero =
+                llvm(
+                    self.builder
+                        .build_int_compare(IntPredicate::EQ, rhs, zero, "div.is_zero"),
+                )?;
+            let zero_block = self.context.append_basic_block(function, "div.zero");
+            let nonzero_block = self.context.append_basic_block(function, "div.nonzero");
             llvm(
                 self.builder
-                    .build_int_compare(IntPredicate::EQ, rhs, zero, "div.is_zero"),
+                    .build_conditional_branch(is_zero, zero_block, nonzero_block),
             )?;
-        let zero_block = self.context.append_basic_block(function, "div.zero");
-        let nonzero_block = self.context.append_basic_block(function, "div.nonzero");
-        llvm(
-            self.builder
-                .build_conditional_branch(is_zero, zero_block, nonzero_block),
-        )?;
 
-        self.builder.position_at_end(zero_block);
-        let args = self.location_args(span)?;
-        llvm(
-            self.builder
-                .build_call(self.runtime.div_zero_trap, &args, ""),
-        )?;
-        llvm(self.builder.build_unreachable())?;
-
-        self.builder.position_at_end(nonzero_block);
-        let min_i64 = i64_ty.const_int(i64::MIN as u64, true);
-        let neg_one = i64_ty.const_int(-1i64 as u64, true);
-        let lhs_is_min =
+            self.builder.position_at_end(zero_block);
+            let args = self.location_args(span)?;
             llvm(
                 self.builder
-                    .build_int_compare(IntPredicate::EQ, lhs, min_i64, "div.lhs_min"),
+                    .build_call(self.runtime.div_zero_trap, &args, ""),
             )?;
-        let rhs_is_neg1 =
+            llvm(self.builder.build_unreachable())?;
+
+            self.builder.position_at_end(nonzero_block);
+            last_exit = Some(nonzero_block);
+        }
+
+        if !skip_div_overflow {
+            let min_i64 = i64_ty.const_int(i64::MIN as u64, true);
+            let neg_one = i64_ty.const_int(-1i64 as u64, true);
+            let lhs_is_min = llvm(self.builder.build_int_compare(
+                IntPredicate::EQ,
+                lhs,
+                min_i64,
+                "div.lhs_min",
+            ))?;
+            let rhs_is_neg1 = llvm(self.builder.build_int_compare(
+                IntPredicate::EQ,
+                rhs,
+                neg_one,
+                "div.rhs_neg1",
+            ))?;
+            let is_ovf = llvm(
+                self.builder
+                    .build_and(lhs_is_min, rhs_is_neg1, "div.is_ovf"),
+            )?;
+            let ovf_block = self.context.append_basic_block(function, "div.ovf");
+            let ok_block = self.context.append_basic_block(function, "div.ok");
             llvm(
                 self.builder
-                    .build_int_compare(IntPredicate::EQ, rhs, neg_one, "div.rhs_neg1"),
+                    .build_conditional_branch(is_ovf, ovf_block, ok_block),
             )?;
-        let is_ovf = llvm(
-            self.builder
-                .build_and(lhs_is_min, rhs_is_neg1, "div.is_ovf"),
-        )?;
-        let ovf_block = self.context.append_basic_block(function, "div.ovf");
-        let ok_block = self.context.append_basic_block(function, "div.ok");
-        llvm(
-            self.builder
-                .build_conditional_branch(is_ovf, ovf_block, ok_block),
-        )?;
 
-        self.builder.position_at_end(ovf_block);
-        let args = self.location_args(span)?;
-        llvm(
-            self.builder
-                .build_call(self.runtime.overflow_trap, &args, ""),
-        )?;
-        llvm(self.builder.build_unreachable())?;
+            self.builder.position_at_end(ovf_block);
+            let args = self.location_args(span)?;
+            llvm(
+                self.builder
+                    .build_call(self.runtime.overflow_trap, &args, ""),
+            )?;
+            llvm(self.builder.build_unreachable())?;
 
-        self.builder.position_at_end(ok_block);
+            self.builder.position_at_end(ok_block);
+            last_exit = Some(ok_block);
+        }
+
         let result = if is_mod {
             let rem = llvm(self.builder.build_int_signed_rem(lhs, rhs, "mod.rem"))?;
             let rem_nz =
@@ -3366,7 +3449,7 @@ impl<'ctx> Emitter<'ctx> {
         } else {
             llvm(self.builder.build_int_signed_div(lhs, rhs, "div.quot"))?
         };
-        Ok((result, ok_block))
+        Ok((result, last_exit))
     }
 
     /// 受检移位：位移量先截断成 `u32`（与 VM 的 `b as u32` 同口径），只有 `< 64`

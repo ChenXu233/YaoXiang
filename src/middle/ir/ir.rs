@@ -1261,6 +1261,10 @@ pub struct TypeDeclBody {
     /// 合成面唯一可用的身份来源——codegen 不能把 IR 函数名（可能已限定）
     /// 按点切分反解（类型身份禁止按点处理身份串）。
     pub identity: crate::frontend::core::types::identity::Nominal,
+    /// 单参数精化谓词声明的约束体（如 `Positive: (x: Int) -> Type = { x > 0 }` 的 `x > 0`），
+    /// 由 `sema::predicate_resolver::collect_predicate_defs` 单源提取，仅供后端 PGO 消费；
+    /// 非谓词声明恒为 `None`，`normalize_module` 不打印（零快照影响）。
+    pub predicate_constraint: Option<Box<crate::frontend::core::types::const_data::ConstExpr>>,
 }
 
 /// 类型声明的一个字段（IR 原生）。

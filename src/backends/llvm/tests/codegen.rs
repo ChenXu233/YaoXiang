@@ -276,6 +276,7 @@ fn test_flat_tuple_and_readonly_struct_emit_ssa_aggregate_without_heap_alloc() {
                 ],
                 self_type: point_ty.clone(),
                 identity: point_identity,
+                predicate_constraint: None,
             },
         },
     };
@@ -611,5 +612,437 @@ fn test_perceus_last_use_and_fbip_emit_inline_rc_fast_path_and_reuse() {
     assert!(
         !ir_text.contains("call void @__yx_rc_retain_fast"),
         "Perceus last-use transfer must eliminate retain on Move %0 <- v1:\n{ir_text}"
+    );
+}
+
+/// 证明驱动优化回归（Phase 3 Slice 3.2）：
+/// - 精化约束 `0 <= a <= 1000` 与 `0 < d <= 100` 经 PGO 证明 `(a + d) / d` 永不溢出且除数非零，
+///   LLVM IR 发射 `add nsw i64` 与直接 `sdiv i64`，零 `with.overflow` / 零除零 trap；
+/// - 未精化对照函数仍必须保留完整 `llvm.sadd.with.overflow`、`__yx_rt_div_zero_trap` 与 `__yx_rt_overflow_trap`。
+#[test]
+fn test_pgo_refined_positive_divisor_and_bounded_arith_eliminate_traps() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::frontend::core::types::const_data::{
+        BinOp, ConstExpr, ConstValue as TypeConstValue,
+    };
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
+        ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange
+    let s = Span::dummy();
+    let cmp = |var: &str, op: BinOp, val: i128| ConstExpr::BinOp {
+        op,
+        left: Box::new(ConstExpr::NamedVar(var.to_string())),
+        right: Box::new(ConstExpr::Lit(TypeConstValue::Int(val))),
+    };
+    let bounded_a = MonoType::Refined {
+        base: Box::new(MonoType::Int(64)),
+        constraint: ConstExpr::BinOp {
+            op: BinOp::And,
+            left: Box::new(cmp("a", BinOp::Ge, 0)),
+            right: Box::new(cmp("a", BinOp::Le, 1000)),
+        },
+    };
+    let pos_d = MonoType::Refined {
+        base: Box::new(MonoType::Int(64)),
+        constraint: ConstExpr::BinOp {
+            op: BinOp::And,
+            left: Box::new(cmp("d", BinOp::Gt, 0)),
+            right: Box::new(cmp("d", BinOp::Le, 100)),
+        },
+    };
+    let make_fn = |name: &str, p0: MonoType, p1: MonoType| FunctionIR {
+        name: name.to_string(),
+        def: None,
+        params: vec![p0, p1],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(0)),
+                        lhs: Operand::Arg(0),
+                        rhs: Operand::Arg(1),
+                        span: s,
+                    },
+                    Instruction::Div {
+                        dst: Operand::Value(ValueId(1)),
+                        lhs: Operand::Value(ValueId(0)),
+                        rhs: Operand::Arg(1),
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(1))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+
+    let mut safe_mod = ModuleIR::default();
+    safe_mod
+        .functions
+        .push(make_fn("safe_calc", bounded_a, pos_d));
+    safe_mod.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("safe_calc".to_string())),
+        args: vec![
+            Operand::Const(ConstValue::Int(10)),
+            Operand::Const(ConstValue::Int(2)),
+        ],
+        span: s,
+        def: None,
+    });
+
+    let mut unsafe_mod = ModuleIR::default();
+    unsafe_mod
+        .functions
+        .push(make_fn("unsafe_calc", MonoType::Int(64), MonoType::Int(64)));
+    unsafe_mod.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("unsafe_calc".to_string())),
+        args: vec![
+            Operand::Const(ConstValue::Int(10)),
+            Operand::Const(ConstValue::Int(2)),
+        ],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let safe_ir = emit_ir_text_for_test(&safe_mod, "safe.yx").expect("emit safe PGO IR");
+    let unsafe_ir = emit_ir_text_for_test(&unsafe_mod, "unsafe.yx").expect("emit unsafe IR");
+
+    // Assert
+    assert!(
+        safe_ir.contains("add nsw i64"),
+        "proven bounded addition must emit `add nsw i64`:\n{safe_ir}"
+    );
+    assert!(
+        safe_ir.contains("sdiv i64"),
+        "proven positive divisor must emit direct `sdiv i64`:\n{safe_ir}"
+    );
+    for forbidden in [
+        "call { i64, i1 } @llvm.sadd.with.overflow.i64",
+        "call void @__yx_rt_div_zero_trap",
+        "call void @__yx_rt_overflow_trap",
+    ] {
+        assert!(
+            !safe_ir.contains(forbidden),
+            "safe_calc must eliminate trap call {forbidden:?}:\n{safe_ir}"
+        );
+    }
+    for required in [
+        "call { i64, i1 } @llvm.sadd.with.overflow.i64",
+        "call void @__yx_rt_div_zero_trap",
+        "call void @__yx_rt_overflow_trap",
+    ] {
+        assert!(
+            unsafe_ir.contains(required),
+            "unrefined unsafe_calc must retain runtime check {required:?}:\n{unsafe_ir}"
+        );
+    }
+}
+
+/// 证明驱动优化回归（Phase 3 Slice 3.2）：
+/// - 归纳变量 `i = 0; while i < xs.length { ... xs[i] ...; i = i + 1 }` 经 CFG 守卫证明
+///   `0 <= i < xs.length`，LLVM IR 中 `LoadIndex` 消除 `@__yx_rt_vec_read_check` 调用；
+/// - 动态未守卫索引 `xs[k]` 必须继续保留 `@__yx_rt_vec_read_check`。
+#[test]
+fn test_pgo_loop_vec_bounds_eliminates_vec_read_check() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR,
+        Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: 块 0 初始化 i=0，块 1 判断 i < xs.length，块 2 读取 xs[i] 并 i = i + 1 后回跳块 1，块 3 返回。
+    let s = Span::dummy();
+    let vec_int = MonoType::make_vec(MonoType::Int(64));
+    let safe_loop = FunctionIR {
+        name: "sum_vec".to_string(),
+        def: None,
+        params: vec![vec_int.clone()],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                // Block 0 (flat 0..4)
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Local(0),
+                            src: Operand::Arg(0),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(1),
+                            src: Operand::Const(ConstValue::Int(0)),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(2),
+                            src: Operand::Const(ConstValue::Int(0)),
+                            span: s,
+                        },
+                        Instruction::Jmp { target: 4, span: s },
+                    ],
+                    successors: vec![1],
+                },
+                // Block 1 (flat 4..8)
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(0)),
+                            src: Operand::Local(1),
+                            span: s,
+                        },
+                        Instruction::StringLength {
+                            dst: Operand::Value(ValueId(1)),
+                            src: Operand::Local(0),
+                            span: s,
+                        },
+                        Instruction::Lt {
+                            dst: Operand::Value(ValueId(2)),
+                            lhs: Operand::Value(ValueId(0)),
+                            rhs: Operand::Value(ValueId(1)),
+                            span: s,
+                        },
+                        Instruction::JmpIfNot {
+                            cond: Operand::Value(ValueId(2)),
+                            target: 15,
+                            span: s,
+                        },
+                    ],
+                    successors: vec![2, 3],
+                },
+                // Block 2 (flat 8..15)
+                BasicBlock {
+                    label: 2,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(3)),
+                            src: Operand::Local(1),
+                            span: s,
+                        },
+                        Instruction::LoadIndex {
+                            dst: Operand::Value(ValueId(4)),
+                            src: Operand::Local(0),
+                            index: Operand::Value(ValueId(3)),
+                            span: s,
+                        },
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(5)),
+                            src: Operand::Local(2),
+                            span: s,
+                        },
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(6)),
+                            lhs: Operand::Value(ValueId(5)),
+                            rhs: Operand::Value(ValueId(4)),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(2),
+                            src: Operand::Value(ValueId(6)),
+                            span: s,
+                        },
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(7)),
+                            lhs: Operand::Value(ValueId(3)),
+                            rhs: Operand::Const(ConstValue::Int(1)),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(1),
+                            src: Operand::Value(ValueId(7)),
+                            span: s,
+                        },
+                    ],
+                    successors: vec![1],
+                },
+                // Block 3 (flat 15..17)
+                BasicBlock {
+                    label: 3,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(8)),
+                            src: Operand::Local(2),
+                            span: s,
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(8))),
+                            span: s,
+                        },
+                    ],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![
+                LocalSlot::temp(vec_int.clone()),
+                LocalSlot::temp(MonoType::Int(64)),
+                LocalSlot::temp(MonoType::Int(64)),
+            ],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 3,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    // 给块 2 补回跳 `Jmp 4` 并相应调整 exit target = 16
+    let mut safe_loop = safe_loop;
+    if let FunctionBody::Code { blocks, .. } = &mut safe_loop.body {
+        blocks[1].instructions[3] = Instruction::JmpIfNot {
+            cond: Operand::Value(ValueId(2)),
+            target: 16,
+            span: s,
+        };
+        blocks[2]
+            .instructions
+            .push(Instruction::Jmp { target: 4, span: s });
+    }
+
+    let caller = FunctionIR {
+        name: "caller".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::AllocArray {
+                        dst: Operand::Value(ValueId(0)),
+                        size: Operand::Const(ConstValue::Int(2)),
+                        elem_size: Operand::Const(ConstValue::Int(1)),
+                        span: s,
+                    },
+                    Instruction::Call {
+                        dst: Some(Operand::Value(ValueId(1))),
+                        func: Operand::Const(ConstValue::String("sum_vec".to_string())),
+                        args: vec![Operand::Value(ValueId(0))],
+                        span: s,
+                        def: None,
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(0)),
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(1))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: vec_int,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+
+    let mut module = ModuleIR::default();
+    module.functions.push(safe_loop);
+    module.functions.push(caller);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("caller".to_string())),
+        args: vec![],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "sum_vec.yx").expect("emit PGO loop IR");
+
+    // Assert
+    assert!(
+        !ir_text.contains("call void @__yx_rt_vec_read_check"),
+        "proven in-bounds loop read xs[i] must eliminate @__yx_rt_vec_read_check:\n{ir_text}"
     );
 }

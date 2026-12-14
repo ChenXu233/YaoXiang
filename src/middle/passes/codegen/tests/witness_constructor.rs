@@ -56,6 +56,7 @@ fn module_with_type_decl(fields: Vec<TypeDeclField>) -> ModuleIR {
                     ),
                     identity: Nominal::flat(AsRef::<str>::as_ref(&("Box")))
                         .expect("type name must be bare and non-empty"),
+                    predicate_constraint: None,
                 },
             },
             generic_params: None,

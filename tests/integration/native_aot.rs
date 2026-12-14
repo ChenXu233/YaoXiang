@@ -8177,6 +8177,46 @@ mod enabled {
             );
         }
     }
+
+    #[test]
+    fn test_native_pgo_refined_division_and_loop_vec_sum_match_vm() {
+        // Arrange: 覆盖 Phase 3 Slice 3.2 端到端 PGO 路径——精化正整数除数（免除零/溢出检查）、
+        // 常量上界归纳循环（免递增溢出检查）与 `while i < xs.length` 遍历（免 Vec 越界检查），
+        // O0/O2 输出必须与 VM 逐字等价且零堆泄漏。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "Positive: (x: Int) -> Type = { x > 0 }\n",
+            "div_pos: (a: Int, d: Positive(d)) -> Int = (a, d) => a / d\n",
+            "sum_loop: (xs: Vec(Int)) -> Int = (xs) => {\n",
+            "    mut i = 0\n",
+            "    mut acc = 0\n",
+            "    while i < xs.length {\n",
+            "        acc = acc + xs[i]\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    return acc\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    xs = [10, 20, 30, 40]\n",
+            "    total = sum_loop(xs)\n",
+            "    assert.assert(total == 100, \"loop sum\")\n",
+            "    assert.assert(div_pos(total, 4) == 25, \"refined positive div\")\n",
+            "    mut k = 0\n",
+            "    mut s = 0\n",
+            "    while k < 100 {\n",
+            "        s = s + (k * 2 + 1)\n",
+            "        k = k + 1\n",
+            "    }\n",
+            "    assert.assert(s == 10000, \"bounded loop arith\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "pgo_refined_and_loop");
+        assert_native_rc_balanced(source, "pgo_refined_and_loop_rc");
+    }
 }
 
 #[cfg(not(all(

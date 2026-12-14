@@ -604,6 +604,53 @@ fn collect_mutated_struct_names(
 
 /// 带模块事实的标量转换：对 `TypeRef`、`Struct`、`Enum` 及内置 `Option`/`Result`
 /// 统一查本模块的 `struct_shapes` 与 `enum_layouts`，确保同一聚合类型在全模块 ABI 一致。
+/// 从模块类型声明收集单参数精化谓词表：`谓词名 -> (基类型, 约束表达式)`。
+/// 仅收 `TypeDecl` 中 `fields.is_empty()`、`params.len() == 1` 且返回 `MetaType` 的声明，
+/// 与结构体/和类型声明互不重叠。
+fn collect_refinement_predicates(
+    module: &ModuleIR
+) -> HashMap<
+    String,
+    (
+        MonoType,
+        Option<crate::frontend::core::types::const_data::ConstExpr>,
+    ),
+> {
+    let mut predicates = HashMap::new();
+    for function in &module.functions {
+        if let FunctionBody::TypeDecl { body } = &function.body {
+            if body.fields.is_empty()
+                && function.params.len() == 1
+                && matches!(function.return_type, MonoType::MetaType { .. })
+            {
+                predicates.insert(
+                    function.name.clone(),
+                    (
+                        function.params[0].clone(),
+                        body.predicate_constraint.as_deref().cloned(),
+                    ),
+                );
+            }
+        }
+    }
+    predicates
+}
+
+/// 若类型是已知单参数精化谓词别名（`TypeRef(Pred)` 或 `Generic { name: Pred, .. }`），
+/// 解包为对应的运行时基类型；否则原样返回。
+fn unwrap_refinement_alias<'a>(
+    ty: &'a MonoType,
+    bases: &'a HashMap<String, MonoType>,
+) -> &'a MonoType {
+    match ty {
+        MonoType::TypeRef(name) | MonoType::Generic { name, .. } => bases
+            .get(name.as_str())
+            .or_else(|| bases.get(name.bare()))
+            .unwrap_or(ty),
+        _ => ty,
+    }
+}
+
 fn scalar_type_with_types(
     ty: &MonoType,
     structs: &HashMap<String, StructLayout>,
@@ -1025,6 +1072,8 @@ pub(super) struct FunctionAnalysis {
     pub(super) struct_errors: HashMap<String, String>,
     /// 模块内用户定义和类型名字 → 扁平布局（Phase 2 A5）。
     pub(super) enum_layouts: HashMap<String, EnumLayout>,
+    /// 单参数精化谓词的运行时基类型表（如 `Positive -> Int(64)`）：供值表类型解析透明解包。
+    pub(super) refinement_bases: HashMap<String, MonoType>,
     /// 按扁平指令序号记录的 `VariantPayload` 解析出的精确载荷形状。
     pub(super) variant_payloads: HashMap<usize, EnumPayload>,
     /// `VariantPayload` 产出的死值（如通配符 `_`），无任何使用点，跳过 retain。
@@ -1054,6 +1103,9 @@ pub(super) struct FunctionAnalysis {
     /// 循环里的动态 alloca 会逐迭代增长栈。集合只收 `ContainerScalar` 的四个
     /// 标量，与 `Dict` 键/值位置的受限集合同源。
     pub(super) dict_spill_types: Vec<ContainerScalar>,
+    /// 证明驱动优化事实集合（Phase 3 Slice 3.2）：由 `pgo::analyze_function_pgo`
+    /// 结合前端精化类型约束与 CFG 前驱交集区间/边界分析产出。
+    pub(super) pgo: super::pgo::PgoFacts,
 }
 
 impl FunctionAnalysis {
@@ -1087,6 +1139,7 @@ impl FunctionAnalysis {
             return Ok(*ty);
         }
         let ty = self.value_mono(id)?;
+        let ty = unwrap_refinement_alias(ty, &self.refinement_bases);
         if let Some(name) = struct_type_name_of_mono(ty) {
             if let Some(layout) = self.struct_shapes.get(name) {
                 return Ok(ScalarType::Struct(*layout));
@@ -1247,6 +1300,11 @@ pub(super) fn analyze_module(
             (name, StructLayout { shape, flat })
         })
         .collect();
+    let refinement_predicates = collect_refinement_predicates(module);
+    let refinement_bases: HashMap<String, MonoType> = refinement_predicates
+        .iter()
+        .map(|(k, (base, _))| (k.clone(), base.clone()))
+        .collect();
     for function in module
         .functions
         .iter()
@@ -1312,10 +1370,16 @@ pub(super) fn analyze_module(
             params: function
                 .params
                 .iter()
-                .map(|ty| scalar_type_with_types(ty, &struct_shapes, &enum_layouts))
+                .map(|ty| {
+                    scalar_type_with_types(
+                        unwrap_refinement_alias(ty, &refinement_bases),
+                        &struct_shapes,
+                        &enum_layouts,
+                    )
+                })
                 .collect::<Result<Vec<_>>>()?,
             return_type: scalar_type_with_types(
-                &function.return_type,
+                unwrap_refinement_alias(&function.return_type, &refinement_bases),
                 &struct_shapes,
                 &enum_layouts,
             )?,
@@ -1382,6 +1446,7 @@ pub(super) fn analyze_module(
         &analysis.struct_errors,
         &analysis.enum_layouts,
         &analysis.enum_errors,
+        &refinement_bases,
         &init_instructions,
         &[],
         &[],
@@ -1501,6 +1566,7 @@ pub(super) fn analyze_module(
                 &analysis.struct_errors,
                 &analysis.enum_layouts,
                 &analysis.enum_errors,
+                &refinement_bases,
                 &instructions,
                 &value_types,
                 &block_starts,
@@ -1514,6 +1580,12 @@ pub(super) fn analyze_module(
                 &[],
             )?;
             body.phi_transfers = transfers;
+            body.pgo = super::pgo::analyze_function_pgo(
+                function,
+                &instructions,
+                &block_starts,
+                &refinement_predicates,
+            );
             check_local_release_facts(blocks, frame_prefix_len, &function.name, function_source)?;
             analysis.functions.insert(function.name.clone(), body);
             analyzed_names.insert(function.name.clone());
@@ -1564,6 +1636,7 @@ pub(super) fn analyze_module(
             &analysis.struct_errors,
             &analysis.enum_layouts,
             &analysis.enum_errors,
+            &refinement_bases,
             &instructions,
             &[],
             &starts,
@@ -1581,8 +1654,11 @@ pub(super) fn analyze_module(
         analysis.functions.insert(name, body);
     }
     for global in &module.globals {
-        let ty =
-            scalar_type_with_types(&global.ty, &analysis.struct_shapes, &analysis.enum_layouts)?;
+        let ty = scalar_type_with_types(
+            unwrap_refinement_alias(&global.ty, &refinement_bases),
+            &analysis.struct_shapes,
+            &analysis.enum_layouts,
+        )?;
         // 声明了但从未被 init 读写的 Float 全局也要拒绝：全局边界只开到
         // Int/Bool/String，Float 留到后续切片（模块级全局的 f64 物化未验收）。
         // S4.1 的容器全局同样不成立：容器是运行期长度的堆句柄，没有静态存储
@@ -2530,6 +2606,7 @@ fn analyze_stream(
     struct_errors: &HashMap<String, String>,
     enum_layouts: &HashMap<String, EnumLayout>,
     enum_errors: &HashMap<String, String>,
+    refinement_bases: &HashMap<String, MonoType>,
     instructions: &[&Instruction],
     value_types: &[MonoType],
     block_starts: &[usize],
@@ -2549,6 +2626,7 @@ fn analyze_stream(
         struct_shapes: struct_shapes.clone(),
         struct_errors: struct_errors.clone(),
         enum_layouts: enum_layouts.clone(),
+        refinement_bases: refinement_bases.clone(),
         ..FunctionAnalysis::default()
     };
     // 帧前段布局：env 槽在前（`0..frame_env.len()`）、IR 形参在后

@@ -182,6 +182,7 @@ impl AstToIrGenerator {
                             // `add_type_definition` 同一开关（单元键存在 ⇒ 限定）。
                             identity: Nominal::item(self.module_key.as_deref().unwrap_or(""), name)
                                 .expect("declared type name must be bare and non-empty"),
+                            predicate_constraint: None,
                         },
                     },
                 }))

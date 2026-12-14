@@ -6,6 +6,7 @@
 mod analysis;
 mod codegen;
 mod linker;
+mod pgo;
 
 #[cfg(test)]
 mod tests;

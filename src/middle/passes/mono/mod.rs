@@ -1099,6 +1099,7 @@ impl Monomorphizer {
                 self_type: body.self_type.substitute(&name_map),
                 // 特化不改变声明类型的身份（同一类型定义的具体实例）
                 identity: body.identity.clone(),
+                predicate_constraint: body.predicate_constraint.clone(),
             },
             _ => return None,
         };

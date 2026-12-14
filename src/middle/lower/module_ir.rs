@@ -136,6 +136,18 @@ impl AstToIrGenerator {
         // RFC-004: 添加匿名函数绑定生成的 IR 到模块函数列表
         functions.extend(std::mem::take(&mut self.anon_function_irs));
 
+        // 单源填充单参数精化谓词的约束体（Phase 3 Slice 3.2 PGO 通道）：
+        // 复用 `sema::predicate_resolver::collect_predicate_defs`，不写第二份提取逻辑。
+        let predicate_defs =
+            crate::frontend::core::sema::predicate_resolver::collect_predicate_defs(module);
+        for func in &mut functions {
+            if let crate::middle::ir::ir::FunctionBody::TypeDecl { body } = &mut func.body {
+                if let Some(def) = predicate_defs.get(&func.name) {
+                    body.predicate_constraint = Some(Box::new(def.constraint.clone()));
+                }
+            }
+        }
+
         let mut ir = ModuleIR {
             globals: self
                 .global_vars
