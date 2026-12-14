@@ -140,11 +140,10 @@ impl ProjectRoot {
             self.root.join(raw)
         };
 
-        // 优先走真实文件系统 canonicalize（防止符号链接逃逸）；文件尚不存在时做词法规范化。
-        let normalized = match std::fs::canonicalize(&candidate) {
-            Ok(abs) => abs,
-            Err(_) => lexical_normalize(&candidate),
-        };
+        // 先词法规约消解 `missing/../` 等路径折叠，再解析真实符号链接（文件尚未创建时解析最近存在的祖先），
+        // 防止通过不存在前段拼接 `../symlink/outside.yx` 绕过 canonicalize。
+        let lexically_clean = lexical_normalize(&candidate);
+        let normalized = canonicalize_with_existing_ancestor(&lexically_clean)?;
 
         if !normalized.starts_with(&self.root) {
             return Err(McpError::path_outside_project(format!(
@@ -165,6 +164,31 @@ impl ProjectRoot {
             absolute: normalized,
         })
     }
+}
+
+fn canonicalize_with_existing_ancestor(path: &Path) -> Result<PathBuf, McpError> {
+    if let Ok(abs) = std::fs::canonicalize(path) {
+        return Ok(abs);
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path;
+    while let Some(parent) = current.parent() {
+        if let Some(name) = current.file_name() {
+            suffix.push(name.to_os_string());
+        }
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            let mut resolved = canon_parent;
+            for seg in suffix.into_iter().rev() {
+                resolved.push(seg);
+            }
+            return Ok(resolved);
+        }
+        current = parent;
+    }
+    Err(McpError::path_outside_project(format!(
+        "failed to resolve canonical ancestor for '{}'",
+        path.display()
+    )))
 }
 
 fn lexical_normalize(path: &Path) -> PathBuf {

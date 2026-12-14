@@ -279,11 +279,23 @@ fn test_json_emitter_preserves_help_related_and_counterexample() {
         Position::with_offset(3, 5, 20),
         Position::with_offset(3, 12, 27),
     );
+    let rel_span = Span::new(
+        Position::with_offset(1, 1, 0),
+        Position::with_offset(1, 8, 7),
+    );
+    let related_diag = crate::util::diagnostic::Diagnostic::info(
+        "N0001".to_string(),
+        "predicate Positive(x) defined here".to_string(),
+        String::new(),
+        Some(rel_span),
+    );
     let diag = ErrorCodeDefinition::refinement_violated_with_counterexample(
         "x > 0",
         &[("x".to_string(), "0".to_string())],
     )
     .at(span)
+    .with_help("ensure x is strictly positive before the call")
+    .with_related(vec![related_diag])
     .build();
 
     // Act
@@ -293,6 +305,14 @@ fn test_json_emitter_preserves_help_related_and_counterexample() {
     // Assert
     assert_eq!(parsed["code"], "E4018", "错误码应为 E4018");
     assert_eq!(
+        parsed["help"], "ensure x is strictly positive before the call",
+        "JSON 诊断必须保留 help 字段"
+    );
+    assert_eq!(
+        parsed["relatedInformation"][0]["message"], "predicate Positive(x) defined here",
+        "JSON 诊断必须保留 relatedInformation 数组"
+    );
+    assert_eq!(
         parsed["counterexample"]["constraint"], "x > 0",
         "JSON 诊断必须保留结构化 counterexample.constraint"
     );
@@ -300,5 +320,114 @@ fn test_json_emitter_preserves_help_related_and_counterexample() {
         parsed["counterexample"]["assignments"][0],
         json!(["x", "0"]),
         "JSON 诊断必须保留结构化反例变量赋值"
+    );
+}
+
+#[test]
+fn test_mcp_rejects_malformed_jsonrpc_requests_even_without_id() {
+    // Arrange
+    let mut server = McpServer::new(None).expect("创建 MCP 服务失败");
+
+    // Act
+    let missing_method = server.handle_message(&json!({ "jsonrpc": "2.0" }));
+    let wrong_version =
+        server.handle_message(&json!({ "jsonrpc": "1.0", "id": 1, "method": "ping" }));
+    let invalid_id =
+        server.handle_message(&json!({ "jsonrpc": "2.0", "id": [1, 2], "method": "ping" }));
+    let valid_notif =
+        server.handle_message(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+    // Assert
+    assert_eq!(
+        missing_method.expect("缺 method 必须返回 -32600")["error"]["code"],
+        -32600,
+        "缺失 method 的请求即使无 id 也必须返回 -32600"
+    );
+    assert_eq!(
+        wrong_version.expect("错误 jsonrpc 版本必须返回 -32600")["error"]["code"],
+        -32600,
+        "jsonrpc != 2.0 必须返回 -32600"
+    );
+    assert_eq!(
+        invalid_id.expect("非法 id 类型必须返回 -32600")["error"]["code"],
+        -32600,
+        "数组型 id 必须返回 -32600"
+    );
+    assert!(
+        valid_notif.is_none(),
+        "合法 JSON-RPC 2.0 notification 必须静默不回包"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_mcp_blocks_symlink_escape_via_missing_parent_and_workspace_scan() {
+    // Arrange: B4 回归——外部目录挂到项目内符号链接 `external`，同时构造：
+    // 1) `missing/../external/secret.yx`（缺失前段触发词法规约后再逃逸符号链接）；
+    // 2) `lookup_symbol` 工作区扫描不得跨入符号链接目录泄露外部符号 `outside_secret_fn`。
+    use std::os::unix::fs::symlink;
+
+    let project_dir = TempDir::new().expect("创建项目根目录失败");
+    let outside_dir = TempDir::new().expect("创建外部目录失败");
+    let secret_file = outside_dir.path().join("secret.yx");
+    std::fs::write(&secret_file, "outside_secret_fn: () -> Int = 42\n").expect("写入外部文件失败");
+    std::fs::write(
+        project_dir.path().join("local.yx"),
+        "inside_ok_fn: () -> Int = 1\n",
+    )
+    .expect("写入项目内文件失败");
+    symlink(outside_dir.path(), project_dir.path().join("external")).expect("创建目录符号链接失败");
+
+    let mut server =
+        McpServer::new(Some(project_dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let escape_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "typecheck",
+                "arguments": { "file_paths": ["missing/../external/secret.yx"] }
+            }
+        }))
+        .expect("越界符号链接 typecheck 必须返回工具错误响应");
+    let lookup_secret = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "lookup_symbol", "arguments": { "query": "outside_secret_fn" } }
+        }))
+        .expect("lookup_symbol 必须返回响应");
+    let lookup_inside = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "lookup_symbol", "arguments": { "query": "inside_ok_fn" } }
+        }))
+        .expect("lookup_symbol 必须返回响应");
+
+    // Assert
+    assert_eq!(
+        escape_resp["result"]["isError"], true,
+        "经 missing/../external 逃逸的符号链接必须拒绝，实际: {escape_resp:?}"
+    );
+    assert_eq!(
+        escape_resp["result"]["errorCode"], "MCP-PATH-OUTSIDE-PROJECT",
+        "经符号链接逃逸必须返回 MCP-PATH-OUTSIDE-PROJECT，实际: {escape_resp:?}"
+    );
+    assert_eq!(
+        lookup_secret["result"]["structuredContent"]["count"], 0,
+        "工作区索引绝不能跟进符号链接目录并泄露 outside_secret_fn，实际: {lookup_secret:?}"
+    );
+    assert!(
+        lookup_inside["result"]["structuredContent"]["count"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1,
+        "项目内真实文件 inside_ok_fn 仍应正常被索引，实际: {lookup_inside:?}"
     );
 }

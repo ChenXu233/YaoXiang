@@ -1313,8 +1313,12 @@ pub struct FrameId(pub u32);
 /// 避免 `""` 被当成合法名字传播到诊断里。
 #[derive(Debug, Clone)]
 pub struct LocalSlot {
-    /// 源码变量名；临时寄存器为 None
+    /// 源码变量名（实现体侧参数/局部名）；临时寄存器为 None
     pub name: Option<String>,
+    /// 声明头侧绑定的形参名（如 `f: (a: Int, b: Positive(a)) -> Int = (x, a) => ...`
+    /// 中第 0 槽为 `Some("a")`、第 1 槽为 `Some("b")`）；未命名/临时槽为 `None`。
+    /// 供 PGO 等下游校验精化谓词自绑定身份，避免实现头改名触发同名碰撞。
+    pub declared_name: Option<String>,
     pub ty: MonoType,
     /// 作用域深度（0 = 函数参数层），供嵌套作用域重名消歧
     pub scope_depth: usize,
@@ -1340,6 +1344,7 @@ impl LocalSlot {
     pub fn temp(ty: MonoType) -> Self {
         Self {
             name: None,
+            declared_name: None,
             ty,
             scope_depth: 0,
             quantity: None,
@@ -1357,6 +1362,7 @@ impl LocalSlot {
     ) -> Self {
         Self {
             name: None,
+            declared_name: None,
             ty,
             scope_depth: 0,
             quantity: None,

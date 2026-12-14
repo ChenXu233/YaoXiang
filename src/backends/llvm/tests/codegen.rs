@@ -563,6 +563,7 @@ fn test_perceus_last_use_and_fbip_emit_inline_rc_fast_path_and_reuse() {
             entry: 0,
             locals: vec![LocalSlot {
                 name: Some("s".to_string()),
+                declared_name: None,
                 ty: str_ty.clone(),
                 scope_depth: 1,
                 quantity: None,
@@ -627,8 +628,8 @@ fn test_pgo_refined_positive_divisor_and_bounded_arith_eliminate_traps() {
         BinOp, ConstExpr, ConstValue as TypeConstValue,
     };
     use crate::middle::ir::ir::{
-        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
-        ValueInfo,
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR,
+        Operand, ValueId, ValueInfo,
     };
     use crate::util::span::Span;
 
@@ -685,7 +686,24 @@ fn test_pgo_refined_positive_divisor_and_bounded_arith_eliminate_traps() {
                 successors: vec![],
             }],
             entry: 0,
-            locals: vec![],
+            locals: vec![
+                LocalSlot {
+                    name: Some("a".to_string()),
+                    declared_name: Some("a".to_string()),
+                    ty: MonoType::Int(64),
+                    scope_depth: 0,
+                    quantity: None,
+                    origin: None,
+                },
+                LocalSlot {
+                    name: Some("d".to_string()),
+                    declared_name: Some("d".to_string()),
+                    ty: MonoType::Int(64),
+                    scope_depth: 0,
+                    quantity: None,
+                    origin: None,
+                },
+            ],
             values: vec![
                 ValueInfo {
                     ty: MonoType::Int(64),
@@ -1044,5 +1062,426 @@ fn test_pgo_loop_vec_bounds_eliminates_vec_read_check() {
     assert!(
         !ir_text.contains("call void @__yx_rt_vec_read_check"),
         "proven in-bounds loop read xs[i] must eliminate @__yx_rt_vec_read_check:\n{ir_text}"
+    );
+}
+
+#[test]
+fn test_pgo_same_target_branch_keeps_div_zero_trap() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
+        ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: B1 负向回归——当 `JmpIf` 跳转目标等于 fallthrough 块时，真假两条边汇聚同一目标，
+    // 绝不能因后写覆盖先写而误将 `Arg(0) != 0` 带入目标块从而消除除零检查。
+    let s = Span::dummy();
+    let func = FunctionIR {
+        name: "same_target_div".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Eq {
+                            dst: Operand::Value(ValueId(0)),
+                            lhs: Operand::Arg(0),
+                            rhs: Operand::Const(ConstValue::Int(0)),
+                            span: s,
+                        },
+                        // 跳转目标 = 块 1（指令 2），与 fallthrough 相同。
+                        Instruction::JmpIf {
+                            cond: Operand::Value(ValueId(0)),
+                            target: 2,
+                            span: s,
+                        },
+                    ],
+                    successors: vec![1],
+                },
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![
+                        Instruction::Div {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Const(ConstValue::Int(10)),
+                            rhs: Operand::Arg(0),
+                            span: s,
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(1))),
+                            span: s,
+                        },
+                    ],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 1,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("same_target_div".to_string())),
+        args: vec![Operand::Const(ConstValue::Int(1))],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "same_target.yx").expect("emit same-target IR");
+
+    // Assert
+    assert!(
+        ir_text.contains("div_zero_trap"),
+        "same-target JmpIf must not fabricate non-zero guard and drop div_zero_trap:\n{ir_text}"
+    );
+}
+
+#[test]
+fn test_pgo_renamed_cross_param_refinement_keeps_div_zero_trap() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::frontend::core::types::const_data::{
+        BinOp, ConstExpr, ConstValue as TypeConstValue,
+    };
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR,
+        Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: B3 负向回归——声明头 `(a: Int, b: Positive(a))` 的约束变量是 `a`，
+    // 即使实现头把第 1 参数改名为 `a`（`locals[1].name = Some("a")`），
+    // 其 `declared_name = Some("b")` 不等于 `a`，绝不能误判为自绑定并消除除零 trap。
+    let s = Span::dummy();
+    let cross_constraint = MonoType::Refined {
+        base: Box::new(MonoType::Int(64)),
+        constraint: ConstExpr::BinOp {
+            op: BinOp::Gt,
+            left: Box::new(ConstExpr::NamedVar("a".to_string())),
+            right: Box::new(ConstExpr::Lit(TypeConstValue::Int(0))),
+        },
+    };
+    let func = FunctionIR {
+        name: "cross_param_div".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64), cross_constraint],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Div {
+                        dst: Operand::Value(ValueId(0)),
+                        lhs: Operand::Arg(0),
+                        rhs: Operand::Arg(1),
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(0))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![
+                LocalSlot {
+                    name: Some("x".to_string()),
+                    declared_name: Some("a".to_string()),
+                    ty: MonoType::Int(64),
+                    scope_depth: 0,
+                    quantity: None,
+                    origin: None,
+                },
+                LocalSlot {
+                    name: Some("a".to_string()),
+                    declared_name: Some("b".to_string()),
+                    ty: MonoType::Int(64),
+                    scope_depth: 0,
+                    quantity: None,
+                    origin: None,
+                },
+            ],
+            values: vec![ValueInfo {
+                ty: MonoType::Int(64),
+                debug_name: None,
+                defining_block: 0,
+            }],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("cross_param_div".to_string())),
+        args: vec![
+            Operand::Const(ConstValue::Int(1)),
+            Operand::Const(ConstValue::Int(1)),
+        ],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "cross_param.yx").expect("emit cross-param IR");
+
+    // Assert
+    assert!(
+        ir_text.contains("div_zero_trap"),
+        "cross-param refinement under renamed impl header must preserve div_zero_trap:\n{ir_text}"
+    );
+}
+
+#[test]
+fn test_pgo_nested_loop_induction_keeps_overflow_trap() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR,
+        Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: B2 负向回归——外层 `while i < 1` 内部嵌套内层循环对 `i` 递增，
+    // 静态写点虽仅 1 处但每轮外层迭代可执行多次，退出后 `i + (i64::MAX - 1)` 必须保留溢出检查。
+    let s = Span::dummy();
+    let func = FunctionIR {
+        name: "nested_inc".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                // B0 (0..1): i = 0
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![Instruction::Store {
+                        dst: Operand::Local(0),
+                        src: Operand::Const(ConstValue::Int(0)),
+                        span: s,
+                    }],
+                    successors: vec![1],
+                },
+                // B1 (1..4): outer header: while i < 1 (exit -> B5 = instr 15)
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(0)),
+                            src: Operand::Local(0),
+                            span: s,
+                        },
+                        Instruction::Lt {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Value(ValueId(0)),
+                            rhs: Operand::Const(ConstValue::Int(1)),
+                            span: s,
+                        },
+                        Instruction::JmpIfNot {
+                            cond: Operand::Value(ValueId(1)),
+                            target: 15,
+                            span: s,
+                        },
+                    ],
+                    successors: vec![2, 5],
+                },
+                // B2 (4..5): j = 0
+                BasicBlock {
+                    label: 2,
+                    instructions: vec![Instruction::Store {
+                        dst: Operand::Local(1),
+                        src: Operand::Const(ConstValue::Int(0)),
+                        span: s,
+                    }],
+                    successors: vec![3],
+                },
+                // B3 (5..8): inner header: while j < 2 (exit -> B1 = instr 1)
+                BasicBlock {
+                    label: 3,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(2)),
+                            src: Operand::Local(1),
+                            span: s,
+                        },
+                        Instruction::Lt {
+                            dst: Operand::Value(ValueId(3)),
+                            lhs: Operand::Value(ValueId(2)),
+                            rhs: Operand::Const(ConstValue::Int(2)),
+                            span: s,
+                        },
+                        Instruction::JmpIfNot {
+                            cond: Operand::Value(ValueId(3)),
+                            target: 1,
+                            span: s,
+                        },
+                    ],
+                    successors: vec![4, 1],
+                },
+                // B4 (8..15): i = i + 1; j = j + 1; jmp B3 (instr 5)
+                BasicBlock {
+                    label: 4,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(4)),
+                            src: Operand::Local(0),
+                            span: s,
+                        },
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(5)),
+                            lhs: Operand::Value(ValueId(4)),
+                            rhs: Operand::Const(ConstValue::Int(1)),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(0),
+                            src: Operand::Value(ValueId(5)),
+                            span: s,
+                        },
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(6)),
+                            src: Operand::Local(1),
+                            span: s,
+                        },
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(7)),
+                            lhs: Operand::Value(ValueId(6)),
+                            rhs: Operand::Const(ConstValue::Int(1)),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(1),
+                            src: Operand::Value(ValueId(7)),
+                            span: s,
+                        },
+                        Instruction::Jmp { target: 5, span: s },
+                    ],
+                    successors: vec![3],
+                },
+                // B5 (15..18): ret i + (i64::MAX - 1)
+                BasicBlock {
+                    label: 5,
+                    instructions: vec![
+                        Instruction::Load {
+                            dst: Operand::Value(ValueId(8)),
+                            src: Operand::Local(0),
+                            span: s,
+                        },
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(9)),
+                            lhs: Operand::Value(ValueId(8)),
+                            rhs: Operand::Const(ConstValue::Int((i64::MAX - 1) as i128)),
+                            span: s,
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(9))),
+                            span: s,
+                        },
+                    ],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![
+                LocalSlot::temp(MonoType::Int(64)),
+                LocalSlot::temp(MonoType::Int(64)),
+            ],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 1,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 3,
+                },
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 3,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 4,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 4,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 4,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 4,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 5,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 5,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("nested_inc".to_string())),
+        args: vec![],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "nested_inc.yx").expect("emit nested loop IR");
+
+    // Assert: 退出块中 `i + (i64::MAX - 1)` 必须走受检溢出内建，不得被 PGO 误标为 nsw。
+    assert!(
+        ir_text.contains("@llvm.sadd.with.overflow.i64"),
+        "nested loop incrementing outer counter must keep checked overflow intrinsic:\n{ir_text}"
     );
 }

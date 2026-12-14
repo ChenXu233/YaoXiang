@@ -416,7 +416,20 @@ fn tool_typecheck(
             ));
         };
         let resolved = project.resolve(p)?;
-        if !resolved.absolute.is_file() {
+        let Ok(canon) = std::fs::canonicalize(&resolved.absolute) else {
+            return Err(McpError::invalid_input(format!(
+                "file does not exist: '{}'",
+                resolved.relative
+            )));
+        };
+        if !canon.starts_with(&project.root) {
+            return Err(McpError::path_outside_project(format!(
+                "path '{}' resolves outside project root '{}'",
+                p,
+                project.root.display()
+            )));
+        }
+        if !canon.is_file() {
             return Err(McpError::invalid_input(format!(
                 "file does not exist: '{}'",
                 resolved.relative
@@ -434,13 +447,17 @@ fn tool_typecheck(
         let per_file = orchestrator::check_project(&resolved.absolute, config.clone())
             .map_err(|err| McpError::internal(format!("typecheck failed: {err}")))?;
         for (path, file_diags) in per_file {
-            if !seen.insert(path.clone()) {
+            let canon_diag_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if !canon_diag_path.starts_with(&project.root) {
                 continue;
             }
-            let display = path
+            if !seen.insert(canon_diag_path.clone()) {
+                continue;
+            }
+            let display = canon_diag_path
                 .strip_prefix(&project.root)
                 .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| path.display().to_string());
+                .unwrap_or_else(|_| canon_diag_path.display().to_string());
             for d in file_diags {
                 if d.severity.is_error() {
                     error_count += 1;
@@ -564,11 +581,10 @@ fn ensure_workspace_indexed(
     if *workspace_loaded {
         return;
     }
-    *workspace_loaded = true;
     world.reset_for_new_session(Some(&project.root));
 
     let mut files = Vec::new();
-    collect_workspace_yx_files(&project.root, &mut files, 128);
+    collect_workspace_yx_files(project, &project.root, &mut files, 128);
     let config = CompileConfig {
         verify: VerifyLevel::L0,
         ..CompileConfig::default()
@@ -582,9 +598,11 @@ fn ensure_workspace_indexed(
             }
         }
     }
+    *workspace_loaded = true;
 }
 
 fn collect_workspace_yx_files(
+    project: &ProjectRoot,
     dir: &Path,
     out: &mut Vec<PathBuf>,
     limit: usize,
@@ -607,10 +625,21 @@ fn collect_workspace_yx_files(
         if matches!(name, ".git" | "target" | ".yaoxiang" | "node_modules") {
             continue;
         }
-        if path.is_dir() {
-            collect_workspace_yx_files(&path, out, limit);
-        } else if path.extension().is_some_and(|ext| ext == "yx") {
-            out.push(path);
+        // 不跟踪任何符号链接（防止工作区索引越界读取项目根外部目录或陷入符号链接环）。
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_workspace_yx_files(project, &path, out, limit);
+        } else if meta.is_file() && path.extension().is_some_and(|ext| ext == "yx") {
+            if let Some(path_str) = path.to_str() {
+                if let Ok(resolved) = project.resolve(path_str) {
+                    out.push(resolved.absolute);
+                }
+            }
         }
     }
 }

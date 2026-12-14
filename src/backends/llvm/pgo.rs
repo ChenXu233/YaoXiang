@@ -450,12 +450,24 @@ impl BlockState {
 }
 
 /// 从单变量精化约束表达式提取保守一元整数事实。
-fn extract_constraint_int_fact(constraint: &ConstExpr) -> IntFact {
+///
+/// 当 `expected_var` 为 `Some(name)` 时，要求约束的唯一自由变量必须精确等于 `name`
+/// （防止跨参数约束 `b: Positive(a)` 错绑到 `b` 上）；当 `expected_var` 为 `None` 时，
+/// 仅允许用于无参/已确认自绑定的独立谓词定义体提取。
+fn extract_constraint_int_fact(
+    constraint: &ConstExpr,
+    expected_var: Option<&str>,
+) -> IntFact {
     let mut vars = HashSet::new();
     collect_const_expr_named_vars(constraint, &mut vars);
     // 仅当约束只涉及单个自由变量时才安全提取一元区间界。
     if vars.len() == 1 {
         let var = vars.into_iter().next().expect("vars.len() == 1");
+        if let Some(expected) = expected_var {
+            if var != expected {
+                return IntFact::TOP;
+            }
+        }
         extract_unary_constraint_fact(constraint, &var)
     } else {
         IntFact::TOP
@@ -463,26 +475,36 @@ fn extract_constraint_int_fact(constraint: &ConstExpr) -> IntFact {
 }
 
 /// 从 `MonoType::Refined { base, constraint }` 提取经前端证明通过的保守一元整数事实。
-fn extract_refined_int_fact(ty: &MonoType) -> IntFact {
+///
+/// 必须提供声明头绑定的变量名 `declared_name`：若声明名缺失或与约束中的唯一自由变量不匹配，
+/// 保守返回 `IntFact::TOP`，防止跨参数精化或实现头改名触发同名错绑。
+fn extract_refined_int_fact(
+    ty: &MonoType,
+    declared_name: Option<&str>,
+) -> IntFact {
+    let Some(expected_var) = declared_name else {
+        return IntFact::TOP;
+    };
     match ty {
         MonoType::Refined { base, constraint } => {
-            extract_refined_int_fact(base).meet(extract_constraint_int_fact(constraint))
+            extract_refined_int_fact(base, Some(expected_var))
+                .meet(extract_constraint_int_fact(constraint, Some(expected_var)))
         }
         _ => IntFact::TOP,
     }
 }
 
 /// 从参数声明类型提取精化整数事实：
-/// - 直接 `MonoType::Refined` 走一元约束提取；
-/// - 具名精化谓词 `TypeRef(Pred)` 或自绑定 `Generic { name: Pred, args: [TypeRef(param_name)] }`
-///   从模块收集的单参数谓词声明约束提取（严格校验实参绑定到自身参数名，绝不把跨参数约束
-///   `b: Positive(a)` 错算到 `b` 上）。
+/// - 直接 `MonoType::Refined` 走一元约束提取（严格比对 `declared_name`）；
+/// - 具名精化谓词 `TypeRef(Pred)` 或自绑定 `Generic { name: Pred, args: [TypeRef(declared_name)] }`
+///   从模块收集的单参数谓词声明约束提取（严格校验实参绑定到声明头参数名，绝不把跨参数约束
+///   `f: (a: Int, b: Positive(a)) -> Int = (x, a) => ...` 错算到第 1 槽上）。
 fn extract_param_int_fact(
     param_ty: &MonoType,
-    param_name: Option<&str>,
+    declared_name: Option<&str>,
     refinement_predicates: &HashMap<String, (MonoType, Option<ConstExpr>)>,
 ) -> IntFact {
-    let direct = extract_refined_int_fact(param_ty);
+    let direct = extract_refined_int_fact(param_ty, declared_name);
     if direct != IntFact::TOP {
         return direct;
     }
@@ -491,12 +513,12 @@ fn extract_param_int_fact(
             .get(name.as_str())
             .or_else(|| refinement_predicates.get(name.bare()))
             .and_then(|(_, constraint)| constraint.as_ref())
-            .map(extract_constraint_int_fact)
+            .map(|c| extract_constraint_int_fact(c, None))
             .unwrap_or(IntFact::TOP),
         MonoType::Generic { name, args } => {
             let self_bound = args.is_empty()
                 || matches!(
-                    (args.as_slice(), param_name),
+                    (args.as_slice(), declared_name),
                     ([MonoType::TypeRef(arg_var)], Some(pname)) if arg_var.bare() == pname
                 );
             if !self_bound {
@@ -506,7 +528,7 @@ fn extract_param_int_fact(
                 .get(name.as_str())
                 .or_else(|| refinement_predicates.get(name.bare()))
                 .and_then(|(_, constraint)| constraint.as_ref())
-                .map(extract_constraint_int_fact)
+                .map(|c| extract_constraint_int_fact(c, None))
                 .unwrap_or(IntFact::TOP)
         }
         _ => IntFact::TOP,
@@ -630,18 +652,20 @@ pub(super) fn analyze_function_pgo(
         return facts;
     };
 
-    // 1. 收集声明期静态精化事实（参数 + 局部槽）。
+    // 1. 收集声明期静态精化事实（参数 + 局部槽；仅认声明头身份 `declared_name`）。
     let mut entry_state = BlockState::default();
     for (idx, param_ty) in function.params.iter().enumerate() {
-        let param_name = locals.get(idx).and_then(|slot| slot.name.as_deref());
-        let f = extract_param_int_fact(param_ty, param_name, refinement_predicates);
+        let declared_name = locals
+            .get(idx)
+            .and_then(|slot| slot.declared_name.as_deref());
+        let f = extract_param_int_fact(param_ty, declared_name, refinement_predicates);
         if f != IntFact::TOP {
             entry_state.set_fact(BoundKey::Arg(idx), f);
         }
     }
     let declared_local_facts: Vec<IntFact> = locals
         .iter()
-        .map(|slot| extract_refined_int_fact(&slot.ty))
+        .map(|slot| extract_refined_int_fact(&slot.ty, slot.declared_name.as_deref()))
         .collect();
     for (slot, &f) in declared_local_facts.iter().enumerate() {
         if f != IntFact::TOP {
@@ -721,16 +745,24 @@ pub(super) fn analyze_function_pgo(
                     Operand::Value(id) => cmps.get(&id.0).copied(),
                     _ => None,
                 };
-                if let Some(&dst_b) = flat_to_block.get(target) {
-                    add_edge(dst_b, guard);
-                }
-                if let Some(ft_b) = fallthrough {
-                    let neg = guard.map(|g| BranchGuard {
-                        kind: g.kind.negate(),
-                        lhs: g.lhs,
-                        rhs: g.rhs,
-                    });
-                    add_edge(ft_b, neg);
+                match (flat_to_block.get(target).copied(), fallthrough) {
+                    (Some(dst_b), Some(ft_b)) if dst_b == ft_b => {
+                        // 跳转目标与 fallthrough 为同一块时，真假分支汇聚为无守卫边，绝不伪造分支条件。
+                        add_edge(dst_b, None);
+                    }
+                    (dst_opt, ft_opt) => {
+                        if let Some(dst_b) = dst_opt {
+                            add_edge(dst_b, guard);
+                        }
+                        if let Some(ft_b) = ft_opt {
+                            let neg = guard.map(|g| BranchGuard {
+                                kind: g.kind.negate(),
+                                lhs: g.lhs,
+                                rhs: g.rhs,
+                            });
+                            add_edge(ft_b, neg);
+                        }
+                    }
                 }
             }
             Instruction::JmpIfNot { cond, target, .. } => {
@@ -738,16 +770,23 @@ pub(super) fn analyze_function_pgo(
                     Operand::Value(id) => cmps.get(&id.0).copied(),
                     _ => None,
                 };
-                if let Some(&dst_b) = flat_to_block.get(target) {
-                    let neg = guard.map(|g| BranchGuard {
-                        kind: g.kind.negate(),
-                        lhs: g.lhs,
-                        rhs: g.rhs,
-                    });
-                    add_edge(dst_b, neg);
-                }
-                if let Some(ft_b) = fallthrough {
-                    add_edge(ft_b, guard);
+                match (flat_to_block.get(target).copied(), fallthrough) {
+                    (Some(dst_b), Some(ft_b)) if dst_b == ft_b => {
+                        add_edge(dst_b, None);
+                    }
+                    (dst_opt, ft_opt) => {
+                        if let Some(dst_b) = dst_opt {
+                            let neg = guard.map(|g| BranchGuard {
+                                kind: g.kind.negate(),
+                                lhs: g.lhs,
+                                rhs: g.rhs,
+                            });
+                            add_edge(dst_b, neg);
+                        }
+                        if let Some(ft_b) = ft_opt {
+                            add_edge(ft_b, guard);
+                        }
+                    }
                 }
             }
             Instruction::Ret { .. } => {}
@@ -899,15 +938,22 @@ pub(super) fn analyze_function_pgo(
             for &instr in &instructions[start..end] {
                 transfer_instruction(instr, &mut state, &declared_local_facts, None);
             }
+            let mut next_out_edges: HashMap<usize, BlockState> = HashMap::new();
             for &(dst_b, guard) in &succs[b_idx] {
                 let mut edge_state = state.clone();
                 if let Some(g) = guard {
                     edge_state.apply_guard(g);
                 }
-                if block_out_edges[b_idx].get(&dst_b) != Some(&edge_state) {
-                    block_out_edges[b_idx].insert(dst_b, edge_state);
-                    changed = true;
-                }
+                next_out_edges
+                    .entry(dst_b)
+                    .and_modify(|prev| {
+                        *prev = BlockState::join_all(&[prev.clone(), edge_state.clone()]);
+                    })
+                    .or_insert(edge_state);
+            }
+            if block_out_edges[b_idx] != next_out_edges {
+                block_out_edges[b_idx] = next_out_edges;
+                changed = true;
             }
         }
         if !changed {
@@ -991,6 +1037,13 @@ fn detect_monotonic_induction(
         return None;
     }
     let (write_b, write_idx) = write_sites[0];
+    // 写入点必须位于循环体（非循环头），且在删去循环头 `head_b` 的子图
+    // `(head_b + 1)..=max_pred_b` 内不可由自身经非空路径再次到达（排除内层循环多次递增）。
+    if write_b == head_b
+        || is_block_self_reachable_without_header(write_b, head_b, max_pred_b, succs)
+    {
+        return None;
+    }
     let (wb_start, _) = ranges[write_b];
     let next_val = match instructions[write_idx] {
         Instruction::Store {
@@ -1098,6 +1151,37 @@ fn detect_monotonic_induction(
     }
 
     Some(LoopInductionBound { step, guard_hi })
+}
+
+/// 检查在删去外层循环头 `head_b` 后的循环体子图 `(head_b + 1)..=max_pred_b` 内，
+/// `target_b` 是否存在非空路径回到自身（即位于内层循环中、单次外层迭代可执行多次）。
+fn is_block_self_reachable_without_header(
+    target_b: usize,
+    head_b: usize,
+    max_pred_b: usize,
+    succs: &[Vec<(usize, Option<BranchGuard>)>],
+) -> bool {
+    let mut visited = HashSet::new();
+    let mut stack = Vec::new();
+    for &(next, _) in &succs[target_b] {
+        if next == target_b {
+            return true;
+        }
+        if next > head_b && next <= max_pred_b && visited.insert(next) {
+            stack.push(next);
+        }
+    }
+    while let Some(cur) = stack.pop() {
+        for &(next, _) in &succs[cur] {
+            if next == target_b {
+                return true;
+            }
+            if next > head_b && next <= max_pred_b && visited.insert(next) {
+                stack.push(next);
+            }
+        }
+    }
+    false
 }
 
 fn extract_slot_const_upper_bound(

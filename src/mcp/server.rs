@@ -41,24 +41,51 @@ impl McpServer {
         &self.project
     }
 
-    /// 处理单条 JSON-RPC 2.0 请求，返回 `Some(response)`；对 notification 返回 `None`。
+    /// 处理单条 JSON-RPC 2.0 请求，返回 `Some(response)`；对合法 notification 返回 `None`。
     pub fn handle_message(
         &mut self,
         request: &Value,
     ) -> Option<Value> {
-        let id = request.get("id").cloned();
-        let method = match request.get("method").and_then(Value::as_str) {
+        let Some(obj) = request.as_object() else {
+            return Some(jsonrpc_error(
+                Value::Null,
+                -32600,
+                "Invalid Request: expected JSON object",
+            ));
+        };
+        let raw_id = obj.get("id").cloned();
+        let valid_id = match &raw_id {
+            None => None,
+            Some(Value::Null | Value::Number(_) | Value::String(_)) => raw_id.clone(),
+            Some(_) => {
+                return Some(jsonrpc_error(
+                    Value::Null,
+                    -32600,
+                    "Invalid Request: 'id' must be a string, number, or null",
+                ));
+            }
+        };
+        if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(jsonrpc_error(
+                valid_id.unwrap_or(Value::Null),
+                -32600,
+                "Invalid Request: 'jsonrpc' must be \"2.0\"",
+            ));
+        }
+        let method = match obj.get("method").and_then(Value::as_str) {
             Some(m) => m,
             None => {
-                return id.map(|req_id| {
-                    jsonrpc_error(req_id, -32600, "Invalid Request: missing 'method'")
-                });
+                return Some(jsonrpc_error(
+                    valid_id.unwrap_or(Value::Null),
+                    -32600,
+                    "Invalid Request: missing 'method'",
+                ));
             }
         };
 
-        // JSON-RPC 2.0 notification（无 id）不回包
-        let req_id = id?;
-        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+        // 合法 JSON-RPC 2.0 notification（jsonrpc=="2.0" + 字符串 method + 无 id）不回包
+        let req_id = valid_id?;
+        let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
 
         match method {
             "initialize" => {

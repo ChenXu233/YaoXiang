@@ -9,16 +9,16 @@
 //! - 写盘采用「同分片目录临时文件 → 原子 rename」，并发编译互不损坏；任何
 //!   磁盘读写或 JSON 损坏错误都静默降级为 cache miss，绝不阻断编译。
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::ast::{SMTCommand, SMTResult};
+use super::ast::{SMTCommand, SMTExpr, SMTResult, SMTSort};
 use crate::util::content_hash::ContentHash;
 
 /// 磁盘缓存格式版本号：结构或键构造语义调整时递增。
-pub const PROOF_CACHE_SCHEMA_VERSION: u32 = 1;
+/// v2：改为严格单射的结构化二进制编码（节点标签 + 长度/项数前缀），消除 `Atom` vs `App` 文本碰撞。
+pub const PROOF_CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// 环境变量覆盖键：设为 `off`/`0`/`false`/`none` 可显式禁用磁盘缓存。
 pub const PROOF_CACHE_DIR_ENV: &str = "YAOXIANG_PROOF_CACHE_DIR";
@@ -32,18 +32,111 @@ struct DiskCacheEntry {
     result: SMTResult,
 }
 
-/// 基于规范化 SMT-LIB 文本与 Z3 版本盐值计算跨进程稳定的 SHA-256 缓存键。
+/// 基于严格单射结构编码与 Z3 版本盐值计算跨进程稳定的 SHA-256 缓存键。
+///
+/// 每个 AST 节点写入唯一类型标签、字符串长度前缀（`u64` LE）与子列表元素个数前缀，
+/// 杜绝 `Atom("(+ 1 1)")` 与 `App("+", [Atom("1"), Atom("1")])` 等非单射文本碰撞。
 pub fn compute_proof_cache_key(
     z3_version: &str,
     commands: &[SMTCommand],
 ) -> ContentHash {
-    let mut canonical = String::with_capacity(128 + commands.len() * 32);
-    let _ = writeln!(canonical, "schema={PROOF_CACHE_SCHEMA_VERSION}");
-    let _ = writeln!(canonical, "z3={z3_version}");
+    let mut buf = Vec::with_capacity(128 + commands.len() * 32);
+    buf.extend_from_slice(b"yx-smt-cache");
+    buf.extend_from_slice(&PROOF_CACHE_SCHEMA_VERSION.to_le_bytes());
+    encode_str(&mut buf, z3_version);
+    encode_len(&mut buf, commands.len());
     for cmd in commands {
-        let _ = writeln!(canonical, "{cmd}");
+        encode_command(&mut buf, cmd);
     }
-    ContentHash::of_text(&canonical)
+    ContentHash::of_bytes(&buf)
+}
+
+fn encode_len(
+    buf: &mut Vec<u8>,
+    len: usize,
+) {
+    buf.extend_from_slice(&(len as u64).to_le_bytes());
+}
+
+fn encode_str(
+    buf: &mut Vec<u8>,
+    s: &str,
+) {
+    encode_len(buf, s.len());
+    buf.extend_from_slice(s.as_bytes());
+}
+
+fn encode_sort(
+    buf: &mut Vec<u8>,
+    sort: &SMTSort,
+) {
+    let tag = match sort {
+        SMTSort::Bool => 0x01u8,
+        SMTSort::Int => 0x02u8,
+        SMTSort::Real => 0x03u8,
+    };
+    buf.push(tag);
+}
+
+fn encode_expr(
+    buf: &mut Vec<u8>,
+    expr: &SMTExpr,
+) {
+    match expr {
+        SMTExpr::Atom(s) => {
+            buf.push(0x10);
+            encode_str(buf, s);
+        }
+        SMTExpr::App(op, args) => {
+            buf.push(0x11);
+            encode_str(buf, op);
+            encode_len(buf, args.len());
+            for arg in args {
+                encode_expr(buf, arg);
+            }
+        }
+        SMTExpr::Forall { vars, body } => {
+            buf.push(0x12);
+            encode_len(buf, vars.len());
+            for (name, sort) in vars {
+                encode_str(buf, name);
+                encode_sort(buf, sort);
+            }
+            encode_expr(buf, body);
+        }
+        SMTExpr::Exists { vars, body } => {
+            buf.push(0x13);
+            encode_len(buf, vars.len());
+            for (name, sort) in vars {
+                encode_str(buf, name);
+                encode_sort(buf, sort);
+            }
+            encode_expr(buf, body);
+        }
+    }
+}
+
+fn encode_command(
+    buf: &mut Vec<u8>,
+    cmd: &SMTCommand,
+) {
+    match cmd {
+        SMTCommand::DeclareConst(name, sort) => {
+            buf.push(0x20);
+            encode_str(buf, name);
+            encode_sort(buf, sort);
+        }
+        SMTCommand::Assert(expr) => {
+            buf.push(0x21);
+            encode_expr(buf, expr);
+        }
+        SMTCommand::CheckSat => {
+            buf.push(0x22);
+        }
+        SMTCommand::GetModel => {
+            buf.push(0x23);
+        }
+    }
 }
 
 /// 解析默认磁盘缓存目录。

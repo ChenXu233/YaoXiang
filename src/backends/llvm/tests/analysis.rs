@@ -2261,6 +2261,7 @@ fn named_local(
 ) -> LocalSlot {
     LocalSlot {
         name: Some(name.to_string()),
+        declared_name: None,
         ty,
         scope_depth: 0,
         quantity: None,
@@ -4842,6 +4843,7 @@ fn test_native_local_written_from_arg_is_not_stolen() {
         vec![
             LocalSlot {
                 name: Some("arg0".to_string()),
+                declared_name: None,
                 ty: str_ty.clone(),
                 scope_depth: 0,
                 quantity: None,
@@ -4849,6 +4851,7 @@ fn test_native_local_written_from_arg_is_not_stolen() {
             },
             LocalSlot {
                 name: Some("copy".to_string()),
+                declared_name: None,
                 ty: str_ty.clone(),
                 scope_depth: 1,
                 quantity: None,

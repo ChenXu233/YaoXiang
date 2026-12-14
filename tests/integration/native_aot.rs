@@ -8217,6 +8217,56 @@ mod enabled {
         assert_native_matches_vm(source, "pgo_refined_and_loop");
         assert_native_rc_balanced(source, "pgo_refined_and_loop_rc");
     }
+
+    #[test]
+    fn test_native_pgo_renamed_cross_param_and_nested_loop_still_trap() {
+        // Arrange: 端到端验证 B2 与 B3 负向场景在 O0/O2 下均与 VM 一致触发 trap（绝不误消检查）。
+        let cross_param_source = concat!(
+            "Positive: (x: Int) -> Type = { x > 0 }\n",
+            "f: (a: Int, b: Positive(a)) -> Int = (x, a) => x / a\n",
+            "main: () -> Int = {\n",
+            "    return f(1, 0)\n",
+            "}\n",
+            "main()\n",
+        );
+        let nested_overflow_source = concat!(
+            "main: () -> Int = {\n",
+            "    mut i = 0\n",
+            "    while i < 1 {\n",
+            "        mut j = 0\n",
+            "        while j < 2 {\n",
+            "            i = i + 1\n",
+            "            j = j + 1\n",
+            "        }\n",
+            "    }\n",
+            "    return i + 9223372036854775806\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act & Assert
+        for (stem, source) in [
+            ("pgo_cross_param_trap", cross_param_source),
+            ("pgo_nested_loop_overflow", nested_overflow_source),
+        ] {
+            let (_vm_dir, vm_src, _) = build(source, &format!("{stem}_vm"), false);
+            let vm = Command::new(test_yx_bin())
+                .arg("run")
+                .arg(&vm_src)
+                .output()
+                .expect("run VM trap fixture");
+            assert!(!vm.status.success(), "VM must trap on {stem}, got success");
+            for optimize in [false, true] {
+                let (_dir, _src, exe) = build(source, stem, optimize);
+                let native = run_native(&exe);
+                assert!(
+                    !native.status.success(),
+                    "native AOT must preserve runtime trap on {stem} (optimize={optimize}), stderr={}",
+                    String::from_utf8_lossy(&native.stderr)
+                );
+            }
+        }
+    }
 }
 
 #[cfg(not(all(

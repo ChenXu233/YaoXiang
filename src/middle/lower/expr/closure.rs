@@ -73,6 +73,9 @@ impl AstToIrGenerator {
                 slot,
                 param_slot_types.get(i).cloned().flatten(),
             );
+            if param.ty.is_some() {
+                frame.note_slot_declared_name(&param.name, Some(param.name.clone()));
+            }
             if let Some(ty) = param_slot_types.get(i).cloned().flatten() {
                 frame.note_slot_type(slot, ty);
             }

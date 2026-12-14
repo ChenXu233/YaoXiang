@@ -113,6 +113,7 @@ fn type_decl_fn(name: &str) -> FunctionIR {
 fn named_local(name: &str) -> LocalSlot {
     LocalSlot {
         name: Some(name.to_string()),
+        declared_name: None,
         ty: MonoType::Int(64),
         scope_depth: 0,
         quantity: None,

@@ -264,3 +264,59 @@ fn test_disk_proof_cache_tolerates_corrupted_json_entry() {
         "重求解后应以合法 JSON 原子覆写修复磁盘条目，实际: {repaired:?}"
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_disk_proof_cache_key_is_injective_for_atom_vs_app() {
+    use crate::frontend::core::sema::proof::smt::ast::{SMTCommand, SMTExpr};
+    use crate::frontend::core::sema::proof::smt::disk_cache::compute_proof_cache_key;
+    use crate::frontend::core::sema::proof::smt::z3_backend::Z3Backend;
+    use tempfile::TempDir;
+
+    // Arrange: 两种 Display 文本完全相同但 AST 结构不同的查询（Codex B5 反例）：
+    // - 查询 1：`(= (+ 1 1) 3)`（整数加法，恒 Unsat）
+    // - 查询 2：`(= Atom("(+ 1 1)") 3)`（自由变量等式，Sat）
+    let dir = TempDir::new().expect("创建临时证明缓存目录失败");
+    let backend = Z3Backend::with_disk_cache_dir(Some(dir.path().to_path_buf()))
+        .expect("Z3Backend 初始化失败");
+    let app_cmds = vec![
+        SMTCommand::Assert(SMTExpr::App(
+            "=".into(),
+            vec![
+                SMTExpr::App(
+                    "+".into(),
+                    vec![SMTExpr::Atom("1".into()), SMTExpr::Atom("1".into())],
+                ),
+                SMTExpr::Atom("3".into()),
+            ],
+        )),
+        SMTCommand::CheckSat,
+    ];
+    let atom_cmds = vec![
+        SMTCommand::Assert(SMTExpr::App(
+            "=".into(),
+            vec![SMTExpr::Atom("(+ 1 1)".into()), SMTExpr::Atom("3".into())],
+        )),
+        SMTCommand::CheckSat,
+    ];
+
+    // Act
+    let k_app = compute_proof_cache_key(backend.z3_version(), &app_cmds);
+    let k_atom = compute_proof_cache_key(backend.z3_version(), &atom_cmds);
+    let r_app = backend.solve(&app_cmds, 1000);
+    let r_atom = backend.solve(&atom_cmds, 1000);
+
+    // Assert
+    assert_ne!(
+        k_app, k_atom,
+        "不同 AST 结构（App vs Atom）绝不能产生相同的缓存键"
+    );
+    assert!(
+        matches!(r_app, SMTResult::Unsat),
+        "1 + 1 == 3 必须返回 Unsat，实际: {r_app:?}"
+    );
+    assert!(
+        matches!(r_atom, SMTResult::Sat { .. }),
+        "自由变量 Atom(\"(+ 1 1)\") == 3 必须返回 Sat，不得误复用 Unsat 缓存，实际: {r_atom:?}"
+    );
+}

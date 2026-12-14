@@ -1775,12 +1775,14 @@ impl<'a> TerminationChecker<'a> {
                 None => return false,
             },
         };
-        // 测度变化的最不利一端（越小越有利于「严格递减」）
-        let delta_m = match candidate.direction {
+        // 测度变化的最不利一端（越小越有利于「严格递减」）；任何溢出保守放弃。
+        let Some(delta_m) = (match candidate.direction {
             // m = bound - v：边界涨得最多、v 涨得最少
-            Direction::Increasing => db_max - dv_min,
+            Direction::Increasing => db_max.checked_sub(dv_min),
             // m = v - bound：v 涨得最多、边界跌得最少
-            Direction::Decreasing => dv_max - db_min,
+            Direction::Decreasing => dv_max.checked_sub(db_min),
+        }) else {
+            return false;
         };
 
         // 合成侧健全性闸门：Δm ≥ 0 的候选**明显不严格递减**（`m + Δm < m` 可满足），
@@ -1796,7 +1798,9 @@ impl<'a> TerminationChecker<'a> {
             BinOp as ConstBinOp, ConstExpr, ConstValue,
         };
         let m_var = ConstExpr::NamedVar("m".to_string());
-        let step_abs = -delta_m;
+        let Some(step_abs) = delta_m.checked_neg() else {
+            return false;
+        };
         let m_prime = ConstExpr::BinOp {
             op: ConstBinOp::Sub,
             left: Box::new(m_var.clone()),
