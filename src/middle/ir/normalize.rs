@@ -555,8 +555,16 @@ pub fn normalize_module(ir: &ModuleIR) -> String {
                 func_name,
                 lib_id,
                 symbol,
+                params,
+                return_type,
             } => {
-                writeln!(out, "  ffi_func {func_name} lib={lib_id} sym={symbol}").unwrap();
+                let ps: Vec<String> = params.iter().map(|p| format!("{p:?}")).collect();
+                writeln!(
+                    out,
+                    "  ffi_func {func_name}({}) -> {return_type:?} lib={lib_id} sym={symbol}",
+                    ps.join(", ")
+                )
+                .unwrap();
             }
         }
     }

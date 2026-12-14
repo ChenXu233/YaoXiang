@@ -183,7 +183,39 @@ impl TypeChecker {
             }
         }
 
-        let poly = PolyType::mono(self.mono_from_annotation(&definition.clone()));
+        // RFC-026 §2.1：不透明外部句柄类型 `Handle: Type = lib("c_sym")`——
+        // 注册为无公开字段的名义结构体类型（按名义身份区分，不可构造字面量或访问字段）。
+        let is_ffi_opaque_type = matches!(
+            definition,
+            crate::ast::Type::Generic { args, .. }
+                if generic_params.is_empty()
+                    && matches!(
+                        args.as_slice(),
+                        [crate::ast::Type::ConstExpr(expr)]
+                            if matches!(
+                                expr.as_ref(),
+                                crate::ast::Expr::Lit(
+                                    crate::frontend::core::lexer::tokens::Literal::String(_),
+                                    _
+                                )
+                            )
+                    )
+        );
+        let poly = if is_ffi_opaque_type {
+            PolyType::mono(MonoType::Struct(StructType::new(
+                Nominal::flat(name).expect("已声明类型的写名必须是合法裸名"),
+                Vec::new(),
+                Arc::new(StructBody::new(
+                    Vec::new(),
+                    Vec::new(),
+                    std::collections::HashMap::new(),
+                    Vec::new(),
+                )),
+                Shape::Nominal,
+            )))
+        } else {
+            PolyType::mono(self.mono_from_annotation(&definition.clone()))
+        };
         // 定义侧身份注入（类型身份）：本单元声明的类型名带 own_module 身份
         // （多文件 = 单元键，单文件 = 空串/平路径，与 ImportFace::build 同开关）。
         // 名义头是**定义侧**的唯一身份来源：Struct/Enum 记录名、以及泛型模板

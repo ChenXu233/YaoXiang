@@ -333,16 +333,30 @@ fn parse_type_annotation_nested(
             );
             None
         }
-        // 整数字面量类型：IsPositive(5) 中的 5；也支持算术表达式（`Array(Int, 2+3)`）
-        Some(TokenKind::IntLiteral(n)) => {
-            let n = *n;
+        // 整型或字符串字面量类型：IsPositive(5) 中的 5、算术表达式 `Array(Int, 2+3)`，
+        // 以及 RFC-026 不透明句柄绑定 `Handle: Type = lib("c_sym")`。
+        Some(TokenKind::IntLiteral(_) | TokenKind::StringLiteral(_)) => {
             let span = state.span();
-            state.bump();
-            let expr = parse_type_position_const_expr(
-                state,
-                Expr::Lit(crate::frontend::core::lexer::tokens::Literal::Int(n), span),
-                allow_const_expr,
-            );
+            let expr = match state.current().map(|t| &t.kind) {
+                Some(TokenKind::IntLiteral(n)) => {
+                    let n = *n;
+                    state.bump();
+                    parse_type_position_const_expr(
+                        state,
+                        Expr::Lit(crate::frontend::core::lexer::tokens::Literal::Int(n), span),
+                        allow_const_expr,
+                    )
+                }
+                Some(TokenKind::StringLiteral(s)) => {
+                    let s = s.clone();
+                    state.bump();
+                    Expr::Lit(
+                        crate::frontend::core::lexer::tokens::Literal::String(s),
+                        span,
+                    )
+                }
+                _ => unreachable!("matched IntLiteral | StringLiteral"),
+            };
             Some(Type::ConstExpr(Box::new(expr)))
         }
         // 负整数字面量类型：IsPositive(-1) 中的 -1；同样接中缀（`-1+2`）

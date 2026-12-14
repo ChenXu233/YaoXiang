@@ -1610,6 +1610,10 @@ pub enum FfiBinding {
         func_name: String,
         lib_id: usize,
         symbol: String,
+        /// 声明侧参数类型列表（供 AOT C ABI 直接声明与编组）
+        params: Vec<MonoType>,
+        /// 声明侧返回类型（供 AOT C ABI 直接声明与编组）
+        return_type: MonoType,
     },
 }
 

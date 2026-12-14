@@ -435,10 +435,42 @@ impl AstToIrGenerator {
             }
         }
 
+        // RFC-026：同步限定本单元的 FFI 函数与不透明类型绑定，使模块内调用与跨模块 use 别名对齐。
+        for binding in &mut ir.ffi_bindings {
+            match binding {
+                crate::middle::ir::ir::FfiBinding::FuncBinding { func_name, .. } => {
+                    let bare = func_name.clone();
+                    let path = if bare.contains('.') {
+                        Self::declared_method_owner(&bare, &type_names)
+                            .map(|(owner, method)| DefPath::method(module_key, owner, method))
+                    } else {
+                        Some(DefPath::item(module_key, &bare))
+                    };
+                    if let Some(path) = path {
+                        let qualified = path.project();
+                        rename.insert(bare, qualified.clone());
+                        paths.insert(qualified.clone(), path);
+                        *func_name = qualified;
+                    }
+                }
+                crate::middle::ir::ir::FfiBinding::TypeBinding { type_name, .. } => {
+                    if !type_name.contains('.') {
+                        let qualified = DefPath::item(module_key, type_name).project();
+                        *type_name = qualified;
+                    }
+                }
+            }
+        }
+
         // 本单元函数表的**最终名**集合（定义改名之后取）：调用名命中它即已是
         // 最终形态，`rewrite_call_names` 据此短路（见那里的注释）。
-        let final_names: std::collections::HashSet<String> =
+        let mut final_names: std::collections::HashSet<String> =
             ir.functions.iter().map(|func| func.name.clone()).collect();
+        for binding in &ir.ffi_bindings {
+            if let crate::middle::ir::ir::FfiBinding::FuncBinding { func_name, .. } = binding {
+                final_names.insert(func_name.clone());
+            }
+        }
 
         // 重写全局槽位名（T5）：与 `allocate_global_slots` 的限定规则同源，
         // 使槽位名与跨文件布局键（`lib.value`）一致，同名全局得以共存。

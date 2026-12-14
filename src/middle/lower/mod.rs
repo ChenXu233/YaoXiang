@@ -158,6 +158,8 @@ pub struct AstToIrGenerator {
 
     /// FFI 库绑定
     pub(super) ffi_libs: Vec<crate::middle::ir::ir::FfiLibBinding>,
+    /// 编译期 FFI 库变量绑定表（`mylib = Native.c("libdemo")` → `("c", "libdemo")`）
+    pub(super) ffi_lib_vars: HashMap<String, (String, String)>,
     /// FFI 绑定 — 不透明类型或外部函数
     pub(super) ffi_bindings: Vec<crate::middle::ir::ir::FfiBinding>,
     /// 下一个库 ID
@@ -446,6 +448,7 @@ impl AstToIrGenerator {
             frame_slot_types: HashMap::new(),
             frame_upvalue_types: HashMap::new(),
             ffi_libs: Vec::new(),
+            ffi_lib_vars: HashMap::new(),
             ffi_bindings: Vec::new(),
             next_lib_id: 0,
             struct_definitions: HashMap::new(),

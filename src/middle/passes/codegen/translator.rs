@@ -161,6 +161,7 @@ impl Translator {
                 func_name,
                 lib_id,
                 symbol,
+                ..
             } = binding
             {
                 if let Some(lib) = module.ffi_libs.get(*lib_id) {

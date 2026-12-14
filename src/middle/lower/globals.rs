@@ -44,10 +44,16 @@ impl AstToIrGenerator {
             let ast::Expr::Var(name, _) = target.as_ref() else {
                 continue;
             };
-            // 函数绑定进函数表，不占槽位；类型定义绑定无运行时代码
+            // 函数绑定进函数表，不占槽位；类型定义绑定与编译期 FFI 库绑定无运行时代码
             if ast::Expr::block_binding_is_function(type_annotation.as_ref(), value.as_deref())
                 || Self::is_type_def_binding(value.as_deref())
             {
+                continue;
+            }
+            if let Some((mechanism, lib_name)) = self.extract_ffi_lib_binding(value.as_deref()) {
+                self.ffi_lib_vars
+                    .insert(name.clone(), (mechanism.clone(), lib_name.clone()));
+                self.get_or_create_lib_id(&mechanism, &lib_name);
                 continue;
             }
             if !seen.insert(name.clone()) {
@@ -95,6 +101,36 @@ impl AstToIrGenerator {
         id
     }
 
+    /// 识别 `Native.c("libfoo")` 形式的编译期 FFI 库绑定，返回 `(mechanism, lib_name)`。
+    pub(super) fn extract_ffi_lib_binding(
+        &self,
+        expr: Option<&ast::Expr>,
+    ) -> Option<(String, String)> {
+        let expr = expr?;
+        if let Some(ConstValue::LibraryRef { mechanism, lib }) = self.eval_const_expr(expr) {
+            if !lib.is_empty() {
+                return Some((mechanism, lib));
+            }
+        }
+        if let ast::Expr::Call { func, args, .. } = expr {
+            if args.len() == 1 {
+                if let ast::Expr::Lit(ast::Literal::String(lib_name), _) = &args[0] {
+                    if let ast::Expr::FieldAccess {
+                        expr: base, field, ..
+                    } = func.as_ref()
+                    {
+                        if matches!(base.as_ref(), ast::Expr::Var(n, _) if n == "Native")
+                            && field == "c"
+                        {
+                            return Some(("c".to_string(), lib_name.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// 检查函数体（Stmt 列表）是否是对 ExternRef 的求值
     pub(super) fn try_eval_body_as_extern_ref(
         &self,
@@ -104,7 +140,56 @@ impl AstToIrGenerator {
             match &body[0].kind {
                 ast::StmtKind::Expr(expr) | ast::StmtKind::Return(Some(expr)) => {
                     // 直接 eval 表达式（内部会走 eval_const_expr 的 Call 分支检查类型）
-                    return self.eval_const_expr(expr);
+                    if let Some(ConstValue::ExternRef {
+                        mechanism,
+                        mut lib,
+                        symbol,
+                    }) = self.eval_const_expr(expr)
+                    {
+                        if lib.is_empty() {
+                            if let ast::Expr::Call { func, .. } = expr.as_ref() {
+                                if let ast::Expr::Var(var_name, _) = func.as_ref() {
+                                    if let Some((_, bound_lib)) = self.ffi_lib_vars.get(var_name) {
+                                        lib = bound_lib.clone();
+                                    }
+                                } else if let Some((_, bound_lib)) =
+                                    self.extract_ffi_lib_binding(Some(func.as_ref()))
+                                {
+                                    lib = bound_lib;
+                                }
+                            }
+                        }
+                        return Some(ConstValue::ExternRef {
+                            mechanism,
+                            lib,
+                            symbol,
+                        });
+                    }
+                    // 兜底：直接从 AST 解析 `lib_var("sym")` 或 `Native.c("lib")("sym")`
+                    if let ast::Expr::Call { func, args, .. } = expr.as_ref() {
+                        if args.len() == 1 {
+                            if let ast::Expr::Lit(ast::Literal::String(symbol), _) = &args[0] {
+                                if let ast::Expr::Var(var_name, _) = func.as_ref() {
+                                    if let Some((mechanism, lib)) = self.ffi_lib_vars.get(var_name)
+                                    {
+                                        return Some(ConstValue::ExternRef {
+                                            mechanism: mechanism.clone(),
+                                            lib: lib.clone(),
+                                            symbol: symbol.clone(),
+                                        });
+                                    }
+                                } else if let Some((mechanism, lib)) =
+                                    self.extract_ffi_lib_binding(Some(func.as_ref()))
+                                {
+                                    return Some(ConstValue::ExternRef {
+                                        mechanism,
+                                        lib,
+                                        symbol: symbol.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
