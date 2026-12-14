@@ -1870,11 +1870,53 @@ fn test_extern_c_rejects_unverified_transparent_struct_abi() {
         return_type: MonoType::Int(64),
     });
 
+    let pair_id = Nominal::flat("Pair").expect("valid Pair nominal");
+    let mut module_reg_spill = ModuleIR::default();
+    module_reg_spill.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "libdemo.a".to_string(),
+    });
+    module_reg_spill.functions.push(FunctionIR {
+        name: "Pair".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Void,
+        generic_params: None,
+        body: FunctionBody::TypeDecl {
+            body: TypeDeclBody {
+                fields: vec![
+                    make_field("x", MonoType::Int(64)),
+                    make_field("y", MonoType::Int(64)),
+                ],
+                self_type: MonoType::TypeRef(pair_id.clone()),
+                identity: pair_id.clone(),
+                predicate_constraint: None,
+            },
+        },
+    });
+    module_reg_spill.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "read_pair".to_string(),
+        lib_id: 0,
+        symbol: "c_read_pair".to_string(),
+        params: vec![
+            MonoType::Int(64),
+            MonoType::Int(64),
+            MonoType::Int(64),
+            MonoType::Int(64),
+            MonoType::Int(64),
+            MonoType::TypeRef(pair_id),
+        ],
+        return_type: MonoType::Int(64),
+    });
+
     // Act
     let err_triple = emit_ir_text_for_test(&module_triple, "triple.yx")
         .expect_err("24B 3-field struct must be rejected from direct C ABI");
     let err_mixed = emit_ir_text_for_test(&module_mixed, "mixed.yx")
         .expect_err("heterogeneous (Int, Float) struct must be rejected from direct C ABI");
+    let err_spill = emit_ir_text_for_test(&module_reg_spill, "pair_spill.yx")
+        .expect_err("2-field struct after 5 GPR args must be rejected to prevent SysV stack split");
 
     // Assert
     assert!(
@@ -1885,6 +1927,10 @@ fn test_extern_c_rejects_unverified_transparent_struct_abi() {
         err_mixed.to_string().contains("homogeneous 64-bit scalar"),
         "expected homogeneous C ABI rejection for Mixed, got: {err_mixed:#}"
     );
+    assert!(
+        err_spill.to_string().contains("6-GPR window"),
+        "expected register window rejection for read_pair, got: {err_spill:#}"
+    );
 }
 
 #[test]
@@ -1893,7 +1939,7 @@ fn test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes() {
     use crate::frontend::core::sema::MonoType;
     use crate::middle::ir::ir::{FfiBinding, FfiLibBinding, ModuleIR};
 
-    // Arrange: 跨库同名 C 符号与含 NUL 字节的符号。
+    // Arrange: 跨库同名 C 符号、同库签名冲突、含 NUL 符号名以及含 NUL 库名。
     let mut collision_mod = ModuleIR::default();
     collision_mod.ffi_libs.push(FfiLibBinding {
         id: 0,
@@ -1920,6 +1966,27 @@ fn test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes() {
         return_type: MonoType::Int(64),
     });
 
+    let mut sig_conflict_mod = ModuleIR::default();
+    sig_conflict_mod.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "liba.a".to_string(),
+    });
+    sig_conflict_mod.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "f_i32".to_string(),
+        lib_id: 0,
+        symbol: "same_sym".to_string(),
+        params: vec![MonoType::Int(32)],
+        return_type: MonoType::Int(64),
+    });
+    sig_conflict_mod.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "f_f64".to_string(),
+        lib_id: 0,
+        symbol: "same_sym".to_string(),
+        params: vec![MonoType::Float(64)],
+        return_type: MonoType::Int(64),
+    });
+
     let mut nul_mod = ModuleIR::default();
     nul_mod.ffi_libs.push(FfiLibBinding {
         id: 0,
@@ -1934,11 +2001,22 @@ fn test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes() {
         return_type: MonoType::Int(32),
     });
 
+    let mut nul_lib_mod = ModuleIR::default();
+    nul_lib_mod.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "liba.a\0evil".to_string(),
+    });
+
     // Act
     let collision_err = emit_ir_text_for_test(&collision_mod, "collision.yx")
         .expect_err("same C symbol bound to two different libraries must be rejected");
+    let sig_conflict_err = emit_ir_text_for_test(&sig_conflict_mod, "sig_conflict.yx")
+        .expect_err("same C symbol bound with conflicting signatures must be rejected");
     let nul_err = emit_ir_text_for_test(&nul_mod, "nul.yx")
         .expect_err("C symbol containing NUL byte must be rejected");
+    let nul_lib_err = emit_ir_text_for_test(&nul_lib_mod, "nul_lib.yx")
+        .expect_err("FFI library name containing NUL byte must be rejected");
 
     // Assert
     assert!(
@@ -1946,7 +2024,105 @@ fn test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes() {
         "expected cross-library collision message, got: {collision_err:#}"
     );
     assert!(
+        sig_conflict_err.to_string().contains("conflicting C ABI"),
+        "expected conflicting signature message, got: {sig_conflict_err:#}"
+    );
+    assert!(
         nul_err.to_string().contains("NUL"),
-        "expected NUL rejection message, got: {nul_err:#}"
+        "expected NUL symbol rejection message, got: {nul_err:#}"
+    );
+    assert!(
+        nul_lib_err.to_string().contains("NUL"),
+        "expected NUL library name rejection message, got: {nul_lib_err:#}"
+    );
+}
+
+#[test]
+fn test_extern_c_narrow_signed_int_and_bool_emit_signext_zeroext_attributes() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FfiBinding, FfiLibBinding, FunctionBody, FunctionIR, Instruction,
+        ModuleIR, Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: 窄有符号整数 I8/I16 参数和返回值必须带 `signext`，Bool 必须带 `zeroext`。
+    let s = Span::dummy();
+    let caller = FunctionIR {
+        name: "call_narrow".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64), MonoType::Bool],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Call {
+                        dst: Some(Operand::Value(ValueId(0))),
+                        func: Operand::Const(ConstValue::String("c_widen".to_string())),
+                        args: vec![Operand::Arg(0), Operand::Arg(0), Operand::Arg(1)],
+                        span: s,
+                        def: None,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(0))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![],
+            values: vec![ValueInfo {
+                ty: MonoType::Int(64),
+                debug_name: None,
+                defining_block: 0,
+            }],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "libdemo.a".to_string(),
+    });
+    module.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "c_widen".to_string(),
+        lib_id: 0,
+        symbol: "demo_widen_narrow".to_string(),
+        params: vec![MonoType::Int(8), MonoType::Int(16), MonoType::Bool],
+        return_type: MonoType::Int(8),
+    });
+    module.functions.push(caller);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("call_narrow".to_string())),
+        args: vec![
+            Operand::Const(ConstValue::Int(-1)),
+            Operand::Const(ConstValue::Bool(true)),
+        ],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "narrow_ext.yx").expect("emit narrow ABI IR");
+
+    // Assert
+    assert!(
+        ir_text
+            .contains("declare signext i8 @demo_widen_narrow(i8 signext, i16 signext, i8 zeroext)"),
+        "external declaration must carry signext/zeroext attributes:\n{ir_text}"
+    );
+    assert!(
+        ir_text.contains("call signext i8 @demo_widen_narrow(i8 signext "),
+        "call site must carry matching signext/zeroext attributes:\n{ir_text}"
+    );
+    assert!(
+        ir_text.contains("i16 signext ") && ir_text.contains("i8 zeroext "),
+        "call site must include signext on i16 and zeroext on bool:\n{ir_text}"
     );
 }

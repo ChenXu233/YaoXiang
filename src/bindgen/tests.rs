@@ -264,14 +264,24 @@ fn test_bindgen_struct_layout_matches_host_c_compiler_sizeof_and_offsetof() {
 
 #[test]
 fn test_bindgen_skips_unsigned_long_double_and_packed_structs() {
-    // Arrange: 无符号整数、`long double` 以及 `#pragma pack` 结构体均不能安全按当前 C ABI 映射。
+    // Arrange: 无符号整数、无符号/有符号字节缓冲指针、可写 char*、`long double`（及依赖它的结构体/函数）
+    // 以及 `#pragma pack` 结构体均不能安全按当前 C ABI 映射。
     let header = r#"
         #include <stddef.h>
         #include <stdint.h>
 
         uint32_t get_flags(size_t count);
+        const unsigned char *get_bytes(void);
+        const signed char *get_sbytes(void);
+        char *fill_buf(char *out);
         long double get_precise(long double x);
+        const char *safe_str(const char *s);
         int64_t safe_add(int64_t a, int64_t b);
+
+        struct ld_box {
+            long double v;
+        };
+        double use_ld_box(struct ld_box b);
 
         #pragma pack(push, 1)
         struct packed_hdr {
@@ -292,33 +302,73 @@ fn test_bindgen_skips_unsigned_long_double_and_packed_structs() {
     .expect("generate bindings while skipping unsupported ABI items");
 
     // Assert
-    assert_eq!(gen.function_count, 1, "仅 safe_add 应生成绑定");
-    assert_eq!(gen.struct_count, 0, "含 #pragma pack 时透明结构体必须跳过");
+    assert_eq!(gen.function_count, 2, "仅 safe_str 与 safe_add 应生成绑定");
+    assert_eq!(
+        gen.struct_count, 0,
+        "含 #pragma pack / long double 时透明结构体必须跳过"
+    );
+    for skipped_name in [
+        "get_flags",
+        "get_bytes",
+        "get_sbytes",
+        "fill_buf",
+        "get_precise",
+        "use_ld_box",
+        "ld_box",
+        "packed_hdr",
+    ] {
+        assert!(
+            gen.skipped.iter().any(|s| s.name == skipped_name),
+            "不安全或依赖跳过类型的声明 {skipped_name:?} 必须跳过，实际: {:?}",
+            gen.skipped
+        );
+    }
     assert!(
-        gen.skipped.iter().any(|s| s.name == "get_flags"),
-        "含无符号类型的函数 get_flags 必须跳过，实际: {:?}",
-        gen.skipped
+        gen.code
+            .contains("safe_str: (s: String) -> String = unsafe_(\"safe_str\")"),
+        "精确 const char * 仍应映射为 String:\n{}",
+        gen.code
+    );
+
+    // 独立验证无 #pragma pack 时，含 long double 字段的结构体因布局不支持被跳过且向函数传播。
+    let ld_header = r#"
+        struct ld_box { long double v; };
+        double use_ld_box(struct ld_box b);
+        int64_t ok_fn(int64_t x);
+    "#;
+    let ld_gen = generate_from_header_text(
+        ld_header,
+        "ld_only.h",
+        "libld.a",
+        None,
+        TargetAbi::X86_64LinuxGnu,
+    )
+    .expect("generate bindings for long double struct dependency test");
+    assert_eq!(ld_gen.struct_count, 0, "含 long double 字段的结构体应跳过");
+    assert_eq!(ld_gen.function_count, 1, "仅 ok_fn 应生成绑定");
+    assert!(
+        ld_gen
+            .skipped
+            .iter()
+            .any(|s| s.name == "ld_box" && s.reason.contains("long double")),
+        "ld_box 应因 long double 跳过，实际: {:?}",
+        ld_gen.skipped
     );
     assert!(
-        gen.skipped.iter().any(|s| s.name == "get_precise"),
-        "含 long double 的函数 get_precise 必须跳过，实际: {:?}",
-        gen.skipped
-    );
-    assert!(
-        gen.skipped.iter().any(|s| s.name == "packed_hdr"),
-        "含 #pragma pack 的结构体 packed_hdr 必须跳过，实际: {:?}",
-        gen.skipped
+        ld_gen.skipped.iter().any(|s| s.name == "use_ld_box"),
+        "引用被跳过结构体 ld_box 的函数 use_ld_box 必须同步跳过，实际: {:?}",
+        ld_gen.skipped
     );
 }
 
 #[test]
 fn test_bindgen_refuses_to_overwrite_input_header_file() {
-    // Arrange
+    // Arrange: 同时测试相对路径别名与 Unix 硬链接（同 inode 不同路径）。
     let dir = TempDir::new().expect("create tempdir");
     let header_path = dir.path().join("api.h");
     let original = "int64_t api_ping(void);\n";
     std::fs::write(&header_path, original).expect("write api.h");
-    let cfg = super::BindgenConfig {
+    let cfg_alias = super::BindgenConfig {
         header: header_path.clone(),
         lib: "libapi.a".to_string(),
         output: Some(dir.path().join(".").join("api.h")),
@@ -328,18 +378,61 @@ fn test_bindgen_refuses_to_overwrite_input_header_file() {
         include_dirs: vec![],
     };
 
+    let hardlink_out = dir.path().join("bindings.yx");
+    std::fs::hard_link(&header_path, &hardlink_out).expect("create hard link to api.h");
+    let cfg_hardlink = super::BindgenConfig {
+        header: header_path.clone(),
+        lib: "libapi.a".to_string(),
+        output: Some(hardlink_out),
+        target: TargetAbi::host(),
+        lib_var: None,
+        preprocess: false,
+        include_dirs: vec![],
+    };
+
     // Act
-    let err = super::generate_bindings(&cfg)
-        .expect_err("bindgen must refuse to overwrite the input header file");
+    let err_alias = super::generate_bindings(&cfg_alias)
+        .expect_err("bindgen must refuse to overwrite the input header via path alias");
+    let err_hardlink = super::generate_bindings(&cfg_hardlink)
+        .expect_err("bindgen must refuse to overwrite the input header via hard link");
 
     // Assert
     assert!(
-        err.to_string().contains("overwrite input header"),
-        "error must explain refusal to overwrite input header, got: {err:#}"
+        err_alias.to_string().contains("overwrite input header"),
+        "alias error must explain refusal to overwrite input header, got: {err_alias:#}"
+    );
+    assert!(
+        err_hardlink.to_string().contains("overwrite input header"),
+        "hardlink error must explain refusal to overwrite input header, got: {err_hardlink:#}"
     );
     assert_eq!(
-        std::fs::read_to_string(&header_path).expect("read api.h after error"),
+        std::fs::read_to_string(&header_path).expect("read api.h after errors"),
         original,
         "input header contents must remain untouched"
+    );
+}
+
+#[test]
+fn test_bindgen_handles_utf8_chinese_literals_without_panic() {
+    // Arrange: 含中文字符串字面量、中文注释和 extern "C" 的合法 UTF-8 C 头文件。
+    let header = r#"
+        // 中文注释：测试非 ASCII UTF-8 头文件解析不触发字符边界 panic
+        extern "C" {
+            static const char *message = "中文消息";
+            int64_t api_ping(void);
+        }
+    "#;
+
+    // Act
+    let gen = generate_from_header_text(header, "utf8_api.h", "libutf8.a", None, TargetAbi::host())
+        .expect("UTF-8 C header with non-ASCII literals must parse without panic");
+
+    // Assert
+    assert_eq!(gen.function_count, 1, "应成功解析 api_ping");
+    assert!(
+        gen.code
+            .contains("api_ping: () -> Int64 = utf8(\"api_ping\")"),
+        "生成结果应包含 api_ping 绑定:\n{}",
+        gen.code
     );
 }

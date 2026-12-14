@@ -46,27 +46,20 @@ pub fn emit_yx_bindings(
     }
 
     let mut struct_map: HashMap<String, String> = HashMap::new();
-    for st in &parsed.structs {
-        let yx_name = to_pascal_case(&st.name);
-        struct_map.insert(st.name.clone(), yx_name.clone());
-        if let Some(tag) = &st.c_tag {
-            struct_map.insert(tag.clone(), yx_name);
-        }
-    }
-
     let mut struct_layouts: HashMap<String, StructAbiLayout> = HashMap::new();
     let mut emitted_structs: Vec<(String, String, StructAbiLayout)> = Vec::new();
     let mut skipped = parsed.skipped.clone();
 
+    // 按声明顺序逐个计算结构体布局：仅将成功输出的结构体注册进 `struct_map`，
+    // 跳过结构体不会残留在 `struct_map` 中，引用它的函数也会自动传播跳过。
     for st in &parsed.structs {
-        let yx_name = struct_map
-            .get(&st.name)
-            .cloned()
-            .unwrap_or_else(|| to_pascal_case(&st.name));
+        let yx_name = to_pascal_case(&st.name);
         match target.compute_struct_layout(&st.fields, &struct_layouts, &opaque_map, &struct_map) {
             Ok(layout) => {
+                struct_map.insert(st.name.clone(), yx_name.clone());
                 struct_layouts.insert(st.name.clone(), layout.clone());
                 if let Some(tag) = &st.c_tag {
+                    struct_map.insert(tag.clone(), yx_name.clone());
                     struct_layouts.insert(tag.clone(), layout.clone());
                 }
                 emitted_structs.push((yx_name, st.name.clone(), layout));

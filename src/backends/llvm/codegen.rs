@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use anyhow::{anyhow, bail, Result};
+use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock as LlvmBlock;
 use inkwell::module::{Linkage, Module};
 use inkwell::targets::TargetData;
@@ -4756,7 +4757,29 @@ impl<'ctx> Emitter<'ctx> {
         })
     }
 
-    /// 在 LLVM Module 中直接以 `Linkage::External` 声明外部 C 符号。
+    /// 为外部 C ABI 的窄整数（`I8`/`I16`）和 `Bool` 返回对应的 LLVM 参数/返回值扩展属性名。
+    fn c_abi_ext_attr_name(ty: CAbiType) -> Option<&'static str> {
+        match ty {
+            CAbiType::I8 | CAbiType::I16 => Some("signext"),
+            CAbiType::Bool => Some("zeroext"),
+            _ => None,
+        }
+    }
+
+    /// 构造指定名称的 LLVM 枚举属性（如 `signext` / `zeroext`）。
+    fn make_enum_attr(
+        &self,
+        name: &str,
+    ) -> Result<Attribute> {
+        let kind_id = Attribute::get_named_enum_kind_id(name);
+        if kind_id == 0 {
+            bail!("LLVM attribute kind {name:?} is unavailable");
+        }
+        Ok(self.context.create_enum_attribute(kind_id, 0))
+    }
+
+    /// 在 LLVM Module 中直接以 `Linkage::External` 声明外部 C 符号，
+    /// 并同步附加 `signext`（`I8`/`I16`）与 `zeroext`（`Bool`）ABI 扩展属性。
     fn declare_extern_c_function(
         &mut self,
         spec: &ExternCFuncSpec,
@@ -4790,8 +4813,20 @@ impl<'ctx> Emitter<'ctx> {
             }
             existing
         } else {
-            self.module
-                .add_function(&spec.symbol, fn_type, Some(Linkage::External))
+            let f = self
+                .module
+                .add_function(&spec.symbol, fn_type, Some(Linkage::External));
+            for (idx, &(_, c_ty)) in spec.params.iter().enumerate() {
+                if let Some(attr_name) = Self::c_abi_ext_attr_name(c_ty) {
+                    let attr = self.make_enum_attr(attr_name)?;
+                    f.add_attribute(AttributeLoc::Param(idx as u32), attr);
+                }
+            }
+            if let Some(attr_name) = Self::c_abi_ext_attr_name(spec.return_type.1) {
+                let attr = self.make_enum_attr(attr_name)?;
+                f.add_attribute(AttributeLoc::Return, attr);
+            }
+            f
         };
         self.extern_c_functions.insert(spec.symbol.clone(), func);
         Ok(())
@@ -4870,6 +4905,16 @@ impl<'ctx> Emitter<'ctx> {
         }
 
         let call_site = llvm(self.builder.build_call(target, &c_args, "ffi.call"))?;
+        for (idx, &(_, c_ty)) in spec.params.iter().enumerate() {
+            if let Some(attr_name) = Self::c_abi_ext_attr_name(c_ty) {
+                let attr = self.make_enum_attr(attr_name)?;
+                call_site.add_attribute(AttributeLoc::Param(idx as u32), attr);
+            }
+        }
+        if let Some(attr_name) = Self::c_abi_ext_attr_name(spec.return_type.1) {
+            let attr = self.make_enum_attr(attr_name)?;
+            call_site.add_attribute(AttributeLoc::Return, attr);
+        }
 
         let (ret_scalar, ret_c_ty) = spec.return_type;
         if ret_c_ty == CAbiType::Void {

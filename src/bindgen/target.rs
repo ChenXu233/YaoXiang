@@ -281,12 +281,15 @@ impl TargetAbi {
             CType::LongDouble => bail!(
                 "C 'long double' has platform-specific ABI layout incompatible with Float64"
             ),
-            CType::CString { .. } => Ok("String".to_string()),
+            CType::CString { is_const: true } => Ok("String".to_string()),
+            CType::CString { is_const: false } => bail!(
+                "mutable 'char *' may be an output buffer or caller-owned string; skipped for manual ownership review"
+            ),
             CType::Named(name) => {
                 if let Some(yx) = struct_map.get(name).or_else(|| opaque_map.get(name)) {
                     Ok(yx.clone())
                 } else {
-                    Ok(to_pascal_case(name))
+                    bail!("unresolved or skipped C type {name:?}")
                 }
             }
             CType::Pointer { pointee, .. } => match pointee.as_ref() {
@@ -296,11 +299,10 @@ impl TargetAbi {
                     } else if let Some(yx) = struct_map.get(name) {
                         Ok(format!("*{yx}"))
                     } else {
-                        Ok(format!("*{}", to_pascal_case(name)))
+                        bail!("pointer to unresolved or skipped C type {name:?}")
                     }
                 }
                 CType::Void => Ok("*Void".to_string()),
-                CType::Char | CType::SChar | CType::UChar => Ok("String".to_string()),
                 other => {
                     let inner = self.yx_type_name(other, opaque_map, struct_map)?;
                     Ok(format!("*{inner}"))

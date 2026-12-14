@@ -166,9 +166,10 @@ pub fn parse_c_header(source: &str) -> ParsedHeader {
 }
 
 /// 剥离 `/* ... */`、`// ...` 注释以及 `#...` 预处理指令行（含 `\` 续行）。
+/// 全程基于原始 UTF-8 字节缓冲切分 ASCII 边界，保留任意非 ASCII UTF-8 内容且绝不触发切片 panic。
 fn strip_comments_and_directives(src: &str) -> String {
     let bytes = src.as_bytes();
-    let mut no_comments = String::with_capacity(src.len());
+    let mut no_comments: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
@@ -180,32 +181,33 @@ fn strip_comments_and_directives(src: &str) -> String {
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 if bytes[i] == b'\n' {
-                    no_comments.push('\n');
+                    no_comments.push(b'\n');
                 }
                 i += 1;
             }
             i = (i + 2).min(bytes.len());
-            no_comments.push(' ');
+            no_comments.push(b' ');
         } else if bytes[i] == b'"' || bytes[i] == b'\'' {
             let quote = bytes[i];
-            no_comments.push(quote as char);
+            no_comments.push(quote);
             i += 1;
             while i < bytes.len() {
                 let c = bytes[i];
-                no_comments.push(c as char);
+                no_comments.push(c);
                 i += 1;
                 if c == b'\\' && i < bytes.len() {
-                    no_comments.push(bytes[i] as char);
+                    no_comments.push(bytes[i]);
                     i += 1;
                 } else if c == quote {
                     break;
                 }
             }
         } else {
-            no_comments.push(bytes[i] as char);
+            no_comments.push(bytes[i]);
             i += 1;
         }
     }
+    let no_comments = String::from_utf8_lossy(&no_comments);
 
     let mut out = String::with_capacity(no_comments.len());
     let mut in_continuation = false;
@@ -227,42 +229,47 @@ fn strip_comments_and_directives(src: &str) -> String {
 
 /// 剥离 `extern "C" { ... }` 包装块，使其内部声明提升至顶层。
 fn unwrap_extern_c_blocks(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
     let bytes = src.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if src[i..].starts_with("extern") {
-            let rest = &src[i + 6..];
-            if rest.chars().next().is_some_and(|c| c.is_whitespace()) {
-                let trimmed = rest.trim_start();
-                if let Some(after_c) = trimmed.strip_prefix("\"C\"") {
-                    let after_c = after_c.trim_start();
-                    if let Some(after_brace) = after_c.strip_prefix('{') {
-                        // 找到配对的 `}`
-                        let start_idx = src.len() - after_brace.len();
-                        let mut depth = 1usize;
-                        let mut j = start_idx;
-                        while j < bytes.len() && depth > 0 {
-                            if bytes[j] == b'{' {
-                                depth += 1;
-                            } else if bytes[j] == b'}' {
-                                depth -= 1;
-                            }
-                            j += 1;
+        if bytes[i..].starts_with(b"extern")
+            && i + 6 < bytes.len()
+            && bytes[i + 6].is_ascii_whitespace()
+        {
+            let mut k = i + 6;
+            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if bytes[k..].starts_with(b"\"C\"") {
+                k += 3;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < bytes.len() && bytes[k] == b'{' {
+                    let start_idx = k + 1;
+                    let mut depth = 1usize;
+                    let mut j = start_idx;
+                    while j < bytes.len() && depth > 0 {
+                        if bytes[j] == b'{' {
+                            depth += 1;
+                        } else if bytes[j] == b'}' {
+                            depth -= 1;
                         }
-                        let inner_end = if depth == 0 { j - 1 } else { j };
-                        out.push_str(&src[start_idx..inner_end]);
-                        out.push('\n');
-                        i = j;
-                        continue;
+                        j += 1;
                     }
+                    let inner_end = if depth == 0 { j - 1 } else { j };
+                    out.extend_from_slice(&bytes[start_idx..inner_end]);
+                    out.push(b'\n');
+                    i = j;
+                    continue;
                 }
             }
         }
-        out.push(bytes[i] as char);
+        out.push(bytes[i]);
         i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// 按顶层 `;` 与函数体 `{ ... }` 切分声明列表。
@@ -311,12 +318,12 @@ fn split_top_level_decls(src: &str) -> Vec<String> {
 
 /// 清理 `__attribute__((...))`、`__declspec(...)` 与常见导出宏修饰。
 fn strip_attributes(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
     let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
     while i < bytes.len() {
-        if input[i..].starts_with("__attribute__") || input[i..].starts_with("__declspec") {
-            let kw_len = if input[i..].starts_with("__attribute__") {
+        if bytes[i..].starts_with(b"__attribute__") || bytes[i..].starts_with(b"__declspec") {
+            let kw_len = if bytes[i..].starts_with(b"__attribute__") {
                 13
             } else {
                 10
@@ -340,14 +347,14 @@ fn strip_attributes(input: &str) -> String {
                     j += 1;
                 }
                 i = j;
-                out.push(' ');
+                out.push(b' ');
                 continue;
             }
         }
-        out.push(bytes[i] as char);
+        out.push(bytes[i]);
         i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn is_inline_function_def(stmt: &str) -> bool {

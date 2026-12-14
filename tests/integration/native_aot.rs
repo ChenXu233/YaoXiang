@@ -8320,6 +8320,10 @@ mod enabled {
             "const char *demo_static_greeting(const char *name);\n",
             "const char *demo_identity(const char *s);\n",
             "const char *demo_tail(const char *s);\n",
+            "int8_t demo_neg_i8(void);\n",
+            "int64_t demo_widen_i8(int8_t a);\n",
+            "int16_t demo_neg_i16(void);\n",
+            "int64_t demo_widen_i16(int16_t a);\n",
             "double demo_hypot_sq(double a, double b);\n",
         );
         let c_src = concat!(
@@ -8352,6 +8356,10 @@ mod enabled {
             "}\n",
             "const char *demo_identity(const char *s) { return s; }\n",
             "const char *demo_tail(const char *s) { return s[0] != '\\0' ? s + 1 : s; }\n",
+            "int8_t demo_neg_i8(void) { return (int8_t)-1; }\n",
+            "int64_t demo_widen_i8(int8_t a) { return (int64_t)a; }\n",
+            "int16_t demo_neg_i16(void) { return (int16_t)-321; }\n",
+            "int64_t demo_widen_i16(int16_t a) { return (int64_t)a; }\n",
             "double demo_hypot_sq(double a, double b) { return a * a + b * b; }\n",
         );
         std::fs::write(&header_path, header_src).expect("write demo.h");
@@ -8395,7 +8403,7 @@ mod enabled {
             .expect("yx-bindgen must generate bindings for demo.h");
         assert_eq!(generated.opaque_count, 1, "expected 1 opaque handle");
         assert_eq!(generated.struct_count, 1, "expected 1 transparent struct");
-        assert_eq!(generated.function_count, 10, "expected 10 C functions");
+        assert_eq!(generated.function_count, 14, "expected 14 C functions");
 
         let main_yx = dir.path().join("main.yx");
         let full_source = format!(
@@ -8424,6 +8432,10 @@ mod enabled {
                 "    assert.assert(echoed == \"echo_me\", \"cstr returning input ptr must not UAF\")\n",
                 "    tailed = demo_tail(\"abc\")\n",
                 "    assert.assert(tailed == \"bc\", \"cstr returning offset into input ptr must not UAF\")\n",
+                "    w8 = demo_widen_i8(demo_neg_i8())\n",
+                "    assert.assert(w8 == -1, \"signed int8_t -1 must sign-extend across C ABI\")\n",
+                "    w16 = demo_widen_i16(demo_neg_i16())\n",
+                "    assert.assert(w16 == -321, \"signed int16_t -321 must sign-extend across C ABI\")\n",
                 "    h2 = demo_hypot_sq(3.0, 4.0)\n",
                 "    assert.assert(h2 == 25.0, \"f64 C call\")\n",
                 "    io.println(g)\n",

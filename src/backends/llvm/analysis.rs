@@ -730,6 +730,57 @@ fn is_verified_c_byval_struct(layout: StructLayout) -> bool {
     all_i64 || all_f64
 }
 
+/// 校验外部 C 函数的完整参数签名在跨平台（SysV x86_64: 6 GPR / 8 FPR；AAPCS64: 8 GPR / 8 FPR）
+/// 下是否不会触发透明按值结构体因剩余寄存器不足而整块回退到栈传参的 ABI 分歧。
+fn validate_extern_c_signature_registers(
+    func_name: &str,
+    symbol: &str,
+    params: &[(ScalarType, CAbiType)],
+) -> Result<()> {
+    // 保守取 SysV x86_64 与 AAPCS64 的公共寄存器下界，避免不同平台静默分歧。
+    const MAX_C_GPR: usize = 6;
+    const MAX_C_FPR: usize = 8;
+    let mut gpr_used = 0usize;
+    let mut fpr_used = 0usize;
+    for &(_, c_ty) in params {
+        match c_ty {
+            CAbiType::Bool
+            | CAbiType::I8
+            | CAbiType::I16
+            | CAbiType::I32
+            | CAbiType::I64
+            | CAbiType::CStr
+            | CAbiType::OpaquePtr => {
+                gpr_used += 1;
+            }
+            CAbiType::F32 | CAbiType::F64 => {
+                fpr_used += 1;
+            }
+            CAbiType::FlatStruct(layout) => {
+                let need = layout.len();
+                let all_i64 = layout.fields().all(|f| f == ContainerScalar::Int);
+                if all_i64 {
+                    if gpr_used + need > MAX_C_GPR {
+                        bail!(
+                            "native AOT FFI function {func_name:?} (C symbol {symbol:?}) passes a {need}-field integer transparent struct after {gpr_used} integer register arguments, exhausting the portable 6-GPR window where SysV x86_64 spills the whole struct to the stack"
+                        );
+                    }
+                    gpr_used += need;
+                } else {
+                    if fpr_used + need > MAX_C_FPR {
+                        bail!(
+                            "native AOT FFI function {func_name:?} (C symbol {symbol:?}) passes a {need}-field float transparent struct after {fpr_used} float register arguments, exhausting the portable 8-FPR window"
+                        );
+                    }
+                    fpr_used += need;
+                }
+            }
+            CAbiType::Void => bail!("C FFI parameter cannot be Void"),
+        }
+    }
+    Ok(())
+}
+
 /// 将外部 C 函数签名中的 `MonoType` 映射为 `(内部 ScalarType, C ABI 类型)`。
 fn c_abi_type_from_mono(
     ty: &MonoType,
@@ -1646,6 +1697,7 @@ pub(super) fn analyze_module(
                 &refinement_bases,
                 true,
             )?;
+            validate_extern_c_signature_registers(func_name, symbol, &c_params)?;
             let c_param_abi: Vec<CAbiType> = c_params.iter().map(|(_, c)| *c).collect();
             if let Some((prev_lib, prev_params, prev_ret)) = seen_c_symbols.get(symbol) {
                 if prev_lib != lib_name {

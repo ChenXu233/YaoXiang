@@ -103,6 +103,15 @@ fn paths_refer_to_same_file(
     header: &Path,
     output: &Path,
 ) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(h_meta), Ok(o_meta)) = (fs::metadata(header), fs::metadata(output)) {
+            if h_meta.dev() == o_meta.dev() && h_meta.ino() == o_meta.ino() {
+                return true;
+            }
+        }
+    }
     let Ok(canon_header) = fs::canonicalize(header) else {
         return header == output;
     };
