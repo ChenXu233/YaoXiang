@@ -4980,6 +4980,32 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_std_list_string_higher_order_match_vm() {
+        // Arrange: String 元素的 concat/map/filter；每个中间列表与元素都是
+        // 独立 owned 字符串，作用域出口必须全部释放。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\", \"b\"]\n",
+            "    ys = [\"c\"]\n",
+            "    joined = list.concat(xs, ys)\n",
+            "    assert.assert(joined.length == 3, \"concat length\")\n",
+            "    upper = list.map(xs, s => s + \"!\")\n",
+            "    assert.assert(upper[0] == \"a!\", \"map string\")\n",
+            "    kept = list.filter(xs, s => s == \"b\")\n",
+            "    assert.assert(kept[0] == \"b\", \"filter string\")\n",
+            "    io.println(upper[1])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_string_higher_order");
+    }
+
+    #[test]
     fn test_native_convert_to_string_scalars_match_vm() {
         // Arrange: Int/Bool/String 三个标量分支分别格式化后输出；
         // 结果都是新建 owned 字符串，作用域出口必须全部释放。
