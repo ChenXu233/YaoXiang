@@ -2,8 +2,7 @@
 //!
 //! 提供符合 Language Server Protocol (LSP) 规范的 JSON 输出
 
-use crate::util::diagnostic::Diagnostic;
-use crate::util::diagnostic::Severity;
+use crate::util::diagnostic::{Counterexample, Diagnostic, Severity};
 use crate::util::span::Span;
 use serde::{Deserialize, Serialize};
 use serde_json::to_string_pretty;
@@ -90,6 +89,12 @@ pub struct LspDiagnostic {
     pub source: String,
     /// 诊断消息
     pub message: String,
+    /// 修复帮助信息
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    /// 结构化反例（精化/终止性证明反驳时给出）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counterexample: Option<Counterexample>,
     /// 相关诊断信息
     pub related_information: Option<Vec<LspRelatedDiagnosticInformation>>,
     /// 诊断标签
@@ -129,6 +134,20 @@ impl JsonEmitter {
 
     /// 转换为 LSP 诊断结构
     fn to_lsp_diagnostic(diagnostic: &Diagnostic) -> LspDiagnostic {
+        let related_information = if diagnostic.related.is_empty() {
+            None
+        } else {
+            Some(
+                diagnostic
+                    .related
+                    .iter()
+                    .map(|rel| LspRelatedDiagnosticInformation {
+                        location: Self::span_to_range(rel.span.as_ref()),
+                        message: rel.message.clone(),
+                    })
+                    .collect(),
+            )
+        };
         LspDiagnostic {
             range: Self::span_to_range(diagnostic.span.as_ref()),
             severity: Some(match diagnostic.severity {
@@ -140,7 +159,9 @@ impl JsonEmitter {
             code: Some(diagnostic.code.clone()),
             source: "yaoxiang".to_string(),
             message: diagnostic.message.clone(),
-            related_information: None,
+            help: (!diagnostic.help.is_empty()).then(|| diagnostic.help.clone()),
+            counterexample: diagnostic.counterexample.clone(),
+            related_information,
             tags: None,
             code_actions: None,
         }

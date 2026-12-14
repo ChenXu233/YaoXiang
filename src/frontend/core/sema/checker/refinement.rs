@@ -699,15 +699,18 @@ impl TypeChecker {
                             .map(|(k, v)| format!("{k}={v}"))
                             .collect::<Vec<_>>()
                             .join(", ");
-                        ctx.diags.push(
-                            ErrorCodeDefinition::refined_constraint_violated(
-                                trigger,
-                                dependant,
-                                &constraint.to_string(),
-                                &counterexample,
-                            )
-                            .build(),
+                        let constraint_text = constraint.to_string();
+                        let mut builder = ErrorCodeDefinition::refined_constraint_violated(
+                            trigger,
+                            dependant,
+                            &constraint_text,
+                            &counterexample,
                         );
+                        if !model.assignments.is_empty() {
+                            builder =
+                                builder.with_counterexample(constraint_text, model.assignments);
+                        }
+                        ctx.diags.push(builder.build());
                     }
                 }
             }
@@ -828,23 +831,14 @@ impl TypeChecker {
         match outcome {
             Ok(()) => {}
             Err(ProofFailure::Disproved(model)) => {
-                // issue #469 处 2a：反例段由 locales per-site 键渲染；模型未绑定
-                // 值时参数为空串——段整体缺席，不再输出悬空的「反例：」标题
-                let mut builder = ErrorCodeDefinition::refinement_violated(&model.constraint);
-                if model.assignments.is_empty() {
-                    builder = builder.param("counterexample", "");
-                } else {
-                    let assignments = model
-                        .assignments
-                        .iter()
-                        .map(|(k, v)| format!("  {k} = {v}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    builder = builder
-                        .param("assignments", assignments)
-                        .param_from_key("counterexample", "E4018.counterexample.section");
-                }
-                ctx.diags.push(builder.at(span).build());
+                ctx.diags.push(
+                    ErrorCodeDefinition::refinement_violated_with_counterexample(
+                        &model.constraint,
+                        &model.assignments,
+                    )
+                    .at(span)
+                    .build(),
+                );
             }
             Err(ProofFailure::Unproven {
                 proof_calls: calls, ..

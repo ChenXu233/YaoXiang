@@ -177,28 +177,13 @@ impl DisproofModel {
     pub fn into_diagnostic(self) -> Diagnostic {
         match self.kind {
             DisproofKind::PredicateViolation => {
-                // issue #469 处 2a：反例段（标题 + 内容）整体由 locales 的
-                // per-site 键渲染（`E4018.counterexample.section`），模型未绑定
-                // 值时该参数为空串——模板占位符渲染为空，段整体缺席。
-                let mut builder = ErrorCodeDefinition::refinement_violated(&self.constraint);
-                if self.assignments.is_empty() {
-                    builder = builder.param("counterexample", "");
-                } else {
-                    let assignments = self
-                        .assignments
-                        .iter()
-                        .map(|(k, v)| format!("  {} = {}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    builder = builder
-                        .param("assignments", assignments)
-                        .param_from_key("counterexample", "E4018.counterexample.section");
-                }
-
+                let mut builder = ErrorCodeDefinition::refinement_violated_with_counterexample(
+                    &self.constraint,
+                    &self.assignments,
+                );
                 if let Some(span) = self.span {
                     builder = builder.at(span);
                 }
-
                 builder.build()
             }
             DisproofKind::MeasureNotDecreasing => {
@@ -212,6 +197,9 @@ impl DisproofModel {
                         .join(", ")
                 };
                 let mut builder = ErrorCodeDefinition::measure_not_decreasing(&counterexample);
+                if !self.assignments.is_empty() {
+                    builder = builder.with_counterexample(self.constraint, self.assignments);
+                }
                 if let Some(span) = self.span {
                     builder = builder.at(span);
                 }

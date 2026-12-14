@@ -2,7 +2,7 @@
 //!
 //! 支持模板参数化的错误消息构建器，替代 trait-per-error 设计
 
-use crate::util::diagnostic::{Diagnostic, Severity};
+use crate::util::diagnostic::{Counterexample, Diagnostic, Severity};
 use crate::util::i18n::error_lang;
 use crate::util::span::Span;
 use std::cell::RefCell;
@@ -60,6 +60,8 @@ pub struct DiagnosticBuilder {
     /// E4018 反例段这类「段标题等用户可见文字」——它们必须在 locales 里，
     /// 随 message 同语言渲染，而不是在发射点硬编。
     template_params: Vec<(&'static str, &'static str)>,
+    /// 结构化反例（精化/终止性反驳时附带，随 Diagnostic 输出到 JSON / MCP）
+    counterexample: Option<Counterexample>,
 }
 
 impl DiagnosticBuilder {
@@ -74,7 +76,21 @@ impl DiagnosticBuilder {
             help_override: None,
             help_key: None,
             template_params: Vec::new(),
+            counterexample: None,
         }
+    }
+
+    /// 附加结构化反例（约束文本 + 变量赋值列表）。
+    pub fn with_counterexample(
+        mut self,
+        constraint: impl Into<String>,
+        assignments: Vec<(String, String)>,
+    ) -> Self {
+        self.counterexample = Some(Counterexample {
+            constraint: constraint.into(),
+            assignments,
+        });
+        self
     }
 
     /// 覆盖本错误码的默认 help（i18n 里的通用句子）。
@@ -274,6 +290,9 @@ impl DiagnosticBuilder {
 
         if !self.related.is_empty() {
             diagnostic = diagnostic.with_related(self.related.clone());
+        }
+        if let Some(counterexample) = self.counterexample.clone() {
+            diagnostic = diagnostic.with_counterexample(counterexample);
         }
 
         diagnostic

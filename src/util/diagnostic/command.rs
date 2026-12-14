@@ -338,6 +338,10 @@ struct CheckJsonDiagnostic {
     severity: String,
     code: String,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    help: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counterexample: Option<crate::util::diagnostic::Counterexample>,
     line: usize,
     column: usize,
     end_line: usize,
@@ -382,6 +386,8 @@ fn output_check_json(result: &CheckResult) -> Result<()> {
                 severity: entry.diagnostic.severity.to_string(),
                 code: entry.diagnostic.code.clone(),
                 message: entry.diagnostic.message.clone(),
+                help: (!entry.diagnostic.help.is_empty()).then(|| entry.diagnostic.help.clone()),
+                counterexample: entry.diagnostic.counterexample.clone(),
                 line,
                 column,
                 end_line,

@@ -34,6 +34,8 @@ pub mod formatter;
 pub mod frontend;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp;
 pub mod middle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod package;

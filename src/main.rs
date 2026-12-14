@@ -447,6 +447,17 @@ enum Commands {
         #[arg(long)]
         debug: bool,
     },
+
+    /// Start the Model Context Protocol (MCP) server over stdio (RFC-035)
+    Mcp {
+        /// Explicit workspace/project root directory (defaults to auto-detecting yaoxiang.toml or cwd)
+        #[arg(long)]
+        project_root: Option<PathBuf>,
+
+        /// Enable debug logging on stderr
+        #[arg(long)]
+        debug: bool,
+    },
 }
 
 /// `yaoxiang cache` 子命令
@@ -537,9 +548,9 @@ fn main() -> Result<()> {
     // Initialize logger
     // LSP 模式必须写 stderr，避免污染 stdout 的 JSON-RPC 通道
     match &command {
-        Commands::Lsp { debug } => {
+        Commands::Lsp { debug } | Commands::Mcp { debug, .. } => {
             if *debug {
-                // LSP 模式下必须使用 stderr，debug 仅提升日志级别。
+                // LSP / MCP 模式下必须使用 stderr，debug 仅提升日志级别。
                 yaoxiang::util::logger::init_lsp_with_level(LogLevel::Debug);
             } else {
                 yaoxiang::util::logger::init_lsp();
@@ -979,6 +990,10 @@ fn dispatch_command(command: Commands) -> Result<()> {
         Commands::Lsp { .. } => {
             // LSP 服务器使用 stderr 记录日志（stdout 用于 JSON-RPC 通信）
             yaoxiang::lsp::run_lsp_server().context("LSP server error")?;
+        }
+        Commands::Mcp { project_root, .. } => {
+            // MCP 服务器使用 stderr 记录日志（stdout 专供 stdio JSON-RPC 2.0 通信）
+            yaoxiang::mcp::run_mcp_server(project_root).context("MCP server error")?;
         }
     }
 

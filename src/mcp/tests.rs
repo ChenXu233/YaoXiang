@@ -1,0 +1,304 @@
+//! RFC-035 MCP Server 与结构化反例诊断闭环测试（Phase 3 Slice 3.3）。
+
+use std::io::Cursor;
+
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+use crate::mcp::{McpServer, ProjectRoot, ProjectRootSource};
+use crate::util::diagnostic::{ErrorCodeDefinition, JsonEmitter};
+use crate::util::span::{Position, Span};
+
+#[test]
+fn test_mcp_project_root_rejects_path_traversal() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let inside = dir.path().join("main.yx");
+    std::fs::write(&inside, "x = 1\n").expect("写入项目内文件失败");
+    let root = ProjectRoot::detect(Some(dir.path().to_path_buf())).expect("探测项目根失败");
+
+    // Act
+    let ok = root.resolve("main.yx");
+    let escaped = root.resolve("../outside.yx");
+
+    // Assert
+    assert_eq!(
+        root.source,
+        ProjectRootSource::CliFlag,
+        "显式目录应标记为 CliFlag"
+    );
+    assert!(ok.is_ok(), "项目根内合法路径必须解析成功，实际: {ok:?}");
+    let err = escaped.expect_err("越界相对路径必须被防穿越护栏拒绝");
+    assert_eq!(
+        err.code, "MCP-PATH-OUTSIDE-PROJECT",
+        "越界路径必须返回 MCP-PATH-OUTSIDE-PROJECT 错误码"
+    );
+}
+
+#[test]
+fn test_mcp_initialize_and_tools_list_expose_seven_tools() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n"
+    );
+    let mut output = Vec::new();
+
+    // Act
+    server
+        .serve(Cursor::new(input.as_bytes()), &mut output)
+        .expect("MCP stdio 协议处理不应失败");
+    let lines: Vec<Value> = String::from_utf8(output)
+        .expect("MCP 输出必须是合法 UTF-8")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("每行响应必须是合法 JSON"))
+        .collect();
+
+    // Assert
+    assert_eq!(
+        lines.len(),
+        2,
+        "notification 不得回包，2 条请求应恰好产出 2 条响应"
+    );
+    assert_eq!(
+        lines[0]["result"]["serverInfo"]["name"], "yaoxiang-mcp",
+        "initialize 必须返回服务器标识 yaoxiang-mcp"
+    );
+    let tools = lines[1]["result"]["tools"]
+        .as_array()
+        .expect("tools/list 必须返回工具数组");
+    assert_eq!(tools.len(), 7, "MCP 应暴露 7 个核心工具");
+}
+
+#[test]
+fn test_mcp_check_source_exposes_structured_z3_counterexample() {
+    // Arrange: 故意违反 `IsPositive(x) = { x > 0 }` 的源码，随后提供修复后版本验证 AI 自动修复闭环。
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+    let broken_source = concat!(
+        "IsPositive: (x: Int) -> Type = { x > 0 }\n",
+        "bad: (n: Int) -> (r: IsPositive(r)) = {\n",
+        "    return n\n",
+        "}\n",
+    );
+    let fixed_source = concat!(
+        "IsPositive: (x: Int) -> Type = { x > 0 }\n",
+        "good: (n: IsPositive(n)) -> (r: IsPositive(r)) = {\n",
+        "    return n + 1\n",
+        "}\n",
+    );
+
+    // Act
+    let bad_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "check_source",
+                "arguments": { "source": broken_source, "verify": "l1" }
+            }
+        }))
+        .expect("tools/call 必须返回响应");
+    let fixed_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "check_source",
+                "arguments": { "source": fixed_source, "verify": "l1" }
+            }
+        }))
+        .expect("tools/call 必须返回响应");
+
+    // Assert
+    assert_eq!(
+        bad_resp["result"]["isError"], false,
+        "编译期诊断属于结构化内容，不视作 MCP tool 错误"
+    );
+    let bad_data = &bad_resp["result"]["structuredContent"];
+    assert_eq!(bad_data["ok"], false, "违反精化约束的源码检查必须失败");
+    let diags = bad_data["diagnostics"]
+        .as_array()
+        .expect("diagnostics 必须是数组");
+    let e4018 = diags
+        .iter()
+        .find(|d| d["code"] == "E4018")
+        .unwrap_or_else(|| panic!("应返回 E4018 精化违例诊断，实际: {diags:?}"));
+    let ce = &e4018["counterexample"];
+    assert!(
+        ce.is_object(),
+        "E4018 必须携带结构化 counterexample 对象供 AI 消费，实际: {e4018:?}"
+    );
+    let assignments = ce["assignments"]
+        .as_array()
+        .expect("counterexample.assignments 必须是数组");
+    assert!(
+        !assignments.is_empty(),
+        "Z3 反驳必须返回至少一条具体变量反例赋值，实际: {ce:?}"
+    );
+
+    let fixed_data = &fixed_resp["result"]["structuredContent"];
+    assert_eq!(
+        fixed_data["ok"], true,
+        "修复后的源码重新检查必须通过，实际: {fixed_data:?}"
+    );
+    assert_eq!(fixed_data["errorCount"], 0, "修复后错误数必须为 0");
+}
+
+#[test]
+fn test_mcp_parse_format_and_explain_tools() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let parse_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "parse_source", "arguments": { "source": "add: (a: Int, b: Int) -> Int = a + b\n" } }
+        }))
+        .expect("parse_source 必须返回响应");
+    let fmt_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "format_source", "arguments": { "source": "add: (a: Int, b: Int) -> Int = a + b\n" } }
+        }))
+        .expect("format_source 必须返回响应");
+    let explain_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "explain_diagnostic", "arguments": { "code": "E4018", "lang": "en-US" } }
+        }))
+        .expect("explain_diagnostic 必须返回响应");
+
+    // Assert
+    assert_eq!(
+        parse_resp["result"]["structuredContent"]["ok"], true,
+        "合法源码 parse_source 必须成功"
+    );
+    assert_eq!(
+        fmt_resp["result"]["structuredContent"]["ok"], true,
+        "合法源码 format_source 必须成功"
+    );
+    assert_eq!(
+        explain_resp["result"]["structuredContent"]["code"], "E4018",
+        "explain_diagnostic 必须返回对应错误码详情"
+    );
+}
+
+#[test]
+fn test_mcp_typecheck_and_symbol_tools_work_in_temp_project() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let demo_path = dir.path().join("demo.yx");
+    std::fs::write(
+        &demo_path,
+        "helper_add: (a: Int, b: Int) -> Int = a + b\nmain: () -> Int = helper_add(1, 2)\n",
+    )
+    .expect("写入临时项目源码失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let tc_ok = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "typecheck", "arguments": { "file_paths": ["demo.yx"] } }
+        }))
+        .expect("typecheck 必须返回响应");
+    let tc_escape = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "typecheck", "arguments": { "file_paths": ["../escape.yx"] } }
+        }))
+        .expect("越界 typecheck 必须返回工具错误响应");
+    let lookup = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "lookup_symbol", "arguments": { "query": "helper_add" } }
+        }))
+        .expect("lookup_symbol 必须返回响应");
+    let refs = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "find_references", "arguments": { "query": "helper_add" } }
+        }))
+        .expect("find_references 必须返回响应");
+
+    // Assert
+    assert_eq!(
+        tc_ok["result"]["structuredContent"]["ok"], true,
+        "合法项目文件 typecheck 必须通过，实际: {tc_ok:?}"
+    );
+    assert_eq!(
+        tc_escape["result"]["isError"], true,
+        "越界路径 typecheck 必须标记 isError=true"
+    );
+    assert_eq!(
+        tc_escape["result"]["errorCode"], "MCP-PATH-OUTSIDE-PROJECT",
+        "越界路径必须返回 MCP-PATH-OUTSIDE-PROJECT"
+    );
+    assert!(
+        lookup["result"]["structuredContent"]["count"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1,
+        "lookup_symbol 应检索到工作区函数 helper_add，实际: {lookup:?}"
+    );
+    assert!(
+        refs["result"]["structuredContent"]["count"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1,
+        "find_references 应找到 helper_add 的定义/引用位置，实际: {refs:?}"
+    );
+}
+
+#[test]
+fn test_json_emitter_preserves_help_related_and_counterexample() {
+    // Arrange
+    let span = Span::new(
+        Position::with_offset(3, 5, 20),
+        Position::with_offset(3, 12, 27),
+    );
+    let diag = ErrorCodeDefinition::refinement_violated_with_counterexample(
+        "x > 0",
+        &[("x".to_string(), "0".to_string())],
+    )
+    .at(span)
+    .build();
+
+    // Act
+    let rendered = JsonEmitter::render(&diag);
+    let parsed: Value = serde_json::from_str(&rendered).expect("JsonEmitter 输出必须是合法 JSON");
+
+    // Assert
+    assert_eq!(parsed["code"], "E4018", "错误码应为 E4018");
+    assert_eq!(
+        parsed["counterexample"]["constraint"], "x > 0",
+        "JSON 诊断必须保留结构化 counterexample.constraint"
+    );
+    assert_eq!(
+        parsed["counterexample"]["assignments"][0],
+        json!(["x", "0"]),
+        "JSON 诊断必须保留结构化反例变量赋值"
+    );
+}
