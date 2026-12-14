@@ -257,9 +257,8 @@ fn split_top_level_decls(src: &str) -> Vec<String> {
     let mut cur = String::new();
     let mut brace_depth = 0usize;
     let mut paren_depth = 0usize;
-    let mut chars = src.chars().peekable();
 
-    while let Some(ch) = chars.next() {
+    for ch in src.chars() {
         match ch {
             '{' => {
                 brace_depth += 1;

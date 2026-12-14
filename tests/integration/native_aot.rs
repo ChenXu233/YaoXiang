@@ -8289,6 +8289,252 @@ mod enabled {
             }
         }
     }
+
+    #[test]
+    fn test_native_static_c_archive_with_yx_bindgen_end_to_end() {
+        // Arrange: Phase 4 端到端闭环——
+        // 1) 编译真实 C 源码为静态库 `libdemo.a`（含不透明句柄、透明纯标量结构体、String 隔离编组、浮点与 32/64 位整数）；
+        // 2) 调用 `yx-bindgen` 从 `demo.h` 机械生成 `.yx` 绑定；
+        // 3) YaoXiang 原生 AOT (O0/O2) 直接静态链接 `libdemo.a`，运行并验证结果精确且 YX_RC_TRACE 零堆泄漏。
+        let dir = TempDir::new().expect("create static C FFI tempdir");
+        let header_path = dir.path().join("demo.h");
+        let c_path = dir.path().join("demo.c");
+        let obj_path = dir.path().join("demo.o");
+        let archive_path = dir.path().join("libdemo.a");
+        let bindings_path = dir.path().join("demo_bindings.yx");
+
+        let header_src = concat!(
+            "#pragma once\n",
+            "#include <stdint.h>\n",
+            "typedef struct demo_counter demo_counter;\n",
+            "typedef struct demo_point {\n",
+            "    int64_t x;\n",
+            "    int64_t y;\n",
+            "} demo_point;\n",
+            "demo_counter *demo_counter_new(int64_t init);\n",
+            "int64_t demo_counter_add(demo_counter *c, int64_t delta);\n",
+            "void demo_counter_free(demo_counter *c);\n",
+            "demo_point demo_point_make(int64_t x, int64_t y);\n",
+            "int64_t demo_point_manhattan(demo_point p);\n",
+            "int32_t demo_str_bytes(const char *s);\n",
+            "const char *demo_static_greeting(const char *name);\n",
+            "double demo_hypot_sq(double a, double b);\n",
+        );
+        let c_src = concat!(
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
+            "#include \"demo.h\"\n",
+            "struct demo_counter { int64_t value; };\n",
+            "demo_counter *demo_counter_new(int64_t init) {\n",
+            "    demo_counter *c = (demo_counter *)malloc(sizeof(demo_counter));\n",
+            "    if (c != NULL) c->value = init;\n",
+            "    return c;\n",
+            "}\n",
+            "int64_t demo_counter_add(demo_counter *c, int64_t delta) {\n",
+            "    c->value += delta;\n",
+            "    return c->value;\n",
+            "}\n",
+            "void demo_counter_free(demo_counter *c) { free(c); }\n",
+            "demo_point demo_point_make(int64_t x, int64_t y) {\n",
+            "    demo_point p = { x, y };\n",
+            "    return p;\n",
+            "}\n",
+            "int64_t demo_point_manhattan(demo_point p) {\n",
+            "    int64_t ax = p.x < 0 ? -p.x : p.x;\n",
+            "    int64_t ay = p.y < 0 ? -p.y : p.y;\n",
+            "    return ax + ay;\n",
+            "}\n",
+            "int32_t demo_str_bytes(const char *s) { return (int32_t)strlen(s); }\n",
+            "const char *demo_static_greeting(const char *name) {\n",
+            "    return strcmp(name, \"YaoXiang\") == 0 ? \"hello_yx\" : \"other\";\n",
+            "}\n",
+            "double demo_hypot_sq(double a, double b) { return a * a + b * b; }\n",
+        );
+        std::fs::write(&header_path, header_src).expect("write demo.h");
+        std::fs::write(&c_path, c_src).expect("write demo.c");
+
+        let cc = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| std::ffi::OsString::from("cc"));
+        let cc_out = Command::new(&cc)
+            .args(["-std=c11", "-O2", "-fPIC", "-c"])
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&obj_path)
+            .output()
+            .expect("compile demo.c");
+        assert!(
+            cc_out.status.success(),
+            "compiling demo.c failed: {}",
+            String::from_utf8_lossy(&cc_out.stderr)
+        );
+        let ar_out = Command::new("ar")
+            .arg("rcs")
+            .arg(&archive_path)
+            .arg(&obj_path)
+            .output()
+            .expect("archive libdemo.a");
+        assert!(
+            ar_out.status.success(),
+            "archiving libdemo.a failed: {}",
+            String::from_utf8_lossy(&ar_out.stderr)
+        );
+
+        let bindgen_cfg = yaoxiang::bindgen::BindgenConfig {
+            header: header_path.clone(),
+            lib: archive_path.display().to_string(),
+            output: Some(bindings_path.clone()),
+            target: yaoxiang::bindgen::TargetAbi::host(),
+            lib_var: Some("demo".to_string()),
+            preprocess: false,
+            include_dirs: vec![],
+        };
+        let generated = yaoxiang::bindgen::generate_bindings(&bindgen_cfg)
+            .expect("yx-bindgen must generate bindings for demo.h");
+        assert_eq!(generated.opaque_count, 1, "expected 1 opaque handle");
+        assert_eq!(generated.struct_count, 1, "expected 1 transparent struct");
+        assert_eq!(generated.function_count, 8, "expected 8 C functions");
+
+        let main_yx = dir.path().join("main.yx");
+        let full_source = format!(
+            concat!(
+                "use std.assert\n",
+                "use std.io\n",
+                "{}\n",
+                "main: () -> Void = {{\n",
+                "    c = demo_counter_new(10)\n",
+                "    v1 = demo_counter_add(c, 32)\n",
+                "    assert.assert(v1 == 42, \"opaque handle counter add\")\n",
+                "    demo_counter_free(c)\n",
+                "    p = demo_point_make(-12, 30)\n",
+                "    assert.assert(p.x == -12, \"transparent struct field x\")\n",
+                "    assert.assert(p.y == 30, \"transparent struct field y\")\n",
+                "    m = demo_point_manhattan(p)\n",
+                "    assert.assert(m == 42, \"transparent struct pass to C\")\n",
+                "    n = demo_str_bytes(\"hello\")\n",
+                "    n_empty = demo_str_bytes(\"\")\n",
+                "    assert.assert(n != n_empty, \"i32 C call non-empty vs empty\")\n",
+                "    assert.assert(n == demo_str_bytes(\"world\"), \"i32 C call equal length\")\n",
+                "    g = demo_static_greeting(\"YaoXiang\")\n",
+                "    assert.assert(g == \"hello_yx\", \"cstr return copy\")\n",
+                "    h2 = demo_hypot_sq(3.0, 4.0)\n",
+                "    assert.assert(h2 == 25.0, \"f64 C call\")\n",
+                "    io.println(g)\n",
+                "}}\n",
+                "main()\n",
+            ),
+            generated.code
+        );
+        std::fs::write(&main_yx, &full_source).expect("write main.yx");
+
+        // Act & Assert: O0 与 O2 静态链接运行且 RC 零泄漏
+        for optimize in [false, true] {
+            let exe = dir
+                .path()
+                .join(if optimize { "demo_o2" } else { "demo_o0" });
+            build_native_with_options(&main_yx, &exe, false, optimize).unwrap_or_else(|e| {
+                panic!("native static C build failed (optimize={optimize}): {e:#}\nsource:\n{full_source}")
+            });
+            let out = Command::new(&exe)
+                .env("YX_RC_TRACE", "1")
+                .output()
+                .expect("run static C FFI executable");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success(),
+                "static C FFI binary failed (optimize={optimize}): stderr={stderr}"
+            );
+            assert_eq!(
+                stdout.trim(),
+                "hello_yx",
+                "unexpected stdout from static C FFI binary (optimize={optimize})"
+            );
+            let trace = parse_rc_trace(&out.stderr);
+            assert_eq!(
+                trace.alloc, trace.free,
+                "static C FFI string marshalling must leak zero heap objects (optimize={optimize}): stderr={stderr}"
+            );
+            assert!(
+                trace.alloc >= 1,
+                "returned C string must be allocated into YaoXiang managed heap (optimize={optimize}): stderr={stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_static_rust_staticlib_end_to_end() {
+        // Arrange: 用宿主 rustc 编译真实 Rust `staticlib` (`librust_math.a`)，
+        // 通过 `Native.c(".../librust_math.a")` 零开销静态链接进 YaoXiang 原生可执行文件。
+        let dir = TempDir::new().expect("create Rust staticlib tempdir");
+        let rs_path = dir.path().join("rust_math.rs");
+        let archive_path = dir.path().join("librust_math.a");
+        let yx_path = dir.path().join("call_rust.yx");
+
+        let rust_src = concat!(
+            "#[no_mangle]\n",
+            "pub extern \"C\" fn rust_fma_i64(a: i64, b: i64, c: i64) -> i64 {\n",
+            "    a.wrapping_mul(b).wrapping_add(c)\n",
+            "}\n",
+            "#[no_mangle]\n",
+            "pub extern \"C\" fn rust_scale_f64(x: f64, k: f64) -> f64 {\n",
+            "    x * k + 1.5\n",
+            "}\n",
+        );
+        std::fs::write(&rs_path, rust_src).expect("write rust_math.rs");
+
+        let rustc = Command::new("rustc")
+            .args(["--crate-type=staticlib", "--edition=2021", "-O"])
+            .arg(&rs_path)
+            .arg("-o")
+            .arg(&archive_path)
+            .output()
+            .expect("invoke rustc to build staticlib");
+        assert!(
+            rustc.status.success(),
+            "rustc staticlib failed: {}",
+            String::from_utf8_lossy(&rustc.stderr)
+        );
+
+        let yx_src = format!(
+            concat!(
+                "use std.assert\n",
+                "use std.io\n",
+                "rlib = Native.c(\"{}\")\n",
+                "rust_fma_i64: (a: Int64, b: Int64, c: Int64) -> Int64 = rlib(\"rust_fma_i64\")\n",
+                "rust_scale_f64: (x: Float64, k: Float64) -> Float64 = rlib(\"rust_scale_f64\")\n",
+                "main: () -> Void = {{\n",
+                "    v = rust_fma_i64(6, 7, 100)\n",
+                "    assert.assert(v == 142, \"Rust staticlib i64 FMA\")\n",
+                "    f = rust_scale_f64(4.0, 2.5)\n",
+                "    assert.assert(f == 11.5, \"Rust staticlib f64 scale\")\n",
+                "    io.println(v)\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&yx_path, &yx_src).expect("write call_rust.yx");
+
+        // Act & Assert
+        for optimize in [false, true] {
+            let exe = dir
+                .path()
+                .join(if optimize { "rust_o2" } else { "rust_o0" });
+            build_native_with_options(&yx_path, &exe, false, optimize).unwrap_or_else(|e| {
+                panic!("native build linking Rust staticlib failed (optimize={optimize}): {e:#}")
+            });
+            let out = run_native(&exe);
+            assert!(
+                out.status.success(),
+                "Rust staticlib executable failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "142",
+                "unexpected output from Rust staticlib binary (optimize={optimize})"
+            );
+        }
+    }
 }
 
 #[cfg(not(all(
