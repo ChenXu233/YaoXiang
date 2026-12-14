@@ -153,7 +153,8 @@
         "native_aot::enabled::test_native_vec_nested_container_is_rejected_with_location",
         "native_aot::enabled::test_native_std_list_push_and_append_match_vm",
         "native_aot::enabled::test_native_std_list_borrowed_queries_match_vm",
-        "native_aot::enabled::test_native_std_list_container_ops_match_vm"
+        "native_aot::enabled::test_native_std_list_container_ops_match_vm",
+        "native_aot::enabled::test_native_std_list_higher_order_match_vm"
       ]
     },
     {

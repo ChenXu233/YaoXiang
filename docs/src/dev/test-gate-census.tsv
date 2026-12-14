@@ -3118,6 +3118,7 @@ test_native_fs_dir_and_entry_ops_match_vm	tests/integration/native_aot.rs	expect
 test_native_fs_read_dir_matches_vm	tests/integration/native_aot.rs	expectx1 helperx10	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_walk_matches_vm	tests/integration/native_aot.rs	expectx1 helperx13	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_list_container_ops_match_vm	tests/integration/native_aot.rs	helperx11	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_list_higher_order_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_convert_to_string_scalars_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_temp_apis_match_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_file_io_matches_vm	tests/integration/native_aot.rs	expectx1 helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

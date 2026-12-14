@@ -245,9 +245,10 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       账本条目 `vec-container`。容器只覆盖**函数局部**的值；`Set`/`Range`、
       Struct 作为容器元素、
       迭代/嵌套容器与运行期长度构造留后续切片。`std.list` 的
-      `push`/`append`/`len`/`contains` 与 `concat`/`slice`/`reverse`/`first`
-      经 mono 特化后进入支持集；其余 `std.list`（如尚未特化的 `get`）与
-      `std.dict` 库函数仍带位置拒绝。
+      `push`/`append`/`len`/`contains` 与
+      `concat`/`slice`/`reverse`/`first`/`get`/`map`/`filter`
+      经 mono 特化后进入支持集；`reduce`（双类型参数，当前没有可用的特化请求）
+      与其余 `std.list`/`std.dict` 库函数仍带位置拒绝。
 
 - [x] **S4.2 `Dict` 容器第一片**——`Dict(K, V)`（K = `Int`/`Bool`/`String`、
       V = `Int`/`Bool`/`Float`/`String`）的字面量构造、按键读/写（插入/更新，

@@ -4953,6 +4953,33 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_std_list_higher_order_match_vm() {
+        // Arrange: get 与 map/filter/reduce 都通过泛型 std 函数特化执行；
+        // 闭包无捕获，Vec 与闭包环境都必须在出口释放。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    assert.assert(list.get(xs, 1) == 2, \"get\")\n",
+            "    doubled = list.map(xs, x => x * 2)\n",
+            "    assert.assert(doubled.length == 3, \"map length\")\n",
+            "    assert.assert(doubled[0] == 2, \"map first\")\n",
+            "    assert.assert(doubled[2] == 6, \"map last\")\n",
+            "    evens = list.filter(xs, x => x % 2 == 0)\n",
+            "    assert.assert(evens.length == 1, \"filter length\")\n",
+            "    assert.assert(evens[0] == 2, \"filter first\")\n",
+            "    io.println(evens[0])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_higher_order");
+    }
+
+    #[test]
     fn test_native_convert_to_string_scalars_match_vm() {
         // Arrange: Int/Bool/String 三个标量分支分别格式化后输出；
         // 结果都是新建 owned 字符串，作用域出口必须全部释放。
