@@ -348,18 +348,21 @@ fn tool_format_source(args: &Value) -> Result<Value, McpError> {
 fn tool_check_source(args: &Value) -> Result<Value, McpError> {
     let source = require_string(args, "source")?;
     let verify = parse_verify_level(args)?;
-    let config = CompileConfig {
-        verify,
-        ..CompileConfig::default()
-    };
-
-    // 独立临时目录（隔离宿主项目的 yaoxiang.toml，退出作用域自动清理），复用 Driver 的 Lsp 分析管线。
+    // 独立临时目录（隔离宿主项目的 yaoxiang.toml，退出作用域自动清理），复用 Driver 的 Lsp 分析管线，
+    // 并将磁盘发现沙箱收敛在临时目录内。
     let tmp_dir = tempfile::TempDir::new().map_err(|err| {
         McpError::internal(format!("failed to create transient check dir: {err}"))
     })?;
     let snippet_path = tmp_dir.path().join("snippet.yx");
     std::fs::write(&snippet_path, source)
         .map_err(|err| McpError::internal(format!("failed to stage transient snippet: {err}")))?;
+    let mut config = CompileConfig {
+        verify,
+        ..CompileConfig::default()
+    };
+    config.allowed_root = Some(
+        std::fs::canonicalize(tmp_dir.path()).unwrap_or_else(|_| tmp_dir.path().to_path_buf()),
+    );
     let analysis = orchestrator::analyze_source_in_project(&snippet_path, source, config)
         .map_err(|err| McpError::internal(format!("source analysis failed: {err}")))?;
 
@@ -407,6 +410,7 @@ fn tool_typecheck(
     .map(|cfg| cfg.compile_config())
     .unwrap_or_default();
     config.verify = verify;
+    config.allowed_root = Some(project.root.clone());
 
     let mut resolved_files = Vec::with_capacity(raw_paths.len());
     for item in raw_paths {
@@ -444,8 +448,15 @@ fn tool_typecheck(
     let mut warning_count = 0usize;
 
     for resolved in &resolved_files {
-        let per_file = orchestrator::check_project(&resolved.absolute, config.clone())
-            .map_err(|err| McpError::internal(format!("typecheck failed: {err}")))?;
+        let per_file =
+            orchestrator::check_project(&resolved.absolute, config.clone()).map_err(|err| {
+                let msg = err.to_string();
+                if msg.contains("outside allowed project root") {
+                    McpError::path_outside_project(msg)
+                } else {
+                    McpError::internal(format!("typecheck failed: {msg}"))
+                }
+            })?;
         for (path, file_diags) in per_file {
             let canon_diag_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
             if !canon_diag_path.starts_with(&project.root) {
@@ -587,18 +598,24 @@ fn ensure_workspace_indexed(
     collect_workspace_yx_files(project, &project.root, &mut files, 128);
     let config = CompileConfig {
         verify: VerifyLevel::L0,
+        allowed_root: Some(project.root.clone()),
         ..CompileConfig::default()
     };
+    let mut all_ok = true;
     for path in files {
-        if let Ok(source) = std::fs::read_to_string(&path) {
-            if let Ok(analysis) =
-                orchestrator::analyze_source_in_project(&path, &source, config.clone())
-            {
-                world.update_semantic_db(analysis.semantic_db);
+        match std::fs::read_to_string(&path) {
+            Ok(source) => {
+                match orchestrator::analyze_source_in_project(&path, &source, config.clone()) {
+                    Ok(analysis) => world.update_semantic_db(analysis.semantic_db),
+                    Err(_) => all_ok = false,
+                }
             }
+            Err(_) => all_ok = false,
         }
     }
-    *workspace_loaded = true;
+    if all_ok {
+        *workspace_loaded = true;
+    }
 }
 
 fn collect_workspace_yx_files(

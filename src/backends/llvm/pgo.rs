@@ -153,6 +153,9 @@ impl IntFact {
     }
 
     fn refine_ne_zero(self) -> Self {
+        if self.lo == 0 && self.hi == 0 {
+            return self;
+        }
         Self {
             lo: self.lo,
             hi: self.hi,
@@ -223,7 +226,7 @@ struct BranchGuard {
     rhs: GuardOperand,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GuardOperand {
     Key(BoundKey),
     Const(i128),
@@ -712,9 +715,28 @@ pub(super) fn analyze_function_pgo(
     let mut loop_backedge_max_pred: HashMap<usize, usize> = HashMap::new();
 
     for (b_idx, &(start, end)) in ranges.iter().enumerate() {
-        // 识别块内比较指令，供块尾条件跳转构造精确守卫。
+        // 识别块内比较指令，供块尾条件跳转构造精确守卫；
+        // 若比较之后、跳转之前有任何指令改写了守卫引用的局部槽或值，则该守卫失效（防过期守卫）。
         let mut cmps: HashMap<u32, BranchGuard> = HashMap::new();
         for &instr in &instructions[start..end] {
+            for def in instr.def_operands() {
+                match def {
+                    Operand::Local(slot) => {
+                        cmps.retain(|_, g| {
+                            g.lhs != GuardOperand::Key(BoundKey::Local(*slot))
+                                && g.rhs != GuardOperand::Key(BoundKey::Local(*slot))
+                        });
+                    }
+                    Operand::Value(v) => {
+                        cmps.remove(&v.0);
+                        cmps.retain(|_, g| {
+                            g.lhs != GuardOperand::Key(BoundKey::Value(v.0))
+                                && g.rhs != GuardOperand::Key(BoundKey::Value(v.0))
+                        });
+                    }
+                    _ => {}
+                }
+            }
             if let Some((vid, guard)) = extract_cmp_guard(instr) {
                 cmps.insert(vid, guard);
             }

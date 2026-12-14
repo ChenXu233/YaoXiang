@@ -431,3 +431,62 @@ fn test_mcp_blocks_symlink_escape_via_missing_parent_and_workspace_scan() {
         "项目内真实文件 inside_ok_fn 仍应正常被索引，实际: {lookup_inside:?}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn test_mcp_blocks_indirect_use_symlink_escape_in_typecheck_and_workspace_index() {
+    // Arrange: B4 间接导入回归——项目内普通文件 `main.yx` 写 `use external.secret`，
+    // `external` 是指向项目根外目录的符号链接；模块发现必须在读取 `secret.yx` 之前拦截，
+    // 覆盖 `typecheck` 与 `lookup_symbol`（工作区索引）两条调用链。
+    use std::os::unix::fs::symlink;
+
+    let project_dir = TempDir::new().expect("创建项目根目录失败");
+    let outside_dir = TempDir::new().expect("创建外部目录失败");
+    std::fs::write(
+        outside_dir.path().join("secret.yx"),
+        "indirect_outside_secret: () -> Int = 99\n",
+    )
+    .expect("写入外部模块失败");
+    symlink(outside_dir.path(), project_dir.path().join("external"))
+        .expect("创建外部目录符号链接失败");
+    std::fs::write(
+        project_dir.path().join("main.yx"),
+        "use external.secret\nmain: () -> Int = 1\n",
+    )
+    .expect("写入主文件失败");
+
+    let mut server =
+        McpServer::new(Some(project_dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let tc_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "typecheck", "arguments": { "file_paths": ["main.yx"] } }
+        }))
+        .expect("间接导入越界的 typecheck 必须返回工具错误响应");
+    let lookup_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "lookup_symbol", "arguments": { "query": "indirect_outside_secret" } }
+        }))
+        .expect("lookup_symbol 必须返回响应");
+
+    // Assert
+    assert_eq!(
+        tc_resp["result"]["isError"], true,
+        "间接 use 越界符号链接模块必须被拒绝，实际: {tc_resp:?}"
+    );
+    assert_eq!(
+        tc_resp["result"]["errorCode"], "MCP-PATH-OUTSIDE-PROJECT",
+        "间接 use 越界必须返回 MCP-PATH-OUTSIDE-PROJECT，实际: {tc_resp:?}"
+    );
+    assert_eq!(
+        lookup_resp["result"]["structuredContent"]["count"], 0,
+        "工作区索引经由 main.yx 发现依赖时绝不能读取并索引外部 indirect_outside_secret，实际: {lookup_resp:?}"
+    );
+}

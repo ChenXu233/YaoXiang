@@ -676,6 +676,7 @@ impl Driver {
                 project_root_canon.as_deref(),
                 surfaces.as_ref(),
                 test_rules.as_ref(),
+                program.config.allowed_root.as_deref(),
             ) {
                 Some(pool) => pool,
                 // 声明面存在却一个 root 都跑不通（文件缺失 / 语法全败）——
@@ -1403,7 +1404,10 @@ impl Driver {
         } else {
             None
         };
-        match orchestrator::discover_with_used(&state.entry_path) {
+        match orchestrator::discover_with_used(
+            &state.entry_path,
+            state.program.config.allowed_root.as_deref(),
+        ) {
             Ok((files, used_by, shadow_events)) => {
                 state.program.units = files
                     .iter()

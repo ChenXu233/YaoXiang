@@ -8244,10 +8244,20 @@ mod enabled {
             "main()\n",
         );
 
-        // Act & Assert
-        for (stem, source) in [
-            ("pgo_cross_param_trap", cross_param_source),
-            ("pgo_nested_loop_overflow", nested_overflow_source),
+        // Act & Assert: 精确断言正常退出码 1 与预期运行时诊断码（排除 SIGFPE 等异常信号终止误判）
+        for (stem, source, expected_code, expected_msg) in [
+            (
+                "pgo_cross_param_trap",
+                cross_param_source,
+                "E6001",
+                "division by zero",
+            ),
+            (
+                "pgo_nested_loop_overflow",
+                nested_overflow_source,
+                "E6007",
+                "overflow",
+            ),
         ] {
             let (_vm_dir, vm_src, _) = build(source, &format!("{stem}_vm"), false);
             let vm = Command::new(test_yx_bin())
@@ -8255,14 +8265,26 @@ mod enabled {
                 .arg(&vm_src)
                 .output()
                 .expect("run VM trap fixture");
+            let vm_stderr = String::from_utf8_lossy(&vm.stderr);
             assert!(!vm.status.success(), "VM must trap on {stem}, got success");
+            assert!(
+                vm_stderr.contains(expected_code)
+                    || vm_stderr.to_lowercase().contains(expected_msg),
+                "VM stderr for {stem} must report {expected_code}/{expected_msg}, got: {vm_stderr}"
+            );
             for optimize in [false, true] {
                 let (_dir, _src, exe) = build(source, stem, optimize);
                 let native = run_native(&exe);
+                let native_stderr = String::from_utf8_lossy(&native.stderr);
+                assert_eq!(
+                    native.status.code(),
+                    Some(1),
+                    "native AOT must exit cleanly via runtime trap (code=1, not signal) on {stem} (optimize={optimize}), stderr={native_stderr}"
+                );
                 assert!(
-                    !native.status.success(),
-                    "native AOT must preserve runtime trap on {stem} (optimize={optimize}), stderr={}",
-                    String::from_utf8_lossy(&native.stderr)
+                    native_stderr.contains(expected_code)
+                        && native_stderr.to_lowercase().contains(expected_msg),
+                    "native AOT stderr for {stem} (optimize={optimize}) must report {expected_code} + {expected_msg}, got: {native_stderr}"
                 );
             }
         }

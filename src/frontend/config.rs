@@ -82,6 +82,10 @@ pub struct CompileConfig {
     /// 静态验证分层（默认 `VerifyLevel::L1`）
     #[serde(default)]
     pub verify: VerifyLevel,
+
+    /// 可选磁盘读取沙箱根目录（供 MCP 等受限调用方约束模块发现边界；`None` 表示不限制）。
+    #[serde(skip)]
+    pub allowed_root: Option<std::path::PathBuf>,
 }
 
 impl CompileConfig {

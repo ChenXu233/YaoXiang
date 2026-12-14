@@ -1485,3 +1485,116 @@ fn test_pgo_nested_loop_induction_keeps_overflow_trap() {
         "nested loop incrementing outer counter must keep checked overflow intrinsic:\n{ir_text}"
     );
 }
+
+#[test]
+fn test_pgo_invalidates_branch_guard_when_local_overwritten_before_jump() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, ModuleIR,
+        Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: B6 负向回归——比较 `Local(0) != 0` 后，在 `JmpIf` 之前把 `Local(0)` 覆写为 0；
+    // 守卫必须在覆写时失效，跳转目标块 B2 内的 `10 / Local(0)` 必须保留除零 trap。
+    let s = Span::dummy();
+    let func = FunctionIR {
+        name: "stale_guard_div".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                // B0 (0..4): Local(0) = Arg(0); v0 = (Local(0) != 0); Local(0) = 0; JmpIf v0 -> B2 (instr 5)
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Store {
+                            dst: Operand::Local(0),
+                            src: Operand::Arg(0),
+                            span: s,
+                        },
+                        Instruction::Ne {
+                            dst: Operand::Value(ValueId(0)),
+                            lhs: Operand::Local(0),
+                            rhs: Operand::Const(ConstValue::Int(0)),
+                            span: s,
+                        },
+                        Instruction::Store {
+                            dst: Operand::Local(0),
+                            src: Operand::Const(ConstValue::Int(0)),
+                            span: s,
+                        },
+                        Instruction::JmpIf {
+                            cond: Operand::Value(ValueId(0)),
+                            target: 5,
+                            span: s,
+                        },
+                    ],
+                    successors: vec![1, 2],
+                },
+                // B1 (4..5): Ret 0
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![Instruction::Ret {
+                        value: Some(Operand::Const(ConstValue::Int(0))),
+                        span: s,
+                    }],
+                    successors: vec![],
+                },
+                // B2 (5..7): v1 = 10 / Local(0); Ret v1
+                BasicBlock {
+                    label: 2,
+                    instructions: vec![
+                        Instruction::Div {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Const(ConstValue::Int(10)),
+                            rhs: Operand::Local(0),
+                            span: s,
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(1))),
+                            span: s,
+                        },
+                    ],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![LocalSlot::temp(MonoType::Int(64))],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("stale_guard_div".to_string())),
+        args: vec![Operand::Const(ConstValue::Int(1))],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "stale_guard.yx").expect("emit stale-guard IR");
+
+    // Assert
+    assert!(
+        ir_text.contains("div_zero_trap"),
+        "overwriting Local(0) between compare and JmpIf must invalidate guard and keep div_zero_trap:\n{ir_text}"
+    );
+}

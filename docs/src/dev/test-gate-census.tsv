@@ -231,6 +231,7 @@ test_pgo_loop_vec_bounds_eliminates_vec_read_check	src/backends/llvm/tests/codeg
 test_pgo_same_target_branch_keeps_div_zero_trap	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_pgo_renamed_cross_param_refinement_keeps_div_zero_trap	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_pgo_nested_loop_induction_keeps_overflow_trap	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_pgo_invalidates_branch_guard_when_local_overwritten_before_jump	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 cancelled_task_waits_for_control_deps_to_preserve_resource_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx4 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
@@ -1890,6 +1891,7 @@ test_mcp_typecheck_and_symbol_tools_work_in_temp_project	src/mcp/tests.rs	assert
 test_json_emitter_preserves_help_related_and_counterexample	src/mcp/tests.rs	assert_eqx5 expectx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_mcp_rejects_malformed_jsonrpc_requests_even_without_id	src/mcp/tests.rs	assert_eqx3 assertx1 is_nonex1 expectx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_mcp_blocks_symlink_escape_via_missing_parent_and_workspace_scan	src/mcp/tests.rs	assert_eqx3 assertx1 expectx9	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_mcp_blocks_indirect_use_symlink_escape_in_typecheck_and_workspace_index	src/mcp/tests.rs	assert_eqx3 expectx8	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_nop_size_is_one_byte	src/middle/bytecode/tests/bytecode.rs	assert_eqx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_reg_display_format	src/middle/bytecode/tests/bytecode.rs	assert_eqx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_label_display_format	src/middle/bytecode/tests/bytecode.rs	assert_eqx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
@@ -3217,7 +3219,7 @@ test_native_fbip_std_list_string_and_shared_cow_match_vm	tests/integration/nativ
 test_native_fbip_std_list_shared_caller_vec_stays_unchanged_after_cow	tests/integration/native_aot.rs	assert_eqx2 assertx2 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_tuple_load_field_string_survives_tuple_drop_and_return	tests/integration/native_aot.rs	assert_eqx1 assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_pgo_refined_division_and_loop_vec_sum_match_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
-test_native_pgo_renamed_cross_param_and_nested_loop_still_trap	tests/integration/native_aot.rs	assertx2 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_pgo_renamed_cross_param_and_nested_loop_still_trap	tests/integration/native_aot.rs	assert_eqx1 assertx3 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_build_without_llvm_never_falls_back	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_issue_fixture_85_prints_b	tests/integration/pattern_range.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_closed_bounds_hit_80_89_pass_90	tests/integration/pattern_range.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

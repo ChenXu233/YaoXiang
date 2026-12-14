@@ -1330,13 +1330,14 @@ pub(in crate::driver) fn collect_package_refs(
     project_root: Option<&Path>,
     surfaces: Option<&roles::ExplicitSurfaces>,
     test_rules: Option<&roles::TestRules>,
+    allowed_root: Option<&Path>,
 ) -> Option<RefPool> {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut module_keys: HashSet<String> = HashSet::new();
     let mut owned: Vec<(String, PathBuf, Module, FileRole)> = Vec::new();
     let mut reached = false;
     for root in roots {
-        let Ok((files, used_by, _)) = orchestrator::discover_with_used(root) else {
+        let Ok((files, used_by, _)) = orchestrator::discover_with_used(root, allowed_root) else {
             continue;
         };
         reached = true;
