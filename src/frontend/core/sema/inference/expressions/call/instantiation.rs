@@ -50,7 +50,7 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
-    pub(super) fn collect_type_var_indices(
+    pub(in crate::frontend::core::sema) fn collect_type_var_indices(
         ty: &MonoType,
         out: &mut HashSet<usize>,
     ) {

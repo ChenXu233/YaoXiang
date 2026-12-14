@@ -247,8 +247,8 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       迭代/嵌套容器与运行期长度构造留后续切片。`std.list` 的
       `push`/`append`/`len`/`contains` 与
       `concat`/`slice`/`reverse`/`first`/`last`/`get`/`map`/`filter`
-      经 mono 特化后进入支持集（元素为 Int 与 String 的判据分别覆盖）；`reduce` 在前置泛型调用 + 断言的组合下会触发
-      类型实参推断错误（期望 2 个、得到 1 个），保持不支持；其余
+      经 mono 特化后进入支持集（元素为 Int 与 String 的判据分别覆盖）；`reduce`
+      由同一特化路径进入支持集（判据覆盖 Int 元素）；其余
       `std.list`/`std.dict` 库函数仍带位置拒绝。
 
 - [x] **S4.2 `Dict` 容器第一片**——`Dict(K, V)`（K = `Int`/`Bool`/`String`、

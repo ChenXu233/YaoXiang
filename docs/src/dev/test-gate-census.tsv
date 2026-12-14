@@ -742,6 +742,7 @@ test_infer_integer_literal	src/frontend/core/sema/inference/tests/expressions.rs
 test_infer_undefined_variable	src/frontend/core/sema/inference/tests/expressions.rs	assertx1 is_errx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_instantiation_request_qualified_module_call_uses_module_qualified_name	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_instantiation_request_qualified_std_call_resolves_declared_type_params	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_instantiation_request_emits_imported_generic_after_other_calls	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx8	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_instantiation_request_bare_call_keeps_unqualified_name	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_instantiation_request_qualified_call_carries_interface_constraint_param_name	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_instantiation_request_qualified_const_call_matches_local_form	src/frontend/core/sema/inference/tests/expressions.rs	assert_eqx7 helperx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -3118,7 +3119,7 @@ test_native_fs_dir_and_entry_ops_match_vm	tests/integration/native_aot.rs	expect
 test_native_fs_read_dir_matches_vm	tests/integration/native_aot.rs	expectx1 helperx10	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_walk_matches_vm	tests/integration/native_aot.rs	expectx1 helperx13	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_list_container_ops_match_vm	tests/integration/native_aot.rs	helperx11	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
-test_native_std_list_higher_order_match_vm	tests/integration/native_aot.rs	helperx8	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_list_higher_order_match_vm	tests/integration/native_aot.rs	helperx10	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_list_string_higher_order_match_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_convert_to_string_scalars_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_temp_apis_match_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

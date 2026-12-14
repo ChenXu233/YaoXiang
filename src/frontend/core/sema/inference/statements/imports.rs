@@ -115,14 +115,40 @@ impl StatementChecker {
                 // `len`，会命中 `std.string.len`（`&String -> Int`）——签名完全错位
                 // （D5 切换时实测）。导出自带 `mono_type`（来自模块源码的类型检查）
                 // 才是权威来源，短名兜底只服务既有无 mono_type 的旧路径。
-                self.native_signatures
+                let chosen = self
+                    .native_signatures
                     .get(&export.full_path)
                     .cloned()
                     .or_else(|| export.mono_type.clone())
                     .or_else(|| self.native_signatures.get(&export.name).cloned())
-                    .unwrap_or_else(|| self.default_callable_type())
+                    .unwrap_or_else(|| self.default_callable_type());
+                self.freshen_imported_type_vars(chosen)
             }
         }
+    }
+    /// 把导出类型里的 `TypeVar` 换成本模块求解器的新变量。
+    ///
+    /// 导出的 `mono_type` 在定义模块的类型检查里生成，其中的 `TypeVar` 下标属于
+    /// 那个校验器；直接带进本模块，编号会与本模块求解器自己的变量互串（跨模块
+    /// 变量捕获），调用点甚至会把它们解析成无关的具体类型。这里的实例化保证导入
+    /// 签名里的类型变量只属于当前求解器。
+    fn freshen_imported_type_vars(
+        &mut self,
+        ty: MonoType,
+    ) -> MonoType {
+        let mut indices = std::collections::HashSet::new();
+        crate::frontend::core::sema::inference::expressions::ExpressionInferrer::collect_type_var_indices(
+            &ty, &mut indices,
+        );
+        if indices.is_empty() {
+            return ty;
+        }
+        let mut substitutions = HashMap::new();
+        for index in indices {
+            substitutions.insert(index, self.solver.new_var());
+        }
+        crate::frontend::core::types::substitute::Substituter::new()
+            .substitute_with_map(&ty, &substitutions)
     }
     fn module_as_struct_type(
         &mut self,

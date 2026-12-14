@@ -238,6 +238,64 @@ fn test_instantiation_request_qualified_std_call_resolves_declared_type_params()
     );
 }
 
+/// 导入导出的泛型签名必须在本模块求解器内重新实例化类型变量。
+///
+/// 回归背景：`std.list.reduce` 的导出签名带定义模块求解器的 `TypeVar` 下标；
+/// 前置 `get`/`map`/`filter`/`last` 让本模块求解器绑定同号变量后，调用点把签名
+/// 解析成具体类型，`monomorphize` 看不到类型变量，因而发不出实例化请求（AOT
+/// 侧表现为缺少特化签名）。修复前本用例取不到 `std.list.reduce` 的请求，修复后
+/// 请求携带完整类型实参 `[Int, Int]`。
+#[test]
+fn test_instantiation_request_emits_imported_generic_after_other_calls() {
+    // Arrange：入口源码复刻「前置泛型调用 + reduce」的调用序列，std 模块由
+    // with_std 预载
+    let source = "use std.assert\n\
+        use std.io\n\
+        use std.list\n\
+        main: () -> Void = {\n\
+            xs = [1, 2, 3]\n\
+            assert.assert(list.get(xs, 1) == 2, \"get\")\n\
+            doubled = list.map(xs, x => x * 2)\n\
+            assert.assert(doubled.length == 3, \"map length\")\n\
+            assert.assert(doubled[0] == 2, \"map first\")\n\
+            assert.assert(doubled[2] == 6, \"map last\")\n\
+            evens = list.filter(xs, x => x % 2 == 0)\n\
+            assert.assert(evens.length == 1, \"filter length\")\n\
+            assert.assert(evens[0] == 2, \"filter first\")\n\
+            assert.assert(list.last(xs) == 3, \"last\")\n\
+            total = list.reduce(xs, (acc, x) => acc + x, 0)\n\
+            io.println(total)\n\
+        }\n\
+        main()\n";
+
+    // Act：真实 tokenize → parse → check 管线
+    let result = check_entry_with_modules(source, Vec::new());
+    let reduce_requests: Vec<_> = request_triples(&result.instantiation_requests)
+        .into_iter()
+        .filter(|(name, _, _)| name == "std.list.reduce")
+        .collect();
+
+    // Assert：诊断为空，且 reduce 的请求携带声明序类型参数名与完整类型实参
+    assert!(
+        result.diagnostics.is_empty(),
+        "前置泛型调用 + reduce 不应产生诊断，实际：{:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        reduce_requests,
+        vec![(
+            "std.list.reduce".to_string(),
+            vec!["T".to_string(), "Acc".to_string()],
+            vec![MonoType::Int(64), MonoType::Int(64)],
+        )],
+        "导入的泛型调用必须发出完整类型实参的实例化请求"
+    );
+}
+
 /// 行为守恒（验收红线）：无 `use` 的单文件路径一字不改——裸 `Var` 调用仍发
 /// **裸名**请求（不带模块前缀），声明名与实参照旧。
 #[test]

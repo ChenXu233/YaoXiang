@@ -4971,7 +4971,11 @@ mod enabled {
             "    assert.assert(evens.length == 1, \"filter length\")\n",
             "    assert.assert(evens[0] == 2, \"filter first\")\n",
             "    assert.assert(list.last(xs) == 3, \"last\")\n",
-            "    io.println(evens[0])\n",
+            "    total = list.reduce(xs, (acc, x) => acc + x, 0)\n",
+            "    assert.assert(total == 6, \"reduce\")\n",
+            "    scaled = list.reduce(xs, (acc, x) => acc + x * 2, 0)\n",
+            "    assert.assert(scaled == 12, \"reduce twice\")\n",
+            "    io.println(total)\n",
             "}\n",
             "main()\n",
         );
