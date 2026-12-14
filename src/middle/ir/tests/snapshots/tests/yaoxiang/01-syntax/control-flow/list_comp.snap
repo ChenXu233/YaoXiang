@@ -1,9 +1,9 @@
 module
   fn main() -> Void
-    slot[0] items : Int(64) @depth1
+    slot[0] items : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[1] squares : Int(64) @depth1
     slot[2] x : Int(64) @depth1
-    slot[3] words : Int(64) @depth1
+    slot[3] words : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
     slot[4] shouts : Int(64) @depth1
     slot[5] s : Int(64) @depth1
     slot[6] tens : Int(64) @depth1

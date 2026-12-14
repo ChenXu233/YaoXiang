@@ -1,8 +1,8 @@
 module
   fn main() -> Void
-    slot[0] t1 : Int(64) @depth2
+    slot[0] t1 : Generic { name: "String", args: [] } @depth2
     slot[1] t2 : Int(64) @depth2
-    slot[2] t3 : Int(64) @depth2
+    slot[2] t3 : Generic { name: "String", args: [] } @depth2
     slot[3] name : Int(64) @depth1
     slot[4] age : Int(64) @depth1
     slot[5] city : Int(64) @depth1

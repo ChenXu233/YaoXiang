@@ -1,8 +1,8 @@
 module
   global[0] threshold : Int(64)
   fn main() -> Void
-    slot[0] nums : Int(64) @depth1
-    slot[1] big : Int(64) @depth1
+    slot[0] nums : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] big : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=5
     values_total=21
     value v0: Int(64) @block0

@@ -39,13 +39,13 @@ module
     Ret v1
     Ret
   fn main() -> Void
-    slot[0] e : Int(64) @depth1
-    slot[1] e2 : Int(64) @depth1
-    slot[2] b : Int(64) @depth1
-    slot[3] holder : Int(64) @depth1
+    slot[0] e : Generic { name: "Entry", args: [Int(64), Generic { name: "String", args: [] }] } @depth1
+    slot[1] e2 : Generic { name: "Entry", args: [Generic { name: "String", args: [] }, Bool] } @depth1
+    slot[2] b : Generic { name: "Box", args: [Generic { name: "Vec", args: [Int(64)] }] } @depth1
+    slot[3] holder : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[4] r : Int(64) @depth1
-    slot[5] nums : Int(64) @depth1
-    slot[6] moved : Int(64) @depth1
+    slot[5] nums : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[6] moved : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=10
     values_total=81
     value v0: Int(64) @block0

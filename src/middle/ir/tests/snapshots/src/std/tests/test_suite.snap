@@ -1,7 +1,7 @@
 module
   fn push_grows_len() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
-    slot[0] xs : Int(64) @depth1
-    slot[1] extended : Int(64) @depth1
+    slot[0] xs : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] extended : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=5
     values_total=8
     value v0: Int(64) @block0
@@ -29,8 +29,8 @@ module
     Drop %0
     Ret v4
   fn pop_shrinks_len() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
-    slot[0] xs : Int(64) @depth1
-    slot[1] shorter : Int(64) @depth1
+    slot[0] xs : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] shorter : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=5
     values_total=14
     value v0: Int(64) @block0
@@ -72,7 +72,7 @@ module
     Drop %0
     Ret v9
   fn parse_ok() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
     slot[1] v : Int(64) @depth1
     locals_total=5
     values_total=5

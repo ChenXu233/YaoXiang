@@ -1,9 +1,9 @@
 module
   fn main() -> Void
     slot[0] x : Int(64) @depth1
-    slot[1] name : Int(64) @depth1
-    slot[2] flag : Int(64) @depth1
-    slot[3] pi : Int(64) @depth1
+    slot[1] name : Generic { name: "String", args: [] } @depth1
+    slot[2] flag : Bool @depth1
+    slot[3] pi : Float(64) @depth1
     slot[4] counter : Int(64) @depth1
     locals_total=8
     values_total=23

@@ -245,8 +245,9 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       账本条目 `vec-container`。容器只覆盖**函数局部**的值；`Set`/`Range`、
       Struct 作为容器元素、
       迭代/嵌套容器与运行期长度构造留后续切片。`std.list` 的
-      `push`/`append`/`len`/`contains` 经 mono 特化后进入支持集；其余
-      `std.list`（如尚未特化的 `get`）与 `std.dict` 库函数仍带位置拒绝。
+      `push`/`append`/`len`/`contains` 与 `concat`/`slice`/`reverse`/`first`
+      经 mono 特化后进入支持集；其余 `std.list`（如尚未特化的 `get`）与
+      `std.dict` 库函数仍带位置拒绝。
 
 - [x] **S4.2 `Dict` 容器第一片**——`Dict(K, V)`（K = `Int`/`Bool`/`String`、
       V = `Int`/`Bool`/`Float`/`String`）的字面量构造、按键读/写（插入/更新，
@@ -411,6 +412,13 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `test_native_std_list_push_and_append_match_vm`、
       `test_native_std_list_borrowed_queries_match_vm`；账本条目 `vec-container`
       收录后两条。
+
+- [x] **S4.10 lower 局部类型事实**——`let` 绑定的类型事实由声明注解或
+      `expr_value_type` 写入 `LocalSlot.ty`；显式未知不写，泛型参数（如
+      `Vec(A)`）保留给单态化按声明名替换。AOT 的 `AllocArray` 在具名槽没有
+      写入类型时回落到 `LocalSlot.ty`，从而让 `std.list` 的泛型函数体（
+      `seed: Vec(A) = []`）在特化后获得 `Vec(Int)` 证据。判据
+      `test_native_std_list_container_ops_match_vm`（concat/slice/reverse/first）。
 
 ### 平台验收
 

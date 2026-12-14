@@ -1,7 +1,7 @@
 module
   fn roundtrip() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] ok : Int(64) @depth1
+    slot[0] p : Generic { name: "String", args: [] } @depth1
+    slot[1] ok : Bool @depth1
     locals_total=5
     values_total=33
     value v0: Generic { name: "String", args: [] } @block0
@@ -95,7 +95,7 @@ module
     Drop %0
     Ret v28
   fn predicates() -> Void
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Generic { name: "String", args: [] } @depth1
     locals_total=4
     values_total=21
     value v0: Bool @block0
@@ -154,14 +154,14 @@ module
     Drop %0
     Ret v17
   fn dirs() -> Void
-    slot[0] d : Int(64) @depth1
-    slot[1] nested : Int(64) @depth1
-    slot[2] bfile : Int(64) @depth1
-    slot[3] names : Int(64) @depth1
-    slot[4] inner : Int(64) @depth1
-    slot[5] names2 : Int(64) @depth1
-    slot[6] walked : Int(64) @depth1
-    slot[7] basenames : Int(64) @depth1
+    slot[0] d : Generic { name: "String", args: [] } @depth1
+    slot[1] nested : Generic { name: "String", args: [] } @depth1
+    slot[2] bfile : Generic { name: "String", args: [] } @depth1
+    slot[3] names : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
+    slot[4] inner : Generic { name: "String", args: [] } @depth1
+    slot[5] names2 : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
+    slot[6] walked : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
+    slot[7] basenames : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
     locals_total=11
     values_total=105
     value v0: Bool @block0
@@ -454,9 +454,9 @@ module
     Drop %6
     Ret v101
   fn copy_move() -> Void
-    slot[0] src : Int(64) @depth1
-    slot[1] cp : Int(64) @depth1
-    slot[2] mv : Int(64) @depth1
+    slot[0] src : Generic { name: "String", args: [] } @depth1
+    slot[1] cp : Generic { name: "String", args: [] } @depth1
+    slot[2] mv : Generic { name: "String", args: [] } @depth1
     locals_total=6
     values_total=36
     value v0: Bool @block0
@@ -559,14 +559,14 @@ module
     Drop %0
     Ret v32
   fn meta() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] d : Int(64) @depth1
-    slot[2] st : Int(64) @depth1
+    slot[0] p : Generic { name: "String", args: [] } @depth1
+    slot[1] d : Generic { name: "String", args: [] } @depth1
+    slot[2] st : Generic { name: "Dict", args: [Generic { name: "String", args: [] }, TypeRef("Any")] } @depth1
     slot[3] size : Int(64) @depth1
-    slot[4] is_file : Int(64) @depth1
-    slot[5] is_dir : Int(64) @depth1
-    slot[6] dst : Int(64) @depth1
-    slot[7] dir_flag : Int(64) @depth1
+    slot[4] is_file : Bool @depth1
+    slot[5] is_dir : Bool @depth1
+    slot[6] dst : Generic { name: "Dict", args: [Generic { name: "String", args: [] }, TypeRef("Any")] } @depth1
+    slot[7] dir_flag : Bool @depth1
     locals_total=11
     values_total=38
     value v0: Bool @block0
@@ -685,9 +685,9 @@ module
     Drop %2
     Ret v34
   fn temp() -> Void
-    slot[0] td : Int(64) @depth1
-    slot[1] tf : Int(64) @depth1
-    slot[2] sys_tmp : Int(64) @depth1
+    slot[0] td : Generic { name: "String", args: [] } @depth1
+    slot[1] tf : Generic { name: "String", args: [] } @depth1
+    slot[2] sys_tmp : Generic { name: "String", args: [] } @depth1
     locals_total=6
     values_total=33
     value v0: Generic { name: "String", args: [] } @block0
@@ -782,7 +782,7 @@ module
     Drop %1
     Ret v29
   fn pathops() -> Void
-    slot[0] j : Int(64) @depth1
+    slot[0] j : Generic { name: "String", args: [] } @depth1
     locals_total=4
     values_total=48
     value v0: Never @block0

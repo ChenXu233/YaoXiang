@@ -6,9 +6,9 @@ module
   fn Outer() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [inner: TypeRef("Inner")]
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] t : Int(64) @depth1
-    slot[2] o : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[1] t : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[2] o : Struct(StructType { name: "Outer", fields: [("inner", TypeRef("Inner"))], methods: {}, interfaces: [] }) @depth1
     locals_total=6
     values_total=32
     value v0: Int(64) @block0

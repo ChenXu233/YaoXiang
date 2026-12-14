@@ -1,6 +1,6 @@
 module
   fn main() -> Void
-    slot[0] ok : Int(64) @depth1
+    slot[0] ok : Bool @depth1
     locals_total=6
     values_total=85
     value v0: Never @block0

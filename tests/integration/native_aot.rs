@@ -4920,6 +4920,39 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_std_list_container_ops_match_vm() {
+        // Arrange: concat/slice/reverse 都是泛型 std 函数，局部 Vec 的类型事实
+        // 由声明注解带进 IR，并在单态化时替换为 Vec(Int)。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    ys = [4, 5]\n",
+            "    joined = list.concat(xs, ys)\n",
+            "    assert.assert(joined.length == 5, \"concat length\")\n",
+            "    assert.assert(joined[0] == 1, \"concat first\")\n",
+            "    assert.assert(joined[4] == 5, \"concat last\")\n",
+            "    part = list.slice(xs, 1, 3)\n",
+            "    assert.assert(part.length == 2, \"slice length\")\n",
+            "    assert.assert(part[0] == 2, \"slice first\")\n",
+            "    assert.assert(part[1] == 3, \"slice last\")\n",
+            "    reversed = list.reverse(xs)\n",
+            "    assert.assert(list.first(xs) == 1, \"first\")\n",
+            "    assert.assert(reversed.length == 3, \"reverse length\")\n",
+            "    assert.assert(reversed[0] == 3, \"reverse first\")\n",
+            "    assert.assert(reversed[2] == 1, \"reverse last\")\n",
+            "    io.println(joined.length)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_container_ops");
+    }
+
+    #[test]
     fn test_native_convert_to_string_scalars_match_vm() {
         // Arrange: Int/Bool/String 三个标量分支分别格式化后输出；
         // 结果都是新建 owned 字符串，作用域出口必须全部释放。

@@ -1,12 +1,12 @@
 module
   fn main() -> Void
-    slot[0] empty : Int(64) @depth1
-    slot[1] elems : Int(64) @depth1
-    slot[2] buf : Int(64) @depth1
+    slot[0] empty : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] elems : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[2] buf : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[3] n : Int(64) @depth1
-    slot[4] dynamic : Int(64) @depth1
-    slot[5] annotated : Int(64) @depth1
-    slot[6] grown : Int(64) @depth1
+    slot[4] dynamic : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[5] annotated : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[6] grown : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=11
     values_total=80
     value v0: Never @block0

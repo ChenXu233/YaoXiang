@@ -1,7 +1,7 @@
 module
   fn main() -> Void
-    slot[0] items : Int(64) @depth1
-    slot[1] mapped : Int(64) @depth1
+    slot[0] items : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] mapped : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=5
     values_total=49
     value v0: Void @block0

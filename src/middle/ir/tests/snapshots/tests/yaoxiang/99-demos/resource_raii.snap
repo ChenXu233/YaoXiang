@@ -30,7 +30,7 @@ module
     Drop v3
     Ret v2
   fn main() -> Void
-    slot[0] f : Int(64) @depth1
+    slot[0] f : Struct(StructType { name: "File", fields: [("name", Generic { name: "String", args: [] }), ("closed", Bool)], methods: {}, interfaces: [] }) @depth1
     locals_total=4
     values_total=16
     value v0: Generic { name: "String", args: [] } @block0

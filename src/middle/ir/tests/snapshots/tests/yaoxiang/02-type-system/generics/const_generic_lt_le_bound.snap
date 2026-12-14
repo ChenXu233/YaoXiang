@@ -3,7 +3,7 @@ module
     generic_params: ["T"]
     type_decl [_assert_lt: Generic { name: "Assert", args: [TypeRef("<const-expr>")] } ; _assert_le: Generic { name: "Assert", args: [TypeRef("<const-expr>")] } ; data: Generic { name: "Array", args: [TypeRef("T"), TypeRef("N")] }]
   fn main() -> Void
-    slot[0] arr : Int(64) @depth1
+    slot[0] arr : Struct(StructType { name: "Capped", fields: [("_assert_lt", Generic { name: "Assert", args: [TypeRef("<const-expr>")] }), ("_assert_le", Generic { name: "Assert", args: [TypeRef("<const-expr>")] }), ("data", Generic { name: "Array", args: [Int(64), Literal { name: "3", base_type: Int(64), value: Int(3) }] })], methods: {}, interfaces: [] }) @depth1
     locals_total=4
     values_total=5
     value v0: Void @block0

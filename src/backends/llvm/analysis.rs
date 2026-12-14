@@ -3146,6 +3146,13 @@ fn analyze_stream(
                     Operand::Local(slot) => {
                         if let Some(ty) = result.locals.get(slot).copied() {
                             ty
+                        } else if let Some(ty) = declared_locals
+                            .get(*slot)
+                            .filter(|info| info.name.is_some())
+                            .and_then(|info| ScalarType::from_mono(&info.ty).ok())
+                            .filter(|ty| matches!(ty, ScalarType::Vec(_)))
+                        {
+                            ty
                         } else if container_conflicts.contains(slot) {
                             return Err(unsupported(format!(
                                 "AllocArray writes Local({slot}), whose container element type facts conflict (the same slot is read/written as more than one Vec element type)"

@@ -2,10 +2,10 @@ module
   fn Point2() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [x: Int(64) ; y: Int(64)]
   fn main() -> Void
-    slot[0] s : Int(64) @depth1
-    slot[1] p : Int(64) @depth1
-    slot[2] rendered : Int(64) @depth1
-    slot[3] prefixed : Int(64) @depth1
+    slot[0] s : Generic { name: "String", args: [] } @depth1
+    slot[1] p : TypeRef("Point2") @depth1
+    slot[2] rendered : Generic { name: "String", args: [] } @depth1
+    slot[3] prefixed : Generic { name: "String", args: [] } @depth1
     locals_total=7
     values_total=30
     value v0: Int(64) @block0

@@ -46,18 +46,18 @@ module
   fn Window() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [view: Ref { mutable: false, inner: TypeRef("Point") }]
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] view : Int(64) @depth1
-    slot[2] view2 : Int(64) @depth1
+    slot[2] view2 : Ref { mutable: false, inner: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) } @depth1
     slot[3] a : Int(64) @depth1
     slot[4] b : Int(64) @depth1
-    slot[5] q : Int(64) @depth1
+    slot[5] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[6] s1 : Int(64) @depth1
     slot[7] s2 : Int(64) @depth1
-    slot[8] q2 : Int(64) @depth1
-    slot[9] r : Int(64) @depth1
-    slot[10] t : Int(64) @depth1
-    slot[11] w : Int(64) @depth1
+    slot[8] q2 : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[9] r : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[10] t : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[11] w : Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] }) @depth1
     locals_total=16
     values_total=85
     value v0: Int(64) @block0

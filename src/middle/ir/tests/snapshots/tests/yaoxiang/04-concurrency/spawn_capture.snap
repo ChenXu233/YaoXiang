@@ -7,7 +7,7 @@ module
     slot[2] result : Int(64) @depth1
     slot[3] data : Int(64) @depth1
     slot[4] r1 : Int(64) @depth1
-    slot[5] p : Int(64) @depth1
+    slot[5] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[6] r2 : Int(64) @depth1
     slot[7] a : Int(64) @depth1
     slot[8] b : Int(64) @depth1

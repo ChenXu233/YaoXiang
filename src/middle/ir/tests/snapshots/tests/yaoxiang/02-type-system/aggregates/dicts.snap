@@ -1,6 +1,6 @@
 module
   fn main() -> Void
-    slot[0] d : Int(64) @depth1
+    slot[0] d : Generic { name: "Dict", args: [Void, Void] } @depth1
     locals_total=4
     values_total=5
     value v0: Generic { name: "String", args: [] } @block0

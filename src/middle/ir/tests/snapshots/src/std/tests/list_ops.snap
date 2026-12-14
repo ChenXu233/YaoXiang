@@ -1,6 +1,6 @@
 module
   fn mk() -> Generic { name: "Vec", args: [Int(64)] }
-    slot[0] v : Int(64) @depth1
+    slot[0] v : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=3
     values_total=9
     value v0: Int(64) @block0

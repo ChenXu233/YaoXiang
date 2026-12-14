@@ -1,13 +1,13 @@
 module
   fn main() -> Void
-    slot[0] items : Int(64) @depth1
-    slot[1] doubled : Int(64) @depth1
-    slot[2] items2 : Int(64) @depth1
-    slot[3] evens : Int(64) @depth1
-    slot[4] items3 : Int(64) @depth1
+    slot[0] items : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] doubled : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[2] items2 : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[3] evens : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[4] items3 : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[5] total : Int(64) @depth1
-    slot[6] items4 : Int(64) @depth1
-    slot[7] result : Int(64) @depth1
+    slot[6] items4 : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[7] result : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=11
     values_total=126
     value v0: Int(64) @block0

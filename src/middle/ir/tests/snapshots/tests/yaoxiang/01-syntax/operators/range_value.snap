@@ -1,6 +1,6 @@
 module
   fn main() -> Void
-    slot[0] r : Int(64) @depth1
+    slot[0] r : Generic { name: "Range", args: [Int(64)] } @depth1
     slot[1] count : Int(64) @depth1
     slot[2] i : Int(64) @depth2
     slot[3] count2 : Int(64) @depth1

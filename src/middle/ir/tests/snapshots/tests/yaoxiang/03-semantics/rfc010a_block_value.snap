@@ -80,7 +80,7 @@ module
     Phi v8 <- [1: v6, 2: v7]
     Ret v8
   fn tail_assign() -> Void
-    slot[0] x : Int(64) @depth1
+    slot[0] x : Void @depth1
     locals_total=3
     values_total=2
     value v0: TypeRef("?") @block0
@@ -91,8 +91,8 @@ module
     Drop %0
     Ret
   fn if_no_else_is_void() -> Void
-    slot[0] x : Int(64) @depth1
-    slot[1] y : Int(64) @depth1
+    slot[0] x : Void @depth1
+    slot[1] y : Void @depth1
     locals_total=5
     values_total=11
     value v0: Int(64) @block1

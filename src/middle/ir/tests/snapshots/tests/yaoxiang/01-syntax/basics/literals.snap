@@ -1,7 +1,7 @@
 module
   fn main() -> Void
-    slot[0] pi_val : Int(64) @depth1
-    slot[1] neg_val : Int(64) @depth1
+    slot[0] pi_val : Float(64) @depth1
+    slot[1] neg_val : Float(64) @depth1
     locals_total=5
     values_total=29
     value v0: Never @block0

@@ -2,13 +2,13 @@ module
   fn Point() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [x: Int(64) ; y: Int(64)]
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] r1 : Int(64) @depth1
-    slot[2] items : Int(64) @depth1
+    slot[2] items : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[3] r2 : Int(64) @depth1
-    slot[4] m : Int(64) @depth1
+    slot[4] m : Generic { name: "Dict", args: [Void, Void] } @depth1
     slot[5] r3 : Int(64) @depth1
-    slot[6] q : Int(64) @depth1
+    slot[6] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[7] spawned : Int(64) @depth1
     locals_total=12
     values_total=66

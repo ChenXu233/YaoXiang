@@ -1,14 +1,14 @@
 module
   fn main() -> Void
-    slot[0] ranges : Int(64) @depth1
+    slot[0] ranges : Generic { name: "Vec", args: [Generic { name: "Range", args: [Int(64)] }] } @depth1
     slot[1] total : Int(64) @depth1
     slot[2] rg : Int(64) @depth2
     slot[3] i : Int(64) @depth4
-    slot[4] lists : Int(64) @depth1
+    slot[4] lists : Generic { name: "Vec", args: [Generic { name: "Vec", args: [Int(64)] }] } @depth1
     slot[5] sum : Int(64) @depth1
     slot[6] inner : Int(64) @depth2
     slot[7] x : Int(64) @depth4
-    slot[8] pairs : Int(64) @depth1
+    slot[8] pairs : Generic { name: "Vec", args: [Generic { name: "Tuple", args: [Void, Void] }] } @depth1
     slot[9] p : Int(64) @depth2
     locals_total=16
     values_total=79

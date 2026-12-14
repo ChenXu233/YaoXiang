@@ -5,7 +5,7 @@ module
     slot[2] total : Int(64) @depth1
     slot[3] i : Int(64) @depth2
     slot[4] sum : Int(64) @depth1
-    slot[5] items : Int(64) @depth1
+    slot[5] items : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[6] n : Int(64) @depth2
     locals_total=12
     values_total=44

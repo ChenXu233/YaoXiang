@@ -10,8 +10,8 @@ module
     Call v0 <- string("std.test.assert_eq") [v1, v2] (def=d0)
     Ret v0
   fn pop_still_runs() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
-    slot[0] xs : Int(64) @depth1
-    slot[1] shorter : Int(64) @depth1
+    slot[0] xs : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] shorter : Generic { name: "Vec", args: [Int(64)] } @depth1
     locals_total=5
     values_total=9
     value v0: Int(64) @block0

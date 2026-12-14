@@ -2,8 +2,8 @@ module
   fn Config() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [retries: Int(64) [default] ; name: Generic { name: "String", args: [] } [default]]
   fn main() -> Void
-    slot[0] d : Int(64) @depth1
-    slot[1] c : Int(64) @depth1
+    slot[0] d : Struct(StructType { name: "Config", fields: [("retries", Int(64)), ("name", Generic { name: "String", args: [] })], methods: {}, interfaces: [] }) @depth1
+    slot[1] c : Struct(StructType { name: "Config", fields: [("retries", Int(64)), ("name", Generic { name: "String", args: [] })], methods: {}, interfaces: [] }) @depth1
     locals_total=5
     values_total=28
     value v0: Int(64) @block0
