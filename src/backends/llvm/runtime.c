@@ -1278,3 +1278,60 @@ void __yx_rt_dict_destroy(void *handle) {
     state->cap = 0;
 }
 
+// ── C ABI FFI 隔离编组辅助（Phase 4 / RFC-026 §3.2 & §3.4）───────────────────
+//
+// String 入参：分配调用期临时 NUL 结尾副本供 C 只读，绝不交出 YaoXiang 托管对象指针；
+// 调用返回后由发射层立即调用 `__yx_rt_cstr_release` 回收。
+char *__yx_rt_cstr_acquire(const uint8_t *ptr, uint64_t len) {
+    if (len == UINT64_MAX) {
+        fputs("error: FFI C string length overflows\n", stderr);
+        exit(1);
+    }
+    char *buf = (char *)malloc((size_t)(len + 1));
+    if (buf == NULL) {
+        fputs("error: out of memory while marshalling FFI C string\n", stderr);
+        exit(1);
+    }
+    if (len != 0 && ptr != NULL) {
+        memcpy(buf, ptr, (size_t)len);
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+void __yx_rt_cstr_release(char *cstr) {
+    free(cstr);
+}
+
+// String 返参：对 C 返回的 `const char *` 执行 `strlen + memcpy`，构造成 YaoXiang 拥有的
+// 托管字符串对象（原 C 指针不释放、不长期持有）；`NULL` 按空串处理。
+void *__yx_rt_str_from_cstr(const char *cstr, uint64_t *out_len) {
+    yx_rc_trace();
+    const uint64_t length = cstr == NULL ? 0u : (uint64_t)strlen(cstr);
+    const uint64_t payload = length == 0 ? 1u : length;
+    YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
+    if (header == NULL) {
+        fputs("error: out of memory while copying FFI C string return\n", stderr);
+        exit(1);
+    }
+    header->refcount = 1;
+    header->kind = YX_OBJECT_KIND_STRING;
+    header->size = length;
+    header->destroy = NULL;
+    uint8_t *bytes = (uint8_t *)(header + 1);
+    if (length != 0) {
+        memcpy(bytes, cstr, (size_t)length);
+    } else {
+        bytes[0] = 0;
+    }
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(bytes);
+    }
+    if (out_len != NULL) {
+        *out_len = length;
+    }
+    return bytes;
+}
+
+

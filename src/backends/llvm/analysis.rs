@@ -63,6 +63,36 @@ pub(super) enum ScalarType {
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
     Closure,
+    /// RFC-026 不透明外部句柄（Phase 4）：LLVM 形态是裸 `ptr`，永不解引用、零 RC。
+    OpaquePtr,
+}
+
+/// Phase 4 / RFC-026：静态链接 C ABI 参数与返回值的精确机器表示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CAbiType {
+    Void,
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+    Bool,
+    /// YaoXiang `String` ↔ C `const char*`（调用期临时区隔离复制）
+    CStr,
+    /// 不透明外部句柄 ↔ C `void*`
+    OpaquePtr,
+    /// 只读纯标量扁平 Struct ↔ C struct 值传/值返（零堆分配）
+    FlatStruct(StructLayout),
+}
+
+/// 经分析校验的 C ABI 外部函数调用规格。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ExternCFuncSpec {
+    pub(super) symbol: String,
+    pub(super) lib_name: String,
+    pub(super) params: Vec<(ScalarType, CAbiType)>,
+    pub(super) return_type: (ScalarType, CAbiType),
 }
 
 /// 容器槽位的标量集合（S4.1 起）：`Vec(T)` 的元素与 `Dict(K, V)` 的键/值都按
@@ -651,13 +681,97 @@ fn unwrap_refinement_alias<'a>(
     }
 }
 
-fn scalar_type_with_types(
+/// 收集模块所有 FFI 不透明句柄类型名（同时记录限定名与裸名，供单文件/多文件一致查表）。
+fn collect_opaque_types(module: &ModuleIR) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for binding in &module.ffi_bindings {
+        if let crate::middle::ir::ir::FfiBinding::TypeBinding { type_name, .. } = binding {
+            out.insert(type_name.clone());
+            if let Some(bare) = type_name.rsplit('.').next() {
+                out.insert(bare.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// 将外部 C 函数签名中的 `MonoType` 映射为 `(内部 ScalarType, C ABI 类型)`。
+fn c_abi_type_from_mono(
+    ty: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+    opaque_types: &HashSet<String>,
+    refinement_bases: &HashMap<String, MonoType>,
+    allow_void: bool,
+) -> Result<(ScalarType, CAbiType)> {
+    let ty = unwrap_refinement_alias(ty, refinement_bases);
+    match ty {
+        MonoType::Void | MonoType::Never => {
+            if allow_void {
+                Ok((ScalarType::Void, CAbiType::Void))
+            } else {
+                bail!("C FFI parameter cannot be Void")
+            }
+        }
+        MonoType::Bool => Ok((ScalarType::Bool, CAbiType::Bool)),
+        MonoType::Int(8) => Ok((ScalarType::Int, CAbiType::I8)),
+        MonoType::Int(16) => Ok((ScalarType::Int, CAbiType::I16)),
+        MonoType::Int(32) => Ok((ScalarType::Int, CAbiType::I32)),
+        MonoType::Int(64) => Ok((ScalarType::Int, CAbiType::I64)),
+        MonoType::Float(32) => Ok((ScalarType::Float, CAbiType::F32)),
+        MonoType::Float(64) => Ok((ScalarType::Float, CAbiType::F64)),
+        other if other.is_string() => Ok((ScalarType::String, CAbiType::CStr)),
+        MonoType::Refined { base, .. }
+        | MonoType::Literal {
+            base_type: base, ..
+        } => c_abi_type_from_mono(base, structs, opaque_types, refinement_bases, allow_void),
+        other => {
+            if let Some(name) = struct_type_name_of_mono(other) {
+                if opaque_types.contains(name)
+                    || name
+                        .rsplit('.')
+                        .next()
+                        .is_some_and(|b| opaque_types.contains(b))
+                {
+                    return Ok((ScalarType::OpaquePtr, CAbiType::OpaquePtr));
+                }
+                if let Some(layout) = structs
+                    .get(name)
+                    .or_else(|| name.rsplit('.').next().and_then(|b| structs.get(b)))
+                {
+                    if !layout.flat {
+                        bail!(
+                            "C FFI transparent struct {name:?} must be immutable (flat value layout)"
+                        );
+                    }
+                    return Ok((ScalarType::Struct(*layout), CAbiType::FlatStruct(*layout)));
+                }
+            }
+            bail!(
+                "unsupported C ABI FFI type {other:?}; supported types are Int8..64, UInt8..64, Float32/64, Bool, Void, String, opaque handles and flat scalar structs"
+            )
+        }
+    }
+}
+
+fn scalar_type_with_types_and_opaque(
     ty: &MonoType,
     structs: &HashMap<String, StructLayout>,
     enums: &HashMap<String, EnumLayout>,
+    opaque_types: &HashSet<String>,
 ) -> Result<ScalarType> {
     if let Some(name) = struct_type_name_of_mono(ty) {
-        if let Some(layout) = structs.get(name) {
+        if opaque_types.contains(name)
+            || name
+                .rsplit('.')
+                .next()
+                .is_some_and(|b| opaque_types.contains(b))
+        {
+            return Ok(ScalarType::OpaquePtr);
+        }
+        if let Some(layout) = structs
+            .get(name)
+            .or_else(|| name.rsplit('.').next().and_then(|b| structs.get(b)))
+        {
             return Ok(ScalarType::Struct(*layout));
         }
     }
@@ -672,13 +786,22 @@ fn scalar_type_with_types(
     ScalarType::from_mono(ty)
 }
 
+fn scalar_type_with_types(
+    ty: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+    enums: &HashMap<String, EnumLayout>,
+) -> Result<ScalarType> {
+    let empty_opaque = HashSet::new();
+    scalar_type_with_types_and_opaque(ty, structs, enums, &empty_opaque)
+}
+
 impl ScalarType {
     pub(super) fn from_mono(ty: &MonoType) -> Result<Self> {
         match ty {
             MonoType::Never | MonoType::Void => Ok(Self::Void),
             MonoType::Bool => Ok(Self::Bool),
-            MonoType::Int(64) => Ok(Self::Int),
-            MonoType::Float(64) => Ok(Self::Float),
+            MonoType::Int(8 | 16 | 32 | 64) => Ok(Self::Int),
+            MonoType::Float(32 | 64) => Ok(Self::Float),
             // 函数值：签名里的每个参数与返回类型都必须落在支持集内，逐项校验后
             // 归一成 `Closure`（签名本身在调用点按 `MonoType::Fn` 取用）。
             MonoType::Fn {
@@ -1074,6 +1197,8 @@ pub(super) struct FunctionAnalysis {
     pub(super) enum_layouts: HashMap<String, EnumLayout>,
     /// 单参数精化谓词的运行时基类型表（如 `Positive -> Int(64)`）：供值表类型解析透明解包。
     pub(super) refinement_bases: HashMap<String, MonoType>,
+    /// 模块内 FFI 不透明句柄类型集合（同时含限定名与裸名）。
+    pub(super) opaque_types: HashSet<String>,
     /// 按扁平指令序号记录的 `VariantPayload` 解析出的精确载荷形状。
     pub(super) variant_payloads: HashMap<usize, EnumPayload>,
     /// `VariantPayload` 产出的死值（如通配符 `_`），无任何使用点，跳过 retain。
@@ -1141,7 +1266,19 @@ impl FunctionAnalysis {
         let ty = self.value_mono(id)?;
         let ty = unwrap_refinement_alias(ty, &self.refinement_bases);
         if let Some(name) = struct_type_name_of_mono(ty) {
-            if let Some(layout) = self.struct_shapes.get(name) {
+            if self.opaque_types.contains(name)
+                || name
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|b| self.opaque_types.contains(b))
+            {
+                return Ok(ScalarType::OpaquePtr);
+            }
+            if let Some(layout) = self.struct_shapes.get(name).or_else(|| {
+                name.rsplit('.')
+                    .next()
+                    .and_then(|b| self.struct_shapes.get(b))
+            }) {
                 return Ok(ScalarType::Struct(*layout));
             }
         }
@@ -1204,6 +1341,10 @@ pub(super) struct ModuleAnalysis {
     pub(super) signatures: HashMap<String, OwnedSignature>,
     pub(super) definitions: HashMap<u32, String>,
     pub(super) reachable: HashSet<String>,
+    /// Phase 4 / RFC-026：经分析校验的 C ABI 外部函数规格（键为 YaoXiang 绑定名）。
+    pub(super) extern_c_funcs: HashMap<String, ExternCFuncSpec>,
+    /// Phase 4 / RFC-026：去重保序的待链接外部 C 库列表（`.a`/`.o`/库名）。
+    pub(super) ffi_link_libs: Vec<String>,
 }
 
 pub(super) fn analyze_module(
@@ -1211,9 +1352,24 @@ pub(super) fn analyze_module(
     source_name: &str,
 ) -> Result<ModuleAnalysis> {
     verify_ssa(module).map_err(|e| anyhow!("native AOT IR verification failed: {e}"))?;
-    if !module.ffi_libs.is_empty() || !module.ffi_bindings.is_empty() {
-        bail!("native AOT external FFI is outside the AOT-1 capability boundary");
+    let mut ffi_link_libs: Vec<String> = Vec::new();
+    let mut ffi_libs_by_id: HashMap<usize, String> = HashMap::new();
+    for lib in &module.ffi_libs {
+        if lib.mechanism != "c" {
+            bail!(
+                "native AOT external FFI only supports mechanism \"c\"; got {:?}",
+                lib.mechanism
+            );
+        }
+        if lib.lib_name.trim().is_empty() {
+            bail!("native AOT external FFI library name must not be empty");
+        }
+        ffi_libs_by_id.insert(lib.id, lib.lib_name.clone());
+        if !ffi_link_libs.contains(&lib.lib_name) {
+            ffi_link_libs.push(lib.lib_name.clone());
+        }
     }
+    let opaque_types = collect_opaque_types(module);
 
     let mut definitions = HashMap::new();
     for function in &module.functions {
@@ -1262,6 +1418,9 @@ pub(super) fn analyze_module(
         let FunctionBody::TypeDecl { body } = &function.body else {
             continue;
         };
+        if opaque_types.contains(&function.name) {
+            continue;
+        }
         if let Some(enum_result) = enum_layout_from_type_decl(&function.name, body) {
             if function.generic_params.as_deref().unwrap_or(&[]).is_empty() {
                 match enum_result {
@@ -1371,17 +1530,19 @@ pub(super) fn analyze_module(
                 .params
                 .iter()
                 .map(|ty| {
-                    scalar_type_with_types(
+                    scalar_type_with_types_and_opaque(
                         unwrap_refinement_alias(ty, &refinement_bases),
                         &struct_shapes,
                         &enum_layouts,
+                        &opaque_types,
                     )
                 })
                 .collect::<Result<Vec<_>>>()?,
-            return_type: scalar_type_with_types(
+            return_type: scalar_type_with_types_and_opaque(
                 unwrap_refinement_alias(&function.return_type, &refinement_bases),
                 &struct_shapes,
                 &enum_layouts,
+                &opaque_types,
             )?,
             // 闭包函数的 ABI 在第一位多一个隐藏 env 指针；env 布局由创建点的
             // `MakeClosure.env` 给出（见下文的创建者依赖序分析），这里先记空布局。
@@ -1404,6 +1565,67 @@ pub(super) fn analyze_module(
         }
     }
 
+    // Phase 4 / RFC-026：解析并校验所有 C ABI 外部函数绑定，并将签名注册进 `signatures`
+    // 供调用点统一走同一套类型与所有权校验。
+    let mut extern_c_funcs: HashMap<String, ExternCFuncSpec> = HashMap::new();
+    for binding in &module.ffi_bindings {
+        if let crate::middle::ir::ir::FfiBinding::FuncBinding {
+            func_name,
+            lib_id,
+            symbol,
+            params,
+            return_type,
+        } = binding
+        {
+            let Some(lib_name) = ffi_libs_by_id.get(lib_id) else {
+                bail!(
+                    "native AOT FFI function {func_name:?} references unknown library id {lib_id}"
+                );
+            };
+            if symbol.trim().is_empty() {
+                bail!("native AOT FFI function {func_name:?} has an empty C symbol name");
+            }
+            let c_params = params
+                .iter()
+                .map(|ty| {
+                    c_abi_type_from_mono(
+                        ty,
+                        &struct_shapes,
+                        &opaque_types,
+                        &refinement_bases,
+                        false,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let c_ret = c_abi_type_from_mono(
+                return_type,
+                &struct_shapes,
+                &opaque_types,
+                &refinement_bases,
+                true,
+            )?;
+            let owned_sig = OwnedSignature {
+                params: c_params.iter().map(|(s, _)| *s).collect(),
+                return_type: c_ret.0,
+                closure_env: None,
+            };
+            if signatures.insert(func_name.clone(), owned_sig).is_some() {
+                bail!(
+                    "native AOT found duplicate function name {func_name:?} colliding with FFI binding"
+                );
+            }
+            extern_c_funcs.insert(
+                func_name.clone(),
+                ExternCFuncSpec {
+                    symbol: symbol.clone(),
+                    lib_name: lib_name.clone(),
+                    params: c_params,
+                    return_type: c_ret,
+                },
+            );
+        }
+    }
+
     let mut analysis = ModuleAnalysis {
         closure_functions,
         struct_shapes,
@@ -1416,6 +1638,8 @@ pub(super) fn analyze_module(
         signatures,
         definitions,
         reachable,
+        extern_c_funcs,
+        ffi_link_libs,
     };
     // 闭包 env 布局：由创建点的 `MakeClosure.env` 逐位给出。同一目标的多站点必须
     // 一致（隐藏 env ABI 只有一套布局）；空布局 = 非捕获闭包。
@@ -2621,12 +2845,14 @@ fn analyze_stream(
     source_files: &[String],
     file_ids: &[usize],
 ) -> Result<FunctionAnalysis> {
+    let opaque_types = collect_opaque_types(module);
     let mut result = FunctionAnalysis {
         values: value_types.to_vec(),
         struct_shapes: struct_shapes.clone(),
         struct_errors: struct_errors.clone(),
         enum_layouts: enum_layouts.clone(),
         refinement_bases: refinement_bases.clone(),
+        opaque_types,
         ..FunctionAnalysis::default()
     };
     // 帧前段布局：env 槽在前（`0..frame_env.len()`）、IR 形参在后
@@ -3858,10 +4084,11 @@ fn analyze_stream(
                 let raw_phi_type = result
                     .value_mono(*id)
                     .map_err(|e| unsupported(e.to_string()))?;
-                let phi_type = match scalar_type_with_types(
+                let phi_type = match scalar_type_with_types_and_opaque(
                     raw_phi_type,
                     struct_shapes,
                     enum_layouts,
+                    &result.opaque_types,
                 ) {
                     Ok(ScalarType::Void) => {
                         // `match` 表达式经 SSA 提升后的汇合 Phi：因预置 `Load v <- Const(Void)`

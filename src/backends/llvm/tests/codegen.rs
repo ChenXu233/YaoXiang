@@ -31,6 +31,7 @@ fn test_only_void_scalar_has_no_llvm_form() {
             "Dict(String, Int)",
         ),
         (ScalarType::Closure, "Closure"),
+        (ScalarType::OpaquePtr, "OpaquePtr"),
         (
             ScalarType::from_mono(&MonoType::make_tuple(vec![
                 MonoType::Int(64),
@@ -54,7 +55,8 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::Tuple(_)
             | ScalarType::Struct(_)
             | ScalarType::Enum(_)
-            | ScalarType::Closure => llvm_type(&context, ty),
+            | ScalarType::Closure
+            | ScalarType::OpaquePtr => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {
             assert!(
@@ -1597,4 +1599,177 @@ fn test_pgo_invalidates_branch_guard_when_local_overwritten_before_jump() {
         ir_text.contains("div_zero_trap"),
         "overwriting Local(0) between compare and JmpIf must invalidate guard and keep div_zero_trap:\n{ir_text}"
     );
+}
+
+#[test]
+fn test_extern_c_static_abi_emits_direct_declarations_and_cstr_marshalling() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::frontend::core::types::identity::Nominal;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FfiBinding, FfiLibBinding, FunctionBody, FunctionIR, Instruction,
+        ModuleIR, Operand, ValueId, ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // Arrange: 构造包含标量 C 函数、不透明句柄创建/消费函数、String 隔离编组函数的 IR 模块。
+    let s = Span::dummy();
+    let handle_ty = MonoType::TypeRef(Nominal::flat("Handle").expect("Handle name"));
+    let str_ty = MonoType::make_string();
+    let caller = FunctionIR {
+        name: "run_c_calls".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![BasicBlock {
+                label: 0,
+                instructions: vec![
+                    Instruction::Call {
+                        dst: Some(Operand::Value(ValueId(0))),
+                        func: Operand::Const(ConstValue::String("c_add".to_string())),
+                        args: vec![Operand::Arg(0), Operand::Const(ConstValue::Int(7))],
+                        span: s,
+                        def: None,
+                    },
+                    Instruction::Call {
+                        dst: Some(Operand::Value(ValueId(1))),
+                        func: Operand::Const(ConstValue::String("make_handle".to_string())),
+                        args: vec![],
+                        span: s,
+                        def: None,
+                    },
+                    Instruction::Call {
+                        dst: Some(Operand::Value(ValueId(2))),
+                        func: Operand::Const(ConstValue::String("use_handle".to_string())),
+                        args: vec![Operand::Value(ValueId(1))],
+                        span: s,
+                        def: None,
+                    },
+                    Instruction::Call {
+                        dst: Some(Operand::Value(ValueId(3))),
+                        func: Operand::Const(ConstValue::String("c_greet".to_string())),
+                        args: vec![Operand::Const(ConstValue::String("world".to_string()))],
+                        span: s,
+                        def: None,
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(3)),
+                        span: s,
+                    },
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(4)),
+                        lhs: Operand::Value(ValueId(0)),
+                        rhs: Operand::Value(ValueId(2)),
+                        span: s,
+                    },
+                    Instruction::Ret {
+                        value: Some(Operand::Value(ValueId(4))),
+                        span: s,
+                    },
+                ],
+                successors: vec![],
+            }],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: handle_ty.clone(),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: str_ty.clone(),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 0,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "libdemo.a".to_string(),
+    });
+    module.ffi_bindings.push(FfiBinding::TypeBinding {
+        type_name: "Handle".to_string(),
+        lib_id: 0,
+        symbol: "demo_handle".to_string(),
+    });
+    module.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "c_add".to_string(),
+        lib_id: 0,
+        symbol: "demo_add_i64".to_string(),
+        params: vec![MonoType::Int(64), MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+    });
+    module.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "make_handle".to_string(),
+        lib_id: 0,
+        symbol: "demo_handle_new".to_string(),
+        params: vec![],
+        return_type: handle_ty.clone(),
+    });
+    module.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "use_handle".to_string(),
+        lib_id: 0,
+        symbol: "demo_handle_val".to_string(),
+        params: vec![handle_ty],
+        return_type: MonoType::Int(32),
+    });
+    module.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "c_greet".to_string(),
+        lib_id: 0,
+        symbol: "demo_greet".to_string(),
+        params: vec![str_ty.clone()],
+        return_type: str_ty,
+    });
+    module.functions.push(caller);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("run_c_calls".to_string())),
+        args: vec![Operand::Const(ConstValue::Int(1))],
+        span: s,
+        def: None,
+    });
+
+    // Act
+    let ir_text = emit_ir_text_for_test(&module, "ffi_direct.yx").expect("emit direct C ABI IR");
+
+    // Assert: 零 trampoline 直接声明并调用真实 C 符号，String 走临时区隔离编组。
+    for needle in [
+        "declare i64 @demo_add_i64(i64, i64)",
+        "declare ptr @demo_handle_new()",
+        "declare i32 @demo_handle_val(ptr)",
+        "declare ptr @demo_greet(ptr)",
+        "call i64 @demo_add_i64(",
+        "call ptr @demo_handle_new()",
+        "call i32 @demo_handle_val(",
+        "call ptr @__yx_rt_cstr_acquire(",
+        "call void @__yx_rt_cstr_release(",
+        "call ptr @__yx_rt_str_from_cstr(",
+    ] {
+        assert!(
+            ir_text.contains(needle),
+            "expected {needle:?} in direct C ABI LLVM IR:\n{ir_text}"
+        );
+    }
 }

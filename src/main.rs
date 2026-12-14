@@ -318,6 +318,14 @@ enum Commands {
         /// Optimization level for the native executable (O2 requires --emit exe)
         #[arg(long = "opt-level", value_enum, default_value = "O0")]
         opt_level: OptLevelArg,
+
+        /// Additional library search directory for native linking (repeatable; requires --emit exe)
+        #[arg(long = "link-search", value_name = "DIR")]
+        link_search: Vec<PathBuf>,
+
+        /// Additional static (.a) or shared library to link into the native executable (repeatable)
+        #[arg(short = 'l', long = "link-lib", value_name = "LIB")]
+        link_lib: Vec<String>,
     },
 
     /// Explain an error code
@@ -826,6 +834,8 @@ fn dispatch_command(command: Commands) -> Result<()> {
             output,
             debug_info,
             opt_level,
+            link_search,
+            link_lib,
         } => match emit {
             EmitKind::Bytecode => {
                 if opt_level.is_o2() {
@@ -859,21 +869,30 @@ fn dispatch_command(command: Commands) -> Result<()> {
                         &root.join("yaoxiang.toml"),
                     )
                     .with_context(|| "读取项目配置 yaoxiang.toml 失败")?;
-                    yaoxiang::build_native_project_with_options(
+                    yaoxiang::build_native_project_with_link_options(
                         &file,
                         &output_path,
                         debug_info,
                         optimize,
                         project_config.compile_config(),
+                        &link_search,
+                        &link_lib,
                     )
                     .with_context(|| {
                         format!("Failed to build native executable: {}", file.display())
                     })?;
                 } else {
-                    yaoxiang::build_native_with_options(&file, &output_path, debug_info, optimize)
-                        .with_context(|| {
-                            format!("Failed to build native executable: {}", file.display())
-                        })?;
+                    yaoxiang::build_native_with_link_options(
+                        &file,
+                        &output_path,
+                        debug_info,
+                        optimize,
+                        &link_search,
+                        &link_lib,
+                    )
+                    .with_context(|| {
+                        format!("Failed to build native executable: {}", file.display())
+                    })?;
                 }
             }
         },

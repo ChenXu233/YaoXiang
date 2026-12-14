@@ -24,9 +24,9 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owned_value_rule, owns_heap_object, std_list_op, ConstructorSpec, ContainerScalar, EnumLayout,
-    EnumPayload, FunctionAnalysis, ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType,
-    StdListOp, TupleShape,
+    owned_value_rule, owns_heap_object, std_list_op, CAbiType, ConstructorSpec, ContainerScalar,
+    EnumLayout, EnumPayload, ExternCFuncSpec, FunctionAnalysis, ModuleAnalysis, OwnedSignature,
+    OwnedValueRule, ScalarType, StdListOp, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -104,6 +104,11 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i8*, i64, i8*, i64)`：owned 字符串拼接（新分配带头对象，返回载荷指针；
     /// 失败即退出，永远不返回操作数指针）。
     str_concat: FunctionValue<'ctx>,
+    /// Phase 4 / RFC-026：String 入参临时 NUL 结尾 C 字符串编组与释放。
+    cstr_acquire: FunctionValue<'ctx>,
+    cstr_release: FunctionValue<'ctx>,
+    /// Phase 4 / RFC-026：C `const char*` 返参拷贝为 YaoXiang 托管 String 载荷指针。
+    str_from_cstr: FunctionValue<'ctx>,
     /// `ptr(i8*, i64, i8*, i64)`：FBIP 独占原地复用字符串拼接（Phase 2 B2）。
     str_concat_reuse: FunctionValue<'ctx>,
     /// `ptr(ptr handle, i64 elem_kind)`：FBIP Vec 独占复用 / 共享 CoW 拷贝（Phase 2 B2）。
@@ -156,6 +161,8 @@ pub(super) struct Emitter<'ctx> {
     source_files: Vec<String>,
     current_source: String,
     functions: HashMap<String, FunctionValue<'ctx>>,
+    /// Phase 4 / RFC-026：直接声明的外部 C ABI 符号（键为 C 符号名，零 trampoline 直调）。
+    extern_c_functions: HashMap<String, FunctionValue<'ctx>>,
     globals: HashMap<usize, PointerValue<'ctx>>,
     runtime: RuntimeFunctions<'ctx>,
     /// 闭包环境析构：按闭包目标缓存。同一目标的 env 布局由分析层保证唯一
@@ -204,6 +211,7 @@ impl<'ctx> Emitter<'ctx> {
             source_files: Vec::new(),
             current_source: source_name.to_string(),
             functions: HashMap::new(),
+            extern_c_functions: HashMap::new(),
             globals: HashMap::new(),
             runtime,
             env_destroyers: HashMap::new(),
@@ -252,6 +260,16 @@ impl<'ctx> Emitter<'ctx> {
                 Some(Linkage::Internal),
             );
             self.functions.insert(name.clone(), value);
+        }
+        // Phase 4 / RFC-026：直接以 External 链接声明外部 C ABI 符号（零 trampoline / 零 dlsym）。
+        let extern_c_specs: Vec<(String, ExternCFuncSpec)> = self
+            .analysis
+            .extern_c_funcs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (_bind_name, spec) in &extern_c_specs {
+            self.declare_extern_c_function(spec)?;
         }
         let init_signature = OwnedSignature {
             params: Vec::new(),
@@ -1362,6 +1380,12 @@ impl<'ctx> Emitter<'ctx> {
                             instruction_index,
                             analysis,
                         )?;
+                        if let Some(dst) = dst {
+                            self.write(&mut *locals, values, dst, returned, analysis)?;
+                        }
+                    } else if let Some(c_spec) = self.analysis.extern_c_funcs.get(resolved).cloned()
+                    {
+                        let returned = self.emit_extern_c_call(&call_values, &c_spec)?;
                         if let Some(dst) = dst {
                             self.write(&mut *locals, values, dst, returned, analysis)?;
                         }
@@ -4692,7 +4716,247 @@ impl<'ctx> Emitter<'ctx> {
                 Some(enum_struct_type(self.context, layout).get_undef().into())
             }
             ScalarType::Closure => Some(closure_type(self.context).get_undef().into()),
+            ScalarType::OpaquePtr => Some(
+                self.context
+                    .ptr_type(AddressSpace::default())
+                    .const_null()
+                    .into(),
+            ),
         }
+    }
+
+    /// 将 `CAbiType` 映射为 LLVM ABI 类型（供直接 `declare` 外部 C 符号使用）。
+    fn c_abi_llvm_type(
+        &self,
+        ty: CAbiType,
+    ) -> Result<Option<BasicTypeEnum<'ctx>>> {
+        Ok(match ty {
+            CAbiType::Void => None,
+            CAbiType::I8 | CAbiType::Bool => Some(self.context.i8_type().into()),
+            CAbiType::I16 => Some(self.context.i16_type().into()),
+            CAbiType::I32 => Some(self.context.i32_type().into()),
+            CAbiType::I64 => Some(self.context.i64_type().into()),
+            CAbiType::F32 => Some(self.context.f32_type().into()),
+            CAbiType::F64 => Some(self.context.f64_type().into()),
+            CAbiType::CStr | CAbiType::OpaquePtr => {
+                Some(self.context.ptr_type(AddressSpace::default()).into())
+            }
+            CAbiType::FlatStruct(layout) => {
+                Some(tuple_struct_type(self.context, layout.shape)?.into())
+            }
+        })
+    }
+
+    /// 在 LLVM Module 中直接以 `Linkage::External` 声明外部 C 符号。
+    fn declare_extern_c_function(
+        &mut self,
+        spec: &ExternCFuncSpec,
+    ) -> Result<()> {
+        let mut param_tys: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::with_capacity(spec.params.len());
+        for &(_, c_ty) in &spec.params {
+            let llvm_ty = self
+                .c_abi_llvm_type(c_ty)?
+                .ok_or_else(|| anyhow!("C FFI symbol {:?} has Void parameter", spec.symbol))?;
+            param_tys.push(llvm_ty.into());
+        }
+        let fn_type = match self.c_abi_llvm_type(spec.return_type.1)? {
+            Some(ret_ty) => ret_ty.fn_type(&param_tys, false),
+            None => self.context.void_type().fn_type(&param_tys, false),
+        };
+        if let Some(&existing) = self.extern_c_functions.get(&spec.symbol) {
+            if existing.get_type() != fn_type {
+                bail!(
+                    "conflicting C ABI declarations for external symbol {:?}",
+                    spec.symbol
+                );
+            }
+            return Ok(());
+        }
+        let func = if let Some(existing) = self.module.get_function(&spec.symbol) {
+            if existing.get_type() != fn_type {
+                bail!(
+                    "external C symbol {:?} collides with an existing LLVM symbol of different signature",
+                    spec.symbol
+                );
+            }
+            existing
+        } else {
+            self.module
+                .add_function(&spec.symbol, fn_type, Some(Linkage::External))
+        };
+        self.extern_c_functions.insert(spec.symbol.clone(), func);
+        Ok(())
+    }
+
+    /// 发射零开销直接 C ABI 调用（标量/不透明句柄/透明扁平 Struct 零复制直连；String 临时区隔离）。
+    fn emit_extern_c_call(
+        &mut self,
+        call_values: &[Value<'ctx>],
+        spec: &ExternCFuncSpec,
+    ) -> Result<Value<'ctx>> {
+        let target = *self
+            .extern_c_functions
+            .get(&spec.symbol)
+            .ok_or_else(|| anyhow!("undeclared external C symbol {:?}", spec.symbol))?;
+        let mut c_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(call_values.len());
+        let mut temp_cstrs: Vec<PointerValue<'ctx>> = Vec::new();
+
+        for (val, &(_, c_ty)) in call_values.iter().zip(spec.params.iter()) {
+            let repr = val
+                .repr
+                .ok_or_else(|| anyhow!("C FFI argument for {:?} has no LLVM value", spec.symbol))?;
+            let marshalled: BasicValueEnum<'ctx> = match c_ty {
+                CAbiType::I64 => repr,
+                CAbiType::I8 => llvm(self.builder.build_int_truncate(
+                    repr.into_int_value(),
+                    self.context.i8_type(),
+                    "ffi.trunc.i8",
+                ))?
+                .into(),
+                CAbiType::I16 => llvm(self.builder.build_int_truncate(
+                    repr.into_int_value(),
+                    self.context.i16_type(),
+                    "ffi.trunc.i16",
+                ))?
+                .into(),
+                CAbiType::I32 => llvm(self.builder.build_int_truncate(
+                    repr.into_int_value(),
+                    self.context.i32_type(),
+                    "ffi.trunc.i32",
+                ))?
+                .into(),
+                CAbiType::F64 => repr,
+                CAbiType::F32 => llvm(self.builder.build_float_trunc(
+                    repr.into_float_value(),
+                    self.context.f32_type(),
+                    "ffi.fptrunc.f32",
+                ))?
+                .into(),
+                CAbiType::Bool => llvm(self.builder.build_int_z_extend(
+                    repr.into_int_value(),
+                    self.context.i8_type(),
+                    "ffi.bool.i8",
+                ))?
+                .into(),
+                CAbiType::OpaquePtr | CAbiType::FlatStruct(_) => repr,
+                CAbiType::CStr => {
+                    let s_struct = repr.into_struct_value();
+                    let ptr = llvm(self.builder.build_extract_value(s_struct, 0, "ffi.str.ptr"))?;
+                    let len = llvm(self.builder.build_extract_value(s_struct, 1, "ffi.str.len"))?;
+                    let cstr = llvm(self.builder.build_call(
+                        self.runtime.cstr_acquire,
+                        &[ptr.into(), len.into()],
+                        "ffi.cstr",
+                    ))?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("__yx_rt_cstr_acquire returned void"))?
+                    .into_pointer_value();
+                    temp_cstrs.push(cstr);
+                    cstr.into()
+                }
+                CAbiType::Void => bail!("C FFI parameter cannot be Void"),
+            };
+            c_args.push(marshalled.into());
+        }
+
+        let call_site = llvm(self.builder.build_call(target, &c_args, "ffi.call"))?;
+
+        // 释放全部调用期临时 C 字符串缓冲（严格限定单次调用生命周期，RFC-026 §3.3）。
+        for cstr in temp_cstrs {
+            llvm(
+                self.builder
+                    .build_call(self.runtime.cstr_release, &[cstr.into()], ""),
+            )?;
+        }
+
+        let (ret_scalar, ret_c_ty) = spec.return_type;
+        if ret_c_ty == CAbiType::Void {
+            return Ok(Value::void());
+        }
+        let raw_ret = call_site
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("C FFI symbol {:?} expected non-void return", spec.symbol))?;
+        let unmarshalled: BasicValueEnum<'ctx> = match ret_c_ty {
+            CAbiType::I64 | CAbiType::F64 | CAbiType::OpaquePtr | CAbiType::FlatStruct(_) => {
+                raw_ret
+            }
+            CAbiType::I8 | CAbiType::I16 | CAbiType::I32 => llvm(self.builder.build_int_s_extend(
+                raw_ret.into_int_value(),
+                self.context.i64_type(),
+                "ffi.sext.i64",
+            ))?
+            .into(),
+            CAbiType::F32 => llvm(self.builder.build_float_ext(
+                raw_ret.into_float_value(),
+                self.context.f64_type(),
+                "ffi.fpext.f64",
+            ))?
+            .into(),
+            CAbiType::Bool => llvm(self.builder.build_int_compare(
+                IntPredicate::NE,
+                raw_ret.into_int_value(),
+                self.context.i8_type().const_zero(),
+                "ffi.i8.bool",
+            ))?
+            .into(),
+            CAbiType::CStr => {
+                // 在当前函数入口块分配 `uint64_t out_len` 栈槽（循环内调用不增长栈），
+                // 拷贝为 YaoXiang 拥有的 `{ ptr, len }` 字符串。
+                let cur_block = self
+                    .builder
+                    .get_insert_block()
+                    .ok_or_else(|| anyhow!("missing insert block while emitting CStr return"))?;
+                let cur_fn = cur_block
+                    .get_parent()
+                    .ok_or_else(|| anyhow!("missing parent function while emitting CStr return"))?;
+                let entry_block = cur_fn
+                    .get_first_basic_block()
+                    .ok_or_else(|| anyhow!("missing entry block while emitting CStr return"))?;
+                let entry_builder = self.context.create_builder();
+                if let Some(first_inst) = entry_block.get_first_instruction() {
+                    entry_builder.position_before(&first_inst);
+                } else {
+                    entry_builder.position_at_end(entry_block);
+                }
+                let len_slot =
+                    llvm(entry_builder.build_alloca(self.context.i64_type(), "ffi.ret.len"))?;
+                let bytes_ptr = llvm(self.builder.build_call(
+                    self.runtime.str_from_cstr,
+                    &[raw_ret.into(), len_slot.into()],
+                    "ffi.ret.str.ptr",
+                ))?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| anyhow!("__yx_rt_str_from_cstr returned void"))?
+                .into_pointer_value();
+                let len_val = llvm(self.builder.build_load(
+                    self.context.i64_type(),
+                    len_slot,
+                    "ffi.ret.str.len",
+                ))?
+                .into_int_value();
+                let s_undef = string_type(self.context).get_undef();
+                let with_ptr =
+                    llvm(
+                        self.builder
+                            .build_insert_value(s_undef, bytes_ptr, 0, "ffi.ret.str.0"),
+                    )?;
+                llvm(
+                    self.builder
+                        .build_insert_value(with_ptr, len_val, 1, "ffi.ret.str.1"),
+                )?
+                .into_struct_value()
+                .into()
+            }
+            CAbiType::Void => unreachable!("handled above"),
+        };
+
+        Ok(Value {
+            ty: ret_scalar,
+            repr: Some(unmarshalled),
+        })
     }
 
     fn location_args(
@@ -4831,6 +5095,7 @@ pub(super) fn llvm_type(
         }
         ScalarType::Enum(layout) => Some(enum_struct_type(context, layout).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
+        ScalarType::OpaquePtr => Some(context.ptr_type(AddressSpace::default()).into()),
     }
 }
 
@@ -5197,6 +5462,21 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&string_compare, false),
         None,
     );
+    let cstr_acquire = module.add_function(
+        "__yx_rt_cstr_acquire",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let cstr_release = module.add_function(
+        "__yx_rt_cstr_release",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let str_from_cstr = module.add_function(
+        "__yx_rt_str_from_cstr",
+        ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false),
+        None,
+    );
     let str_concat_reuse = module.add_function(
         "__yx_rt_str_concat_reuse",
         ptr_ty.fn_type(&string_compare, false),
@@ -5234,6 +5514,9 @@ fn declare_runtime<'ctx>(
         release_destroy,
         rc_trace_flag,
         str_concat,
+        cstr_acquire,
+        cstr_release,
+        str_from_cstr,
         str_concat_reuse,
         vec_ensure_unique,
         vec_pop_fbip,

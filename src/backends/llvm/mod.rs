@@ -12,7 +12,14 @@ mod pgo;
 mod tests;
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// 原生 AOT 链接选项（Phase 4 / RFC-026）：额外库搜索目录与静态/动态链接库列表。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NativeLinkOptions {
+    pub search_paths: Vec<PathBuf>,
+    pub link_libs: Vec<String>,
+}
 
 use anyhow::{anyhow, Context, Result};
 use inkwell::passes::PassBuilderOptions;
@@ -55,7 +62,25 @@ pub fn compile_ir_to_executable(
     output: &Path,
     optimize: bool,
 ) -> Result<()> {
+    compile_ir_to_executable_with_options(
+        ir,
+        source_name,
+        output,
+        optimize,
+        &NativeLinkOptions::default(),
+    )
+}
+
+/// 将最终模块 IR 编译并链接为宿主原生可执行文件，支持附加静态/动态 C 库与搜索路径。
+pub fn compile_ir_to_executable_with_options(
+    ir: &ModuleIR,
+    source_name: &str,
+    output: &Path,
+    optimize: bool,
+    link_options: &NativeLinkOptions,
+) -> Result<()> {
     let analysis = analyze_module(ir, source_name)?;
+    let ffi_link_libs = analysis.ffi_link_libs.clone();
     // 目标机器在**发射前**建好：模块的 triple 与数据布局要跟着它落定，闭包环境的
     // 字节大小（`store size`）因此与最终目标机器同一份 ABI。
     initialize_host_target();
@@ -110,7 +135,16 @@ pub fn compile_ir_to_executable(
         .write_to_file(&module, FileType::Object, &object)
         .map_err(|e| anyhow!("failed to emit native object {}: {e}", object.display()))?;
     let linker = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| OsString::from("cc"));
-    link_executable(&object, output, &linker)
+    let source_dir = Path::new(source_name).parent();
+    link_executable(
+        &object,
+        output,
+        &linker,
+        source_dir,
+        &ffi_link_libs,
+        &link_options.search_paths,
+        &link_options.link_libs,
+    )
 }
 
 /// 测试辅助：执行分析、发射与 LLVM `verify`，返回可读 LLVM IR 文本（不落盘/不链接）。
