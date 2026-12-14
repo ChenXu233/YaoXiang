@@ -1307,6 +1307,9 @@ pub(super) struct FunctionAnalysis {
     /// Perceus 局部槽窃取集合（Phase 2 B1b/B2）：扁平指令序号对应的 `Load v <- %slot`
     /// 直接接管槽位所有权并清零 `%slot`（不额外 retain），使被消费容器/字符串在运行时保持 `rc == 1`。
     pub(super) perceus_local_steals: HashSet<usize>,
+    /// 可能被多次覆写（或在非入口块如循环体内写入）的非帧前段 owned 局部槽集合：
+    /// 入口块零初始化，发射层在每次 `write_local` 覆写前先释放槽内旧值，防止覆写泄漏。
+    pub(super) owned_overwrite_release_locals: HashSet<usize>,
     /// `Dict` 指令用到的键/值标量类型（S4.2）。
     ///
     /// 运行时入口按指针收键/值：发射层在调用前把值落到**入口块预分配**的栈槽
@@ -4941,19 +4944,10 @@ fn compute_perceus_optimizations(
                 if reads_slot {
                     break;
                 }
-                let writes_slot = matches!(
-                    instr,
-                    Instruction::Move { dst: Operand::Local(s), .. }
-                        | Instruction::Store { dst: Operand::Local(s), .. }
-                        | Instruction::Load { dst: Operand::Local(s), .. }
-                        | Instruction::Call { dst: Some(Operand::Local(s)), .. }
-                        | Instruction::AllocArray { dst: Operand::Local(s), .. }
-                        | Instruction::NewDict { dst: Operand::Local(s), .. }
-                        | Instruction::NewTuple { dst: Operand::Local(s), .. }
-                        | Instruction::CreateStruct { dst: Operand::Local(s), .. }
-                        | Instruction::CreateVariant { dst: Operand::Local(s), .. }
-                        if s == slot
-                );
+                let writes_slot = instr
+                    .def_operands()
+                    .iter()
+                    .any(|op| matches!(op, Operand::Local(s) if s == slot));
                 if writes_slot {
                     case_b = true;
                     break;
@@ -4962,6 +4956,27 @@ fn compute_perceus_optimizations(
             if case_b {
                 result.perceus_local_steals.insert(i);
             }
+        }
+    }
+
+    // 3. 收集可能发生覆写的非帧前段 owned 局部槽：入口块零初始化，每次覆写前先释放旧值，
+    //    防止循环/分支内重赋 `mut` String/Vec/Dict/Tuple/Enum/堆 Struct/Closure 造成堆泄漏。
+    for (slot, writes) in &local_writes {
+        if *slot < frame_prefix
+            || result.temp_locals.contains(slot)
+            || arg_written_locals.contains(slot)
+        {
+            continue;
+        }
+        let Some(slot_ty) = result.locals.get(slot).copied() else {
+            continue;
+        };
+        if !owns_heap_object(slot_ty) {
+            continue;
+        }
+        let may_overwrite = writes.len() > 1 || writes.iter().any(|(b_idx, _)| *b_idx != 0);
+        if may_overwrite {
+            result.owned_overwrite_release_locals.insert(*slot);
         }
     }
 }

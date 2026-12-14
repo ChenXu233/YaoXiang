@@ -537,10 +537,11 @@ impl<'ctx> Emitter<'ctx> {
                 )?),
                 None => None,
             };
-            // S4.1：隐式出口释放的容器槽在入口块零初始化——被移出的槽在
-            // 某些路径上可能从未写入，release(null) 必须空转而不是读到未初始化
-            // 的栈内容。其余槽保持原样（写后读由 must-def 判据保证）。
-            if analysis.implicit_local_releases.contains(&slot) {
+            // S4.1 + 覆写释放守卫：隐式出口释放槽与可能被多次覆写的 owned 局部槽
+            // 在入口块零初始化，保证首次写入或未执行路径上的 `release(null)` 安全空转。
+            if analysis.implicit_local_releases.contains(&slot)
+                || analysis.owned_overwrite_release_locals.contains(&slot)
+            {
                 if let (Some(pointer), Some(llvm_ty)) = (pointer, llvm_type(self.context, ty)) {
                     llvm(self.builder.build_store(pointer, llvm_ty.const_zero()))?;
                 }
@@ -768,8 +769,13 @@ impl<'ctx> Emitter<'ctx> {
                 .get(slot)
                 .is_some_and(|entry| entry.ty != ScalarType::Void) =>
             {
-                // `match` 结果槽的预初始化哨兵：槽已按实际分支类型物化，直接清零即可。
+                // `match` 结果槽的预初始化哨兵：槽已按实际分支类型物化，若可能被循环覆写
+                // 先释放槽内旧值再清零（首次写入或已 Drop 清零时 `release(null)` 安全空转）。
                 let entry = locals[slot];
+                if analysis.owned_overwrite_release_locals.contains(slot) {
+                    let old = self.load_slot(entry)?;
+                    self.release_owned_value(old)?;
+                }
                 self.zero_local_slot(entry)?;
             }
             Instruction::Move { dst, src, .. }
@@ -4552,15 +4558,20 @@ impl<'ctx> Emitter<'ctx> {
             }
             return Ok(());
         }
-        if let (Some(pointer), Some(repr)) = (slot.pointer, value.repr) {
-            llvm(self.builder.build_store(pointer, repr))?;
-        }
         let expected = analysis.locals.get(index).copied();
         if expected != Some(value.ty) {
             bail!(
                 "LLVM slot {index} type {:?} disagrees with analysis {expected:?}",
                 value.ty
             )
+        }
+        if analysis.owned_overwrite_release_locals.contains(index) {
+            // 覆写前释放槽内前值（首次写入、Drop 后或 Perceus 窃取清零后均为安全 null 空转）。
+            let old = self.load_slot(slot)?;
+            self.release_owned_value(old)?;
+        }
+        if let (Some(pointer), Some(repr)) = (slot.pointer, value.repr) {
+            llvm(self.builder.build_store(pointer, repr))?;
         }
         Ok(())
     }

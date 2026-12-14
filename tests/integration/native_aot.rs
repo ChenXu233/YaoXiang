@@ -7437,6 +7437,80 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_fbip_loop_string_concat_reuses_buffer_with_single_alloc() {
+        // Arrange: 回归测试 — `while` 循环体内 `s = s + "Hello World!"` 以 `Add { dst: Local }`
+        // 直接写回槽位，Perceus 局部槽窃取必须覆盖 `Add` 写槽，使 200 次拼接全程仅 1 次 alloc/free。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    mut s = \"\"\n",
+            "    mut i = 0\n",
+            "    while i < 200 {\n",
+            "        s = s + \"Hello World!\"\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    assert.assert(string.len(s) == 2400, \"loop fbip concat len\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_str_loop");
+        assert_native_owned_rc_counts(source, "fbip_str_loop_rc", 1);
+    }
+
+    #[test]
+    fn test_native_loop_overwrite_mut_owned_locals_releases_previous_values() {
+        // Arrange: 回归测试 — 循环内不读旧值直接覆写 `mut` String / Vec / Dict 局部槽、
+        // 自赋值 `s = s`、共享别名拼接 COW、自拼接 `s = s + s` 及循环内 `match` 动态字符串，
+        // 均必须保持结果正确、别名不被原地篡改且 RC 零泄漏。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "Choice: Type = {\n",
+            "    tag_a: (Int) -> Choice,\n",
+            "    tag_b: () -> Choice,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    mut s = \"init\" + \"!\"\n",
+            "    mut xs = [1, 2]\n",
+            "    mut d = {\"k\": 1}\n",
+            "    mut m_str = \"seed\" + \"0\"\n",
+            "    mut i = 0\n",
+            "    while i < 20 {\n",
+            "        s = \"a\" + \"b\"\n",
+            "        s = s\n",
+            "        xs = [i, i + 1]\n",
+            "        d = {\"k\": i}\n",
+            "        c = if i % 2 == 0 { Choice.tag_a(i) } else { Choice.tag_b() }\n",
+            "        m_str = match c {\n",
+            "            Choice.tag_a(_) -> \"even\" + \"_v\",\n",
+            "            Choice.tag_b() -> \"odd\" + \"_v\",\n",
+            "        }\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    mut base = \"x\" + \"y\"\n",
+            "    alias = base\n",
+            "    base = base + \"z\"\n",
+            "    assert.assert(alias == \"xy\", \"shared alias must stay intact after COW concat\")\n",
+            "    assert.assert(base == \"xyz\", \"COW concat result\")\n",
+            "    mut dup = \"a\" + \"b\"\n",
+            "    dup = dup + dup\n",
+            "    assert.assert(dup == \"abab\", \"self concat s = s + s\")\n",
+            "    assert.assert(string.len(s) == 2, \"overwritten string len\")\n",
+            "    assert.assert(m_str == \"odd_v\", \"loop match overwritten string\")\n",
+            "    assert.assert(xs[0] == 19, \"overwritten vec elem\")\n",
+            "    assert.assert(d[\"k\"] == 19, \"overwritten dict val\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "loop_overwrite_owned_locals");
+    }
+
+    #[test]
     fn test_native_fbip_std_list_loop_reuses_vec_in_place_matches_vm() {
         // Arrange: 循环中对独占 `Vec(Int)` 反复执行 `list.append` / `list.set` / `list.pop`，
         // Perceus 局部槽窃取保证每次调用 `refcount == 1`，全程仅 1 个 Vec 堆对象（零拷贝复用）。
