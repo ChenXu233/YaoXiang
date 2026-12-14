@@ -4970,6 +4970,7 @@ mod enabled {
             "    evens = list.filter(xs, x => x % 2 == 0)\n",
             "    assert.assert(evens.length == 1, \"filter length\")\n",
             "    assert.assert(evens[0] == 2, \"filter first\")\n",
+            "    assert.assert(list.last(xs) == 3, \"last\")\n",
             "    io.println(evens[0])\n",
             "}\n",
             "main()\n",
