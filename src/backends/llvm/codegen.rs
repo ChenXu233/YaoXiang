@@ -1386,7 +1386,16 @@ impl<'ctx> Emitter<'ctx> {
                     } else if let Some(c_spec) = self.analysis.extern_c_funcs.get(resolved).cloned()
                     {
                         let returned = self.emit_extern_c_call(&call_values, &c_spec)?;
-                        if let Some(dst) = dst {
+                        let is_dead_owned = matches!(
+                            dst,
+                            Some(Operand::Value(id))
+                                if analysis.dead_owned_call_results.contains(&id.0)
+                        );
+                        if dst.is_none() || is_dead_owned {
+                            if owns_heap_object(returned.ty) {
+                                self.release_owned_value(returned)?;
+                            }
+                        } else if let Some(dst) = dst {
                             self.write(&mut *locals, values, dst, returned, analysis)?;
                         }
                     } else {
@@ -4862,16 +4871,15 @@ impl<'ctx> Emitter<'ctx> {
 
         let call_site = llvm(self.builder.build_call(target, &c_args, "ffi.call"))?;
 
-        // 释放全部调用期临时 C 字符串缓冲（严格限定单次调用生命周期，RFC-026 §3.3）。
-        for cstr in temp_cstrs {
-            llvm(
-                self.builder
-                    .build_call(self.runtime.cstr_release, &[cstr.into()], ""),
-            )?;
-        }
-
         let (ret_scalar, ret_c_ty) = spec.return_type;
         if ret_c_ty == CAbiType::Void {
+            // 释放全部调用期临时 C 字符串缓冲（严格限定单次调用生命周期，RFC-026 §3.3）。
+            for cstr in temp_cstrs {
+                llvm(
+                    self.builder
+                        .build_call(self.runtime.cstr_release, &[cstr.into()], ""),
+                )?;
+            }
             return Ok(Value::void());
         }
         let raw_ret = call_site
@@ -4903,7 +4911,7 @@ impl<'ctx> Emitter<'ctx> {
             .into(),
             CAbiType::CStr => {
                 // 在当前函数入口块分配 `uint64_t out_len` 栈槽（循环内调用不增长栈），
-                // 拷贝为 YaoXiang 拥有的 `{ ptr, len }` 字符串。
+                // 必须在释放 `temp_cstrs` 之前完成拷贝：C 函数可能返回入参指针或其子串偏移。
                 let cur_block = self
                     .builder
                     .get_insert_block()
@@ -4952,6 +4960,14 @@ impl<'ctx> Emitter<'ctx> {
             }
             CAbiType::Void => unreachable!("handled above"),
         };
+
+        // 返参解组完成后再释放调用期临时 C 字符串缓冲，避免返参借用入参指针触发 UAF。
+        for cstr in temp_cstrs {
+            llvm(
+                self.builder
+                    .build_call(self.runtime.cstr_release, &[cstr.into()], ""),
+            )?;
+        }
 
         Ok(Value {
             ty: ret_scalar,

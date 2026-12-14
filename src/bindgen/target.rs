@@ -104,6 +104,8 @@ pub enum CType {
     TimeT,
     Float,
     Double,
+    /// C `long double`（x86_64 SysV 为 16B x87 80-bit，ARM64/MSVC 为 8B，独立建模不混同 `double`）
+    LongDouble,
     /// `char *` / `const char *`
     CString {
         is_const: bool,
@@ -208,6 +210,15 @@ impl TargetAbi {
             | CType::UIntPtr
             | CType::TimeT
             | CType::Double => Some(TypeLayout { size: 8, align: 8 }),
+            CType::LongDouble => match self {
+                Self::X86_64LinuxGnu => Some(TypeLayout {
+                    size: 16,
+                    align: 16,
+                }),
+                Self::Aarch64AppleDarwin | Self::X86_64WindowsMsvc => {
+                    Some(TypeLayout { size: 8, align: 8 })
+                }
+            },
             CType::CString { .. } | CType::VoidPtr { .. } | CType::Pointer { .. } => Some(ptr),
             CType::Named(name) => known_structs.get(name).map(|s| TypeLayout {
                 size: s.size,
@@ -245,23 +256,31 @@ impl TargetAbi {
         match ty {
             CType::Void => Ok("Void".to_string()),
             CType::Bool => Ok("Bool".to_string()),
-            CType::Char | CType::SChar | CType::UChar | CType::Int8 | CType::UInt8 => {
-                Ok("Int8".to_string())
+            CType::Char | CType::SChar | CType::Int8 => Ok("Int8".to_string()),
+            CType::Short | CType::Int16 => Ok("Int16".to_string()),
+            CType::Int | CType::Int32 => Ok("Int32".to_string()),
+            CType::Long => Ok(long_yx.to_string()),
+            CType::LongLong | CType::Int64 | CType::SSizeT | CType::IntPtr | CType::TimeT => {
+                Ok("Int64".to_string())
             }
-            CType::Short | CType::UShort | CType::Int16 | CType::UInt16 => Ok("Int16".to_string()),
-            CType::Int | CType::UInt | CType::Int32 | CType::UInt32 => Ok("Int32".to_string()),
-            CType::Long | CType::ULong => Ok(long_yx.to_string()),
-            CType::LongLong
+            CType::UChar
+            | CType::UShort
+            | CType::UInt
+            | CType::ULong
             | CType::ULongLong
-            | CType::Int64
+            | CType::UInt8
+            | CType::UInt16
+            | CType::UInt32
             | CType::UInt64
             | CType::SizeT
-            | CType::SSizeT
-            | CType::IntPtr
-            | CType::UIntPtr
-            | CType::TimeT => Ok("Int64".to_string()),
+            | CType::UIntPtr => bail!(
+                "unsigned C integer type {ty:?} has no unsigned YaoXiang counterpart; skipped to avoid sign-extension corruption"
+            ),
             CType::Float => Ok("Float32".to_string()),
             CType::Double => Ok("Float64".to_string()),
+            CType::LongDouble => bail!(
+                "C 'long double' has platform-specific ABI layout incompatible with Float64"
+            ),
             CType::CString { .. } => Ok("String".to_string()),
             CType::Named(name) => {
                 if let Some(yx) = struct_map.get(name).or_else(|| opaque_map.get(name)) {

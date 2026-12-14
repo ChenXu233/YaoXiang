@@ -8318,6 +8318,8 @@ mod enabled {
             "int64_t demo_point_manhattan(demo_point p);\n",
             "int32_t demo_str_bytes(const char *s);\n",
             "const char *demo_static_greeting(const char *name);\n",
+            "const char *demo_identity(const char *s);\n",
+            "const char *demo_tail(const char *s);\n",
             "double demo_hypot_sq(double a, double b);\n",
         );
         let c_src = concat!(
@@ -8348,6 +8350,8 @@ mod enabled {
             "const char *demo_static_greeting(const char *name) {\n",
             "    return strcmp(name, \"YaoXiang\") == 0 ? \"hello_yx\" : \"other\";\n",
             "}\n",
+            "const char *demo_identity(const char *s) { return s; }\n",
+            "const char *demo_tail(const char *s) { return s[0] != '\\0' ? s + 1 : s; }\n",
             "double demo_hypot_sq(double a, double b) { return a * a + b * b; }\n",
         );
         std::fs::write(&header_path, header_src).expect("write demo.h");
@@ -8391,7 +8395,7 @@ mod enabled {
             .expect("yx-bindgen must generate bindings for demo.h");
         assert_eq!(generated.opaque_count, 1, "expected 1 opaque handle");
         assert_eq!(generated.struct_count, 1, "expected 1 transparent struct");
-        assert_eq!(generated.function_count, 8, "expected 8 C functions");
+        assert_eq!(generated.function_count, 10, "expected 10 C functions");
 
         let main_yx = dir.path().join("main.yx");
         let full_source = format!(
@@ -8415,6 +8419,11 @@ mod enabled {
                 "    assert.assert(n == demo_str_bytes(\"world\"), \"i32 C call equal length\")\n",
                 "    g = demo_static_greeting(\"YaoXiang\")\n",
                 "    assert.assert(g == \"hello_yx\", \"cstr return copy\")\n",
+                "    demo_static_greeting(\"discarded\")\n",
+                "    echoed = demo_identity(\"echo_me\")\n",
+                "    assert.assert(echoed == \"echo_me\", \"cstr returning input ptr must not UAF\")\n",
+                "    tailed = demo_tail(\"abc\")\n",
+                "    assert.assert(tailed == \"bc\", \"cstr returning offset into input ptr must not UAF\")\n",
                 "    h2 = demo_hypot_sq(3.0, 4.0)\n",
                 "    assert.assert(h2 == 25.0, \"f64 C call\")\n",
                 "    io.println(g)\n",

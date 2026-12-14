@@ -232,7 +232,9 @@ test_pgo_same_target_branch_keeps_div_zero_trap	src/backends/llvm/tests/codegen.
 test_pgo_renamed_cross_param_refinement_keeps_div_zero_trap	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_pgo_nested_loop_induction_keeps_overflow_trap	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_pgo_invalidates_branch_guard_when_local_overwritten_before_jump	src/backends/llvm/tests/codegen.rs	assertx1 expectx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_extern_c_static_abi_emits_direct_declarations_and_cstr_marshalling	src/backends/llvm/tests/codegen.rs	assertx1 expectx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_extern_c_static_abi_emits_direct_declarations_and_cstr_marshalling	src/backends/llvm/tests/codegen.rs	assertx2 expectx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_extern_c_rejects_unverified_transparent_struct_abi	src/backends/llvm/tests/codegen.rs	assertx2 expectx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes	src/backends/llvm/tests/codegen.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 cancelled_task_waits_for_control_deps_to_preserve_resource_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx4 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
@@ -245,6 +247,8 @@ test_bindgen_splits_opaque_handles_transparent_structs_and_functions	src/bindgen
 test_bindgen_target_abi_distinguishes_lp64_and_llp64_long_layout	src/bindgen/tests.rs	assert_eqx14 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_bindgen_generated_yx_passes_yaoxiang_frontend_typecheck	src/bindgen/tests.rs	assertx2 expectx4	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_bindgen_struct_layout_matches_host_c_compiler_sizeof_and_offsetof	src/bindgen/tests.rs	assert_eqx4 assertx2 expectx6	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_bindgen_skips_unsigned_long_double_and_packed_structs	src/bindgen/tests.rs	assert_eqx2 assertx3 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_bindgen_refuses_to_overwrite_input_header_file	src/bindgen/tests.rs	assert_eqx1 assertx1 expectx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_driver_run_check_rootless_multi_file_pathological_recursion_reports_e3005	src/driver/tests/check_rootless_mono.rs	assert_eqx1 assertx2 is_nonex1 expectx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_driver_run_check_rootless_multi_file_well_formed_generic_stays_clean	src/driver/tests/check_rootless_mono.rs	assert_eqx2 assertx1 is_nonex1 expectx1 helperx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_driver_run_check_rootless_multi_file_keeps_script_semantics	src/driver/tests/check_rootless_mono.rs	assertx2 expectx2 helperx3	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -3226,7 +3230,7 @@ test_native_fbip_std_list_shared_caller_vec_stays_unchanged_after_cow	tests/inte
 test_native_tuple_load_field_string_survives_tuple_drop_and_return	tests/integration/native_aot.rs	assert_eqx1 assertx1 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_pgo_refined_division_and_loop_vec_sum_match_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_pgo_renamed_cross_param_and_nested_loop_still_trap	tests/integration/native_aot.rs	assert_eqx1 assertx3 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
-test_native_static_c_archive_with_yx_bindgen_end_to_end	tests/integration/native_aot.rs	assert_eqx5 assertx4 expectx8 helperx8	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_static_c_archive_with_yx_bindgen_end_to_end	tests/integration/native_aot.rs	assert_eqx5 assertx4 expectx8 helperx10	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_static_rust_staticlib_end_to_end	tests/integration/native_aot.rs	assert_eqx1 assertx2 expectx4 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_build_without_llvm_never_falls_back	tests/integration/native_aot.rs	assertx2 expectx2 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_range_pattern_issue_fixture_85_prints_b	tests/integration/pattern_range.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

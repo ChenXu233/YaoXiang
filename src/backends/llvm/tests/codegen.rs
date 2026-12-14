@@ -1772,4 +1772,181 @@ fn test_extern_c_static_abi_emits_direct_declarations_and_cstr_marshalling() {
             "expected {needle:?} in direct C ABI LLVM IR:\n{ir_text}"
         );
     }
+    let copy_pos = ir_text
+        .find("call ptr @__yx_rt_str_from_cstr(")
+        .expect("str_from_cstr call must exist");
+    let release_pos = ir_text
+        .find("call void @__yx_rt_cstr_release(")
+        .expect("cstr_release call must exist");
+    assert!(
+        copy_pos < release_pos,
+        "return CStr copy must run BEFORE releasing temp input cstr buffers to avoid UAF:\n{ir_text}"
+    );
+}
+
+#[test]
+fn test_extern_c_rejects_unverified_transparent_struct_abi() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::frontend::core::types::identity::Nominal;
+    use crate::middle::ir::ir::{
+        FfiBinding, FfiLibBinding, FunctionBody, FunctionIR, ModuleIR, TypeDeclBody, TypeDeclField,
+    };
+
+    // Arrange: 3 字段 24B 结构体与异构 (Int, Float) 结构体均超出已验证 C ABI 白名单。
+    let make_field = |name: &str, ty: MonoType| TypeDeclField {
+        name: name.to_string(),
+        ty,
+        is_mut: false,
+        has_default: false,
+        quantity: None,
+        is_method: false,
+    };
+
+    let triple_id = Nominal::flat("Triple").expect("valid Triple nominal");
+    let mut module_triple = ModuleIR::default();
+    module_triple.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "libdemo.a".to_string(),
+    });
+    module_triple.functions.push(FunctionIR {
+        name: "Triple".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Void,
+        generic_params: None,
+        body: FunctionBody::TypeDecl {
+            body: TypeDeclBody {
+                fields: vec![
+                    make_field("a", MonoType::Int(64)),
+                    make_field("b", MonoType::Int(64)),
+                    make_field("c", MonoType::Int(64)),
+                ],
+                self_type: MonoType::TypeRef(triple_id.clone()),
+                identity: triple_id.clone(),
+                predicate_constraint: None,
+            },
+        },
+    });
+    module_triple.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "sum_triple".to_string(),
+        lib_id: 0,
+        symbol: "c_sum_triple".to_string(),
+        params: vec![MonoType::TypeRef(triple_id)],
+        return_type: MonoType::Int(64),
+    });
+
+    let mixed_id = Nominal::flat("Mixed").expect("valid Mixed nominal");
+    let mut module_mixed = ModuleIR::default();
+    module_mixed.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "libdemo.a".to_string(),
+    });
+    module_mixed.functions.push(FunctionIR {
+        name: "Mixed".to_string(),
+        def: None,
+        params: vec![],
+        return_type: MonoType::Void,
+        generic_params: None,
+        body: FunctionBody::TypeDecl {
+            body: TypeDeclBody {
+                fields: vec![
+                    make_field("a", MonoType::Int(64)),
+                    make_field("b", MonoType::Float(64)),
+                ],
+                self_type: MonoType::TypeRef(mixed_id.clone()),
+                identity: mixed_id.clone(),
+                predicate_constraint: None,
+            },
+        },
+    });
+    module_mixed.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "take_mixed".to_string(),
+        lib_id: 0,
+        symbol: "c_take_mixed".to_string(),
+        params: vec![MonoType::TypeRef(mixed_id)],
+        return_type: MonoType::Int(64),
+    });
+
+    // Act
+    let err_triple = emit_ir_text_for_test(&module_triple, "triple.yx")
+        .expect_err("24B 3-field struct must be rejected from direct C ABI");
+    let err_mixed = emit_ir_text_for_test(&module_mixed, "mixed.yx")
+        .expect_err("heterogeneous (Int, Float) struct must be rejected from direct C ABI");
+
+    // Assert
+    assert!(
+        err_triple.to_string().contains("homogeneous 64-bit scalar"),
+        "expected homogeneous C ABI rejection for Triple, got: {err_triple:#}"
+    );
+    assert!(
+        err_mixed.to_string().contains("homogeneous 64-bit scalar"),
+        "expected homogeneous C ABI rejection for Mixed, got: {err_mixed:#}"
+    );
+}
+
+#[test]
+fn test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes() {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{FfiBinding, FfiLibBinding, ModuleIR};
+
+    // Arrange: 跨库同名 C 符号与含 NUL 字节的符号。
+    let mut collision_mod = ModuleIR::default();
+    collision_mod.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "liba.a".to_string(),
+    });
+    collision_mod.ffi_libs.push(FfiLibBinding {
+        id: 1,
+        mechanism: "c".to_string(),
+        lib_name: "libb.a".to_string(),
+    });
+    collision_mod.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "a_ver".to_string(),
+        lib_id: 0,
+        symbol: "get_version".to_string(),
+        params: vec![],
+        return_type: MonoType::Int(64),
+    });
+    collision_mod.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "b_ver".to_string(),
+        lib_id: 1,
+        symbol: "get_version".to_string(),
+        params: vec![],
+        return_type: MonoType::Int(64),
+    });
+
+    let mut nul_mod = ModuleIR::default();
+    nul_mod.ffi_libs.push(FfiLibBinding {
+        id: 0,
+        mechanism: "c".to_string(),
+        lib_name: "liba.a".to_string(),
+    });
+    nul_mod.ffi_bindings.push(FfiBinding::FuncBinding {
+        func_name: "bad_sym".to_string(),
+        lib_id: 0,
+        symbol: "puts\0extra".to_string(),
+        params: vec![],
+        return_type: MonoType::Int(32),
+    });
+
+    // Act
+    let collision_err = emit_ir_text_for_test(&collision_mod, "collision.yx")
+        .expect_err("same C symbol bound to two different libraries must be rejected");
+    let nul_err = emit_ir_text_for_test(&nul_mod, "nul.yx")
+        .expect_err("C symbol containing NUL byte must be rejected");
+
+    // Assert
+    assert!(
+        collision_err.to_string().contains("multiple libraries"),
+        "expected cross-library collision message, got: {collision_err:#}"
+    );
+    assert!(
+        nul_err.to_string().contains("NUL"),
+        "expected NUL rejection message, got: {nul_err:#}"
+    );
 }

@@ -874,6 +874,11 @@ fn dispatch_command(command: Commands) -> Result<()> {
                         "--opt-level O2 requires --emit exe; bytecode has no optimization level"
                     );
                 }
+                if !link_search.is_empty() || !link_lib.is_empty() {
+                    anyhow::bail!(
+                        "--link-search and --link-lib require --emit exe; bytecode builds do not invoke a native linker"
+                    );
+                }
                 let output_path = output.unwrap_or_else(|| {
                     let mut path = file.clone();
                     path.set_extension("42");

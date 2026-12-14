@@ -63,6 +63,9 @@ pub struct ParsedHeader {
 
 /// 解析 C 头文件源码文本。
 pub fn parse_c_header(source: &str) -> ParsedHeader {
+    let has_pragma_pack = source
+        .lines()
+        .any(|line| line.trim_start().starts_with("#pragma") && line.contains("pack"));
     let cleaned = strip_comments_and_directives(source);
     let unwrapped = unwrap_extern_c_blocks(&cleaned);
     let statements = split_top_level_decls(&unwrapped);
@@ -142,6 +145,17 @@ pub fn parse_c_header(source: &str) -> ParsedHeader {
 
     // 若同一类型先后既有前向声明又有完整 struct 定义，自动晋级为透明结构体（RFC-026b §3）
     opaques.retain(|op| !struct_names.contains(&op.name) && !struct_names.contains(&op.c_symbol));
+
+    // 若头文件包含 `#pragma pack`，默认自然对齐算法无法担保结构体偏移精确性：
+    // 保守跳过全部透明结构体并记录原因，绝不输出错误布局（RFC-026b 布局担保原则）。
+    if has_pragma_pack && !structs.is_empty() {
+        for st in structs.drain(..) {
+            skipped.push(SkippedDecl {
+                name: st.name,
+                reason: "header contains #pragma pack; custom struct packing requires manual layout verification".to_string(),
+            });
+        }
+    }
 
     ParsedHeader {
         opaques,
@@ -848,7 +862,8 @@ pub fn parse_c_type(
         ["uintptr_t"] => CType::UIntPtr,
         ["time_t"] => CType::TimeT,
         ["float"] => CType::Float,
-        ["double"] | ["long", "double"] => CType::Double,
+        ["double"] => CType::Double,
+        ["long", "double"] => CType::LongDouble,
         [single] if is_c_ident(single) => typedefs
             .get(*single)
             .cloned()

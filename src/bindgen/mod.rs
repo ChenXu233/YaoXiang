@@ -81,6 +81,12 @@ pub fn generate_bindings(config: &BindgenConfig) -> Result<GeneratedBindings> {
     )?;
 
     if let Some(output) = &config.output {
+        if paths_refer_to_same_file(&config.header, output) {
+            bail!(
+                "refusing to overwrite input header file {} with generated bindings",
+                config.header.display()
+            );
+        }
         if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).with_context(|| {
                 format!("failed to create output directory {}", parent.display())
@@ -91,6 +97,29 @@ pub fn generate_bindings(config: &BindgenConfig) -> Result<GeneratedBindings> {
     }
 
     Ok(generated)
+}
+
+fn paths_refer_to_same_file(
+    header: &Path,
+    output: &Path,
+) -> bool {
+    let Ok(canon_header) = fs::canonicalize(header) else {
+        return header == output;
+    };
+    if let Ok(canon_output) = fs::canonicalize(output) {
+        return canon_header == canon_output;
+    }
+    if let (Some(parent), Some(file_name)) = (output.parent(), output.file_name()) {
+        let dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(canon_parent) = fs::canonicalize(dir) {
+            return canon_header == canon_parent.join(file_name);
+        }
+    }
+    false
 }
 
 fn preprocess_header(

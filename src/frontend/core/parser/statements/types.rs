@@ -73,7 +73,7 @@ pub fn parse_type_annotation_required(state: &mut ParserState<'_>) -> Option<Typ
 /// 层——全部 ≤ 闸值 1024，按「类型闸值 ≥ 实测崩溃起点」判据并入单闸；
 /// 闸上（≥1025 层）发射 E0019 并以 `None` 逐层弹出。
 pub fn parse_type_annotation(state: &mut ParserState<'_>) -> Option<Type> {
-    parse_type_annotation_with(state, true)
+    parse_type_annotation_with(state, true, false)
 }
 
 /// 类型转换（`as`）的目标类型：**禁止**顶层常量表达式续接。
@@ -84,19 +84,21 @@ pub fn parse_type_annotation(state: &mut ParserState<'_>) -> Option<Type> {
 /// 类型级常量表达式（Array(Int, N + 1)、Assert(N > 0)）只出现在实参位，
 /// 因此续接由「是否在实参位」这一个开关决定，而不是每个调用点各自判断。
 pub fn parse_cast_target_type(state: &mut ParserState<'_>) -> Option<Type> {
-    parse_type_annotation_with(state, false)
+    parse_type_annotation_with(state, false, false)
 }
 
-/// parse_type_annotation 的实际实现：allow_const_expr 决定顶层种子是否允许
-/// 值级中缀续接（见上一条注释的 D1 说明）。
+/// parse_type_annotation 的实际实现：
+/// - `allow_const_expr` 决定顶层种子是否允许值级中缀续接（见上一条注释的 D1 说明）；
+/// - `allow_string_arg` 仅在泛型括号实参位（`lib("c_sym")`）为 true，顶层参数/返回标注位仍拒绝字符串字面量（#250）。
 fn parse_type_annotation_with(
     state: &mut ParserState<'_>,
     allow_const_expr: bool,
+    allow_string_arg: bool,
 ) -> Option<Type> {
     if !state.enter_nested_parse() {
         return None;
     }
-    let result = parse_type_annotation_nested(state, allow_const_expr);
+    let result = parse_type_annotation_nested(state, allow_const_expr, allow_string_arg);
     state.exit_nested_parse();
     result
 }
@@ -105,18 +107,19 @@ fn parse_type_annotation_with(
 fn parse_type_annotation_nested(
     state: &mut ParserState<'_>,
     allow_const_expr: bool,
+    allow_string_arg: bool,
 ) -> Option<Type> {
     match state.current().map(|t| &t.kind) {
         Some(TokenKind::Star) => {
             // Raw pointer type: *T
             state.bump(); // consume '*'
-            let inner_type = Box::new(parse_type_annotation_with(state, allow_const_expr)?);
+            let inner_type = Box::new(parse_type_annotation_with(state, allow_const_expr, false)?);
             Some(Type::Ptr(inner_type))
         }
         Some(TokenKind::Ampersand) => {
             // &T — immutable reference type
             state.bump(); // consume &
-            let inner = parse_type_annotation_with(state, allow_const_expr)?;
+            let inner = parse_type_annotation_with(state, allow_const_expr, false)?;
             let span = state.span();
             Some(Type::Ref {
                 mutable: false,
@@ -127,7 +130,7 @@ fn parse_type_annotation_nested(
         Some(TokenKind::MutRef) => {
             // &mut T — mutable reference type
             state.bump(); // consume &mut
-            let inner = parse_type_annotation_with(state, allow_const_expr)?;
+            let inner = parse_type_annotation_with(state, allow_const_expr, false)?;
             let span = state.span();
             Some(Type::Ref {
                 mutable: true,
@@ -333,9 +336,16 @@ fn parse_type_annotation_nested(
             );
             None
         }
-        // 整型或字符串字面量类型：IsPositive(5) 中的 5、算术表达式 `Array(Int, 2+3)`，
-        // 以及 RFC-026 不透明句柄绑定 `Handle: Type = lib("c_sym")`。
-        Some(TokenKind::IntLiteral(_) | TokenKind::StringLiteral(_)) => {
+        // 整型或（仅限泛型括号实参位的）字符串字面量类型：
+        // IsPositive(5)、Array(Int, 2+3) 以及 RFC-026 不透明句柄 `Handle: Type = lib("c_sym")`；
+        // 顶层参数/返回类型位仍拒绝裸字符串字面量以保留 #250 语法报错（复用同一 ConstExpr 构造点）。
+        Some(TokenKind::IntLiteral(_) | TokenKind::StringLiteral(_))
+            if allow_string_arg
+                || matches!(
+                    state.current().map(|t| &t.kind),
+                    Some(TokenKind::IntLiteral(_))
+                ) =>
+        {
             let span = state.span();
             let expr = match state.current().map(|t| &t.kind) {
                 Some(TokenKind::IntLiteral(n)) => {
@@ -485,7 +495,7 @@ fn parse_constructor_type(
     let mut args = Vec::new();
 
     while !state.at(&TokenKind::RParen) && !state.at_end() {
-        let arg = parse_type_annotation(state)?;
+        let arg = parse_type_annotation_with(state, true, true)?;
         args.push(arg);
 
         if !state.skip(&TokenKind::Comma) {
@@ -532,8 +542,10 @@ impl ParamTyMode {
     ) -> Option<Type> {
         match self {
             Self::Signature => parse_type_annotation_required(state),
-            Self::SignatureNoConst => parse_type_annotation_with(state, false),
-            Self::Probe { allow_const_expr } => parse_type_annotation_with(state, allow_const_expr),
+            Self::SignatureNoConst => parse_type_annotation_with(state, false, false),
+            Self::Probe { allow_const_expr } => {
+                parse_type_annotation_with(state, allow_const_expr, false)
+            }
         }
     }
 

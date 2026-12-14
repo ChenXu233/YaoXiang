@@ -261,3 +261,85 @@ fn test_bindgen_struct_layout_matches_host_c_compiler_sizeof_and_offsetof() {
         "结构体总对齐必须与宿主 cc alignof 一致"
     );
 }
+
+#[test]
+fn test_bindgen_skips_unsigned_long_double_and_packed_structs() {
+    // Arrange: 无符号整数、`long double` 以及 `#pragma pack` 结构体均不能安全按当前 C ABI 映射。
+    let header = r#"
+        #include <stddef.h>
+        #include <stdint.h>
+
+        uint32_t get_flags(size_t count);
+        long double get_precise(long double x);
+        int64_t safe_add(int64_t a, int64_t b);
+
+        #pragma pack(push, 1)
+        struct packed_hdr {
+            int8_t tag;
+            int64_t value;
+        };
+        #pragma pack(pop)
+    "#;
+
+    // Act
+    let gen = generate_from_header_text(
+        header,
+        "unsafe_abi.h",
+        "libunsafe.a",
+        None,
+        TargetAbi::Aarch64AppleDarwin,
+    )
+    .expect("generate bindings while skipping unsupported ABI items");
+
+    // Assert
+    assert_eq!(gen.function_count, 1, "仅 safe_add 应生成绑定");
+    assert_eq!(gen.struct_count, 0, "含 #pragma pack 时透明结构体必须跳过");
+    assert!(
+        gen.skipped.iter().any(|s| s.name == "get_flags"),
+        "含无符号类型的函数 get_flags 必须跳过，实际: {:?}",
+        gen.skipped
+    );
+    assert!(
+        gen.skipped.iter().any(|s| s.name == "get_precise"),
+        "含 long double 的函数 get_precise 必须跳过，实际: {:?}",
+        gen.skipped
+    );
+    assert!(
+        gen.skipped.iter().any(|s| s.name == "packed_hdr"),
+        "含 #pragma pack 的结构体 packed_hdr 必须跳过，实际: {:?}",
+        gen.skipped
+    );
+}
+
+#[test]
+fn test_bindgen_refuses_to_overwrite_input_header_file() {
+    // Arrange
+    let dir = TempDir::new().expect("create tempdir");
+    let header_path = dir.path().join("api.h");
+    let original = "int64_t api_ping(void);\n";
+    std::fs::write(&header_path, original).expect("write api.h");
+    let cfg = super::BindgenConfig {
+        header: header_path.clone(),
+        lib: "libapi.a".to_string(),
+        output: Some(dir.path().join(".").join("api.h")),
+        target: TargetAbi::host(),
+        lib_var: None,
+        preprocess: false,
+        include_dirs: vec![],
+    };
+
+    // Act
+    let err = super::generate_bindings(&cfg)
+        .expect_err("bindgen must refuse to overwrite the input header file");
+
+    // Assert
+    assert!(
+        err.to_string().contains("overwrite input header"),
+        "error must explain refusal to overwrite input header, got: {err:#}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&header_path).expect("read api.h after error"),
+        original,
+        "input header contents must remain untouched"
+    );
+}

@@ -681,18 +681,53 @@ fn unwrap_refinement_alias<'a>(
     }
 }
 
-/// 收集模块所有 FFI 不透明句柄类型名（同时记录限定名与裸名，供单文件/多文件一致查表）。
+/// 收集模块所有 FFI 不透明句柄类型的精确声明名。
 fn collect_opaque_types(module: &ModuleIR) -> HashSet<String> {
     let mut out = HashSet::new();
     for binding in &module.ffi_bindings {
         if let crate::middle::ir::ir::FfiBinding::TypeBinding { type_name, .. } = binding {
             out.insert(type_name.clone());
-            if let Some(bare) = type_name.rsplit('.').next() {
-                out.insert(bare.to_string());
-            }
         }
     }
     out
+}
+
+/// 精确优先判断类型名是否为 FFI 不透明句柄，避免跨模块同裸名结构体被误判为句柄。
+fn is_opaque_type_name(
+    name: &str,
+    opaque_types: &HashSet<String>,
+    structs: &HashMap<String, StructLayout>,
+) -> bool {
+    if opaque_types.contains(name) {
+        return true;
+    }
+    if structs.contains_key(name) {
+        return false;
+    }
+    if !name.contains('.') {
+        let suffix = format!(".{name}");
+        let opaque_matches = opaque_types
+            .iter()
+            .filter(|candidate| candidate.ends_with(&suffix))
+            .count();
+        let struct_matches = structs
+            .keys()
+            .filter(|candidate| candidate.ends_with(&suffix))
+            .count();
+        return opaque_matches == 1 && struct_matches == 0;
+    }
+    false
+}
+
+/// 验证透明值传递结构体是否落在无需平台 `byval`/`sret` 改写即与 C ABI 严格等价的白名单内：
+/// 仅限不可变扁平结构体，且为 1–2 个同质 64 位标量字段（全 `Int` 或全 `Float`，<= 16 字节）。
+fn is_verified_c_byval_struct(layout: StructLayout) -> bool {
+    if !layout.flat || !matches!(layout.len(), 1 | 2) {
+        return false;
+    }
+    let all_i64 = layout.fields().all(|f| f == ContainerScalar::Int);
+    let all_f64 = layout.fields().all(|f| f == ContainerScalar::Float);
+    all_i64 || all_f64
 }
 
 /// 将外部 C 函数签名中的 `MonoType` 映射为 `(内部 ScalarType, C ABI 类型)`。
@@ -726,28 +761,30 @@ fn c_abi_type_from_mono(
         } => c_abi_type_from_mono(base, structs, opaque_types, refinement_bases, allow_void),
         other => {
             if let Some(name) = struct_type_name_of_mono(other) {
-                if opaque_types.contains(name)
-                    || name
-                        .rsplit('.')
-                        .next()
-                        .is_some_and(|b| opaque_types.contains(b))
-                {
+                if is_opaque_type_name(name, opaque_types, structs) {
                     return Ok((ScalarType::OpaquePtr, CAbiType::OpaquePtr));
                 }
-                if let Some(layout) = structs
-                    .get(name)
-                    .or_else(|| name.rsplit('.').next().and_then(|b| structs.get(b)))
-                {
-                    if !layout.flat {
+                if let Some(layout) = structs.get(name).or_else(|| {
+                    (!name.contains('.'))
+                        .then(|| {
+                            let suffix = format!(".{name}");
+                            structs
+                                .iter()
+                                .find(|(k, _)| k.ends_with(&suffix))
+                                .map(|(_, v)| v)
+                        })
+                        .flatten()
+                }) {
+                    if !is_verified_c_byval_struct(*layout) {
                         bail!(
-                            "C FFI transparent struct {name:?} must be immutable (flat value layout)"
+                            "C FFI transparent struct {name:?} must be immutable with 1 or 2 homogeneous 64-bit scalar fields (Int or Float, <= 16 bytes) for verified C ABI passing"
                         );
                     }
                     return Ok((ScalarType::Struct(*layout), CAbiType::FlatStruct(*layout)));
                 }
             }
             bail!(
-                "unsupported C ABI FFI type {other:?}; supported types are Int8..64, UInt8..64, Float32/64, Bool, Void, String, opaque handles and flat scalar structs"
+                "unsupported C ABI FFI type {other:?}; supported types are Int8..64, Float32/64, Bool, Void, String, opaque handles and 1-2 field homogeneous 64-bit flat scalar structs"
             )
         }
     }
@@ -760,12 +797,7 @@ fn scalar_type_with_types_and_opaque(
     opaque_types: &HashSet<String>,
 ) -> Result<ScalarType> {
     if let Some(name) = struct_type_name_of_mono(ty) {
-        if opaque_types.contains(name)
-            || name
-                .rsplit('.')
-                .next()
-                .is_some_and(|b| opaque_types.contains(b))
-        {
+        if is_opaque_type_name(name, opaque_types, structs) {
             return Ok(ScalarType::OpaquePtr);
         }
         if let Some(layout) = structs
@@ -1203,6 +1235,9 @@ pub(super) struct FunctionAnalysis {
     pub(super) variant_payloads: HashMap<usize, EnumPayload>,
     /// `VariantPayload` 产出的死值（如通配符 `_`），无任何使用点，跳过 retain。
     pub(super) dead_variant_payloads: HashSet<u32>,
+    /// 语句位置被丢弃（0 次使用且无 `Drop(Value)`）的 owned `Call` 返回 SSA 值集合，
+    /// 发射层立即释放返回值防止堆对象泄漏。
+    pub(super) dead_owned_call_results: HashSet<u32>,
     /// 无 `Drop(Value)` 但有唯一消费点（如 `Move`/`Store`/`Ret`）的 `VariantPayload`
     /// SSA 值：在 `VariantPayload` 处 retain 一次，在唯一消费点直接转移所有权（不再额外 retain）。
     pub(super) transferred_variant_payloads: HashSet<u32>,
@@ -1266,12 +1301,7 @@ impl FunctionAnalysis {
         let ty = self.value_mono(id)?;
         let ty = unwrap_refinement_alias(ty, &self.refinement_bases);
         if let Some(name) = struct_type_name_of_mono(ty) {
-            if self.opaque_types.contains(name)
-                || name
-                    .rsplit('.')
-                    .next()
-                    .is_some_and(|b| self.opaque_types.contains(b))
-            {
+            if is_opaque_type_name(name, &self.opaque_types, &self.struct_shapes) {
                 return Ok(ScalarType::OpaquePtr);
             }
             if let Some(layout) = self.struct_shapes.get(name).or_else(|| {
@@ -1363,6 +1393,12 @@ pub(super) fn analyze_module(
         }
         if lib.lib_name.trim().is_empty() {
             bail!("native AOT external FFI library name must not be empty");
+        }
+        if lib.lib_name.contains('\0') {
+            bail!(
+                "native AOT external FFI library name {:?} must not contain NUL bytes",
+                lib.lib_name
+            );
         }
         ffi_libs_by_id.insert(lib.id, lib.lib_name.clone());
         if !ffi_link_libs.contains(&lib.lib_name) {
@@ -1568,6 +1604,7 @@ pub(super) fn analyze_module(
     // Phase 4 / RFC-026：解析并校验所有 C ABI 外部函数绑定，并将签名注册进 `signatures`
     // 供调用点统一走同一套类型与所有权校验。
     let mut extern_c_funcs: HashMap<String, ExternCFuncSpec> = HashMap::new();
+    let mut seen_c_symbols: HashMap<String, (String, Vec<CAbiType>, CAbiType)> = HashMap::new();
     for binding in &module.ffi_bindings {
         if let crate::middle::ir::ir::FfiBinding::FuncBinding {
             func_name,
@@ -1584,6 +1621,11 @@ pub(super) fn analyze_module(
             };
             if symbol.trim().is_empty() {
                 bail!("native AOT FFI function {func_name:?} has an empty C symbol name");
+            }
+            if symbol.contains('\0') {
+                bail!(
+                    "native AOT FFI function {func_name:?} has a C symbol name containing NUL bytes"
+                );
             }
             let c_params = params
                 .iter()
@@ -1604,6 +1646,21 @@ pub(super) fn analyze_module(
                 &refinement_bases,
                 true,
             )?;
+            let c_param_abi: Vec<CAbiType> = c_params.iter().map(|(_, c)| *c).collect();
+            if let Some((prev_lib, prev_params, prev_ret)) = seen_c_symbols.get(symbol) {
+                if prev_lib != lib_name {
+                    bail!(
+                        "native AOT FFI C symbol {symbol:?} is bound to multiple libraries ({prev_lib:?} and {lib_name:?}); flat C static linking cannot disambiguate colliding symbols"
+                    );
+                }
+                if prev_params != &c_param_abi || *prev_ret != c_ret.1 {
+                    bail!(
+                        "native AOT FFI C symbol {symbol:?} in library {lib_name:?} is bound with conflicting C ABI signatures"
+                    );
+                }
+            } else {
+                seen_c_symbols.insert(symbol.clone(), (lib_name.clone(), c_param_abi, c_ret.1));
+            }
             let owned_sig = OwnedSignature {
                 params: c_params.iter().map(|(s, _)| *s).collect(),
                 return_type: c_ret.0,
@@ -3497,6 +3554,14 @@ fn analyze_stream(
                 };
                 if let Some(dst) = dst {
                     write(dst, returned, &mut result, globals)?;
+                    if let Operand::Value(id) = dst {
+                        if owns_heap_object(returned)
+                            && value_use_counts.get(&id.0).copied().unwrap_or(0) == 0
+                            && !dropped_values.contains(&id.0)
+                        {
+                            result.dead_owned_call_results.insert(id.0);
+                        }
+                    }
                 }
             }
             Instruction::Ret { value, .. } => {

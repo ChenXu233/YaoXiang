@@ -61,27 +61,36 @@ pub(super) fn link_executable(
         link_cmd.arg("-L").arg(dir);
     }
 
-    // 合并模块声明的 `Native.c(...)` 库与 CLI `-l/--link-lib` 参数（保序去重）：
-    // - 含路径分隔符或以 `.a`/`.o`/`.dylib`/`.so`/`.lib` 结尾 → 视为静态归档/对象/库文件路径，
-    //   优先按原路径、其次按源文件所在目录解析后直接作为链接输入（支持 C/Rust `.a` 静态链接）；
-    // - 其余裸名（如 `sqlite3` / `libsqlite3`）→ 归一化为 `-l<name>`（跳过系统默认 `libc`）。
-    let mut seen_libs: Vec<String> = Vec::new();
-    for raw in ffi_libs.iter().chain(extra_libs.iter()) {
+    // 1) 模块声明的 `Native.c(...)` 库（去重保序）；
+    // 2) CLI `-l/--link-lib` 显式参数（保留重复与顺序，支持静态归档 `A B A` 循环依赖）。
+    let mut seen_ffi_libs: Vec<String> = Vec::new();
+    let mut push_link_item = |raw: &str| -> Result<()> {
         let trimmed = raw.trim();
-        if trimmed.is_empty() || seen_libs.iter().any(|s| s == trimmed) {
-            continue;
+        if trimmed.is_empty() {
+            return Ok(());
         }
-        seen_libs.push(trimmed.to_string());
         if is_direct_link_artifact(trimmed) {
             let resolved = resolve_artifact_path(trimmed, source_dir, search_paths)?;
             link_cmd.arg(resolved);
         } else {
             let short = normalize_short_lib_name(trimmed);
             if matches!(short, "" | "c" | "System" | "m") {
-                continue;
+                return Ok(());
             }
             link_cmd.arg(format!("-l{short}"));
         }
+        Ok(())
+    };
+    for raw in ffi_libs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || seen_ffi_libs.iter().any(|s| s == trimmed) {
+            continue;
+        }
+        seen_ffi_libs.push(trimmed.to_string());
+        push_link_item(trimmed)?;
+    }
+    for raw in extra_libs {
+        push_link_item(raw)?;
     }
 
     // 运行时用到的数学函数（批次 4.5 的 `fmod`）在 libm 里：显式链接，
@@ -126,18 +135,18 @@ fn resolve_artifact_path(
 ) -> Result<PathBuf> {
     let p = Path::new(spec);
     if p.is_absolute() || p.exists() {
-        return Ok(p.to_path_buf());
+        return Ok(fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
     }
     if let Some(dir) = source_dir {
         let cand = dir.join(p);
         if cand.exists() {
-            return Ok(cand);
+            return Ok(fs::canonicalize(&cand).unwrap_or(cand));
         }
     }
     for dir in search_paths {
         let cand = dir.join(p);
         if cand.exists() {
-            return Ok(cand);
+            return Ok(fs::canonicalize(&cand).unwrap_or(cand));
         }
     }
     bail!(
