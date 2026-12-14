@@ -29,6 +29,8 @@
 // 目录分层（6.7.1a）：AST 是与 parser 平级的顶层数据域，被前端/语义/IR/格式化各层共享。
 pub mod ast;
 pub mod backends;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bindgen;
 pub mod driver;
 pub mod formatter;
 pub mod frontend;

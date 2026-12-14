@@ -36,6 +36,11 @@ crate-type = ["rlib"]
 name = "yaoxiang-rs"
 path = "src/main.rs"
 
+[[bin]]
+name = "yx-bindgen"
+path = "src/bin/yx_bindgen.rs"
+required-features = ["cli"]
+
 [dev-dependencies]
 criterion = "0.8.1"
 proptest = "1.11"

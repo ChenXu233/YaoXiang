@@ -466,6 +466,37 @@ enum Commands {
         #[arg(long)]
         debug: bool,
     },
+
+    /// Generate YaoXiang (.yx) FFI bindings from a C header file (RFC-026b)
+    Bindgen {
+        /// Input C header file (.h)
+        #[arg(long, value_name = "HEADER")]
+        header: PathBuf,
+
+        /// Library name or static archive path passed to Native.c(...)
+        #[arg(long, value_name = "LIB")]
+        lib: String,
+
+        /// Output .yx binding file (prints to stdout if omitted)
+        #[arg(short, long, value_name = "OUTPUT")]
+        output: Option<PathBuf>,
+
+        /// Target ABI triple (host, x86_64-linux-gnu, aarch64-apple-darwin, x86_64-windows-msvc)
+        #[arg(long, default_value = "host", value_name = "TARGET")]
+        target: String,
+
+        /// Custom YaoXiang identifier for the Native.c(...) library handle
+        #[arg(long = "lib-var", value_name = "IDENT")]
+        lib_var: Option<String>,
+
+        /// Preprocess header using the system C compiler (cc -E -P) before parsing
+        #[arg(long)]
+        preprocess: bool,
+
+        /// Additional include directory for --preprocess (repeatable)
+        #[arg(short = 'I', long = "include", value_name = "DIR")]
+        include_dirs: Vec<PathBuf>,
+    },
 }
 
 /// `yaoxiang cache` 子命令
@@ -1013,6 +1044,41 @@ fn dispatch_command(command: Commands) -> Result<()> {
         Commands::Mcp { project_root, .. } => {
             // MCP 服务器使用 stderr 记录日志（stdout 专供 stdio JSON-RPC 2.0 通信）
             yaoxiang::mcp::run_mcp_server(project_root).context("MCP server error")?;
+        }
+        Commands::Bindgen {
+            header,
+            lib,
+            output,
+            target,
+            lib_var,
+            preprocess,
+            include_dirs,
+        } => {
+            let target_abi = yaoxiang::bindgen::TargetAbi::parse(&target)?;
+            let config = yaoxiang::bindgen::BindgenConfig {
+                header,
+                lib,
+                output: output.clone(),
+                target: target_abi,
+                lib_var,
+                preprocess,
+                include_dirs,
+            };
+            let generated = yaoxiang::bindgen::generate_bindings(&config)
+                .context("Failed to generate C FFI bindings")?;
+            if let Some(out_path) = output {
+                eprintln!(
+                    "Generated {} (target={}, opaques={}, structs={}, functions={}, skipped={})",
+                    out_path.display(),
+                    generated.target.triple(),
+                    generated.opaque_count,
+                    generated.struct_count,
+                    generated.function_count,
+                    generated.skipped.len()
+                );
+            } else {
+                print!("{}", generated.code);
+            }
         }
     }
 
