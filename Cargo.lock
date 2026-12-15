@@ -939,7 +939,7 @@ dependencies = [
  "bitflags 2.11.1",
  "inkwell_internals",
  "libc",
- "llvm-sys 181.3.1",
+ "llvm-sys",
  "thiserror",
 ]
 
@@ -1034,20 +1034,6 @@ name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
-
-[[package]]
-name = "llvm-sys"
-version = "181.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "753565f247112f90be3a5dc8fa525adc7e2002b739e4a751b310d22b5668ead8"
-dependencies = [
- "anyhow",
- "cc",
- "lazy_static",
- "libc",
- "regex-lite",
- "semver",
-]
 
 [[package]]
 name = "llvm-sys"
@@ -2532,7 +2518,7 @@ dependencies = [
  "flate2",
  "inkwell",
  "libloading",
- "llvm-sys 231.0.4",
+ "llvm-sys",
  "lsp-server",
  "lsp-types",
  "proptest",
