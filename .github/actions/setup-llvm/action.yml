@@ -1,15 +1,18 @@
-name: Setup LLVM 18
+name: Setup LLVM 23
 description: Install the LLVM version pinned by the optional RFC-018 AOT backend.
 runs:
   using: composite
   steps:
-    - name: Install LLVM 18 and Clang
+    - name: Install LLVM 23 and Clang
       shell: bash
       run: |
         set -euo pipefail
+        . /etc/os-release
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+        echo "deb https://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list > /dev/null
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends llvm-18-dev clang build-essential
-        echo "LLVM_SYS_181_PREFIX=/usr/lib/llvm-18" >> "$GITHUB_ENV"
-        echo "LLVM_SYS_181_STRICT_VERSIONING=YES" >> "$GITHUB_ENV"
-        llvm-config-18 --version
+        sudo apt-get install -y --no-install-recommends llvm-23-dev clang build-essential
+        echo "LLVM_SYS_231_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
+        echo "LLVM_SYS_231_STRICT_VERSIONING=YES" >> "$GITHUB_ENV"
+        llvm-config-23 --version
         clang --version

@@ -3,7 +3,7 @@ title: 'RFC-018：LLVM AOT 编译器设计'
 status: '已接受'
 author: '晨煦'
 created: '2026-02-15'
-updated: '2026-11-17'
+updated: '2026-12-15'
 issue: '#14'
 tracking_issue: 'https://github.com/ChenXu233/YaoXiang/issues/134'
 ---
@@ -11,7 +11,7 @@ tracking_issue: 'https://github.com/ChenXu233/YaoXiang/issues/134'
 # RFC-018：LLVM AOT 编译器设计
 
 > **实现现状**：AOT-0/AOT-1 原型位于 `src/backends/llvm/`，由 Cargo
-> feature `llvm` 显式启用，固定使用 Inkwell 0.11.0 与 LLVM 18.1。当前只支持
+> feature `llvm` 显式启用，固定使用 Inkwell 0.11.0 与 LLVM 23.1。当前只支持
 > Linux x86-64 单文件直线标量子集，包含直接调用、模块初始化、checked 整数运算和最小原生诊断。
 > 通用控制流、多文件、运行时值/闭包/资源、外部 FFI、并作、调试格式及目标平台发布验收仍未完成。
 > 裸 `build` 继续默认生成 `.42`；`--emit exe` 选择原型原生路径，`--emit bytecode` 显式选择字节码。

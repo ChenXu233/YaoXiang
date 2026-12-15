@@ -27,7 +27,8 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # LLVM 23 需要添加 apt.llvm.org 源后安装；给实例准备和全量特性构建留出余量。
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -392,7 +393,7 @@ jobs:
   test-msrv:
     name: MSRV Check
     runs-on: ubuntu-latest
-    # --all-features 在 Linux 上会编译可选 LLVM 后端；LLVM 18 的安装与全量全特性构建需要更宽的时限。
+    # --all-features 在 Linux 上会编译可选 LLVM 后端；LLVM 23 的安装与全量全特性构建需要更宽的时限。
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
