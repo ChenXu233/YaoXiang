@@ -196,7 +196,7 @@
   "src/rfc/accepted/039-compiler-architecture.md:en": "a3639937af914d29861ccb5ee45bcbb1",
   "src/rfc/accepted/027a-termination-explicit-measure.md:en": "2c9a395c4f3e307c52e562c7d617bfd9",
   "src/dev/test-gate-census.md:en": "7825743c802f3d98db8d1842b58718fc",
-  "src/dev/design/llvm-aot-execution.md:en": "70f94536b13a797b7bddebb091e4917f",
+  "src/dev/design/llvm-aot-execution.md:en": "217f5004f302a7d755437aa0c0934633",
   "src/rfc/draft/018-llvm-aot-compiler.md:en": "8b9e5566702bceeeb37eddeca6130ed8",
   "src/explanation/manifesto-wtf.md:en": "971f80caec5f3948e1aee61efce43add",
   "src/dev/architecture/06-cleanup-inventory.md:en": "8c563ba8d5a312d762f556d1e8d3f20d",
@@ -217,6 +217,6 @@
   "src/dev/design/verification.md:en": "8aaf766df0d890b1b1ab80a65ad67082",
   "src/rfc/draft/011c-dependently-typed-core.md:en": "2e2649874682ccbb797b07a1d6447df7",
   "src/rfc/draft/027c-relation-specs.md:en": "b7c53f10d87f42f6faf9659ac8bd170e",
-  "src/rfc/accepted/018-llvm-aot-compiler.md:en": "bad40c9dddfe849154269ca8093928cd",
+  "src/rfc/accepted/018-llvm-aot-compiler.md:en": "7e08e1f237843966d2f29defc1b87017",
   "src/dev/design/numeric-widths.md:en": "c52c7e07d78e25d666ac84bb918ddf34"
 }
