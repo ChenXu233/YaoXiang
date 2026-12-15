@@ -26,7 +26,7 @@ pub fn constraint_is_terminates(refined: &MonoType) -> bool {
     )
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TypeDepGraph {
     /// 被依赖变量 → 依赖它的变量集合
     /// 例：{ "i": {"s", "t"}, "j": {"s"} }
@@ -111,6 +111,16 @@ impl TypeDepGraph {
         }
         self.constraints.remove(dependant);
     }
+
+    /// 在内层作用域遮蔽同名绑定：局部图不得使用外层约束或触发外层依赖者。
+    /// 外层图由调用方保存/恢复，本操作只作用于当前作用单元。
+    pub fn shadow(
+        &mut self,
+        name: &str,
+    ) {
+        self.remove_dependant(name);
+        self.edges.remove(name);
+    }
 }
 
 /// 遍历约束表达式树，收集所有命名变量引用（NamedVar / Var）。
@@ -169,7 +179,7 @@ pub fn refined_free_vars(refined: &MonoType) -> Vec<String> {
 /// （旧实现是模块级共享一张名字键图，跨函数误报源，#379 微重构修正）。
 /// `values` 是走查中的字面量值环境——顺序常量传播，只认字面量/负字面量；
 /// 非字面量 RHS 的赋值使变量值回到未知。
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RefinedScopeUnit {
     pub deps: TypeDepGraph,
     pub values: HashMap<String, ConstValue>,

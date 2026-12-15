@@ -109,16 +109,17 @@ impl FlowSensitiveGamma {
         });
     }
 
-    /// kill —— mut 变量赋值时，标记所有依赖该变量的假设为 dead
     ///
-    /// 保守 over-approximation：假设中出现该变量名就 kill 整条。
+    /// 只处理当前证据边界内可见的事实：内层函数/闭包的局部赋值不能修改外层 Γ。
+    /// 保守 over-approximation：可见假设中出现该变量名就 kill 整条。
     /// sound：kill 多了只需重新 assert，不会用旧证明保证新值。
     pub fn kill(
         &mut self,
         var_name: &str,
     ) {
         for entry in &mut self.entries {
-            if entry.alive && references_var(&entry.expr, var_name) {
+            if Self::is_visible(entry, self.barrier_depth) && references_var(&entry.expr, var_name)
+            {
                 entry.alive = false;
             }
         }
