@@ -43,7 +43,7 @@ module
     Load v6 <- %0
     Drop %0
     Ret v6
-  fn other(Int(64)) -> Int(64)
+  fn other(Generic { name: "SumUpTo", args: [TypeRef("n"), Literal { name: "6", base_type: Int(64), value: Int(6) }] }) -> Int(64)
     slot[0] n : Int(64) @depth1
     slot[1] s : Int(64) @depth1
     locals_total=3

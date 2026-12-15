@@ -26,19 +26,20 @@
 //! 不用被约束位的实参顶替（文末「形参约束引用另一个形参」一节钉住两侧与边界）。
 //!
 //! 命名实参的槽位绑定不在此重判：消费共享权威层
-//! `inference::arg_binding`（位置实参占前导槽、命名实参按名入槽）。文末「本版边界」
-//! 一节钉住绑定位开约束、符号开约束与柯里声明三条**未修面**；它们归后续证据传播工作。
+//! `inference::arg_binding`（位置实参占前导槽、命名实参按名入槽）。文末钉住
+//! 多元开约束的判定与柯里内层声明的既有边界。
 //!
 //! 约束的自由变量是**模块级不可变常量**（`Eq(n, LIMIT)`、`IsPositive(LIMIT)`）时
 //! 不再是边界：SPEC `type-system.md` §7.1 的「值环境」证据源在 `sema::const_env`
 //! 单点收集，调用点义务按常量值闭合后照常判定（#557）。
 
 use crate::frontend::core::lexer::tokenize;
-use crate::frontend::core::parser::parse;
+use crate::frontend::core::parser::{parse, parse_with_probe};
 use crate::frontend::core::sema::checker::TypeChecker;
-use crate::frontend::core::sema::probe::TypeLevelNamespace;
+use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
 use crate::frontend::core::types::const_data::ConstValue;
+use crate::frontend::module::{orchestrator, ModuleInfo};
 use crate::util::diagnostic::Diagnostic;
 
 /// 下界谓词：`x >= 0`。源码内定义（语言里没有内建的非负类型）。
@@ -76,6 +77,40 @@ fn check_source(source: &str) -> TypeCheckResult {
     };
     let mut checker = TypeChecker::new("test");
     checker.check_module(&module, &TypeLevelNamespace::scan_one(&module))
+}
+
+/// 走生产导出与导入入口检查跨模块调用，缺声明名表时不得绕过实参义务。
+fn check_source_with_import(
+    lib_source: &str,
+    source: &str,
+) -> TypeCheckResult {
+    let lib_tokens = tokenize(lib_source)
+        .unwrap_or_else(|error| panic!("导入模块必须可词法分析：{lib_source}\n{error:?}"));
+    let lib_parsed = parse_with_probe(&lib_tokens, &SemanticProbe);
+    assert!(
+        !lib_parsed.has_errors,
+        "导入模块必须可解析：{:?}\n{lib_source}",
+        lib_parsed.errors
+    );
+    let lib: ModuleInfo = orchestrator::extract_module_info(
+        "lib",
+        &lib_parsed.module,
+        &TypeLevelNamespace::scan_one(&lib_parsed.module),
+    );
+    let tokens = tokenize(source)
+        .unwrap_or_else(|error| panic!("入口源码必须可词法分析：{source}\n{error:?}"));
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "入口源码必须可解析：{:?}\n{source}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("entry");
+    checker.env().module_registry.register(lib);
+    checker.check_module_collect_all(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    )
 }
 
 /// 断言零诊断。
@@ -248,13 +283,11 @@ fn test_call_arg_evidenced_by_own_param_refinement() {
 /// 判定时把该约束注入局部作用域作假设，查完即弹。
 #[test]
 fn test_call_arg_evidenced_by_local_var_refinement() {
-    // Arrange —— 初值是指针未定的调用，故只能靠变量精化标注而非字面量值；
-    // 调用写成**赋值右侧**：嵌套在 `print(...)` 里的调用不进检查
-    //（#395 另注：检查位置仅语句层两种形态），写成嵌套形式会让本用例丧失判别力。
+    // Arrange —— 初值 1 与分支赋值 2 都可证明成立；路径汇合后字面值未知，
+    // 调用点只能依靠变量自身的精化标注，保持该证据面的判别力。
     let source = format!(
-        "{IS_POSITIVE}g: (x: Int) -> Int = {{ x }}\n\
-         divide: (a: Int, b: IsPositive(b)) -> Int = {{ a }}\n\
-         main: () -> Void = {{\n    n: IsPositive(n) = g(1)\n    z: Int = divide(0, n)\n    print(z)\n}}"
+        "{IS_POSITIVE}divide: (a: Int, b: IsPositive(b)) -> Int = {{ a }}\n\
+         via_local: (c: Bool) -> Int = {{\n    mut n: IsPositive(n) = 1\n    if c {{ n = 2 }}\n    z: Int = divide(0, n)\n    return z\n}}"
     );
 
     // Assert
@@ -679,11 +712,10 @@ fn test_relation_call_arg_noncommutative_order_is_clean() {
     );
 }
 
-/// **边界** —— 符号实参（`f(N, n)`，透传前一层的形参）不送检：代入后是开约束
-///（`Eq(N, n)`），本轮把「证不出」当「已证伪」会误拒正确程序。开约束的证据面
-/// 归 6.9.4 的 Γ 等式桥；本用例是那条边界的履行哨。
+/// 符号实参（`f(N, n)`，透传前一层的形参）代入后是开约束 `Eq(N, n)`。
+/// 实参 `n` 自身的精化标注提供同一命题，判定必须利用该证据通过，不得误报。
 #[test]
-fn test_relation_call_arg_symbolic_form_generates_no_obligation() {
+fn test_relation_call_arg_symbolic_form_uses_param_evidence() {
     // Arrange —— 透传包装：约束里的两个自由变量都是调用方的形参
     let source = format!(
         "{EQ}f: (N: Int, n: Eq(n, N)) -> Int = {{ n }}\n\
@@ -696,13 +728,12 @@ fn test_relation_call_arg_symbolic_form_generates_no_obligation() {
     // Assert
     assert!(
         result.diagnostics.is_empty(),
-        "符号实参本轮保留既有边界（不判、不误报）；实际: {:#?}",
+        "符号实参带有同一精化标注，应作为证据通过；实际: {:#?}",
         result.diagnostics
     );
     assert!(
         !result.proof_calls().iter().any(|c| c.func_name == "Eq"),
-        "开约束（Eq(N, n)）不应生成证明义务；若此处变红说明 Γ 等式桥已落地，\
-         请把断言改为「按证据判定」。实际: {:?}",
+        "精化证据已直接证明 Eq(N, n)，不应再生成证明函数调用。实际: {:?}",
         result.proof_calls()
     );
 }
@@ -820,19 +851,13 @@ fn test_unary_call_arg_named_arguments_checked() {
     );
 }
 
-// ==================== 本版边界（#532 未修面登记） ====================
-//
-// 三条边界都由本节的「现在不报」用例钉住，任何一条变成「报错」都说明对应形态
-// 已被接管——届时把断言改为「报错」并同步提交信息里的边界登记，不得直接删掉用例。
+// ==================== 多元开约束与柯里声明 ====================
 
-/// 边界①-a：**绑定位**的多元开约束不判。`u: (...) -> Int = h(n, s)` 的实参是
-/// 符号（n、s 未绑定），代入后仍是开约束（`SumUpTo(n, s)`），缺值闸门拒绝送检。
-///
-/// 对照：同形的一元路径**会**交判定管道找反例（见下一条与语料
-/// `06-compile-errors/refinement/call_arg_no_evidence_err.yx`）——这个分叉是
-/// 已登记的边界，不是等价语义。
+/// **绑定位**的多元开约束必须判定。`u: (...) -> Int = h(n, s)` 的实参是
+/// 符号（n、s 未绑定），代入后仍是开约束（`SumUpTo(n, s)`）；没有证据时
+/// 不得跳过；证明函数的实参无法折叠时判为 Unproven（E2031）。
 #[test]
-fn test_relation_call_arg_binding_position_open_constraint_is_not_checked() {
+fn test_relation_call_arg_binding_position_open_constraint_reports_unproven() {
     // Arrange
     let source = format!(
         "{SUM_UP_TO}h: (n: Int, s: SumUpTo(n, s)) -> Int = {{ s }}\n\
@@ -845,9 +870,8 @@ fn test_relation_call_arg_binding_position_open_constraint_is_not_checked() {
 
     // Assert
     assert!(
-        !result.diagnostics.iter().any(|d| d.code == "E4018"),
-        "多元开约束本轮不送检（证据面归 6.9.4）；若此处变红说明已接管，请改断言为报错。\
-         实际: {:#?}",
+        result.diagnostics.iter().any(|d| d.code == "E2031"),
+        "多元开约束的证明函数实参无法折叠，必须报 E2031；实际: {:#?}",
         result.diagnostics
     );
     assert!(
@@ -855,13 +879,51 @@ fn test_relation_call_arg_binding_position_open_constraint_is_not_checked() {
             .proof_calls()
             .iter()
             .any(|c| c.func_name == "SumUpTo"),
-        "开约束不应生成证明义务；实际: {:?}",
+        "实参无法折叠，不应生成可执行的证明函数调用；实际: {:?}",
         result.proof_calls()
     );
 }
 
-/// 边界①-b：一元开约束**仍**报 E4018（含反例）——与上一条成对，钉住两条路径的
-/// 语义分叉。与语料 `call_arg_no_evidence_err.yx` 同形。
+/// 柯里外层也按当前参数组绑定多元开约束，声明名表的总长度不得成为跳过理由。
+#[test]
+fn test_relation_call_arg_curried_outer_open_constraint_reports_unproven() {
+    // Arrange
+    let source = format!(
+        "{SUM_UP_TO}curried: (n: Int, s: SumUpTo(n, s)) -> (c: Int) -> Int = {{ c }}\n\
+         u: (n: Int, s: Int) -> Int = curried(n, s)(0)"
+    );
+
+    // Act
+    let result = check_source(&source);
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().any(|d| d.code == "E2031"),
+        "柯里外层的 SumUpTo(n, s) 无法折叠证明函数实参，应报 E2031；实际: {:#?}",
+        result.diagnostics
+    );
+}
+
+/// 导入函数没有本模块声明名表时，无法对齐的多元义务必须保守报 Unproven。
+#[test]
+fn test_relation_call_arg_imported_open_constraint_reports_unproven() {
+    // Arrange
+    let lib = format!("{SUM_UP_TO}h: (n: Int, s: SumUpTo(n, s)) -> Int = {{ s }}");
+    let source = "use lib.{h}\n\n\
+u: (n: Int, s: Int) -> Int = h(n, s)\n";
+
+    // Act
+    let result = check_source_with_import(&lib, source);
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().any(|d| d.code == "E2031"),
+        "导入函数缺声明名表，无法对齐的多元义务应报 E2031；实际: {:#?}",
+        result.diagnostics
+    );
+}
+
+/// 一元开约束同样报 E4018（含反例），与多元路径共用三值判定语义。
 #[test]
 fn test_unary_call_arg_open_constraint_still_reports_e4018() {
     // Arrange

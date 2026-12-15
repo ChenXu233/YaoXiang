@@ -318,11 +318,9 @@ main: () -> Void = {}\n";
 ///
 /// 对照：`y` 是已知常量 `0 - 5` 时报 E2030（重验证通道在工作）。同一义务的 `y` 换成
 /// 函数参数后，`z: NonNeg(y) = y` 对任意 `y` 证不出（运行返回 -5）——RFC-027 §3.4 要求
-/// 编译错误，当前无诊断通过。
-// cost: peak=256MiB time=2s mode=manual source=measured@2026-12-12
-#[ignore = "红态：义务的值未知时被跳过；RFC-027 §3.4/§12.2 要求证不出即报错，当前无诊断通过；D-03 修复后移除此属性"]
+/// 编译错误，不得因值未知而跳过。
 #[test]
-fn test_obligation_skipped_when_value_is_function_parameter() {
+fn test_binding_obligation_with_function_parameter_is_rejected() {
     // Arrange：两个程序只在 `y` 是常量还是函数参数上不同。
     let control = "NonNeg: (n: Int) -> Type = { n >= 0 }\n\n\
 control: () -> Int = {\n    y: Int = 0 - 5\n    z: NonNeg(y) = y\n    return z\n}\n";
@@ -342,7 +340,7 @@ f: (y: Int) -> Int = {\n    z: NonNeg(y) = y\n    return z\n}\n";
     // Assert：值未知时义务不得跳过；候选码 E2031/E4023（Unproven）。
     assert!(
         !leak_codes.is_empty(),
-        "y 是函数参数，`z: NonNeg(y) = y` 对任意 y 证不出（运行返回 -5）；RFC-027 §3.4 要求编译错误，当前无任何错误诊断"
+        "y 是函数参数，`z: NonNeg(y) = y` 对任意 y 证不出（运行返回 -5）；RFC-027 §3.4 要求编译错误，实际: {leak_codes:?}"
     );
 }
 
@@ -416,11 +414,10 @@ w: (x: Int, y: Int) -> Int = {
 ///
 /// 对照：实参是常量 `h(3, 4)` 时报 E4018（`SumUpTo(3, 4)` 即 `4 == 6`，为假）。实参换成
 /// `h(p, p + 1)`（`p` 是函数参数）后义务不再判定（运行返回 4，而类型声称
-/// `y == 2 * x`）。RFC-027 §3.4：义务的自由变量多于一个、取运行期值时结论是 `Unproven`。
-// cost: peak=256MiB time=2s mode=manual source=measured@2026-12-12
-#[ignore = "红态：多自由变量的实参义务在实参折不成常量时被跳过；RFC-027 §3.4 要求证不出即报错，当前无诊断通过；D-03 修复后移除此属性"]
+/// `y == 2 * x`）。RFC-027 §3.4：义务的自由变量多于一个、取运行期值时仍须判定，
+/// 判不出即 `Unproven`。
 #[test]
-fn test_call_argument_obligation_skipped_when_two_free_vars_take_runtime_values() {
+fn test_call_argument_obligation_with_two_runtime_free_vars_is_rejected() {
     // Arrange：谓词 `SumUpTo(x, y)` 有两个自由变量，`p` 是运行期值。
     let control = with_prelude(
         SUM_UPTO_PRELUDE,
@@ -447,7 +444,7 @@ fn test_call_argument_obligation_skipped_when_two_free_vars_take_runtime_values(
     // Assert：实参取运行期值时义务不得跳过；候选码 E4018/E2031。
     assert!(
         !leak_codes.is_empty(),
-        "h(p, p + 1) 对任意 p 都不满足 SumUpTo(p, y) 即 y == 2 * p（运行返回 4）；RFC-027 §3.4 要求编译错误，当前无任何错误诊断"
+        "h(p, p + 1) 对任意 p 都不满足 SumUpTo(p, y) 即 y == 2 * p（运行返回 4）；RFC-027 §3.4 要求编译错误，实际: {leak_codes:?}"
     );
 }
 

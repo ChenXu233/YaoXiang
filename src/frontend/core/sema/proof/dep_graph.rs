@@ -125,8 +125,8 @@ impl TypeDepGraph {
 
 /// 遍历约束表达式树，收集所有命名变量引用（NamedVar / Var）。
 ///
-/// 重验证的闸门用：约束的自由变量只有**全部**有已知值，VC 才可判定；
-/// 缺值时送 SMT 会退化成「对所有值成立」的全称检查，产生伪反例。
+/// 依赖登记、符号代入与判定共用这套名字收集；未知名字保留为符号，不构成
+/// 跳过义务的理由（RFC-027 §3.4）。
 fn collect_free_vars(
     expr: &ConstExpr,
     out: &mut Vec<String>,
@@ -162,9 +162,7 @@ fn collect_free_vars(
     }
 }
 
-/// 精化类型的约束是否可判定：自由变量集合
-///
-/// （暴露给走查层做缺值闸门；空集 = 无变量约束，恒可判定）
+/// 精化类型约束的自由变量集合；空集表示闭合约束。
 pub fn refined_free_vars(refined: &MonoType) -> Vec<String> {
     let mut vars = Vec::new();
     if let MonoType::Refined { constraint, .. } = refined {

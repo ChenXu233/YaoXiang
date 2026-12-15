@@ -6,8 +6,8 @@ impl TypeChecker {
     ///
     /// 复用 convert_expr_to_const_expr + Evaluator——与 check_predicate
     /// 第 1 级同一台求值器，折叠语义与约束判定严格一致。转换/求值失败
-    /// （变量值未知、调用等非内核形态）→ None：值回到「未知」，走
-    /// 「缺值不送检」路径，绝不用陈旧值凑数。
+    /// （变量值未知、调用等非内核形态）→ None：值回到「未知」，约束保留符号
+    /// 进入证明管道，绝不用陈旧值凑数。
     fn fold_value(
         ctx: &crate::frontend::core::sema::proof::context::ProofContext<'_>,
         expr: &Expr,
@@ -46,11 +46,9 @@ impl TypeChecker {
     /// - Disproved → E2030，反例进诊断
     /// - Unproven{calls} → 上抛 proof_calls，由 pipeline 编译期执行；
     ///   空调用集 → E2031（RFC-027 §9：Unproven 不得静默放行）
-    /// - 约束自由变量缺已知值时**不送检**：缺值送 SMT 会退化成「对所有值
-    ///   成立」的全称检查，产生伪反例。值环境由常量折叠供给（`n = n + 1`
-    ///   以旧值折叠出新值）；折叠不出的（函数参数、I/O 等运行期值）是
-    ///   当前机制的已知边界——精确处刑需假设注入 + 路径条件（RFC-027 §6
-    ///   Floyd-Hoare 全貌，随数据流推理落地，#377 同盘）
+    /// - 约束自由变量缺已知值时保留符号并照常送检：路径条件与实参精化提供
+    ///   证据，证不出按 Unproven 报错（RFC-027 §3.4、§12.2）。值环境只供给
+    ///   已知常量，不把未知值伪造成字面量。
     pub(super) fn collect_refined_binding_checks(
         &self,
         module: &Module,
@@ -78,6 +76,7 @@ impl TypeChecker {
                 fn_return_refined: None,
                 fn_return_binder: None,
                 fn_name: None,
+                loop_depth: 0,
                 declared_value_params,
                 module_constants,
             };
@@ -406,7 +405,10 @@ impl TypeChecker {
             body_unit.deps.shadow(var);
             ctx.shared_ctx.assumptions.kill(var);
         }
+        let saved_loop_depth = ctx.loop_depth;
+        ctx.loop_depth += 1;
         self.refined_walk_stmts(&body.stmts, &mut body_unit, ctx);
+        ctx.loop_depth = saved_loop_depth;
         ctx.shared_ctx.assumptions = outer_assumptions;
         for name in &assigned {
             if loop_var == Some(name.as_str()) {
@@ -609,6 +611,8 @@ impl TypeChecker {
         let saved_ret = ctx.fn_return_refined.take();
         let saved_binder = ctx.fn_return_binder.take();
         let saved_name = ctx.fn_name.take();
+        let saved_loop_depth = ctx.loop_depth;
+        ctx.loop_depth = 0;
         // RFC-027 §3：后置条件在**声明处**由 AST 解析（见 `resolve_return_refinement`）。
         // 走查只消费结果——注册路径那份 `MonoType` 已把不可折叠的谓词实参
         //（`r + 100`）压成 `"<const-expr>"` 占位，据此判定会把实参丢掉。
@@ -644,6 +648,7 @@ impl TypeChecker {
         ctx.fn_return_refined = saved_ret;
         ctx.fn_return_binder = saved_binder;
         ctx.fn_name = saved_name;
+        ctx.loop_depth = saved_loop_depth;
     }
 
     /// 重验证 dependant 的精化约束（VC 生成 → 证明管道）
@@ -669,10 +674,14 @@ impl TypeChecker {
                 bindings.remove(changed.0);
             }
         }
-        // 缺值闸门：约束的自由变量不全有已知值则不送检（防全称检查伪反例）
-        if !refined_free_vars(refined)
-            .iter()
-            .all(|v| bindings.contains_key(v))
+        // 已知值代入求值，未知值保留为符号；是否成立由同一三值证明管道判定。
+        // 不能把「当前无字面值」当成「无义务」（RFC-027 §3.4）。
+        // 例外：循环体内的开放约束由 D-05 的出口验证条件统一覆盖，不在此
+        // 逐条重验证（RFC-027 §6.1）；函数/闭包会重置该边界，不能继承外层循环。
+        if ctx.loop_depth > 0
+            && !refined_free_vars(refined)
+                .iter()
+                .all(|name| bindings.contains_key(name))
         {
             return;
         }
@@ -721,7 +730,7 @@ impl TypeChecker {
             }) => {
                 if calls.is_empty() {
                     // RFC-027 §4/§9：Unproven → 编译错误，无降级、无 silent pass。
-                    // 此分支 = 绑定完备仍证不出（约束形态超出证明内核：If/Range
+                    // 此分支 = 当前证据下仍证不出（约束形态超出证明内核：If/Range
                     // 形约束、SMT unknown、超预算）。谓词定义注册后（#377-3）
                     // 约束已可以是谓词体的任意形态（不再是清一色 Call），本分支
                     // 因此成为真防线而非前瞻兑底：不得让 silent pass 复活。
@@ -738,6 +747,21 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    /// 义务生成器无法对齐或形式化时，复用唯一的 Unproven 诊断发射点。
+    fn report_refined_unproven(
+        ctx: &mut RefinedWalkCtx<'_, '_>,
+        assigned: &str,
+        subject: &str,
+        display: &str,
+        span: crate::util::span::Span,
+    ) {
+        ctx.diags.push(
+            ErrorCodeDefinition::refined_unproven(assigned, subject, display)
+                .at(span)
+                .build(),
+        );
     }
 
     /// 精化义务的**唯一判定单元**：已代入的 `Refined` → `check_predicate` → verdict。
@@ -856,11 +880,7 @@ impl TypeChecker {
             }) => {
                 if calls.is_empty() {
                     // 无证法可执行且证不出：报错，不静默放行（§3.4/§9）
-                    ctx.diags.push(
-                        ErrorCodeDefinition::refined_unproven(assigned, subject, display)
-                            .at(span)
-                            .build(),
-                    );
+                    Self::report_refined_unproven(ctx, assigned, subject, display, span);
                 } else {
                     ctx.proof_calls.extend(calls);
                 }
@@ -1617,16 +1637,11 @@ impl TypeChecker {
     /// `inference::arg_binding::bind_args_to_params`（位置实参占前导槽、命名实参
     /// 按名入槽、六条规则同在一处）。本函数只做「按槽取实参 → 代入 → 判定」。
     ///
-    /// **本版边界**（不得读成「关系谓词已被全面接管」，逐条见任务 6.9.1 的提交信息）：
-    /// - 多形参关系谓词要求**实参全部有已知值**（缺值闸门，与 `revalidate_refined`
-    ///   同一条）：符号实参、绑定位开约束、约束引用非形参名（模块级常量）、
-    ///   柯里声明的内层组均不判——这些形态的证据面归 6.9.4 的 Γ 等式桥；
-    /// - 一元开约束仍交判定管道找反例，与多元缺值闸门的分叉是**已知且登记**的
-    ///   边界，不是等价语义；
-    /// - 两条路径的**槽位判据都是「自由变量名 → 声明形参名」**。无本模块声明名表
-    ///   时（导入函数；类型体方法的调用形态是字段访问，本函数不进入），一元路径
-    ///   退回**位置近似**（`slot = i`）——「被约束位的 binder 就是本位形参名」在
-    ///   该形态下是**未校验的假设**，故列为边界而非承诺；多元路径无名字表即不判。
+    /// 一元与多元约束都允许符号实参：已知值用于求值，路径条件与实参精化用于
+    /// 证明，判不出即 Unproven。多元自由变量按声明名逐位代入；柯里调用只取当前
+    /// 外层组的名字前缀。缺声明名表、无法对齐或无法形式化时报 E2031，真实缺参
+    /// 与绑定畸形仍由推断层诊断，不级联精化错误。柯里内层组的被调是调用表达式，
+    /// 不在本裸名入口内处理。
     fn check_call_arg_refinements(
         &self,
         expr: &Expr,
@@ -1712,7 +1727,7 @@ impl TypeChecker {
         //
         // 判据是**名字**不是位次：`b: IsPositive(a)` 的约束属于 `a`，与 `b` 的位次
         // 无关。名字不在本模块声明表（约束引用模块级常量 `IsPositive(LIMIT)` 等）
-        // ⇒ `None`：保留既有边界，不判、也不拿别的实参顶替。
+        // ⇒ `None`：尝试模块常量；仍无法对齐则报 Unproven，不拿别的实参顶替。
         let free_slot = |free_var: &str| -> Option<usize> {
             declared
                 .as_deref()
@@ -1741,7 +1756,7 @@ impl TypeChecker {
             //
             // 自由变量的值有两个来源（SPEC §7.1「值环境」证据源）：① 声明形参名 →
             // 该位实参（符号代入）；② 模块级不可变编译期常量 → 其折叠值。实参存在
-            // 但无法形式化时报 E2031；多元代入后的符号缺值闸门归 D-03。
+            // 但无法形式化时报 E2031；多元代入后的符号约束照常进入三值判定。
             let (substituted, subject, evidence_arg) = if free.is_empty() {
                 (
                     MonoType::Refined {
@@ -1783,14 +1798,12 @@ impl TypeChecker {
                     None if actual_arg.is_none() => {
                         let Some(value) = value_env.get(&free[0]).cloned() else {
                             if slot.is_none() && !arg_binding_failed {
-                                ctx.diags.push(
-                                    ErrorCodeDefinition::refined_unproven(
-                                        fn_name,
-                                        &free[0],
-                                        &param_ty.to_string(),
-                                    )
-                                    .at(*span)
-                                    .build(),
+                                Self::report_refined_unproven(
+                                    ctx,
+                                    fn_name,
+                                    &free[0],
+                                    &param_ty.to_string(),
+                                    *span,
                                 );
                             }
                             continue;
@@ -1806,14 +1819,12 @@ impl TypeChecker {
                         }
                         // 实参存在但无法形式化 = 义务生成器处理不了该形状，必须 Unproven。
                         // 不得拿同名模块常量顶替实际实参，也不得静默跳过（RFC-027 §3.4）。
-                        ctx.diags.push(
-                            ErrorCodeDefinition::refined_unproven(
-                                fn_name,
-                                &free[0],
-                                &param_ty.to_string(),
-                            )
-                            .at(*span)
-                            .build(),
+                        Self::report_refined_unproven(
+                            ctx,
+                            fn_name,
+                            &free[0],
+                            &param_ty.to_string(),
+                            *span,
                         );
                         continue;
                     }
@@ -1836,30 +1847,38 @@ impl TypeChecker {
                 // **多个声明形参名**，先把它们各自绑到对应位的实参，约束才闭合
                 //（`Eq(n, N)` → `Eq(42, 7)`）；判定仍走同一条管道。
                 //
-                // 全应用且名字可对齐时逐位代入；实参无法形式化时报 E2031。
-                // 符号值缺值、导入函数无声明名表等证据传播边界归 D-03。
-                let Some(names) = declared.as_deref() else {
+                let subject = current_declared
+                    .and_then(|names| names.get(i))
+                    .cloned()
+                    .unwrap_or_else(|| free[0].clone());
+                // 无声明名表就无法建立「自由变量名 → 实参槽位」映射。调用元数
+                // 完整时不得静默放过；缺参仍由推断层报告，不级联 E2031。
+                let Some(names) = current_declared else {
+                    if !arg_binding_failed && args.len() + named_args.len() == params.len() {
+                        Self::report_refined_unproven(
+                            ctx,
+                            fn_name,
+                            &subject,
+                            &param_ty.to_string(),
+                            *span,
+                        );
+                    }
                     continue;
                 };
-                // 全应用（实参数 = 声明形参数 = 注册签名形参数）才谈按位对齐；
-                // 部分应用 / 超签的元数诊断归推断层与 IR 层，不在此造义务。
-                if names.len() != params.len() || args.len() + named_args.len() != names.len() {
+                // 当前外层组全应用才按位对齐；部分应用 / 超签的元数诊断归
+                // 推断层与 IR 层，不在此造义务。
+                if args.len() + named_args.len() != names.len() {
                     continue;
                 }
                 let mut formals = Vec::with_capacity(free.len());
                 let mut actuals = Vec::with_capacity(free.len());
                 let mut aligned = true;
-                let mut unformalizable = false;
                 for name in &free {
                     // ① 声明形参名 → 该位实参；② 模块级编译期常量 → 其折叠值；
-                    // ③ 其余（开项）⇒ 保留既有边界，不按猜测的位置造义务。
+                    // ③ 其余（无法对齐的开项）⇒ 保守 Unproven，不猜槽位。
                     let actual = match free_slot(name) {
                         Some(pos) => arg_of_slot(pos).and_then(|a| {
-                            let converted = crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(a);
-                            if converted.is_none() {
-                                unformalizable = true;
-                            }
-                            converted
+                            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(a)
                         }),
                         None => value_env
                             .get(name)
@@ -1874,16 +1893,13 @@ impl TypeChecker {
                     actuals.push(actual);
                 }
                 if !aligned {
-                    if unformalizable && !arg_binding_failed {
-                        let subject = names.get(i).cloned().unwrap_or_else(|| free[0].clone());
-                        ctx.diags.push(
-                            ErrorCodeDefinition::refined_unproven(
-                                fn_name,
-                                &subject,
-                                &param_ty.to_string(),
-                            )
-                            .at(*span)
-                            .build(),
+                    if !arg_binding_failed {
+                        Self::report_refined_unproven(
+                            ctx,
+                            fn_name,
+                            &subject,
+                            &param_ty.to_string(),
+                            *span,
                         );
                     }
                     continue;
@@ -1897,17 +1913,8 @@ impl TypeChecker {
                             &actuals,
                         ),
                 };
-                // 缺值闸门（与 `revalidate_refined` 同一条）：代入后仍有自由变量
-                // 没有已知值 ⇒ 不送检。符号实参（`f(N, n)`）代入后是开约束，
-                // 「证不出」不等于「已证伪」——其证据面归 6.9.4 的 Γ 等式桥。
-                if !refined_free_vars(&substituted)
-                    .iter()
-                    .all(|v| value_env.contains_key(v))
-                {
-                    continue;
-                }
-                // 诊断对象 = 本位**声明写的**形参名（`n: Eq(n, N)` 的 `n`）
-                let subject = names.get(i).cloned().unwrap_or_else(|| free[0].clone());
+                // 代入后仍含符号时照常送检：Γ 与实参精化可证明它，求解器也可
+                // 给出反例；只有判不出才报 Unproven（RFC-027 §3.4、§12.2）。
                 // 证据取本位实参（既有口径，可缺席）：多元约束的多个自由变量各自
                 // 有实参，不把某一侧的标注当整条约束的证据。
                 (substituted, subject, arg_of_slot(i))
@@ -2086,8 +2093,8 @@ fn strip_type_parens(ty: &crate::ast::Type) -> &crate::ast::Type {
 /// 两个来源都是 SPEC `type-system.md` §7.1 声明的证据源「值环境」：前者由
 /// [`crate::frontend::core::sema::const_env::collect_module_constants`] 折叠，
 /// 后者由 [`RefinedScopeUnit::track`] 在声明序上传播。调用点在函数体内时
-/// 单元只有本函数体的绑定——模块级常量必须由本函数补上，否则 `p: Eq(K, 0)`
-/// 的自由变量 K 无值，缺值闸门会把义务整条跳过。
+/// 单元只有本函数体的绑定——模块级常量必须由本函数补上。缺少字面值的名字
+/// 保留符号并继续进入证明管道，已知模块常量则必须代入，不能用未知符号替代。
 fn value_env_with_module_constants(
     unit: &RefinedScopeUnit,
     module_constants: &HashMap<String, crate::frontend::core::types::ConstValue>,
@@ -2119,17 +2126,21 @@ struct RefinedWalkCtx<'a, 'env> {
     fn_return_binder: Option<String>,
     /// 当前函数名（进 E4018 的未证明文案）。
     fn_name: Option<String>,
+    /// 当前词法循环深度；函数体边界重置，循环出口验证条件与逐条重验证分流。
+    loop_depth: usize,
     /// 本模块函数的**声明序运行期形参名**（函数名 → 调用点序列的名字）。
     ///
     /// 多形参关系谓词的调用点义务要把约束里的自由变量换成实参；`MonoType`
     /// 侧只留下自由变量的名字，位次只能回声明 AST 反解（见
-    /// [`collect_declared_value_params`]）。缺项 ⇒ 该调用形态保持既有边界。
+    /// [`collect_declared_value_params`]）。缺项且多元约束无法按名对齐时保守报
+    /// Unproven；一元路径退回既有位置判据。
     declared_value_params: HashMap<String, Vec<String>>,
     /// **本模块**不可变绑定折叠出的编译期常量值环境（SPEC §7.1「值环境」证据源）。
     ///
     /// `RefinedScopeUnit::values` 只覆盖当前作用域的字面量传播：函数体是独立
     /// 单元，看不到模块级常量。`p: Eq(K, 0)`（K 是模块级 `K: Int = 7`）的自由
-    /// 变量因此在函数体内无值，缺值闸门会把整条义务跳过——这正是 #557 的形态。
+    /// 变量因此在函数体内无字面值，必须在这里补上常量值，不能用未知符号替代
+    /// 已知的模块常量。
     /// 收集实现单源在 [`crate::frontend::core::sema::const_env`]（证明执行同用）。
     module_constants: HashMap<String, crate::frontend::core::types::ConstValue>,
 }
