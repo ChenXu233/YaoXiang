@@ -98,6 +98,27 @@ impl OptLevelArg {
     }
 }
 
+/// Static verification tier selected by `--verify` (RFC-027 §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum VerifyLevelArg {
+    /// Fast check without Z3 (skips refinement/termination/ownership SMT)
+    L0,
+    /// Lazy refinement + explicit Terminates(m) checks (default)
+    L1,
+    /// Strict verification including automatic termination proof for refined while loops
+    L2,
+}
+
+impl From<VerifyLevelArg> for yaoxiang::frontend::config::VerifyLevel {
+    fn from(level: VerifyLevelArg) -> Self {
+        match level {
+            VerifyLevelArg::L0 => Self::L0,
+            VerifyLevelArg::L1 => Self::L1,
+            VerifyLevelArg::L2 => Self::L2,
+        }
+    }
+}
+
 /// A high-performance programming language with "everything is type" philosophy
 #[derive(Parser, Debug)]
 #[command(name = "yaoxiang-rs")]
@@ -136,6 +157,10 @@ enum Commands {
         /// Number of worker threads (0 = auto)
         #[arg(long, default_value = "0")]
         workers: usize,
+
+        /// Static verification level (l0=no Z3, l1=lazy refinement+explicit measures, l2=strict termination)
+        #[arg(long, value_enum)]
+        verify: Option<VerifyLevelArg>,
     },
 
     /// Evaluate YaoXiang code (use '-' to read from stdin)
@@ -183,6 +208,10 @@ enum Commands {
         /// Fail when a local module shadows a vendored dependency (RFC-014, W1006)
         #[arg(long)]
         deny_shadowing: bool,
+
+        /// Static verification level (l0=no Z3, l1=lazy refinement+explicit measures, l2=strict termination)
+        #[arg(long, value_enum)]
+        verify: Option<VerifyLevelArg>,
     },
 
     /// Run project tests (RFC-036)
@@ -289,6 +318,14 @@ enum Commands {
         /// Optimization level for the native executable (O2 requires --emit exe)
         #[arg(long = "opt-level", value_enum, default_value = "O0")]
         opt_level: OptLevelArg,
+
+        /// Additional library search directory for native linking (repeatable; requires --emit exe)
+        #[arg(long = "link-search", value_name = "DIR")]
+        link_search: Vec<PathBuf>,
+
+        /// Additional static (.a) or shared library to link into the native executable (repeatable)
+        #[arg(short = 'l', long = "link-lib", value_name = "LIB")]
+        link_lib: Vec<String>,
     },
 
     /// Explain an error code
@@ -418,6 +455,48 @@ enum Commands {
         #[arg(long)]
         debug: bool,
     },
+
+    /// Start the Model Context Protocol (MCP) server over stdio (RFC-035)
+    Mcp {
+        /// Explicit workspace/project root directory (defaults to auto-detecting yaoxiang.toml or cwd)
+        #[arg(long)]
+        project_root: Option<PathBuf>,
+
+        /// Enable debug logging on stderr
+        #[arg(long)]
+        debug: bool,
+    },
+
+    /// Generate YaoXiang (.yx) FFI bindings from a C header file (RFC-026b)
+    Bindgen {
+        /// Input C header file (.h)
+        #[arg(long, value_name = "HEADER")]
+        header: PathBuf,
+
+        /// Library name or static archive path passed to Native.c(...)
+        #[arg(long, value_name = "LIB")]
+        lib: String,
+
+        /// Output .yx binding file (prints to stdout if omitted)
+        #[arg(short, long, value_name = "OUTPUT")]
+        output: Option<PathBuf>,
+
+        /// Target ABI triple (host, x86_64-linux-gnu, aarch64-apple-darwin, x86_64-windows-msvc)
+        #[arg(long, default_value = "host", value_name = "TARGET")]
+        target: String,
+
+        /// Custom YaoXiang identifier for the Native.c(...) library handle
+        #[arg(long = "lib-var", value_name = "IDENT")]
+        lib_var: Option<String>,
+
+        /// Preprocess header using the system C compiler (cc -E -P) before parsing
+        #[arg(long)]
+        preprocess: bool,
+
+        /// Additional include directory for --preprocess (repeatable)
+        #[arg(short = 'I', long = "include", value_name = "DIR")]
+        include_dirs: Vec<PathBuf>,
+    },
 }
 
 /// `yaoxiang cache` 子命令
@@ -508,9 +587,9 @@ fn main() -> Result<()> {
     // Initialize logger
     // LSP 模式必须写 stderr，避免污染 stdout 的 JSON-RPC 通道
     match &command {
-        Commands::Lsp { debug } => {
+        Commands::Lsp { debug } | Commands::Mcp { debug, .. } => {
             if *debug {
-                // LSP 模式下必须使用 stderr，debug 仅提升日志级别。
+                // LSP / MCP 模式下必须使用 stderr，debug 仅提升日志级别。
                 yaoxiang::util::logger::init_lsp_with_level(LogLevel::Debug);
             } else {
                 yaoxiang::util::logger::init_lsp();
@@ -562,6 +641,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
             file,
             runtime,
             workers,
+            verify,
         } => {
             // Load project config for runtime settings
             // #520（RFC-015 §向后兼容性「配置解析失败时显示友好错误，提示具体
@@ -590,7 +670,10 @@ fn dispatch_command(command: Commands) -> Result<()> {
             // #471：[mono] 节贯通到编译配置——run 链把 toml 读到的单态化闸门
             //（max_depth 等）传入编排。映射本体在 ProjectConfig::compile_config，
             // check 链共用同一份：同一份 yaoxiang.toml ⇒ 同一个上限
-            let compile_config = project_config.compile_config();
+            let mut compile_config = project_config.compile_config();
+            if let Some(level) = verify {
+                compile_config.verify = level.into();
+            }
 
             match run_file_with_diagnostics(&file, &runtime_mode, workers, compile_config) {
                 Ok(RunOutcome::Completed) => {}
@@ -658,6 +741,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
             no_progress,
             deny_warnings,
             deny_shadowing,
+            verify,
         } => {
             let use_colors = match color {
                 ColorChoice::Always => true,
@@ -673,6 +757,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
                 use_colors,
                 no_progress,
                 deny_shadowing,
+                verify.map(Into::into),
             ) {
                 Ok((error_count, warning_count)) => {
                     if error_count > 0 || (deny_warnings && warning_count > 0) {
@@ -780,11 +865,18 @@ fn dispatch_command(command: Commands) -> Result<()> {
             output,
             debug_info,
             opt_level,
+            link_search,
+            link_lib,
         } => match emit {
             EmitKind::Bytecode => {
                 if opt_level.is_o2() {
                     anyhow::bail!(
                         "--opt-level O2 requires --emit exe; bytecode has no optimization level"
+                    );
+                }
+                if !link_search.is_empty() || !link_lib.is_empty() {
+                    anyhow::bail!(
+                        "--link-search and --link-lib require --emit exe; bytecode builds do not invoke a native linker"
                     );
                 }
                 let output_path = output.unwrap_or_else(|| {
@@ -813,21 +905,30 @@ fn dispatch_command(command: Commands) -> Result<()> {
                         &root.join("yaoxiang.toml"),
                     )
                     .with_context(|| "读取项目配置 yaoxiang.toml 失败")?;
-                    yaoxiang::build_native_project_with_options(
+                    yaoxiang::build_native_project_with_link_options(
                         &file,
                         &output_path,
                         debug_info,
                         optimize,
                         project_config.compile_config(),
+                        &link_search,
+                        &link_lib,
                     )
                     .with_context(|| {
                         format!("Failed to build native executable: {}", file.display())
                     })?;
                 } else {
-                    yaoxiang::build_native_with_options(&file, &output_path, debug_info, optimize)
-                        .with_context(|| {
-                            format!("Failed to build native executable: {}", file.display())
-                        })?;
+                    yaoxiang::build_native_with_link_options(
+                        &file,
+                        &output_path,
+                        debug_info,
+                        optimize,
+                        &link_search,
+                        &link_lib,
+                    )
+                    .with_context(|| {
+                        format!("Failed to build native executable: {}", file.display())
+                    })?;
                 }
             }
         },
@@ -944,6 +1045,45 @@ fn dispatch_command(command: Commands) -> Result<()> {
         Commands::Lsp { .. } => {
             // LSP 服务器使用 stderr 记录日志（stdout 用于 JSON-RPC 通信）
             yaoxiang::lsp::run_lsp_server().context("LSP server error")?;
+        }
+        Commands::Mcp { project_root, .. } => {
+            // MCP 服务器使用 stderr 记录日志（stdout 专供 stdio JSON-RPC 2.0 通信）
+            yaoxiang::mcp::run_mcp_server(project_root).context("MCP server error")?;
+        }
+        Commands::Bindgen {
+            header,
+            lib,
+            output,
+            target,
+            lib_var,
+            preprocess,
+            include_dirs,
+        } => {
+            let target_abi = yaoxiang::bindgen::TargetAbi::parse(&target)?;
+            let config = yaoxiang::bindgen::BindgenConfig {
+                header,
+                lib,
+                output: output.clone(),
+                target: target_abi,
+                lib_var,
+                preprocess,
+                include_dirs,
+            };
+            let generated = yaoxiang::bindgen::generate_bindings(&config)
+                .context("Failed to generate C FFI bindings")?;
+            if let Some(out_path) = output {
+                eprintln!(
+                    "Generated {} (target={}, opaques={}, structs={}, functions={}, skipped={})",
+                    out_path.display(),
+                    generated.target.triple(),
+                    generated.opaque_count,
+                    generated.struct_count,
+                    generated.function_count,
+                    generated.skipped.len()
+                );
+            } else {
+                print!("{}", generated.code);
+            }
         }
     }
 

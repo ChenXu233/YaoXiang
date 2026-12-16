@@ -16,5 +16,6 @@ mod bounds;
 mod bounds_duck;
 mod expressions;
 mod judgement;
+mod r#match;
 mod scope;
 mod statements;

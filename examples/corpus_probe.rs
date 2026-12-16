@@ -143,18 +143,18 @@ fn probe_file(
         Expectation::Behavior => json!({
             "file": relative,
             "expectation": "behavior",
-            "run": capture_run(binary, manifest, file, spec.mode.as_ref()),
+            "run": capture_run(binary, manifest, file, spec.mode.as_ref(), spec.verify.as_ref()),
         }),
         Expectation::CompileError(_) => json!({
             "file": relative,
             "expectation": "compile-error",
-            "check": capture_check(binary, manifest, file),
+            "check": capture_check(binary, manifest, file, spec.verify.as_ref()),
         }),
         Expectation::RuntimeError(_) => json!({
             "file": relative,
             "expectation": "runtime-error",
-            "check": capture_check(binary, manifest, file),
-            "run": capture_run(binary, manifest, file, spec.mode.as_ref()),
+            "check": capture_check(binary, manifest, file, spec.verify.as_ref()),
+            "run": capture_run(binary, manifest, file, spec.mode.as_ref(), spec.verify.as_ref()),
         }),
     }
 }
@@ -164,9 +164,14 @@ fn capture_check(
     binary: &Path,
     manifest: &Path,
     file: &Path,
+    verify: Option<&String>,
 ) -> Value {
-    let output = Command::new(binary)
-        .arg("check")
+    let mut command = Command::new(binary);
+    command.arg("check");
+    if let Some(level) = verify {
+        command.arg("--verify").arg(level);
+    }
+    let output = command
         .arg(file)
         .output()
         .unwrap_or_else(|e| panic!("spawn check 失败 {}: {e}", file.display()));
@@ -190,11 +195,15 @@ fn capture_run(
     manifest: &Path,
     file: &Path,
     mode: Option<&String>,
+    verify: Option<&String>,
 ) -> Value {
     let mut command = Command::new(binary);
     command.arg("run");
     if let Some(mode) = mode {
         command.arg("--runtime").arg(mode);
+    }
+    if let Some(level) = verify {
+        command.arg("--verify").arg(level);
     }
     let output = command
         .arg(file)

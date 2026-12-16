@@ -1,10 +1,14 @@
 ---
 title: 'RFC-028: JIT Compiler — Multi-Tier Execution Engine Within the VM'
-status: 'draft'
-impl_status: 'not-started'
+status: 'Rejected'
 author: '晨煦'
 created: '2026-06-11'
-updated: '2026-07-05'
+updated: '2026-12-13'
+rejected: '2026-12-13'
+reason:
+  'YaoXiang converges its execution roadmap on a compact interpreter plus LLVM AOT native compilation
+  (RFC-018) and will not introduce a Cranelift multi-tier JIT inside the VM, avoiding a third
+  codegen backend along with OSR/deoptimization and runtime code-cache complexity.'
 issue: '#101'
 ---
 

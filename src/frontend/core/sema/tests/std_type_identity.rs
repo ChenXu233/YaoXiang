@@ -334,3 +334,36 @@ fn test_phantom_names_file_error_carry_no_type_identity() {
         "正对照：同一解析器必须给已声明类型 Json 一个有模块键的身份，否则本条判据空转"
     );
 }
+
+/// 病史 + 证明门：命名空间函数调用（如 `string.parse_int("42")`）不是类型构造器，
+/// `ImportFace::type_path` 只接受该模块真正导出的 `ExportKind::Type` 项。
+///
+/// 若不校验导出类别，`use std.string` 后 `ok_r = string.parse_int("42")` 会把
+/// `std.string.parse_int` 误记为 `ok_r` 的 D-6 类型身份，导致 `ok_r.unwrap_or(...)`
+/// 去查 `std.string.parse_int.unwrap_or` 并误报 E1042。
+#[test]
+fn test_type_path_rejects_namespace_function_exports_and_accepts_types() {
+    // Arrange
+    let source = "use std.string\nuse std.result\nmain: () -> Void = {}\n";
+    let module = parse_module(source);
+    let registry = ModuleRegistry::with_std();
+
+    // Act
+    let face = ImportFace::build(&module, &registry, "");
+    let fn_path = face.type_path(WrittenTypeName::from_ast("string.parse_int"));
+    let type_path = face.type_path(WrittenTypeName::from_ast("result.Result"));
+
+    // Assert
+    assert_eq!(
+        fn_path, None,
+        "命名空间函数导出 string.parse_int 不得解析为 D-6 类型身份"
+    );
+    assert_eq!(
+        type_path,
+        Some(crate::frontend::core::types::identity::DefPath::item(
+            "std.result",
+            "Result",
+        )),
+        "正对照：命名空间类型导出 result.Result 必须解析为 std.result.Result"
+    );
+}

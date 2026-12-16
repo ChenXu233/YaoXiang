@@ -7,12 +7,11 @@
 //! `(p_0 : P_0) -> ... -> (p_n : P_n) -> Type_k`；构造子的自由索引变量隐式量化，
 //! 结果索引引用这些自由变量与构造子字段。
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 
 use crate::middle::dep_core::error::CheckError;
 use crate::middle::dep_core::term::{Binder, ConstId, Space, Term, Universe};
+use crate::util::content_hash::ContentHash;
 
 /// 定义是否参与 δ 展开。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -390,15 +389,17 @@ impl Signature {
     }
 }
 
-/// opaque 常量的审计指纹：名字、类型与体一起哈希。
+/// opaque 常量的跨进程稳定审计指纹：复用仓内唯一 SHA-256 单源 [`ContentHash`]，
+/// 对名字、类型与体的规范表示取摘要并截前 8 字节大端整数。
 pub fn opaque_fingerprint(
     name: &ConstId,
     ty: &Term,
     body: &Term,
 ) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    name.hash(&mut hasher);
-    ty.hash(&mut hasher);
-    body.hash(&mut hasher);
-    hasher.finish()
+    let canonical = format!("opaque|{}|{ty:?}|{body:?}", name.as_str());
+    let digest = ContentHash::of_text(&canonical);
+    let bytes = digest.as_bytes();
+    u64::from_be_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
 }

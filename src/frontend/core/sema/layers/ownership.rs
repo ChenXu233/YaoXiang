@@ -19,9 +19,9 @@ use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
 use std::collections::{HashMap, HashSet};
 
-use crate::frontend::core::sema::proof::smt::ast::{SMTResult, SMTSort};
+use crate::frontend::core::sema::proof::smt::ast::SMTResult;
 use crate::frontend::core::sema::proof::smt::backend::{with_shared_solver, SolverConsumer};
-use crate::frontend::core::sema::proof::smt::translate::translate_constraint;
+use crate::frontend::core::sema::proof::smt::translate::{infer_var_sorts, translate_constraint};
 
 // ── ReleasePlan ───────────────────────────────────────────
 
@@ -569,6 +569,16 @@ pub fn fast_path_check(
     write_token: &BrandId,
     write_node: usize,
 ) -> FastPathResult {
+    fast_path_check_impl(tree, cfg, write_token, write_node, true)
+}
+
+fn fast_path_check_impl(
+    tree: &BrandTree,
+    cfg: &ControlFlowGraph,
+    write_token: &BrandId,
+    write_node: usize,
+    allow_smt: bool,
+) -> FastPathResult {
     let conflicting = tree.conflicting_with(write_token);
     if conflicting.is_empty() {
         return FastPathResult::Safe;
@@ -616,7 +626,7 @@ pub fn fast_path_check(
                     .iter()
                     .any(|(succ, kind)| *succ == cur && *kind == EdgeKind::BackEdge);
 
-                if is_back_edge {
+                if is_back_edge && allow_smt {
                     // #312：路径条件取**写节点自身**条件（RFC-009a §反向 BFS：
                     // 判定目标是写节点的路径条件），与循环头条件做蕴含判定。
                     // 任一缺失（无守卫的循环体 / for 循环 / loop）或 SMT 无法证明
@@ -679,8 +689,9 @@ pub(crate) fn smt_cut(
             expr: Box::new(conj.clone()),
         };
 
-        let mut var_sorts: HashMap<String, SMTSort> = HashMap::new();
-        collect_var_sorts(&conj, &mut var_sorts);
+        // 排序推断复用 `proof/smt/translate.rs` 的唯一单源（Phase 3 Slice 3.4），
+        // 避免所有权层另写一套与翻译器存在细微偏差的排序规则。
+        let var_sorts = infer_var_sorts(&conj, &HashMap::new());
 
         // 不可翻译（F10）：判不了就不切断（保守方向 = 回边穿越），不送空表给求解器
         let Some(commands) = translate_constraint(&constraint, &[], &var_sorts) else {
@@ -698,98 +709,6 @@ pub(crate) fn smt_cut(
     }
 }
 
-/// 收集 ConstExpr 中出现的 NamedVar 及其 SMT 排序。
-///
-/// 排序推断：算术/比较运算的操作数为数值（Int）；其余上下文默认 Bool。
-/// 判据保守——排序错误的查询会求解失败 → Unknown → 回边穿越（sound 方向）。
-fn collect_var_sorts(
-    expr: &ConstExpr,
-    sorts: &mut HashMap<String, SMTSort>,
-) {
-    const NUMERIC_OPS: &[BinOp] = &[
-        BinOp::Add,
-        BinOp::Sub,
-        BinOp::Mul,
-        BinOp::Div,
-        BinOp::Mod,
-        BinOp::Lt,
-        BinOp::Le,
-        BinOp::Gt,
-        BinOp::Ge,
-    ];
-
-    fn collect_numeric(
-        expr: &ConstExpr,
-        sorts: &mut HashMap<String, SMTSort>,
-    ) {
-        match expr {
-            ConstExpr::NamedVar(name) => {
-                sorts.insert(name.clone(), SMTSort::Int);
-            }
-            ConstExpr::BinOp { left, right, .. } => {
-                collect_numeric(left, sorts);
-                collect_numeric(right, sorts);
-            }
-            ConstExpr::UnOp { expr, .. } => collect_numeric(expr, sorts),
-            ConstExpr::Call { args, .. } => {
-                for arg in args {
-                    collect_numeric(arg, sorts);
-                }
-            }
-            ConstExpr::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                collect_numeric(condition, sorts);
-                collect_numeric(then_branch, sorts);
-                collect_numeric(else_branch, sorts);
-            }
-            ConstExpr::Range { start, end } => {
-                collect_numeric(start, sorts);
-                collect_numeric(end, sorts);
-            }
-            _ => {}
-        }
-    }
-
-    match expr {
-        ConstExpr::NamedVar(_) => {}
-        ConstExpr::Lit(_) | ConstExpr::Var(_) => {}
-        ConstExpr::BinOp { op, left, right } => {
-            if NUMERIC_OPS.contains(op) {
-                collect_numeric(left, sorts);
-                collect_numeric(right, sorts);
-            } else {
-                collect_var_sorts(left, sorts);
-                collect_var_sorts(right, sorts);
-            }
-        }
-        ConstExpr::UnOp { expr, .. } => collect_var_sorts(expr, sorts),
-        ConstExpr::Call { args, .. } => {
-            for arg in args {
-                collect_var_sorts(arg, sorts);
-            }
-        }
-        ConstExpr::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            // 条件与两分支递归：两分支可能是数值或布尔，交给各自子树判据
-            collect_var_sorts(condition, sorts);
-            collect_var_sorts(then_branch, sorts);
-            collect_var_sorts(else_branch, sorts);
-        }
-        ConstExpr::Range { start, end } => {
-            collect_numeric(start, sorts);
-            collect_numeric(end, sorts);
-        }
-        // 证据字段路径不是 ownership 约束的变量：不登记 sort（编译完整性补臂）
-        ConstExpr::FieldPath { .. } => {}
-    }
-}
-
 // ── 系统谓词生成器（RFC-009a §系统谓词清单） ────────────
 
 /// 借用冲突谓词：`forall t ∈ conflicting(v): dead_at(t, node)`
@@ -800,7 +719,18 @@ pub fn emit_borrow_predicate(
     node_idx: usize,
     span: Span,
 ) -> ProofResult {
-    match fast_path_check(tree, cfg, token, node_idx) {
+    emit_borrow_predicate_with_smt(tree, cfg, token, node_idx, span, true)
+}
+
+fn emit_borrow_predicate_with_smt(
+    tree: &BrandTree,
+    cfg: &ControlFlowGraph,
+    token: &BrandId,
+    node_idx: usize,
+    span: Span,
+    allow_smt: bool,
+) -> ProofResult {
+    match fast_path_check_impl(tree, cfg, token, node_idx, allow_smt) {
         FastPathResult::Safe => Ok(()),
         FastPathResult::Unsafe { live_tokens } => Err(ProofFailure::Disproved(
             super::super::proof::verdict::DisproofModel {
@@ -924,7 +854,19 @@ pub fn check_ownership(
     type_ledger: &HashMap<(usize, String), crate::frontend::core::types::PolyType>,
     call_ownership: &CallOwnershipTable,
 ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
+    check_ownership_with_smt(ctx, module, env, type_ledger, call_ownership, true)
+}
+
+pub fn check_ownership_with_smt(
+    ctx: &mut ProofContext<'_>,
+    module: &Module,
+    env: &crate::frontend::core::sema::environment::TypeEnvironment,
+    type_ledger: &HashMap<(usize, String), crate::frontend::core::types::PolyType>,
+    call_ownership: &CallOwnershipTable,
+    allow_smt: bool,
+) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
     let mut checker = OwnershipChecker::new();
+    checker.allow_smt = allow_smt;
     // #265：共享假设栈——walk_if/walk_while 的分支守卫注入 ctx.assumptions
     std::mem::swap(&mut checker.gamma, &mut ctx.assumptions);
     let result = checker.check_module(module, env, type_ledger, call_ownership);
@@ -1016,6 +958,8 @@ pub struct OwnershipChecker {
     ref_bindings: HashMap<String, BrandId>,
     /// #312：最近一次 Borrow 表达式创建的令牌（Assign 臂捕获后绑到目标变量）
     last_created_token: Option<BrandId>,
+    /// 是否允许回边 SMT 逻辑切断（L0 免 Z3 模式为 false）
+    allow_smt: bool,
 }
 
 impl Default for OwnershipChecker {
@@ -1053,6 +997,7 @@ impl OwnershipChecker {
             current_spawn_refs: HashSet::new(),
             field_assignments: Vec::new(),
             gamma: crate::frontend::core::sema::proof::assumptions::FlowSensitiveGamma::new(),
+            allow_smt: true,
         }
     }
 
@@ -2889,12 +2834,13 @@ impl OwnershipChecker {
 
         // 排空待定写操作：反向 BFS（CFG + BrandTree + 消费者此时全部完整）
         for pending in self.pending_writes.drain(..) {
-            results.push(emit_borrow_predicate(
+            results.push(emit_borrow_predicate_with_smt(
                 &self.brand_tree,
                 &self.cfg,
                 &pending.token,
                 pending.node_idx,
                 pending.span,
+                self.allow_smt,
             ));
         }
 

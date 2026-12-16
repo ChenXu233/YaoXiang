@@ -72,7 +72,13 @@ fn test_build_opt_level_o2_rejects_bytecode_emit() {
     );
 }
 
-#[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "llvm",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )
+))]
 mod enabled {
     use super::test_yx_bin;
     use std::path::{Path, PathBuf};
@@ -5894,6 +5900,23 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_dict_overwrite_from_own_string_value_is_memory_safe() {
+        // Arrange: 新字典的值借自 dst 当前持有的旧字典；全部插入完成前不得释放旧槽。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    mut d = {\"k\": \"a\" + \"b\"}\n",
+            "    d = {\"k\": d[\"k\"]}\n",
+            "    assert.assert(d[\"k\"] == \"ab\", \"value from overwritten dict\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert: O0/O2 均与 VM 同结果，且旧字典、新字典和字符串的 RC 全部结清。
+        assert_native_rc_balanced(source, "dict_overwrite_own_value");
+    }
+
+    #[test]
     fn test_native_dict_phi_transfer_releases_exactly_once() {
         // Arrange：两个 if 臂各分配一个 Dict，单用 incoming 把引用直接交给 Phi
         // （S4.2 把 Dict 纳入 S3.5 的转移规则），随最后一个引用回收。
@@ -6700,8 +6723,8 @@ mod enabled {
 
     #[test]
     fn test_native_struct_alias_releases_with_last_reference() {
-        // Arrange: 构造一个 Struct，再经别名读取；堆对象应只分配一次并在
-        // 最后一个引用释放时回收。
+        // Arrange: 只读 Struct（模块内无 StoreField 写入）走栈扁平值布局，
+        // 零堆对象分配。
         let source = concat!(
             "use std.assert\n",
             "Point: Type = { x: Int, y: Int }\n",
@@ -6715,7 +6738,29 @@ mod enabled {
         );
 
         // Act / Assert
-        assert_native_owned_rc_counts(source, "struct_alias", 1);
+        assert_native_owned_rc_counts(source, "struct_alias", 0);
+    }
+
+    #[test]
+    fn test_native_mutable_struct_alias_write_and_release_matches_vm() {
+        // Arrange: 模块内被 StoreField 修改的 Struct 保留堆句柄以维护别名写回语义，
+        // 堆对象分配一次并在最后引用离开作用域时释放一次。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    q = p\n",
+            "    q.x = 9\n",
+            "    assert.assert(p.x == 9, \"mutable struct alias write-back\")\n",
+            "    assert.assert(p.y == 2, \"mutable struct untouched field\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "mutable_struct_alias");
+        assert_native_owned_rc_counts(source, "mutable_struct_alias_rc", 1);
     }
 
     #[test]
@@ -6969,8 +7014,8 @@ mod enabled {
 
     #[test]
     fn test_native_tuple_string_fields_are_released_exactly_once() {
-        // Arrange: 两个 owned String 字段 + 元组对象本身 = 3 个堆对象；别名读取
-        // 不改变计数，字段与对象都必须在结束前各释放一次。
+        // Arrange: Tuple 走栈扁平值布局（零堆对象头），仅两个动态 String 字段
+        // 为堆对象（2 个）；别名读取不增加计数，结束前两个 String 各释放一次。
         let source = concat!(
             "use std.io\n",
             "main: () -> Void = {\n",
@@ -6983,7 +7028,7 @@ mod enabled {
         );
 
         // Act / Assert
-        assert_native_owned_rc_counts(source, "tuple_owned", 3);
+        assert_native_owned_rc_counts(source, "tuple_owned", 2);
     }
 
     #[test]
@@ -7170,8 +7215,8 @@ mod enabled {
 
     #[test]
     fn test_native_tuple_equality_string_fields_are_released_exactly_once() {
-        // Arrange：两个 (String, String) 元组（各自两个 owned 字符串）= 4 个
-        // 堆对象；判等只读字段，结束后两个元组析构各释放自己的字符串。
+        // Arrange：Tuple 走栈扁平值布局，仅两个动态拼接 String（"ab"/"cd" 为永生常量）
+        // 为堆对象 = 2 个；判等只读字段，结束后两个动态字符串各释放一次。
         let source = concat!(
             "use std.assert\n",
             "main: () -> Void = {\n",
@@ -7183,7 +7228,7 @@ mod enabled {
         );
 
         // Act / Assert
-        assert_native_owned_rc_counts(source, "tuple_equality_owned", 4);
+        assert_native_owned_rc_counts(source, "tuple_equality_owned", 2);
     }
 
     #[test]
@@ -7295,9 +7340,1582 @@ mod enabled {
             "rejection must carry a source position: {detail}"
         );
     }
+
+    #[test]
+    fn test_native_enum_unit_and_equality_match_vm() {
+        // Arrange: 纯单位和类型走 `{ i32 }` 栈扁平表示，零堆分配、零 RC。
+        let source = concat!(
+            "use std.assert\n",
+            "Color: Type = {\n",
+            "    red: () -> Color,\n",
+            "    green: () -> Color,\n",
+            "    blue: () -> Color,\n",
+            "}\n",
+            "score: (c: Color) -> Int = (c) => match c {\n",
+            "    Color.red -> 1,\n",
+            "    Color.green -> 2,\n",
+            "    Color.blue -> 3,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(Color.green() == Color.green(), \"same unit variant equal\")\n",
+            "    assert.assert(Color.green() != Color.blue(), \"different unit variants not equal\")\n",
+            "    assert.assert(score(Color.green()) == 2, \"match unit enum param\")\n",
+            "    assert.assert(score(Color.blue()) == 3, \"match unit enum blue\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "enum_unit_eq");
+        assert_native_owned_rc_counts(source, "enum_unit_rc", 0);
+    }
+
+    #[test]
+    fn test_native_enum_scalar_and_tuple_payloads_match_vm() {
+        // Arrange: 含标量与多字段 Tuple 载荷的和类型走扁平栈联合体 `{ i32, [N x i64] }`，零堆分配。
+        let source = concat!(
+            "use std.assert\n",
+            "Shape: Type = {\n",
+            "    circle: (Int) -> Shape,\n",
+            "    rect: (Int, Int) -> Shape,\n",
+            "    empty: () -> Shape,\n",
+            "}\n",
+            "area: (s: Shape) -> Int = (s) => match s {\n",
+            "    Shape.circle(r) -> r * r * 3,\n",
+            "    Shape.rect(w, h) -> w * h,\n",
+            "    Shape.empty -> 0,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(area(Shape.circle(4)) == 48, \"circle area\")\n",
+            "    assert.assert(area(Shape.rect(5, 6)) == 30, \"rect area\")\n",
+            "    assert.assert(area(Shape.empty()) == 0, \"empty area\")\n",
+            "    assert.assert(Shape.circle(4) == Shape.circle(4), \"payload eq true\")\n",
+            "    assert.assert(Shape.rect(5, 6) != Shape.rect(5, 7), \"payload ne true\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "enum_payload_match");
+        assert_native_owned_rc_counts(source, "enum_payload_rc", 0);
+    }
+
+    #[test]
+    fn test_native_enum_option_and_result_string_rc_matches_vm() {
+        // Arrange: Option(String) 与 Result(Int, String) 的和类型本体走栈扁平布局，
+        // 仅内部两个动态拼接 String 为堆对象（alloc == 2, free == 2, live == 0）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.option\n",
+            "use std.result\n",
+            "unwrap_or_zero: (r: Result(Int, String)) -> Int = (r) => match r {\n",
+            "    Result.ok(v) -> v,\n",
+            "    Result.err(_) -> 0,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    o1 = Option(String).some(\"he\" + \"llo\")\n",
+            "    o2 = Option(String).none()\n",
+            "    msg = match o1 {\n",
+            "        Option.some(s) -> s,\n",
+            "        Option.none -> \"fallback\",\n",
+            "    }\n",
+            "    io.println(msg)\n",
+            "    assert.assert(o2 == Option(String).none(), \"option none equal\")\n",
+            "    r1 = Result(Int, String).ok(42)\n",
+            "    r2 = Result(Int, String).err(\"bad\" + \"!\")\n",
+            "    assert.assert(unwrap_or_zero(r1) == 42, \"result ok match\")\n",
+            "    assert.assert(unwrap_or_zero(r2) == 0, \"result err wildcard match\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "enum_option_result_string");
+        assert_native_owned_rc_counts(source, "enum_option_result_string_rc", 2);
+    }
+
+    #[test]
+    fn test_native_fbip_string_concat_chain_reuses_buffer_with_single_alloc() {
+        // Arrange: 链式拼接 `(("a" + "b") + "c") + "d"` 通过 Perceus 转移 + FBIP
+        // `__yx_rt_str_concat_reuse` 原地 realloc 复用同一块堆缓冲：全程仅 1 次 alloc / 1 次 free。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    s = ((\"a\" + \"b\") + \"c\") + \"d\"\n",
+            "    assert.assert(s == \"abcd\", \"chained fbip concat\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_str_chain");
+        assert_native_owned_rc_counts(source, "fbip_str_chain_rc", 1);
+    }
+
+    #[test]
+    fn test_native_fbip_loop_string_concat_reuses_buffer_with_single_alloc() {
+        // Arrange: 回归测试 — `while` 循环体内 `s = s + "Hello World!"` 以 `Add { dst: Local }`
+        // 直接写回槽位，Perceus 局部槽窃取必须覆盖 `Add` 写槽，使 200 次拼接全程仅 1 次 alloc/free。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    mut s = \"\"\n",
+            "    mut i = 0\n",
+            "    while i < 200 {\n",
+            "        s = s + \"Hello World!\"\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    assert.assert(string.len(s) == 2400, \"loop fbip concat len\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_str_loop");
+        assert_native_owned_rc_counts(source, "fbip_str_loop_rc", 1);
+    }
+
+    #[test]
+    fn test_native_loop_overwrite_mut_owned_locals_releases_previous_values() {
+        // Arrange: 回归测试 — 循环内不读旧值直接覆写 `mut` String / Vec / Dict 局部槽、
+        // 自赋值 `s = s`、共享别名拼接 COW、自拼接 `s = s + s` 及循环内 `match` 动态字符串，
+        // 均必须保持结果正确、别名不被原地篡改且 RC 零泄漏。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "Choice: Type = {\n",
+            "    tag_a: (Int) -> Choice,\n",
+            "    tag_b: () -> Choice,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    mut s = \"init\" + \"!\"\n",
+            "    mut xs = [1, 2]\n",
+            "    mut d = {\"k\": 1}\n",
+            "    mut m_str = \"seed\" + \"0\"\n",
+            "    mut i = 0\n",
+            "    while i < 20 {\n",
+            "        s = \"a\" + \"b\"\n",
+            "        s = s\n",
+            "        xs = [i, i + 1]\n",
+            "        d = {\"k\": i}\n",
+            "        c = if i % 2 == 0 { Choice.tag_a(i) } else { Choice.tag_b() }\n",
+            "        m_str = match c {\n",
+            "            Choice.tag_a(_) -> \"even\" + \"_v\",\n",
+            "            Choice.tag_b() -> \"odd\" + \"_v\",\n",
+            "        }\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    mut base = \"x\" + \"y\"\n",
+            "    alias = base\n",
+            "    base = base + \"z\"\n",
+            "    assert.assert(alias == \"xy\", \"shared alias must stay intact after COW concat\")\n",
+            "    assert.assert(base == \"xyz\", \"COW concat result\")\n",
+            "    mut dup = \"a\" + \"b\"\n",
+            "    dup = dup + dup\n",
+            "    assert.assert(dup == \"abab\", \"self concat s = s + s\")\n",
+            "    assert.assert(string.len(s) == 2, \"overwritten string len\")\n",
+            "    assert.assert(m_str == \"odd_v\", \"loop match overwritten string\")\n",
+            "    assert.assert(xs[0] == 19, \"overwritten vec elem\")\n",
+            "    assert.assert(d[\"k\"] == 19, \"overwritten dict val\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "loop_overwrite_owned_locals");
+    }
+
+    #[test]
+    fn test_native_fbip_std_list_loop_reuses_vec_in_place_matches_vm() {
+        // Arrange: 循环中对独占 `Vec(Int)` 反复执行 `list.append` / `list.set` / `list.pop`，
+        // Perceus 局部槽窃取保证每次调用 `refcount == 1`，全程仅 1 个 Vec 堆对象（零拷贝复用）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    mut xs = [10]\n",
+            "    mut i = 0\n",
+            "    while i < 8 {\n",
+            "        xs = list.append(xs, i)\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    xs = list.set(xs, 0, 99)\n",
+            "    xs = list.pop(xs)\n",
+            "    assert.assert(list.len(xs) == 8, \"fbip list len\")\n",
+            "    assert.assert(list.get(xs, 0) == 99, \"fbip list set 0\")\n",
+            "    assert.assert(list.get(xs, 7) == 6, \"fbip list pop last\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_list_loop");
+        assert_native_owned_rc_counts(source, "fbip_list_loop_rc", 1);
+    }
+
+    #[test]
+    fn test_native_fbip_std_list_string_and_shared_cow_match_vm() {
+        // Arrange: `Vec(String)` 走 `list.append` / `list.set` / `list.pop` 并在函数借用参数
+        // 共享（`refcount > 1`）时自动触发写时拷贝，不篡改调用方原容器且零泄漏。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "extend_copy: (xs: Vec(String)) -> Vec(String) = (xs) => {\n",
+            "    ys = list.append(xs, \"c\" + \"d\")\n",
+            "    return ys\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    base = [\"a\" + \"b\"]\n",
+            "    out = extend_copy(base)\n",
+            "    assert.assert(list.len(out) == 2, \"extended len\")\n",
+            "    assert.assert(list.get(out, 0) == \"ab\", \"extended elem 0\")\n",
+            "    assert.assert(list.get(out, 1) == \"cd\", \"extended elem 1\")\n",
+            "    shrunk = list.pop(out)\n",
+            "    assert.assert(list.len(shrunk) == 1, \"popped len\")\n",
+            "    assert.assert(list.get(shrunk, 0) == \"ab\", \"popped elem 0\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "fbip_list_string_cow");
+        assert_native_rc_release(source, "fbip_list_string_cow_rc");
+    }
+
+    #[test]
+    fn test_native_discarded_list_get_string_is_released() {
+        // Arrange: list.get(String) 为调用方 retain 一份新引用，表达式语句丢弃它也须释放。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\" + \"b\"]\n",
+            "    list.get(xs, 0)\n",
+            "    assert.assert(list.get(xs, 0) == \"ab\", \"source vec stays borrowed\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "discarded_list_get_string");
+    }
+
+    #[test]
+    fn test_native_discarded_list_vec_results_are_released() {
+        // Arrange: set/pop 的消费型 Vec 死结果没有 Drop 时，返回引用仍须恰好释放一次。
+        let source = concat!(
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    list.set([\"a\" + \"b\"], 0, \"c\" + \"d\")\n",
+            "    list.pop([\"e\" + \"f\"])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert: 两种表达式语句都生成无使用、无 Drop 的 owned Value。
+        assert_native_rc_balanced(source, "discarded_list_vec_results");
+    }
+
+    #[test]
+    fn test_native_discarded_list_append_vec_result_is_released() {
+        // Arrange: 合成 IR 绕过 lower 的 append→StoreIndex 特化，直驱 StdListOp::Append 的 dst=None。
+        let vec_int = MonoType::make_vec(MonoType::Int(64));
+        let mut module = ModuleIR::default();
+        module.functions.push(FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::AllocArray {
+                            dst: Operand::Value(ValueId(0)),
+                            size: Operand::Const(ConstValue::Int(0)),
+                            elem_size: Operand::Const(ConstValue::Int(8)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String("std.list.append".to_string())),
+                            args: vec![
+                                Operand::Value(ValueId(0)),
+                                Operand::Const(ConstValue::Int(1)),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![ValueInfo {
+                    ty: vec_int,
+                    debug_name: None,
+                    defining_block: 0,
+                }],
+                value_slots: vec![],
+            },
+        });
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("main".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+
+        // Act / Assert: FBIP 转移输入后，被丢弃的返回句柄负责释放唯一 Vec。
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "discarded_list_append", optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "discarded append failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                (trace.alloc, trace.free, trace.live),
+                (1, 1, 0),
+                "discarded append must release its returned Vec (optimize={optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_fbip_std_list_shared_caller_vec_stays_unchanged_after_cow() {
+        // Arrange: 合成 IR——在保留原容器局部槽 `base`（refcount >= 2）的前提下，
+        // 依次对 `base` 执行 `std.list.append` / `std.list.set` / `std.list.pop`，
+        // 随后再次通过 `std.list.len(base)` 与 `std.list.get(base, 0)` 直接观察原容器：
+        // 确认原容器长度与元素内容完全未被篡改，三个 CoW 结果各自正确，且所有动态 String
+        // 与 Vec 句柄零泄漏（alloc == free && live == 0）。
+        use yaoxiang::frontend::core::sema::MonoType;
+        use yaoxiang::middle::ir::ir::{ValueId, ValueInfo};
+
+        let string_ty = || MonoType::Generic {
+            name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                .expect("String is a valid bare type name"),
+            args: Vec::new(),
+        };
+        let vec_str = || MonoType::make_vec(string_ty());
+        let mut values = Vec::new();
+        let mut push_val = |ty: MonoType| -> ValueId {
+            let id = ValueId(values.len() as u32);
+            values.push(ValueInfo {
+                ty,
+                debug_name: None,
+                defining_block: 0,
+            });
+            id
+        };
+
+        let v_ab = push_val(string_ty());
+        let v_base_init = push_val(vec_str());
+        let v_base_1 = push_val(vec_str());
+        let v_cd = push_val(string_ty());
+        let v_appended = push_val(vec_str());
+        let v_base_2 = push_val(vec_str());
+        let v_xy = push_val(string_ty());
+        let v_updated = push_val(vec_str());
+        let v_base_3 = push_val(vec_str());
+        let v_popped = push_val(vec_str());
+        let v_base_len_arg = push_val(vec_str());
+        let v_base_len = push_val(MonoType::Int(64));
+        let v_base_len_ok = push_val(MonoType::Bool);
+        let v_base_get_arg = push_val(vec_str());
+        let v_base_elem = push_val(string_ty());
+        let v_base_elem_ok = push_val(MonoType::Bool);
+        let v_app_len_arg = push_val(vec_str());
+        let v_app_len = push_val(MonoType::Int(64));
+        let v_app_len_ok = push_val(MonoType::Bool);
+        let v_app_get_arg = push_val(vec_str());
+        let v_app_elem = push_val(string_ty());
+        let v_app_elem_ok = push_val(MonoType::Bool);
+        let v_upd_get_arg = push_val(vec_str());
+        let v_upd_elem = push_val(string_ty());
+        let v_upd_elem_ok = push_val(MonoType::Bool);
+        let v_pop_len_arg = push_val(vec_str());
+        let v_pop_len = push_val(MonoType::Int(64));
+        let v_pop_len_ok = push_val(MonoType::Bool);
+
+        let instrs = vec![
+            // base = ["a" + "b"]
+            Instruction::Add {
+                dst: Operand::Value(v_ab),
+                lhs: Operand::Const(ConstValue::String("a".to_string())),
+                rhs: Operand::Const(ConstValue::String("b".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::AllocArray {
+                dst: Operand::Value(v_base_init),
+                size: Operand::Const(ConstValue::Int(1)),
+                elem_size: Operand::Const(ConstValue::Int(1)),
+                span: Span::dummy(),
+            },
+            Instruction::StoreIndex {
+                dst: Operand::Value(v_base_init),
+                index: Operand::Const(ConstValue::Int(0)),
+                src: Operand::Value(v_ab),
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(0),
+                src: Operand::Value(v_base_init),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_init),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_ab),
+                span: Span::dummy(),
+            },
+            // appended = std.list.append(base, "c" + "d")
+            Instruction::Load {
+                dst: Operand::Value(v_base_1),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Add {
+                dst: Operand::Value(v_cd),
+                lhs: Operand::Const(ConstValue::String("c".to_string())),
+                rhs: Operand::Const(ConstValue::String("d".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_appended)),
+                func: Operand::Const(ConstValue::String("std.list.append".to_string())),
+                args: vec![Operand::Value(v_base_1), Operand::Value(v_cd)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(1),
+                src: Operand::Value(v_appended),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_appended),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_1),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_cd),
+                span: Span::dummy(),
+            },
+            // updated = std.list.set(base, 0, "x" + "y")
+            Instruction::Load {
+                dst: Operand::Value(v_base_2),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Add {
+                dst: Operand::Value(v_xy),
+                lhs: Operand::Const(ConstValue::String("x".to_string())),
+                rhs: Operand::Const(ConstValue::String("y".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_updated)),
+                func: Operand::Const(ConstValue::String("std.list.set".to_string())),
+                args: vec![
+                    Operand::Value(v_base_2),
+                    Operand::Const(ConstValue::Int(0)),
+                    Operand::Value(v_xy),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(2),
+                src: Operand::Value(v_updated),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_updated),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_2),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_xy),
+                span: Span::dummy(),
+            },
+            // popped = std.list.pop(base)
+            Instruction::Load {
+                dst: Operand::Value(v_base_3),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_popped)),
+                func: Operand::Const(ConstValue::String("std.list.pop".to_string())),
+                args: vec![Operand::Value(v_base_3)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Store {
+                dst: Operand::Local(3),
+                src: Operand::Value(v_popped),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_popped),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_3),
+                span: Span::dummy(),
+            },
+            // 观察原容器 base：长度必须仍为 1，元素 0 必须仍为 "ab"
+            Instruction::Load {
+                dst: Operand::Value(v_base_len_arg),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_base_len)),
+                func: Operand::Const(ConstValue::String("std.list.len".to_string())),
+                args: vec![Operand::Value(v_base_len_arg)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_len_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_base_len_ok),
+                lhs: Operand::Value(v_base_len),
+                rhs: Operand::Const(ConstValue::Int(1)),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_base_len_ok),
+                    Operand::Const(ConstValue::String("base len unchanged".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Load {
+                dst: Operand::Value(v_base_get_arg),
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_base_elem)),
+                func: Operand::Const(ConstValue::String("std.list.get".to_string())),
+                args: vec![
+                    Operand::Value(v_base_get_arg),
+                    Operand::Const(ConstValue::Int(0)),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_get_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_base_elem_ok),
+                lhs: Operand::Value(v_base_elem),
+                rhs: Operand::Const(ConstValue::String("ab".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_base_elem_ok),
+                    Operand::Const(ConstValue::String("base elem 0 unchanged".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_base_elem),
+                span: Span::dummy(),
+            },
+            // 验证 appended == ["ab", "cd"]
+            Instruction::Load {
+                dst: Operand::Value(v_app_len_arg),
+                src: Operand::Local(1),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_app_len)),
+                func: Operand::Const(ConstValue::String("std.list.len".to_string())),
+                args: vec![Operand::Value(v_app_len_arg)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_app_len_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_app_len_ok),
+                lhs: Operand::Value(v_app_len),
+                rhs: Operand::Const(ConstValue::Int(2)),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_app_len_ok),
+                    Operand::Const(ConstValue::String("appended len".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Load {
+                dst: Operand::Value(v_app_get_arg),
+                src: Operand::Local(1),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_app_elem)),
+                func: Operand::Const(ConstValue::String("std.list.get".to_string())),
+                args: vec![
+                    Operand::Value(v_app_get_arg),
+                    Operand::Const(ConstValue::Int(1)),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_app_get_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_app_elem_ok),
+                lhs: Operand::Value(v_app_elem),
+                rhs: Operand::Const(ConstValue::String("cd".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_app_elem_ok),
+                    Operand::Const(ConstValue::String("appended elem 1".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_app_elem),
+                span: Span::dummy(),
+            },
+            // 验证 updated == ["xy"]
+            Instruction::Load {
+                dst: Operand::Value(v_upd_get_arg),
+                src: Operand::Local(2),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_upd_elem)),
+                func: Operand::Const(ConstValue::String("std.list.get".to_string())),
+                args: vec![
+                    Operand::Value(v_upd_get_arg),
+                    Operand::Const(ConstValue::Int(0)),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_upd_get_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_upd_elem_ok),
+                lhs: Operand::Value(v_upd_elem),
+                rhs: Operand::Const(ConstValue::String("xy".to_string())),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_upd_elem_ok),
+                    Operand::Const(ConstValue::String("updated elem 0".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_upd_elem),
+                span: Span::dummy(),
+            },
+            // 验证 popped == []
+            Instruction::Load {
+                dst: Operand::Value(v_pop_len_arg),
+                src: Operand::Local(3),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: Some(Operand::Value(v_pop_len)),
+                func: Operand::Const(ConstValue::String("std.list.len".to_string())),
+                args: vec![Operand::Value(v_pop_len_arg)],
+                def: None,
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Value(v_pop_len_arg),
+                span: Span::dummy(),
+            },
+            Instruction::Eq {
+                dst: Operand::Value(v_pop_len_ok),
+                lhs: Operand::Value(v_pop_len),
+                rhs: Operand::Const(ConstValue::Int(0)),
+                span: Span::dummy(),
+            },
+            Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("std.assert.assert".to_string())),
+                args: vec![
+                    Operand::Value(v_pop_len_ok),
+                    Operand::Const(ConstValue::String("popped len".to_string())),
+                ],
+                def: None,
+                span: Span::dummy(),
+            },
+            // 释放全部 4 个 Vec 槽
+            Instruction::Drop {
+                src: Operand::Local(3),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Local(2),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Local(1),
+                span: Span::dummy(),
+            },
+            Instruction::Drop {
+                src: Operand::Local(0),
+                span: Span::dummy(),
+            },
+            Instruction::Ret {
+                value: None,
+                span: Span::dummy(),
+            },
+        ];
+
+        let mut module = ModuleIR::default();
+        module.functions.push(FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: instrs,
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![
+                    LocalSlot::temp(vec_str()),
+                    LocalSlot::temp(vec_str()),
+                    LocalSlot::temp(vec_str()),
+                    LocalSlot::temp(vec_str()),
+                ],
+                values,
+                value_slots: vec![],
+            },
+        });
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("main".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+
+        // Act / Assert
+        for optimize in [false, true] {
+            let (_dir, executable) =
+                build_synthetic(&module, "fbip_list_shared_preserve", optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "shared Vec CoW preserve fixture failed (O{}): {}",
+                u8::from(optimize),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert!(
+                trace.alloc >= 7,
+                "expected base + 3 CoW Vec copies + 3 dynamic strings (alloc >= 7), got alloc={} free={} live={} (O{})",
+                trace.alloc,
+                trace.free,
+                trace.live,
+                u8::from(optimize)
+            );
+            assert_eq!(
+                trace.alloc,
+                trace.free,
+                "all dynamic strings and CoW Vec copies must balance (O{}): alloc={} free={} live={}",
+                u8::from(optimize),
+                trace.alloc,
+                trace.free,
+                trace.live
+            );
+            assert_eq!(
+                trace.live,
+                0,
+                "zero heap objects may remain live after shared CoW preserve test (O{}): alloc={} free={} live={}",
+                u8::from(optimize),
+                trace.alloc,
+                trace.free,
+                trace.live
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_tuple_load_field_string_survives_tuple_drop_and_return() {
+        // Arrange: 合成 IR 复现 Tuple LoadField 读取动态 String 字段后立即 Drop 原 Tuple
+        // 再经 Ret 返回该 String 的路径——LoadField 必须为非借用 String 字段获取独立引用，
+        // 避免 Drop(Tuple) 提前释放并毒化字符串（UAF），且调用方释放后 alloc == free == 1、live == 0。
+        use yaoxiang::frontend::core::sema::MonoType;
+        use yaoxiang::middle::ir::ir::{ValueId, ValueInfo};
+
+        let string_ty = || MonoType::Generic {
+            name: yaoxiang::frontend::core::types::identity::Nominal::flat("String")
+                .expect("String is a valid bare type name"),
+            args: Vec::new(),
+        };
+        let tuple_ty = || MonoType::make_tuple(vec![string_ty(), MonoType::Int(64)]);
+
+        let extract_fn = FunctionIR {
+            name: "extract_str".to_string(),
+            def: None,
+            params: vec![],
+            return_type: string_ty(),
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Add {
+                            dst: Operand::Value(ValueId(0)),
+                            lhs: Operand::Const(ConstValue::String("hel".to_string())),
+                            rhs: Operand::Const(ConstValue::String("lo".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::NewTuple {
+                            dst: Operand::Value(ValueId(1)),
+                            items: vec![
+                                Operand::Value(ValueId(0)),
+                                Operand::Const(ConstValue::Int(42)),
+                            ],
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::LoadField {
+                            dst: Operand::Value(ValueId(2)),
+                            src: Operand::Value(ValueId(1)),
+                            field: 0,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(1)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(2))),
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ValueInfo {
+                        ty: string_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: tuple_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: string_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+
+        let main_fn = FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Call {
+                            dst: Some(Operand::Value(ValueId(0))),
+                            func: Operand::Const(ConstValue::String("extract_str".to_string())),
+                            args: vec![],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Eq {
+                            dst: Operand::Value(ValueId(1)),
+                            lhs: Operand::Value(ValueId(0)),
+                            rhs: Operand::Const(ConstValue::String("hello".to_string())),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String(
+                                "std.assert.assert".to_string(),
+                            )),
+                            args: vec![
+                                Operand::Value(ValueId(1)),
+                                Operand::Const(ConstValue::String(
+                                    "extracted string survives tuple drop".to_string(),
+                                )),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ValueInfo {
+                        ty: string_ty(),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: MonoType::Bool,
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+
+        let mut module = ModuleIR::default();
+        module.functions.push(extract_fn);
+        module.functions.push(main_fn);
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("main".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+
+        // Act / Assert
+        for optimize in [false, true] {
+            let (_dir, executable) =
+                build_synthetic(&module, "tuple_load_field_string_survives_drop", optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "Tuple LoadField String after Drop(Tuple) failed (O{}): {}",
+                u8::from(optimize),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                (trace.alloc, trace.free, trace.live),
+                (1, 1, 0),
+                "dynamic string extracted via LoadField must be allocated and freed exactly once (O{})",
+                u8::from(optimize)
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_pgo_refined_division_and_loop_vec_sum_match_vm() {
+        // Arrange: 覆盖 Phase 3 Slice 3.2 端到端 PGO 路径——精化正整数除数（免除零/溢出检查）、
+        // 常量上界归纳循环（免递增溢出检查）与 `while i < xs.length` 遍历（免 Vec 越界检查），
+        // O0/O2 输出必须与 VM 逐字等价且零堆泄漏。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "Positive: (x: Int) -> Type = { x > 0 }\n",
+            "div_pos: (a: Int, d: Positive(d)) -> Int = (a, d) => a / d\n",
+            "sum_loop: (xs: Vec(Int)) -> Int = (xs) => {\n",
+            "    mut i = 0\n",
+            "    mut acc = 0\n",
+            "    while i < xs.length {\n",
+            "        acc = acc + xs[i]\n",
+            "        i = i + 1\n",
+            "    }\n",
+            "    return acc\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    xs = [10, 20, 30, 40]\n",
+            "    total = sum_loop(xs)\n",
+            "    assert.assert(total == 100, \"loop sum\")\n",
+            "    assert.assert(div_pos(total, 4) == 25, \"refined positive div\")\n",
+            "    mut k = 0\n",
+            "    mut s = 0\n",
+            "    while k < 100 {\n",
+            "        s = s + (k * 2 + 1)\n",
+            "        k = k + 1\n",
+            "    }\n",
+            "    assert.assert(s == 10000, \"bounded loop arith\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "pgo_refined_and_loop");
+        assert_native_rc_balanced(source, "pgo_refined_and_loop_rc");
+    }
+
+    #[test]
+    fn test_native_pgo_renamed_cross_param_and_nested_loop_still_trap() {
+        // Arrange: 端到端验证 B2 与 B3 负向场景在 O0/O2 下均与 VM 一致触发 trap（绝不误消检查）。
+        let cross_param_source = concat!(
+            "Positive: (x: Int) -> Type = { x > 0 }\n",
+            "f: (a: Int, b: Positive(a)) -> Int = (x, a) => x / a\n",
+            "main: () -> Int = {\n",
+            "    return f(1, 0)\n",
+            "}\n",
+            "main()\n",
+        );
+        let nested_overflow_source = concat!(
+            "main: () -> Int = {\n",
+            "    mut i = 0\n",
+            "    while i < 1 {\n",
+            "        mut j = 0\n",
+            "        while j < 2 {\n",
+            "            i = i + 1\n",
+            "            j = j + 1\n",
+            "        }\n",
+            "    }\n",
+            "    return i + 9223372036854775806\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act & Assert: 精确断言正常退出码 1 与预期运行时诊断码（排除 SIGFPE 等异常信号终止误判）
+        for (stem, source, expected_code, expected_msg) in [
+            (
+                "pgo_cross_param_trap",
+                cross_param_source,
+                "E6001",
+                "division by zero",
+            ),
+            (
+                "pgo_nested_loop_overflow",
+                nested_overflow_source,
+                "E6007",
+                "overflow",
+            ),
+        ] {
+            let (_vm_dir, vm_src, _) = build(source, &format!("{stem}_vm"), false);
+            let vm = Command::new(test_yx_bin())
+                .arg("run")
+                .arg(&vm_src)
+                .output()
+                .expect("run VM trap fixture");
+            let vm_stderr = String::from_utf8_lossy(&vm.stderr);
+            assert!(!vm.status.success(), "VM must trap on {stem}, got success");
+            assert!(
+                vm_stderr.contains(expected_code)
+                    || vm_stderr.to_lowercase().contains(expected_msg),
+                "VM stderr for {stem} must report {expected_code}/{expected_msg}, got: {vm_stderr}"
+            );
+            for optimize in [false, true] {
+                let (_dir, _src, exe) = build(source, stem, optimize);
+                let native = run_native(&exe);
+                let native_stderr = String::from_utf8_lossy(&native.stderr);
+                assert_eq!(
+                    native.status.code(),
+                    Some(1),
+                    "native AOT must exit cleanly via runtime trap (code=1, not signal) on {stem} (optimize={optimize}), stderr={native_stderr}"
+                );
+                assert!(
+                    native_stderr.contains(expected_code)
+                        && native_stderr.to_lowercase().contains(expected_msg),
+                    "native AOT stderr for {stem} (optimize={optimize}) must report {expected_code} + {expected_msg}, got: {native_stderr}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_extern_c_non_optional_null_returns_fail() {
+        // Arrange: RFC-026 §4.5——非可选不透明句柄与 String 收到 C NULL 时都必须失败。
+        let dir = TempDir::new().expect("create null opaque return tempdir");
+        let c_path = dir.path().join("null_handle.c");
+        let obj_path = dir.path().join("null_handle.o");
+        let archive_path = dir.path().join("libnull_handle.a");
+        std::fs::write(
+            &c_path,
+            concat!(
+                "#include <stddef.h>\n",
+                "typedef struct null_handle null_handle;\n",
+                "null_handle *always_null(void) { return NULL; }\n",
+                "const char *always_null_c_string(void) { return NULL; }\n",
+                "const char *empty_c_string(void) { return \"\"; }\n",
+            ),
+        )
+        .expect("write null_handle.c");
+        let cc = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| std::ffi::OsString::from("cc"));
+        let cc_out = Command::new(&cc)
+            .args(["-std=c11", "-O2", "-fPIC", "-c"])
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&obj_path)
+            .output()
+            .expect("compile null_handle.c");
+        assert!(
+            cc_out.status.success(),
+            "compiling null_handle.c failed: {}",
+            String::from_utf8_lossy(&cc_out.stderr)
+        );
+        let ar_out = Command::new("ar")
+            .arg("rcs")
+            .arg(&archive_path)
+            .arg(&obj_path)
+            .output()
+            .expect("archive libnull_handle.a");
+        assert!(
+            ar_out.status.success(),
+            "archiving libnull_handle.a failed: {}",
+            String::from_utf8_lossy(&ar_out.stderr)
+        );
+        let source = dir.path().join("null_handle.yx");
+        let source_text = format!(
+            concat!(
+                "null_lib = Native.c(\"{}\")\n",
+                "NullHandle: Type = null_lib(\"null_handle\")\n",
+                "always_null: () -> NullHandle = null_lib(\"always_null\")\n",
+                "main: () -> Void = {{\n",
+                "    always_null()\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&source, &source_text).expect("write null_handle.yx");
+
+        // Act / Assert: O0/O2 均正常 exit 1，不把 NULL 当成功句柄继续执行。
+        for optimize in [false, true] {
+            let executable = dir
+                .path()
+                .join(if optimize { "null_o2" } else { "null_o0" });
+            build_native_with_options(&source, &executable, false, optimize).unwrap_or_else(|e| {
+                panic!("build null opaque return (optimize={optimize}): {e:#}")
+            });
+            let native = run_native(&executable);
+            let stderr = String::from_utf8_lossy(&native.stderr);
+            assert_eq!(
+                native.status.code(),
+                Some(1),
+                "NULL opaque return must fail cleanly (optimize={optimize}): {stderr}"
+            );
+            assert_diagnostic(&native.stderr, "E6005", &source, 5);
+            assert!(
+                stderr.contains("always_null") && stderr.contains("returned null"),
+                "NULL diagnostic must name the symbol and cause (optimize={optimize}): {stderr}"
+            );
+        }
+
+        let empty_source = dir.path().join("empty_c_string.yx");
+        let empty_source_text = format!(
+            concat!(
+                "use std.assert\n",
+                "null_lib = Native.c(\"{}\")\n",
+                "empty_c_string: () -> String = null_lib(\"empty_c_string\")\n",
+                "main: () -> Void = {{\n",
+                "    assert.assert(empty_c_string() == \"\", \"empty C string\")\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&empty_source, &empty_source_text).expect("write empty_c_string.yx");
+        let null_source = dir.path().join("null_c_string.yx");
+        let null_source_text = format!(
+            concat!(
+                "null_lib = Native.c(\"{}\")\n",
+                "always_null_c_string: () -> String = null_lib(\"always_null_c_string\")\n",
+                "main: () -> Void = {{\n",
+                "    always_null_c_string()\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&null_source, &null_source_text).expect("write null_c_string.yx");
+
+        // Act / Assert: 空串是正常非 NULL 对照；真正的 NULL 在 O0/O2 下都明确 exit 1。
+        for optimize in [false, true] {
+            let empty_exe = dir
+                .path()
+                .join(if optimize { "empty_o2" } else { "empty_o0" });
+            build_native_with_options(&empty_source, &empty_exe, false, optimize)
+                .unwrap_or_else(|e| panic!("build empty C string (optimize={optimize}): {e:#}"));
+            let empty = run_native_with_rc_trace(&empty_exe);
+            assert!(
+                empty.status.success(),
+                "empty C string must remain valid (optimize={optimize}): {}",
+                String::from_utf8_lossy(&empty.stderr)
+            );
+            let empty_trace = parse_rc_trace(&empty.stderr);
+            assert_eq!(
+                (empty_trace.alloc, empty_trace.free, empty_trace.live),
+                (1, 1, 0),
+                "empty C string copy must be released (optimize={optimize})"
+            );
+
+            let null_exe = dir.path().join(if optimize {
+                "null_str_o2"
+            } else {
+                "null_str_o0"
+            });
+            build_native_with_options(&null_source, &null_exe, false, optimize)
+                .unwrap_or_else(|e| panic!("build NULL C string (optimize={optimize}): {e:#}"));
+            let null = run_native(&null_exe);
+            let stderr = String::from_utf8_lossy(&null.stderr);
+            assert_eq!(
+                null.status.code(),
+                Some(1),
+                "NULL C string must fail cleanly (optimize={optimize}): {stderr}"
+            );
+            assert!(
+                stderr.contains("FFI C string return is NULL for a non-nullable String"),
+                "NULL C string diagnostic must be explicit (optimize={optimize}): {stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_static_c_archive_with_yx_bindgen_end_to_end() {
+        // Arrange: Phase 4 端到端闭环——
+        // 1) 编译真实 C 源码为静态库 `libdemo.a`（含不透明句柄、透明纯标量结构体、String 隔离编组、浮点与 32/64 位整数）；
+        // 2) 调用 `yx-bindgen` 从 `demo.h` 机械生成 `.yx` 绑定；
+        // 3) YaoXiang 原生 AOT (O0/O2) 直接静态链接 `libdemo.a`，运行并验证结果精确且 YX_RC_TRACE 零堆泄漏。
+        let dir = TempDir::new().expect("create static C FFI tempdir");
+        let header_path = dir.path().join("demo.h");
+        let c_path = dir.path().join("demo.c");
+        let obj_path = dir.path().join("demo.o");
+        let archive_path = dir.path().join("libdemo.a");
+        let bindings_path = dir.path().join("demo_bindings.yx");
+
+        let header_src = concat!(
+            "#pragma once\n",
+            "#include <stdint.h>\n",
+            "typedef struct demo_counter demo_counter;\n",
+            "typedef struct demo_point {\n",
+            "    int64_t x;\n",
+            "    int64_t y;\n",
+            "} demo_point;\n",
+            "demo_counter *demo_counter_new(int64_t init);\n",
+            "int64_t demo_counter_add(demo_counter *c, int64_t delta);\n",
+            "void demo_counter_free(demo_counter *c);\n",
+            "demo_point demo_point_make(int64_t x, int64_t y);\n",
+            "int64_t demo_point_manhattan(demo_point p);\n",
+            "int32_t demo_str_bytes(const char *s);\n",
+            "const char *demo_static_greeting(const char *name);\n",
+            "const char *demo_identity(const char *s);\n",
+            "const char *demo_tail(const char *s);\n",
+            "int8_t demo_neg_i8(void);\n",
+            "int64_t demo_widen_i8(int8_t a);\n",
+            "int16_t demo_neg_i16(void);\n",
+            "int64_t demo_widen_i16(int16_t a);\n",
+            "double demo_hypot_sq(double a, double b);\n",
+        );
+        let c_src = concat!(
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
+            "#include \"demo.h\"\n",
+            "struct demo_counter { int64_t value; };\n",
+            "demo_counter *demo_counter_new(int64_t init) {\n",
+            "    demo_counter *c = (demo_counter *)malloc(sizeof(demo_counter));\n",
+            "    if (c != NULL) c->value = init;\n",
+            "    return c;\n",
+            "}\n",
+            "int64_t demo_counter_add(demo_counter *c, int64_t delta) {\n",
+            "    c->value += delta;\n",
+            "    return c->value;\n",
+            "}\n",
+            "void demo_counter_free(demo_counter *c) { free(c); }\n",
+            "demo_point demo_point_make(int64_t x, int64_t y) {\n",
+            "    demo_point p = { x, y };\n",
+            "    return p;\n",
+            "}\n",
+            "int64_t demo_point_manhattan(demo_point p) {\n",
+            "    int64_t ax = p.x < 0 ? -p.x : p.x;\n",
+            "    int64_t ay = p.y < 0 ? -p.y : p.y;\n",
+            "    return ax + ay;\n",
+            "}\n",
+            "int32_t demo_str_bytes(const char *s) { return (int32_t)strlen(s); }\n",
+            "const char *demo_static_greeting(const char *name) {\n",
+            "    return strcmp(name, \"YaoXiang\") == 0 ? \"hello_yx\" : \"other\";\n",
+            "}\n",
+            "const char *demo_identity(const char *s) { return s; }\n",
+            "const char *demo_tail(const char *s) { return s[0] != '\\0' ? s + 1 : s; }\n",
+            "int8_t demo_neg_i8(void) { return (int8_t)-1; }\n",
+            "int64_t demo_widen_i8(int8_t a) { return (int64_t)a; }\n",
+            "int16_t demo_neg_i16(void) { return (int16_t)-321; }\n",
+            "int64_t demo_widen_i16(int16_t a) { return (int64_t)a; }\n",
+            "double demo_hypot_sq(double a, double b) { return a * a + b * b; }\n",
+        );
+        std::fs::write(&header_path, header_src).expect("write demo.h");
+        std::fs::write(&c_path, c_src).expect("write demo.c");
+
+        let cc = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| std::ffi::OsString::from("cc"));
+        let cc_out = Command::new(&cc)
+            .args(["-std=c11", "-O2", "-fPIC", "-c"])
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&obj_path)
+            .output()
+            .expect("compile demo.c");
+        assert!(
+            cc_out.status.success(),
+            "compiling demo.c failed: {}",
+            String::from_utf8_lossy(&cc_out.stderr)
+        );
+        let ar_out = Command::new("ar")
+            .arg("rcs")
+            .arg(&archive_path)
+            .arg(&obj_path)
+            .output()
+            .expect("archive libdemo.a");
+        assert!(
+            ar_out.status.success(),
+            "archiving libdemo.a failed: {}",
+            String::from_utf8_lossy(&ar_out.stderr)
+        );
+
+        let bindgen_cfg = yaoxiang::bindgen::BindgenConfig {
+            header: header_path.clone(),
+            lib: archive_path.display().to_string(),
+            output: Some(bindings_path.clone()),
+            target: yaoxiang::bindgen::TargetAbi::host(),
+            lib_var: Some("demo".to_string()),
+            preprocess: false,
+            include_dirs: vec![],
+        };
+        let generated = yaoxiang::bindgen::generate_bindings(&bindgen_cfg)
+            .expect("yx-bindgen must generate bindings for demo.h");
+        assert_eq!(generated.opaque_count, 1, "expected 1 opaque handle");
+        assert_eq!(generated.struct_count, 1, "expected 1 transparent struct");
+        assert_eq!(generated.function_count, 14, "expected 14 C functions");
+
+        let main_yx = dir.path().join("main.yx");
+        let full_source = format!(
+            concat!(
+                "use std.assert\n",
+                "use std.io\n",
+                "{}\n",
+                "main: () -> Void = {{\n",
+                "    c = demo_counter_new(10)\n",
+                "    v1 = demo_counter_add(c, 32)\n",
+                "    assert.assert(v1 == 42, \"opaque handle counter add\")\n",
+                "    demo_counter_free(c)\n",
+                "    p = demo_point_make(-12, 30)\n",
+                "    assert.assert(p.x == -12, \"transparent struct field x\")\n",
+                "    assert.assert(p.y == 30, \"transparent struct field y\")\n",
+                "    m = demo_point_manhattan(p)\n",
+                "    assert.assert(m == 42, \"transparent struct pass to C\")\n",
+                "    n = demo_str_bytes(\"hello\")\n",
+                "    n_empty = demo_str_bytes(\"\")\n",
+                "    assert.assert(n != n_empty, \"i32 C call non-empty vs empty\")\n",
+                "    assert.assert(n == demo_str_bytes(\"world\"), \"i32 C call equal length\")\n",
+                "    g = demo_static_greeting(\"YaoXiang\")\n",
+                "    assert.assert(g == \"hello_yx\", \"cstr return copy\")\n",
+                "    demo_static_greeting(\"discarded\")\n",
+                "    echoed = demo_identity(\"echo_me\")\n",
+                "    assert.assert(echoed == \"echo_me\", \"cstr returning input ptr must not UAF\")\n",
+                "    tailed = demo_tail(\"abc\")\n",
+                "    assert.assert(tailed == \"bc\", \"cstr returning offset into input ptr must not UAF\")\n",
+                "    w8 = demo_widen_i8(demo_neg_i8())\n",
+                "    assert.assert(w8 == -1, \"signed int8_t -1 must sign-extend across C ABI\")\n",
+                "    w16 = demo_widen_i16(demo_neg_i16())\n",
+                "    assert.assert(w16 == -321, \"signed int16_t -321 must sign-extend across C ABI\")\n",
+                "    h2 = demo_hypot_sq(3.0, 4.0)\n",
+                "    assert.assert(h2 == 25.0, \"f64 C call\")\n",
+                "    io.println(g)\n",
+                "}}\n",
+                "main()\n",
+            ),
+            generated.code
+        );
+        std::fs::write(&main_yx, &full_source).expect("write main.yx");
+
+        // Act & Assert: O0 与 O2 静态链接运行且 RC 零泄漏
+        for optimize in [false, true] {
+            let exe = dir
+                .path()
+                .join(if optimize { "demo_o2" } else { "demo_o0" });
+            build_native_with_options(&main_yx, &exe, false, optimize).unwrap_or_else(|e| {
+                panic!("native static C build failed (optimize={optimize}): {e:#}\nsource:\n{full_source}")
+            });
+            let out = Command::new(&exe)
+                .env("YX_RC_TRACE", "1")
+                .output()
+                .expect("run static C FFI executable");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success(),
+                "static C FFI binary failed (optimize={optimize}): stderr={stderr}"
+            );
+            assert_eq!(
+                stdout.trim(),
+                "hello_yx",
+                "unexpected stdout from static C FFI binary (optimize={optimize})"
+            );
+            let trace = parse_rc_trace(&out.stderr);
+            assert_eq!(
+                trace.alloc, trace.free,
+                "static C FFI string marshalling must leak zero heap objects (optimize={optimize}): stderr={stderr}"
+            );
+            assert!(
+                trace.alloc >= 1,
+                "returned C string must be allocated into YaoXiang managed heap (optimize={optimize}): stderr={stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_static_rust_staticlib_end_to_end() {
+        // Arrange: 用宿主 rustc 编译真实 Rust `staticlib` (`librust_math.a`)，
+        // 通过 `Native.c(".../librust_math.a")` 零开销静态链接进 YaoXiang 原生可执行文件。
+        let dir = TempDir::new().expect("create Rust staticlib tempdir");
+        let rs_path = dir.path().join("rust_math.rs");
+        let archive_path = dir.path().join("librust_math.a");
+        let yx_path = dir.path().join("call_rust.yx");
+
+        let rust_src = concat!(
+            "#[no_mangle]\n",
+            "pub extern \"C\" fn rust_fma_i64(a: i64, b: i64, c: i64) -> i64 {\n",
+            "    a.wrapping_mul(b).wrapping_add(c)\n",
+            "}\n",
+            "#[no_mangle]\n",
+            "pub extern \"C\" fn rust_scale_f64(x: f64, k: f64) -> f64 {\n",
+            "    x * k + 1.5\n",
+            "}\n",
+        );
+        std::fs::write(&rs_path, rust_src).expect("write rust_math.rs");
+
+        let rustc = Command::new("rustc")
+            .args(["--crate-type=staticlib", "--edition=2021", "-O"])
+            .arg(&rs_path)
+            .arg("-o")
+            .arg(&archive_path)
+            .output()
+            .expect("invoke rustc to build staticlib");
+        assert!(
+            rustc.status.success(),
+            "rustc staticlib failed: {}",
+            String::from_utf8_lossy(&rustc.stderr)
+        );
+
+        let yx_src = format!(
+            concat!(
+                "use std.assert\n",
+                "use std.io\n",
+                "rlib = Native.c(\"{}\")\n",
+                "rust_fma_i64: (a: Int64, b: Int64, c: Int64) -> Int64 = rlib(\"rust_fma_i64\")\n",
+                "rust_scale_f64: (x: Float64, k: Float64) -> Float64 = rlib(\"rust_scale_f64\")\n",
+                "main: () -> Void = {{\n",
+                "    v = rust_fma_i64(6, 7, 100)\n",
+                "    assert.assert(v == 142, \"Rust staticlib i64 FMA\")\n",
+                "    f = rust_scale_f64(4.0, 2.5)\n",
+                "    assert.assert(f == 11.5, \"Rust staticlib f64 scale\")\n",
+                "    io.println(v)\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&yx_path, &yx_src).expect("write call_rust.yx");
+
+        // Act & Assert
+        for optimize in [false, true] {
+            let exe = dir
+                .path()
+                .join(if optimize { "rust_o2" } else { "rust_o0" });
+            build_native_with_options(&yx_path, &exe, false, optimize).unwrap_or_else(|e| {
+                panic!("native build linking Rust staticlib failed (optimize={optimize}): {e:#}")
+            });
+            let out = run_native(&exe);
+            assert!(
+                out.status.success(),
+                "Rust staticlib executable failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "142",
+                "unexpected output from Rust staticlib binary (optimize={optimize})"
+            );
+        }
+    }
 }
 
-#[cfg(not(all(feature = "llvm", target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(
+    feature = "llvm",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )
+)))]
 mod unavailable {
     use tempfile::TempDir;
     use yaoxiang::build_native_with_options;

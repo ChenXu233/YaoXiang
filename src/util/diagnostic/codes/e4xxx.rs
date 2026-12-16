@@ -44,3 +44,29 @@ define_codes!(E4XXX, {
     // 一般兜底（类型判等、符号名未绑定、预算耗尽等），模板 `无法证明：{proposition}（{reason}）`。
     ("E4023", Generic, false, unproven_general(proposition: &str, reason: &str) => .param("proposition", proposition).param("reason", reason)),
 });
+
+impl ErrorCodeDefinition {
+    /// E4018 精化谓词违例的单源构造器（含反例段渲染与结构化 `Counterexample` 挂载）：
+    /// 由 `sema/proof/verdict.rs`、`sema/checker/refinement.rs` 与 `middle/verification/state.rs`
+    /// 三方共用，杜绝重复拼装反例段与漏挂结构化反例。
+    pub fn refinement_violated_with_counterexample(
+        constraint: &str,
+        assignments: &[(String, String)],
+    ) -> DiagnosticBuilder {
+        let mut builder = Self::refinement_violated(constraint);
+        if assignments.is_empty() {
+            builder = builder.param("counterexample", "");
+        } else {
+            let formatted = assignments
+                .iter()
+                .map(|(k, v)| format!("  {k} = {v}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            builder = builder
+                .param("assignments", formatted)
+                .param_from_key("counterexample", "E4018.counterexample.section")
+                .with_counterexample(constraint, assignments.to_vec());
+        }
+        builder
+    }
+}

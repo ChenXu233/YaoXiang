@@ -288,6 +288,10 @@ pub struct ExpressionInferrer<'a> {
     /// issue #538），否则丢弃。判定只消费快照、不读状态位——实参推断对状态
     /// 位的覆盖不影响本次判定，残留在各调用边界被清除。
     last_method_binding_key: Option<DefPath>,
+    /// 本次 `FieldAccess` 命中的内置 `.len()` 接收者分类（与 `last_method_binding_key`
+    /// 同生命周期：在 `infer_field_access` 入口清零，在 `infer_call_expr` 紧接
+    /// `infer_expr(func)` 后立即 `take`，用于校验零参元数并记录 `builtin_len_calls`）。
+    last_builtin_len_kind: Option<crate::frontend::core::sema::types::BuiltinLenKind>,
     /// RFC-011a §6 存在类型强制点（具体→存在包装点，ir_gen 按 span 查表注入包装）
     pub existential_coercions: Vec<super::existential::ExistentialCoercion>,
     /// RFC-011b: 运算符派发点（显式接口实现命中处，ir_gen 按 span 注入方法调用）
@@ -324,6 +328,9 @@ pub struct ExpressionInferrer<'a> {
     /// `infer_call_expr` 返回处落表，随委托回流 `StatementChecker`，最终由
     /// `TypeCheckResult` 交给 IR 生成（`lower/query.rs::expr_value_type` 按同一身份回查）。
     pub expr_result_types: HashMap<crate::util::plan_id::PlanId, MonoType>,
+    /// 内置 `.len()` 调用点的接收者分类（`PlanId` 键控，与 `expr_result_types` 同身份键）
+    pub builtin_len_calls:
+        HashMap<crate::util::plan_id::PlanId, crate::frontend::core::sema::types::BuiltinLenKind>,
     /// 编译期不可求值的 const 泛型约束（span + 约束描述）——
     /// 事实收集，经 StatementChecker 回收、checker 发射 W1063（先例同构：
     /// instantiation_requests 等字段的同一条汇聚链）。
@@ -372,6 +379,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
             last_type_args: Vec::new(),
             last_method_binding_key: None,
+            last_builtin_len_kind: None,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -383,6 +391,7 @@ impl<'a> ExpressionInferrer<'a> {
             declared_call_site_params: &EMPTY_CALL_SITE_PARAMS,
             match_scrutinee_types: HashMap::new(),
             expr_result_types: HashMap::new(),
+            builtin_len_calls: HashMap::new(),
             unevaluable_const_constraints: Vec::new(),
             proof_fn_bases: &EMPTY_SIGNATURES,
             dep_env: None,
@@ -427,6 +436,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
             last_type_args: Vec::new(),
             last_method_binding_key: None,
+            last_builtin_len_kind: None,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -438,6 +448,7 @@ impl<'a> ExpressionInferrer<'a> {
             declared_call_site_params: &EMPTY_CALL_SITE_PARAMS,
             match_scrutinee_types: HashMap::new(),
             expr_result_types: HashMap::new(),
+            builtin_len_calls: HashMap::new(),
             unevaluable_const_constraints: Vec::new(),
             proof_fn_bases: &EMPTY_SIGNATURES,
             dep_env: None,
@@ -483,6 +494,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
             last_type_args: Vec::new(),
             last_method_binding_key: None,
+            last_builtin_len_kind: None,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -494,6 +506,7 @@ impl<'a> ExpressionInferrer<'a> {
             declared_call_site_params: &EMPTY_CALL_SITE_PARAMS,
             match_scrutinee_types: HashMap::new(),
             expr_result_types: HashMap::new(),
+            builtin_len_calls: HashMap::new(),
             unevaluable_const_constraints: Vec::new(),
             proof_fn_bases: &EMPTY_SIGNATURES,
             dep_env: None,
@@ -541,6 +554,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
             last_type_args: Vec::new(),
             last_method_binding_key: None,
+            last_builtin_len_kind: None,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -552,6 +566,7 @@ impl<'a> ExpressionInferrer<'a> {
             declared_call_site_params: &EMPTY_CALL_SITE_PARAMS,
             match_scrutinee_types: HashMap::new(),
             expr_result_types: HashMap::new(),
+            builtin_len_calls: HashMap::new(),
             unevaluable_const_constraints: Vec::new(),
             proof_fn_bases: &EMPTY_SIGNATURES,
             dep_env: None,
@@ -617,12 +632,13 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
-    /// 容器的**成员面**：`x.length` 这类成员读取（不是元素）。
+    /// 容器与字符串的**成员面**：`x.length` 字段读取与统一 `x.len()` 方法。
     ///
-    /// 只收 `Vec(T)` / `Array(T, N)` 的 `length`：两者都以 `Int` 暴露长度且走同一
-    /// 读取路径（Array 的 N 编译期已知，但不再单列一套语义）。`List(T)` 的 length
-    /// 由库类型自持、走方法查找，故不在此；Tuple 的数字成员名在 FieldAccess 臂
-    /// 按下标取（那里还要报越界 E 码，属控制流不属类型判据）。
+    /// - `Vec(T)` / `Array(T, N)` 的 `length` 字段保持 `Int` 兼容；
+    /// - `Vec(T)` / `Array(T, N)` / `Dict(K, V)` / `String` 统一暴露零参 `len() -> Int` 方法
+    ///   （容器返回元素/条目数，字符串返回 UTF-8 字符数，与 `string.len` 同口径）。
+    /// - `List(T)` 的成员由库类型自持、走方法查找；Tuple 的数字成员名在 FieldAccess 臂按
+    ///   下标取（那里还要报越界 E 码，属控制流不属类型判据）。
     pub(super) fn container_member_type(
         ty: &MonoType,
         member: &str,
@@ -632,6 +648,10 @@ impl<'a> ExpressionInferrer<'a> {
         };
         match (name.as_str(), member) {
             ("Vec" | "Array", "length") => Some(MonoType::Int(64)),
+            ("Vec" | "Array" | "Dict" | "String", "len") => Some(MonoType::Fn {
+                params: vec![],
+                return_type: Box::new(MonoType::Int(64)),
+            }),
             _ => None,
         }
     }

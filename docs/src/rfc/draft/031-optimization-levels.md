@@ -11,7 +11,7 @@ updated: '2026-07-05'
 > **参考**:
 >
 > - [RFC-011：泛型系统设计](../accepted/011-generic-type-system.md)
-> - [RFC-028：JIT 编译器](028-jit-compiler.md)
+> - [RFC-028：JIT 编译器（已拒绝）](../rejected/028-jit-compiler.md)
 > - [RFC-018：LLVM AOT 编译器](../accepted/018-llvm-aot-compiler.md)
 
 ## 摘要

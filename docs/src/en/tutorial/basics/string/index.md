@@ -80,11 +80,11 @@ You can call methods inside `{}`:
 ```yaoxiang
 use std.string
 
-// Note: conversion goes through std.string's function form—`name.uppercase()` / `name.len()` report E1053
+// String length is available directly through name.len()
 name = "alice"
 
 print(f"Upper: {string.upper(name)}")  // Upper: ALICE
-print(f"Length: {string.len(name)}")   // Length: 5
+print(f"Length: {name.len()}")         // Length: 5
 ```
 
 ## Escaping Braces

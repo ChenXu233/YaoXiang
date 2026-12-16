@@ -1261,6 +1261,10 @@ pub struct TypeDeclBody {
     /// 合成面唯一可用的身份来源——codegen 不能把 IR 函数名（可能已限定）
     /// 按点切分反解（类型身份禁止按点处理身份串）。
     pub identity: crate::frontend::core::types::identity::Nominal,
+    /// 单参数精化谓词声明的约束体（如 `Positive: (x: Int) -> Type = { x > 0 }` 的 `x > 0`），
+    /// 由 `sema::predicate_resolver::collect_predicate_defs` 单源提取，仅供后端 PGO 消费；
+    /// 非谓词声明恒为 `None`，`normalize_module` 不打印（零快照影响）。
+    pub predicate_constraint: Option<Box<crate::frontend::core::types::const_data::ConstExpr>>,
 }
 
 /// 类型声明的一个字段（IR 原生）。
@@ -1309,8 +1313,12 @@ pub struct FrameId(pub u32);
 /// 避免 `""` 被当成合法名字传播到诊断里。
 #[derive(Debug, Clone)]
 pub struct LocalSlot {
-    /// 源码变量名；临时寄存器为 None
+    /// 源码变量名（实现体侧参数/局部名）；临时寄存器为 None
     pub name: Option<String>,
+    /// 声明头侧绑定的形参名（如 `f: (a: Int, b: Positive(a)) -> Int = (x, a) => ...`
+    /// 中第 0 槽为 `Some("a")`、第 1 槽为 `Some("b")`）；未命名/临时槽为 `None`。
+    /// 供 PGO 等下游校验精化谓词自绑定身份，避免实现头改名触发同名碰撞。
+    pub declared_name: Option<String>,
     pub ty: MonoType,
     /// 作用域深度（0 = 函数参数层），供嵌套作用域重名消歧
     pub scope_depth: usize,
@@ -1336,6 +1344,7 @@ impl LocalSlot {
     pub fn temp(ty: MonoType) -> Self {
         Self {
             name: None,
+            declared_name: None,
             ty,
             scope_depth: 0,
             quantity: None,
@@ -1353,6 +1362,7 @@ impl LocalSlot {
     ) -> Self {
         Self {
             name: None,
+            declared_name: None,
             ty,
             scope_depth: 0,
             quantity: None,
@@ -1600,6 +1610,10 @@ pub enum FfiBinding {
         func_name: String,
         lib_id: usize,
         symbol: String,
+        /// 声明侧参数类型列表（供 AOT C ABI 直接声明与编组）
+        params: Vec<MonoType>,
+        /// 声明侧返回类型（供 AOT C ABI 直接声明与编组）
+        return_type: MonoType,
     },
 }
 

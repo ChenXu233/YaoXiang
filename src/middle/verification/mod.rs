@@ -9,7 +9,9 @@
 //!   `dep_core::Kernel`，自身只做签名哈希、目标同一性与公理白名单三项机械检查。
 //! - 义务来自 [obligation::Spec]；surface 精化谓词到核心项的 lowering 属 P1/P2，
 //!   本原型不假装已经接通（见 `docs/src/dev/design/verification.md` §1.2.4）。
-//! - 诊断复用 E4023 / E4018，不新增错误码（RFC-027 §12.3 / RFC-027b §8）。
+//! - 诊断复用 E4023 / E4018（统一走 `ErrorCodeDefinition::refinement_violated_with_counterexample`
+//!   与 `CheckVerdict::to_proof_result` 单源桥接至 `sema/proof::verdict::ProofResult`），不新增错误码
+//!   （RFC-027 §12.3 / RFC-027b §8）；`middle/dep_core` 自身保持零外部求解器依赖（TCB-0）。
 //!
 //! 规则来源：RFC-027 §4（Kernel::check）、RFC-027b §4（验证面契约）、
 //! RFC-011c §5.8（内核入口）、设计纲要 §5.1a（三条规格规则）与 §8.3（诊断/证明状态）。

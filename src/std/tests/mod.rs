@@ -3,6 +3,7 @@
 mod fs;
 mod gen_interfaces;
 mod net;
+mod result;
 mod stdlib_docs;
 mod weak;
 mod yx_sources;

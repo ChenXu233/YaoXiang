@@ -228,12 +228,50 @@ pub struct FunctionValue {
     pub env: Vec<RuntimeValue>,
 }
 
+/// 结构体实例载荷（`RuntimeValue::Struct` 的装箱内容）
+#[derive(Debug, Clone)]
+pub struct StructValue {
+    /// Type ID for type queries and field access
+    pub type_id: TypeId,
+    /// Field values handle (stored on heap for efficient cloning)
+    pub fields: super::heap::Handle,
+    /// Virtual method table (method name -> function)
+    ///
+    /// 跨实例共享同一份：`Arc` 让每次 `Struct` 克隆只增引用计数，
+    /// 而不是深拷贝方法表。
+    pub vtable: Arc<[(String, FunctionValue)]>,
+}
+
+/// Range 载荷（`RuntimeValue::Range` 的装箱内容）：三个标量，不可变记录
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RangeValue {
+    /// 起点
+    pub start: i64,
+    /// 终点（不含）
+    pub end: i64,
+    /// 步长（非零由构造点保证）
+    pub step: i64,
+}
+
+/// FFI 不透明句柄载荷（`RuntimeValue::OpaqueHandle` 的装箱内容）
+#[derive(Debug, Clone)]
+pub struct OpaqueHandleValue {
+    /// 外部库的类型名
+    pub type_name: String,
+    /// 外部库持有的指针（YaoXiang 不解引用）
+    pub ptr: OpaquePtr,
+}
+
 /// Runtime value - unified representation of all YaoXiang values
 ///
 /// # Design Principles
 /// - Uses `enum` for easy pattern matching
 /// - `Arc` for shared ownership
 /// - Handle-based storage for collections
+/// - **变体载荷尺寸受单测守卫生效**：大于指针宽度的冷载荷（`StructValue` /
+///   `FunctionValue` / `RangeValue` / `OpaqueHandleValue`）一律装箱，
+///   使 `size_of::<RuntimeValue>() <= 24`——指令流每拍搬动的寄存器尺寸
+///   不随冷数据膨胀。守卫见 `backends::common::tests::value`。
 #[derive(Debug, Clone, Default)]
 pub enum RuntimeValue {
     /// Void value (empty)
@@ -261,9 +299,9 @@ pub enum RuntimeValue {
     /// Tuple (stored on heap via handle for efficient cloning)
     Tuple(super::heap::Handle),
 
-    /// Range 值（#302）：三标量不可变记录，内联不进堆——
+    /// Range 值（#302）：三标量不可变记录——
     /// 正式运行时身份（打印/相等/类型查询不再是 Tuple 外壳）
-    Range { start: i64, end: i64, step: i64 },
+    Range(Box<RangeValue>),
 
     /// Fixed-size array (stored on heap via handle)
     Array(super::heap::Handle),
@@ -275,14 +313,7 @@ pub enum RuntimeValue {
     Dict(super::heap::Handle),
 
     /// Struct instance (fields stored on heap via handle)
-    Struct {
-        /// Type ID for type queries and field access
-        type_id: TypeId,
-        /// Field values handle (stored on heap for efficient cloning)
-        fields: super::heap::Handle,
-        /// Virtual method table (method name -> function)
-        vtable: Vec<(String, FunctionValue)>,
-    },
+    Struct(Box<StructValue>),
 
     /// Enum variant
     Enum {
@@ -295,7 +326,7 @@ pub enum RuntimeValue {
     },
 
     /// Function closure (captures environment)
-    Function(FunctionValue),
+    Function(Box<FunctionValue>),
 
     /// 原生函数值（#492）：按限定名引用的原生导出（std 内建）。
     ///
@@ -328,7 +359,7 @@ pub enum RuntimeValue {
 
     /// FFI opaque handle — pointer-sized value owned by external library
     /// YaoXiang only holds the pointer without dereferencing
-    OpaqueHandle { type_name: String, ptr: OpaquePtr },
+    OpaqueHandle(Box<OpaqueHandleValue>),
 }
 
 // Type Query Methods
@@ -369,9 +400,9 @@ impl RuntimeValue {
                 }
             }
             RuntimeValue::List(_) => ValueType::List,
-            RuntimeValue::Range { .. } => ValueType::Range,
+            RuntimeValue::Range(_) => ValueType::Range,
             RuntimeValue::Dict(_) => ValueType::Dict,
-            RuntimeValue::Struct { type_id, .. } => ValueType::Struct(*type_id),
+            RuntimeValue::Struct(v) => ValueType::Struct(v.type_id),
             RuntimeValue::Enum { type_id, .. } => ValueType::Enum(*type_id),
             RuntimeValue::Function(f) => ValueType::Function(f.func_id),
             RuntimeValue::NativeFunction(_) => ValueType::NativeFunction,
@@ -379,7 +410,7 @@ impl RuntimeValue {
             RuntimeValue::Weak(_) => ValueType::Weak(Box::new(ValueType::Void)),
             RuntimeValue::Async(v) => ValueType::Async(Box::new(v.value_type.clone())),
             RuntimeValue::Ptr { kind, .. } => ValueType::Ptr(*kind),
-            RuntimeValue::OpaqueHandle { .. } => ValueType::OpaqueHandle,
+            RuntimeValue::OpaqueHandle(_) => ValueType::OpaqueHandle,
         }
     }
 
@@ -432,9 +463,7 @@ impl RuntimeValue {
         name: &str,
     ) -> Option<&FunctionValue> {
         match self {
-            RuntimeValue::Struct { vtable, .. } => {
-                vtable.iter().find(|(n, _)| n == name).map(|(_, f)| f)
-            }
+            RuntimeValue::Struct(v) => v.vtable.iter().find(|(n, _)| n == name).map(|(_, f)| f),
             RuntimeValue::Function(f) => Some(f),
             _ => None,
         }
@@ -460,20 +489,13 @@ impl RuntimeValue {
             | RuntimeValue::Array(_)
             | RuntimeValue::List(_)
             | RuntimeValue::Dict(_) => RuntimeValue::Void,
-            RuntimeValue::Range { start, end, step } => RuntimeValue::Range {
-                start: *start,
-                end: *end,
-                step: *step,
-            },
-            RuntimeValue::Struct {
-                type_id,
-                fields,
-                vtable,
-            } => RuntimeValue::Struct {
-                type_id: *type_id,
-                fields: fields.clone(),
-                vtable: vtable.clone(),
-            },
+            RuntimeValue::Range(r) => RuntimeValue::Range(r.clone()),
+            RuntimeValue::Struct(v) => RuntimeValue::Struct(Box::new(StructValue {
+                type_id: v.type_id,
+                fields: v.fields.clone(),
+                // vtable 是 Arc：克隆即增引用计数（不再是方法表深拷贝）
+                vtable: v.vtable.clone(),
+            })),
             RuntimeValue::Enum {
                 type_id,
                 variant_id,
@@ -496,10 +518,7 @@ impl RuntimeValue {
                 address: *address,
                 type_id: *type_id,
             },
-            RuntimeValue::OpaqueHandle { type_name, ptr } => RuntimeValue::OpaqueHandle {
-                type_name: type_name.clone(),
-                ptr: *ptr,
-            },
+            RuntimeValue::OpaqueHandle(o) => RuntimeValue::OpaqueHandle(o.clone()),
         }
     }
 
@@ -518,11 +537,7 @@ impl RuntimeValue {
             RuntimeValue::Bytes(b) => RuntimeValue::Bytes(b.clone()),
             // #492：原生函数值是不可变身份（名字共享），克隆即复制名字
             RuntimeValue::NativeFunction(name) => RuntimeValue::NativeFunction(name.clone()),
-            RuntimeValue::Range { start, end, step } => RuntimeValue::Range {
-                start: *start,
-                end: *end,
-                step: *step,
-            },
+            RuntimeValue::Range(r) => RuntimeValue::Range(r.clone()),
             RuntimeValue::Tuple(handle) => {
                 let items_copy: Vec<RuntimeValue> =
                     if let super::heap::HeapValue::Tuple(items) = &*handle.lock() {
@@ -580,13 +595,9 @@ impl RuntimeValue {
                     .collect();
                 RuntimeValue::Dict(heap.allocate(super::heap::HeapValue::Dict(cloned)))
             }
-            RuntimeValue::Struct {
-                type_id,
-                fields,
-                vtable,
-            } => {
+            RuntimeValue::Struct(v) => {
                 let items_copy: Vec<RuntimeValue> =
-                    if let super::heap::HeapValue::Tuple(items) = &*fields.lock() {
+                    if let super::heap::HeapValue::Tuple(items) = &*v.fields.lock() {
                         items.clone()
                     } else {
                         vec![]
@@ -595,11 +606,11 @@ impl RuntimeValue {
                     .into_iter()
                     .map(|v| v.explicit_clone_with_heap(heap))
                     .collect();
-                RuntimeValue::Struct {
-                    type_id: *type_id,
+                RuntimeValue::Struct(Box::new(StructValue {
+                    type_id: v.type_id,
                     fields: heap.allocate(super::heap::HeapValue::Tuple(cloned)),
-                    vtable: vtable.clone(),
-                }
+                    vtable: v.vtable.clone(),
+                }))
             }
             RuntimeValue::Enum {
                 type_id,
@@ -623,10 +634,7 @@ impl RuntimeValue {
                 address: *address,
                 type_id: *type_id,
             },
-            RuntimeValue::OpaqueHandle { type_name, ptr } => RuntimeValue::OpaqueHandle {
-                type_name: type_name.clone(),
-                ptr: *ptr,
-            },
+            RuntimeValue::OpaqueHandle(o) => RuntimeValue::OpaqueHandle(o.clone()),
         }
     }
 
@@ -677,12 +685,12 @@ impl fmt::Display for RuntimeValue {
             RuntimeValue::Tuple(handle) => {
                 write!(f, "tuple@{}", handle.raw())
             }
-            RuntimeValue::Range { start, end, step } => {
+            RuntimeValue::Range(r) => {
                 // #302：与源码字面量同构（同 io.rs 格式化）
-                if *step == 1 {
-                    write!(f, "{}..{}", start, end)
+                if r.step == 1 {
+                    write!(f, "{}..{}", r.start, r.end)
                 } else {
-                    write!(f, "{}..{}..{}", start, end, step)
+                    write!(f, "{}..{}..{}", r.start, r.end, r.step)
                 }
             }
             RuntimeValue::Array(handle) => {
@@ -694,12 +702,8 @@ impl fmt::Display for RuntimeValue {
             RuntimeValue::Dict(handle) => {
                 write!(f, "dict@{}", handle.raw())
             }
-            RuntimeValue::Struct {
-                type_id: _,
-                fields,
-                vtable: _,
-            } => {
-                write!(f, "struct@{}", fields.raw())
+            RuntimeValue::Struct(v) => {
+                write!(f, "struct@{}", v.fields.raw())
             }
             RuntimeValue::Enum {
                 type_id: _,
@@ -714,7 +718,7 @@ impl fmt::Display for RuntimeValue {
             RuntimeValue::Weak(_) => write!(f, "weak(...)"),
             RuntimeValue::Async(_) => write!(f, "async"),
             RuntimeValue::Ptr { kind, address, .. } => write!(f, "ptr({:?}, {:#x})", kind, address),
-            RuntimeValue::OpaqueHandle { type_name, .. } => write!(f, "opaque<{}>", type_name),
+            RuntimeValue::OpaqueHandle(o) => write!(f, "opaque<{}>", o.type_name),
         }
     }
 }
@@ -735,33 +739,13 @@ impl PartialEq for RuntimeValue {
             (RuntimeValue::String(a), RuntimeValue::String(b)) => a.as_ref() == b.as_ref(),
             (RuntimeValue::Bytes(a), RuntimeValue::Bytes(b)) => a.as_ref() == b.as_ref(),
             (RuntimeValue::Tuple(a), RuntimeValue::Tuple(b)) => a == b,
-            (
-                RuntimeValue::Range {
-                    start: s1,
-                    end: e1,
-                    step: p1,
-                },
-                RuntimeValue::Range {
-                    start: s2,
-                    end: e2,
-                    step: p2,
-                },
-            ) => s1 == s2 && e1 == e2 && p1 == p2,
+            (RuntimeValue::Range(a), RuntimeValue::Range(b)) => a == b,
             (RuntimeValue::Array(a), RuntimeValue::Array(b)) => a == b,
             (RuntimeValue::List(a), RuntimeValue::List(b)) => a == b,
             (RuntimeValue::Dict(a), RuntimeValue::Dict(b)) => a == b,
-            (
-                RuntimeValue::Struct {
-                    type_id: t1,
-                    fields: f1,
-                    vtable: _,
-                },
-                RuntimeValue::Struct {
-                    type_id: t2,
-                    fields: f2,
-                    vtable: _,
-                },
-            ) => t1 == t2 && f1 == f2,
+            (RuntimeValue::Struct(a), RuntimeValue::Struct(b)) => {
+                a.type_id == b.type_id && a.fields == b.fields
+            }
             (
                 RuntimeValue::Enum {
                     type_id: t1,
@@ -792,10 +776,7 @@ impl PartialEq for RuntimeValue {
                     type_id: t2,
                 },
             ) => k1 == k2 && a1 == a2 && t1 == t2,
-            (
-                RuntimeValue::OpaqueHandle { ptr: p1, .. },
-                RuntimeValue::OpaqueHandle { ptr: p2, .. },
-            ) => p1 == p2,
+            (RuntimeValue::OpaqueHandle(a), RuntimeValue::OpaqueHandle(b)) => a.ptr == b.ptr,
             _ => false,
         }
     }
@@ -866,21 +847,13 @@ impl Hash for RuntimeValue {
             RuntimeValue::String(s) => s.as_ref().hash(state),
             RuntimeValue::Bytes(b) => b.as_ref().hash(state),
             RuntimeValue::Tuple(handle) => handle.hash(state),
-            RuntimeValue::Range { start, end, step } => {
-                start.hash(state);
-                end.hash(state);
-                step.hash(state);
-            }
+            RuntimeValue::Range(r) => r.hash(state),
             RuntimeValue::Array(handle) => handle.hash(state),
             RuntimeValue::List(handle) => handle.hash(state),
             RuntimeValue::Dict(handle) => handle.hash(state),
-            RuntimeValue::Struct {
-                type_id,
-                fields,
-                vtable: _,
-            } => {
-                type_id.hash(state);
-                fields.hash(state);
+            RuntimeValue::Struct(v) => {
+                v.type_id.hash(state);
+                v.fields.hash(state);
             }
             RuntimeValue::Enum {
                 type_id,
@@ -911,9 +884,9 @@ impl Hash for RuntimeValue {
                 address.hash(state);
                 type_id.hash(state);
             }
-            RuntimeValue::OpaqueHandle { type_name, ptr } => {
-                type_name.hash(state);
-                ptr.hash(state);
+            RuntimeValue::OpaqueHandle(o) => {
+                o.type_name.hash(state);
+                o.ptr.hash(state);
             }
         }
     }

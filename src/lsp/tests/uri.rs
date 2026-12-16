@@ -22,6 +22,14 @@ fn test_path_to_uri_windows_drive_letter() {
 
 #[cfg(windows)]
 #[test]
+fn test_path_to_uri_strips_windows_verbatim_prefix() {
+    let uri = path_to_uri(std::path::Path::new(r"\\?\E:\a\b.yx"));
+
+    assert_eq!(uri, "file:///E:/a/b.yx");
+}
+
+#[cfg(windows)]
+#[test]
 fn test_db_key_is_idempotent_on_encoded_form() {
     // Arrange + Act - 已编码的客户端 URI 归一后必须等于自身（幂等性）
     let key = db_key("file:///E:/my%20dir/b.yx");

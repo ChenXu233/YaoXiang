@@ -317,19 +317,21 @@ fn execute_file(
 ) -> FileResult {
     let secs = || start.elapsed().as_secs_f64();
     match &spec.expectation {
-        Expectation::Behavior => match spawn_run(exe, file, spec.mode.as_ref()) {
-            Ok(out) => FileResult {
-                kind: "behavior",
-                passed: out.status.success(),
-                exit_code: out.status.code(),
-                stdout: String::from_utf8_lossy(&out.stdout).to_string(),
-                stderr: String::from_utf8_lossy(&out.stderr).to_string(),
-                display,
-                secs: secs(),
-            },
-            Err(e) => spawn_failure(spec, display, secs(), e),
-        },
-        Expectation::CompileError(_) => match spawn_check(exe, file) {
+        Expectation::Behavior => {
+            match spawn_run(exe, file, spec.mode.as_ref(), spec.verify.as_ref()) {
+                Ok(out) => FileResult {
+                    kind: "behavior",
+                    passed: out.status.success(),
+                    exit_code: out.status.code(),
+                    stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+                    stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+                    display,
+                    secs: secs(),
+                },
+                Err(e) => spawn_failure(spec, display, secs(), e),
+            }
+        }
+        Expectation::CompileError(_) => match spawn_check(exe, file, spec.verify.as_ref()) {
             Ok(out) => {
                 let stderr = String::from_utf8_lossy(&out.stderr).to_string();
                 let (passed, stderr) = if out.status.success() {
@@ -352,7 +354,7 @@ fn execute_file(
             Err(e) => spawn_failure(spec, display, secs(), e),
         },
         Expectation::RuntimeError(_) => {
-            let check_out = match spawn_check(exe, file) {
+            let check_out = match spawn_check(exe, file, spec.verify.as_ref()) {
                 Ok(out) => out,
                 Err(e) => return spawn_failure(spec, display, secs(), e),
             };
@@ -370,7 +372,7 @@ fn execute_file(
                     secs: secs(),
                 };
             }
-            match spawn_run(exe, file, spec.mode.as_ref()) {
+            match spawn_run(exe, file, spec.mode.as_ref(), spec.verify.as_ref()) {
                 Ok(out) => {
                     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
                     let (passed, stderr) = if out.status.success() {
@@ -447,32 +449,41 @@ fn working_dir_and_file(file: &Path) -> (Option<PathBuf>, PathBuf) {
     }
 }
 
-/// `check` 单文件（编译期判定步）。
+/// `check` 单文件（编译期判定步；`// verify:` 透传 `--verify`）。
 fn spawn_check(
     exe: &Path,
     file: &Path,
+    verify: Option<&String>,
 ) -> std::io::Result<std::process::Output> {
     let (dir, target) = working_dir_and_file(file);
     let mut command = Command::new(exe);
-    command.arg("check").arg(target);
+    command.arg("check");
+    if let Some(level) = verify {
+        command.arg("--verify").arg(level);
+    }
+    command.arg(target);
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
     command.output()
 }
 
-/// `run` 单文件（行为/运行期判定步；`// mode:` 透传 `--runtime`）。
+/// `run` 单文件（行为/运行期判定步；`// mode:` 透传 `--runtime`，`// verify:` 透传 `--verify`）。
 /// #327 起运行时错误默认携带 debug_map，无需再传旗标。
 fn spawn_run(
     exe: &Path,
     file: &Path,
     mode: Option<&String>,
+    verify: Option<&String>,
 ) -> std::io::Result<std::process::Output> {
     let (dir, target) = working_dir_and_file(file);
     let mut command = Command::new(exe);
     command.arg("run");
     if let Some(mode) = mode {
         command.arg("--runtime").arg(mode);
+    }
+    if let Some(level) = verify {
+        command.arg("--verify").arg(level);
     }
     command.arg(target);
     if let Some(dir) = dir {

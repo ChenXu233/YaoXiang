@@ -368,28 +368,6 @@ pub trait StdModule {
 
 // Built-in generic functions (replacing hardcoded interpreter special cases)
 
-/// Built-in generic `len` function that works on List, Tuple, Array, Dict, String, Bytes.
-fn builtin_len(
-    args: &[RuntimeValue],
-    _ctx: &mut NativeContext<'_>,
-) -> Result<RuntimeValue, ExecutorError> {
-    if args.len() != 1 {
-        return Err(ExecutorError::type_only(
-            "len expects exactly 1 argument".to_string(),
-        ));
-    }
-    let len = match &args[0] {
-        RuntimeValue::List(handle)
-        | RuntimeValue::Tuple(handle)
-        | RuntimeValue::Array(handle)
-        | RuntimeValue::Dict(handle) => handle.lock().len() as i64,
-        RuntimeValue::String(s) => s.chars().count() as i64,
-        RuntimeValue::Bytes(b) => b.len() as i64,
-        _ => 0,
-    };
-    Ok(RuntimeValue::Int(len))
-}
-
 /// Built-in `dict_keys` function that returns a list of keys from a dictionary.
 fn builtin_dict_keys(
     args: &[RuntimeValue],
@@ -453,7 +431,6 @@ pub fn register_all(
         dep_env.register_effect_spec(spec);
     }
     // Register built-in generic functions (replacing hardcoded interpreter special cases)
-    registry.register("len", builtin_len as NativeHandler);
     registry.register("dict_keys", builtin_dict_keys as NativeHandler);
 
     // Safety-net handlers for Native.c/rs (should never execute at runtime —

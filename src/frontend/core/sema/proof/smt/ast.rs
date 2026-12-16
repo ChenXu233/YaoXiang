@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// SMT 排序
 #[derive(Debug, Clone, PartialEq)]
 pub enum SMTSort {
@@ -109,7 +111,8 @@ impl fmt::Display for SMTCommand {
 }
 
 /// Z3 求解结果
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SMTResult {
     /// unsat — 目标在所有假设下成立
     Unsat,
@@ -120,7 +123,7 @@ pub enum SMTResult {
 }
 
 /// Z3 返回的反例模型
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SMTModel {
     /// (变量名, 值) 对
     pub assignments: Vec<(String, String)>,

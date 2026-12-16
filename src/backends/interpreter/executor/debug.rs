@@ -8,6 +8,7 @@ use crate::backends::common::RuntimeValue;
 use crate::backends::interpreter::image::Image;
 use crate::backends::{DebuggableExecutor, ExecutorError, ExecutorResult};
 use crate::middle::bytecode::{BytecodeInstr, ConstValue, Label};
+use std::sync::Arc;
 
 /// 族方法返回类型：`Some(outcome)` 表示已处理，`None` 表示不属于该族。
 ///
@@ -134,6 +135,14 @@ impl Interpreter {
     /// 附带修正：调用者帧全程留在栈上，栈帧捕获可拿到完整调用链。
     ///
     /// 指令数据统一经 `image` 读取——`Frame` 只持 `func_id`，不按值携带函数体。
+    ///
+    /// 取指令经 `&Image` 借用而不是 `BytecodeInstr::clone()`：后者每条指令
+    /// 深拷贝一次指令载荷（含 `Vec` / 字符串），而镜像在装载期结束后只读。
+    /// 以调用方提供的只读镜像执行一拍。
+    ///
+    /// 镜像以参数传入而非每次取 `self.image`：`&Image` 与 `&mut self` 不冲突，
+    /// 取指令可直接借用，热循环（见 [`Self::run_until_stop`]）因此每拍只需
+    /// 一次借用，无原子引用计数、无指令深拷贝。
     pub(super) fn step_one_with_image(
         &mut self,
         image: &Image,
@@ -148,6 +157,14 @@ impl Interpreter {
         // （错误类型 C：旧行为「执行到该帧第一条指令才报」，新行为「进帧即报」，
         // 均为失败路径，成功程序可观察表现不变——判据 C1 零差）。
         let fid = self.call_stack[fi].func_id as usize;
+        if fid >= image.functions_by_id.len() {
+            let stack = self.capture_stack();
+            return Err(ExecutorError::function_not_found(
+                format!("Frame holds invalid func_id {fid}"),
+                stack,
+            ));
+        }
+
         let instructions = &image.functions_by_id[fid].instructions;
         if self.call_stack[fi].ip >= instructions.len() {
             // 指令耗尽 = 无返回值返回（Void）：返回值去向同 Return 指令
@@ -168,11 +185,17 @@ impl Interpreter {
 
     /// Execute until a stop condition (breakpoint, return, or completion).
     pub(super) fn run_until_stop(&mut self) -> ExecutorResult<StopReason> {
-        // Arc 克隆提升到循环外（与 drive_frame 同理）
-        let image = self.image.clone();
+        // 镜像在一次 run 内通常不被替换：装载期写入后即只读，仅
+        // `execute_function` 对「不在函数表内的临时函数」走 `Arc::make_mut`
+        // 写时复制这条冷路径。故循环外取一次 `Arc`，逐拍复用；每拍用指针
+        // 比对确认未发生替换，替换了就重新取——行为与每次取 `self.image` 等价。
+        let mut image = Arc::clone(&self.image);
         loop {
             if self.has_breakpoint() {
                 return Ok(StopReason::Breakpoint);
+            }
+            if !Arc::ptr_eq(&image, &self.image) {
+                image = Arc::clone(&self.image);
             }
             match self.step_one_with_image(&image)? {
                 StepOutcome::Continue => {}

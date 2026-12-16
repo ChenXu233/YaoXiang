@@ -11,7 +11,7 @@ updated: '2026-07-05'
 > **Reference**:
 >
 > - [RFC-011: Generic System Design](../accepted/011-generic-type-system.md)
-> - [RFC-028: JIT Compiler](028-jit-compiler.md)
+> - [RFC-028: JIT Compiler (Rejected)](../rejected/028-jit-compiler.md)
 > - [RFC-018: LLVM AOT Compiler](../accepted/018-llvm-aot-compiler.md)
 
 ## Abstract

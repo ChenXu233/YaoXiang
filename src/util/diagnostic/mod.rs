@@ -39,7 +39,7 @@ pub use command::render_explain_output;
 #[cfg(feature = "cli")]
 pub use command::run_check_command_once;
 pub use emitter::{EmitterConfig, JsonEmitter, TextEmitter};
-pub use error::{Diagnostic, Severity};
+pub use error::{Counterexample, Diagnostic, Severity};
 pub use result::Result;
 pub use suggest::SuggestionEngine;
 

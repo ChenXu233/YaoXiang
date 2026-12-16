@@ -46,11 +46,12 @@ impl Interpreter {
                             .unwrap_or(RuntimeValue::Void)
                     })
                     .collect();
-                let closure =
-                    RuntimeValue::Function(crate::backends::common::value::FunctionValue {
+                let closure = RuntimeValue::Function(Box::new(
+                    crate::backends::common::value::FunctionValue {
                         func_id,
                         env: captured_env,
-                    });
+                    },
+                ));
                 self.call_stack[fi].set_slot(dst.0 as usize, closure);
                 self.call_stack[fi].advance();
                 Ok(StepOutcome::Continue)
@@ -68,11 +69,11 @@ impl Interpreter {
                     RuntimeValue::String(_) => "String",
                     RuntimeValue::Bytes(_) => "Bytes",
                     RuntimeValue::Tuple(_) => "Tuple",
-                    RuntimeValue::Range { .. } => "Range",
+                    RuntimeValue::Range(_) => "Range",
                     RuntimeValue::Array(_) => "Array",
                     RuntimeValue::List(_) => "List",
                     RuntimeValue::Dict(_) => "Dict",
-                    RuntimeValue::Struct { .. } => "Struct",
+                    RuntimeValue::Struct(_) => "Struct",
                     RuntimeValue::Enum { .. } => "Enum",
                     RuntimeValue::Function(_) => "Function",
                     // #492：原生函数值与闭包同为函数类值（type_of 口径一致）
@@ -81,7 +82,7 @@ impl Interpreter {
                     RuntimeValue::Weak(_) => "Weak",
                     RuntimeValue::Async(_) => "Async",
                     RuntimeValue::Ptr { .. } => "Ptr",
-                    RuntimeValue::OpaqueHandle { .. } => "OpaqueHandle",
+                    RuntimeValue::OpaqueHandle(_) => "OpaqueHandle",
                 };
                 self.call_stack[fi].set_slot(
                     dst.0 as usize,

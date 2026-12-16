@@ -79,11 +79,11 @@ print(f"{name:s}")       // hello（字符串展示）
 ```yaoxiang
 use std.string
 
-// 注意：转换走 std.string 的函数形式——`name.uppercase()` / `name.len()` 报 E1053
+// 字符串长度可直接通过 name.len() 获取
 name = "alice"
 
 print(f"Upper: {string.upper(name)}")  // Upper: ALICE
-print(f"Length: {string.len(name)}")   // Length: 5
+print(f"Length: {name.len()}")         // Length: 5
 ```
 
 ## 转义大括号

@@ -370,8 +370,10 @@ RangePattern ::= ('-')? Literal '..' ('-')? Literal   // 端点可带负号前�
 > **分支箭头与分隔**：分支用 `->`；
 > `=>` 只用于 lambda。分支之间用换行或 `,` 分隔——与语句的「换行或 `;`」同一规则（[RFC-038](../../rfc/accepted/038-statement-termination.md)）。
 
-> **变体解构的变体集要求**（RFC-010b）：`EnumPattern`（`ok(v)`、`some(x)` 等
-> 变体名按 scrutinee 裁决）要求 scrutinee 的类型是**变体集在场的和类型**。
+> **变体解构的变体集要求**（RFC-010b）：`EnumPattern` 支持裸变体名（`ok(v)`、`some(x)`）
+> 与限定路径形态（`Result.ok(v)`、`result.Result.err(_)`、`Option.none()`、`Option.none`），按 scrutinee 裁决，
+> 并要求 scrutinee 的类型是**变体集在场的和类型**。限定写法中的类型名与模块前缀须与 scrutinee 一致，
+> 否则报 E1002；带载荷变体省略括号（如 `Option.some`）报参数个数不匹配 E1010。
 > 变体集只随类型定义或 `use` 导入进入检查器——`Result`/`Option` 由
 > `std.result`/`std.option` 定义，使用前须 `use std.result` / `use std.option`
 > （整模块与分组 `use std.{...}` 两种形态同权）；否则变体解构报 E1002。

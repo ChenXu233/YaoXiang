@@ -1278,6 +1278,27 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 兜底判定 `expr.len()` 的内置接收者分类（仅用于未经过 sema 的直驱 IR 单测；
+    /// 生产路径由 `self.builtin_len_calls` 按 `PlanId` 单源权威决定）。
+    pub(in crate::middle) fn builtin_len_receiver_kind_fallback(
+        &self,
+        expr: &Expr,
+    ) -> Option<crate::frontend::core::sema::types::BuiltinLenKind> {
+        let mut ty = self
+            .expr_value_type(expr)
+            .or_else(|| self.get_expr_mono_type(expr))?;
+        while let MonoType::Ref { inner, .. } = ty {
+            ty = *inner;
+        }
+        if ty.is_vec() || ty.is_array() || ty.is_dict() {
+            Some(crate::frontend::core::sema::types::BuiltinLenKind::Container)
+        } else if ty.is_string() {
+            Some(crate::frontend::core::sema::types::BuiltinLenKind::String)
+        } else {
+            None
+        }
+    }
+
     /// 获取表达式的推断类型（用于 IR 生成阶段的分支）
     /// 该字段访问是否为容器的 `.length`（`Vec(T)` / `Array(T, N)`）。
     ///
@@ -1323,17 +1344,20 @@ impl AstToIrGenerator {
                 self.lookup_var_type(name)
                     .map(|poly_type| poly_type.body.clone())
             }
-            // RFC-011a §6: 索引表达式——列表/数组元素的静态类型（存在类型
-            // 接收者解析依赖此臂：animals[0] → 元素类型 TypeRef(接口)）
+            // RFC-011a §6: 索引表达式——列表/数组/字典元素的静态类型（存在类型
+            // 接收者解析与链式 `.len()` 依赖此臂：animals[0] / c[0].len()）
             ast::Expr::Index { expr: base, .. } => {
-                let base_ty = self.get_expr_mono_type(base);
+                let mut base_ty = self.get_expr_mono_type(base)?;
+                while let MonoType::Ref { inner, .. } = base_ty {
+                    base_ty = *inner;
+                }
                 match base_ty {
-                    Some(MonoType::Generic { name, args })
-                        if (name == "List" || name == "Vec" || name == "Array")
-                            && args.len() == 1 =>
+                    MonoType::Generic { name, args }
+                        if matches!(name.as_str(), "List" | "Vec" | "Array") =>
                     {
-                        Some(args[0].clone())
+                        args.first().cloned()
                     }
+                    MonoType::Generic { name, args } if name == "Dict" => args.get(1).cloned(),
                     _ => None,
                 }
             }
@@ -1368,7 +1392,7 @@ impl AstToIrGenerator {
                 } = func.as_ref()
                 {
                     if let ast::Expr::Var(cname, _) = inner.as_ref() {
-                        if matches!(cname.as_str(), "Vec" | "Array")
+                        if matches!(cname.as_str(), "Vec" | "Array" | "Dict")
                             && !self.declared_type_names.contains(cname)
                         {
                             return Some(MonoType::Generic {

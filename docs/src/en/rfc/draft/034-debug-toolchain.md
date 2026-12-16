@@ -517,7 +517,7 @@ Phase 3 (JIT + LLVM DWARF)
 
 - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
 - [RFC-027: Compile-time Predicates and Unified Static Verification](../accepted/027-compile-time-evaluation-types.md)
-- [RFC-028: JIT Compiler — Multi-level Execution Engine in the VM](028-jit-compiler.md)
+- [RFC-028: JIT Compiler — Multi-level Execution Engine in the VM (Rejected)](../rejected/028-jit-compiler.md)
 - [RFC-030: assert Mechanism](../accepted/030-assert-mechanism.md)
 - [DAP Protocol Specification](https://microsoft.github.io/debug-adapter-protocol/)
 - [debugpy — Python DAP implementation reference](https://github.com/microsoft/debugpy)

@@ -162,24 +162,14 @@ impl ProofState {
                     );
                 }
                 CheckVerdict::Disproved(disproof) => {
-                    // E4018 的模板把反例段拆成两个参数：assignments 与
-                    // counterexample section。原型没有 DisproofModel，但复用同一
-                    // 码位与同一 locale 键，不另造诊断形状（RFC-027 §12.3）。
-                    let assignments = disproof
-                        .model()
-                        .iter()
-                        .map(|(name, value)| format!("  {name} = {value}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let builder = ErrorCodeDefinition::refinement_violated(disproof.constraint());
-                    let builder = if assignments.is_empty() {
-                        builder.param("counterexample", "")
-                    } else {
-                        builder
-                            .param("assignments", assignments)
-                            .param_from_key("counterexample", "E4018.counterexample.section")
-                    };
-                    diagnostics.push(builder.at(entry.obligation.span()).build());
+                    diagnostics.push(
+                        ErrorCodeDefinition::refinement_violated_with_counterexample(
+                            disproof.constraint(),
+                            disproof.model(),
+                        )
+                        .at(entry.obligation.span())
+                        .build(),
+                    );
                 }
             }
         }

@@ -37,6 +37,12 @@
 | `String`             | `std.string`         | 字符串；`std.string` 提供操作函数        |
 | `Array(T, N)`        | 核心原语             | 固定大小数组（语法见 [语法规范 §1.6.4](syntax.md)） |
 
+**统一长度方法 `.len()`**：`Vec(T)` / `Array(T, N)` / `Dict(K, V)` / `String` 均支持零参方法 `x.len() -> Int`（无需先导入对应 `std.*` 模块，也不消费接收者）：
+
+- `Vec(T)` / `Array(T, N)` / `Dict(K, V)` 返回元素或条目数；
+- `String` 返回 UTF-8 字符（码点）数，与 `string.len(s)` 同口径；
+- 模块级函数 `list.len(v)` / `dict.len(d)` / `string.len(s)` 以及 `Vec` / `Array` 的 `.length` 字段保持可用。
+
 > **`List(T)` / `Map(K, V)` 不是标准库类型**。`std.list` 是**模块级函数集合**，
 > 底座是核心原语 `Vec(T)`（`src/std/list.yx:1-21`）；`std.dict` 同样是一组
 > 操作 `Dict(K, V)` 的模块级函数（`src/std/dict.rs`）。写 `List(T)` /
@@ -69,12 +75,15 @@ Option: (T: Type) -> Type = {
 | `success`             | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷         | `assert(false)`   |
 | `residual`            | `(T: Type)(self: &Option(T)) -> Void`          | `assert(false)`  | 返回 `void`       |
 | `from_error`          | `(T: Type)(v: Void) -> Option(T)`              | 恒返回 `none()`  | 恒返回 `none()`   |
+| `is_some`             | `(T: Type)(self: &Option(T)) -> Bool`          | `true`           | `false`           |
+| `is_none`             | `(T: Type)(self: &Option(T)) -> Bool`          | `false`          | `true`            |
+| `unwrap`              | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷         | `assert(false)`   |
+| `unwrap_or`           | `(T: Type)(self: &Option(T), default: T) -> T` | 返回载荷         | 返回 `default`    |
 
 `assert(false)` 分支是 `Never` 型的死路（`Never <: T`，见
 [类型系统 §2.2](type-system.md)），运行时报 `E6005`。
 
-> **没有 `is_some` / `is_none` / `unwrap` / `unwrap_or` / `map`**——这些名字在
-> `src/` 全仓 0 命中。判定失败用 `is_failure()`，取载荷用 `success()`。
+> **没有 `map`**。
 >
 > **`?` 传播在 `Option` 上当前不可用**：类型体虽实例化了 `Try(Option(T), T, Void)`，
 > 类型检查器只承认 `Result`（`o?` 报 `E1081`）。`from_error` 是 `?` 的内部桥，
@@ -99,9 +108,9 @@ Result: (T: Type, E: Type) -> Type = {
 | `Result.ok`    | `Result(Int, String).ok(5)`     | 成功值 |
 | `Result.err`   | `Result(Int, String).err("e")`  | 错误值 |
 
-**方法**：类型体的 `Try` 四方法（`is_failure` / `success` / `residual` /
-`from_error`，只能以方法语法调用）＋ native 的 8 个工具导出
-（`src/std/result.rs:71-126`）：
+**方法与工具导出**：类型体提供 `Try` 四方法（`is_failure` / `success` / `residual` /
+`from_error`）以及常用方法（`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err`），
+均可直接以方法调用语法 `r.unwrap_or(default)` 访问；同时 `src/std/result.rs` 导出 8 个模块级 native 工具函数：
 
 ```
 is_ok:      (T: Type, E: Type)(self: &Result(T, E)) -> Bool

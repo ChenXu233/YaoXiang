@@ -133,7 +133,7 @@ impl LinearMeasure {
 // 1. 识别直接递归调用
 // 2. 检查调用参数是否严格递减（`f(n-1)` where `n-1 < n`）
 
-use super::super::proof::smt::ast::{SMTCommand, SMTExpr, SMTResult, SMTSort};
+use super::super::proof::smt::ast::SMTResult;
 use super::super::proof::smt::backend::Solver;
 use crate::ast::{self, BinOp, Expr, Stmt, StmtKind, Type};
 use crate::frontend::core::sema::environment::TypeEnvironment;
@@ -290,7 +290,15 @@ pub struct TerminationChecker<'a> {
     ///
     /// 只**加**假设、绝不减：判不出时就不压（少假设只会让证明更难，不会
     /// 造出不成立的假设）。
+    /// 路径守卫
     path_guards: Vec<crate::frontend::core::types::const_data::ConstExpr>,
+    /// 已由 sema 确认为内置容器/字符串 `.len()` 调用的 `PlanId` 集合（供纯长度边界识别）
+    builtin_len_plan_ids: std::collections::HashSet<crate::util::plan_id::PlanId>,
+    /// 已由导入面确认为标准库长度模块（`std.list` / `std.string` / `std.dict`）的命名空间前缀
+    std_len_namespaces: std::collections::HashSet<String>,
+    /// 推断层在调用点解析出的实参/接收者所有权；自动 `&mut` 不在 AST 留下
+    /// `Expr::Borrow`，长度上界的间接变异分析必须消费这份语义事实。
+    call_ownership: crate::frontend::core::sema::inference::call_ownership::CallOwnershipTable,
 }
 
 impl<'a> Default for TerminationChecker<'a> {
@@ -313,7 +321,40 @@ impl<'a> TerminationChecker<'a> {
             param_assumptions: std::collections::HashMap::new(),
             well_founded: std::collections::HashMap::new(),
             path_guards: Vec::new(),
+            builtin_len_plan_ids: std::collections::HashSet::new(),
+            std_len_namespaces: ["std.list", "std.string", "std.dict"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            call_ownership: Default::default(),
         }
+    }
+
+    /// 注入由 sema 确认为内置 `.len()` 的调用点 `PlanId` 集合。
+    pub fn set_builtin_len_plan_ids(
+        mut self,
+        ids: std::collections::HashSet<crate::util::plan_id::PlanId>,
+    ) -> Self {
+        self.builtin_len_plan_ids = ids;
+        self
+    }
+
+    /// 注入由导入面确认为 `std.list` / `std.string` / `std.dict` 的命名空间前缀集合。
+    pub fn set_std_len_namespaces(
+        mut self,
+        namespaces: std::collections::HashSet<String>,
+    ) -> Self {
+        self.std_len_namespaces = namespaces;
+        self
+    }
+
+    /// 注入调用点所有权（`#335 G3` 的既有生产面），供回边上界识别间接写入。
+    pub fn set_call_ownership(
+        mut self,
+        table: crate::frontend::core::sema::inference::call_ownership::CallOwnershipTable,
+    ) -> Self {
+        self.call_ownership = table;
+        self
     }
 
     /// 注入函数前置条件（型参精化的代入后约束，RFC-027a §良基性）。
@@ -899,7 +940,7 @@ impl<'a> TerminationChecker<'a> {
         // 策略 1 吃 `all_bounds`。
         let bounds: Vec<(String, (BoundOp, BoundExpr))> = all_bounds
             .iter()
-            .filter(|(_, (_, b))| Self::bound_is_loop_invariant(b, condition, body))
+            .filter(|(_, (_, b))| self.bound_is_loop_invariant(b, condition, body))
             .cloned()
             .collect();
 
@@ -945,8 +986,21 @@ impl<'a> TerminationChecker<'a> {
         // 现按 Direction 推导：Increasing（m = bound - v）用 Δm = δbound - δv，
         // Decreasing（m = v - bound）用 Δm = δv - δbound（见 verify_rank_candidate）。
         if self.solver.is_some() {
+            // 策略 1 仅对标量变量边界（如 `i < j`）有逐赋值位移表；对含 `.` 的合成/属性
+            // 上界（如 `a.len` / `s.n`），赋值表无法精确刻画 `a[a.len()] = 0` 这类增长，
+            // 故若其根变量在循环体内被修改，必须剔除，避免把长度位移误算为 0。
+            let rank_bounds: Vec<(String, (BoundOp, BoundExpr))> = all_bounds
+                .iter()
+                .filter(|(_, (_, b))| match b {
+                    BoundExpr::Var(n) if n.contains('.') => {
+                        self.bound_is_loop_invariant(b, condition, body)
+                    }
+                    _ => true,
+                })
+                .cloned()
+                .collect();
             if let Some(measure) = self.try_linear_rank_function(
-                &all_bounds,
+                &rank_bounds,
                 &assignments,
                 &unconditional,
                 condition,
@@ -1044,6 +1098,47 @@ impl<'a> TerminationChecker<'a> {
             Expr::Var(name, _) => Some(BoundExpr::Var(name.clone())),
             // `s.n` / `a.b.c`：拼成稳定符号名，供 SMT 作同一变量使用
             Expr::FieldAccess { .. } => Self::render_field_path(expr).map(BoundExpr::Var),
+            // 纯只读长度调用（已由 sema 确认为内置 `.len()` 或已导入的 `std.list`/`string`/`dict.len`）：
+            // 渲染为 `{target}.len`，健全性由 `bound_is_loop_invariant` 按前缀根把守
+            // （循环体若修改 `nums` 则该上界不作数）。
+            Expr::Call {
+                func,
+                args,
+                named_args,
+                plan_id,
+                ..
+            } if named_args.is_empty() => self
+                .render_pure_length_call(*plan_id, func, args)
+                .map(BoundExpr::Var),
+            _ => None,
+        }
+    }
+
+    /// 把已确认为无副作用的内置长度查询调用渲染成带根变量前缀的稳定符号名（如 `list.len(nums)` → `nums.len`）。
+    /// 不按裸拼写猜用户自定义函数：
+    /// - 模块调用 `prefix.len(arg)` 仅认经导入面确认的 `std.list`/`std.string`/`std.dict` 命名空间；
+    /// - 方法调用 `recv.len()` 仅认 sema 已落入 `builtin_len_plan_ids` 的内置调用点。
+    fn render_pure_length_call(
+        &self,
+        plan_id: crate::util::plan_id::PlanId,
+        func: &Expr,
+        args: &[Expr],
+    ) -> Option<String> {
+        match (func, args) {
+            // 模块限定调用：`list.len(nums)` / `std.list.len(nums)` / `string.len(s)` / `dict.len(d)`
+            (Expr::FieldAccess { expr, field, .. }, [arg]) if field == "len" => {
+                let prefix = Self::render_field_path(expr)?;
+                if self.std_len_namespaces.contains(&prefix) {
+                    return Self::render_field_path(arg).map(|target| format!("{target}.len"));
+                }
+                None
+            }
+            // 方法调用：`nums.len()` / `s.items.len()`（仅限 sema 确认的内置调用点）
+            (Expr::FieldAccess { expr, field, .. }, [])
+                if field == "len" && self.builtin_len_plan_ids.contains(&plan_id) =>
+            {
+                Self::render_field_path(expr).map(|target| format!("{target}.len"))
+            }
             _ => None,
         }
     }
@@ -1072,6 +1167,7 @@ impl<'a> TerminationChecker<'a> {
     /// 策略 1 的健全性不靠边界不变，而靠**逐赋值验证**——它按实际位移算测度变化
     /// （见 `verify_rank_candidate`：边界自己动时测度只会减得更快）。
     fn bound_is_loop_invariant(
+        &self,
         bound: &BoundExpr,
         condition: &Expr,
         body: &ast::Block,
@@ -1084,7 +1180,7 @@ impl<'a> TerminationChecker<'a> {
         // 边界名本身与循环变量同名时（`i < i`）不作数，交由后续度量合成失败处理
         let _ = condition;
         let mut assigned: Vec<String> = Vec::new();
-        Self::collect_assigned_names(body, &mut assigned);
+        self.collect_assigned_names(body, &mut assigned);
         !names.iter().any(|n| {
             // 精确匹配（`s.n`）或前缀根匹配（赋值 `s` 就污染 `s.n`）
             let root = n.split('.').next().unwrap_or(n);
@@ -1094,41 +1190,87 @@ impl<'a> TerminationChecker<'a> {
         })
     }
 
-    /// 收集循环体内被赋值的所有目标名（变量名或字段路径）。
+    /// 提取赋值/索引写入/可变借用目标的被修改路径（`x` / `s.items` / `nums[i]` → `nums`）。
+    fn render_mutation_target(expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Var(name, _) => Some(name.clone()),
+            Expr::FieldAccess {
+                expr: inner, field, ..
+            } => Self::render_field_path(inner)
+                .map(|p| format!("{p}.{field}"))
+                .or_else(|| Self::render_mutation_target(inner)),
+            Expr::Index { expr: base, .. }
+            | Expr::UnOp {
+                op: ast::UnOp::Deref,
+                expr: base,
+                ..
+            } => Self::render_mutation_target(base),
+            _ => None,
+        }
+    }
+
+    /// 收集循环体内被赋值或原地修改的所有目标名（变量名、字段路径、索引写入根与 `&mut` 目标）。
     fn collect_assigned_names(
+        &self,
         block: &ast::Block,
         out: &mut Vec<String>,
     ) {
         for stmt in &block.stmts {
-            Self::collect_assigned_names_from_stmt(stmt, out);
+            self.collect_assigned_names_from_stmt(stmt, out);
         }
     }
 
     fn collect_assigned_names_from_stmt(
+        &self,
         stmt: &crate::ast::Stmt,
         out: &mut Vec<String>,
     ) {
         use crate::ast::StmtKind;
         match &stmt.kind {
-            StmtKind::Assign { target, .. } => {
-                if let Some(path) = Self::render_field_path(target) {
+            StmtKind::Assign { target, value, .. } => {
+                if let Some(path) = Self::render_mutation_target(target) {
                     out.push(path);
                 }
+                if let Some(v) = value {
+                    self.collect_assigned_names_from_expr(v, out);
+                }
             }
-            StmtKind::Expr(e) => Self::collect_assigned_names_from_expr(e, out),
-            StmtKind::If { then_branch, .. } => {
-                Self::collect_assigned_names(then_branch, out);
+            StmtKind::DestructureAssign { names, rhs, .. } => {
+                for ident in names {
+                    out.push(ident.name.clone());
+                }
+                self.collect_assigned_names_from_expr(rhs, out);
             }
-            StmtKind::For { body, .. } => {
-                Self::collect_assigned_names(body, out);
+            StmtKind::Expr(e) => self.collect_assigned_names_from_expr(e, out),
+            StmtKind::If {
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                self.collect_assigned_names_from_expr(condition, out);
+                self.collect_assigned_names(then_branch, out);
+                for (c, b) in else_if_branches {
+                    self.collect_assigned_names_from_expr(c, out);
+                    self.collect_assigned_names(b, out);
+                }
+                if let Some(eb) = else_branch {
+                    self.collect_assigned_names(eb, out);
+                }
+            }
+            StmtKind::For { iterable, body, .. } => {
+                self.collect_assigned_names_from_expr(iterable, out);
+                self.collect_assigned_names(body, out);
             }
             _ => {}
         }
     }
 
-    /// 表达式内的赋值路径收集（`i = i + 1` / `if` / `while` / `for` 体内的）。
+    /// 表达式内的赋值与原地修改路径收集（`i = i + 1`、`nums[k] = v`、`&mut x`、`if`/`match`/`while`/`for`）。
     /// 循环语句在 AST 里是 `Expr` 而非 `StmtKind`。
     fn collect_assigned_names_from_expr(
+        &self,
         expr: &Expr,
         out: &mut Vec<String>,
     ) {
@@ -1136,27 +1278,126 @@ impl<'a> TerminationChecker<'a> {
             Expr::BinOp {
                 op: ast::BinOp::Assign,
                 left,
+                right,
                 ..
             } => {
-                if let Some(path) = Self::render_field_path(left) {
+                if let Some(path) = Self::render_mutation_target(left) {
                     out.push(path);
+                }
+                self.collect_assigned_names_from_expr(right, out);
+            }
+            Expr::Borrow {
+                expr: inner,
+                mutable: true,
+                ..
+            } => {
+                if let Some(path) = Self::render_mutation_target(inner) {
+                    out.push(path);
+                }
+                self.collect_assigned_names_from_expr(inner, out);
+            }
+            Expr::Call {
+                func,
+                args,
+                named_args,
+                span,
+                ..
+            } => {
+                self.collect_call_mutations(func, args, named_args, *span, out);
+                self.collect_assigned_names_from_expr(func, out);
+                for a in args {
+                    self.collect_assigned_names_from_expr(a, out);
+                }
+                for (_, a) in named_args {
+                    self.collect_assigned_names_from_expr(a, out);
                 }
             }
             Expr::If {
+                condition,
                 then_branch,
+                else_if_branches,
                 else_branch,
                 ..
             } => {
-                Self::collect_assigned_names(then_branch, out);
+                self.collect_assigned_names_from_expr(condition, out);
+                self.collect_assigned_names(then_branch, out);
+                for (c, b) in else_if_branches {
+                    self.collect_assigned_names_from_expr(c, out);
+                    self.collect_assigned_names(b, out);
+                }
                 if let Some(e) = else_branch {
-                    Self::collect_assigned_names(e, out);
+                    self.collect_assigned_names(e, out);
                 }
             }
-            Expr::While { body, .. } | Expr::For { body, .. } => {
-                Self::collect_assigned_names(body, out);
+            Expr::Match { expr, arms, .. } => {
+                self.collect_assigned_names_from_expr(expr, out);
+                for arm in arms {
+                    if let ast::Pattern::Guard { condition, .. } = &arm.pattern {
+                        self.collect_assigned_names_from_expr(condition, out);
+                    }
+                    self.collect_assigned_names(&arm.body, out);
+                }
             }
-            Expr::Block(b) => Self::collect_assigned_names(b, out),
+            Expr::While {
+                condition, body, ..
+            } => {
+                self.collect_assigned_names_from_expr(condition, out);
+                self.collect_assigned_names(body, out);
+            }
+            Expr::For { iterable, body, .. } => {
+                self.collect_assigned_names_from_expr(iterable, out);
+                self.collect_assigned_names(body, out);
+            }
+            Expr::Block(b) => self.collect_assigned_names(b, out),
             _ => {}
+        }
+    }
+
+    /// 把调用点的自动写借用还原成被修改的根路径。缺失的语义项按可能写入
+    /// 处理；命名实参的位次不在 `CallOwnership` 中，不能猜成只读。
+    fn collect_call_mutations(
+        &self,
+        func: &Expr,
+        args: &[Expr],
+        named_args: &[(String, Expr)],
+        span: crate::util::span::Span,
+        out: &mut Vec<String>,
+    ) {
+        use crate::frontend::core::sema::inference::call_ownership::ParamOwnership;
+
+        let mut push_target = |expr: &Expr| {
+            if let Some(path) = Self::render_mutation_target(expr) {
+                out.push(path);
+            }
+        };
+        let receiver = match func {
+            Expr::FieldAccess { expr, .. } => Some(expr.as_ref()),
+            _ => None,
+        };
+        if let Some(ownership) = self.call_ownership.get(&span) {
+            if ownership.receiver == Some(ParamOwnership::WriteBorrow) {
+                if let Some(receiver) = receiver {
+                    push_target(receiver);
+                }
+            }
+            for (index, arg) in args.iter().enumerate() {
+                if matches!(
+                    ownership.args.get(index),
+                    Some(ParamOwnership::WriteBorrow) | None
+                ) {
+                    push_target(arg);
+                }
+            }
+        } else {
+            if let Some(receiver) = receiver {
+                push_target(receiver);
+            }
+            for arg in args {
+                push_target(arg);
+            }
+        }
+        for (_, arg) in named_args {
+            push_target(arg);
         }
     }
 
@@ -1601,12 +1842,14 @@ impl<'a> TerminationChecker<'a> {
                 None => return false,
             },
         };
-        // 测度变化的最不利一端（越小越有利于「严格递减」）
-        let delta_m = match candidate.direction {
+        // 测度变化的最不利一端（越小越有利于「严格递减」）；任何溢出保守放弃。
+        let Some(delta_m) = (match candidate.direction {
             // m = bound - v：边界涨得最多、v 涨得最少
-            Direction::Increasing => db_max - dv_min,
+            Direction::Increasing => db_max.checked_sub(dv_min),
             // m = v - bound：v 涨得最多、边界跌得最少
-            Direction::Decreasing => dv_max - db_min,
+            Direction::Decreasing => dv_max.checked_sub(db_min),
+        }) else {
+            return false;
         };
 
         // 合成侧健全性闸门：Δm ≥ 0 的候选**明显不严格递减**（`m + Δm < m` 可满足），
@@ -1616,27 +1859,42 @@ impl<'a> TerminationChecker<'a> {
             return false;
         }
 
-        let mut commands = Vec::new();
-        commands.push(SMTCommand::DeclareConst("m".into(), SMTSort::Int));
-        let m = SMTExpr::Atom("m".into());
-        // `m + Δm`：Δm < 0 时写成减法，避免把负数字面量塞进 `+` 的参数位
-        let m_prime = SMTExpr::App(
-            "-".into(),
-            vec![m.clone(), SMTExpr::Atom((-delta_m).to_string())],
+        // 经 `proof/smt/translate.rs` 单源构造 `m - (-delta_m) < m` 的否定查询，
+        // 保证确定性命令序并复用跨进程持久化 Z3 缓存（Phase 3 Slice 3.4）。
+        use crate::frontend::core::types::const_data::{
+            BinOp as ConstBinOp, ConstExpr, ConstValue,
+        };
+        let m_var = ConstExpr::NamedVar("m".to_string());
+        let Some(step_abs) = delta_m.checked_neg() else {
+            return false;
+        };
+        let m_prime = ConstExpr::BinOp {
+            op: ConstBinOp::Sub,
+            left: Box::new(m_var.clone()),
+            right: Box::new(ConstExpr::Lit(ConstValue::Int(step_abs))),
+        };
+        let goal = ConstExpr::BinOp {
+            op: ConstBinOp::Lt,
+            left: Box::new(m_prime),
+            right: Box::new(m_var),
+        };
+        let empty_bindings = std::collections::HashMap::new();
+        let var_sorts = crate::frontend::core::sema::proof::smt::translate::infer_var_sorts(
+            &goal,
+            &empty_bindings,
         );
-        // assert (not (< m' m))：m' = m + Δm
-        let not_decreasing = SMTExpr::App(
-            "not".into(),
-            vec![SMTExpr::App("<".into(), vec![m_prime, m])],
-        );
-        commands.push(SMTCommand::Assert(not_decreasing));
-        commands.push(SMTCommand::CheckSat);
+        let Some(commands) =
+            crate::frontend::core::sema::proof::smt::translate::translate_constraint(
+                &goal,
+                &[],
+                &var_sorts,
+            )
+        else {
+            return false;
+        };
 
         // unsat = m + Δm < m 在所有情况下成立 → 严格递减
-        matches!(
-            solver.solve(&commands, 50),
-            crate::frontend::core::sema::proof::smt::ast::SMTResult::Unsat
-        )
+        matches!(solver.solve(&commands, 50), SMTResult::Unsat)
     }
 
     /// 策略 1b：**标志循环**（guarded exit）的秩函数

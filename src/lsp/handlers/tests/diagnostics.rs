@@ -39,6 +39,7 @@ fn make_diag(
         help: String::new(),
         span,
         related: vec![],
+        counterexample: None,
     }
 }
 

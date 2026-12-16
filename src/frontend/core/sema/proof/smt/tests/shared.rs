@@ -271,3 +271,115 @@ fn test_shared_solver_serves_three_consumers_in_one_compilation() {
         readout.join(" | ")
     );
 }
+
+/// 证明门 + 条款门（RFC-027 §7 分层按需验证）：
+/// 1. 普通无精化、无显式测度的代码在默认 L1 档下不得触发任何共享 Z3 获取（acquisitions == 0）；
+/// 2. 带精化与显式测度的代码在 L0（免 Z3）档下同样零 Z3 获取（acquisitions == 0）。
+#[test]
+fn test_verify_levels_skip_z3_for_plain_code_in_l1_and_all_code_in_l0() {
+    use crate::frontend::config::VerifyLevel;
+    use crate::frontend::core::lexer::tokenize;
+    use crate::frontend::core::parser::parse;
+    use crate::frontend::core::sema::checker::TypeChecker;
+
+    // Arrange
+    let plain_source = "main: () -> Void = {\n\
+                        mut i = 0\n\
+                        while i < 10 { i = i + 1 }\n\
+                        }\n";
+    let plain_mod = parse(&tokenize(plain_source).expect("词法失败")).module;
+    let rich_mod = parse(&tokenize(THREE_CONSUMER_SOURCE).expect("词法失败")).module;
+
+    // Act 1：普通代码走默认 L1 档
+    let before_l1 = thread_consumer_stats_snapshot();
+    let mut checker_l1 = TypeChecker::new("verify-l1-plain");
+    let res_l1 = checker_l1.check_module(&plain_mod, &TypeLevelNamespace::scan_one(&plain_mod));
+    let after_l1 = thread_consumer_stats_snapshot();
+
+    // Act 2：含精化/测度/所有权回边守卫的代码走 L0（免 Z3）档
+    let before_l0 = thread_consumer_stats_snapshot();
+    let mut checker_l0 = TypeChecker::new("verify-l0-rich");
+    checker_l0.set_verify_level(VerifyLevel::L0);
+    let res_l0 = checker_l0.check_module(&rich_mod, &TypeLevelNamespace::scan_one(&rich_mod));
+    let after_l0 = thread_consumer_stats_snapshot();
+
+    // Assert：
+    // 1. 普通代码在默认 L1 档零诊断且零 Z3 获取；
+    // 2. THREE_CONSUMER_SOURCE 在 L0 档跳过回边 SMT 切断（保守报 E2018，不静默放行），
+    //    且三消费点均零 Z3 获取。
+    assert!(
+        res_l1.diagnostics.is_empty(),
+        "普通代码 L1 检查不应报错: {:?}",
+        res_l1.diagnostics
+    );
+    assert!(
+        !res_l0.diagnostics.is_empty() && res_l0.diagnostics.iter().all(|d| d.code == "E2018"),
+        "L0 跳过回边 SMT 切断应保守报出至少一次 E2018 且无其它错误，实际: {:?}",
+        res_l0.diagnostics
+    );
+    for ((consumer, b), a) in SolverConsumer::ALL
+        .iter()
+        .copied()
+        .zip(before_l1)
+        .zip(after_l1)
+    {
+        let delta = stats_delta(b, a);
+        assert_eq!(
+            delta.acquisitions,
+            0,
+            "普通代码在默认 L1 档不得触发 {} 的 Z3 获取，实际: {}",
+            consumer.name(),
+            delta.acquisitions
+        );
+    }
+    for ((consumer, b), a) in SolverConsumer::ALL
+        .iter()
+        .copied()
+        .zip(before_l0)
+        .zip(after_l0)
+    {
+        let delta = stats_delta(b, a);
+        assert_eq!(
+            delta.acquisitions,
+            0,
+            "L0 免 Z3 档不得触发 {} 的 Z3 获取，实际: {}",
+            consumer.name(),
+            delta.acquisitions
+        );
+    }
+}
+
+/// RFC-027 §7 + PR #638 验证分层：L1 只检查显式测度。即使同模块存在
+/// 精化变量，未标注 `while` 也不得被提升成 L2 终止义务。
+#[test]
+fn test_verify_l1_refined_binding_does_not_check_unannotated_while() {
+    use crate::frontend::config::VerifyLevel;
+    use crate::frontend::core::lexer::tokenize;
+    use crate::frontend::core::parser::parse;
+    use crate::frontend::core::sema::checker::TypeChecker;
+
+    // Arrange：精化变量 n 触发精化检查；循环计数 i 与循环本身均无终止标注。
+    let source = "NonNeg: (v: Int) -> Type = { v >= 0 }\n\
+                  main: () -> Void = {\n\
+                  mut n: NonNeg(n) = 0\n\
+                  mut i = 0\n\
+                  while i < 10 { i = i + 1 }\n\
+                  }\n";
+    let parsed = parse(&tokenize(source).expect("探针源码应可词法分析"));
+    assert!(!parsed.has_errors, "探针源码应可解析: {:?}", parsed.errors);
+    let mut checker = TypeChecker::new("verify-l1-unannotated-while");
+    checker.set_verify_level(VerifyLevel::L1);
+
+    // Act
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().all(|diag| diag.code != "E4021"),
+        "L1 不得对未标注 while 报 E4021，实际: {:?}",
+        result.diagnostics
+    );
+}

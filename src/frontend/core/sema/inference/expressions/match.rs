@@ -556,7 +556,9 @@ impl<'a> ExpressionInferrer<'a> {
                 Ok(())
             }
             Pattern::Union {
-                variant, pattern, ..
+                name,
+                variant,
+                pattern,
             } => {
                 let (sum_name, variants, param_names, concrete) = match &resolved {
                     MonoType::Generic { name, args } if self.sum_variants(name).is_some() => {
@@ -593,6 +595,47 @@ impl<'a> ExpressionInferrer<'a> {
                         .build());
                     }
                 };
+                // 限定变体模式（`Result.ok(v)` / `result.Result.ok(v)`）：`name` 非空即带限定路径，
+                // 校验限定类型名（及可选模块前缀）与 scrutinee 和类型一致，防止 `Option.ok(v)` 或
+                // 同名限定 `some.some(v)` 在和类型上静默通过。
+                if !name.is_empty() {
+                    let (module_prefix, qual_type) = match name.rsplit_once('.') {
+                        Some((prefix, ty_name)) => (Some(prefix), ty_name),
+                        None => (None, name.as_str()),
+                    };
+                    let qualifier_matches = if module_prefix.is_some() {
+                        qual_type == sum_name.bare()
+                    } else {
+                        self.type_identity(qual_type)
+                            .map(|identity| identity == sum_name)
+                            .unwrap_or(qual_type == sum_name.bare())
+                    };
+                    if !qualifier_matches {
+                        return Err(
+                            ErrorCodeDefinition::type_mismatch(sum_name.bare(), qual_type)
+                                .at(span)
+                                .build(),
+                        );
+                    }
+                    if let Some(prefix) = module_prefix {
+                        self.note_import_use(prefix);
+                        let resolved_mod = self
+                            .import_face
+                            .and_then(|face| face.namespace_module(prefix));
+                        let module_matches = match resolved_mod {
+                            Some(m) => !sum_name.module().is_empty() && m == sum_name.module(),
+                            None => !sum_name.module().is_empty() && prefix == sum_name.module(),
+                        };
+                        if !module_matches {
+                            return Err(ErrorCodeDefinition::type_mismatch(
+                                &sum_name.project(),
+                                &format!("{prefix}.{qual_type}"),
+                            )
+                            .at(span)
+                            .build());
+                        }
+                    }
+                }
                 // 变体解构消费的是该类型的**变体集**——变体集
                 // 随 use 导入成文（register_type_payload 写入 sum_types），
                 // 和类型名经成员监视集回指到导入（note_import_use），于是

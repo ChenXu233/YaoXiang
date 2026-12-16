@@ -258,12 +258,8 @@ impl Interpreter {
     pub(super) fn build_vtable(
         &self,
         type_name: &str,
-    ) -> Vec<(String, FunctionValue)> {
-        self.image
-            .vtable_cache
-            .get(type_name)
-            .cloned()
-            .unwrap_or_default()
+    ) -> Arc<[(String, FunctionValue)]> {
+        self.image.vtable(type_name)
     }
 
     /// Call a YaoXiang function by its FunctionId.
@@ -1286,10 +1282,10 @@ impl Interpreter {
             ) => RuntimeValue::Bool(!Self::runtime_value_deep_eq(&a, &b)),
             // RFC-011b：Struct Eq/Ne 逐字段结构相等——Equal 自动派生的运行时
             // 路径（显式 equal 实例化在 IR 层派发为方法调用，不到这里）
-            (CompareOp::Eq, RuntimeValue::Struct { .. }, RuntimeValue::Struct { .. }) => {
+            (CompareOp::Eq, RuntimeValue::Struct(_), RuntimeValue::Struct(_)) => {
                 RuntimeValue::Bool(Self::runtime_value_deep_eq(&a, &b))
             }
-            (CompareOp::Ne, RuntimeValue::Struct { .. }, RuntimeValue::Struct { .. }) => {
+            (CompareOp::Ne, RuntimeValue::Struct(_), RuntimeValue::Struct(_)) => {
                 RuntimeValue::Bool(!Self::runtime_value_deep_eq(&a, &b))
             }
             // RFC-010：和类型值 Eq/Ne——类型身份 + 变体序 + 载荷递归
@@ -1300,10 +1296,10 @@ impl Interpreter {
                 RuntimeValue::Bool(!Self::runtime_value_deep_eq(&a, &b))
             }
             // #302：Range 结构相等（三标量按值比较，PartialEq 已实现）
-            (CompareOp::Eq, RuntimeValue::Range { .. }, RuntimeValue::Range { .. }) => {
+            (CompareOp::Eq, RuntimeValue::Range(_), RuntimeValue::Range(_)) => {
                 RuntimeValue::Bool(a == b)
             }
-            (CompareOp::Ne, RuntimeValue::Range { .. }, RuntimeValue::Range { .. }) => {
+            (CompareOp::Ne, RuntimeValue::Range(_), RuntimeValue::Range(_)) => {
                 RuntimeValue::Bool(a != b)
             }
             // 类型不匹配的比较：硬错误，禁止静默返回 false
@@ -1407,22 +1403,11 @@ impl Interpreter {
                 },
             ) => tx == ty && vx == vy && Self::runtime_value_deep_eq(px, py),
             // RFC-011b：Struct 逐字段递归（fields 是堆上 Tuple 载体）
-            (
-                RuntimeValue::Struct {
-                    fields: fx,
-                    type_id: tx,
-                    ..
-                },
-                RuntimeValue::Struct {
-                    fields: fy,
-                    type_id: ty_,
-                    ..
-                },
-            ) => {
-                if tx != ty_ {
+            (RuntimeValue::Struct(fx), RuntimeValue::Struct(fy)) => {
+                if fx.type_id != fy.type_id {
                     return false;
                 }
-                items_eq(fx, fy).unwrap_or(false)
+                items_eq(&fx.fields, &fy.fields).unwrap_or(false)
             }
             _ => a == b,
         }

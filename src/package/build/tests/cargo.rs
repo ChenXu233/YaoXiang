@@ -23,7 +23,7 @@ fn native_cargo_scratch(tmp: &std::path::Path) -> (std::path::PathBuf, std::path
     );
     write(
         &pkg.join("Cargo.toml"),
-        "[package]\nname = \"native_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n",
+        "[package]\nname = \"native_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[workspace]\n",
     );
     write(
         &pkg.join("src/lib.rs"),

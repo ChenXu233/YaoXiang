@@ -11,6 +11,84 @@ use crate::frontend::core::sema::layers::termination::{
     Direction, LinearMeasure, TerminationChecker,
 };
 
+/// 真实 tokenize → parse → TypeChecker 管线上的 L2 检查；调用点所有权由
+/// 生产推断层登记，测试不手工构造终止分析输入。
+fn check_l2(source: &str) -> crate::frontend::core::sema::types::TypeCheckResult {
+    let tokens = crate::frontend::core::lexer::tokenize(source)
+        .unwrap_or_else(|error| panic!("探针必须可词法分析: {error:?}\n{source}"));
+    let parsed = crate::frontend::core::parser::parse(&tokens);
+    assert!(
+        !parsed.has_errors,
+        "探针必须可解析: {:?}\n{source}",
+        parsed.errors
+    );
+    let mut checker = crate::frontend::core::sema::checker::TypeChecker::new("termination-l2");
+    checker.set_verify_level(crate::frontend::config::VerifyLevel::L2);
+    checker.check_module_collect_all(
+        &parsed.module,
+        &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+    )
+}
+
+/// 病史门（PR #638 终止误判）+ RFC-027a §义务生成：自动 `&mut` 实参虽不在
+/// AST 呈现 `Expr::Borrow`，仍会改写长度上界，不得生成终止证明。
+#[test]
+fn test_termination_length_bound_write_borrow_helper_is_not_invariant() {
+    // Arrange
+    let source = "NonNeg: (v: Int) -> Type = { v >= 0 }\n\
+                  grow: (xs: &mut Vec(Int)) -> Void = {\n\
+                  xs[xs.length] = 0\n\
+                  return\n\
+                  }\n\
+                  main: () -> Void = {\n\
+                  mut xs: Vec(Int) = [0]\n\
+                  mut i: NonNeg(i) = 0\n\
+                  while i < xs.len() {\n\
+                  grow(xs)\n\
+                  i = i + 1\n\
+                  }\n\
+                  return\n\
+                  }\n";
+
+    // Act
+    let result = check_l2(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().any(|diag| diag.code == "E4021"),
+        "写借用 helper 增长 xs 后必须拒绝长度上界证明，实际: {:?}",
+        result.diagnostics
+    );
+}
+
+/// 正对照：同一调用形状若签名是只读借用，长度上界保持不变，不能因保守
+/// 修复误拒原本可证明的循环。
+#[test]
+fn test_termination_length_bound_read_borrow_helper_remains_invariant() {
+    // Arrange
+    let source = "NonNeg: (v: Int) -> Type = { v >= 0 }\n\
+                  inspect: (xs: &Vec(Int)) -> Void = { return }\n\
+                  main: () -> Void = {\n\
+                  mut xs: Vec(Int) = [0]\n\
+                  mut i: NonNeg(i) = 0\n\
+                  while i < xs.len() {\n\
+                  inspect(xs)\n\
+                  i = i + 1\n\
+                  }\n\
+                  return\n\
+                  }\n";
+
+    // Act
+    let result = check_l2(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "只读 helper 不得污染 xs.len 上界，实际: {:?}",
+        result.diagnostics
+    );
+}
+
 // RFC-027 §7.5: 策略 4 乘法缩放度量
 
 /// LinearMeasure::multiplicative 构造器正确设置字段

@@ -14,6 +14,10 @@ pub(super) fn link_executable(
     object: &Path,
     output: &Path,
     linker: &OsStr,
+    source_dir: Option<&Path>,
+    ffi_libs: &[String],
+    search_paths: &[PathBuf],
+    extra_libs: &[String],
 ) -> Result<()> {
     let work = TempDir::new().context("failed to create native build scratch directory")?;
     let runtime_c = work.path().join("yx_runtime.c");
@@ -50,17 +54,50 @@ pub(super) fn link_executable(
         )
     })?;
 
-    run_tool(
-        Command::new(linker)
-            .arg(object)
-            .arg(&runtime_o)
-            // 运行时用到的数学函数（批次 4.5 的 `fmod`）在 libm 里：显式链接，
-            // 不依赖目标环境的默认库组合。
-            .arg("-lm")
-            .arg("-o")
-            .arg(&temporary_path),
-        linker,
-    )?;
+    let mut link_cmd = Command::new(linker);
+    link_cmd.arg(object).arg(&runtime_o);
+
+    for dir in search_paths {
+        link_cmd.arg("-L").arg(dir);
+    }
+
+    // 1) 模块声明的 `Native.c(...)` 库（去重保序）；
+    // 2) CLI `-l/--link-lib` 显式参数（保留重复与顺序，支持静态归档 `A B A` 循环依赖）。
+    let mut seen_ffi_libs: Vec<String> = Vec::new();
+    let mut push_link_item = |raw: &str| -> Result<()> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        if is_direct_link_artifact(trimmed) {
+            let resolved = resolve_artifact_path(trimmed, source_dir, search_paths)?;
+            link_cmd.arg(resolved);
+        } else {
+            let short = normalize_short_lib_name(trimmed);
+            if matches!(short, "" | "c" | "System" | "m") {
+                return Ok(());
+            }
+            link_cmd.arg(format!("-l{short}"));
+        }
+        Ok(())
+    };
+    for raw in ffi_libs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || seen_ffi_libs.iter().any(|s| s == trimmed) {
+            continue;
+        }
+        seen_ffi_libs.push(trimmed.to_string());
+        push_link_item(trimmed)?;
+    }
+    for raw in extra_libs {
+        push_link_item(raw)?;
+    }
+
+    // 运行时用到的数学函数（批次 4.5 的 `fmod`）在 libm 里：显式链接，
+    // 不依赖目标环境的默认库组合。
+    link_cmd.arg("-lm").arg("-o").arg(&temporary_path);
+
+    run_tool(&mut link_cmd, linker)?;
     temporary_path.persist(output).map_err(|e| {
         anyhow!(
             "failed to replace native output {} with completed link result: {}",
@@ -69,6 +106,53 @@ pub(super) fn link_executable(
         )
     })?;
     Ok(())
+}
+
+fn is_direct_link_artifact(spec: &str) -> bool {
+    spec.contains('/')
+        || spec.contains('\\')
+        || spec.ends_with(".a")
+        || spec.ends_with(".o")
+        || spec.ends_with(".so")
+        || spec.ends_with(".dylib")
+        || spec.ends_with(".lib")
+}
+
+fn normalize_short_lib_name(spec: &str) -> &str {
+    let stripped = spec.strip_prefix("-l").unwrap_or(spec);
+    let stripped = stripped
+        .strip_suffix(".dylib")
+        .or_else(|| stripped.strip_suffix(".so"))
+        .or_else(|| stripped.strip_suffix(".dll"))
+        .unwrap_or(stripped);
+    stripped.strip_prefix("lib").unwrap_or(stripped)
+}
+
+fn resolve_artifact_path(
+    spec: &str,
+    source_dir: Option<&Path>,
+    search_paths: &[PathBuf],
+) -> Result<PathBuf> {
+    let p = Path::new(spec);
+    if p.is_absolute() || p.exists() {
+        return Ok(fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    }
+    if let Some(dir) = source_dir {
+        let cand = dir.join(p);
+        if cand.exists() {
+            return Ok(fs::canonicalize(&cand).unwrap_or(cand));
+        }
+    }
+    for dir in search_paths {
+        let cand = dir.join(p);
+        if cand.exists() {
+            return Ok(fs::canonicalize(&cand).unwrap_or(cand));
+        }
+    }
+    bail!(
+        "native AOT static/shared FFI library {:?} not found (searched working directory, source directory, and --link-search paths)",
+        spec
+    );
 }
 
 fn run_tool(

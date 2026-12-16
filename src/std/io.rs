@@ -185,12 +185,12 @@ pub(crate) fn format_value_with_prefix(
                 prefix_fn(&format!("tuple@{}", handle.raw()))
             }
         }
-        RuntimeValue::Range { start, end, step } => {
+        RuntimeValue::Range(r) => {
             // #302：与源码字面量同构——step==1 省略第三分量
-            let s = if *step == 1 {
-                format!("{}..{}", start, end)
+            let s = if r.step == 1 {
+                format!("{}..{}", r.start, r.end)
             } else {
-                format!("{}..{}..{}", start, end, step)
+                format!("{}..{}..{}", r.start, r.end, r.step)
             };
             prefix_fn(&s)
         }
@@ -241,8 +241,8 @@ pub(crate) fn format_value_with_prefix(
         // `HeapValue::Tuple/List/Array`（位置式，见 `ops::elem` 的字段读取），
         // 运行时没有字段名可查（`TypeId` 只到类型编号），因此只给位置形式：
         // `P(1, 2)`；无字段时 `P()`。
-        RuntimeValue::Struct { fields, .. } => {
-            let guard = fields.lock();
+        RuntimeValue::Struct(sv) => {
+            let guard = sv.fields.lock();
             let rendered = match &*guard {
                 HeapValue::Tuple(items) | HeapValue::List(items) | HeapValue::Array(items) => {
                     let items_str: Vec<String> = items
@@ -282,9 +282,7 @@ pub(crate) fn format_value_with_prefix(
         RuntimeValue::Ptr { kind, address, .. } => {
             prefix_fn(&format!("ptr({:?}, {:#x})", kind, address))
         }
-        RuntimeValue::OpaqueHandle { type_name, .. } => {
-            prefix_fn(&format!("opaque<{}>", type_name))
-        }
+        RuntimeValue::OpaqueHandle(o) => prefix_fn(&format!("opaque<{}>", o.type_name)),
     }
 }
 

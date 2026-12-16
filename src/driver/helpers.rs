@@ -528,8 +528,37 @@ pub(in crate::driver) fn link_module_irs(
         pending_init.push(std::mem::take(&mut ir.init));
         // 不合并 init_locals：各文件槽位号从 0 起算，直接拼接会错位（它是 init
         // 序列的局部槽位表，#368 调试视角；多文件下不做重编号合并，本函数不消费）。
-        merged.ffi_libs.extend(ir.ffi_libs);
-        merged.ffi_bindings.extend(ir.ffi_bindings);
+        // 合并 FFI 库表并按 `(mechanism, lib_name)` 去重，重映射 `ffi_bindings.lib_id` 防多文件冲突。
+        let mut lib_id_remap: HashMap<usize, usize> = HashMap::new();
+        for lib in ir.ffi_libs {
+            let new_id = if let Some(existing) = merged
+                .ffi_libs
+                .iter()
+                .find(|l| l.mechanism == lib.mechanism && l.lib_name == lib.lib_name)
+            {
+                existing.id
+            } else {
+                let id = merged.ffi_libs.len();
+                merged.ffi_libs.push(crate::middle::ir::ir::FfiLibBinding {
+                    id,
+                    mechanism: lib.mechanism,
+                    lib_name: lib.lib_name,
+                });
+                id
+            };
+            lib_id_remap.insert(lib.id, new_id);
+        }
+        for mut binding in ir.ffi_bindings {
+            match &mut binding {
+                crate::middle::ir::ir::FfiBinding::TypeBinding { lib_id, .. }
+                | crate::middle::ir::ir::FfiBinding::FuncBinding { lib_id, .. } => {
+                    if let Some(&mapped) = lib_id_remap.get(lib_id) {
+                        *lib_id = mapped;
+                    }
+                }
+            }
+            merged.ffi_bindings.push(binding);
+        }
     }
     // #467：初始化序列按**执行序**拼接——被依赖单元先于导入它的单元。
     // #368：每条指令记下所属文件表下标，多文件下按它给 debug span 定 file_id，
@@ -1330,13 +1359,14 @@ pub(in crate::driver) fn collect_package_refs(
     project_root: Option<&Path>,
     surfaces: Option<&roles::ExplicitSurfaces>,
     test_rules: Option<&roles::TestRules>,
+    allowed_root: Option<&Path>,
 ) -> Option<RefPool> {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut module_keys: HashSet<String> = HashSet::new();
     let mut owned: Vec<(String, PathBuf, Module, FileRole)> = Vec::new();
     let mut reached = false;
     for root in roots {
-        let Ok((files, used_by, _)) = orchestrator::discover_with_used(root) else {
+        let Ok((files, used_by, _)) = orchestrator::discover_with_used(root, allowed_root) else {
             continue;
         };
         reached = true;

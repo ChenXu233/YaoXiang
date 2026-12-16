@@ -73,8 +73,8 @@ impl Interpreter {
                         field_idx
                     )));
                 }
-                if let RuntimeValue::Struct { fields, .. } = obj {
-                    let guard = fields.lock();
+                if let RuntimeValue::Struct(sv) = obj {
+                    let guard = sv.fields.lock();
                     match &*guard {
                         crate::backends::common::HeapValue::Tuple(items) => {
                             if (*field_idx as usize) < items.len() {
@@ -113,12 +113,12 @@ impl Interpreter {
                             )));
                         }
                     }
-                } else if let RuntimeValue::Range { start, end, step } = obj {
+                } else if let RuntimeValue::Range(r) = obj {
                     // #302：Range 具名字段（start=0, end=1, step=2）
                     let v = match field_idx {
-                        0 => start,
-                        1 => end,
-                        _ => step,
+                        0 => r.start,
+                        1 => r.end,
+                        _ => r.step,
                     };
                     self.call_stack[fi].set_slot(dst.0 as usize, RuntimeValue::Int(v));
                 }
@@ -161,8 +161,8 @@ impl Interpreter {
                     self.call_stack[fi].advance();
                     return Ok(StepOutcome::Continue);
                 }
-                if let RuntimeValue::Struct { fields, .. } = obj {
-                    let mut guard = fields.lock();
+                if let RuntimeValue::Struct(sv) = obj {
+                    let mut guard = sv.fields.lock();
                     if let crate::backends::common::HeapValue::Tuple(items) = &mut *guard {
                         if (*field_idx as usize) < items.len() {
                             items[*field_idx as usize] = val;
@@ -197,11 +197,12 @@ impl Interpreter {
                     .heap
                     .allocate(crate::backends::common::HeapValue::Tuple(field_values));
                 let vtable = self.build_vtable(type_name);
-                let struct_val = RuntimeValue::Struct {
-                    type_id: crate::backends::common::value::TypeId(0),
-                    fields: handle,
-                    vtable,
-                };
+                let struct_val =
+                    RuntimeValue::Struct(Box::new(crate::backends::common::value::StructValue {
+                        type_id: crate::backends::common::value::TypeId(0),
+                        fields: handle,
+                        vtable,
+                    }));
                 self.call_stack[fi].set_slot(dst.0 as usize, struct_val);
                 self.call_stack[fi].advance();
                 Ok(StepOutcome::Continue)

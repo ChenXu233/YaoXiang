@@ -1,0 +1,91 @@
+// 02-type-system/aggregates/container_len_method.yx
+// 覆盖: 语言规范 stdlib —— Vec / Array / Dict / String 的统一 `.len()` 方法
+// 验证: 各接收者形态返回正确的元素数或 UTF-8 码点数，且重复调用不消费接收者
+// 状态: ✅ 可运行
+// verify: l2
+
+use std.assert
+
+Holder: Type = {
+    items: Vec(Int),
+    label: String,
+}
+
+OuterHolder: Type = {
+    inner: Holder,
+}
+
+// 同名形参 `x` 分别绑定 String 与 Vec(Int)：验证 `.len()` 按调用点 PlanId 独立分派，
+// 不因裸名串型而对 UTF-8 字符串误走字节长度。
+str_len_param: (x: String) -> Int = {
+    return x.len()
+}
+
+vec_len_param: (x: Vec(Int)) -> Int = {
+    return x.len()
+}
+
+len_of_ref: (T: Type) -> (xs: &Vec(T)) -> Int = {
+    return xs.len()
+}
+
+sum_all: (nums: Vec(Int)) -> Int = {
+    mut acc = 0
+    mut i = 0
+    while i < nums.len() {
+        acc = acc + nums[i]
+        i = i + 1
+    }
+    acc
+}
+
+main: () -> Void = {
+    // Vec: 多次复用不 move + L2 终止循环边界
+    nums = [10, 20, 30]
+    assert.assert(nums.len() == 3, "Vec len returns its element count")
+    assert.assert(nums.len() == 3, "Vec len does not move the receiver on repeated calls")
+    assert.assert(len_of_ref(nums) == 3, "Vec len accepts a borrowed receiver")
+    assert.assert(sum_all(nums) == 60, "Vec len can bound a terminating sum loop")
+
+    // 嵌套索引接收者
+    matrix = [[1, 2], [3, 4, 5]]
+    assert.assert(matrix.len() == 2, "Nested Vec len returns the outer element count")
+    assert.assert(matrix[0].len() == 2, "Nested Vec len supports an indexed receiver")
+    assert.assert(matrix[1].len() == 3, "Nested Vec len preserves each row length")
+
+    // Array
+    arr: Array(Int, 4) = [1, 2, 3, 4]
+    assert.assert(arr.len() == 4, "Array len returns its element count")
+    assert.assert(arr.length == 4, "Array length field remains available alongside len")
+
+    // Dict
+    d = {"a": 1, "b": 2}
+    assert.assert(d.len() == 2, "Dict len returns its entry count")
+    assert.assert(d.len() == 2, "Dict len does not consume the receiver")
+
+    // String（含多字节 UTF-8 码点计数与字面量接收者）
+    s = "hello"
+    zh = "你好世界"
+    assert.assert(s.len() == 5, "String len returns its code point count")
+    assert.assert(s.len() == 5, "String len does not consume the receiver")
+    assert.assert(zh.len() == 4, "String len counts Chinese UTF-8 code points")
+    assert.assert("".len() == 0, "String len handles an empty literal receiver")
+    assert.assert("中a".len() == 2, "String len counts mixed Chinese and ASCII code points")
+
+    // 结构体字段、多层嵌套字段与元组下标接收者
+    h = Holder([7, 8, 9, 10], "abc")
+    assert.assert(h.items.len() == 4, "Struct field Vec len returns its element count")
+    assert.assert(h.label.len() == 3, "Struct field String len returns its code point count")
+    outer = OuterHolder(Holder([1, 2, 3, 4, 5], "你好"))
+    assert.assert(outer.inner.items.len() == 5, "Nested struct field Vec len returns its element count")
+    assert.assert(outer.inner.label.len() == 2, "Nested struct field String len counts UTF-8 code points")
+    pair = ([10, 20], "中a")
+    assert.assert(pair.0.len() == 2, "Tuple field Vec len returns its element count")
+    assert.assert(pair.1.len() == 2, "Tuple field String len counts UTF-8 code points")
+
+    // 跨函数同名形参不串型
+    assert.assert(str_len_param("你好") == 2, "String parameter len dispatch is independent of same-named Vec parameters")
+    assert.assert(vec_len_param([1, 2, 3]) == 3, "Vec parameter len dispatch is independent of same-named String parameters")
+}
+
+main()

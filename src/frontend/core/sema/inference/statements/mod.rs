@@ -99,6 +99,7 @@ macro_rules! flow_back_expr_delegation {
             .extend($inferrer.match_scrutinee_types);
         // 调用点结果类型表随委托回流（PlanId 键控同一身份键）
         $self.expr_result_types.extend($inferrer.expr_result_types);
+        $self.builtin_len_calls.extend($inferrer.builtin_len_calls);
     }};
 }
 
@@ -244,6 +245,9 @@ pub struct StatementChecker {
     /// 调用点结果类型（**调用点 `PlanId` 键控**，PlanId 键控）：ExpressionInferrer
     /// 在 `infer_call_expr` 返回处落表，随委托回流此处，由 checker 交给 IR 生成。
     pub expr_result_types: HashMap<crate::util::plan_id::PlanId, MonoType>,
+    /// 内置 `.len()` 调用点的接收者分类（`PlanId` 键控；随语句检查汇总回流到 TypeCheckResult）
+    pub builtin_len_calls:
+        HashMap<crate::util::plan_id::PlanId, crate::frontend::core::sema::types::BuiltinLenKind>,
     /// 流敏感假设集 Γ（可选 — None 在测试或未启用证明管道时使用）
     gamma: Option<crate::frontend::core::sema::proof::assumptions::FlowSensitiveGamma>,
     /// 依赖类型环境（类型族注册与查找）
@@ -410,6 +414,7 @@ impl StatementChecker {
             operator_dispatches: Vec::new(),
             match_scrutinee_types: HashMap::new(),
             expr_result_types: HashMap::new(),
+            builtin_len_calls: HashMap::new(),
             gamma,
             dep_env,
             trait_table,

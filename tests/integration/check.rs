@@ -44,6 +44,7 @@ fn check_file(path: &PathBuf) -> Result<usize, anyhow::Error> {
         false, // use_colors
         true,  // no_progress — 抑制进度输出
         false, // deny_shadowing
+        None,  // verify — 使用默认档位（L1）
     )
     .map(|(errors, _warnings)| errors)
 }
