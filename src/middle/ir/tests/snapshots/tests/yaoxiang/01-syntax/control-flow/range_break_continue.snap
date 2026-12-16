@@ -1,0 +1,61 @@
+module
+  fn main() -> Void
+    slot[0] total : Int(64) @depth1
+    slot[2] i : Int(64) @depth2
+    locals_total=8
+    values_total=20
+    value v0: Int(64) @block0
+    value v1: Int(64) @block0
+    value v2: Int(64) @block0
+    value v3: Bool @block1
+    value v4: TypeRef("?") @block2
+    value v5: Bool @block2
+    value v6: Int(64) @block2
+    value v7: Int(64) @block2
+    value v8: TypeRef("?") @block0
+    value v9: Bool @block4
+    value v10: Int(64) @block4
+    value v11: Int(64) @block4
+    value v12: TypeRef("?") @block0
+    value v13: Int(64) @block6
+    value v14: Int(64) @block6
+    value v15: Never @block7
+    value v16: Bool @block7
+    value v17: Int(64) @block7
+    value v18: Int(64) @block7
+    value v19: Generic { name: "String", args: [] } @block7
+    Load %0 <- int(0)
+    Load v0 <- int(0)
+    Load v1 <- int(10)
+    Store %1 <- v0
+    Load v2 <- int(1)
+    Lt v3 <- %1, v1
+    JmpIfNot v3 -> instr(25)
+    Store %2 <- %1
+    Add v4 <- %1, v2
+    Store %1 <- v4
+    Load v6 <- %2
+    Load v7 <- int(3)
+    Eq v5 <- v6, v7
+    JmpIfNot v5 -> instr(15)
+    Jmp -> instr(5)
+    Load v10 <- %2
+    Load v11 <- int(7)
+    Eq v9 <- v10, v11
+    JmpIfNot v9 -> instr(20)
+    Jmp -> instr(25)
+    Load v13 <- %0
+    Load v14 <- %2
+    Add %0 <- v13, v14
+    Drop %2
+    Jmp -> instr(5)
+    Load v17 <- %0
+    Load v18 <- int(18)
+    Eq v16 <- v17, v18
+    Load v19 <- string("0+1+2+4+5+6 == 18；continue 不得重复当前值")
+    Call v15 <- string("std.assert.assert") [v16, v19] (def=d0)
+    Drop v19
+    Drop %0
+    Ret v15
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d1)

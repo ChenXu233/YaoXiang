@@ -11,41 +11,8 @@
 //! parse → typecheck → `AstToIrGenerator::generate_module_ir`（与 IR 快照
 //! `src/middle/ir/tests/snapshot.rs::normalize_corpus_file` 同一条生成序列）。
 
-use crate::frontend::core::lexer::tokenize;
-use crate::frontend::core::parser::parse_with_probe;
-use crate::frontend::core::sema::checker::TypeChecker;
-use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
-use crate::frontend::module::registry::ModuleRegistry;
+use super::generate_ir;
 use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
-use crate::middle::lower::AstToIrGenerator;
-
-/// 跑完整管线生成模块 IR（script 模式顶层绑定——顶层语句编译进 `init` 序列，
-/// ir.rs `ModuleIR.init`：「Script 模式下它本身就是程序」）。
-fn generate_ir(source: &str) -> Vec<Instruction> {
-    let tokens = tokenize(source).expect("tokenize failed");
-    let parsed = parse_with_probe(&tokens, &SemanticProbe);
-    assert!(!parsed.has_errors, "parse failed: {:?}", parsed.errors);
-    let mut checker = TypeChecker::new("pattern_range_test");
-    let type_result = checker.check_module(
-        &parsed.module,
-        &TypeLevelNamespace::scan_one(&parsed.module),
-    );
-    assert!(
-        type_result.diagnostics.is_empty(),
-        "typecheck failed: {:?}",
-        type_result.diagnostics
-    );
-    let mut generator = AstToIrGenerator::new_with_type_result(
-        &type_result,
-        ModuleRegistry::with_std(),
-        None,
-        TypeLevelNamespace::scan_one(&parsed.module),
-    );
-    let module_ir = generator
-        .generate_module_ir(&parsed.module)
-        .expect("IR generation failed");
-    module_ir.init
-}
 
 /// 指令序列中是否存在「Load(Int(lo)) → Ge → JmpIfNot → Load(Int(hi)) → Le →
 /// JmpIfNot」的连续窗口（范围模式判定链的本体）。

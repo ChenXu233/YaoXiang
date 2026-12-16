@@ -61,11 +61,15 @@ pub struct ParsedHeader {
     pub skipped: Vec<SkippedDecl>,
 }
 
+#[derive(Clone, Copy)]
+struct StructStatement<'a> {
+    declaration: &'a str,
+    has_layout_affecting_attributes: bool,
+}
+
 /// 解析 C 头文件源码文本。
 pub fn parse_c_header(source: &str) -> ParsedHeader {
-    let has_pragma_pack = source
-        .lines()
-        .any(|line| line.trim_start().starts_with("#pragma") && line.contains("pack"));
+    let has_pragma_pack = source.lines().any(is_pragma_pack_directive);
     let cleaned = strip_comments_and_directives(source);
     let unwrapped = unwrap_extern_c_blocks(&cleaned);
     let statements = split_top_level_decls(&unwrapped);
@@ -80,7 +84,8 @@ pub fn parse_c_header(source: &str) -> ParsedHeader {
     let mut skipped: Vec<SkippedDecl> = Vec::new();
 
     for raw_stmt in statements {
-        let stmt = strip_attributes(raw_stmt.trim());
+        let (stmt, has_layout_affecting_attributes) =
+            strip_attributes_and_detect_layout(raw_stmt.trim());
         let stmt = stmt.trim();
         if stmt.is_empty() {
             continue;
@@ -100,7 +105,10 @@ pub fn parse_c_header(source: &str) -> ParsedHeader {
         if let Some(rest) = stmt.strip_prefix("typedef") {
             if rest.chars().next().is_some_and(|c| c.is_whitespace()) {
                 parse_typedef(
-                    rest.trim(),
+                    StructStatement {
+                        declaration: rest.trim(),
+                        has_layout_affecting_attributes,
+                    },
                     &mut typedefs,
                     &mut opaques,
                     &mut opaque_names,
@@ -119,7 +127,10 @@ pub fn parse_c_header(source: &str) -> ParsedHeader {
                 .is_some_and(|c| c.is_whitespace() || c == '{')
             {
                 parse_bare_struct(
-                    rest.trim(),
+                    StructStatement {
+                        declaration: rest.trim(),
+                        has_layout_affecting_attributes,
+                    },
                     &typedefs,
                     &mut opaques,
                     &mut opaque_names,
@@ -163,6 +174,31 @@ pub fn parse_c_header(source: &str) -> ParsedHeader {
         functions,
         skipped,
     }
+}
+
+/// 识别允许在 `#` 后留空白的 `# pragma pack` 指令。
+fn is_pragma_pack_directive(line: &str) -> bool {
+    let Some(after_hash) = line.trim_start().strip_prefix('#') else {
+        return false;
+    };
+    let Some(after_pragma) = after_hash.trim_start().strip_prefix("pragma") else {
+        return false;
+    };
+    if !after_pragma
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_whitespace())
+    {
+        return false;
+    }
+    let Some(after_pack) = after_pragma.trim_start().strip_prefix("pack") else {
+        return false;
+    };
+    after_pack.is_empty()
+        || after_pack
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_whitespace() || c == '(')
 }
 
 /// 剥离 `/* ... */`、`// ...` 注释以及 `#...` 预处理指令行（含 `\` 续行）。
@@ -318,21 +354,30 @@ fn split_top_level_decls(src: &str) -> Vec<String> {
 
 /// 清理 `__attribute__((...))`、`__declspec(...)` 与常见导出宏修饰。
 fn strip_attributes(input: &str) -> String {
+    strip_attributes_and_detect_layout(input).0
+}
+
+/// 清理属性，同时报告其中是否含有改变结构体布局的 `packed` / `aligned` / `align`。
+fn strip_attributes_and_detect_layout(input: &str) -> (String, bool) {
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut has_layout_affecting_attributes = false;
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i..].starts_with(b"__attribute__") || bytes[i..].starts_with(b"__declspec") {
-            let kw_len = if bytes[i..].starts_with(b"__attribute__") {
-                13
+            let keyword = if bytes[i..].starts_with(b"__attribute__") {
+                "__attribute__"
             } else {
-                10
+                "__declspec"
             };
+            let kw_len = keyword.len();
             let mut j = i + kw_len;
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                 j += 1;
             }
             if j < bytes.len() && bytes[j] == b'(' {
+                let body_start = j + 1;
+                let mut body_end = bytes.len();
                 let mut depth = 0usize;
                 while j < bytes.len() {
                     if bytes[j] == b'(' {
@@ -340,11 +385,15 @@ fn strip_attributes(input: &str) -> String {
                     } else if bytes[j] == b')' {
                         depth -= 1;
                         if depth == 0 {
+                            body_end = j;
                             j += 1;
                             break;
                         }
                     }
                     j += 1;
+                }
+                if attribute_affects_layout(keyword, &input[body_start..body_end]) {
+                    has_layout_affecting_attributes = true;
                 }
                 i = j;
                 out.push(b' ');
@@ -354,7 +403,26 @@ fn strip_attributes(input: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    (
+        String::from_utf8_lossy(&out).into_owned(),
+        has_layout_affecting_attributes,
+    )
+}
+
+fn attribute_affects_layout(
+    keyword: &str,
+    body: &str,
+) -> bool {
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|token| !token.is_empty())
+        .any(|token| match keyword {
+            "__attribute__" => matches!(
+                token,
+                "packed" | "__packed__" | "aligned" | "__aligned__" | "align" | "__align__"
+            ),
+            "__declspec" => token == "align",
+            _ => false,
+        })
 }
 
 fn is_inline_function_def(stmt: &str) -> bool {
@@ -377,7 +445,7 @@ fn is_inline_function_def(stmt: &str) -> bool {
 }
 
 fn parse_typedef(
-    rest: &str,
+    statement: StructStatement<'_>,
     typedefs: &mut HashMap<String, CType>,
     opaques: &mut Vec<COpaqueDecl>,
     opaque_names: &mut HashSet<String>,
@@ -385,6 +453,7 @@ fn parse_typedef(
     struct_names: &mut HashSet<String>,
     skipped: &mut Vec<SkippedDecl>,
 ) {
+    let rest = statement.declaration;
     // 1. 完整 struct typedef：`typedef struct [Tag] { fields } Alias`
     if let Some(after_struct) = rest.strip_prefix("struct") {
         if after_struct
@@ -411,6 +480,14 @@ fn parse_typedef(
                         return;
                     }
                     let c_tag = (!tag.is_empty()).then(|| tag.to_string());
+                    if statement.has_layout_affecting_attributes {
+                        skip_layout_affecting_struct(alias, struct_names, skipped);
+                        if let Some(t) = c_tag {
+                            typedefs.insert(t, CType::Named(alias.to_string()));
+                        }
+                        typedefs.insert(alias.to_string(), CType::Named(alias.to_string()));
+                        return;
+                    }
                     match parse_struct_fields(body, typedefs) {
                         Ok(fields) if !fields.is_empty() => {
                             if struct_names.insert(alias.to_string()) {
@@ -487,7 +564,7 @@ fn parse_typedef(
 }
 
 fn parse_bare_struct(
-    rest: &str,
+    statement: StructStatement<'_>,
     typedefs: &HashMap<String, CType>,
     opaques: &mut Vec<COpaqueDecl>,
     opaque_names: &mut HashSet<String>,
@@ -495,6 +572,7 @@ fn parse_bare_struct(
     struct_names: &mut HashSet<String>,
     skipped: &mut Vec<SkippedDecl>,
 ) {
+    let rest = statement.declaration;
     if let (Some(lb), Some(rb)) = (rest.find('{'), rest.rfind('}')) {
         if lb < rb {
             let tag = rest[..lb].trim();
@@ -502,6 +580,10 @@ fn parse_bare_struct(
                 return;
             }
             let body = &rest[lb + 1..rb];
+            if statement.has_layout_affecting_attributes {
+                skip_layout_affecting_struct(tag, struct_names, skipped);
+                return;
+            }
             match parse_struct_fields(body, typedefs) {
                 Ok(fields) if !fields.is_empty() => {
                     if struct_names.insert(tag.to_string()) {
@@ -536,6 +618,18 @@ fn parse_bare_struct(
             c_symbol: tag.to_string(),
         });
     }
+}
+
+fn skip_layout_affecting_struct(
+    name: &str,
+    struct_names: &mut HashSet<String>,
+    skipped: &mut Vec<SkippedDecl>,
+) {
+    struct_names.insert(name.to_string());
+    skipped.push(SkippedDecl {
+        name: name.to_string(),
+        reason: "layout-affecting struct attribute requires manual layout verification".to_string(),
+    });
 }
 
 fn register_opaque(

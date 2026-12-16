@@ -1241,7 +1241,10 @@ fn extract_slot_const_upper_bound(
 
 fn to_guard_operand(op: &Operand) -> Option<GuardOperand> {
     match op {
-        Operand::Const(ConstValue::Int(c)) => Some(GuardOperand::Const(*c)),
+        // 越域常量不能 clamp 后参与推理：`2^63` 在发射层以 `i64::MIN` 位形装载。
+        Operand::Const(ConstValue::Int(c)) if (I64_MIN..=I64_MAX).contains(c) => {
+            Some(GuardOperand::Const(*c))
+        }
         _ => BoundKey::from_operand(op).map(GuardOperand::Key),
     }
 }

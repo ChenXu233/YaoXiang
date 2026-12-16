@@ -1,5 +1,7 @@
 // 06-compile-errors/types/builtin_len_as_value_err.yx
 // 覆盖: 内置 `.len()` 仅作为调用形态存在，不允许把 `xs.len` 当作一等函数值取走（编译期拒绝，不逃逸到 IR E3005）
+// 验证: 将 xs.len 绑定为值时在 check 阶段报 E1053
+// 状态: ✅ 可运行
 // expect: compile-error E1053
 
 main: () -> Void = {

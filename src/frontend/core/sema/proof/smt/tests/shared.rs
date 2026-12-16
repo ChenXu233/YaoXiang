@@ -348,3 +348,38 @@ fn test_verify_levels_skip_z3_for_plain_code_in_l1_and_all_code_in_l0() {
         );
     }
 }
+
+/// RFC-027 §7 + PR #638 验证分层：L1 只检查显式测度。即使同模块存在
+/// 精化变量，未标注 `while` 也不得被提升成 L2 终止义务。
+#[test]
+fn test_verify_l1_refined_binding_does_not_check_unannotated_while() {
+    use crate::frontend::config::VerifyLevel;
+    use crate::frontend::core::lexer::tokenize;
+    use crate::frontend::core::parser::parse;
+    use crate::frontend::core::sema::checker::TypeChecker;
+
+    // Arrange：精化变量 n 触发精化检查；循环计数 i 与循环本身均无终止标注。
+    let source = "NonNeg: (v: Int) -> Type = { v >= 0 }\n\
+                  main: () -> Void = {\n\
+                  mut n: NonNeg(n) = 0\n\
+                  mut i = 0\n\
+                  while i < 10 { i = i + 1 }\n\
+                  }\n";
+    let parsed = parse(&tokenize(source).expect("探针源码应可词法分析"));
+    assert!(!parsed.has_errors, "探针源码应可解析: {:?}", parsed.errors);
+    let mut checker = TypeChecker::new("verify-l1-unannotated-while");
+    checker.set_verify_level(VerifyLevel::L1);
+
+    // Act
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().all(|diag| diag.code != "E4021"),
+        "L1 不得对未标注 while 报 E4021，实际: {:?}",
+        result.diagnostics
+    );
+}

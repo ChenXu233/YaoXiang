@@ -594,6 +594,11 @@ impl TypeChecker {
                         .as_ref()
                         .map(|bc| bc.builtin_len_calls.keys().copied().collect())
                         .unwrap_or_default();
+                    let call_ownership = self
+                        .body_checker
+                        .as_ref()
+                        .map(|bc| bc.call_ownership.clone())
+                        .unwrap_or_default();
                     let mut std_len_namespaces: std::collections::HashSet<String> =
                         ["std.list", "std.string", "std.dict"]
                             .into_iter()
@@ -622,6 +627,7 @@ impl TypeChecker {
                                     .set_param_assumptions(param_assumptions)
                                     .set_builtin_len_plan_ids(builtin_len_plan_ids)
                                     .set_std_len_namespaces(std_len_namespaces)
+                                    .set_call_ownership(call_ownership)
                                     .with_solver(solver);
                             let results = term_checker.check_module(module, self.env());
                             let unjudged = crate::frontend::core::sema::layers::termination::count_unjudged_obligations(

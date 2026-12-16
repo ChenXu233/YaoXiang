@@ -603,7 +603,14 @@ impl<'a> ExpressionInferrer<'a> {
                         Some((prefix, ty_name)) => (Some(prefix), ty_name),
                         None => (None, name.as_str()),
                     };
-                    if qual_type != sum_name.bare() {
+                    let qualifier_matches = if module_prefix.is_some() {
+                        qual_type == sum_name.bare()
+                    } else {
+                        self.type_identity(qual_type)
+                            .map(|identity| identity == sum_name)
+                            .unwrap_or(qual_type == sum_name.bare())
+                    };
+                    if !qualifier_matches {
                         return Err(
                             ErrorCodeDefinition::type_mismatch(sum_name.bare(), qual_type)
                                 .at(span)

@@ -5900,6 +5900,23 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_dict_overwrite_from_own_string_value_is_memory_safe() {
+        // Arrange: 新字典的值借自 dst 当前持有的旧字典；全部插入完成前不得释放旧槽。
+        let source = concat!(
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    mut d = {\"k\": \"a\" + \"b\"}\n",
+            "    d = {\"k\": d[\"k\"]}\n",
+            "    assert.assert(d[\"k\"] == \"ab\", \"value from overwritten dict\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert: O0/O2 均与 VM 同结果，且旧字典、新字典和字符串的 RC 全部结清。
+        assert_native_rc_balanced(source, "dict_overwrite_own_value");
+    }
+
+    #[test]
     fn test_native_dict_phi_transfer_releases_exactly_once() {
         // Arrange：两个 if 臂各分配一个 Dict，单用 incoming 把引用直接交给 Phi
         // （S4.2 把 Dict 纳入 S3.5 的转移规则），随最后一个引用回收。
@@ -7568,6 +7585,118 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_discarded_list_get_string_is_released() {
+        // Arrange: list.get(String) 为调用方 retain 一份新引用，表达式语句丢弃它也须释放。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\" + \"b\"]\n",
+            "    list.get(xs, 0)\n",
+            "    assert.assert(list.get(xs, 0) == \"ab\", \"source vec stays borrowed\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "discarded_list_get_string");
+    }
+
+    #[test]
+    fn test_native_discarded_list_vec_results_are_released() {
+        // Arrange: set/pop 的消费型 Vec 死结果没有 Drop 时，返回引用仍须恰好释放一次。
+        let source = concat!(
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    list.set([\"a\" + \"b\"], 0, \"c\" + \"d\")\n",
+            "    list.pop([\"e\" + \"f\"])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert: 两种表达式语句都生成无使用、无 Drop 的 owned Value。
+        assert_native_rc_balanced(source, "discarded_list_vec_results");
+    }
+
+    #[test]
+    fn test_native_discarded_list_append_vec_result_is_released() {
+        // Arrange: 合成 IR 绕过 lower 的 append→StoreIndex 特化，直驱 StdListOp::Append 的 dst=None。
+        let vec_int = MonoType::make_vec(MonoType::Int(64));
+        let mut module = ModuleIR::default();
+        module.functions.push(FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::AllocArray {
+                            dst: Operand::Value(ValueId(0)),
+                            size: Operand::Const(ConstValue::Int(0)),
+                            elem_size: Operand::Const(ConstValue::Int(8)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Call {
+                            dst: None,
+                            func: Operand::Const(ConstValue::String("std.list.append".to_string())),
+                            args: vec![
+                                Operand::Value(ValueId(0)),
+                                Operand::Const(ConstValue::Int(1)),
+                            ],
+                            def: None,
+                            span: Span::dummy(),
+                        },
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(0)),
+                            span: Span::dummy(),
+                        },
+                        Instruction::Ret {
+                            value: None,
+                            span: Span::dummy(),
+                        },
+                    ],
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: vec![ValueInfo {
+                    ty: vec_int,
+                    debug_name: None,
+                    defining_block: 0,
+                }],
+                value_slots: vec![],
+            },
+        });
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("main".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+
+        // Act / Assert: FBIP 转移输入后，被丢弃的返回句柄负责释放唯一 Vec。
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(&module, "discarded_list_append", optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "discarded append failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                (trace.alloc, trace.free, trace.live),
+                (1, 1, 0),
+                "discarded append must release its returned Vec (optimize={optimize})"
+            );
+        }
+    }
+
+    #[test]
     fn test_native_fbip_std_list_shared_caller_vec_stays_unchanged_after_cow() {
         // Arrange: 合成 IR——在保留原容器局部槽 `base`（refcount >= 2）的前提下，
         // 依次对 `base` 执行 `std.list.append` / `std.list.set` / `std.list.pop`，
@@ -8361,6 +8490,154 @@ mod enabled {
                     "native AOT stderr for {stem} (optimize={optimize}) must report {expected_code} + {expected_msg}, got: {native_stderr}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_native_extern_c_non_optional_null_returns_fail() {
+        // Arrange: RFC-026 §4.5——非可选不透明句柄与 String 收到 C NULL 时都必须失败。
+        let dir = TempDir::new().expect("create null opaque return tempdir");
+        let c_path = dir.path().join("null_handle.c");
+        let obj_path = dir.path().join("null_handle.o");
+        let archive_path = dir.path().join("libnull_handle.a");
+        std::fs::write(
+            &c_path,
+            concat!(
+                "#include <stddef.h>\n",
+                "typedef struct null_handle null_handle;\n",
+                "null_handle *always_null(void) { return NULL; }\n",
+                "const char *always_null_c_string(void) { return NULL; }\n",
+                "const char *empty_c_string(void) { return \"\"; }\n",
+            ),
+        )
+        .expect("write null_handle.c");
+        let cc = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| std::ffi::OsString::from("cc"));
+        let cc_out = Command::new(&cc)
+            .args(["-std=c11", "-O2", "-fPIC", "-c"])
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&obj_path)
+            .output()
+            .expect("compile null_handle.c");
+        assert!(
+            cc_out.status.success(),
+            "compiling null_handle.c failed: {}",
+            String::from_utf8_lossy(&cc_out.stderr)
+        );
+        let ar_out = Command::new("ar")
+            .arg("rcs")
+            .arg(&archive_path)
+            .arg(&obj_path)
+            .output()
+            .expect("archive libnull_handle.a");
+        assert!(
+            ar_out.status.success(),
+            "archiving libnull_handle.a failed: {}",
+            String::from_utf8_lossy(&ar_out.stderr)
+        );
+        let source = dir.path().join("null_handle.yx");
+        let source_text = format!(
+            concat!(
+                "null_lib = Native.c(\"{}\")\n",
+                "NullHandle: Type = null_lib(\"null_handle\")\n",
+                "always_null: () -> NullHandle = null_lib(\"always_null\")\n",
+                "main: () -> Void = {{\n",
+                "    always_null()\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&source, &source_text).expect("write null_handle.yx");
+
+        // Act / Assert: O0/O2 均正常 exit 1，不把 NULL 当成功句柄继续执行。
+        for optimize in [false, true] {
+            let executable = dir
+                .path()
+                .join(if optimize { "null_o2" } else { "null_o0" });
+            build_native_with_options(&source, &executable, false, optimize).unwrap_or_else(|e| {
+                panic!("build null opaque return (optimize={optimize}): {e:#}")
+            });
+            let native = run_native(&executable);
+            let stderr = String::from_utf8_lossy(&native.stderr);
+            assert_eq!(
+                native.status.code(),
+                Some(1),
+                "NULL opaque return must fail cleanly (optimize={optimize}): {stderr}"
+            );
+            assert_diagnostic(&native.stderr, "E6005", &source, 5);
+            assert!(
+                stderr.contains("always_null") && stderr.contains("returned null"),
+                "NULL diagnostic must name the symbol and cause (optimize={optimize}): {stderr}"
+            );
+        }
+
+        let empty_source = dir.path().join("empty_c_string.yx");
+        let empty_source_text = format!(
+            concat!(
+                "use std.assert\n",
+                "null_lib = Native.c(\"{}\")\n",
+                "empty_c_string: () -> String = null_lib(\"empty_c_string\")\n",
+                "main: () -> Void = {{\n",
+                "    assert.assert(empty_c_string() == \"\", \"empty C string\")\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&empty_source, &empty_source_text).expect("write empty_c_string.yx");
+        let null_source = dir.path().join("null_c_string.yx");
+        let null_source_text = format!(
+            concat!(
+                "null_lib = Native.c(\"{}\")\n",
+                "always_null_c_string: () -> String = null_lib(\"always_null_c_string\")\n",
+                "main: () -> Void = {{\n",
+                "    always_null_c_string()\n",
+                "}}\n",
+                "main()\n",
+            ),
+            archive_path.display()
+        );
+        std::fs::write(&null_source, &null_source_text).expect("write null_c_string.yx");
+
+        // Act / Assert: 空串是正常非 NULL 对照；真正的 NULL 在 O0/O2 下都明确 exit 1。
+        for optimize in [false, true] {
+            let empty_exe = dir
+                .path()
+                .join(if optimize { "empty_o2" } else { "empty_o0" });
+            build_native_with_options(&empty_source, &empty_exe, false, optimize)
+                .unwrap_or_else(|e| panic!("build empty C string (optimize={optimize}): {e:#}"));
+            let empty = run_native_with_rc_trace(&empty_exe);
+            assert!(
+                empty.status.success(),
+                "empty C string must remain valid (optimize={optimize}): {}",
+                String::from_utf8_lossy(&empty.stderr)
+            );
+            let empty_trace = parse_rc_trace(&empty.stderr);
+            assert_eq!(
+                (empty_trace.alloc, empty_trace.free, empty_trace.live),
+                (1, 1, 0),
+                "empty C string copy must be released (optimize={optimize})"
+            );
+
+            let null_exe = dir.path().join(if optimize {
+                "null_str_o2"
+            } else {
+                "null_str_o0"
+            });
+            build_native_with_options(&null_source, &null_exe, false, optimize)
+                .unwrap_or_else(|e| panic!("build NULL C string (optimize={optimize}): {e:#}"));
+            let null = run_native(&null_exe);
+            let stderr = String::from_utf8_lossy(&null.stderr);
+            assert_eq!(
+                null.status.code(),
+                Some(1),
+                "NULL C string must fail cleanly (optimize={optimize}): {stderr}"
+            );
+            assert!(
+                stderr.contains("FFI C string return is NULL for a non-nullable String"),
+                "NULL C string diagnostic must be explicit (optimize={optimize}): {stderr}"
+            );
         }
     }
 

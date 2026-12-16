@@ -8,6 +8,7 @@ use crate::backends::interpreter::executor::debug::index_arg_at;
 use crate::backends::interpreter::executor::debug::StepOutcome;
 use crate::backends::interpreter::executor::Interpreter;
 use crate::backends::ExecutorError;
+use crate::backends::ExecutorResult;
 use crate::middle::bytecode::{BytecodeInstr, Reg};
 
 impl Interpreter {
@@ -90,7 +91,7 @@ impl Interpreter {
                 end,
                 step,
             } => {
-                // #302：三标量不可变记录（装箱），构造点已拦 step=0（字面量）；动态零走 std.range.contains 显式错误
+                // #302：三标量内联记录，构造点已拦 step=0（字面量）；动态零走 std.range.contains 显式错误
                 let read = |r: &Reg| -> i64 {
                     match self.call_stack[fi].get_slot(r.0 as usize) {
                         Some(RuntimeValue::Int(n)) => *n,
@@ -244,62 +245,24 @@ impl Interpreter {
 
                 match arr {
                     RuntimeValue::List(handle) => {
-                        // 单锁：同一 guard 内完成边界判定与读取（此前 lock 两次，
-                        // 两次之间句柄内容可被其它线程改变 → TOCTOU 窗口）
-                        let guard = handle.lock();
-                        let idx =
-                            index_arg_at(&idx_value, "list", guard.len(), Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::List(items) = &*guard {
-                            if idx < items.len() {
-                                self.call_stack[fi].set_slot(dst.0 as usize, items[idx].clone());
-                            } else {
-                                // #279：越界读不再静默返回 void；#280：报专用码 E6003
-                                // 带上索引寄存器号，供诊断层回溯源码变量名
-                                return Err(ExecutorError::IndexOutOfBounds {
-                                    max: items.len(),
-                                    index: idx as i64,
-                                    index_slot: Some(index.0 as usize),
-                                    stack: Some(self.capture_stack()),
-                                });
-                            }
+                        if let Some(v) =
+                            self.seq_read_element(&handle, "list", &idx_value, index.0 as usize)?
+                        {
+                            self.call_stack[fi].set_slot(dst.0 as usize, v);
                         }
                     }
                     RuntimeValue::Tuple(handle) => {
-                        let guard = handle.lock();
-                        let idx =
-                            index_arg_at(&idx_value, "tuple", guard.len(), Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::Tuple(items) = &*guard {
-                            if idx < items.len() {
-                                self.call_stack[fi].set_slot(dst.0 as usize, items[idx].clone());
-                            } else {
-                                // #279：越界读不再静默返回 void；#280：报专用码 E6003
-                                // 带上索引寄存器号，供诊断层回溯源码变量名
-                                return Err(ExecutorError::IndexOutOfBounds {
-                                    max: items.len(),
-                                    index: idx as i64,
-                                    index_slot: Some(index.0 as usize),
-                                    stack: Some(self.capture_stack()),
-                                });
-                            }
+                        if let Some(v) =
+                            self.seq_read_element(&handle, "tuple", &idx_value, index.0 as usize)?
+                        {
+                            self.call_stack[fi].set_slot(dst.0 as usize, v);
                         }
                     }
                     RuntimeValue::Array(handle) => {
-                        let guard = handle.lock();
-                        let idx =
-                            index_arg_at(&idx_value, "array", guard.len(), Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::Array(items) = &*guard {
-                            if idx < items.len() {
-                                self.call_stack[fi].set_slot(dst.0 as usize, items[idx].clone());
-                            } else {
-                                // #279：越界读不再静默返回 void；#280：报专用码 E6003
-                                // 带上索引寄存器号，供诊断层回溯源码变量名
-                                return Err(ExecutorError::IndexOutOfBounds {
-                                    max: items.len(),
-                                    index: idx as i64,
-                                    index_slot: Some(index.0 as usize),
-                                    stack: Some(self.capture_stack()),
-                                });
-                            }
+                        if let Some(v) =
+                            self.seq_read_element(&handle, "array", &idx_value, index.0 as usize)?
+                        {
+                            self.call_stack[fi].set_slot(dst.0 as usize, v);
                         }
                     }
                     RuntimeValue::Dict(handle) => {
@@ -339,45 +302,24 @@ impl Interpreter {
 
                 match arr {
                     RuntimeValue::List(handle) => {
-                        // 单锁：边界判定与写入在同一 guard 内完成（此前 lock 两次）
-                        let mut guard = handle.lock();
-                        let idx =
-                            index_arg_at(&idx_value, "list", guard.len(), Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::List(items) = &mut *guard {
-                            if idx < items.len() {
-                                items[idx] = val;
-                            } else if idx == items.len() {
-                                items.push(val);
-                            } else {
-                                // #279：越界写不再静默丢弃；#280：报专用码 E6003
-                                // 带上索引寄存器号，供诊断层回溯源码变量名（#360）
-                                return Err(ExecutorError::IndexOutOfBounds {
-                                    max: items.len(),
-                                    index: idx as i64,
-                                    index_slot: Some(index.0 as usize),
-                                    stack: Some(self.capture_stack()),
-                                });
-                            }
-                        }
+                        self.seq_write_element(
+                            &handle,
+                            "list",
+                            &idx_value,
+                            index.0 as usize,
+                            val,
+                            true,
+                        )?;
                     }
                     RuntimeValue::Array(handle) => {
-                        let mut guard = handle.lock();
-                        let idx =
-                            index_arg_at(&idx_value, "array", guard.len(), Some(index.0 as usize))?;
-                        if let crate::backends::common::HeapValue::Array(items) = &mut *guard {
-                            if idx < items.len() {
-                                items[idx] = val;
-                            } else {
-                                // #279：越界写不再静默丢弃；#280：报专用码 E6003
-                                // 带上索引寄存器号，供诊断层回溯源码变量名（#360）
-                                return Err(ExecutorError::IndexOutOfBounds {
-                                    max: items.len(),
-                                    index: idx as i64,
-                                    index_slot: Some(index.0 as usize),
-                                    stack: Some(self.capture_stack()),
-                                });
-                            }
-                        }
+                        self.seq_write_element(
+                            &handle,
+                            "array",
+                            &idx_value,
+                            index.0 as usize,
+                            val,
+                            false,
+                        )?;
                     }
                     RuntimeValue::Dict(handle) => {
                         if let crate::backends::common::HeapValue::Dict(map) = &mut *handle.lock() {
@@ -395,5 +337,82 @@ impl Interpreter {
                 "exec_container 收到非本族指令: {other:?}"
             ))),
         }
+    }
+
+    /// 顺序容器（List/Array/Tuple）元素读取的共享路径（D3 收敛点）。
+    ///
+    /// 此前 LoadElement 的三个变体臂各自「取 len 一把锁、再取 items 一把锁」，
+    /// 同型逻辑三处复制；此处收敛为一份，**单次加锁**完成长度校验 + 元素克隆。
+    /// 返回 `Ok(None)` = 句柄变体不匹配（调用方沿用既有静默语义，不写 dst 槽）；
+    /// `Err` = 索引非法或越界（错误码/构造与原臂逐项一致：E6003 + index_slot）。
+    #[inline]
+    fn seq_read_element(
+        &self,
+        handle: &crate::backends::common::heap::Handle,
+        what: &str,
+        idx_value: &RuntimeValue,
+        index_slot: usize,
+    ) -> ExecutorResult<Option<RuntimeValue>> {
+        let guard = handle.lock();
+        let idx = index_arg_at(idx_value, what, guard.len(), Some(index_slot))?;
+        let items: &Vec<RuntimeValue> = match &*guard {
+            crate::backends::common::HeapValue::List(items) => items,
+            crate::backends::common::HeapValue::Array(items) => items,
+            crate::backends::common::HeapValue::Tuple(items) => items,
+            _ => return Ok(None),
+        };
+        if idx < items.len() {
+            Ok(Some(items[idx].clone()))
+        } else {
+            // #279：越界读不再静默返回 void；#280：报专用码 E6003
+            // 带上索引寄存器号，供诊断层回溯源码变量名
+            Err(ExecutorError::IndexOutOfBounds {
+                max: items.len(),
+                index: idx as i64,
+                index_slot: Some(index_slot),
+                stack: Some(self.capture_stack()),
+            })
+        }
+    }
+
+    /// 顺序容器元素写入的共享路径（D3 收敛点，单次加锁）。
+    ///
+    /// `allow_append` 只对 List 为真（写 idx == len 是追加，对齐 VM 既有语义；
+    /// StoreIndex 注释与 AOT runtime.c 写路径同口径）；Array/Tuple 越界一律 E6003。
+    /// 句柄变体不匹配沿用既有静默语义（不写、不报）。
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn seq_write_element(
+        &self,
+        handle: &crate::backends::common::heap::Handle,
+        what: &str,
+        idx_value: &RuntimeValue,
+        index_slot: usize,
+        val: RuntimeValue,
+        allow_append: bool,
+    ) -> ExecutorResult<()> {
+        let mut guard = handle.lock();
+        let idx = index_arg_at(idx_value, what, guard.len(), Some(index_slot))?;
+        let items: &mut Vec<RuntimeValue> = match &mut *guard {
+            crate::backends::common::HeapValue::List(items) => items,
+            crate::backends::common::HeapValue::Array(items) => items,
+            crate::backends::common::HeapValue::Tuple(items) => items,
+            _ => return Ok(()),
+        };
+        if idx < items.len() {
+            items[idx] = val;
+        } else if allow_append && idx == items.len() {
+            items.push(val);
+        } else {
+            // #279：越界写不再静默丢弃；#280：报专用码 E6003
+            // 带上索引寄存器号，供诊断层回溯源码变量名（#360）
+            return Err(ExecutorError::IndexOutOfBounds {
+                max: items.len(),
+                index: idx as i64,
+                index_slot: Some(index_slot),
+                stack: Some(self.capture_stack()),
+            });
+        }
+        Ok(())
     }
 }

@@ -88,25 +88,19 @@ impl McpServer {
         let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
 
         match method {
-            "initialize" => {
-                let client_ver = params
-                    .get("protocolVersion")
-                    .and_then(Value::as_str)
-                    .unwrap_or(MCP_PROTOCOL_VERSION);
-                Some(jsonrpc_ok(
-                    req_id,
-                    json!({
-                        "protocolVersion": client_ver,
-                        "capabilities": {
-                            "tools": {}
-                        },
-                        "serverInfo": {
-                            "name": "yaoxiang-mcp",
-                            "version": crate::VERSION
-                        }
-                    }),
-                ))
-            }
+            "initialize" => Some(jsonrpc_ok(
+                req_id,
+                json!({
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {
+                        "tools": {}
+                    },
+                    "serverInfo": {
+                        "name": "yaoxiang-mcp",
+                        "version": crate::VERSION
+                    }
+                }),
+            )),
             "ping" => Some(jsonrpc_ok(req_id, json!({}))),
             "tools/list" => Some(jsonrpc_ok(
                 req_id,
@@ -122,6 +116,18 @@ impl McpServer {
                         "Invalid params: missing tool 'name'",
                     ));
                 };
+                let known_tool = tool_definitions().as_array().is_some_and(|tools| {
+                    tools
+                        .iter()
+                        .any(|tool| tool.get("name").and_then(Value::as_str) == Some(tool_name))
+                });
+                if !known_tool {
+                    return Some(jsonrpc_error(
+                        req_id,
+                        -32602,
+                        &format!("Unknown tool: '{tool_name}'"),
+                    ));
+                }
                 let tool_args = params
                     .get("arguments")
                     .cloned()

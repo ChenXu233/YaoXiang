@@ -6,8 +6,8 @@ impl TypeChecker {
     ///
     /// 复用 convert_expr_to_const_expr + Evaluator——与 check_predicate
     /// 第 1 级同一台求值器，折叠语义与约束判定严格一致。转换/求值失败
-    /// （变量值未知、调用等非内核形态）→ None：值回到「未知」，走
-    /// 「缺值不送检」路径，绝不用陈旧值凑数。
+    /// （变量值未知、调用等非内核形态）→ None：值回到「未知」，约束保留符号
+    /// 进入证明管道，绝不用陈旧值凑数。
     fn fold_value(
         ctx: &crate::frontend::core::sema::proof::context::ProofContext<'_>,
         expr: &Expr,
@@ -46,11 +46,9 @@ impl TypeChecker {
     /// - Disproved → E2030，反例进诊断
     /// - Unproven{calls} → 上抛 proof_calls，由 pipeline 编译期执行；
     ///   空调用集 → E2031（RFC-027 §9：Unproven 不得静默放行）
-    /// - 约束自由变量缺已知值时**不送检**：缺值送 SMT 会退化成「对所有值
-    ///   成立」的全称检查，产生伪反例。值环境由常量折叠供给（`n = n + 1`
-    ///   以旧值折叠出新值）；折叠不出的（函数参数、I/O 等运行期值）是
-    ///   当前机制的已知边界——精确处刑需假设注入 + 路径条件（RFC-027 §6
-    ///   Floyd-Hoare 全貌，随数据流推理落地，#377 同盘）
+    /// - 约束自由变量缺已知值时保留符号并照常送检：路径条件与实参精化提供
+    ///   证据，证不出按 Unproven 报错（RFC-027 §3.4、§12.2）。值环境只供给
+    ///   已知常量，不把未知值伪造成字面量。
     pub(super) fn collect_refined_binding_checks(
         &self,
         module: &Module,
@@ -78,6 +76,7 @@ impl TypeChecker {
                 fn_return_refined: None,
                 fn_return_binder: None,
                 fn_name: None,
+                loop_depth: 0,
                 declared_value_params,
                 module_constants,
             };
@@ -103,6 +102,29 @@ impl TypeChecker {
             // #324：嵌套语句逐条挂当前 span，诊断落到真实语句行
             let _span_guard = crate::util::diagnostic::push_current_span(stmt.span);
             registered.extend(self.refined_walk_stmt(stmt, unit, ctx));
+            // `if C { return ... }` 无其它分支时，后续语句只在 !C 下可达。
+            // 与终止检查复用同一不落回判据，避免递归实参丢掉早返回证据。
+            if let crate::ast::StmtKind::If {
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } = &stmt.kind
+            {
+                if else_branch.is_none()
+                    && else_if_branches.is_empty()
+                    && crate::frontend::core::sema::layers::termination::block_diverges(
+                        &then_branch.stmts,
+                    )
+                {
+                    if let Some(guard) =
+                        crate::frontend::core::sema::layers::termination::negate_guard(condition)
+                    {
+                        ctx.shared_ctx.assumptions.inject(guard);
+                    }
+                }
+            }
         }
         for name in &registered {
             unit.deps.remove_dependant(name);
@@ -155,7 +177,9 @@ impl TypeChecker {
                 }
                 // 绑定值是函数体 → 嵌套函数体独立单元走查（判定与
                 // `block_binding_is_function` 同源，#363：注解是推荐的函数写法）
-                if crate::ast::Expr::block_binding_is_function(Some(type_ann), value.as_deref()) {
+                let is_function_body =
+                    crate::ast::Expr::block_binding_is_function(Some(type_ann), value.as_deref());
+                if is_function_body {
                     if let Some(body) = extract_fn_body(value.as_deref()) {
                         let fn_name = match target.as_ref() {
                             Expr::Var(n, _) => Some(n.as_str()),
@@ -168,11 +192,11 @@ impl TypeChecker {
                         self.refined_walk_fn_body(body, fn_name, ret_refinement, ctx);
                     }
                 }
-                // RFC-027 §3.4：绑定初始值若为调用，校验其实参
-                if let Some(v) = value.as_deref() {
-                    self.check_call_arg_refinements(v, unit, ctx);
-                    // B.2：构造点义务（表达式任意位置，含嵌套）
-                    self.walk_ctor_obligations(v, unit, ctx);
+                // 函数体已由专用入口走查；其它表达式统一递归生成调用与构造义务。
+                if !is_function_body {
+                    if let Some(v) = value.as_deref() {
+                        self.refined_walk_expr(v, unit, ctx);
+                    }
                 }
                 registered
             }
@@ -205,27 +229,10 @@ impl TypeChecker {
                     // 变量重赋值 ⇒ 依赖它的假设作废（否则用旧值判新值）
                     ctx.shared_ctx.assumptions.kill(name);
                 }
-                // 复杂赋值目标（索引/解构）：v1 不建模对依赖者的影响（与旧实现一致）
-                // RHS 内嵌函数体：`f = () => {...}` 同样独立单元
-                match rhs.as_ref() {
-                    Expr::Lambda { body, .. } => {
-                        // 无注解绑定：无签名可依，后置条件与形参前置条件皆空
-                        self.refined_walk_fn_body(body, None, None, ctx);
-                    }
-                    // 无注解的块值在当前作用域顺序执行：同单元走查
-                    Expr::Block(block) => {
-                        self.refined_walk_stmts(&block.stmts, unit, ctx);
-                    }
-                    // RFC-027 §3.4：调用点的形参精化义务
-                    Expr::Call { .. } => {
-                        self.check_call_arg_refinements(rhs, unit, ctx);
-                    }
-                    _ => {}
-                }
-                // B.2：构造点义务（Block/Lambda 已由上面的路由独立走查）
-                if !matches!(rhs.as_ref(), Expr::Block(_) | Expr::Lambda { .. }) {
-                    self.walk_ctor_obligations(rhs, unit, ctx);
-                }
+                // 复杂赋值目标（索引/解构）：v1 不建模对依赖者的影响（与旧实现一致）。
+                // 目标与 RHS 都是表达式位置，统一走查；块/lambda 由该入口路由到对应作用域。
+                self.refined_walk_expr(target, unit, ctx);
+                self.refined_walk_expr(rhs, unit, ctx);
                 Vec::new()
             }
             StmtKind::If {
@@ -239,7 +246,6 @@ impl TypeChecker {
                 // 的分支（不可达分支不产生验证义务、不并进汇合）；不可判定时
                 // 保守展开。各路径从同一前置值环境出发，汇合取等值交集——
                 // 仅部分分支改写（或声明）的变量出块即值未知
-                self.walk_ctor_obligations(condition, unit, ctx);
                 let paths = self.refined_walk_if_paths(
                     condition,
                     &then_branch.stmts,
@@ -257,39 +263,24 @@ impl TypeChecker {
                 body,
                 ..
             } => {
-                self.walk_ctor_obligations(iterable, unit, ctx);
+                self.refined_walk_expr(iterable, unit, ctx);
                 self.refined_walk_loop_body(Some(var), body, unit, ctx);
                 Vec::new()
             }
             StmtKind::Expr(expr) => {
-                // B.2：构造点义务（语句位置的表达式树；Block/While/For 的体由
-                // 下面的路由独立走查，不重复下钻）
-                self.walk_ctor_obligations(expr, unit, ctx);
-                match expr.as_ref() {
-                    // 值块：当前作用域顺序执行
-                    Expr::Block(block) => {
-                        self.refined_walk_stmts(&block.stmts, unit, ctx);
-                    }
-                    Expr::While { body, .. } => {
-                        self.refined_walk_loop_body(None, body, unit, ctx);
-                    }
-                    Expr::For { var, body, .. } | Expr::SpawnFor { var, body, .. } => {
-                        self.refined_walk_loop_body(Some(var), body, unit, ctx);
-                    }
-                    // RFC-027 §3.4：调用点的形参精化义务
-                    Expr::Call { .. } => {
-                        self.check_call_arg_refinements(expr, unit, ctx);
-                    }
-                    // RFC-027：返回位精化在 `return` 点验证（后置条件）
-                    Expr::Return(Some(v), return_span) => {
-                        self.check_return_refinement(v, *return_span, unit, ctx);
-                    }
-                    _ => {}
+                self.refined_walk_expr(expr, unit, ctx);
+                // RFC-027：返回位精化在 `return` 点验证（后置条件）。
+                if let Expr::Return(Some(v), return_span) = expr.as_ref() {
+                    self.check_return_refinement(v, *return_span, unit, ctx);
                 }
                 Vec::new()
             }
+            StmtKind::DestructureAssign { rhs, .. } => {
+                self.refined_walk_expr(rhs, unit, ctx);
+                Vec::new()
+            }
             StmtKind::Return(Some(value)) => {
-                self.walk_ctor_obligations(value, unit, ctx);
+                self.refined_walk_expr(value, unit, ctx);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -332,6 +323,8 @@ impl TypeChecker {
         unit: &mut RefinedScopeUnit,
         ctx: &mut RefinedWalkCtx<'_, '_>,
     ) -> Vec<HashMap<String, crate::frontend::core::types::ConstValue>> {
+        // 每次递归代表一个 if / else-if 条件，统一在这里走查可避免漏掉后续条件。
+        self.refined_walk_expr(condition, unit, ctx);
         match Self::fold_bool(&*ctx.shared_ctx, condition, &unit.values) {
             Some(true) => {
                 self.refined_walk_branch_with_guard(None, then_stmts, unit, ctx);
@@ -403,12 +396,26 @@ impl TypeChecker {
         if let Some(var) = loop_var {
             assigned.insert(var.to_string());
         }
+        let outer_assumptions = ctx.shared_ctx.assumptions.clone();
+        let mut body_unit = unit.clone();
         for name in &assigned {
-            unit.values.remove(name);
+            body_unit.values.remove(name);
         }
-        self.refined_walk_stmts(&body.stmts, unit, ctx);
+        if let Some(var) = loop_var {
+            body_unit.deps.shadow(var);
+            ctx.shared_ctx.assumptions.kill(var);
+        }
+        let saved_loop_depth = ctx.loop_depth;
+        ctx.loop_depth += 1;
+        self.refined_walk_stmts(&body.stmts, &mut body_unit, ctx);
+        ctx.loop_depth = saved_loop_depth;
+        ctx.shared_ctx.assumptions = outer_assumptions;
         for name in &assigned {
+            if loop_var == Some(name.as_str()) {
+                continue;
+            }
             unit.values.remove(name);
+            ctx.shared_ctx.assumptions.kill(name);
         }
     }
 
@@ -604,6 +611,8 @@ impl TypeChecker {
         let saved_ret = ctx.fn_return_refined.take();
         let saved_binder = ctx.fn_return_binder.take();
         let saved_name = ctx.fn_name.take();
+        let saved_loop_depth = ctx.loop_depth;
+        ctx.loop_depth = 0;
         // RFC-027 §3：后置条件在**声明处**由 AST 解析（见 `resolve_return_refinement`）。
         // 走查只消费结果——注册路径那份 `MonoType` 已把不可折叠的谓词实参
         //（`r + 100`）压成 `"<const-expr>"` 占位，据此判定会把实参丢掉。
@@ -615,7 +624,7 @@ impl TypeChecker {
         ctx.fn_return_binder = binder;
         ctx.fn_name = fn_name.map(str::to_string);
 
-        ctx.shared_ctx.assumptions.enter_scope();
+        let saved_barrier = ctx.shared_ctx.assumptions.enter_barrier();
         for a in assumptions {
             ctx.shared_ctx.assumptions.inject(a);
         }
@@ -635,10 +644,11 @@ impl TypeChecker {
             }
         }
 
-        ctx.shared_ctx.assumptions.exit_scope();
+        ctx.shared_ctx.assumptions.restore_barrier(saved_barrier);
         ctx.fn_return_refined = saved_ret;
         ctx.fn_return_binder = saved_binder;
         ctx.fn_name = saved_name;
+        ctx.loop_depth = saved_loop_depth;
     }
 
     /// 重验证 dependant 的精化约束（VC 生成 → 证明管道）
@@ -664,10 +674,14 @@ impl TypeChecker {
                 bindings.remove(changed.0);
             }
         }
-        // 缺值闸门：约束的自由变量不全有已知值则不送检（防全称检查伪反例）
-        if !refined_free_vars(refined)
-            .iter()
-            .all(|v| bindings.contains_key(v))
+        // 已知值代入求值，未知值保留为符号；是否成立由同一三值证明管道判定。
+        // 不能把「当前无字面值」当成「无义务」（RFC-027 §3.4）。
+        // 例外：循环体内的开放约束由 D-05 的出口验证条件统一覆盖，不在此
+        // 逐条重验证（RFC-027 §6.1）；函数/闭包会重置该边界，不能继承外层循环。
+        if ctx.loop_depth > 0
+            && !refined_free_vars(refined)
+                .iter()
+                .all(|name| bindings.contains_key(name))
         {
             return;
         }
@@ -719,7 +733,7 @@ impl TypeChecker {
             }) => {
                 if calls.is_empty() {
                     // RFC-027 §4/§9：Unproven → 编译错误，无降级、无 silent pass。
-                    // 此分支 = 绑定完备仍证不出（约束形态超出证明内核：If/Range
+                    // 此分支 = 当前证据下仍证不出（约束形态超出证明内核：If/Range
                     // 形约束、SMT unknown、超预算）。谓词定义注册后（#377-3）
                     // 约束已可以是谓词体的任意形态（不再是清一色 Call），本分支
                     // 因此成为真防线而非前瞻兑底：不得让 silent pass 复活。
@@ -736,6 +750,21 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    /// 义务生成器无法对齐或形式化时，复用唯一的 Unproven 诊断发射点。
+    fn report_refined_unproven(
+        ctx: &mut RefinedWalkCtx<'_, '_>,
+        assigned: &str,
+        subject: &str,
+        display: &str,
+        span: crate::util::span::Span,
+    ) {
+        ctx.diags.push(
+            ErrorCodeDefinition::refined_unproven(assigned, subject, display)
+                .at(span)
+                .build(),
+        );
     }
 
     /// 精化义务的**唯一判定单元**：已代入的 `Refined` → `check_predicate` → verdict。
@@ -845,11 +874,7 @@ impl TypeChecker {
             }) => {
                 if calls.is_empty() {
                     // 无证法可执行且证不出：报错，不静默放行（§3.4/§9）
-                    ctx.diags.push(
-                        ErrorCodeDefinition::refined_unproven(assigned, subject, display)
-                            .at(span)
-                            .build(),
-                    );
+                    Self::report_refined_unproven(ctx, assigned, subject, display, span);
                 } else {
                     ctx.proof_calls.extend(calls);
                 }
@@ -859,7 +884,7 @@ impl TypeChecker {
 
     /// 构造点义务（RFC-027 §14.2 / SPEC §8.3.2）：记录构造实参逐条证明 evidence。
     ///
-    /// 调用方（[Self::walk_ctor_obligations]）负责遍历；本函数只做：
+    /// 调用方（[Self::refined_walk_expr]）负责遍历；本函数只做：
     /// ① 取记录模型；② 按共享判据绑定数据字段；③ 用 `substitute_const_expr`
     /// 把字段名代换成实参项；④ 交**唯一判定单元**（NoSmt 档：direct eval /
     /// 精确 Γ / 证明函数；SMT 不作证明来源，D3 裁决前不借码）。
@@ -1291,7 +1316,7 @@ impl TypeChecker {
     /// 直接在 walk 阶段发 E1002（D1 复用类型不匹配码），避免进入 IR 内部错误。
     ///
     /// 三个发射面里这是**唯一**的 kind 发射点：两层构造的内层调用必被
-    /// `walk_ctor_obligations` 走到（它先走外层、再走 `func`），故实例化面不再
+    /// `refined_walk_expr` 走到（它先走外层、再走 `func`），故实例化面不再
     /// 重复发射（见 `instantiate_record_constraint` 的 Data 分支）。按位判定，
     /// 不做跨站点去重——两处各自写错必须各报一条。
     fn check_record_family_kind_in_call(
@@ -1340,14 +1365,13 @@ impl TypeChecker {
         }
     }
 
-    /// 表达式树里的构造点遍历（B.2：构造义务必须**满覆盖**，不能只查语句位置）。
-    ///
-    /// `Block` / `Lambda` 不在此下钻：语句走查与函数体走查已各自路由到
-    /// `refined_walk_stmts` / `refined_walk_fn_body`，重复下钻会双判。
-    fn walk_ctor_obligations(
+    /// 表达式树里的义务遍历（RFC-027 §3.4、§14.2）：调用实参与记录构造义务
+    /// 都由表达式结构产生，与语句位置无关。块和控制流在此路由到既有作用域走查，
+    /// 因而任意嵌套位置都服从同一套 Γ、值环境与函数返回边界。
+    fn refined_walk_expr(
         &self,
         expr: &Expr,
-        unit: &RefinedScopeUnit,
+        unit: &mut RefinedScopeUnit,
         ctx: &mut RefinedWalkCtx<'_, '_>,
     ) {
         match expr {
@@ -1358,35 +1382,242 @@ impl TypeChecker {
                 ..
             } => {
                 self.check_record_ctor_obligations(expr, unit, ctx);
-                self.walk_ctor_obligations(func, unit, ctx);
+                self.check_call_arg_refinements(expr, unit, ctx);
+                self.refined_walk_expr(func, unit, ctx);
                 for arg in args {
-                    self.walk_ctor_obligations(arg, unit, ctx);
+                    self.refined_walk_expr(arg, unit, ctx);
                 }
                 for (_, arg) in named_args {
-                    self.walk_ctor_obligations(arg, unit, ctx);
+                    self.refined_walk_expr(arg, unit, ctx);
                 }
             }
+            Expr::BinOp {
+                op: crate::ast::BinOp::And,
+                left,
+                right,
+                ..
+            } => self.refined_walk_short_circuit(true, left, right, unit, ctx),
+            Expr::BinOp {
+                op: crate::ast::BinOp::Or,
+                left,
+                right,
+                ..
+            } => self.refined_walk_short_circuit(false, left, right, unit, ctx),
             Expr::BinOp { left, right, .. } => {
-                self.walk_ctor_obligations(left, unit, ctx);
-                self.walk_ctor_obligations(right, unit, ctx);
+                self.refined_walk_expr(left, unit, ctx);
+                self.refined_walk_expr(right, unit, ctx);
             }
-            Expr::UnOp { expr, .. } => self.walk_ctor_obligations(expr, unit, ctx),
-            Expr::FieldAccess { expr, .. } => self.walk_ctor_obligations(expr, unit, ctx),
+            Expr::UnOp { expr, .. }
+            | Expr::FieldAccess { expr, .. }
+            | Expr::Cast { expr, .. }
+            | Expr::Try { expr, .. }
+            | Expr::Ref { expr, .. }
+            | Expr::Borrow { expr, .. } => self.refined_walk_expr(expr, unit, ctx),
             Expr::Tuple(items, _) | Expr::List(items, _) => {
                 for item in items {
-                    self.walk_ctor_obligations(item, unit, ctx);
+                    self.refined_walk_expr(item, unit, ctx);
                 }
             }
-            // 表达式形态的 `if`：分支是 Block（语句走查的覆盖面），此处只走条件，
-            // 不下钻分支——避免与语句路由重复判定。
-            Expr::If { condition, .. } => self.walk_ctor_obligations(condition, unit, ctx),
-            Expr::Cast { expr, .. } => self.walk_ctor_obligations(expr, unit, ctx),
-            Expr::Index { expr, index, .. } => {
-                self.walk_ctor_obligations(expr, unit, ctx);
-                self.walk_ctor_obligations(index, unit, ctx);
+            Expr::Dict(items, _) => {
+                for (key, value) in items {
+                    self.refined_walk_expr(key, unit, ctx);
+                    self.refined_walk_expr(value, unit, ctx);
+                }
             }
-            Expr::Return(Some(value), _) => self.walk_ctor_obligations(value, unit, ctx),
-            _ => {}
+            Expr::In {
+                elem, container, ..
+            } => {
+                self.refined_walk_expr(elem, unit, ctx);
+                self.refined_walk_expr(container, unit, ctx);
+            }
+            Expr::Index { expr, index, .. } => {
+                self.refined_walk_expr(expr, unit, ctx);
+                self.refined_walk_expr(index, unit, ctx);
+            }
+            Expr::If {
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                let paths = self.refined_walk_if_paths(
+                    condition,
+                    &then_branch.stmts,
+                    else_if_branches,
+                    else_branch.as_deref(),
+                    unit,
+                    ctx,
+                );
+                unit.values = meet_value_paths(paths);
+            }
+            Expr::Match { expr, arms, .. } => {
+                self.refined_walk_expr(expr, unit, ctx);
+                let outer_assumptions = ctx.shared_ctx.assumptions.clone();
+                let mut fallthrough_unit = unit.clone();
+                let mut fallthrough_assumptions = outer_assumptions.clone();
+                let mut paths = Vec::with_capacity(arms.len());
+                let mut assigned = std::collections::HashSet::new();
+                for arm in arms {
+                    let mut arm_unit = fallthrough_unit.clone();
+                    let arm_base_values = arm_unit.values.clone();
+                    let mut bindings = Vec::new();
+                    collect_pattern_binding_names(&arm.pattern, &mut bindings);
+                    for name in &bindings {
+                        arm_unit.values.remove(name);
+                        arm_unit.deps.shadow(name);
+                    }
+                    let mut arm_assumptions = fallthrough_assumptions.clone();
+                    arm_assumptions.enter_scope();
+                    for name in &bindings {
+                        arm_assumptions.kill(name);
+                    }
+                    ctx.shared_ctx.assumptions = arm_assumptions;
+                    if let crate::ast::Pattern::Guard { condition, .. } = &arm.pattern {
+                        let mut guard_writes = std::collections::HashSet::new();
+                        collect_assigned_in_expr(condition, &mut guard_writes);
+                        assigned.extend(guard_writes.iter().cloned());
+                        self.refined_walk_expr(condition, &mut arm_unit, ctx);
+                        // 守卫失败后进入后续臂。精确值不易沿模式边界传递时，至少
+                        // 作废所有可写名字，下一臂绝不能重新看到 match 前的旧值。
+                        for name in guard_writes {
+                            fallthrough_unit.values.remove(&name);
+                            fallthrough_assumptions.kill(&name);
+                        }
+                        let guard = crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(condition);
+                        self.refined_walk_branch_with_guard(
+                            guard,
+                            &arm.body.stmts,
+                            &mut arm_unit,
+                            ctx,
+                        );
+                    } else {
+                        self.refined_walk_stmts(&arm.body.stmts, &mut arm_unit, ctx);
+                    }
+                    assigned.extend(collect_assigned_var_names(&arm.body.stmts));
+                    for name in &bindings {
+                        arm_unit.values.remove(name);
+                        if let Some(value) = arm_base_values.get(name) {
+                            arm_unit.values.insert(name.clone(), value.clone());
+                        }
+                    }
+                    paths.push(arm_unit.values.clone());
+                }
+                ctx.shared_ctx.assumptions = outer_assumptions;
+                for name in assigned {
+                    ctx.shared_ctx.assumptions.kill(&name);
+                }
+                if !paths.is_empty() {
+                    unit.values = meet_value_paths(paths);
+                }
+            }
+            Expr::While {
+                condition, body, ..
+            } => {
+                self.refined_walk_expr(condition, unit, ctx);
+                self.refined_walk_loop_body(None, body, unit, ctx);
+            }
+            Expr::For {
+                var,
+                iterable,
+                body,
+                ..
+            }
+            | Expr::SpawnFor {
+                var,
+                iterable,
+                body,
+                ..
+            } => {
+                self.refined_walk_expr(iterable, unit, ctx);
+                self.refined_walk_loop_body(Some(var), body, unit, ctx);
+            }
+            Expr::Block(block) => {
+                self.refined_walk_stmts(&block.stmts, unit, ctx);
+            }
+            Expr::Unsafe { body, .. } => {
+                self.refined_walk_stmts(&body.stmts, unit, ctx);
+            }
+            Expr::Lambda { body, .. } | Expr::Spawn { body, .. } => {
+                self.refined_walk_fn_body(body, None, None, ctx);
+            }
+            Expr::ListComp {
+                element,
+                generators,
+                ..
+            } => {
+                let outer_assumptions = ctx.shared_ctx.assumptions.clone();
+                let mut scoped = unit.clone();
+                ctx.shared_ctx.assumptions.enter_scope();
+                for generator in generators {
+                    self.refined_walk_expr(&generator.iterable, &mut scoped, ctx);
+                    scoped.values.remove(&generator.var);
+                    scoped.deps.shadow(&generator.var);
+                    ctx.shared_ctx.assumptions.kill(&generator.var);
+                    if let Some(condition) = &generator.condition {
+                        self.refined_walk_expr(condition, &mut scoped, ctx);
+                        if let Some(guard) = crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(condition) {
+                            ctx.shared_ctx.assumptions.inject(guard);
+                        }
+                    }
+                }
+                self.refined_walk_expr(element, &mut scoped, ctx);
+                ctx.shared_ctx.assumptions = outer_assumptions;
+                let mut assigned = std::collections::HashSet::new();
+                collect_assigned_in_expr(expr, &mut assigned);
+                for name in assigned {
+                    unit.values.remove(&name);
+                    ctx.shared_ctx.assumptions.kill(&name);
+                }
+            }
+            Expr::FString { segments, .. } => {
+                for segment in segments {
+                    if let crate::ast::FStringSegment::Interpolation { expr, .. } = segment {
+                        self.refined_walk_expr(expr, unit, ctx);
+                    }
+                }
+            }
+            Expr::Return(Some(value), _) => self.refined_walk_expr(value, unit, ctx),
+            Expr::Lit(_, _)
+            | Expr::Var(_, _)
+            | Expr::Return(None, _)
+            | Expr::Break(_)
+            | Expr::Continue(_)
+            | Expr::Error(_) => {}
+        }
+    }
+
+    /// `and` / `or` 的右侧只在左侧不能短路时执行，并分别在 LHS / !LHS 下判定。
+    fn refined_walk_short_circuit(
+        &self,
+        is_and: bool,
+        left: &Expr,
+        right: &Expr,
+        unit: &mut RefinedScopeUnit,
+        ctx: &mut RefinedWalkCtx<'_, '_>,
+    ) {
+        self.refined_walk_expr(left, unit, ctx);
+        let left_value = Self::fold_bool(&*ctx.shared_ctx, left, &unit.values);
+        let short_value = !is_and;
+        if left_value == Some(short_value) {
+            return;
+        }
+        let always_evaluated = left_value == Some(!short_value);
+        let before_right = unit.values.clone();
+        ctx.shared_ctx.assumptions.enter_scope();
+        let guard = if is_and {
+            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(left)
+        } else {
+            crate::frontend::core::sema::layers::termination::negate_guard(left)
+        };
+        if let Some(guard) = guard {
+            ctx.shared_ctx.assumptions.inject(guard);
+        }
+        self.refined_walk_expr(right, unit, ctx);
+        ctx.shared_ctx.assumptions.exit_scope();
+        if !always_evaluated {
+            let after_right = unit.values.clone();
+            unit.values = meet_value_paths(vec![before_right, after_right]);
         }
     }
 
@@ -1400,18 +1631,11 @@ impl TypeChecker {
     /// `inference::arg_binding::bind_args_to_params`（位置实参占前导槽、命名实参
     /// 按名入槽、六条规则同在一处）。本函数只做「按槽取实参 → 代入 → 判定」。
     ///
-    /// **本版边界**（不得读成「关系谓词已被全面接管」，逐条见任务 6.9.1 的提交信息）：
-    /// - 只在调用点两种形态触发（裸调用语句、赋值 RHS 为调用）。嵌套在更复杂
-    ///   表达式里的调用不查（无通用表达式遍历器）——`print(f(42, 7))` 当前不判；
-    /// - 多形参关系谓词要求**实参全部有已知值**（缺值闸门，与 `revalidate_refined`
-    ///   同一条）：符号实参、绑定位开约束、约束引用非形参名（模块级常量）、
-    ///   柯里声明的内层组均不判——这些形态的证据面归 6.9.4 的 Γ 等式桥；
-    /// - 一元开约束仍交判定管道找反例，与多元缺值闸门的分叉是**已知且登记**的
-    ///   边界，不是等价语义；
-    /// - 两条路径的**槽位判据都是「自由变量名 → 声明形参名」**。无本模块声明名表
-    ///   时（导入函数；类型体方法的调用形态是字段访问，本函数不进入），一元路径
-    ///   退回**位置近似**（`slot = i`）——「被约束位的 binder 就是本位形参名」在
-    ///   该形态下是**未校验的假设**，故列为边界而非承诺；多元路径无名字表即不判。
+    /// 一元与多元约束都允许符号实参：已知值用于求值，路径条件与实参精化用于
+    /// 证明，判不出即 Unproven。多元自由变量按声明名逐位代入；柯里调用只取当前
+    /// 外层组的名字前缀。缺声明名表、无法对齐或无法形式化时报 E2031，真实缺参
+    /// 与绑定畸形仍由推断层诊断，不级联精化错误。柯里内层组的被调是调用表达式，
+    /// 不在本裸名入口内处理。
     fn check_call_arg_refinements(
         &self,
         expr: &Expr,
@@ -1443,15 +1667,17 @@ impl TypeChecker {
         // 位置对位，不按猜测的位置造义务。
         let declared = ctx.declared_value_params.get(fn_name).cloned();
         // 实参 ↔ 声明形参槽位：**共享权威层**的唯一入口。
-        // - `None`：缺声明名，或声明形参表与注册签名不同长（导入函数 / 类型体
-        //   方法 / 柯里声明拍平后与注册签名不同长）⇒ 退回既有位置对位；
+        // - `None`：缺声明名（导入函数 / 类型体方法）⇒ 退回既有位置对位；
         // - `Err`：绑定畸形（缺参 / 未知名 / 争槽 / 命名后接位置 / 重复命名）。
         //   那几张诊断的发射点在推断层与 IR 层，本走查**只消费映射、不重复发射**；
         //   退回位置对位——位置实参永远落在前导槽位，前缀义务按旧口径仍生效。
-        let arg_slots: Option<Vec<usize>> = match declared
+        // 声明名表跨柯里层拍平，注册签名只含当前外层组；取名字前缀即可绑定
+        // 当前组。真实缺参/争槽由绑定器返回 Err，与柯里的固有长度差无关。
+        let current_declared = declared
             .as_deref()
-            .filter(|names| names.len() == params.len())
-        {
+            .and_then(|names| names.get(..params.len()));
+        let mut arg_binding_failed = declared.is_some() && current_declared.is_none();
+        let arg_slots: Option<Vec<usize>> = match current_declared {
             Some(names) => {
                 // 普通函数的形参全是必需位（声明不支持默认值/可选参数）。
                 let optional = vec![false; names.len()];
@@ -1459,11 +1685,16 @@ impl TypeChecker {
                 // 或命名后接位置 / E1015 重复命名），诊断的发射点在推断层与 IR 层；
                 // 本走查**不重复发射**，退回位置对位——位置实参永远落在前导槽位，
                 // 故前缀义务仍按旧口径生效，命名实参在畸形调用里不再造义务。
-                crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
+                match crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
                     fn_name, names, args, named_args, 0, // 普通函数调用无接收者位
                     &optional, *span,
-                )
-                .ok()
+                ) {
+                    Ok(slots) => Some(slots),
+                    Err(_) => {
+                        arg_binding_failed = true;
+                        None
+                    }
+                }
             }
             None => None,
         };
@@ -1490,7 +1721,7 @@ impl TypeChecker {
         //
         // 判据是**名字**不是位次：`b: IsPositive(a)` 的约束属于 `a`，与 `b` 的位次
         // 无关。名字不在本模块声明表（约束引用模块级常量 `IsPositive(LIMIT)` 等）
-        // ⇒ `None`：保留既有边界，不判、也不拿别的实参顶替。
+        // ⇒ `None`：尝试模块常量；仍无法对齐则报 Unproven，不拿别的实参顶替。
         let free_slot = |free_var: &str| -> Option<usize> {
             declared
                 .as_deref()
@@ -1514,12 +1745,12 @@ impl TypeChecker {
             // - ≥2 个：多形参**关系**谓词（`Eq(n, N)`、`SumUpTo(n, s)`），自由
             //   变量是多个声明形参名，逐个按名定位后整体代入；
             // - 0 个：**闭合约束**——与实参无关，成立性只由注解自身决定；它仍是
-            //   调用点义务（§11 CompileTime 档的退化情形：自由变量全部编译期已知，
+            //   调用点义务（退化情形：自由变量全部编译期已知，
             //   零个也属全部），判伪即 E4018、判不出即 E2031，不得静默放行。
             //
             // 自由变量的值有两个来源（SPEC §7.1「值环境」证据源）：① 声明形参名 →
-            // 该位实参（符号代入）；② 模块级不可变编译期常量 → 其折叠值。两个都取
-            // 不到 ⇒ 约束是开项，维持既有边界不判（证据面归 6.9.4 的 Γ 等式桥）。
+            // 该位实参（符号代入）；② 模块级不可变编译期常量 → 其折叠值。实参存在
+            // 但无法形式化时报 E2031；多元代入后的符号约束照常进入三值判定。
             let (substituted, subject, evidence_arg) = if free.is_empty() {
                 (
                     MonoType::Refined {
@@ -1549,7 +1780,8 @@ impl TypeChecker {
                 // 精化类型参数必须提供静态证据」——`f(y)`（y 无界）与 `f(n)`（n 带
                 // 精化标注）正是它的两行范例。符号代入把 `y > 0` / `n > 0` 形式化后
                 // 交判定管道：Γ 里有证据则成立，无则判伪/判不出。
-                let from_arg = slot.and_then(arg_of_slot).and_then(|arg| {
+                let actual_arg = slot.and_then(arg_of_slot);
+                let from_arg = actual_arg.and_then(|arg| {
                     crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(arg)
                         .map(|expr| (expr, Some(arg)))
                 });
@@ -1557,14 +1789,38 @@ impl TypeChecker {
                 // 其值在「值环境」里，代成字面量后约束闭合（#557）。
                 let (actual_expr, evidence_arg) = match from_arg {
                     Some(pair) => pair,
-                    None => {
+                    None if actual_arg.is_none() => {
                         let Some(value) = value_env.get(&free[0]).cloned() else {
+                            if slot.is_none() && !arg_binding_failed {
+                                Self::report_refined_unproven(
+                                    ctx,
+                                    fn_name,
+                                    &free[0],
+                                    &param_ty.to_string(),
+                                    *span,
+                                );
+                            }
                             continue;
                         };
                         (
                             crate::frontend::core::types::const_data::ConstExpr::Lit(value),
                             None,
                         )
+                    }
+                    None => {
+                        if arg_binding_failed {
+                            continue;
+                        }
+                        // 实参存在但无法形式化 = 义务生成器处理不了该形状，必须 Unproven。
+                        // 不得拿同名模块常量顶替实际实参，也不得静默跳过（RFC-027 §3.4）。
+                        Self::report_refined_unproven(
+                            ctx,
+                            fn_name,
+                            &free[0],
+                            &param_ty.to_string(),
+                            *span,
+                        );
+                        continue;
                     }
                 };
                 (
@@ -1585,16 +1841,27 @@ impl TypeChecker {
                 // **多个声明形参名**，先把它们各自绑到对应位的实参，约束才闭合
                 //（`Eq(n, N)` → `Eq(42, 7)`）；判定仍走同一条管道。
                 //
-                // 三条对齐前置，任一不成立 ⇒ 保留既有边界（不按猜测的位置造义务）：
-                // ① 被调函数在本模块有声明（名字表命中）；② 是全应用（实参数 =
-                // 声明形参数 = 注册签名的形参数）；③ 每个自由变量都是声明的形参名、
-                // 且对应位实参可转成编译期表达式。
-                let Some(names) = declared.as_deref() else {
+                let subject = current_declared
+                    .and_then(|names| names.get(i))
+                    .cloned()
+                    .unwrap_or_else(|| free[0].clone());
+                // 无声明名表就无法建立「自由变量名 → 实参槽位」映射。调用元数
+                // 完整时不得静默放过；缺参仍由推断层报告，不级联 E2031。
+                let Some(names) = current_declared else {
+                    if !arg_binding_failed && args.len() + named_args.len() == params.len() {
+                        Self::report_refined_unproven(
+                            ctx,
+                            fn_name,
+                            &subject,
+                            &param_ty.to_string(),
+                            *span,
+                        );
+                    }
                     continue;
                 };
-                // 全应用（实参数 = 声明形参数 = 注册签名形参数）才谈按位对齐；
-                // 部分应用 / 超签的元数诊断归推断层与 IR 层，不在此造义务。
-                if names.len() != params.len() || args.len() + named_args.len() != names.len() {
+                // 当前外层组全应用才按位对齐；部分应用 / 超签的元数诊断归
+                // 推断层与 IR 层，不在此造义务。
+                if args.len() + named_args.len() != names.len() {
                     continue;
                 }
                 let mut formals = Vec::with_capacity(free.len());
@@ -1602,12 +1869,10 @@ impl TypeChecker {
                 let mut aligned = true;
                 for name in &free {
                     // ① 声明形参名 → 该位实参；② 模块级编译期常量 → 其折叠值；
-                    // ③ 其余（开项）⇒ 保留既有边界，不按猜测的位置造义务。
+                    // ③ 其余（无法对齐的开项）⇒ 保守 Unproven，不猜槽位。
                     let actual = match free_slot(name) {
                         Some(pos) => arg_of_slot(pos).and_then(|a| {
-                            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(
-                                a,
-                            )
+                            crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(a)
                         }),
                         None => value_env
                             .get(name)
@@ -1622,6 +1887,15 @@ impl TypeChecker {
                     actuals.push(actual);
                 }
                 if !aligned {
+                    if !arg_binding_failed {
+                        Self::report_refined_unproven(
+                            ctx,
+                            fn_name,
+                            &subject,
+                            &param_ty.to_string(),
+                            *span,
+                        );
+                    }
                     continue;
                 }
                 let substituted = MonoType::Refined {
@@ -1633,17 +1907,8 @@ impl TypeChecker {
                             &actuals,
                         ),
                 };
-                // 缺值闸门（与 `revalidate_refined` 同一条）：代入后仍有自由变量
-                // 没有已知值 ⇒ 不送检。符号实参（`f(N, n)`）代入后是开约束，
-                // 「证不出」不等于「已证伪」——其证据面归 6.9.4 的 Γ 等式桥。
-                if !refined_free_vars(&substituted)
-                    .iter()
-                    .all(|v| value_env.contains_key(v))
-                {
-                    continue;
-                }
-                // 诊断对象 = 本位**声明写的**形参名（`n: Eq(n, N)` 的 `n`）
-                let subject = names.get(i).cloned().unwrap_or_else(|| free[0].clone());
+                // 代入后仍含符号时照常送检：Γ 与实参精化可证明它，求解器也可
+                // 给出反例；只有判不出才报 Unproven（RFC-027 §3.4、§12.2）。
                 // 证据取本位实参（既有口径，可缺席）：多元约束的多个自由变量各自
                 // 有实参，不把某一侧的标注当整条约束的证据。
                 (substituted, subject, arg_of_slot(i))
@@ -1822,8 +2087,8 @@ fn strip_type_parens(ty: &crate::ast::Type) -> &crate::ast::Type {
 /// 两个来源都是 SPEC `type-system.md` §7.1 声明的证据源「值环境」：前者由
 /// [`crate::frontend::core::sema::const_env::collect_module_constants`] 折叠，
 /// 后者由 [`RefinedScopeUnit::track`] 在声明序上传播。调用点在函数体内时
-/// 单元只有本函数体的绑定——模块级常量必须由本函数补上，否则 `p: Eq(K, 0)`
-/// 的自由变量 K 无值，缺值闸门会把义务整条跳过。
+/// 单元只有本函数体的绑定——模块级常量必须由本函数补上。缺少字面值的名字
+/// 保留符号并继续进入证明管道，已知模块常量则必须代入，不能用未知符号替代。
 fn value_env_with_module_constants(
     unit: &RefinedScopeUnit,
     module_constants: &HashMap<String, crate::frontend::core::types::ConstValue>,
@@ -1855,17 +2120,21 @@ struct RefinedWalkCtx<'a, 'env> {
     fn_return_binder: Option<String>,
     /// 当前函数名（进 E4018 的未证明文案）。
     fn_name: Option<String>,
+    /// 当前词法循环深度；函数体边界重置，循环出口验证条件与逐条重验证分流。
+    loop_depth: usize,
     /// 本模块函数的**声明序运行期形参名**（函数名 → 调用点序列的名字）。
     ///
     /// 多形参关系谓词的调用点义务要把约束里的自由变量换成实参；`MonoType`
     /// 侧只留下自由变量的名字，位次只能回声明 AST 反解（见
-    /// [`collect_declared_value_params`]）。缺项 ⇒ 该调用形态保持既有边界。
+    /// [`collect_declared_value_params`]）。缺项且多元约束无法按名对齐时保守报
+    /// Unproven；一元路径退回既有位置判据。
     declared_value_params: HashMap<String, Vec<String>>,
     /// **本模块**不可变绑定折叠出的编译期常量值环境（SPEC §7.1「值环境」证据源）。
     ///
     /// `RefinedScopeUnit::values` 只覆盖当前作用域的字面量传播：函数体是独立
     /// 单元，看不到模块级常量。`p: Eq(K, 0)`（K 是模块级 `K: Int = 7`）的自由
-    /// 变量因此在函数体内无值，缺值闸门会把整条义务跳过——这正是 #557 的形态。
+    /// 变量因此在函数体内无字面值，必须在这里补上常量值，不能用未知符号替代
+    /// 已知的模块常量。
     /// 收集实现单源在 [`crate::frontend::core::sema::const_env`]（证明执行同用）。
     module_constants: HashMap<String, crate::frontend::core::types::ConstValue>,
 }
@@ -1889,6 +2158,36 @@ fn meet_value_paths(
         meet.insert(name.clone(), value.clone());
     }
     meet
+}
+
+/// 收集模式在当前臂内引入的名字；Or 的各替代取并集，宁可多遮蔽也不借用外层证据。
+fn collect_pattern_binding_names(
+    pattern: &crate::ast::Pattern,
+    out: &mut Vec<String>,
+) {
+    use crate::ast::Pattern;
+    match pattern {
+        Pattern::Identifier(name) => out.push(name.clone()),
+        Pattern::Tuple(items) | Pattern::Or(items) => {
+            for item in items {
+                collect_pattern_binding_names(item, out);
+            }
+        }
+        Pattern::Struct { fields, .. } => {
+            for (_, _, field) in fields {
+                collect_pattern_binding_names(field, out);
+            }
+        }
+        Pattern::Union {
+            pattern: Some(inner),
+            ..
+        }
+        | Pattern::Guard { pattern: inner, .. } => collect_pattern_binding_names(inner, out),
+        Pattern::Wildcard
+        | Pattern::Literal(_)
+        | Pattern::Union { pattern: None, .. }
+        | Pattern::Range { .. } => {}
+    }
 }
 
 /// 收集语句列表中被**改写**的变量名（无注解赋值 `x = v` 的目标），
@@ -1918,22 +2217,35 @@ fn collect_assigned_var_names(stmts: &[crate::ast::Stmt]) -> std::collections::H
                 }
             }
             StmtKind::If {
+                condition,
                 then_branch,
                 else_if_branches,
                 else_branch,
                 ..
             } => {
+                collect_assigned_in_expr(condition, &mut assigned);
                 assigned.extend(collect_assigned_var_names(&then_branch.stmts));
-                for (_, body) in else_if_branches {
+                for (condition, body) in else_if_branches {
+                    collect_assigned_in_expr(condition, &mut assigned);
                     assigned.extend(collect_assigned_var_names(&body.stmts));
                 }
                 if let Some(eb) = else_branch {
                     assigned.extend(collect_assigned_var_names(&eb.stmts));
                 }
             }
-            StmtKind::For { var, body, .. } => {
-                assigned.insert(var.clone());
-                assigned.extend(collect_assigned_var_names(&body.stmts));
+            StmtKind::For {
+                var,
+                iterable,
+                body,
+                ..
+            } => {
+                collect_assigned_in_expr(iterable, &mut assigned);
+                let mut body_writes = collect_assigned_var_names(&body.stmts);
+                body_writes.remove(var);
+                assigned.extend(body_writes);
+            }
+            StmtKind::DestructureAssign { rhs, .. } | StmtKind::Return(Some(rhs)) => {
+                collect_assigned_in_expr(rhs, &mut assigned)
             }
             StmtKind::Expr(expr) => collect_assigned_in_expr(expr, &mut assigned),
             _ => {}
@@ -1942,24 +2254,159 @@ fn collect_assigned_var_names(stmts: &[crate::ast::Stmt]) -> std::collections::H
     assigned
 }
 
-/// 表达式形态的控制流体内改写收集（值块 / While / For 表达式）
+/// 表达式内会立即执行的改写收集；Lambda 体不在定义点执行，故不并入外层。
 fn collect_assigned_in_expr(
     expr: &crate::ast::Expr,
     assigned: &mut std::collections::HashSet<String>,
 ) {
     use crate::ast::Expr;
     match expr {
+        Expr::BinOp {
+            op, left, right, ..
+        } => {
+            if *op == crate::ast::BinOp::Assign {
+                if let Expr::Var(name, _) = left.as_ref() {
+                    assigned.insert(name.clone());
+                }
+            }
+            collect_assigned_in_expr(left, assigned);
+            collect_assigned_in_expr(right, assigned);
+        }
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } => {
+            collect_assigned_in_expr(func, assigned);
+            for arg in args {
+                collect_assigned_in_expr(arg, assigned);
+            }
+            for (_, arg) in named_args {
+                collect_assigned_in_expr(arg, assigned);
+            }
+        }
+        Expr::UnOp { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::Try { expr, .. }
+        | Expr::Ref { expr, .. }
+        | Expr::Borrow { expr, .. }
+        | Expr::FieldAccess { expr, .. } => collect_assigned_in_expr(expr, assigned),
+        Expr::Tuple(items, _) | Expr::List(items, _) => {
+            for item in items {
+                collect_assigned_in_expr(item, assigned);
+            }
+        }
+        Expr::Dict(items, _) => {
+            for (key, value) in items {
+                collect_assigned_in_expr(key, assigned);
+                collect_assigned_in_expr(value, assigned);
+            }
+        }
+        Expr::In {
+            elem, container, ..
+        } => {
+            collect_assigned_in_expr(elem, assigned);
+            collect_assigned_in_expr(container, assigned);
+        }
+        Expr::Index { expr, index, .. } => {
+            collect_assigned_in_expr(expr, assigned);
+            collect_assigned_in_expr(index, assigned);
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            collect_assigned_in_expr(condition, assigned);
+            assigned.extend(collect_assigned_var_names(&then_branch.stmts));
+            for (condition, body) in else_if_branches {
+                collect_assigned_in_expr(condition, assigned);
+                assigned.extend(collect_assigned_var_names(&body.stmts));
+            }
+            if let Some(body) = else_branch {
+                assigned.extend(collect_assigned_var_names(&body.stmts));
+            }
+        }
+        Expr::Match { expr, arms, .. } => {
+            collect_assigned_in_expr(expr, assigned);
+            for arm in arms {
+                let mut arm_writes = std::collections::HashSet::new();
+                if let crate::ast::Pattern::Guard { condition, .. } = &arm.pattern {
+                    collect_assigned_in_expr(condition, &mut arm_writes);
+                }
+                arm_writes.extend(collect_assigned_var_names(&arm.body.stmts));
+                let mut bindings = Vec::new();
+                collect_pattern_binding_names(&arm.pattern, &mut bindings);
+                for name in bindings {
+                    arm_writes.remove(&name);
+                }
+                assigned.extend(arm_writes);
+            }
+        }
+        Expr::While {
+            condition, body, ..
+        } => {
+            collect_assigned_in_expr(condition, assigned);
+            assigned.extend(collect_assigned_var_names(&body.stmts));
+        }
+        Expr::For {
+            var,
+            iterable,
+            body,
+            ..
+        }
+        | Expr::SpawnFor {
+            var,
+            iterable,
+            body,
+            ..
+        } => {
+            collect_assigned_in_expr(iterable, assigned);
+            let mut body_writes = collect_assigned_var_names(&body.stmts);
+            body_writes.remove(var);
+            assigned.extend(body_writes);
+        }
         Expr::Block(block) => {
             assigned.extend(collect_assigned_var_names(&block.stmts));
         }
-        Expr::While { body, .. } => {
+        Expr::Unsafe { body, .. } => {
             assigned.extend(collect_assigned_var_names(&body.stmts));
         }
-        Expr::For { var, body, .. } => {
-            assigned.insert(var.clone());
-            assigned.extend(collect_assigned_var_names(&body.stmts));
+        Expr::Spawn { body, .. } => assigned.extend(collect_assigned_var_names(&body.stmts)),
+        Expr::ListComp {
+            element,
+            generators,
+            ..
+        } => {
+            for generator in generators {
+                collect_assigned_in_expr(&generator.iterable, assigned);
+                if let Some(condition) = &generator.condition {
+                    collect_assigned_in_expr(condition, assigned);
+                }
+            }
+            collect_assigned_in_expr(element, assigned);
+            for generator in generators {
+                assigned.remove(&generator.var);
+            }
         }
-        _ => {}
+        Expr::FString { segments, .. } => {
+            for segment in segments {
+                if let crate::ast::FStringSegment::Interpolation { expr, .. } = segment {
+                    collect_assigned_in_expr(expr, assigned);
+                }
+            }
+        }
+        Expr::Return(Some(value), _) => collect_assigned_in_expr(value, assigned),
+        Expr::Lambda { .. }
+        | Expr::Lit(_, _)
+        | Expr::Var(_, _)
+        | Expr::Return(None, _)
+        | Expr::Break(_)
+        | Expr::Continue(_)
+        | Expr::Error(_) => {}
     }
 }
 
@@ -2005,20 +2452,26 @@ fn collect_declared_value_params(
                 }
             }
             StmtKind::If {
+                condition,
                 then_branch,
                 else_if_branches,
                 else_branch,
                 ..
             } => {
+                collect_declared_value_params_in_expr(condition, out);
                 collect_declared_value_params(&then_branch.stmts, out);
-                for (_, body) in else_if_branches {
+                for (condition, body) in else_if_branches {
+                    collect_declared_value_params_in_expr(condition, out);
                     collect_declared_value_params(&body.stmts, out);
                 }
                 if let Some(eb) = else_branch {
                     collect_declared_value_params(&eb.stmts, out);
                 }
             }
-            StmtKind::For { body, .. } => collect_declared_value_params(&body.stmts, out),
+            StmtKind::For { iterable, body, .. } => {
+                collect_declared_value_params_in_expr(iterable, out);
+                collect_declared_value_params(&body.stmts, out);
+            }
             StmtKind::DestructureAssign { rhs, .. } => {
                 collect_declared_value_params_in_expr(rhs, out)
             }
@@ -2029,20 +2482,125 @@ fn collect_declared_value_params(
     }
 }
 
-/// 表达式形态的控制流体内声明收集（值块 / While / For / 闭包体）
+/// 收集任意表达式位置里的嵌套声明；闭包体也纳入，供前向调用共享声明名表。
 fn collect_declared_value_params_in_expr(
     expr: &crate::ast::Expr,
     out: &mut HashMap<String, Vec<String>>,
 ) {
     use crate::ast::Expr;
     match expr {
+        Expr::BinOp { left, right, .. } => {
+            collect_declared_value_params_in_expr(left, out);
+            collect_declared_value_params_in_expr(right, out);
+        }
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } => {
+            collect_declared_value_params_in_expr(func, out);
+            for arg in args {
+                collect_declared_value_params_in_expr(arg, out);
+            }
+            for (_, arg) in named_args {
+                collect_declared_value_params_in_expr(arg, out);
+            }
+        }
+        Expr::UnOp { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::Try { expr, .. }
+        | Expr::Ref { expr, .. }
+        | Expr::Borrow { expr, .. }
+        | Expr::FieldAccess { expr, .. } => collect_declared_value_params_in_expr(expr, out),
+        Expr::Tuple(items, _) | Expr::List(items, _) => {
+            for item in items {
+                collect_declared_value_params_in_expr(item, out);
+            }
+        }
+        Expr::Dict(items, _) => {
+            for (key, value) in items {
+                collect_declared_value_params_in_expr(key, out);
+                collect_declared_value_params_in_expr(value, out);
+            }
+        }
+        Expr::In {
+            elem, container, ..
+        } => {
+            collect_declared_value_params_in_expr(elem, out);
+            collect_declared_value_params_in_expr(container, out);
+        }
+        Expr::Index { expr, index, .. } => {
+            collect_declared_value_params_in_expr(expr, out);
+            collect_declared_value_params_in_expr(index, out);
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            collect_declared_value_params_in_expr(condition, out);
+            collect_declared_value_params(&then_branch.stmts, out);
+            for (condition, body) in else_if_branches {
+                collect_declared_value_params_in_expr(condition, out);
+                collect_declared_value_params(&body.stmts, out);
+            }
+            if let Some(body) = else_branch {
+                collect_declared_value_params(&body.stmts, out);
+            }
+        }
+        Expr::Match { expr, arms, .. } => {
+            collect_declared_value_params_in_expr(expr, out);
+            for arm in arms {
+                if let crate::ast::Pattern::Guard { condition, .. } = &arm.pattern {
+                    collect_declared_value_params_in_expr(condition, out);
+                }
+                collect_declared_value_params(&arm.body.stmts, out);
+            }
+        }
+        Expr::While {
+            condition, body, ..
+        } => {
+            collect_declared_value_params_in_expr(condition, out);
+            collect_declared_value_params(&body.stmts, out);
+        }
+        Expr::For { iterable, body, .. } | Expr::SpawnFor { iterable, body, .. } => {
+            collect_declared_value_params_in_expr(iterable, out);
+            collect_declared_value_params(&body.stmts, out);
+        }
         Expr::Block(block) => collect_declared_value_params(&block.stmts, out),
-        Expr::While { body, .. } => collect_declared_value_params(&body.stmts, out),
-        Expr::For { body, .. } | Expr::SpawnFor { body, .. } => {
+        Expr::Unsafe { body, .. } | Expr::Spawn { body, .. } | Expr::Lambda { body, .. } => {
             collect_declared_value_params(&body.stmts, out)
         }
-        Expr::Lambda { body, .. } => collect_declared_value_params(&body.stmts, out),
-        _ => {}
+        Expr::ListComp {
+            element,
+            generators,
+            ..
+        } => {
+            for generator in generators {
+                collect_declared_value_params_in_expr(&generator.iterable, out);
+                if let Some(condition) = &generator.condition {
+                    collect_declared_value_params_in_expr(condition, out);
+                }
+            }
+            collect_declared_value_params_in_expr(element, out);
+        }
+        Expr::FString { segments, .. } => {
+            for segment in segments {
+                if let crate::ast::FStringSegment::Interpolation { expr, .. } = segment {
+                    collect_declared_value_params_in_expr(expr, out);
+                }
+            }
+        }
+        Expr::Return(Some(value), _) => collect_declared_value_params_in_expr(value, out),
+        Expr::Lit(_, _)
+        | Expr::Var(_, _)
+        | Expr::Return(None, _)
+        | Expr::Break(_)
+        | Expr::Continue(_)
+        | Expr::Error(_) => {}
     }
 }
 

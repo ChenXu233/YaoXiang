@@ -82,7 +82,7 @@ module
     slot[1] pushed : Int(64) @depth1
     slot[2] msg : Int(64) @depth1
     locals_total=7
-    values_total=64
+    values_total=65
     value v0: Never @block0
     value v1: Bool @block0
     value v2: Int(64) @block0
@@ -126,27 +126,28 @@ module
     value v40: Int(64) @block0
     value v41: Int(64) @block0
     value v42: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v43: Never @block0
-    value v44: Bool @block0
-    value v45: Int(64) @block0
+    value v43: Int(64) @block0
+    value v44: Never @block0
+    value v45: Bool @block0
     value v46: Int(64) @block0
-    value v47: TypeRef("?") @block0
-    value v48: Generic { name: "String", args: [] } @block0
-    value v49: Never @block0
-    value v50: Bool @block0
-    value v51: Int(64) @block0
+    value v47: Int(64) @block0
+    value v48: TypeRef("?") @block0
+    value v49: Generic { name: "String", args: [] } @block0
+    value v50: Never @block0
+    value v51: Bool @block0
     value v52: Int(64) @block0
-    value v53: TypeRef("?") @block0
-    value v54: Int(64) @block0
-    value v55: Generic { name: "String", args: [] } @block0
+    value v53: Int(64) @block0
+    value v54: TypeRef("?") @block0
+    value v55: Int(64) @block0
     value v56: Generic { name: "String", args: [] } @block0
     value v57: Generic { name: "String", args: [] } @block0
     value v58: Generic { name: "String", args: [] } @block0
-    value v59: Never @block0
-    value v60: Bool @block0
-    value v61: Generic { name: "String", args: [] } @block0
+    value v59: Generic { name: "String", args: [] } @block0
+    value v60: Never @block0
+    value v61: Bool @block0
     value v62: Generic { name: "String", args: [] } @block0
     value v63: Generic { name: "String", args: [] } @block0
+    value v64: Generic { name: "String", args: [] } @block0
     Load v4 <- int(3)
     Load v5 <- int(5)
     Call v2 <- string("add") [v4, v5] (def=d0)
@@ -198,41 +199,43 @@ module
     StoreIndex %0[v40] <- v39
     Load v41 <- int(9)
     Load v42 <- %0
-    Call %1 <- string("std.list.push") [v42, v41] (def=d3)
+    StringLength v43 <- v42
+    StoreIndex v42[v43] <- v41
+    Move %1 <- v42
     Drop v42
-    Load v47 <- %1
-    Call v45 <- string("std.list.len") [v47] (def=d4)
-    Load v46 <- int(3)
-    Eq v44 <- v45, v46
-    Load v48 <- string("named: qualified list.push len")
-    Call v43 <- string("std.assert.assert") [v44, v48] (def=d1)
-    Drop v48
-    Load v53 <- %1
-    Load v54 <- int(2)
-    Call v51 <- string("std.list.get") [v53, v54] (def=d5)
-    Load v52 <- int(9)
-    Eq v50 <- v51, v52
-    Load v55 <- string("named: qualified list.push value")
-    Call v49 <- string("std.assert.assert") [v50, v55] (def=d1)
-    Drop v55
-    Load v56 <- string("明天下午 3 点开会")
-    Load v57 <- string("alice@example.com")
-    Load v58 <- string("会议通知")
-    Call %2 <- string("send") [v57, v58, v56] (def=d6)
+    Load v48 <- %1
+    Call v46 <- string("std.list.len") [v48] (def=d3)
+    Load v47 <- int(3)
+    Eq v45 <- v46, v47
+    Load v49 <- string("named: qualified list.push len")
+    Call v44 <- string("std.assert.assert") [v45, v49] (def=d1)
+    Drop v49
+    Load v54 <- %1
+    Load v55 <- int(2)
+    Call v52 <- string("std.list.get") [v54, v55] (def=d4)
+    Load v53 <- int(9)
+    Eq v51 <- v52, v53
+    Load v56 <- string("named: qualified list.push value")
+    Call v50 <- string("std.assert.assert") [v51, v56] (def=d1)
     Drop v56
+    Load v57 <- string("明天下午 3 点开会")
+    Load v58 <- string("alice@example.com")
+    Load v59 <- string("会议通知")
+    Call %2 <- string("send") [v58, v59, v57] (def=d5)
     Drop v57
     Drop v58
-    Load v61 <- %2
-    Load v62 <- string("alice@example.com|会议通知|明天下午 3 点开会")
-    Eq v60 <- v61, v62
-    Drop v61
+    Drop v59
+    Load v62 <- %2
+    Load v63 <- string("alice@example.com|会议通知|明天下午 3 点开会")
+    Eq v61 <- v62, v63
     Drop v62
-    Load v63 <- string("named: readable call")
-    Call v59 <- string("std.assert.assert") [v60, v63] (def=d1)
     Drop v63
+    Load v64 <- string("named: readable call")
+    Call v60 <- string("std.assert.assert") [v61, v64] (def=d1)
+    Drop v64
     Drop %2
     Drop %1
     Drop %0
-    Ret v59
+    Ret v60
   init (locals=0)
-    Call %0 <- string("main") [] (def=d7)
+    Call %0 <- string("main") [] (def=d6)

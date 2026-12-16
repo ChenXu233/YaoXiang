@@ -60,7 +60,8 @@ Option: (T: Type) -> Type = {
 | `unwrap()`                | `(self: &Option(T)) -> T`                     | 返回载荷  | `E6005`（死路）  |
 | `unwrap_or(default: T)`   | `(self: &Option(T), default: T) -> T`         | 返回载荷  | 返回 `default`   |
 
-后三者中的「死路」是类型体里显式写的 `assert(false)`（`src/std/option.yx:33,40`），
+`success()` 的 `none` 分支、`residual()` 的 `some` 分支和 `unwrap()` 的 `none` 分支
+都是类型体里显式写的 `assert(false)`，
 `Never <: T` 让这些分支在类型层合法、在运行时以 `E6005` 终止。
 
 ```yaoxiang

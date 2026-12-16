@@ -32,7 +32,7 @@ pruned_branch: () -> Int = {
     s
 }
 
-other: (n: Int) -> Int = {
+other: (n: SumUpTo(n, 6)) -> Int = {
     mut s: SumUpTo(n, 6) = 6
     s
 }
@@ -40,7 +40,7 @@ other: (n: Int) -> Int = {
 assert.assert(keep_valid() == 6, "约束成立时重验证应静默通过")
 assert.assert(pruned_branch() == 6, "守卫裁剪：不可达分支不产生保守误报")
 
-// 同名不同函数：顶层的 n 赋值不影响 other 的依赖（参数值未知不送检）
+// 同名不同函数：other 的形参自带 SumUpTo 证据，顶层的 n 赋值不影响其依赖
 mut n: Int = 3
 n = 5
 assert.assert(other(3) == 6, "跨函数同名不触发误报，other 正常求值")

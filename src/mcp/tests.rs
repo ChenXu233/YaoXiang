@@ -5,7 +5,8 @@ use std::io::Cursor;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use crate::mcp::{McpServer, ProjectRoot, ProjectRootSource};
+use crate::mcp::tools::collect_workspace_yx_files;
+use crate::mcp::{McpServer, ProjectRoot, ProjectRootSource, MCP_PROTOCOL_VERSION};
 use crate::util::diagnostic::{ErrorCodeDefinition, JsonEmitter};
 use crate::util::span::{Position, Span};
 
@@ -66,6 +67,10 @@ fn test_mcp_initialize_and_tools_list_expose_seven_tools() {
     assert_eq!(
         lines[0]["result"]["serverInfo"]["name"], "yaoxiang-mcp",
         "initialize 必须返回服务器标识 yaoxiang-mcp"
+    );
+    assert_eq!(
+        lines[0]["result"]["protocolVersion"], MCP_PROTOCOL_VERSION,
+        "客户端请求受支持版本时必须回显该版本"
     );
     let tools = lines[1]["result"]["tools"]
         .as_array()
@@ -263,12 +268,202 @@ fn test_mcp_typecheck_and_symbol_tools_work_in_temp_project() {
             >= 1,
         "lookup_symbol 应检索到工作区函数 helper_add，实际: {lookup:?}"
     );
+    let symbols = lookup["result"]["structuredContent"]["symbols"]
+        .as_array()
+        .expect("lookup_symbol.symbols 必须是数组");
+    let helper = symbols
+        .iter()
+        .find(|symbol| symbol["name"] == "helper_add")
+        .unwrap_or_else(|| panic!("符号结果必须包含 helper_add，实际: {symbols:?}"));
+    assert!(
+        helper["uri"]
+            .as_str()
+            .is_some_and(|uri| uri.starts_with("file:///")),
+        "工作区定义位置必须使用规范化 file URI，实际: {helper:?}"
+    );
     assert!(
         refs["result"]["structuredContent"]["count"]
             .as_u64()
             .unwrap_or(0)
             >= 1,
         "find_references 应找到 helper_add 的定义/引用位置，实际: {refs:?}"
+    );
+    let locations = refs["result"]["structuredContent"]["locations"]
+        .as_array()
+        .expect("find_references.locations 必须是数组");
+    assert!(
+        locations
+            .iter()
+            .all(|location| location["file"] == "demo.yx"),
+        "file URI 入库后 find_references 仍须显示项目相对路径，实际: {locations:?}"
+    );
+}
+
+#[test]
+fn test_mcp_workspace_scan_includes_file_beyond_128_limit() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    for index in 0..129 {
+        let name = format!("f{index:03}");
+        std::fs::write(
+            dir.path().join(format!("{name}.yx")),
+            format!("{name}: () -> Int = {index}\n"),
+        )
+        .expect("写入边界扫描源码失败");
+    }
+    let project = ProjectRoot::detect(Some(dir.path().to_path_buf())).expect("探测项目根失败");
+
+    // Act
+    let mut files = Vec::new();
+    collect_workspace_yx_files(&project, &project.root, &mut files);
+
+    // Assert
+    assert_eq!(files.len(), 129, "工作区扫描不得在第 128 个文件截断");
+    assert!(
+        files
+            .iter()
+            .any(|path| path.file_name().and_then(|name| name.to_str()) == Some("f128.yx")),
+        "第 129 个源码文件必须进入索引输入，实际: {files:?}"
+    );
+}
+
+#[test]
+fn test_mcp_parse_source_uses_stable_statement_kind_names() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+    let source = "use std.math\nAnswer: Type = Int\nanswer = 42\n";
+
+    // Act
+    let response = server.handle_message(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "parse_source", "arguments": { "source": source } }
+    }));
+
+    // Assert
+    let items = response.expect("parse_source 必须返回响应")["result"]["structuredContent"]
+        ["items"]
+        .as_array()
+        .expect("parse_source.items 必须是数组")
+        .clone();
+    let kinds: Vec<&str> = items
+        .iter()
+        .map(|item| item["kind"].as_str().expect("items.kind 必须是字符串"))
+        .collect();
+    assert_eq!(
+        kinds,
+        ["Use", "TypeDefinition", "Assign"],
+        "parse_source 必须返回稳定语句名而非 Debug discriminant，实际: {items:?}"
+    );
+}
+
+#[test]
+fn test_mcp_initialize_falls_back_for_unsupported_protocol_version() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let response = server.handle_message(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2099-01-01" }
+    }));
+
+    // Assert
+    assert_eq!(
+        response.expect("initialize 必须返回响应")["result"]["protocolVersion"],
+        MCP_PROTOCOL_VERSION,
+        "不支持客户端版本时必须返回服务器实际支持的 {MCP_PROTOCOL_VERSION}"
+    );
+}
+
+#[test]
+fn test_mcp_unknown_tool_is_protocol_error() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let unknown = server.handle_message(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "not_a_tool", "arguments": {} }
+    }));
+    // Assert
+    let unknown = unknown.expect("未知工具必须返回协议错误响应");
+    assert_eq!(unknown["error"]["code"], -32602, "未知工具必须返回 -32602");
+    assert!(
+        unknown["result"].is_null(),
+        "未知工具不得伪装成工具执行结果: {unknown:?}"
+    );
+}
+
+#[test]
+fn test_mcp_known_tool_invalid_input_is_tool_result_error() {
+    // Arrange
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let invalid_input = server.handle_message(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "parse_source", "arguments": {} }
+    }));
+
+    // Assert
+    let invalid_input = invalid_input.expect("已知工具必须返回工具错误响应");
+    assert_eq!(
+        invalid_input["result"]["isError"], true,
+        "已知工具的无效输入仍属于工具执行错误，实际: {invalid_input:?}"
+    );
+    assert_eq!(
+        invalid_input["result"]["errorCode"], "MCP-INVALID-INPUT",
+        "已知工具错误码不得受未知工具协议分支影响"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn test_mcp_raw_windows_drive_path_produces_symbol_file_uri() {
+    // Arrange: TempDir 在 Windows 上返回原始盘符路径，直接覆盖 MCP 的 SemanticDB 摄入边界。
+    let dir = TempDir::new().expect("创建临时项目目录失败");
+    std::fs::write(
+        dir.path().join("drive.yx"),
+        "raw_drive_symbol: () -> Int = 42\n",
+    )
+    .expect("写入盘符路径源码失败");
+    let mut server = McpServer::new(Some(dir.path().to_path_buf())).expect("创建 MCP 服务失败");
+
+    // Act
+    let response = server.handle_message(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "lookup_symbol", "arguments": { "query": "raw_drive_symbol" } }
+    }));
+
+    // Assert
+    let symbols = response.expect("lookup_symbol 必须返回响应")["result"]["structuredContent"]
+        ["symbols"]
+        .as_array()
+        .expect("symbols 必须是数组")
+        .clone();
+    let symbol = symbols
+        .iter()
+        .find(|symbol| symbol["name"] == "raw_drive_symbol")
+        .unwrap_or_else(|| panic!("原始盘符路径中的符号必须可检索，实际: {symbols:?}"));
+    assert!(
+        symbol["uri"]
+            .as_str()
+            .is_some_and(|uri| uri.starts_with("file:///") && uri.ends_with("/drive.yx")),
+        "原始 Windows 盘符路径必须转换成 file URI，实际: {symbol:?}"
     );
 }
 

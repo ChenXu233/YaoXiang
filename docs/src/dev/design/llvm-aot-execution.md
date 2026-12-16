@@ -33,13 +33,12 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器第一片：构造调�
 ### 施工顺序
 
 - [x] **批次 1 固定构建环境并隔离 LLVM 依赖**（`c7dcf603`、`abeaca98`）——可选 Cargo feature `llvm`
-      与 Inkwell 0.11.0、LLVM 18.1 的固定组合入库；CI 组合动作
-      `.github/actions/setup-llvm/action.yml` 安装 `llvm-18-dev` 并设置 `LLVM_SYS_181_PREFIX` 与
-      `LLVM_SYS_181_STRICT_VERSIONING`；`check-no-llvm`
+      与 Inkwell 0.11.0 的组合入库；CI 组合动作 `.github/actions/setup-llvm/action.yml` 安装并指向
+      锁定的 LLVM 工具链，设置 `LLVM_SYS_231_PREFIX` 与 `LLVM_SYS_231_STRICT_VERSIONING`；`check-no-llvm`
       作业验证默认通道不依赖 LLVM、原生请求不回退字节码；批次构建工具 `scripts/dev/scratch.py` 的
       `build` 支持
       `--features llvm`。缺链接器有独立用例（`test_native_missing_linker_preserves_output`）；LLVM 主版本不匹配由
-      `LLVM_SYS_181_STRICT_VERSIONING` 在构建期拒绝。
+      `LLVM_SYS_231_STRICT_VERSIONING` 在构建期拒绝。
 - [x] **批次 2 交付第一个真实源程序**（`c7dcf603`）——AOT-0/AOT-1 原型入库（`src/backends/llvm/`）：`yx build --emit exe`
       走原生路径，`--emit bytecode` 走字节码路径，裸 `build` 仍默认生成 `.42`。判据在
       `tests/integration/native_aot.rs`。原型限单文件直线标量子集，发布验收未完成。
@@ -439,12 +438,10 @@ feature 分别验收。默认切换后，官方发行引擎必须提供 LLVM；�
 
 在仓库根目录运行以下只读命令。前两条定位真正的编译分流点与 IR 校验入口；后两条核对批次工具支持的构建参数和测试预算。阶段表或校验契约已改变时，先更新任务前置，不照抄本页的基准修订。
 
-```bash
-git grep -n -e 'const SINGLE_FILE_STAGES' -e 'const MULTI_FILE_STAGES' -- src/driver/program.rs
-git grep -n -e 'pub fn verify_loose' -e 'pub fn verify_ssa' -- src/middle/ir/verify.rs
-python scripts/dev/scratch.py build --help
-python scripts/dev/testsuite.py plan
-```
+    git grep -n -e 'const SINGLE_FILE_STAGES' -e 'const MULTI_FILE_STAGES' -- src/driver/program.rs
+    git grep -n -e 'pub fn verify_loose' -e 'pub fn verify_ssa' -- src/middle/ir/verify.rs
+    python scripts/dev/scratch.py build --help
+    python scripts/dev/testsuite.py plan
 
 ## 生产化路线：先闭合值契约，再交付批次
 
@@ -937,9 +934,9 @@ python scripts/dev/testsuite.py plan
 - **交付**：两个可复现的构建通道。无 LLVM 的通道构建默认 CLI、VM 与 Wasm
   Playground；有 LLVM 的通道构建可选后端。[现有 CI](https://github.com/ChenXu233/YaoXiang/blob/e64139dc3d10fb6e376ac6980a04a2ef2e296432/.github/workflows/ci.yml)
   使用 `--all-features`，这些作业显式准备锁定的 LLVM，不删 feature 来换取通过。
-- **固定组合**：Inkwell 0.11.0、LLVM 18.1、目标 `x86_64-unknown-linux-gnu`；系统 `cc` 编译并链接
+- **固定组合**：Inkwell 0.11.0、LLVM 23.1、目标 `x86_64-unknown-linux-gnu`；系统 `cc` 编译并链接
   `src/backends/llvm/runtime.c` 中的最小 C ABI 运行时。`YAOXIANG_CC` 可指定其他 C 驱动。官方构建设置
-  `LLVM_SYS_181_STRICT_VERSIONING=YES`，拒绝不匹配的 LLVM 主版本。批次工具分别用
+  `LLVM_SYS_231_STRICT_VERSIONING=YES`，拒绝不匹配的 LLVM 主版本。批次工具分别用
   `python scripts/dev/scratch.py build <batch>` 和
   `python scripts/dev/scratch.py build <batch> --features llvm` 选择默认引擎与 LLVM 引擎。
 - **放行**：无 LLVM 的环境能完成默认构建；有 LLVM 的环境能验证模块、生成目标文件、链接并运行。另验缺链接器、LLVM 主版本不匹配两种失败，能分清是环境错误还是源程序错误。

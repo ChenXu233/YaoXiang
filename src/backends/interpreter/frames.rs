@@ -157,6 +157,28 @@ impl Frame {
         frame
     }
 
+    /// 消费已有实参 Vec 作为帧槽存储，避免逐项克隆与第二次分配。
+    ///
+    /// 与 with_args 一致：槽数至少为 1，缺失实参补 Void，超出帧槽的实参忽略。
+    pub fn with_owned_args(
+        func_id: u32,
+        local_count: usize,
+        mut args: Vec<RuntimeValue>,
+    ) -> Self {
+        let slot_count = local_count.max(1);
+        args.truncate(slot_count);
+        args.resize(slot_count, RuntimeValue::Void);
+        Self {
+            func_id,
+            ip: 0,
+            slots: args,
+            upvalues: Vec::new(),
+            spawn_groups: Vec::new(),
+            return_target: ReturnTarget::Host,
+            pending_calls: VecDeque::new(),
+        }
+    }
+
     /// Advance the instruction pointer
     pub fn advance(&mut self) {
         self.ip += 1;

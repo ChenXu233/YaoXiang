@@ -19,7 +19,7 @@
 ----
   python scripts/dev/scratch.py init    <batch> [--rev <sha>]
   python scripts/dev/scratch.py use     <batch> --rev <sha> --by <member> --task <id> [--steal]
-  python scripts/dev/scratch.py build   <batch> [--quiet] [--features llvm]
+  python scripts/dev/scratch.py build   <batch> [--quiet] [--release] [--features llvm]
   python scripts/dev/scratch.py release <batch> --by <member>
   python scripts/dev/scratch.py trial   <batch> --patch <p> -- <command...>   # 变异：apply→跑→restore 全自动（推荐；命令可含 -/-- 参数）
   python scripts/dev/scratch.py trial   <batch> <command...> --patch <p>      # 同上，命令排在 --patch 之前（命令不含 - 开头参数时可用）
@@ -195,6 +195,9 @@ def cmd_build(args):
     meta = load_meta(repo, args.batch)
     path = Path(meta["path"])
     command = list(BUILD_CMD)
+    profile = "release" if args.release else "debug"
+    if args.release:
+        command.append("--release")
     if args.features:
         command.extend(["--features", args.features])
     print(f"[scratch] 在 {path} 构建（{' '.join(command)}）")
@@ -206,7 +209,7 @@ def cmd_build(args):
             print((r.stdout or "")[-2000:])
             print((r.stderr or "")[-2000:], file=sys.stderr)
         die(f"构建失败（exit={r.returncode}）", code=1)
-    print(f"[scratch] 构建完成：{path / 'target' / 'debug' / (BIN_NAME + '.exe')}")
+    print(f"[scratch] 构建完成：{path / 'target' / profile / (BIN_NAME + '.exe')}")
 
 
 def cmd_release(args):
@@ -393,6 +396,7 @@ def main(argv=None):
     s = sub.add_parser("use", help="上锁并切 revision"); s.add_argument("batch"); s.add_argument("--rev", required=True)
     s.add_argument("--by", required=True); s.add_argument("--task", required=True); s.add_argument("--steal", action="store_true"); s.set_defaults(f=cmd_use)
     s = sub.add_parser("build", help="在树里构建 CLI 二进制"); s.add_argument("batch"); s.add_argument("--quiet", action="store_true")
+    s.add_argument("--release", action="store_true", help="使用 Cargo release 档构建（默认 debug）")
     s.add_argument("--features", choices=["llvm"], help="显式启用 RFC-018 可选 LLVM 后端")
     s.set_defaults(f=cmd_build)
     s = sub.add_parser("release", help="解锁"); s.add_argument("batch"); s.add_argument("--by", required=True); s.add_argument("--force", action="store_true"); s.set_defaults(f=cmd_release)

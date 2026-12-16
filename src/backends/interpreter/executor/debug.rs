@@ -138,11 +138,6 @@ impl Interpreter {
     ///
     /// 取指令经 `&Image` 借用而不是 `BytecodeInstr::clone()`：后者每条指令
     /// 深拷贝一次指令载荷（含 `Vec` / 字符串），而镜像在装载期结束后只读。
-    pub(super) fn step_one(&mut self) -> ExecutorResult<StepOutcome> {
-        let image = Arc::clone(&self.image);
-        self.step_one_with_image(&image)
-    }
-
     /// 以调用方提供的只读镜像执行一拍。
     ///
     /// 镜像以参数传入而非每次取 `self.image`：`&Image` 与 `&mut self` 不冲突，
@@ -157,6 +152,10 @@ impl Interpreter {
         }
         let fi = self.call_stack.len() - 1;
 
+        // func_id 合法性在进帧单点（push_frame）验证，此处不再逐条重验：
+        // 生产路径只有 push_frame 能把帧放上调用栈，fid 越界的帧进不了栈
+        // （错误类型 C：旧行为「执行到该帧第一条指令才报」，新行为「进帧即报」，
+        // 均为失败路径，成功程序可观察表现不变——判据 C1 零差）。
         let fid = self.call_stack[fi].func_id as usize;
         if fid >= image.functions_by_id.len() {
             let stack = self.capture_stack();
@@ -166,15 +165,22 @@ impl Interpreter {
             ));
         }
 
-        if self.call_stack[fi].ip >= image.functions_by_id[fid].instructions.len() {
+        let instructions = &image.functions_by_id[fid].instructions;
+        if self.call_stack[fi].ip >= instructions.len() {
             // 指令耗尽 = 无返回值返回（Void）：返回值去向同 Return 指令
             self.return_from_frame(RuntimeValue::Void)?;
             return Ok(StepOutcome::Returned);
         }
 
         let ip = self.call_stack[fi].ip;
-        let instr = &image.functions_by_id[fid].instructions[ip];
+        let instr = &instructions[ip];
         self.execute_instr(fi, instr)
+    }
+
+    /// 兼容入口（调试器单步等低频路径）：自取 image 后单步。
+    pub(super) fn step_one(&mut self) -> ExecutorResult<StepOutcome> {
+        let image = self.image.clone();
+        self.step_one_with_image(&image)
     }
 
     /// Execute until a stop condition (breakpoint, return, or completion).

@@ -4,7 +4,7 @@ status: '草案'
 impl_status: 'not-started'
 author: '晨煦'
 created: '2026-11-30'
-updated: '2026-11-30'
+updated: '2026-12-12'
 issue: '#15'
 ---
 
@@ -25,7 +25,8 @@ issue: '#15'
 
 RFC-027 已把证明管道的可信根定为三件一等公民：证明内核 `Kernel::check`（§4）、逻辑签名
 `LogicSignature`（§4.1）、证书 `Certificate`（§4.2），并明文禁止 `unsat ⇒ Proved`（§8.1）。
-全仓 `src/` 中这三个名字的对应类型与判定入口**一处都不存在**：生产路径
+生产判定路径上，这三个名字的对应类型与判定入口都不存在（`src/middle/verification/`
+有未接生产的原型）：生产路径
 `src/frontend/core/sema/layers/predicate.rs` 的两处判定把 `SMTResult::Unsat` 直接映射为
 `Ok(())`，`Ok(())` 即 `ProofResult` 的 `Proved` 臂——**裸信求解器**。RFC-027 §8.6 已如实登记
 该缺口并写明「本轮只定契约」。本文承接这句话：把 §4.1 的 `LogicSignature`、§4.2 的
@@ -52,13 +53,13 @@ RFC-027 写了信任模型（§8）、判定入口（§4）、签名数据（§4
 
 ### 当前的缺口（引用 §8.6，补充仓库实况）
 
-RFC-027 §8.6 登记的缺口在当前 `dev` 分支仍然成立，逐条核对：
+RFC-027 §8.6 登记的缺口逐条核对（2026-12-12 复核）：
 
-| §8.6 登记的缺口                                                               | dev 现状                                                                                                                     | 判定 |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---- |
-| `try_implication` / `try_smt_solve` 把 `SMTResult::Unsat` 直接映射为 `Ok(())` | `src/frontend/core/sema/layers/predicate.rs` 两处（`Unsat => Some(Ok(()))` 与 `Unsat => Ok(())`）                            | 成立 |
-| `ProofContext` 无 `LogicSignature` 字段                                       | `src/frontend/core/sema/proof/context.rs`：字段为 `env / assumptions / dep_graph / budget / dep_env`，与 §8.6 的清单逐字一致 | 成立 |
-| `Certificate` / `LogicSignature` 无表示                                       | `src/` 全部 `.rs` 中两名字命中 0 次                                                                                          | 成立 |
+| §8.6 登记的缺口                                                               | dev 现状                                                                                                                                                                                   | 判定                         |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `try_implication` / `try_smt_solve` 把 `SMTResult::Unsat` 直接映射为 `Ok(())` | `src/frontend/core/sema/layers/predicate.rs` 两处（`Unsat => Some(Ok(()))` 与 `Unsat => Ok(())`）                                                                                          | 成立                         |
+| `ProofContext` 无 `LogicSignature` 字段                                       | `src/frontend/core/sema/proof/context.rs`：字段为 `env / assumptions / dep_graph / budget / dep_env`，与 §8.6 的清单逐字一致                                                               | 成立                         |
+| `Certificate` / `LogicSignature` 无表示                                       | `src/middle/verification/` 有 `Certificate` / `LogicSignature` / `VerificationKernel::check` 的原型（`pub mod` 导出，无生产调用点）；生产判定路径 `src/frontend/core/sema/` 内两名字无表示 | 部分成立：原型已有，未接生产 |
 
 ### 触发
 
@@ -116,9 +117,10 @@ Certificate {
 - **`note` 不进哈希**：产物备注（人读的说明）不是验证输入；它进文件、不进哈希，审计面与
   内容面分离。除此之外证书的每个字段都进哈希。
 
-`ProofStep` / `EvidenceRef` 的**语义**字段以 RFC-027 §4.2 为准（`rule` / `premises` / `context` /
-`conclusion` / `subst`；`ProducerHint` 不被内核执行）。编码规则只有一条：语义
-不变，字节确定。本文不为字段另起名字。
+`ProofStep` / `EvidenceRef` 的**语义**字段以 RFC-027 §4.2 为准（`rule` / `premises` / `conclusion` /
+`subst`；`ProducerHint` 不被内核执行）。证书不携带 `context`：假设只来自入口 `Γ`，`Assumption`
+步引用 `Γ`
+的成员（宿主修订清单 R-02）。编码规则只有一条：语义不变，字节确定。本文不为字段另起名字。
 
 ### 3. `ProofLibrary`：库 manifest 与条目命名空间
 
@@ -169,7 +171,7 @@ RFC-027 §4 已定义入口形状与纯函数性。本文补的是**验证面的
   超大候选证书耗尽内核」成为新的资源面。
 - **内核不读产物备注**：`note` 与 `ProducerHint` 是仅有的两个内核不读的字段/变体；判定行为
   与它们的存在、内容、大小无关。
-- **纯函数**：同 `(signature, certificate, proposition)` 必得同 verdict；不读时钟、文件路径
+- **纯函数**：同 `(Γ, proof, proposition, signature)` 必得同 verdict；不读时钟、文件路径
   与求解器状态（RFC-027 §4 原句的机械面）。判定面不调用任何 producer。
 
 ### 5. producer 出口契约：候选证书的形状与预算
@@ -210,13 +212,14 @@ RFC-027 §13 已定「证书编译期留存、运行期擦除」。本文补**�
 
 - **落盘即备注**：`*.yxcert` 只登记「这份证书在哪个签名下被哪次内核检查接受过」这一事实；
   它不是「命题为真」的承诺。
-- **接受 ≠ 验证**：从磁盘加载证书并直接作为 `Proved` 使用的唯一条件是——当前签名的哈希与
-  证书的 `signature_hash` 逐字节一致，且该证书曾在同一签名哈希下经 `check` 得 `Proved`。
-  换签名（哪怕只差一个库条目的一个字节）⇒ 缓存键不命中 ⇒ 回到 producer 重找候选（RFC-027
-  §4.1「哈希不符直接 Unproven」的缓存面）。**独立重放**（本进程自己 `check` 一遍）与**接受
-  产物**（读别人留下的 `*.yxcert`）的演绎边界因此可机械区分：前者 trust 本进程内核，后者
-  trust 「留盘者声明过的签名哈希 + 哈希抗碰撞」，两个信任根不得混写。任何绕过 `check` 直接
-  把 `yxcert` 当 `Proved` 的路径都是对 §4 的违宪，实现不得存在。
+- **接受 ≠ 验证**：从磁盘加载的证书不因备注而成为 `Proved`，它重新经本进程
+  `check`：当前签名的哈希与证书的
+  `signature_hash` 逐字节一致、且重放通过，才得 `Proved`；换签名（哪怕只差一个库条目的一个字节）⇒
+  `Unproven`，回到 producer 重找候选（RFC-027
+  §4.1「哈希不符直接 Unproven」的缓存面）。备注只回答「这份证书值得加载重放吗」，是缓存提示，不是判定依据——留盘者可以伪造或篡改备注与证书内容，判定只发生在内核。`check`
+  是确定性的重放，重放成本与首次相同；跳过重放等于把判定权交给留盘者。任何绕过 `check` 直接把
+  `yxcert` 当
+  `Proved` 的路径都是对 §4 的违宪，实现不得存在。
 - **缓存键**：`signature_hash + proposition 编码 + certificate 编码`（RFC-027 §13 原文的键
   三元组，本文补上「编码即字节」）。键不齐（缺任一分量）拒绝写入，与 RFC-029a §2 的「键不齐
   拒绝写入」同一原则。
@@ -237,7 +240,9 @@ RFC-027 §13 已定「证书编译期留存、运行期擦除」。本文补**�
   同一。
 - **登记即名单制**：适配器产出的每一步都必须命中签名 `libraries` 里登记的规则 id；未登记
   理论的产物一律进不了 `Proved` 通道（§8.3 原句）。两条骨架之外的理论（非线性、量词、浮点）
-  不在首批名单，适配器不得为其生成步骤。
+  不在首批名单，适配器不得为其生成步骤。整数 `/` 与 `%` 也不在：SMT-LIB 的 `div`/`mod`
+  是欧几里得语义，与语言求值是否一致取决于 SPEC 对负操作数的规定；规定之前，含它们的义务按
+  `Unproven` 收口（RFC-027 §8.3）。
 
 ### 8. 诊断与失败面
 

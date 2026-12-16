@@ -62,10 +62,7 @@ Result.is_err: (T: Type, E: Type) -> ((self: &Result(T, E)) -> Bool) = (self) =>
 }
 
 Result.unwrap: (T: Type, E: Type) -> ((self: &Result(T, E)) -> T) = (self) => {
-    match self {
-        ok(v) -> v,
-        err(_) -> assert.assert(false, "unwrap called on Err value"),
-    }
+    unwrap(self)
 }
 
 Result.unwrap_or: (T: Type, E: Type) -> ((self: &Result(T, E), default: T) -> T) = (self, default) => {

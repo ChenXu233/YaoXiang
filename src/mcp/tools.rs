@@ -16,12 +16,14 @@ use lsp_types::WorkspaceSymbolParams;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::ast::StmtKind;
 use crate::formatter::{format_source as run_format_source, FormatError, FormatOptions};
 use crate::frontend::config::{CompileConfig, VerifyLevel};
 use crate::frontend::core::lexer::tokenize;
 use crate::frontend::core::parser::parse;
 use crate::frontend::module::orchestrator;
 use crate::lsp::handlers::workspace_symbol::handle_workspace_symbol;
+use crate::lsp::uri::{path_to_uri, uri_to_path};
 use crate::lsp::world::World;
 use crate::mcp::project::{McpError, ProjectRoot};
 use crate::util::diagnostic::{render_explain_output, Counterexample, Diagnostic, Severity};
@@ -281,7 +283,7 @@ fn tool_parse_source(args: &Value) -> Result<Value, McpError> {
         .iter()
         .map(|stmt| {
             json!({
-                "kind": format!("{:?}", std::mem::discriminant(&stmt.kind)),
+                "kind": statement_kind_name(&stmt.kind),
                 "span": [stmt.span.start.line, stmt.span.start.column, stmt.span.end.line, stmt.span.end.column],
             })
         })
@@ -292,6 +294,20 @@ fn tool_parse_source(args: &Value) -> Result<Value, McpError> {
         "items": items,
         "diagnostics": diagnostics,
     }))
+}
+
+fn statement_kind_name(kind: &StmtKind) -> &'static str {
+    match kind {
+        StmtKind::Expr(_) => "Expr",
+        StmtKind::Assign { .. } => "Assign",
+        StmtKind::For { .. } => "For",
+        StmtKind::TypeDefinition { .. } => "TypeDefinition",
+        StmtKind::Use { .. } => "Use",
+        StmtKind::If { .. } => "If",
+        StmtKind::DestructureAssign { .. } => "DestructureAssign",
+        StmtKind::Return(_) => "Return",
+        StmtKind::Error(_) => "Error",
+    }
 }
 
 fn tool_format_source(args: &Value) -> Result<Value, McpError> {
@@ -535,9 +551,10 @@ fn tool_find_references(
     let db = world.semantic_db();
     let mut locations: Vec<Value> = Vec::new();
     let format_file = |raw: &str| -> String {
-        Path::new(raw)
-            .strip_prefix(&project.root)
-            .map(|r| r.to_string_lossy().replace('\\', "/"))
+        let path = uri_to_path(raw).unwrap_or_else(|| PathBuf::from(raw));
+        project
+            .resolve(&path.to_string_lossy())
+            .map(|resolved| resolved.relative)
             .unwrap_or_else(|_| raw.to_string())
     };
 
@@ -595,7 +612,7 @@ fn ensure_workspace_indexed(
     world.reset_for_new_session(Some(&project.root));
 
     let mut files = Vec::new();
-    collect_workspace_yx_files(project, &project.root, &mut files, 128);
+    collect_workspace_yx_files(project, &project.root, &mut files);
     let config = CompileConfig {
         verify: VerifyLevel::L0,
         allowed_root: Some(project.root.clone()),
@@ -606,7 +623,11 @@ fn ensure_workspace_indexed(
         match std::fs::read_to_string(&path) {
             Ok(source) => {
                 match orchestrator::analyze_source_in_project(&path, &source, config.clone()) {
-                    Ok(analysis) => world.update_semantic_db(analysis.semantic_db),
+                    Ok(analysis) => {
+                        let mut semantic_db = analysis.semantic_db;
+                        semantic_db.remap_file_paths(&|file| path_to_uri(Path::new(file)));
+                        world.update_semantic_db(semantic_db);
+                    }
                     Err(_) => all_ok = false,
                 }
             }
@@ -618,15 +639,11 @@ fn ensure_workspace_indexed(
     }
 }
 
-fn collect_workspace_yx_files(
+pub(super) fn collect_workspace_yx_files(
     project: &ProjectRoot,
     dir: &Path,
     out: &mut Vec<PathBuf>,
-    limit: usize,
 ) {
-    if out.len() >= limit {
-        return;
-    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -635,9 +652,6 @@ fn collect_workspace_yx_files(
         .collect();
     paths.sort();
     for path in paths {
-        if out.len() >= limit {
-            return;
-        }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if matches!(name, ".git" | "target" | ".yaoxiang" | "node_modules") {
             continue;
@@ -650,7 +664,7 @@ fn collect_workspace_yx_files(
             continue;
         }
         if meta.is_dir() {
-            collect_workspace_yx_files(project, &path, out, limit);
+            collect_workspace_yx_files(project, &path, out);
         } else if meta.is_file() && path.extension().is_some_and(|ext| ext == "yx") {
             if let Some(path_str) = path.to_str() {
                 if let Ok(resolved) = project.resolve(path_str) {

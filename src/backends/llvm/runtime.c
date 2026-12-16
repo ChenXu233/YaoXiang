@@ -1304,10 +1304,15 @@ void __yx_rt_cstr_release(char *cstr) {
 }
 
 // String 返参：对 C 返回的 `const char *` 执行 `strlen + memcpy`，构造成 YaoXiang 拥有的
-// 托管字符串对象（原 C 指针不释放、不长期持有）；`NULL` 按空串处理。
+// 托管字符串对象（原 C 指针不释放、不长期持有）。当前 ABI 没有可空 String；按 RFC-026 §4.5，
+// 非可空返回遇到 `NULL` 必须明确失败，不能静默折叠成空串。
 void *__yx_rt_str_from_cstr(const char *cstr, uint64_t *out_len) {
     yx_rc_trace();
-    const uint64_t length = cstr == NULL ? 0u : (uint64_t)strlen(cstr);
+    if (cstr == NULL) {
+        fputs("error: FFI C string return is NULL for a non-nullable String\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = (uint64_t)strlen(cstr);
     const uint64_t payload = length == 0 ? 1u : length;
     YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
     if (header == NULL) {
@@ -1333,5 +1338,4 @@ void *__yx_rt_str_from_cstr(const char *cstr, uint64_t *out_len) {
     }
     return bytes;
 }
-
 

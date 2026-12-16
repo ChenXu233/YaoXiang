@@ -1387,24 +1387,23 @@ impl<'ctx> Emitter<'ctx> {
                             instruction_index,
                             analysis,
                         )?;
-                        if let Some(dst) = dst {
-                            self.write(&mut *locals, values, dst, returned, analysis)?;
-                        }
+                        self.write_call_result(
+                            &mut *locals,
+                            values,
+                            dst.as_ref(),
+                            returned,
+                            analysis,
+                        )?;
                     } else if let Some(c_spec) = self.analysis.extern_c_funcs.get(resolved).cloned()
                     {
-                        let returned = self.emit_extern_c_call(&call_values, &c_spec)?;
-                        let is_dead_owned = matches!(
-                            dst,
-                            Some(Operand::Value(id))
-                                if analysis.dead_owned_call_results.contains(&id.0)
-                        );
-                        if dst.is_none() || is_dead_owned {
-                            if owns_heap_object(returned.ty) {
-                                self.release_owned_value(returned)?;
-                            }
-                        } else if let Some(dst) = dst {
-                            self.write(&mut *locals, values, dst, returned, analysis)?;
-                        }
+                        let returned = self.emit_extern_c_call(&call_values, &c_spec, *span)?;
+                        self.write_call_result(
+                            &mut *locals,
+                            values,
+                            dst.as_ref(),
+                            returned,
+                            analysis,
+                        )?;
                     } else {
                         let target = self.functions[resolved];
                         let signature = &self.analysis.signatures[resolved];
@@ -1745,16 +1744,6 @@ impl<'ctx> Emitter<'ctx> {
                     .basic()
                     .ok_or_else(|| anyhow!("dictionary allocation returned no pointer"))?
                     .into_pointer_value();
-                self.write(
-                    &mut *locals,
-                    values,
-                    dst,
-                    Value {
-                        ty,
-                        repr: Some(handle.into()),
-                    },
-                    analysis,
-                )?;
                 for (key_operand, value_operand) in keys.iter().zip(entries.iter()) {
                     let key_value = self.read(&*locals, values, key_operand, analysis)?;
                     if key_value.ty != key.scalar() {
@@ -1780,6 +1769,18 @@ impl<'ctx> Emitter<'ctx> {
                         "",
                     ))?;
                 }
+                // 键值可能借自 dst 当前持有的旧字典。先完成全部 read/spill/insert，
+                // 再写 dst：write_local 的覆写释放必须发生在新字典已收养输入之后。
+                self.write(
+                    &mut *locals,
+                    values,
+                    dst,
+                    Value {
+                        ty,
+                        repr: Some(handle.into()),
+                    },
+                    analysis,
+                )?;
             }
 
             Instruction::AllocArray { dst, size, .. } => {
@@ -4523,6 +4524,30 @@ impl<'ctx> Emitter<'ctx> {
         }
     }
 
+    /// 直接调用结果没有接收者，或接收值已被分析证明无任何使用与 Drop 时，
+    /// 立即释放它持有的引用；其余结果由 dst 按既有所有权规则收养。
+    fn write_call_result(
+        &mut self,
+        locals: &mut HashMap<usize, Slot<'ctx>>,
+        values: &mut HashMap<u32, Value<'ctx>>,
+        dst: Option<&Operand>,
+        returned: Value<'ctx>,
+        analysis: &FunctionAnalysis,
+    ) -> Result<()> {
+        let is_dead_owned = matches!(
+            dst,
+            Some(Operand::Value(id)) if analysis.dead_owned_call_results.contains(&id.0)
+        );
+        if dst.is_none() || is_dead_owned {
+            if owns_heap_object(returned.ty) {
+                self.release_owned_value(returned)?;
+            }
+        } else if let Some(dst) = dst {
+            self.write(locals, values, dst, returned, analysis)?;
+        }
+        Ok(())
+    }
+
     fn write_local(
         &mut self,
         locals: &mut HashMap<usize, Slot<'ctx>>,
@@ -4848,6 +4873,7 @@ impl<'ctx> Emitter<'ctx> {
         &mut self,
         call_values: &[Value<'ctx>],
         spec: &ExternCFuncSpec,
+        span: Span,
     ) -> Result<Value<'ctx>> {
         let target = *self
             .extern_c_functions
@@ -4943,7 +4969,31 @@ impl<'ctx> Emitter<'ctx> {
             .basic()
             .ok_or_else(|| anyhow!("C FFI symbol {:?} expected non-void return", spec.symbol))?;
         let unmarshalled: BasicValueEnum<'ctx> = match ret_c_ty {
-            CAbiType::I64 | CAbiType::F64 | CAbiType::OpaquePtr | CAbiType::FlatStruct(_) => {
+            CAbiType::I64 | CAbiType::F64 | CAbiType::FlatStruct(_) => raw_ret,
+            CAbiType::OpaquePtr => {
+                // RFC-026 §4.5：非可选不透明句柄把 C NULL 作为带源码位置的失败暴露，
+                // 不得把空指针交给后续析构或字段访问。复用运行时断言的 E6005 冷路径。
+                let pointer = raw_ret.into_pointer_value();
+                let non_null = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    pointer,
+                    pointer.get_type().const_null(),
+                    "ffi.opaque.non_null",
+                ))?;
+                let message = self.string_value(&format!(
+                    "external C function {} returned null for a non-optional opaque handle",
+                    spec.symbol
+                ))?;
+                self.emit_assert(
+                    vec![
+                        Value {
+                            ty: ScalarType::Bool,
+                            repr: Some(non_null.into()),
+                        },
+                        message,
+                    ],
+                    span,
+                )?;
                 raw_ret
             }
             CAbiType::I8 | CAbiType::I16 | CAbiType::I32 => llvm(self.builder.build_int_s_extend(

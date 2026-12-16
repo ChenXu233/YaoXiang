@@ -1601,6 +1601,141 @@ fn test_pgo_invalidates_branch_guard_when_local_overwritten_before_jump() {
     );
 }
 
+/// 病史：越域 Guard 不得通过 clamp 删除算术检查。
+fn emit_out_of_i64_guard_arithmetic(operation: Instruction) -> String {
+    use crate::backends::llvm::emit_ir_text_for_test;
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::{
+        BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
+        ValueInfo,
+    };
+    use crate::util::span::Span;
+
+    // `2^63` 在 LLVM 发射层以 `i64::MIN` 位形装载，不能用来收窄 i64 抽象区间。
+    let s = Span::dummy();
+    let func = FunctionIR {
+        name: "out_of_i64_guard".to_string(),
+        def: None,
+        params: vec![MonoType::Int(64)],
+        return_type: MonoType::Int(64),
+        generic_params: None,
+        body: FunctionBody::Code {
+            blocks: vec![
+                BasicBlock {
+                    label: 0,
+                    instructions: vec![
+                        Instruction::Ge {
+                            dst: Operand::Value(ValueId(0)),
+                            lhs: Operand::Arg(0),
+                            rhs: Operand::Const(ConstValue::Int((i64::MAX as i128) + 1)),
+                            span: s,
+                        },
+                        // B2 从扁平指令索引 3 开始。
+                        Instruction::JmpIf {
+                            cond: Operand::Value(ValueId(0)),
+                            target: 3,
+                            span: s,
+                        },
+                    ],
+                    successors: vec![1, 2],
+                },
+                BasicBlock {
+                    label: 1,
+                    instructions: vec![Instruction::Ret {
+                        value: Some(Operand::Const(ConstValue::Int(0))),
+                        span: s,
+                    }],
+                    successors: vec![],
+                },
+                BasicBlock {
+                    label: 2,
+                    instructions: vec![
+                        operation,
+                        Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(1))),
+                            span: s,
+                        },
+                    ],
+                    successors: vec![],
+                },
+            ],
+            entry: 0,
+            locals: vec![],
+            values: vec![
+                ValueInfo {
+                    ty: MonoType::Bool,
+                    debug_name: None,
+                    defining_block: 0,
+                },
+                ValueInfo {
+                    ty: MonoType::Int(64),
+                    debug_name: None,
+                    defining_block: 2,
+                },
+            ],
+            value_slots: vec![],
+        },
+    };
+    let mut module = ModuleIR::default();
+    module.functions.push(func);
+    module.init.push(Instruction::Call {
+        dst: None,
+        func: Operand::Const(ConstValue::String("out_of_i64_guard".to_string())),
+        args: vec![Operand::Const(ConstValue::Int(0))],
+        span: s,
+        def: None,
+    });
+
+    emit_ir_text_for_test(&module, "out_of_i64_guard.yx")
+        .expect("emit IR with an out-of-i64 comparison guard")
+}
+
+#[test]
+fn test_pgo_out_of_i64_guard_keeps_div_zero_trap() {
+    use crate::middle::ir::ir::{ConstValue, Instruction, Operand, ValueId};
+    use crate::util::span::Span;
+
+    // Arrange
+    let division = Instruction::Div {
+        dst: Operand::Value(ValueId(1)),
+        lhs: Operand::Const(ConstValue::Int(10)),
+        rhs: Operand::Arg(0),
+        span: Span::dummy(),
+    };
+
+    // Act
+    let ir_text = emit_out_of_i64_guard_arithmetic(division);
+
+    // Assert：`x = 0` 时实际 Guard 为真，必须保留除零检查。
+    assert!(
+        ir_text.contains("call void @__yx_rt_div_zero_trap"),
+        "out-of-i64 comparison must not remove the division trap:\n{ir_text}"
+    );
+}
+
+#[test]
+fn test_pgo_out_of_i64_guard_keeps_sub_overflow_trap() {
+    use crate::middle::ir::ir::{ConstValue, Instruction, Operand, ValueId};
+    use crate::util::span::Span;
+
+    // Arrange
+    let subtraction = Instruction::Sub {
+        dst: Operand::Value(ValueId(1)),
+        lhs: Operand::Arg(0),
+        rhs: Operand::Const(ConstValue::Int(1)),
+        span: Span::dummy(),
+    };
+
+    // Act
+    let ir_text = emit_out_of_i64_guard_arithmetic(subtraction);
+
+    // Assert
+    assert!(
+        ir_text.contains("call { i64, i1 } @llvm.ssub.with.overflow.i64"),
+        "out-of-i64 comparison must not remove the subtraction overflow check:\n{ir_text}"
+    );
+}
+
 #[test]
 fn test_extern_c_static_abi_emits_direct_declarations_and_cstr_marshalling() {
     use crate::backends::llvm::emit_ir_text_for_test;

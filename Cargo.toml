@@ -72,6 +72,7 @@ crossbeam-channel = { version = "0.5", optional = true }
 
 # 数据结构
 # ponytail: std::collections covers HashMap/HashSet; indexmap, hashbrown, smallvec unused
+same-file = "1"
 
 # 字符串处理
 libloading = "0.9"
@@ -148,13 +149,13 @@ tempfile = "3.27.0"
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 # 锁定的兼容组合；prefer-dynamic 避免要求发行环境携带整套静态 LLVM 组件。
-inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm18-1-prefer-dynamic", "target-x86"] }
-# 与 inkwell 0.11.0（llvm18-1）同代：只初始化目标架构，避免拉入第二份 llvm-sys。
-llvm-sys = { version = "=181.3.1", optional = true, features = ["disable-alltargets-init"] }
+inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm23-1-prefer-dynamic", "target-x86"] }
+# 只初始化 x86；同时让 no-llvm-linking 的纯类型检查无需 llvm-config。
+llvm-sys = { version = "=231.0.4", optional = true, features = ["disable-alltargets-init"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm18-1-prefer-dynamic", "target-aarch64"] }
-llvm-sys = { version = "=181.3.1", optional = true, features = ["disable-alltargets-init"] }
+inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm23-1-prefer-dynamic", "target-aarch64"] }
+llvm-sys = { version = "=231.0.4", optional = true, features = ["disable-alltargets-init"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1"

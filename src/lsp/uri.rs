@@ -41,7 +41,10 @@ pub(crate) fn path_to_uri(path: &Path) -> String {
     // 前缀已含路径起始的 `/`——POSIX 绝对路径（`/tmp/a.yx`）的前导 `/`
     // 必须剥掉，否则产出四斜杠的非法形式（`file:////tmp/a.yx`）；
     // Windows 盘符路径（`E:/a.yx`）无前导 `/`，不受影响
-    let display = path.display().to_string().replace('\\', "/");
+    let display = path.display().to_string();
+    #[cfg(windows)]
+    let display = strip_windows_verbatim_prefix(&display);
+    let display = display.replace('\\', "/");
     let display = display.trim_start_matches('/');
     for ch in display.chars() {
         if ch.is_ascii_alphanumeric()
@@ -59,6 +62,16 @@ pub(crate) fn path_to_uri(path: &Path) -> String {
         }
     }
     out
+}
+
+/// Windows 规范化路径的 `\\?\` 前缀不是 URI 路径内容；UNC 形式先还原为共享路径。
+#[cfg(windows)]
+fn strip_windows_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
 }
 
 /// 语义数据库的规范化键：file URI 归一到 `path_to_uri(uri_to_path(u))`

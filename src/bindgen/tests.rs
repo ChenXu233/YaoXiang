@@ -1,5 +1,6 @@
-//! `yx-bindgen` 单元测试：覆盖 C 头文件解析、不透明/透明类型两分、跨平台 LP64/LLP64 布局、
-//! 与宿主 `cc` `sizeof`/`offsetof` 逐字节校验，以及生成的 `.yx` 源码零错误通过前端检查。
+//! `yx-bindgen` 单元测试：依据 RFC-026b §3–§4 覆盖 C 头文件解析、不透明/透明类型两分、
+//! 跨平台 LP64/LLP64 布局、与宿主 `cc` `sizeof`/`offsetof` 逐字节校验，以及生成的 `.yx`
+//! 源码零错误通过前端检查。
 
 use std::process::Command;
 
@@ -260,6 +261,87 @@ fn test_bindgen_struct_layout_matches_host_c_compiler_sizeof_and_offsetof() {
         layout.align, nums[6],
         "结构体总对齐必须与宿主 cc alignof 一致"
     );
+}
+
+#[test]
+fn test_bindgen_skips_pragma_pack_with_optional_whitespace() {
+    // Arrange: `#` 与 `pragma` 之间的合法空白不得绕过布局保护；依赖函数也必须传播跳过。
+    let header = r#"
+        # pragma pack(push, 1)
+        struct packed_wire {
+            int8_t tag;
+            int32_t value;
+        };
+        int64_t packed_wire_read(struct packed_wire value);
+        int64_t unaffected(int64_t value);
+    "#;
+
+    // Act
+    let gen = generate_from_header_text(
+        header,
+        "pragma_whitespace.h",
+        "libpragma.a",
+        None,
+        TargetAbi::X86_64LinuxGnu,
+    )
+    .expect("generate bindings while rejecting packed layout");
+
+    // Assert
+    assert_eq!(gen.struct_count, 0, "# pragma pack 必须禁用透明结构体布局");
+    assert_eq!(
+        gen.function_count, 1,
+        "只有不依赖 packed struct 的函数应生成"
+    );
+    for skipped_name in ["packed_wire", "packed_wire_read"] {
+        assert!(
+            gen.skipped.iter().any(|s| s.name == skipped_name),
+            "{skipped_name} 必须进入跳过清单，实际: {:?}",
+            gen.skipped
+        );
+    }
+}
+
+#[test]
+fn test_bindgen_skips_layout_affecting_struct_attributes() {
+    // Arrange: GNU packed/aligned 与 MSVC align 都改变自然布局，不能剥离属性后继续发射。
+    let declarations = [
+        "struct __attribute__((packed)) layout_probe { int8_t tag; int32_t value; };",
+        "typedef struct __attribute__((aligned(32))) layout_probe { int64_t x; int64_t y; } layout_probe;",
+        "__declspec(align(32)) struct layout_probe { int64_t x; int64_t y; };",
+    ];
+
+    for declaration in declarations {
+        let header = format!(
+            "{declaration}\nint64_t layout_probe_read(struct layout_probe value);\nint64_t unaffected(int64_t value);"
+        );
+
+        // Act
+        let gen = generate_from_header_text(
+            &header,
+            "layout_attribute.h",
+            "liblayout.a",
+            None,
+            TargetAbi::X86_64LinuxGnu,
+        )
+        .expect("generate bindings while rejecting attributed layout");
+
+        // Assert
+        assert_eq!(
+            gen.struct_count, 0,
+            "布局属性必须禁用透明结构体: {declaration}"
+        );
+        assert_eq!(
+            gen.function_count, 1,
+            "只有不依赖属性结构体的函数应生成: {declaration}"
+        );
+        for skipped_name in ["layout_probe", "layout_probe_read"] {
+            assert!(
+                gen.skipped.iter().any(|s| s.name == skipped_name),
+                "{skipped_name} 必须进入跳过清单（{declaration}），实际: {:?}",
+                gen.skipped
+            );
+        }
+    }
 }
 
 #[test]
