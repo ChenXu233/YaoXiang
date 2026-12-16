@@ -390,6 +390,60 @@ jobs:
       - name: Soundness probe (check ⇒ run same error family)
         run: python3 scripts/ci/check-soundness.py --strict
 
+  # Windows x86-64 AOT 宿主测试。此作业编译并运行 AOT 后端，不是打包安装包：
+  # 安装包由 dist-release.yml 的 build-installer（Inno Setup）在发布时制作。
+  windows-aot:
+    name: Windows AOT (x86-64 MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pinned LLVM 23.1.7 for AOT
+        shell: pwsh
+        run: |
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-win64.msi"
+          $msi = Join-Path $env:RUNNER_TEMP "LLVM-23.1.7-win64.msi"
+          curl.exe -L --fail --retry 3 -o $msi $url
+          if ($LASTEXITCODE -ne 0) { throw "failed to download LLVM 23.1.7" }
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "cd0b22824b56c238f1049d87d62e849469b1cc8e8101b594e1d96d66d12ddbac") {
+            throw "LLVM MSI hash mismatch: $hash"
+          }
+          $install = Start-Process msiexec.exe -ArgumentList @("/i", $msi, "/qn", "/norestart") -Wait -PassThru
+          if ($install.ExitCode -ne 0 -and $install.ExitCode -ne 3010) {
+            throw "LLVM MSI install failed: $($install.ExitCode)"
+          }
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "C:\Program Files\LLVM\bin\clang-cl.exe" --version | Select-Object -First 2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-rust-windows-aot
+          cache-directories: |
+            .z3
+
+      - name: Build Windows AOT compiler
+        env:
+          LLVM_SYS_231_PREFIX: 'C:\Program Files\LLVM'
+        run: cargo build --features llvm --bin yaoxiang-rs
+
+      - name: Test Windows native AOT
+        env:
+          LLVM_SYS_231_PREFIX: 'C:\Program Files\LLVM'
+        run: 'cargo test --features llvm --test integration native_aot::'
+
+      - name: Test LLVM backend analysis on Windows
+        env:
+          LLVM_SYS_231_PREFIX: 'C:\Program Files\LLVM'
+        run: 'cargo test --features llvm --lib backends::llvm'
+
   test-msrv:
     name: MSRV Check
     runs-on: ubuntu-latest

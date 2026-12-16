@@ -439,8 +439,8 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `TARGET_TRIPLE`）；正式支持未发布，发布门槛按 RFC-018 逐项对账未完成。
 - [ ] **Windows x64 MSVC COFF（`x86_64-pc-windows-msvc`）**——宿主原型已打通：同一条
       `--features llvm` / `--emit exe` 路径按 `TARGET_TRIPLE` 产出 COFF，`clang-cl` 编译
-      最小 C 运行时后链接；`native_aot` 的 200 条判据在 Windows 全过。未接入 Windows CI、
-      未做发布验收。
+      最小 C 运行时后链接；`native_aot` 的 200 条判据在 Windows 全过。CI 作业
+      `windows-aot` 覆盖 Windows 构建、`native_aot` 与 `backends::llvm` 单测；未做发布验收。
 - [ ] **macOS Mach-O（`x86_64-apple-darwin` 与 `aarch64-apple-darwin`）**——arm64
       宿主目标配置按 dev 的 `19c308a79` 移植（`aarch64-apple-darwin` / `apple-m1` /
       `Target::initialize_aarch64` / `target-aarch64`）；尚未实机复验，x86_64 与正式
