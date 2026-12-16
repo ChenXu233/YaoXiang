@@ -11,6 +11,7 @@
 use crate::backends::llvm::analysis::{ContainerScalar, ScalarType};
 use crate::backends::llvm::codegen::llvm_type;
 use crate::frontend::core::sema::MonoType;
+use crate::middle::ir::ir::Instruction;
 
 #[test]
 fn test_only_void_scalar_has_no_llvm_form() {
