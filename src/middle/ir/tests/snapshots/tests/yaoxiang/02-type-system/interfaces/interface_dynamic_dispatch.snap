@@ -122,7 +122,7 @@ module
     slot[4] d : Int(64) @depth1
     slot[5] animals2 : Generic { name: "Vec", args: [TypeRef("Animal")] } @depth1
     locals_total=11
-    values_total=122
+    values_total=123
     value v0: TypeRef("Animal") @block0
     value v1: Struct(StructType { name: "Dog", fields: [("name", Generic { name: "String", args: [] }), ("age_years", Int(64))], methods: {}, interfaces: ["Animal"] }) @block0
     value v2: Generic { name: "String", args: [] } @block0
@@ -222,29 +222,30 @@ module
     value v96: Struct(StructType { name: "Dog", fields: [("name", Generic { name: "String", args: [] }), ("age_years", Int(64))], methods: {}, interfaces: ["Animal"] }) @block20
     value v97: Generic { name: "String", args: [] } @block20
     value v98: Int(64) @block20
-    value v99: Never @block25
-    value v100: Bool @block25
-    value v101: Generic { name: "String", args: [] } @block21
-    value v102: Generic { name: "String", args: [] } @block25
-    value v103: TypeRef("?") @block20
-    value v104: Generic { name: "Vec", args: [TypeRef("Animal")] } @block20
-    value v105: Int(64) @block20
-    value v106: TypeRef("?") @block20
-    value v107: Int(64) @block20
-    value v108: Bool @block20
-    value v109: TypeRef("?") @block21
-    value v110: Int(64) @block22
-    value v111: Bool @block22
-    value v112: TypeRef("?") @block23
-    value v113: Bool @block24
-    value v114: Generic { name: "String", args: [] } @block24
-    value v115: Generic { name: "String", args: [] } @block25
-    value v116: Generic { name: "String", args: [] } @block18
-    value v117: Generic { name: "String", args: [] } @block19
-    value v118: Generic { name: "String", args: [] } @block23
-    value v119: Generic { name: "String", args: [] } @block24
-    value v120: Generic { name: "String", args: [] } @block20
-    value v121: Generic { name: "String", args: [] } @block25
+    value v99: Int(64) @block20
+    value v100: Never @block25
+    value v101: Bool @block25
+    value v102: Generic { name: "String", args: [] } @block21
+    value v103: Generic { name: "String", args: [] } @block25
+    value v104: TypeRef("?") @block20
+    value v105: Generic { name: "Vec", args: [TypeRef("Animal")] } @block20
+    value v106: Int(64) @block20
+    value v107: TypeRef("?") @block20
+    value v108: Int(64) @block20
+    value v109: Bool @block20
+    value v110: TypeRef("?") @block21
+    value v111: Int(64) @block22
+    value v112: Bool @block22
+    value v113: TypeRef("?") @block23
+    value v114: Bool @block24
+    value v115: Generic { name: "String", args: [] } @block24
+    value v116: Generic { name: "String", args: [] } @block25
+    value v117: Generic { name: "String", args: [] } @block18
+    value v118: Generic { name: "String", args: [] } @block19
+    value v119: Generic { name: "String", args: [] } @block23
+    value v120: Generic { name: "String", args: [] } @block24
+    value v121: Generic { name: "String", args: [] } @block20
+    value v122: Generic { name: "String", args: [] } @block25
     AllocArray %0 size=int(2), elem=int(1)
     Load v2 <- string("Rex")
     Load v3 <- int(3)
@@ -366,17 +367,17 @@ module
     JmpIfNot v73 -> instr(123)
     VariantPayload v74 <- v67 : Animal$Group
     Drop v67
-    Call v116 <- string("Dog.speak") [v74] (def=d1)
+    Call v117 <- string("Dog.speak") [v74] (def=d1)
     Jmp -> instr(127)
     Load v75 <- bool(false)
     Load v76 <- string("interface dispatch: unknown variant tag for Animal::speak")
-    Call v117 <- string("std.assert.assert") [v75, v76] (def=d2)
+    Call v118 <- string("std.assert.assert") [v75, v76] (def=d2)
     Drop v76
-    Phi v120 <- [16: v65, 18: v116, 19: v117]
+    Phi v121 <- [16: v65, 18: v117, 19: v118]
     Load v66 <- string("Woof")
-    Eq v64 <- v120, v66
+    Eq v64 <- v121, v66
     Drop v66
-    Drop v120
+    Drop v121
     Load v77 <- string("two-step element dispatch")
     Call v63 <- string("std.assert.assert") [v64, v77] (def=d2)
     Drop v77
@@ -411,46 +412,48 @@ module
     Drop v97
     CreateVariant v95 <- Animal$Group::1 v96
     Drop v96
-    Call %5 <- string("std.list.append") [v94, v95] (def=d8)
-    Drop v94
+    StringLength v99 <- v94
+    StoreIndex v94[v99] <- v95
     Drop v95
-    Load v104 <- %5
-    Load v105 <- int(2)
-    LoadIndex v103 <- v104[v105]
-    Drop v104
-    VariantTag v106 <- v103 : Animal$Group
-    Load v107 <- int(0)
-    Eq v108 <- v106, v107
-    JmpIfNot v108 -> instr(180)
-    VariantPayload v109 <- v103 : Animal$Group
-    Call v101 <- string("Cat.speak") [v109] (def=d0)
-    Jmp -> instr(190)
-    Load v110 <- int(1)
-    Eq v111 <- v106, v110
-    JmpIfNot v111 -> instr(186)
-    VariantPayload v112 <- v103 : Animal$Group
-    Call v118 <- string("Dog.speak") [v112] (def=d1)
-    Jmp -> instr(190)
-    Load v113 <- bool(false)
-    Load v114 <- string("interface dispatch: unknown variant tag for Animal::speak")
-    Call v119 <- string("std.assert.assert") [v113, v114] (def=d2)
-    Drop v114
-    Phi v121 <- [21: v101, 23: v118, 24: v119]
-    Load v102 <- string("Woof")
-    Eq v100 <- v121, v102
-    Drop v102
-    Drop v121
-    Load v115 <- string("append implements-member then dispatch")
-    Call v99 <- string("std.assert.assert") [v100, v115] (def=d2)
+    Move %5 <- v94
+    Drop v94
+    Load v105 <- %5
+    Load v106 <- int(2)
+    LoadIndex v104 <- v105[v106]
+    Drop v105
+    VariantTag v107 <- v104 : Animal$Group
+    Load v108 <- int(0)
+    Eq v109 <- v107, v108
+    JmpIfNot v109 -> instr(182)
+    VariantPayload v110 <- v104 : Animal$Group
+    Call v102 <- string("Cat.speak") [v110] (def=d0)
+    Jmp -> instr(192)
+    Load v111 <- int(1)
+    Eq v112 <- v107, v111
+    JmpIfNot v112 -> instr(188)
+    VariantPayload v113 <- v104 : Animal$Group
+    Call v119 <- string("Dog.speak") [v113] (def=d1)
+    Jmp -> instr(192)
+    Load v114 <- bool(false)
+    Load v115 <- string("interface dispatch: unknown variant tag for Animal::speak")
+    Call v120 <- string("std.assert.assert") [v114, v115] (def=d2)
     Drop v115
+    Phi v122 <- [21: v102, 23: v119, 24: v120]
+    Load v103 <- string("Woof")
+    Eq v101 <- v122, v103
+    Drop v103
+    Drop v122
+    Load v116 <- string("append implements-member then dispatch")
+    Call v100 <- string("std.assert.assert") [v101, v116] (def=d2)
+    Drop v116
     Drop %3
     Drop %0
     Drop %5
     Drop %4
     Drop %1
     Drop %2
-    Ret v99
+    Ret v100
   init (locals=2)
     islot[0] self : Int(64) @depth1
     islot[1] years : Int(64) @depth1
-    Call %0 <- string("main") [] (def=d9)
+    Call %0 <- string("main") [] (def=d8)

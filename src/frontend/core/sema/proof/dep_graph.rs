@@ -26,7 +26,7 @@ pub fn constraint_is_terminates(refined: &MonoType) -> bool {
     )
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TypeDepGraph {
     /// 被依赖变量 → 依赖它的变量集合
     /// 例：{ "i": {"s", "t"}, "j": {"s"} }
@@ -111,12 +111,22 @@ impl TypeDepGraph {
         }
         self.constraints.remove(dependant);
     }
+
+    /// 在内层作用域遮蔽同名绑定：局部图不得使用外层约束或触发外层依赖者。
+    /// 外层图由调用方保存/恢复，本操作只作用于当前作用单元。
+    pub fn shadow(
+        &mut self,
+        name: &str,
+    ) {
+        self.remove_dependant(name);
+        self.edges.remove(name);
+    }
 }
 
 /// 遍历约束表达式树，收集所有命名变量引用（NamedVar / Var）。
 ///
-/// 重验证的闸门用：约束的自由变量只有**全部**有已知值，VC 才可判定；
-/// 缺值时送 SMT 会退化成「对所有值成立」的全称检查，产生伪反例。
+/// 依赖登记、符号代入与判定共用这套名字收集；未知名字保留为符号，不构成
+/// 跳过义务的理由（RFC-027 §3.4）。
 fn collect_free_vars(
     expr: &ConstExpr,
     out: &mut Vec<String>,
@@ -152,9 +162,7 @@ fn collect_free_vars(
     }
 }
 
-/// 精化类型的约束是否可判定：自由变量集合
-///
-/// （暴露给走查层做缺值闸门；空集 = 无变量约束，恒可判定）
+/// 精化类型约束的自由变量集合；空集表示闭合约束。
 pub fn refined_free_vars(refined: &MonoType) -> Vec<String> {
     let mut vars = Vec::new();
     if let MonoType::Refined { constraint, .. } = refined {
@@ -169,7 +177,7 @@ pub fn refined_free_vars(refined: &MonoType) -> Vec<String> {
 /// （旧实现是模块级共享一张名字键图，跨函数误报源，#379 微重构修正）。
 /// `values` 是走查中的字面量值环境——顺序常量传播，只认字面量/负字面量；
 /// 非字面量 RHS 的赋值使变量值回到未知。
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RefinedScopeUnit {
     pub deps: TypeDepGraph,
     pub values: HashMap<String, ConstValue>,

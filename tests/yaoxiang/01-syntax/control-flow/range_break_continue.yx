@@ -1,0 +1,22 @@
+// 01-syntax/control-flow/range_break_continue.yx
+// 覆盖: 规范 syntax.md §3.4/§3.5 与 stdlib/range「左闭右开区间」
+// 验证: 单位 Range 直接循环中 continue 先推进、break 只离开当前循环
+// 状态: ✅ 可运行
+
+use std.assert
+
+main: () -> Void = {
+    mut total = 0
+    for i in 0..10 {
+        if i == 3 {
+            continue
+        }
+        if i == 7 {
+            break
+        }
+        total = total + i
+    }
+    assert.assert(total == 18, "0+1+2+4+5+6 == 18；continue 不得重复当前值")
+}
+
+main()

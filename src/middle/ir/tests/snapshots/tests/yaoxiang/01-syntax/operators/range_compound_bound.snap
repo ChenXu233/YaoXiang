@@ -2,131 +2,113 @@ module
   fn main() -> Void
     slot[0] n : Int(64) @depth1
     slot[1] count : Int(64) @depth1
-    slot[2] i : Int(64) @depth2
-    locals_total=8
-    values_total=48
-    value v0: Generic { name: "Range", args: [Int(64)] } @block0
+    slot[3] i : Int(64) @depth2
+    locals_total=9
+    values_total=41
+    value v0: Int(64) @block0
     value v1: Int(64) @block0
     value v2: Int(64) @block0
     value v3: Int(64) @block0
     value v4: Int(64) @block0
-    value v5: Int(64) @block0
-    value v6: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v7: TypeRef("?") @block0
-    value v8: Int(64) @block0
-    value v9: Bool @block0
+    value v5: Bool @block1
+    value v6: TypeRef("?") @block2
+    value v7: Int(64) @block2
+    value v8: Int(64) @block2
+    value v9: Never @block3
     value v10: Bool @block3
-    value v11: TypeRef("Any") @block4
-    value v12: Int(64) @block4
-    value v13: Int(64) @block4
-    value v14: Never @block5
-    value v15: Bool @block5
-    value v16: Int(64) @block5
-    value v17: Int(64) @block5
-    value v18: Generic { name: "String", args: [] } @block5
-    value v19: Never @block8
-    value v20: Bool @block5
-    value v21: Int(64) @block5
-    value v22: Generic { name: "Range", args: [Int(64)] } @block5
-    value v23: Int(64) @block5
-    value v24: Int(64) @block5
-    value v25: Int(64) @block5
-    value v26: TypeRef("?") @block5
-    value v27: Int(64) @block5
-    value v28: Bool @block5
-    value v29: Generic { name: "String", args: [] } @block8
-    value v30: Never @block11
-    value v31: Bool @block11
-    value v32: Bool @block8
-    value v33: Int(64) @block8
-    value v34: Generic { name: "Range", args: [Int(64)] } @block8
-    value v35: Int(64) @block8
-    value v36: Int(64) @block8
-    value v37: Int(64) @block8
-    value v38: TypeRef("?") @block8
-    value v39: Int(64) @block8
-    value v40: Bool @block8
-    value v41: Generic { name: "String", args: [] } @block11
-    value v42: Generic { name: "Iterator", args: [TypeRef("Any")] } @block1
-    value v43: Bool @block6
-    value v44: Bool @block9
-    value v45: Generic { name: "Iterator", args: [TypeRef("Any")] } @block3
-    value v46: Bool @block8
-    value v47: Bool @block11
+    value v11: Int(64) @block3
+    value v12: Int(64) @block3
+    value v13: Generic { name: "String", args: [] } @block3
+    value v14: Never @block6
+    value v15: Bool @block3
+    value v16: Int(64) @block3
+    value v17: Generic { name: "Range", args: [Int(64)] } @block3
+    value v18: Int(64) @block3
+    value v19: Int(64) @block3
+    value v20: Int(64) @block3
+    value v21: TypeRef("?") @block3
+    value v22: Int(64) @block3
+    value v23: Bool @block3
+    value v24: Generic { name: "String", args: [] } @block6
+    value v25: Never @block9
+    value v26: Bool @block9
+    value v27: Bool @block6
+    value v28: Int(64) @block6
+    value v29: Generic { name: "Range", args: [Int(64)] } @block6
+    value v30: Int(64) @block6
+    value v31: Int(64) @block6
+    value v32: Int(64) @block6
+    value v33: TypeRef("?") @block6
+    value v34: Int(64) @block6
+    value v35: Bool @block6
+    value v36: Generic { name: "String", args: [] } @block9
+    value v37: Bool @block4
+    value v38: Bool @block7
+    value v39: Bool @block6
+    value v40: Bool @block9
     Load %0 <- int(3)
     Load %1 <- int(0)
-    Load v1 <- int(0)
-    Load v4 <- %0
-    Load v5 <- int(2)
-    Add v2 <- v4, v5
-    Load v3 <- int(1)
-    NewRange v0 <- v1, v2, v3
-    Call v6 <- string("std.range.iter") [v0] (def=d0)
-    VariantTag v7 <- v6 : Result
-    Load v8 <- int(0)
-    Eq v9 <- v7, v8
-    JmpIfNot v9 -> instr(16)
-    VariantPayload v42 <- v6 : Result
-    Drop v6
-    Jmp -> instr(18)
-    Call _ <- string("std.range.abort_invalid_step") [v0] (def=d1)
-    Drop v0
-    Phi v45 <- [1: v42, 2: v6, 4: v45]
-    Call v10 <- string("std.range.has_next") [v45] (def=d2)
-    JmpIfNot v10 -> instr(29)
-    Call v11 <- string("std.range.next") [v45] (def=d3)
-    Store %2 <- v11
-    Drop v11
-    Load v12 <- %1
-    Load v13 <- int(1)
-    Add %1 <- v12, v13
-    Drop %2
-    Jmp -> instr(18)
-    Load v16 <- %1
-    Load v17 <- int(5)
-    Eq v15 <- v16, v17
-    Load v18 <- string("0..(n+2) yields 5 iterations")
-    Call v14 <- string("std.assert.assert") [v15, v18] (def=d4)
-    Drop v18
-    Load v21 <- int(5)
-    Load v23 <- int(1)
-    Load v24 <- int(10)
-    Load v25 <- int(1)
-    NewRange v22 <- v23, v24, v25
-    Call v20 <- string("std.range.contains") [v22, v21] (def=d5)
-    VariantTag v26 <- v20 : Result
-    Load v27 <- int(0)
-    Eq v28 <- v26, v27
-    JmpIfNot v28 -> instr(47)
-    VariantPayload v43 <- v20 : Result
-    Jmp -> instr(49)
-    Call _ <- string("std.range.abort_invalid_step") [v22] (def=d1)
-    Drop v22
-    Phi v46 <- [6: v43, 7: v20]
-    Load v29 <- string("range stays whole as in-rhs")
-    Call v19 <- string("std.assert.assert") [v46, v29] (def=d4)
+    Load v0 <- int(0)
+    Load v2 <- %0
+    Load v3 <- int(2)
+    Add v1 <- v2, v3
+    Store %2 <- v0
+    Load v4 <- int(1)
+    Lt v5 <- %2, v1
+    JmpIfNot v5 -> instr(18)
+    Store %3 <- %2
+    Add v6 <- %2, v4
+    Store %2 <- v6
+    Load v7 <- %1
+    Load v8 <- int(1)
+    Add %1 <- v7, v8
+    Drop %3
+    Jmp -> instr(8)
+    Load v11 <- %1
+    Load v12 <- int(5)
+    Eq v10 <- v11, v12
+    Load v13 <- string("0..(n+2) yields 5 iterations")
+    Call v9 <- string("std.assert.assert") [v10, v13] (def=d0)
+    Drop v13
+    Load v16 <- int(5)
+    Load v18 <- int(1)
+    Load v19 <- int(10)
+    Load v20 <- int(1)
+    NewRange v17 <- v18, v19, v20
+    Call v15 <- string("std.range.contains") [v17, v16] (def=d1)
+    VariantTag v21 <- v15 : Result
+    Load v22 <- int(0)
+    Eq v23 <- v21, v22
+    JmpIfNot v23 -> instr(36)
+    VariantPayload v37 <- v15 : Result
+    Jmp -> instr(38)
+    Call _ <- string("std.range.abort_invalid_step") [v17] (def=d2)
+    Drop v17
+    Phi v39 <- [4: v37, 5: v15]
+    Load v24 <- string("range stays whole as in-rhs")
+    Call v14 <- string("std.assert.assert") [v39, v24] (def=d0)
+    Drop v24
+    Load v28 <- int(11)
+    Load v30 <- int(1)
+    Load v31 <- int(10)
+    Load v32 <- int(1)
+    NewRange v29 <- v30, v31, v32
+    Call v27 <- string("std.range.contains") [v29, v28] (def=d1)
+    VariantTag v33 <- v27 : Result
+    Load v34 <- int(0)
+    Eq v35 <- v33, v34
+    JmpIfNot v35 -> instr(54)
+    VariantPayload v38 <- v27 : Result
+    Jmp -> instr(56)
+    Call _ <- string("std.range.abort_invalid_step") [v29] (def=d2)
     Drop v29
-    Load v33 <- int(11)
-    Load v35 <- int(1)
-    Load v36 <- int(10)
-    Load v37 <- int(1)
-    NewRange v34 <- v35, v36, v37
-    Call v32 <- string("std.range.contains") [v34, v33] (def=d5)
-    VariantTag v38 <- v32 : Result
-    Load v39 <- int(0)
-    Eq v40 <- v38, v39
-    JmpIfNot v40 -> instr(65)
-    VariantPayload v44 <- v32 : Result
-    Jmp -> instr(67)
-    Call _ <- string("std.range.abort_invalid_step") [v34] (def=d1)
-    Drop v34
-    Phi v47 <- [9: v44, 10: v32]
-    Not v31 <- v47
-    Load v41 <- string("range not in")
-    Call v30 <- string("std.assert.assert") [v31, v41] (def=d4)
-    Drop v41
+    Phi v40 <- [7: v38, 8: v27]
+    Not v26 <- v40
+    Load v36 <- string("range not in")
+    Call v25 <- string("std.assert.assert") [v26, v36] (def=d0)
+    Drop v36
     Drop %1
     Drop %0
-    Ret v30
+    Ret v25
   init (locals=0)
-    Call %0 <- string("main") [] (def=d6)
+    Call %0 <- string("main") [] (def=d3)

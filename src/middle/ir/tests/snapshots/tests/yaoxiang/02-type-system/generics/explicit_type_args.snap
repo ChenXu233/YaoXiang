@@ -34,7 +34,7 @@ module
     slot[7] pushed : Int(64) @depth1
     slot[8] s2 : Generic { name: "String", args: [] } @depth1
     locals_total=12
-    values_total=71
+    values_total=72
     value v0: Int(64) @block0
     value v1: Never @block0
     value v2: Bool @block0
@@ -94,18 +94,19 @@ module
     value v56: Int(64) @block0
     value v57: Int(64) @block0
     value v58: Generic { name: "Vec", args: [Int(64)] } @block0
-    value v59: Never @block0
-    value v60: Bool @block0
-    value v61: Int(64) @block0
+    value v59: Int(64) @block0
+    value v60: Never @block0
+    value v61: Bool @block0
     value v62: Int(64) @block0
-    value v63: TypeRef("?") @block0
-    value v64: Generic { name: "String", args: [] } @block0
+    value v63: Int(64) @block0
+    value v64: TypeRef("?") @block0
     value v65: Generic { name: "String", args: [] } @block0
-    value v66: Never @block0
-    value v67: Bool @block0
-    value v68: Generic { name: "String", args: [] } @block0
+    value v66: Generic { name: "String", args: [] } @block0
+    value v67: Never @block0
+    value v68: Bool @block0
     value v69: Generic { name: "String", args: [] } @block0
     value v70: Generic { name: "String", args: [] } @block0
+    value v71: Generic { name: "String", args: [] } @block0
     Load v0 <- int(5)
     Call %0 <- string("mk") [v0] (def=d1)
     Load v3 <- %0
@@ -189,26 +190,28 @@ module
     StoreIndex %6[v56] <- v55
     Load v57 <- int(9)
     Load v58 <- %6
-    Call %7 <- string("std.list.push") [v58, v57] (def=d4)
+    StringLength v59 <- v58
+    StoreIndex v58[v59] <- v57
+    Move %7 <- v58
     Drop v58
-    Load v63 <- %7
-    Call v61 <- string("std.list.len") [v63] (def=d5)
-    Load v62 <- int(3)
-    Eq v60 <- v61, v62
-    Load v64 <- string("std.list.* survives monomorphization")
-    Call v59 <- string("std.assert.assert") [v60, v64] (def=d2)
-    Drop v64
-    Load v65 <- string("x")
-    Call %8 <- string("mk(string)") [v65] (def=_)
+    Load v64 <- %7
+    Call v62 <- string("std.list.len") [v64] (def=d4)
+    Load v63 <- int(3)
+    Eq v61 <- v62, v63
+    Load v65 <- string("std.list.* survives monomorphization")
+    Call v60 <- string("std.assert.assert") [v61, v65] (def=d2)
     Drop v65
-    Load v68 <- %8
-    Load v69 <- string("x")
-    Eq v67 <- v68, v69
-    Drop v68
+    Load v66 <- string("x")
+    Call %8 <- string("mk(string)") [v66] (def=_)
+    Drop v66
+    Load v69 <- %8
+    Load v70 <- string("x")
+    Eq v68 <- v69, v70
     Drop v69
-    Load v70 <- string("explicit type arg still works alongside std.list")
-    Call v66 <- string("std.assert.assert") [v67, v70] (def=d2)
     Drop v70
+    Load v71 <- string("explicit type arg still works alongside std.list")
+    Call v67 <- string("std.assert.assert") [v68, v71] (def=d2)
+    Drop v71
     Drop %5
     Drop %1
     Drop %0
@@ -218,7 +221,7 @@ module
     Drop %2
     Drop %8
     Drop %6
-    Ret v66
+    Ret v67
   fn __add2_l0(Int(64)) -> Int(64)
     slot[0] a : Int(64) @depth1
     slot[1] b : Int(64) @depth1
@@ -232,4 +235,4 @@ module
     Add v0 <- v1, v2
     Ret v0
   init (locals=0)
-    Call %0 <- string("main") [] (def=d6)
+    Call %0 <- string("main") [] (def=d5)

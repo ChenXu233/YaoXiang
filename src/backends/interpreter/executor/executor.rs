@@ -175,8 +175,12 @@ impl Interpreter {
     ) -> ExecutorResult<RuntimeValue> {
         let entry_depth = self.call_stack.len();
         self.push_frame(frame)?;
+        // image 的 Arc 克隆提升到驱动循环外：循环内每条指令经共享只读引用
+        // 读取，帧（&mut call_stack）与指令（&Image）借用分离，逐指令不再
+        // 有原子计数操作，也不再克隆指令变体。
+        let image = self.image.clone();
         loop {
-            match self.step_one()? {
+            match self.step_one_with_image(&image)? {
                 super::debug::StepOutcome::Continue => {}
                 super::debug::StepOutcome::Returned => {
                     if self.call_stack.len() <= entry_depth {
@@ -308,6 +312,19 @@ impl Interpreter {
                 stack,
             ));
         }
+        // func_id 越界的帧进不了栈：这是全解释器唯一的 func_id 校验点。
+        // 生产路径上所有 func_id 都经 local_count_of 验证后取得，此检查
+        // 防的是宿主/测试直接构造 Frame 的旁路；执行期（step_one）因此
+        // 免除逐指令重验（错误类型 C：非法帧从「第一条指令时报错」提前
+        // 到「进帧时报错」，成功程序零差）。
+        let fid = frame.func_id as usize;
+        if fid >= self.image.functions_by_id.len() {
+            let stack = self.capture_stack();
+            return Err(ExecutorError::function_not_found(
+                format!("Frame holds invalid func_id {fid}"),
+                stack,
+            ));
+        }
         self.call_stack.push(frame);
         Ok(())
     }
@@ -336,15 +353,71 @@ impl Interpreter {
     }
 
     /// 解析一组实参：把待定的 Async 值就地求值后再入帧。
+    ///
+    /// 非 Async 值零拷贝直通（共享引用计数或标量按位复制，O(1)）；只有
+    /// Async 槽位才走 force_value_clone 的求值克隆。此前逐值无条件 clone
+    /// 是对已验槽位的不信任重拷，实参转交的热路径成本翻倍。
     pub(super) fn resolve_args(
         &mut self,
         args: &[RuntimeValue],
     ) -> ExecutorResult<Vec<RuntimeValue>> {
         let mut resolved = Vec::with_capacity(args.len());
         for arg in args {
-            resolved.push(self.force_value_clone(arg)?);
+            if matches!(arg, RuntimeValue::Async(_)) {
+                resolved.push(self.force_value_clone(arg)?);
+            } else {
+                resolved.push(arg.clone());
+            }
         }
         Ok(resolved)
+    }
+
+    /// 消费已收集的实参 Vec：非 Async 值直接移动，Async 值就地强制。
+    pub(super) fn resolve_args_owned(
+        &mut self,
+        mut args: Vec<RuntimeValue>,
+    ) -> ExecutorResult<Vec<RuntimeValue>> {
+        for arg in &mut args {
+            if matches!(arg, RuntimeValue::Async(_)) {
+                let pending = std::mem::replace(arg, RuntimeValue::Void);
+                *arg = self.force_value_clone(&pending)?;
+            }
+        }
+        Ok(args)
+    }
+
+    /// native 实参在纯非 Async 时直接借用原切片；只有需要强制时才分配 Vec。
+    pub(super) fn resolve_native_args<'a>(
+        &mut self,
+        args: &'a [RuntimeValue],
+    ) -> ExecutorResult<std::borrow::Cow<'a, [RuntimeValue]>> {
+        if args.iter().any(|arg| matches!(arg, RuntimeValue::Async(_))) {
+            Ok(std::borrow::Cow::Owned(self.resolve_args(args)?))
+        } else {
+            Ok(std::borrow::Cow::Borrowed(args))
+        }
+    }
+
+    /// 按寄存器表收集实参（Embedded 直通臂用）：零所有权拷贝地读取槽位值。
+    ///
+    /// `RuntimeValue` 的容器变体本就是 `Arc` 句柄、标量按位复制——这里的
+    /// `clone` 是引用计数 +1 与 i64/f64 拷贝，不是深拷贝；相比旧路径省掉的
+    /// 是 `Vec<Vec>` 中转与 `unwrap_or(Void)` 的兜底分配。
+    #[inline]
+    pub(super) fn slot_args(
+        &self,
+        fi: usize,
+        regs: &[crate::middle::bytecode::Reg],
+    ) -> ExecutorResult<Vec<RuntimeValue>> {
+        Ok(regs
+            .iter()
+            .map(|r| {
+                self.call_stack[fi]
+                    .get_slot(r.0 as usize)
+                    .cloned()
+                    .unwrap_or(RuntimeValue::Void)
+            })
+            .collect())
     }
 
     /// 发起一次解释型调用：压入被调帧，返回值落点记进该帧。
@@ -357,9 +430,15 @@ impl Interpreter {
         call: PendingCall,
     ) -> ExecutorResult<()> {
         let local_count = self.local_count_of(call.func_id)?;
-        let mut frame = Frame::with_args(call.func_id.0, local_count, &call.args);
-        *frame.upvalues_mut() = call.upvalues;
-        frame.set_return_target(call.target);
+        let PendingCall {
+            func_id,
+            args,
+            upvalues,
+            target,
+        } = call;
+        let mut frame = Frame::with_owned_args(func_id.0, local_count, args);
+        *frame.upvalues_mut() = upvalues;
+        frame.set_return_target(target);
         self.push_frame(frame)
     }
 
@@ -842,9 +921,7 @@ impl Interpreter {
         func_name: &str,
         call_args: &[RuntimeValue],
     ) -> ExecutorResult<RuntimeValue> {
-        let resolved = self.resolve_args(call_args)?;
-
-        let stack = self.capture_stack();
+        let resolved = self.resolve_native_args(call_args)?;
         let interp_ptr = std::ptr::addr_of_mut!(*self);
         let mut call_fn = move |func: &RuntimeValue,
                                 args: &[RuntimeValue]|
@@ -864,10 +941,11 @@ impl Interpreter {
                 ))
             }
         };
-        let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
-        self.ffi
-            .call(func_name, &resolved, &mut ctx)
-            .map_err(|e| e.with_stack(stack))
+        let result = {
+            let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
+            self.ffi.call(func_name, resolved.as_ref(), &mut ctx)
+        };
+        result.map_err(|e| e.with_stack(self.capture_stack()))
     }
 
     pub(super) fn call_native_with_ffi_meta(
@@ -878,14 +956,11 @@ impl Interpreter {
         symbol: &str,
         call_args: &[RuntimeValue],
     ) -> ExecutorResult<RuntimeValue> {
-        let resolved = self.resolve_args(call_args)?;
-
         // If no mechanism is specified (old format), fall back to direct name lookup
         if mechanism.is_empty() {
-            return self.call_native_by_name(func_name, &resolved);
+            return self.call_native_by_name(func_name, call_args);
         }
-
-        let stack = self.capture_stack();
+        let resolved = self.resolve_native_args(call_args)?;
         let interp_ptr = std::ptr::addr_of_mut!(*self);
         let mut call_fn = move |func: &RuntimeValue,
                                 args: &[RuntimeValue]|
@@ -905,10 +980,18 @@ impl Interpreter {
                 ))
             }
         };
-        let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
-        self.ffi
-            .call_with_mechanism(mechanism, lib, symbol, func_name, &resolved, &mut ctx)
-            .map_err(|e| e.with_stack(stack))
+        let result = {
+            let mut ctx = NativeContext::with_call_fn(&mut self.heap, &mut call_fn);
+            self.ffi.call_with_mechanism(
+                mechanism,
+                lib,
+                symbol,
+                func_name,
+                resolved.as_ref(),
+                &mut ctx,
+            )
+        };
+        result.map_err(|e| e.with_stack(self.capture_stack()))
     }
 
     /// 按函数表索引调用字节码函数（**任务入口**：Standard/Full 模式的任务闭包
@@ -932,28 +1015,43 @@ impl Interpreter {
         op: BinaryOp,
         fi: usize,
     ) -> ExecutorResult<()> {
-        tlog!(
-            debug,
-            MSG::DebugRegisters,
-            &self.call_stack[fi].local_count(),
-            &(lhs.0 as usize),
-            &(rhs.0 as usize)
-        );
+        // 标量直通臂：操作数槽位已是 Int/Int 时零 clone 就地运算（含溢出/除零
+        // 检查，判据与下方通用路径逐项一致；溢出情形直接落穿通用路径，错误文本
+        // 与错误码仍由 int_op 单点生成）。非 Int 组合一律回落通用路径——那里
+        // 保留 force_slot 的 Async 强制与全部类型对，行为零变化。
+        // 依据：BinaryOp 的操作数由前端类型检查保证为标量/容器，Async 只出现在
+        // codegen 显式产出的槽位（Spawn/Call 链），直通臂按值匹配 Int 即天然安全。
+        {
+            let frame = &self.call_stack[fi];
+            if let (Some(RuntimeValue::Int(a)), Some(RuntimeValue::Int(b))) = (
+                frame.get_slot(lhs.0 as usize),
+                frame.get_slot(rhs.0 as usize),
+            ) {
+                let (a, b) = (*a, *b);
+                let fast = match op {
+                    BinaryOp::Add => a.checked_add(b),
+                    BinaryOp::Sub => a.checked_sub(b),
+                    BinaryOp::Mul => a.checked_mul(b),
+                    BinaryOp::Div if b != 0 => a.checked_div(b),
+                    BinaryOp::Rem if b != 0 => crate::util::arith::floor_mod_i64(a, b),
+                    BinaryOp::Shl => a.checked_shl(b as u32),
+                    BinaryOp::Sar => a.checked_shr(b as u32),
+                    BinaryOp::Shr => (a as u64).checked_shr(b as u32).map(|v| v as i64),
+                    BinaryOp::And => Some(a & b),
+                    BinaryOp::Or => Some(a | b),
+                    BinaryOp::Xor => Some(a ^ b),
+                    // Div/Rem 的 b == 0 与一切 checked 失败：落穿通用路径，
+                    // 复用既有的 division_by_zero / int_op 错误构造（单点）
+                    _ => None,
+                };
+                if let Some(v) = fast {
+                    self.call_stack[fi].set_slot(dst.0 as usize, RuntimeValue::Int(v));
+                    return Ok(());
+                }
+            }
+        }
         let a = self.force_slot(fi, lhs)?;
         let b = self.force_slot(fi, rhs)?;
-
-        tlog!(
-            debug,
-            MSG::DebugBinaryOp,
-            &format!("{:?}", a),
-            &format!("{:?}", b)
-        );
-
-        tlog!(
-            debug,
-            MSG::DebugExecBinaryOp,
-            &format!("{:?}, {:?}, {:?}", a, b, op)
-        );
 
         let result = match (op, a, b) {
             (BinaryOp::Add, RuntimeValue::Int(l), RuntimeValue::Int(r)) => {

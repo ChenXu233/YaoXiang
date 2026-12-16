@@ -170,7 +170,7 @@ python ../scripts/rfc/check_tracking.py        # RFC 状态一致性
 
 **收尾必须清理**：批次结束必须 `release` + `gc`，并删除 clone、探针、日志等临时目录；任务输出要贴 `scratch.py status`（无批次树残留）。有残留 = 验证未完成，门禁红。
 
-流程：`init <batch>` 建树（首次全量约 5 分钟 / 约 3 GB）→ `use <batch> --rev <sha> --by <成员> --task <id>` 上锁切 revision → `build <batch>` 统一构建（固定 `cargo build --bin yaoxiang-rs`，不要自创命令）→ 量测 → `release <batch>` 解锁 → 收口 `gc` 并把 `status` 输出贴进任务输出。参数见 `python scripts/dev/scratch.py --help`。
+流程：`init <batch>` 建树（首次全量约 5 分钟 / 约 3 GB）→ `use <batch> --rev <sha> --by <成员> --task <id>` 上锁切 revision → `build <batch>` 统一构建（默认执行 `cargo build --bin yaoxiang-rs`）→ 量测 → `release <batch>` 解锁 → 收口 `gc` 并把 `status` 输出贴进任务输出。性能量测使用 `build <batch> --release`，产物位于批次树的 `target/release/`；功能验证默认使用 debug 档。两种档位都只能通过该入口构建，不要自创命令。参数见 `python scripts/dev/scratch.py --help`。
 
 - **同一时刻只允许一个持有者**；实现者不进这棵树（它在主仓工作树写代码）。
 - 确需两人真并行量测不同 revision 时，才开 `<batch>-b` 第二棵树，并在批次记录里写明理由（代价 = 再一次全量构建）。

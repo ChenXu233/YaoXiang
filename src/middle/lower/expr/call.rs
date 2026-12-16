@@ -633,6 +633,44 @@ impl AstToIrGenerator {
         Ok(())
     }
 
+    /// 将已按形参位重排的 list.push/list.append 直接降为末尾写入。
+    ///
+    /// 两个公开函数的签名已经保证 (Vec(A), A) -> Vec(A)；此处复用既有
+    /// StoreIndex 的扩容与边界语义，不新增原生入口或运行时校验。
+    fn try_emit_vec_append(
+        &mut self,
+        function_name: &str,
+        call: &CallArgs<'_>,
+        result_reg: &Operand,
+        instructions: &mut Vec<Instruction>,
+    ) -> bool {
+        if !matches!(function_name, "std.list.push" | "std.list.append") {
+            return false;
+        }
+        let [list_reg, item_reg] = call.regs() else {
+            return false;
+        };
+        let len_reg = self.next_temp_reg();
+        self.note_value_type(&len_reg, MonoType::Int(64));
+        instructions.push(Instruction::StringLength {
+            dst: len_reg.clone(),
+            src: list_reg.clone(),
+            span: call.span(),
+        });
+        instructions.push(Instruction::StoreIndex {
+            dst: list_reg.clone(),
+            index: len_reg,
+            src: item_reg.clone(),
+            span: call.span(),
+        });
+        instructions.push(Instruction::Move {
+            dst: result_reg.clone(),
+            src: list_reg.clone(),
+            span: call.span(),
+        });
+        true
+    }
+
     /// 形态③：命名空间调用——`std.io.println(...)` / `list.push(...)`。
     ///
     /// 方法调用统一转换成普通函数调用（`p.method()` → `method(p)`），但接收者是
@@ -686,6 +724,10 @@ impl AstToIrGenerator {
                 call.set_regs(slots.into_iter().flatten().collect());
             }
         }
+        if self.try_emit_vec_append(&method_function_name, call, &result_reg, instructions) {
+            return Ok(());
+        }
+
         instructions.push(Instruction::Call {
             dst: Some(result_reg.clone()),
             func: Operand::Const(ConstValue::String(method_function_name.to_string())),

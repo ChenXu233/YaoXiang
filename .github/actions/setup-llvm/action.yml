@@ -1,5 +1,5 @@
 name: Setup LLVM 23
-description: Install the LLVM version pinned by the optional RFC-018 AOT backend.
+description: Install the LLVM 23 toolchain pinned by the optional RFC-018 AOT backend.
 runs:
   using: composite
   steps:
@@ -7,10 +7,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        . /etc/os-release
-        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
-        echo "deb https://apt.llvm.org/${VERSION_CODENAME}/ llvm-toolchain-${VERSION_CODENAME}-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list > /dev/null
-        sudo apt-get update
+        wget -q -O /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+        chmod +x /tmp/llvm.sh
+        sudo /tmp/llvm.sh 23
         sudo apt-get install -y --no-install-recommends llvm-23-dev clang build-essential
         echo "LLVM_SYS_231_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
         echo "LLVM_SYS_231_STRICT_VERSIONING=YES" >> "$GITHUB_ENV"

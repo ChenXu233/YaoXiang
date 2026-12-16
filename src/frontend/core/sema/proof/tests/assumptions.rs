@@ -273,3 +273,23 @@ fn test_gamma_kill_removes_equality_fact() {
         gamma.const_equalities()
     );
 }
+
+/// 内层证据边界中的 kill 不得修改边界外事实，退出后外层事实仍应恢复。
+#[test]
+fn test_gamma_kill_does_not_cross_barrier() {
+    // Arrange
+    let mut gamma = FlowSensitiveGamma::new();
+    gamma.inject(make_eq("x", 1));
+    let saved = gamma.enter_barrier();
+
+    // Act
+    gamma.kill("x");
+    gamma.restore_barrier(saved);
+
+    // Assert
+    assert_eq!(
+        gamma.visible(),
+        vec![make_eq("x", 1)],
+        "内层 kill 不得杀死边界外的 x == 1"
+    );
+}

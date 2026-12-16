@@ -2411,7 +2411,7 @@ pub(crate) fn negate_guard(
 /// - 早期 `StmtKind::Return` 变体一并认（解析器不再产出，但零成本）
 ///
 /// 判错的方向是安全的：漏认 → 少压一条守卫 → 证明更难、不会造出假假设。
-fn block_diverges(stmts: &[Stmt]) -> bool {
+pub(in crate::frontend::core::sema) fn block_diverges(stmts: &[Stmt]) -> bool {
     use crate::ast::{Expr, StmtKind};
 
     let Some(last) = stmts.last() else {

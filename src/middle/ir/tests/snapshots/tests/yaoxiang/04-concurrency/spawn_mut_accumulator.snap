@@ -3,56 +3,52 @@ module
     slot[0] data : Int(64) @depth1
     slot[1] result : Int(64) @depth1
     slot[2] total : Int(64) @depth1
-    slot[3] i : Int(64) @depth2
-    slot[4] sum : Int(64) @depth1
-    slot[5] items : Generic { name: "Vec", args: [Int(64)] } @depth1
-    slot[6] n : Int(64) @depth2
-    locals_total=12
-    values_total=44
+    slot[4] i : Int(64) @depth2
+    slot[5] sum : Int(64) @depth1
+    slot[6] items : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[8] n : Int(64) @depth2
+    locals_total=13
+    values_total=40
     value v0: Int(64) @block0
     value v1: Never @block0
     value v2: Bool @block0
     value v3: Int(64) @block0
     value v4: Int(64) @block0
     value v5: Generic { name: "String", args: [] } @block0
-    value v6: Generic { name: "Range", args: [Int(64)] } @block0
+    value v6: Int(64) @block0
     value v7: Int(64) @block0
     value v8: Int(64) @block0
-    value v9: Int(64) @block0
-    value v10: Generic { name: "Iterator", args: [TypeRef("Any")] } @block0
-    value v11: TypeRef("?") @block0
-    value v12: Int(64) @block0
-    value v13: Bool @block0
+    value v9: Bool @block1
+    value v10: TypeRef("?") @block2
+    value v11: Int(64) @block2
+    value v12: Int(64) @block2
+    value v13: Never @block3
     value v14: Bool @block3
-    value v15: TypeRef("Any") @block4
-    value v16: Int(64) @block4
-    value v17: Int(64) @block4
-    value v18: Never @block5
-    value v19: Bool @block5
-    value v20: Int(64) @block5
-    value v21: Int(64) @block5
-    value v22: Generic { name: "String", args: [] } @block5
-    value v23: Int(64) @block5
-    value v24: Int(64) @block5
-    value v25: Int(64) @block5
-    value v26: Int(64) @block5
-    value v27: Int(64) @block5
-    value v28: Int(64) @block5
-    value v29: Int(64) @block5
-    value v30: Int(64) @block5
-    value v31: Generic { name: "Vec", args: [Int(64)] } @block5
-    value v32: Generic { name: "Iter", args: [Int(64)] } @block5
-    value v33: Bool @block6
-    value v34: Int(64) @block7
-    value v35: Int(64) @block7
-    value v36: Int(64) @block7
-    value v37: Never @block8
-    value v38: Bool @block8
-    value v39: Int(64) @block8
-    value v40: Int(64) @block8
-    value v41: Generic { name: "String", args: [] } @block8
-    value v42: Generic { name: "Iterator", args: [TypeRef("Any")] } @block1
-    value v43: Generic { name: "Iterator", args: [TypeRef("Any")] } @block3
+    value v15: Int(64) @block3
+    value v16: Int(64) @block3
+    value v17: Generic { name: "String", args: [] } @block3
+    value v18: Int(64) @block3
+    value v19: Int(64) @block3
+    value v20: Int(64) @block3
+    value v21: Int(64) @block3
+    value v22: Int(64) @block3
+    value v23: Int(64) @block3
+    value v24: Int(64) @block3
+    value v25: Int(64) @block3
+    value v26: Generic { name: "Vec", args: [Int(64)] } @block3
+    value v27: Int(64) @block3
+    value v28: Int(64) @block3
+    value v29: Int(64) @block4
+    value v30: Bool @block4
+    value v31: Int(64) @block5
+    value v32: TypeRef("?") @block5
+    value v33: Int(64) @block5
+    value v34: Int(64) @block5
+    value v35: Never @block6
+    value v36: Bool @block6
+    value v37: Int(64) @block6
+    value v38: Int(64) @block6
+    value v39: Generic { name: "String", args: [] } @block6
     Load %0 <- int(42)
     Spawn %1 <- [] plan(groups=[], deps=[], resources=[])
     Load v0 <- %0
@@ -64,74 +60,67 @@ module
     Call v1 <- string("std.assert.assert") [v2, v5] (def=d0)
     Drop v5
     Load %2 <- int(0)
-    Load v7 <- int(0)
-    Load v8 <- int(100)
-    Load v9 <- int(1)
-    NewRange v6 <- v7, v8, v9
-    Call v10 <- string("std.range.iter") [v6] (def=d1)
-    VariantTag v11 <- v10 : Result
-    Load v12 <- int(0)
-    Eq v13 <- v11, v12
-    JmpIfNot v13 -> instr(23)
-    VariantPayload v42 <- v10 : Result
-    Drop v10
-    Jmp -> instr(25)
-    Call _ <- string("std.range.abort_invalid_step") [v6] (def=d2)
-    Drop v6
-    Phi v43 <- [1: v42, 2: v10, 4: v43]
-    Call v14 <- string("std.range.has_next") [v43] (def=d3)
-    JmpIfNot v14 -> instr(36)
-    Call v15 <- string("std.range.next") [v43] (def=d4)
-    Store %3 <- v15
-    Drop v15
-    Load v16 <- %2
-    Load v17 <- %3
-    Add %2 <- v16, v17
-    Drop %3
-    Jmp -> instr(25)
-    Load v20 <- %2
-    Load v21 <- int(4950)
-    Eq v19 <- v20, v21
-    Load v22 <- string("for loop sum 0..99 == 4950")
-    Call v18 <- string("std.assert.assert") [v19, v22] (def=d0)
-    Drop v22
-    Load %4 <- int(0)
-    AllocArray %5 size=int(4), elem=int(1)
-    Load v23 <- int(10)
-    Load v24 <- int(0)
-    StoreIndex %5[v24] <- v23
-    Load v25 <- int(20)
-    Load v26 <- int(1)
-    StoreIndex %5[v26] <- v25
-    Load v27 <- int(30)
-    Load v28 <- int(2)
-    StoreIndex %5[v28] <- v27
-    Load v29 <- int(40)
-    Load v30 <- int(3)
-    StoreIndex %5[v30] <- v29
-    Load v31 <- %5
-    Call v32 <- string("std.list.iter") [v31] (def=d5)
-    Drop v31
-    Call v33 <- string("std.list.has_next") [v32] (def=d6)
-    JmpIfNot v33 -> instr(68)
-    Call v34 <- string("std.list.next") [v32] (def=d7)
-    Store %6 <- v34
-    Load v35 <- %4
-    Load v36 <- %6
-    Add %4 <- v35, v36
-    Drop %6
-    Jmp -> instr(59)
-    Load v39 <- %4
-    Load v40 <- int(100)
-    Eq v38 <- v39, v40
-    Load v41 <- string("for list sum 10+20+30+40 == 100")
-    Call v37 <- string("std.assert.assert") [v38, v41] (def=d0)
-    Drop v41
-    Drop %0
-    Drop %5
-    Drop %1
+    Load v6 <- int(0)
+    Load v7 <- int(100)
+    Store %3 <- v6
+    Load v8 <- int(1)
+    Lt v9 <- %3, v7
+    JmpIfNot v9 -> instr(25)
+    Store %4 <- %3
+    Add v10 <- %3, v8
+    Store %3 <- v10
+    Load v11 <- %2
+    Load v12 <- %4
+    Add %2 <- v11, v12
     Drop %4
+    Jmp -> instr(15)
+    Load v15 <- %2
+    Load v16 <- int(4950)
+    Eq v14 <- v15, v16
+    Load v17 <- string("for loop sum 0..99 == 4950")
+    Call v13 <- string("std.assert.assert") [v14, v17] (def=d0)
+    Drop v17
+    Load %5 <- int(0)
+    AllocArray %6 size=int(4), elem=int(1)
+    Load v18 <- int(10)
+    Load v19 <- int(0)
+    StoreIndex %6[v19] <- v18
+    Load v20 <- int(20)
+    Load v21 <- int(1)
+    StoreIndex %6[v21] <- v20
+    Load v22 <- int(30)
+    Load v23 <- int(2)
+    StoreIndex %6[v23] <- v22
+    Load v24 <- int(40)
+    Load v25 <- int(3)
+    StoreIndex %6[v25] <- v24
+    Load v26 <- %6
+    Load v27 <- int(0)
+    Store %7 <- v27
+    Load v28 <- int(1)
+    StringLength v29 <- v26
+    Lt v30 <- %7, v29
+    JmpIfNot v30 -> instr(61)
+    LoadIndex v31 <- v26[%7]
+    Store %8 <- v31
+    Add v32 <- %7, v28
+    Store %7 <- v32
+    Load v33 <- %5
+    Load v34 <- %8
+    Add %5 <- v33, v34
+    Drop %8
+    Jmp -> instr(49)
+    Load v37 <- %5
+    Load v38 <- int(100)
+    Eq v36 <- v37, v38
+    Load v39 <- string("for list sum 10+20+30+40 == 100")
+    Call v35 <- string("std.assert.assert") [v36, v39] (def=d0)
+    Drop v39
+    Drop %0
+    Drop %6
+    Drop %1
+    Drop %5
     Drop %2
-    Ret v37
+    Ret v35
   init (locals=0)
-    Call %0 <- string("main") [] (def=d8)
+    Call %0 <- string("main") [] (def=d1)

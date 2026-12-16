@@ -954,6 +954,7 @@ test_gamma_const_equalities_skips_open_equality	src/frontend/core/sema/proof/tes
 test_gamma_const_equalities_reads_either_operand_order	src/frontend/core/sema/proof/tests/assumptions.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_gamma_const_equalities_normalizes_closed_side	src/frontend/core/sema/proof/tests/assumptions.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_gamma_kill_removes_equality_fact	src/frontend/core/sema/proof/tests/assumptions.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_gamma_kill_does_not_cross_barrier	src/frontend/core/sema/proof/tests/assumptions.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_proved_is_proved_returns_true	src/frontend/core/sema/proof/tests/verdict.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_into_diagnostic_predicate_violation_basic	src/frontend/core/sema/proof/tests/verdict.rs	assert_eqx2 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_into_diagnostic_predicate_violation_empty_assignments	src/frontend/core/sema/proof/tests/verdict.rs	assert_eqx1 assertx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
@@ -1315,25 +1316,37 @@ test_param_refinement_transparent_in_operator	src/frontend/core/sema/tests/rfc02
 test_param_refinement_transparent_in_equality	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_refinement_transparent_as_call_argument	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_refined_fn_accepts_base_type_argument	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_call_arg_refinement_violation_judged_directly	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_call_arg_unconvertible_still_generates_no_obligation	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_call_arg_refinement_violation_judged_directly	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_call_arg_unconvertible_reports_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_call_arg_evidenced_by_own_param_refinement	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_call_arg_evidenced_by_local_var_refinement	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_call_arg_evidenced_by_if_guard	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_call_arg_inside_lambda_does_not_inherit_outer_guard	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_call_arg_in_list_comprehension_uses_filter_guard	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_call_arg_in_list_comprehension_shadows_outer_value	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_call_arg_after_list_comprehension_restores_outer_value	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_call_arg_in_match_arm_shadows_outer_value	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_call_arg_in_match_arm_sees_failed_guard_writes	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_call_arg_in_short_circuit_rhs_uses_reachability_guard	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_call_arg_missing_refined_param_does_not_add_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_curried_call_missing_refined_param_does_not_add_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_curried_call_full_outer_application_reports_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_postcondition_violation_reported	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_postcondition_proved_from_param_refinement_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_return_refinement_not_checked_when_expression_unconvertible	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_substituted_in_declaration_order	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_satisfied_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_noncommutative_order_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_relation_call_arg_symbolic_form_generates_no_obligation	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_relation_call_arg_unconvertible_generates_no_obligation	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_symbolic_form_uses_param_evidence	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_unconvertible_reports_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_named_arguments_bound_by_param_name	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_named_arguments_satisfied_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unary_call_arg_named_arguments_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_relation_call_arg_binding_position_open_constraint_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_binding_position_open_constraint_reports_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_curried_outer_open_constraint_reports_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_imported_open_constraint_reports_unproven	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_unary_call_arg_open_constraint_still_reports_e4018	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_relation_call_arg_nested_call_form_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_relation_call_arg_nested_call_form_generates_obligation	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assert_eqx1 matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_curried_declaration_is_not_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_relation_call_arg_module_constant_free_var_is_checked	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	assert_eqx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_constraint_on_other_param_positional_is_clean	src/frontend/core/sema/tests/rfc027_refined_transparency.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2162,6 +2175,8 @@ test_range_pattern_compiles_to_closed_ge_le_chain	src/middle/lower/tests/pattern
 test_range_pattern_negative_bounds_compile_to_negative_constants	src/middle/lower/tests/pattern_range.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_view_type_args_normalize_list_to_vec	src/middle/lower/tests/query.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_resolve_function_name_native_arm_keeps_chain_order	src/middle/lower/tests/query.rs	assert_eqx2 match_panicx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
+test_unit_range_loop_skips_iterator_protocol	src/middle/lower/tests/range_loop.rs	matchesx2 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_stepped_range_loop_keeps_iterator_protocol	src/middle/lower/tests/range_loop.rs	matchesx1 assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_record_pattern_rest_loads_only_written_fields	src/middle/lower/tests/record_pattern.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_generic_record_pattern_substitutes_field_type_for_nested_pattern	src/middle/lower/tests/record_pattern.rs	assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_allocator_reuses_slot_for_disjoint_intervals	src/middle/lower/tests/regalloc.rs	assert_eqx3 expectx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -2178,6 +2193,9 @@ test_release_skipped_for_value_live_across_back_edge	src/middle/lower/tests/rele
 test_release_skipped_for_wrapped_use_before_def	src/middle/lower/tests/release.rs	assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_skipped_for_returned_value	src/middle/lower/tests/release.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_orders_same_point_drops_by_value_id	src/middle/lower/tests/release.rs	assert_eqx1 matchesx3 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_vec_append_calls_lower_to_direct_store	src/middle/lower/tests/vec_append.rs	assert_eqx1 matchesx2 assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_vec_append_named_args_keep_direct_store	src/middle/lower/tests/vec_append.rs	matchesx2 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_vec_loop_uses_direct_indexing	src/middle/lower/tests/vec_loop.rs	matchesx2 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_constant_pool_add_get	src/middle/passes/codegen/tests/buffer.rs	assert_eqx5	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_bytecode_buffer	src/middle/passes/codegen/tests/buffer.rs	assert_eqx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_emit_with_mapping	src/middle/passes/codegen/tests/emitter.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
@@ -3272,6 +3290,14 @@ test_numeric_mixed_width_arithmetic_accepted_with_left_operand_type	tests/integr
 test_path_join_drops_refinement_and_skips_post_join_obligation	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_unknown_call_result_type_enters_ir_without_rejection	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_proof_trust_accepts_bare_smt_unsat_and_bool_proof_fn	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_binding_obligation_with_function_parameter_is_rejected	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_call_argument_obligation_covers_all_expression_positions	tests/integration/type_leak_audit.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_call_argument_obligation_with_two_runtime_free_vars_is_rejected	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_refined_variable_self_assignment_skips_revalidation	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_loop_invariant_skipped_for_assignments_inside_loop_body	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_termination_measure_not_judged_on_true_guard_loop	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_termination_decrement_in_conditional_branch_accepted	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_smt_division_encoding_accepts_predicate_false_at_runtime	tests/integration/type_leak_audit.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_all_multifile_projects_pass	tests/yx_multifile_runner.rs	assertx6 helperx2 match_panicx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_all_yx_files_pass	tests/yx_runner.rs	assertx5 helperx2 match_panicx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_yx_file_headers	tests/yx_runner.rs	assertx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

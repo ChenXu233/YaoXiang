@@ -4,15 +4,15 @@ module
     slot[1] sum : Int(64) @depth1
     slot[2] n : Int(64) @depth1
     slot[3] total : Int(64) @depth1
-    slot[4] x : Int(64) @depth2
-    slot[5] cnt : Int(64) @depth1
-    slot[6] x : Int(64) @depth2
-    slot[7] outer : Int(64) @depth1
-    slot[8] inner_hits : Int(64) @depth1
-    slot[9] j : Int(64) @depth1
-    slot[10] k : Int(64) @depth2
-    locals_total=16
-    values_total=114
+    slot[5] x : Int(64) @depth2
+    slot[6] cnt : Int(64) @depth1
+    slot[8] x : Int(64) @depth2
+    slot[9] outer : Int(64) @depth1
+    slot[10] inner_hits : Int(64) @depth1
+    slot[11] j : Int(64) @depth1
+    slot[12] k : Int(64) @depth2
+    locals_total=18
+    values_total=120
     value v0: Void @block0
     value v1: Bool @block1
     value v2: Int(64) @block1
@@ -57,24 +57,24 @@ module
     value v41: Int(64) @block11
     value v42: Int(64) @block11
     value v43: Int(64) @block11
-    value v44: Generic { name: "Iter", args: [Int(64)] } @block11
-    value v45: Bool @block12
-    value v46: Int(64) @block13
-    value v47: Bool @block13
+    value v44: Int(64) @block11
+    value v45: Int(64) @block11
+    value v46: Int(64) @block12
+    value v47: Bool @block12
     value v48: Int(64) @block13
-    value v49: Int(64) @block13
-    value v50: TypeRef("?") @block0
-    value v51: Int(64) @block15
-    value v52: Int(64) @block15
-    value v53: Never @block16
-    value v54: Bool @block16
-    value v55: Int(64) @block16
-    value v56: Int(64) @block16
-    value v57: Generic { name: "String", args: [] } @block16
-    value v58: Generic { name: "Vec", args: [Int(64)] } @block16
+    value v49: TypeRef("?") @block13
+    value v50: Bool @block13
+    value v51: Int(64) @block13
+    value v52: Int(64) @block13
+    value v53: TypeRef("?") @block0
+    value v54: Int(64) @block15
+    value v55: Int(64) @block15
+    value v56: Never @block16
+    value v57: Bool @block16
+    value v58: Int(64) @block16
     value v59: Int(64) @block16
-    value v60: Int(64) @block16
-    value v61: Int(64) @block16
+    value v60: Generic { name: "String", args: [] } @block16
+    value v61: Generic { name: "Vec", args: [Int(64)] } @block16
     value v62: Int(64) @block16
     value v63: Int(64) @block16
     value v64: Int(64) @block16
@@ -82,51 +82,57 @@ module
     value v66: Int(64) @block16
     value v67: Int(64) @block16
     value v68: Int(64) @block16
-    value v69: Generic { name: "Iter", args: [Int(64)] } @block16
-    value v70: Bool @block17
-    value v71: Int(64) @block18
-    value v72: Bool @block18
-    value v73: Int(64) @block18
-    value v74: Int(64) @block18
-    value v75: TypeRef("?") @block0
-    value v76: Int(64) @block20
-    value v77: Int(64) @block20
-    value v78: Never @block21
-    value v79: Bool @block21
-    value v80: Int(64) @block21
-    value v81: Int(64) @block21
-    value v82: Generic { name: "String", args: [] } @block21
-    value v83: Void @block21
-    value v84: Bool @block22
-    value v85: Int(64) @block22
-    value v86: Int(64) @block22
-    value v87: Int(64) @block23
-    value v88: Int(64) @block23
-    value v89: Void @block23
-    value v90: Bool @block24
-    value v91: Int(64) @block24
-    value v92: Int(64) @block24
-    value v93: Int(64) @block25
-    value v94: Int(64) @block25
-    value v95: Bool @block25
-    value v96: Int(64) @block25
-    value v97: Int(64) @block25
-    value v98: TypeRef("?") @block0
-    value v99: Int(64) @block27
-    value v100: Int(64) @block27
-    value v101: Int(64) @block28
-    value v102: Int(64) @block28
-    value v103: Never @block29
-    value v104: Bool @block29
-    value v105: Int(64) @block29
-    value v106: Int(64) @block29
-    value v107: Generic { name: "String", args: [] } @block29
-    value v108: Never @block29
-    value v109: Bool @block29
-    value v110: Int(64) @block29
+    value v69: Int(64) @block16
+    value v70: Int(64) @block16
+    value v71: Int(64) @block16
+    value v72: Int(64) @block16
+    value v73: Int(64) @block16
+    value v74: Int(64) @block17
+    value v75: Bool @block17
+    value v76: Int(64) @block18
+    value v77: TypeRef("?") @block18
+    value v78: Bool @block18
+    value v79: Int(64) @block18
+    value v80: Int(64) @block18
+    value v81: TypeRef("?") @block0
+    value v82: Int(64) @block20
+    value v83: Int(64) @block20
+    value v84: Never @block21
+    value v85: Bool @block21
+    value v86: Int(64) @block21
+    value v87: Int(64) @block21
+    value v88: Generic { name: "String", args: [] } @block21
+    value v89: Void @block21
+    value v90: Bool @block22
+    value v91: Int(64) @block22
+    value v92: Int(64) @block22
+    value v93: Int(64) @block23
+    value v94: Int(64) @block23
+    value v95: Void @block23
+    value v96: Bool @block24
+    value v97: Int(64) @block24
+    value v98: Int(64) @block24
+    value v99: Int(64) @block25
+    value v100: Int(64) @block25
+    value v101: Bool @block25
+    value v102: Int(64) @block25
+    value v103: Int(64) @block25
+    value v104: TypeRef("?") @block0
+    value v105: Int(64) @block27
+    value v106: Int(64) @block27
+    value v107: Int(64) @block28
+    value v108: Int(64) @block28
+    value v109: Never @block29
+    value v110: Bool @block29
     value v111: Int(64) @block29
-    value v112: Generic { name: "String", args: [] } @block29
-    value v113: Void @block5
+    value v112: Int(64) @block29
+    value v113: Generic { name: "String", args: [] } @block29
+    value v114: Never @block29
+    value v115: Bool @block29
+    value v116: Int(64) @block29
+    value v117: Int(64) @block29
+    value v118: Generic { name: "String", args: [] } @block29
+    value v119: Void @block5
     Load %0 <- int(0)
     Load v0 <- void
     Load v2 <- %0
@@ -143,7 +149,7 @@ module
     Jmp -> instr(18)
     Move v6 <- v10
     Jmp -> instr(16)
-    Load v113 <- void
+    Load v119 <- void
     Jmp -> instr(2)
     Load v13 <- %0
     Load v14 <- int(3)
@@ -193,121 +199,129 @@ module
     Load v42 <- int(5)
     Load v43 <- int(4)
     StoreIndex v33[v43] <- v42
-    Call v44 <- string("std.list.iter") [v33] (def=d1)
-    Drop v33
-    Call v45 <- string("std.list.has_next") [v44] (def=d2)
-    JmpIfNot v45 -> instr(82)
-    Call v46 <- string("std.list.next") [v44] (def=d3)
-    Store %4 <- v46
-    Load v48 <- %4
-    Load v49 <- int(4)
-    Eq v47 <- v48, v49
-    JmpIfNot v47 -> instr(77)
-    Jmp -> instr(82)
-    Load v51 <- %3
-    Load v52 <- %4
-    Add %3 <- v51, v52
-    Drop %4
-    Jmp -> instr(68)
-    Load v55 <- %3
-    Load v56 <- int(6)
-    Eq v54 <- v55, v56
-    Load v57 <- string("for break at 4, total 1+2+3 == 6")
-    Call v53 <- string("std.assert.assert") [v54, v57] (def=d0)
-    Drop v57
-    Load %5 <- int(0)
-    AllocArray v58 size=int(5), elem=int(1)
-    Load v59 <- int(1)
-    Load v60 <- int(0)
-    StoreIndex v58[v60] <- v59
-    Load v61 <- int(2)
-    Load v62 <- int(1)
-    StoreIndex v58[v62] <- v61
-    Load v63 <- int(3)
-    Load v64 <- int(2)
-    StoreIndex v58[v64] <- v63
-    Load v65 <- int(4)
-    Load v66 <- int(3)
-    StoreIndex v58[v66] <- v65
-    Load v67 <- int(5)
-    Load v68 <- int(4)
-    StoreIndex v58[v68] <- v67
-    Call v69 <- string("std.list.iter") [v58] (def=d1)
-    Drop v58
-    Call v70 <- string("std.list.has_next") [v69] (def=d2)
-    JmpIfNot v70 -> instr(121)
-    Call v71 <- string("std.list.next") [v69] (def=d3)
-    Store %6 <- v71
-    Load v73 <- %6
-    Load v74 <- int(2)
-    Eq v72 <- v73, v74
-    JmpIfNot v72 -> instr(116)
-    Jmp -> instr(107)
-    Load v76 <- %5
-    Load v77 <- int(1)
-    Add %5 <- v76, v77
-    Drop %6
-    Jmp -> instr(107)
-    Load v80 <- %5
-    Load v81 <- int(4)
-    Eq v79 <- v80, v81
-    Load v82 <- string("for continue skips one element")
-    Call v78 <- string("std.assert.assert") [v79, v82] (def=d0)
-    Drop v82
-    Load %7 <- int(0)
-    Load %8 <- int(0)
-    Load %9 <- int(0)
-    Load v83 <- void
-    Load v85 <- %9
-    Load v86 <- int(3)
-    Lt v84 <- v85, v86
-    JmpIfNot v84 -> instr(161)
-    Load v87 <- %9
-    Load v88 <- int(1)
-    Add %9 <- v87, v88
-    Load %10 <- int(0)
-    Load v89 <- void
-    Load v91 <- %10
-    Load v92 <- int(10)
-    Lt v90 <- v91, v92
-    JmpIfNot v90 -> instr(156)
-    Load v93 <- %10
-    Load v94 <- int(1)
-    Add %10 <- v93, v94
-    Load v96 <- %10
-    Load v97 <- int(2)
-    Eq v95 <- v96, v97
-    JmpIfNot v95 -> instr(152)
-    Jmp -> instr(156)
-    Load v99 <- %8
-    Load v100 <- int(1)
-    Add %8 <- v99, v100
-    Jmp -> instr(140)
-    Load v101 <- %7
-    Load v102 <- int(1)
-    Add %7 <- v101, v102
-    Drop %10
-    Jmp -> instr(131)
-    Load v105 <- %7
-    Load v106 <- int(3)
-    Eq v104 <- v105, v106
-    Load v107 <- string("outer loop survives inner break")
-    Call v103 <- string("std.assert.assert") [v104, v107] (def=d0)
-    Drop v107
-    Load v110 <- %8
-    Load v111 <- int(3)
-    Eq v109 <- v110, v111
-    Load v112 <- string("inner break fires once per outer iteration")
-    Call v108 <- string("std.assert.assert") [v109, v112] (def=d0)
-    Drop v112
+    Load v44 <- int(0)
+    Store %4 <- v44
+    Load v45 <- int(1)
+    StringLength v46 <- v33
+    Lt v47 <- %4, v46
+    JmpIfNot v47 -> instr(86)
+    LoadIndex v48 <- v33[%4]
+    Store %5 <- v48
+    Add v49 <- %4, v45
+    Store %4 <- v49
+    Load v51 <- %5
+    Load v52 <- int(4)
+    Eq v50 <- v51, v52
+    JmpIfNot v50 -> instr(81)
+    Jmp -> instr(86)
+    Load v54 <- %3
+    Load v55 <- %5
+    Add %3 <- v54, v55
     Drop %5
-    Drop %0
+    Jmp -> instr(69)
+    Load v58 <- %3
+    Load v59 <- int(6)
+    Eq v57 <- v58, v59
+    Load v60 <- string("for break at 4, total 1+2+3 == 6")
+    Call v56 <- string("std.assert.assert") [v57, v60] (def=d0)
+    Drop v60
+    Load %6 <- int(0)
+    AllocArray v61 size=int(5), elem=int(1)
+    Load v62 <- int(1)
+    Load v63 <- int(0)
+    StoreIndex v61[v63] <- v62
+    Load v64 <- int(2)
+    Load v65 <- int(1)
+    StoreIndex v61[v65] <- v64
+    Load v66 <- int(3)
+    Load v67 <- int(2)
+    StoreIndex v61[v67] <- v66
+    Load v68 <- int(4)
+    Load v69 <- int(3)
+    StoreIndex v61[v69] <- v68
+    Load v70 <- int(5)
+    Load v71 <- int(4)
+    StoreIndex v61[v71] <- v70
+    Load v72 <- int(0)
+    Store %7 <- v72
+    Load v73 <- int(1)
+    StringLength v74 <- v61
+    Lt v75 <- %7, v74
+    JmpIfNot v75 -> instr(129)
+    LoadIndex v76 <- v61[%7]
+    Store %8 <- v76
+    Add v77 <- %7, v73
+    Store %7 <- v77
+    Load v79 <- %8
+    Load v80 <- int(2)
+    Eq v78 <- v79, v80
+    JmpIfNot v78 -> instr(124)
+    Jmp -> instr(112)
+    Load v82 <- %6
+    Load v83 <- int(1)
+    Add %6 <- v82, v83
     Drop %8
-    Drop %9
+    Jmp -> instr(112)
+    Load v86 <- %6
+    Load v87 <- int(4)
+    Eq v85 <- v86, v87
+    Load v88 <- string("for continue skips one element")
+    Call v84 <- string("std.assert.assert") [v85, v88] (def=d0)
+    Drop v88
+    Load %9 <- int(0)
+    Load %10 <- int(0)
+    Load %11 <- int(0)
+    Load v89 <- void
+    Load v91 <- %11
+    Load v92 <- int(3)
+    Lt v90 <- v91, v92
+    JmpIfNot v90 -> instr(169)
+    Load v93 <- %11
+    Load v94 <- int(1)
+    Add %11 <- v93, v94
+    Load %12 <- int(0)
+    Load v95 <- void
+    Load v97 <- %12
+    Load v98 <- int(10)
+    Lt v96 <- v97, v98
+    JmpIfNot v96 -> instr(164)
+    Load v99 <- %12
+    Load v100 <- int(1)
+    Add %12 <- v99, v100
+    Load v102 <- %12
+    Load v103 <- int(2)
+    Eq v101 <- v102, v103
+    JmpIfNot v101 -> instr(160)
+    Jmp -> instr(164)
+    Load v105 <- %10
+    Load v106 <- int(1)
+    Add %10 <- v105, v106
+    Jmp -> instr(148)
+    Load v107 <- %9
+    Load v108 <- int(1)
+    Add %9 <- v107, v108
+    Drop %12
+    Jmp -> instr(139)
+    Load v111 <- %9
+    Load v112 <- int(3)
+    Eq v110 <- v111, v112
+    Load v113 <- string("outer loop survives inner break")
+    Call v109 <- string("std.assert.assert") [v110, v113] (def=d0)
+    Drop v113
+    Load v116 <- %10
+    Load v117 <- int(3)
+    Eq v115 <- v116, v117
+    Load v118 <- string("inner break fires once per outer iteration")
+    Call v114 <- string("std.assert.assert") [v115, v118] (def=d0)
+    Drop v118
+    Drop %6
+    Drop %0
+    Drop %10
+    Drop %11
     Drop %2
-    Drop %7
+    Drop %9
     Drop %1
     Drop %3
-    Ret v108
+    Ret v114
   init (locals=0)
-    Call %0 <- string("main") [] (def=d4)
+    Call %0 <- string("main") [] (def=d1)

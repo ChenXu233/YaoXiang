@@ -34,9 +34,8 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
 ### 施工顺序
 
 - [x] **批次 1 固定构建环境并隔离 LLVM 依赖**（`c7dcf603`、`abeaca98`）——可选 Cargo feature `llvm`
-      与 Inkwell 0.11.0、LLVM 23.1 的固定组合入库；CI 组合动作
-      `.github/actions/setup-llvm/action.yml` 安装 `llvm-23-dev` 并设置 `LLVM_SYS_231_PREFIX` 与
-      `LLVM_SYS_231_STRICT_VERSIONING`；`check-no-llvm`
+      与 Inkwell 0.11.0 的组合入库；CI 组合动作 `.github/actions/setup-llvm/action.yml` 安装并指向
+      锁定的 LLVM 工具链，设置 `LLVM_SYS_231_PREFIX` 与 `LLVM_SYS_231_STRICT_VERSIONING`；`check-no-llvm`
       作业验证默认通道不依赖 LLVM、原生请求不回退字节码；批次构建工具 `scripts/dev/scratch.py` 的
       `build` 支持
       `--features llvm`。缺链接器有独立用例（`test_native_missing_linker_preserves_output`）；LLVM 主版本不匹配由
