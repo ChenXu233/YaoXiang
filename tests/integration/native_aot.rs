@@ -5545,6 +5545,7 @@ mod enabled {
         // （2026-12-16 用户裁决，取代账本第 16 条原「std.list 库函数拒绝」条款）。
         // 本判据换用 list.append 变体：同一展开通道的第二个公开入口，覆盖命名实参重排后的形态。
         let source = concat!(
+            "use std.list\n",
             "use std.assert\n",
             "main: () -> Void = {\n",
             "    xs = [1, 2]\n",
