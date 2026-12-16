@@ -1,68 +1,70 @@
 ---
-title: 'RFC-024: Runtime Semantics of spawn-based Concurrency'
+title: 'RFC-024: spawn-Based Concurrent Runtime Semantics'
 status: 'Accepted'
 author: 'Chenxu'
 created: '2026-06-05'
 updated:
   '2026-07-05 (RFC sync check: implementation progress ~85%, core runtime and frontend analysis
-  completed)'
+  complete)'
 
 issue: '#89'
 ---
 
-# RFC-024: Runtime Semantics of spawn-based Concurrency
+# RFC-024: spawn-Based Concurrent Runtime Semantics
 
-> **This document defines the runtime behavior semantics of `spawn`**. For syntactic orthogonality,
-> AST/IR refactoring, and type system extensions, see
+> **This document defines the runtime behavioral semantics of `spawn`.** Syntactic orthogonality,
+> AST/IR refactoring, and type system extensions are covered in
 > [RFC-032](../review/032-spawn-unified-expression.md).
 >
-> The two RFCs jointly define `spawn` — 024 answers "what it does", and 032 answers "how it is
-> represented".
+> The two RFCs jointly define `spawn`: 024 answers "what to do," while 032 answers "how to represent
+> it."
 
 > **References**:
 >
 > - [Concurrency Model Specification](../../reference/language-spec/concurrency.md)
-> - [RFC-008: Decoupled Design of Runtime Concurrency Model and Scheduler](008-runtime-concurrency-model.md)
+> - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](008-runtime-concurrency-model.md)
 > - [RFC-009: Ownership Model Design](009-ownership-model.md)
 > - [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)
-> - [RFC-032: spawn Unified Expression Modifier — AST/IR Refactoring](../review/032-spawn-unified-expression.md)
+> - [RFC-032: Unified spawn Expression Modifier — AST/IR Refactoring](../review/032-spawn-unified-expression.md)
 
-## Summary
+## Abstract
 
-This document defines the **runtime behavior semantics** of the `spawn` keyword in the YaoXiang
-programming language: `spawn <expr>` is the sole parallel primitive, can modify any expression, and
-the caller blocks synchronously. The shape of the expression determines the task decomposition
-granularity, and the runtime schedules tasks according to the GMP model — independent tasks are
-dropped into the work queue and workers race to run them.
+This document defines the **runtime behavioral semantics** of `spawn` in the YaoXiang programming
+language: `spawn <expr>` is the only parallelism primitive, can modify any expression, and causes
+the caller to block synchronously. The shape of the expression determines task decomposition
+granularity, and the runtime schedules tasks according to the GMP model—independent tasks are placed
+on a work queue, where workers contend to execute them.
 
-**Core design — one primitive, one set of rules**:
+**Core design—one primitive, one set of rules**:
 
 ```
-spawn <expr>               ← the only parallel primitive
-Task decomposition is decided by the expression shape  ← the only rule
-Synchronous blocking to wait for results              ← the only behavior
+spawn <expr>               ← 唯一并行原语
+任务拆解由表达式形状决定    ← 唯一规则
+同步阻塞等待结果            ← 唯一行为
 ```
 
-**Complexity eliminated**:
+**Eliminated complexity**:
 
-- ❌ No `@block` / `@eager` / `@auto` annotations
-- ❌ No `Send` / `Sync` trait
-- ❌ No `Mutex` / `RwLock` / `Atomic`
-- ❌ No `future` / non-blocking handles
+- ❌ No `@block`/`@eager`/`@auto` annotations
+- ❌ No `Send`/`Sync` trait
+- ❌ No `Mutex`/`RwLock`/`Atomic`
+- ❌ No `future`/non-blocking handle
 - ❌ No whole-program DAG analysis
-- ❌ No function coloring (async / await)
+- ❌ No function coloring (async/await)
 
-> **User mental model**: your ordinary code runs sequentially. When you want multiple things to
-> happen together, put them inside `spawn <expr>`. No callbacks, no `await`, no strange annotations.
+> **User mental model**: The ordinary code you write executes sequentially. When you want several
+> things to happen at once, put them inside `spawn <expr>`. There are no callbacks, no `await`, and
+> no strange annotations.
 >
-> **Evolution boundary (convergence on explicit structured concurrency)**: parallelism occurs only
-> at explicit concurrency primitives and will not expand toward whole-program or implicit
-> cross-statement DAG auto-parallelization. Existing intra-block expression-DAG decomposition under
-> `spawn` is frozen in maintenance mode with no new implicit heuristics; subsequent native backend
-> (LLVM AOT) and standard library evolution converges on explicit structured concurrency (scoped
-> task groups, explicit parallel iterators, and channels).
+> **Evolution boundary (explicit structured concurrency convergence)**: Parallelism occurs only at
+> explicit concurrency primitives and does not implicitly expand into a whole-program or
+> cross-statement DAG. The existing fine-grained decomposition capability based on expression
+> dependency graphs within `spawn` blocks enters maintenance freeze, and no new implicit parallelism
+> heuristics will be added. Future native backends (LLVM AOT) and standard-library evolution will
+> focus primarily on explicit structured concurrency (scoped task groups, explicit parallel
+> iterators/channels).
 
-## Design Provenance
+## Design Origins
 
 | Document                                                        | Relationship                                                 |
 | --------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -74,108 +76,108 @@ Synchronous blocking to wait for results              ← the only behavior
 
 ## Motivation
 
-### Why is this design needed?
+### Why Is This Design Needed?
 
-Current mainstream languages' concurrency models have obvious flaws:
+The concurrency models of mainstream languages currently have obvious flaws:
 
 | Language   | Concurrency Model   | Problem                                                  |
 | ---------- | ------------------- | -------------------------------------------------------- |
-| Rust       | async/await + tokio | Async infection, function coloring, steep learning curve |
-| Go         | goroutine           | No type safety, data races hard to detect                |
-| Python     | asyncio             | GIL limitation, function coloring                        |
+| Rust       | async/await + tokio | Async contagion, function coloring, steep learning curve |
+| Go         | goroutine           | No type safety, data races are difficult to detect       |
+| Python     | asyncio             | GIL limitations, function coloring                       |
 | JavaScript | Promise/async       | Callback hell, function coloring                         |
 
-### Problems with the old design (RFC-001)
+### Problems with the Old Design (RFC-001)
 
-The three-layer concurrency architecture (L1/L2/L3) proposed by RFC-001 has the following problems:
+The three-tier concurrency architecture (L1/L2/L3) proposed by RFC-001 has the following problems:
 
-| Problem                  | Description                                                   |
-| ------------------------ | ------------------------------------------------------------- |
-| Complex mental model     | L1/L2/L3 three-layer abstraction increases learning burden    |
-| Annotation bloat         | `@block` / `@eager` / `@auto` annotations make code noisy     |
-| High analysis complexity | Whole-program DAG analysis incurs large compile-time overhead |
-| Complex type constraints | `Send` / `Sync` trait adds cognitive burden                   |
-| Uncontrollable           | Automatic concurrent behavior is hard to predict and debug    |
+| Problem                  | Description                                                             |
+| ------------------------ | ----------------------------------------------------------------------- |
+| Complex mental model     | The three levels of abstraction, L1/L2/L3, increase the learning burden |
+| Redundant annotations    | `@block`/`@eager`/`@auto` annotations make code noisy                   |
+| High analysis complexity | The compile-time overhead of whole-program DAG analysis is substantial  |
+| Complex type constraints | The `Send`/`Sync` trait increases cognitive load                        |
+| Uncontrollable           | Automatic concurrency behavior is difficult to predict and debug        |
 
 ### Design Goals
 
-1. **Simple**: only one parallel primitive (`spawn`), which can modify any expression
-2. **Explicit**: users clearly know where things run in parallel and where sequentially
-3. **Safe**: ownership rules extend naturally, with no extra type constraints required
-4. **Controllable**: no implicit concurrency, no accidental parallel behavior
-5. **Synchronous**: caller blocks synchronously, no callbacks or `await`
+1. **Simple**: There is only one parallelism primitive (`spawn`), which can modify any expression
+2. **Explicit**: Users know exactly where parallelism occurs and where execution remains sequential
+3. **Safe**: Ownership rules extend naturally, with no additional type constraints
+4. **Controllable**: There is no implicit concurrency or unexpected parallel behavior
+5. **Synchronous**: The caller blocks synchronously, with no callbacks or `await`
 
 ---
 
 ## Proposal
 
-### 1. The Essence of a `{}` Block: a Dependency-driven Computation Unit
+### 1. Essence of `{}` Blocks: Dependency-Driven Computation Units
 
 In YaoXiang, `{}` is a **dependency-driven computation unit**.
 
-| Property          | Description                                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Dependency-driven | The block checks whether all internal variables are ready at execution; it runs immediately when all are ready, otherwise blocks and waits |
-| Execution timing  | Determined by dependencies, unrelated to "immediate" or "delayed"                                                                          |
-| Return value      | Use `return` to explicitly return a value; no `return` means `Void` is returned by default                                                 |
-| Syntax unified    | Whether appearing in a function body, a variable initialization, or after `spawn`, the semantics are consistent                            |
-| Scope isolation   | Variables are strictly confined to the inside of `{}` and do not leak to the outer scope                                                   |
+| Attribute             | Description                                                                                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dependency-driven     | When executed, the block checks whether all internal variables are ready. If they are, it executes immediately; otherwise, it blocks and waits. |
+| Execution timing      | Determined by dependencies, independently of whether execution is "immediate" or "deferred"                                                     |
+| Return value          | Uses `return` to return a value explicitly; without `return`, `Void` is returned by default                                                     |
+| Syntactic consistency | The semantics are identical in a function body, a variable initializer, or after `spawn`                                                        |
+| Scope isolation       | Variables are strictly confined to `{}` and do not leak into the outer scope                                                                    |
 
 ```yaoxiang
 // Dependency-driven example
 x = compute_x()        // x is ready
 y = compute_y()        // y is ready
 result = {
-    // depends on x and y, runs immediately once both are ready
+    // Depends on x and y; executes immediately once both are ready
     return x + y
 }
 ```
 
-### 2. Semantics of the spawn Expression
+### 2. spawn Expression Semantics
 
-`spawn <expr>` is the **sole parallel primitive** in YaoXiang. It can modify any expression, and the
-shape of the expression determines the task decomposition granularity.
+`spawn <expr>` is the **only parallelism primitive** in YaoXiang. It can modify any expression, and
+the shape of the expression determines task decomposition granularity.
 
 #### 2.1 Task Creation Rules
 
-| Expression Shape                | Task Decomposition                                                          | Synchronous Semantics                  |
-| ------------------------------- | --------------------------------------------------------------------------- | -------------------------------------- |
-| `spawn { a, b, c }`             | Direct sub-expressions → N independent tasks                                | Wait for all tasks to finish           |
-| `spawn for x in items { body }` | Each iteration → 1 task                                                     | Wait for all iterations to finish      |
-| `spawn while cond { body }`     | Each round of iteration → 1 task (condition-driven between iterations)      | Wait for the condition to become false |
-| `spawn if c { a } else { b }`   | Condition c evaluated sequentially, the selected branch as a whole → 1 task | Wait for the selected branch to finish |
-| `spawn call(x)`                 | The call itself → 1 task                                                    | Wait for the call to finish            |
-| `spawn expr` (any expression)   | The expression itself → 1 task                                              | Wait for the expression to finish      |
+| Expression Shape                | Task Decomposition                                               | Synchronous Semantics                    |
+| ------------------------------- | ---------------------------------------------------------------- | ---------------------------------------- |
+| `spawn { a, b, c }`             | Direct child expressions → N independent tasks                   | Wait for all tasks to complete           |
+| `spawn for x in items { body }` | Each iteration → 1 task                                          | Wait for all iterations to complete      |
+| `spawn while cond { body }`     | Each iteration → 1 task (condition-driven between iterations)    | Wait until the condition is false        |
+| `spawn if c { a } else { b }`   | Evaluate c sequentially; the selected branch as a whole → 1 task | Wait for the selected branch to complete |
+| `spawn call(x)`                 | The call itself → 1 task                                         | Wait for the call to complete            |
+| `spawn expr` (any expression)   | The expression itself → 1 task                                   | Wait for the expression to complete      |
 
-> **Design motivation**: why can spawn modify any expression? See
+> **Design rationale**: Why can spawn modify any expression? See
 > [RFC-032 §Core Design](../review/032-spawn-unified-expression.md).
 >
-> **Control flow orthogonality**: the semantic difference between `spawn <expr>` (spawn before) and
-> `<expr> spawn { body }` (spawn after) is detailed in
-> [RFC-032 §Control Flow Orthogonality](../review/032-spawn-unified-expression.md) (core
-> definition). The runtime behavior of all reversed combinations (`for ... spawn { }` /
-> `while ... spawn { }` / `if ... spawn { }`) — error propagation, resource types, nesting rules —
-> inherits the rules in §2.4 / §2.5 / §2.6 of this document.
+> **Control-flow orthogonality**: The semantic difference between `spawn <expr>` (spawn first) and
+> `<expr> spawn { body }` (spawn last) is detailed in
+> [RFC-032 §Control-Flow Orthogonality](../review/032-spawn-unified-expression.md) (core
+> definition). The runtime behavior of all reverse-order combinations (`for ... spawn { }` /
+> `while ... spawn { }` / `if ... spawn { }`)—error propagation, resource types, and nesting
+> rules—inherits the rules in §2.4 / §2.5 / §2.6 of this document.
 
 ```yaoxiang
-// spawn block: direct sub-expressions run in parallel
+// spawn block: direct child expressions run in parallel
 (a, b) = spawn {
-    t1 = fetch("url1")   // direct sub-expression → parallel task 1
-    t2 = fetch("url2")   // direct sub-expression → parallel task 2
-    return (t1, t2)      // explicitly return a tuple
+    t1 = fetch("url1")   // Direct child expression → parallel task 1
+    t2 = fetch("url2")   // Direct child expression → parallel task 2
+    return (t1, t2)      // Explicitly return a tuple
 }
 
 // spawn for: each iteration runs in parallel
 results = spawn for item in items {
-    process(item)        // each iteration → independent task
+    process(item)        // Each iteration → independent task
 }
 
-// spawn while: each round of iteration runs in parallel
+// spawn while: each round runs in parallel
 spawn while has_next() {
-    step()               // each round of iteration → independent task
+    step()               // Each iteration → independent task
 }
 
-// spawn if: the selected branch as a whole is a task
+// spawn if: the selected branch as a whole is one task
 result = spawn if cond {
     branch_a()
 } else {
@@ -185,104 +187,105 @@ result = spawn if cond {
 
 #### 2.2 Scope Isolation
 
-A spawn expression creates an independent scope; its internal variables do not affect the outside:
+A spawn expression creates an independent scope, and its internal variables do not affect the outer
+scope:
 
 ```yaoxiang
 x = 10
 result = spawn {
-    x = 20              // this is a local x inside the spawn expression
+    x = 20              // This is the local x inside the spawn expression
     compute(x)
 }
 // x is still 10
 
 result = spawn for item in items {
-    item = item + 1     // iteration-local item, an independent copy per iteration
+    item = item + 1     // Iteration-local item; each iteration has an independent copy
     process(item)
 }
-// the outer item is not affected
+// The outer item is unaffected
 ```
 
-**Iteration variables** (the `x` of `for`) have an independent copy per round, and are automatically
-destroyed when the iteration ends.
+The **iteration variable** (the `x` of a `for`) has an independent copy for each iteration and is
+automatically destroyed when the iteration ends.
 
 #### 2.3 Ownership Rules
 
-After a variable enters a spawn expression, the outside can no longer use it (Move semantics):
+After a variable enters a spawn expression, it cannot be used outside (Move semantics):
 
 ```yaoxiang
 data = load_data()
 result = spawn {
-    process(data)       // ownership of data moves into the spawn expression
+    process(data)       // Ownership of data is moved into the spawn expression
 }
-// data is not usable here (already moved)
+// data is unavailable here (move has occurred)
 ```
 
-If sharing across multiple tasks is needed, use `ref`:
+If sharing is required across multiple tasks, use `ref`:
 
 ```yaoxiang
 data = load_data()
-shared = ref data       // the compiler automatically chooses Rc or Arc
+shared = ref data       // The compiler automatically chooses Rc or Arc
 
 result = spawn {
-    process_a(shared),  // shared reference
-    process_b(shared)   // shared reference
+    process_a(shared),  // Shared reference
+    process_b(shared)   // Shared reference
 }
 ```
 
-**Sharing across iterations**: use `ref` to capture into the outer scope, so the same reference is
-shared between iterations.
+**Cross-iteration sharing**: Capture a `ref` in the outer scope to share the same reference across
+iterations.
 
 #### 2.4 Error Propagation Rules
 
-##### `spawn { a, b, c }` (block)
+##### `spawn { a, b, c }` (Block)
 
-1. Wait for all tasks to finish (even if some tasks have already failed)
+1. Wait for all tasks to complete, even if some tasks have already failed
 2. Propagate the first error encountered
-3. Use `?` to explicitly mark error propagation points
+3. Use `?` to explicitly identify error propagation points
 
 ```yaoxiang
 (a, b) = spawn {
-    fetch("url1")?,     // may fail
-    fetch("url2")?      // may fail
+    fetch("url1")?,     // May fail
+    fetch("url2")?      // May fail
 }
-// if any task fails, the entire spawn expression propagates the first error
+// If any task fails, the entire spawn expression propagates the first error
 ```
 
 ##### `spawn for x in items { body? }`
 
-- Wait for all iterations to finish before returning the first error
-- Remaining iterations **continue to execute** after a failed iteration (no cancellation)
-- Use `?` to explicitly mark error propagation points
+- Return the first error only after all iterations have completed
+- Remaining iterations **continue executing** after a failed iteration (they are not canceled)
+- Use `?` to explicitly identify error propagation points
 
 ```yaoxiang
 results = spawn for item in items {
-    process(item)?      // any iteration failing → wait for all to finish → propagate the first error
+    process(item)?      // If any iteration fails → wait for all to complete → propagate the first error
 }
 ```
 
 ##### `spawn while cond { body? }`
 
-Inherits while's own error semantics:
+Inherit the error semantics of `while` itself:
 
-- If `step` uses `?` to propagate an error → the whole `spawn while` fails and no more iterations
-  are started
-- If `step` does not propagate the error (the error is swallowed) → the next iteration proceeds
+- If the step propagates an error with `?`, the entire spawn while fails and does not enter the next
+  iteration
+- If the step does not propagate the error (the error is swallowed), the next iteration begins
 
 ```yaoxiang
 spawn while has_next() {
-    item = next()       // when errors are not propagated, failures still advance to the next round
+    item = next()       // When the error is not propagated, a failure still advances to the next iteration
     process(item)
 }
 ```
 
 ##### `spawn if c { a } else { b }`
 
-- The condition c is **evaluated sequentially**
-- An error evaluating c → an overall error
-- An error inside the selected branch → an overall error
+- Condition c is **evaluated sequentially**
+- Error while evaluating c → overall error
+- Error inside the selected branch → overall error
 
 ```yaoxiang
-result = spawn if cond()? {  // cond evaluated sequentially, failure → overall error
+result = spawn if cond()? {  // cond is evaluated sequentially; failure → overall error
     fetch_a()?
 } else {
     fetch_b()?
@@ -291,7 +294,7 @@ result = spawn if cond()? {  // cond evaluated sequentially, failure → overall
 
 #### 2.5 Resource Type Rules
 
-The compiler tracks the use of resource types to ensure concurrency safety:
+The compiler tracks resource-type usage to ensure concurrency safety:
 
 | Resource Type | Description         | Compiler Behavior                                              |
 | ------------- | ------------------- | -------------------------------------------------------------- |
@@ -300,64 +303,63 @@ The compiler tracks the use of resource types to ensure concurrency safety:
 | `DBUrl`       | Database connection | Operations on the same connection are automatically serialized |
 | `Console`     | Standard output     | All Console operations are automatically serialized            |
 
-##### Inside `spawn { ... }` Block
+##### Inside `spawn { ... }` Blocks
 
 ```yaoxiang
-// operations on the same file are automatically serialized
+// Operations on the same file are automatically serialized
 (a, b) = spawn {
-    read_file("data.txt"),      // runs first
-    write_file("data.txt", x)   // waits for the read to complete
+    read_file("data.txt"),      // Executes first
+    write_file("data.txt", x)   // Waits for the read to complete
 }
 ```
 
-##### `spawn for ... { ... }` Same Resource Across Iterations
+##### `spawn for ... { ... }` with the Same Resource Across Iterations
 
 When all iterations operate on the same resource type, the compiler **automatically degrades to
-sequential** (spawn degenerates to a sequential `for`, without error):
+serial execution** (spawn degrades to a sequential `for`, without reporting an error):
 
 ```yaoxiang
-// all iterations write to the same file path → automatically degraded to sequential
+// All iterations write to the same file path → automatically degrade to serial execution
 results = spawn for item in items {
     write_file("data.txt", item)
 }
-// the compiler automatically serializes all iterations
+// The compiler automatically serializes all iterations
 ```
 
-> **Design rationale**: the spawn keyword still expresses the parallel intent; when resources
-> conflict, the compiler automatically degrades, which better follows the principle of least
-> surprise than outright rejection.
+> **Design rationale**: The spawn keyword still expresses parallel intent. When resources conflict,
+> automatic compiler degradation is more consistent with the principle of least surprise than
+> outright rejection.
 
 ##### `spawn while ... { ... }` Capturing `&mut`
 
-**Compile-time error**: `spawn while` does not allow capturing `&mut` typed variables from the
-outside:
+**Compile-time error**: `spawn while` does not allow capturing external variables of type `&mut`:
 
 ```yaoxiang
 iter = make_iter()
-spawn while iter.has_next() {       // compile-time error
-    item = iter.next()              // iter is &mut, shared mutable across iterations = data race
+spawn while iter.has_next() {       // Compile-time error
+    item = iter.next()              // iter is &mut; sharing mutable state across iterations = data race
 }
 ```
 
-> **Not reintroducing the `Sync` trait**: consistent with RFC-024's "no Send/Sync" promise. Users
-> are required to switch to `ref` or to a non-spawn form.
+> **Do not reintroduce the `Sync` trait**: This is consistent with RFC-024's "No Send/Sync"
+> commitment. Users must switch to `ref` or a non-spawn form.
 
-##### `spawn if c { ... } else { ... }` Same Resource in Both Branches
+##### `spawn if c { ... } else { ... }` with the Same Resource in Both Branches
 
-**Legal without warning**: the if conditions are mutually exclusive, at most one branch executes, so
-there is no concurrency conflict:
+**Legal with no warning**: The `if` conditions are mutually exclusive, so at most one branch
+executes and there is no concurrency conflict:
 
 ```yaoxiang
 result = spawn if use_cache {
-    load_from_cache(key)            // branch 1: read cache
+    load_from_cache(key)            // Branch 1: read from cache
 } else {
-    fetch(key)                      // branch 2: read URL
+    fetch(key)                      // Branch 2: read from URL
 }
 ```
 
 #### 2.6 Nested spawn
 
-A spawn expression can be nested; the inner layer creates an **independent concurrency domain**:
+Spawn expressions can be nested, and inner expressions create **independent concurrency domains**:
 
 ```yaoxiang
 (a, b) = spawn {
@@ -371,11 +373,12 @@ A spawn expression can be nested; the inner layer creates an **independent concu
 
 **Nesting semantics**:
 
-- The inner spawn is an independent concurrency domain (independent task queue, independent error
+- The inner spawn is an independent concurrency domain (independent task queues, independent error
   propagation)
-- Inner errors propagate independently to the outer layer (the outer task receives the error while
-  waiting for the inner to complete)
-- Inner resource type rules are tracked independently (not jointly checked with the outer layer)
+- Inner errors propagate independently to the outer level (the outer task receives the error while
+  waiting for the inner one to complete)
+- Inner resource-type rules are tracked independently (they are not checked jointly with the outer
+  rules)
 
 ```yaoxiang
 // spawn for nested inside spawn while
@@ -389,72 +392,72 @@ results = spawn for x in items {
 
 ### 3. Breaking with the Old Design
 
-| Old Design (RFC-001)                      | New Design (RFC-024 + RFC-032)                                |
-| ----------------------------------------- | ------------------------------------------------------------- |
-| Whole-program automatic DAG analysis      | Analysis only inside spawn expressions                        |
-| `@block` / `@eager` / `@auto` annotations | No annotations, dependency-driven                             |
-| `Send` / `Sync` trait                     | Not needed; ownership + `ref` handle everything automatically |
-| `future` / non-blocking handles           | Synchronous blocking, no callbacks                            |
-| `Mutex` / `RwLock` / `Atomic`             | `ref` automatically selects Rc / Arc                          |
-| L1 / L2 / L3 three-layer mental model     | Ordinary code sequential, spawn expressions parallel          |
-| Function coloring (async/await)           | No function coloring                                          |
-| `spawn` only modifies `{}` blocks         | `spawn` modifies any expression (see RFC-032)                 |
+| Old Design (RFC-001)                  | New Design (RFC-024 + RFC-032)                              |
+| ------------------------------------- | ----------------------------------------------------------- |
+| Whole-program automatic DAG analysis  | Analysis only within spawn expressions                      |
+| `@block`/`@eager`/`@auto` annotations | No annotations; dependency-driven                           |
+| `Send`/`Sync` trait                   | Not needed; ownership + ref handled automatically           |
+| `future`/non-blocking handle          | Synchronous blocking, no callbacks                          |
+| `Mutex`/`RwLock`/`Atomic`             | `ref` automatically chooses Rc/Arc                          |
+| L1/L2/L3 three-tier mental model      | Ordinary code is sequential; spawn expressions are parallel |
+| Function coloring (async/await)       | No function coloring                                        |
+| `spawn` modifies only `{}` blocks     | `spawn` modifies any expression (see RFC-032)               |
 
 ### 4. Return Rules
 
 YaoXiang's return rules are unified and explicit:
 
-| Notation                  | Return Value                                    | Description                           |
-| ------------------------- | ----------------------------------------------- | ------------------------------------- |
-| `= expr` (no braces)      | Directly return `expr`                          | The expression is the value           |
-| `= { ... }` (with braces) | Must use `return`, otherwise `Void` is returned | The block requires an explicit return |
+| Form                      | Return Value                                | Description                           |
+| ------------------------- | ------------------------------------------- | ------------------------------------- |
+| `= expr` (without braces) | Returns `expr` directly                     | The expression is the value           |
+| `= { ... }` (with braces) | Must use `return`; otherwise returns `Void` | The block requires an explicit return |
 
 ```yaoxiang
-// no braces: direct return
+// Without braces: return directly
 add: (a: Int, b: Int) -> Int = a + b
 
-// with braces: must use return
+// With braces: return is required
 process: (data: Data) -> Result = {
     validated = validate(data)?
     return ok(transform(validated))
 }
 
-// with braces but no return: returns Void
+// With braces but no return: return Void
 log: (message: String) -> Void = {
-    print(message)  // no return, returns Void
+    print(message)  // No return; returns Void
 }
 ```
 
 ### 5. User Mental Model
 
-> **Your ordinary code runs sequentially.**
+> **The ordinary code you write executes sequentially.**
 >
-> **When you want multiple things to happen together, put them inside `spawn <expr>`.**
+> **When you want several things to happen at once, put them inside `spawn <expr>`.**
 >
-> The shape of the expression decides how tasks are decomposed: every direct sub-expression in a
-> block runs in parallel; every iteration of a `for` runs in parallel; the selected branch of an
-> `if` is one task.
+> The shape of the expression determines how tasks are decomposed: each direct child expression in a
+> block runs in parallel; each iteration of a `for` runs in parallel; the selected branch of an `if`
+> is one task.
 >
-> **The whole spawn expression blocks synchronously, waiting for all tasks to finish.**
+> **The entire spawn expression blocks synchronously, waiting for all tasks to complete.**
 >
-> **No callbacks, no `await`, no strange annotations.**
+> **There are no callbacks, no `await`, and no strange annotations.**
 
 ```yaoxiang
-// ordinary code: runs sequentially
-a = compute_a()         // runs first
-b = compute_b(a)        // depends on a, runs after a is done
-c = compute_c(b)        // depends on b, runs after b is done
+// Ordinary code: sequential execution
+a = compute_a()         // Executes first
+b = compute_b(a)        // Depends on a; executes after a completes
+c = compute_c(b)        // Depends on b; executes after b completes
 
-// when parallelism is needed: use spawn
+// When parallelism is needed: use spawn
 (x, y, z) = spawn {
-    fetch("url1"),      // parallel
-    fetch("url2"),      // parallel
-    fetch("url3")       // parallel
+    fetch("url1"),      // Parallel
+    fetch("url2"),      // Parallel
+    fetch("url3")       // Parallel
 }
-// continue after all are done
+// Continue after all tasks complete
 process(x, y, z)
 
-// data parallelism: spawn for
+// Data parallelism: spawn for
 results = spawn for item in items {
     process(item)
 }
@@ -466,74 +469,75 @@ results = spawn for item in items {
 
 ### Advantages
 
-1. **Simple**: only one parallel primitive (`spawn`), which can modify any expression
-2. **Explicit**: users clearly know where things run in parallel and where sequentially, with no
-   implicit concurrency
-3. **Safe**: ownership rules extend naturally, with no extra type constraints like `Send` / `Sync`
-   required
-4. **Controllable**: no automatic parallel behavior, avoiding accidental concurrency issues
-5. **Synchronous**: caller blocks synchronously, code is easy to understand and debug
-6. **No function coloring**: no async/await function-coloring problem
-7. **Compilation efficiency**: DAG analysis is confined within spawn expressions, compile time is
-   controllable
-8. **Orthogonality**: spawn composes naturally with any control flow structure (see RFC-032)
+1. **Simple**: There is only one parallelism primitive (`spawn`), and it can modify any expression
+2. **Explicit**: Users know exactly where parallelism occurs and where execution remains sequential,
+   with no implicit concurrency
+3. **Safe**: Ownership rules extend naturally, with no additional type constraints such as
+   `Send`/`Sync`
+4. **Controllable**: There is no automatic concurrency behavior, avoiding unexpected concurrency
+   problems
+5. **Synchronous**: The caller blocks synchronously, making the code easy to understand and debug
+6. **No function coloring**: There is no async/await function-coloring problem
+7. **Efficient compilation**: DAG analysis is limited to spawn expressions, keeping compile time
+   under control
+8. **Orthogonality**: spawn combines naturally with arbitrary control-flow structures (see RFC-032)
 
 ### Disadvantages
 
-1. **Requires explicit spawn**: cannot parallelize automatically, users need to manually mark
+1. **Explicit spawn required**: Parallelism cannot be automatic, so users must manually mark
    parallel points
-2. **DAG analysis inside spawn expressions**: the compiler needs to perform dependency analysis
-   within spawn expressions
-3. **Incompatible with old code**: code using the old RFC-001 patterns needs to be migrated
+2. **DAG analysis within spawn expressions**: The compiler must perform dependency analysis within
+   each spawn expression
+3. **Incompatible with existing code**: Code using the old RFC-001 pattern must be migrated
 
 ---
 
 ## Alternatives
 
-| Alternative                           | Why Not Chosen                                                        |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| Whole-program automatic DAG (RFC-001) | High complexity, long compile times, uncontrollable behavior          |
-| async/await                           | Function coloring, steep learning curve, poor code readability        |
-| goroutine                             | No type safety, data races hard to detect                             |
-| Actor model                           | Message passing is complex, debugging is difficult                    |
-| CSP (Go channel)                      | No type safety, deadlocks hard to detect                              |
-| `spawn` only modifies `{}` blocks     | Breaks orthogonality, making `spawn for` a special case (see RFC-032) |
+| Alternative                           | Why It Was Not Selected                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| Whole-program automatic DAG (RFC-001) | High complexity, long compile times, and uncontrollable behavior        |
+| async/await                           | Function coloring, steep learning curve, and poor code readability      |
+| goroutine                             | No type safety, data races are difficult to detect                      |
+| Actor model                           | Complex message passing and difficult debugging                         |
+| CSP (Go channel)                      | No type safety, deadlocks are difficult to detect                       |
+| `spawn` modifies only `{}` blocks     | Breaks orthogonality and makes `spawn for` a special case (see RFC-032) |
 
 ---
 
 ## Implementation Strategy
 
-### Compile-time Analysis
+### Compile-Time Analysis
 
-1. **Expression shape recognition**: determine task decomposition based on the shape of the
-   expression after spawn (see RFC-032 §DAG Analysis)
-2. **DAG construction**: analyze dependency relations inside spawn expressions
-3. **Topological sort**: determine the execution order inside spawn expressions
-4. **Parallelism identification**: identify subtrees with no dependencies inside spawn expressions
-5. **Escape analysis**: choose Rc or Arc for `ref`
-6. **Resource conflict detection**: detect potential conflicts of resource types
+1. **Expression shape recognition**: Determine task decomposition from the shape of the expression
+   after spawn (see RFC-032 §DAG Analysis)
+2. **DAG construction**: Analyze dependency relationships within the spawn expression
+3. **Topological sorting**: Determine execution order within the spawn expression
+4. **Parallelism identification**: Identify dependency-free subtrees within the spawn expression
+5. **Escape analysis**: `ref` → Rc or Arc
+6. **Resource conflict detection**: Detect potential conflicts among resource types
 
 ### Module Organization
 
-spawn-related code is uniformly placed in `frontend/core/spawn/`:
+All spawn-related code is placed under `frontend/core/spawn/`:
 
 ```
 frontend/core/spawn/
 ├── mod.rs           # spawn module entry point
-├── placement.rs     # spawn occurrence location validity check
+├── placement.rs     # validity check for spawn occurrences
 └── analysis.rs      # task identification, dependency analysis, resource conflict detection
 ```
 
-> **Migration note** (2026-06-11): the existing `frontend/core/typecheck/passes/spawn_placement.rs`
+> **Migration note** (2026-06-11): The existing `frontend/core/typecheck/passes/spawn_placement.rs`
 > will be migrated to `frontend/core/spawn/placement.rs`. The `spawn_placement` module declaration
-> under the `typecheck/passes/` directory needs to be removed accordingly.
+> under the `typecheck/passes/` directory must be removed at the same time.
 
 ### Runtime Execution
 
-Referencing the Runtime architecture in [RFC-008](008-runtime-concurrency-model.md):
+The Runtime architecture from [RFC-008](008-runtime-concurrency-model.md) is referenced:
 
-- **Embedded Runtime**: no spawn support, executes immediately
-- **Standard Runtime**: supports spawn expressions
+- **Embedded Runtime**: No spawn support; executes immediately
+- **Standard Runtime**: Supports spawn expressions
 - **Full Runtime**: Standard + WorkStealer load balancing
 
 ### Dependencies
@@ -542,48 +546,48 @@ Referencing the Runtime architecture in [RFC-008](008-runtime-concurrency-model.
 - RFC-009 (Ownership model) → Completed
 - RFC-010 (Unified type syntax) → Completed
 - RFC-011 (Generics system) → Completed
-- RFC-032 (AST/IR refactoring) → jointly defines spawn with this document
+- RFC-032 (AST/IR refactoring) → Jointly defines spawn with this document
 
 ---
 
-## Design Decision Record
+## Design Decision Log
 
-| Decision                       | Decision                                          | Reason                                                         | Date       |
-| ------------------------------ | ------------------------------------------------- | -------------------------------------------------------------- | ---------- |
-| Parallel primitive             | `spawn <expr>`                                    | Simple, explicit, controllable                                 | 2026-06-05 |
-| Modification scope of spawn    | Any expression                                    | Syntactic orthogonality, eliminates `spawn for` special-casing | 2026-07-04 |
-| Task decomposition             | Determined by expression shape                    | Strong expressiveness, unified rules                           | 2026-07-04 |
-| Execution model                | Synchronous blocking                              | Easy to understand and debug                                   | 2026-06-05 |
-| DAG analysis scope             | Only within spawn expressions                     | Efficient compilation, controllable behavior                   | 2026-06-05 |
-| Sharing mechanism              | `ref` automatically selects Rc / Arc              | Simplifies user decisions                                      | 2026-06-05 |
-| Annotations                    | None                                              | Reduce code noise                                              | 2026-06-05 |
-| Send / Sync                    | Removed                                           | Ownership + `ref` are sufficient                               | 2026-06-05 |
-| Mutex / RwLock                 | Removed                                           | `ref` handles automatically                                    | 2026-06-05 |
-| future / handles               | Removed                                           | Synchronous blocking is simpler                                | 2026-06-05 |
-| Function coloring              | None                                              | Avoid async / await problems                                   | 2026-06-05 |
-| Resource types                 | Built-in + user-defined                           | Automatic serialization                                        | 2026-06-05 |
-| `spawn {}` errors              | Wait for all to finish, propagate the first error | Deterministic behavior                                         | 2026-06-05 |
-| `spawn for` errors             | Wait for all to finish, propagate the first error | Consistent with `spawn {}`                                     | 2026-07-04 |
-| `spawn while` errors           | Inherits while error semantics                    | Standard while behavior                                        | 2026-07-04 |
-| `spawn if` condition error     | c evaluated sequentially, failure → overall error | Intuitive                                                      | 2026-07-04 |
-| `spawn for` same resource      | Automatically degraded to sequential              | Safe degradation, not brutal rejection                         | 2026-07-04 |
-| `spawn while` capturing `&mut` | Compile-time error                                | Avoid data races, do not introduce Sync                        | 2026-07-04 |
-| `spawn if` same resource       | Legal without warning                             | Mutually exclusive branches do not conflict                    | 2026-07-04 |
-| Nested spawn                   | Inner layer is an independent concurrency domain  | Independent task queues, errors, resources                     | 2026-07-04 |
+| Decision                           | Resolution                                          | Rationale                                                      | Date       |
+| ---------------------------------- | --------------------------------------------------- | -------------------------------------------------------------- | ---------- |
+| Parallelism primitive              | `spawn <expr>`                                      | Simple, explicit, and controllable                             | 2026-06-05 |
+| Scope of the spawn modifier        | Any expression                                      | Syntactic orthogonality; eliminates `spawn for` special-casing | 2026-07-04 |
+| Task decomposition                 | Determined by expression shape                      | Expressive, unified rules                                      | 2026-07-04 |
+| Execution model                    | Synchronous blocking                                | Easy to understand and debug                                   | 2026-06-05 |
+| DAG analysis scope                 | Only within spawn expressions                       | Efficient compilation, controllable behavior                   | 2026-06-05 |
+| Sharing mechanism                  | `ref` automatically chooses Rc/Arc                  | Simplifies user decisions                                      | 2026-06-05 |
+| Annotations                        | None                                                | Reduces code noise                                             | 2026-06-05 |
+| Send/Sync                          | Removed                                             | Ownership + ref are sufficient                                 | 2026-06-05 |
+| Mutex/RwLock                       | Removed                                             | Handled automatically by ref                                   | 2026-06-05 |
+| future/handle                      | Removed                                             | Synchronous blocking is simpler                                | 2026-06-05 |
+| Function coloring                  | None                                                | Avoids async/await issues                                      | 2026-06-05 |
+| Resource types                     | Built-in + user-defined                             | Automatic serialization                                        | 2026-06-05 |
+| `spawn {}` errors                  | Wait for all to complete, propagate the first error | Deterministic behavior                                         | 2026-06-05 |
+| `spawn for` errors                 | Wait for all to complete, propagate the first error | Consistent with `spawn {}`                                     | 2026-07-04 |
+| `spawn while` errors               | Inherit while error semantics                       | Standard while behavior                                        | 2026-07-04 |
+| `spawn if` condition error         | c evaluated sequentially; failure → overall error   | Intuitive                                                      | 2026-07-04 |
+| `spawn for` with the same resource | Automatically degrade to serial                     | Safe degradation rather than blunt rejection                   | 2026-07-04 |
+| `spawn while` captures `&mut`      | Compile-time error                                  | Avoids data races without introducing Sync                     | 2026-07-04 |
+| `spawn if` with the same resource  | Legal with no warning                               | Mutually exclusive branches do not conflict                    | 2026-07-04 |
+| Nested spawn                       | Independent inner concurrency domain                | Independent task queue, errors, and resources                  | 2026-07-04 |
 
 ---
 
 ## References
 
-### YaoXiang Official Documentation
+### Official YaoXiang Documentation
 
 - [Concurrency Model Specification](../../reference/language-spec/concurrency.md)
-- [RFC-001 Concurrency Model (Deprecated)](../deprecated/001-concurrent-model-error-handling.md)
+- [RFC-001 spawn Model (Deprecated)](../deprecated/001-concurrent-model-error-handling.md)
 - [RFC-008 Runtime Concurrency Model](008-runtime-concurrency-model.md)
 - [RFC-009 Ownership Model](009-ownership-model.md)
 - [RFC-010 Unified Type Syntax](010-unified-type-syntax.md)
 - [RFC-011 Generics System](011-generic-type-system.md)
-- [RFC-032 spawn Unified Expression Modifier — AST/IR Refactoring](../review/032-spawn-unified-expression.md)
+- [RFC-032 Unified spawn Expression Modifier — AST/IR Refactoring](../review/032-spawn-unified-expression.md)
 
 ### External References
 
@@ -594,8 +598,8 @@ Referencing the Runtime architecture in [RFC-008](008-runtime-concurrency-model.
 
 ---
 
-## Lifecycle and Destination
+## Lifecycle and Disposition
 
-| State        | Location                    | Description                                                                |
-| ------------ | --------------------------- | -------------------------------------------------------------------------- |
-| **Accepted** | `docs/design/rfc/accepted/` | Supersedes RFC-001, jointly defines spawn with RFC-032 (runtime semantics) |
+| Status       | Location                    | Description                                                                   |
+| ------------ | --------------------------- | ----------------------------------------------------------------------------- |
+| **Accepted** | `docs/design/rfc/accepted/` | Supersedes RFC-001 and jointly defines spawn with RFC-032 (runtime semantics) |

@@ -4,12 +4,12 @@ title: 'F-string'
 
 # F-string
 
-f-string is a **template string** in YaoXiang—you can embed variables and expressions directly
-inside the string, and the compiler automatically performs type conversion and concatenation.
+An f-string is a **template string** in YaoXiang—you can embed variables and expressions directly in
+the string, and the compiler automatically performs type conversion and concatenation.
 
 ## Basic Usage
 
-Prefix the string with `f`, and use `{expression}` to insert values:
+Add the `f` prefix before a string and use `{expression}` to insert a value:
 
 ```yaoxiang
 name = "Alice"
@@ -19,7 +19,7 @@ greeting = f"Hello {name}, you are {age} years old"
 print(greeting)  // Hello Alice, you are 25 years old
 ```
 
-Compared to traditional concatenation, the differences of f-string are clear at a glance:
+Compared with traditional concatenation, the advantages of f-strings are immediately apparent:
 
 ```yaoxiang
 use std.string
@@ -28,7 +28,7 @@ name = "Alice"
 age = 25
 
 // ❌ Traditional concatenation: verbose and error-prone
-// Note: String has no .concat() instance method, nor Int.to_string()—both report E1053
+// Note: String has no .concat() instance method, and Int.to_string() does not exist either—both report E1053
 message = "Hello, age: " + string.format("{0}", age)
 
 // ✅ f-string: intuitive and concise
@@ -37,7 +37,7 @@ message2 = f"Hello {name}, age: {age}"
 
 ## Expression Interpolation
 
-`{}` is not limited to variables—you can put any expression inside:
+`{}` is not limited to variables—you can put any expression inside it:
 
 ```yaoxiang
 x = 10
@@ -57,30 +57,30 @@ pi = 3.14159265
 name = "hello"
 
 print(f"Pi: {pi}")       // Pi: 3.14159265
-print(f"Pi: {pi:.2f}")   // Pi: 3.14 (keep 2 decimal places)
+print(f"Pi: {pi:.2f}")   // Pi: 3.14 (2 decimal places)
 print(f"{255:x}")        // ff (hexadecimal)
 print(f"{1000:e}")       // 1.000000e+03 (scientific notation)
-print(f"{name:s}")       // hello (string display)
+print(f"{name:s}")       // hello (string representation)
 ```
 
 Common format specifiers:
 
-| Specifier | Meaning             | Example            | Output         |
-| --------- | ------------------- | ------------------ | -------------- |
-| `:.2f`    | Float, 2 decimals   | `f"{3.14159:.2f}"` | `3.14`         |
-| `:d`      | Decimal integer     | `f"{42:d}"`        | `42`           |
-| `:x`      | Hexadecimal         | `f"{255:x}"`       | `ff`           |
-| `:e`      | Scientific notation | `f"{1000:e}"`      | `1.000000e+03` |
-| `:s`      | String              | `f"{name:s}"`      | `hello`        |
+| Specifier | Meaning                 | Example            | Output         |
+| --------- | ----------------------- | ------------------ | -------------- |
+| `:.2f`    | Float, 2 decimal places | `f"{3.14159:.2f}"` | `3.14`         |
+| `:d`      | Decimal integer         | `f"{42:d}"`        | `42`           |
+| `:x`      | Hexadecimal             | `f"{255:x}"`       | `ff`           |
+| `:e`      | Scientific notation     | `f"{1000:e}"`      | `1.000000e+03` |
+| `:s`      | String                  | `f"{name:s}"`      | `hello`        |
 
-## Method Calls
+## Calling Methods
 
 You can call methods inside `{}`:
 
 ```yaoxiang
 use std.string
 
-// String length is available directly through name.len()
+// The string length can be obtained directly via name.len()
 name = "alice"
 
 print(f"Upper: {string.upper(name)}")  // Upper: ALICE
@@ -89,14 +89,14 @@ print(f"Length: {name.len()}")         // Length: 5
 
 ## Escaping Braces
 
-To output a literal `{` or `}`, just **double them** (consistent with Python):
+To output a literal `{` or `}`, **double it** (consistent with Python):
 
 ```yaoxiang
 print(f"{{literal braces}}")     // {literal braces}
 print(f"Set: {{1, 2, 3}}")       // Set: {1, 2, 3}
 ```
 
-Mixed use: double braces output a literal `{`, while a single brace is interpolation:
+Mixed usage: doubling outputs a literal `{`, while a single brace indicates interpolation:
 
 ```yaoxiang
 name = "YaoXiang"
@@ -104,10 +104,10 @@ name = "YaoXiang"
 print(f"{{name}} is {name}")     // {name} is YaoXiang
 ```
 
-## Multi-line f-string
+## Multiline f-strings
 
-Triple quotes `f"""..."""` support cross-line templates, and line breaks are part of the content
-(consistent with regular `"""` multi-line strings):
+Triple quotes `f"""..."""` support multiline templates, and line breaks are part of the content (the
+same as ordinary `"""` multiline strings):
 
 ```yaoxiang
 name = "Alice"
@@ -124,13 +124,13 @@ print(info)
 // City: Beijing
 ```
 
-Interpolation and escaped braces work as usual in multi-line templates, and string escapes (such as
-`\n`) also work.
+Interpolation and escaped braces work as usual in multiline templates, as do string escapes (`\n`,
+etc.).
 
-## How f-string Works
+## How f-strings Work
 
-When the compiler sees an f-string, it converts it into string concatenation. Semantically
-equivalent to:
+When the compiler encounters an f-string, it converts it into string concatenation. Semantically,
+this is equivalent to:
 
 ```yaoxiang
 use std.string
@@ -138,25 +138,25 @@ use std.string
 name = "Alice"
 age = 25
 
-// What you write
+// What you wrote
 f"Hello {name}, age: {age}"
 
-// Equivalent handwritten form (note: no .concat() / .to_string() instance methods,
-// nor implicit Int→String conversion)
+// Equivalent hand-written form (note: there are no .concat() / .to_string() instance methods,
+// and no implicit Int→String conversion)
 "Hello " + string.format("{0}", name) + ", age: " + string.format("{0}", age)
 ```
 
-This means f-string is not only more concise to write, but its runtime performance is on par with
-handwritten concatenation—**zero extra overhead**.
+This means f-strings are not only more concise to write, but also have runtime performance
+comparable to manual concatenation—**with zero additional overhead**.
 
 ## Summary
 
 :::: v-pre
 
-| Key point           | Syntax                     |
+| Key Point           | Syntax                     |
 | ------------------- | -------------------------- |
 | Basic interpolation | `f"text {var}"`            |
 | Expression          | `f"result: {x + y}"`       |
 | Formatting          | `f"value: {pi:.2f}"`       |
 | Escaped braces      | `f"{{not interpolation}}"` |
-| Multi-line          | `f"""..."""`               |
+| Multiline           | `f"""..."""`               |

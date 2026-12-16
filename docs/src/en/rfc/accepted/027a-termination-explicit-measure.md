@@ -1,153 +1,152 @@
 ---
-title: 'RFC-027a: Explicit Termination Measure'
-status: 'Under review'
-author: 'Chen Xu'
+title: 'RFC-027a: Explicit Measure for Termination Checking'
+status: 'Under Review'
+author: 'Chenxu'
 created: '2026-09-14'
 updated: '2026-12-12'
 issue: '#318'
 impl_status: 'partial'
 ---
 
-# RFC-027a: Explicit Termination Measure
+# RFC-027a: Explicit Measure for Termination Checking
 
-## Abstract
+## Summary
 
-RFC-027 §7 defines the termination-checking criterion as **refinement types** (the presence of a
-refinement enters verification mode), and §6.9 gives the language-level form of explicit measures
-(the built-in predicate `Terminates`, a core primitive alongside `Int` and `Never`). Both are
-language-design issues and belong to the host RFC, which is finalized.
+RFC-027 §7 defines the criterion for termination checking as **refinement types** (a refinement
+means entering verification mode), while §6.9 gives the language form of the explicit measure (the
+built-in predicate `Terminates`, a core primitive alongside `Int` and `Never`). Both are
+language-design decisions covered by the parent RFC and have been finalized.
 
-This sub-RFC takes up the implementation mechanisms: how obligations are generated from
-computational structures, how the decision pipeline is orchestrated, how diagnostics report errors
-and provide a direction for investigation when a proof cannot be established, how measures for
-mutual recursion are shared (SCC optimization), and how error codes are registered. **It does not
-repeat the language semantics**; it defines only the mechanisms.
+This sub-RFC takes on the implementation mechanisms: how obligations are generated from computation
+structures, how the decision pipeline is orchestrated, how diagnostics report errors and provide
+guidance when a proposition cannot be proved, how measures are shared across mutually recursive
+functions (SCC optimization), and how error codes are registered. **The language semantics are not
+repeated**; this RFC specifies only the mechanisms.
 
 ## Motivation
 
 ### Why a Sub-RFC Is Needed
 
-The criterion (refinement types enter verification mode) and the form (`Terminates` written in the
-type position) have already been settled in RFC-027, at language-level granularity. The remaining
-issues are too fine-grained and would bloat the host RFC:
+The criterion (refinement types entering verification mode) and the form (`Terminates` written in
+the type position) were settled at the language level in RFC-027. The remaining issues are too
+fine-grained and would bloat the parent RFC:
 
 - Where obligations come from (recursive call sites, loop back edges, path guards)
-- How tuple-returning measures are compared (lexicographic expansion)
-- Whether well-foundedness and strict decrease are separate obligations or should be combined
-- How automatic exploration and explicit measures coexist in a single pipeline
-- How mutual recursion can share one measure without repeating its definition and verification
-- How to report an error while providing **a direction for investigation** when nothing can be
-  proved
+- How to compare a measure when it returns a tuple (lexicographic expansion)
+- Whether well-foundedness and strict decrease are two independent obligations or one combined
+  obligation
+- How automatic exploration and explicit measures coexist in the same pipeline
+- How mutually recursive functions avoid repeatedly specifying and verifying the same measure
+- How to report an error while also providing **guidance** when a proposition cannot be proved
 
 ### Trigger
 
-The impetus came from #318: non-structural recursion (gcd-style non-direct decreases, mutual
-recursion, and merge partitioning) lies beyond the template sequences used by measure exploration
-(all four strategies in RFC-027 §6.2–6.5 take either "a variable of a bounded type" or "a target
-type + swap operation" as input), and it cannot be rewritten into an analyzable iterative pattern
-without undermining readability. The re-discussion clause in RFC-027's "Open Questions" section is
-therefore activated.
+This direction was prompted by #318: non-structural recursion (gcd-like non-directly-decreasing
+recursion, mutual recursion, merge partitioning) exceeds the template sequence for measure
+exploration (all four strategies in RFC-027 §6.2–6.5 take either a “variable of a bounded type” or a
+“target type + swap operation” as input), and it cannot be rewritten into an analyzable iterative
+pattern without sacrificing readability. The reconsideration clause in RFC-027’s “Open Questions”
+section is thereby activated.
 
 ## Proposal
 
-### Relationship to Automatic Exploration
+### Relationship with Automatic Exploration
 
-An explicit measure **is not another pipeline**; it is an input used after exploration fails. Once a
-measure is supplied, the same proof pipeline still verifies the same set of obligations: the
-producer (including SMT) submits a candidate certificate, `Kernel::check` adjudicates it, and
-`unsat` does not lead directly to `Proved` (RFC-027 §8). If an obligation is disproved, an error is
-reported with a counterexample; if it cannot be proved, an error is reported with a suggested
-direction for investigation. Full automation remains the default: exploration always runs first, and
-user intervention occurs only after exploration fails.
+Explicit measures and automatic exploration **share exactly the same proof pipeline** and verify the
+same set of obligations: the producer (including the SMT producer) submits a candidate certificate,
+`Kernel::check` decides it, and `unsat` does not lead directly to `Proved` (RFC-027 §8); a disproof
+produces an error with a counterexample, while failure to prove produces an error with checking
+guidance. `L0` skips the termination proof; `L1` verifies only the explicit `Terminates(m)` and does
+not run automatic exploration; `L2` runs automatic exploration for a `while` whose measure variable
+has a refinement annotation and likewise verifies the explicit measure.
 
-This makes both paths share every downstream mechanism—obligation generation, adjudication,
-lexicographic expansion, and diagnostic formatting each have a single implementation.
+This means that both paths share all downstream mechanisms—obligation generation, decision-making,
+lexicographic expansion, and diagnostic formatting all have a single implementation.
 
 ### Obligation Generation
 
-For a function `f` and a measure `m`, generate two **independent** obligations, expanded for every
+For a function `f` and a measure `m`, generate two **independent** obligations, expanded at each
 recursive call site (including cross-function calls within an SCC):
 
-1. **Well-foundedness**: `m(args) >= 0`—the measure lies in the natural numbers; when the measure
-   returns a non-natural-number type, use the lower bound of a well-founded order on that type.
-   Derive this from argument refinements; when it cannot be derived, it remains an unproven
-   obligation and is reported according to the "Decision Pipeline" section. There are no residual
-   obligations that may be skipped. A loop's well-foundedness obligation uses the loop condition as
-   a guard: non-negativity is required only while the loop continues.
-2. **Strict decrease**: at every call site, `m(callee_args) < m(caller_args)`, checked under a
-   **path guard**—the guard comes from the branch conditions surrounding that call site, reusing
-   RFC-009a's path-condition collection.
+1. **Well-foundedness**: `m(args) >= 0`—the measure lies in the natural numbers. When the measure
+   returns a non-natural-number type, use the lower bound under an appropriate well-founded ordering
+   for that type. Infer this from parameter refinements; when it cannot be inferred, it remains an
+   unproved obligation and must be reported as an error according to the “Decision pipeline.” There
+   are no residual obligations that may be skipped. A loop’s well-foundedness obligation carries the
+   loop condition as a guard: the measure is required to be nonnegative only while the loop
+   continues executing.
+2. **Strict decrease**: At every call site, `m(callee_args) < m(caller_args)` is decided under a
+   **path guard**—the guard comes from the branch condition containing the call site and reuses
+   RFC-009a path-condition collection.
 
-The two obligations are kept independent rather than combined because their failure directions
-differ: a well-foundedness failure means that the measure's range is incorrect (for example, an
-`Int` measure may be negative), whereas a decrease failure means that the recursive arguments do not
-move in the measure's direction. Diagnostics must distinguish them to provide the correct direction
-(see the "Diagnostics" section).
+The two obligations are independent rather than combined because their failure directions differ: a
+well-foundedness failure indicates that the measure’s value domain is incorrect (for example, `Int`
+may be negative), whereas a decrease failure indicates that the recursive arguments are not moving
+in that direction. Diagnostics must distinguish the two to provide the correct checking guidance
+(see the “Diagnostics” section).
 
-**Loops work the same way**, with "call site" replaced by "back edge": on every execution path
-through the loop body, `m(next-round state) < m(current-round state)`, with the guard coming from
-the loop condition and the branches in the body.
+**Loops work analogously**, with “call site” replaced by “back edge”: on every execution path
+through the loop body, `m(next_state) < m(current_state)`, with guards derived from the loop
+condition and branches in the body.
 
-**Lexicographic expansion**: when `m` returns a tuple `(m₁, …, mₖ)`, the obligation is expanded
-lexicographically into a disjunction chain—`(m₁' < m₁) ∨ (m₁' == m₁ ∧ m₂' < m₂) ∨ …`. Expansion is
-performed on the **obligation-generation side**; the SMT side retains linear fragments and does not
-depend on native solver support for lexicographic order.
+**Lexicographic expansion**: When `m` returns a tuple `(m₁, …, mₖ)`, the obligation is expanded
+according to lexicographic comparison into a disjunction
+chain—`(m₁' < m₁) ∨ (m₁' == m₁ ∧ m₂' < m₂) ∨ …`. The expansion is performed on the
+**obligation-generation side**; the SMT side retains linear fragments and does not depend on native
+solver support for lexicographic ordering.
 
 **The measure itself must be evaluable at compile time**: `m` must be a function whose evaluation
-can be established by constant folding or structural recursion—recursively deferring the termination
-problem to another unproven function is forbidden (to prevent infinite regress). Pathological
-measures are rejected by the existing E4012 (constant recursion too deep) and structural checks.
+can be proven through constant folding or structural recursion—recursively deferring the termination
+problem to another unproved function is forbidden (to prevent infinite regress). Pathological
+measures are caught by the existing E4012 (constant recursion too deep) and structural checks.
 
 ### Decision Pipeline
 
 ```
-1. 形参递减（结构递归，最强路径，先试）
-2. 测度探索：四策略模板序列（RFC-027 §6.2–6.5），找到一个即停止
-3. 探索成功 → 生成义务 → producer 交候选证书、Kernel::check 判定 → Proved
-4. 探索失败 → 检查类型位是否给出显式测度（Terminates）
-     有 → 取该测度生成义务 → 同一条判定
-     无 → E4021（终止无法证明，附建议的检查方向）
-5. 义务被判伪（反例经内核确认）→ E4022（测度不成立，附反例）
-6. 义务证不出（含求解器不可得时的未判定）→ 编译错误，附检查方向（见「诊断」）
+1. L0 → 跳过终止证明，不生成终止义务
+2. L1 → 仅对类型位给出的显式测度（Terminates）生成义务并判定，不运行自动探索
+3. L2 → 对度量变量带精化标注的 while 运行四策略模板序列（RFC-027 §6.2–6.5）；显式测度同样生成义务
+4. 候选测度 → 生成义务 → producer 交候选证书、Kernel::check 判定 → Proved
+5. L2 探索失败且未给出显式测度 → E4021（终止无法证明，附建议的检查方向）
+6. 义务被判伪（反例经内核确认）→ E4022（测度不成立，附反例）；义务证不出（含求解器不可得时的未判定）→ 编译错误，附检查方向（见「诊断」）
 ```
 
-Levels 1–3 are the path already established by RFC-027; this RFC adds level 4, level 6, and two
-error codes. The entire pipeline runs only when a refinement type triggers it (RFC-027 §7)—ordinary
-types without refinements generate no obligations.
+These entry points follow the verification layering in RFC-027 §7. Ordinary types without a
+refinement and without an explicitly supplied `Terminates(m)` do not generate termination
+obligations.
 
 ### Anchor: Unary and Binary Forms
 
-RFC-027 §6.9 defines two arities; this RFC explains where each is placed:
+RFC-027 §6.9 defines two arities; this RFC explains where each applies:
 
-| Form                    | Anchor                 | Placement                                                                                                                                                          |
-| ----------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Terminates(m)`         | Name of the binding    | Default form at the definition site—self-recursive functions and loops                                                                                             |
-| `Terminates(FnType, m)` | Explicit function type | When the function type to which the measure belongs must be stated explicitly (the measure is defined elsewhere, or the same measure serves multiple computations) |
+| Form                    | Anchor                         | Placement                                                                                                                                                             |
+| ----------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Terminates(m)`         | Name of the containing binding | Default form at the definition site—self-recursive functions and loops                                                                                                |
+| `Terminates(FnType, m)` | Explicit function type         | When the function type to which the measure belongs must be specified explicitly (the measure is defined elsewhere, or the same measure serves multiple computations) |
 
-Neither is a separate construct; they are two arities of the same predicate: a termination
-obligation always attaches to "the computation segment marked by the type position in which the
-refinement appears." Mutual recursion **need not** use the binary form—each of the two functions can
-use the unary form, with the sharing relationship identified by SCC (see below).
+These are not two constructs but two arities of the same predicate: a termination obligation always
+applies to “the computation denoted by the type position in which the refinement appears.” Mutual
+recursion **does not require** the binary form—each of the two functions can use its own unary form,
+and the sharing relationship is identified by the SCC (see the next section).
 
 ### SCC: Measure-Sharing Optimization
 
-For a group of mutually recursive functions (a strongly connected component in the call graph) that
-shares one measure, the obligation on a cross-function edge is
-`m_callee(callee_args) < m_caller(caller_args)`; when the members share a measure, this reduces to a
-same-measure decrease.
+If a group of mutually recursive functions (a strongly connected component in the call graph) shares
+the same measure, the obligation on a cross-function edge is
+`m_callee(callee_args) < m_caller(caller_args)`, which degenerates to a decrease under the same
+measure when the members share it.
 
-**This is an optimization, not a correctness prerequisite**: without sharing, each function can
-provide its own measure and close its own proof obligations and still pass. SCC's value is
-recognizing that "this group uses the same measure," avoiding repeated definition and repeated
-verification.
+**This is an optimization, not a prerequisite for correctness**: without sharing, each function can
+specify its own measure and form its own closed loop. The value of SCC is identifying that “this
+group uses the same measure,” eliminating repeated specification and repeated verification.
 
-A new **function-level call graph and SCC collection** must be built—the existing `TypeDepGraph`
-records type-annotation dependencies between variables (the VC trigger in RFC-027 §6.1); it is a
+A new **function-level call graph and SCC collection** is required—the existing `TypeDepGraph`
+records dependencies between type annotations on variables (the VC trigger in RFC-027 §6.1); it is a
 variable-level graph and cannot be reused.
 
 ### Examples
 
-#### gcd: Non-structural Recursion
+#### gcd: Non-Structural Recursion
 
 ```yaoxiang
 // Measure: an ordinary function that can be unit-tested and reused
@@ -161,21 +160,20 @@ gcd: Terminates((a: NonNegative(a), b: NonNegative(b)) -> Int, gcd_measure) = {
 
 Obligation generation:
 
-1. **Well-foundedness**: `gcd_measure(a, b) >= 0`, that is, `b >= 0`, follows directly from the
+1. **Well-foundedness**: `gcd_measure(a, b) >= 0`, that is, `b >= 0`—derived directly from the
    parameter refinement `NonNegative(b)`. Without this refinement (`b: Int`), the obligation cannot
-   be proved and is reported according to the "Decision Pipeline" section with a prompt to add a
-   lower-bound refinement.
-2. **Strict decrease**: at the sole recursive call site `gcd(b, a % b)`, with path guard `b != 0`,
-   the obligation is `gcd_measure(b, a % b) < gcd_measure(a, b)`; after substituting the measure
-   body, this becomes `a % b < b`.
-3. **Adjudication**: the producer proves that the negation `b > 0 ∧ a >= 0 ∧ a % b >= b` is
-   unsatisfiable and submits a certificate, which `Kernel::check` replays, yielding `Proved`
-   (`a % b` lies in `[0, b)` for nonnegative operands). The two actual arguments of the recursive
-   call must also satisfy the callee's parameter refinements (`b > 0`, `a % b >= 0`); these are
-   ordinary call-site obligations (RFC-027 §3) and are adjudicated separately from the termination
-   obligations.
+   be proved, so an error is reported according to the “Decision pipeline,” with a suggestion to add
+   the lower-bound refinement
+2. **Strict decrease**: The sole recursive call site is `gcd(b, a % b)`, with path guard `b != 0`;
+   the obligation `gcd_measure(b, a % b) < gcd_measure(a, b)` expands, after substituting the
+   measure body, to `a % b < b`
+3. **Decision**: The producer proves that the negation `b > 0 ∧ a >= 0 ∧ a % b >= b` is
+   unsatisfiable and submits a certificate; `Kernel::check` replays it → `Proved` (`a % b` lies in
+   `[0, b)` for nonnegative operands). The two actual arguments of the recursive call must also
+   satisfy the callee’s parameter refinements (`b > 0`, `a % b >= 0`); those are ordinary call-site
+   obligations (RFC-027 §3), decided separately from the termination obligations
 
-#### Loop: An Anonymous Construct Becomes Denotable
+#### Loop: An Anonymous Construct Gains a Denotation
 
 ```yaoxiang
 loop: (n: Int) -> Int = {
@@ -188,19 +186,20 @@ loop: (n: Int) -> Int = {
 }
 ```
 
-The `Terminates(m)` refinement applies to the value type of the loop body's tail expression, and its
-anchor is supplied by the binding name `acc`—the loop can therefore **be denoted by a name**,
-eliminating the "an anonymous construct has no denotation" dead end. This also explains the unity of
-the two arities: an obligation always attaches to the computation segment marked by the type
-position in which the refinement appears; there is no distinction between functions and loops.
+The `Terminates(m)` refinement applies exactly to the value type of the loop body’s tail expression,
+and the anchor is supplied by the binding name `acc`—the loop can therefore **be denoted**,
+eliminating the blind spot where “an anonymous construct has no denotation.” This also explains the
+unity of the two arities: an obligation always applies to the computation denoted by the type
+position in which the refinement appears; there is no difference between functions and loops.
 
-**Note the loop body's tail**: the value of a `while` expression is the value of its body block
-(spec §2.9). If the tail is written as the assignment statement `i = i + 1`, the block's value is
-`Void`, and `return acc` returning `Void` from `-> Int` is invalid. The example above adds the tail
-expression `i` after the assignment to provide the value—this example shows only the correct form.
+**Note the tail of the loop body**: The value of a `while` is the value of the loop-body block (spec
+§2.9). If the tail is written as the assignment statement `i = i + 1`, the block’s value is `Void`,
+and `return acc` returning `Void` from `-> Int` is invalid. The example above adds the tail
+expression `i` after the assignment to provide that value—this example presents only the correct
+form.
 
-Every obligation carries the guard `i < n`: well-foundedness `n - i >= 0`—the guard yields
-`n - i > 0` → Proved; decrease `(n - i') < (n - i)`, and substituting `i' = i + 1` yields `1 > 0` →
+All obligations carry the guard `i < n`: well-foundedness `n - i >= 0`—the guard yields `n - i > 0`
+→ Proved; decrease `(n - i') < (n - i)`, which becomes `1 > 0` after substituting `i' = i + 1` →
 Proved.
 
 #### Mutual Recursion: SCC-Shared Measure
@@ -218,206 +217,204 @@ is_odd: (n: NonNegative(n)) -> Terminates(nat) = {
 }
 ```
 
-Each function carries the unary form `Terminates(nat)`, and its parameter has a lower-bound
-refinement—without one, well-foundedness `nat(n) >= 0` cannot be proved. After SCC collection, the
-two functions are recognized as sharing the same measure, and the cross-function edge obligation
-`nat(n - 1) < nat(n)` holds under the guard `n != 0`; both functions are verified in a single closed
+Each function carries the unary form of `Terminates(nat)`, and its parameters carry lower-bound
+refinements—without them, well-foundedness `nat(n) >= 0` cannot be proved. After SCC collection, the
+two functions are identified as sharing the same measure; the cross-function edge obligation
+`nat(n - 1) < nat(n)` holds under the guard `n != 0`, and both functions are verified in one closed
 loop.
 
-Without SCC recognition, each function can still verify the same obligation independently—it merely
-repeats the verification once. This confirms SCC's role as an optimization.
+Without SCC identification, each function can still verify the same obligation independently—it
+merely repeats the verification once. This confirms that SCC’s role is an optimization.
 
 ### Diagnostics
 
-**Both well-foundedness and strict decrease must be `Proved`; failure to prove either is likewise an
-error, with the attached direction distinguishing the kind of failure.**
-
-This is consistent with host RFC-027 §6.8 (decrease and well-foundedness each submit a certificate
+**Both well-foundedness and strict decrease must be `Proved`; failure to prove either also produces
+an error, and diagnostics distinguish the failure category through the accompanying guidance.** This
+is consistent with the parent RFC-027 §6.8 (decrease and well-foundedness each submit a certificate
 verified by `Kernel::check`) and §12.2 (`Unproven` must not be silently accepted). The suggested
-direction for each of the four failure classes is:
+guidance for each of the four failure categories is:
 
-| Failure                           | Result            | Suggested direction for investigation                                                                                                                                            |
-| --------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Well-foundedness cannot be proved | Compilation error | Does the measure satisfy a lower bound over its possible values (for example, does an `Int` measure need `>= 0`)? Add a lower-bound refinement to the parameter or loop variable |
-| Strict decrease disproved         | E4022             | Do the recursive arguments actually move in the measure's decreasing direction? Attach a counterexample                                                                          |
-| Strict decrease cannot be proved  | Compilation error | As above, but without a counterexample; is the path guard strong enough?                                                                                                         |
-| No measure and exploration failed | E4021             | Suggest binding a name to the computation and providing a measure in the type position (RFC-027 §6.9)                                                                            |
+| Failure                          | Result        | Suggested guidance                                                                                                                                                                  |
+| -------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Well-foundedness unproven        | Compile error | Whether the measure has a lower bound over its possible values (for example, whether an `Int` measure needs `>= 0`); add a lower-bound refinement to the parameter or loop variable |
+| Strict decrease disproved        | E4022         | Whether the recursive arguments actually move in the measure’s decreasing direction; include a counterexample                                                                       |
+| Strict decrease unproven         | Compile error | As above, without a counterexample; whether the path guard is strong enough                                                                                                         |
+| No measure and exploration fails | E4021         | Suggest binding a name for the computation and supplying a measure in the type position (RFC-027 §6.9)                                                                              |
 
-Counterexamples are rendered according to RFC-013's diagnostic-message specification. With nonlinear
-path guards, the Sat counterexample may be unintuitive—record this as a known limitation and iterate
-with RFC-013.
+Counterexample presentation follows the RFC-013 diagnostic-message specification. Under nonlinear
+path guards, Sat counterexamples may be unintuitive—this is recorded as a known limitation and will
+evolve with RFC-013.
 
 ### Error Codes
 
-These align with the E4xxx proof-failure family (E4018 refinement predicate violation, E4020 proof
+Align with the E4xxx proof-failure family (E4018 refinement-predicate violation, E4020 proof
 function required):
 
-| Proposed code | Name                         | Trigger                                                                                                          |
-| ------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| E4021         | Termination cannot be proved | Exploration failed and the type position contains no explicit measure (prompt to provide a `Terminates` measure) |
-| E4022         | Measure does not hold        | The measure obligation is disproved (with a kernel-confirmed counterexample)                                     |
+| Proposed Code | Name                         | Trigger                                                                                                    |
+| ------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| E4021         | Termination cannot be proved | Exploration fails and the type position has no explicit measure (suggest providing a `Terminates` measure) |
+| E4022         | Measure does not hold        | A measure obligation is disproved (include a counterexample confirmed by the kernel)                       |
 
-Final numbering is subject to the actual state of the RFC-013 registry at implementation time
-(code-range validity is enforced by the build.rs gate).
+The final numbering is subject to the state of the RFC-013 registry at implementation time (the
+validity of the code range is enforced by the build.rs gate).
 
-The diagnostic code used when obligations remain unproven after an explicit measure is supplied
-(reusing E4021 "Termination cannot be proved", or using the general `Unproven` code) will be decided
-according to the RFC-013 registry during the implementation round; this document establishes only
-two things: it must be an error, and the diagnostic must include a suggested direction for
-investigation.
+The diagnostic code for an unproved obligation after an explicit measure is supplied (reusing E4021
+“termination cannot be proved,” or using the general `Unproven` code) will be decided during the
+implementation round according to the RFC-013 registry. This document specifies only two things: an
+error must be reported, and the diagnostic must include checking guidance.
 
 ### Existing Defects in the Diagnostic Layer
 
-In the current implementation, in-scope termination failures are reported as **E8001 "internal
-compiler error"** (`Unproven` is formatted as an ICE). Termination checking is not an ICE; occupying
-that code both misleads users and masks genuine failures. This RFC corrects that as well: in-scope
-termination failures use E4021/E4022, and the ICE code is returned to actual internal errors.
+In the current implementation, termination failures within scope are reported as **E8001 “internal
+compiler error”** (`Unproven` is formatted as an ICE)—termination checking is not an ICE, and
+occupying this code both misleads users and masks genuine failures. This RFC fixes that as well:
+termination failures within scope use E4021/E4022, and the ICE code is returned to genuine internal
+errors.
 
 ### Compiler Changes
 
-| Component                           | Change                                                                                                                                                                                                                                                           |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typecheck/layers/termination.rs`   | Unify the interfaces (the exploration path and the explicit-measure path share obligation generation and adjudication); integrate Z3 (production injects `default_solver()` in `checker.rs`, while wasm does not inject it; unit tests may inject a stub solver) |
-| Function call graph + SCC (**new**) | There is no cross-function call graph in the repository—`TypeDepGraph` is a variable-level type-dependency graph and cannot be reused. Add a function-level call graph and SCC collection to support measure sharing for mutual recursion                        |
-| Obligation generation               | Add: well-foundedness and strict-decrease obligations, path-guard injection, and lexicographic expansion                                                                                                                                                         |
-| Proof pipeline (RFC-009a / #292)    | Reuse the `ConstExpr → SMTLib` chain and mappings for operators such as `Mod`; no backend changes                                                                                                                                                                |
-| `util/diagnostic/codes/e4xxx.rs`    | Register E4021/E4022 (via the RFC-013 registry, with the build.rs gate taking effect)                                                                                                                                                                            |
-| locales ×6                          | Six-language templates for the two new codes                                                                                                                                                                                                                     |
-| Diagnostic layer                    | Move in-scope termination failures out of E8001 and onto the proof-failure family                                                                                                                                                                                |
+| Component                           | Change                                                                                                                                                                                                                                                             |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `typecheck/layers/termination.rs`   | Unify the interface (the exploration path and the explicit-measure path share obligation generation and decision-making); integrate Z3 (production injects `default_solver()` in `checker.rs`; it is not injected under wasm; unit tests may inject a stub solver) |
+| Function call graph + SCC (**new**) | There is no cross-function call graph in the repository—`TypeDepGraph` is a variable-level type dependency and cannot be reused. Create a function-level call graph and SCC collection to support measure sharing for mutual recursion                             |
+| Obligation generation               | Add: the two well-foundedness / strict-decrease obligations, path-guard injection, and lexicographic expansion                                                                                                                                                     |
+| Proof pipeline (RFC-009a / #292)    | Reuse the `ConstExpr → SMTLib` chain and operator mappings such as `Mod`; no backend changes                                                                                                                                                                       |
+| `util/diagnostic/codes/e4xxx.rs`    | Register E4021/E4022 (via the RFC-013 registry; the build.rs gate takes effect)                                                                                                                                                                                    |
+| locales ×6                          | Templates for the two new codes in six languages                                                                                                                                                                                                                   |
+| Diagnostic layer                    | Move termination failures within scope out of E8001 and onto the proof-failure family                                                                                                                                                                              |
 
 ### Backward Compatibility
 
-- Programs previously rejected because of termination checking but **without a refinement
-  annotation**: under the new criterion, they do not enter verification mode and compile directly—an
-  intentional relaxation that only loosens, never tightens, the rules.
-- Programs previously rejected because of termination checking and with a refinement annotation:
-  they can pass after a measure is added.
+- Programs previously rejected due to termination checking but **without refinement annotations** do
+  not enter verification mode under the new criterion and compile directly—a deliberate relaxation
+  that only loosens and never tightens the rules.
+- Programs previously rejected due to termination checking and with refinement annotations can pass
+  after supplying a measure.
 - Programs that specify an explicit measure but whose well-foundedness or decrease cannot be proved
-  (for example, `gcd: (a: Int, b: Int) -> Terminates(b)` without lower-bound parameter refinements):
-  they now produce compilation errors, and diagnostics tell the user to add lower-bound refinements.
-  This is an intentional tightening—"do not reject residual obligations" amounts to accepting an
-  unproven termination assertion. The behavior change is recorded in the host revision list and is
-  subject to user decision before implementation.
-- Positive structural-recursion cases and existing termination tests: expected output remains
-  unchanged.
+  (for example, `gcd: (a: Int, b: Int) -> Terminates(b)` without lower-bound refinements on the
+  parameters) now produce a compile error, with diagnostics suggesting lower-bound refinements. This
+  is a deliberate tightening—“not rejecting residual obligations” would mean accepting an unproved
+  termination assertion. The behavior change is recorded in the parent revision list and is subject
+  to user adjudication before rollout.
+- Structural-recursion positive examples and existing termination tests: expected output unchanged.
 
 ## Trade-offs
 
-### Benefits
+### Advantages
 
-- **No new syntax**: the measure is written in the type position, reusing the refinement-predicate
-  application mechanism; there is no `decreases`-style syntax position.
-- **Alignment with proof-domain behavior**: the termination domain gains a fallback channel
-  consistent with the correctness domain, but the placement differs—an unprovable proposition in the
-  correctness domain is written as a proof function in the **body**, whereas a measure that
-  exploration cannot find in the termination domain is declared in the **type position**. Both use
-  the same mechanism (both are refinement-type applications).
-- **Infrastructure reuse**: obligations consist of linear arithmetic and path guards and use the
-  pipeline already connected by #292, with no new backend.
-- **Loops become denotable**: the binding name serves as the anchor, loops and functions are
-  isomorphic in obligation generation, and no special case is needed for loops.
+- **Zero new syntax**: The measure is written in the type position, reusing the refinement-predicate
+  application mechanism; there is no syntax position such as `decreases`.
+- **Aligned proof-domain behavior**: The termination domain gains a fallback channel consistent with
+  the correctness domain, but at a different location—propositions that cannot be proved in the
+  correctness domain write a proof function in the **body**, whereas measures that exploration
+  cannot find in the termination domain are declared in the **type position**. The mechanism is the
+  same in both cases (both are refinement-type applications).
+- **Reuse of existing infrastructure**: Obligations consist of linear arithmetic plus path guards
+  and use the pipeline already connected by #292; no new backend is needed.
+- **Loops gain denotation**: The binding name is the anchor; loops and functions are fully
+  isomorphic with respect to obligation generation, so no special case for loops is needed.
 
 ### Drawbacks and Risks
 
-- **The prerequisite infrastructure is no smaller than the "wiring"**: a function-level call graph
-  and SCC collection must be built, and Z3 is not yet integrated into the production pipeline. The
-  SCC portion may be deferred because it is an optimization, but the call graph comes from the same
-  source; deferring both means mutual recursion must provide each function's own measure. This still
-  passes, but verification is repeated.
-- **Explicit measures impose an authoring burden on a low-frequency path**: the two-piece
-  combination (measure function + type-position declaration) is more verbose than an inline
-  annotation. This is accepted—the fallback is a low-frequency path, and in exchange the measure is
-  reusable and unit-testable. **Noise from the well-foundedness obligation**: whenever the measure
-  returns `Int`, `>= 0` must be proved each time. Mitigation: if a parameter refinement already
-  provides a lower bound, it is derived automatically; if it cannot be proved, an error identifies
-  the missing lower bound, and adding the parameter refinement resolves it. There is no escape hatch
-  for "do not reject residual obligations"—that would amount to accepting an unproven termination
-  assertion (RFC-027 §6.8, §12.2).
-- **Counterexample quality**: Sat counterexamples under nonlinear guards may be unintuitive. This is
-  a known limitation.
-- **`Terminates` is the only predicate for which the compiler writes the body**: this departs from
-  the purity of "all predicate bodies are writable by users." The reason is that its assertion (a
-  measure decrease at every call site or back edge) is embedded in the computational structure, and
-  user-written predicates cannot refer to function or loop bodies. The built-in surface converges on
-  one name, with no new mechanism.
+- **The amount of prerequisite infrastructure is no smaller than the “wiring”**: A function-level
+  call graph and SCC collection must be created, and Z3 is not yet connected to the production
+  pipeline. The SCC portion can be deferred (it is an optimization), but the call-graph work is
+  coupled to the SCC work; if deferred, mutually recursive functions can only specify their measures
+  separately—still passing, but with repeated verification.
+- **Explicit measures add writing overhead on low-frequency paths**: The two-part setup (measure
+  function + type-position declaration) is more verbose than an inline annotation. Accept this—the
+  fallback is for low-frequency paths, and in exchange the measure is reusable and unit-testable.
+  **Noise from the well-foundedness obligation**: Whenever the measure returns `Int`, `>= 0` must be
+  proved. Mitigation: if the parameter refinement already supplies a lower bound, derive it
+  automatically; when it cannot be proved, report an error and identify which lower bound is
+  missing, after which adding the parameter refinement suffices. Do not provide a “do not reject
+  residual obligations” escape hatch—that would mean accepting an unproved termination assertion
+  (RFC-027 §6.8, §12.2).
+- **Counterexample quality**: Sat counterexamples under nonlinear guards are unintuitive. This is a
+  known limitation.
+- **`Terminates` is the only predicate for which the compiler generates the body**: This departs
+  from the purity of “all predicate bodies can be written by users.” The reason is that its
+  assertions (measure decrease at every call site/back edge) are inherent to the computation
+  structure, and user-written predicates cannot refer to the function body or loop body. The
+  built-in surface is reduced to a single name, with no new mechanism.
 
 ## Alternatives
 
-- **Inline annotation syntax `with decreases (b)`**: an early proposal in this issue, now withdrawn.
-  The decision in RFC-027 is that "termination checking leaves no **annotation syntax** escape
-  hatch." Inline annotation turns unsupported termination patterns into a syntax position rather
-  than a type position, contrary to the worldview that "everything is a YaoXiang function and
-  everything is verified by the type checker."
-- **Standalone proof function (`gcd_proof` returns `Terminates(f, m)`, discovered by scanning return
-  types)**: an early design, now discarded. It introduces four kinds of complexity: a "discovery
-  mechanism," a "naming convention," "choosing the first of multiple candidates," and "how names in
-  a proof function's body are resolved." All four arise because the proof was placed outside the
-  type. Moving it into the type position eliminates all four.
-- **Allow only the measure into the type (`Terminates(m)`) and remove the binary form**: this is
-  shorter, but it loses the position for explicitly stating which function type owns the measure
-  (when the measure is defined elsewhere, or the same measure serves multiple computations). The two
-  forms are two arities of the same predicate, and retaining them costs almost nothing.
-- **No fallback; require users to rewrite into an analyzable iterative pattern**: this is the status
-  quo. gcd, merge partitioning, and mutual recursion cannot be rewritten without undermining
-  readability—which is precisely the condition that triggers the re-discussion clause.
+- **Inline annotation syntax for `with decreases (b)`**: An early proposal in this issue, now
+  withdrawn. “Termination checking must not leave an opening for **annotation syntax**” was the
+  final decision of RFC-027. Inline annotations would turn unsupported termination patterns into a
+  syntax position rather than a type position, contrary to the worldview that “everything is a
+  YaoXiang function and everything is verified by the type checker.”
+- **Standalone proof function (a `gcd_proof` returning `Terminates(f, m)`, discovered by scanning
+  return types)**: An early design. It has been discarded because it introduced four kinds of
+  complexity: a “discovery mechanism,” a “naming convention,” “selecting the first among multiple
+  candidates,” and “how names in a proof-function body are resolved.” All four disappear once the
+  proof is written in the type position.
+- **Allow only the measure to enter the type (`Terminates(m)`) and eliminate the binary form**: This
+  is shorter, but it loses the expressive position for “explicitly specifying measure ownership”
+  (when the measure is defined elsewhere or the same measure serves multiple computations, there is
+  nowhere to put it). The two arities belong to the same predicate, and retaining them costs
+  virtually nothing.
+- **Do not provide a fallback and require users to rewrite into an analyzable iterative pattern**:
+  This is the status quo. gcd / merge partitioning / mutual recursion cannot be rewritten without
+  sacrificing readability—this is precisely the trigger condition for the reconsideration clause.
 
 ## Non-Goals
 
-- No new syntax, keywords, or annotation positions.
-- No generalized extension of automatic measure synthesis (the four strategies retain RFC-027's
-  established plan; anything beyond that scope uses an explicit measure). General measure inference
-  belongs to the undecidable side of "discovery": only template boundaries can be defined, and
+- Do not add syntax, keywords, or annotation positions.
+- Do not pursue a generalized extension for automatic measure synthesis (the four strategies retain
+  RFC-027’s established plan; out-of-scope cases use an explicit measure). General measure inference
+  belongs to the undecidable side of “discovery”; only template boundaries can be specified, and
   completeness cannot be promised.
-- No joint solving with RFC-009a borrowed propositions (each is adjudicated independently, with a
-  shared backend).
-- No totality checking at the dependent-type level.
-- No requirement that measures return a natural-number type (there is no attempt to pursue Lean's
-  `WellFoundedRelation` type-class mechanism)—the measure's return type is unrestricted, and
-  well-foundedness is an independent obligation handled by refinement inference or SMT.
+- Do not jointly solve borrowed propositions with RFC-009a (each is decided independently while
+  sharing the backend).
+- Do not perform totality checking at the dependent-type level.
+- Do not require the measure to return a natural-number type (do not pursue Lean’s
+  `WellFoundedRelation` type-class mechanism)—the measure’s return type is unrestricted, and
+  well-foundedness is handled as an independent obligation by refinement inference or SMT.
 
-## Stages and Acceptance
+## Phases and Acceptance
 
 - [x] Obligation generation: well-foundedness / strict decrease, path-guard injection
 - [x] Explicit-measure wiring: unary-form anchor resolution (return type position / binding
-      position) + extraction of the measure from the type position
-- [x] SMT adjudication wiring (reuse the #292 pipeline; inject Z3 into the production pipeline—the
+      position) + type-position measure extraction
+- [x] SMT decision wiring (reuse the #292 pipeline; inject Z3 into the production pipeline—the
       previous injection point was never called)
-- [ ] Function-level call graph + SCC collection (measure-sharing optimization). Release condition:
-      a need arises for "the same measure to serve multiple computations" or for mutual recursion
-      without repeated verification
-- [ ] Lexicographic expansion (when a measure returns a tuple). Release condition: a real use case
-      appears for a tuple-returning measure
-- [x] E4021/E4022 registration + six-language locales (three-way consistency: codes ↔ locales ↔
-      RFC-013 code table)
-- [x] Diagnostic-layer fix: move in-scope termination failures out of E8001 and onto the
-      proof-failure family. E4021 already exists; E4022 goes through the user-facing domain via
-      `DisproofKind::MeasureNotDecreasing`, with a test case pinning it against degradation to an
-      ICE
-- [ ] E2E positive case: gcd (parameters have lower-bound refinements; both well-foundedness and
-      decrease are `Proved`), with no regression for structural recursion The existing case
-      `explicit_termination_measure.yx` has no lower-bound refinement and must be rewritten under
-      the hard obligation; subject to user decision before implementation
-- [ ] E2E negative case: explicit measure whose well-foundedness or decrease cannot be proved →
-      compilation error with a suggested direction for investigation
-- [ ] Loop-measure path obligations: a decreasing assignment inside a conditional branch is counted
-      only on paths that traverse it (RFC-027 "6.1 Design Principles"); an explicit measure on
-      `while true` likewise generates two obligations
+- [ ] Function-level call graph + SCC collection (measure-sharing optimization). Unblocking
+      condition: the need for “one measure to serve multiple computations” or for avoiding repeated
+      verification of mutual recursion appears
+- [ ] Lexicographic expansion (when the measure returns a tuple). Unblocking condition: a real use
+      case for a tuple-returning measure appears
+- [x] Register E4021/E4022 + six-language locales (three-way consistency: codes ↔ locales ↔ RFC-013
+      code table)
+- [x] Diagnostic-layer correction: move termination failures within scope out of E8001 and onto the
+      proof-failure family. E4021 already exists; E4022 takes the user-facing path via
+      `DisproofKind::MeasureNotDecreasing`; a test case pins it so it cannot be downgraded to an ICE
+- [ ] E2E positive case: gcd (parameters with lower-bound refinements, both well-foundedness and
+      decrease `Proved`), zero regressions for structural recursion The existing test case
+      `explicit_termination_measure.yx` lacks lower-bound refinements and must be rewritten under
+      the mandatory-obligation rule; subject to user adjudication before rollout
+- [ ] E2E negative case: well-foundedness or decrease of an explicit measure cannot be proved →
+      compile error with checking guidance
+- [ ] Path obligations for loop measures: a decreasing assignment inside a conditional branch is
+      counted only on paths that traverse it (RFC-027 “6.1 Design Principles”); an explicit measure
+      on `while true` likewise generates both obligations
 - [x] E2E negative case: measure does not hold → E4022 (with counterexample); no measure → E4021
-- [x] E2E positive case (loop, type-side): the type check for the binding form `Terminates(n - i)`
-      succeeds (D5 resolved)
-- [ ] E2E pending implementation: `is_even`–`is_odd` mutual recursion (awaiting SCC)
-- [ ] Binary form `Terminates(FnType, m)` (on hold). Release condition: see §Anchor
-- [x] Criterion regression: recursion and loops without refinement annotations are no longer
-      rejected by termination checking; obligations are still triggered when refinement annotations
-      are present
-- [x] Acceptance demonstration: write a declaration whose measure does not hold → compilation fails
-      with a readable counterexample (`measure_not_decreasing_err.yx`); after correcting it,
-      compilation passes (`measure_decreasing.yx`)
+- [x] E2E positive case (loop · type side): type checking for the binding form of
+      `Terminates(n - i)` succeeds (D5 resolved)
+- [ ] E2E pending implementation: `is_even`-`is_odd` mutual recursion (awaiting SCC)
+- [ ] Binary form `Terminates(FnType, m)` (park). Unblocking condition: see §Anchor
+- [x] Criterion regression: recursive functions and loops without refinement annotations are no
+      longer rejected by termination checking; when refinement annotations are present, obligations
+      are triggered as usual
+- [x] Acceptance demo: write a declaration whose measure does not hold → compilation fails with a
+      readable counterexample (`measure_not_decreasing_err.yx`); after correcting it, it passes
+      (`measure_decreasing.yx`)
 
-## Related Work
+## Related Documents
 
 - #318 (the issue that initiated this RFC), #251 (parent milestone P1)
-- RFC-027 (host: §7 refinement-type criterion, §6.1–6.5 four measure-exploration strategies, §6.9
-  explicit measure, §"Open Questions" re-discussion clause)
+- RFC-027 (parent: §7 refinement-type criterion, §6.1–6.5 four measure-exploration strategies, §6.9
+  explicit measure, §Open Questions reconsideration clause)
 - RFC-009a / #292 (shared SMT pipeline and path-condition collection—prerequisite infrastructure)
 - RFC-013 (error-code registry and proof-failure semantic family)
