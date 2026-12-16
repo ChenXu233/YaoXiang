@@ -72,7 +72,14 @@ fn test_build_opt_level_o2_rejects_bytecode_emit() {
     );
 }
 
-#[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "llvm",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+))]
 mod enabled {
     use super::test_yx_bin;
     use std::io::Write;
@@ -4815,13 +4822,15 @@ mod enabled {
 
     #[test]
     fn test_native_fs_path_ops_match_vm() {
-        // Arrange: Linux 分隔符下 path_join 的绝对/相对/空基准与尾斜杠，
-        // basename/dirname/extension 的常规与 dotfile 边界。
+        // Arrange: path_join 的绝对/相对/空基准与尾斜杠，basename/dirname/
+        // extension 的常规与 dotfile 边界。分隔符按平台（规格 §std.fs）：Windows
+        // 的 path_join 产反斜杠，其余输入在两种平台同结果。
+        let join_basic = if cfg!(windows) { "/tmp\\\\x" } else { "/tmp/x" };
         let source = concat!(
             "use std.assert\n",
             "use std.fs\n",
             "main: () -> Void = {\n",
-            "    assert.assert(fs.path_join(\"/tmp\", \"x\") == \"/tmp/x\", \"join basic\")\n",
+            "    assert.assert(fs.path_join(\"/tmp\", \"x\") == \"JOIN_BASIC\", \"join basic\")\n",
             "    assert.assert(fs.path_join(\"/tmp/\", \"x\") == \"/tmp/x\", \"join trailing slash\")\n",
             "    assert.assert(fs.path_join(\"/tmp\", \"/abs\") == \"/abs\", \"join absolute\")\n",
             "    assert.assert(fs.path_join(\"\", \"x\") == \"x\", \"join empty base\")\n",
@@ -4833,10 +4842,11 @@ mod enabled {
             "    assert.assert(fs.path_extension(\".gitignore\") == \"\", \"extension dotfile\")\n",
             "}\n",
             "main()\n",
-        );
+        )
+        .replace("JOIN_BASIC", join_basic);
 
         // Act / Assert
-        assert_native_matches_vm(source, "fs_path_ops");
+        assert_native_matches_vm(&source, "fs_path_ops");
     }
 
     #[test]
@@ -8040,7 +8050,14 @@ mod enabled {
     }
 }
 
-#[cfg(not(all(feature = "llvm", target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(
+    feature = "llvm",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+)))]
 mod unavailable {
     use tempfile::TempDir;
     use yaoxiang::build_native_with_options;

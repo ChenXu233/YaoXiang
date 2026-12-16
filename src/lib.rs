@@ -330,7 +330,14 @@ pub fn build_native_project_with_options(
     optimize: bool,
     config: frontend::config::CompileConfig,
 ) -> Result<()> {
-    #[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "llvm",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    ))]
     {
         if debug_info {
             anyhow::bail!(
@@ -343,11 +350,18 @@ pub fn build_native_project_with_options(
         backends::llvm::compile_ir_to_executable(&module, &source_name, output_path, optimize)
     }
 
-    #[cfg(not(all(feature = "llvm", target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(
+        feature = "llvm",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    )))]
     {
         let _ = (entry, output_path, debug_info, optimize, config);
         anyhow::bail!(
-            "native executable support requires an x86-64 Linux engine built with --features llvm; no bytecode was written"
+            "native executable support requires an x86-64 Linux, arm64 macOS, or x86-64 Windows engine built with --features llvm; no bytecode was written"
         )
     }
 }
@@ -371,7 +385,14 @@ pub fn build_native_with_options(
     debug_info: bool,
     optimize: bool,
 ) -> Result<()> {
-    #[cfg(all(feature = "llvm", target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "llvm",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    ))]
     {
         if debug_info {
             anyhow::bail!(
@@ -382,11 +403,18 @@ pub fn build_native_with_options(
         backends::llvm::compile_ir_to_executable(&module, &source_path_str, output_path, optimize)
     }
 
-    #[cfg(not(all(feature = "llvm", target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(
+        feature = "llvm",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    )))]
     {
         let _ = (source_path, output_path, debug_info, optimize);
         anyhow::bail!(
-            "native executable support requires an x86-64 Linux engine built with --features llvm; no bytecode was written"
+            "native executable support requires an x86-64 Linux, arm64 macOS, or x86-64 Windows engine built with --features llvm; no bytecode was written"
         )
     }
 }

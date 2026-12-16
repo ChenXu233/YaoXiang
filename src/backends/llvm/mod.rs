@@ -7,6 +7,9 @@ mod analysis;
 mod codegen;
 mod linker;
 
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod windows_llvm;
+
 #[cfg(test)]
 mod tests;
 
@@ -27,9 +30,31 @@ use analysis::analyze_module;
 use codegen::Emitter;
 use linker::link_executable;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const TARGET_TRIPLE: &str = "x86_64-unknown-linux-gnu";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const TARGET_CPU: &str = "x86-64";
 
-/// 将最终模块 IR 编译为 Linux x86-64 可执行文件。
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const TARGET_TRIPLE: &str = "aarch64-apple-darwin";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const TARGET_CPU: &str = "apple-m1";
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const TARGET_TRIPLE: &str = "x86_64-pc-windows-msvc";
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const TARGET_CPU: &str = "x86-64";
+
+fn initialize_host_target() {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Target::initialize_x86(&InitializationConfig::default());
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Target::initialize_aarch64(&InitializationConfig::default());
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    Target::initialize_x86(&InitializationConfig::default());
+}
+
+/// 将最终模块 IR 编译为宿主原生可执行文件（Linux x86-64 / macOS arm64 / Windows x86-64）。
 ///
 /// `optimize` 为 false 时保留 O0，true 时运行 LLVM `default<O2>`。
 /// 所有输出在链接成功后原子替换既有文件。
@@ -42,7 +67,7 @@ pub fn compile_ir_to_executable(
     let analysis = analyze_module(ir, source_name)?;
     // 目标机器在**发射前**建好：模块的 triple 与数据布局要跟着它落定，闭包环境的
     // 字节大小（`store size`）因此与最终目标机器同一份 ABI。
-    Target::initialize_x86(&InitializationConfig::default());
+    initialize_host_target();
     let triple = TargetTriple::create(TARGET_TRIPLE);
     let target = Target::from_triple(&triple)
         .map_err(|e| anyhow!("failed to select LLVM target {TARGET_TRIPLE}: {e}"))?;
@@ -54,10 +79,14 @@ pub fn compile_ir_to_executable(
     let machine = target
         .create_target_machine(
             &triple,
-            "x86-64",
+            TARGET_CPU,
             "",
             level,
-            RelocMode::PIC,
+            if cfg!(target_os = "windows") {
+                RelocMode::Default
+            } else {
+                RelocMode::PIC
+            },
             CodeModel::Default,
         )
         .ok_or_else(|| anyhow!("failed to create LLVM target machine for {TARGET_TRIPLE}"))?;
@@ -68,7 +97,7 @@ pub fn compile_ir_to_executable(
         source_name,
         &triple,
         machine.get_target_data(),
-    );
+    )?;
     let module = emitter.emit(ir)?;
     module.verify().map_err(|_| {
         anyhow!(
@@ -89,10 +118,33 @@ pub fn compile_ir_to_executable(
     }
 
     let work = TempDir::new().context("failed to create LLVM object scratch directory")?;
-    let object = work.path().join("module.o");
+    let object = work.path().join(if cfg!(target_os = "windows") {
+        "module.obj"
+    } else {
+        "module.o"
+    });
     machine
         .write_to_file(&module, FileType::Object, &object)
         .map_err(|e| anyhow!("failed to emit native object {}: {e}", object.display()))?;
-    let linker = std::env::var_os("YAOXIANG_CC").unwrap_or_else(|| OsString::from("cc"));
+    let linker = std::env::var_os("YAOXIANG_CC").unwrap_or_else(default_native_c_driver);
     link_executable(&object, output, &linker)
+}
+
+/// 默认的系统 C 工具链驱动。Windows 用 clang-cl，与 LLVM 同源并自带
+/// MSVC 工具链发现；Linux/macOS 沿用 `cc`。
+fn default_native_c_driver() -> OsString {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(prefix) = std::env::var_os("LLVM_SYS_231_PREFIX") {
+            let candidate = Path::new(&prefix).join("bin").join("clang-cl.exe");
+            if candidate.is_file() {
+                return candidate.into_os_string();
+            }
+        }
+        OsString::from("clang-cl")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        OsString::from("cc")
+    }
 }

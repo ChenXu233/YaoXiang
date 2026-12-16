@@ -256,13 +256,13 @@ impl<'ctx> Emitter<'ctx> {
         source_name: &str,
         triple: &inkwell::targets::TargetTriple,
         target_data: TargetData,
-    ) -> Self {
+    ) -> Result<Self> {
         let module = context.create_module("yaoxiang_aot");
         module.set_triple(triple);
         module.set_data_layout(&target_data.get_data_layout());
         let builder = context.create_builder();
-        let runtime = declare_runtime(context, &module);
-        Self {
+        let runtime = declare_runtime(context, &module)?;
+        Ok(Self {
             context,
             module,
             builder,
@@ -281,7 +281,7 @@ impl<'ctx> Emitter<'ctx> {
             string_serial: 0,
             current_function: String::new(),
             target_data,
-        }
+        })
     }
 
     pub(super) fn emit(
@@ -5063,7 +5063,7 @@ fn function_type<'ctx>(
 fn declare_runtime<'ctx>(
     context: &'ctx inkwell::context::Context,
     module: &Module<'ctx>,
-) -> RuntimeFunctions<'ctx> {
+) -> Result<RuntimeFunctions<'ctx>> {
     let i64_ty = context.i64_type();
     let ptr_ty = context.ptr_type(AddressSpace::default());
     let location = [ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()];
@@ -5133,16 +5133,13 @@ fn declare_runtime<'ctx>(
         context.void_type().fn_type(&[], false),
         None,
     );
-    let read_line = module.add_function(
-        "__yx_rt_read_line",
-        string_type(context).fn_type(&[], false),
-        None,
-    );
-    let fs_read_file = module.add_function(
+    let read_line = declare_string_returning(context, module, "__yx_rt_read_line", &[])?;
+    let fs_read_file = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_read_file",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
     let fs_write_file = module.add_function(
         "__yx_rt_fs_write_file",
         i64_ty.fn_type(
@@ -5162,29 +5159,30 @@ fn declare_runtime<'ctx>(
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
         None,
     );
-    let fs_path_join = module.add_function(
+    let fs_path_join = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_path_join",
-        string_type(context).fn_type(
-            &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
-            false,
-        ),
-        None,
-    );
-    let fs_path_basename = module.add_function(
+        &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_path_basename = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_path_basename",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
-    let fs_path_dirname = module.add_function(
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_path_dirname = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_path_dirname",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
-    let fs_path_extension = module.add_function(
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_path_extension = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_path_extension",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
     let fs_mkdir = module.add_function(
         "__yx_rt_fs_mkdir",
         i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
@@ -5226,36 +5224,29 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
-    let int_to_string = module.add_function(
-        "__yx_rt_int_to_string",
-        string_type(context).fn_type(&[i64_ty.into()], false),
-        None,
-    );
-    let bool_to_string = module.add_function(
-        "__yx_rt_bool_to_string",
-        string_type(context).fn_type(&[i64_ty.into()], false),
-        None,
-    );
-    let string_copy = module.add_function(
+    let int_to_string =
+        declare_string_returning(context, module, "__yx_rt_int_to_string", &[i64_ty.into()])?;
+    let bool_to_string =
+        declare_string_returning(context, module, "__yx_rt_bool_to_string", &[i64_ty.into()])?;
+    let string_copy = declare_string_returning(
+        context,
+        module,
         "__yx_rt_string_copy",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
-    let fs_temp_dir = module.add_function(
-        "__yx_rt_fs_temp_dir",
-        string_type(context).fn_type(&[], false),
-        None,
-    );
-    let fs_mkdtemp = module.add_function(
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_temp_dir = declare_string_returning(context, module, "__yx_rt_fs_temp_dir", &[])?;
+    let fs_mkdtemp = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_mkdtemp",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
-    let fs_tmpfile = module.add_function(
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_tmpfile = declare_string_returning(
+        context,
+        module,
         "__yx_rt_fs_tmpfile",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
     let f64_ty = context.f64_type();
     let math_abs = module.add_function(
         "__yx_rt_math_abs_i64",
@@ -5553,40 +5544,37 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
         None,
     );
-    let str_substring = module.add_function(
+    let str_substring = declare_string_returning(
+        context,
+        module,
         "__yx_rt_str_substring",
-        string_type(context).fn_type(
-            &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()],
-            false,
-        ),
-        None,
-    );
+        &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()],
+    )?;
     let str_split = module.add_function(
         "__yx_rt_str_split",
         ptr_ty.fn_type(&string_compare, false),
         None,
     );
-    let str_replace = module.add_function(
+    let str_replace = declare_string_returning(
+        context,
+        module,
         "__yx_rt_str_replace",
-        string_type(context).fn_type(
-            &[
-                ptr_ty.into(),
-                i64_ty.into(),
-                ptr_ty.into(),
-                i64_ty.into(),
-                ptr_ty.into(),
-                i64_ty.into(),
-            ],
-            false,
-        ),
-        None,
-    );
-    let str_trim = module.add_function(
+        &[
+            ptr_ty.into(),
+            i64_ty.into(),
+            ptr_ty.into(),
+            i64_ty.into(),
+            ptr_ty.into(),
+            i64_ty.into(),
+        ],
+    )?;
+    let str_trim = declare_string_returning(
+        context,
+        module,
         "__yx_rt_str_trim",
-        string_type(context).fn_type(&[ptr_ty.into(), i64_ty.into()], false),
-        None,
-    );
-    RuntimeFunctions {
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    Ok(RuntimeFunctions {
         add: module.add_function("__yx_rt_add_i64", i64_ty.fn_type(&binary, false), None),
         sub: module.add_function("__yx_rt_sub_i64", i64_ty.fn_type(&binary, false), None),
         mul: module.add_function("__yx_rt_mul_i64", i64_ty.fn_type(&binary, false), None),
@@ -5670,7 +5658,61 @@ fn declare_runtime<'ctx>(
         dict_len,
         tuple_alloc,
         struct_alloc,
+    })
+}
+
+/// 返回 `YxString`（16 字节结构体）的运行时的声明适配。
+///
+/// Windows x64 MSVC ABI 对大于 8 字节的结构体返回使用隐藏的 sret 指针；C 前端在
+/// LLVM IR 里把它写成 `void(ptr sret, args...)`，而本发射层对 YaoXiang 函数用
+/// 直接的结构体返回值自洽调用。Windows 目标在这里声明真实的 C 符号为
+/// `void(第一参指针, 原参数...)`，再生成一个同名语义的内部包装 `{ptr,i64}(args...)`
+/// 承接原调用点：分配返回槽、调用 C 入口、读回结构体并返回。Linux/macOS 的
+/// System V 寄存器返回与现有声明一致，直接使用 C 符号。
+#[cfg(target_os = "windows")]
+fn declare_string_returning<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    module: &Module<'ctx>,
+    name: &str,
+    params: &[BasicMetadataTypeEnum<'ctx>],
+) -> Result<FunctionValue<'ctx>> {
+    let string_ty = string_type(context);
+    let ptr_ty = context.ptr_type(AddressSpace::default());
+    let mut c_params: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::with_capacity(params.len() + 1);
+    c_params.push(ptr_ty.into());
+    c_params.extend_from_slice(params);
+    let c_function = module.add_function(name, context.void_type().fn_type(&c_params, false), None);
+    let wrapper = module.add_function(
+        &format!("{name}__yx_sret_wrapper"),
+        string_ty.fn_type(params, false),
+        Some(Linkage::Internal),
+    );
+    let entry = context.append_basic_block(wrapper, "entry");
+    let builder = context.create_builder();
+    builder.position_at_end(entry);
+    let returned = llvm(builder.build_alloca(string_ty, "sret.out"))?;
+    let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(params.len() + 1);
+    arguments.push(returned.into());
+    for index in 0..params.len() {
+        let argument = wrapper
+            .get_nth_param(index as u32)
+            .ok_or_else(|| anyhow!("Windows sret wrapper {name:?} is missing parameter {index}"))?;
+        arguments.push(argument.into());
     }
+    llvm(builder.build_call(c_function, &arguments, ""))?;
+    let loaded = llvm(builder.build_load(string_ty, returned, "sret.load"))?;
+    llvm(builder.build_return(Some(&loaded)))?;
+    Ok(wrapper)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn declare_string_returning<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    module: &Module<'ctx>,
+    name: &str,
+    params: &[BasicMetadataTypeEnum<'ctx>],
+) -> Result<FunctionValue<'ctx>> {
+    Ok(module.add_function(name, string_type(context).fn_type(params, false), None))
 }
 
 /// 模块级堆根的类型集合：String 全局仍是借用视图，不登记退出钩子；只有

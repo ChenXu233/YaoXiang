@@ -4,7 +4,6 @@
 #define _DEFAULT_SOURCE 1
 #endif
 
-#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
@@ -13,7 +12,165 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <windows.h>
+
+// MSVC 的 CRT 用下划线前缀名与 _stat64；这里只在 Windows 分支做 ABI 适配，
+// POSIX 路径仍走系统原生入口。目录枚举用 Win32 FindFirstFileA/FindNextFileA
+// 实现同一份 DIR/dirent 形态，供 read_dir 与 walk 共用。
+#define stat _stat64
+#define mkdir(path, mode) _mkdir(path)
+#define rmdir _rmdir
+#define unlink _unlink
+#define close _close
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#endif
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
+
+struct dirent {
+    char d_name[260];
+};
+
+typedef struct yx_win_dir {
+    HANDLE handle;
+    WIN32_FIND_DATAA data;
+    struct dirent entry;
+    int first;
+} DIR;
+
+static void yx_win_dir_copy_name(DIR *dir) {
+    size_t length = 0;
+    while (length + 1 < sizeof(dir->entry.d_name) && dir->data.cFileName[length] != '\0') {
+        length += 1;
+    }
+    memcpy(dir->entry.d_name, dir->data.cFileName, length);
+    dir->entry.d_name[length] = '\0';
+}
+
+static DIR *yx_win_opendir(const char *path) {
+    const size_t path_len = strlen(path);
+    char *pattern = malloc(path_len + 3);
+    if (pattern == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    memcpy(pattern, path, path_len);
+    size_t cursor = path_len;
+    if (cursor == 0 || (pattern[cursor - 1] != '/' && pattern[cursor - 1] != '\\')) {
+        pattern[cursor] = '/';
+        cursor += 1;
+    }
+    pattern[cursor] = '*';
+    pattern[cursor + 1] = '\0';
+    DIR *dir = calloc(1, sizeof(DIR));
+    if (dir == NULL) {
+        free(pattern);
+        errno = ENOMEM;
+        return NULL;
+    }
+    dir->handle = FindFirstFileA(pattern, &dir->data);
+    free(pattern);
+    if (dir->handle == INVALID_HANDLE_VALUE) {
+        free(dir);
+        errno = ENOENT;
+        return NULL;
+    }
+    dir->first = 1;
+    yx_win_dir_copy_name(dir);
+    return dir;
+}
+
+static struct dirent *yx_win_readdir(DIR *dir) {
+    if (dir == NULL) {
+        return NULL;
+    }
+    if (dir->first != 0) {
+        dir->first = 0;
+        return &dir->entry;
+    }
+    if (!FindNextFileA(dir->handle, &dir->data)) {
+        return NULL;
+    }
+    yx_win_dir_copy_name(dir);
+    return &dir->entry;
+}
+
+static int yx_win_closedir(DIR *dir) {
+    if (dir == NULL) {
+        return 0;
+    }
+    FindClose(dir->handle);
+    free(dir);
+    return 0;
+}
+
+#define opendir yx_win_opendir
+#define readdir yx_win_readdir
+#define closedir yx_win_closedir
+
+static char *yx_win_mkdtemp(char *template) {
+    if (_mktemp_s(template, strlen(template) + 1) != 0) {
+        return NULL;
+    }
+    if (_mkdir(template) != 0) {
+        return NULL;
+    }
+    return template;
+}
+
+static int yx_win_mkstemp(char *template) {
+    if (_mktemp_s(template, strlen(template) + 1) != 0) {
+        return -1;
+    }
+    int descriptor = -1;
+    if (_sopen_s(
+            &descriptor,
+            template,
+            _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY,
+            _SH_DENYNO,
+            _S_IREAD | _S_IWRITE
+        ) != 0) {
+        return -1;
+    }
+    return descriptor;
+}
+
+#define mkdtemp yx_win_mkdtemp
+#define mkstemp yx_win_mkstemp
+
+#define YX_IS_PATH_SEP(c) ((c) == '/' || (c) == '\\')
+#else
+#include <dirent.h>
 #include <unistd.h>
+#define YX_IS_PATH_SEP(c) ((c) == '/')
+#endif
+
+#ifdef _WIN32
+// Windows CRT 默认文本模式会把 stdout 的 \n 翻成 \r\n，读取时还会做 CRLF 翻译；
+// VM 的 stdout 是 LF 字节流。所有控制台入口首次调用时把三条标准流切到二进制
+// 模式，保证 stdout 字节、read_line 与原地错误诊断在 Windows 与 VM 一致。
+static int yx_stdio_binary_ready = 0;
+static void yx_stdio_init_binary(void) {
+    if (yx_stdio_binary_ready == 0) {
+        yx_stdio_binary_ready = 1;
+        _setmode(_fileno(stdin), _O_BINARY);
+        _setmode(_fileno(stdout), _O_BINARY);
+        _setmode(_fileno(stderr), _O_BINARY);
+    }
+}
+#else
+#define yx_stdio_init_binary() ((void)0)
+#endif
 
 typedef struct {
     const char *file;
@@ -28,6 +185,7 @@ __attribute__((noreturn)) static void yx_fail(
     uint64_t message_len,
     YxLocation location
 ) {
+    yx_stdio_init_binary();
     fprintf(stderr, "error[E%04" PRIu64 "]: ", code);
     if (message != NULL) {
         fwrite(message, 1, (size_t)message_len, stderr);
@@ -143,6 +301,7 @@ __attribute__((noreturn)) void __yx_rt_shift_overflow(YX_LOCATION_ARGS) {
 
 void __yx_rt_print_i64(int64_t value, int64_t newline) {
     char buffer[32];
+    yx_stdio_init_binary();
     const int written = snprintf(buffer, sizeof buffer, "%" PRId64, value);
     if (written > 0) {
         fwrite(buffer, 1, (size_t)written, stdout);
@@ -153,6 +312,7 @@ void __yx_rt_print_i64(int64_t value, int64_t newline) {
 }
 
 void __yx_rt_print_bool(int64_t value, int64_t newline) {
+    yx_stdio_init_binary();
     const char *text = value != 0 ? "true" : "false";
     fwrite(text, 1, value != 0 ? 4u : 5u, stdout);
     if (newline != 0) {
@@ -161,6 +321,7 @@ void __yx_rt_print_bool(int64_t value, int64_t newline) {
 }
 
 void __yx_rt_print_str(const char *ptr, uint64_t len, int64_t newline) {
+    yx_stdio_init_binary();
     if (len != 0) {
         fwrite(ptr, 1, (size_t)len, stdout);
     }
@@ -171,6 +332,7 @@ void __yx_rt_print_str(const char *ptr, uint64_t len, int64_t newline) {
 
 // 多参数 print/println 的参数分隔符：VM 的 format_value_with_prefix 用单个空格。
 void __yx_rt_print_space(void) {
+    yx_stdio_init_binary();
     fputc(' ', stdout);
 }
 
@@ -356,12 +518,14 @@ __attribute__((noreturn)) static void yx_rc_fatal(
     const char *message,
     const void *object
 ) {
+    yx_stdio_init_binary();
     fprintf(stderr, "yx-rc: %s (object=%p)\n", message, object);
     fflush(stderr);
     exit(1);
 }
 
 static void yx_rc_report(void) {
+    yx_stdio_init_binary();
     fprintf(
         stderr,
         "yx-rc: alloc=%" PRIu64 " free=%" PRIu64 " live=%" PRIu64 "\n",
@@ -1097,6 +1261,7 @@ YxString __yx_rt_str_trim(const uint8_t *bytes, uint64_t len) {
 // std.io.read_line：读一行（去掉尾部 \n，若为 CRLF 再去掉 \r），EOF 返回空串。
 // 返回新建 owned 字符串；读失败写 stderr 并退出 1。
 YxString __yx_rt_read_line(void) {
+    yx_stdio_init_binary();
     size_t capacity = 128;
     size_t length = 0;
     char *buffer = malloc(capacity);
@@ -1276,7 +1441,7 @@ int64_t __yx_rt_fs_stat(const uint8_t *path, uint64_t path_len, int64_t kind) {
     return S_ISDIR(info.st_mode) ? 1 : 0;
 }
 
-// std.fs 路径分量操作（Linux 分隔符 '/'；与 Rust Path 的常用成功路径同口径）。
+// std.fs 路径分量操作（平台分隔符：Windows '\'、其它 '/'；与 Rust Path 的常用成功路径同口径）。
 static YxString yx_path_string(const uint8_t *bytes, uint64_t len) {
     uint8_t *result = yx_string_alloc(len);
     if (len != 0) {
@@ -1292,17 +1457,20 @@ YxString __yx_rt_fs_path_join(
     const uint8_t *rel,
     uint64_t rel_len
 ) {
-    if (rel_len != 0 && rel[0] == '/') {
+    if (rel_len != 0 && YX_IS_PATH_SEP(rel[0])) {
         return yx_path_string(rel, rel_len);
     }
     if (base_len == 0) {
         return yx_path_string(rel, rel_len);
     }
-    uint64_t base_used = base_len;
-    while (base_used > 1 && base[base_used - 1] == '/') {
-        base_used -= 1;
-    }
-    const int needs_separator = base[base_used - 1] != '/';
+    // 与 Rust Path::join 一致：保留 base 原有的尾分隔符；没有时才按平台补一个。
+    const uint64_t base_used = base_len;
+    const int needs_separator = !YX_IS_PATH_SEP(base[base_used - 1]);
+#ifdef _WIN32
+    const char separator = '\\';
+#else
+    const char separator = '/';
+#endif
     if (base_used > UINT64_MAX - rel_len - 1) {
         fputs("error: joined path is too long\n", stderr);
         exit(1);
@@ -1316,7 +1484,7 @@ YxString __yx_rt_fs_path_join(
     memcpy(joined, base, (size_t)base_used);
     uint64_t cursor = base_used;
     if (needs_separator) {
-        joined[cursor] = '/';
+        joined[cursor] = separator;
         cursor += 1;
     }
     if (rel_len != 0) {
@@ -1329,14 +1497,14 @@ YxString __yx_rt_fs_path_join(
 
 YxString __yx_rt_fs_path_basename(const uint8_t *path, uint64_t path_len) {
     uint64_t end = path_len;
-    while (end > 1 && path[end - 1] == '/') {
+    while (end > 1 && YX_IS_PATH_SEP(path[end - 1])) {
         end -= 1;
     }
-    if (end == 1 && path[0] == '/') {
+    if (end == 1 && YX_IS_PATH_SEP(path[0])) {
         return yx_path_string(path, 0);
     }
     uint64_t start = end;
-    while (start > 0 && path[start - 1] != '/') {
+    while (start > 0 && !YX_IS_PATH_SEP(path[start - 1])) {
         start -= 1;
     }
     const uint64_t length = end - start;
@@ -1349,20 +1517,20 @@ YxString __yx_rt_fs_path_basename(const uint8_t *path, uint64_t path_len) {
 
 YxString __yx_rt_fs_path_dirname(const uint8_t *path, uint64_t path_len) {
     uint64_t end = path_len;
-    while (end > 1 && path[end - 1] == '/') {
+    while (end > 1 && YX_IS_PATH_SEP(path[end - 1])) {
         end -= 1;
     }
     if (end == 0) {
         return yx_path_string(path, 0);
     }
     uint64_t slash = end;
-    while (slash > 0 && path[slash - 1] != '/') {
+    while (slash > 0 && !YX_IS_PATH_SEP(path[slash - 1])) {
         slash -= 1;
     }
     if (slash == 0) {
         return yx_path_string(path, 0);
     }
-    while (slash > 1 && path[slash - 1] == '/') {
+    while (slash > 1 && YX_IS_PATH_SEP(path[slash - 1])) {
         slash -= 1;
     }
     return yx_path_string(path, slash);
@@ -1370,11 +1538,11 @@ YxString __yx_rt_fs_path_dirname(const uint8_t *path, uint64_t path_len) {
 
 YxString __yx_rt_fs_path_extension(const uint8_t *path, uint64_t path_len) {
     uint64_t end = path_len;
-    while (end > 1 && path[end - 1] == '/') {
+    while (end > 1 && YX_IS_PATH_SEP(path[end - 1])) {
         end -= 1;
     }
     uint64_t start = end;
-    while (start > 0 && path[start - 1] != '/') {
+    while (start > 0 && !YX_IS_PATH_SEP(path[start - 1])) {
         start -= 1;
     }
     if (start == end || path[start] == '.') {
@@ -1406,7 +1574,11 @@ static int yx_fs_mkdir_single(const char *path) {
 
 static int yx_fs_mkdir_all_cstr(char *path) {
     for (char *cursor = path + 1; *cursor != '\0'; cursor += 1) {
-        if (*cursor != '/') {
+        if (!YX_IS_PATH_SEP(*cursor)) {
+            continue;
+        }
+        // Windows 的盘符前缀 `C:\` / `C:/` 是根，不是待创建的中间目录。
+        if (cursor == path + 2 && path[1] == ':') {
             continue;
         }
         *cursor = '\0';
@@ -1536,13 +1708,32 @@ YxString __yx_rt_string_copy(const uint8_t *value, uint64_t len) {
 // 组成；不自动回收，调用方自行 rmdir/remove。
 static const char *yx_system_temp_dir(void) {
     const char *configured = getenv("TMPDIR");
-    return configured != NULL && configured[0] != '\0' ? configured : "/tmp";
+#ifdef _WIN32
+    if (configured == NULL || configured[0] == '\0') {
+        configured = getenv("TEMP");
+    }
+    if (configured == NULL || configured[0] == '\0') {
+        configured = getenv("TMP");
+    }
+    if (configured == NULL || configured[0] == '\0') {
+        configured = ".";
+    }
+#else
+    if (configured == NULL || configured[0] == '\0') {
+        configured = "/tmp";
+    }
+#endif
+    return configured;
 }
 
 static char *yx_temp_template(const uint8_t *prefix, uint64_t prefix_len) {
     if (memchr(prefix, 0, (size_t)prefix_len) != NULL ||
-        memchr(prefix, '/', (size_t)prefix_len) != NULL) {
-        fputs("error: temp prefix must not contain '/' or NUL\n", stderr);
+        memchr(prefix, '/', (size_t)prefix_len) != NULL ||
+#ifdef _WIN32
+        memchr(prefix, '\\', (size_t)prefix_len) != NULL ||
+#endif
+        0) {
+        fputs("error: temp prefix must not contain a path separator or NUL\n", stderr);
         exit(1);
     }
     const char *directory = yx_system_temp_dir();
@@ -1558,7 +1749,7 @@ static char *yx_temp_template(const uint8_t *prefix, uint64_t prefix_len) {
     }
     memcpy(template, directory, directory_len);
     size_t cursor = directory_len;
-    if (cursor != 0 && template[cursor - 1] != '/') {
+    if (cursor != 0 && !YX_IS_PATH_SEP(template[cursor - 1])) {
         template[cursor] = '/';
         cursor += 1;
     }
@@ -2096,7 +2287,12 @@ static void yx_walk_collect(
     }
     const size_t directory_len = strlen(directory);
     const int needs_separator =
-        directory_len == 0 || directory[directory_len - 1] != '/';
+        directory_len == 0 || !YX_IS_PATH_SEP(directory[directory_len - 1]);
+#ifdef _WIN32
+    const char separator = '\\';
+#else
+    const char separator = '/';
+#endif
     for (uint64_t index = 0; index < entry_count; index += 1) {
         const size_t name_len = strlen(entries[index].name);
         const size_t full_len =
@@ -2109,7 +2305,7 @@ static void yx_walk_collect(
         memcpy(full, directory, directory_len);
         size_t cursor = directory_len;
         if (needs_separator) {
-            full[cursor] = '/';
+            full[cursor] = separator;
             cursor += 1;
         }
         memcpy(full + cursor, entries[index].name, name_len);

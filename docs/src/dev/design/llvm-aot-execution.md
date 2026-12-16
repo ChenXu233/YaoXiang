@@ -437,9 +437,14 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
 
 - [ ] **Linux ELF（`x86_64-unknown-linux-gnu`）**——原型能产出 ELF（`src/backends/llvm/mod.rs` 的
       `TARGET_TRIPLE`）；正式支持未发布，发布门槛按 RFC-018 逐项对账未完成。
-- [ ] **Windows x64 MSVC COFF（`x86_64-pc-windows-msvc`）**——未开始；可选 feature 目前只覆盖 Linux
-      x86-64。
-- [ ] **macOS Mach-O（`x86_64-apple-darwin` 与 `aarch64-apple-darwin`）**——未开始。
+- [ ] **Windows x64 MSVC COFF（`x86_64-pc-windows-msvc`）**——宿主原型已打通：同一条
+      `--features llvm` / `--emit exe` 路径按 `TARGET_TRIPLE` 产出 COFF，`clang-cl` 编译
+      最小 C 运行时后链接；`native_aot` 的 200 条判据在 Windows 全过。未接入 Windows CI、
+      未做发布验收。
+- [ ] **macOS Mach-O（`x86_64-apple-darwin` 与 `aarch64-apple-darwin`）**——arm64
+      宿主目标配置按 dev 的 `19c308a79` 移植（`aarch64-apple-darwin` / `apple-m1` /
+      `Target::initialize_aarch64` / `target-aarch64`）；尚未实机复验，x86_64 与正式
+      验收未完成。
 
 ### 前置
 
@@ -1097,9 +1102,16 @@ python scripts/dev/testsuite.py plan
 - **交付**：两个可复现的构建通道。无 LLVM 的通道构建默认 CLI、VM 与 Wasm
   Playground；有 LLVM 的通道构建可选后端。[现有 CI](https://github.com/ChenXu233/YaoXiang/blob/e64139dc3d10fb6e376ac6980a04a2ef2e296432/.github/workflows/ci.yml)
   使用 `--all-features`，这些作业显式准备锁定的 LLVM，不删 feature 来换取通过。
-- **固定组合**：Inkwell 0.11.0、LLVM 23.1、目标 `x86_64-unknown-linux-gnu`；系统 `cc` 编译并链接
-  `src/backends/llvm/runtime.c` 中的最小 C ABI 运行时。`YAOXIANG_CC` 可指定其他 C 驱动。官方构建设置
-  `LLVM_SYS_231_STRICT_VERSIONING=YES`，拒绝不匹配的 LLVM 主版本。批次工具分别用
+- **固定组合**：Inkwell 0.11.0、LLVM 23.1，宿主目标 `x86_64-unknown-linux-gnu` /
+  `aarch64-apple-darwin` / `x86_64-pc-windows-msvc`。Linux/macOS 用 `prefer-dynamic` 与系统
+  `cc` 编译并链接 `src/backends/llvm/runtime.c` 中的最小 C ABI 运行时。Windows x86-64 的
+  官方 LLVM 包只有 `LLVM-C.dll`/`LLVM-C.lib`，没有静态组件库或 `llvm-config`，因此该目标
+  用 `llvm23-1-no-llvm-linking`，由 `build.rs` 按 `LLVM_SYS_231_PREFIX`（缺省
+  `C:\Program Files\LLVM`）链接 `LLVM-C.lib`；构建与运行需要 `clang-cl` / `LLVM-C.dll`
+  在 PATH，`YAOXIANG_CC` 可覆盖 C 驱动。Windows 的 `{ptr,len}` C ABI 返回值在
+  `declare_string_returning` 里按 MSVC x64 的 sret 调用包装，标准流首次使用时切二进制
+  模式以保持 LF 字节语义。Linux/macOS 官方构建设置 `LLVM_SYS_231_STRICT_VERSIONING=YES`，
+  拒绝不匹配的 LLVM 主版本。批次工具分别用
   `python scripts/dev/scratch.py build <batch>` 和
   `python scripts/dev/scratch.py build <batch> --features llvm` 选择默认引擎与 LLVM 引擎。
 - **放行**：无 LLVM 的环境能完成默认构建；有 LLVM 的环境能验证模块、生成目标文件、链接并运行。另验缺链接器、LLVM 主版本不匹配两种失败，能分清是环境错误还是源程序错误。
