@@ -1069,14 +1069,14 @@ pub(super) struct FunctionAnalysis {
     pub(super) borrowed_frame_slots: HashSet<usize>,
     /// 从借用参数槽读出的 SSA 值：发射层跳过这些值的拷贝 retain 与 Drop 释放。
     pub(super) borrowed_values: HashSet<u32>,
-    /// 在作用域出口由发射层补一次 release 的容器槽位（S4.1）。
+    /// 在作用域出口由发射层补一次 release 的拥有堆资源的局部槽（S4.1；S3.6 起
+    /// 覆盖 String 与 Closure）。
     ///
-    /// 容器值的绑定/传参/返回被所有权层记成 **Move** 时，源槽不再进入释放计划
-    /// （本函数里没有它的 `Drop(Local)`）。AOT 的参数 ABI 是**借用**（callee 不
-    /// 拥有实参，见 R2/R3），因此这份引用仍由调用方在作用域出口释放：发射层在
-    /// 每条 `Ret` 路径上对这些槽做「读槽值 → release → 写零」。集合只收
-    /// **非帧前段**、类型是 `Vec`/`Dict`、且没有 `Drop(Local)` 事实的槽位；帧前段槽是
-    /// 调用方借入的引用，永不在这里释放。
+    /// 值被所有权层记成 **Move** 时，源槽不再进入释放计划（本函数里没有它的
+    /// `Drop(Local)`）。AOT 的参数 ABI 是**借用**（callee 不拥有实参，见 R2/R3），
+    /// 因此这份引用仍由调用方在作用域出口释放：发射层在每条 `Ret` 路径上对这些
+    /// 槽做「读槽值 → release → 写零」。集合只收**非帧前段**、非临时槽且没有
+    /// `Drop(Local)` 事实的带对象头槽位；帧前段槽是调用方借入的引用，永不在这里释放。
     pub(super) implicit_local_releases: Vec<usize>,
     /// 本函数里带 `Drop(Local)` 释放事实的槽位（S4.1，隐式出口释放的判据）。
     ///
@@ -3752,23 +3752,18 @@ fn analyze_stream(
             seen_non_phi = true;
         }
     }
-    // S4.1：被移出的容器局部槽没有 Drop(Local) 事实（所有权层把 Move 记成
-    // 「源槽已移交」）。AOT 的调用 ABI 是借用，所以这份引用仍由调用方在作用域
-    // 出口释放——发射层在每条 Ret 路径上补一次 release。帧前段槽是借入的引用，
-    // 不在集合里。
+    // S4.1 / S3.6：被移出的拥有堆资源的局部槽没有 Drop(Local) 事实（所有权层
+    // 把 Move 记成「源槽已移交」）。AOT 的调用 ABI 是借用，所以这份引用仍由
+    // 调用方在作用域出口释放——发射层在每条 Ret 路径上补一次 release。帧前段槽
+    // 是借入的引用，临时槽没有稳定类型，都不在集合里。
     let frame_prefix = frame_env.len() + params.len();
     let mut implicit: Vec<usize> = result
         .locals
         .iter()
         .filter(|(slot, ty)| {
             **slot >= frame_prefix
-                && matches!(
-                    ty,
-                    ScalarType::Vec(_)
-                        | ScalarType::Dict { .. }
-                        | ScalarType::Tuple(_)
-                        | ScalarType::Struct(_)
-                )
+                && !result.temp_locals.contains(slot)
+                && owns_heap_object(**ty)
                 && !result.local_releases.contains(slot)
         })
         .map(|(slot, _)| *slot)

@@ -3024,6 +3024,48 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_reassigned_string_local_releases_previous_value() {
+        // Arrange：局部 String 槽两次重赋值。旧值必须在覆写前释放；终值由作用域
+        // 出口的 Drop(Local) 回收，VM 与 O0/O2 的 stdout 仍逐字节一致。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    mut s = \"a\" + \"b\"\n",
+            "    s = s + \"c\"\n",
+            "    s = s + \"d\"\n",
+            "    io.println(s)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "reassigned_string_local");
+
+        // Assert
+        // alloc == free == 3、live == 0：三个拼接结果各释放一次。
+    }
+
+    #[test]
+    fn test_native_reassigned_vec_local_releases_previous_value() {
+        // Arrange：局部 Vec 槽被新列表覆写；容器句柄与旧数据区都必须在写前释放。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    mut xs = [1, 2]\n",
+            "    xs = [3, 4, 5]\n",
+            "    io.println(xs[0])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "reassigned_vec_local");
+
+        // Assert
+        // alloc == free == 2、live == 0，且 VM/O0/O2 的退出码与 stdout 一致。
+    }
+
+    #[test]
     fn test_native_string_literal_local_slot_is_not_zeroed() {
         // Arrange：字面量槽在第一次消费之后有一条 `Drop(Local)`，但同块后面又读。
         // 字面量的 release 是 immortal 空转，但**写零**会改变行为：第二个断言
@@ -5008,6 +5050,30 @@ mod enabled {
 
         // Act / Assert
         assert_native_rc_balanced(source, "std_list_string_higher_order");
+    }
+
+    #[test]
+    fn test_native_std_list_string_reduce_releases_reassigned_accumulator() {
+        // Arrange：String 元素的 reduce 循环每轮把新返回值赋回 acc。旧累加器
+        // 在覆写时释放；返回终值由调用方的局部槽回收，不再泄漏每轮中间串。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\", \"b\", \"c\"]\n",
+            "    joined = list.reduce(xs, (acc, s) => acc + s, \"\")\n",
+            "    assert.assert(joined == \"abc\", \"string reduce\")\n",
+            "    io.println(joined)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "std_list_string_reduce");
+
+        // Assert
+        // alloc == free == 4、live == 0：三个拼接结果与 Vec 各恰好回收一次。
     }
 
     #[test]

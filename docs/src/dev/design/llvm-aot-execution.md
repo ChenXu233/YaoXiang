@@ -203,6 +203,18 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `Closure` 不纳入本片；phi-only 的残留边界见「覆盖边界」。账本条目
       `string-ownership`。
 
+- [x] **S3.6 owned 局部重赋值的旧值释放**——局部槽每次被写入带对象头的值时，先按 R2
+      保留新值，再读槽里的旧值并 release；新旧同对象时计数净零。入口块为参与重
+      赋值释放的槽零初始化，首次写入的旧值为空指针（release 空转）。没有
+      `Drop(Local)` 事实的非帧前段、非临时拥有槽（String / Vec / Dict / Tuple /
+      Struct / Closure）由 `implicit_local_releases` 在每条 `Ret` 出口补一次
+      release。修复前 `mut s = ...; s = ...` 的中间串逐次泄漏、`std.list.reduce`
+      的 String 累加器 alloc=4/free=1/live=3；判据
+      `test_native_reassigned_string_local_releases_previous_value`、
+      `test_native_reassigned_vec_local_releases_previous_value`、
+      `test_native_std_list_string_reduce_releases_reassigned_accumulator`；账本条目
+      `local-slot-release`。
+
 - [x] **S4.1 `Vec` 容器第一片**——`Vec(T)`（T = `Int`/`Bool`/`Float`/`String`）
       的列表字面量构造（常量长度）、索引读写、`.length`、引用计数与别名、
       `String` 元素所有权与 E6003 越界诊断。类型面：`ScalarType::Vec(element)`
@@ -247,7 +259,7 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `push`/`append`/`len`/`contains` 与
       `concat`/`slice`/`reverse`/`first`/`last`/`get`/`map`/`filter`
       经 mono 特化后进入支持集（元素为 Int 与 String 的判据分别覆盖）；`reduce`
-      由同一特化路径进入支持集（判据覆盖 Int 元素）；其余
+      由同一特化路径进入支持集（判据覆盖 Int 与 String 元素）；其余
       `std.list`/`std.dict` 库函数仍带位置拒绝。
 
 - [x] **S4.2 `Dict` 容器第一片**——`Dict(K, V)`（K = `Int`/`Bool`/`String`、
@@ -1218,16 +1230,24 @@ python scripts/dev/testsuite.py plan
     `String` 走同一套记账，并补上两个此前没有
     的持有者：`LoadUpvalue` 读出的字符串（新值持有者）与 `MakeClosure` 的字符串环境
     字段（环境对象持有者）——不补这两处，源值的 `Drop(Value)` 会让环境字段悬空。
-  - **R2 的容器出口释放（S4.1/S4.2）**：容器值的绑定/传参/返回被所有权层记成 **Move** 时，
-    源槽不再进入释放计划（本函数里没有它的 `Drop(Local)`）。AOT 的调用 ABI 是**借用**
-    （callee 不拥有实参，R2/R3 都是拷贝/复制口径），所以这份引用仍由调用方在作用域
-    出口释放：发射层对「非帧前段、类型是 `Vec`/`Dict`、没有 `Drop(Local)` 事实」的槽位在
-    **每条 `Ret` 路径**上做一次「读槽值 → release → 写零」（`implicit_local_releases`）。
-    这些槽在入口块零初始化，未写过的路径上 `release(null)` 空转。帧前段槽（形参 /
-    env）是调用方借入的引用，永不在这里释放。判据
-    `test_native_vec_alias_copy_releases_with_last_reference` 与
-    `test_native_vec_string_element_returned_is_owned_exactly_once`（alloc == free、
+  - **R2 的局部槽隐式出口释放（S4.1/S4.2/S3.6）**：值的绑定/传参/返回被所有权层记成
+    **Move** 时，源槽不再进入释放计划（本函数里没有它的 `Drop(Local)`）。AOT 的调用
+    ABI 是**借用**（callee 不拥有实参，R2/R3 都是拷贝/复制口径），所以这份引用仍由
+    调用方在作用域出口释放：发射层对「非帧前段、非临时槽、带对象头、没有
+    `Drop(Local)` 事实」的槽位在**每条 `Ret` 路径**上做一次「读槽值 → release →
+    写零」（`implicit_local_releases`）。`String`/`Vec`/`Dict`/`Tuple`/`Struct`/`Closure`
+    都按这份事实回收；这些槽在入口块零初始化，未写过的路径上 `release(null)` 空转。
+    帧前段槽（形参 / env）是调用方借入的引用，永不在这里释放。判据
+    `test_native_vec_alias_copy_releases_with_last_reference`、
+    `test_native_vec_string_element_returned_is_owned_exactly_once` 与
+    `test_native_std_list_string_reduce_releases_reassigned_accumulator`（alloc == free、
     live == 0）。与 release.rs 头部的契约一致：释放点不够时由后端按 IR 事实再收紧。
+  - **局部槽重赋值释放（S3.6）**：局部槽每次被写入带对象头的值前，发射层先按 R2
+    保留新值（或按 R1/R3 直接收养新对象），再读槽里的旧值并 `release`，最后写入
+    新值；新旧同对象时计数净零。入口块为 `local_releases` 或
+    `implicit_local_releases` 中带对象头的槽零初始化，首次写入的旧值为空指针。
+    标量槽与帧前段借槽不参与。`std.list.reduce` 的 String 累加器重赋值与
+    `mut s = ...; s = ...` 由这条回收每个中间值。
   - **R2 的 Phi 单用 incoming 转移例外（S3.5，S4.1 起含 `Vec`、S4.2 起含 `Dict`）**：一条 `Phi`
     incoming
     的源值是 `String`、`Vec` 或 `Dict`、且同时满足四个守卫时，发射层**跳过这条边的 R2 retain**，
@@ -1242,7 +1262,7 @@ python scripts/dev/testsuite.py plan
     借用操作数分两种口径：闭包值（转移语义）作 `Ret` 时带位置拒绝——交出去的是一个
     callee 不拥有的引用；`String`（RFC-009 的 Dup 表：`Arc<str>`）与 `Vec`/`Dict`
     容器句柄作 `Ret` 是**复制**，发射层先 retain 再交出，调用方收养的是它自己的一份引用
-    （容器句柄是共享堆对象，与 `String` 同一口径；源槽若已移出，见上一条的容器出口释放）。
+    （容器句柄是共享堆对象，与 `String` 同一口径；源槽若已移出，见上一条的局部槽隐式出口释放）。
   - **R4 释放即取走**：`Drop(Value)` release 该值持有的引用，并把值从发射层值表取走（IR
     保证此后不再读；再次读会响亮失败）。`Drop(Local)` 按 #614 的唯一事实（每槽恰好一条、
     作用域出口、之后不再读）对带对象头的槽 release 并写零（S3.3）；`Drop(Global)` 与局部槽
@@ -1254,7 +1274,7 @@ python scripts/dev/testsuite.py plan
   retain 报错退出；未置位时零输出。该通道只服务判据，不改变 stdout 与退出码，不是对外契约。
 - **覆盖边界**：分配面覆盖闭包环境、owned 字符串、`Vec` 容器（S4.1）与 `Dict`
   容器（S4.2）。#614 后
-  带对象头的局部槽按作用域出口 `Drop(Local)` 回收，帧前段 Drop 由分析层 D1 拒绝、
+  带对象头的局部槽按作用域出口 `Drop(Local)` 或 S3.6 的隐式出口释放回收，帧前段 Drop 由分析层 D1 拒绝、
   标量槽 no-op；S3.4 起闭包环境的拥有字段随环境回收；S4.7 起容器/Struct 全局是程序
   生命周期堆根——module init 的 store 转移、函数内赋值拷贝并 release 旧根，main 返回前
   与 `atexit` 兜底各释放一次（幂等），`test_native_*_global_matches_vm` 断言
@@ -1264,7 +1284,7 @@ python scripts/dev/testsuite.py plan
   定义在前驱块之外、前驱有多个后继或条件边（条件分支去重后只剩一个块级后继）、
   同一值有多个 Phi 使用、`Closure` 型 incoming 这些形态仍按 R2 retain 后泄漏（只
   泄漏、不提前释放），不声称所有 phi-only 泄漏已清。回收声明是「值路径（含 S3.5
-  命中的 Phi 单用边）、局部槽（S3.3）、env 字段（S3.4）、容器（S4.1/S4.2：句柄路径
+  命中的 Phi 单用边）、局部槽（S3.3、S3.6 的重赋值旧值释放与无 `Drop(Local)` 的隐式出口释放）、env 字段（S3.4）、容器（S4.1/S4.2：句柄路径
   与元素区/条目区按各自的释放事实/容器析构回收）与容器/Struct 全局根（S4.7：main
   返回前/atexit 释放）按各自的释放事实回收」。容器侧的已知边界：`Vec` 的可增长追加（写 `idx == len`）与 `Dict`
   的键成员 `contains` 已支持；`std.list` 的 `push`/`append`/`len`/`contains`
@@ -1367,7 +1387,7 @@ python scripts/dev/testsuite.py plan
   release 并在计数归零时由容器析构逐元素 release；借用 `Ret` 是复制、拥有 `Ret` 是转移。
   被移出的局部槽没有 `Drop(Local)` 事实（所有权层把 Move 记成「源槽已移交」），而
   AOT 的调用 ABI 是借用——这些槽在作用域出口由发射层补一次 release（见「堆对象头与
-  引用计数」的 R2 容器出口释放），槽位在入口块零初始化。
+  引用计数」的 R2 局部槽隐式出口释放），槽位在入口块零初始化。
   `Phi` 单用 incoming 的转移规则（S3.5）同样适用于 `Vec`。判据
   `test_native_vec_string_elements_are_released_exactly_once`、
   `test_native_vec_borrowed_element_read_is_not_leaked`、

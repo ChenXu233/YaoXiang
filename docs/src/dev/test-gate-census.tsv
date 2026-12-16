@@ -3098,6 +3098,8 @@ test_native_curry_env_string_field_is_released_with_environment	tests/integratio
 test_native_string_concat_local_slot_is_released_exactly_once	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_local_slot_in_loop_body_is_released_each_iteration	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_local_slot_released_at_scope_exit_after_all_reads	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_reassigned_string_local_releases_previous_value	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_reassigned_vec_local_releases_previous_value	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_literal_local_slot_is_not_zeroed	tests/integration/native_aot.rs	helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_copy_and_borrowed_return_survive_release	tests/integration/native_aot.rs	assert_eqx3 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_int_bitwise_matches_vm	tests/integration/native_aot.rs	helperx12	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
@@ -3139,6 +3141,7 @@ test_native_fs_walk_matches_vm	tests/integration/native_aot.rs	expectx1 helperx1
 test_native_std_list_container_ops_match_vm	tests/integration/native_aot.rs	helperx11	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_list_higher_order_match_vm	tests/integration/native_aot.rs	helperx10	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_list_string_higher_order_match_vm	tests/integration/native_aot.rs	helperx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_std_list_string_reduce_releases_reassigned_accumulator	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_convert_to_string_scalars_match_vm	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_temp_apis_match_vm	tests/integration/native_aot.rs	helperx6	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fs_file_io_matches_vm	tests/integration/native_aot.rs	expectx1 helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

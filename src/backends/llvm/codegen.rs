@@ -582,10 +582,11 @@ impl<'ctx> Emitter<'ctx> {
                 )?),
                 None => None,
             };
-            // S4.1：隐式出口释放的容器槽在入口块零初始化——被移出的槽在
-            // 某些路径上可能从未写入，release(null) 必须空转而不是读到未初始化
-            // 的栈内容。其余槽保持原样（写后读由 must-def 判据保证）。
-            if analysis.implicit_local_releases.contains(&slot) {
+            // S4.1 / S3.6：隐式出口释放的容器槽与重赋值时释放旧值的拥有槽
+            // 在入口块零初始化——某些路径上可能从未写入，release(null) 必须
+            // 空转而不是读到未初始化的栈内容。其余槽保持原样（写后读由
+            // must-def 判据保证）。
+            if Self::local_slot_owns_release(analysis, slot, ty) {
                 if let (Some(pointer), Some(llvm_ty)) = (pointer, llvm_type(self.context, ty)) {
                     llvm(self.builder.build_store(pointer, llvm_ty.const_zero()))?;
                 }
@@ -764,7 +765,7 @@ impl<'ctx> Emitter<'ctx> {
                             .build_unconditional_branch(llvm_blocks[ordinal + 1]),
                     )?;
                 } else if signature.return_type == ScalarType::Void {
-                    self.release_implicit_container_slots(&locals, analysis)?;
+                    self.release_implicit_local_slots(&locals, analysis)?;
                     llvm(self.builder.build_return(None))?;
                 } else {
                     bail!("scalar function without return reached LLVM emission")
@@ -1355,9 +1356,9 @@ impl<'ctx> Emitter<'ctx> {
             }
             Instruction::Ret { value, .. } => {
                 if signature.return_type == ScalarType::Void {
-                    // S4.1：被移出的容器局部槽在作用域出口补一次 release（每条
-                    // Ret 路径各一次；集合只含非帧前段、无 Drop(Local) 事实的 Vec 槽）。
-                    self.release_implicit_container_slots(locals, analysis)?;
+                    // S4.1 / S3.6：没有 Drop(Local) 的拥有局部槽在作用域出口补一次
+                    // release（每条 Ret 路径各一次；集合只含非帧前段、非临时、带对象头的槽）。
+                    self.release_implicit_local_slots(locals, analysis)?;
                     llvm(self.builder.build_return(None))?;
                 } else {
                     let returned = self.read(
@@ -1383,7 +1384,7 @@ impl<'ctx> Emitter<'ctx> {
                     }
                     // 返回值先取（借用返回已 retain），再释放被移出的容器槽——
                     // 返回的引用不依赖槽位那份引用存活。
-                    self.release_implicit_container_slots(locals, analysis)?;
+                    self.release_implicit_local_slots(locals, analysis)?;
                     llvm(
                         self.builder
                             .build_return(returned.repr.as_ref().map(|v| v as &dyn BasicValue<'_>)),
@@ -2707,18 +2708,18 @@ impl<'ctx> Emitter<'ctx> {
         Ok(())
     }
 
-    /// 被移出的容器局部槽在作用域出口补一次 release（S4.1）。
+    /// 没有 `Drop(Local)` 事实的拥有局部槽在作用域出口补一次 release（S4.1/S3.6）。
     ///
-    /// 所有权层把容器值的绑定/传参/返回记成 **Move** 时，源槽不再进入释放计划
+    /// 所有权层把值的绑定/传参/返回记成 **Move** 时，源槽不再进入释放计划
     /// （本函数里没有它的 `Drop(Local)`）。AOT 的调用 ABI 是**借用**（callee 不
     /// 拥有实参，见 R2/R3），所以这份引用仍由调用方在作用域出口释放。集合由
     /// 分析层给出（`FunctionAnalysis::implicit_local_releases`）：非帧前段、
-    /// 类型是 `Vec`、且没有 `Drop(Local)` 事实的槽位。每条 `Ret` 路径各发一次，
+    /// 非临时槽、带对象头且没有 `Drop(Local)` 事实的槽位。每条 `Ret` 路径各发一次，
     /// 槽位在入口块零初始化，未写过的路径上 release(null) 空转。
     ///
     /// release.rs 头部明说：后端拷贝语义让每个持有者各持一份引用；释放点不够时
     /// 由后端按 IR 事实自己收紧——这条就是那次收紧。
-    fn release_implicit_container_slots(
+    fn release_implicit_local_slots(
         &mut self,
         locals: &HashMap<usize, Slot<'ctx>>,
         analysis: &FunctionAnalysis,
@@ -4644,6 +4645,18 @@ impl<'ctx> Emitter<'ctx> {
         }
     }
 
+    /// 重赋值时是否要释放该局部槽的旧引用（S3.6）：槽属于 L3 的释放事实
+    /// （`Drop(Local)`）或 AOT 的隐式出口释放，并且值带对象头。
+    fn local_slot_owns_release(
+        analysis: &FunctionAnalysis,
+        slot: usize,
+        ty: ScalarType,
+    ) -> bool {
+        owns_heap_object(ty)
+            && (analysis.local_releases.contains(&slot)
+                || analysis.implicit_local_releases.contains(&slot))
+    }
+
     fn write_local(
         &mut self,
         locals: &mut HashMap<usize, Slot<'ctx>>,
@@ -4678,6 +4691,13 @@ impl<'ctx> Emitter<'ctx> {
                 llvm(self.builder.build_store(pointer, repr))?;
             }
             return Ok(());
+        }
+        // S3.6：重赋值拥有堆资源的局部槽时，先保留新值（调用方已按 R2
+        // retain 或 R1/R3 收养），再释放槽里上一份引用，最后写入新值。
+        // 入口块零初始化保证首次写入的旧值是 null，release 空转。
+        if Self::local_slot_owns_release(analysis, *index, slot.ty) {
+            let previous = self.load_slot(slot)?;
+            self.release_owned_value(previous)?;
         }
         if let (Some(pointer), Some(repr)) = (slot.pointer, value.repr) {
             llvm(self.builder.build_store(pointer, repr))?;
