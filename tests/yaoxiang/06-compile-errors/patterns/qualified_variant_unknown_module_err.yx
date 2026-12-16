@@ -1,0 +1,17 @@
+// 06-compile-errors/patterns/qualified_variant_unknown_module_err.yx
+// 覆盖: RFC-010b 限定变体模式模块前缀必须存在且与 scrutinee 所属模块一致
+// 验证: 未知模块前缀 ghost.Option 在 check 阶段报 E1002
+// 状态: ✅ 可运行
+// expect: compile-error E1002
+
+use std.option
+
+main: () -> Void = {
+    o = Option(Int).some(42)
+    _ = match o {
+        ghost.Option.some(v) -> v,
+        ghost.Option.none() -> 0,
+    }
+}
+
+main()

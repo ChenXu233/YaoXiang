@@ -1,10 +1,13 @@
 ---
 title: 'RFC-028：JIT 编译器 — VM 内多级执行引擎'
-status: '草案'
-impl_status: 'not-started'
+status: '已拒绝'
 author: '晨煦'
 created: '2026-06-11'
-updated: '2026-07-05'
+updated: '2026-12-13'
+rejected: '2026-12-13'
+reason:
+  'YaoXiang 的执行路线收敛为「轻量紧凑解释器 + LLVM AOT 原生编译」（RFC-018），不再在 VM 内引入
+  Cranelift 多级 JIT，以避免额外维护第三套代码生成后端、去优化（OSR/deopt）与代码缓存复杂度。'
 issue: '#101'
 ---
 

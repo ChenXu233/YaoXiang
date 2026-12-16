@@ -141,6 +141,8 @@ pub enum Obligation {
     TypeIdentityByLocalKey,
     /// `expr_result_types`：typecheck → IR 生成（**`PlanId` 键控**——调用点身份）
     CallResultTypes,
+    /// `builtin_len_calls`：typecheck → IR 生成（**`PlanId` 键控**——内置 `.len()` 接收者分类）
+    BuiltinLenCalls,
 }
 
 /// 红名单条目：已核实的「跨阶段消费者为零」字段的登记
@@ -332,6 +334,12 @@ const INVENTORY: &[ObligationSpec] = &[
         consumer: Stage::IrGeneration,
         red_list: None,
     },
+    ObligationSpec {
+        obligation: Obligation::BuiltinLenCalls,
+        field: "builtin_len_calls",
+        consumer: Stage::IrGeneration,
+        red_list: None,
+    },
 ];
 
 /// IrGeneration 臂在**唯一交付点**交出的义务集
@@ -352,6 +360,7 @@ pub const IR_GENERATION_DELIVERED: &[Obligation] = &[
     Obligation::RecordModels,
     Obligation::TypeIdentityByLocalKey,
     Obligation::CallResultTypes,
+    Obligation::BuiltinLenCalls,
 ];
 
 /// 义务**消费侧**的结算输入（PlanId 键控）。
@@ -377,7 +386,7 @@ pub enum ConsumptionState {
 }
 
 impl Obligation {
-    /// 全部 16 个义务（顺序 = 01-architecture §义务字段）。
+    /// 全部 17 个义务（顺序 = 01-architecture §义务字段）。
     pub const ALL: &'static [Obligation] = &[
         Obligation::ProofCalls,
         Obligation::ReleasePlan,
@@ -395,6 +404,7 @@ impl Obligation {
         Obligation::RecordModels,
         Obligation::TypeIdentityByLocalKey,
         Obligation::CallResultTypes,
+        Obligation::BuiltinLenCalls,
     ];
 
     /// 本义务的静态清单条目。
@@ -402,7 +412,7 @@ impl Obligation {
         INVENTORY
             .iter()
             .find(|s| s.obligation == self)
-            .expect("INVENTORY 必须覆盖全部 16 个义务（test_obligation_inventory_covers_every_variant 钉住）")
+            .expect("INVENTORY 必须覆盖全部 17 个义务（test_obligation_inventory_covers_every_variant 钉住）")
     }
 
     /// `TypeCheckResult` 里的字段名（逐字一致；静态门禁据此对账）。
@@ -447,6 +457,7 @@ impl Obligation {
                 !type_result.type_identity_by_local_key.is_empty()
             }
             Obligation::CallResultTypes => !type_result.expr_result_types.is_empty(),
+            Obligation::BuiltinLenCalls => !type_result.builtin_len_calls.is_empty(),
         }
     }
 

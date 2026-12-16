@@ -8,6 +8,7 @@
 //! 方法体逐字搬自原 `middle/ir/ir_gen.rs`，语义未改。
 
 use crate::ast::Expr;
+use crate::frontend::core::sema::types::BuiltinLenKind;
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::{DefPath, Nominal};
 use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
@@ -953,6 +954,44 @@ impl AstToIrGenerator {
             constants,
         )? {
             return Ok(());
+        }
+        // 核心容器与字符串的统一 `.len()` 方法（Vec / Array / Dict / String）：
+        // 生产路径完全按调用点 PlanId 消费 sema 的单源决议 `builtin_len_calls`，
+        // 避免按裸名查表串型或漏判深层字段/元组接收者。
+        if field == "len" && call.args().is_empty() && call.named().is_empty() {
+            let kind = self
+                .builtin_len_calls
+                .get(&call.plan_id())
+                .copied()
+                .or_else(|| {
+                    self.type_result
+                        .is_none()
+                        .then(|| self.builtin_len_receiver_kind_fallback(expr))
+                        .flatten()
+                });
+            if let Some(kind) = kind {
+                let obj_reg = self.next_temp_reg();
+                self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
+                match kind {
+                    BuiltinLenKind::Container => {
+                        instructions.push(Instruction::StringLength {
+                            dst: result_reg,
+                            src: obj_reg,
+                            span: call.span(),
+                        });
+                    }
+                    BuiltinLenKind::String => {
+                        instructions.push(Instruction::Call {
+                            dst: Some(result_reg),
+                            func: Operand::Const(ConstValue::String("std.string.len".to_string())),
+                            args: vec![obj_reg],
+                            span: call.span(),
+                            def: None,
+                        });
+                    }
+                }
+                return Ok(());
+            }
         }
         // 接口直接赋值优化：检查对象是否是约束变量
         // 生成对象表达式 IR（作为第一个参数）

@@ -168,7 +168,14 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
 
-        let func_ty = self.infer_expr(func)?;
+        let func_ty = match func {
+            crate::ast::Expr::FieldAccess {
+                expr: obj,
+                field,
+                span: field_span,
+            } => self.infer_field_access_expr(obj, field, field_span, true)?,
+            _ => self.infer_expr(func)?,
+        };
         // 方法绑定键的「解析-消费」窗口收缩到本次调用的被调方（E1113 方法面，
         // issue #538 状态位的判据收紧）：被调方是 FieldAccess 时，`infer_expr(func)`
         // 刚写入的键是本次判定唯一合法的键——立即快照（take）；此后实参推断对
@@ -179,6 +186,25 @@ impl<'a> ExpressionInferrer<'a> {
             .last_method_binding_key
             .take()
             .filter(|_| matches!(func, crate::ast::Expr::FieldAccess { .. }));
+        let builtin_len_kind = self
+            .last_builtin_len_kind
+            .take()
+            .filter(|_| matches!(func, crate::ast::Expr::FieldAccess { .. }));
+        if let Some(kind) = builtin_len_kind {
+            let total = args.len() + named_args.len();
+            if total > 0 {
+                let name = match func {
+                    crate::ast::Expr::FieldAccess { field, .. } => field.as_str(),
+                    _ => "len",
+                };
+                return Err(ErrorCodeDefinition::argument_count_mismatch(name, 0, total)
+                    .at(span)
+                    .build());
+            }
+            if call_plan_id != crate::util::plan_id::PlanId::UNPLANNED {
+                self.builtin_len_calls.insert(call_plan_id, kind);
+            }
+        }
         // 可调用性校验：被调对象必须是函数（或 LibraryRef）。
         //
         // 此前完全不检——`x = 5; x()` 编译期静默通过，到运行时才报
@@ -1468,12 +1494,12 @@ impl<'a> ExpressionInferrer<'a> {
         args: &[crate::ast::Expr],
         span: crate::util::span::Span,
     ) -> Result<Option<MonoType>> {
-        if let MonoType::LibraryRef { mechanism, .. } = func_ty {
+        if let MonoType::LibraryRef { mechanism, lib } = func_ty {
             if args.len() == 1 {
                 if let Some(sym) = extract_string_literal_from_expr(&args[0]) {
                     let ty = MonoType::ExternRef {
                         mechanism: mechanism.clone(),
-                        lib: String::new(), // filled at IR gen
+                        lib: lib.clone(),
                         symbol: sym,
                     };
                     return Ok(Some(ty));
@@ -2233,6 +2259,18 @@ impl<'a> ExpressionInferrer<'a> {
                 // 不 resolve 的话返回类型仍是 `t49`，外层 `mk(Int)(5)`
                 // 拿不到 Int，静默当 void（D6.3）。
                 let resolved_ret = self.solver.resolve_type(&return_type);
+                // RFC-026 §1.1：`Native.c("libfoo")` 返回的 `LibraryRef` 占位空库名，
+                // 在调用点将字符串字面量实参写入 `lib`，确保后续 `mylib("sym")` 携带完整库名。
+                if let MonoType::LibraryRef { mechanism, lib } = &resolved_ret {
+                    if lib.is_empty() && args.len() == 1 {
+                        if let Some(lib_name) = extract_string_literal_from_expr(&args[0]) {
+                            return Ok(MonoType::LibraryRef {
+                                mechanism: mechanism.clone(),
+                                lib: lib_name,
+                            });
+                        }
+                    }
+                }
                 return Ok(resolved_ret);
             }
             MonoType::Struct(_) | MonoType::TypeRef(_) | MonoType::Generic { .. } => {

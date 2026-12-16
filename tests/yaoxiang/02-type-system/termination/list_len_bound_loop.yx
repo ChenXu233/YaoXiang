@@ -1,0 +1,20 @@
+// 02-type-system/termination/list_len_bound_loop.yx
+// 覆盖: RFC-027 §7 —— L2 严格验证模式下纯只读长度调用（list.len(nums)）作为循环不变上界
+// verify: l2
+// 状态: ✅ 可运行
+
+use std.assert
+use std.list
+
+NonNegative: (x: Int) -> Type = { x >= 0 }
+
+main: () -> Void = {
+    nums = [10, 20, 30]
+    mut k: NonNegative(k) = 0
+    while k < list.len(nums) {
+        k = k + 1
+    }
+    assert.assert(k == 3, "while k < list.len(nums) proves termination in L2")
+}
+
+main()

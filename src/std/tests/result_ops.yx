@@ -24,6 +24,17 @@ main: () -> Void = {
     // 同类型多实例（单态化不串扰）
     r2 = string.parse_int("7")
     assert.assert(result.unwrap(r2) == 7, "second instance unwrap == 7")
+
+    // 方法调用语法（Result.*）
+    assert.assert(ok_r.is_ok(), "method ok: is_ok")
+    assert.assert(!ok_r.is_err(), "method ok: not is_err")
+    assert.assert(ok_r.unwrap() == 42, "method ok: unwrap == 42")
+    assert.assert(ok_r.unwrap_or(-1) == 42, "method ok: unwrap_or == 42")
+    assert.assert(err_r.is_err(), "method err: is_err")
+    assert.assert(!err_r.is_ok(), "method err: not is_ok")
+    assert.assert(err_r.unwrap_or(-1) == -1, "method err: unwrap_or default")
+    err_val = err_r.unwrap_err()
+    assert.assert(result.code(err_val) == "E6010", "method err: unwrap_err code")
 }
 
 main()

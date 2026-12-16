@@ -672,7 +672,13 @@ pub fn format_pattern(
             variant,
             pattern,
         } => {
-            if let Some(pat) = pattern {
+            if name.is_empty() {
+                if let Some(pat) = pattern {
+                    format!("{}({})", variant, format_pattern(pat, ctx, source_map))
+                } else {
+                    format!("{}()", variant)
+                }
+            } else if let Some(pat) = pattern {
                 format!(
                     "{}::{} ({})",
                     name,

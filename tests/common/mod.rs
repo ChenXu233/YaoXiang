@@ -85,15 +85,20 @@ fn working_dir_and_file(file: &Path) -> (Option<PathBuf>, PathBuf) {
     }
 }
 
-/// `check` 子进程（编译期判定步）。file 可以是单文件，也可以是项目入口
+/// `check` 子进程（编译期判定步；`verify` 透传 `--verify`）。file 可以是单文件，也可以是项目入口
 /// （项目内文件自动走多文件编排路径，RFC-029；项目入口以夹具目录为 cwd）。
 pub fn spawn_check(
     binary: &str,
     file: &Path,
+    verify: Option<&String>,
 ) -> Output {
     let (dir, target) = working_dir_and_file(file);
     let mut command = Command::new(binary);
-    command.arg("check").arg(target);
+    command.arg("check");
+    if let Some(level) = verify {
+        command.arg("--verify").arg(level);
+    }
+    command.arg(target);
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -102,17 +107,21 @@ pub fn spawn_check(
         .unwrap_or_else(|e| panic!("Failed to run {binary} check for {}: {e}", file.display()))
 }
 
-/// `run` 子进程（`mode` 透传 `--runtime`）。
+/// `run` 子进程（`mode` 透传 `--runtime`，`verify` 透传 `--verify`）。
 pub fn spawn_run(
     binary: &str,
     file: &Path,
     mode: Option<&String>,
+    verify: Option<&String>,
 ) -> Output {
     let (dir, target) = working_dir_and_file(file);
     let mut command = Command::new(binary);
     command.arg("run");
     if let Some(mode) = mode {
         command.arg("--runtime").arg(mode);
+    }
+    if let Some(level) = verify {
+        command.arg("--verify").arg(level);
     }
     command.arg(target);
     if let Some(dir) = dir {

@@ -16,11 +16,12 @@ r = Result(Int, String).ok(5)
 e = Result(Int, String).err("boom")
 ```
 
-> **本模块是「双实现」合并面**：`Result` 类型与 `Try` 四方法来自纯 yx 的
+> **本模块是「双实现」合并面**：`Result` 类型、`Try` 四方法与常用方法
+> （`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err`）来自纯 yx 的
 > `src/std/result.yx`，`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err` /
-> `code` / `message` / `error` 这 8 个工具来自 native 的 `src/std/result.rs`。
-> 两者注册到同一导出面（`src/frontend/module/registry.rs:315-334` 显式做并集合并，
-> 同名冲突以 yx 为准），所以 `use std.result` 一次即可拿到全部 9 个绑定。
+> `code` / `message` / `error` 这 8 个模块级工具来自 native 的 `src/std/result.rs`。
+> 两者注册到同一导出面，所以 `use std.result` 后既可写 `r.unwrap_or(0)` 方法语法，
+> 也可写 `result.unwrap_or(r, 0)` 模块函数语法。
 > 但**模块级 `Try` 方法不可见**——`result.is_failure(...)` 报 `E1042`；`Try` 四方法
 > 只能以方法调用语法 `r.is_failure()` 访问。
 

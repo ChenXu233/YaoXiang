@@ -16,6 +16,10 @@ pub(super) fn link_executable(
     object: &Path,
     output: &Path,
     linker: &OsStr,
+    source_dir: Option<&Path>,
+    ffi_libs: &[String],
+    search_paths: &[PathBuf],
+    extra_libs: &[String],
 ) -> Result<()> {
     let work = TempDir::new().context("failed to create native build scratch directory")?;
     let runtime_c = work.path().join("yx_runtime.c");
@@ -45,7 +49,16 @@ pub(super) fn link_executable(
         )
     })?;
 
-    link_objects(linker, object, &runtime_o, &temporary_path)?;
+    link_objects(
+        linker,
+        object,
+        &runtime_o,
+        &temporary_path,
+        source_dir,
+        ffi_libs,
+        search_paths,
+        extra_libs,
+    )?;
     temporary_path.persist(output).map_err(|e| {
         anyhow!(
             "failed to replace native output {} with completed link result: {}",
@@ -94,42 +107,164 @@ fn compile_runtime(
     Ok(())
 }
 
-/// 把 LLVM 目标文件与运行时目标文件链接成最终可执行文件。
+/// 把 LLVM 目标文件与运行时目标文件链接成最终可执行文件，并带上 FFI 的库参数。
+#[allow(clippy::too_many_arguments)]
 fn link_objects(
     linker: &OsStr,
     object: &Path,
     runtime_o: &Path,
-    output: &Path,
+    temporary_path: &Path,
+    source_dir: Option<&Path>,
+    ffi_libs: &[String],
+    search_paths: &[PathBuf],
+    extra_libs: &[String],
 ) -> Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut fe = OsString::from("/Fe:");
-        fe.push(output);
-        run_tool(
-            Command::new(linker)
-                .arg("/nologo")
-                .arg(object)
-                .arg(runtime_o)
-                .arg(fe),
-            linker,
-        )?;
-    }
     #[cfg(not(target_os = "windows"))]
     {
-        run_tool(
-            Command::new(linker)
-                .arg(object)
-                .arg(runtime_o)
-                // 运行时用到的数学函数（批次 4.5 的 `fmod`）在 libm 里：显式链接，
-                // 不依赖目标环境的默认库组合。
-                .arg("-lm")
-                .arg("-o")
-                .arg(output),
-            linker,
-        )?;
+        let mut link_cmd = Command::new(linker);
+        link_cmd.arg(object).arg(runtime_o);
+
+        for dir in search_paths {
+            link_cmd.arg("-L").arg(dir);
+        }
+
+        // 1) 模块声明的 `Native.c(...)` 库（去重保序）；
+        // 2) CLI `-l/--link-lib` 显式参数（保留重复与顺序，支持静态归档 `A B A` 循环依赖）。
+        let mut seen_ffi_libs: Vec<String> = Vec::new();
+        let mut push_link_item = |raw: &str| -> Result<()> {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(());
+            }
+            if is_direct_link_artifact(trimmed) {
+                let resolved = resolve_artifact_path(trimmed, source_dir, search_paths)?;
+                link_cmd.arg(resolved);
+            } else {
+                let short = normalize_short_lib_name(trimmed);
+                if matches!(short, "" | "c" | "System" | "m") {
+                    return Ok(());
+                }
+                link_cmd.arg(format!("-l{short}"));
+            }
+            Ok(())
+        };
+        for raw in ffi_libs {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || seen_ffi_libs.iter().any(|s| s == trimmed) {
+                continue;
+            }
+            seen_ffi_libs.push(trimmed.to_string());
+            push_link_item(trimmed)?;
+        }
+        for raw in extra_libs {
+            push_link_item(raw)?;
+        }
+
+        // 运行时用到的数学函数（批次 4.5 的 `fmod`）在 libm 里：显式链接，
+        // 不依赖目标环境的默认库组合。
+        link_cmd.arg("-lm").arg("-o").arg(temporary_path);
+
+        run_tool(&mut link_cmd, linker)?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut link_cmd = Command::new(linker);
+        link_cmd.arg("/nologo").arg(object).arg(runtime_o);
+        let mut fe = OsString::from("/Fe:");
+        fe.push(temporary_path);
+        link_cmd.arg(fe);
+
+        let mut link_args: Vec<OsString> = Vec::new();
+        for dir in search_paths {
+            let mut arg = OsString::from("/LIBPATH:");
+            arg.push(dir);
+            link_args.push(arg);
+        }
+
+        let mut seen_ffi_libs: Vec<String> = Vec::new();
+        let mut push_link_item = |raw: &str| -> Result<()> {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(());
+            }
+            if is_direct_link_artifact(trimmed) {
+                let resolved = resolve_artifact_path(trimmed, source_dir, search_paths)?;
+                link_args.push(resolved.into_os_string());
+            } else {
+                let short = normalize_short_lib_name(trimmed);
+                if matches!(short, "" | "c" | "System" | "m") {
+                    return Ok(());
+                }
+                link_args.push(OsString::from(format!("{short}.lib")));
+            }
+            Ok(())
+        };
+        for raw in ffi_libs {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || seen_ffi_libs.iter().any(|s| s == trimmed) {
+                continue;
+            }
+            seen_ffi_libs.push(trimmed.to_string());
+            push_link_item(trimmed)?;
+        }
+        for raw in extra_libs {
+            push_link_item(raw)?;
+        }
+        if !link_args.is_empty() {
+            link_cmd.arg("/link").args(link_args);
+        }
+        run_tool(&mut link_cmd, linker)?;
     }
     Ok(())
 }
+
+fn is_direct_link_artifact(spec: &str) -> bool {
+    spec.contains('/')
+        || spec.contains('\\')
+        || spec.ends_with(".a")
+        || spec.ends_with(".o")
+        || spec.ends_with(".so")
+        || spec.ends_with(".dylib")
+        || spec.ends_with(".lib")
+}
+
+fn normalize_short_lib_name(spec: &str) -> &str {
+    let stripped = spec.strip_prefix("-l").unwrap_or(spec);
+    let stripped = stripped
+        .strip_suffix(".dylib")
+        .or_else(|| stripped.strip_suffix(".so"))
+        .or_else(|| stripped.strip_suffix(".dll"))
+        .unwrap_or(stripped);
+    stripped.strip_prefix("lib").unwrap_or(stripped)
+}
+
+fn resolve_artifact_path(
+    spec: &str,
+    source_dir: Option<&Path>,
+    search_paths: &[PathBuf],
+) -> Result<PathBuf> {
+    let p = Path::new(spec);
+    if p.is_absolute() || p.exists() {
+        return Ok(fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    }
+    if let Some(dir) = source_dir {
+        let cand = dir.join(p);
+        if cand.exists() {
+            return Ok(fs::canonicalize(&cand).unwrap_or(cand));
+        }
+    }
+    for dir in search_paths {
+        let cand = dir.join(p);
+        if cand.exists() {
+            return Ok(fs::canonicalize(&cand).unwrap_or(cand));
+        }
+    }
+    bail!(
+        "native AOT static/shared FFI library {:?} not found (searched working directory, source directory, and --link-search paths)",
+        spec
+    );
+}
+
 fn run_tool(
     command: &mut Command,
     program: &OsStr,

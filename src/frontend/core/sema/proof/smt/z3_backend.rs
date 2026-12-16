@@ -7,9 +7,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 
 use super::ast::{SMTCommand, SMTExpr, SMTModel, SMTResult, SMTSort};
+use super::disk_cache::{compute_proof_cache_key, DiskProofCache};
+use crate::util::content_hash::ContentHash;
 
 /// 缓存条目上限（#375）：触顶整体清空。SMT 查询的局部性随编译阶段迁移，
 /// 全清是最简单的保守策略；命中率经 `cache_stats` 计数器观测
@@ -19,14 +21,19 @@ pub(crate) const CACHE_CAP: usize = 8192;
 /// Z3 后端——封装 Z3 context 和 solver 生命周期
 ///
 /// 内部持有 `super::z3_ffi::Z3_context` 裸指针，通过外部 Mutex 保证互斥访问。
-/// SMT 查询结果缓存在 `cache` 中（RefCell 实现内部可变性——solve() 保持 &self）；
-/// 缓存触顶整体清空（#375：无上限会随编译过程无界增长）。
+/// SMT 查询结果采用两级缓存：
+/// - L1 进程内 `RefCell<HashMap<ContentHash, SMTResult>>`（触顶整体清空，见 #375）；
+/// - L2 跨进程内容寻址磁盘缓存（[`DiskProofCache`]，按 SHA-256 + Z3 版本盐值隔离）。
 pub struct Z3Backend {
     ctx: super::z3_ffi::Z3_context,
-    cache: RefCell<HashMap<u64, SMTResult>>,
-    /// 缓存命中计数（Mutex 串行化访问下 Cell 足够，与 cache 的 RefCell 同理）
+    z3_version: String,
+    cache: RefCell<HashMap<ContentHash, SMTResult>>,
+    disk_cache: Option<DiskProofCache>,
+    /// 缓存命中计数（含 L1 内存命中与 L2 磁盘命中；Mutex 串行化访问下 Cell 足够）
     cache_hits: std::cell::Cell<u64>,
-    /// 缓存未命中计数
+    /// L2 磁盘缓存命中计数（用于跨进程持久化命中观测）
+    disk_cache_hits: std::cell::Cell<u64>,
+    /// 缓存未命中计数（实际触发 Z3 求解的次数）
     cache_misses: std::cell::Cell<u64>,
 }
 
@@ -120,8 +127,24 @@ fn z3_failure(code: i32) -> String {
 }
 
 impl Z3Backend {
-    /// 创建 Z3 实例。整个编译过程只调用一次。
+    /// 创建 Z3 实例（默认启用跨进程持久化证明缓存策略）。整个编译过程只调用一次。
     pub fn new() -> Result<Self, Z3Error> {
+        let z3_version = query_z3_version();
+        let disk_cache = DiskProofCache::open_default(z3_version.clone());
+        Self::new_with_disk_cache(z3_version, disk_cache)
+    }
+
+    /// 创建绑定到指定磁盘缓存目录（或 `None` 仅内存缓存）的 Z3 实例。
+    pub fn with_disk_cache_dir(cache_dir: Option<PathBuf>) -> Result<Self, Z3Error> {
+        let z3_version = query_z3_version();
+        let disk_cache = cache_dir.map(|dir| DiskProofCache::new(dir, z3_version.clone()));
+        Self::new_with_disk_cache(z3_version, disk_cache)
+    }
+
+    fn new_with_disk_cache(
+        z3_version: String,
+        disk_cache: Option<DiskProofCache>,
+    ) -> Result<Self, Z3Error> {
         unsafe {
             let cfg = super::z3_ffi::Z3_mk_config();
             let ctx = super::z3_ffi::Z3_mk_context(cfg);
@@ -137,11 +160,24 @@ impl Z3Backend {
 
             Ok(Z3Backend {
                 ctx,
+                z3_version,
                 cache: RefCell::new(HashMap::new()),
+                disk_cache,
                 cache_hits: std::cell::Cell::new(0),
+                disk_cache_hits: std::cell::Cell::new(0),
                 cache_misses: std::cell::Cell::new(0),
             })
         }
+    }
+
+    /// 读取当前链接 Z3 的完整版本字符串（用于缓存键盐值）。
+    pub fn z3_version(&self) -> &str {
+        &self.z3_version
+    }
+
+    /// 读取 L2 磁盘持久化缓存命中次数。
+    pub fn disk_cache_hits(&self) -> u64 {
+        self.disk_cache_hits.get()
     }
 
     /// 发送 SMT 命令序列，返回求解结果
@@ -150,17 +186,25 @@ impl Z3Backend {
         commands: &[SMTCommand],
         timeout_ms: u64,
     ) -> SMTResult {
-        // 计算缓存 key
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        format!("{:?}", commands).hash(&mut hasher);
-        timeout_ms.hash(&mut hasher);
-        let cache_key = hasher.finish();
+        // 计算跨进程稳定的 SHA-256 缓存键（含格式版本 + Z3 版本盐 + 规范 SMT-LIB 序列）。
+        let cache_key = compute_proof_cache_key(&self.z3_version, commands);
 
-        // 缓存命中——直接返回
+        // L1 内存缓存命中——直接返回
         if let Some(cached) = self.cache.borrow().get(&cache_key) {
             self.cache_hits.set(self.cache_hits.get() + 1);
             return cached.clone();
         }
+
+        // L2 磁盘持久化缓存命中——回填 L1 并返回
+        if let Some(cached) = self.disk_cache.as_ref().and_then(|dc| dc.get(&cache_key)) {
+            self.cache_hits.set(self.cache_hits.get() + 1);
+            self.disk_cache_hits.set(self.disk_cache_hits.get() + 1);
+            let mut cache = self.cache.borrow_mut();
+            evict_if_full(&mut cache);
+            cache.insert(cache_key, cached.clone());
+            return cached;
+        }
+
         self.cache_misses.set(self.cache_misses.get() + 1);
 
         let result = unsafe {
@@ -192,6 +236,10 @@ impl Z3Backend {
             let mut cache = self.cache.borrow_mut();
             evict_if_full(&mut cache);
             cache.insert(cache_key, result.clone());
+            drop(cache);
+            if let Some(dc) = self.disk_cache.as_ref() {
+                dc.put(&cache_key, &result);
+            }
         }
         result
     }
@@ -307,9 +355,21 @@ impl Z3Backend {
 
 /// 缓存触顶清空判定（#375）：条目数达到 [`CACHE_CAP`] 即整体清空。
 /// 独立成函数以便单测覆盖边界（8192 次 Z3 求解在单测里不可接受）。
-pub(crate) fn evict_if_full(cache: &mut HashMap<u64, SMTResult>) {
+pub(crate) fn evict_if_full<K>(cache: &mut HashMap<K, SMTResult>) {
     if cache.len() >= CACHE_CAP {
         cache.clear();
+    }
+}
+
+/// 读取当前链接的 Z3 完整版本字符串（用于跨版本缓存隔离）。
+fn query_z3_version() -> String {
+    unsafe {
+        let raw = super::z3_ffi::Z3_get_full_version();
+        if raw.is_null() {
+            "unknown-z3".to_string()
+        } else {
+            c_str_to_string(raw)
+        }
     }
 }
 

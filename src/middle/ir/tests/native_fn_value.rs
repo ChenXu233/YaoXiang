@@ -81,3 +81,68 @@ main()
         verified.err()
     );
 }
+
+#[test]
+fn test_rfc026_native_c_lowering_emits_ffi_libs_opaque_type_and_typed_funcs() {
+    use crate::frontend::core::sema::MonoType;
+    use crate::middle::ir::ir::FfiBinding;
+
+    // Arrange
+    let source = concat!(
+        "demo = Native.c(\"libdemo.a\")\n",
+        "Handle: Type = demo(\"demo_ctx\")\n",
+        "make_h: () -> Handle = demo(\"demo_new\")\n",
+        "add_i64: (a: Int, b: Int) -> Int = demo(\"demo_add\")\n",
+        "main: () -> Int = {\n",
+        "    h = make_h()\n",
+        "    return add_i64(1, 2)\n",
+        "}\n",
+    );
+
+    // Act
+    let ir = compile_ir(source);
+
+    // Assert
+    assert!(
+        ir.globals.is_empty(),
+        "编译期 FFI 库绑定 `demo = Native.c(...)` 不得生成运行时全局槽位，实际: {:?}",
+        ir.globals
+    );
+    assert_eq!(
+        ir.ffi_libs.len(),
+        1,
+        "应登记恰好 1 个 C FFI 库绑定，实际: {:?}",
+        ir.ffi_libs
+    );
+    assert_eq!(ir.ffi_libs[0].mechanism, "c", "mechanism 应为 c");
+    assert_eq!(ir.ffi_libs[0].lib_name, "libdemo.a", "库名应保留 libdemo.a");
+    assert!(
+        ir.ffi_bindings.iter().any(|b| matches!(
+            b,
+            FfiBinding::TypeBinding {
+                type_name,
+                lib_id: 0,
+                symbol,
+            } if type_name == "Handle" && symbol == "demo_ctx"
+        )),
+        "应发射 Handle 的不透明 FFI TypeBinding，实际: {:?}",
+        ir.ffi_bindings
+    );
+    assert!(
+        ir.ffi_bindings.iter().any(|b| matches!(
+            b,
+            FfiBinding::FuncBinding {
+                func_name,
+                lib_id: 0,
+                symbol,
+                params,
+                return_type,
+            } if func_name == "add_i64"
+                && symbol == "demo_add"
+                && params == &[MonoType::Int(64), MonoType::Int(64)]
+                && *return_type == MonoType::Int(64)
+        )),
+        "FuncBinding 必须携带完整参数与返回类型，实际: {:?}",
+        ir.ffi_bindings
+    );
+}

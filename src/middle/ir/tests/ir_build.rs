@@ -18,6 +18,7 @@ pub fn named_slot(
 ) -> LocalSlot {
     LocalSlot {
         name: Some(name.to_string()),
+        declared_name: None,
         ty,
         scope_depth: 0,
         quantity: None,
@@ -33,6 +34,7 @@ pub fn named_slot_in_frame(
 ) -> LocalSlot {
     LocalSlot {
         name: Some(name.to_string()),
+        declared_name: None,
         ty,
         scope_depth: 0,
         quantity: None,

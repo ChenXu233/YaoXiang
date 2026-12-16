@@ -6,14 +6,14 @@
 //! 运行时表示（#323 M4：Error 携带规范化错误码）：
 //! - Result.ok(value): RuntimeValue::Enum { type_id: ENUM, variant_id: 0, payload: value }
 //! - Result.err(error): RuntimeValue::Enum { type_id: ENUM, variant_id: 1, payload: error }
-//! - Error: RuntimeValue::Struct { type_id: STRUCT, fields: [code, message], vtable: [] }
+//! - Error: RuntimeValue::Struct(StructValue { type_id: TypeId::STRUCT, fields: [code, message], vtable: [] })
 //!   - code: RFC-013 E6xxx/E7xxx 段注册码（跨版本稳定契约）
 //!   - message: 人类可读描述
 //!
 //! 运行时错误值码注册表：[`RUNTIME_ERROR_CODES`]（与 RFC-013 码表、locales
 //! 三方对齐，由构建期 code-tables 校验——build.rs 任一不一致即拒绝编译）。
 
-use crate::backends::common::value::TypeId;
+use crate::backends::common::value::{StructValue, TypeId};
 use crate::backends::common::{HeapValue, RuntimeValue};
 use crate::backends::ExecutorError;
 use crate::frontend::core::types::eval::dependent_types::AssociatedTypeDef;
@@ -180,11 +180,12 @@ pub fn error_new(
         RuntimeValue::String(message.into()),
     ];
     let handle = ctx.heap.allocate(HeapValue::Tuple(field_values));
-    RuntimeValue::Struct {
+    RuntimeValue::Struct(Box::new(StructValue {
         type_id: TypeId::STRUCT,
         fields: handle,
-        vtable: vec![],
-    }
+        // Error 无方法：空方法表不用分配内存
+        vtable: Arc::default(),
+    }))
 }
 
 // Result 方法 native 实现
@@ -235,10 +236,10 @@ pub(crate) fn native_result_unwrap(
     }
 }
 
-/// 从 Error 值（Struct { fields: [code, message] }）提取 (code, message)；形态异常返回 None
+/// 从 Error 值（`RuntimeValue::Struct` 的 fields: [code, message]）提取 (code, message)；形态异常返回 None
 fn error_code_message(payload: &RuntimeValue) -> Option<(String, String)> {
-    if let RuntimeValue::Struct { fields, .. } = payload {
-        let value = fields.lock();
+    if let RuntimeValue::Struct(sv) = payload {
+        let value = sv.fields.lock();
         if let HeapValue::Tuple(v) = &*value {
             if v.len() == 2 {
                 if let (RuntimeValue::String(code), RuntimeValue::String(message)) = (&v[0], &v[1])
@@ -287,12 +288,8 @@ fn error_field(
     index: usize,
 ) -> Result<RuntimeValue, ExecutorError> {
     match args.first() {
-        Some(RuntimeValue::Struct {
-            type_id: TypeId::STRUCT,
-            fields,
-            ..
-        }) => {
-            let value = fields.lock();
+        Some(RuntimeValue::Struct(sv)) if sv.type_id == TypeId::STRUCT => {
+            let value = sv.fields.lock();
             match &*value {
                 HeapValue::Tuple(v) if index < v.len() => Ok(v[index].clone()),
                 _ => Err(ExecutorError::runtime_only(

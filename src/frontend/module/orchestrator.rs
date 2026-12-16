@@ -392,7 +392,14 @@ pub(crate) type Discovery = (Vec<DiscoveredFile>, HashSet<PathBuf>, Vec<ShadowEv
 ///
 /// pub(crate)：P4 4.2.2 起 driver 的 Discovery 臂直调（MultiFile 取文件
 /// 集，Check 另取 use 边与遮蔽事件）；随 4.2.3-4.2.4 迁移归位
-pub(crate) fn discover_with_used(entry: &Path) -> Result<Discovery, OrchestratorError> {
+/// 沿 `use` BFS 发现编译单元集；若指定 `allowed_root`，在每次读取真实磁盘文件前
+/// 强制校验 canonical 路径落在 `allowed_root` 内（阻断经符号链接或间接导入越界读取）。
+pub(crate) fn discover_with_used(
+    entry: &Path,
+    allowed_root: Option<&Path>,
+) -> Result<Discovery, OrchestratorError> {
+    let canon_allowed_root =
+        allowed_root.map(|r| r.canonicalize().unwrap_or_else(|_| r.to_path_buf()));
     let project_root = find_project_root(entry);
     // RFC-014c 6c：工作空间成员上下文——严格可见性（成员只见自己声明的依赖）
     // 与成员引用/path 依赖的路径解析都从这里出发
@@ -423,7 +430,28 @@ pub(crate) fn discover_with_used(entry: &Path) -> Result<Discovery, Orchestrator
     let mut shadow_events: Vec<ShadowEvent> = Vec::new();
 
     while let Some((path, key, embedded)) = queue.pop_front() {
-        let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let canon = if embedded.is_none() {
+            if let Some(root) = canon_allowed_root.as_deref() {
+                let real = path.canonicalize().map_err(|e| OrchestratorError::Io {
+                    path: path.display().to_string(),
+                    reason: e.to_string(),
+                })?;
+                if !real.starts_with(root) {
+                    return Err(OrchestratorError::Io {
+                        path: path.display().to_string(),
+                        reason: format!(
+                            "path resolves outside allowed project root '{}'",
+                            root.display()
+                        ),
+                    });
+                }
+                real
+            } else {
+                path.canonicalize().unwrap_or_else(|_| path.clone())
+            }
+        } else {
+            path.clone()
+        };
         if !visited.insert(canon) {
             continue; // 包内循环导入：已处理过
         }

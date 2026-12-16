@@ -1,0 +1,22 @@
+// src/std/tests/option_ops.yx
+// 覆盖: std.option 模块 — Option(T) 常用方法（SPEC stdlib.md §1.2）
+// 验证: is_some/is_none/unwrap/unwrap_or 对 some 与 none 双路径
+// 状态: ✅
+
+use std.assert
+use std.option
+
+main: () -> Void = {
+    s = Option(Int).some(42)
+    assert.assert(s.is_some(), "some: is_some")
+    assert.assert(!s.is_none(), "some: not is_none")
+    assert.assert(s.unwrap() == 42, "some: unwrap == 42")
+    assert.assert(s.unwrap_or(-1) == 42, "some: unwrap_or == 42")
+
+    n = Option(Int).none()
+    assert.assert(n.is_none(), "none: is_none")
+    assert.assert(!n.is_some(), "none: not is_some")
+    assert.assert(n.unwrap_or(-1) == -1, "none: unwrap_or default")
+}
+
+main()

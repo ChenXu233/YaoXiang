@@ -1,0 +1,345 @@
+module
+  fn Wrap() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
+    type_decl [inner: Fn { params: [Generic { name: "Option", args: [Int(64)] }], return_type: TypeRef("Wrap") } ; empty: Fn { params: [], return_type: TypeRef("Wrap") }]
+  fn main() -> Void
+    slot[0] parsed_ok : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[1] v1 : Int(64) @depth1
+    slot[2] v : Int(64) @depth2
+    slot[3] parsed_err : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[4] v2 : Int(64) @depth1
+    slot[5] v : Int(64) @depth2
+    slot[6] opt_none : Generic { name: "Option", args: [Int(64)] } @depth1
+    slot[7] v3 : Int(64) @depth1
+    slot[8] x : Int(64) @depth2
+    slot[9] opt_some : Generic { name: "Option", args: [Int(64)] } @depth1
+    slot[10] v3b : Int(64) @depth1
+    slot[11] x : Int(64) @depth2
+    slot[12] v3c : Int(64) @depth1
+    slot[13] x : Int(64) @depth2
+    slot[14] nested : Generic { name: "Wrap", args: [] } @depth1
+    slot[15] v4 : Int(64) @depth1
+    slot[16] x : Int(64) @depth2
+    locals_total=22
+    values_total=115
+    value v0: Generic { name: "String", args: [] } @block0
+    value v1: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v2: TypeRef("?") @block0
+    value v3: Int(64) @block0
+    value v4: Bool @block0
+    value v5: TypeRef("?") @block1
+    value v6: Int(64) @block1
+    value v7: TypeRef("?") @block2
+    value v8: Int(64) @block2
+    value v9: Bool @block2
+    value v10: TypeRef("?") @block3
+    value v11: Int(64) @block3
+    value v12: Never @block4
+    value v13: Bool @block4
+    value v14: Int(64) @block4
+    value v15: Int(64) @block4
+    value v16: Generic { name: "String", args: [] } @block4
+    value v17: Generic { name: "String", args: [] } @block4
+    value v18: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block4
+    value v19: TypeRef("?") @block4
+    value v20: Int(64) @block4
+    value v21: Bool @block4
+    value v22: TypeRef("?") @block5
+    value v23: Int(64) @block5
+    value v24: TypeRef("?") @block6
+    value v25: Int(64) @block6
+    value v26: Bool @block6
+    value v27: TypeRef("?") @block7
+    value v28: Int(64) @block7
+    value v29: Int(64) @block7
+    value v30: Never @block8
+    value v31: Bool @block8
+    value v32: Int(64) @block8
+    value v33: Int(64) @block8
+    value v34: Int(64) @block8
+    value v35: Generic { name: "String", args: [] } @block8
+    value v36: Void @block8
+    value v37: Generic { name: "Option", args: [Int(64)] } @block8
+    value v38: TypeRef("?") @block8
+    value v39: Int(64) @block8
+    value v40: Bool @block8
+    value v41: TypeRef("?") @block9
+    value v42: Int(64) @block9
+    value v43: TypeRef("?") @block10
+    value v44: Int(64) @block10
+    value v45: Bool @block10
+    value v46: Int(64) @block11
+    value v47: Never @block12
+    value v48: Bool @block12
+    value v49: Int(64) @block12
+    value v50: Int(64) @block12
+    value v51: Generic { name: "String", args: [] } @block12
+    value v52: Int(64) @block12
+    value v53: Generic { name: "Option", args: [Int(64)] } @block12
+    value v54: TypeRef("?") @block12
+    value v55: Int(64) @block12
+    value v56: Bool @block12
+    value v57: Int(64) @block13
+    value v58: TypeRef("?") @block14
+    value v59: Int(64) @block14
+    value v60: Bool @block14
+    value v61: TypeRef("?") @block15
+    value v62: Int(64) @block15
+    value v63: Never @block16
+    value v64: Bool @block16
+    value v65: Int(64) @block16
+    value v66: Int(64) @block16
+    value v67: Generic { name: "String", args: [] } @block16
+    value v68: Generic { name: "Option", args: [Int(64)] } @block16
+    value v69: TypeRef("?") @block16
+    value v70: Int(64) @block16
+    value v71: Bool @block16
+    value v72: Int(64) @block17
+    value v73: TypeRef("?") @block18
+    value v74: Int(64) @block18
+    value v75: Bool @block18
+    value v76: TypeRef("?") @block19
+    value v77: Int(64) @block19
+    value v78: Never @block20
+    value v79: Bool @block20
+    value v80: Int(64) @block20
+    value v81: Int(64) @block20
+    value v82: Generic { name: "String", args: [] } @block20
+    value v83: Generic { name: "Option", args: [Int(64)] } @block20
+    value v84: Int(64) @block20
+    value v85: Generic { name: "Wrap", args: [] } @block20
+    value v86: TypeRef("?") @block20
+    value v87: Int(64) @block20
+    value v88: Bool @block20
+    value v89: TypeRef("?") @block21
+    value v90: TypeRef("?") @block21
+    value v91: Int(64) @block21
+    value v92: Bool @block21
+    value v93: TypeRef("?") @block22
+    value v94: Int(64) @block22
+    value v95: TypeRef("?") @block23
+    value v96: Int(64) @block23
+    value v97: Bool @block23
+    value v98: TypeRef("?") @block24
+    value v99: TypeRef("?") @block24
+    value v100: Int(64) @block24
+    value v101: Bool @block24
+    value v102: Int(64) @block25
+    value v103: TypeRef("?") @block26
+    value v104: Int(64) @block26
+    value v105: Bool @block26
+    value v106: Int(64) @block27
+    value v107: Int(64) @block27
+    value v108: Int(64) @block28
+    value v109: Int(64) @block28
+    value v110: Never @block29
+    value v111: Bool @block29
+    value v112: Int(64) @block29
+    value v113: Int(64) @block29
+    value v114: Generic { name: "String", args: [] } @block29
+    Load v0 <- string("42")
+    Call %0 <- string("std.string.parse_int") [v0] (def=d0)
+    Drop v0
+    Load %1 <- void
+    Load v1 <- %0
+    VariantTag v2 <- v1 : Result
+    Load v3 <- int(0)
+    Eq v4 <- v2, v3
+    JmpIfNot v4 -> instr(15)
+    VariantPayload v5 <- v1 : Result
+    Drop v1
+    Move %2 <- v5
+    Load v6 <- %2
+    Move %1 <- v6
+    Jmp -> instr(24)
+    VariantTag v7 <- v1 : Result
+    Load v8 <- int(1)
+    Eq v9 <- v7, v8
+    JmpIfNot v9 -> instr(24)
+    VariantPayload v10 <- v1 : Result
+    Drop v1
+    Load v11 <- int(0)
+    Move %1 <- v11
+    Jmp -> instr(24)
+    Load v14 <- %1
+    Load v15 <- int(42)
+    Eq v13 <- v14, v15
+    Load v16 <- string("Result.ok qualified match")
+    Call v12 <- string("std.assert.assert") [v13, v16] (def=d1)
+    Drop v16
+    Load v17 <- string("oops")
+    Call %3 <- string("std.string.parse_int") [v17] (def=d0)
+    Drop v17
+    Load %4 <- void
+    Load v18 <- %3
+    VariantTag v19 <- v18 : Result
+    Load v20 <- int(0)
+    Eq v21 <- v19, v20
+    JmpIfNot v21 -> instr(45)
+    VariantPayload v22 <- v18 : Result
+    Drop v18
+    Move %5 <- v22
+    Load v23 <- %5
+    Move %4 <- v23
+    Jmp -> instr(55)
+    VariantTag v24 <- v18 : Result
+    Load v25 <- int(1)
+    Eq v26 <- v24, v25
+    JmpIfNot v26 -> instr(55)
+    VariantPayload v27 <- v18 : Result
+    Drop v18
+    Load v29 <- int(1)
+    Neg v28 <- v29
+    Move %4 <- v28
+    Jmp -> instr(55)
+    Load v32 <- %4
+    Load v34 <- int(1)
+    Neg v33 <- v34
+    Eq v31 <- v32, v33
+    Load v35 <- string("result.Result.err module-qualified match")
+    Call v30 <- string("std.assert.assert") [v31, v35] (def=d1)
+    Drop v35
+    Load v36 <- void
+    CreateVariant %6 <- Option::1 v36
+    Load %7 <- void
+    Load v37 <- %6
+    VariantTag v38 <- v37 : Option
+    Load v39 <- int(0)
+    Eq v40 <- v38, v39
+    JmpIfNot v40 -> instr(76)
+    VariantPayload v41 <- v37 : Option
+    Drop v37
+    Move %8 <- v41
+    Load v42 <- %8
+    Move %7 <- v42
+    Jmp -> instr(84)
+    VariantTag v43 <- v37 : Option
+    Drop v37
+    Load v44 <- int(1)
+    Eq v45 <- v43, v44
+    JmpIfNot v45 -> instr(84)
+    Load v46 <- int(99)
+    Move %7 <- v46
+    Jmp -> instr(84)
+    Load v49 <- %7
+    Load v50 <- int(99)
+    Eq v48 <- v49, v50
+    Load v51 <- string("Option.none() qualified match")
+    Call v47 <- string("std.assert.assert") [v48, v51] (def=d1)
+    Drop v51
+    Load v52 <- int(42)
+    CreateVariant %9 <- Option::0 v52
+    Load %10 <- void
+    Load v53 <- %9
+    VariantTag v54 <- v53 : Option
+    Load v55 <- int(1)
+    Eq v56 <- v54, v55
+    JmpIfNot v56 -> instr(101)
+    Load v57 <- int(99)
+    Move %10 <- v57
+    Jmp -> instr(111)
+    VariantTag v58 <- v53 : Option
+    Load v59 <- int(0)
+    Eq v60 <- v58, v59
+    JmpIfNot v60 -> instr(111)
+    VariantPayload v61 <- v53 : Option
+    Drop v53
+    Move %11 <- v61
+    Load v62 <- %11
+    Move %10 <- v62
+    Jmp -> instr(111)
+    Load v65 <- %10
+    Load v66 <- int(42)
+    Eq v64 <- v65, v66
+    Load v67 <- string("Option.none without parens must not wildcard-match some(42)")
+    Call v63 <- string("std.assert.assert") [v64, v67] (def=d1)
+    Drop v67
+    Load %12 <- void
+    Load v68 <- %6
+    VariantTag v69 <- v68 : Option
+    Load v70 <- int(1)
+    Eq v71 <- v69, v70
+    JmpIfNot v71 -> instr(126)
+    Load v72 <- int(88)
+    Move %12 <- v72
+    Jmp -> instr(136)
+    VariantTag v73 <- v68 : Option
+    Load v74 <- int(0)
+    Eq v75 <- v73, v74
+    JmpIfNot v75 -> instr(136)
+    VariantPayload v76 <- v68 : Option
+    Drop v68
+    Move %13 <- v76
+    Load v77 <- %13
+    Move %12 <- v77
+    Jmp -> instr(136)
+    Load v80 <- %12
+    Load v81 <- int(88)
+    Eq v79 <- v80, v81
+    Load v82 <- string("Option.none without parens matches none()")
+    Call v78 <- string("std.assert.assert") [v79, v82] (def=d1)
+    Drop v82
+    Load v84 <- int(7)
+    CreateVariant v83 <- Option::0 v84
+    CreateVariant %14 <- Wrap::0 v83
+    Drop v83
+    Load %15 <- void
+    Load v85 <- %14
+    VariantTag v86 <- v85 : Wrap
+    Load v87 <- int(0)
+    Eq v88 <- v86, v87
+    JmpIfNot v88 -> instr(162)
+    VariantPayload v89 <- v85 : Wrap
+    VariantTag v90 <- v89 : Option
+    Load v91 <- int(0)
+    Eq v92 <- v90, v91
+    JmpIfNot v92 -> instr(162)
+    VariantPayload v93 <- v89 : Option
+    Move %16 <- v93
+    Load v94 <- %16
+    Move %15 <- v94
+    Jmp -> instr(187)
+    VariantTag v95 <- v85 : Wrap
+    Load v96 <- int(0)
+    Eq v97 <- v95, v96
+    JmpIfNot v97 -> instr(174)
+    VariantPayload v98 <- v85 : Wrap
+    VariantTag v99 <- v98 : Option
+    Load v100 <- int(1)
+    Eq v101 <- v99, v100
+    JmpIfNot v101 -> instr(174)
+    Load v102 <- int(0)
+    Move %15 <- v102
+    Jmp -> instr(187)
+    VariantTag v103 <- v85 : Wrap
+    Drop v85
+    Load v104 <- int(1)
+    Eq v105 <- v103, v104
+    JmpIfNot v105 -> instr(183)
+    Load v107 <- int(1)
+    Neg v106 <- v107
+    Move %15 <- v106
+    Jmp -> instr(187)
+    Load v109 <- int(2)
+    Neg v108 <- v109
+    Move %15 <- v108
+    Jmp -> instr(187)
+    Load v112 <- %15
+    Load v113 <- int(7)
+    Eq v111 <- v112, v113
+    Load v114 <- string("nested qualified variant match")
+    Call v110 <- string("std.assert.assert") [v111, v114] (def=d1)
+    Drop v114
+    Drop %14
+    Drop %6
+    Drop %9
+    Drop %3
+    Drop %0
+    Drop %1
+    Drop %4
+    Drop %7
+    Drop %10
+    Drop %12
+    Drop %15
+    Ret v110
+  init (locals=0)
+    Call %0 <- string("main") [] (def=d2)

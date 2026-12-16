@@ -45,9 +45,9 @@ Option: (T: Type) -> Type = {
 变体构造在表达式位置**必须类型限定**：`Option(Int).some(5)`、`Option(Int).none()`；
 裸名 `some(5)` 不是构造器调用（见[语法规范 §1.4.2](../language-spec/syntax.md)）。
 
-## 函数
+## 方法
 
-类型体里定义的 `Try` 方法（`src/std/option.yx:23-45`）：
+类型体里定义的方法（`src/std/option.yx`）：
 
 | 方法                      | 签名                                          | `some` 上 | `none` 上        |
 | ------------------------- | --------------------------------------------- | --------- | ---------------- |
@@ -55,8 +55,13 @@ Option: (T: Type) -> Type = {
 | `success()`               | `(self: &Option(T)) -> T`                     | 返回载荷  | `E6005`（死路）  |
 | `residual()`              | `(self: &Option(T)) -> Void`                  | `E6005`（死路） | 返回 `void` |
 | `from_error(v: Void)`     | `(v: Void) -> Option(T)`                      | 见[已知缺口](#已知缺口) | 见[已知缺口](#已知缺口) |
+| `is_some()`               | `(self: &Option(T)) -> Bool`                   | `true`    | `false`          |
+| `is_none()`               | `(self: &Option(T)) -> Bool`                   | `false`   | `true`           |
+| `unwrap()`                | `(self: &Option(T)) -> T`                     | 返回载荷  | `E6005`（死路）  |
+| `unwrap_or(default: T)`   | `(self: &Option(T), default: T) -> T`         | 返回载荷  | 返回 `default`   |
 
-后三者中的「死路」是类型体里显式写的 `assert(false)`（`src/std/option.yx:33,40`），
+`success()` 的 `none` 分支、`residual()` 的 `some` 分支和 `unwrap()` 的 `none` 分支
+都是类型体里显式写的 `assert(false)`，
 `Never <: T` 让这些分支在类型层合法、在运行时以 `E6005` 终止。
 
 ```yaoxiang
@@ -111,9 +116,7 @@ main: () -> Void = {
 2. **`from_error` 无法调用。** 写成方法 `o.from_error()` 编译通过但运行时报
    `E6006 Function not found: from_error`；写成 `Option(T).from_error(...)` 编译期即报
    `E1042`。它是 `?` 传播的内部桥，既然 `?` 不可用，这座桥也就没有调用点。
-3. **没有 `is_some` / `is_none` / `unwrap` / `unwrap_or` / `map`。** 这些名字在标准库里
-   0 命中；判定失败用 `is_failure()`，取载荷用 `success()`。`Result` 那侧的对应工具在
-   [`std.result`](result)。
+3. **没有 `map`。** 变换载荷值请用 `match` 变体解构。
 
 ## 相关
 

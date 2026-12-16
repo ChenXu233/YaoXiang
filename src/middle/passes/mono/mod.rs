@@ -860,6 +860,7 @@ impl Monomorphizer {
                 .iter()
                 .map(|slot| LocalSlot {
                     name: slot.name.clone(),
+                    declared_name: slot.declared_name.clone(),
                     ty: self.substitute_single_type(&slot.ty, &type_map),
                     scope_depth: slot.scope_depth,
                     // 量词是声明侧的绑定事实，与类型替换无关：原样投影。
@@ -1118,6 +1119,7 @@ impl Monomorphizer {
                 self_type: body.self_type.substitute(&name_map),
                 // 特化不改变声明类型的身份（同一类型定义的具体实例）
                 identity: body.identity.clone(),
+                predicate_constraint: body.predicate_constraint.clone(),
             },
             _ => return None,
         };

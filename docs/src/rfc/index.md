@@ -32,7 +32,6 @@ title: "RFC 索引"
 | 编号 | 标题 | 作者 | 创建日期 | 状态 |
 |------|------|------|----------|------|
 | RFC-002 | [RFC-002：基于 libuv 的资源类型 IO 实现层](draft/002-cross-platform-io-libuv.md) | 晨煦 | 2026-01-05 | 草案 |
-| RFC-028 | [RFC-028：JIT 编译器 — VM 内多级执行引擎](draft/028-jit-compiler.md) | 晨煦 | 2026-06-11 | 草案 |
 | RFC-031 | [RFC-031：优化级别与 Pass 管理器](draft/031-optimization-levels.md) | 晨煦 | 2026-06-16 | 草案 |
 | RFC-033 | [RFC-033: `^^` 反射运算符](draft/033-reflection-operator.md) | 晨煦 | 2026-06-16 | 草案 |
 | RFC-034 | [RFC-034: 统一调试工具链](draft/034-debug-toolchain.md) | 晨煦 | 2026-07-06 | 草案 |
@@ -115,6 +114,7 @@ title: "RFC 索引"
 | RFC-005 | [RFC-005: 自动化CVE安全检查系统](rejected/005-automated-cve-scanning.md) | 晨煦 | 2025-01-05 | 已拒绝 |
 | RFC-016 | [RFC 016: 量子原生支持与多重后端集成](rejected/016-quantum-native-support.md) | 晨煦 | 2026-02-13 | 已拒绝 |
 | RFC-025 | [RFC-025: 可扩展原语类型机制](rejected/025-primitive-extension.md) | 晨煦 | 2026-06-05 | 已拒绝 |
+| RFC-028 | [RFC-028：JIT 编译器 — VM 内多级执行引擎](rejected/028-jit-compiler.md) | 晨煦 | 2026-06-11 | 已拒绝 |
 
 ---
 

@@ -41,6 +41,7 @@ fn test_constructor_ir_skips_witness_fields_and_maps_runtime_indices() {
         ],
         self_type: type_ref("Point"),
         identity: Nominal::flat("Point").expect("identity is bare"),
+        predicate_constraint: None,
     };
 
     // Act
@@ -127,6 +128,7 @@ fn test_constructor_ir_synthesizes_empty_struct() {
         fields: Vec::new(),
         self_type: type_ref("Unit"),
         identity: Nominal::flat("Unit").expect("identity is bare"),
+        predicate_constraint: None,
     };
 
     // Act

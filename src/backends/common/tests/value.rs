@@ -121,3 +121,25 @@ fn test_from_const_value_int_converts() {
         "Int(42) 必须转为 RuntimeValue::Int(42)"
     );
 }
+
+/// `RuntimeValue` 的尺寸上界是**性质**而不是实现选择：它是解释器每条指令
+/// 要搬动、每个槽位要存的值类型，尺寸翻倍直接翻倍热路径内存流量。
+///
+/// 门：证明。① 性质：`size_of::<RuntimeValue>() <= 24`（栈上寄存器级尺寸）；
+/// ② 为何必须成立：变大变体（Struct / Function / Range / OpaqueHandle）的
+/// 载荷与冷热无关，用 `Box` 把冷数据移到堆上不改变任何可观察行为，而让
+/// 所有寄存器槽位共享同一个紧凑尺寸；③ 最便宜的观察点：`size_of` 是编译期
+/// 常量，一个断言即覆盖「有人把某个大载荷搬回内联」这一整类回归，
+/// 不需要任何运行期构造。
+#[test]
+fn test_runtime_value_size_stays_compact() {
+    // Arrange + Act：尺寸是类型固有的编译期常量，无需构造实例。
+    let size = std::mem::size_of::<RuntimeValue>();
+
+    // Assert
+    assert!(
+        size <= 24,
+        "RuntimeValue 必须保持紧凑（<= 24 字节），实测 {size} 字节——\
+         新增变体或把冷载荷搬回内联会让每条指令的寄存器搬运成倍变慢"
+    );
+}

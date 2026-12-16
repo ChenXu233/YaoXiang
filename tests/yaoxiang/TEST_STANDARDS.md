@@ -156,13 +156,14 @@ main = {
 
 文件头注释可声明测试性质，`yaoxiang test` 与 cargo test 语料 runner（yx_runner）
 据此判定——两者共用同一解析实现（`src/util/test_markers.rs`，RFC-036 §8.2）。
-指令扫描窗口为**前 16 行**，文法为 `// key: value` 严格 token 匹配：
+指令扫描窗口为**前 20 行**，文法为 `// key: value` 严格 token 匹配：
 
 ```yaoxiang
 // expect: compile-error E2018
 // expect: runtime-error E6008
 // skip: <原因>
 // mode: standard
+// verify: l2
 ```
 
 - `// expect: compile-error EXXXX` — 本文件应被编译期拒绝：runner 单步 `check`，
@@ -175,6 +176,8 @@ main = {
   见提交检查清单）
 - `// mode: <模式>` — 子进程运行时模式（`standard` / `embedded` / `full`），
   runner 透传 `--runtime`（仅 run 步消费；非法值 = 解析失败直接 FAIL）
+- `// verify: <档位>` — 静态验证分层（`l0` / `l1` / `l2`），省略时使用 `l1`；
+  runner 在 check 与 run 步均透传 `--verify`（非法值 = 解析失败直接 FAIL）
 
 ### 2.6 已知 Bug 的处理
 

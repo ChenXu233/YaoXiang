@@ -586,6 +586,13 @@ impl StatementChecker {
         }
         // 先推进推断再比较：`if` 等组合表达式的类型可能还是未解的约束变量
         let tail_ty = self.solver.resolve_type(&tail_ty);
+        // RFC-026 §1.2：函数体是单一编译期 `ExternRef` 绑定（`f: (a: Int) -> Int = lib("sym")`），
+        // 该表达式绑定的是外部符号本身而非函数返回值。
+        if matches!(tail_ty, MonoType::ExternRef { .. })
+            && (expression_body.is_some() || body_stmts.len() == 1)
+        {
+            return Ok(());
+        }
         let expected = self.solver.resolve_type(expected);
         // 出口对照统一走 `exit_type_matches`（借用形 ↔ 值形对齐后判；与显式
         // `return` 的载荷对照同一份判据，见该方法的文档）。

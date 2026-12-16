@@ -147,6 +147,28 @@ impl AstToIrGenerator {
                             }
                         }
                     }
+                    ast::Type::Generic {
+                        name: lib_var,
+                        args,
+                        ..
+                    } => {
+                        if let [ast::Type::ConstExpr(expr)] = args.as_slice() {
+                            if let ast::Expr::Lit(ast::Literal::String(symbol), _) = expr.as_ref() {
+                                if let Some((mechanism, lib_name)) =
+                                    self.ffi_lib_vars.get(lib_var).cloned()
+                                {
+                                    let lib_id = self.get_or_create_lib_id(&mechanism, &lib_name);
+                                    self.ffi_bindings.push(
+                                        crate::middle::ir::ir::FfiBinding::TypeBinding {
+                                            type_name: name.clone(),
+                                            lib_id,
+                                            symbol: symbol.clone(),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
                     _ => {}
                 }
 
@@ -182,6 +204,7 @@ impl AstToIrGenerator {
                             // `add_type_definition` 同一开关（单元键存在 ⇒ 限定）。
                             identity: Nominal::item(self.module_key.as_deref().unwrap_or(""), name)
                                 .expect("declared type name must be bare and non-empty"),
+                            predicate_constraint: None,
                         },
                     },
                 }))
@@ -363,6 +386,14 @@ impl AstToIrGenerator {
                     // 此处不生成运行时代码。
                     // 此前（T2 前）落入 `generate_global_var_ir`，因 `unsafe` 无法常量折叠而报
                     // E3007（当时要求顶层初始化必须是编译期常量；T2 后该门槛已取消）。
+                    Ok(None)
+                } else if let Some((mechanism, lib_name)) =
+                    self.extract_ffi_lib_binding(value.as_deref())
+                {
+                    // RFC-026 §1.1：`lib = Native.c("...")` 是编译期 FFI 库绑定，不生成运行时全局变量。
+                    self.ffi_lib_vars
+                        .insert(name.clone(), (mechanism.clone(), lib_name.clone()));
+                    self.get_or_create_lib_id(&mechanism, &lib_name);
                     Ok(None)
                 } else {
                     // spec §4.3：首次出现是**声明**（槽位 + 初始化），
@@ -745,12 +776,34 @@ impl AstToIrGenerator {
         }) = frame.try_eval_body_as_extern_ref(body)
         {
             let lib_id = frame.get_or_create_lib_id(&mechanism, &lib);
+            let ffi_params: Vec<MonoType> = match type_annotation {
+                Some(ast::Type::Fn {
+                    params: ann_params, ..
+                }) => ann_params
+                    .iter()
+                    .map(|p| {
+                        p.ty.clone()
+                            .map(MonoType::from)
+                            .unwrap_or(MonoType::Int(64))
+                    })
+                    .collect(),
+                _ => params
+                    .iter()
+                    .map(|p| {
+                        p.ty.clone()
+                            .map(MonoType::from)
+                            .unwrap_or(MonoType::Int(64))
+                    })
+                    .collect(),
+            };
             frame
                 .ffi_bindings
                 .push(crate::middle::ir::ir::FfiBinding::FuncBinding {
                     func_name: name.to_string(),
                     lib_id,
                     symbol: symbol.clone(),
+                    params: ffi_params,
+                    return_type: return_type.clone(),
                 });
             return Ok(None);
         }

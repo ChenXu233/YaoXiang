@@ -76,7 +76,7 @@ fn test_all_multifile_projects_pass() {
 
         match &spec.expectation {
             Expectation::Behavior => {
-                let output = spawn_run(&binary, &entry, spec.mode.as_ref());
+                let output = spawn_run(&binary, &entry, spec.mode.as_ref(), spec.verify.as_ref());
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                 let code = output.status.code().unwrap_or(-1);
@@ -86,7 +86,7 @@ fn test_all_multifile_projects_pass() {
                 );
             }
             Expectation::CompileError(_) => {
-                let output = spawn_check(&binary, &entry);
+                let output = spawn_check(&binary, &entry, spec.verify.as_ref());
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                 let code = output.status.code().unwrap_or(-1);
@@ -99,13 +99,13 @@ fn test_all_multifile_projects_pass() {
                 }
             }
             Expectation::RuntimeError(_) => {
-                let check = spawn_check(&binary, &entry);
+                let check = spawn_check(&binary, &entry, spec.verify.as_ref());
                 let check_stderr = String::from_utf8_lossy(&check.stderr).to_string();
                 assert!(
                     check.status.code().unwrap_or(-1) == 0,
                     "Expected runtime error, but compilation rejected the project: {relative}\nSTDERR:\n{check_stderr}"
                 );
-                let output = spawn_run(&binary, &entry, spec.mode.as_ref());
+                let output = spawn_run(&binary, &entry, spec.mode.as_ref(), spec.verify.as_ref());
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
                 let code = output.status.code().unwrap_or(-1);

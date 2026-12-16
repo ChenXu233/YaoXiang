@@ -519,12 +519,10 @@ feature 分别验收。默认切换后，官方发行引擎必须提供 LLVM；�
 
 在仓库根目录运行以下只读命令。前两条定位真正的编译分流点与 IR 校验入口；后两条核对批次工具支持的构建参数和测试预算。阶段表或校验契约已改变时，先更新任务前置，不照抄本页的基准修订。
 
-```bash
-git grep -n -e 'const SINGLE_FILE_STAGES' -e 'const MULTI_FILE_STAGES' -- src/driver/program.rs
-git grep -n -e 'pub fn verify_loose' -e 'pub fn verify_ssa' -- src/middle/ir/verify.rs
-python scripts/dev/scratch.py build --help
-python scripts/dev/testsuite.py plan
-```
+    git grep -n -e 'const SINGLE_FILE_STAGES' -e 'const MULTI_FILE_STAGES' -- src/driver/program.rs
+    git grep -n -e 'pub fn verify_loose' -e 'pub fn verify_ssa' -- src/middle/ir/verify.rs
+    python scripts/dev/scratch.py build --help
+    python scripts/dev/testsuite.py plan
 
 ## 生产化路线：先闭合值契约，再交付批次
 

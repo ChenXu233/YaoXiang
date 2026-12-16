@@ -2524,6 +2524,7 @@ dependencies = [
  "proptest",
  "reqwest",
  "rustyline",
+ "same-file",
  "semver",
  "serde",
  "serde_json",

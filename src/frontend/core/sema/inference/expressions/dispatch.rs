@@ -135,12 +135,12 @@ impl<'a> ExpressionInferrer<'a> {
                 span: idx_span,
             } => self.infer_index_expr(container, index, idx_span),
 
-            // 字段访问
+            // 字段访问（值位置：不允许把内置 `.len` 方法当成一等函数值取走）
             crate::ast::Expr::FieldAccess {
                 expr: obj,
                 field,
                 span,
-            } => self.infer_field_access_expr(obj, field, span),
+            } => self.infer_field_access_expr(obj, field, span, false),
 
             // 函数调用
             crate::ast::Expr::Call {
@@ -681,11 +681,12 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
-    fn infer_field_access_expr(
+    pub(super) fn infer_field_access_expr(
         &mut self,
         obj: &crate::ast::Expr,
         field: &str,
         span: &crate::util::span::Span,
+        allow_builtin_len_method: bool,
     ) -> Result<MonoType> {
         // 方法绑定键状态位（`last_method_binding_key`）：本臂是它唯一的
         // 写入点——进体先清空，命中方法绑定的每个返回点写入。消费在
@@ -694,6 +695,7 @@ impl<'a> ExpressionInferrer<'a> {
         // issue #538）；实参推断对状态位的覆盖不参与判定，非
         // FieldAccess 被调方在调用边界丢弃并清残留。
         self.last_method_binding_key = None;
+        self.last_builtin_len_kind = None;
         let obj_ty = self.infer_expr(obj)?;
         let obj_ty = self.solver.resolve_type(&obj_ty);
 
@@ -796,11 +798,26 @@ impl<'a> ExpressionInferrer<'a> {
                     .build()),
                 }
             }
-            // RFC-011 容器命名分层：容器成员面单点（见 container_member_type）。
+            // RFC-011 容器命名分层：容器与字符串成员面单点（见 container_member_type）。
             // `Array(T, N)` 的 N 编译期已知但统一走同一读取路径，避免两套语义；
-            // `List(T)` 的 length 由库类型自持、走下方方法查找，不经此处。
-            MonoType::Generic { .. } if Self::container_member_type(&resolved, field).is_some() => {
-                Ok(Self::container_member_type(&resolved, field).expect("guard 已判定"))
+            // `.len()` 仅在调用形态（`allow_builtin_len_method == true`）放行，
+            // 防止 `f = xs.len` 当作一等函数值逃逸到 IR 报 E3005。
+            MonoType::Generic { .. }
+                if Self::container_member_type(&resolved, field).is_some_and(|ty| {
+                    allow_builtin_len_method || !matches!(ty, MonoType::Fn { .. })
+                }) =>
+            {
+                let member_ty =
+                    Self::container_member_type(&resolved, field).expect("guard 已判定");
+                if matches!(member_ty, MonoType::Fn { .. }) && field == "len" {
+                    let kind = if resolved.is_string() {
+                        crate::frontend::core::sema::types::BuiltinLenKind::String
+                    } else {
+                        crate::frontend::core::sema::types::BuiltinLenKind::Container
+                    };
+                    self.last_builtin_len_kind = Some(kind);
+                }
+                Ok(member_ty)
             }
             // #302：Range 具名字段（start/end/step）
             MonoType::Generic { ref name, .. } if name == "Range" => {

@@ -47,8 +47,7 @@ main: () -> Void = {
     mut c = multiply(a, b, s)
     // 与 Python/Rust 版对齐：打印 c[0][0]（因 `a[0][k] = 0*k` 恒为 0，
     // 它是跨语言一致性校验点，而非数值校验点）。
-    row0 = c[0]
-    val = row0[0]
+    val = c[0][0]
     io.println(val)
 }
 

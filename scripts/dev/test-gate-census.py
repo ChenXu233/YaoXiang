@@ -767,6 +767,8 @@ def render_md(text, m):
         f"| 待判（两门皆不过，证明门待人工） | {m['pending']} |")
     one(r"\| 均不通过（体内无任何断言） \| \d+ \|",
         f"| 均不通过（体内无任何断言） | {m['none']} |")
+    one(r"\| \*\*合计\*\* \| \*\*\d+\*\* \|\n",
+        f"| **合计** | **{m['total']}** |\n")
     one(r"\| 留 \| \*\*\d+\*\* \| 737（[+−]\d+） \|",
         f"| 留 | **{m['keep']}** | 737（{sign(m['keep'] - 737)}） |")
     one(r"\| 待核 \| \d+ \| 1054（[+−]\d+） \|",
@@ -783,6 +785,8 @@ def render_md(text, m):
         f"文件口径：{m['files']} 个测试文件里，**条款门**覆盖 **{m['clause_files']} 个**。")
     one(r"\| `docs/src/dev/test-gate-census.tsv` \| 逐条判定表（\d+ 行 \+ 表头），与本页同目录 \|",
         f"| `docs/src/dev/test-gate-census.tsv` | 逐条判定表（{m['total']} 行 + 表头），与本页同目录 |")
+    one(r"当前全量再生：\d+ 行、\d+ 个测试文件；[^\n]+",
+        f"当前全量再生：{m['total']} 行、{m['files']} 个测试文件；逐键记录见 TSV，`--check` 校验本页与当前树一致。")
     return text
 
 

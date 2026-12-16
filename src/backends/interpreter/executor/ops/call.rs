@@ -332,7 +332,7 @@ impl Interpreter {
 
                         let task_id = self.schedule_task(
                             InterpreterTask::Dyn {
-                                func: func_value.clone(),
+                                func: (*func_value).clone(),
                                 args: call_args,
                             },
                             TaskMeta {
@@ -451,7 +451,7 @@ impl Interpreter {
 
                         let task_id = self.schedule_task(
                             InterpreterTask::Dyn {
-                                func: func_value.clone(),
+                                func: (**func_value).clone(),
                                 args: call_args,
                             },
                             TaskMeta {

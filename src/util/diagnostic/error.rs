@@ -29,6 +29,18 @@
 //! ```
 
 use crate::util::span::Span;
+use serde::{Deserialize, Serialize};
+
+/// 结构化反例证据（Phase 3 Slice 3.3）：承载 Z3 / 精化 / 终止性证明器给出的
+/// 违反约束与具体反例变量赋值，随 `Diagnostic` 贯穿 JSON 诊断与 MCP Server，
+/// 供外部 AI Agent 直接消费并形成自动修复闭环。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counterexample {
+    /// 被违反的约束表达式文本（如 `"x > 0"`）
+    pub constraint: String,
+    /// 使约束为假的变量赋值列表（`(变量名, 反例值)`）
+    pub assignments: Vec<(String, String)>,
+}
 
 /// 诊断严重级别
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +114,8 @@ pub struct Diagnostic {
     pub span: Option<Span>,
     /// 相关诊断
     pub related: Vec<Box<Diagnostic>>,
+    /// 结构化反例（精化/终止性证明被反驳时填充，供 `--json` 与 MCP 直接消费）
+    pub counterexample: Option<Counterexample>,
 }
 
 impl Diagnostic {
@@ -122,6 +136,7 @@ impl Diagnostic {
             help,
             span,
             related: Vec::new(),
+            counterexample: None,
         }
     }
 
@@ -141,6 +156,7 @@ impl Diagnostic {
             help,
             span,
             related: Vec::new(),
+            counterexample: None,
         }
     }
 
@@ -160,6 +176,7 @@ impl Diagnostic {
             help,
             span,
             related: Vec::new(),
+            counterexample: None,
         }
     }
 
@@ -179,6 +196,7 @@ impl Diagnostic {
             help,
             span,
             related: Vec::new(),
+            counterexample: None,
         }
     }
 
@@ -188,6 +206,15 @@ impl Diagnostic {
         related: Vec<Diagnostic>,
     ) -> Self {
         self.related = related.into_iter().map(Box::new).collect();
+        self
+    }
+
+    /// 挂载结构化反例（由 `DiagnosticBuilder::build()` 填充）。
+    pub fn with_counterexample(
+        mut self,
+        counterexample: Counterexample,
+    ) -> Self {
+        self.counterexample = Some(counterexample);
         self
     }
 }

@@ -117,6 +117,22 @@ pub struct TypeCheckResult {
     /// 落表前先 zonk；仍含推断变量（`TypeVar`）或身份未分配
     /// （[`PlanId::UNPLANNED`]）的条目不落——IR 宁可显式未知，也不写未收敛变量。
     pub expr_result_types: HashMap<PlanId, MonoType>,
+    /// 内置 `.len()` 方法调用点的接收者分类（**调用点 `PlanId` 键控**；
+    /// typecheck → IR 生成消费）。
+    ///
+    /// 唯一产出点在 `infer_call_expr`：由 sema 已收敛的接收者 `MonoType` 决定发
+    /// `Instruction::StringLength`（容器元素/条目数）还是 `Call "std.string.len"`
+    /// （UTF-8 字符数），避免 lowering 按裸名查表串型或漏判深层字段/元组接收者。
+    pub builtin_len_calls: HashMap<PlanId, BuiltinLenKind>,
+}
+
+/// 内置 `.len()` 方法调用的接收者分类（`Vec` / `Array` / `Dict` vs `String`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinLenKind {
+    /// 容器元素/条目数（`Vec` / `Array` / `Dict`）：IR 发 `Instruction::StringLength`
+    Container,
+    /// 字符串 UTF-8 字符数（`String`）：IR 发 `Call "std.string.len"`
+    String,
 }
 
 /// 一次方法调用重载决议的**载荷**。

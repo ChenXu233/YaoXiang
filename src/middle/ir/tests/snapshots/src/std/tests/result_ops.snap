@@ -3,8 +3,9 @@ module
     slot[0] ok_r : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
     slot[1] err_r : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
     slot[2] r2 : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
-    locals_total=6
-    values_total=50
+    slot[3] err_val : TypeRef("Error") @depth1
+    locals_total=7
+    values_total=98
     value v0: Generic { name: "String", args: [] } @block0
     value v1: Never @block0
     value v2: Bool @block0
@@ -55,6 +56,54 @@ module
     value v47: Int(64) @block0
     value v48: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
     value v49: Generic { name: "String", args: [] } @block0
+    value v50: Never @block0
+    value v51: Bool @block0
+    value v52: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v53: Generic { name: "String", args: [] } @block0
+    value v54: Never @block0
+    value v55: Bool @block0
+    value v56: Bool @block0
+    value v57: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v58: Generic { name: "String", args: [] } @block0
+    value v59: Never @block0
+    value v60: Bool @block0
+    value v61: Int(64) @block0
+    value v62: Int(64) @block0
+    value v63: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v64: Generic { name: "String", args: [] } @block0
+    value v65: Never @block0
+    value v66: Bool @block0
+    value v67: Int(64) @block0
+    value v68: Int(64) @block0
+    value v69: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v70: Int(64) @block0
+    value v71: Int(64) @block0
+    value v72: Generic { name: "String", args: [] } @block0
+    value v73: Never @block0
+    value v74: Bool @block0
+    value v75: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v76: Generic { name: "String", args: [] } @block0
+    value v77: Never @block0
+    value v78: Bool @block0
+    value v79: Bool @block0
+    value v80: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v81: Generic { name: "String", args: [] } @block0
+    value v82: Never @block0
+    value v83: Bool @block0
+    value v84: Int(64) @block0
+    value v85: Int(64) @block0
+    value v86: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v87: Int(64) @block0
+    value v88: Int(64) @block0
+    value v89: Int(64) @block0
+    value v90: Generic { name: "String", args: [] } @block0
+    value v91: Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @block0
+    value v92: Never @block0
+    value v93: Bool @block0
+    value v94: Generic { name: "String", args: [] } @block0
+    value v95: Generic { name: "String", args: [] } @block0
+    value v96: TypeRef("?") @block0
+    value v97: Generic { name: "String", args: [] } @block0
     Load v0 <- string("42")
     Call %0 <- string("std.string.parse_int") [v0] (def=d0)
     Drop v0
@@ -127,9 +176,77 @@ module
     Load v49 <- string("second instance unwrap == 7")
     Call v44 <- string("std.assert.assert") [v45, v49] (def=d2)
     Drop v49
+    Load v52 <- %0
+    Call v51 <- string("std.result.Result.is_ok") [v52] (def=_)
+    Drop v52
+    Load v53 <- string("method ok: is_ok")
+    Call v50 <- string("std.assert.assert") [v51, v53] (def=d2)
+    Drop v53
+    Load v57 <- %0
+    Call v56 <- string("std.result.Result.is_err") [v57] (def=_)
+    Drop v57
+    Not v55 <- v56
+    Load v58 <- string("method ok: not is_err")
+    Call v54 <- string("std.assert.assert") [v55, v58] (def=d2)
+    Drop v58
+    Load v63 <- %0
+    Call v61 <- string("std.result.Result.unwrap") [v63] (def=_)
+    Drop v63
+    Load v62 <- int(42)
+    Eq v60 <- v61, v62
+    Load v64 <- string("method ok: unwrap == 42")
+    Call v59 <- string("std.assert.assert") [v60, v64] (def=d2)
+    Drop v64
+    Load v69 <- %0
+    Load v71 <- int(1)
+    Neg v70 <- v71
+    Call v67 <- string("std.result.Result.unwrap_or") [v69, v70] (def=_)
+    Drop v69
+    Load v68 <- int(42)
+    Eq v66 <- v67, v68
+    Load v72 <- string("method ok: unwrap_or == 42")
+    Call v65 <- string("std.assert.assert") [v66, v72] (def=d2)
+    Drop v72
+    Load v75 <- %1
+    Call v74 <- string("std.result.Result.is_err") [v75] (def=_)
+    Drop v75
+    Load v76 <- string("method err: is_err")
+    Call v73 <- string("std.assert.assert") [v74, v76] (def=d2)
+    Drop v76
+    Load v80 <- %1
+    Call v79 <- string("std.result.Result.is_ok") [v80] (def=_)
+    Drop v80
+    Not v78 <- v79
+    Load v81 <- string("method err: not is_ok")
+    Call v77 <- string("std.assert.assert") [v78, v81] (def=d2)
+    Drop v81
+    Load v86 <- %1
+    Load v88 <- int(1)
+    Neg v87 <- v88
+    Call v84 <- string("std.result.Result.unwrap_or") [v86, v87] (def=_)
+    Drop v86
+    Load v89 <- int(1)
+    Neg v85 <- v89
+    Eq v83 <- v84, v85
+    Load v90 <- string("method err: unwrap_or default")
+    Call v82 <- string("std.assert.assert") [v83, v90] (def=d2)
+    Drop v90
+    Load v91 <- %1
+    Call %3 <- string("std.result.Result.unwrap_err") [v91] (def=_)
+    Drop v91
+    Load v96 <- %3
+    Call v94 <- string("std.result.code") [v96] (def=d6)
+    Load v95 <- string("E6010")
+    Eq v93 <- v94, v95
+    Drop v94
+    Drop v95
+    Load v97 <- string("method err: unwrap_err code")
+    Call v92 <- string("std.assert.assert") [v93, v97] (def=d2)
+    Drop v97
     Drop %1
     Drop %0
+    Drop %3
     Drop %2
-    Ret v44
+    Ret v92
   init (locals=0)
-    Call %0 <- string("main") [] (def=d6)
+    Call %0 <- string("main") [] (def=d7)

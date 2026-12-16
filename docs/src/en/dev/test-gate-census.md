@@ -2,186 +2,177 @@
 title: 'Test Three-Gate Census (Prerequisite for the 0.6 Major Cleanup)'
 description:
   'Mechanically classify every test in the repository according to the three gates in Part Seven of
-  coding-rules, and provide a retirement-candidate list and retirement records for each batch'
+  coding-rules, and provide a list of retirement candidates and retirement records for each batch'
 ---
 
 # Test Three-Gate Census (Prerequisite for the 0.6 Major Cleanup)
 
 Prerequisite material for WBS 0.6 “Major Cleanup”: mechanically classify every `#[test]` in the
-repository according to the **three gates (clause / incident-history / proof)** in
-[Part Seven of coding-rules](./coding-rules.md), and produce a rerunnable, entry-by-entry
-adjudication table. The clause-gate sample audit (40 entries) once measured the proportion of cases
-where “a clause was cited but the citation could not support the assertions” and **tightened the
-criteria** accordingly; that audit was abolished and deleted in 0.6-19. **This page and the
-generator itself are read-only with respect to tests**; test retirement is carried out in batches
-(one commit per batch, revertible as a whole with `git revert`), and execution results are recorded
-in the batch-retirement subsections below and in commit messages.
+repository according to the **three gates (clause / history / proof)** in
+[Part Seven of coding-rules](./coding-rules.md), producing a re-runnable per-test decision table. A
+stratified 40-entry audit of the clause gate once measured the proportion of tests that “cited a
+clause but could not support the assertion” and **tightened the criteria** accordingly. That audit
+was abolished and deleted in 0.6-19. **This page and the generator itself only read tests and never
+modify them**; test retirement is performed in batches (one commit per batch, revertible as a whole
+with `git revert`), and execution results are recorded in the batch retirement subsections below and
+in the commit messages.
 
 Generated artifacts:
 
-| Artifact                            | Purpose                                                                                    |
-| ----------------------------------- | ------------------------------------------------------------------------------------------ |
-| `docs/src/dev/test-gate-census.tsv` | Entry-by-entry adjudication table (3349 rows + header), in the same directory as this page |
-| `scripts/dev/test-gate-census.py`   | Generator (rerunnable, supports `--check`, supports `--selftest`)                          |
+| Artifact                            | Purpose                                                                             |
+| ----------------------------------- | ----------------------------------------------------------------------------------- |
+| `docs/src/dev/test-gate-census.tsv` | Per-test decision table (3431 rows plus header), in the same directory as this page |
+| `scripts/dev/test-gate-census.py`   | Generator (re-runnable, supports `--check` and `--selftest`)                        |
 
-## Criteria
+## Scope
 
-### Scan scope
+### Scan Surface
 
-Every `#[test]` in every `.rs` file under `src/`, `tests/`, `benches/`, and `tools/`:
+Every `.rs` file under `src/`, `tests/`, `benches/`, and `tools/`, and every `#[test]` within them:
 
-| Scope                                                                         | Count                |
-| ----------------------------------------------------------------------------- | -------------------- |
-| Root package lib (`src/`, including the `tests/` subdirectory of each module) | 2194                 |
-| `tests/integration`                                                           | 470                  |
-| `tests/formatter_integration.rs`                                              | 52                   |
-| `tests/yx_runner.rs` / `tests/yx_multifile_runner.rs`                         | 2 / 1                |
-| `tools/`                                                                      | 83                   |
-| `benches/`                                                                    | 9                    |
-| **Total**                                                                     | **3349** (391 files) |
+| Surface                                                                  | Count                |
+| ------------------------------------------------------------------------ | -------------------- |
+| Root package lib (`src/`, including each module’s `tests/` subdirectory) | 2194                 |
+| `tests/integration`                                                      | 470                  |
+| `tests/formatter_integration.rs`                                         | 52                   |
+| `tests/yx_runner.rs` / `tests/yx_multifile_runner.rs`                    | 2 / 1                |
+| `tools/`                                                                 | 83                   |
+| `benches/`                                                               | 9                    |
+| **Total**                                                                | **3431** (395 files) |
 
-### Machine criteria for the three gates
+### Machine Criteria for the Three Gates
 
-| Gate                              | Machine criterion                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Meaning of a hit                                                   |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Clause gate (tightened in 0.6-10) | Within the first 25 lines of the file header, a **verifiable reference** appears: section-number form `§<number>` (including `RFC-<number> §<number>` and `SPEC §<number>`); files under `src/**/tests/` are considered together with their parent `mod.rs`                                                                                                                                                                                                            | The test maps to an identifiable clause                            |
-| Incident-history gate             | The test function body, function doc comment, or **file header** (`//! Regression context: issue #226`, for example) names a real failure: `issue #N` / regression / defect / incident                                                                                                                                                                                                                                                                                 | The test pins an incident that actually occurred                   |
-| Proof gate                        | **The machine cannot determine this** (“If replaced with another correct implementation, would it fail?” requires human judgment). Therefore, anything that fails the first two gates is always classified as “pending decision” and is never automatically classified as “neither gate passes”; the sole exception is a body with **not a single assertion** (including no delegated `assert*`/`check*` helper, no `match` + `panic!` form, and no `#[should_panic]`) | It can only be classified as “pending decision” or “no assertions” |
+| Gate                              | Machine Criterion                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Meaning of a Hit                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Clause gate (tightened in 0.6-10) | A **verifiable reference** appears in the first 25 lines of the file: section-number form `§<number>` (including `RFC-<number> §<number>` and `SPEC §<number>`); files under `src/**/tests/` are considered together with their parent `mod.rs`                                                                                                                                                                                                                                | The test corresponds to a clause that can be identified by name        |
+| History gate                      | The test body, function doc comment, or **file header** (`//! 回归背景：issue #226`, for example) identifies a real failure: `issue #N` / regression / defect / incident                                                                                                                                                                                                                                                                                                       | The test pins an incident that has actually occurred                   |
+| Proof gate                        | **The machine cannot decide this** (“If it were replaced with another correct implementation, would it turn red?” requires human judgment). Therefore, anything that hits neither of the first two gates is classified as “pending adjudication,” never automatically as “fails all gates”; the sole exception is a test with **no assertions at all** (including no assertions delegated to `assert*`/`check*` helpers, no `match` + `panic!` form, and no `#[should_panic]`) | It can only be classified as “pending adjudication” or “no assertions” |
 
-Rationale for tightening: the 0.6-9 clause gate only required the tokens `§`/`RFC`/`SPEC` to appear
-in the file header, so 2403 entries were classified as “keep.” The actual 40-entry stratified sample
-in 0.6-10 measured: **half of the citations could not support the assertions** (incorrect-citation
-rate 50%, 95% interval 35%–65%)—this measurement was the **direct reason for abandoning “keep based
-on a single citation.”** After tightening, only section-number forms count; moreover, **having a
-citation still does not mean the citation supports the assertion**—all clause citations go only as
-far as pending verification. (The sample audit was abolished and deleted in 0.6-19: as the test pool
-shrank through retirement, 38 entries from the original sample no longer existed, so `--check`
-always reported “missing 38 entries, 38 extra entries”; the conclusion is retained, but the audit
-artifacts are no longer maintained.)
+Rationale for tightening: The 0.6-9 clause gate only required the file header to **contain
+`§`/`RFC`/`SPEC`**, so 2403 entries were classified as Keep. A 40-entry stratified sample measured
+in 0.6-10 found that **half of the citations did not support the assertions** (mis-citation rate
+50%, 95% interval 35%–65%)—the direct reason for abandoning “keep it based on a single citation.”
+After tightening, only section-number forms are recognized, and **having a citation still does not
+mean the citation supports the assertion**—clause references always stop at “pending verification.”
+(The sample audit was abolished and deleted in 0.6-19: after the audit pool shrank as tests were
+retired, 38 entries from the original sample no longer existed, and `--check` always reported
+“missing 38 entries, extra 38 entries.” The conclusion is retained, but the audit artifacts are no
+longer maintained.)
 
-Rationale for the file-header radius: this repository’s convention is to write “Regression context:
-issue #N” in the file header rather than repeat it in each test comment; looking only at the test’s
-own comment would miss the history of the entire file (measured: 7 entries within the test's own
-radius, 291 within the file-header radius).
+Rationale for the file-header radius: This repository’s convention is to put “regression context:
+issue #N” in the file header rather than repeating it in each test comment. Looking only at a test’s
+own comments would miss the entire file’s history (measured: 7 entries within the test’s own radius,
+291 entries within the file-header radius).
 
-### Categories that are never retired
+### Categories Never Marked for Retirement
 
-The following tests are **always kept** and do not enter the retirement-candidate pool:
+The following tests are **always Keep** and never enter the retirement candidate pool:
 
-- Corpus tests under `tests/yaoxiang/**` and `tests/yaoxiang-multifile/**` (behavioral-criteria
+- Corpus fixtures `tests/yaoxiang/**` and `tests/yaoxiang-multifile/**` (behavioral criterion
   surface);
 - `tests/integration/**`, `tests/formatter_integration.rs`, and `tests/yx_runner*.rs` (spec-shaped
-  and traversing a process boundary);
-- Status-quo anchors whose test names contain `unchanged` / `anchor` / `guard` / `preserv` /
+  and crossing the process boundary);
+- Current-state anchors whose test names contain `unchanged` / `anchor` / `guard` / `preserv` /
   `baseline`.
 
-### Semantics of each disposition
+### Disposition Semantics
 
-| Disposition          | Meaning                                                                                                                                                                                        |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep                 | Only two possible sources: a hit on the incident-history gate, or the proof gate (spec-shaped directories / status-quo anchor names)                                                           |
-| Pending verification | Cites a clause (with a section number, or only an entire RFC without a section number), but the citation has not been manually confirmed—it must be human-verified before the test can be kept |
-| Retirement candidate | Both gates fail and the assertion surface contains only weak assertions (or no assertions)—a candidate is not a verdict; the proof gate still requires human review                            |
-| Pending decision     | Both gates fail, but strong assertions are present; the machine reaches no conclusion                                                                                                          |
+| Disposition          | Meaning                                                                                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Keep                 | Only two outcomes: the history gate is hit, or the proof gate applies (spec-shaped directories / current-state anchor names)                                                                     |
+| Pending verification | A clause is cited (with a section number, or only an entire RFC without a section number), but the citation has not been manually confirmed—it must be reviewed by a human before it can be kept |
+| Retirement candidate | Both gates fail and the assertion surface contains only weak assertions (or none)—a candidate is not a verdict; the proof gate still requires human review                                       |
+| Pending adjudication | Both gates fail, but the test has strong assertions, so the machine provides no conclusion                                                                                                       |
 
-## Distribution (regenerated 2026-12-02; 4.9.9 narrowing round, batch 8.7, 4.9.10-L0, init test rewrite, batch D53, L3-1b S1, batch 7e, #593 criteria, L3-1 identity switch, L3-2 display criteria and repair round 2)
+## Distribution (Current TSV)
 
-> The figures in this section are generated from the TSV by `scripts/dev/test-gate-census.py` and
-> validated by `--check`; do not edit them manually.
+> The figures in this section are generated from the TSV by `scripts/dev/test-gate-census.py`, and
+> `--check` validates them; do not edit them manually.
 
-| Gate                                                                    | Count    |
-| ----------------------------------------------------------------------- | -------- |
-| Clause (with a verifiable reference)                                    | 1216     |
-| Incident history                                                        | 653      |
-| Proof (spec-shaped criteria surface / status-quo anchor)                | 768      |
-| Pending decision (both first two gates fail; proof awaits human review) | 706      |
-| Neither gate passes (no assertions in the body)                         | 6        |
-| **Total**                                                               | **2830** |
+| Gate                                                                                  | Count    |
+| ------------------------------------------------------------------------------------- | -------- |
+| Clause (verifiable reference)                                                         | 1238     |
+| History                                                                               | 671      |
+| Proof (spec-shaped criterion surface / current-state anchor)                          | 794      |
+| Pending adjudication (neither of the first two gates; proof gate awaits human review) | 722      |
+| Fails all gates (no assertions in the body)                                           | 6        |
+| **Total**                                                                             | **3431** |
 
 | Disposition          | Count    | Compared with 0.6-19 (2026-11-07) |
 | -------------------- | -------- | --------------------------------- |
-| Keep                 | **1421** | 737 (+684)                        |
-| Pending verification | 1554     | 1054 (+500)                       |
-| Pending decision     | 299      | 203 (+96)                         |
+| Keep                 | **1465** | 737 (+728)                        |
+| Pending verification | 1590     | 1054 (+536)                       |
+| Pending adjudication | 301      | 203 (+98)                         |
 | Retirement candidate | 75       | 61 (+14)                          |
-| **Total**            | **3349** | 2055 (+1294)                      |
+| **Total**            | **3431** | 2055 (+1376)                      |
 
-Composition of the keeps: 1421 = 768 from the proof gate (702 spec-shaped criteria-surface entries +
-66 status-quo anchors) + 653 from the incident-history gate. File-level count: among 391 test files,
-the **clause gate** covers **149**.
+Keep structure: 1465 = proof gate 794 (spec-shaped criterion surface 722 + current-state
+anchors 72) + history gate 671. File-level scope: of 395 test files, the **clause gate** covers
+**151**.
 
-Regeneration reconciliation (after the 4.9.11 type-representation consolidation): relative to the
-baseline table before 4.9.11 (2811), 19 entries were added (P0-a/S2/S3 representation-layer guards,
-four genuine HKT criteria, and P3 criteria such as phantom arguments, conflict sets, and field
-omission), and 0 were removed; renamed entries are recalculated by matching names. There are 2830
-rows, with every key recorded in the TSV.
+Current full regeneration: 3431 rows and 395 test files; per-key records are in the TSV, and
+`--check` verifies that this page is consistent with the current tree.
 
-Latest full regeneration (after the 4.9.11 type-representation consolidation): 2830 rows,
-key-for-key consistent with the current tree (`--check` exits 0).
+### Two Policy Changes at the 0.6-19 Tightening Point
 
-### Two criteria changes at the 0.6-19 tightening point
+1. **Keep structure**: 737 = proof gate 424 (spec-shaped criterion surface 390 + current-state
+   anchors 34) + history gate 313. Of the original 2897 entries, the 2121 that were “kept based on a
+   single citation” now fall under pending verification (after the sample audit was abolished in
+   0.6-19, the 9 entries previously kept because the audit had “confirmed genuine support” also fell
+   under pending verification—clause references no longer have an “audit-confirmed” tier).
+2. **History gate 47 → 313**: These are not new histories, but **label reassignment**—in 0.6-9,
+   entries that hit both the clause and history gates were counted as clause hits. After tightening,
+   a clause hit no longer automatically resulted in Keep, so the history gate had to catch them and
+   the count was folded into that gate. The Keep total was therefore unaffected (those tests were
+   also Keep in 0.6-9).
 
-1. **Composition of the keeps**: 737 = 424 from the proof gate (390 spec-shaped criteria-surface
-   entries + 34 status-quo anchors) + 313 from the incident-history gate. The 2121 entries among the
-   original 2897 that were “kept merely because of a single citation” now fall under pending
-   verification (after 0.6-19 abolished the sample audit, the 9 entries previously classified as
-   “audit-confirmed genuine support” and kept were also moved to pending verification—clause
-   citations no longer have an “audit-confirmed” tier).
-2. **Incident-history gate 47 → 313**: these are not newly added incident-history entries, but a
-   **label reclassification**—in 0.6-9, entries that hit both the clause and incident-history gates
-   were recorded under the clause gate. After tightening, a clause hit no longer automatically means
-   “keep,” so these entries must be caught by the incident-history gate, and their count is folded
-   into that gate. The total number of keeps is therefore unaffected (this batch was also kept in
-   0.6-9).
+Historical file-level scope: of 285 test files, **136** had a verifiable section number in the file
+header (the old 0.6-9 criterion covered 221).
 
-File-level metrics at the time: among 285 test files, **136** had a **verifiable section number** in
-the file header (the old 0.6-9 criterion identified 221).
+## Reconciliation Between the 0.6-19 Snapshot and the 0.6-2 Survey
 
-## Reconciliation of the 0.6-19 snapshot with the 0.6-2 survey
+The 0.6-2 survey figures are the first comparison baseline. The reasons for each difference are
+listed below:
 
-The 0.6-2 survey figures are the first-version comparison baseline. The reasons for each difference
-are listed below:
+| Item                            | 0.6-2 Survey                  | Current                                                                                                     | Reason for the Difference                                                                                                                                                                                                                                                                              |
+| ------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Repository-wide `#[test]`       | 3443                          | 2055                                                                                                        | 2 entries were added after 0.6-2 (check-criterion regression tests for E3005 and E3022), followed by deletion of 21 assertion-free tests from the first batch, 11 weak-assertion tests from the second batch, 2 from the third batch, 1 from the fourth batch, and 1353 from the fifth batch; net −388 |
+| Number of test files            | 296                           | 285                                                                                                         | 11 whole files were removed in the fifth batch                                                                                                                                                                                                                                                         |
+| Clause gate                     | 227 files (77%)               | 136 files after tightening; 808 entries                                                                     | The criterion was tightened from “contains the token” to “has a section number `§<number>`,” nearly halving the file count; the fifth batch retired 902 entries, and another 9 fell from Keep to pending verification after the sample audit was abolished in 0.6-19                                   |
+| History signals                 | 442 entries / 148 files       | 313 entries in the gate; three radii: test-only 7 / file-header 291 (38 files) / whole-file 1218 (79 files) | The 148 files in the 0.6-2 survey were broader than the 79 files in this survey’s whole-file radius because its vocabulary/scope was larger; this pass strictly uses the four signals defined by the criteria card                                                                                     |
+| Strong characterization signals | 1176 (34%) / strong 631 (18%) | Not measured                                                                                                | Characterization is not one of the three gates; mixing it into the retirement conclusion would exceed the gate’s authority                                                                                                                                                                             |
+| Weak assertions                 | 473 (14%)                     | See the “assertion summary” column in the TSV                                                               | The counting units differ: 0.6-2 counted patterns that “only assert is_ok/is_some”; this pass uses lexical counts and distinguishes strong, weak, and delegated assertions                                                                                                                             |
 
-| Item                                  | 0.6-2 survey                  | This snapshot                                                                                                     | Reason for the difference                                                                                                                                                                                                                                                                                               |
-| ------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repository-wide `#[test]`             | 3443                          | 2055                                                                                                              | Two entries were added after 0.6-2 (the check-criteria regression tests for E3005 and E3022); 21 no-assertion tests were then deleted under the first-batch list, 11 weak-assertion tests under the second-batch list, 2 under the third-batch list, 1 under the fourth batch, and 1353 under the fifth batch; net −388 |
-| Number of test files                  | 296                           | 285                                                                                                               | The fifth batch retired 11 entire files                                                                                                                                                                                                                                                                                 |
-| Clause gate                           | 227 files (77%)               | 136 files after tightening; 808 entries                                                                           | The criterion was tightened from “the token appears” to “there is a section number `§<number>`,” nearly halving the file count; the fifth batch retired 902 entries, and after the 0.6-19 sample audit was abolished, another 9 entries moved from “keep” to pending verification                                       |
-| Incident-history signals              | 442 entries / 148 files       | 313 entries within the gate; three radii: test itself 7 / file header 291 (38 files) / whole file 1218 (79 files) | The 148 files in the 0.6-2 survey are broader than the current whole-file radius of 79 files because their vocabulary and scope are larger; the current census strictly uses the four signals specified by the gate                                                                                                     |
-| Characterization-based strong signals | 1176 (34%) / strong 631 (18%) | Not measured                                                                                                      | Characterization is not one of the three gates; mixing it into a retirement conclusion would exceed the gate's authority                                                                                                                                                                                                |
-| Weak assertions                       | 473 (14%)                     | See the TSV “assertion summary” column                                                                            | The counting units differ: 0.6-2 counted the pattern “only asserts is_ok/is_some,” whereas the current census uses lexical counting and distinguishes strong, weak, and delegated assertions                                                                                                                            |
+## 0.6-19 Conclusion Summary (Historical)
 
-## Historical 0.6-19 conclusion summary
-
-1. **The clause gate had previously been substantially inflated**: under the old criterion, 2403
-   entries were classified as “clause/keep,” but the sampled measurement found a 50%
-   incorrect-citation rate (95% interval 35%–65%)—“citation” and “a citation that supports the
-   assertion” are different things, and the old criterion treated the former as the latter. (The
-   sample audit was abolished and deleted in 0.6-19; the conclusion is retained. See “Abolition of
-   the Sample Audit” below for the reason for deletion.)
-2. **After tightening, approximately 1202 entries genuinely have clause support** (range 846–1557);
-   the rest either require pending verification or should have been judged through the
-   incident-history/proof gates from the outset.
-3. **The retirement surface is unrelated to the clause miscitation surface**: the 136 candidates
-   were unrelated to clauses (no assertions/weak assertions); the first batch retired 21, the second
-   batch retired 11, the generator correction added 1, the third batch subtracted 2, the 0.6-15
-   criterion correction subtracted 3, the redundancy scan subtracted 1, the fourth batch subtracted
-   1, and the fifth batch subtracted 1353 (using the mechanical rule “for the same symbol and result
-   category, retain only the strongest entry”), leaving 61 candidates. The fifth-batch retirement
-   volume by gate: clause 902 · pending decision 428 · proof 23 · incident history 0 · neither gate
-   passes 0—**not one entry from the incident-history gate or the zero-assertion line was removed**.
-4. **The incident-history gate is the largest legitimate source of keeps** (313 entries): it
-   demonstrates that “pinning a real incident” is more reliable than “copying a sentence from an
+1. **The clause gate had previously been significantly overstated**: under the old criterion, 2403
+   entries were classified as “clause/Keep,” while the sample measured a 50% mis-citation rate (95%
+   interval 35%–65%)—“having a citation” and “having a citation that supports the assertion” are
+   different things, and the old criterion treated them as the same. (The sample audit was abolished
+   and deleted in 0.6-19; its conclusion is retained. See “Abolition of the Sample Audit” below for
+   the reason.)
+2. **After tightening, approximately 1202 entries genuinely had clause support** (range 846–1557);
+   the remainder either await verification or should have been judged through the history/proof
+   gates.
+3. **The retirement surface was unrelated to clause mis-citations**: the 136 candidates had no
+   clause references (no assertions/weak assertions); the first batch retired 21, the second retired
+   11, generator corrections added 1, the third batch removed 2, the 0.6-15 criterion correction
+   removed 3, the redundancy scan removed 1, the fourth batch removed 1, and the fifth batch removed
+   1353 (using the mechanical rule “for the same symbol and result category, keep only the strongest
+   entry”), reducing the candidates to 61. Fifth-batch retirement by gate: clause 902 · pending
+   adjudication 428 · proof 23 · history 0 · fails-all-gates 0—**not a single entry from the history
+   gate or the zero-assertion line was removed**.
+4. **The history gate was the largest legitimate source of Keep decisions** (313 entries): it
+   demonstrates that “pinning an actual incident” is more reliable than “copying a sentence from an
    RFC.”
 
-## First retirement batch (executed 2026-11-06)
+## First Retirement Batch (Executed, 2026-11-06)
 
-**First batch: retire 21 and retain 5 of the 26 “no assertion” tests in
-`src/frontend/core/types/eval/tests/`** (a single directory cluster; criterion = all **three gates
-fail** under Part Seven of coding-rules: no clause gate, no incident-history gate, and not a single
-assertion in the body). The entry-by-entry adjudications and “same-slot coverage” are provided by
-the 0.6-11a adjudication table (delete 21 / keep 5); this page does not repeat the reasons and
-records only the execution result.
+**Batch 1: Of the 26 “no assertions” tests in `src/frontend/core/types/eval/tests/`, 21 were retired
+and 5 were kept** (single directory cluster; criterion = all **three gates fail** under Part Seven
+of coding-rules: no clause gate, no history gate, and no assertions in the body). The per-test
+decisions and “same-slot coverage” are provided by the 0.6-11a decision table (21 deletions / 5
+keeps). This page does not repeat the reasons; it records only the execution result.
 
 - **21 retired** (`normalizer.rs`: 2 + `reducer.rs`: 19): `test_normalizer_with_config`,
   `test_normalizer_evaluator`, `test_type_computer_register_alias`,
@@ -193,75 +184,75 @@ records only the execution result.
   `test_unifier_unify_result_same`, `test_unifier_unify_dict_same`, `test_unifier_unify_set_same`,
   `test_unifier_unify_range_same`, `test_unifier_unify_arc_same`, `test_unifier_unify_weak_same`,
   `test_unifier_unify_enum_same`, `test_unifier_unify_struct_same`.
-- **5 retained** (the adjudication table could not identify replacement coverage, so they are kept
-  under the hard requirement): `test_normalizer_context`, `test_type_computer_new_and_with_config`,
+- **5 kept** (the decision table could not identify replacement coverage, so they were kept under
+  the hard requirement): `test_normalizer_context`, `test_type_computer_new_and_with_config`,
   `test_type_computer_compute_type_ref`, `test_reducer_reduce_type_ref_with_alias_chain`,
   `test_reducer_reduce_type_ref_self_referential`.
-- **Rollback**: the entire batch is one commit (this page and `test-gate-census.tsv` are in the same
-  commit), so `git revert <sha>` rolls it back as a whole.
+- **Rollback**: The entire batch is one commit (this page and `test-gate-census.tsv` are in the same
+  commit); `git revert <sha>` reverts the whole batch.
 
-## Second retirement batch (executed 2026-11-06)
+## Second Retirement Batch (Executed, 2026-11-06)
 
-**Second batch: retire 11 and retain 7 of the 18 “weak assertion” tests in
-`src/frontend/core/parser/pratt/tests/nud.rs`** (a single directory cluster = the Pratt
-prefix-parsing module; criterion = all **three gates fail** under Part Seven of coding-rules: no
-clause gate, no incident-history gate, and the body contains only weak assertions such as
-`is_some()` / `is_none()`—neither binding power nor the parse result is pinned).
+**Batch 2: Of the 18 “weak assertions” tests in `src/frontend/core/parser/pratt/tests/nud.rs`, 11
+were retired and 7 were kept** (single directory cluster = the Pratt prefix parsing module;
+criterion = all **three gates fail** under Part Seven of coding-rules: no clause gate, no history
+gate, and only weak assertions such as `is_some()` / `is_none()` in the body— neither binding power
+nor the parse result is pinned).
 
-The difference between this batch and the first batch must be stated clearly: these tests **do
-contain assertions** and are not empty tests. The retirement reason is “all three gates fail + zero
-criterion increment,” not “no assertions”—every entry selected for deletion identifies a
-**same-module unit-level replacement test**.
+The difference from the first batch must be stated clearly: these tests **do contain assertions**
+and are not empty tests. The reason for retirement is “all three gates fail + zero criterion delta,”
+not “no assertions.” Every deleted test identifies a **unit-level replacement coverage test name in
+the same module**.
 
 - **11 retired**: `test_prefix_info_int_literal`, `test_prefix_info_float_literal`,
   `test_prefix_info_string_literal`, `test_prefix_info_bool_literal`, `test_prefix_info_lparen`,
   `test_prefix_info_lbracket`, `test_prefix_info_if`, `test_prefix_info_while`,
   `test_prefix_info_for`, `test_prefix_info_ref`, `test_prefix_info_return`. The replacement
-  coverage for every entry traverses the **same** `parse_expression → parse_prefix → prefix_info`
-  path and makes stronger assertions (pinning the AST shape instead of merely checking `is_some`):
+  coverage for every entry follows the **same** `parse_expression → parse_prefix → prefix_info` path
+  and makes stronger assertions (pinning the AST shape rather than merely checking `is_some`):
   `test_parse_int_literal` / `test_parse_float_literal` / `test_parse_string_literal` /
   `test_parse_bool_true` / `test_parse_if_expr` / `test_parse_while_expr` / `test_parse_for_expr` /
   `test_parse_return_expr` in the same file, plus `test_grouped_expr` / `test_tuple` /
   `test_list_literal` / `test_list_empty` / `test_ref_expr` in
   `src/frontend/core/parser/tests/expressions.rs`.
-- **7 retained**: `test_prefix_info_match`, `test_prefix_info_unsafe`, `test_prefix_info_spawn`,
+- **7 kept**: `test_prefix_info_match`, `test_prefix_info_unsafe`, `test_prefix_info_spawn`,
   `test_prefix_info_at`, `test_prefix_info_break_removed`, `test_prefix_info_continue_removed`,
-  `test_prefix_info_eof`—see the commit message for the entry-by-entry reasons (task 0.6, second
-  test-retirement batch). The retention reasons fall into two categories: **the proof gate holds**
-  (the first three, together with `test_prefix_info_at` / `test_prefix_info_eof`, are the sole
-  **unit-level** inspection points for their respective facts, and no second unit test in the
-  repository observes them), and **the incident-history gate holds** (`break_removed` /
-  `continue_removed` name #314).
-- **Rollback**: the entire batch is one commit (this page and `test-gate-census.tsv` are in the same
-  commit), so `git revert <sha>` rolls it back as a whole.
+  `test_prefix_info_eof`—the reason for each is recorded in the commit message (task 0.6, second
+  test-retirement batch). The reasons fall into two categories: **the proof gate applies** (the
+  first three, together with `test_prefix_info_at` / `test_prefix_info_eof`, are the sole
+  **unit-level** checkpoints for the corresponding facts, and the repository has no second unit test
+  that observes them), and **the history gate applies** (`break_removed` / `continue_removed`
+  identify #314).
+- **Rollback**: The entire batch is one commit (this page and `test-gate-census.tsv` are in the same
+  commit); `git revert <sha>` reverts the whole batch.
 
-## Generator correction (0.6-13)
+## Generator Correction (0.6-13)
 
-**`body_span` truncates a function body when it encounters braces inside literals — fixed.**
+**`body_span` encounters braces inside literals and truncates the function body — fixed.**
 
-The old implementation found function bodies by balancing braces and did not distinguish real code
-from braces in string/character literals or comments. Forms such as `tokenize("{")` are common in
-Rust source, so the balancing was thrown off and the function body was truncated: the body of
-`test_prefix_info_lbrace` was once truncated to the end of the file, causing the “assertion summary”
-to take the rest of the file (`matchesx11 assertx24 …`) and the entry to be binned as “pending
-decision” rather than “retirement candidate”—**the wrong bin**.
+The old implementation obtained the function body by balancing braces without distinguishing real
+code from braces in string/character literals or comments. Forms such as `tokenize("{")` are common
+in Rust source, so the balance was thrown off and the function body was truncated: the body of
+`test_prefix_info_lbrace` was once truncated to the end of the file, and the “assertion summary”
+captured the remainder of the file (`matchesx11 assertx24 …`), causing it to be bucketed as “pending
+adjudication” instead of “retirement candidate”—**an incorrect bucket**.
 
-Fix: add `mask_noncode`, first replace the contents of string literals / character literals / line
-comments / block comments (nestable) / raw strings (`r"…"` / `r#"…"#` / `br"…"` / `cr#"…"#`) with
-spaces (newlines are preserved exactly, so line numbers and line counts do not change), then balance
-the braces. **The mask is used only to find function-body boundaries**; assertion statistics and the
-incident-history gate still read the original source, and the criteria themselves have not been
-relaxed. `--selftest` adds four cases (paired/unpaired braces in ordinary strings, braces in raw
-strings and block comments, and braces in character literals), each followed by a sentinel test—the
-old implementation obtained the wrong boundary in all four cases, while the new implementation
-obtains all four correctly.
+Fix: add `mask_noncode` to replace the contents of string literals / character literals / line
+comments / block comments (which may be nested) / raw strings (`r"…"` / `r#"…"#` / `br"…"` /
+`cr#"…"#`) with spaces, preserving newlines exactly so line numbers and line counts do not change,
+and only then balance the braces. **The mask is used solely to locate function-body boundaries**;
+assertion statistics and the history gate still read the original source, and the criterion itself
+has not been loosened. `--selftest` gained 4 cases (paired and unpaired braces in ordinary strings,
+braces in raw strings and block comments, and braces in character literals), each followed by a
+sentinel test. The old implementation got all 4 boundaries wrong; the new implementation gets all 4
+right.
 
-### Tests affected by the same bug: 11
+### Tests Affected by the Same Bug: 11
 
 Counting method: compare the **function-body boundaries before and after the fix** file by file and
-test by test (the old implementation balanced literals directly; the new implementation balances
-them after masking). Any entry with a different boundary is affected. Among all 3413 tests in the
-repository, the old implementation obtained the wrong boundary for **11**:
+test by test (the old implementation balanced raw literals; the new implementation balances after
+masking). Any test with different boundaries is affected. Of 3413 tests in the repository, the old
+implementation obtained the wrong boundary for **11**:
 
 | File                                                   | Count |
 | ------------------------------------------------------ | ----- |
@@ -274,375 +265,372 @@ repository, the old implementation obtained the wrong boundary for **11**:
 | `src/frontend/core/parser/statements/tests/types.rs`   | 1     |
 | `src/frontend/core/parser/tests/expressions.rs`        | 1     |
 
-### Bin differences before and after the fix: 2
+### Bucket Differences Before and After the Fix: 2
 
-Of the other 9, **8 affected only the “assertion summary” column** (their bins did not change), and
-**1 did not change even its summary** (`test_fstring_close_brace_escape_preserved_raw`: the old
-implementation omitted the closing `}` line, and that line contains no assertion keyword). The 8
-summary changes are listed entry by entry in the commit message.
+Of the other 9 tests, **8 affected only the “assertion summary” column** (the bucket did not
+change), while **1 did not change even the summary**
+(`test_fstring_close_brace_escape_preserved_raw`: the old implementation omitted the closing `}`
+line, which contained no assertion keyword). The eight summary changes are recorded individually in
+the commit message.
 
-| Test name                   | File                                          | Old bin                             | New bin                                     | Basis                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------------------- | --------------------------------------------- | ----------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test_prefix_info_lbrace`   | `src/frontend/core/parser/pratt/tests/nud.rs` | Pending decision / Pending decision | Pending decision / **Retirement candidate** | The real function body contains only one weak assertion, `assert!(state.prefix_info().is_some())`; neither the file header nor the function body has a § section number or issue/regression/defect/incident ⇒ both the clause and incident-history gates fail; the body contains only a weak assertion such as `is_some()` ⇒ retirement candidate (a candidate is not a verdict; the proof gate still requires manual review)                                                           |
-| `test_fstring_escape_brace` | `src/frontend/core/lexer/tests/literals.rs`   | Incident history / Keep             | Clause / **Pending verification**           | The old implementation truncated the body to the end of the file and swallowed text containing “regression / defect / incident,” falsely classifying it under the incident-history gate; the real function body contains no such wording ⇒ the incident-history gate no longer holds; the file header contains verifiable references (`§1.6.1` / `§1.6.2` / `§1.6.3` / `§1.6.4` / RFC-012) ⇒ the clause gate hits but has not been confirmed by the sample audit ⇒ pending verification |
+| Test Name                   | File                                          | Old Bucket                                  | New Bucket                                      | Basis                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------- | --------------------------------------------- | ------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test_prefix_info_lbrace`   | `src/frontend/core/parser/pratt/tests/nud.rs` | Pending adjudication / Pending adjudication | Pending adjudication / **Retirement candidate** | The real function body contains only the weak assertion `assert!(state.prefix_info().is_some())`; the file header and function body contain no § section number and no issue/regression/defect/incident marker ⇒ both the clause and history gates fail, and the body contains only a weak assertion such as `is_some()` ⇒ retirement candidate (a candidate is not a verdict; the proof gate still requires human review)                                                                         |
+| `test_fstring_escape_brace` | `src/frontend/core/lexer/tests/literals.rs`   | History / Keep                              | Clause / **Pending verification**               | The old implementation truncated the function body to the end of the file, swallowed text containing “regression / defect / incident,” and incorrectly classified it as a history-gate hit; the real function body contains none of these ⇒ the history gate no longer applies; the file header contains verifiable references (`§1.6.1` / `§1.6.2` / `§1.6.3` / `§1.6.4` / RFC-012) ⇒ the clause gate is hit, but the reference has not been confirmed by the sample audit ⇒ Pending verification |
 
-The distribution changes accordingly: clause 1713 → 1714 · incident history 314 → 313 · keep 776 →
-775 · pending verification 2121 → 2122 · pending decision 412 → 411 · retirement candidate 104
-→ 105. **The repository-wide `#[test]` count is unchanged (3413)**—this round changes only the
+The distribution changed accordingly: clause 1713 → 1714 · history 314 → 313 · Keep 776 → 775 ·
+pending verification 2121 → 2122 · pending adjudication 412 → 411 · retirement candidate 104 → 105.
+**The repository-wide `#[test]` count is unchanged (3413)**—this round changed only the
 implementation of the criteria, not any test.
 
-## Third retirement batch (executed 2026-11-07)
+## Third Retirement Batch (Executed, 2026-11-07)
 
-**Third batch: adjudicate the 5 retirement candidates in `src/middle/passes/codegen/tests/` entry by
-entry; retire 2 and retain 3.** (A single directory cluster = the tested module
-`middle::passes::codegen`; criterion = all **three gates fail** under Part Seven of coding-rules.)
+**Batch 3: Of the 5 retirement candidates in `src/middle/passes/codegen/tests/`, 2 were retired and
+3 were kept after individual review.** (Single directory cluster = the `middle::passes::codegen`
+module under test; criterion = all **three gates fail** under Part Seven of coding-rules.)
 
-This batch continues the **retention criterion** established by the previous batch: a unit-level
-observation point can only be replaced by another **unit test**; corpus/integration tests belong to
-the process-boundary layer and cannot replace a unit observation point.
+This batch follows the **keep policy** established by the previous batch: a unit-level observation
+point can only be replaced by another **unit test**; corpus and integration tests are at the
+process-boundary layer and cannot replace a unit observation point.
 
 - **2 retired**:
-  - `test_execute_module_with_global_slot` (`global_slot.rs`)—the function body is **literally
-    identical** to `test_global_slot_store_then_load_roundtrip` in the same file (after comments are
-    stripped, only the function name differs): both are `run_fixture()` +
-    `assert_slot_is_42(&interp)`. Its doc comment claims to verify that the “`execute_module` entry
-    path returns non-`Void`”, but the body never observes the return value of `execute_module`
-    (`run_fixture` discards it with `.expect(...)`)— the claimed intent is not implemented, and the
-    function body is a pure duplicate ⇒ zero criterion increment. Replacement coverage =
-    `test_global_slot_store_then_load_roundtrip`.
-  - `test_scope_manager_basic` (`flow.rs`)—`test_scope_nesting` in the same file covers it strictly:
+  - `test_execute_module_with_global_slot` (`global_slot.rs`)—its body is **literally identical** to
+    `test_global_slot_store_then_load_roundtrip` in the same file (after comments are removed, only
+    the function name differs): both are `run_fixture()` + `assert_slot_is_42(&interp)`. Its doc
+    comment claims to verify that the `execute_module` entry path returns a non-void value, but the
+    body never observes the return value from `execute_module` (`run_fixture` discards it with
+    `.expect(...)`)—the claimed intent was not implemented, and the body is a pure duplicate ⇒ zero
+    criterion delta. Replacement coverage = `test_global_slot_store_then_load_roundtrip`.
+  - `test_scope_manager_basic` (`flow.rs`)—`test_scope_nesting` in the same file strictly covers it:
     positive lookup (`lookup("a").is_some()`), negative lookup (`lookup("b").is_none()`), the
     `scope_level` count, and the shape of the inserted `Symbol`
     (`symbol("a", Int(64), Local(0), false, 0)` has the same shape as the inline `Symbol` in this
-    entry). “A name that was never inserted cannot be found” and “the name cannot be found after it
-    is popped” follow the same path in `SymbolScopeManager::lookup` (walk each level through
-    `scope.get(name)`, returning `None` when it is not found) ⇒ this entry adds zero increment.
+    test). “A name that was never inserted cannot be found” and “it cannot be found after being
+    popped” follow the same path in `SymbolScopeManager::lookup` (search each layer with
+    `scope.get(name)`, returning `None` when not found) ⇒ this test adds zero incremental coverage.
     Replacement coverage = `test_scope_nesting`.
-- **3 retained**:
+- **3 kept**:
   - `test_global_slot_store_then_load_roundtrip`—the sole observation point for the path that
-    “executes directly without serialization” (the serialization variant is a different path), and
+    “executes directly without serialization” (the serialized variant is a different path), and
     `assert_slot_is_42` asserts a concrete value.
-  - `test_global_slot_survives_serialization_roundtrip`—the sole observation point for the
+  - `test_global_slot_survives_serialization_roundtrip`—the sole observation point for a
     serialization round trip (`write_to` → `read_from` → execution).
-  - `test_register_overflow` (`operand.rs`)—the **sole** unit observation point for the rejection
-    branch where `OperandResolver::to_reg` receives `id > 255` (the bytecode layer has separate
-    overflow checks and does not cover this function; no second use case in the repository drives
-    `to_reg` out of range). `is_err()` is a discriminating assertion (the test fails if the guard is
-    removed), not merely a check that nothing panicked.
-- **Rollback**: the entire batch is one commit (this page and `test-gate-census.tsv` are in the same
-  commit), so `git revert <sha>` rolls it back as a whole.
+  - `test_register_overflow` (`operand.rs`)—the **sole** unit observation point for the `id > 255`
+    rejection branch of `OperandResolver::to_reg` (the bytecode layer has separate overflow checks
+    that do not cover this function, and no second test in the repository takes `to_reg` out of
+    range). `is_err()` is a discriminating assertion (removing the guard would turn the test red),
+    not merely a check that nothing panicked.
+- **Rollback**: The entire batch is one commit (this page and `test-gate-census.tsv` are in the same
+  commit); `git revert <sha>` reverts the whole batch.
 
-### A census blind spot found in this batch (**fixed in 0.6-15**; see “Generator Criterion Correction” below)
+### One Census Blind Spot Discovered in This Batch (**Fixed in 0.6-15**, See “Generator Criterion Corrections” Below)
 
-The census's recognition pattern for delegated assertions, `\b(assert|check)[A-Za-z_]*\s*\(`,
-**cannot match helper names containing digits**: `[A-Za-z_]*` excludes digits, so calls such as
-`assert_slot_is_42(&interp)` are **not recognized as assertions**— causing 2 of the 5 candidates in
-this batch to be misbinned as “no assertions in the body.”
+The census’s “delegated assertion” recognition, `\b(assert|check)[A-Za-z_]*\s*\(`, **could not match
+helpers with digits in their names**: `[A-Za-z_]*` does not include digits, so a call such as
+`assert_slot_is_42(&interp)` was not recognized as an assertion. As a result, 2 of the 5 candidates
+in this batch were incorrectly bucketed as “no assertions in the body.”
 
-After reviewing all 15 repository-wide “neither gate passes” entries entry by entry (widening helper
-names to allow digits and additionally recognizing the `match` + `panic!` form): **4 actually
-contain assertions**—3 use the numeric helper above (`assert_slot_is_42`), and 1 is
-`src/backends/interpreter/tests/weak.rs`'s `test_weak_from_arc` (the `match` + `panic!` form;
-test-specification rule 6.1 requires `assert!(matches!(...))`, but it does assert). The remaining 11
-genuinely contain not a single assertion.
+After reviewing all 15 repository-wide “fails all gates” entries (broadening helper names to allow
+digits and additionally recognizing the `match` + `panic!` form), **4 actually contained
+assertions**: 3 used the numeric helper above (`assert_slot_is_42`), and 1 was `test_weak_from_arc`
+in `src/backends/interpreter/tests/weak.rs` (the `match` + `panic!` form; test-specification rule
+6.1 requires `assert!(matches!(...))`, but it does assert something). The other 11 truly had no
+assertions at all.
 
-**Taking these 4 directly under the machine's “neither gate passes” classification would wrongly
-delete tests that contain criteria**—the entry-by-entry human adjudication in this batch prevented
-that; the generator-side fix is described in “Generator Criterion Correction (0.6-15)” below.
+**Taking these 4 directly from the machine’s “fails all gates” category would have wrongly deleted
+tests with criteria**—the individual human review in this batch prevented that; the generator-side
+fix is described in “Generator Criterion Corrections (0.6-15)” below.
 
-## Generator criterion correction (0.6-15)
+## Generator Criterion Corrections (0.6-15)
 
-**Two criterion blind spots have been fixed: helper names containing digits, and the `match` +
-`panic!` form.** This round **does not delete any test** (the repository-wide `#[test]` count
-remains 3411); it changes only how the generator recognizes “whether the body contains assertions.”
+**Two criterion blind spots were fixed: helper names containing digits and the `match` + `panic!`
+form.** This round **deletes no tests** (the repository-wide `#[test]` count remains 3411); it
+changes only how the generator recognizes whether a body contains assertions.
 
-### What was fixed
+### What Was Fixed
 
-1. **Digits are now allowed in the name portion of delegated assertions**:
-   `\b(assert|check)[A-Za-z_]*\s*\(` → `\b(assert|check)[A-Za-z0-9_]*\s*\(`. The old pattern did not
-   match helper names such as `assert_slot_is_42(&interp)`, so a test containing such a call was
-   treated as “the body contains no assertions.”
-2. **Added the `match` + `panic!` form**: `match <expr> { … panic!(…) … }`—the assertion is written
-   in an arm, so no `assert!` macro is visible lexically (test-specification rule 6.1 requires
-   `assert!(matches!(...))`, but the existing code contains this form). Recognition method: scan the
-   expression after the `match` keyword to the first `{` (the scanned expression), determine the
-   block boundary by **brace balancing**, and count it only if `panic!(` appears in the block. **The
-   decision is made on the masked lines**— braces in strings and comments do not participate in
-   balancing, and `panic!` in a comment is not treated as an assertion.
+1. **The name portion of delegated assertions now allows digits**: `\b(assert|check)[A-Za-z_]*\s*\(`
+   → `\b(assert|check)[A-Za-z0-9_]*\s*\(`. The old pattern could not match helper names such as
+   `assert_slot_is_42(&interp)`, causing tests containing them to be treated as having no assertions
+   in their bodies.
+2. **Added the `match` + `panic!` form**: `match <expr> { … panic!(…) … }`—the assertion is in one
+   of the match arms, so the `assert!` macro is not visible lexically (test-specification rule 6.1
+   requires `assert!(matches!(...))`, but existing code contains this form). Detection method: scan
+   the expression from the `match` keyword to the first `{`, determine the block boundary by
+   **balancing braces**, and treat it as an assertion only if `panic!(` occurs inside the block.
+   **The decision is made on masked lines**—braces in strings and comments do not participate in
+   balancing, and `panic!` in comments is not treated as an assertion.
 
-### Bin differences: 3 (the gate and disposition changed)
+### Bucket Differences: 3 (The Gate and Disposition Changed)
 
-| Test name                                           | File                                           | Old bin                               | New bin                             | Basis                                                                                                                                                                                                                                                              |
-| --------------------------------------------------- | ---------------------------------------------- | ------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `test_weak_from_arc`                                | src/backends/interpreter/tests/weak.rs         | Neither passes / Retirement candidate | Pending decision / Pending decision | The body contains `match weak { RuntimeValue::Weak(_) => {} _ => panic!("Expected Weak variant") }`—it asserts the variant, but the form was not previously recognized; it is now recognized as an assertion, and the machine does not judge its coverage strength |
-| `test_global_slot_store_then_load_roundtrip`        | src/middle/passes/codegen/tests/global_slot.rs | Neither passes / Retirement candidate | Pending decision / Pending decision | The assertion is delegated to `assert_slot_is_42(&interp)`—the helper name contains a digit, which the old pattern did not match; it is now recognized as an assertion                                                                                             |
-| `test_global_slot_survives_serialization_roundtrip` | src/middle/passes/codegen/tests/global_slot.rs | Neither passes / Retirement candidate | Pending decision / Pending decision | The same applies (the serialization round-trip entry)                                                                                                                                                                                                              |
+| Test Name                                           | File                                           | Old Bucket                             | New Bucket                                  | Basis                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ---------------------------------------------- | -------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test_weak_from_arc`                                | src/backends/interpreter/tests/weak.rs         | Fails all gates / Retirement candidate | Pending adjudication / Pending adjudication | The body is `match weak { RuntimeValue::Weak(_) => {} _ => panic!("Expected Weak variant") }`—it asserts a variant, but the form was not previously recognized; it is now recognized as an assertion, and the machine does not judge its coverage strength |
+| `test_global_slot_store_then_load_roundtrip`        | src/middle/passes/codegen/tests/global_slot.rs | Fails all gates / Retirement candidate | Pending adjudication / Pending adjudication | The assertion is delegated to `assert_slot_is_42(&interp)`—the helper name contains digits, so the old pattern could not match it; it is now recognized as an assertion                                                                                    |
+| `test_global_slot_survives_serialization_roundtrip` | src/middle/passes/codegen/tests/global_slot.rs | Fails all gates / Retirement candidate | Pending adjudication / Pending adjudication | Same as above (the serialization round-trip test)                                                                                                                                                                                                          |
 
-Another **77 entries changed only the “assertion summary” column** (their gates and dispositions did
-not change): most gained `match_panicxN` in the summary (the body contains the `match` + `panic!`
-form), and 4 gained `helperxN` (`src/driver/tests/manifest_error.rs`: 3 entries,
-`src/package/tests/cache.rs`: 1 entry—helper names containing digits).
+Another **77 entries changed only the “assertion summary” column** (the gate and disposition did not
+change): most gained `match_panicxN` in the summary (a `match` + `panic!` form in the body), and 4
+gained `helperxN` (`src/driver/tests/manifest_error.rs`: 3 entries; `src/package/tests/cache.rs`: 1
+entry—the helper names contain digits).
 
-**The relaxation changes only the “neither gate passes” tier**: that tier is the machine's
-**confident verdict** (the body contains not a single assertion), and its criterion is a hard
-requirement; “retirement candidate” is only a pool awaiting manual review, so the size of that pool
-is not a verdict. The weak-assertion pool and all other bins therefore continue to use the original
-criterion. Result: gate neither passes 14 → 11 · pending decision 923 → 926; disposition retirement
-candidate 103 → 100 · pending decision 411 → 414.
+**The broadening changes only the “fails all gates” tier**: that tier is the machine’s **confident
+verdict** (no assertions at all), and its criterion is a hard requirement; a “retirement candidate”
+is only a pool awaiting manual review, and the size of that pool is not a verdict. Therefore, the
+weak-assertion pool and all other buckets continue to use the original criteria. Results: gate
+“fails all gates” 14 → 11 · pending adjudication 923 → 926; disposition “retirement candidate” 103 →
+100 · pending adjudication 411 → 414.
 
-### Existing “neither gate passes” entries: 11; entry-by-entry review conclusions
+### Individual Review of the 11 Remaining “Fails All Gates” Entries
 
-After reading the source of all 11 repository-wide “neither gate passes” entries, **all 11 genuinely
-contain not a single assertion** (including no `assert*` / `check*` helper, no `match` + `panic!`
-form, and no `#[should_panic]`):
+After reading the source of all 11 repository-wide “fails all gates” entries, **all 11 truly contain
+no assertions** (no `assert*` / `check*` helpers, no `match` + `panic!` form, and no
+`#[should_panic]`):
 
-| Test name                                       | File                                             | What the body actually does                                                                   | Review conclusion                                          |
-| ----------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `test_run_bytecode_file_roundtrip`              | src/backends/interpreter/tests/bytecode_load.rs  | Five `.expect(...)` calls, merely guaranteeing that nothing crashes                           | Genuinely no assertion (only proves that nothing crashed)  |
-| `test_normalizer_context`                       | src/frontend/core/types/eval/tests/normalizer.rs | Obtains the `context()` handle and discards it                                                | Genuinely no assertion                                     |
-| `test_type_computer_new_and_with_config`        | src/frontend/core/types/eval/tests/reducer.rs    | Constructs two `TypeComputer` instances, obtains the context, and discards it                 | Genuinely no assertion                                     |
-| `test_type_computer_compute_type_ref`           | src/frontend/core/types/eval/tests/reducer.rs    | Computes `compute(TypeRef)` and discards it                                                   | Genuinely no assertion                                     |
-| `test_reducer_reduce_type_ref_with_alias_chain` | src/frontend/core/types/eval/tests/reducer.rs    | Performs a chained-alias `reduce` and discards it                                             | Genuinely no assertion                                     |
-| `test_reducer_reduce_type_ref_self_referential` | src/frontend/core/types/eval/tests/reducer.rs    | Performs a self-referential-alias `reduce` and discards it                                    | Genuinely no assertion                                     |
-| `test_document_symbol_items_invalid_code`       | src/lsp/handlers/tests/completion.rs             | Calls `document_symbol_items` with invalid content and discards the result                    | Genuinely no assertion (only proves that nothing panicked) |
-| `test_handle_formatting`                        | src/lsp/handlers/tests/formatting.rs             | Calls `handle_formatting` and discards the edits                                              | Genuinely no assertion (only proves that nothing panicked) |
-| `test_handle_range_formatting`                  | src/lsp/handlers/tests/formatting.rs             | Calls `handle_range_formatting` and discards the edits                                        | Genuinely no assertion (only proves that nothing panicked) |
-| `test_cli_modules_available_on_native`          | src/tests/feature_gate.rs                        | Constructs lsp / repl and discards them (inside the wasm32 cfg gate)                          | Genuinely no assertion                                     |
-| `test_z3_modules_available_on_native`           | src/tests/feature_gate.rs                        | Constructs `Z3Backend`; `let _: Z3_context = std::ptr::null_mut();` is only a type annotation | Genuinely no assertion                                     |
+| Test Name                                       | File                                             | What the Body Actually Does                                                                     | Review Conclusion                                       |
+| ----------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `test_run_bytecode_file_roundtrip`              | src/backends/interpreter/tests/bytecode_load.rs  | 5 calls to `.expect(...)`, merely ensuring that nothing crashes                                 | Truly no assertions (only proves that it did not crash) |
+| `test_normalizer_context`                       | src/frontend/core/types/eval/tests/normalizer.rs | Obtains the `context()` handle and discards it                                                  | Truly no assertions                                     |
+| `test_type_computer_new_and_with_config`        | src/frontend/core/types/eval/tests/reducer.rs    | Constructs two `TypeComputer` instances, obtains the context, and discards it                   | Truly no assertions                                     |
+| `test_type_computer_compute_type_ref`           | src/frontend/core/types/eval/tests/reducer.rs    | Computes `compute(TypeRef)` and discards the result                                             | Truly no assertions                                     |
+| `test_reducer_reduce_type_ref_with_alias_chain` | src/frontend/core/types/eval/tests/reducer.rs    | Performs a chained-alias `reduce` and discards the result                                       | Truly no assertions                                     |
+| `test_reducer_reduce_type_ref_self_referential` | src/frontend/core/types/eval/tests/reducer.rs    | Performs a self-referential-alias `reduce` and discards the result                              | Truly no assertions                                     |
+| `test_document_symbol_items_invalid_code`       | src/lsp/handlers/tests/completion.rs             | Calls `document_symbol_items` with invalid content and discards the result                      | Truly no assertions (only proves that it did not panic) |
+| `test_handle_formatting`                        | src/lsp/handlers/tests/formatting.rs             | Calls `handle_formatting` and discards the edits                                                | Truly no assertions (only proves that it did not panic) |
+| `test_handle_range_formatting`                  | src/lsp/handlers/tests/formatting.rs             | Calls `handle_range_formatting` and discards the edits                                          | Truly no assertions (only proves that it did not panic) |
+| `test_cli_modules_available_on_native`          | src/tests/feature_gate.rs                        | Constructs lsp / repl and discards them (inside the wasm32 cfg gate)                            | Truly no assertions                                     |
+| `test_z3_modules_available_on_native`           | src/tests/feature_gate.rs                        | Constructs a `Z3Backend`; `let _: Z3_context = std::ptr::null_mut();` is only a type annotation | Truly no assertions                                     |
 
-Five of these (`test_normalizer_context` and the 4 entries in reducer.rs) were classified as
-**keep** in the 0.6-11a adjudication table because no replacement coverage could be identified; the
-conclusion of this review agrees.
+Five of these (`test_normalizer_context` and the 4 entries in reducer.rs) were kept in the 0.6-11a
+decision table because it could not identify replacement coverage; this review reaches the same
+conclusion.
 
-### Reverse spot-check: did the relaxation go too far?
+### Reverse Spot Check: Did the Broadening Go Too Far?
 
-Five entries were selected from the 88 entries “newly recognized as assertions” using a fixed seed
-(20261107), and their source was read to confirm that they really assert:
+Five entries were read from the 88 entries “newly recognized as assertions,” using a fixed seed
+(20261107), to confirm that they really assert something:
 
-| Spot-checked entry                                          | File                                                 | Assertion in the source                                                                                                                    |
-| ----------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `test_substitute_through_assoc_type`                        | src/frontend/core/types/tests/substitute.rs          | Two `assert_eq!` in the matching arm of the `match`; if it does not match, `panic!("Expected AssocType")`                                  |
-| `test_unlisted_file_rejected`                               | src/package/tests/yxpkg.rs                           | `assert!(msg.contains("src/evil.yx"))` in the matching arm; if it does not match, `panic!("expected InvalidPackage, got …")`               |
-| `test_assignment_constraint_dynamic`                        | src/frontend/core/sema/inference/tests/assignment.rs | `assert_eq!` in the matching arm compares the constraint type; if it does not match, `panic!("不是 Dynamic 变体…")`                        |
-| `test_delta_add_token`                                      | src/lsp/handlers/tests/semantic_tokens.rs            | `assert!(!delta.edits.is_empty())` in the matching arm; if it does not match, `panic!("Expected TokensDelta variant")`                     |
-| `test_e2e_phase4_into_diagnostic_predicate_violation_e4018` | src/frontend/core/sema/tests/rfc027_phase4_e2e.rs    | Three `assert_eq!` / `assert!` checks of the error code and message in the matching arm; if it does not match, `panic!("不是 Disproved…")` |
+| Spot-Check Entry                                            | File                                                 | Assertion in the Source                                                                                                                |
+| ----------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `test_substitute_through_assoc_type`                        | src/frontend/core/types/tests/substitute.rs          | Two `assert_eq!` calls in the matching arm, with `panic!("Expected AssocType")` otherwise                                              |
+| `test_unlisted_file_rejected`                               | src/package/tests/yxpkg.rs                           | `assert!(msg.contains("src/evil.yx"))` in the matching arm, with `panic!("expected InvalidPackage, got …")` otherwise                  |
+| `test_assignment_constraint_dynamic`                        | src/frontend/core/sema/inference/tests/assignment.rs | `assert_eq!` compares the constraint type in the matching arm, with `panic!("不是 Dynamic 变体…")` otherwise                           |
+| `test_delta_add_token`                                      | src/lsp/handlers/tests/semantic_tokens.rs            | `assert!(!delta.edits.is_empty())` in the matching arm, with `panic!("Expected TokensDelta variant")` otherwise                        |
+| `test_e2e_phase4_into_diagnostic_predicate_violation_e4018` | src/frontend/core/sema/tests/rfc027_phase4_e2e.rs    | Three `assert_eq!` / `assert!` calls in the matching arm verify the error code and message, with `panic!("不是 Disproved…")` otherwise |
 
-All 5 assert concrete values or concrete variants (replacing the implementation with another correct
-path would make them fail)—**the relaxation did not go too far**. Reverse controls were also added
-to `--selftest`: a `match` with no `panic!`, and a `panic!` appearing only in a comment; neither may
+All 5 assert a concrete value or variant (replacing the implementation with another correct path
+would turn them red)—**the broadening did not go too far**. Reverse controls were also added to
+`--selftest`: a `match` without `panic!`, and a `panic!` that occurs only in a comment; neither may
 be recognized as an assertion.
 
-### The criteria have teeth (developmental proof)
+### The Criterion Has Teeth (Developmental Proof)
 
-When the generator is rolled back to the old implementation (`HELPER_RE` without digits + disabling
-`match` + `panic!` recognition), all the newly added `--selftest` cases **fail**, with exit code 1;
-the new implementation passes them all.
+When the generator was rolled back to the old implementation (`HELPER_RE` without digits and
+`match` + `panic!` recognition disabled), all the newly added `--selftest` cases **failed**, with
+exit code 1; the new implementation passes all of them.
 
 ### Rollback
 
-The generator and census table are in the same commit, so `git revert <sha>` restores everything as
-a whole.
+The generator and census table are in the same commit; `git revert <sha>` restores the entire batch.
 
-## Fourth retirement batch (executed 2026-11-07)
+## Fourth Retirement Batch (Executed, 2026-11-07)
 
-**Fourth batch: retire 1 and retain 9 of the 10 “retirement candidates” in the directory cluster
-`src/backends/interpreter/` (the test directory of the interpreter backend)** (a single directory
-cluster; all three files are read together before adjudication: `tests/bytecode_load.rs`: 4 entries
-· `tests/weak.rs`: 2 entries · `executor/tests/debug.rs`: 4 entries). Criterion = the **three
-gates** under Part Seven of coding-rules; retention criterion = “a unit-level observation point can
-only be replaced by another unit test; corpus/integration tests belong to the process-boundary
-layer”; **a deletion must identify a concrete replacement-coverage test name; if none can be
-identified or the source cannot be understood, retain the test**.
+**Batch 4: Of the 10 “retirement candidates” in the `src/backends/interpreter/` directory cluster
+(the interpreter backend’s test directories), 1 was retired and 9 were kept** (single directory
+cluster; all three files were read before deciding: `tests/bytecode_load.rs`: 4 entries ·
+`tests/weak.rs`: 2 entries · `executor/tests/debug.rs`: 4 entries). Criterion = the **three gates**
+under Part Seven of coding-rules; keep policy = “a unit-level observation point can only be replaced
+by another unit test; corpus/integration tests are at the process-boundary layer”; **deletion must
+identify a specific replacement coverage test name; if it cannot be identified or understood, the
+test is kept**.
 
 - **1 retired**: `test_capture_stack_includes_current_frame_during_step`
   (`src/backends/interpreter/executor/tests/debug.rs`)—`test_capture_stack_during_execution` in the
-  same file traverses the same path (`make_module` + `load_module_for_stepping`, followed by one
-  step before obtaining `capture_stack`), and its assertions are **strictly stronger**: it asserts
-  that the stack is nonempty and that `stack[0].function_name == "main"` (pinning the top-of-stack
-  position), whereas the listed entry only asserts `stack.iter().any(|f| f.function_name == "main")`
-  (any position is sufficient) —the former being true necessarily implies the latter ⇒ zero
-  criterion increment.
-- **9 retained**: `test_run_bytecode_file_roundtrip` · `test_run_bytecode_file_invalid_magic` ·
+  same file follows the same path (`make_module` + `load_module_for_stepping`, one step, then obtain
+  `capture_stack`) and makes a **strictly stronger** assertion: it asserts that the stack is
+  non-empty and that `stack[0].function_name == "main"` (pinning the top-of-stack position), whereas
+  the listed test only asserts `stack.iter().any(|f| f.function_name == "main")` (any position is
+  sufficient)—the former being true necessarily implies the latter ⇒ zero criterion delta.
+- **9 kept**: `test_run_bytecode_file_roundtrip` · `test_run_bytecode_file_invalid_magic` ·
   `test_run_bytecode_file_version_mismatch` ·
   `test_run_file_with_yxbc_magic_uses_bytecode_load_path` · `test_weak_upgrade_some` ·
   `test_weak_upgrade_none` · `test_step_on_empty_stack_returns_ok` ·
-  `test_step_out_returns_to_caller` · `test_run_to_completion`—after reading each source entry, each
-  is the **sole unit observation point** for some property (the two branches for load's magic
-  number/version differ, the YXBC routing layer, the Some/None sides of Weak, stepping with no
-  frames, `step_out` popping the stack, and running to completion with an empty stack), and no
-  replacement unit test can be identified ⇒ retain under the hard requirement. See the commit
-  message for the entry-by-entry basis (the adjudication table is not included in this page).
-- **Figures**: repository-wide `#[test]` 3409 → 3408; adjudicated deletion: 1 = `git diff` counts
-  `-#[test]` on 1 line and `+#[test]` on 0 lines; the dominant replacement test
-  `test_capture_stack_during_execution` passes in isolation. Census: retirement candidate 99 → 98 ·
-  pending decision 925 → 924 · clause 1713 · incident history 313 · proof 447 · neither passes 11 ·
-  pending verification 2121 · keep 775.
-- **Rollback**: the entire batch is one commit (this page and `test-gate-census.tsv` are in the same
-  commit), so `git revert <sha>` rolls it back as a whole.
+  `test_step_out_returns_to_caller` · `test_run_to_completion`—after reading each one, they are each
+  the sole unit-level observation point for some property (the two distinct load branches for the
+  magic number/version, the YXBC routing layer, both sides of Weak’s Some/None, stepping with no
+  frame, popping the stack in step_out, and an empty stack after running to completion). No unit
+  test that could replace them could be identified ⇒ they are kept under the hard requirement. The
+  basis for each is recorded in the commit message (the decision table is not included in this
+  page).
+- **Figures**: Repository-wide `#[test]` 3409 → 3408; 1 deletion = `git diff` reports `-#[test]` on
+  1 line and `+#[test]` on 0 lines; the dominating test `test_capture_stack_during_execution` passes
+  when run on its own. Census: retirement candidate 99 → 98 · pending adjudication 925 → 924 ·
+  clause 1713 · history 313 · proof 447 · fails all gates 11 · pending verification 2121 · Keep 775.
+- **Rollback**: The entire batch is one commit (this page and `test-gate-census.tsv` are in the same
+  commit); `git revert <sha>` reverts the whole batch.
 
-## Fifth retirement batch (executed 2026-11-07)
+## Fifth Retirement Batch (Executed, 2026-11-07)
 
-**Fifth batch: mechanically retire 1353 unit tests using the rule “for the same symbol and result
-category, retain only the strongest entry”** (only unit tests under `src/**/tests/**` were changed;
-not one entry on the E2E surfaces `tests/yaoxiang/**`, `tests/integration/**`,
+**Batch 5: 1353 unit tests were retired in bulk using the mechanical rule “for the same symbol and
+result category, keep only the strongest entry”** (only unit tests under `src/**/tests/**` were
+changed; not a single test on the E2E surfaces `tests/yaoxiang/**`, `tests/integration/**`,
 `tests/formatter_integration.rs`, `tests/yx_runner*.rs`, or `tests/project-corpus/**` was touched).
 
-- **Rule (mechanically executed, without an entry-by-entry argument)**: for the same tested symbol
-  and the same assertion-result category, retain only the entry with the strongest assertion and
-  delete the others.
-  - Tested symbol = a repository symbol called in the test body (including one level of propagation
-    through a helper function in the same file); when multiple symbols are touched, classify by the
-    **primary symbol** (the first repository call). Symbols are qualified by repository path and are
-    not merged across modules by bare name.
-  - Result category = concrete value / a specific error code (E code) / a specific variant match /
-    only ok / only err / only should_panic.
+- **Rule (mechanically executed, without individual justification)**: For the same symbol under test
+  and the same assertion result category, keep only the entry with the strongest assertion and
+  delete the rest.
+  - The symbol under test = a repository symbol called in the test body (including calls passed
+    through one level of a helper in the same file); when multiple symbols are reached, classify by
+    the **primary symbol** (the first repository call). Symbols are qualified by their path within
+    the repository and are not merged across modules by bare name.
+  - Result category = a concrete value / a specific error code (E code) / a specific variant match /
+    ok only / err only / should_panic only.
   - Strength = `assert_eq!`/`assert_ne!` > `assert!`/`matches!` (or match + `panic!`) >
-    `is_ok`/`is_some`/`is_err` > `should_panic` > none; when entries are equally strong, retain the
-    first one in the file.
-  - When a test asserts multiple categories (and the primary category cannot be determined),
-    **retain it** rather than guessing.
-- **Three exceptions (not one entry was removed)**: ① the name or comment names `issue #` /
-  regression / defect / incident (the incident-history gate); ② a symbol has only one test (deleting
-  it would leave the symbol with no unit observation point); ③ `#[should_panic]` is the only
-  should_panic use case for that symbol. The 313 incident-history-gate entries and the 11 “neither
-  gate passes” entries had **0 retirements**.
-- **Figures**: repository-wide `#[test]` 3408 → 2055; adjudicated deletion: 1353 = `git diff` counts
-  `-#[test]` on 1353 lines and `+#[test]` on 0 lines. Census by gate (current values after the
-  0.6-19 sample audit was abolished): clause 808 · incident history 313 · proof 424 · pending
-  decision 499 · neither passes 11. Census by disposition (current values): keep 737 · pending
-  verification 1054 · pending decision 203 · retirement candidate 61. The retirement volume for this
-  batch by gate: clause 902 · pending decision 428 · proof 23 (0.6-19 reclassified the 9 entries
-  “audit-confirmed as genuinely supported” as pending verification, so the current gate/disposition
-  values differ from those at the time the fifth batch was closed).
-- **Cleanup accompanying the deletions**: helper functions used only by deleted tests, imports that
-  became invalid, and struct fields that became invalid were all removed
+    `is_ok`/`is_some`/`is_err` > `should_panic` > none; within a group of equal strength, keep the
+    first entry in the file.
+  - If a test asserts multiple categories simultaneously (making the primary category
+    indeterminable), **keep it**; do not guess.
+- **Three exceptions (none omitted)**: ① the name or comment identifies `issue #` / regression /
+  defect / incident (the history gate); ② a symbol has only one test (deleting it would leave the
+  symbol without a unit observation point); ③ `#[should_panic]` is the symbol’s only should_panic
+  test. For the history gate’s 313 entries and the 11 entries that “fail all gates,” **0 were
+  retired**.
+- **Figures**: Repository-wide `#[test]` 3408 → 2055; 1353 deletions = `git diff` reports `-#[test]`
+  on 1353 lines and `+#[test]` on 0 lines. Census by gate (current values after the 0.6-19 abolition
+  of the sample audit): clause 808 · history 313 · proof 424 · pending adjudication 499 · fails all
+  gates 11. Census by disposition (current values): Keep 737 · pending verification 1054 · pending
+  adjudication 203 · retirement candidate 61. Fifth-batch retirement by gate: clause 902 · pending
+  adjudication 428 · proof 23 (0.6-19 reclassified 9 entries previously “confirmed by the audit as
+  genuinely supported” as pending verification, so the current gate/disposition values differ from
+  those at the fifth batch’s closeout).
+- **Cleanup accompanying the deletions**: Helper functions used only by deleted tests, imports that
+  became invalid, and fields that became unused were removed as well
   (`cargo clippy --all --all-features --all-targets -- -D warnings` produced 0 warnings).
-- **Two boundary-crossing deletions that must be documented**: 29 entries originally classified as
-  “keep” were still deleted by this batch's rule—23 status-quo anchors (names containing
-  unchanged/anchor/guard/preserve/baseline, many of which were false positives on **domain terms**
-  such as “guard” or “preserves,” for example `test_while_guard_scope_balanced`) and 6 entries whose
-  clauses were confirmed by the audit to provide genuine support. This batch followed the closed
-  list of three exceptions and did not additionally protect these two classes; to restore them, use
-  the keep/delete correspondence table on this page.
-- **Invalidation and abolition of the sample audit**: the 40-entry sample was drawn from the test
-  pool with a fixed seed, and after the fifth batch 38 entries from the original sample no longer
-  existed, so the audit's `--check` always reported “missing 38 entries, 38 extra entries.” The
-  sample audit was abolished and deleted in 0.6-19 (the script, data file, and the generator's
-  dependency on it were all removed); see “Abolition of the Sample Audit” below.
-- **Rollback**: the entire batch is one commit (this page and `test-gate-census.tsv` are in the same
-  commit), so `git revert <sha>` rolls it back as a whole.
+- **Two kinds of out-of-bounds deletion that must be recorded**: The census originally classified 29
+  entries as Keep, but this batch’s rules still deleted them—23 current-state anchors (names
+  containing unchanged/anchor/guard/preserve/baseline, many of which were false-positive matches on
+  domain words such as “guard” or “preserves,” for example `test_while_guard_scope_balanced`) and 6
+  entries whose clause support had genuinely been confirmed by the audit. This batch followed the
+  closed list of three card exceptions and did not provide additional protection for these two
+  categories; to restore them, refill them using the keep/delete comparison table on this page.
+- **Failure and abolition of the sample audit**: The 40-entry sample was drawn from the test pool
+  with a fixed seed. After the fifth batch retired the tests, 38 entries in the original sample no
+  longer existed, so the audit’s `--check` always reported “missing 38 entries, extra 38 entries.”
+  The sample audit was therefore abolished and deleted in 0.6-19 (the script, data file, and the
+  generator’s dependency on them were all removed); see “Abolition of the Sample Audit” below.
+- **Rollback**: The entire batch is one commit (this page and `test-gate-census.tsv` are in the same
+  commit); `git revert <sha>` reverts the whole batch.
 
-## Sixth retirement batch (executed 2026-11-26)
+## Sixth Retirement Batch (Executed, 2026-11-26)
 
-**Sixth batch: the mechanism rollback of the 4.9.9 narrowing round—retire 28 tests that were deleted
-along with the mechanism; the other 4 prohibition criteria never entered the baseline.** This batch
-does not use the three gates to decide what should be kept. Instead, the tested mechanism was
-**rolled back as a whole**: the criteria written in the first six rounds before 4.9.9 for downstream
-ambiguity mechanisms (candidate-provider priority / candidate-signature comparison /
-owner-compatibility inference / IR-side named-argument fallback / imported-name resolution E5006
-prohibition) were retired along with the mechanism—the mechanism no longer exists, so the tests have
-no subject under test. Such deletions are registered as a “batch” under coding-rules 7.3 and do not
-enter the retirement-candidate pool.
+**Batch 6: The mechanism rollback from the 4.9.9 narrowing round retired 28 tests deleted along with
+the mechanism, and the criteria for another 4 prohibitions were never committed to the repository.**
+This batch did not use the three gates to decide whether tests should be kept; instead, the
+mechanism under test was **rolled back entirely**: the criteria written in the first six rounds for
+downstream ambiguity mechanisms (candidate provider priority / candidate signature comparison /
+owner compatibility inference / IR-side named-argument fallback / the E5006 prohibition at the
+import-name resolution point) were retired along with the mechanism. If the mechanism does not
+exist, the test has no subject. These deletions are recorded as a “batch” under 7.3 of coding-rules
+and do not enter the retirement candidate pool.
 
 - **What was deleted**:
-  - `src/driver/tests/named_args_cross_unit_method.rs`: 30 → 2 entries (28 deleted: 27
-    downstream-mechanism criteria from the first six rounds
-    - 1 alias-import named-argument criterion). The 2 retained entries pin the minimal fix for a
-      bare-name import.
-  - `src/driver/tests/type_import_ambiguity.rs`: all 4 E5006 prohibition criteria retired as a
-    whole—the file existed only in an intermediate 4.9.9 commit, and neither the parent commit nor
-    that version's baseline table included it; after the prohibition was withdrawn, it had no
-    subject under test, so this batch does not subtract a row from the baseline table.
+  - `src/driver/tests/named_args_cross_unit_method.rs`: 30 entries → 2 entries (28 deletions: 27
+    downstream mechanism criteria from the first six rounds + 1 alias-import named-argument
+    criterion). The 2 retained entries pin the minimal fix for bare-name imports.
+  - `src/driver/tests/type_import_ambiguity.rs`: All 4 E5006 prohibition criteria in the file were
+    retired—the file existed only in an intermediate 4.9.9 commit and appeared in neither the parent
+    commit nor that version’s registry; after the prohibition was withdrawn, it had no subject, so
+    this batch does not subtract rows from the registry.
   - The `tests/yaoxiang-multifile/named-args-cross-unit-method-alias-overload/` project fixture was
-    retired (the alias-import candidate-injection surface was rolled back, so the fixture's behavior
-    no longer holds); the same-named corpus-difference baseline entry was deleted in the same batch.
-    The baseline accounting is stated separately: **relative to the direct parent commit `ac810e97`,
-    405 → 404 lines** (the intermediate state had contained this fixture); **relative to the
-    pre-4.9.9 baseline `08ccacc5`, 403 → 404 lines** (+1 base fixture
+    retired (the alias import’s candidate injection surface was rolled back, so the fixture’s
+    behavior no longer holds); the entry with the same name in the corpus differential baseline was
+    deleted in the same batch. The baseline figures are stated separately: **relative to the direct
+    parent commit `ac810e97`, 405 → 404 lines** (the intermediate state had included the fixture);
+    **relative to the pre-4.9.9 baseline `08ccacc5`, 403 → 404 lines** (+1 base fixture
     `named-args-cross-unit-method`; the retired `alias-overload` never entered the final history).
-- **Which gate applies**: the 2 retained entries = **the incident-history gate** (they pin a real
-  defect registered in 4.9.9: a cross-unit named argument could not obtain the declaration-phase
-  parameter name, and `E1014 available` was empty); among the 28 retired entries, most of the
-  mechanism criteria added in the first six rounds originally hit the incident-history gate, but the
-  deletion reason in this batch **is not the three gates** (they were not judged worthless); the
-  mechanism was rolled back.
-- **Replacement coverage**: a bare-name-import cross-unit named argument = the 2 retained
+- **Which gate applies**: The 2 retained entries = **history gate** (they pin a real defect
+  registered in 4.9.9: a cross-unit named argument could not obtain the declaration-time parameter
+  name, leaving `E1014 available` empty). Many of the 28 retired entries were previously
+  history-gate entries, but their reason for deletion **was not** the three gates (it was not a
+  judgment that they lacked value); the mechanism under test was rolled back.
+- **Replacement coverage**: Cross-unit named arguments for bare-name imports = the 2 retained
   driver-level criteria + the project fixture `named-args-cross-unit-method`; the ambiguity surface
   no longer has rejection logic (the requirement was rolled back), so there is no replacement
-  criterion; the 4.9.8 dispatch-attribution criteria (driver: 10 entries + integration: 5 entries)
-  are retained unchanged.
+  criterion; the 4.9.8 dispatch-attribution criteria (10 driver entries + 5 integration entries) are
+  retained unchanged.
 - **Restoration**: `test_method_param_info_empty_name_table_returns_none` in
-  `src/middle/lower/tests/query.rs` was restored in the same batch (the `method_param_info`
-  empty-name-table guard is retained; this form is unreachable under the public syntax and is a
-  defensive guard, and the unit test exists only to prevent accidental deletion).
-- **Figures** (after this batch was regenerated): repository-wide `#[test]` 2680 entries / 334
-  files; the previous baseline table had 2688 entries → the current tree has 2680 entries (−8); the
-  current tree has 1 entry absent from the old table, and the old table has 9 entries absent from
-  the current tree; 0 same-key rows changed in content.
-- **Rollback**: the entire batch is one commit (this page, `test-gate-census.tsv`, and the code are
-  in the same commit), so `git revert <sha>` rolls it back as a whole.
+  `src/middle/lower/tests/query.rs` was restored in the same batch (the empty-name-table guard for
+  `method_param_info` is retained; that form is unreachable under the public syntax and is a
+  defensive guard whose unit test protects against accidental deletion).
+- **Figures** (after this batch was regenerated): Repository-wide `#[test]` 2680 entries / 334
+  files; the previous registry had 2688 entries → the current tree has 2680 entries (−8); 1 entry
+  exists in the current tree but not the old table, 9 entries exist in the old table but not the
+  current tree, and 0 same-key rows had their contents recalculated.
+- **Rollback**: The entire batch is one commit (this page, `test-gate-census.tsv`, and the code are
+  in the same commit); `git revert <sha>` reverts the whole batch.
 
-## Abolition of the sample audit (0.6-19)
+## Abolition of the Sample Audit (0.6-19)
 
-**Criterion**: the sample audit (0.6-10) measured the “true support rate of clause references,” but
-after 0.6-18 the retention rules no longer inspect references (they changed to “for the same symbol
-and result category, retain only the strongest entry,” reducing the test pool from 3408 to 2055). Of
-the original 40-entry sample, 38 entries no longer exist, so the audit's `--check` always reports
-“missing 38 entries, 38 extra entries”—keeping it would only produce continuous alarms. Therefore,
-it was **abolished and deleted**.
+**Criterion**: The sample audit (0.6-10) measured the “true support rate” of clause references, but
+after 0.6-18 the keep rule no longer considers references (it became “for the same symbol and result
+category, keep only the strongest entry,” and the test pool shrank from 3408 to 2055). Of the
+original 40-entry sample, 38 entries no longer existed, so the audit’s `--check` always reported
+“missing 38 entries, extra 38 entries”—keeping it would only produce a continuing alarm. It was
+therefore **abolished and deleted**.
 
-**What was deleted**: the sample-audit script under `scripts/dev/` (the one that reproduced the
-40-entry sample with a fixed seed) and its JSON data file (40 entry-by-entry adjudications and their
+**What was deleted**: The sample-audit script under `scripts/dev/` (the one that reproduced the
+40-entry sample with a fixed seed) and its JSON data file (the 40 individual decisions and their
 bases).
 
-**The generator's dependency was removed in sync**: the generator previously read that JSON and
-classified “audit-confirmed genuine support” as “clause gate + keep”; that branch has been
+**The generator was updated to remove its dependency**: The generator previously read that JSON and
+classified “audit-confirmed genuine support” as “clause gate + Keep”; that branch has been
 removed—**clause references no longer have an “audit-confirmed” tier** and always fall under “clause
 / pending verification.”
 
-**Distribution changes** (not one of the repository-wide 2055 `#[test]` entries was touched; the TSV
-was regenerated): keep 746 → 737 (−9: the 9 entries previously confirmed by the audit as genuinely
-supported moved back to pending verification); pending verification 1045 → 1054; by gate: clause 811
-→ 808, pending decision 496 → 499 (the others are unchanged: incident history 313 · proof 424 ·
-neither passes 11).
+**Distribution change** (not one of the repository-wide 2055 `#[test]` entries changed; the TSV was
+regenerated): Keep 746 → 737 (−9: the 9 entries previously confirmed by the audit as genuinely
+supported fell back to pending verification); pending verification 1045 → 1054; by gate: clause 811
+→ 808, pending adjudication 496 → 499 (the others are unchanged: history 313 · proof 424 · fails all
+gates 11).
 
-**Rollback**: the entire batch is one commit (this page, `test-gate-census.tsv`, and the generator
-are in the same commit), so `git revert <sha>` rolls it back as a whole.
+**Rollback**: The entire batch is one commit (this page, `test-gate-census.tsv`, and the generator
+are in the same commit); `git revert <sha>` reverts the whole batch.
 
-## Re-running and self-checking
+## Rerun and Self-Check
 
 ```bash
-python scripts/dev/test-gate-census.py            # Recompute and overwrite the TSV (both runs produce byte-for-byte identical output)
+python scripts/dev/test-gate-census.py            # Recompute and overwrite the TSV (two runs are byte-for-byte identical)
 python scripts/dev/test-gate-census.py --check    # CI/pre-commit: whether the TSV matches the current tree
 python scripts/dev/test-gate-census.py --selftest # Minimal positive/negative self-test (does not scan the repository)
 ```
 
-The generator performs only lexical adjudication; its boundaries are stated truthfully:
+The generator performs only lexical classification, and its boundaries are stated faithfully:
 
 - **Delegated assertions are recognized only by name** (`assert*`/`check*` helper functions). If a
-  test's assertion is hidden in a helper whose name does not have either prefix, it will be
-  misclassified as “no assertions”—the first 26 entries (retire 21 / keep 5) and the second 18
-  entries (retire 11 / keep 7) have all had their function bodies manually reviewed.
-- **Function-body boundaries (fixed in 0.6-13)**: the generator uses brace balancing to extract
-  function bodies, and braces in string/character literals or comments throw off the balancing and
-  truncate the body—`test_prefix_info_lbrace` (which contains `tokenize("{")`) was once truncated to
-  the end of the file, causing the “assertion summary” to take the rest of the file and the entry to
-  be binned as “pending decision” rather than “retirement candidate.” It now masks non-code regions
-  (strings / character literals / line comments / block comments / raw strings) before balancing the
-  braces; see “Generator Correction” below.
-- **Delegated-assertion recognition (fixed in 0.6-15)**: the old pattern
-  `\b(assert|check)[A-Za-z_]*\s*\(` does not allow digits in `[A-Za-z_]*`, so calls such as
-  `assert_slot_is_42(&interp)` are not recognized as assertions—tests containing such calls are
-  misclassified as “the body contains no assertions.” At the time, 4 of the repository's 15 “neither
-  gate passes” entries actually contained assertions (3 numeric helpers + 1 `match` + `panic!`
-  form). The name portion has now been widened to `[A-Za-z0-9_]*`, and recognition of the `match` +
-  `panic!` form has been added; see “Generator Criterion Correction” below.
-- **The proof gate is not adjudicated**: any test for which “both first two gates fail” is
-  classified only as “pending decision” or “retirement candidate”; the generator never declares that
-  the test “should be deleted.”
-- **No cross-file deduplication**: exact duplicate tests are not identified in this table (0.6-2
-  measured only 1%, which does not constitute a retirement surface).
-- **Clause references are always pending verification**: a verifiable section number in the file
-  header only means “the test maps to an identifiable clause”; it does not mean that the reference
-  supports the assertion. The machine does not adjudicate whether it does, so a clause hit goes only
-  as far as “pending verification” and must be human-verified before the test can be kept.
+  test’s assertion is hidden in a helper whose name does not begin with either prefix, it will be
+  misclassified as “no assertions”—the first batch’s 26 entries (21 retired / 5 kept) and the second
+  batch’s 18 entries (11 retired / 7 kept) were all manually reviewed function by function.
+- **Function-body boundaries (fixed in 0.6-13)**: The generator obtains the function body by
+  balancing braces, so braces in strings / character literals and comments throw off the balance and
+  truncate the body. As a result, `test_prefix_info_lbrace` (whose body contains `tokenize("{")`)
+  was once truncated to the end of the file, and the “assertion summary” captured the rest of the
+  file, bucketing it as “pending adjudication” instead of “retirement candidate.” The generator now
+  masks non-code regions (strings / character literals / line comments / block comments / raw
+  strings) before balancing the braces; see the “Generator Correction” section.
+- **Delegated-assertion recognition (fixed in 0.6-15)**: The old pattern
+  `\b(assert|check)[A-Za-z_]*\s*\(` did not allow digits in `[A-Za-z_]*`, so calls such as
+  `assert_slot_is_42(&interp)` were not recognized as assertions, and tests containing such calls
+  were misclassified as having “no assertions in the body.” At the time, 4 of the repository-wide 15
+  “fails all gates” entries actually had assertions (3 numeric helpers + 1 `match` + `panic!` form).
+  The name portion has now been broadened to `[A-Za-z0-9_]*`, and recognition of the `match` +
+  `panic!` form has been added; see the “Generator Criterion Corrections” section.
+- **The proof gate is not adjudicated**: Any test that fails both of the first two gates is
+  classified only as “pending adjudication” or “retirement candidate”; the generator never declares
+  that it “should be deleted.”
+- **No cross-file deduplication**: Completely duplicate tests are not identified in this table
+  (0.6-2 measured them at only 1%, which does not constitute a retirement surface).
+- **All clause references require verification**: A verifiable section number in the file header
+  only means that the test “corresponds to a clause that can be identified by name”; it does not
+  mean that the reference supports the assertion. The machine does not judge whether it does, so a
+  clause hit still stops at “pending verification” and must be reviewed by a human before it can be
+  kept.

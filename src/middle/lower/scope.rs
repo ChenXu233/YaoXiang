@@ -400,6 +400,23 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 把声明头侧的参数名写进**当前作用域**里该名字的槽位（`LocalSlot::declared_name` 写入点）。
+    pub(in crate::middle) fn note_slot_declared_name(
+        &mut self,
+        name: &str,
+        declared_name: Option<String>,
+    ) {
+        let Some(declared_name) = declared_name.filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let Some(slot) = self.lookup_local(name) else {
+            return;
+        };
+        if let Some(local) = self.cur_locals.get_mut(slot) {
+            local.declared_name = Some(declared_name);
+        }
+    }
+
     /// 登记当前帧一个**形参槽**的声明类型（#600；只收确定类型）。
     pub(in crate::middle) fn note_slot_type(
         &mut self,
@@ -463,9 +480,21 @@ impl AstToIrGenerator {
         params: &[ast::Param],
         declared: &[ast::Param],
     ) {
+        let has_declared_header = !declared.is_empty();
         for (i, param) in params.iter().enumerate() {
             let quantity = declared.get(i).and_then(|d| d.quantity);
             self.note_slot_quantity(&param.name, quantity);
+            let declared_name = if has_declared_header {
+                declared
+                    .get(i)
+                    .filter(|d| !d.name.is_empty())
+                    .map(|d| d.name.clone())
+            } else if param.ty.is_some() && !param.name.is_empty() {
+                Some(param.name.clone())
+            } else {
+                None
+            };
+            self.note_slot_declared_name(&param.name, declared_name);
         }
     }
 }

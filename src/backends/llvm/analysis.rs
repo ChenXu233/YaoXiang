@@ -16,9 +16,8 @@
 //! 本模块只断言这三条上游事实（`check_local_release_facts`），发射层对每条
 //! `Drop(Local)` 按槽类型执行 release + 写零（标量槽天然 no-op）。
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{anyhow, bail, Result};
 
@@ -30,6 +29,10 @@ use crate::middle::ir::ir::{
 use crate::middle::ir::verify::verify_ssa;
 use crate::util::span::Span;
 
+// `ContainerScalar::Struct(u32)` 的嵌套布局下标让 `EnumLayout` 的定长 [8]
+// 载荷数组随之变大；ScalarType 全量按值传递/Copy，避免引入间接层是当前
+// 嵌套 Struct 形状的既定取舍。
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScalarType {
     Void,
@@ -47,18 +50,54 @@ pub(super) enum ScalarType {
         key: ContainerScalar,
         value: ContainerScalar,
     },
-    /// `Tuple(...)` 的指针句柄（S4.3）：LLVM 形态是 `ptr`，所有权走对象头
-    /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。字段数
-    /// 1–4，字段只收 `Int`/`Bool`/`Float`/`String`（`TupleShape` 处判定）。
+    /// `Tuple(...)` 的栈/寄存器扁平 SSA 值（Phase 2 A3）：LLVM 形态是扁平结构体
+    /// `{ field0, ... }`，不再分配 32B 堆对象头。纯标量元组零 RC；含 `String` 字段时
+    /// `owns_heap_object` 为真，由发射层按字段级执行 retain/release。字段数 1–4。
     Tuple(TupleShape),
-    /// `Struct` 的指针句柄（S4.5 起）：LLVM 形态是 `ptr`，所有权走对象头
-    /// 引用计数（`owns_heap_object` 为真），拷贝共享同一份字段区。形状由
-    /// 模块级 `StructShapeTable` 按 `StructShapeId` 驻留，字段可递归嵌套。
-    Struct(StructShapeId),
+    /// `Struct`（S4.5 + Phase 2 A4）：
+    /// - `layout.flat == true`（模块内从未被 `StoreField` 写入的只读记录）：
+    ///   LLVM 形态为扁平 SSA 结构体 `{ field0, ... }`，零堆分配、零 RC；
+    /// - `layout.flat == false`（存在 `StoreField` 写入的可变记录）：
+    ///   保持 `ptr` 堆句柄与对象头 RC，确保 `&mut` 别名写回对所有引用可见。
+    Struct(StructLayout),
+    /// `Enum` / 和类型（Phase 2 A5）：栈/寄存器扁平标签联合 `{ i32 }`（全单位变体）
+    /// 或 `{ i32, [N x i64] }`（带载荷变体），零堆对象头。无 owned 载荷时零 RC；
+    /// 含 `String` 载荷时按 tag 条件执行 retain/release。支持 1–8 个变体。
+    Enum(EnumLayout),
     /// 函数值（批次 5.1 的非捕获闭包）：LLVM 形态是 `{ fnptr, envptr }`，
     /// 非捕获时 `envptr` 为 null。签名不在这里——调用点的参数/返回类型从
     /// `ValueInfo.ty` 的 `MonoType::Fn` 逐项核对（见 `fn_signature`）。
     Closure,
+    /// RFC-026 不透明外部句柄（Phase 4）：LLVM 形态是裸 `ptr`，永不解引用、零 RC。
+    OpaquePtr,
+}
+
+/// Phase 4 / RFC-026：静态链接 C ABI 参数与返回值的精确机器表示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CAbiType {
+    Void,
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+    Bool,
+    /// YaoXiang `String` ↔ C `const char*`（调用期临时区隔离复制）
+    CStr,
+    /// 不透明外部句柄 ↔ C `void*`
+    OpaquePtr,
+    /// 只读纯标量扁平 Struct ↔ C struct 值传/值返（零堆分配）
+    FlatStruct(StructLayout),
+}
+
+/// 经分析校验的 C ABI 外部函数调用规格。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ExternCFuncSpec {
+    pub(super) symbol: String,
+    pub(super) lib_name: String,
+    pub(super) params: Vec<(ScalarType, CAbiType)>,
+    pub(super) return_type: (ScalarType, CAbiType),
 }
 
 /// 容器槽位的标量集合（S4.1 起）：`Vec(T)` 的元素与 `Dict(K, V)` 的键/值都按
@@ -73,6 +112,9 @@ pub(super) enum ContainerScalar {
     Bool,
     Float,
     String,
+    /// 嵌套 Struct 字段：全局布局表下标。仅 Struct 字段形状使用；
+    /// Vec/Dict 槽位的 `from_mono` 仍只产生前四个标量。
+    Struct(u32),
 }
 
 impl ContainerScalar {
@@ -106,6 +148,9 @@ impl ContainerScalar {
             Self::Bool => 1,
             Self::Float => 2,
             Self::String => 3,
+            Self::Struct(_) => {
+                unreachable!("nested Struct fields never use runtime container slot tags")
+            }
         }
     }
 }
@@ -117,8 +162,32 @@ impl From<ContainerScalar> for ScalarType {
             ContainerScalar::Bool => Self::Bool,
             ContainerScalar::Float => Self::Float,
             ContainerScalar::String => Self::String,
+            ContainerScalar::Struct(id) => Self::Struct(struct_field_layout(id)),
         }
     }
+}
+
+/// 嵌套 Struct 字段布局的进程内驻留表（S4.6 递归形状）。`ContainerScalar` 必须
+/// 保持 Copy，嵌套字段用不透明下标引用完整的 `StructLayout`；相同布局驻留到
+/// 同一 id，使 `StructLayout` 的 Eq/Hash 仍按结构身份工作。
+static STRUCT_FIELD_LAYOUTS: OnceLock<Mutex<Vec<StructLayout>>> = OnceLock::new();
+
+fn intern_struct_field_layout(layout: StructLayout) -> u32 {
+    let table = STRUCT_FIELD_LAYOUTS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = table.lock().expect("Struct layout table poisoned");
+    if let Some(index) = guard.iter().position(|existing| *existing == layout) {
+        return index as u32;
+    }
+    guard.push(layout);
+    (guard.len() - 1) as u32
+}
+
+fn struct_field_layout(id: u32) -> StructLayout {
+    let table = STRUCT_FIELD_LAYOUTS.get_or_init(|| Mutex::new(Vec::new()));
+    let guard = table.lock().expect("Struct layout table poisoned");
+    *guard
+        .get(id as usize)
+        .expect("nested Struct layout id must be registered before use")
 }
 
 impl TryFrom<ScalarType> for ContainerScalar {
@@ -140,84 +209,39 @@ impl TryFrom<ScalarType> for ContainerScalar {
 /// 共享同一份形状值；字段类型不另写第二份名单。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TupleShape {
-    fields: [ContainerScalar; 4],
+    fields: [ContainerScalar; 8],
     len: u8,
 }
 
-/// 结构体形状在模块表里的稳定编号（S4.6）。字段可递归引用其他形状，
-/// 因此表是模块级的事实，不把字段表塞进每个 `ScalarType` 值里。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct StructShapeId(pub(super) u32);
-
-/// 一个结构体字段的运行期形状：标量，或嵌套结构体的共享句柄。
+/// Struct 布局（S4.5 + Phase 2 A4）：字段形状与是否栈扁平值表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum StructFieldShape {
-    Scalar(ContainerScalar),
-    Struct(StructShapeId),
+pub(super) struct StructLayout {
+    pub(super) shape: StructShape,
+    /// `true` = 模块内从未被 `StoreField` 写入，映射为扁平 LLVM SSA struct（零堆分配/零 RC）；
+    /// `false` = 存在 `StoreField` 写入，保持堆对象头指针句柄以确保别名写回可见。
+    pub(super) flat: bool,
 }
 
-impl StructFieldShape {
-    pub(super) fn scalar(self) -> ScalarType {
-        match self {
-            Self::Scalar(slot) => slot.scalar(),
-            Self::Struct(id) => ScalarType::Struct(id),
-        }
-    }
-}
-
-/// 结构体形状：任意数量的数据字段（0..N），字段可嵌套其他结构体。
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct StructShape {
-    fields: Vec<StructFieldShape>,
-}
-
-impl StructShape {
-    pub(super) fn len(&self) -> usize {
-        self.fields.len()
+impl StructLayout {
+    pub(super) fn len(self) -> usize {
+        self.shape.len()
     }
 
     pub(super) fn field(
-        &self,
+        self,
         index: usize,
-    ) -> Option<StructFieldShape> {
-        self.fields.get(index).copied()
+    ) -> Option<ContainerScalar> {
+        self.shape.field(index)
     }
 
-    pub(super) fn fields(&self) -> impl Iterator<Item = StructFieldShape> + '_ {
-        self.fields.iter().copied()
-    }
-}
-
-/// 模块级形状驻留表：相同字段序列得到同一 `StructShapeId`。内部用
-/// `RefCell`，因为泛型实例/嵌套字段在分析过程中按需登记，而读取方只拿
-/// `Copy` 的 id 或按值克隆形状。
-#[derive(Default)]
-pub(super) struct StructShapeTable {
-    shapes: RefCell<Vec<StructShape>>,
-    interned: RefCell<HashMap<StructShape, StructShapeId>>,
-}
-
-impl StructShapeTable {
-    pub(super) fn intern(
-        &self,
-        shape: StructShape,
-    ) -> StructShapeId {
-        if let Some(id) = self.interned.borrow().get(&shape) {
-            return *id;
-        }
-        let id = StructShapeId(self.shapes.borrow().len() as u32);
-        self.shapes.borrow_mut().push(shape.clone());
-        self.interned.borrow_mut().insert(shape, id);
-        id
-    }
-
-    pub(super) fn get(
-        &self,
-        id: StructShapeId,
-    ) -> StructShape {
-        self.shapes.borrow()[id.0 as usize].clone()
+    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 8>> {
+        self.shape.fields()
     }
 }
+
+/// Struct 数据字段的形状（S4.5 第一片）：与 Tuple 共用同一份定长字段形状。
+/// 对象 kind 区别两者，字段布局不另写一份。
+pub(super) type StructShape = TupleShape;
 
 impl TupleShape {
     fn from_mono(ty: &MonoType) -> Result<Self> {
@@ -230,7 +254,7 @@ impl TupleShape {
                  (arbitrary-arity tuples are outside the S4.3 slice)"
             );
         }
-        let mut fields = [ContainerScalar::Int; 4];
+        let mut fields = [ContainerScalar::Int; 8];
         for (index, arg) in args.iter().enumerate() {
             fields[index] = ContainerScalar::from_mono(arg)?;
         }
@@ -251,334 +275,733 @@ impl TupleShape {
         (index < self.len()).then_some(self.fields[index])
     }
 
-    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 4>> {
+    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 8>> {
         self.fields.into_iter().take(self.len())
     }
-}
 
-/// 解析类型声明字段时使用的模块事实：类型声明表、形状表与已解析的形状。
-struct StructDeclResolver<'a> {
-    decls: &'a HashMap<String, &'a crate::middle::ir::ir::TypeDeclBody>,
-    generic_decls: &'a HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
-    generic_params: &'a HashMap<String, Vec<String>>,
-    table: &'a StructShapeTable,
-    shapes: &'a mut HashMap<String, StructShapeId>,
-}
-
-impl<'a> StructDeclResolver<'a> {
-    fn decl_shape(
-        &mut self,
-        name: &str,
-        visiting: &mut HashSet<String>,
-        depth: usize,
-    ) -> std::result::Result<StructShapeId, String> {
-        if let Some(id) = self.shapes.get(name) {
-            return Ok(*id);
-        }
-        if depth > 64 {
-            return Err(format!(
-                "Struct {name:?} exceeds the nested shape depth limit"
-            ));
-        }
-        let body = self
-            .decls
-            .get(name)
-            .ok_or_else(|| format!("unknown Struct field type {name:?}"))?;
-        if !visiting.insert(name.to_string()) {
-            return Err(format!(
-                "recursive Struct {name:?} has no finite runtime layout"
-            ));
-        }
-        let result = self.fields_shape(
-            body.fields.iter().map(|field| {
-                (
-                    field.name.as_str(),
-                    &field.ty,
-                    field.quantity,
-                    field.is_method,
-                )
-            }),
-            visiting,
-            depth + 1,
-        );
-        visiting.remove(name);
-        let id = result?;
-        self.shapes.insert(name.to_string(), id);
-        Ok(id)
+    /// 该形状是否含拥有堆资源的字段（目前为 `String`）。
+    /// 全标量 Tuple 零堆资源，不参与 retain/release。
+    pub(super) fn has_owned_fields(self) -> bool {
+        self.fields()
+            .any(|field| matches!(field, ContainerScalar::String | ContainerScalar::Struct(_)))
     }
 
-    fn fields_shape<'b>(
-        &mut self,
-        fields: impl Iterator<Item = (&'b str, &'b MonoType, Option<crate::ast::Quantity>, bool)>,
-        visiting: &mut HashSet<String>,
-        depth: usize,
-    ) -> std::result::Result<StructShapeId, String> {
-        let mut shape = Vec::new();
-        for (name, ty, quantity, is_method) in fields {
-            if is_method {
-                return Err(format!(
-                    "field {name:?} is a method field; methods are outside the S4.6 Struct slice"
-                ));
-            }
-            if matches!(quantity, Some(crate::ast::Quantity::Zero)) {
-                continue;
-            }
-            shape.push(self.field_shape(name, ty, visiting, depth)?);
+    fn from_slice(args: &[MonoType]) -> Result<Self> {
+        if args.is_empty() || args.len() > 4 {
+            bail!("Tuple must have 1 to 4 fields; got {} fields", args.len());
         }
-        Ok(self.table.intern(StructShape { fields: shape }))
+        let mut fields = [ContainerScalar::Int; 8];
+        for (index, arg) in args.iter().enumerate() {
+            fields[index] = ContainerScalar::from_mono(arg)?;
+        }
+        Ok(Self {
+            fields,
+            len: args.len() as u8,
+        })
     }
+}
 
-    fn field_shape(
-        &mut self,
-        name: &str,
-        ty: &MonoType,
-        visiting: &mut HashSet<String>,
-        depth: usize,
-    ) -> std::result::Result<StructFieldShape, String> {
+/// 和类型单个变体的载荷形状（Phase 2 A5）：单位（`Void`）、单标量或 2–4 元扁平 `Tuple`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum EnumPayload {
+    Void,
+    Scalar(ContainerScalar),
+    Tuple(TupleShape),
+}
+
+impl EnumPayload {
+    fn from_mono(ty: &MonoType) -> Result<Self> {
         match ty {
-            MonoType::Int(64) | MonoType::Bool | MonoType::Float(64) => {
-                Ok(StructFieldShape::Scalar(
-                    ContainerScalar::from_mono(ty)
-                        .map_err(|error| format!("field {name:?}: {error}"))?,
-                ))
+            MonoType::Void | MonoType::Never => Ok(Self::Void),
+            MonoType::Generic { .. } if ty.is_tuple() => {
+                Ok(Self::Tuple(TupleShape::from_mono(ty)?))
             }
-            other if other.is_string() => Ok(StructFieldShape::Scalar(ContainerScalar::String)),
-            MonoType::TypeRef(target) => Ok(StructFieldShape::Struct(
-                self.decl_shape(target.bare(), visiting, depth)?,
-            )),
-            MonoType::Generic { name, args }
-                if self.generic_decls.contains_key(name.bare()) =>
-            {
-                let bare = name.bare();
-                let body = self
-                    .generic_decls
-                    .get(bare)
-                    .cloned()
-                    .ok_or_else(|| format!("unknown generic type {bare:?}"))?;
-                let params = self
-                    .generic_params
-                    .get(bare)
-                    .cloned()
-                    .ok_or_else(|| format!("generic type {bare:?} has no type parameter names"))?;
-                if params.len() != args.len() {
-                    return Err(format!(
-                        "generic type {bare:?} expects {} type argument(s), got {}",
-                        params.len(),
-                        args.len()
-                    ));
-                }
-                let substitutions: HashMap<String, MonoType> = params
-                    .iter()
-                    .cloned()
-                    .zip(args.iter().cloned())
-                    .collect();
-                let mut substituted = Vec::new();
-                for field in &body.fields {
-                    if field.is_method
-                        || matches!(field.quantity, Some(crate::ast::Quantity::Zero))
-                    {
-                        continue;
-                    }
-                    substituted.push((
-                        field.name.clone(),
-                        field.ty.substitute(&substitutions),
-                        field.quantity,
-                        field.is_method,
-                    ));
-                }
-                let shape = self.fields_shape(
-                    substituted.iter().map(|(name, ty, quantity, is_method)| {
-                        (name.as_str(), ty, *quantity, *is_method)
-                    }),
-                    visiting,
-                    depth,
-                )?;
-                Ok(StructFieldShape::Struct(shape))
-            }
-            MonoType::Struct(st) => Ok(StructFieldShape::Struct(self.instance_shape(
-                st.instantiated_fields()
-                    .iter()
-                    .map(|field| (field.name.as_str(), &field.ty, field.quantity, false)),
-                visiting,
-                depth,
-            )?)),
-            MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
-                self.field_shape(name, inner, visiting, depth)
-            }
-            other => Err(format!(
-                "field {name:?} has type {other:?}; the S4.6 Struct slice covers Int, Bool, Float, String and nested Struct"
-            )),
+            MonoType::Refined { base, .. }
+            | MonoType::Literal {
+                base_type: base, ..
+            } => Self::from_mono(base),
+            other => Ok(Self::Scalar(ContainerScalar::from_mono(other)?)),
         }
     }
 
-    fn instance_shape<'b>(
-        &mut self,
-        fields: impl Iterator<Item = (&'b str, &'b MonoType, Option<crate::ast::Quantity>, bool)>,
-        visiting: &mut HashSet<String>,
-        depth: usize,
-    ) -> std::result::Result<StructShapeId, String> {
-        self.fields_shape(fields, visiting, depth)
+    fn from_variant_params(params: &[MonoType]) -> Result<Self> {
+        match params.len() {
+            0 => Ok(Self::Void),
+            1 => Self::from_mono(&params[0]),
+            2..=4 => Ok(Self::Tuple(TupleShape::from_slice(params)?)),
+            count => bail!("Enum variant must have 0 to 4 payload fields; got {count} fields"),
+        }
+    }
+
+    pub(super) fn as_scalar_type(self) -> ScalarType {
+        match self {
+            Self::Void => ScalarType::Void,
+            Self::Scalar(scalar) => scalar.scalar(),
+            Self::Tuple(shape) => ScalarType::Tuple(shape),
+        }
+    }
+
+    pub(super) fn has_owned_fields(self) -> bool {
+        match self {
+            Self::Void => false,
+            Self::Scalar(scalar) => scalar == ContainerScalar::String,
+            Self::Tuple(shape) => shape.has_owned_fields(),
+        }
+    }
+
+    /// 载荷在扁平栈联合体中占用的 64 位字数（8 字节对齐）。
+    pub(super) fn slot_words(self) -> usize {
+        match self {
+            Self::Void => 0,
+            Self::Scalar(ContainerScalar::String) => 2,
+            Self::Scalar(ContainerScalar::Int | ContainerScalar::Bool | ContainerScalar::Float) => {
+                1
+            }
+            Self::Scalar(ContainerScalar::Struct(_)) => {
+                unreachable!("Enum payloads never contain nested Struct fields")
+            }
+            Self::Tuple(shape) => shape
+                .fields()
+                .map(|field| {
+                    if field == ContainerScalar::String {
+                        2
+                    } else {
+                        1
+                    }
+                })
+                .sum(),
+        }
     }
 }
 
-/// 泛型类型实例的形状：声明字段按 `generic_params` → 实参的替换表代入后
-/// 逐字段解析。字段类型仍只收四个标量或嵌套 Struct/泛型实例。
-fn generic_instance_shape(
-    name: &crate::frontend::core::types::identity::Nominal,
-    args: &[MonoType],
-    ctx: StructShapeContext<'_>,
-    depth: usize,
-) -> std::result::Result<StructShapeId, String> {
-    if depth > 64 {
-        return Err("generic Struct exceeds the nested shape depth limit".to_string());
+/// 和类型扁平栈布局（Phase 2 A5）：1–8 个变体，定长 `Copy` 以便沿 `ScalarType` 传递。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct EnumLayout {
+    variants: [EnumPayload; 8],
+    len: u8,
+}
+
+impl EnumLayout {
+    pub(super) fn from_variants(list: &[EnumPayload]) -> Result<Self> {
+        if list.is_empty() || list.len() > 8 {
+            bail!(
+                "Enum must have 1 to 8 variants in the Phase 2 AOT slice; got {}",
+                list.len()
+            );
+        }
+        let mut variants = [EnumPayload::Void; 8];
+        for (index, payload) in list.iter().enumerate() {
+            variants[index] = *payload;
+        }
+        Ok(Self {
+            variants,
+            len: list.len() as u8,
+        })
     }
-    let bare = name.bare();
-    let body = ctx
-        .generic_type_decls
-        .get(bare)
-        .ok_or_else(|| format!("unknown generic type {bare:?}"))?;
-    let params = ctx
-        .generic_type_params
-        .get(bare)
-        .ok_or_else(|| format!("generic type {bare:?} has no type parameter names"))?;
-    if params.len() != args.len() {
-        return Err(format!(
-            "generic type {bare:?} expects {} type argument(s), got {}",
-            params.len(),
-            args.len()
-        ));
+
+    pub(super) fn len(self) -> usize {
+        self.len as usize
     }
-    let substitutions: HashMap<String, MonoType> =
-        params.iter().cloned().zip(args.iter().cloned()).collect();
-    let mut shape = Vec::new();
+
+    pub(super) fn variant(
+        self,
+        index: usize,
+    ) -> Option<EnumPayload> {
+        (index < self.len()).then_some(self.variants[index])
+    }
+
+    pub(super) fn variants(self) -> std::iter::Take<std::array::IntoIter<EnumPayload, 8>> {
+        self.variants.into_iter().take(self.len())
+    }
+
+    /// 全部变体中最大的载荷字数（0 = 纯单位枚举，如 `Color`）。
+    pub(super) fn payload_words(self) -> usize {
+        self.variants()
+            .map(EnumPayload::slot_words)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// 是否至少有一个变体携带需要引用计数的堆字段（如 `String`）。
+    pub(super) fn has_owned_payloads(self) -> bool {
+        self.variants().any(EnumPayload::has_owned_fields)
+    }
+
+    /// 当且仅当恰好一个变体带有非 `Void` 载荷时返回其序号与载荷形状（如 `Option(T)`）。
+    pub(super) fn unique_non_void_variant(self) -> Option<(u32, EnumPayload)> {
+        let mut found = None;
+        for (index, payload) in self.variants().enumerate() {
+            if payload != EnumPayload::Void {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some((index as u32, payload));
+            }
+        }
+        found
+    }
+}
+
+/// 识别和类型 `TypeDecl`：非空字段列表、且每个字段都是返回本类型名的变体构造器函数。
+fn is_sum_type_decl(
+    name: &str,
+    body: &crate::middle::ir::ir::TypeDeclBody,
+) -> bool {
+    if body.fields.is_empty() {
+        return false;
+    }
+    let bare = body.identity.bare();
+    body.fields.iter().all(|field| {
+        matches!(
+            &field.ty,
+            MonoType::Fn { return_type, .. }
+                if matches!(
+                    return_type.as_ref(),
+                    MonoType::TypeRef(ret) if ret.bare() == bare || ret.bare() == name
+                ) || matches!(
+                    return_type.as_ref(),
+                    MonoType::Generic { name: ret, .. } if ret.bare() == bare || ret.bare() == name
+                )
+        )
+    })
+}
+
+fn enum_layout_from_type_decl(
+    name: &str,
+    body: &crate::middle::ir::ir::TypeDeclBody,
+) -> Option<std::result::Result<EnumLayout, String>> {
+    if !is_sum_type_decl(name, body) {
+        return None;
+    }
+    let mut payloads = Vec::with_capacity(body.fields.len());
+    for field in &body.fields {
+        let MonoType::Fn { params, .. } = &field.ty else {
+            return Some(Err(format!(
+                "Enum variant {:?} does not have a constructor signature",
+                field.name
+            )));
+        };
+        match EnumPayload::from_variant_params(params) {
+            Ok(payload) => payloads.push(payload),
+            Err(error) => {
+                return Some(Err(format!("variant {:?}: {error}", field.name)));
+            }
+        }
+    }
+    Some(EnumLayout::from_variants(&payloads).map_err(|e| e.to_string()))
+}
+
+fn enum_type_name_of_mono(ty: &MonoType) -> Option<&str> {
+    match ty {
+        MonoType::Enum(e) => Some(e.name.bare()),
+        MonoType::TypeRef(name) => Some(name.bare()),
+        MonoType::Generic { name, args } if args.is_empty() => Some(name.bare()),
+        MonoType::Ref { inner, .. }
+        | MonoType::Refined { base: inner, .. }
+        | MonoType::Literal {
+            base_type: inner, ..
+        } => enum_type_name_of_mono(inner),
+        _ => None,
+    }
+}
+
+fn builtin_enum_layout_from_mono(ty: &MonoType) -> Option<Result<EnumLayout>> {
+    match ty {
+        MonoType::Generic { name, args } if name.bare() == "Option" && args.len() == 1 => {
+            Some((|| {
+                let some = EnumPayload::from_mono(&args[0])?;
+                EnumLayout::from_variants(&[some, EnumPayload::Void])
+            })())
+        }
+        MonoType::Generic { name, args } if name.bare() == "Result" && args.len() == 2 => {
+            Some((|| {
+                let ok = EnumPayload::from_mono(&args[0])?;
+                let err = EnumPayload::from_mono(&args[1])?;
+                EnumLayout::from_variants(&[ok, err])
+            })())
+        }
+        MonoType::Refined { base, .. }
+        | MonoType::Literal {
+            base_type: base, ..
+        } => builtin_enum_layout_from_mono(base),
+        _ => None,
+    }
+}
+
+/// 解析带嵌套 Struct 字段（`TypeRef("Point")`）的类型声明：子结构布局已在
+/// `layouts` 中，嵌套字段驻留为 `ContainerScalar::Struct(id)`；只支持一层以上
+/// 的堆嵌套产品类型（父布局强制非扁平，子布局按自身是否可变/含 String 已定型）。
+fn nested_struct_layout_from_decl(
+    body: &crate::middle::ir::ir::TypeDeclBody,
+    layouts: &HashMap<String, StructLayout>,
+) -> Option<StructLayout> {
+    let mut fields = [ContainerScalar::Int; 8];
+    let mut len = 0usize;
     for field in &body.fields {
         if field.is_method || matches!(field.quantity, Some(crate::ast::Quantity::Zero)) {
             continue;
         }
-        let ty = field.ty.substitute(&substitutions);
-        shape.push(instance_field_shape(&field.name, &ty, ctx, depth + 1)?);
+        if len >= fields.len() {
+            return None;
+        }
+        let slot = match &field.ty {
+            MonoType::Int(64) => ContainerScalar::Int,
+            MonoType::Bool => ContainerScalar::Bool,
+            MonoType::Float(64) => ContainerScalar::Float,
+            other if other.is_string() => ContainerScalar::String,
+            MonoType::TypeRef(name) => {
+                let bare = name.bare();
+                let child = layouts
+                    .get(bare)
+                    .or_else(|| bare.rsplit('.').next().and_then(|short| layouts.get(short)))?;
+                ContainerScalar::Struct(intern_struct_field_layout(*child))
+            }
+            _ => return None,
+        };
+        fields[len] = slot;
+        len += 1;
     }
-    Ok(ctx.table.intern(StructShape { fields: shape }))
-}
-/// 带模块事实的标量转换上下文：值表里的 `TypeRef` 与 `MonoType::Struct`
-/// 需要模块形状表才能变成 `ScalarType::Struct`。
-#[derive(Clone, Copy)]
-pub(super) struct StructShapeContext<'a> {
-    pub(super) table: &'a StructShapeTable,
-    pub(super) shapes: &'a HashMap<String, StructShapeId>,
-    pub(super) generic_type_decls: &'a HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
-    pub(super) generic_type_params: &'a HashMap<String, Vec<String>>,
-}
-
-/// 从 `MonoType::Struct` 取形状：字段表用 `StructType::instantiated_fields`
-/// 代入泛型实参，嵌套 Struct 递归登记；同一形状由表规范化。
-fn struct_shape_from_mono(
-    st: &crate::frontend::core::types::mono::StructType,
-    ctx: StructShapeContext<'_>,
-) -> Result<StructShapeId> {
-    struct_instance_shape(st, ctx, 0).map_err(|reason| anyhow!("{reason}; got {st:?}"))
-}
-
-fn struct_instance_shape(
-    st: &crate::frontend::core::types::mono::StructType,
-    ctx: StructShapeContext<'_>,
-    depth: usize,
-) -> std::result::Result<StructShapeId, String> {
-    if depth > 64 {
-        return Err("Struct exceeds the nested shape depth limit".to_string());
+    if len == 0 {
+        return None;
     }
-    let mut shape = Vec::new();
-    for field in st.instantiated_fields() {
-        if field.quantity == Some(crate::ast::Quantity::Zero) {
+    Some(StructLayout {
+        shape: TupleShape {
+            fields,
+            len: len as u8,
+        },
+        // 含嵌套句柄的父结构必须保持堆句柄（字段里是指针/拥有引用）。
+        flat: false,
+    })
+}
+/// Struct 第一片的字段形状（S4.5）：类型声明与 `StructBody` 都只是
+/// `(name, ty, quantity)` 三个事实的不同载体，这里只写一份过滤与边界。
+/// 失败返回人类可读原因；调用方按需要补源码位置或类型上下文。
+fn struct_shape_from_data_fields<'a>(
+    fields: impl Iterator<Item = (&'a str, &'a MonoType, Option<crate::ast::Quantity>)>
+) -> std::result::Result<StructShape, String> {
+    let mut shape = [ContainerScalar::Int; 8];
+    let mut len = 0;
+    for (name, ty, quantity) in fields {
+        if matches!(quantity, Some(crate::ast::Quantity::Zero)) {
             continue;
         }
-        shape.push(instance_field_shape(
-            &field.name,
-            &field.ty,
-            ctx,
-            depth + 1,
-        )?);
+        if len == shape.len() {
+            return Err("Struct has more than 8 data fields".to_string());
+        }
+        let scalar =
+            ContainerScalar::from_mono(ty).map_err(|error| format!("field {name:?}: {error}"))?;
+        shape[len] = scalar;
+        len += 1;
     }
-    Ok(ctx.table.intern(StructShape { fields: shape }))
+    // Phase 2 A4 的扁平 SSA 表示同样覆盖 0 字段 Struct（空结构体，零堆
+    // 分配）；旧 S4.5 的 1–4 字段限制只约束当时仍有堆句柄的形态。
+    Ok(TupleShape {
+        fields: shape,
+        len: len as u8,
+    })
 }
 
-fn instance_field_shape(
-    name: &str,
-    ty: &MonoType,
-    ctx: StructShapeContext<'_>,
-    depth: usize,
-) -> std::result::Result<StructFieldShape, String> {
+/// 从类型声明的字段表取 Struct 第一片形状，失败时返回人类可读原因
+///（调用点用它补源码位置，避免只报一个无上下文的 unknown target）。
+fn struct_shape_from_type_decl(
+    body: &crate::middle::ir::ir::TypeDeclBody
+) -> std::result::Result<StructShape, String> {
+    struct_shape_from_data_fields(
+        body.fields
+            .iter()
+            .map(|field| (field.name.as_str(), &field.ty, field.quantity)),
+    )
+}
+
+/// 从 `MonoType::Struct` 取 Struct 第一片的字段形状。
+///
+/// 第一片只收 1–4 个数据字段，字段限 `Int`/`Bool`/`Float`；witness 字段
+///（q=0）没有运行期槽，按 `StructBody.fields` 的 quantity 过滤。`String`
+/// 字段、泛型实例、方法字段（函数类型字段）与超过 4 个数据字段的形态都
+/// 带位置拒绝——位置由 `from_mono` 的调用方补。
+fn struct_shape_from_mono(ty: &MonoType) -> Result<StructShape> {
+    let MonoType::Struct(st) = ty else {
+        bail!("Struct shape requires a struct type; got {ty:?}");
+    };
+    let fields = st.instantiated_fields();
+    struct_shape_from_data_fields(
+        fields
+            .iter()
+            .map(|field| (field.name.as_str(), &field.ty, field.quantity)),
+    )
+    .map_err(|reason| anyhow!("{reason}; got {ty:?}"))
+}
+
+/// 提取 `MonoType`（含 `Ref` / `Refined` / `Literal` 包装）指向的结构体裸名。
+fn struct_type_name_of_mono(ty: &MonoType) -> Option<&str> {
     match ty {
-        MonoType::Int(64) | MonoType::Bool | MonoType::Float(64) => Ok(StructFieldShape::Scalar(
-            ContainerScalar::from_mono(ty).map_err(|error| format!("field {name:?}: {error}"))?,
-        )),
-        other if other.is_string() => Ok(StructFieldShape::Scalar(ContainerScalar::String)),
-        MonoType::TypeRef(target) => ctx
-            .shapes
-            .get(target.bare())
-            .copied()
-            .map(StructFieldShape::Struct)
-            .ok_or_else(|| {
-                format!(
-                    "field {name:?} names Struct {target:?} without a resolved shape; generic declarations need an instantiated shape context"
-                )
-            }),
-        MonoType::Generic { name, args }
-            if ctx.generic_type_decls.contains_key(name.bare()) =>
-        {
-            Ok(StructFieldShape::Struct(generic_instance_shape(
-                name,
-                args,
-                ctx,
-                depth + 1,
-            )?))
-        }
-        MonoType::Struct(inner) => Ok(StructFieldShape::Struct(struct_instance_shape(
-            inner,
-            ctx,
-            depth + 1,
-        )?)),
-        MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
-            instance_field_shape(name, inner, ctx, depth)
-        }
-        other => Err(format!(
-            "field {name:?} has type {other:?}; the S4.6 Struct slice covers Int, Bool, Float, String and nested Struct"
-        )),
+        MonoType::TypeRef(name) => Some(name.as_str()),
+        MonoType::Struct(st) => Some(st.identity.bare()),
+        MonoType::Ref { inner, .. } => struct_type_name_of_mono(inner),
+        MonoType::Refined { base, .. }
+        | MonoType::Literal {
+            base_type: base, ..
+        } => struct_type_name_of_mono(base),
+        _ => None,
     }
 }
 
-/// 带模块事实的标量转换：函数签名里的 `TypeRef("Point")` 不是内建标量，
-/// 但模块内的类型声明已经给出 `StructShape`。只在签名/返回类型这类有模块
-/// 上下文的入口使用；值表里的 TypeRef 仍按未知类型拒绝，避免静默把任意
-/// 类型名当成结构体。
-fn scalar_type_with_structs(
+/// 扫描模块所有可达函数与 `init` 中的 `StoreField`，收集被原地写入过的结构体名。
+/// 无法静态判定目标结构体名时保守将全部已知结构体标记为可变，确保绝不丢失 `&mut` 别名写回。
+fn collect_mutated_struct_names(
+    module: &ModuleIR,
+    reachable: &HashSet<String>,
+    known_structs: &HashMap<String, StructShape>,
+) -> HashSet<String> {
+    let mut mutated = HashSet::new();
+    let mark_operand = |operand: &Operand,
+                        values: &[ValueInfo],
+                        locals: &[LocalSlot],
+                        params: &[MonoType],
+                        mutated: &mut HashSet<String>|
+     -> bool {
+        let ty = match operand {
+            Operand::Value(id) => values.get(id.0 as usize).map(|v| &v.ty),
+            Operand::Local(slot) => locals.get(*slot).map(|l| &l.ty),
+            Operand::Arg(index) => params.get(*index),
+            _ => None,
+        };
+        if let Some(name) = ty.and_then(struct_type_name_of_mono) {
+            if known_structs.contains_key(name) {
+                mutated.insert(name.to_string());
+                return true;
+            }
+        }
+        false
+    };
+    let mut scan_instructions = |instructions: &[Instruction],
+                                 values: &[ValueInfo],
+                                 locals: &[LocalSlot],
+                                 params: &[MonoType]| {
+        for instr in instructions {
+            if let Instruction::StoreField { dst, .. } = instr {
+                if !mark_operand(dst, values, locals, params, &mut mutated) {
+                    mutated.extend(known_structs.keys().cloned());
+                }
+            }
+        }
+    };
+    scan_instructions(&module.init, &[], &module.init_locals, &[]);
+    for function in module
+        .functions
+        .iter()
+        .filter(|f| reachable.contains(&f.name) && !f.name.starts_with("std."))
+    {
+        if let FunctionBody::Code {
+            blocks,
+            locals,
+            values,
+            ..
+        } = &function.body
+        {
+            for block in blocks {
+                scan_instructions(&block.instructions, values, locals, &function.params);
+            }
+        }
+    }
+    mutated
+}
+
+/// 带模块事实的标量转换：对 `TypeRef`、`Struct`、`Enum` 及内置 `Option`/`Result`
+/// 统一查本模块的 `struct_shapes` 与 `enum_layouts`，确保同一聚合类型在全模块 ABI 一致。
+/// 从模块类型声明收集单参数精化谓词表：`谓词名 -> (基类型, 约束表达式)`。
+/// 仅收 `TypeDecl` 中 `fields.is_empty()`、`params.len() == 1` 且返回 `MetaType` 的声明，
+/// 与结构体/和类型声明互不重叠。
+fn collect_refinement_predicates(
+    module: &ModuleIR
+) -> HashMap<
+    String,
+    (
+        MonoType,
+        Option<crate::frontend::core::types::const_data::ConstExpr>,
+    ),
+> {
+    let mut predicates = HashMap::new();
+    for function in &module.functions {
+        if let FunctionBody::TypeDecl { body } = &function.body {
+            if body.fields.is_empty()
+                && function.params.len() == 1
+                && matches!(function.return_type, MonoType::MetaType { .. })
+            {
+                predicates.insert(
+                    function.name.clone(),
+                    (
+                        function.params[0].clone(),
+                        body.predicate_constraint.as_deref().cloned(),
+                    ),
+                );
+            }
+        }
+    }
+    predicates
+}
+
+/// 若类型是已知单参数精化谓词别名（`TypeRef(Pred)` 或 `Generic { name: Pred, .. }`），
+/// 解包为对应的运行时基类型；否则原样返回。
+fn unwrap_refinement_alias<'a>(
+    ty: &'a MonoType,
+    bases: &'a HashMap<String, MonoType>,
+) -> &'a MonoType {
+    match ty {
+        MonoType::TypeRef(name) | MonoType::Generic { name, .. } => bases
+            .get(name.as_str())
+            .or_else(|| bases.get(name.bare()))
+            .unwrap_or(ty),
+        _ => ty,
+    }
+}
+
+/// 收集模块所有 FFI 不透明句柄类型的精确声明名。
+fn collect_opaque_types(module: &ModuleIR) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for binding in &module.ffi_bindings {
+        if let crate::middle::ir::ir::FfiBinding::TypeBinding { type_name, .. } = binding {
+            out.insert(type_name.clone());
+        }
+    }
+    out
+}
+
+/// 精确优先判断类型名是否为 FFI 不透明句柄，避免跨模块同裸名结构体被误判为句柄。
+fn is_opaque_type_name(
+    name: &str,
+    opaque_types: &HashSet<String>,
+    structs: &HashMap<String, StructLayout>,
+) -> bool {
+    if opaque_types.contains(name) {
+        return true;
+    }
+    if structs.contains_key(name) {
+        return false;
+    }
+    if !name.contains('.') {
+        let suffix = format!(".{name}");
+        let opaque_matches = opaque_types
+            .iter()
+            .filter(|candidate| candidate.ends_with(&suffix))
+            .count();
+        let struct_matches = structs
+            .keys()
+            .filter(|candidate| candidate.ends_with(&suffix))
+            .count();
+        return opaque_matches == 1 && struct_matches == 0;
+    }
+    false
+}
+
+/// 验证透明值传递结构体是否落在无需平台 `byval`/`sret` 改写即与 C ABI 严格等价的白名单内：
+/// 仅限不可变扁平结构体，且为 1–2 个同质 64 位标量字段（全 `Int` 或全 `Float`，<= 16 字节）。
+fn is_verified_c_byval_struct(layout: StructLayout) -> bool {
+    if !layout.flat || !matches!(layout.len(), 1 | 2) {
+        return false;
+    }
+    let all_i64 = layout.fields().all(|f| f == ContainerScalar::Int);
+    let all_f64 = layout.fields().all(|f| f == ContainerScalar::Float);
+    all_i64 || all_f64
+}
+
+/// 校验外部 C 函数的完整参数签名在跨平台（SysV x86_64: 6 GPR / 8 FPR；AAPCS64: 8 GPR / 8 FPR）
+/// 下是否不会触发透明按值结构体因剩余寄存器不足而整块回退到栈传参的 ABI 分歧。
+fn validate_extern_c_signature_registers(
+    func_name: &str,
+    symbol: &str,
+    params: &[(ScalarType, CAbiType)],
+) -> Result<()> {
+    // 保守取 SysV x86_64 与 AAPCS64 的公共寄存器下界，避免不同平台静默分歧。
+    const MAX_C_GPR: usize = 6;
+    const MAX_C_FPR: usize = 8;
+    let mut gpr_used = 0usize;
+    let mut fpr_used = 0usize;
+    for &(_, c_ty) in params {
+        match c_ty {
+            CAbiType::Bool
+            | CAbiType::I8
+            | CAbiType::I16
+            | CAbiType::I32
+            | CAbiType::I64
+            | CAbiType::CStr
+            | CAbiType::OpaquePtr => {
+                gpr_used += 1;
+            }
+            CAbiType::F32 | CAbiType::F64 => {
+                fpr_used += 1;
+            }
+            CAbiType::FlatStruct(layout) => {
+                let need = layout.len();
+                let all_i64 = layout.fields().all(|f| f == ContainerScalar::Int);
+                if all_i64 {
+                    if gpr_used + need > MAX_C_GPR {
+                        bail!(
+                            "native AOT FFI function {func_name:?} (C symbol {symbol:?}) passes a {need}-field integer transparent struct after {gpr_used} integer register arguments, exhausting the portable 6-GPR window where SysV x86_64 spills the whole struct to the stack"
+                        );
+                    }
+                    gpr_used += need;
+                } else {
+                    if fpr_used + need > MAX_C_FPR {
+                        bail!(
+                            "native AOT FFI function {func_name:?} (C symbol {symbol:?}) passes a {need}-field float transparent struct after {fpr_used} float register arguments, exhausting the portable 8-FPR window"
+                        );
+                    }
+                    fpr_used += need;
+                }
+            }
+            CAbiType::Void => bail!("C FFI parameter cannot be Void"),
+        }
+    }
+    Ok(())
+}
+
+/// 将外部 C 函数签名中的 `MonoType` 映射为 `(内部 ScalarType, C ABI 类型)`。
+fn c_abi_type_from_mono(
     ty: &MonoType,
-    ctx: StructShapeContext<'_>,
+    structs: &HashMap<String, StructLayout>,
+    opaque_types: &HashSet<String>,
+    refinement_bases: &HashMap<String, MonoType>,
+    allow_void: bool,
+) -> Result<(ScalarType, CAbiType)> {
+    let ty = unwrap_refinement_alias(ty, refinement_bases);
+    match ty {
+        MonoType::Void | MonoType::Never => {
+            if allow_void {
+                Ok((ScalarType::Void, CAbiType::Void))
+            } else {
+                bail!("C FFI parameter cannot be Void")
+            }
+        }
+        MonoType::Bool => Ok((ScalarType::Bool, CAbiType::Bool)),
+        MonoType::Int(8) => Ok((ScalarType::Int, CAbiType::I8)),
+        MonoType::Int(16) => Ok((ScalarType::Int, CAbiType::I16)),
+        MonoType::Int(32) => Ok((ScalarType::Int, CAbiType::I32)),
+        MonoType::Int(64) => Ok((ScalarType::Int, CAbiType::I64)),
+        MonoType::Float(32) => Ok((ScalarType::Float, CAbiType::F32)),
+        MonoType::Float(64) => Ok((ScalarType::Float, CAbiType::F64)),
+        other if other.is_string() => Ok((ScalarType::String, CAbiType::CStr)),
+        MonoType::Refined { base, .. }
+        | MonoType::Literal {
+            base_type: base, ..
+        } => c_abi_type_from_mono(base, structs, opaque_types, refinement_bases, allow_void),
+        other => {
+            if let Some(name) = struct_type_name_of_mono(other) {
+                if is_opaque_type_name(name, opaque_types, structs) {
+                    return Ok((ScalarType::OpaquePtr, CAbiType::OpaquePtr));
+                }
+                if let Some(layout) = structs.get(name).or_else(|| {
+                    (!name.contains('.'))
+                        .then(|| {
+                            let suffix = format!(".{name}");
+                            structs
+                                .iter()
+                                .find(|(k, _)| k.ends_with(&suffix))
+                                .map(|(_, v)| v)
+                        })
+                        .flatten()
+                }) {
+                    if !is_verified_c_byval_struct(*layout) {
+                        bail!(
+                            "C FFI transparent struct {name:?} must be immutable with 1 or 2 homogeneous 64-bit scalar fields (Int or Float, <= 16 bytes) for verified C ABI passing"
+                        );
+                    }
+                    return Ok((ScalarType::Struct(*layout), CAbiType::FlatStruct(*layout)));
+                }
+            }
+            bail!(
+                "unsupported C ABI FFI type {other:?}; supported types are Int8..64, Float32/64, Bool, Void, String, opaque handles and 1-2 field homogeneous 64-bit flat scalar structs"
+            )
+        }
+    }
+}
+
+/// 泛型类型实例（S4.6）：structs 表里的零长模板哨兵表示该名字是泛型类型声明；
+/// 调用点构造器与值类型都按实参类型合成同样的堆产品布局（每个实参一个标量字段）。
+fn generic_struct_instance_scalar(
+    ty: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+) -> Option<Result<ScalarType>> {
+    let MonoType::Generic { name, args } = ty else {
+        return None;
+    };
+    let bare = name.bare();
+    let known = structs.contains_key(bare)
+        || bare
+            .rsplit('.')
+            .next()
+            .is_some_and(|short| structs.contains_key(short));
+    if !known {
+        return None;
+    }
+    if args.is_empty() || args.len() > 8 {
+        return Some(Err(anyhow!(
+            "generic Struct instance must have 1 to 8 scalar type arguments; got {ty:?}"
+        )));
+    }
+    let mut fields = [ContainerScalar::Int; 8];
+    for (index, arg) in args.iter().enumerate() {
+        match ContainerScalar::from_mono(arg) {
+            Ok(field) => fields[index] = field,
+            Err(error) => return Some(Err(anyhow!("{error}"))),
+        }
+    }
+    Some(Ok(ScalarType::Struct(StructLayout {
+        shape: TupleShape {
+            fields,
+            len: args.len() as u8,
+        },
+        flat: false,
+    })))
+}
+fn scalar_type_with_types_and_opaque(
+    ty: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+    enums: &HashMap<String, EnumLayout>,
+    opaque_types: &HashSet<String>,
 ) -> Result<ScalarType> {
-    ScalarType::from_mono_with(ty, Some(ctx))
+    if let Some(name) = struct_type_name_of_mono(ty) {
+        if is_opaque_type_name(name, opaque_types, structs) {
+            return Ok(ScalarType::OpaquePtr);
+        }
+        if let Some(layout) = structs
+            .get(name)
+            .or_else(|| name.rsplit('.').next().and_then(|b| structs.get(b)))
+        {
+            return Ok(ScalarType::Struct(*layout));
+        }
+    }
+    if let Some(result) = generic_struct_instance_scalar(ty, structs) {
+        return result;
+    }
+
+    if let Some(name) = enum_type_name_of_mono(ty) {
+        if let Some(layout) = enums.get(name) {
+            return Ok(ScalarType::Enum(*layout));
+        }
+    }
+    if let Some(result) = builtin_enum_layout_from_mono(ty) {
+        return result.map(ScalarType::Enum);
+    }
+    ScalarType::from_mono(ty)
+}
+
+fn scalar_type_with_types(
+    ty: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+    enums: &HashMap<String, EnumLayout>,
+) -> Result<ScalarType> {
+    let empty_opaque = HashSet::new();
+    scalar_type_with_types_and_opaque(ty, structs, enums, &empty_opaque)
 }
 
 impl ScalarType {
     pub(super) fn from_mono(ty: &MonoType) -> Result<Self> {
-        Self::from_mono_with(ty, None)
-    }
-
-    pub(super) fn from_mono_with(
-        ty: &MonoType,
-        ctx: Option<StructShapeContext<'_>>,
-    ) -> Result<Self> {
-        if let Some(ctx) = ctx {
-            if let MonoType::TypeRef(name) = ty {
-                if let Some(id) = ctx.shapes.get(name.bare()) {
-                    return Ok(Self::Struct(*id));
-                }
-            }
-        }
         match ty {
             MonoType::Never | MonoType::Void => Ok(Self::Void),
             MonoType::Bool => Ok(Self::Bool),
-            MonoType::Int(64) => Ok(Self::Int),
-            MonoType::Float(64) => Ok(Self::Float),
+            MonoType::Int(8 | 16 | 32 | 64) => Ok(Self::Int),
+            MonoType::Float(32 | 64) => Ok(Self::Float),
             // 函数值：签名里的每个参数与返回类型都必须落在支持集内，逐项校验后
             // 归一成 `Closure`（签名本身在调用点按 `MonoType::Fn` 取用）。
             MonoType::Fn {
@@ -587,22 +1010,12 @@ impl ScalarType {
                 ..
             } => {
                 for param in params {
-                    Self::from_mono_with(param, ctx)?;
+                    Self::from_mono(param)?;
                 }
-                Self::from_mono_with(return_type, ctx)?;
+                Self::from_mono(return_type)?;
                 Ok(Self::Closure)
             }
             MonoType::Generic { name, .. } if name == "String" => Ok(Self::String),
-            // 泛型类型实例（S4.6）：调用点/值表里的 `Box(Int)` 由类型声明
-            // 字段表按实参代入后登记形状。
-            MonoType::Generic { name, args }
-                if ctx.is_some_and(|ctx| ctx.generic_type_decls.contains_key(name.bare())) =>
-            {
-                let ctx = ctx.expect("guard checked the context");
-                Ok(Self::Struct(
-                    generic_instance_shape(name, args, ctx, 0).map_err(|e| anyhow!(e))?,
-                ))
-            }
             // 容器 S4.1：Vec(T)（源名 List 已由前端归一为 Vec，见
             // `MonoType::source_container_face`）。元素只收四个标量，嵌套
             // 容器/聚合/闭包元素在这里拒绝；位置由调用方（读/写/指令）补。
@@ -643,47 +1056,50 @@ impl ScalarType {
             MonoType::Generic { .. } if ty.is_tuple() => {
                 Ok(Self::Tuple(TupleShape::from_mono(ty)?))
             }
-            // 结构体 S4.5/S4.6：字段形状来自 StructBody 的实例化字段，
-            // 支持 Int/Bool/Float/String、嵌套 Struct 与 0 数据字段；方法字段
-            // 在形状解析处拒绝。
-            MonoType::Struct(st) => {
-                let ctx = ctx.ok_or_else(|| {
-                    anyhow!("Struct {ty:?} needs a module shape context; pass through scalar_type_with_structs")
-                })?;
-                Ok(Self::Struct(struct_shape_from_mono(st, ctx)?))
+            // 内置和类型（Phase 2 A5）：Option(T) / Result(T, E) 走扁平栈标签联合。
+            MonoType::Generic { name, args }
+                if (name.bare() == "Option" && args.len() == 1)
+                    || (name.bare() == "Result" && args.len() == 2) =>
+            {
+                let layout =
+                    builtin_enum_layout_from_mono(ty).expect("Option/Result guard matched")?;
+                Ok(Self::Enum(layout))
             }
-            // 自动借用把接收者/只读参数包成 Ref：堆句柄本身是共享指针，
-            // `&Vec` / `&String` / `&Struct` 与句柄同 LLVM 形态；借用语义由
-            // 帧前段借槽与调用 ABI 记账。标量只接受**不可变** `&Int/Bool/Float`
-            // （按值读），`&mut Int` 需要真正的间接写回，仍拒绝。
-            MonoType::Ref { mutable, inner } => {
-                if let Some(ctx) = ctx {
-                    if let Ok(inner_ty) = Self::from_mono_with(inner, Some(ctx)) {
-                        if matches!(
+            // 结构体 S4.5 第一片：字段形状来自 StructBody，只收 1–4 个
+            // Int/Bool/Float 数据字段（String/泛型/方法字段在
+            // struct_shape_from_mono 处拒绝）；无模块上下文时保守按堆句柄表示。
+            MonoType::Struct(_) => Ok(Self::Struct(StructLayout {
+                shape: struct_shape_from_mono(ty)?,
+                flat: false,
+            })),
+            // `&Vec` / `&String` / `&Struct` / `&Dict` / `&Tuple` 与句柄同 LLVM 形态；
+            // 借用语义由帧前段借槽与调用 ABI 记账。标量只接受**不可变**
+            // `&Int/Bool/Float`（按值读），`&mut Int` 需要真正的间接写回，仍拒绝。
+            MonoType::Ref { mutable, inner } => match Self::from_mono(inner) {
+                Ok(inner_ty)
+                    if matches!(
+                        inner_ty,
+                        ScalarType::Struct(_)
+                            | ScalarType::Vec(_)
+                            | ScalarType::Dict { .. }
+                            | ScalarType::Tuple(_)
+                            | ScalarType::String
+                    ) || (!mutable
+                        && matches!(
                             inner_ty,
-                            ScalarType::Struct(_)
-                                | ScalarType::Vec(_)
-                                | ScalarType::Dict { .. }
-                                | ScalarType::Tuple(_)
-                                | ScalarType::String
-                        ) || (!mutable
-                            && matches!(
-                                inner_ty,
-                                ScalarType::Int | ScalarType::Bool | ScalarType::Float
-                            ))
-                        {
-                            return Ok(inner_ty);
-                        }
-                    }
+                            ScalarType::Int | ScalarType::Bool | ScalarType::Float
+                        )) =>
+                {
+                    Ok(inner_ty)
                 }
-                bail!(
+                _ => bail!(
                     "native AOT supports only heap values or immutable scalar reads through a reference; got {ty:?}"
-                )
-            }
+                ),
+            },
             MonoType::Refined { base, .. }
             | MonoType::Literal {
                 base_type: base, ..
-            } => Self::from_mono_with(base, ctx),
+            } => Self::from_mono(base),
             other => {
                 bail!(
                     "native AOT supports only Int, Bool, Float, String, Void, \
@@ -717,10 +1133,31 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
         // 容器句柄是共享的堆对象（S4.1/S4.2）：拷贝 retain、返回一份新引用是
         // **复制**（与 String 同一口径）；原地写对别名可见，但那个事实属于
         // 元素区/条目区，不是值形状的一部分。
-        ScalarType::Vec(_)
-        | ScalarType::Dict { .. }
-        | ScalarType::Tuple(_)
-        | ScalarType::Struct(_) => OwnedValueRule::Shared,
+        ScalarType::Vec(_) | ScalarType::Dict { .. } => OwnedValueRule::Shared,
+        // 扁平 Tuple（Phase 2 A3）：无堆对象头；仅当含 String 字段时走字段级共享 RC。
+        ScalarType::Tuple(shape) => {
+            if shape.has_owned_fields() {
+                OwnedValueRule::Shared
+            } else {
+                OwnedValueRule::None
+            }
+        }
+        // Struct（Phase 2 A4）：只读扁平值零 RC；可变堆句柄走共享 RC。
+        ScalarType::Struct(layout) => {
+            if layout.flat {
+                OwnedValueRule::None
+            } else {
+                OwnedValueRule::Shared
+            }
+        }
+        // Enum（Phase 2 A5）：无堆对象头；仅当存在含 String 的变体载荷时按 tag 条件 RC。
+        ScalarType::Enum(layout) => {
+            if layout.has_owned_payloads() {
+                OwnedValueRule::Shared
+            } else {
+                OwnedValueRule::None
+            }
+        }
         ScalarType::Closure => OwnedValueRule::TransferOnly,
         _ => OwnedValueRule::None,
     }
@@ -732,18 +1169,6 @@ pub(super) fn owned_value_rule(ty: ScalarType) -> OwnedValueRule {
 /// （String / Vec / Closure 三种）。
 pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
     owned_value_rule(ty) != OwnedValueRule::None
-}
-
-/// 实参标量到 Struct 字段形状：泛型实例构造只收四个标量或嵌套 Struct。
-fn struct_field_from_scalar(ty: ScalarType) -> Option<StructFieldShape> {
-    match ty {
-        ScalarType::Int => Some(StructFieldShape::Scalar(ContainerScalar::Int)),
-        ScalarType::Bool => Some(StructFieldShape::Scalar(ContainerScalar::Bool)),
-        ScalarType::Float => Some(StructFieldShape::Scalar(ContainerScalar::Float)),
-        ScalarType::String => Some(StructFieldShape::Scalar(ContainerScalar::String)),
-        ScalarType::Struct(id) => Some(StructFieldShape::Struct(id)),
-        _ => None,
-    }
 }
 
 /// `Dict` 的键/值槽位类型（S4.2）；不是容器返回 `None`。
@@ -822,6 +1247,29 @@ impl StdBuiltin {
             }
         }
         Ok(())
+    }
+}
+
+/// `std.list` 原生 FBIP 通道（Phase 2 B2）：只覆盖 `len`/`get`/`append`/`set`/`pop`，
+/// 保留 `std.list.push` 拒绝以维持 20 项 AOT 等价账本边界。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StdListOp {
+    Len,
+    Get,
+    Append,
+    Set,
+    Pop,
+}
+
+pub(super) fn std_list_op(resolved: &str) -> Option<StdListOp> {
+    let base = resolved.split('(').next().unwrap_or(resolved);
+    match base {
+        "std.list.len" => Some(StdListOp::Len),
+        "std.list.get" => Some(StdListOp::Get),
+        "std.list.append" => Some(StdListOp::Append),
+        "std.list.set" => Some(StdListOp::Set),
+        "std.list.pop" => Some(StdListOp::Pop),
+        _ => None,
     }
 }
 
@@ -984,7 +1432,18 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
 /// 从 `MonoType` 取函数签名（`(params, return)`）；不是函数值返回 `None`。
 ///
 /// 只读 IR 已有的类型事实（`ValueInfo.ty` / `LocalSlot.ty`），不在 L4 重建推断。
+#[cfg(test)]
 pub(super) fn fn_signature(ty: &MonoType) -> Result<Option<(Vec<ScalarType>, ScalarType)>> {
+    let empty_shapes = HashMap::new();
+    let empty_enums = HashMap::new();
+    fn_signature_with_types(ty, &empty_shapes, &empty_enums)
+}
+
+pub(super) fn fn_signature_with_types(
+    ty: &MonoType,
+    struct_shapes: &HashMap<String, StructLayout>,
+    enum_layouts: &HashMap<String, EnumLayout>,
+) -> Result<Option<(Vec<ScalarType>, ScalarType)>> {
     let MonoType::Fn {
         params,
         return_type,
@@ -995,9 +1454,12 @@ pub(super) fn fn_signature(ty: &MonoType) -> Result<Option<(Vec<ScalarType>, Sca
     };
     let params = params
         .iter()
-        .map(ScalarType::from_mono)
+        .map(|param| scalar_type_with_types(param, struct_shapes, enum_layouts))
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some((params, ScalarType::from_mono(return_type)?)))
+    Ok(Some((
+        params,
+        scalar_type_with_types(return_type, struct_shapes, enum_layouts)?,
+    )))
 }
 
 #[derive(Clone)]
@@ -1028,8 +1490,6 @@ impl OwnedSignature {
 
 #[derive(Clone, Default)]
 pub(super) struct FunctionAnalysis {
-    /// 当前函数名：只用于把值类型错误定位到函数。
-    pub(super) function_name: String,
     pub(super) locals: HashMap<usize, ScalarType>,
     /// 无类型临时槽：模块 init 序列里由 `next_temp_reg` 分配的 `Operand::Local`
     /// 临时寄存器，会在不同语句里被复用来承载不同类型的值。这里列出**观察到
@@ -1059,24 +1519,14 @@ pub(super) struct FunctionAnalysis {
     /// 别的持有者时由那个持有者 retain）。需要转移所有权的用法（`Ret`、Phi 单用
     /// 转移）则保留 retain——那些位置由调用方/Phi 收养并释放。
     pub(super) borrowed_index_results: HashSet<u32>,
-    /// 只借用的字段读结果（S4.6）：值表类型显式未知、字段是堆类型（String）且
-    /// 没有转移位置的 `LoadField` 结果。判据与 `borrowed_index_results` 同口径：
-    /// lower 不给这类值发 `Drop(Value)`，因此读取时不 retain，消费点按借用处理。
-    pub(super) borrowed_field_results: HashSet<u32>,
-    /// 帧前段里的**借用参数**槽（方法 `self: &Struct` / `&mut Struct`）：读这类
-    /// 槽只借用调用方的引用，不 retain；值若在返回位置交出去，由 `Ret` 补一次
-    /// retain（R3 的复制口径）。
-    pub(super) borrowed_frame_slots: HashSet<usize>,
-    /// 从借用参数槽读出的 SSA 值：发射层跳过这些值的拷贝 retain 与 Drop 释放。
-    pub(super) borrowed_values: HashSet<u32>,
-    /// 在作用域出口由发射层补一次 release 的拥有堆资源的局部槽（S4.1；S3.6 起
-    /// 覆盖 String 与 Closure）。
+    /// 在作用域出口由发射层补一次 release 的容器槽位（S4.1）。
     ///
-    /// 值被所有权层记成 **Move** 时，源槽不再进入释放计划（本函数里没有它的
-    /// `Drop(Local)`）。AOT 的参数 ABI 是**借用**（callee 不拥有实参，见 R2/R3），
-    /// 因此这份引用仍由调用方在作用域出口释放：发射层在每条 `Ret` 路径上对这些
-    /// 槽做「读槽值 → release → 写零」。集合只收**非帧前段**、非临时槽且没有
-    /// `Drop(Local)` 事实的带对象头槽位；帧前段槽是调用方借入的引用，永不在这里释放。
+    /// 容器值的绑定/传参/返回被所有权层记成 **Move** 时，源槽不再进入释放计划
+    /// （本函数里没有它的 `Drop(Local)`）。AOT 的参数 ABI 是**借用**（callee 不
+    /// 拥有实参，见 R2/R3），因此这份引用仍由调用方在作用域出口释放：发射层在
+    /// 每条 `Ret` 路径上对这些槽做「读槽值 → release → 写零」。集合只收
+    /// **非帧前段**、类型是 `Vec`/`Dict`、且没有 `Drop(Local)` 事实的槽位；帧前段槽是
+    /// 调用方借入的引用，永不在这里释放。
     pub(super) implicit_local_releases: Vec<usize>,
     /// 本函数里带 `Drop(Local)` 释放事实的槽位（S4.1，隐式出口释放的判据）。
     ///
@@ -1093,20 +1543,54 @@ pub(super) struct FunctionAnalysis {
     /// 模块 init 的临时局部槽 → 全局声明类型（S4.7）：发射层在分析层槽位类型
     /// 仍是 Void/缺失时用这份事实给容器构造目标定型。
     pub(super) global_local_hints: HashMap<usize, ScalarType>,
-    /// 模块内 Struct 名字 → 形状 id。值表里的 `TypeRef("Point")` 只有模块上下文
+    /// 帧前段里的借用参数槽（方法 `self: &Struct` / `&mut Struct`）：读这类
+    /// 槽只借用调用方的引用，不 retain；若在返回位置交出去，由 Ret 补一次 retain。
+    pub(super) borrowed_frame_slots: HashSet<usize>,
+    /// 从借用参数槽读出的 SSA 值：发射层跳过这些值的拷贝 retain 与 Drop 释放。
+    pub(super) borrowed_values: HashSet<u32>,
+    /// 泛型类型构造调用点 → 按实参类型合成的堆 Struct 布局。
+    /// 键是调用位置的 `(行, 列, 类型名)`，与 `Instruction::Call` 的 span 对齐。
+    pub(super) generic_struct_calls: HashMap<(usize, usize, String), StructLayout>,
+    /// 模块内 Struct 名字 → 形状。值表里的 `TypeRef("Point")` 只有模块上下文
     /// 能解析成 Struct，本表随函数分析一起带到发射层。
-    pub(super) struct_shapes: HashMap<String, StructShapeId>,
-    /// 模块形状驻留表；`StructShapeId` 只有配上它才能还原字段。
-    pub(super) struct_shape_table: Rc<StructShapeTable>,
-    /// 泛型类型声明：调用点按实参类型合成实例构造。
-    pub(super) generic_type_decls: HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
-    /// 泛型类型声明的类型参数名（与 `generic_type_decls` 同键）。
-    pub(super) generic_type_params: HashMap<String, Vec<String>>,
-    /// 泛型类型构造调用点 → 由实参类型合成的形状。键是调用位置与目标名。
-    pub(super) generic_struct_calls: HashMap<(usize, usize, String), StructShapeId>,
+    pub(super) struct_shapes: HashMap<String, StructLayout>,
     /// 未进入第一片的 Struct 类型名 → 原因。Call 臂用它把
     /// `unknown direct call target` 变成带类型/字段边界的位置诊断。
     pub(super) struct_errors: HashMap<String, String>,
+    /// 模块内用户定义和类型名字 → 扁平布局（Phase 2 A5）。
+    pub(super) enum_layouts: HashMap<String, EnumLayout>,
+    /// 单参数精化谓词的运行时基类型表（如 `Positive -> Int(64)`）：供值表类型解析透明解包。
+    pub(super) refinement_bases: HashMap<String, MonoType>,
+    /// 模块内 FFI 不透明句柄类型集合（同时含限定名与裸名）。
+    pub(super) opaque_types: HashSet<String>,
+    /// 按扁平指令序号记录的 `VariantPayload` 解析出的精确载荷形状。
+    pub(super) variant_payloads: HashMap<usize, EnumPayload>,
+    /// `VariantPayload` 产出的死值（如通配符 `_`），无任何使用点，跳过 retain。
+    pub(super) dead_variant_payloads: HashSet<u32>,
+    /// 语句位置被丢弃（0 次使用且无 `Drop(Value)`）的 owned `Call` 返回 SSA 值集合，
+    /// 发射层立即释放返回值防止堆对象泄漏。
+    pub(super) dead_owned_call_results: HashSet<u32>,
+    /// 无 `Drop(Value)` 但有唯一消费点（如 `Move`/`Store`/`Ret`）的 `VariantPayload`
+    /// SSA 值：在 `VariantPayload` 处 retain 一次，在唯一消费点直接转移所有权（不再额外 retain）。
+    pub(super) transferred_variant_payloads: HashSet<u32>,
+    /// `match` 表达式预置的 `Load v <- Const(Void)` 哨兵 SSA 值（`control.rs:269`）：
+    /// 进入全臂同型的 `Phi` 时作为不可达容错边按 `const_zero` 物化，不视为 live unknown。
+    pub(super) match_preinit_void_values: HashSet<u32>,
+    /// Perceus 末次使用所有权转移集合（Phase 2 B1b）：同块内仅出现「唯一消费拷贝 + Drop(Value)」
+    /// 两处的 owned SSA 值，消除成对 retain + release。
+    pub(super) perceus_last_use_transfers: HashSet<u32>,
+    /// FBIP 字符串拼接复用集合（Phase 2 B2）：同块内仅出现「String Add 的 lhs + Drop(Value)」
+    /// 两处的 owned String SSA 值，转移给 `__yx_rt_str_concat_reuse` 并跳过 Drop。
+    pub(super) fbip_str_concat_lhs: HashSet<u32>,
+    /// FBIP Vec 列表调用复用集合（Phase 2 B2）：同块内仅出现「`std.list.{append,set,pop}`
+    /// 的首个实参 + Drop(Value)」两处的 owned Vec SSA 值，转移给运行时并跳过 Drop。
+    pub(super) fbip_vec_call_args: HashSet<u32>,
+    /// Perceus 局部槽窃取集合（Phase 2 B1b/B2）：扁平指令序号对应的 `Load v <- %slot`
+    /// 直接接管槽位所有权并清零 `%slot`（不额外 retain），使被消费容器/字符串在运行时保持 `rc == 1`。
+    pub(super) perceus_local_steals: HashSet<usize>,
+    /// 可能被多次覆写（或在非入口块如循环体内写入）的非帧前段 owned 局部槽集合：
+    /// 入口块零初始化，发射层在每次 `write_local` 覆写前先释放槽内旧值，防止覆写泄漏。
+    pub(super) owned_overwrite_release_locals: HashSet<usize>,
     /// `Dict` 指令用到的键/值标量类型（S4.2）。
     ///
     /// 运行时入口按指针收键/值：发射层在调用前把值落到**入口块预分配**的栈槽
@@ -1114,6 +1598,9 @@ pub(super) struct FunctionAnalysis {
     /// 循环里的动态 alloca 会逐迭代增长栈。集合只收 `ContainerScalar` 的四个
     /// 标量，与 `Dict` 键/值位置的受限集合同源。
     pub(super) dict_spill_types: Vec<ContainerScalar>,
+    /// 证明驱动优化事实集合（Phase 3 Slice 3.2）：由 `pgo::analyze_function_pgo`
+    /// 结合前端精化类型约束与 CFG 前驱交集区间/边界分析产出。
+    pub(super) pgo: super::pgo::PgoFacts,
 }
 
 impl FunctionAnalysis {
@@ -1147,22 +1634,44 @@ impl FunctionAnalysis {
             return Ok(*ty);
         }
         let ty = self.value_mono(id)?;
-        let ctx = StructShapeContext {
-            table: self.struct_shape_table.as_ref(),
-            shapes: &self.struct_shapes,
-            generic_type_decls: &self.generic_type_decls,
-            generic_type_params: &self.generic_type_params,
-        };
-        if let MonoType::TypeRef(name) = ty {
-            if let Some(shape) = self.struct_shapes.get(name.as_str()) {
-                return Ok(ScalarType::Struct(*shape));
+        let ty = unwrap_refinement_alias(ty, &self.refinement_bases);
+        if let Some(name) = struct_type_name_of_mono(ty) {
+            if is_opaque_type_name(name, &self.opaque_types, &self.struct_shapes) {
+                return Ok(ScalarType::OpaquePtr);
+            }
+            if let Some(layout) = self.struct_shapes.get(name).or_else(|| {
+                name.rsplit('.')
+                    .next()
+                    .and_then(|b| self.struct_shapes.get(b))
+            }) {
+                return Ok(ScalarType::Struct(*layout));
             }
         }
-        ScalarType::from_mono_with(ty, Some(ctx)).map_err(|e| {
+        if let Some(name) = enum_type_name_of_mono(ty) {
+            if let Some(layout) = self.enum_layouts.get(name) {
+                return Ok(ScalarType::Enum(*layout));
+            }
+        }
+        if let Some(res) = builtin_enum_layout_from_mono(ty) {
+            return res.map(ScalarType::Enum).map_err(|e| {
+                anyhow!(
+                    "ValueId({}) has unsupported enum type {ty:?} for native AOT: {e}",
+                    id.0
+                )
+            });
+        }
+        if let Some(result) = generic_struct_instance_scalar(ty, &self.struct_shapes) {
+            return result.map_err(|e| {
+                anyhow!(
+                    "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
+                    id.0
+                )
+            });
+        }
+        ScalarType::from_mono(ty).map_err(|e| {
             anyhow!(
-                "ValueId({}) has unsupported type {ty:?} for native AOT in {}: {e}",
-                id.0,
-                self.function_name
+                "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
+                id.0
             )
         })
     }
@@ -1190,16 +1699,14 @@ pub(super) struct ConstructorSpec {
 pub(super) struct ModuleAnalysis {
     /// 本模块用 `MakeClosure` 造出来的闭包函数名（发射层据此加隐藏 env 参数）。
     pub(super) closure_functions: HashSet<String>,
-    /// 模块内可支持的结构体形状（S4.5 起），键是类型声明名。
-    pub(super) struct_shapes: HashMap<String, StructShapeId>,
-    /// 模块形状驻留表：形状 id 的唯一解码处。
-    pub(super) struct_shape_table: Rc<StructShapeTable>,
-    /// 泛型类型声明的字段表：调用点按实参类型合成实例构造。
-    pub(super) generic_type_decls: HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
-    /// 泛型类型声明的类型参数名（与 `generic_type_decls` 同键）。
-    pub(super) generic_type_params: HashMap<String, Vec<String>>,
+    /// 模块内可支持的结构体形状（S4.5），键是类型声明名。
+    pub(super) struct_shapes: HashMap<String, StructLayout>,
     /// 模块内未支持的 Struct 类型名 → 原因。
     pub(super) struct_errors: HashMap<String, String>,
+    /// 模块内可支持的和类型扁平布局（Phase 2 A5），键是类型声明名。
+    pub(super) enum_layouts: HashMap<String, EnumLayout>,
+    /// 模块内未支持的和类型名 → 原因。
+    pub(super) enum_errors: HashMap<String, String>,
     /// 可达的类型声明对应的预生成构造器。
     pub(super) constructors: HashMap<String, ConstructorSpec>,
     pub(super) globals: HashMap<usize, ScalarType>,
@@ -1207,6 +1714,10 @@ pub(super) struct ModuleAnalysis {
     pub(super) signatures: HashMap<String, OwnedSignature>,
     pub(super) definitions: HashMap<u32, String>,
     pub(super) reachable: HashSet<String>,
+    /// Phase 4 / RFC-026：经分析校验的 C ABI 外部函数规格（键为 YaoXiang 绑定名）。
+    pub(super) extern_c_funcs: HashMap<String, ExternCFuncSpec>,
+    /// Phase 4 / RFC-026：去重保序的待链接外部 C 库列表（`.a`/`.o`/库名）。
+    pub(super) ffi_link_libs: Vec<String>,
 }
 
 pub(super) fn analyze_module(
@@ -1214,9 +1725,30 @@ pub(super) fn analyze_module(
     source_name: &str,
 ) -> Result<ModuleAnalysis> {
     verify_ssa(module).map_err(|e| anyhow!("native AOT IR verification failed: {e}"))?;
-    if !module.ffi_libs.is_empty() || !module.ffi_bindings.is_empty() {
-        bail!("native AOT external FFI is outside the AOT-1 capability boundary");
+    let mut ffi_link_libs: Vec<String> = Vec::new();
+    let mut ffi_libs_by_id: HashMap<usize, String> = HashMap::new();
+    for lib in &module.ffi_libs {
+        if lib.mechanism != "c" {
+            bail!(
+                "native AOT external FFI only supports mechanism \"c\"; got {:?}",
+                lib.mechanism
+            );
+        }
+        if lib.lib_name.trim().is_empty() {
+            bail!("native AOT external FFI library name must not be empty");
+        }
+        if lib.lib_name.contains('\0') {
+            bail!(
+                "native AOT external FFI library name {:?} must not contain NUL bytes",
+                lib.lib_name
+            );
+        }
+        ffi_libs_by_id.insert(lib.id, lib.lib_name.clone());
+        if !ffi_link_libs.contains(&lib.lib_name) {
+            ffi_link_libs.push(lib.lib_name.clone());
+        }
     }
+    let opaque_types = collect_opaque_types(module);
 
     let mut definitions = HashMap::new();
     for function in &module.functions {
@@ -1254,70 +1786,125 @@ pub(super) fn analyze_module(
     }
 
     let mut signatures = HashMap::new();
-    let struct_shape_table = StructShapeTable::default();
-    let mut struct_shapes: HashMap<String, StructShapeId> = HashMap::new();
+    let mut deferred_structs: Vec<(String, &crate::middle::ir::ir::TypeDeclBody, String)> =
+        Vec::new();
+    let mut raw_struct_shapes: HashMap<String, StructShape> = HashMap::new();
     let mut struct_errors: HashMap<String, String> = HashMap::new();
+    let mut enum_layouts: HashMap<String, EnumLayout> = HashMap::new();
+    let mut enum_errors: HashMap<String, String> = HashMap::new();
     let mut constructors: HashMap<String, ConstructorSpec> = HashMap::new();
     // 先扫**全部**类型声明：形状/错误是模块事实，不因类型是否可达而消失。
-    // 构造器仍只给可达的类型声明预生成（第二遍）。形状在模块级驻留表里
-    // 互相引用，解析失败的类型仍保留精确原因供调用点补位置。
-    let decls: HashMap<String, &crate::middle::ir::ir::TypeDeclBody> = module
-        .functions
-        .iter()
-        .filter_map(|function| match &function.body {
-            FunctionBody::TypeDecl { body } => Some((function.name.clone(), body)),
-            FunctionBody::Code { .. } => None,
-        })
-        .collect();
-    let generic_type_decls: HashMap<String, crate::middle::ir::ir::TypeDeclBody> = module
-        .functions
-        .iter()
-        .filter(|function| function.generic_params.is_some())
-        .filter_map(|function| match &function.body {
-            FunctionBody::TypeDecl { body } => Some((function.name.clone(), body.clone())),
-            FunctionBody::Code { .. } => None,
-        })
-        .collect();
-    let generic_type_params: HashMap<String, Vec<String>> = module
-        .functions
-        .iter()
-        .filter_map(
-            |function| match (&function.body, &function.generic_params) {
-                (FunctionBody::TypeDecl { .. }, Some(params)) => {
-                    Some((function.name.clone(), params.clone()))
-                }
-                _ => None,
-            },
-        )
-        .collect();
-    {
-        let mut resolver = StructDeclResolver {
-            decls: &decls,
-            generic_decls: &generic_type_decls,
-            generic_params: &generic_type_params,
-            table: &struct_shape_table,
-            shapes: &mut struct_shapes,
+    // 构造器仍只给可达的类型声明预生成（第二遍）。
+    for function in &module.functions {
+        let FunctionBody::TypeDecl { body } = &function.body else {
+            continue;
         };
-        for name in decls.keys() {
-            let mut visiting = HashSet::new();
-            match resolver.decl_shape(name, &mut visiting, 0) {
-                Ok(_) => {}
-                Err(reason) => {
-                    struct_errors.insert(name.clone(), reason);
+        if opaque_types.contains(&function.name) {
+            continue;
+        }
+        if let Some(enum_result) = enum_layout_from_type_decl(&function.name, body) {
+            if function.generic_params.as_deref().unwrap_or(&[]).is_empty() {
+                match enum_result {
+                    Ok(layout) => {
+                        enum_layouts.insert(function.name.clone(), layout);
+                    }
+                    Err(reason) => {
+                        enum_errors.insert(function.name.clone(), reason);
+                    }
+                }
+            } else {
+                enum_errors.insert(
+                    function.name.clone(),
+                    "generic user-defined Enum types are outside the Phase 2 AOT slice".to_string(),
+                );
+            }
+            continue;
+        }
+        if function.generic_params.is_some() {
+            // 泛型类型模板字段含未代入的 T；实例形状按调用点实参合成。
+            // 在结构体表里登记一个模板哨兵，使上下文转换能识别它是泛型类型。
+            raw_struct_shapes.insert(
+                function.name.clone(),
+                TupleShape {
+                    fields: [ContainerScalar::Int; 8],
+                    len: 0,
+                },
+            );
+            continue;
+        }
+        match struct_shape_from_type_decl(body) {
+            Ok(shape) => {
+                raw_struct_shapes.insert(function.name.clone(), shape);
+            }
+            Err(reason) => {
+                if body
+                    .fields
+                    .iter()
+                    .any(|field| matches!(field.ty, MonoType::TypeRef(_)))
+                {
+                    deferred_structs.push((function.name.clone(), body, reason));
+                } else {
+                    struct_errors.insert(function.name.clone(), reason);
                 }
             }
         }
     }
-    let struct_shape_table = Rc::new(struct_shape_table);
+    // Phase 2 A4：统计全模块中被 `StoreField` 原地写入的结构体名。
+    // 从未被写入的只读结构体晋级为扁平 LLVM SSA 值（零堆分配、零 RC）；
+    // 被写入的可变结构体保留堆句柄以维持别名写回可见语义。
+    let mutated_structs = collect_mutated_struct_names(module, &reachable, &raw_struct_shapes);
+    let mut struct_shapes: HashMap<String, StructLayout> = raw_struct_shapes
+        .into_iter()
+        .map(|(name, shape)| {
+            // S4.6：含 String 字段的 Struct 有引用计数资源，不进入零 RC 的
+            // 只读扁平表示，走带析构的堆句柄（字段可原地替换）。
+            let flat = !mutated_structs.contains(&name) && !shape.has_owned_fields();
+            (name, StructLayout { shape, flat })
+        })
+        .collect();
+    // S4.6 嵌套字段（一层以上递归）：先解析依赖已知布局的 Struct 字段到
+    // `ContainerScalar::Struct(id)`，迭代到不动点；仍失败的保留原原因。
+    loop {
+        let mut progress = false;
+        let mut remaining = Vec::new();
+        for (name, body, reason) in deferred_structs.drain(..) {
+            if let Some(layout) = nested_struct_layout_from_decl(body, &struct_shapes) {
+                struct_shapes.insert(name.clone(), layout);
+                struct_errors.remove(&name);
+                progress = true;
+            } else {
+                remaining.push((name, body, reason));
+            }
+        }
+        deferred_structs = remaining;
+        if !progress {
+            break;
+        }
+    }
+    for (name, _, reason) in deferred_structs {
+        struct_errors.insert(name, reason);
+    }
+    let refinement_predicates = collect_refinement_predicates(module);
+    let refinement_bases: HashMap<String, MonoType> = refinement_predicates
+        .iter()
+        .map(|(k, (base, _))| (k.clone(), base.clone()))
+        .collect();
     for function in module
         .functions
         .iter()
         .filter(|function| reachable.contains(&function.name))
     {
-        // 未特化的 std 泛型函数不建签名：调用点在 Call 臂按白名单/签名缺失
-        // 带位置拒绝。特化实例（名字带实参、generic_params 已清空）已经是
-        // 具体函数，签名与体都可进入 AOT 类型面。
-        if function.name.starts_with("std.") && function.generic_params.is_some() {
+        // 未特化的 std 泛型函数不建签名；dev 的 std.list 原生 FBIP 通道
+        // （len/get/append/set/pop）由用户调用点直接消费，其特化壳也不必分析。
+        // 其余特化实例已经由 mono 换成具体类型，按普通函数进入 AOT 类型面。
+        if function.name.starts_with("std.")
+            && (function.generic_params.is_some() || function.name.starts_with("std.list.pop"))
+        {
+            continue;
+        }
+        if function.generic_params.is_some() {
+            // 泛型类型模板本身没有固定字段形状，不注册为构造器/签名；
+            // 其调用点在 Call 臂按实参类型合成实例形状。
             continue;
         }
         if let FunctionBody::TypeDecl { body } = &function.body {
@@ -1325,7 +1912,7 @@ pub(super) fn analyze_module(
             // 构造器，并把字段形状留在模块分析里。字段形状不支持的类型
             //（String/方法/泛型/超过 4 个）不注册——调用点用 struct_errors 补
             // 精确原因和位置，定义本身不因未被使用而让整个模块失败。
-            let Some(shape_id) = struct_shapes.get(&function.name).copied() else {
+            let Some(layout) = struct_shapes.get(&function.name).copied() else {
                 continue;
             };
             let Some(constructor) = crate::middle::lower::constructor_ir(
@@ -1347,10 +1934,9 @@ pub(super) fn analyze_module(
                 );
                 continue;
             };
-            let shape = struct_shape_table.get(shape_id);
             let signature = OwnedSignature {
-                params: shape.fields().map(|field| field.scalar()).collect(),
-                return_type: ScalarType::Struct(shape_id),
+                params: layout.fields().map(|field| field.scalar()).collect(),
+                return_type: ScalarType::Struct(layout),
                 closure_env: None,
             };
             if signatures
@@ -1376,25 +1962,19 @@ pub(super) fn analyze_module(
                 .params
                 .iter()
                 .map(|ty| {
-                    scalar_type_with_structs(
-                        ty,
-                        StructShapeContext {
-                            table: &struct_shape_table,
-                            shapes: &struct_shapes,
-                            generic_type_decls: &generic_type_decls,
-                            generic_type_params: &generic_type_params,
-                        },
+                    scalar_type_with_types_and_opaque(
+                        unwrap_refinement_alias(ty, &refinement_bases),
+                        &struct_shapes,
+                        &enum_layouts,
+                        &opaque_types,
                     )
                 })
                 .collect::<Result<Vec<_>>>()?,
-            return_type: scalar_type_with_structs(
-                &function.return_type,
-                StructShapeContext {
-                    table: &struct_shape_table,
-                    shapes: &struct_shapes,
-                    generic_type_decls: &generic_type_decls,
-                    generic_type_params: &generic_type_params,
-                },
+            return_type: scalar_type_with_types_and_opaque(
+                unwrap_refinement_alias(&function.return_type, &refinement_bases),
+                &struct_shapes,
+                &enum_layouts,
+                &opaque_types,
             )?,
             // 闭包函数的 ABI 在第一位多一个隐藏 env 指针；env 布局由创建点的
             // `MakeClosure.env` 给出（见下文的创建者依赖序分析），这里先记空布局。
@@ -1417,33 +1997,112 @@ pub(super) fn analyze_module(
         }
     }
 
+    // Phase 4 / RFC-026：解析并校验所有 C ABI 外部函数绑定，并将签名注册进 `signatures`
+    // 供调用点统一走同一套类型与所有权校验。
+    let mut extern_c_funcs: HashMap<String, ExternCFuncSpec> = HashMap::new();
+    let mut seen_c_symbols: HashMap<String, (String, Vec<CAbiType>, CAbiType)> = HashMap::new();
+    for binding in &module.ffi_bindings {
+        if let crate::middle::ir::ir::FfiBinding::FuncBinding {
+            func_name,
+            lib_id,
+            symbol,
+            params,
+            return_type,
+        } = binding
+        {
+            let Some(lib_name) = ffi_libs_by_id.get(lib_id) else {
+                bail!(
+                    "native AOT FFI function {func_name:?} references unknown library id {lib_id}"
+                );
+            };
+            if symbol.trim().is_empty() {
+                bail!("native AOT FFI function {func_name:?} has an empty C symbol name");
+            }
+            if symbol.contains('\0') {
+                bail!(
+                    "native AOT FFI function {func_name:?} has a C symbol name containing NUL bytes"
+                );
+            }
+            let c_params = params
+                .iter()
+                .map(|ty| {
+                    c_abi_type_from_mono(
+                        ty,
+                        &struct_shapes,
+                        &opaque_types,
+                        &refinement_bases,
+                        false,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let c_ret = c_abi_type_from_mono(
+                return_type,
+                &struct_shapes,
+                &opaque_types,
+                &refinement_bases,
+                true,
+            )?;
+            validate_extern_c_signature_registers(func_name, symbol, &c_params)?;
+            let c_param_abi: Vec<CAbiType> = c_params.iter().map(|(_, c)| *c).collect();
+            if let Some((prev_lib, prev_params, prev_ret)) = seen_c_symbols.get(symbol) {
+                if prev_lib != lib_name {
+                    bail!(
+                        "native AOT FFI C symbol {symbol:?} is bound to multiple libraries ({prev_lib:?} and {lib_name:?}); flat C static linking cannot disambiguate colliding symbols"
+                    );
+                }
+                if prev_params != &c_param_abi || *prev_ret != c_ret.1 {
+                    bail!(
+                        "native AOT FFI C symbol {symbol:?} in library {lib_name:?} is bound with conflicting C ABI signatures"
+                    );
+                }
+            } else {
+                seen_c_symbols.insert(symbol.clone(), (lib_name.clone(), c_param_abi, c_ret.1));
+            }
+            let owned_sig = OwnedSignature {
+                params: c_params.iter().map(|(s, _)| *s).collect(),
+                return_type: c_ret.0,
+                closure_env: None,
+            };
+            if signatures.insert(func_name.clone(), owned_sig).is_some() {
+                bail!(
+                    "native AOT found duplicate function name {func_name:?} colliding with FFI binding"
+                );
+            }
+            extern_c_funcs.insert(
+                func_name.clone(),
+                ExternCFuncSpec {
+                    symbol: symbol.clone(),
+                    lib_name: lib_name.clone(),
+                    params: c_params,
+                    return_type: c_ret,
+                },
+            );
+        }
+    }
+
     let mut analysis = ModuleAnalysis {
         closure_functions,
-        struct_shapes: struct_shapes.clone(),
-        struct_shape_table: Rc::clone(&struct_shape_table),
-        generic_type_decls,
-        generic_type_params,
+        struct_shapes,
         struct_errors,
+        enum_layouts,
+        enum_errors,
         constructors,
         globals: HashMap::new(),
         functions: HashMap::new(),
         signatures,
         definitions,
         reachable,
+        extern_c_funcs,
+        ffi_link_libs,
     };
+    // 全局槽位类型在分析函数体之前登记（S4.7）：容器/Struct 全局的初始化写
+    // 与读取都按声明类型定型，不能等所有函数分析完才补表。
     for global in &module.globals {
-        let ty = scalar_type_with_structs(
-            &global.ty,
-            StructShapeContext {
-                table: &analysis.struct_shape_table,
-                shapes: &analysis.struct_shapes,
-                generic_type_decls: &analysis.generic_type_decls,
-                generic_type_params: &analysis.generic_type_params,
-            },
+        let ty = scalar_type_with_types(
+            unwrap_refinement_alias(&global.ty, &refinement_bases),
+            &analysis.struct_shapes,
+            &analysis.enum_layouts,
         )?;
-        // Float 全局的类型先登记；初始化写入点由 `analyze_stream` 的
-        // `Operand::Global` 分支带位置拒绝，声明但未写入的 Float 全局在
-        // 模块收尾时拒绝（见下方 `module.globals` 检查）。
         analysis.globals.insert(global.index, ty);
     }
     // 闭包 env 布局：由创建点的 `MakeClosure.env` 逐位给出。同一目标的多站点必须
@@ -1472,10 +2131,10 @@ pub(super) fn analyze_module(
         &[],
         ScalarType::Void,
         &analysis.struct_shapes,
-        &analysis.struct_shape_table,
         &analysis.struct_errors,
-        &analysis.generic_type_decls,
-        &analysis.generic_type_params,
+        &analysis.enum_layouts,
+        &analysis.enum_errors,
+        &refinement_bases,
         &init_instructions,
         &[],
         &[],
@@ -1528,9 +2187,12 @@ pub(super) fn analyze_module(
         deferred.clear();
         for index in std::mem::take(&mut remaining) {
             let function = &module.functions[index];
-            // 未特化的 std 泛型函数体不分析（其值表仍带符号类型）；特化实例
-            // 已由 mono 替换成具体类型，按普通函数分析。
-            if function.name.starts_with("std.") && function.generic_params.is_some() {
+            // 未特化的 std 泛型函数体不分析（其值表仍带符号类型）；被 std.list
+            // FBIP 通道直接消费的 5 个特化壳也不分析（用户调用点根本不进签名）。
+            // 其余特化实例已由 mono 替换成具体类型，按普通函数分析。
+            if function.name.starts_with("std.")
+                && (function.generic_params.is_some() || function.name.starts_with("std.list.pop"))
+            {
                 analyzed_names.insert(function.name.clone());
                 progressed = true;
                 continue;
@@ -1581,7 +2243,7 @@ pub(super) fn analyze_module(
             // S3.5：Phi 单用 incoming 的所有权转移事实只由真实块图与值表计算；
             // 分析层（索引结果是否需要一个持有者）与发射层（跳过边 retain）
             // 消费同一份集合，不在两处各算一份。
-            let transfers = phi_transfers(blocks, values);
+            let transfers = phi_transfers_with_enums(blocks, values, &analysis.enum_layouts);
             let mut body = analyze_stream(
                 module,
                 &analysis.signatures,
@@ -1592,10 +2254,10 @@ pub(super) fn analyze_module(
                 signature.env(),
                 signature.return_type,
                 &analysis.struct_shapes,
-                &analysis.struct_shape_table,
                 &analysis.struct_errors,
-                &analysis.generic_type_decls,
-                &analysis.generic_type_params,
+                &analysis.enum_layouts,
+                &analysis.enum_errors,
+                &refinement_bases,
                 &instructions,
                 &value_types,
                 &block_starts,
@@ -1609,6 +2271,12 @@ pub(super) fn analyze_module(
                 &[],
             )?;
             body.phi_transfers = transfers;
+            body.pgo = super::pgo::analyze_function_pgo(
+                function,
+                &instructions,
+                &block_starts,
+                &refinement_predicates,
+            );
             check_local_release_facts(blocks, frame_prefix_len, &function.name, function_source)?;
             analysis.functions.insert(function.name.clone(), body);
             analyzed_names.insert(function.name.clone());
@@ -1656,10 +2324,10 @@ pub(super) fn analyze_module(
             &[],
             spec.signature.return_type,
             &analysis.struct_shapes,
-            &analysis.struct_shape_table,
             &analysis.struct_errors,
-            &analysis.generic_type_decls,
-            &analysis.generic_type_params,
+            &analysis.enum_layouts,
+            &analysis.enum_errors,
+            &refinement_bases,
             &instructions,
             &[],
             &starts,
@@ -2061,6 +2729,7 @@ fn container_slot_hints(
     instructions: &[&Instruction],
     value_types: &[MonoType],
     module_globals: &[crate::middle::ir::ir::GlobalSlot],
+    enum_layouts: &HashMap<String, EnumLayout>,
 ) -> (HashMap<usize, ContainerSlotHint>, HashSet<usize>) {
     let mut hints: HashMap<usize, ContainerSlotHint> = HashMap::new();
     let mut conflicts: HashSet<usize> = HashSet::new();
@@ -2070,6 +2739,15 @@ fn container_slot_hints(
             Operand::Value(id) => value_types.get(id.0 as usize).cloned(),
             _ => None,
         }
+    };
+    let resolve_enum = |mono: &MonoType| -> Option<std::result::Result<ScalarType, String>> {
+        if let Some(name) = enum_type_name_of_mono(mono) {
+            if let Some(layout) = enum_layouts.get(name) {
+                return Some(Ok(ScalarType::Enum(*layout)));
+            }
+        }
+        builtin_enum_layout_from_mono(mono)
+            .map(|res| res.map(ScalarType::Enum).map_err(|e| e.to_string()))
     };
     // 第一遍：容器种类由分配指令的写目标给出。同一个槽既被当 Vec 又被当 Dict
     // 写 = 类型事实冲突，与下面的类型冲突同归 `conflicts`。
@@ -2131,6 +2809,8 @@ fn container_slot_hints(
                             *slot,
                             ScalarType::from_mono(mono).map_err(|e| e.to_string()),
                         );
+                    } else if let Some(enum_hint) = resolve_enum(mono) {
+                        note(*slot, enum_hint);
                     }
                 }
             }
@@ -2145,7 +2825,18 @@ fn container_slot_hints(
                             *slot,
                             ScalarType::from_mono(&mono).map_err(|e| e.to_string()),
                         );
+                    } else if let Some(enum_hint) = resolve_enum(&mono) {
+                        note(*slot, enum_hint);
                     }
+                }
+            }
+            Instruction::CreateVariant {
+                dst: Operand::Local(slot),
+                group,
+                ..
+            } => {
+                if let Some(layout) = enum_layouts.get(group) {
+                    note(*slot, Ok(ScalarType::Enum(*layout)));
                 }
             }
             Instruction::StoreIndex {
@@ -2321,6 +3012,250 @@ fn reachable_functions(
     reachable
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum VariantOperandKey {
+    Value(u32),
+    Local(usize),
+    Arg(usize),
+    Other,
+}
+
+fn variant_operand_key(operand: &Operand) -> VariantOperandKey {
+    match operand {
+        Operand::Value(id) => VariantOperandKey::Value(id.0),
+        Operand::Local(slot) => VariantOperandKey::Local(*slot),
+        Operand::Arg(index) => VariantOperandKey::Arg(*index),
+        _ => VariantOperandKey::Other,
+    }
+}
+
+/// 基于真实基本块 CFG 的变体 tag 精化（Phase 2 A5）：
+/// 只有当某块的**全部前驱入边**都证明 `VariantTag(obj) == k`（通过 `JmpIfNot` 的
+/// fallthrough 真边建立且中途未被改写）时，才在该块登记 `obj -> k`；存在任何旁路前驱
+/// 时交集自动消去该事实，`VariantPayload` 将显式拒绝，绝不把错变体当指针解包。
+/// 全程按块索引工作，支持任意跳转方向（含后向循环边），不会发生切片越界。
+fn collect_known_variant_tags(
+    instructions: &[&Instruction],
+    block_starts: &[usize],
+) -> HashMap<usize, HashMap<VariantOperandKey, u32>> {
+    if instructions.is_empty() {
+        return HashMap::new();
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    if block_starts.is_empty() {
+        ranges.push((0, instructions.len()));
+    } else {
+        for (idx, &start) in block_starts.iter().enumerate() {
+            let end = block_starts
+                .get(idx + 1)
+                .copied()
+                .unwrap_or(instructions.len());
+            if start < end {
+                ranges.push((start, end));
+            }
+        }
+    }
+    let block_count = ranges.len();
+    let mut flat_to_block: HashMap<usize, usize> = HashMap::with_capacity(block_count);
+    for (b_idx, &(start, _)) in ranges.iter().enumerate() {
+        flat_to_block.insert(start, b_idx);
+    }
+
+    // 第一遍：计算每块改写的 Local 槽、块尾条件守卫产生的 fallthrough 边事实，以及 CFG 边表。
+    type VariantIncomingEdge = (usize, Option<(VariantOperandKey, u32)>);
+    let mut block_killed_locals: Vec<HashSet<usize>> = vec![HashSet::new(); block_count];
+    let mut incoming: Vec<Vec<VariantIncomingEdge>> = vec![Vec::new(); block_count];
+    for (b_idx, &(start, end)) in ranges.iter().enumerate() {
+        let mut tag_defs: HashMap<u32, VariantOperandKey> = HashMap::new();
+        let mut int_consts: HashMap<u32, i128> = HashMap::new();
+        let mut eq_checks: HashMap<u32, (VariantOperandKey, u32)> = HashMap::new();
+
+        for &instr in &instructions[start..end] {
+            for op in instr.def_operands() {
+                if let Operand::Local(slot) = op {
+                    block_killed_locals[b_idx].insert(*slot);
+                    // 若该 Local 在块内被重新写入，失效此前基于该槽的 tag/eq 事实。
+                    let killed = VariantOperandKey::Local(*slot);
+                    tag_defs.retain(|_, v| *v != killed);
+                    eq_checks.retain(|_, (k, _)| *k != killed);
+                }
+            }
+            match instr {
+                Instruction::VariantTag {
+                    dst: Operand::Value(id),
+                    obj,
+                    ..
+                } => {
+                    let key = variant_operand_key(obj);
+                    if key != VariantOperandKey::Other {
+                        tag_defs.insert(id.0, key);
+                    }
+                }
+                Instruction::Load {
+                    dst: Operand::Value(id),
+                    src: Operand::Const(ConstValue::Int(val)),
+                    ..
+                } => {
+                    int_consts.insert(id.0, *val);
+                }
+                Instruction::Eq {
+                    dst: Operand::Value(id),
+                    lhs,
+                    rhs,
+                    ..
+                } => {
+                    let const_of = |op: &Operand| -> Option<i128> {
+                        match op {
+                            Operand::Const(ConstValue::Int(v)) => Some(*v),
+                            Operand::Value(vid) => int_consts.get(&vid.0).copied(),
+                            _ => None,
+                        }
+                    };
+                    let tag_of = |op: &Operand| -> Option<VariantOperandKey> {
+                        match op {
+                            Operand::Value(vid) => tag_defs.get(&vid.0).copied(),
+                            _ => None,
+                        }
+                    };
+                    if let (Some(obj_key), Some(k)) = (tag_of(lhs), const_of(rhs)) {
+                        if let Ok(v) = u32::try_from(k) {
+                            eq_checks.insert(id.0, (obj_key, v));
+                        }
+                    } else if let (Some(k), Some(obj_key)) = (const_of(lhs), tag_of(rhs)) {
+                        if let Ok(v) = u32::try_from(k) {
+                            eq_checks.insert(id.0, (obj_key, v));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let last = instructions[end - 1];
+        let fallthrough = (b_idx + 1 < block_count).then_some(b_idx + 1);
+        match last {
+            Instruction::Jmp { target, .. } => {
+                if let Some(&dst_b) = flat_to_block.get(target) {
+                    incoming[dst_b].push((b_idx, None));
+                }
+            }
+            Instruction::JmpIf { target, .. } => {
+                if let Some(&dst_b) = flat_to_block.get(target) {
+                    incoming[dst_b].push((b_idx, None));
+                }
+                if let Some(ft_b) = fallthrough {
+                    incoming[ft_b].push((b_idx, None));
+                }
+            }
+            Instruction::JmpIfNot { cond, target, .. } => {
+                let jump_block = flat_to_block.get(target).copied();
+                if let Some(dst_b) = jump_block {
+                    incoming[dst_b].push((b_idx, None));
+                }
+                if let Some(ft_b) = fallthrough {
+                    let guard_fact = if jump_block == Some(ft_b) {
+                        None
+                    } else if let Operand::Value(cond_id) = cond {
+                        eq_checks.get(&cond_id.0).copied()
+                    } else {
+                        None
+                    };
+                    incoming[ft_b].push((b_idx, guard_fact));
+                }
+            }
+            Instruction::Ret { .. } => {}
+            _ => {
+                if let Some(ft_b) = fallthrough {
+                    incoming[ft_b].push((b_idx, None));
+                }
+            }
+        }
+    }
+
+    // 第二遍：从入口块 0 做不动点数据流交集（仅在所有可达前驱一致证明时保留变体事实）。
+    let mut reachable = vec![false; block_count];
+    let mut work = vec![0usize];
+    reachable[0] = true;
+    while let Some(b) = work.pop() {
+        for (dst_b, edges) in incoming.iter().enumerate() {
+            if !reachable[dst_b] && edges.iter().any(|(p, _)| *p == b) {
+                reachable[dst_b] = true;
+                work.push(dst_b);
+            }
+        }
+    }
+
+    let mut entry_facts: Vec<Option<HashMap<VariantOperandKey, u32>>> = vec![None; block_count];
+    entry_facts[0] = Some(HashMap::new());
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b_idx in 1..block_count {
+            if !reachable[b_idx] {
+                continue;
+            }
+            let mut merged: Option<HashMap<VariantOperandKey, u32>> = None;
+            let mut all_preds_ready = true;
+            for &(pred, edge_fact) in &incoming[b_idx] {
+                if !reachable[pred] {
+                    continue;
+                }
+                let Some(pred_in) = entry_facts[pred].as_ref() else {
+                    all_preds_ready = false;
+                    break;
+                };
+                let mut pred_out = pred_in.clone();
+                for &killed_slot in &block_killed_locals[pred] {
+                    pred_out.remove(&VariantOperandKey::Local(killed_slot));
+                }
+                if let Some((k, v)) = edge_fact {
+                    pred_out.insert(k, v);
+                }
+                match &mut merged {
+                    None => merged = Some(pred_out),
+                    Some(acc) => {
+                        acc.retain(|k, v| pred_out.get(k) == Some(v));
+                    }
+                }
+            }
+            if !all_preds_ready {
+                let empty = HashMap::new();
+                if entry_facts[b_idx].as_ref() != Some(&empty) {
+                    entry_facts[b_idx] = Some(empty);
+                    changed = true;
+                }
+                continue;
+            }
+            let next = merged.unwrap_or_default();
+            if entry_facts[b_idx].as_ref() != Some(&next) {
+                entry_facts[b_idx] = Some(next);
+                changed = true;
+            }
+        }
+    }
+
+    // 第三遍：按块内指令顺序展开事实，遇同槽新写入即时失效。
+    let mut result: HashMap<usize, HashMap<VariantOperandKey, u32>> = HashMap::new();
+    for (b_idx, &(start, end)) in ranges.iter().enumerate() {
+        let mut cur = entry_facts[b_idx].clone().unwrap_or_default();
+        if cur.is_empty() {
+            continue;
+        }
+        for (offset, &instr) in instructions[start..end].iter().enumerate() {
+            let pos = start + offset;
+            if !cur.is_empty() {
+                result.insert(pos, cur.clone());
+            }
+            for op in instr.def_operands() {
+                if let Operand::Local(slot) = op {
+                    cur.remove(&VariantOperandKey::Local(*slot));
+                }
+            }
+        }
+    }
+    result
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_stream(
     module: &ModuleIR,
@@ -2331,11 +3266,11 @@ fn analyze_stream(
     params: &[ScalarType],
     frame_env: &[ScalarType],
     return_type: ScalarType,
-    struct_shapes: &HashMap<String, StructShapeId>,
-    struct_shape_table: &Rc<StructShapeTable>,
+    struct_shapes: &HashMap<String, StructLayout>,
     struct_errors: &HashMap<String, String>,
-    generic_type_decls: &HashMap<String, crate::middle::ir::ir::TypeDeclBody>,
-    generic_type_params: &HashMap<String, Vec<String>>,
+    enum_layouts: &HashMap<String, EnumLayout>,
+    enum_errors: &HashMap<String, String>,
+    refinement_bases: &HashMap<String, MonoType>,
     instructions: &[&Instruction],
     value_types: &[MonoType],
     block_starts: &[usize],
@@ -2350,14 +3285,14 @@ fn analyze_stream(
     source_files: &[String],
     file_ids: &[usize],
 ) -> Result<FunctionAnalysis> {
+    let opaque_types = collect_opaque_types(module);
     let mut result = FunctionAnalysis {
-        function_name: function_name.to_string(),
         values: value_types.to_vec(),
         struct_shapes: struct_shapes.clone(),
-        struct_shape_table: Rc::clone(struct_shape_table),
-        generic_type_decls: generic_type_decls.clone(),
-        generic_type_params: generic_type_params.clone(),
         struct_errors: struct_errors.clone(),
+        enum_layouts: enum_layouts.clone(),
+        refinement_bases: refinement_bases.clone(),
+        opaque_types,
         ..FunctionAnalysis::default()
     };
     // 帧前段布局：env 槽在前（`0..frame_env.len()`）、IR 形参在后
@@ -2395,6 +3330,10 @@ fn analyze_stream(
             _ => None,
         })
         .collect();
+    // 容器槽位的元素类型事实（S4.1）：`AllocArray` 可以直接写具名槽，而指令
+    // 本身不携带元素类型——元素类型从同一函数的带类型读写取（见
+    // `container_slot_hints`）。冲突或元素超界保留原因，由 `AllocArray` 带
+    // 自己的源码位置拒绝。
     // 全局 init 的临时局部槽：lower 把容器字面量先写进无类型临时槽，再
     // `Store(Global(slot), Local(temp))`。全局声明类型是唯一已证明的事实，
     // 这里把声明类型补进临时槽，供构造指令与发射层 `destination_scalar_type`
@@ -2434,12 +3373,93 @@ fn analyze_stream(
             _ => None,
         })
         .collect();
-    // 容器槽位的元素类型事实（S4.1）：`AllocArray` 可以直接写具名槽，而指令
-    // 本身不携带元素类型——元素类型从同一函数的带类型读写取（见
-    // `container_slot_hints`）。冲突或元素超界保留原因，由 `AllocArray` 带
-    // 自己的源码位置拒绝。
+    for (id, ty) in &global_value_hints {
+        result.instruction_typed_values.entry(*id).or_insert(*ty);
+    }
     let (container_slots, container_conflicts) =
-        container_slot_hints(instructions, value_types, &module.globals);
+        container_slot_hints(instructions, value_types, &module.globals, enum_layouts);
+    // 识别 `match` 结果槽的预初始化哨兵：`Load %slot <- Const(Void)` 后在各分支被非 Void
+    // 值写入。此类槽位跳过 `Void` 占位写入（发射层零初始化），真正确立类型由分支写入给出；
+    // 纯 `Void` 槽位不受影响，保留既有显式 Void 语义。
+    let void_preinit_locals: HashSet<usize> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Load {
+                dst: Operand::Local(slot),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } => Some(*slot),
+            _ => None,
+        })
+        .collect();
+    let non_void_written_locals: HashSet<usize> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Load {
+                dst: Operand::Local(_),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } => None,
+            other => other.def_operands().into_iter().find_map(|op| match op {
+                Operand::Local(slot) => Some(*slot),
+                _ => None,
+            }),
+        })
+        .collect();
+    let match_preinit_locals: HashSet<usize> = void_preinit_locals
+        .intersection(&non_void_written_locals)
+        .copied()
+        .collect();
+    // 识别 `match` 结果寄存器经 SSA 提升后的 `Load v <- Const(Void)` 哨兵 SSA 值
+    // （`ValueInfo.ty == Void`，非 `TypeRef("?")`）。
+    let const_void_values: HashSet<u32> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Load {
+                dst: Operand::Value(id),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } if matches!(value_types.get(id.0 as usize), Some(MonoType::Void)) => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    result.match_preinit_void_values = const_void_values.clone();
+    // 统计 SSA 值的使用次数与 Drop 集合（供 VariantPayload 所有权判定使用）。
+    let mut value_use_counts: HashMap<u32, usize> = HashMap::new();
+    let mut value_single_consuming_use: HashMap<u32, bool> = HashMap::new();
+    let mut dropped_values: HashSet<u32> = HashSet::new();
+    for instruction in instructions {
+        if let Instruction::Drop {
+            src: Operand::Value(id),
+            ..
+        } = instruction
+        {
+            dropped_values.insert(id.0);
+        }
+        let is_consuming_copy = matches!(
+            instruction,
+            Instruction::Move { .. }
+                | Instruction::Store { .. }
+                | Instruction::Load { .. }
+                | Instruction::Ret { .. }
+                | Instruction::NewTuple { .. }
+                | Instruction::CreateVariant { .. }
+        );
+        for operand in instruction.use_operands() {
+            if let Operand::Value(id) = operand {
+                let count = value_use_counts.entry(id.0).or_insert(0);
+                *count += 1;
+                if *count == 1 {
+                    value_single_consuming_use.insert(id.0, is_consuming_copy);
+                } else {
+                    value_single_consuming_use.insert(id.0, false);
+                }
+            }
+        }
+    }
+    // Phase 2 A5：基于真实 CFG 全前驱交集的 `VariantTag(obj) == Const(Int(k)) -> JmpIfNot`
+    // 变体精化，为 `VariantPayload` 提供支配级变体证明。
+    let known_variant_at_instr = collect_known_variant_tags(instructions, block_starts);
     // 转移位置（S4.1）：`Ret` 的 SSA 操作数是 R3 转移——值在那里交出的必须是它
     // 自己持有的那一份引用。索引结果的「借用 or 持有」判据消费这一集合。
     let transferred_values: HashSet<u32> = instructions
@@ -2452,24 +3472,16 @@ fn analyze_stream(
             _ => None,
         })
         .collect();
-    // 被显式 Drop 的 SSA 值：lower 已经承认这份值持有引用。字段读只有落在
-    // 这个集合里才在读取时 retain；否则按借用读（不替它另造持有者）。
-    let dropped_values: HashSet<u32> = instructions
-        .iter()
-        .filter_map(|instruction| match instruction {
-            Instruction::Drop {
-                src: Operand::Value(id),
-                ..
-            } => Some(id.0),
-            _ => None,
-        })
-        .collect();
 
     let mut terminated = false;
     let mut seen_non_phi = false;
     // S4.3：元组索引必须是编译期常量；lower 把字面量索引先落进 `Load` 的
     // 临时值，因此这里记录 `Load Const Int` 的定义，供 `LoadIndex` 解析。
     let mut int_constants: HashMap<u32, i128> = HashMap::new();
+    // 追踪经 `VariantPayload` / 多参变体 `LoadField` 解包产出的值与绑定槽：
+    // lower 对此类模式绑定槽不传播精确类型，此处沿已证明的变体载荷类型向下投影。
+    let mut variant_derived_values: HashSet<u32> = HashSet::new();
+    let mut variant_bound_locals: HashSet<usize> = HashSet::new();
     for (index, instruction) in instructions.iter().enumerate() {
         // 每块独立检查终止性：前一 Ret/Jmp 不吞掉下一块。
         if block_starts.contains(&index) {
@@ -2508,9 +3520,6 @@ fn analyze_stream(
                 "only one trailing Ret(None) may follow a function's first return".to_string(),
             ));
         }
-        for (id, ty) in &global_value_hints {
-            result.instruction_typed_values.entry(*id).or_insert(*ty);
-        }
         if let Instruction::Load {
             dst: Operand::Value(id),
             src: Operand::Const(ConstValue::Int(value)),
@@ -2524,6 +3533,12 @@ fn analyze_stream(
                 .map_err(|e| unsupported(e.to_string()))
         };
         let frame_prefix = frame_env.len() + params.len();
+        let instruction_uses_variant_derived =
+            instruction.use_operands().into_iter().any(|op| match op {
+                Operand::Value(id) => variant_derived_values.contains(&id.0),
+                Operand::Local(slot) => variant_bound_locals.contains(slot),
+                _ => false,
+            });
         let write = |dst: &Operand,
                      ty: ScalarType,
                      result: &mut FunctionAnalysis,
@@ -2558,13 +3573,24 @@ fn analyze_stream(
                     if ty == ScalarType::Void && result.is_explicit_unknown_value(*id)? {
                         return Ok(());
                     }
-                    // S4.3：lower 给 NewTuple 的 ValueInfo 常是 `Tuple(Void, Void)`
-                    // 占位；形状由 `NewTuple` 指令形态给出，补在分析层副本里。
+                    // Phase 2 A5：若本指令消费了变体模式解构绑定值（lower 对其下游
+                    // 算术/比较结果常记 `TypeRef("?")`），则沿已证明的操作数类型向下投影。
+                    if instruction_uses_variant_derived
+                        && ty != ScalarType::Void
+                        && result.is_explicit_unknown_value(*id)?
+                    {
+                        result.instruction_typed_values.insert(id.0, ty);
+                        return Ok(());
+                    }
+                    // S4.3 + Phase 2 A5：lower 给 NewTuple 的 ValueInfo 常是 `Tuple(Void, Void)`
+                    // 占位，或由 `emit_variant_ctor` 为多参变体合成时记为 `TypeRef("?")`；
+                    // 形状由 `NewTuple` 各操作数严格给出，补在分析层副本里。
                     if matches!(ty, ScalarType::Tuple(_))
-                        && result
+                        && (result
                             .value_mono(*id)
                             .map(MonoType::is_tuple)
                             .unwrap_or(false)
+                            || result.is_explicit_unknown_value(*id)?)
                     {
                         result.instruction_typed_values.insert(id.0, ty);
                         return Ok(());
@@ -2580,10 +3606,16 @@ fn analyze_stream(
                 }
                 Operand::Global(slot) => {
                     // Float 模块级全局不在本片支持集（批次 4.4 的全局边界只开到
-                    // Int/Bool/String 与容器/Struct 堆句柄）：带位置拒绝，不静默按 f64 物化。
+                    // Int/Bool/String）：带位置拒绝，不静默按 f64 物化。
                     if ty == ScalarType::Float {
                         return Err(unsupported(format!(
                             "Float module-level global slot {slot} is outside the AOT support set"
+                        )));
+                    }
+                    // 和类型全局仍是本片之外的边界；容器/Struct 句柄全局按声明类型放行。
+                    if matches!(ty, ScalarType::Enum(_)) {
+                        return Err(unsupported(format!(
+                            "Enum module-level global slot {slot} is outside the AOT support set"
                         )));
                     }
                     if let Some(old) = globals.insert(*slot, ty) {
@@ -2598,23 +3630,16 @@ fn analyze_stream(
                 other => Err(unsupported(format!("unsupported destination {other:?}"))),
             }
         };
-        // 指令形态给出的结果类型也是类型证据：lower 对方法体等场景常把
-        // SSA 结果留成显式未知，但算术/比较/字段读的结果类型由操作数决定。
-        // 只在写入显式未知值时补分析层副本，不把未知类型当 Void 或默认类型。
-        let write_derived = |dst: &Operand,
-                             ty: ScalarType,
-                             result: &mut FunctionAnalysis,
-                             globals: &mut HashMap<usize, ScalarType>|
-         -> Result<()> {
-            if let Operand::Value(id) = dst {
-                if result.is_explicit_unknown_value(*id)? {
-                    result.instruction_typed_values.insert(id.0, ty);
-                }
-            }
-            write(dst, ty, result, globals)
-        };
 
         match instruction {
+            Instruction::Load {
+                dst: Operand::Local(slot),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } if match_preinit_locals.contains(slot) => {
+                // `match` 结果槽的 `Load %slot <- void` 预初始化哨兵：不锁死为 Void，
+                // 真正的槽类型由后续分支的写入确立，发射层按最终槽类型零初始化。
+            }
             Instruction::Move { dst, src, .. }
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. } => {
@@ -2622,6 +3647,40 @@ fn analyze_stream(
                 if let (Operand::Value(id), Operand::Local(slot)) = (dst, src) {
                     if result.borrowed_frame_slots.contains(slot) {
                         result.borrowed_values.insert(id.0);
+                    }
+                }
+                if let (Operand::Local(slot), Operand::Value(src_id)) = (dst, src) {
+                    if variant_derived_values.contains(&src_id.0) {
+                        variant_bound_locals.insert(*slot);
+                    }
+                }
+                if let Operand::Value(id) = dst {
+                    if ty != ScalarType::Void {
+                        let is_void_mono = matches!(result.value_mono(*id), Ok(MonoType::Void));
+                        let is_match_or_variant_local = matches!(
+                            src,
+                            Operand::Local(slot)
+                                if match_preinit_locals.contains(slot)
+                                    || variant_bound_locals.contains(slot)
+                        );
+                        if is_void_mono
+                            || (is_match_or_variant_local
+                                && result.is_explicit_unknown_value(*id).unwrap_or(false))
+                        {
+                            result.instruction_typed_values.insert(id.0, ty);
+                        }
+                        // 无 `Drop(Value)` 的模式绑定回读（如 `match` 臂内 `Load v <- %s; Move %msg <- v`）：
+                        // 仅有一处消费点时直接移交所有权，避免二次 retain 造成泄漏。
+                        if is_match_or_variant_local
+                            && owns_heap_object(ty)
+                            && !dropped_values.contains(&id.0)
+                            && value_single_consuming_use
+                                .get(&id.0)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            result.transferred_variant_payloads.insert(id.0);
+                        }
                     }
                 }
                 write(dst, ty, &mut result, globals)?;
@@ -2643,7 +3702,7 @@ fn analyze_stream(
                         )));
                     }
                 };
-                write_derived(dst, ty, &mut result, globals)?;
+                write(dst, ty, &mut result, globals)?;
             }
             Instruction::Sub { dst, lhs, rhs, .. }
             | Instruction::Mul { dst, lhs, rhs, .. }
@@ -2664,7 +3723,7 @@ fn analyze_stream(
                         )));
                     }
                 };
-                write_derived(dst, ty, &mut result, globals)?;
+                write(dst, ty, &mut result, globals)?;
             }
             Instruction::Neg { dst, src, .. } => {
                 let operand = read(src, &result)?;
@@ -2676,12 +3735,12 @@ fn analyze_stream(
                         )));
                     }
                 };
-                write_derived(dst, ty, &mut result, globals)?;
+                write(dst, ty, &mut result, globals)?;
             }
             Instruction::Not { dst, src, .. } => {
                 require_type(read(src, &result)?, ScalarType::Bool, "boolean operand")
                     .map_err(|e| unsupported(e.to_string()))?;
-                write_derived(dst, ScalarType::Bool, &mut result, globals)?;
+                write(dst, ScalarType::Bool, &mut result, globals)?;
             }
             Instruction::Eq { dst, lhs, rhs, .. } | Instruction::Ne { dst, lhs, rhs, .. } => {
                 let left = read(lhs, &result)?;
@@ -2701,17 +3760,22 @@ fn analyze_stream(
                     (ScalarType::Tuple(left_shape), ScalarType::Tuple(right_shape)) => {
                         left_shape == right_shape
                     }
-                    (ScalarType::Struct(left_shape), ScalarType::Struct(right_shape)) => {
-                        left_shape == right_shape
+                    (ScalarType::Enum(left_layout), ScalarType::Enum(right_layout)) => {
+                        left_layout == right_layout
+                    }
+                    // S4.6：同形状 Struct 的 Eq/Ne（字段按 Tuple 的容器 deep_eq
+                    // 口径比较：String 内容、Float 位模式）。
+                    (ScalarType::Struct(left_layout), ScalarType::Struct(right_layout)) => {
+                        left_layout == right_layout
                     }
                     _ => false,
                 };
                 if !supported {
                     return Err(unsupported(format!(
-                        "equality requires two operands of the same supported type (Int, Bool, Float, String, Vec(T) or Tuple(...)), got {left:?} and {right:?}; dictionary equality stays outside the AOT container slices"
+                        "equality requires two operands of the same supported type (Int, Bool, Float, String, Vec(T), Tuple(...) or Struct), got {left:?} and {right:?}; dictionary equality stays outside the AOT container slices"
                     )));
                 }
-                write_derived(dst, ScalarType::Bool, &mut result, globals)?;
+                write(dst, ScalarType::Bool, &mut result, globals)?;
             }
             Instruction::Lt { dst, lhs, rhs, .. }
             | Instruction::Le { dst, lhs, rhs, .. }
@@ -2731,7 +3795,7 @@ fn analyze_stream(
                         "ordering requires two Int, two Float or two String operands, got {left:?} and {right:?}"
                     )));
                 }
-                write_derived(dst, ScalarType::Bool, &mut result, globals)?;
+                write(dst, ScalarType::Bool, &mut result, globals)?;
             }
             Instruction::And { dst, lhs, rhs, .. }
             | Instruction::Or { dst, lhs, rhs, .. }
@@ -2742,7 +3806,7 @@ fn analyze_stream(
                     .map_err(|e| unsupported(e.to_string()))?;
                 require_type(read(rhs, &result)?, ScalarType::Int, "bitwise rhs")
                     .map_err(|e| unsupported(e.to_string()))?;
-                write_derived(dst, ScalarType::Int, &mut result, globals)?;
+                write(dst, ScalarType::Int, &mut result, globals)?;
             }
             Instruction::Shl { dst, lhs, rhs, .. }
             | Instruction::Shr { dst, lhs, rhs, .. }
@@ -2753,7 +3817,7 @@ fn analyze_stream(
                     .map_err(|e| unsupported(e.to_string()))?;
                 require_type(read(rhs, &result)?, ScalarType::Int, "shift rhs")
                     .map_err(|e| unsupported(e.to_string()))?;
-                write_derived(dst, ScalarType::Int, &mut result, globals)?;
+                write(dst, ScalarType::Int, &mut result, globals)?;
             }
             Instruction::Call {
                 dst,
@@ -2769,48 +3833,62 @@ fn analyze_stream(
                     .iter()
                     .map(|arg| read(arg, &result))
                     .collect::<Result<Vec<_>>>()?;
-                // 泛型类型构造：monomorphizer 不特化类型声明函数，AOT 在调用点
-                // 按实参类型合成实例形状（只对字段类型可被实参类型直接确定的
-                // 记录/产品类型成立；函数字段、方法字段不在支持集）。
+                // 泛型类型构造（S4.6）：单态化不生成类型构造器函数，AOT 在调用点
+                // 按实参的运行期标量类型合成堆 Struct 布局（字段只收四个标量）。
                 let generic_target = def
                     .and_then(|id| definitions.get(&id.0))
                     .map_or(name.as_str(), String::as_str);
-                let returned = if let Some(body) = result.generic_type_decls.get(generic_target) {
-                    let field_count = body
-                        .fields
-                        .iter()
-                        .filter(|field| {
-                            !field.is_method
-                                && !matches!(field.quantity, Some(crate::ast::Quantity::Zero))
-                        })
-                        .count();
-                    if field_count != arg_types.len() {
+                let generic_field_count = module.functions.iter().find_map(|function| {
+                    if function.name != generic_target || function.generic_params.is_none() {
+                        return None;
+                    }
+                    match &function.body {
+                        FunctionBody::TypeDecl { body } => Some(
+                            body.fields
+                                .iter()
+                                .filter(|field| {
+                                    !field.is_method
+                                        && !matches!(
+                                            field.quantity,
+                                            Some(crate::ast::Quantity::Zero)
+                                        )
+                                })
+                                .count(),
+                        ),
+                        _ => None,
+                    }
+                });
+                let returned = if let Some(field_count) = generic_field_count {
+                    if arg_types.len() != field_count || field_count > 8 {
                         return Err(unsupported(format!(
-                            "generic Struct {generic_target:?} expects {field_count} data field(s), got {}; methods and witness fields are outside the S4.6 slice",
+                            "generic Struct {generic_target:?} expects {field_count} scalar data field(s), got {}; methods, witness fields and more than 8 fields are outside the S4.6 slice",
                             arg_types.len()
                         )));
                     }
-                    let mut shape_fields = Vec::with_capacity(arg_types.len());
-                    for ty in &arg_types {
-                        let field = struct_field_from_scalar(*ty).ok_or_else(|| {
+                    let mut fields = [ContainerScalar::Int; 8];
+                    for (index, ty) in arg_types.iter().enumerate() {
+                        fields[index] = ContainerScalar::try_from(*ty).map_err(|_| {
                             unsupported(format!(
-                                "generic Struct {generic_target:?} field type {ty:?} is outside the S4.6 slice; the call-site instance needs Int, Bool, Float, String or nested Struct fields"
+                                "generic Struct {generic_target:?} field type {ty:?} is outside the S4.6 slice; call-site instances need Int, Bool, Float or String fields"
                             ))
                         })?;
-                        shape_fields.push(field);
                     }
-                    let shape_id = result.struct_shape_table.intern(StructShape {
-                        fields: shape_fields,
-                    });
+                    let layout = StructLayout {
+                        shape: TupleShape {
+                            fields,
+                            len: field_count as u8,
+                        },
+                        flat: false,
+                    };
                     result.generic_struct_calls.insert(
                         (
                             span.start.line,
                             span.start.column,
                             generic_target.to_string(),
                         ),
-                        shape_id,
+                        layout,
                     );
-                    ScalarType::Struct(shape_id)
+                    ScalarType::Struct(layout)
                 } else if name == "std.assert.assert" {
                     if !(arg_types.len() == 1 && arg_types[0] == ScalarType::Bool
                         || arg_types.len() == 2
@@ -2886,48 +3964,171 @@ fn analyze_stream(
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
-                    let signature = match signatures.get(resolved) {
-                        Some(signature) => signature,
-                        None => {
-                            if let Some(reason) = result.struct_errors.get(resolved) {
+                    if let Some(list_op) = std_list_op(resolved) {
+                        match list_op {
+                            StdListOp::Len => {
+                                if arg_types.len() != 1
+                                    || !matches!(arg_types[0], ScalarType::Vec(_))
+                                {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                ScalarType::Int
+                            }
+                            StdListOp::Get => {
+                                if arg_types.len() != 2 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T), Int), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::Vec(elem) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Vec(T) as first argument, got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                require_type(arg_types[1], ScalarType::Int, "std.list.get index")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                let elem_ty = elem.scalar();
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, elem_ty);
+                                    }
+                                }
+                                elem_ty
+                            }
+                            StdListOp::Append => {
+                                if arg_types.len() != 2 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T), T), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::Vec(elem) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Vec(T) as first argument, got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                require_type(arg_types[1], elem.scalar(), "std.list.append item")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, arg_types[0]);
+                                    }
+                                }
+                                arg_types[0]
+                            }
+                            StdListOp::Set => {
+                                if arg_types.len() != 3 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T), Int, T), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::Vec(elem) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Vec(T) as first argument, got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                require_type(arg_types[1], ScalarType::Int, "std.list.set index")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                require_type(arg_types[2], elem.scalar(), "std.list.set value")
+                                    .map_err(|e| unsupported(e.to_string()))?;
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, arg_types[0]);
+                                    }
+                                }
+                                arg_types[0]
+                            }
+                            StdListOp::Pop => {
+                                if arg_types.len() != 1
+                                    || !matches!(arg_types[0], ScalarType::Vec(_))
+                                {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Vec(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                if let Some(Operand::Value(id)) = dst {
+                                    if result.is_explicit_unknown_value(*id)? {
+                                        result.instruction_typed_values.insert(id.0, arg_types[0]);
+                                    }
+                                }
+                                arg_types[0]
+                            }
+                        }
+                    } else {
+                        let signature = match signatures.get(resolved) {
+                            Some(signature) => signature,
+                            None => {
+                                if let Some(reason) = result.struct_errors.get(resolved) {
+                                    return Err(unsupported(format!(
+                                        "Struct type {resolved:?} is outside the S4.5 slice: {reason}"
+                                    )));
+                                }
+                                if resolved.starts_with("std.") {
+                                    return Err(unsupported(format!(
+                                        "std library function {resolved:?} has no specialized AOT signature; only monomorphized std functions whose body is in the support set are callable"
+                                    )));
+                                }
                                 return Err(unsupported(format!(
-                                    "Struct type {resolved:?} is outside the S4.5 slice: {reason}"
+                                    "unknown direct call target {resolved:?}"
                                 )));
                             }
-                            if resolved.starts_with("std.") {
-                                return Err(unsupported(format!(
-                                    "std library function {resolved:?} has no specialized AOT signature; only monomorphized std functions whose body is in the support set are callable"
-                                )));
-                            }
+                        };
+                        if signature.params != arg_types {
                             return Err(unsupported(format!(
-                                "unknown direct call target {resolved:?}"
+                                "call {resolved:?} expects {:?}, got {arg_types:?}",
+                                signature.params
                             )));
                         }
-                    };
-                    if signature.params != arg_types {
-                        return Err(unsupported(format!(
-                            "call {resolved:?} expects {:?}, got {arg_types:?}",
-                            signature.params
-                        )));
+                        // 直接调用无法提供闭包环境：捕获闭包只能经 `CallDyn` 调用
+                        // （`envptr` 来自函数值本身）。
+                        if !signature.env().is_empty() {
+                            return Err(unsupported(format!(
+                                "direct call to closure function {resolved:?}, which captures {} value(s); only an indirect call (CallDyn) can supply the environment",
+                                signature.env().len()
+                            )));
+                        }
+                        signature.return_type
                     }
-                    // 直接调用无法提供闭包环境：捕获闭包只能经 `CallDyn` 调用
-                    // （`envptr` 来自函数值本身）。
-                    if !signature.env().is_empty() {
-                        return Err(unsupported(format!(
-                            "direct call to closure function {resolved:?}, which captures {} value(s); only an indirect call (CallDyn) can supply the environment",
-                            signature.env().len()
-                        )));
-                    }
-                    signature.return_type
                 };
+                if matches!(returned, ScalarType::Struct(_)) {
+                    if let Some(Operand::Value(id)) = dst {
+                        if result.is_explicit_unknown_value(*id)? {
+                            result.instruction_typed_values.insert(id.0, returned);
+                        }
+                    }
+                }
                 if let Some(dst) = dst {
                     write(dst, returned, &mut result, globals)?;
+                    if let Operand::Value(id) = dst {
+                        if owns_heap_object(returned)
+                            && value_use_counts.get(&id.0).copied().unwrap_or(0) == 0
+                            && !dropped_values.contains(&id.0)
+                        {
+                            result.dead_owned_call_results.insert(id.0);
+                        }
+                    }
                 }
             }
             Instruction::Ret { value, .. } => {
                 if return_type == ScalarType::Void {
                     if let Some(value) = value {
-                        read(value, &result)?;
+                        let actual = read(value, &result)?;
+                        // Void 函数块尾表达式的结果被丢弃（例如 main 最后一条
+                        // `list.pop([...])`）：若它是仅被这条 Ret 使用的拥有堆结果，
+                        // 没有 Drop 也没有返回值收养，发射层须在调用点释放。
+                        if let Operand::Value(id) = value {
+                            if owns_heap_object(actual)
+                                && !result.borrowed_values.contains(&id.0)
+                                && value_use_counts.get(&id.0).copied() == Some(1)
+                                && !dropped_values.contains(&id.0)
+                            {
+                                result.dead_owned_call_results.insert(id.0);
+                            }
+                        }
                     }
                 } else {
                     let value = value
@@ -2966,7 +4167,7 @@ fn analyze_stream(
                         items.len()
                     )));
                 }
-                let mut fields = [ContainerScalar::Int; 4];
+                let mut fields = [ContainerScalar::Int; 8];
                 for (position, item) in items.iter().enumerate() {
                     let ty = read(item, &result)?;
                     fields[position] = ContainerScalar::try_from(ty).map_err(|()| {
@@ -3086,15 +4287,11 @@ fn analyze_stream(
                                 "NewDict writes global slot {slot}, which has no declared Dict type"
                             )))
                         },
-                        |declared| {
-                            dict_slots_of(declared).map_or_else(
-                                || {
-                                    Err(unsupported(format!(
-                                        "NewDict writes global slot {slot} of type {declared:?}; the destination is not a Dict container"
-                                    )))
-                                },
-                                |slots| Ok(Some(slots)),
-                            )
+                        |declared| match dict_slots_of(declared) {
+                            Some(slots) => Ok(Some(slots)),
+                            None => Err(unsupported(format!(
+                                "NewDict writes global slot {slot} of type {declared:?}; the destination is not a Dict container"
+                            ))),
                         },
                     )?,
                     other => {
@@ -3196,12 +4393,11 @@ fn analyze_stream(
                 // S4.5：结构体字面量只由构造器体产生；形状必须来自本模块的
                 // 类型声明扫描（struct_shapes）。字段数与逐字段类型都在这里
                 // 按形状核对，位置用 CreateStruct 自己的 span。
-                let Some(shape_id) = struct_shapes.get(type_name).copied() else {
+                let Some(shape) = struct_shapes.get(type_name) else {
                     return Err(unsupported(format!(
-                        "CreateStruct type {type_name:?} has no supported Struct shape in this module"
+                        "CreateStruct type {type_name:?} has no supported Struct shape in this module (the S4.5 slice covers 1-4 Int/Bool/Float data fields)"
                     )));
                 };
-                let shape = result.struct_shape_table.get(shape_id);
                 if fields.len() != shape.len() {
                     return Err(unsupported(format!(
                         "CreateStruct {type_name:?} has {} field operand(s) but the shape has {} data field(s)",
@@ -3221,38 +4417,58 @@ fn analyze_stream(
                         )));
                     }
                 }
-                write(dst, ScalarType::Struct(shape_id), &mut result, globals)?;
+                write(dst, ScalarType::Struct(*shape), &mut result, globals)?;
             }
             Instruction::LoadField {
                 dst, src, field, ..
             } => {
-                // S4.5：字段索引是运行期数据索引（lower 的 resolve_field_index
-                // 已按 runtime_field_index 换算）。字段类型由形状给出；lower
-                // 给字段读结果的值表类型常是显式未知，补在分析层副本里。
+                // S4.5 + Phase 2 A5：支持 Struct 与扁平 Tuple（多参和类型变体解构经
+                // LoadField 按序号拆出 Tuple 字段）。字段类型由形状给出；显式未知结果
+                // 在分析层副本里补足类型。
                 let container = read(src, &result)?;
-                let ScalarType::Struct(shape_id) = container else {
-                    return Err(unsupported(format!(
-                        "LoadField requires a Struct operand; got {container:?} (Tuple/Vec/Dict fields are outside the AOT container slices)"
-                    )));
+                let field_ty = match container {
+                    ScalarType::Struct(shape) => shape
+                        .field(*field)
+                        .ok_or_else(|| {
+                            unsupported(format!(
+                                "LoadField index {field} is out of range for a {}-field Struct",
+                                shape.len()
+                            ))
+                        })?
+                        .scalar(),
+                    ScalarType::Tuple(shape) => shape
+                        .field(*field)
+                        .ok_or_else(|| {
+                            unsupported(format!(
+                                "LoadField index {field} is out of range for a {}-field Tuple",
+                                shape.len()
+                            ))
+                        })?
+                        .scalar(),
+                    other => {
+                        return Err(unsupported(format!(
+                            "LoadField requires a Struct or Tuple operand; got {other:?} (Vec/Dict fields are outside this slice)"
+                        )));
+                    }
                 };
-                let shape = result.struct_shape_table.get(shape_id);
-                let Some(field_ty) = shape.field(*field) else {
-                    return Err(unsupported(format!(
-                        "LoadField index {field} is out of range for a {}-field Struct",
-                        shape.len()
-                    )));
-                };
-                let field_ty = field_ty.scalar();
                 if let Operand::Value(id) = dst {
                     if result.is_explicit_unknown_value(*id)? {
                         result.instruction_typed_values.insert(id.0, field_ty);
+                        // 字段读取在 lower 中常无前向值表类型（`TypeRef("?")`），
+                        // 将其记入已推导值集，使 `p.x + p.y` 等下游表达式可沿精确字段类型传播。
+                        variant_derived_values.insert(id.0);
+                        // 与 `LoadIndex` 同源：无类型证据的 String 字段在 lower 侧无 `Drop(Value)`，
+                        // 非转移位置记作借用（不 retain），转移位置（Ret / Phi 单用）保留独立引用。
+                        if field_ty == ScalarType::String
+                            && !transferred_values.contains(&id.0)
+                            && !phi_transfers.contains(id)
+                        {
+                            result.borrowed_index_results.insert(id.0);
+                        }
                     }
-                    if owns_heap_object(field_ty)
-                        && !dropped_values.contains(&id.0)
-                        && !transferred_values.contains(&id.0)
-                        && !phi_transfers.contains(id)
+                    if matches!(src, Operand::Value(src_id) if variant_derived_values.contains(&src_id.0))
                     {
-                        result.borrowed_field_results.insert(id.0);
+                        variant_derived_values.insert(id.0);
                     }
                 }
                 write(dst, field_ty, &mut result, globals)?;
@@ -3264,12 +4480,11 @@ fn analyze_stream(
                 // Ref<Struct>（lower 的自动借用），from_mono 把该 Ref 透明
                 // 映射成 Struct。
                 let container = read(dst, &result)?;
-                let ScalarType::Struct(shape_id) = container else {
+                let ScalarType::Struct(shape) = container else {
                     return Err(unsupported(format!(
-                        "StoreField requires a Struct destination; got {container:?}"
+                        "StoreField requires a Struct destination in the S4.5 slice; got {container:?}"
                     )));
                 };
-                let shape = result.struct_shape_table.get(shape_id);
                 let Some(expected) = shape.field(*field) else {
                     return Err(unsupported(format!(
                         "StoreField index {field} is out of range for a {}-field Struct",
@@ -3349,6 +4564,7 @@ fn analyze_stream(
                 if let Operand::Value(id) = dst {
                     if result.is_explicit_unknown_value(*id)? {
                         result.instruction_typed_values.insert(id.0, element_ty);
+                        variant_derived_values.insert(id.0);
                         // String 元素/值是堆类型：值表没有类型证据 → lower 不会为它
                         // 发 `Drop(Value)`。因此 AOT 只在**转移位置**（Ret / Phi 单用
                         // incoming）替它持有一份引用；其余消费点按借用处理（比较 /
@@ -3476,12 +4692,6 @@ fn analyze_stream(
                             id.0
                         )));
                     }
-                    Operand::Value(id) if result.borrowed_field_results.contains(&id.0) => {
-                        return Err(unsupported(format!(
-                            "Drop of ValueId({}) would release a borrowed field result; the value table has no type evidence for this LoadField result, so the IR carries no release fact for it and the read never took its own reference",
-                            id.0
-                        )));
-                    }
                     _ => {
                         read(src, &result)?;
                     }
@@ -3515,15 +4725,50 @@ fn analyze_stream(
                 let raw_phi_type = result
                     .value_mono(*id)
                     .map_err(|e| unsupported(e.to_string()))?;
-                let phi_type = match ScalarType::from_mono_with(
+                let phi_type = match scalar_type_with_types_and_opaque(
                     raw_phi_type,
-                    Some(StructShapeContext {
-                        table: struct_shape_table.as_ref(),
-                        shapes: struct_shapes,
-                        generic_type_decls,
-                        generic_type_params,
-                    }),
+                    struct_shapes,
+                    enum_layouts,
+                    &result.opaque_types,
                 ) {
+                    Ok(ScalarType::Void) => {
+                        // `match` 表达式经 SSA 提升后的汇合 Phi：因预置 `Load v <- Const(Void)`
+                        // 哨兵，`raw_phi_type` 可能被染成 `Void`。若存在非 Void 的已知 incoming
+                        // 且其余 Void incoming 全为 `const_void_values` 哨兵，以已知臂类型确立。
+                        let mut inferred: Option<ScalarType> = None;
+                        let mut has_match_preinit = false;
+                        let mut conflict = false;
+                        for (_, operand) in incoming {
+                            if let Operand::Value(source) = operand {
+                                if const_void_values.contains(&source.0) {
+                                    has_match_preinit = true;
+                                    continue;
+                                }
+                                if result.is_explicit_unknown_value(*source).unwrap_or(false) {
+                                    continue;
+                                }
+                            }
+                            if let Ok(ty) = read(operand, &result) {
+                                if ty != ScalarType::Void {
+                                    match inferred {
+                                        None => inferred = Some(ty),
+                                        Some(prev) if prev == ty => {}
+                                        Some(_) => conflict = true,
+                                    }
+                                }
+                            }
+                        }
+                        if has_match_preinit && !conflict {
+                            if let Some(ty) = inferred {
+                                result.instruction_typed_values.insert(id.0, ty);
+                                ty
+                            } else {
+                                ScalarType::Void
+                            }
+                        } else {
+                            ScalarType::Void
+                        }
+                    }
                     Ok(ty) => ty,
                     Err(_error) if raw_phi_type.is_tuple() => {
                         let mut inferred: Option<TupleShape> = None;
@@ -3587,6 +4832,12 @@ fn analyze_stream(
                         unknown_incoming.get_or_insert(*label);
                         continue;
                     }
+                    if phi_type != ScalarType::Void
+                        && matches!(operand, Operand::Value(source) if const_void_values.contains(&source.0))
+                    {
+                        // `match` 末臂容错落点的预置 `Const(Void)` 哨兵边，发射层按 `const_zero` 物化。
+                        continue;
+                    }
                     let incoming_type = read(operand, &result)?;
                     if incoming_type != phi_type {
                         return Err(unsupported(format!(
@@ -3640,10 +4891,16 @@ fn analyze_stream(
                         | ScalarType::Bool
                         | ScalarType::Float
                         | ScalarType::String => layout.push(ty),
-                        // S6.2b：容器/Struct 句柄按 Shared 所有权进环境；环境析构
-                        // 逐字段 release。Closure 是 TransferOnly，捕获它需要
-                        // 另一套转移规则，仍不在支持集。
-                        other if owns_heap_object(other) && other != ScalarType::Closure => {
+                        // 容器/Struct 句柄按 Shared 所有权进环境；环境析构逐字段
+                        // release。Closure 是 TransferOnly，捕获它需要另一套转移
+                        // 规则，仍不在支持集。
+                        other
+                            if (owns_heap_object(other) && other != ScalarType::Closure)
+                                || matches!(
+                                    other,
+                                    ScalarType::Tuple(_) | ScalarType::Struct(_)
+                                ) =>
+                        {
                             layout.push(other);
                         }
                         other => {
@@ -3676,7 +4933,8 @@ fn analyze_stream(
                 };
                 let mono = result.value_mono(*id)?.clone();
                 let Some((params, returns)) =
-                    fn_signature(&mono).map_err(|e| unsupported(e.to_string()))?
+                    fn_signature_with_types(&mono, struct_shapes, enum_layouts)
+                        .map_err(|e| unsupported(e.to_string()))?
                 else {
                     return Err(unsupported(format!(
                         "CallDyn callee ValueId({}) has non-function type {mono:?}",
@@ -3733,10 +4991,191 @@ fn analyze_stream(
                         .to_string(),
                 ));
             }
+            Instruction::CreateVariant {
+                dst,
+                group,
+                variant,
+                payload,
+                ..
+            } => {
+                let payload_ty = read(payload, &result)?;
+                // 优先从目标值表 / 槽位提示 / 模块和类型表解析完整 EnumLayout（泛型内置
+                // Option(T)/Result(T, E) 的类型实参只能从目标或槽位提示获知）。
+                let layout = match dst {
+                    Operand::Value(id) => match result.value_type(*id) {
+                        Ok(ScalarType::Enum(layout)) => layout,
+                        Ok(other) => {
+                            return Err(unsupported(format!(
+                                "CreateVariant {group}::{variant} writes ValueId({}) of non-Enum type {other:?}",
+                                id.0
+                            )));
+                        }
+                        Err(err) => {
+                            if let Some(reason) = enum_errors.get(group) {
+                                return Err(unsupported(format!(
+                                    "Enum type {group:?} is outside the Phase 2 AOT slice: {reason}"
+                                )));
+                            }
+                            if let Some(layout) = enum_layouts.get(group) {
+                                *layout
+                            } else {
+                                return Err(unsupported(format!(
+                                    "CreateVariant {group}::{variant} target ValueId({}) has unsupported Enum type: {err}",
+                                    id.0
+                                )));
+                            }
+                        }
+                    },
+                    Operand::Local(slot) => {
+                        if let Some(ScalarType::Enum(layout)) = result.locals.get(slot).copied() {
+                            layout
+                        } else if let Some(hint) = container_slots.get(slot) {
+                            if container_conflicts.contains(slot) {
+                                return Err(unsupported(format!(
+                                    "Enum local slot {slot} has conflicting type facts"
+                                )));
+                            }
+                            match hint {
+                                Ok(ScalarType::Enum(layout)) => *layout,
+                                Ok(other) => {
+                                    return Err(unsupported(format!(
+                                        "CreateVariant {group}::{variant} targets slot {slot} typed as {other:?}, not Enum"
+                                    )));
+                                }
+                                Err(reason) => {
+                                    return Err(unsupported(format!(
+                                        "Enum local slot {slot} is outside the Phase 2 AOT slice: {reason}"
+                                    )));
+                                }
+                            }
+                        } else if let Some(layout) = enum_layouts.get(group) {
+                            *layout
+                        } else if group == "Option" && *variant == 0 {
+                            let some_payload = match payload_ty {
+                                ScalarType::Void => EnumPayload::Void,
+                                ScalarType::Tuple(shape) => EnumPayload::Tuple(shape),
+                                other => EnumPayload::Scalar(
+                                    ContainerScalar::try_from(other).map_err(|()| {
+                                        unsupported(format!(
+                                            "Option.some payload {other:?} is outside the Phase 2 Enum slice"
+                                        ))
+                                    })?,
+                                ),
+                            };
+                            EnumLayout::from_variants(&[some_payload, EnumPayload::Void])
+                                .map_err(|e| unsupported(e.to_string()))?
+                        } else if let Some(reason) = enum_errors.get(group) {
+                            return Err(unsupported(format!(
+                                "Enum type {group:?} is outside the Phase 2 AOT slice: {reason}"
+                            )));
+                        } else {
+                            return Err(unsupported(format!(
+                                "CreateVariant {group}::{variant} targeting slot {slot} has no Enum type fact"
+                            )));
+                        }
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "CreateVariant destination must be Value or Local, got {other:?}"
+                        )));
+                    }
+                };
+                let Some(expected_payload) = layout.variant(*variant as usize) else {
+                    return Err(unsupported(format!(
+                        "CreateVariant {group}::{variant} is out of range for Enum with {} variant(s)",
+                        layout.len()
+                    )));
+                };
+                let expected_scalar = expected_payload.as_scalar_type();
+                if payload_ty != expected_scalar {
+                    return Err(unsupported(format!(
+                        "CreateVariant {group}::{variant} expects payload {expected_scalar:?}, got {payload_ty:?}"
+                    )));
+                }
+                write(dst, ScalarType::Enum(layout), &mut result, globals)?;
+            }
+            Instruction::VariantTag {
+                dst, obj, group, ..
+            } => {
+                let obj_ty = read(obj, &result)?;
+                if !matches!(obj_ty, ScalarType::Enum(_)) {
+                    return Err(unsupported(format!(
+                        "VariantTag for {group:?} requires an Enum operand, got {obj_ty:?}"
+                    )));
+                }
+                if let Operand::Value(id) = dst {
+                    if result.is_explicit_unknown_value(*id)? {
+                        result
+                            .instruction_typed_values
+                            .insert(id.0, ScalarType::Int);
+                    }
+                }
+                write(dst, ScalarType::Int, &mut result, globals)?;
+            }
+            Instruction::VariantPayload {
+                dst, obj, group, ..
+            } => {
+                let obj_ty = read(obj, &result)?;
+                let ScalarType::Enum(layout) = obj_ty else {
+                    return Err(unsupported(format!(
+                        "VariantPayload for {group:?} requires an Enum operand, got {obj_ty:?}"
+                    )));
+                };
+                let known_variant = known_variant_at_instr
+                    .get(&index)
+                    .and_then(|map| map.get(&variant_operand_key(obj)).copied());
+                let (variant_index, payload_shape) = if let Some(v) = known_variant {
+                    let Some(shape) = layout.variant(v as usize) else {
+                        return Err(unsupported(format!(
+                            "VariantPayload for {group:?} refined to out-of-range variant {v}"
+                        )));
+                    };
+                    (v, shape)
+                } else if let Some(unique) = layout.unique_non_void_variant() {
+                    unique
+                } else {
+                    return Err(unsupported(format!(
+                        "VariantPayload for {group:?} has no dominating VariantTag guard to prove active variant"
+                    )));
+                };
+                let payload_ty = payload_shape.as_scalar_type();
+                if let Operand::Value(id) = dst {
+                    variant_derived_values.insert(id.0);
+                    if result.is_explicit_unknown_value(*id)? {
+                        result.instruction_typed_values.insert(id.0, payload_ty);
+                    }
+                    let use_count = value_use_counts.get(&id.0).copied().unwrap_or(0);
+                    if use_count == 0 {
+                        result.dead_variant_payloads.insert(id.0);
+                    } else if owns_heap_object(payload_ty) && !dropped_values.contains(&id.0) {
+                        if value_single_consuming_use
+                            .get(&id.0)
+                            .copied()
+                            .unwrap_or(false)
+                        {
+                            result.transferred_variant_payloads.insert(id.0);
+                        } else {
+                            return Err(unsupported(format!(
+                                "VariantPayload ValueId({}) for {group}::{variant_index} extracts owned payload {payload_ty:?} with {use_count} uses and no Drop; multi-use owned variant payloads without Drop are outside the Phase 2 slice",
+                                id.0
+                            )));
+                        }
+                    }
+                }
+                result.variant_payloads.insert(index, payload_shape);
+                write(dst, payload_ty, &mut result, globals)?;
+            }
             other => {
                 return Err(unsupported(format!(
                     "instruction outside the straight-line AOT-1 subset: {other:?}"
                 )))
+            }
+        }
+        if instruction_uses_variant_derived {
+            for op in instruction.def_operands() {
+                if let Operand::Value(id) = op {
+                    variant_derived_values.insert(id.0);
+                }
             }
         }
         if matches!(
@@ -3752,25 +5191,326 @@ fn analyze_stream(
             seen_non_phi = true;
         }
     }
-    // S4.1 / S3.6：被移出的拥有堆资源的局部槽没有 Drop(Local) 事实（所有权层
-    // 把 Move 记成「源槽已移交」）。AOT 的调用 ABI 是借用，所以这份引用仍由
-    // 调用方在作用域出口释放——发射层在每条 Ret 路径上补一次 release。帧前段槽
-    // 是借入的引用，临时槽没有稳定类型，都不在集合里。
+    // S4.1：被移出的容器局部槽没有 Drop(Local) 事实（所有权层把 Move 记成
+    // 「源槽已移交」）。AOT 的调用 ABI 是借用，所以这份引用仍由调用方在作用域
+    // 出口释放——发射层在每条 Ret 路径上补一次 release。帧前段槽是借入的引用，
+    // 不在集合里。
     let frame_prefix = frame_env.len() + params.len();
     let mut implicit: Vec<usize> = result
         .locals
         .iter()
         .filter(|(slot, ty)| {
             **slot >= frame_prefix
-                && !result.temp_locals.contains(slot)
                 && owns_heap_object(**ty)
+                && !result.temp_locals.contains(slot)
                 && !result.local_releases.contains(slot)
         })
         .map(|(slot, _)| *slot)
         .collect();
     implicit.sort_unstable();
     result.implicit_local_releases = implicit;
+    // Phase 2 B1b/B2：Perceus 末次使用所有权转移、局部槽窃取与 FBIP 独占复用分析。
+    compute_perceus_optimizations(
+        instructions,
+        block_starts,
+        frame_prefix,
+        definitions,
+        phi_transfers,
+        &match_preinit_locals,
+        &mut result,
+    );
     Ok(result)
+}
+
+/// Phase 2 B1b / B2：Perceus 末次使用 RC 对消除与 FBIP 所有权转移分析。
+///
+/// 全部判定仅依赖当前函数已验证的 SSA 指令流、槽位类型与释放事实，绝不改变任何
+/// 外部可观测语义；仅消除同块内数学上严格等价的 `retain + Drop` 对，以及可证明
+/// 后续无读写的局部槽窃取，使运行期 `header->refcount == 1` 命中原地复用。
+fn compute_perceus_optimizations(
+    instructions: &[&Instruction],
+    block_starts: &[usize],
+    frame_prefix: usize,
+    definitions: &HashMap<u32, String>,
+    phi_transfers: &HashSet<ValueId>,
+    match_preinit_locals: &HashSet<usize>,
+    result: &mut FunctionAnalysis,
+) {
+    if instructions.is_empty() {
+        return;
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    if block_starts.is_empty() {
+        ranges.push((0, instructions.len()));
+    } else {
+        for (idx, &start) in block_starts.iter().enumerate() {
+            let end = block_starts
+                .get(idx + 1)
+                .copied()
+                .unwrap_or(instructions.len());
+            if start < end {
+                ranges.push((start, end));
+            }
+        }
+    }
+    let mut instr_block: Vec<usize> = vec![0; instructions.len()];
+    for (b_idx, &(start, end)) in ranges.iter().enumerate() {
+        for slot in instr_block.iter_mut().take(end).skip(start) {
+            *slot = b_idx;
+        }
+    }
+
+    // 1. 收集每个 SSA 值在全函数的所有使用点 `(block_idx, flat_idx)`。
+    let mut value_uses: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
+    for (flat_idx, instr) in instructions.iter().enumerate() {
+        let b_idx = instr_block[flat_idx];
+        for op in instr.use_operands() {
+            if let Operand::Value(id) = op {
+                value_uses.entry(id.0).or_default().push((b_idx, flat_idx));
+            }
+        }
+    }
+
+    for (id, sites) in &value_uses {
+        if sites.len() != 2 || sites[0].0 != sites[1].0 || sites[0].1 >= sites[1].1 {
+            continue;
+        }
+        let Ok(ty) = result.value_type(ValueId(*id)) else {
+            continue;
+        };
+        if !owns_heap_object(ty) {
+            continue;
+        }
+        if result.borrowed_index_results.contains(id)
+            || phi_transfers.contains(&ValueId(*id))
+            || result.transferred_variant_payloads.contains(id)
+            || result.dead_variant_payloads.contains(id)
+        {
+            continue;
+        }
+        let use_idx = sites[0].1;
+        let drop_idx = sites[1].1;
+        let Instruction::Drop {
+            src: Operand::Value(drop_id),
+            ..
+        } = instructions[drop_idx]
+        else {
+            continue;
+        };
+        if drop_id.0 != *id {
+            continue;
+        }
+        match instructions[use_idx] {
+            Instruction::Move { dst, src, .. }
+            | Instruction::Store { dst, src, .. }
+            | Instruction::Load { dst, src, .. }
+                if matches!(dst, Operand::Local(_) | Operand::Value(_))
+                    && matches!(src, Operand::Value(v) if v.0 == *id) =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::NewTuple { items, .. }
+                if ty == ScalarType::String
+                    && items
+                        .iter()
+                        .filter(|item| matches!(item, Operand::Value(v) if v.0 == *id))
+                        .count()
+                        == 1 =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::CreateVariant {
+                payload: Operand::Value(v),
+                ..
+            } if v.0 == *id => {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::StoreIndex {
+                dst, index, src, ..
+            } if ty == ScalarType::String
+                && matches!(src, Operand::Value(v) if v.0 == *id)
+                && !matches!(dst, Operand::Value(v) if v.0 == *id)
+                && !matches!(index, Operand::Value(v) if v.0 == *id)
+                && matches!(
+                    match dst {
+                        Operand::Local(s) => result.locals.get(s).copied(),
+                        Operand::Value(v) => result.value_type(*v).ok(),
+                        _ => None,
+                    },
+                    Some(ScalarType::Vec(ContainerScalar::String))
+                ) =>
+            {
+                result.perceus_last_use_transfers.insert(*id);
+            }
+            Instruction::Add { lhs, rhs, .. }
+                if ty == ScalarType::String
+                    && matches!(lhs, Operand::Value(v) if v.0 == *id)
+                    && !matches!(rhs, Operand::Value(v) if v.0 == *id) =>
+            {
+                result.fbip_str_concat_lhs.insert(*id);
+            }
+            Instruction::Call {
+                func: Operand::Const(ConstValue::String(name)),
+                def,
+                args,
+                ..
+            } if matches!(ty, ScalarType::Vec(_)) => {
+                let resolved = def.and_then(|d| definitions.get(&d.0)).unwrap_or(name);
+                if matches!(
+                    std_list_op(resolved),
+                    Some(StdListOp::Append | StdListOp::Set | StdListOp::Pop)
+                ) && matches!(args.first(), Some(Operand::Value(v)) if v.0 == *id)
+                    && !args[1..]
+                        .iter()
+                        .any(|arg| matches!(arg, Operand::Value(v) if v.0 == *id))
+                {
+                    result.fbip_vec_call_args.insert(*id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 2. 局部槽 Perceus 窃取：
+    //    (A) 非帧前段、无 Drop(Local)（位于 implicit_local_releases）、全函数仅 1 读 1 写且同块先写后读；
+    //    (B) 同块内 `Load v <- %slot` 之后紧邻下一次对该槽的覆写，中间既不读该槽也不 Drop 该槽。
+    let mut local_reads: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut local_writes: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut arg_written_locals: HashSet<usize> = HashSet::new();
+    for (flat_idx, instr) in instructions.iter().enumerate() {
+        let b_idx = instr_block[flat_idx];
+        if let Instruction::Load {
+            dst: Operand::Local(slot),
+            src: Operand::Arg(_),
+            ..
+        }
+        | Instruction::Move {
+            dst: Operand::Local(slot),
+            src: Operand::Arg(_),
+            ..
+        }
+        | Instruction::Store {
+            dst: Operand::Local(slot),
+            src: Operand::Arg(_),
+            ..
+        } = instr
+        {
+            arg_written_locals.insert(*slot);
+        }
+        for op in instr.use_operands() {
+            if let Operand::Local(slot) = op {
+                local_reads
+                    .entry(*slot)
+                    .or_default()
+                    .push((b_idx, flat_idx));
+            }
+        }
+        // `Load %slot <- void` 是 match 预初始化哨兵，不计入正式写。
+        let is_void_preinit = matches!(
+            instr,
+            Instruction::Load {
+                dst: Operand::Local(s),
+                src: Operand::Const(ConstValue::Void),
+                ..
+            } if match_preinit_locals.contains(s)
+        );
+        if !is_void_preinit {
+            for op in instr.def_operands() {
+                if let Operand::Local(slot) = op {
+                    local_writes
+                        .entry(*slot)
+                        .or_default()
+                        .push((b_idx, flat_idx));
+                }
+            }
+        }
+    }
+
+    for &(start, end) in &ranges {
+        for i in start..end {
+            let Instruction::Load {
+                dst: Operand::Value(loaded_id),
+                src: Operand::Local(slot),
+                ..
+            } = instructions[i]
+            else {
+                continue;
+            };
+            if *slot < frame_prefix
+                || result.temp_locals.contains(slot)
+                || arg_written_locals.contains(slot)
+            {
+                continue;
+            }
+            let Some(slot_ty) = result.locals.get(slot).copied() else {
+                continue;
+            };
+            if !owns_heap_object(slot_ty) || matches!(slot_ty, ScalarType::Closure) {
+                continue;
+            }
+            // Case A：单读单写同块且无 Drop(Local) 的被移出槽（如 `xs = [1,2]; ys = list.append(xs, 3)`）。
+            let case_a = !result.local_releases.contains(slot)
+                && local_reads.get(slot).is_some_and(|r| r.len() == 1)
+                && local_writes
+                    .get(slot)
+                    .is_some_and(|w| w.len() == 1 && w[0].0 == instr_block[i] && w[0].1 < i);
+            if case_a {
+                result.perceus_local_steals.insert(i);
+                continue;
+            }
+            // Case B：同块读后覆写（如循环体 `xs = list.append(xs, i)` 或 `s = s + "x"`）。
+            let mut case_b = false;
+            for instr in instructions.iter().take(end).skip(i + 1) {
+                // 装载出来的句柄若在下一次槽覆写前自己已经被 Drop（如 `d["k"]`
+                // 读取用的临时接收者），它不承接槽的旧引用，不能窃取清零。
+                if matches!(
+                    instr,
+                    Instruction::Drop { src: Operand::Value(id), .. } if *id == *loaded_id
+                ) {
+                    break;
+                }
+                let reads_slot = instr
+                    .use_operands()
+                    .iter()
+                    .any(|op| matches!(op, Operand::Local(s) if s == slot));
+                if reads_slot {
+                    break;
+                }
+                let writes_slot = instr
+                    .def_operands()
+                    .iter()
+                    .any(|op| matches!(op, Operand::Local(s) if s == slot));
+                if writes_slot {
+                    case_b = true;
+                    break;
+                }
+            }
+            if case_b {
+                result.perceus_local_steals.insert(i);
+            }
+        }
+    }
+
+    // 3. 收集可能发生覆写的非帧前段 owned 局部槽：入口块零初始化，每次覆写前先释放旧值，
+    //    防止循环/分支内重赋 `mut` String/Vec/Dict/Tuple/Enum/堆 Struct/Closure 造成堆泄漏。
+    for (slot, writes) in &local_writes {
+        if *slot < frame_prefix
+            || result.temp_locals.contains(slot)
+            || arg_written_locals.contains(slot)
+        {
+            continue;
+        }
+        let Some(slot_ty) = result.locals.get(slot).copied() else {
+            continue;
+        };
+        if !owns_heap_object(slot_ty) {
+            continue;
+        }
+        let may_overwrite = writes.len() > 1 || writes.iter().any(|(b_idx, _)| *b_idx != 0);
+        if may_overwrite {
+            result.owned_overwrite_release_locals.insert(*slot);
+        }
+    }
 }
 
 /// Phi 单用 incoming 的所有权转移事实（S3.5）。
@@ -3793,9 +5533,19 @@ fn analyze_stream(
 /// 5. Phi 位于该后继块内。
 ///
 /// 未命中时发射层保持 R2 原语义（边 retain），源值的引用仍有释放点。
+#[cfg(test)]
 pub(super) fn phi_transfers(
     blocks: &[BasicBlock],
     values: &[ValueInfo],
+) -> HashSet<ValueId> {
+    let empty = HashMap::new();
+    phi_transfers_with_enums(blocks, values, &empty)
+}
+
+fn phi_transfers_with_enums(
+    blocks: &[BasicBlock],
+    values: &[ValueInfo],
+    enum_layouts: &HashMap<String, EnumLayout>,
 ) -> HashSet<ValueId> {
     let mut block_index: HashMap<usize, usize> = HashMap::with_capacity(blocks.len());
     let mut flat_start: Vec<usize> = Vec::with_capacity(blocks.len());
@@ -3832,15 +5582,11 @@ pub(super) fn phi_transfers(
 
     let mut transfers = HashSet::new();
     for (id, value) in values.iter().enumerate() {
-        // 守卫 1：只有 String / Vec 参与本转移（闭包值沿用 R2 边 retain）。
-        if !matches!(
-            ScalarType::from_mono(&value.ty),
-            Ok(ScalarType::String)
-                | Ok(ScalarType::Vec(_))
-                | Ok(ScalarType::Dict { .. })
-                | Ok(ScalarType::Tuple(_))
-                | Ok(ScalarType::Struct(_))
-        ) {
+        // 守卫 1：只有带堆所有权的 String / Vec / Dict / 含 String 元组 / 堆 Struct / 含 owned 载荷 Enum 参与本转移。
+        let empty_structs = HashMap::new();
+        if !scalar_type_with_types(&value.ty, &empty_structs, enum_layouts)
+            .is_ok_and(|ty| owns_heap_object(ty) && !matches!(ty, ScalarType::Closure))
+        {
             continue;
         }
         // 守卫 2：全函数恰好一次使用。

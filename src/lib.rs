@@ -29,11 +29,15 @@
 // 目录分层（6.7.1a）：AST 是与 parser 平级的顶层数据域，被前端/语义/IR/格式化各层共享。
 pub mod ast;
 pub mod backends;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bindgen;
 pub mod driver;
 pub mod formatter;
 pub mod frontend;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp;
 pub mod middle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod package;
@@ -330,6 +334,28 @@ pub fn build_native_project_with_options(
     optimize: bool,
     config: frontend::config::CompileConfig,
 ) -> Result<()> {
+    build_native_project_with_link_options(
+        entry,
+        output_path,
+        debug_info,
+        optimize,
+        config,
+        &[],
+        &[],
+    )
+}
+
+/// Build a multi-file native executable with explicit C/Rust link search paths and libraries.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_native_project_with_link_options(
+    entry: &Path,
+    output_path: &Path,
+    debug_info: bool,
+    optimize: bool,
+    config: frontend::config::CompileConfig,
+    link_search: &[::std::path::PathBuf],
+    link_libs: &[String],
+) -> Result<()> {
     #[cfg(all(
         feature = "llvm",
         any(
@@ -347,7 +373,17 @@ pub fn build_native_project_with_options(
         let (module, _warnings) = frontend::module::orchestrator::compile_project(entry, config)
             .map_err(|e| anyhow::anyhow!("Project compilation failed: {e}"))?;
         let source_name = entry.display().to_string();
-        backends::llvm::compile_ir_to_executable(&module, &source_name, output_path, optimize)
+        let link_options = backends::llvm::NativeLinkOptions {
+            search_paths: link_search.to_vec(),
+            link_libs: link_libs.to_vec(),
+        };
+        backends::llvm::compile_ir_to_executable_with_options(
+            &module,
+            &source_name,
+            output_path,
+            optimize,
+            &link_options,
+        )
     }
 
     #[cfg(not(all(
@@ -359,7 +395,15 @@ pub fn build_native_project_with_options(
         )
     )))]
     {
-        let _ = (entry, output_path, debug_info, optimize, config);
+        let _ = (
+            entry,
+            output_path,
+            debug_info,
+            optimize,
+            config,
+            link_search,
+            link_libs,
+        );
         anyhow::bail!(
             "native executable support requires an x86-64 Linux, arm64 macOS, or x86-64 Windows engine built with --features llvm; no bytecode was written"
         )
@@ -385,6 +429,19 @@ pub fn build_native_with_options(
     debug_info: bool,
     optimize: bool,
 ) -> Result<()> {
+    build_native_with_link_options(source_path, output_path, debug_info, optimize, &[], &[])
+}
+
+/// Build a single-file native executable with explicit C/Rust link search paths and libraries.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_native_with_link_options(
+    source_path: &Path,
+    output_path: &Path,
+    debug_info: bool,
+    optimize: bool,
+    link_search: &[::std::path::PathBuf],
+    link_libs: &[String],
+) -> Result<()> {
     #[cfg(all(
         feature = "llvm",
         any(
@@ -400,7 +457,17 @@ pub fn build_native_with_options(
             );
         }
         let (source_path_str, _source, module) = compile_source_file(source_path)?;
-        backends::llvm::compile_ir_to_executable(&module, &source_path_str, output_path, optimize)
+        let link_options = backends::llvm::NativeLinkOptions {
+            search_paths: link_search.to_vec(),
+            link_libs: link_libs.to_vec(),
+        };
+        backends::llvm::compile_ir_to_executable_with_options(
+            &module,
+            &source_path_str,
+            output_path,
+            optimize,
+            &link_options,
+        )
     }
 
     #[cfg(not(all(
@@ -412,7 +479,14 @@ pub fn build_native_with_options(
         )
     )))]
     {
-        let _ = (source_path, output_path, debug_info, optimize);
+        let _ = (
+            source_path,
+            output_path,
+            debug_info,
+            optimize,
+            link_search,
+            link_libs,
+        );
         anyhow::bail!(
             "native executable support requires an x86-64 Linux, arm64 macOS, or x86-64 Windows engine built with --features llvm; no bytecode was written"
         )

@@ -26,6 +26,11 @@ impl ContentHash {
         Self::of_bytes(text.as_bytes())
     }
 
+    /// 原始 32 字节 SHA-256 摘要。
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// 64 位小写十六进制。
     pub fn to_hex(&self) -> String {
         let mut out = String::with_capacity(64);

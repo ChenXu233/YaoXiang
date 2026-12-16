@@ -101,11 +101,11 @@ impl Interpreter {
                 let (s, e, p) = (read(start), read(end), read(step));
                 self.call_stack[fi].set_slot(
                     dst.0 as usize,
-                    RuntimeValue::Range {
+                    RuntimeValue::Range(Box::new(crate::backends::common::value::RangeValue {
                         start: s,
                         end: e,
                         step: p,
-                    },
+                    })),
                 );
                 self.call_stack[fi].advance();
                 Ok(StepOutcome::Continue)
