@@ -249,6 +249,7 @@ VM 位相等的 `Float` 元素）、S4.5（`Struct` 容器：构造调用、数�
       `test_native_vec_store_index_beyond_length_is_rejected_with_location`、
       `test_native_vec_nested_container_is_rejected_with_location`、
       `test_native_std_list_push_and_append_match_vm`、
+      `test_native_std_list_push_matches_vm`、
       `test_native_std_list_borrowed_queries_match_vm`；后端单元判据覆盖标量元素接受集、
       `fn_signature`、所有权口径、元素边界（嵌套/`Dict`/`Set`/结构体/
       闭包）、非常量长度、`StringLength` 的 `String` 口、
@@ -1407,9 +1408,12 @@ feature 分别验收。默认切换后，官方发行引擎必须提供 LLVM；�
 - **覆盖边界**：分配面只覆盖列表字面量与容器构造（常量长度）；**可增长追加已支持**
   （写 `idx == len`，至少 2 倍扩容、别名可见）。迭代/`contains`/嵌套容器、运行期
   长度构造（`Vec(T)()` 的 `len = n`）留后续切片。`std.list` 的
-  `push`/`append`/`len`/`contains` 在 mono 特化后由 AOT 按普通函数分析并发射；
-  尚未特化的函数（如 `get`）与 `.length` 之外的其余库 API 仍在调用点带位置拒绝，
-  指令级的可增长追加可直接写 `xs[xs.length] = v`。
+  `push`/`append` 自 lowering 起（b4635bfe0）在调用点直接展开为末尾写入
+  （`StringLength` + `StoreIndex`，IR 不再产生协议 Call），AOT 经「写 `idx == len`」
+  既有通道与 VM 同结果执行（2026-12-16 裁决：支持集由带位置拒绝改为等价执行）；
+  `len`/`contains` 等特化函数在 mono 特化后由 AOT 按普通函数分析并发射；其余
+  `std.list` 库 API 仍按调用点支持集边界处理，指令级的可增长追加可直接写
+  `xs[xs.length] = v`。
 
 ### 容器（Dict，S4.2）
 

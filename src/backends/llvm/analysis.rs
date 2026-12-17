@@ -1250,8 +1250,11 @@ impl StdBuiltin {
     }
 }
 
-/// `std.list` 原生 FBIP 通道（Phase 2 B2）：只覆盖 `len`/`get`/`append`/`set`/`pop`，
-/// 保留 `std.list.push` 拒绝以维持 20 项 AOT 等价账本边界。
+/// `std.list` 原生 FBIP 通道（Phase 2 B2）：只覆盖 `len`/`get`/`append`/`set`/`pop`。
+/// `push`/`append` 自 lowering 起（b4635bfe0）已展开为 StoreIndex 末尾写入，源码 IR
+/// 不再产生这两个协议 Call：`push` 在通道外（合成 IR 出现即拒绝，单测 std_list_push
+/// 维持该边界），`append` 的通道实现成为防御纵深。支持集边界由账本第 16 条登记
+/// （2026-12-16 裁决，原「push 带位置拒绝」条款废止）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StdListOp {
     Len,

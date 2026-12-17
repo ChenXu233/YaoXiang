@@ -6277,6 +6277,32 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_std_list_push_matches_vm() {
+        // Arrange：std.list.push/std.list.append 自 lowering 起（b4635bfe0）展开为
+        // StringLength+StoreIndex 末尾写入，IR 中不再有协议 Call，AOT 按已支持的
+        // 「写 idx == len」通道等价执行——支持集从带位置拒绝改为与 VM 同结果
+        // （2026-12-16 用户裁决，取代账本第 16 条原「std.list 库函数拒绝」条款）。
+        // 本判据换用 list.append 变体：同一展开通道的第二个公开入口，覆盖命名实参重排后的形态。
+        let source = concat!(
+            "use std.list\n",
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2]\n",
+            "    ys = list.append(xs, 3)\n",
+            "    assert.assert(ys.length == 3, \"append length\")\n",
+            "    assert.assert(ys[2] == 3, \"appended element\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_matches_vm(source, "std_list_append");
+
+        // Assert
+        // assert_native_matches_vm 已逐字节比对 VM 与 O0/O2 的退出码与 stdout。
+    }
+
+    #[test]
     fn test_native_vec_nested_container_is_rejected_with_location() {
         // Arrange：嵌套 Vec 元素在分析层带位置拒绝。
         let dir = TempDir::new().expect("nested vec tempdir");
