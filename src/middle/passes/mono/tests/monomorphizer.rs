@@ -476,6 +476,86 @@ fn test_specialize_substitutes_value_types_and_keeps_slots() {
     );
 }
 
+/// lower 的体占位名与声明泛型参数名不一致时，仍然按结构同一性替换：
+/// 声明 `A`、体值表写 `Vec(T)` 的 push 在 `A = Int` 下必须得到
+/// `Vec(Int)` / `Int`，不能把 `T` 留成悬空名字。
+#[test]
+fn test_specialize_infers_body_placeholder_from_signature() {
+    // Arrange
+    let a = MonoType::TypeRef(Nominal::flat("A").expect("A is bare"));
+    let t = MonoType::TypeRef(Nominal::flat("T").expect("T is bare"));
+    let vec_a = MonoType::Generic {
+        name: Nominal::flat("Vec").expect("Vec is bare"),
+        args: vec![a.clone()],
+    };
+    let vec_t = MonoType::Generic {
+        name: Nominal::flat("Vec").expect("Vec is bare"),
+        args: vec![t.clone()],
+    };
+    let mut generic = make_identity_ir();
+    generic.name = "push".to_string();
+    generic.generic_params = Some(vec!["A".to_string()]);
+    generic.params = vec![vec_a.clone(), a.clone()];
+    generic.return_type = vec_a;
+    if let FunctionBody::Code { locals, values, .. } = &mut generic.body {
+        *locals = vec![LocalSlot::temp(vec_t.clone()), LocalSlot::temp(t.clone())];
+        *values = vec![
+            ValueInfo {
+                ty: vec_t,
+                debug_name: None,
+                defining_block: 0,
+            },
+            ValueInfo {
+                ty: t,
+                debug_name: None,
+                defining_block: 0,
+            },
+        ];
+    }
+    let mut mono = Monomorphizer::new();
+    mono.generic_functions.insert("push".to_string(), generic);
+    let req = InstantiationRequest::new(
+        GenericFunctionId::new("push".to_string(), vec!["A".to_string()]),
+        vec![crate::frontend::core::types::mono::GenericArg::Type(
+            MonoType::Int(64),
+        )],
+        Span::default(),
+    );
+
+    // Act
+    let result = mono
+        .specialize_function(&req)
+        .expect("特化不应报错")
+        .expect("特化应成功");
+
+    // Assert
+    let vec_int = MonoType::Generic {
+        name: Nominal::flat("Vec").expect("Vec is bare"),
+        args: vec![MonoType::Int(64)],
+    };
+    assert_eq!(
+        result.params[0], vec_int,
+        "参数里的 Vec(A) 必须变成 Vec(Int)"
+    );
+    assert_eq!(result.return_type, vec_int, "返回类型必须变成 Vec(Int)");
+    let FunctionBody::Code { locals, values, .. } = &result.body else {
+        panic!("specialized body must be code");
+    };
+    assert_eq!(
+        locals[0].ty, vec_int,
+        "体 local 的 Vec(T) 必须变成 Vec(Int)"
+    );
+    assert_eq!(
+        values[0].ty, vec_int,
+        "体 value 的 Vec(T) 必须变成 Vec(Int)"
+    );
+    assert_eq!(
+        values[1].ty,
+        MonoType::Int(64),
+        "体 value 的 T 必须变成 Int"
+    );
+}
+
 /// 7b.3：特化克隆函数体时块与块级出边原样投影——块未重编号，`successors`
 /// 不必重建（块级 CFG 在 lowering 已定，特化不改控制流）。
 #[test]

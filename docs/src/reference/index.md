@@ -238,7 +238,7 @@ yx run hello.yx
 # 构建字节码
 yx build hello.yx --emit bytecode -o hello.42
 
-# Linux x86-64：构建原生可执行文件（默认 O0；引擎需启用 llvm feature）
+# 宿主原生可执行文件（Linux x86-64 / macOS arm64 / Windows x86-64；默认 O0，引擎需启用 llvm feature）
 yx build hello.yx --emit exe -o hello
 
 # 同一原生路径以 LLVM O2 优化

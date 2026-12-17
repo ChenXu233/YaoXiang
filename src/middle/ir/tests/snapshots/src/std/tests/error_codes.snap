@@ -1,7 +1,7 @@
 module
   fn mk_range(Int(64)) -> Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] }
     slot[0] n : Int(64) @depth1
-    slot[1] r : Int(64) @depth1
+    slot[1] r : Generic { name: "Range", args: [Int(64)] } @depth1
     locals_total=5
     values_total=5
     value v0: Int(64) @block0
@@ -22,7 +22,7 @@ module
     Ret v3
   fn step0(Int(64)) -> Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] }
     slot[0] n : Int(64) @depth1
-    slot[1] r : Int(64) @depth1
+    slot[1] r : Generic { name: "Range", args: [Int(64)] } @depth1
     slot[2] it : Int(64) @depth1
     locals_total=6
     values_total=12
@@ -68,14 +68,14 @@ module
     Drop %1
     Ret v9
   fn main() -> Void
-    slot[0] r : Int(64) @depth1
-    slot[1] e : Int(64) @depth1
-    slot[2] ok_r : Int(64) @depth1
-    slot[3] bad : Int(64) @depth1
-    slot[4] eb : Int(64) @depth1
-    slot[5] good : Int(64) @depth1
-    slot[6] p : Int(64) @depth1
-    slot[7] ep : Int(64) @depth1
+    slot[0] r : Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @depth1
+    slot[1] e : TypeRef("Error") @depth1
+    slot[2] ok_r : Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @depth1
+    slot[3] bad : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[4] eb : TypeRef("Error") @depth1
+    slot[5] good : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[6] p : Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] } @depth1
+    slot[7] ep : TypeRef("Error") @depth1
     locals_total=11
     values_total=55
     value v0: Int(64) @block0

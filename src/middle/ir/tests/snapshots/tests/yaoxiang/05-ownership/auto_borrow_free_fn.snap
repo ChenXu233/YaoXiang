@@ -21,10 +21,10 @@ module
     Ret v0
     Ret v0
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] d1 : Int(64) @depth1
     slot[2] d2 : Int(64) @depth1
-    slot[3] xs : Int(64) @depth1
+    slot[3] xs : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[4] n1 : Int(64) @depth1
     slot[5] n2 : Int(64) @depth1
     locals_total=9

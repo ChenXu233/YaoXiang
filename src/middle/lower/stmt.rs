@@ -1155,6 +1155,13 @@ impl AstToIrGenerator {
                 }
                 // 普通变量
                 let initializer = value.as_ref().map(|v| v.as_ref());
+                // 当前帧已证明的类型事实：显式注解优先，否则取初始化表达式的
+                // `expr_value_type`（sema/结构推导的同一份来源）。显式未知不写进
+                // 槽位；泛型参数保留给单态化替换。
+                let known_type = type_annotation
+                    .as_ref()
+                    .map(|annotation| MonoType::from(annotation.clone()))
+                    .or_else(|| initializer.and_then(|expr| self.expr_value_type(expr)));
                 if let Some(type_ann) = type_annotation {
                     let mono: MonoType = type_ann.clone().into();
                     let type_name = mono.type_name();
@@ -1197,7 +1204,7 @@ impl AstToIrGenerator {
                     existing_idx
                 } else {
                     let idx = self.next_local_slot();
-                    self.register_local(&name, idx);
+                    self.register_local_with_known_type(&name, idx, known_type.clone());
                     idx
                 };
 

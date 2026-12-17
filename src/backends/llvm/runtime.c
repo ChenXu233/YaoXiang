@@ -1,5 +1,10 @@
 // AOT-1 最小原生运行时。此文件在每次原生构建时由系统 C 编译器编译，
 // 最终产物只引用这里导出的 C ABI 与目标系统 C 基础库，不引用 Rust/VM/LLVM。
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+
+#include <errno.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stddef.h>
@@ -7,6 +12,166 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <windows.h>
+
+// MSVC 的 CRT 用下划线前缀名与 _stat64；这里只在 Windows 分支做 ABI 适配，
+// POSIX 路径仍走系统原生入口。目录枚举用 Win32 FindFirstFileA/FindNextFileA
+// 实现同一份 DIR/dirent 形态，供 read_dir 与 walk 共用。
+#define stat _stat64
+#define mkdir(path, mode) _mkdir(path)
+#define rmdir _rmdir
+#define unlink _unlink
+#define close _close
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#endif
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
+
+struct dirent {
+    char d_name[260];
+};
+
+typedef struct yx_win_dir {
+    HANDLE handle;
+    WIN32_FIND_DATAA data;
+    struct dirent entry;
+    int first;
+} DIR;
+
+static void yx_win_dir_copy_name(DIR *dir) {
+    size_t length = 0;
+    while (length + 1 < sizeof(dir->entry.d_name) && dir->data.cFileName[length] != '\0') {
+        length += 1;
+    }
+    memcpy(dir->entry.d_name, dir->data.cFileName, length);
+    dir->entry.d_name[length] = '\0';
+}
+
+static DIR *yx_win_opendir(const char *path) {
+    const size_t path_len = strlen(path);
+    char *pattern = malloc(path_len + 3);
+    if (pattern == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    memcpy(pattern, path, path_len);
+    size_t cursor = path_len;
+    if (cursor == 0 || (pattern[cursor - 1] != '/' && pattern[cursor - 1] != '\\')) {
+        pattern[cursor] = '/';
+        cursor += 1;
+    }
+    pattern[cursor] = '*';
+    pattern[cursor + 1] = '\0';
+    DIR *dir = calloc(1, sizeof(DIR));
+    if (dir == NULL) {
+        free(pattern);
+        errno = ENOMEM;
+        return NULL;
+    }
+    dir->handle = FindFirstFileA(pattern, &dir->data);
+    free(pattern);
+    if (dir->handle == INVALID_HANDLE_VALUE) {
+        free(dir);
+        errno = ENOENT;
+        return NULL;
+    }
+    dir->first = 1;
+    yx_win_dir_copy_name(dir);
+    return dir;
+}
+
+static struct dirent *yx_win_readdir(DIR *dir) {
+    if (dir == NULL) {
+        return NULL;
+    }
+    if (dir->first != 0) {
+        dir->first = 0;
+        return &dir->entry;
+    }
+    if (!FindNextFileA(dir->handle, &dir->data)) {
+        return NULL;
+    }
+    yx_win_dir_copy_name(dir);
+    return &dir->entry;
+}
+
+static int yx_win_closedir(DIR *dir) {
+    if (dir == NULL) {
+        return 0;
+    }
+    FindClose(dir->handle);
+    free(dir);
+    return 0;
+}
+
+#define opendir yx_win_opendir
+#define readdir yx_win_readdir
+#define closedir yx_win_closedir
+
+static char *yx_win_mkdtemp(char *template) {
+    if (_mktemp_s(template, strlen(template) + 1) != 0) {
+        return NULL;
+    }
+    if (_mkdir(template) != 0) {
+        return NULL;
+    }
+    return template;
+}
+
+static int yx_win_mkstemp(char *template) {
+    if (_mktemp_s(template, strlen(template) + 1) != 0) {
+        return -1;
+    }
+    int descriptor = -1;
+    if (_sopen_s(
+            &descriptor,
+            template,
+            _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY,
+            _SH_DENYNO,
+            _S_IREAD | _S_IWRITE
+        ) != 0) {
+        return -1;
+    }
+    return descriptor;
+}
+
+#define mkdtemp yx_win_mkdtemp
+#define mkstemp yx_win_mkstemp
+
+#define YX_IS_PATH_SEP(c) ((c) == '/' || (c) == '\\')
+#else
+#include <dirent.h>
+#include <unistd.h>
+#define YX_IS_PATH_SEP(c) ((c) == '/')
+#endif
+
+#ifdef _WIN32
+// Windows CRT 默认文本模式会把 stdout 的 \n 翻成 \r\n，读取时还会做 CRLF 翻译；
+// VM 的 stdout 是 LF 字节流。所有控制台入口首次调用时把三条标准流切到二进制
+// 模式，保证 stdout 字节、read_line 与原地错误诊断在 Windows 与 VM 一致。
+static int yx_stdio_binary_ready = 0;
+static void yx_stdio_init_binary(void) {
+    if (yx_stdio_binary_ready == 0) {
+        yx_stdio_binary_ready = 1;
+        _setmode(_fileno(stdin), _O_BINARY);
+        _setmode(_fileno(stdout), _O_BINARY);
+        _setmode(_fileno(stderr), _O_BINARY);
+    }
+}
+#else
+#define yx_stdio_init_binary() ((void)0)
+#endif
 
 typedef struct {
     const char *file;
@@ -21,6 +186,7 @@ __attribute__((noreturn)) static void yx_fail(
     uint64_t message_len,
     YxLocation location
 ) {
+    yx_stdio_init_binary();
     fprintf(stderr, "error[E%04" PRIu64 "]: ", code);
     if (message != NULL) {
         fwrite(message, 1, (size_t)message_len, stderr);
@@ -88,6 +254,7 @@ __attribute__((noreturn)) void __yx_rt_shift_overflow(YX_LOCATION_ARGS) {
 
 void __yx_rt_print_i64(int64_t value, int64_t newline) {
     char buffer[32];
+    yx_stdio_init_binary();
     const int written = snprintf(buffer, sizeof buffer, "%" PRId64, value);
     if (written > 0) {
         fwrite(buffer, 1, (size_t)written, stdout);
@@ -98,6 +265,7 @@ void __yx_rt_print_i64(int64_t value, int64_t newline) {
 }
 
 void __yx_rt_print_bool(int64_t value, int64_t newline) {
+    yx_stdio_init_binary();
     const char *text = value != 0 ? "true" : "false";
     fwrite(text, 1, value != 0 ? 4u : 5u, stdout);
     if (newline != 0) {
@@ -106,12 +274,100 @@ void __yx_rt_print_bool(int64_t value, int64_t newline) {
 }
 
 void __yx_rt_print_str(const char *ptr, uint64_t len, int64_t newline) {
+    yx_stdio_init_binary();
     if (len != 0) {
         fwrite(ptr, 1, (size_t)len, stdout);
     }
     if (newline != 0) {
         fputc('\n', stdout);
     }
+}
+
+// 多参数 print/println 的参数分隔符：VM 的 format_value_with_prefix 用单个空格。
+void __yx_rt_print_space(void) {
+    yx_stdio_init_binary();
+    fputc(' ', stdout);
+}
+
+// std.math 的整数/浮点标量入口。Int.abs 用无符号取负，避免 INT64_MIN
+// 的有符号溢出 UB；Float 直接转 libm，NaN/符号零语义与 Rust f64 对应函数一致
+// （fmax/fmin 为 IEEE maxNum/minNum，单个 NaN 时返回另一个操作数）。
+int64_t __yx_rt_math_abs_i64(int64_t value) {
+    return value < 0 ? (int64_t)(0u - (uint64_t)value) : value;
+}
+
+int64_t __yx_rt_math_max_i64(int64_t lhs, int64_t rhs) {
+    return lhs > rhs ? lhs : rhs;
+}
+
+int64_t __yx_rt_math_min_i64(int64_t lhs, int64_t rhs) {
+    return lhs < rhs ? lhs : rhs;
+}
+
+double __yx_rt_math_fabs(double value) {
+    return fabs(value);
+}
+
+double __yx_rt_math_fmax(double lhs, double rhs) {
+    return fmax(lhs, rhs);
+}
+
+double __yx_rt_math_fmin(double lhs, double rhs) {
+    return fmin(lhs, rhs);
+}
+
+double __yx_rt_math_sqrt(double value) {
+    return sqrt(value);
+}
+
+double __yx_rt_math_floor(double value) {
+    return floor(value);
+}
+
+double __yx_rt_math_ceil(double value) {
+    return ceil(value);
+}
+
+double __yx_rt_math_round(double value) {
+    return round(value);
+}
+
+// std.math.clamp：min > max 是调用方实参错误；VM 报 E6007 + 位置，这里用
+// 同一码与位置走运行时诊断，不 panic/不返回错值。
+int64_t __yx_rt_math_clamp_i64(
+    int64_t value,
+    int64_t min,
+    int64_t max,
+    YX_LOCATION_ARGS
+) {
+    if (min > max) {
+        char message[128];
+        const int written = snprintf(
+            message,
+            sizeof message,
+            "math.clamp: min must be <= max, got min = %" PRId64 ", max = %" PRId64,
+            min,
+            max
+        );
+        yx_fail(6007, message, written > 0 ? (uint64_t)written : 0, YX_LOCATION);
+    }
+    return value < min ? min : (value > max ? max : value);
+}
+
+double __yx_rt_math_pow(double base, double exponent) {
+    return pow(base, exponent);
+}
+
+double __yx_rt_math_sin(double value) {
+    return sin(value);
+}
+
+double __yx_rt_math_cos(double value) {
+    return cos(value);
+}
+
+double __yx_rt_math_tan(double value) {
+    return tan(value);
 }
 
 // `std.string.len` 的口径是 Unicode 码点数（`src/std/string.rs` 的 `native_len`，
@@ -222,12 +478,14 @@ __attribute__((noreturn)) static void yx_rc_fatal(
     const char *message,
     const void *object
 ) {
+    yx_stdio_init_binary();
     fprintf(stderr, "yx-rc: %s (object=%p)\n", message, object);
     fflush(stderr);
     exit(1);
 }
 
 static void yx_rc_report(void) {
+    yx_stdio_init_binary();
     fprintf(
         stderr,
         "yx-rc: alloc=%" PRIu64 " free=%" PRIu64 " live=%" PRIu64 "\n",
@@ -326,7 +584,8 @@ void __yx_rt_release_destroy(void *object) {
     }
     YxObjectHeader *header = yx_rc_header(object);
     if ((header->kind == YX_OBJECT_KIND_ENV || header->kind == YX_OBJECT_KIND_VEC ||
-         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE) &&
+         header->kind == YX_OBJECT_KIND_DICT || header->kind == YX_OBJECT_KIND_TUPLE ||
+         header->kind == YX_OBJECT_KIND_STRUCT) &&
         header->destroy != NULL) {
         header->destroy(object);
     }
@@ -356,6 +615,51 @@ void __yx_rt_release(void *object) {
         return;
     }
     __yx_rt_release_destroy(object);
+}
+
+// ── 全局堆根（S4.7）───────────────────────────────────────────────
+//
+// 模块级容器/Struct 全局是程序生命周期的根：module init 把拥有对象写进
+// 静态槽，函数读写共享同一句柄。槽位本身是 void*，程序退出时由 atexit
+// 统一 release 一次；先注册后释放，槽位在 Drop(Global) 后置 NULL，退出
+// 钩子跳过空槽。这不让全局根参与函数帧的生命周期，也不改变局部槽的释放
+// 事实。
+static void ***yx_global_roots = NULL;
+static size_t yx_global_root_count = 0;
+static size_t yx_global_root_capacity = 0;
+
+static void yx_release_global_roots(void) {
+    for (size_t index = 0; index < yx_global_root_count; index += 1) {
+        void **slot = yx_global_roots[index];
+        if (slot == NULL || *slot == NULL) {
+            continue;
+        }
+        void *value = *slot;
+        *slot = NULL;
+        __yx_rt_release(value);
+    }
+}
+
+void __yx_rt_release_global_roots(void) {
+    yx_release_global_roots();
+}
+
+void __yx_rt_register_global(void **slot) {
+    if (yx_global_root_count == yx_global_root_capacity) {
+        size_t capacity = yx_global_root_capacity == 0 ? 8 : yx_global_root_capacity * 2;
+        void ***roots = realloc(yx_global_roots, capacity * sizeof(*roots));
+        if (roots == NULL) {
+            fputs("error: cannot allocate global heap root table\n", stderr);
+            exit(1);
+        }
+        yx_global_roots = roots;
+        yx_global_root_capacity = capacity;
+    }
+    if (yx_global_root_count == 0) {
+        atexit(yx_release_global_roots);
+    }
+    yx_global_roots[yx_global_root_count] = slot;
+    yx_global_root_count += 1;
 }
 
 // ── 闭包环境（curry）─────────────────────────────────────────────
@@ -399,7 +703,7 @@ void *__yx_rt_env_alloc(uint64_t bytes, YxEnvDestroy destroy) {
 // 记为 STRUCT（7），字段区按发射层的 StructShape 顺序排列。第一片只收
 // Int/Bool/Float 标量字段，没有需要 release 的字段，析构槽登记 NULL；
 // String 字段留后续切片。
-void *__yx_rt_struct_alloc(uint64_t bytes) {
+void *__yx_rt_struct_alloc(uint64_t bytes, void (*destroy)(void *)) {
     yx_rc_trace();
     if (bytes > SIZE_MAX - sizeof(YxObjectHeader)) {
         fputs("error: struct payload is too large to allocate\n", stderr);
@@ -414,7 +718,7 @@ void *__yx_rt_struct_alloc(uint64_t bytes) {
     header->refcount = 1;
     header->kind = YX_OBJECT_KIND_STRUCT;
     header->size = bytes;
-    header->destroy = NULL;
+    header->destroy = destroy;
     void *payload = (void *)(header + 1);
     if (yx_rc_trace()) {
         yx_rc_allocs += 1;
@@ -467,6 +771,158 @@ int64_t __yx_rt_str_cmp(
     return lhs_len < rhs_len ? -1 : 1;
 }
 
+// 子串/前后缀判定：按显式长度比较，needle 为空时 contains 恒真、
+// starts_with/ends_with 恒真；hay_len < needle_len 时 contains 与 starts_with
+// 为假。返回 1/0。
+int64_t __yx_rt_str_contains(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *needle,
+    uint64_t needle_len
+) {
+    if (needle_len == 0) {
+        return 1;
+    }
+    if (needle_len > hay_len) {
+        return 0;
+    }
+    const uint64_t last = hay_len - needle_len;
+    for (uint64_t index = 0; index <= last; index += 1) {
+        if (memcmp(hay + index, needle, (size_t)needle_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int64_t __yx_rt_str_starts_with(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *prefix,
+    uint64_t prefix_len
+) {
+    if (prefix_len > hay_len) {
+        return 0;
+    }
+    return prefix_len == 0 || memcmp(hay, prefix, (size_t)prefix_len) == 0 ? 1 : 0;
+}
+
+int64_t __yx_rt_str_ends_with(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *suffix,
+    uint64_t suffix_len
+) {
+    if (suffix_len > hay_len) {
+        return 0;
+    }
+    return suffix_len == 0 ||
+                   memcmp(hay + (hay_len - suffix_len), suffix, (size_t)suffix_len) == 0
+               ? 1
+               : 0;
+}
+
+// UTF-8 前缀码点数（合法 UTF-8 上等于 Rust `chars().count()`；只数
+// 非续字节，不做解码校验）。std.string.index_of 返回码点下标，不是字节偏移。
+static uint64_t __yx_utf8_prefix_codepoints(const uint8_t *bytes, uint64_t len) {
+    uint64_t count = 0;
+    for (uint64_t index = 0; index < len; index += 1) {
+        if ((bytes[index] & 0xC0) != 0x80) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// 子串首次出现位置，返回**码点下标**（与 src/std/string.rs 的 native_index_of
+// 同口径）；未命中返回 -1，空 needle 返回 0。
+int64_t __yx_rt_str_index_of(
+    const uint8_t *hay,
+    uint64_t hay_len,
+    const uint8_t *needle,
+    uint64_t needle_len
+) {
+    if (needle_len == 0) {
+        return 0;
+    }
+    if (needle_len > hay_len) {
+        return -1;
+    }
+    const uint64_t last = hay_len - needle_len;
+    for (uint64_t index = 0; index <= last; index += 1) {
+        if (memcmp(hay + index, needle, (size_t)needle_len) == 0) {
+            return (int64_t)__yx_utf8_prefix_codepoints(hay, index);
+        }
+    }
+    return -1;
+}
+
+// 解码一个 UTF-8 码点，返回字节宽度（1..4）；非法/截断返回 0，不改 *scalar。
+static uint64_t yx_utf8_decode(
+    const uint8_t *bytes,
+    uint64_t len,
+    uint32_t *scalar
+) {
+    if (len == 0) {
+        return 0;
+    }
+    const uint8_t lead = bytes[0];
+    uint64_t width = 1;
+    uint32_t value = 0;
+    if (lead < 0x80) {
+        value = lead;
+    } else if ((lead & 0xE0) == 0xC0) {
+        width = 2;
+        value = lead & 0x1F;
+    } else if ((lead & 0xF0) == 0xE0) {
+        width = 3;
+        value = lead & 0x0F;
+    } else if ((lead & 0xF8) == 0xF0) {
+        width = 4;
+        value = lead & 0x07;
+    } else {
+        return 0;
+    }
+    if (width > len) {
+        return 0;
+    }
+    for (uint64_t offset = 1; offset < width; offset += 1) {
+        if ((bytes[offset] & 0xC0) != 0x80) {
+            return 0;
+        }
+        value = (value << 6) | (bytes[offset] & 0x3F);
+    }
+    *scalar = value;
+    return width;
+}
+
+// 第 index 个码点的标量值（Rust `chars().nth(index)`）；越界或非法 UTF-8
+// 返回 -1。只服务于 std.string.char_code，输入按合法 UTF-8 字节流处理。
+int64_t __yx_rt_str_char_code(
+    const uint8_t *bytes,
+    uint64_t len,
+    int64_t index
+) {
+    if (index < 0) {
+        return -1;
+    }
+    uint64_t target = (uint64_t)index;
+    uint64_t cursor = 0;
+    while (cursor < len) {
+        uint32_t scalar = 0;
+        const uint64_t width = yx_utf8_decode(bytes + cursor, len - cursor, &scalar);
+        if (width == 0) {
+            return -1;
+        }
+        if (target == 0) {
+            return (int64_t)scalar;
+        }
+        target -= 1;
+        cursor += width;
+    }
+    return -1;
+}
+
 // ── owned 字符串（S3.2）──────────────────────────────────────────
 //
 // 与闭包环境共用同一套 32 字节头：载荷是 UTF-8 字节，值仍是 { ptr, len }，
@@ -482,22 +938,14 @@ int64_t __yx_rt_str_cmp(
 // stderr 并退出 1，不返回 null——null 会被两个入口的 null 空转吞掉，变成
 // 「看起来成功、内容为空」的静默错值。
 
-void *__yx_rt_str_concat(
-    const uint8_t *lhs,
-    uint64_t lhs_len,
-    const uint8_t *rhs,
-    uint64_t rhs_len
-) {
+// 分配一个新的 owned 字符串对象，返回载荷首地址（refcount = 1，空串也占
+// 1 字节载荷，指针唯一）。分配失败写 stderr 并退出 1——调用方按非空处理。
+static uint8_t *yx_string_alloc(uint64_t length) {
     yx_rc_trace();
-    if (lhs_len > UINT64_MAX - rhs_len) {
-        fputs("error: string concatenation length overflows\n", stderr);
-        exit(1);
-    }
-    const uint64_t length = lhs_len + rhs_len;
     const uint64_t payload = length == 0 ? 1 : length;
     YxObjectHeader *header = malloc(sizeof(YxObjectHeader) + (size_t)payload);
     if (header == NULL) {
-        fputs("error: out of memory while concatenating strings\n", stderr);
+        fputs("error: out of memory while allocating string\n", stderr);
         exit(1);
     }
     header->refcount = 1;
@@ -505,17 +953,58 @@ void *__yx_rt_str_concat(
     header->size = length;
     header->destroy = NULL;
     uint8_t *bytes = (uint8_t *)(header + 1);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(bytes);
+    }
+    return bytes;
+}
+
+void *__yx_rt_str_concat(
+    const uint8_t *lhs,
+    uint64_t lhs_len,
+    const uint8_t *rhs,
+    uint64_t rhs_len
+) {
+    if (lhs_len > UINT64_MAX - rhs_len) {
+        fputs("error: string concatenation length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = lhs_len + rhs_len;
+    uint8_t *bytes = yx_string_alloc(length);
     if (lhs_len != 0) {
         memcpy(bytes, lhs, (size_t)lhs_len);
     }
     if (rhs_len != 0) {
         memcpy(bytes + lhs_len, rhs, (size_t)rhs_len);
     }
-    if (yx_rc_trace()) {
-        yx_rc_allocs += 1;
-        yx_rc_track(bytes);
-    }
     return bytes;
+}
+
+// std.string.repeat：`s.repeat(n)` 的字节级重复；n < 0 在 VM 侧会被转成
+// 巨大 usize，这里按长度溢出/分配失败显式退出，不返回部分对象。
+void *__yx_rt_str_repeat(
+    const uint8_t *bytes,
+    uint64_t len,
+    int64_t count
+) {
+    if (count < 0) {
+        fputs("error: string repeat count is negative\n", stderr);
+        exit(1);
+    }
+    const uint64_t repeats = (uint64_t)count;
+    if (repeats != 0 && len > UINT64_MAX / repeats) {
+        fputs("error: string repeat length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = len * repeats;
+    uint8_t *result = yx_string_alloc(length);
+    for (uint64_t index = 0; index < repeats; index += 1) {
+        if (len != 0) {
+            memcpy(result + index * len, bytes, (size_t)len);
+        }
+    }
+    return result;
 }
 
 // FBIP 独占原地复用字符串拼接（Phase 2 B2）：消费 `lhs` 的所有权引用。
@@ -595,6 +1084,703 @@ typedef struct {
 } YxString;
 
 _Static_assert(sizeof(YxString) == 16, "Vec(String) elements must stay 16 bytes");
+
+// 码点下标 → UTF-8 字节偏移；下标超过总数时返回 len。只按前导/续字节
+// 走宽度，输入按合法 UTF-8 处理（与 std.string.substring 的 VM 口径一致）。
+static uint64_t yx_utf8_offset(
+    const uint8_t *bytes,
+    uint64_t len,
+    uint64_t codepoints
+) {
+    uint64_t cursor = 0;
+    uint64_t remaining = codepoints;
+    while (cursor < len && remaining != 0) {
+        const uint8_t lead = bytes[cursor];
+        uint64_t width = 1;
+        if ((lead & 0xF8) == 0xF0) {
+            width = 4;
+        } else if ((lead & 0xF0) == 0xE0) {
+            width = 3;
+        } else if ((lead & 0xE0) == 0xC0) {
+            width = 2;
+        }
+        if (cursor + width > len) {
+            width = 1;
+        }
+        cursor += width;
+        remaining -= 1;
+    }
+    return cursor;
+}
+
+// std.string.substring：码点区间 [start, end)，端点按 VM 语义 clamp；
+// 负 start 等价于起点被 clamp 到末尾（结果为空），负 end 取总码点数。
+// 返回新建 owned 字符串，空结果也是独立对象。
+YxString __yx_rt_str_substring(
+    const uint8_t *bytes,
+    uint64_t len,
+    int64_t start_raw,
+    int64_t end_raw
+) {
+    const uint64_t total = __yx_utf8_prefix_codepoints(bytes, len);
+    uint64_t end = end_raw < 0 ? total : (uint64_t)end_raw;
+    if (end > total) {
+        end = total;
+    }
+    uint64_t start = start_raw < 0 ? total : (uint64_t)start_raw;
+    if (start > end) {
+        start = end;
+    }
+    const uint64_t start_offset = yx_utf8_offset(bytes, len, start);
+    const uint64_t end_offset = yx_utf8_offset(bytes, len, end);
+    const uint64_t length = end_offset - start_offset;
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, bytes + start_offset, (size_t)length);
+    }
+    YxString value = {result, length};
+    return value;
+}
+
+// std.string.replace：替换全部**不重叠**出现（Rust str::replace 口径）；
+// old 为空时返回 s 的新 owned 副本。结果长度按出现次数结算，不改操作数。
+YxString __yx_rt_str_replace(
+    const uint8_t *bytes,
+    uint64_t len,
+    const uint8_t *old,
+    uint64_t old_len,
+    const uint8_t *replacement,
+    uint64_t replacement_len
+) {
+    uint64_t count = 0;
+    if (old_len != 0 && old_len <= len) {
+        uint64_t cursor = 0;
+        while (cursor + old_len <= len) {
+            if (memcmp(bytes + cursor, old, (size_t)old_len) == 0) {
+                count += 1;
+                cursor += old_len;
+            } else {
+                cursor += 1;
+            }
+        }
+    }
+    const uint64_t removed = count * old_len;
+    if (replacement_len != 0 && count > UINT64_MAX / replacement_len) {
+        fputs("error: string replace length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t added = count * replacement_len;
+    if (added > UINT64_MAX - (len - removed)) {
+        fputs("error: string replace length overflows\n", stderr);
+        exit(1);
+    }
+    const uint64_t result_len = len - removed + added;
+    uint8_t *result = yx_string_alloc(result_len);
+    uint64_t read_cursor = 0;
+    uint64_t write_cursor = 0;
+    if (count != 0) {
+        while (read_cursor + old_len <= len) {
+            if (memcmp(bytes + read_cursor, old, (size_t)old_len) == 0) {
+                if (replacement_len != 0) {
+                    memcpy(
+                        result + write_cursor,
+                        replacement,
+                        (size_t)replacement_len
+                    );
+                    write_cursor += replacement_len;
+                }
+                read_cursor += old_len;
+            } else {
+                result[write_cursor] = bytes[read_cursor];
+                write_cursor += 1;
+                read_cursor += 1;
+            }
+        }
+    }
+    if (read_cursor < len) {
+        memcpy(result + write_cursor, bytes + read_cursor, (size_t)(len - read_cursor));
+    }
+    YxString value = {result, result_len};
+    return value;
+}
+
+// Unicode White_Space 属性（Rust char::is_whitespace 的集合）：U+0009..000D、
+// U+0020、U+0085、U+00A0、U+1680、U+2000..200A、U+2028、U+2029、U+202F、
+// U+205F、U+3000。
+static int yx_is_unicode_whitespace(uint32_t scalar) {
+    return (scalar >= 0x09 && scalar <= 0x0D) || scalar == 0x20 ||
+           scalar == 0x85 || scalar == 0xA0 || scalar == 0x1680 ||
+           (scalar >= 0x2000 && scalar <= 0x200A) || scalar == 0x2028 ||
+           scalar == 0x2029 || scalar == 0x202F || scalar == 0x205F ||
+           scalar == 0x3000;
+}
+
+// std.string.trim：去掉首尾 Unicode White_Space（Rust str::trim 口径），返回
+// 新建 owned 字符串；全空白结果为独立空串。
+YxString __yx_rt_str_trim(const uint8_t *bytes, uint64_t len) {
+    uint64_t start = 0;
+    while (start < len) {
+        uint32_t scalar = 0;
+        const uint64_t width = yx_utf8_decode(bytes + start, len - start, &scalar);
+        if (width == 0 || !yx_is_unicode_whitespace(scalar)) {
+            break;
+        }
+        start += width;
+    }
+    uint64_t end = len;
+    while (end > start) {
+        uint64_t begin = end - 1;
+        while (begin > start && (bytes[begin] & 0xC0) == 0x80) {
+            begin -= 1;
+        }
+        uint32_t scalar = 0;
+        const uint64_t width = yx_utf8_decode(bytes + begin, end - begin, &scalar);
+        if (width == 0 || begin + width != end ||
+            !yx_is_unicode_whitespace(scalar)) {
+            break;
+        }
+        end = begin;
+    }
+    const uint64_t length = end - start;
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, bytes + start, (size_t)length);
+    }
+    YxString value = {result, length};
+    return value;
+}
+
+// std.io.read_line：读一行（去掉尾部 \n，若为 CRLF 再去掉 \r），EOF 返回空串。
+// 返回新建 owned 字符串；读失败写 stderr 并退出 1。
+YxString __yx_rt_read_line(void) {
+    yx_stdio_init_binary();
+    size_t capacity = 128;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (buffer == NULL) {
+        fputs("error: out of memory while reading a line\n", stderr);
+        exit(1);
+    }
+    int ch = 0;
+    while ((ch = fgetc(stdin)) != EOF && ch != '\n') {
+        if (length + 1 == capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                fputs("error: input line is too long\n", stderr);
+                exit(1);
+            }
+            capacity *= 2;
+            char *grown = realloc(buffer, capacity);
+            if (grown == NULL) {
+                fputs("error: out of memory while reading a line\n", stderr);
+                exit(1);
+            }
+            buffer = grown;
+        }
+        buffer[length] = (char)ch;
+        length += 1;
+    }
+    if (ch == EOF && ferror(stdin)) {
+        fputs("error: failed to read a line\n", stderr);
+        exit(1);
+    }
+    if (length != 0 && buffer[length - 1] == '\r') {
+        length -= 1;
+    }
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, buffer, length);
+    }
+    free(buffer);
+    YxString value = {result, length};
+    return value;
+}
+
+// std.fs 的 C 入口。路径是 {ptr, len}（不以 NUL 结尾），先复制成 NUL 终止
+// 的临时缓冲；嵌入 NUL 视为非法路径。文件内容按字节读写，不校验 UTF-8。
+static char *yx_path_cstr(const uint8_t *path, uint64_t path_len) {
+    if (memchr(path, 0, (size_t)path_len) != NULL) {
+        fputs("error: file path contains a NUL byte\n", stderr);
+        exit(1);
+    }
+    char *buffer = malloc((size_t)path_len + 1);
+    if (buffer == NULL) {
+        fputs("error: out of memory while copying a file path\n", stderr);
+        exit(1);
+    }
+    if (path_len != 0) {
+        memcpy(buffer, path, (size_t)path_len);
+    }
+    buffer[path_len] = '\0';
+    return buffer;
+}
+
+__attribute__((noreturn)) static void yx_fs_fail(
+    const char *operation,
+    const char *path
+) {
+    char message[512];
+    const int written = snprintf(
+        message,
+        sizeof message,
+        "Failed to %s '%s': %s",
+        operation,
+        path,
+        strerror(errno)
+    );
+    yx_fail(
+        6007,
+        message,
+        written > 0 ? (uint64_t)written : 0,
+        (YxLocation){NULL, 0, 0, 0}
+    );
+}
+
+YxString __yx_rt_fs_read_file(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    FILE *file = fopen(cpath, "rb");
+    if (file == NULL) {
+        yx_fs_fail("read file", cpath);
+    }
+    size_t capacity = 4096;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (buffer == NULL) {
+        fclose(file);
+        free(cpath);
+        fputs("error: out of memory while reading a file\n", stderr);
+        exit(1);
+    }
+    for (;;) {
+        if (length == capacity) {
+            if (capacity > SIZE_MAX / 2) {
+                fclose(file);
+                free(buffer);
+                free(cpath);
+                fputs("error: file is too large\n", stderr);
+                exit(1);
+            }
+            capacity *= 2;
+            char *grown = realloc(buffer, capacity);
+            if (grown == NULL) {
+                fclose(file);
+                free(buffer);
+                free(cpath);
+                fputs("error: out of memory while reading a file\n", stderr);
+                exit(1);
+            }
+            buffer = grown;
+        }
+        const size_t read = fread(buffer + length, 1, capacity - length, file);
+        length += read;
+        if (read == 0) {
+            if (ferror(file)) {
+                fclose(file);
+                free(buffer);
+                free(cpath);
+                yx_fs_fail("read file", cpath);
+            }
+            break;
+        }
+    }
+    fclose(file);
+    free(cpath);
+    uint8_t *result = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(result, buffer, length);
+    }
+    free(buffer);
+    YxString value = {result, length};
+    return value;
+}
+
+int64_t __yx_rt_fs_write_file(
+    const uint8_t *path,
+    uint64_t path_len,
+    const uint8_t *content,
+    uint64_t content_len,
+    int64_t append
+) {
+    char *cpath = yx_path_cstr(path, path_len);
+    FILE *file = fopen(cpath, append != 0 ? "ab" : "wb");
+    if (file == NULL) {
+        yx_fs_fail(append != 0 ? "append to file" : "write file", cpath);
+    }
+    if (content_len != 0 && fwrite(content, 1, (size_t)content_len, file) != content_len) {
+        fclose(file);
+        yx_fs_fail("write file", cpath);
+    }
+    if (fclose(file) != 0) {
+        yx_fs_fail("close file", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_stat(const uint8_t *path, uint64_t path_len, int64_t kind) {
+    char *cpath = yx_path_cstr(path, path_len);
+    struct stat info;
+    const int found = stat(cpath, &info) == 0;
+    free(cpath);
+    if (!found) {
+        return 0;
+    }
+    if (kind == 0) {
+        return 1;
+    }
+    if (kind == 1) {
+        return S_ISREG(info.st_mode) ? 1 : 0;
+    }
+    return S_ISDIR(info.st_mode) ? 1 : 0;
+}
+
+// std.fs 路径分量操作（平台分隔符：Windows '\'、其它 '/'；与 Rust Path 的常用成功路径同口径）。
+static YxString yx_path_string(const uint8_t *bytes, uint64_t len) {
+    uint8_t *result = yx_string_alloc(len);
+    if (len != 0) {
+        memcpy(result, bytes, (size_t)len);
+    }
+    YxString value = {result, len};
+    return value;
+}
+
+YxString __yx_rt_fs_path_join(
+    const uint8_t *base,
+    uint64_t base_len,
+    const uint8_t *rel,
+    uint64_t rel_len
+) {
+    if (rel_len != 0 && YX_IS_PATH_SEP(rel[0])) {
+        return yx_path_string(rel, rel_len);
+    }
+    if (base_len == 0) {
+        return yx_path_string(rel, rel_len);
+    }
+    // 与 Rust Path::join 一致：保留 base 原有的尾分隔符；没有时才按平台补一个。
+    const uint64_t base_used = base_len;
+    const int needs_separator = !YX_IS_PATH_SEP(base[base_used - 1]);
+#ifdef _WIN32
+    const char separator = '\\';
+#else
+    const char separator = '/';
+#endif
+    if (base_used > UINT64_MAX - rel_len - 1) {
+        fputs("error: joined path is too long\n", stderr);
+        exit(1);
+    }
+    const uint64_t length = base_used + (needs_separator ? 1 : 0) + rel_len;
+    uint8_t *joined = malloc((size_t)length + 1);
+    if (joined == NULL) {
+        fputs("error: out of memory while joining paths\n", stderr);
+        exit(1);
+    }
+    memcpy(joined, base, (size_t)base_used);
+    uint64_t cursor = base_used;
+    if (needs_separator) {
+        joined[cursor] = separator;
+        cursor += 1;
+    }
+    if (rel_len != 0) {
+        memcpy(joined + cursor, rel, (size_t)rel_len);
+    }
+    YxString value = yx_path_string(joined, length);
+    free(joined);
+    return value;
+}
+
+YxString __yx_rt_fs_path_basename(const uint8_t *path, uint64_t path_len) {
+    uint64_t end = path_len;
+    while (end > 1 && YX_IS_PATH_SEP(path[end - 1])) {
+        end -= 1;
+    }
+    if (end == 1 && YX_IS_PATH_SEP(path[0])) {
+        return yx_path_string(path, 0);
+    }
+    uint64_t start = end;
+    while (start > 0 && !YX_IS_PATH_SEP(path[start - 1])) {
+        start -= 1;
+    }
+    const uint64_t length = end - start;
+    if ((length == 1 && path[start] == '.') ||
+        (length == 2 && path[start] == '.' && path[start + 1] == '.')) {
+        return yx_path_string(path, 0);
+    }
+    return yx_path_string(path + start, length);
+}
+
+YxString __yx_rt_fs_path_dirname(const uint8_t *path, uint64_t path_len) {
+    uint64_t end = path_len;
+    while (end > 1 && YX_IS_PATH_SEP(path[end - 1])) {
+        end -= 1;
+    }
+    if (end == 0) {
+        return yx_path_string(path, 0);
+    }
+    uint64_t slash = end;
+    while (slash > 0 && !YX_IS_PATH_SEP(path[slash - 1])) {
+        slash -= 1;
+    }
+    if (slash == 0) {
+        return yx_path_string(path, 0);
+    }
+    while (slash > 1 && YX_IS_PATH_SEP(path[slash - 1])) {
+        slash -= 1;
+    }
+    return yx_path_string(path, slash);
+}
+
+YxString __yx_rt_fs_path_extension(const uint8_t *path, uint64_t path_len) {
+    uint64_t end = path_len;
+    while (end > 1 && YX_IS_PATH_SEP(path[end - 1])) {
+        end -= 1;
+    }
+    uint64_t start = end;
+    while (start > 0 && !YX_IS_PATH_SEP(path[start - 1])) {
+        start -= 1;
+    }
+    if (start == end || path[start] == '.') {
+        return yx_path_string(path, 0);
+    }
+    uint64_t cursor = end;
+    while (cursor > start && path[cursor - 1] != '.') {
+        cursor -= 1;
+    }
+    if (cursor == start) {
+        return yx_path_string(path, 0);
+    }
+    return yx_path_string(path + cursor, end - cursor);
+}
+
+// std.fs 目录/条目操作。成功返回 1；失败写 E6007 并退出 1（与 VM 的
+// runtime_only 错误路径同.exit 语义）。
+static int yx_fs_mkdir_single(const char *path) {
+    if (mkdir(path, 0777) != 0 && errno != EEXIST) {
+        return -1;
+    }
+    struct stat info;
+    if (stat(path, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+    }
+    return 0;
+}
+
+static int yx_fs_mkdir_all_cstr(char *path) {
+    for (char *cursor = path + 1; *cursor != '\0'; cursor += 1) {
+        if (!YX_IS_PATH_SEP(*cursor)) {
+            continue;
+        }
+        // Windows 的盘符前缀 `C:\` / `C:/` 是根，不是待创建的中间目录。
+        if (cursor == path + 2 && path[1] == ':') {
+            continue;
+        }
+        *cursor = '\0';
+        const int result = yx_fs_mkdir_single(path);
+        *cursor = '/';
+        if (result != 0) {
+            return -1;
+        }
+    }
+    return yx_fs_mkdir_single(path);
+}
+
+int64_t __yx_rt_fs_mkdir(
+    const uint8_t *path,
+    uint64_t path_len,
+    int64_t recursive
+) {
+    char *cpath = yx_path_cstr(path, path_len);
+    const int result = recursive != 0
+                           ? yx_fs_mkdir_all_cstr(cpath)
+                           : yx_fs_mkdir_single(cpath);
+    if (result != 0) {
+        yx_fs_fail("create directory", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_rmdir(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    if (rmdir(cpath) != 0) {
+        yx_fs_fail("remove directory", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_remove(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    if (unlink(cpath) != 0) {
+        yx_fs_fail("remove file", cpath);
+    }
+    free(cpath);
+    return 1;
+}
+
+int64_t __yx_rt_fs_copy(
+    const uint8_t *src,
+    uint64_t src_len,
+    const uint8_t *dst,
+    uint64_t dst_len
+) {
+    char *csrc = yx_path_cstr(src, src_len);
+    char *cdst = yx_path_cstr(dst, dst_len);
+    FILE *input = fopen(csrc, "rb");
+    if (input == NULL) {
+        yx_fs_fail("copy from", csrc);
+    }
+    FILE *output = fopen(cdst, "wb");
+    if (output == NULL) {
+        fclose(input);
+        yx_fs_fail("copy to", cdst);
+    }
+    uint8_t buffer[8192];
+    for (;;) {
+        const size_t read = fread(buffer, 1, sizeof buffer, input);
+        if (read != 0 && fwrite(buffer, 1, read, output) != read) {
+            fclose(input);
+            fclose(output);
+            yx_fs_fail("copy to", cdst);
+        }
+        if (read < sizeof buffer) {
+            if (ferror(input)) {
+                fclose(input);
+                fclose(output);
+                yx_fs_fail("copy from", csrc);
+            }
+            break;
+        }
+    }
+    fclose(input);
+    if (fclose(output) != 0) {
+        yx_fs_fail("copy to", cdst);
+    }
+    free(csrc);
+    free(cdst);
+    return 1;
+}
+
+int64_t __yx_rt_fs_rename(
+    const uint8_t *src,
+    uint64_t src_len,
+    const uint8_t *dst,
+    uint64_t dst_len
+) {
+    char *csrc = yx_path_cstr(src, src_len);
+    char *cdst = yx_path_cstr(dst, dst_len);
+    if (rename(csrc, cdst) != 0) {
+        yx_fs_fail("rename", csrc);
+    }
+    free(csrc);
+    free(cdst);
+    return 1;
+}
+
+// std.convert.to_string 的标量分支：Int/Bool/String。Float 的格式化仍未纳入。
+YxString __yx_rt_int_to_string(int64_t value) {
+    char buffer[32];
+    const int written = snprintf(buffer, sizeof buffer, "%" PRId64, value);
+    if (written < 0) {
+        fputs("error: failed to format an integer\n", stderr);
+        exit(1);
+    }
+    return yx_path_string((const uint8_t *)buffer, (uint64_t)written);
+}
+
+YxString __yx_rt_bool_to_string(int64_t value) {
+    const char *text = value != 0 ? "true" : "false";
+    return yx_path_string((const uint8_t *)text, strlen(text));
+}
+
+YxString __yx_rt_string_copy(const uint8_t *value, uint64_t len) {
+    return yx_path_string(value, len);
+}
+
+// std.fs 临时目录/文件。路径由系统临时目录 + 前缀 + mkdtemp/mkstemp 的随机后缀
+// 组成；不自动回收，调用方自行 rmdir/remove。
+static const char *yx_system_temp_dir(void) {
+    const char *configured = getenv("TMPDIR");
+#ifdef _WIN32
+    if (configured == NULL || configured[0] == '\0') {
+        configured = getenv("TEMP");
+    }
+    if (configured == NULL || configured[0] == '\0') {
+        configured = getenv("TMP");
+    }
+    if (configured == NULL || configured[0] == '\0') {
+        configured = ".";
+    }
+#else
+    if (configured == NULL || configured[0] == '\0') {
+        configured = "/tmp";
+    }
+#endif
+    return configured;
+}
+
+static char *yx_temp_template(const uint8_t *prefix, uint64_t prefix_len) {
+    if (memchr(prefix, 0, (size_t)prefix_len) != NULL ||
+        memchr(prefix, '/', (size_t)prefix_len) != NULL ||
+#ifdef _WIN32
+        memchr(prefix, '\\', (size_t)prefix_len) != NULL ||
+#endif
+        0) {
+        fputs("error: temp prefix must not contain a path separator or NUL\n", stderr);
+        exit(1);
+    }
+    const char *directory = yx_system_temp_dir();
+    const size_t directory_len = strlen(directory);
+    if (directory_len > SIZE_MAX - prefix_len - 8) {
+        fputs("error: temp path is too long\n", stderr);
+        exit(1);
+    }
+    char *template = malloc(directory_len + 1 + (size_t)prefix_len + 6 + 1);
+    if (template == NULL) {
+        fputs("error: out of memory while creating a temp path\n", stderr);
+        exit(1);
+    }
+    memcpy(template, directory, directory_len);
+    size_t cursor = directory_len;
+    if (cursor != 0 && !YX_IS_PATH_SEP(template[cursor - 1])) {
+        template[cursor] = '/';
+        cursor += 1;
+    }
+    if (prefix_len != 0) {
+        memcpy(template + cursor, prefix, (size_t)prefix_len);
+        cursor += (size_t)prefix_len;
+    }
+    memcpy(template + cursor, "XXXXXX", 6);
+    cursor += 6;
+    template[cursor] = '\0';
+    return template;
+}
+
+YxString __yx_rt_fs_temp_dir(void) {
+    const char *directory = yx_system_temp_dir();
+    return yx_path_string((const uint8_t *)directory, strlen(directory));
+}
+
+YxString __yx_rt_fs_mkdtemp(const uint8_t *prefix, uint64_t prefix_len) {
+    char *template = yx_temp_template(prefix, prefix_len);
+    if (mkdtemp(template) == NULL) {
+        yx_fs_fail("create temp directory", template);
+    }
+    YxString result = yx_path_string((const uint8_t *)template, strlen(template));
+    free(template);
+    return result;
+}
+
+YxString __yx_rt_fs_tmpfile(const uint8_t *prefix, uint64_t prefix_len) {
+    char *template = yx_temp_template(prefix, prefix_len);
+    const int descriptor = mkstemp(template);
+    if (descriptor < 0) {
+        yx_fs_fail("create temp file", template);
+    }
+    close(descriptor);
+    YxString result = yx_path_string((const uint8_t *)template, strlen(template));
+    free(template);
+    return result;
+}
 
 // 容器状态块：载荷就是这四个字段。data 单独分配（容量 cap 个元素），len 是
 // 当前元素数；elem_size 是增长/析构的唯一位宽来源（发射层不再另算一份）。
@@ -906,6 +2092,296 @@ void __yx_rt_vec_string_destroy(void *handle) {
     state->data = NULL;
     state->len = 0;
     state->cap = 0;
+}
+
+// std.string.split / chars：构造新的 Vec(String)。空分隔符按码点切分（与
+// src/std/string.rs 的 native_split 同义）；非空分隔符保留首尾/连续空段
+//（Rust str::split 口径）。每个元素是独立 owned 字符串，容器析构负责逐个
+// release；结果句柄由调用方收养。
+static uint64_t yx_utf8_width(uint8_t lead) {
+    if ((lead & 0xF8) == 0xF0) {
+        return 4;
+    }
+    if ((lead & 0xF0) == 0xE0) {
+        return 3;
+    }
+    if ((lead & 0xE0) == 0xC0) {
+        return 2;
+    }
+    return 1;
+}
+
+static void yx_split_store(
+    void *handle,
+    uint64_t index,
+    const uint8_t *bytes,
+    uint64_t length
+) {
+    YxString *items = (YxString *)__yx_rt_vec_data(handle);
+    uint8_t *copy = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(copy, bytes, (size_t)length);
+    }
+    items[index].ptr = copy;
+    items[index].len = length;
+}
+
+void *__yx_rt_str_split(
+    const uint8_t *bytes,
+    uint64_t len,
+    const uint8_t *separator,
+    uint64_t separator_len
+) {
+    uint64_t count = 1;
+    if (separator_len == 0) {
+        count = __yx_utf8_prefix_codepoints(bytes, len);
+    } else if (separator_len <= len) {
+        const uint64_t last = len - separator_len;
+        for (uint64_t index = 0; index <= last; index += 1) {
+            if (memcmp(bytes + index, separator, (size_t)separator_len) == 0) {
+                count += 1;
+                index += separator_len - 1;
+            }
+        }
+    }
+    void *handle =
+        __yx_rt_vec_alloc(sizeof(YxString), count, __yx_rt_vec_string_destroy);
+    if (separator_len == 0) {
+        uint64_t cursor = 0;
+        uint64_t index = 0;
+        while (cursor < len && index < count) {
+            const uint64_t width = yx_utf8_width(bytes[cursor]);
+            yx_split_store(
+                handle,
+                index,
+                bytes + cursor,
+                width <= len - cursor ? width : 1
+            );
+            cursor += width <= len - cursor ? width : 1;
+            index += 1;
+        }
+        return handle;
+    }
+    uint64_t start = 0;
+    uint64_t item = 0;
+    while (start <= len && item < count) {
+        uint64_t end = start;
+        while (end + separator_len <= len &&
+               memcmp(bytes + end, separator, (size_t)separator_len) != 0) {
+            end += 1;
+        }
+        yx_split_store(handle, item, bytes + start, end - start);
+        item += 1;
+        start = end + separator_len;
+    }
+    return handle;
+}
+
+// std.fs.read_dir：返回目录项名称（不含 "." / ".."），按名称字节序排序，
+// 每个名称是独立 owned 字符串，容器析构逐个 release。
+static int yx_compare_string_slices(const void *lhs, const void *rhs) {
+    const YxString *left = (const YxString *)lhs;
+    const YxString *right = (const YxString *)rhs;
+    const uint64_t common = left->len < right->len ? left->len : right->len;
+    if (common != 0) {
+        const int partial = memcmp(left->ptr, right->ptr, (size_t)common);
+        if (partial != 0) {
+            return partial;
+        }
+    }
+    if (left->len == right->len) {
+        return 0;
+    }
+    return left->len < right->len ? -1 : 1;
+}
+
+void *__yx_rt_fs_read_dir(const uint8_t *path, uint64_t path_len) {
+    char *cpath = yx_path_cstr(path, path_len);
+    DIR *directory = opendir(cpath);
+    if (directory == NULL) {
+        yx_fs_fail("read directory", cpath);
+    }
+    YxString *items = NULL;
+    uint64_t count = 0;
+    uint64_t capacity = 0;
+    struct dirent *entry = NULL;
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        if (count == capacity) {
+            capacity = capacity == 0 ? 8 : capacity * 2;
+            YxString *grown = realloc(items, (size_t)capacity * sizeof(YxString));
+            if (grown == NULL) {
+                closedir(directory);
+                free(cpath);
+                fputs("error: out of memory while listing a directory\n", stderr);
+                exit(1);
+            }
+            items = grown;
+        }
+        const uint64_t length = strlen(entry->d_name);
+        uint8_t *name = yx_string_alloc(length);
+        if (length != 0) {
+            memcpy(name, entry->d_name, (size_t)length);
+        }
+        items[count].ptr = name;
+        items[count].len = length;
+        count += 1;
+    }
+    closedir(directory);
+    free(cpath);
+    if (count > 1) {
+        qsort(items, (size_t)count, sizeof(YxString), yx_compare_string_slices);
+    }
+    void *handle = __yx_rt_vec_alloc(sizeof(YxString), count, __yx_rt_vec_string_destroy);
+    if (count != 0) {
+        YxString *destination = (YxString *)__yx_rt_vec_data(handle);
+        memcpy(destination, items, (size_t)count * sizeof(YxString));
+    }
+    free(items);
+    return handle;
+}
+
+// std.fs.walk：按层排序的深度优先遍历，收集目录项自身与所有后代路径。
+typedef struct {
+    char *name;
+    int is_dir;
+} YxWalkEntry;
+
+static int yx_walk_entry_compare(const void *lhs, const void *rhs) {
+    const YxWalkEntry *left = (const YxWalkEntry *)lhs;
+    const YxWalkEntry *right = (const YxWalkEntry *)rhs;
+    return strcmp(left->name, right->name);
+}
+
+static void yx_walk_append(
+    YxString **items,
+    uint64_t *count,
+    uint64_t *capacity,
+    const char *path
+) {
+    const uint64_t length = strlen(path);
+    if (*count == *capacity) {
+        *capacity = *capacity == 0 ? 8 : *capacity * 2;
+        YxString *grown = realloc(*items, (size_t)*capacity * sizeof(YxString));
+        if (grown == NULL) {
+            fputs("error: out of memory while walking a directory\n", stderr);
+            exit(1);
+        }
+        *items = grown;
+    }
+    uint8_t *copy = yx_string_alloc(length);
+    if (length != 0) {
+        memcpy(copy, path, (size_t)length);
+    }
+    (*items)[*count].ptr = copy;
+    (*items)[*count].len = length;
+    *count += 1;
+}
+
+static void yx_walk_collect(
+    const char *directory,
+    YxString **items,
+    uint64_t *count,
+    uint64_t *capacity
+) {
+    DIR *handle = opendir(directory);
+    if (handle == NULL) {
+        yx_fs_fail("walk directory", directory);
+    }
+    YxWalkEntry *entries = NULL;
+    uint64_t entry_count = 0;
+    uint64_t entry_capacity = 0;
+    struct dirent *entry = NULL;
+    while ((entry = readdir(handle)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        if (entry_count == entry_capacity) {
+            entry_capacity = entry_capacity == 0 ? 8 : entry_capacity * 2;
+            YxWalkEntry *grown =
+                realloc(entries, (size_t)entry_capacity * sizeof(YxWalkEntry));
+            if (grown == NULL) {
+                closedir(handle);
+                fputs("error: out of memory while walking a directory\n", stderr);
+                exit(1);
+            }
+            entries = grown;
+        }
+        const size_t name_len = strlen(entry->d_name);
+        entries[entry_count].name = malloc(name_len + 1);
+        if (entries[entry_count].name == NULL) {
+            closedir(handle);
+            fputs("error: out of memory while walking a directory\n", stderr);
+            exit(1);
+        }
+        memcpy(entries[entry_count].name, entry->d_name, name_len + 1);
+        entries[entry_count].is_dir = 0;
+        entry_count += 1;
+    }
+    closedir(handle);
+    if (entry_count > 1) {
+        qsort(entries, (size_t)entry_count, sizeof(YxWalkEntry), yx_walk_entry_compare);
+    }
+    const size_t directory_len = strlen(directory);
+    const int needs_separator =
+        directory_len == 0 || !YX_IS_PATH_SEP(directory[directory_len - 1]);
+#ifdef _WIN32
+    const char separator = '\\';
+#else
+    const char separator = '/';
+#endif
+    for (uint64_t index = 0; index < entry_count; index += 1) {
+        const size_t name_len = strlen(entries[index].name);
+        const size_t full_len =
+            directory_len + (needs_separator ? 1 : 0) + name_len;
+        char *full = malloc(full_len + 1);
+        if (full == NULL) {
+            fputs("error: out of memory while walking a directory\n", stderr);
+            exit(1);
+        }
+        memcpy(full, directory, directory_len);
+        size_t cursor = directory_len;
+        if (needs_separator) {
+            full[cursor] = separator;
+            cursor += 1;
+        }
+        memcpy(full + cursor, entries[index].name, name_len);
+        full[full_len] = '\0';
+        struct stat info;
+        entries[index].is_dir =
+            stat(full, &info) == 0 && S_ISDIR(info.st_mode) ? 1 : 0;
+        yx_walk_append(items, count, capacity, full);
+        if (entries[index].is_dir != 0) {
+            yx_walk_collect(full, items, count, capacity);
+        }
+        free(entries[index].name);
+        free(full);
+    }
+    free(entries);
+}
+
+void *__yx_rt_fs_walk(const uint8_t *path, uint64_t path_len) {
+    char *root = yx_path_cstr(path, path_len);
+    struct stat info;
+    if (stat(root, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        free(root);
+        fputs("error: walk expects a directory\n", stderr);
+        exit(1);
+    }
+    YxString *items = NULL;
+    uint64_t count = 0;
+    uint64_t capacity = 0;
+    yx_walk_collect(root, &items, &count, &capacity);
+    free(root);
+    void *handle = __yx_rt_vec_alloc(sizeof(YxString), count, __yx_rt_vec_string_destroy);
+    if (count != 0) {
+        YxString *destination = (YxString *)__yx_rt_vec_data(handle);
+        memcpy(destination, items, (size_t)count * sizeof(YxString));
+    }
+    free(items);
+    return handle;
 }
 
 // ── Dict 容器（S4.2）──────────────────────────────────────────────

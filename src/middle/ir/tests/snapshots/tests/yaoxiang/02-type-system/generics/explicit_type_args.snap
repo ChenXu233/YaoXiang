@@ -26,13 +26,13 @@ module
   fn main() -> Void
     slot[0] inferred : Int(64) @depth1
     slot[1] explicit : Int(64) @depth1
-    slot[2] s : Int(64) @depth1
+    slot[2] s : Generic { name: "String", args: [] } @depth1
     slot[3] p : Int(64) @depth1
     slot[4] r : Int(64) @depth1
-    slot[5] add10 : Int(64) @depth1
-    slot[6] v : Int(64) @depth1
+    slot[5] add10 : Fn { params: [Int(64)], return_type: Int(64) } @depth1
+    slot[6] v : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[7] pushed : Int(64) @depth1
-    slot[8] s2 : Int(64) @depth1
+    slot[8] s2 : Generic { name: "String", args: [] } @depth1
     locals_total=12
     values_total=72
     value v0: Int(64) @block0

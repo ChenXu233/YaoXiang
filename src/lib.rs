@@ -360,7 +360,8 @@ pub fn build_native_project_with_link_options(
         feature = "llvm",
         any(
             all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "macos", target_arch = "aarch64")
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
         )
     ))]
     {
@@ -389,7 +390,8 @@ pub fn build_native_project_with_link_options(
         feature = "llvm",
         any(
             all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "macos", target_arch = "aarch64")
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
         )
     )))]
     {
@@ -403,7 +405,7 @@ pub fn build_native_project_with_link_options(
             link_libs,
         );
         anyhow::bail!(
-            "native executable support requires an x86-64 Linux or arm64 macOS engine built with --features llvm; no bytecode was written"
+            "native executable support requires an x86-64 Linux, arm64 macOS, or x86-64 Windows engine built with --features llvm; no bytecode was written"
         )
     }
 }
@@ -444,7 +446,8 @@ pub fn build_native_with_link_options(
         feature = "llvm",
         any(
             all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "macos", target_arch = "aarch64")
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
         )
     ))]
     {
@@ -471,7 +474,8 @@ pub fn build_native_with_link_options(
         feature = "llvm",
         any(
             all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "macos", target_arch = "aarch64")
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
         )
     )))]
     {
@@ -484,7 +488,7 @@ pub fn build_native_with_link_options(
             link_libs,
         );
         anyhow::bail!(
-            "native executable support requires an x86-64 Linux or arm64 macOS engine built with --features llvm; no bytecode was written"
+            "native executable support requires an x86-64 Linux, arm64 macOS, or x86-64 Windows engine built with --features llvm; no bytecode was written"
         )
     }
 }

@@ -50,7 +50,27 @@ impl AstToIrGenerator {
         name: &str,
         local_idx: usize,
     ) {
-        self.register_local_with_type(name, local_idx, None);
+        self.register_local_with_known_type(name, local_idx, None);
+    }
+
+    /// 注册局部变量，并把**当前帧已证明的**类型事实一并写进槽位。
+    ///
+    /// `known_type` 来自声明注解或初始化表达式的 `expr_value_type`；显式未知
+    /// 不写进 `LocalSlot.ty`，泛型参数（如 `Vec(A)`）保留给单态化按声明名替换。
+    /// 「不知道」仍只有空槽占位这一种形态。
+    pub(in crate::middle) fn register_local_with_known_type(
+        &mut self,
+        name: &str,
+        local_idx: usize,
+        known_type: Option<MonoType>,
+    ) {
+        let declared = known_type.clone().filter(is_declared_type_fact);
+        self.register_local_with_type(name, local_idx, declared);
+        // 注解里的泛型参数（`Vec(A)`）是合法声明事实：单态化会按声明名替换，
+        // 不能因为带类型变量就丢掉；只有显式未知不写。
+        if let Some(ty) = known_type.filter(|ty| !is_unknown_value_type(ty)) {
+            self.cur_locals[local_idx].ty = ty;
+        }
     }
 
     /// 注册局部变量并随绑定记下**声明类型**（#609：形参 / curry 层参数的唯一登记点）。
@@ -615,8 +635,9 @@ fn string_type() -> MonoType {
     }
 }
 
-/// 操作数的可信类型：常量 / 参数 / 已定型的值；`Local`（lower 不写
-/// `LocalSlot.ty`）与 `Global`（无注解占位）一律不可信，返回 `None`。
+/// 操作数的可信类型：常量 / 参数 / 已定型的值。`Local` 的类型事实在
+/// `LocalSlot.ty`，本 helper 的输入面没有槽表；`Global` 是无注解占位，
+/// 两者都不在此处消费。
 fn operand_value_type(
     op: &Operand,
     values: &[ValueInfo],

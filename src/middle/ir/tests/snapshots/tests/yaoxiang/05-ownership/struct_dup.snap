@@ -27,7 +27,7 @@ module
     Ret v0
   fn passthrough(TypeRef("Point")) -> TypeRef("Point")
     slot[0] p : Int(64) @depth1
-    slot[1] q : Int(64) @depth1
+    slot[1] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     locals_total=3
     values_total=1
     value v0: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
@@ -38,20 +38,20 @@ module
     Drop %1
     Ret v0
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] q : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[1] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[2] s : Int(64) @depth1
-    slot[3] r : Int(64) @depth1
-    slot[4] a : Int(64) @depth1
-    slot[5] b : Int(64) @depth1
-    slot[6] seg : Int(64) @depth1
-    slot[7] seg2 : Int(64) @depth1
-    slot[8] n : Int(64) @depth1
-    slot[9] n2 : Int(64) @depth1
-    slot[10] w : Int(64) @depth1
-    slot[11] w2 : Int(64) @depth1
-    slot[12] t : Int(64) @depth1
-    slot[13] t2 : Int(64) @depth1
+    slot[3] r : TypeRef("Point") @depth1
+    slot[4] a : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[5] b : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[6] seg : Struct(StructType { name: "Segment", fields: [("from", TypeRef("Point")), ("to", TypeRef("Point"))], methods: {}, interfaces: [] }) @depth1
+    slot[7] seg2 : Struct(StructType { name: "Segment", fields: [("from", TypeRef("Point")), ("to", TypeRef("Point"))], methods: {}, interfaces: [] }) @depth1
+    slot[8] n : Struct(StructType { name: "Named", fields: [("name", Generic { name: "String", args: [] }), ("id", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[9] n2 : Struct(StructType { name: "Named", fields: [("name", Generic { name: "String", args: [] }), ("id", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[10] w : Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] }) @depth1
+    slot[11] w2 : Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] }) @depth1
+    slot[12] t : Generic { name: "Tuple", args: [Void, Void] } @depth1
+    slot[13] t2 : Generic { name: "Tuple", args: [Int(64), Int(64)] } @depth1
     locals_total=17
     values_total=109
     value v0: Int(64) @block0

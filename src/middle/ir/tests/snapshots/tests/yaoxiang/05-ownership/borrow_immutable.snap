@@ -2,7 +2,7 @@ module
   fn Point() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [x: Int(64) ; y: Int(64)]
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] ref1 : Int(64) @depth1
     slot[2] ref2 : Int(64) @depth1
     locals_total=6

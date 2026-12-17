@@ -5,10 +5,10 @@ module
     slot[2] c : Int(64) @depth1
     slot[3] d : Int(64) @depth1
     slot[4] e : Int(64) @depth1
-    slot[5] gt : Int(64) @depth1
-    slot[6] lt : Int(64) @depth1
-    slot[7] eq : Int(64) @depth1
-    slot[8] ne : Int(64) @depth1
+    slot[5] gt : Bool @depth1
+    slot[6] lt : Bool @depth1
+    slot[7] eq : Bool @depth1
+    slot[8] ne : Bool @depth1
     slot[9] result : Int(64) @depth1
     locals_total=13
     values_total=66

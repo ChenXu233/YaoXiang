@@ -1,6 +1,6 @@
 module
   fn main() -> Void
-    slot[0] items : Int(64) @depth1
+    slot[0] items : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[1] sum : Int(64) @depth1
     slot[3] n : Int(64) @depth2
     locals_total=8

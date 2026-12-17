@@ -55,8 +55,8 @@ module
     Jmp -> instr(9)
     Ret v4
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] m : Int(64) @depth1
+    slot[0] p : Generic { name: "Pair", args: [Int(64)] } @depth1
+    slot[1] m : TypeRef("Money") @depth1
     locals_total=5
     values_total=33
     value v0: Int(64) @block0

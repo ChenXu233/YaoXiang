@@ -12,11 +12,11 @@ module
     Ret v0
     Ret v0
   fn main() -> Void
-    slot[0] a : Int(64) @depth1
-    slot[1] b : Int(64) @depth1
+    slot[0] a : Generic { name: "String", args: [] } @depth1
+    slot[1] b : Generic { name: "String", args: [] } @depth1
     slot[2] n : Int(64) @depth1
-    slot[3] c : Int(64) @depth1
-    slot[4] d : Int(64) @depth1
+    slot[3] c : Generic { name: "String", args: [] } @depth1
+    slot[4] d : Generic { name: "String", args: [] } @depth1
     locals_total=8
     values_total=31
     value v0: Never @block0

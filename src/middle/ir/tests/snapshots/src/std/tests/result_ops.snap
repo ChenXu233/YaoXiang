@@ -1,9 +1,9 @@
 module
   fn main() -> Void
-    slot[0] ok_r : Int(64) @depth1
-    slot[1] err_r : Int(64) @depth1
-    slot[2] r2 : Int(64) @depth1
-    slot[3] err_val : Int(64) @depth1
+    slot[0] ok_r : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[1] err_r : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[2] r2 : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[3] err_val : TypeRef("Error") @depth1
     locals_total=7
     values_total=98
     value v0: Generic { name: "String", args: [] } @block0

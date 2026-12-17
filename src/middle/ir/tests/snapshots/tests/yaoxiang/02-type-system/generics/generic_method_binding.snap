@@ -61,7 +61,7 @@ module
     Ret v0
     Ret v0
   fn read_box() -> Int(64)
-    slot[0] b : Int(64) @depth1
+    slot[0] b : Generic { name: "Box", args: [Int(64)] } @depth1
     locals_total=3
     values_total=3
     value v0: Int(64) @block0
@@ -76,7 +76,7 @@ module
     Drop %0
     Ret v1
   fn build_list() -> Int(64)
-    slot[0] l : Int(64) @depth1
+    slot[0] l : Generic { name: "MyList", args: [Int(64)] } @depth1
     locals_total=4
     values_total=38
     value v0: Generic { name: "Vec", args: [Int(64)] } @block0

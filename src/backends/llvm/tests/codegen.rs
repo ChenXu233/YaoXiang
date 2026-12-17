@@ -488,10 +488,12 @@ fn test_flat_enum_option_int_emits_tagged_stack_struct_without_heap_alloc() {
         ir_text.contains("{ i32, [1 x i64] }"),
         "Option(Int) must emit flat tagged stack layout {{ i32, [1 x i64] }}:\n{ir_text}"
     );
+    // 函数名以 `(` 收尾，避免把 main 结尾的 `@__yx_rt_release_global_roots`
+    // 清理调用误判成 Option(Int) 的逐值 RC 释放。
     for forbidden in [
-        "call void @__yx_rt_retain",
-        "call void @__yx_rt_release",
-        "call ptr @__yx_rt_struct_alloc",
+        "call void @__yx_rt_retain(",
+        "call void @__yx_rt_release(",
+        "call ptr @__yx_rt_struct_alloc(",
     ] {
         assert!(
             !ir_text.contains(forbidden),

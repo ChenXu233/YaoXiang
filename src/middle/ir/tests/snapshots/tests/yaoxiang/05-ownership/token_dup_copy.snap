@@ -16,7 +16,7 @@ module
     Ret
   fn copy_use(Ref { mutable: false, inner: TypeRef("Point") }) -> Int(64)
     slot[0] p : Int(64) @depth1
-    slot[1] q : Int(64) @depth1
+    slot[1] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     locals_total=5
     values_total=5
     value v0: TypeRef("?") @block0
@@ -36,12 +36,12 @@ module
     Drop %1
     Ret v0
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] view : Int(64) @depth1
-    slot[2] view2 : Int(64) @depth1
-    slot[3] t : Int(64) @depth1
+    slot[2] view2 : Ref { mutable: false, inner: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) } @depth1
+    slot[3] t : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[4] v : Int(64) @depth1
-    slot[5] w : Int(64) @depth1
+    slot[5] w : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[6] r : Int(64) @depth1
     locals_total=10
     values_total=36

@@ -2,8 +2,8 @@ module
   fn NonNegative(Int(64)) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl []
   fn main() -> Void
-    slot[0] nums : Int(64) @depth1
-    slot[1] k : Int(64) @depth1
+    slot[0] nums : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] k : Generic { name: "NonNegative", args: [TypeRef("k")] } @depth1
     locals_total=5
     values_total=18
     value v0: Int(64) @block0

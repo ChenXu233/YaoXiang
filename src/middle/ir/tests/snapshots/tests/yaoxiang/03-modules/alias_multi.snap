@@ -1,8 +1,8 @@
 module
   global[0] main : Int(64)
   init (locals=9)
-    islot[1] a : Int(64) @depth1
-    islot[8] b : Int(64) @depth1
+    islot[1] a : Float(64) @depth1
+    islot[8] b : Float(64) @depth1
     Load %0 <- float(4621256167635550208)
     Call %1 <- string("std.math.sqrt") [%0] (def=d0)
     Load %2 <- %1

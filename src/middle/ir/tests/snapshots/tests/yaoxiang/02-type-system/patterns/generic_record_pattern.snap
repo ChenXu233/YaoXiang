@@ -68,10 +68,10 @@ module
     Jmp -> instr(9)
     Ret v4
   fn main() -> Void
-    slot[0] b : Int(64) @depth1
-    slot[1] inner : Int(64) @depth1
-    slot[2] outer : Int(64) @depth1
-    slot[3] w : Int(64) @depth1
+    slot[0] b : Generic { name: "Box", args: [Int(64)] } @depth1
+    slot[1] inner : Generic { name: "Box", args: [Int(64)] } @depth1
+    slot[2] outer : Generic { name: "Box", args: [Generic { name: "Box", args: [Int(64)] }] } @depth1
+    slot[3] w : Generic { name: "Wrap", args: [Int(64)] } @depth1
     locals_total=7
     values_total=23
     value v0: Int(64) @block0

@@ -17,6 +17,7 @@
 //! `Drop(Local)` 按槽类型执行 release + 写零（标量槽天然 no-op）。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{anyhow, bail, Result};
 
@@ -28,6 +29,10 @@ use crate::middle::ir::ir::{
 use crate::middle::ir::verify::verify_ssa;
 use crate::util::span::Span;
 
+// `ContainerScalar::Struct(u32)` 的嵌套布局下标让 `EnumLayout` 的定长 [8]
+// 载荷数组随之变大；ScalarType 全量按值传递/Copy，避免引入间接层是当前
+// 嵌套 Struct 形状的既定取舍。
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScalarType {
     Void,
@@ -107,6 +112,9 @@ pub(super) enum ContainerScalar {
     Bool,
     Float,
     String,
+    /// 嵌套 Struct 字段：全局布局表下标。仅 Struct 字段形状使用；
+    /// Vec/Dict 槽位的 `from_mono` 仍只产生前四个标量。
+    Struct(u32),
 }
 
 impl ContainerScalar {
@@ -140,6 +148,9 @@ impl ContainerScalar {
             Self::Bool => 1,
             Self::Float => 2,
             Self::String => 3,
+            Self::Struct(_) => {
+                unreachable!("nested Struct fields never use runtime container slot tags")
+            }
         }
     }
 }
@@ -151,8 +162,32 @@ impl From<ContainerScalar> for ScalarType {
             ContainerScalar::Bool => Self::Bool,
             ContainerScalar::Float => Self::Float,
             ContainerScalar::String => Self::String,
+            ContainerScalar::Struct(id) => Self::Struct(struct_field_layout(id)),
         }
     }
+}
+
+/// 嵌套 Struct 字段布局的进程内驻留表（S4.6 递归形状）。`ContainerScalar` 必须
+/// 保持 Copy，嵌套字段用不透明下标引用完整的 `StructLayout`；相同布局驻留到
+/// 同一 id，使 `StructLayout` 的 Eq/Hash 仍按结构身份工作。
+static STRUCT_FIELD_LAYOUTS: OnceLock<Mutex<Vec<StructLayout>>> = OnceLock::new();
+
+fn intern_struct_field_layout(layout: StructLayout) -> u32 {
+    let table = STRUCT_FIELD_LAYOUTS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = table.lock().expect("Struct layout table poisoned");
+    if let Some(index) = guard.iter().position(|existing| *existing == layout) {
+        return index as u32;
+    }
+    guard.push(layout);
+    (guard.len() - 1) as u32
+}
+
+fn struct_field_layout(id: u32) -> StructLayout {
+    let table = STRUCT_FIELD_LAYOUTS.get_or_init(|| Mutex::new(Vec::new()));
+    let guard = table.lock().expect("Struct layout table poisoned");
+    *guard
+        .get(id as usize)
+        .expect("nested Struct layout id must be registered before use")
 }
 
 impl TryFrom<ScalarType> for ContainerScalar {
@@ -174,7 +209,7 @@ impl TryFrom<ScalarType> for ContainerScalar {
 /// 共享同一份形状值；字段类型不另写第二份名单。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TupleShape {
-    fields: [ContainerScalar; 4],
+    fields: [ContainerScalar; 8],
     len: u8,
 }
 
@@ -199,7 +234,7 @@ impl StructLayout {
         self.shape.field(index)
     }
 
-    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 4>> {
+    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 8>> {
         self.shape.fields()
     }
 }
@@ -219,7 +254,7 @@ impl TupleShape {
                  (arbitrary-arity tuples are outside the S4.3 slice)"
             );
         }
-        let mut fields = [ContainerScalar::Int; 4];
+        let mut fields = [ContainerScalar::Int; 8];
         for (index, arg) in args.iter().enumerate() {
             fields[index] = ContainerScalar::from_mono(arg)?;
         }
@@ -240,21 +275,22 @@ impl TupleShape {
         (index < self.len()).then_some(self.fields[index])
     }
 
-    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 4>> {
+    pub(super) fn fields(self) -> std::iter::Take<std::array::IntoIter<ContainerScalar, 8>> {
         self.fields.into_iter().take(self.len())
     }
 
     /// 该形状是否含拥有堆资源的字段（目前为 `String`）。
     /// 全标量 Tuple 零堆资源，不参与 retain/release。
     pub(super) fn has_owned_fields(self) -> bool {
-        self.fields().any(|field| field == ContainerScalar::String)
+        self.fields()
+            .any(|field| matches!(field, ContainerScalar::String | ContainerScalar::Struct(_)))
     }
 
     fn from_slice(args: &[MonoType]) -> Result<Self> {
         if args.is_empty() || args.len() > 4 {
             bail!("Tuple must have 1 to 4 fields; got {} fields", args.len());
         }
-        let mut fields = [ContainerScalar::Int; 4];
+        let mut fields = [ContainerScalar::Int; 8];
         for (index, arg) in args.iter().enumerate() {
             fields[index] = ContainerScalar::from_mono(arg)?;
         }
@@ -320,6 +356,9 @@ impl EnumPayload {
             Self::Scalar(ContainerScalar::String) => 2,
             Self::Scalar(ContainerScalar::Int | ContainerScalar::Bool | ContainerScalar::Float) => {
                 1
+            }
+            Self::Scalar(ContainerScalar::Struct(_)) => {
+                unreachable!("Enum payloads never contain nested Struct fields")
             }
             Self::Tuple(shape) => shape
                 .fields()
@@ -489,34 +528,73 @@ fn builtin_enum_layout_from_mono(ty: &MonoType) -> Option<Result<EnumLayout>> {
     }
 }
 
+/// 解析带嵌套 Struct 字段（`TypeRef("Point")`）的类型声明：子结构布局已在
+/// `layouts` 中，嵌套字段驻留为 `ContainerScalar::Struct(id)`；只支持一层以上
+/// 的堆嵌套产品类型（父布局强制非扁平，子布局按自身是否可变/含 String 已定型）。
+fn nested_struct_layout_from_decl(
+    body: &crate::middle::ir::ir::TypeDeclBody,
+    layouts: &HashMap<String, StructLayout>,
+) -> Option<StructLayout> {
+    let mut fields = [ContainerScalar::Int; 8];
+    let mut len = 0usize;
+    for field in &body.fields {
+        if field.is_method || matches!(field.quantity, Some(crate::ast::Quantity::Zero)) {
+            continue;
+        }
+        if len >= fields.len() {
+            return None;
+        }
+        let slot = match &field.ty {
+            MonoType::Int(64) => ContainerScalar::Int,
+            MonoType::Bool => ContainerScalar::Bool,
+            MonoType::Float(64) => ContainerScalar::Float,
+            other if other.is_string() => ContainerScalar::String,
+            MonoType::TypeRef(name) => {
+                let bare = name.bare();
+                let child = layouts
+                    .get(bare)
+                    .or_else(|| bare.rsplit('.').next().and_then(|short| layouts.get(short)))?;
+                ContainerScalar::Struct(intern_struct_field_layout(*child))
+            }
+            _ => return None,
+        };
+        fields[len] = slot;
+        len += 1;
+    }
+    if len == 0 {
+        return None;
+    }
+    Some(StructLayout {
+        shape: TupleShape {
+            fields,
+            len: len as u8,
+        },
+        // 含嵌套句柄的父结构必须保持堆句柄（字段里是指针/拥有引用）。
+        flat: false,
+    })
+}
 /// Struct 第一片的字段形状（S4.5）：类型声明与 `StructBody` 都只是
 /// `(name, ty, quantity)` 三个事实的不同载体，这里只写一份过滤与边界。
 /// 失败返回人类可读原因；调用方按需要补源码位置或类型上下文。
 fn struct_shape_from_data_fields<'a>(
     fields: impl Iterator<Item = (&'a str, &'a MonoType, Option<crate::ast::Quantity>)>
 ) -> std::result::Result<StructShape, String> {
-    let mut shape = [ContainerScalar::Int; 4];
+    let mut shape = [ContainerScalar::Int; 8];
     let mut len = 0;
     for (name, ty, quantity) in fields {
         if matches!(quantity, Some(crate::ast::Quantity::Zero)) {
             continue;
         }
         if len == shape.len() {
-            return Err("Struct has more than 4 data fields in the S4.5 slice".to_string());
+            return Err("Struct has more than 8 data fields".to_string());
         }
         let scalar =
             ContainerScalar::from_mono(ty).map_err(|error| format!("field {name:?}: {error}"))?;
-        if scalar == ContainerScalar::String {
-            return Err(format!(
-                "field {name:?} is String; Struct String fields are outside the S4.5 slice"
-            ));
-        }
         shape[len] = scalar;
         len += 1;
     }
-    if len == 0 {
-        return Err("Struct has no data fields; the S4.5 slice needs 1-4".to_string());
-    }
+    // Phase 2 A4 的扁平 SSA 表示同样覆盖 0 字段 Struct（空结构体，零堆
+    // 分配）；旧 S4.5 的 1–4 字段限制只约束当时仍有堆句柄的形态。
     Ok(TupleShape {
         fields: shape,
         len: len as u8,
@@ -545,12 +623,9 @@ fn struct_shape_from_mono(ty: &MonoType) -> Result<StructShape> {
     let MonoType::Struct(st) = ty else {
         bail!("Struct shape requires a struct type; got {ty:?}");
     };
-    if !st.args.is_empty() {
-        bail!("generic struct instances are outside the S4.5 Struct slice; got {ty:?}");
-    }
+    let fields = st.instantiated_fields();
     struct_shape_from_data_fields(
-        st.body
-            .fields
+        fields
             .iter()
             .map(|field| (field.name.as_str(), &field.ty, field.quantity)),
     )
@@ -841,6 +916,44 @@ fn c_abi_type_from_mono(
     }
 }
 
+/// 泛型类型实例（S4.6）：structs 表里的零长模板哨兵表示该名字是泛型类型声明；
+/// 调用点构造器与值类型都按实参类型合成同样的堆产品布局（每个实参一个标量字段）。
+fn generic_struct_instance_scalar(
+    ty: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+) -> Option<Result<ScalarType>> {
+    let MonoType::Generic { name, args } = ty else {
+        return None;
+    };
+    let bare = name.bare();
+    let known = structs.contains_key(bare)
+        || bare
+            .rsplit('.')
+            .next()
+            .is_some_and(|short| structs.contains_key(short));
+    if !known {
+        return None;
+    }
+    if args.is_empty() || args.len() > 8 {
+        return Some(Err(anyhow!(
+            "generic Struct instance must have 1 to 8 scalar type arguments; got {ty:?}"
+        )));
+    }
+    let mut fields = [ContainerScalar::Int; 8];
+    for (index, arg) in args.iter().enumerate() {
+        match ContainerScalar::from_mono(arg) {
+            Ok(field) => fields[index] = field,
+            Err(error) => return Some(Err(anyhow!("{error}"))),
+        }
+    }
+    Some(Ok(ScalarType::Struct(StructLayout {
+        shape: TupleShape {
+            fields,
+            len: args.len() as u8,
+        },
+        flat: false,
+    })))
+}
 fn scalar_type_with_types_and_opaque(
     ty: &MonoType,
     structs: &HashMap<String, StructLayout>,
@@ -858,6 +971,10 @@ fn scalar_type_with_types_and_opaque(
             return Ok(ScalarType::Struct(*layout));
         }
     }
+    if let Some(result) = generic_struct_instance_scalar(ty, structs) {
+        return result;
+    }
+
     if let Some(name) = enum_type_name_of_mono(ty) {
         if let Some(layout) = enums.get(name) {
             return Ok(ScalarType::Enum(*layout));
@@ -955,12 +1072,30 @@ impl ScalarType {
                 shape: struct_shape_from_mono(ty)?,
                 flat: false,
             })),
-            // 自动借用/字段写回会把 Struct 包成 Ref：Struct 本身是共享句柄，
-            // Ref<Struct> 与 Struct 的 LLVM 形态相同。只对 Struct 做这层
-            // 透明映射，避免把 &Int 之类的借用误当成拥有值。
-            MonoType::Ref { inner, .. } if matches!(inner.as_ref(), MonoType::Struct(_)) => {
-                Self::from_mono(inner)
-            }
+            // `&Vec` / `&String` / `&Struct` / `&Dict` / `&Tuple` 与句柄同 LLVM 形态；
+            // 借用语义由帧前段借槽与调用 ABI 记账。标量只接受**不可变**
+            // `&Int/Bool/Float`（按值读），`&mut Int` 需要真正的间接写回，仍拒绝。
+            MonoType::Ref { mutable, inner } => match Self::from_mono(inner) {
+                Ok(inner_ty)
+                    if matches!(
+                        inner_ty,
+                        ScalarType::Struct(_)
+                            | ScalarType::Vec(_)
+                            | ScalarType::Dict { .. }
+                            | ScalarType::Tuple(_)
+                            | ScalarType::String
+                    ) || (!mutable
+                        && matches!(
+                            inner_ty,
+                            ScalarType::Int | ScalarType::Bool | ScalarType::Float
+                        )) =>
+                {
+                    Ok(inner_ty)
+                }
+                _ => bail!(
+                    "native AOT supports only heap values or immutable scalar reads through a reference; got {ty:?}"
+                ),
+            },
             MonoType::Refined { base, .. }
             | MonoType::Literal {
                 base_type: base, ..
@@ -1153,11 +1288,146 @@ pub(super) fn std_builtin(name: &str) -> Option<StdBuiltin> {
             params: &[&[ScalarType::Int, ScalarType::Bool, ScalarType::String]],
             returns: ScalarType::Void,
         }),
+        "std.convert.to_string" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int, ScalarType::Bool, ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.fs.temp_dir" => Some(StdBuiltin {
+            params: &[],
+            returns: ScalarType::String,
+        }),
+        "std.fs.mkdtemp" | "std.fs.tmpfile" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.io.read_line" => Some(StdBuiltin {
+            params: &[],
+            returns: ScalarType::String,
+        }),
+        "std.fs.read_file" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.fs.write_file" | "std.fs.append_file" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
+        "std.fs.exists" | "std.fs.is_file" | "std.fs.is_dir" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
+        "std.fs.read_dir" | "std.fs.walk" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Vec(ContainerScalar::String),
+        }),
+        "std.fs.mkdir" | "std.fs.mkdir_all" | "std.fs.rmdir" | "std.fs.remove" => {
+            Some(StdBuiltin {
+                params: &[&[ScalarType::String]],
+                returns: ScalarType::Bool,
+            })
+        }
+        "std.fs.copy" | "std.fs.rename" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
+        "std.fs.path_join" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.fs.path_basename" | "std.fs.path_dirname" | "std.fs.path_extension" => {
+            Some(StdBuiltin {
+                params: &[&[ScalarType::String]],
+                returns: ScalarType::String,
+            })
+        }
+        // std.math 标量入口：整数 abs/max/min 与浮点 fabs/fmax/fmin/sqrt/
+        // floor/ceil/round。参数与返回类型都是 AOT 已有的 Int/Float 事实。
+        "std.math.abs" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
+        "std.math.max" | "std.math.min" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int], &[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
+        "std.math.clamp" => Some(StdBuiltin {
+            params: &[&[ScalarType::Int], &[ScalarType::Int], &[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
+        "std.math.fabs" | "std.math.sqrt" | "std.math.floor" | "std.math.ceil"
+        | "std.math.round" | "std.math.sin" | "std.math.cos" | "std.math.tan" => Some(StdBuiltin {
+            params: &[&[ScalarType::Float]],
+            returns: ScalarType::Float,
+        }),
+        "std.math.fmax" | "std.math.fmin" | "std.math.pow" => Some(StdBuiltin {
+            params: &[&[ScalarType::Float], &[ScalarType::Float]],
+            returns: ScalarType::Float,
+        }),
+        "std.math.PI" | "std.math.E" | "std.math.TAU" => Some(StdBuiltin {
+            params: &[],
+            returns: ScalarType::Float,
+        }),
         // 码点数（`src/std/string.rs` 的 `native_len`：#385 D1/D2 定案为 Unicode
         // 标量值口径，UTF-8 字节数不是它的语义）。
         "std.string.len" => Some(StdBuiltin {
             params: &[&[ScalarType::String]],
             returns: ScalarType::Int,
+        }),
+        // 字符串谓词：参数与返回值全部是 IR 已有的 String/Bool 事实，
+        // 由运行时按显式长度做子串/前后缀比较。
+        "std.string.contains" | "std.string.starts_with" | "std.string.ends_with" => {
+            Some(StdBuiltin {
+                params: &[&[ScalarType::String], &[ScalarType::String]],
+                returns: ScalarType::Bool,
+            })
+        }
+        "std.string.is_empty" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Bool,
+        }),
+        "std.string.concat" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::String,
+        }),
+        "std.string.index_of" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Int,
+        }),
+        "std.string.char_code" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::Int]],
+            returns: ScalarType::Int,
+        }),
+        "std.string.repeat" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::Int]],
+            returns: ScalarType::String,
+        }),
+        "std.string.substring" => Some(StdBuiltin {
+            params: &[
+                &[ScalarType::String],
+                &[ScalarType::Int],
+                &[ScalarType::Int],
+            ],
+            returns: ScalarType::String,
+        }),
+        "std.string.split" => Some(StdBuiltin {
+            params: &[&[ScalarType::String], &[ScalarType::String]],
+            returns: ScalarType::Vec(ContainerScalar::String),
+        }),
+        "std.string.chars" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::Vec(ContainerScalar::String),
+        }),
+        "std.string.replace" => Some(StdBuiltin {
+            params: &[
+                &[ScalarType::String],
+                &[ScalarType::String],
+                &[ScalarType::String],
+            ],
+            returns: ScalarType::String,
+        }),
+        "std.string.trim" => Some(StdBuiltin {
+            params: &[&[ScalarType::String]],
+            returns: ScalarType::String,
         }),
         _ => None,
     }
@@ -1273,6 +1543,17 @@ pub(super) struct FunctionAnalysis {
     /// 新对象，不能在出口按「被移出的容器槽」再 release 一次，也不能在 Ret
     /// 时按借用返回 retain。发射层用这个标记跳过两处补账。
     pub(super) is_constructor: bool,
+    /// 模块 init 的临时局部槽 → 全局声明类型（S4.7）：发射层在分析层槽位类型
+    /// 仍是 Void/缺失时用这份事实给容器构造目标定型。
+    pub(super) global_local_hints: HashMap<usize, ScalarType>,
+    /// 帧前段里的借用参数槽（方法 `self: &Struct` / `&mut Struct`）：读这类
+    /// 槽只借用调用方的引用，不 retain；若在返回位置交出去，由 Ret 补一次 retain。
+    pub(super) borrowed_frame_slots: HashSet<usize>,
+    /// 从借用参数槽读出的 SSA 值：发射层跳过这些值的拷贝 retain 与 Drop 释放。
+    pub(super) borrowed_values: HashSet<u32>,
+    /// 泛型类型构造调用点 → 按实参类型合成的堆 Struct 布局。
+    /// 键是调用位置的 `(行, 列, 类型名)`，与 `Instruction::Call` 的 span 对齐。
+    pub(super) generic_struct_calls: HashMap<(usize, usize, String), StructLayout>,
     /// 模块内 Struct 名字 → 形状。值表里的 `TypeRef("Point")` 只有模块上下文
     /// 能解析成 Struct，本表随函数分析一起带到发射层。
     pub(super) struct_shapes: HashMap<String, StructLayout>,
@@ -1378,6 +1659,14 @@ impl FunctionAnalysis {
             return res.map(ScalarType::Enum).map_err(|e| {
                 anyhow!(
                     "ValueId({}) has unsupported enum type {ty:?} for native AOT: {e}",
+                    id.0
+                )
+            });
+        }
+        if let Some(result) = generic_struct_instance_scalar(ty, &self.struct_shapes) {
+            return result.map_err(|e| {
+                anyhow!(
+                    "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
                     id.0
                 )
             });
@@ -1500,6 +1789,8 @@ pub(super) fn analyze_module(
     }
 
     let mut signatures = HashMap::new();
+    let mut deferred_structs: Vec<(String, &crate::middle::ir::ir::TypeDeclBody, String)> =
+        Vec::new();
     let mut raw_struct_shapes: HashMap<String, StructShape> = HashMap::new();
     let mut struct_errors: HashMap<String, String> = HashMap::new();
     let mut enum_layouts: HashMap<String, EnumLayout> = HashMap::new();
@@ -1532,12 +1823,32 @@ pub(super) fn analyze_module(
             }
             continue;
         }
+        if function.generic_params.is_some() {
+            // 泛型类型模板字段含未代入的 T；实例形状按调用点实参合成。
+            // 在结构体表里登记一个模板哨兵，使上下文转换能识别它是泛型类型。
+            raw_struct_shapes.insert(
+                function.name.clone(),
+                TupleShape {
+                    fields: [ContainerScalar::Int; 8],
+                    len: 0,
+                },
+            );
+            continue;
+        }
         match struct_shape_from_type_decl(body) {
             Ok(shape) => {
                 raw_struct_shapes.insert(function.name.clone(), shape);
             }
             Err(reason) => {
-                struct_errors.insert(function.name.clone(), reason);
+                if body
+                    .fields
+                    .iter()
+                    .any(|field| matches!(field.ty, MonoType::TypeRef(_)))
+                {
+                    deferred_structs.push((function.name.clone(), body, reason));
+                } else {
+                    struct_errors.insert(function.name.clone(), reason);
+                }
             }
         }
     }
@@ -1545,13 +1856,37 @@ pub(super) fn analyze_module(
     // 从未被写入的只读结构体晋级为扁平 LLVM SSA 值（零堆分配、零 RC）；
     // 被写入的可变结构体保留堆句柄以维持别名写回可见语义。
     let mutated_structs = collect_mutated_struct_names(module, &reachable, &raw_struct_shapes);
-    let struct_shapes: HashMap<String, StructLayout> = raw_struct_shapes
+    let mut struct_shapes: HashMap<String, StructLayout> = raw_struct_shapes
         .into_iter()
         .map(|(name, shape)| {
-            let flat = !mutated_structs.contains(&name);
+            // S4.6：含 String 字段的 Struct 有引用计数资源，不进入零 RC 的
+            // 只读扁平表示，走带析构的堆句柄（字段可原地替换）。
+            let flat = !mutated_structs.contains(&name) && !shape.has_owned_fields();
             (name, StructLayout { shape, flat })
         })
         .collect();
+    // S4.6 嵌套字段（一层以上递归）：先解析依赖已知布局的 Struct 字段到
+    // `ContainerScalar::Struct(id)`，迭代到不动点；仍失败的保留原原因。
+    loop {
+        let mut progress = false;
+        let mut remaining = Vec::new();
+        for (name, body, reason) in deferred_structs.drain(..) {
+            if let Some(layout) = nested_struct_layout_from_decl(body, &struct_shapes) {
+                struct_shapes.insert(name.clone(), layout);
+                struct_errors.remove(&name);
+                progress = true;
+            } else {
+                remaining.push((name, body, reason));
+            }
+        }
+        deferred_structs = remaining;
+        if !progress {
+            break;
+        }
+    }
+    for (name, _, reason) in deferred_structs {
+        struct_errors.insert(name, reason);
+    }
     let refinement_predicates = collect_refinement_predicates(module);
     let refinement_bases: HashMap<String, MonoType> = refinement_predicates
         .iter()
@@ -1562,10 +1897,17 @@ pub(super) fn analyze_module(
         .iter()
         .filter(|function| reachable.contains(&function.name))
     {
-        // std 库函数不在 AOT 支持集：调用点在 Call 臂带位置拒绝，这里不为它们
-        // 建签名——库函数体仍带泛型/借用形态，进入 AOT 类型面只会产生无位置的
-        // 内部错误（见 Call 臂的 std 拒绝）。
-        if function.name.starts_with("std.") {
+        // 未特化的 std 泛型函数不建签名；dev 的 std.list 原生 FBIP 通道
+        // （len/get/append/set/pop）由用户调用点直接消费，其特化壳也不必分析。
+        // 其余特化实例已经由 mono 换成具体类型，按普通函数进入 AOT 类型面。
+        if function.name.starts_with("std.")
+            && (function.generic_params.is_some() || function.name.starts_with("std.list.pop"))
+        {
+            continue;
+        }
+        if function.generic_params.is_some() {
+            // 泛型类型模板本身没有固定字段形状，不注册为构造器/签名；
+            // 其调用点在 Call 臂按实参类型合成实例形状。
             continue;
         }
         if let FunctionBody::TypeDecl { body } = &function.body {
@@ -1756,6 +2098,16 @@ pub(super) fn analyze_module(
         extern_c_funcs,
         ffi_link_libs,
     };
+    // 全局槽位类型在分析函数体之前登记（S4.7）：容器/Struct 全局的初始化写
+    // 与读取都按声明类型定型，不能等所有函数分析完才补表。
+    for global in &module.globals {
+        let ty = scalar_type_with_types(
+            unwrap_refinement_alias(&global.ty, &refinement_bases),
+            &analysis.struct_shapes,
+            &analysis.enum_layouts,
+        )?;
+        analysis.globals.insert(global.index, ty);
+    }
     // 闭包 env 布局：由创建点的 `MakeClosure.env` 逐位给出。同一目标的多站点必须
     // 一致（隐藏 env ABI 只有一套布局）；空布局 = 非捕获闭包。
     let mut closure_envs: HashMap<String, Vec<ScalarType>> = HashMap::new();
@@ -1838,9 +2190,12 @@ pub(super) fn analyze_module(
         deferred.clear();
         for index in std::mem::take(&mut remaining) {
             let function = &module.functions[index];
-            // std 库函数体不分析：用户调用点已带位置拒绝（Call 臂），库函数体
-            // 可能仍是泛型/借用形态，其内部值表不保证有 AOT 可用的类型证据。
-            if function.name.starts_with("std.") {
+            // 未特化的 std 泛型函数体不分析（其值表仍带符号类型）；被 std.list
+            // FBIP 通道直接消费的 5 个特化壳也不分析（用户调用点根本不进签名）。
+            // 其余特化实例已由 mono 替换成具体类型，按普通函数分析。
+            if function.name.starts_with("std.")
+                && (function.generic_params.is_some() || function.name.starts_with("std.list.pop"))
+            {
                 analyzed_names.insert(function.name.clone());
                 progressed = true;
                 continue;
@@ -1993,39 +2348,12 @@ pub(super) fn analyze_module(
         analysis.functions.insert(name, body);
     }
     for global in &module.globals {
-        let ty = scalar_type_with_types(
-            unwrap_refinement_alias(&global.ty, &refinement_bases),
-            &analysis.struct_shapes,
-            &analysis.enum_layouts,
-        )?;
-        // 声明了但从未被 init 读写的 Float 全局也要拒绝：全局边界只开到
-        // Int/Bool/String，Float 留到后续切片（模块级全局的 f64 物化未验收）。
-        // S4.1 的容器全局同样不成立：容器是运行期长度的堆句柄，没有静态存储
-        // 形态，写入点的拒绝见 `analyze_stream` 的 `Operand::Global` 分支。
-        if ty == ScalarType::Float {
+        if analysis.globals.get(&global.index) == Some(&ScalarType::Float) {
             bail!(
-                "native AOT does not support Float module-level global {:?} (slot {}); the global boundary covers Int, Bool and String",
+                "native AOT does not support Float module-level global {:?} (slot {}); the global boundary covers Int, Bool, String and container/Struct handles",
                 global.name,
                 global.index
             );
-        }
-        if matches!(
-            ty,
-            ScalarType::Vec(_)
-                | ScalarType::Dict { .. }
-                | ScalarType::Struct(_)
-                | ScalarType::Enum(_)
-        ) {
-            bail!(
-                "native AOT does not support container module-level global {:?} (slot {}); container globals are outside the AOT container slices",
-                global.name,
-                global.index
-            );
-        }
-        if let std::collections::hash_map::Entry::Vacant(entry) =
-            analysis.globals.entry(global.index)
-        {
-            entry.insert(ty);
         }
     }
     Ok(analysis)
@@ -2979,6 +3307,20 @@ fn analyze_stream(
     for (index, ty) in params.iter().enumerate() {
         result.locals.insert(frame_env.len() + index, *ty);
     }
+    // 方法接收者/显式 `&Struct` 形参是借用：IR 里的形参类型保留 `Ref`，
+    // 帧前段槽只借调用方的引用。记录这些槽，读出的 SSA 值不 retain；
+    // 若在 Ret 位置交出，由 Ret 按 R3 的复制口径补 retain。
+    if let Some(function) = module
+        .functions
+        .iter()
+        .find(|function| function.name == function_name)
+    {
+        for (index, ty) in function.params.iter().enumerate() {
+            if matches!(ty, MonoType::Ref { .. }) {
+                result.borrowed_frame_slots.insert(frame_env.len() + index);
+            }
+        }
+    }
     // 「live」判据：Phi 的 dst 是否在本函数任一指令的操作数里出现（含其他
     // `Phi` 的 incoming）。这里取保守上界——不区分可达性，宁可拒绝也不把
     // 不可证明的 VM 帧槽默认值静默物化成 `undef`；生产端的死合流（while
@@ -2995,6 +3337,48 @@ fn analyze_stream(
     // 本身不携带元素类型——元素类型从同一函数的带类型读写取（见
     // `container_slot_hints`）。冲突或元素超界保留原因，由 `AllocArray` 带
     // 自己的源码位置拒绝。
+    // 全局 init 的临时局部槽：lower 把容器字面量先写进无类型临时槽，再
+    // `Store(Global(slot), Local(temp))`。全局声明类型是唯一已证明的事实，
+    // 这里把声明类型补进临时槽，供构造指令与发射层 `destination_scalar_type`
+    // 消费；真实局部槽已有的类型不覆盖。
+    let global_local_hints: HashMap<usize, ScalarType> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Store {
+                dst: Operand::Global(slot),
+                src: Operand::Local(local),
+                ..
+            } => globals.get(slot).copied().map(|ty| (*local, ty)),
+            _ => None,
+        })
+        .collect();
+    result.global_local_hints = global_local_hints.clone();
+    for (slot, ty) in global_local_hints {
+        match result.locals.get(&slot).copied() {
+            None | Some(ScalarType::Void) => {
+                result.locals.insert(slot, ty);
+            }
+            Some(_) => {}
+        }
+    }
+    // 全局初始化值的类型提示：lower 把全局 init 表达式先写进无类型临时值，
+    // 再 `Store(Global(slot))`；容器的 `NewDict`/`AllocArray`/`NewTuple` 目标
+    // 是那个临时值，值表里常是 Void/显式未知。全局声明类型是唯一已证明的
+    // 事实，这里按 Store 的源值补进分析层副本（不回写 IR）。
+    let global_value_hints: HashMap<u32, ScalarType> = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Store {
+                dst: Operand::Global(slot),
+                src: Operand::Value(id),
+                ..
+            } => globals.get(slot).copied().map(|ty| (id.0, ty)),
+            _ => None,
+        })
+        .collect();
+    for (id, ty) in &global_value_hints {
+        result.instruction_typed_values.entry(*id).or_insert(*ty);
+    }
     let (container_slots, container_conflicts) =
         container_slot_hints(instructions, value_types, &module.globals, enum_layouts);
     // 识别 `match` 结果槽的预初始化哨兵：`Load %slot <- Const(Void)` 后在各分支被非 Void
@@ -3231,16 +3615,10 @@ fn analyze_stream(
                             "Float module-level global slot {slot} is outside the AOT support set"
                         )));
                     }
-                    // S4.1/S4.2：容器是运行期长度的堆句柄，没有静态存储形态。
-                    if matches!(
-                        ty,
-                        ScalarType::Vec(_)
-                            | ScalarType::Dict { .. }
-                            | ScalarType::Tuple(_)
-                            | ScalarType::Enum(_)
-                    ) {
+                    // 和类型全局仍是本片之外的边界；容器/Struct 句柄全局按声明类型放行。
+                    if matches!(ty, ScalarType::Enum(_)) {
                         return Err(unsupported(format!(
-                            "container module-level global slot {slot} is outside the AOT support set (the container slices cover function-local containers only)"
+                            "Enum module-level global slot {slot} is outside the AOT support set"
                         )));
                     }
                     if let Some(old) = globals.insert(*slot, ty) {
@@ -3269,6 +3647,11 @@ fn analyze_stream(
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. } => {
                 let ty = read(src, &result)?;
+                if let (Operand::Value(id), Operand::Local(slot)) = (dst, src) {
+                    if result.borrowed_frame_slots.contains(slot) {
+                        result.borrowed_values.insert(id.0);
+                    }
+                }
                 if let (Operand::Local(slot), Operand::Value(src_id)) = (dst, src) {
                     if variant_derived_values.contains(&src_id.0) {
                         variant_bound_locals.insert(*slot);
@@ -3383,11 +3766,16 @@ fn analyze_stream(
                     (ScalarType::Enum(left_layout), ScalarType::Enum(right_layout)) => {
                         left_layout == right_layout
                     }
+                    // S4.6：同形状 Struct 的 Eq/Ne（字段按 Tuple 的容器 deep_eq
+                    // 口径比较：String 内容、Float 位模式）。
+                    (ScalarType::Struct(left_layout), ScalarType::Struct(right_layout)) => {
+                        left_layout == right_layout
+                    }
                     _ => false,
                 };
                 if !supported {
                     return Err(unsupported(format!(
-                        "equality requires two operands of the same supported type (Int, Bool, Float, String, Vec(T) or Tuple(...)), got {left:?} and {right:?}; dictionary equality stays outside the AOT container slices"
+                        "equality requires two operands of the same supported type (Int, Bool, Float, String, Vec(T), Tuple(...) or Struct), got {left:?} and {right:?}; dictionary equality stays outside the AOT container slices"
                     )));
                 }
                 write(dst, ScalarType::Bool, &mut result, globals)?;
@@ -3448,7 +3836,63 @@ fn analyze_stream(
                     .iter()
                     .map(|arg| read(arg, &result))
                     .collect::<Result<Vec<_>>>()?;
-                let returned = if name == "std.assert.assert" {
+                // 泛型类型构造（S4.6）：单态化不生成类型构造器函数，AOT 在调用点
+                // 按实参的运行期标量类型合成堆 Struct 布局（字段只收四个标量）。
+                let generic_target = def
+                    .and_then(|id| definitions.get(&id.0))
+                    .map_or(name.as_str(), String::as_str);
+                let generic_field_count = module.functions.iter().find_map(|function| {
+                    if function.name != generic_target || function.generic_params.is_none() {
+                        return None;
+                    }
+                    match &function.body {
+                        FunctionBody::TypeDecl { body } => Some(
+                            body.fields
+                                .iter()
+                                .filter(|field| {
+                                    !field.is_method
+                                        && !matches!(
+                                            field.quantity,
+                                            Some(crate::ast::Quantity::Zero)
+                                        )
+                                })
+                                .count(),
+                        ),
+                        _ => None,
+                    }
+                });
+                let returned = if let Some(field_count) = generic_field_count {
+                    if arg_types.len() != field_count || field_count > 8 {
+                        return Err(unsupported(format!(
+                            "generic Struct {generic_target:?} expects {field_count} scalar data field(s), got {}; methods, witness fields and more than 8 fields are outside the S4.6 slice",
+                            arg_types.len()
+                        )));
+                    }
+                    let mut fields = [ContainerScalar::Int; 8];
+                    for (index, ty) in arg_types.iter().enumerate() {
+                        fields[index] = ContainerScalar::try_from(*ty).map_err(|_| {
+                            unsupported(format!(
+                                "generic Struct {generic_target:?} field type {ty:?} is outside the S4.6 slice; call-site instances need Int, Bool, Float or String fields"
+                            ))
+                        })?;
+                    }
+                    let layout = StructLayout {
+                        shape: TupleShape {
+                            fields,
+                            len: field_count as u8,
+                        },
+                        flat: false,
+                    };
+                    result.generic_struct_calls.insert(
+                        (
+                            span.start.line,
+                            span.start.column,
+                            generic_target.to_string(),
+                        ),
+                        layout,
+                    );
+                    ScalarType::Struct(layout)
+                } else if name == "std.assert.assert" {
                     if !(arg_types.len() == 1 && arg_types[0] == ScalarType::Bool
                         || arg_types.len() == 2
                             && arg_types[0] == ScalarType::Bool
@@ -3470,12 +3914,56 @@ fn analyze_stream(
                         }
                     }
                     ScalarType::Void
+                } else if matches!(name.as_str(), "std.io.print" | "std.io.println") {
+                    // 多参数控制台：VM 用单个空格拼接，参数逐个限制在
+                    // Int/Bool/String；至少一个参数（与既有单参数通道同形）。
+                    if arg_types.is_empty() {
+                        return Err(unsupported(format!("{name} expects at least one argument")));
+                    }
+                    for (index, ty) in arg_types.iter().enumerate() {
+                        if !matches!(ty, ScalarType::Int | ScalarType::Bool | ScalarType::String) {
+                            return Err(unsupported(format!(
+                                "{name} argument {index} accepts Int/Bool/String, got {ty:?}"
+                            )));
+                        }
+                    }
+                    ScalarType::Void
                 } else if let Some(builtin) = std_builtin(name) {
                     // std 通道：参数形状按 IR 事实核对，返回类型写回时由 `write`
                     // 与值表类型核对（`Operand::Value` 分支），两处都不猜。
                     builtin
                         .check(name, &arg_types)
                         .map_err(|e| unsupported(e.to_string()))?;
+                    // 零参数常量调用在 lower 里没有值表类型证据；这里由内建
+                    // 的返回类型直接补 Float 事实，与下面 write 的核对同源。
+                    if matches!(name.as_str(), "std.math.PI" | "std.math.E" | "std.math.TAU") {
+                        if let Some(Operand::Value(id)) = dst {
+                            result.values[id.0 as usize] = MonoType::Float(64);
+                        }
+                    }
+                    if matches!(name.as_str(), "std.fs.read_dir" | "std.fs.walk") {
+                        if let Some(Operand::Value(id)) = dst {
+                            result.values[id.0 as usize] =
+                                MonoType::make_list(MonoType::make_string());
+                        }
+                    }
+                    if matches!(
+                        name.as_str(),
+                        "std.convert.to_string"
+                            | "std.fs.temp_dir"
+                            | "std.fs.mkdtemp"
+                            | "std.fs.tmpfile"
+                            | "std.io.read_line"
+                            | "std.fs.read_file"
+                            | "std.fs.path_join"
+                            | "std.fs.path_basename"
+                            | "std.fs.path_dirname"
+                            | "std.fs.path_extension"
+                    ) {
+                        if let Some(Operand::Value(id)) = dst {
+                            result.values[id.0 as usize] = MonoType::make_string();
+                        }
+                    }
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
@@ -3573,12 +4061,6 @@ fn analyze_stream(
                                 arg_types[0]
                             }
                         }
-                    } else if resolved.starts_with("std.") {
-                        return Err(anyhow!(
-                            "native AOT unsupported input at {source_name}:{}:{} in {function_name}: std library function {resolved:?} is outside the AOT support set; growable append is supported on StoreIndex (xs[xs.length] = v), but std.list functions are not part of this slice",
-                            span.start.line,
-                            span.start.column
-                        ));
                     } else {
                         let signature = match signatures.get(resolved) {
                             Some(signature) => signature,
@@ -3586,6 +4068,11 @@ fn analyze_stream(
                                 if let Some(reason) = result.struct_errors.get(resolved) {
                                     return Err(unsupported(format!(
                                         "Struct type {resolved:?} is outside the S4.5 slice: {reason}"
+                                    )));
+                                }
+                                if resolved.starts_with("std.") {
+                                    return Err(unsupported(format!(
+                                        "std library function {resolved:?} has no specialized AOT signature; only monomorphized std functions whose body is in the support set are callable"
                                     )));
                                 }
                                 return Err(unsupported(format!(
@@ -3610,6 +4097,13 @@ fn analyze_stream(
                         signature.return_type
                     }
                 };
+                if matches!(returned, ScalarType::Struct(_)) {
+                    if let Some(Operand::Value(id)) = dst {
+                        if result.is_explicit_unknown_value(*id)? {
+                            result.instruction_typed_values.insert(id.0, returned);
+                        }
+                    }
+                }
                 if let Some(dst) = dst {
                     write(dst, returned, &mut result, globals)?;
                     if let Operand::Value(id) = dst {
@@ -3625,7 +4119,19 @@ fn analyze_stream(
             Instruction::Ret { value, .. } => {
                 if return_type == ScalarType::Void {
                     if let Some(value) = value {
-                        read(value, &result)?;
+                        let actual = read(value, &result)?;
+                        // Void 函数块尾表达式的结果被丢弃（例如 main 最后一条
+                        // `list.pop([...])`）：若它是仅被这条 Ret 使用的拥有堆结果，
+                        // 没有 Drop 也没有返回值收养，发射层须在调用点释放。
+                        if let Operand::Value(id) = value {
+                            if owns_heap_object(actual)
+                                && !result.borrowed_values.contains(&id.0)
+                                && value_use_counts.get(&id.0).copied() == Some(1)
+                                && !dropped_values.contains(&id.0)
+                            {
+                                result.dead_owned_call_results.insert(id.0);
+                            }
+                        }
                     }
                 } else {
                     let value = value
@@ -3664,7 +4170,7 @@ fn analyze_stream(
                         items.len()
                     )));
                 }
-                let mut fields = [ContainerScalar::Int; 4];
+                let mut fields = [ContainerScalar::Int; 8];
                 for (position, item) in items.iter().enumerate() {
                     let ty = read(item, &result)?;
                     fields[position] = ContainerScalar::try_from(ty).map_err(|()| {
@@ -3778,11 +4284,19 @@ fn analyze_stream(
                             }
                         }
                     }
-                    Operand::Global(slot) => {
-                        return Err(unsupported(format!(
-                            "NewDict writes a Dict container into global slot {slot}; container globals are outside the native AOT support set (a container is a runtime-length heap handle with no static storage form)"
-                        )));
-                    }
+                    Operand::Global(slot) => globals.get(slot).copied().map_or_else(
+                        || {
+                            Err(unsupported(format!(
+                                "NewDict writes global slot {slot}, which has no declared Dict type"
+                            )))
+                        },
+                        |declared| match dict_slots_of(declared) {
+                            Some(slots) => Ok(Some(slots)),
+                            None => Err(unsupported(format!(
+                                "NewDict writes global slot {slot} of type {declared:?}; the destination is not a Dict container"
+                            ))),
+                        },
+                    )?,
                     other => {
                         return Err(unsupported(format!(
                             "NewDict destination {other:?} is outside the AOT support set"
@@ -3832,6 +4346,13 @@ fn analyze_stream(
                     Operand::Local(slot) => {
                         if let Some(ty) = result.locals.get(slot).copied() {
                             ty
+                        } else if let Some(ty) = declared_locals
+                            .get(*slot)
+                            .filter(|info| info.name.is_some())
+                            .and_then(|info| ScalarType::from_mono(&info.ty).ok())
+                            .filter(|ty| matches!(ty, ScalarType::Vec(_)))
+                        {
+                            ty
                         } else if container_conflicts.contains(slot) {
                             return Err(unsupported(format!(
                                 "AllocArray writes Local({slot}), whose container element type facts conflict (the same slot is read/written as more than one Vec element type)"
@@ -3848,11 +4369,11 @@ fn analyze_stream(
                             }
                         }
                     }
-                    Operand::Global(slot) => {
-                        return Err(unsupported(format!(
-                            "AllocArray writes a Vec container into global slot {slot}; container globals are outside the native AOT support set (a container is a runtime-length heap handle with no static storage form)"
-                        )));
-                    }
+                    Operand::Global(slot) => globals.get(slot).copied().ok_or_else(|| {
+                        unsupported(format!(
+                            "AllocArray writes global slot {slot}, which has no declared Vec type"
+                        ))
+                    })?,
                     other => {
                         return Err(unsupported(format!(
                             "AllocArray destination {other:?} is outside the AOT support set"
@@ -4373,9 +4894,21 @@ fn analyze_stream(
                         | ScalarType::Bool
                         | ScalarType::Float
                         | ScalarType::String => layout.push(ty),
+                        // 容器/Struct 句柄按 Shared 所有权进环境；环境析构逐字段
+                        // release。Closure 是 TransferOnly，捕获它需要另一套转移
+                        // 规则，仍不在支持集。
+                        other
+                            if (owns_heap_object(other) && other != ScalarType::Closure)
+                                || matches!(
+                                    other,
+                                    ScalarType::Tuple(_) | ScalarType::Struct(_)
+                                ) =>
+                        {
+                            layout.push(other);
+                        }
                         other => {
                             return Err(unsupported(format!(
-                                "MakeClosure env field {position} is {other:?}; the closure environment boundary covers Int, Bool, Float and String"
+                                "MakeClosure env field {position} is {other:?}; the closure environment boundary covers Int, Bool, Float, String, Vec, Dict, Tuple and Struct"
                             )));
                         }
                     }
@@ -4672,16 +5205,7 @@ fn analyze_stream(
         .filter(|(slot, ty)| {
             **slot >= frame_prefix
                 && owns_heap_object(**ty)
-                && (matches!(
-                    ty,
-                    ScalarType::Vec(_)
-                        | ScalarType::Dict { .. }
-                        | ScalarType::Tuple(_)
-                        | ScalarType::Struct(_)
-                        | ScalarType::Enum(_)
-                ) || (**ty == ScalarType::String
-                    && (variant_bound_locals.contains(slot)
-                        || match_preinit_locals.contains(slot))))
+                && !result.temp_locals.contains(slot)
                 && !result.local_releases.contains(slot)
         })
         .map(|(slot, _)| *slot)
@@ -4908,7 +5432,7 @@ fn compute_perceus_optimizations(
     for &(start, end) in &ranges {
         for i in start..end {
             let Instruction::Load {
-                dst: Operand::Value(_),
+                dst: Operand::Value(loaded_id),
                 src: Operand::Local(slot),
                 ..
             } = instructions[i]
@@ -4940,6 +5464,14 @@ fn compute_perceus_optimizations(
             // Case B：同块读后覆写（如循环体 `xs = list.append(xs, i)` 或 `s = s + "x"`）。
             let mut case_b = false;
             for instr in instructions.iter().take(end).skip(i + 1) {
+                // 装载出来的句柄若在下一次槽覆写前自己已经被 Drop（如 `d["k"]`
+                // 读取用的临时接收者），它不承接槽的旧引用，不能窃取清零。
+                if matches!(
+                    instr,
+                    Instruction::Drop { src: Operand::Value(id), .. } if *id == *loaded_id
+                ) {
+                    break;
+                }
                 let reads_slot = instr
                     .use_operands()
                     .iter()

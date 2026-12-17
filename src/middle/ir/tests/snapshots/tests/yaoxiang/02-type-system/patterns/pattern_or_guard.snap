@@ -4,7 +4,7 @@ module
     slot[1] t : Int(64) @depth1
     slot[2] y : Int(64) @depth1
     slot[3] u : Int(64) @depth1
-    slot[4] a : Int(64) @depth1
+    slot[4] a : Generic { name: "Option", args: [Int(64)] } @depth1
     slot[5] label : Int(64) @depth1
     slot[6] b : Int(64) @depth1
     slot[7] size : Int(64) @depth1

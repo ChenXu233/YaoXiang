@@ -14,8 +14,8 @@ module
     Ret v0
     Ret v0
   fn main() -> Void
-    slot[0] zoo : Int(64) @depth1
-    slot[1] s : Int(64) @depth1
+    slot[0] zoo : Generic { name: "Vec", args: [TypeRef("Animal")] } @depth1
+    slot[1] s : Generic { name: "String", args: [] } @depth1
     locals_total=6
     values_total=18
     value v0: TypeRef("Animal") @block0

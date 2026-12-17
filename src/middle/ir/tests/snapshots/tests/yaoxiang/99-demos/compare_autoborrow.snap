@@ -47,9 +47,9 @@ module
     Drop %3
     Ret v8
   fn main() -> Void
-    slot[0] p1 : Int(64) @depth1
-    slot[1] p2 : Int(64) @depth1
-    slot[2] d : Int(64) @depth1
+    slot[0] p1 : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
+    slot[1] p2 : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
+    slot[2] d : Float(64) @depth1
     locals_total=6
     values_total=14
     value v0: Float(64) @block0

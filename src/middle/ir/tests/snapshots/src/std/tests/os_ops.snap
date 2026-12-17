@@ -1,13 +1,13 @@
 module
   fn main() -> Void
-    slot[0] cwd : Int(64) @depth1
-    slot[1] argv : Int(64) @depth1
-    slot[2] path : Int(64) @depth1
-    slot[3] hp : Int(64) @depth1
-    slot[4] w : Int(64) @depth1
+    slot[0] cwd : Generic { name: "String", args: [] } @depth1
+    slot[1] argv : Generic { name: "String", args: [] } @depth1
+    slot[2] path : Generic { name: "String", args: [] } @depth1
+    slot[3] hp : Generic { name: "String", args: [] } @depth1
+    slot[4] w : TypeRef("File") @depth1
     slot[5] n : Int(64) @depth1
-    slot[6] r : Int(64) @depth1
-    slot[7] tail : Int(64) @depth1
+    slot[6] r : TypeRef("File") @depth1
+    slot[7] tail : Generic { name: "String", args: [] } @depth1
     locals_total=12
     values_total=55
     value v0: Never @block0

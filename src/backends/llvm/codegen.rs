@@ -15,7 +15,8 @@ use inkwell::module::{Linkage, Module};
 use inkwell::targets::TargetData;
 use inkwell::types::{AnyType, BasicMetadataTypeEnum, BasicType, BasicTypeEnum, StructType};
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, PhiValue, PointerValue,
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PhiValue,
+    PointerValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
@@ -27,7 +28,7 @@ use crate::util::span::Span;
 use super::analysis::{
     owned_value_rule, owns_heap_object, std_list_op, CAbiType, ConstructorSpec, ContainerScalar,
     EnumLayout, EnumPayload, ExternCFuncSpec, FunctionAnalysis, ModuleAnalysis, OwnedSignature,
-    OwnedValueRule, ScalarType, StdListOp, TupleShape,
+    OwnedValueRule, ScalarType, StdListOp, StructLayout, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -151,6 +152,85 @@ struct RuntimeFunctions<'ctx> {
     /// `ptr(i64 bytes)`：可变 Struct 分配（32 字节头 + 固定字段区，零初始化；
     /// 仅用于模块内含 `StoreField` 写回的可变结构体，只读结构体直接走栈扁平 SSA 值）。
     struct_alloc: FunctionValue<'ctx>,
+    // —— 以下为 std.string/math/fs、console 与全局根运行时（本分支特性，并入 dev 重写）——
+    /// `i64(i8*, i64, i8*, i64)`：子串判定，返回 1/0。
+    str_contains: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：前缀判定，返回 1/0。
+    str_starts_with: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：后缀判定，返回 1/0。
+    str_ends_with: FunctionValue<'ctx>,
+    /// `void()`：多参数 print/println 的单个空格分隔符。
+    print_space: FunctionValue<'ctx>,
+    /// `{i8*, i64}()`：读一行并返回新建 owned 字符串（去行尾换行）。
+    read_line: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：std.fs.read_file。
+    fs_read_file: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, ptr, i64, i64)`：std.fs.write_file/append_file（最后参数 1 = append）。
+    fs_write_file: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, i64)`：std.fs.exists/is_file/is_dir（kind 0/1/2）。
+    fs_stat: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64, ptr, i64)`：std.fs.path_join。
+    fs_path_join: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：path_basename / path_dirname / path_extension。
+    fs_path_basename: FunctionValue<'ctx>,
+    fs_path_dirname: FunctionValue<'ctx>,
+    fs_path_extension: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, i64)`：mkdir / mkdir_all（最后参数 1 = recursive）。
+    fs_mkdir: FunctionValue<'ctx>,
+    /// `i64(ptr, i64)`：rmdir / remove。
+    fs_rmdir: FunctionValue<'ctx>,
+    fs_remove: FunctionValue<'ctx>,
+    /// `i64(ptr, i64, ptr, i64)`：copy / rename。
+    fs_copy: FunctionValue<'ctx>,
+    fs_rename: FunctionValue<'ctx>,
+    /// `ptr(ptr, i64)`：read_dir / walk，返回新的 Vec(String) 句柄。
+    fs_read_dir: FunctionValue<'ctx>,
+    fs_walk: FunctionValue<'ctx>,
+    /// `{i8*, i64}(i64)`：Int/Bool 的 to_string。
+    int_to_string: FunctionValue<'ctx>,
+    bool_to_string: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：String 的 to_string（复制为新的 owned 字符串）。
+    string_copy: FunctionValue<'ctx>,
+    /// `{i8*, i64}()`：系统临时目录。
+    fs_temp_dir: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：mkdtemp / tmpfile。
+    fs_mkdtemp: FunctionValue<'ctx>,
+    fs_tmpfile: FunctionValue<'ctx>,
+    /// `i64(i64)` / `i64(i64, i64)`：std.math 整数 abs/max/min。
+    math_abs: FunctionValue<'ctx>,
+    math_max: FunctionValue<'ctx>,
+    math_min: FunctionValue<'ctx>,
+    math_clamp: FunctionValue<'ctx>,
+    /// `f64(f64)` / `f64(f64, f64)`：std.math 浮点入口。
+    math_fabs: FunctionValue<'ctx>,
+    math_fmax: FunctionValue<'ctx>,
+    math_fmin: FunctionValue<'ctx>,
+    math_sqrt: FunctionValue<'ctx>,
+    math_floor: FunctionValue<'ctx>,
+    math_ceil: FunctionValue<'ctx>,
+    math_round: FunctionValue<'ctx>,
+    math_pow: FunctionValue<'ctx>,
+    math_sin: FunctionValue<'ctx>,
+    math_cos: FunctionValue<'ctx>,
+    math_tan: FunctionValue<'ctx>,
+    /// `void(ptr)`：登记模块级堆根（槽位地址）；程序退出时统一 release。
+    register_global: FunctionValue<'ctx>,
+    /// `void()`：显式释放全部模块级堆根（main 返回前调用；幂等）。
+    release_globals: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i8*, i64)`：首次出现位置的码点下标；未命中 -1。
+    str_index_of: FunctionValue<'ctx>,
+    /// `i64(i8*, i64, i64)`：第 index 个码点的标量值；越界/非法 -1。
+    str_char_code: FunctionValue<'ctx>,
+    /// `ptr(i8*, i64, i64)`：按次数重复，返回新建 owned 字符串载荷指针。
+    str_repeat: FunctionValue<'ctx>,
+    /// `{i8*, i64}(i8*, i64, i64, i64)`：码点区间切片，返回新建 owned 字符串。
+    str_substring: FunctionValue<'ctx>,
+    /// `ptr(ptr, i64, ptr, i64)`：切分成新的 `Vec(String)` 句柄。
+    str_split: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64, ptr, i64, ptr, i64)`：替换全部不重叠出现。
+    str_replace: FunctionValue<'ctx>,
+    /// `{i8*, i64}(ptr, i64)`：去掉首尾 Unicode White_Space。
+    str_trim: FunctionValue<'ctx>,
 }
 
 pub(super) struct Emitter<'ctx> {
@@ -185,6 +265,10 @@ pub(super) struct Emitter<'ctx> {
     string_serial: usize,
     /// 目标数据布局：闭包环境的字节大小按它取 store size，不手算 ABI。
     target_data: TargetData,
+    /// 当前发射的函数名（模块 init 的全局 store 是转移，函数内的 store 是拷贝）。
+    current_function: String,
+    /// 含 String 字段的堆 Struct 析构（S4.6）：按布局缓存。
+    struct_destroyers: HashMap<StructLayout, PointerValue<'ctx>>,
 }
 
 impl<'ctx> Emitter<'ctx> {
@@ -197,13 +281,13 @@ impl<'ctx> Emitter<'ctx> {
         source_name: &str,
         triple: &inkwell::targets::TargetTriple,
         target_data: TargetData,
-    ) -> Self {
+    ) -> Result<Self> {
         let module = context.create_module("yaoxiang_aot");
         module.set_triple(triple);
         module.set_data_layout(&target_data.get_data_layout());
         let builder = context.create_builder();
-        let runtime = declare_runtime(context, &module);
-        Self {
+        let runtime = declare_runtime(context, &module)?;
+        Ok(Self {
             context,
             module,
             builder,
@@ -224,7 +308,9 @@ impl<'ctx> Emitter<'ctx> {
             string_globals: HashMap::new(),
             string_serial: 0,
             target_data,
-        }
+            current_function: String::new(),
+            struct_destroyers: HashMap::new(),
+        })
     }
 
     pub(super) fn emit(
@@ -245,8 +331,13 @@ impl<'ctx> Emitter<'ctx> {
             .iter()
             .filter(|function| reachable.contains(&function.name))
         {
+            if matches!(function.body, FunctionBody::TypeDecl { .. }) {
+                continue;
+            }
+            // std.list.pop 的语义由 FBIP 原生通道直接消费，其特化壳没有分析
+            // 签名（也无需发射）；其它有签名的 std 特化照常声明。
             if function.name.starts_with("std.")
-                || matches!(function.body, FunctionBody::TypeDecl { .. })
+                && !self.analysis.signatures.contains_key(&function.name)
             {
                 continue;
             }
@@ -289,7 +380,9 @@ impl<'ctx> Emitter<'ctx> {
             .iter()
             .filter(|function| reachable.contains(&function.name))
         {
-            if function.name.starts_with("std.") {
+            if function.name.starts_with("std.")
+                && !self.analysis.signatures.contains_key(&function.name)
+            {
                 continue;
             }
             let FunctionBody::Code { blocks, .. } = &function.body else {
@@ -303,6 +396,7 @@ impl<'ctx> Emitter<'ctx> {
                 .get(&function.name)
                 .cloned()
                 .ok_or_else(|| anyhow!("function {:?} has no analysis signature", function.name))?;
+            self.current_function = function.name.clone();
             let value = self.functions[&function.name];
             let function_source = ir
                 .function_files
@@ -323,6 +417,7 @@ impl<'ctx> Emitter<'ctx> {
         // S4.5：发射分析层预生成的结构体构造器。函数体不是 ModuleIR 的
         // FunctionIR，但 blocks 来自 lower::constructor 的共享合成。
         for (name, spec) in &constructors {
+            self.current_function = name.clone();
             let value = self.functions[name];
             let signature = spec.signature.clone();
             let body = self.analysis.functions[name].clone();
@@ -348,6 +443,7 @@ impl<'ctx> Emitter<'ctx> {
             successors: Vec::new(),
         };
         let init_source = self.source_name.clone();
+        self.current_function = "__yx_module_init".to_string();
         self.emit_cfg(
             init,
             &init_signature,
@@ -798,12 +894,24 @@ impl<'ctx> Emitter<'ctx> {
                             || analysis.perceus_last_use_transfers.contains(&id.0)
                 );
                 let stolen_local = analysis.perceus_local_steals.contains(&instruction_index);
+                // 模块 init 写堆根是**转移**：init 临时值没有后续 Drop，源值的引用
+                // 直接交给全局槽；函数内的全局赋值是拷贝（源局部值仍会被 Drop），
+                // 在 store 处 retain，旧根由 write 释放。全局根统一由运行时回收。
+                let global_move = self.current_function == "__yx_module_init"
+                    && matches!(dst, Operand::Global(_))
+                    && is_global_heap_root(value.ty);
+                // 从借用参数槽读出的值只借用调用方的引用，不在拷贝点 retain。
+                let borrowed_copy = matches!(
+                    dst,
+                    Operand::Value(id) if analysis.borrowed_values.contains(&id.0)
+                );
                 if stolen_local {
                     if let Operand::Local(slot) = src {
                         let entry = locals[slot];
                         self.zero_local_slot(entry)?;
                     }
-                } else if !parameter_binding && !transferred_value {
+                } else if !parameter_binding && !transferred_value && !global_move && !borrowed_copy
+                {
                     self.retain_owned_value(value)?;
                 }
                 self.write(&mut *locals, values, dst, value, analysis)?;
@@ -1114,6 +1222,22 @@ impl<'ctx> Emitter<'ctx> {
                         ),
                     };
                     self.enum_eq_value(left, right, left_layout, negate)?
+                } else if let (ScalarType::Struct(left_layout), ScalarType::Struct(right_layout)) =
+                    (left.ty, right.ty)
+                {
+                    if left_layout != right_layout {
+                        bail!(
+                            "Struct equality requires the same layout, got {left_layout:?} and {right_layout:?}"
+                        );
+                    }
+                    let negate = match instruction {
+                        Instruction::Eq { .. } => false,
+                        Instruction::Ne { .. } => true,
+                        other => bail!(
+                            "Struct ordering reached LLVM emission: {other:?}; analysis only accepts equality for structs"
+                        ),
+                    };
+                    self.struct_eq_value(left, right, left_layout, negate)?
                 } else if !matches!(
                     left.ty,
                     ScalarType::Int | ScalarType::Bool | ScalarType::Float | ScalarType::String
@@ -1364,13 +1488,35 @@ impl<'ctx> Emitter<'ctx> {
                 let Operand::Const(ConstValue::String(name)) = func else {
                     bail!("indirect call reached LLVM emission")
                 };
-                if name == "std.assert.assert" {
+                let resolved_target = def
+                    .and_then(|id| self.analysis.definitions.get(&id.0))
+                    .map_or(name.as_str(), String::as_str);
+                let generic_key = (
+                    span.start.line,
+                    span.start.column,
+                    resolved_target.to_string(),
+                );
+                if let Some(layout) = analysis.generic_struct_calls.get(&generic_key).copied() {
+                    let destination = dst.as_ref().ok_or_else(|| {
+                        anyhow!(
+                            "generic Struct construction {resolved_target:?} has no destination"
+                        )
+                    })?;
+                    self.emit_generic_struct_create(
+                        destination,
+                        layout,
+                        args,
+                        &mut *locals,
+                        values,
+                        analysis,
+                    )?;
+                } else if name == "std.assert.assert" {
                     self.emit_assert(call_values, *span)?;
                     if let Some(dst) = dst {
                         self.write(&mut *locals, values, dst, Value::void(), analysis)?;
                     }
                 } else if let Some(builtin) = super::analysis::std_builtin(name) {
-                    let returned = self.emit_std_builtin(name, &call_values, &builtin)?;
+                    let returned = self.emit_std_builtin(name, &call_values, &builtin, *span)?;
                     if let Some(dst) = dst {
                         self.write(&mut *locals, values, dst, returned, analysis)?;
                     }
@@ -1456,9 +1602,15 @@ impl<'ctx> Emitter<'ctx> {
                     )?;
                     // R3：Shared（String）的借用返回是**复制**——先 retain 再交出，
                     // 调用方收养的是它自己的一份引用（RFC-009 的 Dup 表）。拥有
-                    // 引用的 SSA 值照旧按转移处理。
+                    // 引用的 SSA 值照旧按转移处理；从借用参数槽读出、尚未持有
+                    // 自己引用的值也按借用返回复制一次。
+                    let borrowed_return = match value.as_ref() {
+                        Some(Operand::Value(id)) => analysis.borrowed_values.contains(&id.0),
+                        Some(_) => true,
+                        None => false,
+                    };
                     if owned_value_rule(signature.return_type) == OwnedValueRule::Shared
-                        && !matches!(value.as_ref(), Some(Operand::Value(_)))
+                        && borrowed_return
                         && !analysis.is_constructor
                     {
                         self.retain_owned_value(returned)?;
@@ -1612,9 +1764,21 @@ impl<'ctx> Emitter<'ctx> {
                     let size = self
                         .target_data
                         .get_store_size(&struct_ty as &dyn AnyType<'_>);
+                    let destroy = self
+                        .ensure_struct_destroyer(layout)?
+                        .map(|pointer| pointer.into())
+                        .unwrap_or_else(|| {
+                            self.context
+                                .ptr_type(AddressSpace::default())
+                                .const_null()
+                                .into()
+                        });
                     let call = llvm(self.builder.build_call(
                         self.runtime.struct_alloc,
-                        &[self.context.i64_type().const_int(size, false).into()],
+                        &[
+                            self.context.i64_type().const_int(size, false).into(),
+                            destroy,
+                        ],
                         "struct.alloc",
                     ))?;
                     let handle = call
@@ -1644,6 +1808,9 @@ impl<'ctx> Emitter<'ctx> {
                                 value.ty,
                                 expected
                             );
+                        }
+                        if owns_heap_object(expected) {
+                            self.retain_owned_value(value)?;
                         }
                         let field_pointer =
                             self.tuple_field_pointer(handle, layout.shape, position)?;
@@ -1937,6 +2104,22 @@ impl<'ctx> Emitter<'ctx> {
                     .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?
                     .into_pointer_value();
                 let field_pointer = self.tuple_field_pointer(handle, layout.shape, *field)?;
+                if owns_heap_object(field_ty) {
+                    // String 字段的原地替换：先 retain 新值、再 release 旧值，最后写槽
+                    //（旧值与新值同对象时净计数不变，不会读已释放对象）。
+                    self.retain_owned_value(value)?;
+                    let old = llvm(self.builder.build_load(
+                        llvm_type(self.context, field_ty).ok_or_else(|| {
+                            anyhow!("StoreField old field {field_ty:?} has no LLVM form")
+                        })?,
+                        field_pointer,
+                        "struct.old.field",
+                    ))?;
+                    self.release_owned_value(Value {
+                        ty: field_ty,
+                        repr: Some(old),
+                    })?;
+                }
                 let representation = value
                     .repr
                     .ok_or_else(|| anyhow!("StoreField value has no LLVM value"))?;
@@ -2241,7 +2424,12 @@ impl<'ctx> Emitter<'ctx> {
                                 id.0
                             )
                         })?;
-                        if owns_heap_object(value.ty) {
+                        if analysis.borrowed_values.contains(&id.0) {
+                            // 借用参数槽读出的值没有自己的引用；Drop 只从值表取走，
+                            // 不 release 调用方的那一份。
+                            values.remove(&id.0);
+                            dropped_in_block.insert(id.0);
+                        } else if owns_heap_object(value.ty) {
                             // Phase 2 B1b/B2：所有权已由 Perceus/FBIP 转移给唯一消费点，跳过 release。
                             let transferred = analysis.perceus_last_use_transfers.contains(&id.0)
                                 || analysis.fbip_str_concat_lhs.contains(&id.0)
@@ -2607,6 +2795,9 @@ impl<'ctx> Emitter<'ctx> {
                 ))?;
                 llvm(self.builder.build_store(pointer, widened))?;
             }
+            ContainerScalar::Struct(_) => {
+                bail!("Dict key/value cannot be a nested Struct field slot")
+            }
         }
         Ok(())
     }
@@ -2713,6 +2904,148 @@ impl<'ctx> Emitter<'ctx> {
     /// Tuple 内容判等（S4.4 + Phase 2 A3）：扁平元组按形状逐字段 extractvalue 比较；
     /// Float 字段按位相等比较（同 bit NaN 相等、0.0 与 -0.0 不等，与 VM deep_eq 一致）；
     /// String 字段按内容比较。
+    /// 同布局 Struct 的 Eq/Ne（含嵌套 Struct/ String 字段）：逐字段递归比较；
+    /// String 按内容、Float 按 VM deep_eq 位模式，其余标量用整型相等。
+    fn struct_eq_value(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+        layout: StructLayout,
+        negate: bool,
+    ) -> Result<inkwell::values::IntValue<'ctx>> {
+        let mut fields_equal = self.context.bool_type().const_all_ones();
+        for index in 0..layout.len() {
+            let field = layout
+                .field(index)
+                .ok_or_else(|| anyhow!("Struct equality field {index} is out of range"))?;
+            let (left_field, right_field) = if layout.flat {
+                let lhs = left
+                    .repr
+                    .ok_or_else(|| anyhow!("Struct lhs has no LLVM representation"))?
+                    .into_struct_value();
+                let rhs = right
+                    .repr
+                    .ok_or_else(|| anyhow!("Struct rhs has no LLVM representation"))?
+                    .into_struct_value();
+                (
+                    llvm(
+                        self.builder
+                            .build_extract_value(lhs, index as u32, "struct.eq.left"),
+                    )?,
+                    llvm(
+                        self.builder
+                            .build_extract_value(rhs, index as u32, "struct.eq.right"),
+                    )?,
+                )
+            } else {
+                let lh = left
+                    .repr
+                    .ok_or_else(|| anyhow!("Struct lhs has no LLVM representation"))?
+                    .into_pointer_value();
+                let rh = right
+                    .repr
+                    .ok_or_else(|| anyhow!("Struct rhs has no LLVM representation"))?
+                    .into_pointer_value();
+                let lp = self.tuple_field_pointer(lh, layout.shape, index)?;
+                let rp = self.tuple_field_pointer(rh, layout.shape, index)?;
+                let llvm_ty = llvm_type(self.context, field.scalar())
+                    .ok_or_else(|| anyhow!("Struct equality field {field:?} has no LLVM form"))?;
+                (
+                    llvm(self.builder.build_load(llvm_ty, lp, "struct.eq.left"))?,
+                    llvm(self.builder.build_load(llvm_ty, rp, "struct.eq.right"))?,
+                )
+            };
+            let field_equal = match field {
+                ContainerScalar::Int | ContainerScalar::Bool => {
+                    llvm(self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        left_field.into_int_value(),
+                        right_field.into_int_value(),
+                        "struct.int.eq",
+                    ))?
+                }
+                ContainerScalar::Float => {
+                    let left_bits = llvm(self.builder.build_bit_cast(
+                        left_field,
+                        self.context.i64_type(),
+                        "struct.float.left.bits",
+                    ))?
+                    .into_int_value();
+                    let right_bits = llvm(self.builder.build_bit_cast(
+                        right_field,
+                        self.context.i64_type(),
+                        "struct.float.right.bits",
+                    ))?
+                    .into_int_value();
+                    llvm(self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        left_bits,
+                        right_bits,
+                        "struct.float.eq",
+                    ))?
+                }
+                ContainerScalar::String => {
+                    let (left_data, left_len) = self.string_parts(Value {
+                        ty: ScalarType::String,
+                        repr: Some(left_field),
+                    })?;
+                    let (right_data, right_len) = self.string_parts(Value {
+                        ty: ScalarType::String,
+                        repr: Some(right_field),
+                    })?;
+                    let call = llvm(self.builder.build_call(
+                        self.runtime.str_eq,
+                        &[
+                            left_data.into(),
+                            left_len.into(),
+                            right_data.into(),
+                            right_len.into(),
+                        ],
+                        "struct.str.eq",
+                    ))?;
+                    let equal = call
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| anyhow!("Struct string equality returned no value"))?
+                        .into_int_value();
+                    llvm(self.builder.build_int_compare(
+                        IntPredicate::NE,
+                        equal,
+                        self.context.i64_type().const_zero(),
+                        "struct.str.eq.result",
+                    ))?
+                }
+                ContainerScalar::Struct(_) => {
+                    let ScalarType::Struct(child_layout) = field.scalar() else {
+                        unreachable!();
+                    };
+                    self.struct_eq_value(
+                        Value {
+                            ty: ScalarType::Struct(child_layout),
+                            repr: Some(left_field),
+                        },
+                        Value {
+                            ty: ScalarType::Struct(child_layout),
+                            repr: Some(right_field),
+                        },
+                        child_layout,
+                        false,
+                    )?
+                }
+            };
+            fields_equal = llvm(self.builder.build_and(
+                fields_equal,
+                field_equal,
+                "struct.field.eq",
+            ))?;
+        }
+        if negate {
+            llvm(self.builder.build_not(fields_equal, "struct.ne"))
+        } else {
+            Ok(fields_equal)
+        }
+    }
+
     fn tuple_eq_value(
         &mut self,
         left: Value<'ctx>,
@@ -3007,6 +3340,9 @@ impl<'ctx> Emitter<'ctx> {
                         shape,
                         false,
                     )?,
+                    EnumPayload::Scalar(ContainerScalar::Struct(_)) => {
+                        unreachable!("Enum payloads never contain nested Struct fields")
+                    }
                 };
                 let arm_end = self
                     .builder
@@ -3607,11 +3943,26 @@ impl<'ctx> Emitter<'ctx> {
         match dst {
             None => Ok(ScalarType::Void),
             Some(Operand::Value(id)) => analysis.value_type(*id),
-            Some(Operand::Local(slot)) => analysis
-                .locals
-                .get(slot)
+            Some(Operand::Local(slot)) => {
+                let declared = analysis.locals.get(slot).copied();
+                if let Some(ty) = declared.filter(|ty| *ty != ScalarType::Void) {
+                    return Ok(ty);
+                }
+                // 模块 init 的无类型临时槽可能只在全局 store 处有类型事实；
+                // 其余 Void/缺失槽保持原有错误或 Void 语义。
+                analysis
+                    .global_local_hints
+                    .get(slot)
+                    .copied()
+                    .or(declared)
+                    .ok_or_else(|| anyhow!("CallDyn destination slot {slot} has no analysis type"))
+            }
+            Some(Operand::Global(index)) => self
+                .analysis
+                .globals
+                .get(index)
                 .copied()
-                .ok_or_else(|| anyhow!("CallDyn destination slot {slot} has no analysis type")),
+                .ok_or_else(|| anyhow!("destination global slot {index} has no analysis type")),
             Some(other) => bail!("CallDyn destination {other:?} has no scalar type"),
         }
     }
@@ -3626,55 +3977,470 @@ impl<'ctx> Emitter<'ctx> {
         name: &str,
         args: &[Value<'ctx>],
         _builtin: &super::analysis::StdBuiltin,
+        span: Span,
     ) -> Result<Value<'ctx>> {
         match name {
-            "std.io.print" | "std.io.println" => {
-                let newline = self
+            "std.math.abs" => self.emit_math_i64_unary(self.runtime.math_abs, args, "abs"),
+            "std.math.max" => self.emit_math_i64_binary(self.runtime.math_max, args, "max"),
+            "std.math.clamp" => {
+                let (value, min, max) = match args {
+                    [value, min, max, ..] => (value, min, max),
+                    _ => bail!("std.math.clamp expects three arguments"),
+                };
+                let value = value
+                    .repr
+                    .ok_or_else(|| anyhow!("std.math.clamp value has no LLVM value"))?
+                    .into_int_value();
+                let min = min
+                    .repr
+                    .ok_or_else(|| anyhow!("std.math.clamp min has no LLVM value"))?
+                    .into_int_value();
+                let max = max
+                    .repr
+                    .ok_or_else(|| anyhow!("std.math.clamp max has no LLVM value"))?
+                    .into_int_value();
+                let mut call_args = vec![value.into(), min.into(), max.into()];
+                call_args.extend(self.location_args(span)?);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.math_clamp,
+                    &call_args,
+                    "math.clamp",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.math.clamp returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(result),
+                })
+            }
+            "std.math.min" => self.emit_math_i64_binary(self.runtime.math_min, args, "min"),
+            "std.math.fabs" => self.emit_math_f64_unary(self.runtime.math_fabs, args, "fabs"),
+            "std.math.fmax" => self.emit_math_f64_binary(self.runtime.math_fmax, args, "fmax"),
+            "std.math.fmin" => self.emit_math_f64_binary(self.runtime.math_fmin, args, "fmin"),
+            "std.math.sqrt" => self.emit_math_f64_unary(self.runtime.math_sqrt, args, "sqrt"),
+            "std.math.floor" => self.emit_math_f64_unary(self.runtime.math_floor, args, "floor"),
+            "std.math.ceil" => self.emit_math_f64_unary(self.runtime.math_ceil, args, "ceil"),
+            "std.math.round" => self.emit_math_f64_unary(self.runtime.math_round, args, "round"),
+            "std.math.pow" => self.emit_math_f64_binary(self.runtime.math_pow, args, "pow"),
+            "std.math.sin" => self.emit_math_f64_unary(self.runtime.math_sin, args, "sin"),
+            "std.math.cos" => self.emit_math_f64_unary(self.runtime.math_cos, args, "cos"),
+            "std.math.tan" => self.emit_math_f64_unary(self.runtime.math_tan, args, "tan"),
+            "std.math.PI" => Ok(Value {
+                ty: ScalarType::Float,
+                repr: Some(
+                    self.context
+                        .f64_type()
+                        .const_float(std::f64::consts::PI)
+                        .into(),
+                ),
+            }),
+            "std.math.E" => Ok(Value {
+                ty: ScalarType::Float,
+                repr: Some(
+                    self.context
+                        .f64_type()
+                        .const_float(std::f64::consts::E)
+                        .into(),
+                ),
+            }),
+            "std.math.TAU" => Ok(Value {
+                ty: ScalarType::Float,
+                repr: Some(
+                    self.context
+                        .f64_type()
+                        .const_float(std::f64::consts::TAU)
+                        .into(),
+                ),
+            }),
+
+            "std.io.read_line" => {
+                let call = llvm(
+                    self.builder
+                        .build_call(self.runtime.read_line, &[], "read_line"),
+                )?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.io.read_line returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.read_file" => {
+                let path = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.fs.read_file has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_read_file,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.read_file",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.read_file returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.write_file" | "std.fs.append_file" => {
+                let (path, content) = match args {
+                    [path, content, ..] => (path, content),
+                    _ => bail!("{name} expects a path and content"),
+                };
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let (content_ptr, content_len) = self.string_parts(*content)?;
+                let append = self
                     .context
                     .i64_type()
-                    .const_int(u64::from(name == "std.io.println"), false);
+                    .const_int(u64::from(name == "std.fs.append_file"), false);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_write_file,
+                    &[
+                        path_ptr.into(),
+                        path_len.into(),
+                        content_ptr.into(),
+                        content_len.into(),
+                        append.into(),
+                    ],
+                    "fs.write_file",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.write.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.exists" | "std.fs.is_file" | "std.fs.is_dir" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let kind = match name {
+                    "std.fs.exists" => 0,
+                    "std.fs.is_file" => 1,
+                    _ => 2,
+                };
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_stat,
+                    &[
+                        path_ptr.into(),
+                        path_len.into(),
+                        self.context.i64_type().const_int(kind, false).into(),
+                    ],
+                    "fs.stat",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let found = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.stat.found",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(found.into()),
+                })
+            }
+            "std.fs.path_join" => {
+                let (base, rel) = match args {
+                    [base, rel, ..] => (base, rel),
+                    _ => bail!("std.fs.path_join expects two string arguments"),
+                };
+                let (base_ptr, base_len) = self.string_parts(*base)?;
+                let (rel_ptr, rel_len) = self.string_parts(*rel)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_path_join,
+                    &[
+                        base_ptr.into(),
+                        base_len.into(),
+                        rel_ptr.into(),
+                        rel_len.into(),
+                    ],
+                    "fs.path_join",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.path_join returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.path_basename" | "std.fs.path_dirname" | "std.fs.path_extension" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let runtime = match name {
+                    "std.fs.path_basename" => self.runtime.fs_path_basename,
+                    "std.fs.path_dirname" => self.runtime.fs_path_dirname,
+                    _ => self.runtime.fs_path_extension,
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.path_part",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.mkdir" | "std.fs.mkdir_all" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let recursive = self
+                    .context
+                    .i64_type()
+                    .const_int(u64::from(name == "std.fs.mkdir_all"), false);
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_mkdir,
+                    &[path_ptr.into(), path_len.into(), recursive.into()],
+                    "fs.mkdir",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.mkdir.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.rmdir" | "std.fs.remove" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let runtime = if name == "std.fs.rmdir" {
+                    self.runtime.fs_rmdir
+                } else {
+                    self.runtime.fs_remove
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.remove",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.remove.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.copy" | "std.fs.rename" => {
+                let (src, dst) = match args {
+                    [src, dst, ..] => (src, dst),
+                    _ => bail!("{name} expects a source and destination"),
+                };
+                let (src_ptr, src_len) = self.string_parts(*src)?;
+                let (dst_ptr, dst_len) = self.string_parts(*dst)?;
+                let runtime = if name == "std.fs.copy" {
+                    self.runtime.fs_copy
+                } else {
+                    self.runtime.fs_rename
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[
+                        src_ptr.into(),
+                        src_len.into(),
+                        dst_ptr.into(),
+                        dst_len.into(),
+                    ],
+                    "fs.copy",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let success = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "fs.copy.success",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(success.into()),
+                })
+            }
+            "std.fs.read_dir" | "std.fs.walk" => {
+                let path = args.first().ok_or_else(|| anyhow!("{name} has no path"))?;
+                let (path_ptr, path_len) = self.string_parts(*path)?;
+                let runtime = if name == "std.fs.read_dir" {
+                    self.runtime.fs_read_dir
+                } else {
+                    self.runtime.fs_walk
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[path_ptr.into(), path_len.into()],
+                    "fs.entries",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Vec(ContainerScalar::String),
+                    repr: Some(result),
+                })
+            }
+            "std.convert.to_string" => {
                 let argument = args
                     .first()
-                    .ok_or_else(|| anyhow!("{name} has no argument to print"))?;
+                    .ok_or_else(|| anyhow!("std.convert.to_string has no argument"))?;
                 let call = match argument.ty {
                     ScalarType::Int => {
-                        let value = argument
+                        let raw = argument
                             .repr
-                            .ok_or_else(|| anyhow!("print Int argument has no LLVM value"))?
+                            .ok_or_else(|| anyhow!("integer to_string has no value"))?
                             .into_int_value();
-                        self.builder.build_call(
-                            self.runtime.print_i64,
-                            &[value.into(), newline.into()],
-                            "print_i64",
-                        )
+                        let widened = if raw.get_type().get_bit_width() < 64 {
+                            llvm(self.builder.build_int_s_extend(
+                                raw,
+                                self.context.i64_type(),
+                                "to_string.int",
+                            ))?
+                        } else {
+                            raw
+                        };
+                        llvm(self.builder.build_call(
+                            self.runtime.int_to_string,
+                            &[widened.into()],
+                            "to_string.int",
+                        ))?
                     }
                     ScalarType::Bool => {
-                        let value = argument
+                        let raw = argument
                             .repr
-                            .ok_or_else(|| anyhow!("print Bool argument has no LLVM value"))?
+                            .ok_or_else(|| anyhow!("bool to_string has no value"))?
                             .into_int_value();
                         let widened = llvm(self.builder.build_int_z_extend(
-                            value,
+                            raw,
                             self.context.i64_type(),
-                            "print_bool_value",
+                            "to_string.bool",
                         ))?;
-                        self.builder.build_call(
-                            self.runtime.print_bool,
-                            &[widened.into(), newline.into()],
-                            "print_bool",
-                        )
+                        llvm(self.builder.build_call(
+                            self.runtime.bool_to_string,
+                            &[widened.into()],
+                            "to_string.bool",
+                        ))?
                     }
                     ScalarType::String => {
-                        let (pointer, length) = self.string_parts(*argument)?;
-                        self.builder.build_call(
-                            self.runtime.print_str,
-                            &[pointer.into(), length.into(), newline.into()],
-                            "print_str",
-                        )
+                        let (value_ptr, value_len) = self.string_parts(*argument)?;
+                        llvm(self.builder.build_call(
+                            self.runtime.string_copy,
+                            &[value_ptr.into(), value_len.into()],
+                            "to_string.string",
+                        ))?
                     }
-                    other => bail!("{name} has no console form for {other:?}"),
+                    other => bail!("std.convert.to_string does not support {other:?}"),
                 };
-                llvm(call)?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.convert.to_string returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.temp_dir" => {
+                let call = llvm(self.builder.build_call(
+                    self.runtime.fs_temp_dir,
+                    &[],
+                    "fs.temp_dir",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.fs.temp_dir returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.fs.mkdtemp" | "std.fs.tmpfile" => {
+                let prefix = args
+                    .first()
+                    .ok_or_else(|| anyhow!("{name} has no prefix"))?;
+                let (prefix_ptr, prefix_len) = self.string_parts(*prefix)?;
+                let runtime = if name == "std.fs.mkdtemp" {
+                    self.runtime.fs_mkdtemp
+                } else {
+                    self.runtime.fs_tmpfile
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[prefix_ptr.into(), prefix_len.into()],
+                    "fs.temp",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.io.print" | "std.io.println" => {
+                if args.is_empty() {
+                    bail!("{name} has no argument to print");
+                }
+                for (index, argument) in args.iter().enumerate() {
+                    if index != 0 {
+                        llvm(self.builder.build_call(
+                            self.runtime.print_space,
+                            &[],
+                            "print_space",
+                        ))?;
+                    }
+                    let newline = self.context.i64_type().const_int(
+                        u64::from(index + 1 == args.len() && name == "std.io.println"),
+                        false,
+                    );
+                    self.emit_console_argument(*argument, newline)?;
+                }
                 Ok(Value::void())
             }
             "std.string.len" => {
@@ -3692,8 +4458,492 @@ impl<'ctx> Emitter<'ctx> {
                     repr: call.try_as_basic_value().basic(),
                 })
             }
+            "std.string.contains" | "std.string.starts_with" | "std.string.ends_with" => {
+                let (haystack, needle) = match args {
+                    [haystack, needle, ..] => (haystack, needle),
+                    _ => bail!("{name} expects two string arguments"),
+                };
+                let (haystack_ptr, haystack_len) = self.string_parts(*haystack)?;
+                let (needle_ptr, needle_len) = self.string_parts(*needle)?;
+                let runtime = match name {
+                    "std.string.contains" => self.runtime.str_contains,
+                    "std.string.starts_with" => self.runtime.str_starts_with,
+                    _ => self.runtime.str_ends_with,
+                };
+                let call = llvm(self.builder.build_call(
+                    runtime,
+                    &[
+                        haystack_ptr.into(),
+                        haystack_len.into(),
+                        needle_ptr.into(),
+                        needle_len.into(),
+                    ],
+                    "str.predicate",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("{name} returned no value"))?
+                    .into_int_value();
+                let predicate = llvm(self.builder.build_int_compare(
+                    IntPredicate::NE,
+                    result,
+                    self.context.i64_type().const_zero(),
+                    "str.predicate.bool",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(predicate.into()),
+                })
+            }
+            "std.string.is_empty" => {
+                let argument = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.string.is_empty has no argument"))?;
+                let (_, length) = self.string_parts(*argument)?;
+                let empty = llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    length.into_int_value(),
+                    self.context.i64_type().const_zero(),
+                    "str.is_empty",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Bool,
+                    repr: Some(empty.into()),
+                })
+            }
+            "std.string.concat" => {
+                let (left, right) = match args {
+                    [left, right, ..] => (left, right),
+                    _ => bail!("std.string.concat expects two string arguments"),
+                };
+                self.emit_string_concat(*left, *right)
+            }
+            "std.string.index_of" => {
+                let (haystack, needle) = match args {
+                    [haystack, needle, ..] => (haystack, needle),
+                    _ => bail!("std.string.index_of expects two string arguments"),
+                };
+                let (haystack_ptr, haystack_len) = self.string_parts(*haystack)?;
+                let (needle_ptr, needle_len) = self.string_parts(*needle)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_index_of,
+                    &[
+                        haystack_ptr.into(),
+                        haystack_len.into(),
+                        needle_ptr.into(),
+                        needle_len.into(),
+                    ],
+                    "str.index_of",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.index_of returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(result),
+                })
+            }
+            "std.string.char_code" => {
+                let (text, index) = match args {
+                    [text, index, ..] => (text, index),
+                    _ => bail!("std.string.char_code expects a string and an int"),
+                };
+                let (pointer, length) = self.string_parts(*text)?;
+                let index = index
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.char_code index has no LLVM value"))?
+                    .into_int_value();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_char_code,
+                    &[pointer.into(), length.into(), index.into()],
+                    "str.char_code",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.char_code returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::Int,
+                    repr: Some(result),
+                })
+            }
+            "std.string.repeat" => {
+                let (text, count) = match args {
+                    [text, count, ..] => (text, count),
+                    _ => bail!("std.string.repeat expects a string and an int"),
+                };
+                let (pointer, length) = self.string_parts(*text)?;
+                let count = count
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.repeat count has no LLVM value"))?
+                    .into_int_value();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_repeat,
+                    &[pointer.into(), length.into(), count.into()],
+                    "str.repeat",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.repeat returned no pointer"))?;
+                let byte_len = llvm(self.builder.build_int_mul(
+                    length.into_int_value(),
+                    count,
+                    "str.repeat.byte_len",
+                ))?;
+                self.owned_string_value(result, byte_len.into())
+            }
+            "std.string.substring" => {
+                let (text, start, end) = match args {
+                    [text, start, end, ..] => (text, start, end),
+                    _ => bail!("std.string.substring expects a string and two ints"),
+                };
+                let (pointer, length) = self.string_parts(*text)?;
+                let start = start
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.substring start has no LLVM value"))?
+                    .into_int_value();
+                let end = end
+                    .repr
+                    .ok_or_else(|| anyhow!("std.string.substring end has no LLVM value"))?
+                    .into_int_value();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_substring,
+                    &[pointer.into(), length.into(), start.into(), end.into()],
+                    "str.substring",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.substring returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.string.split" => {
+                let (text, separator) = match args {
+                    [text, separator, ..] => (text, separator),
+                    _ => bail!("std.string.split expects two string arguments"),
+                };
+                let (text_ptr, text_len) = self.string_parts(*text)?;
+                let (separator_ptr, separator_len) = self.string_parts(*separator)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_split,
+                    &[
+                        text_ptr.into(),
+                        text_len.into(),
+                        separator_ptr.into(),
+                        separator_len.into(),
+                    ],
+                    "str.split",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.split returned no vector"))?;
+                Ok(Value {
+                    ty: ScalarType::Vec(ContainerScalar::String),
+                    repr: Some(result),
+                })
+            }
+            "std.string.chars" => {
+                let text = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.string.chars has no argument"))?;
+                let (text_ptr, text_len) = self.string_parts(*text)?;
+                let empty = self.context.ptr_type(AddressSpace::default()).const_null();
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_split,
+                    &[
+                        text_ptr.into(),
+                        text_len.into(),
+                        empty.into(),
+                        self.context.i64_type().const_zero().into(),
+                    ],
+                    "str.chars",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.chars returned no vector"))?;
+                Ok(Value {
+                    ty: ScalarType::Vec(ContainerScalar::String),
+                    repr: Some(result),
+                })
+            }
+            "std.string.replace" => {
+                let (text, old, replacement) = match args {
+                    [text, old, replacement, ..] => (text, old, replacement),
+                    _ => bail!("std.string.replace expects three string arguments"),
+                };
+                let (text_ptr, text_len) = self.string_parts(*text)?;
+                let (old_ptr, old_len) = self.string_parts(*old)?;
+                let (replacement_ptr, replacement_len) = self.string_parts(*replacement)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_replace,
+                    &[
+                        text_ptr.into(),
+                        text_len.into(),
+                        old_ptr.into(),
+                        old_len.into(),
+                        replacement_ptr.into(),
+                        replacement_len.into(),
+                    ],
+                    "str.replace",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.replace returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
+            "std.string.trim" => {
+                let text = args
+                    .first()
+                    .ok_or_else(|| anyhow!("std.string.trim has no argument"))?;
+                let (pointer, length) = self.string_parts(*text)?;
+                let call = llvm(self.builder.build_call(
+                    self.runtime.str_trim,
+                    &[pointer.into(), length.into()],
+                    "str.trim",
+                ))?;
+                let result = call
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| anyhow!("std.string.trim returned no value"))?;
+                Ok(Value {
+                    ty: ScalarType::String,
+                    repr: Some(result),
+                })
+            }
             other => bail!("std builtin {other:?} reached emission without a handler"),
         }
+    }
+
+    fn emit_math_i64_unary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let argument = args
+            .first()
+            .ok_or_else(|| anyhow!("std.math.{name} has no argument"))?
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} argument has no LLVM value"))?
+            .into_int_value();
+        let call = llvm(
+            self.builder
+                .build_call(function, &[argument.into()], "math.unary"),
+        )?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Int,
+            repr: Some(value),
+        })
+    }
+
+    fn emit_math_i64_binary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let (lhs, rhs) = match args {
+            [lhs, rhs, ..] => (lhs, rhs),
+            _ => bail!("std.math.{name} expects two arguments"),
+        };
+        let lhs = lhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} lhs has no LLVM value"))?
+            .into_int_value();
+        let rhs = rhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} rhs has no LLVM value"))?
+            .into_int_value();
+        let call = llvm(self.builder.build_call(
+            function,
+            &[lhs.into(), rhs.into()],
+            "math.binary",
+        ))?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Int,
+            repr: Some(value),
+        })
+    }
+
+    fn emit_math_f64_unary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let argument = args
+            .first()
+            .ok_or_else(|| anyhow!("std.math.{name} has no argument"))?
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} argument has no LLVM value"))?
+            .into_float_value();
+        let call = llvm(
+            self.builder
+                .build_call(function, &[argument.into()], "math.unary"),
+        )?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Float,
+            repr: Some(value),
+        })
+    }
+
+    fn emit_math_f64_binary(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        args: &[Value<'ctx>],
+        name: &str,
+    ) -> Result<Value<'ctx>> {
+        let (lhs, rhs) = match args {
+            [lhs, rhs, ..] => (lhs, rhs),
+            _ => bail!("std.math.{name} expects two arguments"),
+        };
+        let lhs = lhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} lhs has no LLVM value"))?
+            .into_float_value();
+        let rhs = rhs
+            .repr
+            .ok_or_else(|| anyhow!("std.math.{name} rhs has no LLVM value"))?
+            .into_float_value();
+        let call = llvm(self.builder.build_call(
+            function,
+            &[lhs.into(), rhs.into()],
+            "math.binary",
+        ))?;
+        let value = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("std.math.{name} returned no value"))?;
+        Ok(Value {
+            ty: ScalarType::Float,
+            repr: Some(value),
+        })
+    }
+
+    /// 输出一个控制台参数；`newline` 只由最后一个 println 参数携带。
+    fn emit_console_argument(
+        &mut self,
+        argument: Value<'ctx>,
+        newline: IntValue<'ctx>,
+    ) -> Result<()> {
+        let call = match argument.ty {
+            ScalarType::Int => {
+                let value = argument
+                    .repr
+                    .ok_or_else(|| anyhow!("print Int argument has no LLVM value"))?
+                    .into_int_value();
+                self.builder.build_call(
+                    self.runtime.print_i64,
+                    &[value.into(), newline.into()],
+                    "print_i64",
+                )
+            }
+            ScalarType::Bool => {
+                let value = argument
+                    .repr
+                    .ok_or_else(|| anyhow!("print Bool argument has no LLVM value"))?
+                    .into_int_value();
+                let widened = llvm(self.builder.build_int_z_extend(
+                    value,
+                    self.context.i64_type(),
+                    "print_bool_value",
+                ))?;
+                self.builder.build_call(
+                    self.runtime.print_bool,
+                    &[widened.into(), newline.into()],
+                    "print_bool",
+                )
+            }
+            ScalarType::String => {
+                let (pointer, length) = self.string_parts(argument)?;
+                self.builder.build_call(
+                    self.runtime.print_str,
+                    &[pointer.into(), length.into(), newline.into()],
+                    "print_str",
+                )
+            }
+            other => bail!("console has no form for {other:?}"),
+        };
+        llvm(call)?;
+        Ok(())
+    }
+
+    /// 发射 `String + String` / `std.string.concat` 的共享实现：新建带头对象，
+    /// 返回 `{ ptr, len }`；结果所有权由调用方收养（R1 同构），这里不 retain。
+    fn emit_string_concat(
+        &mut self,
+        left: Value<'ctx>,
+        right: Value<'ctx>,
+    ) -> Result<Value<'ctx>> {
+        let (lhs_ptr, lhs_len) = self.string_parts(left)?;
+        let (rhs_ptr, rhs_len) = self.string_parts(right)?;
+        let call = llvm(self.builder.build_call(
+            self.runtime.str_concat,
+            &[
+                lhs_ptr.into(),
+                lhs_len.into(),
+                rhs_ptr.into(),
+                rhs_len.into(),
+            ],
+            "str.concat",
+        ))?;
+        let pointer = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("string concat runtime returned no pointer"))?;
+        let length = llvm(self.builder.build_int_add(
+            lhs_len.into_int_value(),
+            rhs_len.into_int_value(),
+            "str.concat.byte_len",
+        ))?;
+        self.owned_string_value(pointer, length.into())
+    }
+
+    /// 把运行时返回的 owned 载荷指针与字节长度组成 String 值。
+    /// 所有权由调用方收养（R1 同构），这里不 retain。
+    fn owned_string_value(
+        &self,
+        pointer: BasicValueEnum<'ctx>,
+        length: BasicValueEnum<'ctx>,
+    ) -> Result<Value<'ctx>> {
+        let repr = llvm(self.builder.build_insert_value(
+            string_type(self.context).get_undef(),
+            pointer,
+            0,
+            "str.owned.ptr",
+        ))?;
+        let repr = llvm(
+            self.builder
+                .build_insert_value(repr, length, 1, "str.owned.len"),
+        )?;
+        Ok(Value {
+            ty: ScalarType::String,
+            repr: Some(repr.as_basic_value_enum()),
+        })
     }
 
     /// 取 String 值的 `(ptr, len)` 两个字段。
@@ -4234,7 +5484,7 @@ impl<'ctx> Emitter<'ctx> {
         func: &str,
         layout: &[ScalarType],
     ) -> Result<Option<PointerValue<'ctx>>> {
-        if !layout.contains(&ScalarType::String) {
+        if !layout.iter().any(|field| owns_heap_object(*field)) {
             return Ok(None);
         }
         if let Some(destroyer) = self.env_destroyers.get(func) {
@@ -4256,28 +5506,17 @@ impl<'ctx> Emitter<'ctx> {
             .ok_or_else(|| anyhow!("closure env destroyer has no environment parameter"))?
             .into_pointer_value();
         for (index, field) in layout.iter().enumerate() {
-            if *field != ScalarType::String {
+            if !owns_heap_object(*field) {
                 continue;
             }
-            // 字符串字段是 `{ i8*, i64 }`：句柄是第一个字段（字节首地址），
-            // 与发射层其他取句柄的地方同一形状（`rc_handle`）。
             let field_pointer = self.env_field_pointer(layout, environment, index)?;
-            let handle_pointer = llvm(self.builder.build_struct_gep(
-                string_type(self.context),
-                field_pointer,
-                0,
-                "env.string.handle",
-            ))?;
-            let handle = llvm(
-                self.builder
-                    .build_load(pointer_type, handle_pointer, "env.string"),
-            )?
-            .into_pointer_value();
-            llvm(self.builder.build_call(
-                self.runtime.release,
-                &[handle.into()],
-                "env.string.release",
-            ))?;
+            let llvm_ty = llvm_type(self.context, *field)
+                .ok_or_else(|| anyhow!("closure env field {field:?} has no LLVM form"))?;
+            let loaded = llvm(self.builder.build_load(llvm_ty, field_pointer, "env.field"))?;
+            self.release_owned_value(Value {
+                ty: *field,
+                repr: Some(loaded),
+            })?;
         }
         llvm(self.builder.build_return(None))?;
         if let Some(resume_at) = resume_at {
@@ -4289,6 +5528,156 @@ impl<'ctx> Emitter<'ctx> {
         Ok(Some(destroyer_pointer))
     }
 
+    /// 泛型类型构造（S4.6）：调用点已按实参标量类型合成堆 Struct 布局；
+    /// 按该布局分配、retain 拥有字段并写入接收者。
+    fn emit_generic_struct_create(
+        &mut self,
+        dst: &Operand,
+        layout: StructLayout,
+        fields: &[Operand],
+        locals: &mut HashMap<usize, Slot<'ctx>>,
+        values: &mut HashMap<u32, Value<'ctx>>,
+        analysis: &FunctionAnalysis,
+    ) -> Result<()> {
+        let struct_ty = tuple_struct_type(self.context, layout.shape)?;
+        let size = self
+            .target_data
+            .get_store_size(&struct_ty as &dyn AnyType<'_>);
+        let destroy = self
+            .ensure_struct_destroyer(layout)?
+            .map(|pointer| pointer.into())
+            .unwrap_or_else(|| {
+                self.context
+                    .ptr_type(AddressSpace::default())
+                    .const_null()
+                    .into()
+            });
+        let call = llvm(self.builder.build_call(
+            self.runtime.struct_alloc,
+            &[
+                self.context.i64_type().const_int(size, false).into(),
+                destroy,
+            ],
+            "struct.generic.alloc",
+        ))?;
+        let handle = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| anyhow!("generic struct allocation returned no pointer"))?
+            .into_pointer_value();
+        self.write(
+            locals,
+            values,
+            dst,
+            Value {
+                ty: ScalarType::Struct(layout),
+                repr: Some(handle.into()),
+            },
+            analysis,
+        )?;
+        for (position, operand) in fields.iter().enumerate() {
+            let value = self.read(&*locals, values, operand, analysis)?;
+            let expected = layout
+                .field(position)
+                .ok_or_else(|| anyhow!("generic Struct field {position} is out of range"))?
+                .scalar();
+            if value.ty != expected {
+                bail!(
+                    "generic Struct field {position} is {:?} but the call-site shape says {:?}",
+                    value.ty,
+                    expected,
+                );
+            }
+            if owns_heap_object(expected) {
+                self.retain_owned_value(value)?;
+            }
+            let field_pointer = self.tuple_field_pointer(handle, layout.shape, position)?;
+            let representation = value
+                .repr
+                .ok_or_else(|| anyhow!("generic Struct field {position} has no LLVM value"))?;
+            llvm(self.builder.build_store(field_pointer, representation))?;
+        }
+        Ok(())
+    }
+    /// 含 String 字段的堆 Struct 析构（S4.6）：遍历字段，release 每个 String 的
+    /// `{ptr,len}` 句柄。只读且无 String 字段的 Struct 走扁平表示，不建析构。
+    fn ensure_struct_destroyer(
+        &mut self,
+        layout: StructLayout,
+    ) -> Result<Option<PointerValue<'ctx>>> {
+        if layout.flat || !layout.shape.has_owned_fields() {
+            return Ok(None);
+        }
+        if let Some(destroyer) = self.struct_destroyers.get(&layout) {
+            return Ok(Some(*destroyer));
+        }
+        self.string_serial += 1;
+        let name = format!("yx.struct.destroy.{}", self.string_serial);
+        let pointer_type = self.context.ptr_type(AddressSpace::default());
+        let destroyer = self.module.add_function(
+            &name,
+            self.context
+                .void_type()
+                .fn_type(&[pointer_type.into()], false),
+            Some(Linkage::Internal),
+        );
+        let entry = self.context.append_basic_block(destroyer, "entry");
+        let resume_at = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let payload = destroyer
+            .get_first_param()
+            .ok_or_else(|| anyhow!("Struct destroyer has no payload parameter"))?
+            .into_pointer_value();
+        for index in 0..layout.len() {
+            let field_pointer = self.tuple_field_pointer(payload, layout.shape, index)?;
+            match layout.field(index) {
+                Some(ContainerScalar::String) => {
+                    let loaded = llvm(self.builder.build_load(
+                        string_type(self.context),
+                        field_pointer,
+                        "struct.destroy.string",
+                    ))?;
+                    let handle = llvm(self.builder.build_extract_value(
+                        loaded.into_struct_value(),
+                        0,
+                        "struct.destroy.handle",
+                    ))?
+                    .into_pointer_value();
+                    llvm(self.builder.build_call(
+                        self.runtime.release,
+                        &[handle.into()],
+                        "struct.destroy.release",
+                    ))?;
+                }
+                Some(ContainerScalar::Struct(id)) => {
+                    let ScalarType::Struct(child) = ContainerScalar::Struct(id).scalar() else {
+                        unreachable!();
+                    };
+                    if !child.flat {
+                        let pointer_type = self.context.ptr_type(AddressSpace::default());
+                        let child_handle = llvm(self.builder.build_load(
+                            pointer_type,
+                            field_pointer,
+                            "struct.destroy.child",
+                        ))?;
+                        llvm(self.builder.build_call(
+                            self.runtime.release,
+                            &[child_handle.into()],
+                            "struct.destroy.release",
+                        ))?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        llvm(self.builder.build_return(None))?;
+        if let Some(resume_at) = resume_at {
+            self.builder.position_at_end(resume_at);
+        }
+        let pointer = destroyer.as_global_value().as_pointer_value();
+        self.struct_destroyers.insert(layout, pointer);
+        Ok(Some(pointer))
+    }
     /// 堆 Struct 第 `index` 个字段的地址（按形状做类型化 GEP）。
     fn tuple_field_pointer(
         &self,
@@ -4367,9 +5756,37 @@ impl<'ctx> Emitter<'ctx> {
         let entry = self.context.append_basic_block(main, "entry");
         self.builder.position_at_end(entry);
         llvm(self.builder.build_call(init, &[], ""))?;
+        // 模块级堆根：init 写完后登记槽位，程序退出时统一 release。
+        // 顺序按槽位排序，模块 IR 与产物确定。
+        let mut roots: Vec<(usize, ScalarType)> = self
+            .analysis
+            .globals
+            .iter()
+            .filter(|(_, ty)| is_global_heap_root(**ty))
+            .map(|(index, ty)| (*index, *ty))
+            .collect();
+        roots.sort_unstable_by_key(|(index, _)| *index);
+        for (index, _) in roots {
+            let pointer = self
+                .globals
+                .get(&index)
+                .copied()
+                .ok_or_else(|| anyhow!("global slot {index} has no LLVM storage"))?;
+            llvm(self.builder.build_call(
+                self.runtime.register_global,
+                &[pointer.into()],
+                "global.root",
+            ))?;
+        }
         if let Some(entry_function) = entry_function {
             llvm(self.builder.build_call(entry_function, &[], ""))?;
         }
+        // main 返回前显式释放模块级堆根；运行时 atexit 钩子仍保留为异常退出
+        // 的兜底，release 幂等（槽位已置 NULL）。
+        llvm(
+            self.builder
+                .build_call(self.runtime.release_globals, &[], ""),
+        )?;
         llvm(
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero())),
@@ -4517,6 +5934,20 @@ impl<'ctx> Emitter<'ctx> {
                     return Ok(());
                 }
                 let pointer = self.globals[index];
+                // 模块级容器/可变 Struct 全局是程序生命周期的堆根：先 release 被覆盖的
+                // 旧根，再写入新句柄。新值的引用由调用方决定（module init 转移、
+                // 函数内全局赋值拷贝并在 Store 处 retain）。扁平 Tuple/只读 Struct
+                // 是值自身内嵌在全局里，不登记堆根。
+                if is_global_heap_root(value.ty) {
+                    let pointer_type = self.context.ptr_type(AddressSpace::default());
+                    let old = llvm(self.builder.build_load(pointer_type, pointer, "global.old"))?
+                        .into_pointer_value();
+                    llvm(self.builder.build_call(
+                        self.runtime.release,
+                        &[old.into()],
+                        "global.release",
+                    ))?;
+                }
                 llvm(self.builder.build_store(pointer, value.repr.unwrap()))?;
                 Ok(())
             }
@@ -5311,6 +6742,7 @@ fn dict_slot_llvm_type<'ctx>(
         ContainerScalar::Int | ContainerScalar::Bool => Ok(context.i64_type().into()),
         ContainerScalar::Float => Ok(context.f64_type().into()),
         ContainerScalar::String => Ok(string_type(context).into()),
+        ContainerScalar::Struct(_) => bail!("nested Struct fields cannot be Dict key/value slots"),
     }
 }
 
@@ -5348,7 +6780,7 @@ fn mark_cold_noreturn(
 fn declare_runtime<'ctx>(
     context: &'ctx inkwell::context::Context,
     module: &Module<'ctx>,
-) -> RuntimeFunctions<'ctx> {
+) -> Result<RuntimeFunctions<'ctx>> {
     let i64_ty = context.i64_type();
     let ptr_ty = context.ptr_type(AddressSpace::default());
     let location = [ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()];
@@ -5575,7 +7007,7 @@ fn declare_runtime<'ctx>(
     // 可变 Struct 分配（S4.5 + Phase 2 A4）：32 字节头 + 固定字段区，仅用于含 StoreField 的结构体。
     let struct_alloc = module.add_function(
         "__yx_rt_struct_alloc",
-        ptr_ty.fn_type(&[i64_ty.into()], false),
+        ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
         None,
     );
     // owned 字符串拼接（S3.2）：两个 `{ptr, len}` 按值展开，返回新载荷指针。
@@ -5614,7 +7046,283 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
         None,
     );
-    RuntimeFunctions {
+    // —— std.string/math/fs、console 与全局根运行时声明（本分支特性，并入 dev 重写）——
+    let str_contains = module.add_function(
+        "__yx_rt_str_contains",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_starts_with = module.add_function(
+        "__yx_rt_str_starts_with",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_ends_with = module.add_function(
+        "__yx_rt_str_ends_with",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let print_space = module.add_function(
+        "__yx_rt_print_space",
+        context.void_type().fn_type(&[], false),
+        None,
+    );
+    let read_line = declare_string_returning(context, module, "__yx_rt_read_line", &[])?;
+    let fs_read_file = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_read_file",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_write_file = module.add_function(
+        "__yx_rt_fs_write_file",
+        i64_ty.fn_type(
+            &[
+                ptr_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+            ],
+            false,
+        ),
+        None,
+    );
+    let fs_stat = module.add_function(
+        "__yx_rt_fs_stat",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_path_join = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_path_join",
+        &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_path_basename = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_path_basename",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_path_dirname = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_path_dirname",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_path_extension = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_path_extension",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_mkdir = module.add_function(
+        "__yx_rt_fs_mkdir",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_rmdir = module.add_function(
+        "__yx_rt_fs_rmdir",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_remove = module.add_function(
+        "__yx_rt_fs_remove",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_copy = module.add_function(
+        "__yx_rt_fs_copy",
+        i64_ty.fn_type(
+            &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+            false,
+        ),
+        None,
+    );
+    let fs_rename = module.add_function(
+        "__yx_rt_fs_rename",
+        i64_ty.fn_type(
+            &[ptr_ty.into(), i64_ty.into(), ptr_ty.into(), i64_ty.into()],
+            false,
+        ),
+        None,
+    );
+    let fs_read_dir = module.add_function(
+        "__yx_rt_fs_read_dir",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let fs_walk = module.add_function(
+        "__yx_rt_fs_walk",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let int_to_string =
+        declare_string_returning(context, module, "__yx_rt_int_to_string", &[i64_ty.into()])?;
+    let bool_to_string =
+        declare_string_returning(context, module, "__yx_rt_bool_to_string", &[i64_ty.into()])?;
+    let string_copy = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_string_copy",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_temp_dir = declare_string_returning(context, module, "__yx_rt_fs_temp_dir", &[])?;
+    let fs_mkdtemp = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_mkdtemp",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let fs_tmpfile = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_fs_tmpfile",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    let math_abs = module.add_function(
+        "__yx_rt_math_abs_i64",
+        i64_ty.fn_type(&[i64_ty.into()], false),
+        None,
+    );
+    let math_max = module.add_function(
+        "__yx_rt_math_max_i64",
+        i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let math_min = module.add_function(
+        "__yx_rt_math_min_i64",
+        i64_ty.fn_type(&[i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let math_clamp = module.add_function(
+        "__yx_rt_math_clamp_i64",
+        i64_ty.fn_type(
+            &[
+                i64_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+                ptr_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+                i64_ty.into(),
+            ],
+            false,
+        ),
+        None,
+    );
+    let math_fabs = module.add_function(
+        "__yx_rt_math_fabs",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_fmax = module.add_function(
+        "__yx_rt_math_fmax",
+        f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
+        None,
+    );
+    let math_fmin = module.add_function(
+        "__yx_rt_math_fmin",
+        f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
+        None,
+    );
+    let math_sqrt = module.add_function(
+        "__yx_rt_math_sqrt",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_floor = module.add_function(
+        "__yx_rt_math_floor",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_ceil = module.add_function(
+        "__yx_rt_math_ceil",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_round = module.add_function(
+        "__yx_rt_math_round",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_pow = module.add_function(
+        "__yx_rt_math_pow",
+        f64_ty.fn_type(&[f64_ty.into(), f64_ty.into()], false),
+        None,
+    );
+    let math_sin = module.add_function(
+        "__yx_rt_math_sin",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_cos = module.add_function(
+        "__yx_rt_math_cos",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let math_tan = module.add_function(
+        "__yx_rt_math_tan",
+        f64_ty.fn_type(&[f64_ty.into()], false),
+        None,
+    );
+    let register_global = module.add_function(
+        "__yx_rt_register_global",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let release_globals = module.add_function(
+        "__yx_rt_release_global_roots",
+        context.void_type().fn_type(&[], false),
+        None,
+    );
+    let str_index_of = module.add_function(
+        "__yx_rt_str_index_of",
+        i64_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_char_code = module.add_function(
+        "__yx_rt_str_char_code",
+        i64_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let str_repeat = module.add_function(
+        "__yx_rt_str_repeat",
+        ptr_ty.fn_type(&[ptr_ty.into(), i64_ty.into(), i64_ty.into()], false),
+        None,
+    );
+    let str_substring = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_str_substring",
+        &[ptr_ty.into(), i64_ty.into(), i64_ty.into(), i64_ty.into()],
+    )?;
+    let str_split = module.add_function(
+        "__yx_rt_str_split",
+        ptr_ty.fn_type(&string_compare, false),
+        None,
+    );
+    let str_replace = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_str_replace",
+        &[
+            ptr_ty.into(),
+            i64_ty.into(),
+            ptr_ty.into(),
+            i64_ty.into(),
+            ptr_ty.into(),
+            i64_ty.into(),
+        ],
+    )?;
+    let str_trim = declare_string_returning(
+        context,
+        module,
+        "__yx_rt_str_trim",
+        &[ptr_ty.into(), i64_ty.into()],
+    )?;
+    Ok(RuntimeFunctions {
         sadd_overflow,
         ssub_overflow,
         smul_overflow,
@@ -5655,6 +7363,112 @@ fn declare_runtime<'ctx>(
         dict_contains,
         dict_len,
         struct_alloc,
+        str_contains,
+        str_starts_with,
+        str_ends_with,
+        print_space,
+        read_line,
+        fs_read_file,
+        fs_write_file,
+        fs_stat,
+        fs_path_join,
+        fs_path_basename,
+        fs_path_dirname,
+        fs_path_extension,
+        fs_mkdir,
+        fs_rmdir,
+        fs_remove,
+        fs_copy,
+        fs_rename,
+        fs_read_dir,
+        fs_walk,
+        int_to_string,
+        bool_to_string,
+        string_copy,
+        fs_temp_dir,
+        fs_mkdtemp,
+        fs_tmpfile,
+        math_abs,
+        math_max,
+        math_min,
+        math_clamp,
+        math_fabs,
+        math_fmax,
+        math_fmin,
+        math_sqrt,
+        math_floor,
+        math_ceil,
+        math_round,
+        math_pow,
+        math_sin,
+        math_cos,
+        math_tan,
+        register_global,
+        release_globals,
+        str_index_of,
+        str_char_code,
+        str_repeat,
+        str_substring,
+        str_split,
+        str_replace,
+        str_trim,
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn declare_string_returning<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    module: &Module<'ctx>,
+    name: &str,
+    params: &[BasicMetadataTypeEnum<'ctx>],
+) -> Result<FunctionValue<'ctx>> {
+    let string_ty = string_type(context);
+    let ptr_ty = context.ptr_type(AddressSpace::default());
+    let mut c_params: Vec<BasicMetadataTypeEnum<'ctx>> = Vec::with_capacity(params.len() + 1);
+    c_params.push(ptr_ty.into());
+    c_params.extend_from_slice(params);
+    let c_function = module.add_function(name, context.void_type().fn_type(&c_params, false), None);
+    let wrapper = module.add_function(
+        &format!("{name}__yx_sret_wrapper"),
+        string_ty.fn_type(params, false),
+        Some(Linkage::Internal),
+    );
+    let entry = context.append_basic_block(wrapper, "entry");
+    let builder = context.create_builder();
+    builder.position_at_end(entry);
+    let returned = llvm(builder.build_alloca(string_ty, "sret.out"))?;
+    let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(params.len() + 1);
+    arguments.push(returned.into());
+    for index in 0..params.len() {
+        let argument = wrapper
+            .get_nth_param(index as u32)
+            .ok_or_else(|| anyhow!("Windows sret wrapper {name:?} is missing parameter {index}"))?;
+        arguments.push(argument.into());
+    }
+    llvm(builder.build_call(c_function, &arguments, ""))?;
+    let loaded = llvm(builder.build_load(string_ty, returned, "sret.load"))?;
+    llvm(builder.build_return(Some(&loaded)))?;
+    Ok(wrapper)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn declare_string_returning<'ctx>(
+    context: &'ctx inkwell::context::Context,
+    module: &Module<'ctx>,
+    name: &str,
+    params: &[BasicMetadataTypeEnum<'ctx>],
+) -> Result<FunctionValue<'ctx>> {
+    Ok(module.add_function(name, string_type(context).fn_type(params, false), None))
+}
+
+/// 模块级堆根的类型集合（S4.7）：只有句柄形态的全局需要登记退出钩子。
+/// Vec/Dict 与可变 Struct 是堆句柄；dev 重写后的 Tuple/只读 Struct 是
+/// 内嵌在全局存储里的扁平值，不走指针式根表。String 全局仍是借用视图。
+fn is_global_heap_root(ty: ScalarType) -> bool {
+    match ty {
+        ScalarType::Vec(_) | ScalarType::Dict { .. } => true,
+        ScalarType::Struct(layout) => !layout.flat,
+        _ => false,
     }
 }
 

@@ -1,10 +1,10 @@
 module
   fn main() -> Void
-    slot[0] enc1 : Int(64) @depth1
-    slot[1] enc2 : Int(64) @depth1
-    slot[2] orig : Int(64) @depth1
-    slot[3] rt : Int(64) @depth1
-    slot[4] dec : Int(64) @depth1
+    slot[0] enc1 : Generic { name: "String", args: [] } @depth1
+    slot[1] enc2 : Generic { name: "String", args: [] } @depth1
+    slot[2] orig : Generic { name: "String", args: [] } @depth1
+    slot[3] rt : Generic { name: "String", args: [] } @depth1
+    slot[4] dec : Generic { name: "String", args: [] } @depth1
     locals_total=8
     values_total=25
     value v0: Generic { name: "String", args: [] } @block0

@@ -3,9 +3,9 @@ module
     generic_params: ["T"]
     type_decl [first: TypeRef("T") ; second: TypeRef("T")]
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] s : Int(64) @depth1
-    slot[2] z : Int(64) @depth1
+    slot[0] p : Generic { name: "Pair", args: [Int(64)] } @depth1
+    slot[1] s : Struct(StructType { name: "Pair", fields: [("first", Generic { name: "String", args: [] }), ("second", Generic { name: "String", args: [] })], methods: {}, interfaces: [] }) @depth1
+    slot[2] z : Struct(StructType { name: "Pair", fields: [("first", Int(64)), ("second", Int(64))], methods: {}, interfaces: [] }) @depth1
     locals_total=6
     values_total=44
     value v0: Int(64) @block0

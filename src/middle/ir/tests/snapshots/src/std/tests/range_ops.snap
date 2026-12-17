@@ -1,16 +1,16 @@
 module
   fn main() -> Void
-    slot[0] r : Int(64) @depth1
+    slot[0] r : Generic { name: "Range", args: [Int(64)] } @depth1
     slot[1] first : Int(64) @depth1
     slot[2] count : Int(64) @depth1
     slot[3] x : Int(64) @depth2
-    slot[4] it : Int(64) @depth1
-    slot[5] it2 : Int(64) @depth1
-    slot[6] desc : Int(64) @depth1
-    slot[7] doubled : Int(64) @depth1
-    slot[8] big : Int(64) @depth1
-    slot[9] chained : Int(64) @depth1
-    slot[10] total : Int(64) @depth1
+    slot[4] it : Generic { name: "Iterator", args: [TypeRef("Any")] } @depth1
+    slot[5] it2 : Generic { name: "Iterator", args: [TypeRef("Any")] } @depth1
+    slot[6] desc : Generic { name: "Iterator", args: [TypeRef("Any")] } @depth1
+    slot[7] doubled : Generic { name: "Vec", args: [TypeRef("Any")] } @depth1
+    slot[8] big : Generic { name: "Vec", args: [TypeRef("Any")] } @depth1
+    slot[9] chained : Generic { name: "Vec", args: [TypeRef("Any")] } @depth1
+    slot[10] total : TypeRef("Any") @depth1
     locals_total=16
     values_total=202
     value v0: Int(64) @block0

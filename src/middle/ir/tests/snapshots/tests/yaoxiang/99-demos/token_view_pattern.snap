@@ -4,9 +4,9 @@ module
   fn BufferView() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [owner: TypeRef("Buffer") ; view: Ref { mutable: false, inner: TypeRef("Buffer") }]
   fn main() -> Void
-    slot[0] buf : Int(64) @depth1
+    slot[0] buf : Struct(StructType { name: "Buffer", fields: [("value", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] ref_buf : Int(64) @depth1
-    slot[2] v : Int(64) @depth1
+    slot[2] v : Struct(StructType { name: "BufferView", fields: [("owner", TypeRef("Buffer")), ("view", Ref { mutable: false, inner: TypeRef("Buffer") })], methods: {}, interfaces: [] }) @depth1
     locals_total=6
     values_total=18
     value v0: Int(64) @block0

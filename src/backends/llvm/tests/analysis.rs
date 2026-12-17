@@ -528,7 +528,7 @@ fn test_native_closure_env_function_value_is_rejected() {
     // Assert
     let detail = error.to_string();
     assert!(
-        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+        detail.contains("closure environment boundary covers"),
         "diagnostic must name the environment type boundary: {detail}"
     );
     assert!(
@@ -3108,8 +3108,8 @@ fn vec_element_rejection(
 }
 
 #[test]
-fn test_native_container_global_is_rejected_with_location() {
-    // Arrange: 容器全局没有静态存储形态——分配指令写全局槽时带位置拒绝。
+fn test_native_container_global_is_accepted() {
+    // Arrange: S4.7 起 Vec 全局是程序生命周期的堆根；分配指令写全局槽。
     let mut module = ModuleIR::default();
     module.globals.push(GlobalSlot {
         name: "xs".to_string(),
@@ -3137,25 +3137,20 @@ fn test_native_container_global_is_rejected_with_location() {
     });
 
     // Act
-    let error = analyze_module(&module, "container_global.yx")
-        .err()
-        .expect("container globals must stay outside the support set");
+    let analysis = analyze_module(&module, "container_global.yx")
+        .expect("container globals are inside the AOT support set");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("container globals are outside"),
-        "rejection must name the container-global boundary: {detail}"
-    );
-    assert!(
-        detail.contains("container_global.yx:3:1"),
-        "rejection must carry the allocation position: {detail}"
+    assert_eq!(
+        analysis.globals.get(&0).copied(),
+        Some(ScalarType::Vec(ContainerScalar::Int)),
+        "the global slot must keep its Vec(Int) handle type"
     );
 }
 
 #[test]
-fn test_native_closure_env_vec_field_is_rejected_with_location() {
-    // Arrange: 闭包环境只收 Int/Bool/Float/String 字段；容器捕获带创建点位置拒绝。
+fn test_native_closure_env_vec_field_is_accepted() {
+    // Arrange: S6.2b 起 Vec 句柄可进闭包环境；环境布局记成 Vec(Int)。
     let closure_ty = fn_type(vec![], MonoType::Int(64));
     let mut creator = base_function(
         closure_ty.clone(),
@@ -3184,7 +3179,7 @@ fn test_native_closure_env_vec_field_is_rejected_with_location() {
         vec![],
         vec![],
         vec![Instruction::Ret {
-            value: None,
+            value: Some(Operand::Const(ConstValue::Int(0))),
             span: Span::dummy(),
         }],
     );
@@ -3192,19 +3187,19 @@ fn test_native_closure_env_vec_field_is_rejected_with_location() {
     module.functions.push(layer);
 
     // Act
-    let error = analyze_module(&module, "vec_env.yx")
-        .err()
-        .expect("a Vec field in a closure environment must be rejected");
+    let analysis = analyze_module(&module, "vec_env.yx")
+        .expect("a Vec field in a closure environment must be accepted");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-        "rejection must name the environment field boundary: {detail}"
+    assert_eq!(
+        analysis.signatures["curry_layer"].closure_env.as_deref(),
+        Some(&[ScalarType::Vec(ContainerScalar::Int)][..]),
+        "the environment layout must keep the Vec(Int) handle"
     );
-    assert!(
-        detail.contains("vec_env.yx:4:9"),
-        "rejection must carry the creation-site position: {detail}"
+    assert_eq!(
+        analysis.functions["curry_layer"].locals.get(&0),
+        Some(&ScalarType::Vec(ContainerScalar::Int)),
+        "the environment slot 0 must be typed by the recorded layout"
     );
 }
 
@@ -4036,8 +4031,9 @@ fn test_native_dict_heterogeneous_key_is_rejected_with_location() {
 }
 
 #[test]
-fn test_native_dict_global_is_rejected_with_location() {
-    // Arrange: 字典全局没有静态存储形态——写全局槽的 NewDict 带位置拒绝。
+fn test_native_dict_global_is_accepted() {
+    // Arrange: S4.7 起 Dict 全局是程序生命周期的堆根；空字面量的键/值类型
+    // 由全局声明给出。
     let mut module = ModuleIR::default();
     module.globals.push(GlobalSlot {
         name: "d".to_string(),
@@ -4065,26 +4061,23 @@ fn test_native_dict_global_is_rejected_with_location() {
     });
 
     // Act
-    let error = analyze_module(&module, "dict_global.yx")
-        .err()
-        .expect("container globals must stay outside the support set");
+    let analysis = analyze_module(&module, "dict_global.yx")
+        .expect("container globals are inside the AOT support set");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("Dict container into global slot 0"),
-        "rejection must name the container-global boundary: {detail}"
-    );
-    assert!(
-        detail.contains("dict_global.yx:3:1"),
-        "rejection must carry the literal position: {detail}"
+    assert_eq!(
+        analysis.globals.get(&0).copied(),
+        Some(ScalarType::Dict {
+            key: ContainerScalar::String,
+            value: ContainerScalar::Int,
+        }),
+        "the global slot must keep its Dict handle type"
     );
 }
 
 #[test]
-fn test_native_dict_closure_env_is_rejected_with_location() {
-    // Arrange: 闭包环境只收 Int/Bool/Float/String 字段；字典捕获带创建点位置
-    // 拒绝（S6.2a 的 env 边界不因 S4.2 放宽）。
+fn test_native_dict_closure_env_is_accepted() {
+    // Arrange: S6.2b 起 Dict 句柄可进闭包环境；环境布局记成 Dict(String, Int)。
     let closure_ty = fn_type(vec![], MonoType::Int(64));
     let mut creator = base_function(
         closure_ty.clone(),
@@ -4113,7 +4106,7 @@ fn test_native_dict_closure_env_is_rejected_with_location() {
         vec![],
         vec![],
         vec![Instruction::Ret {
-            value: None,
+            value: Some(Operand::Const(ConstValue::Int(0))),
             span: Span::dummy(),
         }],
     );
@@ -4121,23 +4114,27 @@ fn test_native_dict_closure_env_is_rejected_with_location() {
     module.functions.push(layer);
 
     // Act
-    let error = analyze_module(&module, "dict_env.yx")
-        .err()
-        .expect("a Dict field in a closure environment must be rejected");
+    let analysis = analyze_module(&module, "dict_env.yx")
+        .expect("a Dict field in a closure environment must be accepted");
 
     // Assert
-    let detail = error.to_string();
-    assert!(
-        detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-        "rejection must name the environment field boundary: {detail}"
+    assert_eq!(
+        analysis.signatures["curry_layer"].closure_env.as_deref(),
+        Some(
+            &[ScalarType::Dict {
+                key: ContainerScalar::String,
+                value: ContainerScalar::Int,
+            }][..]
+        ),
+        "the environment layout must keep the Dict handle"
     );
-    assert!(
-        detail.contains("Dict"),
-        "rejection must name the captured container: {detail}"
-    );
-    assert!(
-        detail.contains("dict_env.yx:4:9"),
-        "rejection must carry the creation-site position: {detail}"
+    assert_eq!(
+        analysis.functions["curry_layer"].locals.get(&0),
+        Some(&ScalarType::Dict {
+            key: ContainerScalar::String,
+            value: ContainerScalar::Int,
+        }),
+        "the environment slot 0 must be typed by the recorded layout"
     );
 }
 
@@ -4606,20 +4603,24 @@ fn test_native_struct_shape_accepts_scalar_fields() {
 }
 
 #[test]
-fn test_native_struct_shape_rejects_string_field() {
-    // Arrange: 第一片只收 Int/Bool/Float 数据字段。
+fn test_native_struct_shape_accepts_string_field() {
+    // Arrange: S4.6 起 String 是合法数据字段。
     let ty = struct_mono(
         "Point",
         vec![("name", MonoType::make_string()), ("x", MonoType::Int(64))],
     );
-
     // Act
-    let error = ScalarType::from_mono(&ty).expect_err("String fields must be rejected");
+    let scalar = ScalarType::from_mono(&ty).expect("String fields are inside the S4.6 shape set");
 
     // Assert
-    assert!(
-        error.to_string().contains("String fields are outside"),
-        "the rejection must name the String field boundary: {error}"
+    let ScalarType::Struct(layout) = scalar else {
+        panic!("Struct must map to ScalarType::Struct, got {scalar:?}");
+    };
+    assert!(!layout.flat, "String-owning Struct must stay a heap handle");
+    assert_eq!(
+        layout.field(0).map(|field| field.scalar()),
+        Some(ScalarType::String),
+        "the first field must keep its String type"
     );
 }
 

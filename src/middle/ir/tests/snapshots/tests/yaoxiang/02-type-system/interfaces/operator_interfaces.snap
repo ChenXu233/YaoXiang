@@ -60,11 +60,11 @@ module
     MakeClosure v0 <- closure_0 env=[] (def=d1)
     Ret v0
   fn main() -> Void
-    slot[0] a : Int(64) @depth1
-    slot[1] b : Int(64) @depth1
-    slot[2] c : Int(64) @depth1
-    slot[3] d : Int(64) @depth1
-    slot[4] e : Int(64) @depth1
+    slot[0] a : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: ["Add", "Multiply"] }) @depth1
+    slot[1] b : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: ["Add", "Multiply"] }) @depth1
+    slot[2] c : TypeRef("Point") @depth1
+    slot[3] d : TypeRef("Point") @depth1
+    slot[4] e : TypeRef("Point") @depth1
     locals_total=8
     values_total=76
     value v0: Never @block0

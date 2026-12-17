@@ -21,14 +21,14 @@ module
   fn Line() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [start: TypeRef("Point") ; end: TypeRef("Point")]
   fn main() -> Void
-    slot[0] a : Int(64) @depth1
-    slot[1] b : Int(64) @depth1
-    slot[2] c : Int(64) @depth1
-    slot[3] l1 : Int(64) @depth1
-    slot[4] l2 : Int(64) @depth1
-    slot[5] v1 : Int(64) @depth1
-    slot[6] v2 : Int(64) @depth1
-    slot[7] points : Int(64) @depth1
+    slot[0] a : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
+    slot[1] b : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
+    slot[2] c : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
+    slot[3] l1 : Struct(StructType { name: "Line", fields: [("start", TypeRef("Point")), ("end", TypeRef("Point"))], methods: {}, interfaces: [] }) @depth1
+    slot[4] l2 : Struct(StructType { name: "Line", fields: [("start", TypeRef("Point")), ("end", TypeRef("Point"))], methods: {}, interfaces: [] }) @depth1
+    slot[5] v1 : Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Equal"] }) @depth1
+    slot[6] v2 : Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Equal"] }) @depth1
+    slot[7] points : Generic { name: "Vec", args: [Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] })] } @depth1
     locals_total=12
     values_total=72
     value v0: Float(64) @block0

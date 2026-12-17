@@ -22,7 +22,7 @@ module
     slot[1] r : Int(64) @depth1
     slot[2] c : Int(64) @depth1
     slot[3] d : Int(64) @depth1
-    slot[4] p : Int(64) @depth1
+    slot[4] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[5] v : Int(64) @depth1
     locals_total=9
     values_total=47

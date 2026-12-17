@@ -4,8 +4,8 @@ module
   fn AtMost(Int(64), Int(64)) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl []
   fn main() -> Void
-    slot[0] a : Int(64) @depth1
-    slot[1] b : Int(64) @depth1
+    slot[0] a : Generic { name: "NonNegative", args: [TypeRef("a")] } @depth1
+    slot[1] b : Generic { name: "AtMost", args: [Literal { name: "10", base_type: Int(64), value: Int(10) }, TypeRef("b")] } @depth1
     locals_total=5
     values_total=18
     value v0: Void @block0

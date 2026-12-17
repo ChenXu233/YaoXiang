@@ -72,9 +72,9 @@ module
     Drop %1
     Ret v6
   fn main() -> Void
-    slot[0] ok : Int(64) @depth1
-    slot[1] err : Int(64) @depth1
-    slot[2] e : Int(64) @depth1
+    slot[0] ok : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[1] err : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[2] e : Generic { name: "Result", args: [Int(64), Generic { name: "String", args: [] }] } @depth1
     locals_total=6
     values_total=32
     value v0: Generic { name: "String", args: [] } @block0

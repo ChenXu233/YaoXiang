@@ -1,15 +1,15 @@
 module
   fn main() -> Void
-    slot[0] s : Int(64) @depth1
-    slot[1] parts : Int(64) @depth1
-    slot[2] parts2 : Int(64) @depth1
-    slot[3] cs : Int(64) @depth1
-    slot[4] ok_r : Int(64) @depth1
-    slot[5] err_r : Int(64) @depth1
-    slot[6] err_f : Int(64) @depth1
+    slot[0] s : Generic { name: "String", args: [] } @depth1
+    slot[1] parts : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
+    slot[2] parts2 : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
+    slot[3] cs : Generic { name: "Vec", args: [Generic { name: "String", args: [] }] } @depth1
+    slot[4] ok_r : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[5] err_r : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
+    slot[6] err_f : Generic { name: "Result", args: [Float(64), TypeRef("Error")] } @depth1
     slot[7] i : Int(64) @depth1
-    slot[8] ok_c : Int(64) @depth1
-    slot[9] ok_e : Int(64) @depth1
+    slot[8] ok_c : Generic { name: "Result", args: [Generic { name: "String", args: [] }, TypeRef("Error")] } @depth1
+    slot[9] ok_e : Generic { name: "Result", args: [Generic { name: "String", args: [] }, TypeRef("Error")] } @depth1
     locals_total=15
     values_total=344
     value v0: Never @block0

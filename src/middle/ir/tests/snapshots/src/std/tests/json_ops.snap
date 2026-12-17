@@ -1,12 +1,12 @@
 module
   fn check_scalar_parse() -> Void
-    slot[0] r : Int(64) @depth1
-    slot[1] r2 : Int(64) @depth1
-    slot[2] rn : Int(64) @depth1
-    slot[3] rt : Int(64) @depth1
-    slot[4] rnull : Int(64) @depth1
-    slot[5] rstr : Int(64) @depth1
-    slot[6] rtrail : Int(64) @depth1
+    slot[0] r : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[1] r2 : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[2] rn : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[3] rt : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[4] rnull : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[5] rstr : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[6] rtrail : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
     locals_total=10
     values_total=35
     value v0: Generic { name: "String", args: [] } @block0
@@ -116,11 +116,11 @@ module
     Drop %6
     Ret v31
   fn check_escapes() -> Void
-    slot[0] q : Int(64) @depth1
-    slot[1] bs : Int(64) @depth1
-    slot[2] esc_src : Int(64) @depth1
-    slot[3] resc : Int(64) @depth1
-    slot[4] s : Int(64) @depth1
+    slot[0] q : Generic { name: "String", args: [] } @depth1
+    slot[1] bs : Generic { name: "String", args: [] } @depth1
+    slot[2] esc_src : Generic { name: "String", args: [] } @depth1
+    slot[3] resc : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[4] s : Generic { name: "String", args: [] } @depth1
     locals_total=8
     values_total=44
     value v0: Generic { name: "Result", args: [Generic { name: "String", args: [] }, TypeRef("Error")] } @block0
@@ -274,29 +274,29 @@ module
     Drop %4
     Ret v39
   fn check_unicode() -> Void
-    slot[0] q : Int(64) @depth1
-    slot[1] bs : Int(64) @depth1
-    slot[2] u : Int(64) @depth1
-    slot[3] d : Int(64) @depth1
-    slot[4] d8 : Int(64) @depth1
-    slot[5] d3 : Int(64) @depth1
-    slot[6] de : Int(64) @depth1
-    slot[7] d0 : Int(64) @depth1
-    slot[8] d9 : Int(64) @depth1
-    slot[9] hi : Int(64) @depth1
-    slot[10] lo : Int(64) @depth1
-    slot[11] bmp : Int(64) @depth1
-    slot[12] n9 : Int(64) @depth1
-    slot[13] uni_src : Int(64) @depth1
-    slot[14] runi : Int(64) @depth1
-    slot[15] jv : Int(64) @depth1
+    slot[0] q : Generic { name: "String", args: [] } @depth1
+    slot[1] bs : Generic { name: "String", args: [] } @depth1
+    slot[2] u : Generic { name: "String", args: [] } @depth1
+    slot[3] d : Generic { name: "String", args: [] } @depth1
+    slot[4] d8 : Generic { name: "String", args: [] } @depth1
+    slot[5] d3 : Generic { name: "String", args: [] } @depth1
+    slot[6] de : Generic { name: "String", args: [] } @depth1
+    slot[7] d0 : Generic { name: "String", args: [] } @depth1
+    slot[8] d9 : Generic { name: "String", args: [] } @depth1
+    slot[9] hi : Generic { name: "String", args: [] } @depth1
+    slot[10] lo : Generic { name: "String", args: [] } @depth1
+    slot[11] bmp : Generic { name: "String", args: [] } @depth1
+    slot[12] n9 : Generic { name: "String", args: [] } @depth1
+    slot[13] uni_src : Generic { name: "String", args: [] } @depth1
+    slot[14] runi : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[15] jv : TypeRef("Json") @depth1
     slot[16] decoded : Int(64) @depth1
     slot[17] s : Int(64) @depth2
     slot[18] c0 : Int(64) @depth1
     slot[19] c1 : Int(64) @depth1
     slot[20] c2 : Int(64) @depth1
-    slot[21] lonely_src : Int(64) @depth1
-    slot[22] rlonely : Int(64) @depth1
+    slot[21] lonely_src : Generic { name: "String", args: [] } @depth1
+    slot[22] rlonely : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
     locals_total=27
     values_total=125
     value v0: Generic { name: "Result", args: [Generic { name: "String", args: [] }, TypeRef("Error")] } @block0
@@ -707,10 +707,10 @@ module
     Drop %13
     Ret v121
   fn check_errors() -> Void
-    slot[0] rbad : Int(64) @depth1
-    slot[1] e : Int(64) @depth1
-    slot[2] m : Int(64) @depth1
-    slot[3] runterm : Int(64) @depth1
+    slot[0] rbad : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[1] e : TypeRef("Error") @depth1
+    slot[2] m : Generic { name: "String", args: [] } @depth1
+    slot[3] runterm : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
     locals_total=7
     values_total=22
     value v0: Generic { name: "String", args: [] } @block0
@@ -781,12 +781,12 @@ module
     Drop %3
     Ret v18
   fn check_roundtrip() -> Void
-    slot[0] r3 : Int(64) @depth1
-    slot[1] once : Int(64) @depth1
-    slot[2] r4 : Int(64) @depth1
-    slot[3] twice : Int(64) @depth1
-    slot[4] p : Int(64) @depth1
-    slot[5] rp : Int(64) @depth1
+    slot[0] r3 : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[1] once : Generic { name: "String", args: [] } @depth1
+    slot[2] r4 : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
+    slot[3] twice : Generic { name: "String", args: [] } @depth1
+    slot[4] p : Generic { name: "String", args: [] } @depth1
+    slot[5] rp : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
     locals_total=9
     values_total=31
     value v0: Generic { name: "String", args: [] } @block0

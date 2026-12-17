@@ -81,15 +81,15 @@ module
     Drop %2
     Ret v11
   fn main() -> Void
-    slot[0] nums : Int(64) @depth1
-    slot[1] matrix : Int(64) @depth1
-    slot[2] arr : Int(64) @depth1
-    slot[3] d : Int(64) @depth1
-    slot[4] s : Int(64) @depth1
-    slot[5] zh : Int(64) @depth1
-    slot[6] h : Int(64) @depth1
-    slot[7] outer : Int(64) @depth1
-    slot[8] pair : Int(64) @depth1
+    slot[0] nums : Generic { name: "Vec", args: [Int(64)] } @depth1
+    slot[1] matrix : Generic { name: "Vec", args: [Generic { name: "Vec", args: [Int(64)] }] } @depth1
+    slot[2] arr : Generic { name: "Array", args: [Int(64), Literal { name: "4", base_type: Int(64), value: Int(4) }] } @depth1
+    slot[3] d : Generic { name: "Dict", args: [Void, Void] } @depth1
+    slot[4] s : Generic { name: "String", args: [] } @depth1
+    slot[5] zh : Generic { name: "String", args: [] } @depth1
+    slot[6] h : Struct(StructType { name: "Holder", fields: [("items", Generic { name: "Vec", args: [Int(64)] }), ("label", Generic { name: "String", args: [] })], methods: {}, interfaces: [] }) @depth1
+    slot[7] outer : Struct(StructType { name: "OuterHolder", fields: [("inner", TypeRef("Holder"))], methods: {}, interfaces: [] }) @depth1
+    slot[8] pair : Generic { name: "Tuple", args: [Void, Void] } @depth1
     locals_total=14
     values_total=223
     value v0: Int(64) @block0

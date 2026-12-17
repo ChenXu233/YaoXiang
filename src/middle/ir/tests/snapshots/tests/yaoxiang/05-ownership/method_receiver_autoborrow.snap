@@ -44,8 +44,8 @@ module
     StoreField v6.1 <- v7 (type=None, name=Some("y"))
     Ret
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] q : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
+    slot[1] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[2] s1 : Int(64) @depth1
     slot[3] s2 : Int(64) @depth1
     slot[4] v : Int(64) @depth1

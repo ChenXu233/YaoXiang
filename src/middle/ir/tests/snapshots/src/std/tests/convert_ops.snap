@@ -1,7 +1,7 @@
 module
   fn main() -> Void
-    slot[0] s_list : Int(64) @depth1
-    slot[1] s_dict : Int(64) @depth1
+    slot[0] s_list : Generic { name: "String", args: [] } @depth1
+    slot[1] s_dict : Generic { name: "String", args: [] } @depth1
     locals_total=6
     values_total=38
     value v0: Never @block0

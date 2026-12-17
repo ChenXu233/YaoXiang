@@ -118,6 +118,7 @@ fn main() {
 
     let _target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    link_windows_llvm_c(&_target_os, &target_arch);
     if target_arch == "wasm32" {
         // wasm 不自动下载（没有预编译 wasm 二进制），只认本地预编译资产：
         // z3-wasm release 的 tar.gz 解压到 .z3/（含 libz3.a + Emscripten sysroot 库）。
@@ -503,4 +504,44 @@ fn link_z3_wasm(z3_dir: &Path) {
         );
         println!("cargo:rustc-link-lib=static:+verbatim={name}");
     }
+}
+
+/// Windows x86-64 的 AOT 构建链接 LLVM-C 导入库。
+///
+/// 官方 Windows LLVM 安装包只发行 LLVM-C.dll / LLVM-C.lib，不提供静态组件库或
+/// llvm-config；llvm-sys 在 MSVC 下也不支持动态探测。Cargo 侧给 Windows 的
+/// inkwell 特性选择 `llvm23-1-no-llvm-linking`，由这里显式链接 LLVM-C，
+/// 运行时产物需要 PATH 上可找到同版本的 LLVM-C.dll。
+fn link_windows_llvm_c(
+    target_os: &str,
+    target_arch: &str,
+) {
+    if target_os != "windows" || target_arch != "x86_64" {
+        return;
+    }
+    if env::var_os("CARGO_FEATURE_LLVM").is_none() {
+        return;
+    }
+    println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
+    let prefix = env::var_os("LLVM_SYS_231_PREFIX")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.join("lib").join("LLVM-C.lib").is_file())
+        .or_else(|| {
+            let default = std::path::PathBuf::from(r"C:\Program Files\LLVM");
+            if default.join("lib").join("LLVM-C.lib").is_file() {
+                Some(default)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "Windows AOT 需要 LLVM 23.1 的 LLVM-C.lib：安装 LLVM 23.1 Windows 版并设置 LLVM_SYS_231_PREFIX"
+            )
+        });
+    println!(
+        "cargo:rustc-link-search=native={}",
+        prefix.join("lib").display()
+    );
+    println!("cargo:rustc-link-lib=dylib=LLVM-C");
 }

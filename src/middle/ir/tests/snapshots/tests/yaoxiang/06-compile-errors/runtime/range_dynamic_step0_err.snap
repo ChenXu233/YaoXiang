@@ -1,7 +1,7 @@
 module
   fn main() -> Void
     slot[0] n : Int(64) @depth1
-    slot[1] r : Int(64) @depth1
+    slot[1] r : Generic { name: "Range", args: [Int(64)] } @depth1
     slot[2] i : Int(64) @depth2
     locals_total=8
     values_total=17

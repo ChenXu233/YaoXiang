@@ -3,7 +3,7 @@ module
   fn SumUpTo(Int(64), Int(64)) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl []
   fn keep_valid() -> Int(64)
-    slot[0] s : Int(64) @depth1
+    slot[0] s : Generic { name: "SumUpTo", args: [TypeRef("n"), Literal { name: "6", base_type: Int(64), value: Int(6) }] } @depth1
     locals_total=2
     values_total=3
     value v0: Int(64) @block0
@@ -18,7 +18,7 @@ module
     Drop %0
     Ret v2
   fn pruned_branch() -> Int(64)
-    slot[0] s : Int(64) @depth1
+    slot[0] s : Generic { name: "SumUpTo", args: [TypeRef("n"), Literal { name: "6", base_type: Int(64), value: Int(6) }] } @depth1
     locals_total=4
     values_total=7
     value v0: Int(64) @block0
@@ -45,7 +45,7 @@ module
     Ret v6
   fn other(Generic { name: "SumUpTo", args: [TypeRef("n"), Literal { name: "6", base_type: Int(64), value: Int(6) }] }) -> Int(64)
     slot[0] n : Int(64) @depth1
-    slot[1] s : Int(64) @depth1
+    slot[1] s : Generic { name: "SumUpTo", args: [TypeRef("n"), Literal { name: "6", base_type: Int(64), value: Int(6) }] } @depth1
     locals_total=3
     values_total=1
     value v0: Int(64) @block0

@@ -55,9 +55,9 @@ module
     Ret v0
   fn main() -> Void
     slot[0] i : Int(64) @depth1
-    slot[1] a : Int(64) @depth1
-    slot[2] b : Int(64) @depth1
-    slot[3] v : Int(64) @depth1
+    slot[1] a : Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] }) @depth1
+    slot[2] b : Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] }) @depth1
+    slot[3] v : Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] }) @depth1
     locals_total=7
     values_total=21
     value v0: Int(64) @block0

@@ -76,13 +76,15 @@ fn test_build_opt_level_o2_rejects_bytecode_emit() {
     feature = "llvm",
     any(
         all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64")
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     )
 ))]
 mod enabled {
     use super::test_yx_bin;
+    use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Output};
+    use std::process::{Command, Output, Stdio};
 
     use tempfile::TempDir;
     use yaoxiang::backends::llvm::compile_ir_to_executable;
@@ -132,6 +134,76 @@ mod enabled {
             .env("YX_RC_TRACE", "1")
             .output()
             .unwrap_or_else(|e| panic!("run traced native executable {}: {e}", path.display()))
+    }
+
+    fn run_command_with_stdin(
+        mut command: Command,
+        input: &[u8],
+    ) -> Output {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("spawn stdin fixture");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin fixture pipe")
+            .write_all(input)
+            .expect("write stdin fixture");
+        child.wait_with_output().expect("wait stdin fixture")
+    }
+
+    fn assert_native_matches_vm_with_stdin(
+        source: &str,
+        stem: &str,
+        input: &[u8],
+    ) {
+        let (_vm_dir, vm_source, _) = build(source, &format!("{stem}_vm"), false);
+        let mut vm_command = Command::new(test_yx_bin());
+        vm_command.arg("run").arg(&vm_source);
+        let vm = run_command_with_stdin(vm_command, input);
+        assert!(
+            vm.status.success(),
+            "VM stdin fixture {stem} failed: {}",
+            String::from_utf8_lossy(&vm.stderr)
+        );
+
+        for optimize in [false, true] {
+            let (_dir, _source, executable) = build(source, stem, optimize);
+            let mut native_command = Command::new(&executable);
+            native_command.env("YX_RC_TRACE", "1");
+            let native = run_command_with_stdin(native_command, input);
+            assert!(
+                native.status.success(),
+                "native stdin fixture {stem} failed (optimize={optimize}): {}",
+                String::from_utf8_lossy(&native.stderr)
+            );
+            assert_eq!(
+                native.status.code(),
+                vm.status.code(),
+                "VM/native status mismatch for {stem} (optimize={optimize})"
+            );
+            assert_eq!(
+                native.stdout, vm.stdout,
+                "VM/native stdout mismatch for {stem} (optimize={optimize})"
+            );
+            let trace = parse_rc_trace(&native.stderr);
+            assert!(
+                trace.alloc > 0,
+                "read_line must allocate owned strings (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.alloc, trace.free,
+                "read_line strings must be released exactly once (optimize={optimize}): alloc={} free={} live={}",
+                trace.alloc, trace.free, trace.live
+            );
+            assert_eq!(
+                trace.live, 0,
+                "read_line strings must not stay live (optimize={optimize})"
+            );
+        }
     }
 
     fn parse_rc_trace(stderr: &[u8]) -> RcTrace {
@@ -2959,6 +3031,48 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_reassigned_string_local_releases_previous_value() {
+        // Arrange：局部 String 槽两次重赋值。旧值必须在覆写前释放；终值由作用域
+        // 出口的 Drop(Local) 回收，VM 与 O0/O2 的 stdout 仍逐字节一致。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    mut s = \"a\" + \"b\"\n",
+            "    s = s + \"c\"\n",
+            "    s = s + \"d\"\n",
+            "    io.println(s)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "reassigned_string_local");
+
+        // Assert
+        // alloc == free == 3、live == 0：三个拼接结果各释放一次。
+    }
+
+    #[test]
+    fn test_native_reassigned_vec_local_releases_previous_value() {
+        // Arrange：局部 Vec 槽被新列表覆写；容器句柄与旧数据区都必须在写前释放。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    mut xs = [1, 2]\n",
+            "    xs = [3, 4, 5]\n",
+            "    io.println(xs[0])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "reassigned_vec_local");
+
+        // Assert
+        // alloc == free == 2、live == 0，且 VM/O0/O2 的退出码与 stdout 一致。
+    }
+
+    #[test]
     fn test_native_string_literal_local_slot_is_not_zeroed() {
         // Arrange：字面量槽在第一次消费之后有一条 `Drop(Local)`，但同块后面又读。
         // 字面量的 release 是 immortal 空转，但**写零**会改变行为：第二个断言
@@ -4573,7 +4687,7 @@ mod enabled {
         // Assert
         let detail = format!("{error:#}");
         assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
+            detail.contains("closure environment boundary covers"),
             "rejection must name the environment type boundary: {detail}"
         );
         assert!(
@@ -4689,6 +4803,435 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_multi_argument_print_matches_vm() {
+        // Arrange: 多参数按 VM 的单个空格拼接；println 只在最后一个参数后换行，
+        // print 不加换行，后续输出直接接上。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.print(\"a\", 1, true, \"\u{00e9}\")\n",
+            "    io.println(\"x\", false, 2)\n",
+            "    io.println(\"done\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "multi_print");
+    }
+
+    #[test]
+    fn test_native_fs_path_ops_match_vm() {
+        // Arrange: path_join 的绝对/相对/空基准与尾斜杠，basename/dirname/
+        // extension 的常规与 dotfile 边界。分隔符按平台（规格 §std.fs）：Windows
+        // 的 path_join 产反斜杠，其余输入在两种平台同结果。
+        let join_basic = if cfg!(windows) { "/tmp\\\\x" } else { "/tmp/x" };
+        let source = concat!(
+            "use std.assert\n",
+            "use std.fs\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(fs.path_join(\"/tmp\", \"x\") == \"JOIN_BASIC\", \"join basic\")\n",
+            "    assert.assert(fs.path_join(\"/tmp/\", \"x\") == \"/tmp/x\", \"join trailing slash\")\n",
+            "    assert.assert(fs.path_join(\"/tmp\", \"/abs\") == \"/abs\", \"join absolute\")\n",
+            "    assert.assert(fs.path_join(\"\", \"x\") == \"x\", \"join empty base\")\n",
+            "    assert.assert(fs.path_basename(\"/a/b.txt\") == \"b.txt\", \"basename\")\n",
+            "    assert.assert(fs.path_basename(\"/a/b/\") == \"b\", \"basename trailing\")\n",
+            "    assert.assert(fs.path_dirname(\"/a/b.txt\") == \"/a\", \"dirname\")\n",
+            "    assert.assert(fs.path_dirname(\"b\") == \"\", \"dirname bare\")\n",
+            "    assert.assert(fs.path_extension(\"a.tar.gz\") == \"gz\", \"extension\")\n",
+            "    assert.assert(fs.path_extension(\".gitignore\") == \"\", \"extension dotfile\")\n",
+            "}\n",
+            "main()\n",
+        )
+        .replace("JOIN_BASIC", join_basic);
+
+        // Act / Assert
+        assert_native_matches_vm(&source, "fs_path_ops");
+    }
+
+    #[test]
+    fn test_native_fs_dir_and_entry_ops_match_vm() {
+        // Arrange: mkdir_all 建三层目录后逐层 rmdir；再 mkdir + write/copy/rename/
+        // remove 一个普通文件，最后清空目录。每次运行都从干净路径开始。
+        let dir = TempDir::new().expect("fs ops tempdir");
+        let root = dir.path().join("fs-ops");
+        let nested = root.join("a").join("b");
+        let file1 = root.join("one.txt");
+        let file2 = root.join("two.txt");
+        let file3 = root.join("three.txt");
+        let escape = |path: &std::path::Path| {
+            path.display()
+                .to_string()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        };
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.mkdir_all(\"{nested}\"), \"mkdir_all\")\n\
+                 assert.assert(fs.is_dir(\"{nested}\"), \"nested is_dir\")\n\
+                 assert.assert(fs.rmdir(\"{nested}\"), \"rmdir b\")\n\
+                 assert.assert(fs.rmdir(\"{root}/a\"), \"rmdir a\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir root\")\n\
+                 assert.assert(fs.mkdir(\"{root}\"), \"mkdir\")\n\
+                 assert.assert(fs.write_file(\"{file1}\", \"payload\"), \"write\")\n\
+                 assert.assert(fs.copy(\"{file1}\", \"{file2}\"), \"copy\")\n\
+                 assert.assert(fs.rename(\"{file2}\", \"{file3}\"), \"rename\")\n\
+                 assert.assert(fs.read_file(\"{file3}\") == \"payload\", \"read copied\")\n\
+                 assert.assert(fs.remove(\"{file1}\"), \"remove one\")\n\
+                 assert.assert(fs.remove(\"{file3}\"), \"remove three\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir clean\")\n\
+             }}\n\
+             main()\n",
+            nested = escape(&nested),
+            root = escape(&root),
+            file1 = escape(&file1),
+            file2 = escape(&file2),
+            file3 = escape(&file3),
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(&source, "fs_dir_ops");
+    }
+
+    #[test]
+    fn test_native_fs_read_dir_matches_vm() {
+        // Arrange: 目录内放两个文件，read_dir 返回按名称排序的 Vec(String)；
+        // 结果元素与容器都必须在作用域出口释放。
+        let dir = TempDir::new().expect("fs read_dir tempdir");
+        let root = dir.path().join("entries");
+        let literal = |path: &std::path::Path| {
+            path.display()
+                .to_string()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        };
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.mkdir(\"{root}\"), \"mkdir\")\n\
+                 assert.assert(fs.write_file(fs.path_join(\"{root}\", \"b.txt\"), \"\"), \"write b\")\n\
+                 assert.assert(fs.write_file(fs.path_join(\"{root}\", \"a.txt\"), \"\"), \"write a\")\n\
+                 entries = fs.read_dir(\"{root}\")\n\
+                 assert.assert(entries.length == 2, \"length\")\n\
+                 assert.assert(entries[0] == \"a.txt\", \"first sorted\")\n\
+                 assert.assert(entries[1] == \"b.txt\", \"second sorted\")\n\
+                 assert.assert(fs.remove(fs.path_join(\"{root}\", \"a.txt\")), \"remove a\")\n\
+                 assert.assert(fs.remove(fs.path_join(\"{root}\", \"b.txt\")), \"remove b\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir\")\n\
+             }}\n\
+             main()\n",
+            root = literal(&root),
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(&source, "fs_read_dir");
+    }
+
+    #[test]
+    fn test_native_fs_walk_matches_vm() {
+        // Arrange: 目录树 root/a.txt + root/sub/b.txt；walk 先推目录项自身，
+        // 再深度优先进入子目录，层内按名称排序。
+        let dir = TempDir::new().expect("fs walk tempdir");
+        let root = dir.path().join("tree");
+        let literal = |path: &std::path::Path| {
+            path.display()
+                .to_string()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        };
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.mkdir(\"{root}\"), \"mkdir root\")\n\
+                 sub = fs.path_join(\"{root}\", \"sub\")\n\
+                 assert.assert(fs.mkdir(sub), \"mkdir sub\")\n\
+                 a = fs.path_join(\"{root}\", \"a.txt\")\n\
+                 b = fs.path_join(sub, \"b.txt\")\n\
+                 assert.assert(fs.write_file(a, \"\"), \"write a\")\n\
+                 assert.assert(fs.write_file(b, \"\"), \"write b\")\n\
+                 entries = fs.walk(\"{root}\")\n\
+                 assert.assert(entries.length == 3, \"length\")\n\
+                 assert.assert(entries[0] == a, \"file first\")\n\
+                 assert.assert(entries[1] == sub, \"dir second\")\n\
+                 assert.assert(entries[2] == b, \"nested file third\")\n\
+                 assert.assert(fs.remove(a), \"remove a\")\n\
+                 assert.assert(fs.remove(b), \"remove b\")\n\
+                 assert.assert(fs.rmdir(sub), \"rmdir sub\")\n\
+                 assert.assert(fs.rmdir(\"{root}\"), \"rmdir root\")\n\
+             }}\n\
+             main()\n",
+            root = literal(&root),
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(&source, "fs_walk");
+    }
+
+    #[test]
+    fn test_native_std_list_container_ops_match_vm() {
+        // Arrange: concat/slice/reverse 都是泛型 std 函数，局部 Vec 的类型事实
+        // 由声明注解带进 IR，并在单态化时替换为 Vec(Int)。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    ys = [4, 5]\n",
+            "    joined = list.concat(xs, ys)\n",
+            "    assert.assert(joined.length == 5, \"concat length\")\n",
+            "    assert.assert(joined[0] == 1, \"concat first\")\n",
+            "    assert.assert(joined[4] == 5, \"concat last\")\n",
+            "    part = list.slice(xs, 1, 3)\n",
+            "    assert.assert(part.length == 2, \"slice length\")\n",
+            "    assert.assert(part[0] == 2, \"slice first\")\n",
+            "    assert.assert(part[1] == 3, \"slice last\")\n",
+            "    reversed = list.reverse(xs)\n",
+            "    assert.assert(list.first(xs) == 1, \"first\")\n",
+            "    assert.assert(reversed.length == 3, \"reverse length\")\n",
+            "    assert.assert(reversed[0] == 3, \"reverse first\")\n",
+            "    assert.assert(reversed[2] == 1, \"reverse last\")\n",
+            "    io.println(joined.length)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_container_ops");
+    }
+
+    #[test]
+    fn test_native_std_list_higher_order_match_vm() {
+        // Arrange: get 与 map/filter/reduce 都通过泛型 std 函数特化执行；
+        // 闭包无捕获，Vec 与闭包环境都必须在出口释放。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    assert.assert(list.get(xs, 1) == 2, \"get\")\n",
+            "    doubled = list.map(xs, x => x * 2)\n",
+            "    assert.assert(doubled.length == 3, \"map length\")\n",
+            "    assert.assert(doubled[0] == 2, \"map first\")\n",
+            "    assert.assert(doubled[2] == 6, \"map last\")\n",
+            "    evens = list.filter(xs, x => x % 2 == 0)\n",
+            "    assert.assert(evens.length == 1, \"filter length\")\n",
+            "    assert.assert(evens[0] == 2, \"filter first\")\n",
+            "    assert.assert(list.last(xs) == 3, \"last\")\n",
+            "    total = list.reduce(xs, (acc, x) => acc + x, 0)\n",
+            "    assert.assert(total == 6, \"reduce\")\n",
+            "    scaled = list.reduce(xs, (acc, x) => acc + x * 2, 0)\n",
+            "    assert.assert(scaled == 12, \"reduce twice\")\n",
+            "    io.println(total)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_higher_order");
+    }
+
+    #[test]
+    fn test_native_std_list_string_higher_order_match_vm() {
+        // Arrange: String 元素的 concat/map/filter；每个中间列表与元素都是
+        // 独立 owned 字符串，作用域出口必须全部释放。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\", \"b\"]\n",
+            "    ys = [\"c\"]\n",
+            "    joined = list.concat(xs, ys)\n",
+            "    assert.assert(joined.length == 3, \"concat length\")\n",
+            "    upper = list.map(xs, s => s + \"!\")\n",
+            "    assert.assert(upper[0] == \"a!\", \"map string\")\n",
+            "    kept = list.filter(xs, s => s == \"b\")\n",
+            "    assert.assert(kept[0] == \"b\", \"filter string\")\n",
+            "    io.println(upper[1])\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_string_higher_order");
+    }
+
+    #[test]
+    fn test_native_std_list_string_reduce_releases_reassigned_accumulator() {
+        // Arrange：String 元素的 reduce 循环每轮把新返回值赋回 acc。旧累加器
+        // 在覆写时释放；返回终值由调用方的局部槽回收，不再泄漏每轮中间串。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [\"a\", \"b\", \"c\"]\n",
+            "    joined = list.reduce(xs, (acc, s) => acc + s, \"\")\n",
+            "    assert.assert(joined == \"abc\", \"string reduce\")\n",
+            "    io.println(joined)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_rc_balanced(source, "std_list_string_reduce");
+
+        // Assert
+        // alloc == free == 4、live == 0：三个拼接结果与 Vec 各恰好回收一次。
+    }
+
+    #[test]
+    fn test_native_convert_to_string_scalars_match_vm() {
+        // Arrange: Int/Bool/String 三个标量分支分别格式化后输出；
+        // 结果都是新建 owned 字符串，作用域出口必须全部释放。
+        let source = concat!(
+            "use std.convert\n",
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.println(convert.to_string(42))\n",
+            "    io.println(convert.to_string(true))\n",
+            "    io.println(convert.to_string(false))\n",
+            "    io.println(convert.to_string(\"hello\"))\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "convert_to_string");
+    }
+
+    #[test]
+    fn test_native_fs_temp_apis_match_vm() {
+        // Arrange: 依次取系统临时目录、创建临时目录与临时文件，验证存在性后清理；
+        // 路径本身不比较（随机后缀不同），只比较 VM/O0/O2 的断言结果与 RC。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.fs\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(fs.is_dir(fs.temp_dir()), \"temp_dir is dir\")\n",
+            "    dir = fs.mkdtemp(\"yx-aot-temp-\")\n",
+            "    assert.assert(fs.is_dir(dir), \"mkdtemp is dir\")\n",
+            "    file = fs.tmpfile(\"yx-aot-temp-\")\n",
+            "    assert.assert(fs.is_file(file), \"tmpfile is file\")\n",
+            "    assert.assert(fs.remove(file), \"remove tmpfile\")\n",
+            "    assert.assert(fs.rmdir(dir), \"rmdir mkdtemp\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "fs_temp_apis");
+    }
+
+    #[test]
+    fn test_native_fs_file_io_matches_vm() {
+        // Arrange: 同一临时文件上依次 write/append/read，再查 exists/is_file/is_dir；
+        // VM 与原生 O0/O2 每次都会覆盖写，不会跨运行累积。
+        let dir = TempDir::new().expect("fs io tempdir");
+        let path = dir.path().join("data.txt");
+        let literal = path
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let source = format!(
+            "use std.assert\n\
+             use std.fs\n\
+             use std.io\n\
+             main: () -> Void = {{\n\
+                 assert.assert(fs.write_file(\"{literal}\", \"hello\"), \"write\")\n\
+                 assert.assert(fs.append_file(\"{literal}\", \" world\"), \"append\")\n\
+                 assert.assert(fs.read_file(\"{literal}\") == \"hello world\", \"read\")\n\
+                 assert.assert(fs.exists(\"{literal}\"), \"exists\")\n\
+                 assert.assert(fs.is_file(\"{literal}\"), \"is_file\")\n\
+                 assert.assert(!fs.is_dir(\"{literal}\"), \"is_dir\")\n\
+                 io.println(fs.read_file(\"{literal}\"))\n\
+             }}\n\
+             main()\n"
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(&source, "fs_file_io");
+    }
+
+    #[test]
+    fn test_native_read_line_matches_vm() {
+        // Arrange: 三行输入覆盖普通行、CRLF 行与 EOF 空行；结果逐行输出，
+        // 同时断言 read_line 的 owned 字符串 alloc == free。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.println(io.read_line())\n",
+            "    io.println(io.read_line())\n",
+            "    io.println(io.read_line())\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm_with_stdin(source, "read_line", b"hello\nworld\r\n");
+    }
+
+    #[test]
+    fn test_native_math_clamp_matches_vm() {
+        // Arrange: clamp 的 in-range/below/above 三条路径；min > max 的诊断
+        // 由运行时 E6007 入口负责，本判据只覆盖成功语义。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.math\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(math.clamp(5, 1, 10) == 5, \"inside\")\n",
+            "    assert.assert(math.clamp(-1, 0, 10) == 0, \"below\")\n",
+            "    assert.assert(math.clamp(20, 0, 10) == 10, \"above\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "math_clamp");
+    }
+
+    #[test]
+    fn test_native_math_scalar_builtins_match_vm() {
+        // Arrange: std.math 的整数 abs/max/min 与浮点 fabs/fmax/fmin/sqrt/
+        // floor/ceil/round 直接转 libm；NaN/符号零不计入本判据。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.math\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(math.abs(-5) == 5, \"abs\")\n",
+            "    assert.assert(math.max(2, 7) == 7, \"max\")\n",
+            "    assert.assert(math.min(2, 7) == 2, \"min\")\n",
+            "    assert.assert(math.fabs(-1.5) == 1.5, \"fabs\")\n",
+            "    assert.assert(math.fmax(1.0, 2.0) == 2.0, \"fmax\")\n",
+            "    assert.assert(math.fmin(1.0, 2.0) == 1.0, \"fmin\")\n",
+            "    assert.assert(math.sqrt(9.0) == 3.0, \"sqrt\")\n",
+            "    assert.assert(math.floor(1.7) == 1.0, \"floor\")\n",
+            "    assert.assert(math.ceil(1.2) == 2.0, \"ceil\")\n",
+            "    assert.assert(math.round(2.5) == 3.0, \"round\")\n",
+            "    assert.assert(math.round(-2.5) == -3.0, \"round negative\")\n",
+            "    assert.assert(math.pow(2.0, 3.0) == 8.0, \"pow\")\n",
+            "    assert.assert(math.sin(0.0) == 0.0, \"sin\")\n",
+            "    assert.assert(math.cos(0.0) == 1.0, \"cos\")\n",
+            "    assert.assert(math.tan(0.0) == 0.0, \"tan\")\n",
+            "    assert.assert(math.PI == 3.141592653589793, \"PI\")\n",
+            "    assert.assert(math.E == 2.718281828459045, \"E\")\n",
+            "    assert.assert(math.TAU == 6.283185307179586, \"TAU\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "math_scalars");
+    }
+
+    #[test]
     fn test_native_string_len_matches_vm() {
         // Arrange：`std.string.len` 是码点数口径（#385 D1/D2），不是 UTF-8 字节数；
         // 结果要能参与比较与断言的整型运算。
@@ -4714,6 +5257,173 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_string_predicates_match_vm() {
+        // Arrange: contains/starts_with/ends_with/is_empty 按显式字节长度比较；
+        // 空 needle/prefix/suffix 恒真，UTF-8 多字节子串按字节匹配。
+        let source = concat!(
+            "use std.string\n",
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.contains(\"abc\", \"bc\"), \"contains suffix\")\n",
+            "    assert.assert(string.contains(\"abc\", \"\"), \"empty needle\")\n",
+            "    assert.assert(!string.contains(\"abc\", \"z\"), \"missing needle\")\n",
+            "    assert.assert(string.contains(\"h\u{00e9}llo\", \"\u{00e9}\"), \"utf8 needle\")\n",
+            "    assert.assert(string.starts_with(\"abc\", \"ab\"), \"prefix\")\n",
+            "    assert.assert(string.starts_with(\"abc\", \"\"), \"empty prefix\")\n",
+            "    assert.assert(!string.starts_with(\"abc\", \"b\"), \"wrong prefix\")\n",
+            "    assert.assert(string.ends_with(\"abc\", \"bc\"), \"suffix\")\n",
+            "    assert.assert(string.ends_with(\"abc\", \"\"), \"empty suffix\")\n",
+            "    assert.assert(!string.ends_with(\"abc\", \"b\"), \"wrong suffix\")\n",
+            "    assert.assert(string.is_empty(\"\"), \"empty string\")\n",
+            "    assert.assert(!string.is_empty(\"a\"), \"non-empty string\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "string_predicates");
+    }
+
+    #[test]
+    fn test_native_string_predicates_owned_match_vm() {
+        // Arrange: owned 拼接结果作为谓词参数；谓词只读，不改变字符串引用计数。
+        let source = concat!(
+            "use std.string\n",
+            "use std.assert\n",
+            "main: () -> Void = {\n",
+            "    s = \"a\" + \"b\" + \"c\"\n",
+            "    assert.assert(string.contains(s, \"bc\"), \"owned contains\")\n",
+            "    assert.assert(string.starts_with(s, \"ab\"), \"owned prefix\")\n",
+            "    assert.assert(string.ends_with(s, \"bc\"), \"owned suffix\")\n",
+            "    assert.assert(!string.is_empty(s), \"owned non-empty\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_predicates_owned");
+    }
+
+    #[test]
+    fn test_native_string_query_builtins_match_vm() {
+        // Arrange: concat 新建 owned 字符串；index_of 返回码点下标（不是字节偏移）；
+        // char_code 返回第 i 个码点，越界为 -1。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    s = string.concat(\"ab\", \"cd\")\n",
+            "    assert.assert(s == \"abcd\", \"concat\")\n",
+            "    assert.assert(string.concat(\"\", \"\") == \"\", \"empty concat\")\n",
+            "    assert.assert(string.index_of(\"a\u{00e9}bc\", \"bc\") == 2, \"index_of utf8\")\n",
+            "    assert.assert(string.index_of(\"abc\", \"\") == 0, \"empty needle\")\n",
+            "    assert.assert(string.index_of(\"abc\", \"z\") == -1, \"missing\")\n",
+            "    assert.assert(string.char_code(\"a\u{00e9}\", 0) == 97, \"ascii code\")\n",
+            "    assert.assert(string.char_code(\"a\u{00e9}\", 1) == 233, \"utf8 code\")\n",
+            "    assert.assert(string.char_code(\"a\", 1) == -1, \"out of range\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_query");
+    }
+
+    #[test]
+    fn test_native_string_repeat_and_substring_match_vm() {
+        // Arrange: repeat 按字节重复；substring 的端点是码点下标并按 VM 语义
+        // clamp（负 start 空、负 end 取总数、start > end 空）。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.repeat(\"ab\", 3) == \"ababab\", \"repeat\")\n",
+            "    assert.assert(string.repeat(\"\", 5) == \"\", \"repeat empty\")\n",
+            "    assert.assert(string.repeat(\"x\", 0) == \"\", \"repeat zero\")\n",
+            "    assert.assert(string.substring(\"a\u{00e9}bc\", 1, 3) == \"\u{00e9}b\", \"substring utf8\")\n",
+            "    assert.assert(string.substring(\"abc\", -1, 2) == \"\", \"negative start\")\n",
+            "    assert.assert(string.substring(\"abc\", 1, -1) == \"bc\", \"negative end\")\n",
+            "    assert.assert(string.substring(\"abc\", 2, 1) == \"\", \"start after end\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_repeat_substring");
+    }
+
+    #[test]
+    fn test_native_string_split_and_chars_match_vm() {
+        // Arrange: split 返回 Vec(String)，空段保留；chars 按码点切成单字符
+        // 字符串，UTF-8 多字节字符占一个元素。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    parts = string.split(\"a,b,c\", \",\")\n",
+            "    assert.assert(parts.length == 3, \"split length\")\n",
+            "    assert.assert(parts[0] == \"a\", \"split first\")\n",
+            "    assert.assert(parts[2] == \"c\", \"split last\")\n",
+            "    empty = string.split(\"a,,b\", \",\")\n",
+            "    assert.assert(empty.length == 3, \"split empty segment length\")\n",
+            "    assert.assert(empty[1] == \"\", \"split empty segment\")\n",
+            "    chars = string.chars(\"a\u{00e9}\")\n",
+            "    assert.assert(chars.length == 2, \"chars length\")\n",
+            "    assert.assert(chars[0] == \"a\", \"chars ascii\")\n",
+            "    assert.assert(chars[1] == \"\u{00e9}\", \"chars utf8\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_split_chars");
+    }
+
+    #[test]
+    fn test_native_string_replace_matches_vm() {
+        // Arrange: replace 是全部不重叠出现；old 为空返回 s 的新 owned 副本，
+        // 未命中、删除替换与 UTF-8 都走同一路径。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.replace(\"a,b,a\", \",\", \"-\") == \"a-b-a\", \"replace all\")\n",
+            "    assert.assert(string.replace(\"abc\", \"\", \"x\") == \"abc\", \"empty old\")\n",
+            "    assert.assert(string.replace(\"abc\", \"z\", \"y\") == \"abc\", \"missing\")\n",
+            "    assert.assert(string.replace(\"aaa\", \"aa\", \"b\") == \"ba\", \"non-overlapping\")\n",
+            "    assert.assert(string.replace(\"abc\", \"b\", \"\") == \"ac\", \"delete\")\n",
+            "    assert.assert(string.replace(\"a\u{00e9}b\", \"\u{00e9}\", \"X\") == \"aXb\", \"utf8\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_replace");
+    }
+
+    #[test]
+    fn test_native_string_trim_matches_vm() {
+        // Arrange: trim 去掉首尾 Unicode White_Space（含 NBSP/表意空格），
+        // 中间空白保留；全空白得到新的空字符串。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.string\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(string.trim(\"  abc  \") == \"abc\", \"ascii trim\")\n",
+            "    assert.assert(string.trim(\"\\t\\nabc\\r\") == \"abc\", \"control trim\")\n",
+            "    assert.assert(string.trim(\"\u{00a0}abc\u{3000}\") == \"abc\", \"unicode trim\")\n",
+            "    assert.assert(string.trim(\"abc\") == \"abc\", \"no trim\")\n",
+            "    assert.assert(string.trim(\" \\t\\n\") == \"\", \"all whitespace\")\n",
+            "    assert.assert(string.trim(\"a b\") == \"a b\", \"inner space kept\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "string_trim");
+    }
+
+    #[test]
     fn test_native_std_call_outside_allowlist_is_rejected() {
         // Arrange：白名单外的 std 调用仍带位置拒绝，不静默 Void。
         let dir = TempDir::new().expect("std allowlist tempdir");
@@ -4725,7 +5435,7 @@ mod enabled {
                 "use std.string\n",
                 "main: () -> Void = {\n",
                 "    n = string.len(\"abc\")\n",
-                "    chars = string.chars(\"abc\")\n",
+                "    upper = string.upper(\"abc\")\n",
                 "}\n",
                 "main()\n",
             ),
@@ -4739,7 +5449,7 @@ mod enabled {
         // Assert
         let detail = format!("{error:#}");
         assert!(
-            detail.contains("std.string.chars"),
+            detail.contains("std.string.upper"),
             "rejection must name the unsupported std call: {detail}"
         );
         assert!(
@@ -4754,31 +5464,18 @@ mod enabled {
 
     #[test]
     fn test_native_std_print_unsupported_arguments_are_rejected() {
-        // Arrange：Float 实参与多参数（VM 用空格拼接）都在单参数 Int/Bool/String 之外。
-        let fixtures: [(&str, &str, &str); 2] = [
-            (
-                "float_arg",
-                concat!(
-                    "use std.io\n",
-                    "main: () -> Void = {\n",
-                    "    io.println(1.5)\n",
-                    "}\n",
-                    "main()\n",
-                ),
-                "accepts",
+        // Arrange：Float 实参在控制台支持集（Int/Bool/String）之外；多参数已支持。
+        let fixtures: [(&str, &str, &str); 1] = [(
+            "float_arg",
+            concat!(
+                "use std.io\n",
+                "main: () -> Void = {\n",
+                "    io.println(1.5)\n",
+                "}\n",
+                "main()\n",
             ),
-            (
-                "two_args",
-                concat!(
-                    "use std.io\n",
-                    "main: () -> Void = {\n",
-                    "    io.println(1, 2)\n",
-                    "}\n",
-                    "main()\n",
-                ),
-                "expects 1 argument(s), got 2",
-            ),
-        ];
+            "accepts",
+        )];
 
         for (stem, program, expected) in fixtures {
             let dir = TempDir::new().expect("std print argument tempdir");
@@ -5538,6 +6235,48 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_std_list_push_and_append_match_vm() {
+        // Arrange：mono 特化后的 std.list.push / append 体进入 AOT 分析；
+        // 值语义由 VM 定义，调用方只保留返回的新列表引用。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [1, 2, 3]\n",
+            "    ys = list.push(xs, 4)\n",
+            "    assert.assert(list.len(ys) == 4, \"push length\")\n",
+            "    assert.assert(list.contains(ys, 3), \"contains\")\n",
+            "    zs = list.append(ys, 5)\n",
+            "    assert.assert(list.len(zs) == 5, \"append length\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_push");
+    }
+
+    #[test]
+    fn test_native_std_list_borrowed_queries_match_vm() {
+        // Arrange：len / contains 的 &Vec 参数映射成借用句柄；查询只读，
+        // 不改变列表的引用计数。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.list\n",
+            "main: () -> Void = {\n",
+            "    xs = [10, 20, 30]\n",
+            "    assert.assert(list.len(xs) == 3, \"len\")\n",
+            "    assert.assert(list.contains(xs, 20), \"contains hit\")\n",
+            "    assert.assert(!list.contains(xs, 99), \"contains miss\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "std_list_queries");
+    }
+
+    #[test]
     fn test_native_std_list_push_matches_vm() {
         // Arrange：std.list.push/std.list.append 自 lowering 起（b4635bfe0）展开为
         // StringLength+StoreIndex 末尾写入，IR 中不再有协议 Call，AOT 按已支持的
@@ -5603,84 +6342,40 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_vec_closure_env_is_rejected_with_location() {
-        // Arrange：闭包环境只收 Int/Bool/Float/String 字段；容器捕获带创建点
-        // 位置拒绝。curry 包装层的 MakeClosure 由 lower 合成、span 为 0:0——
-        // 诊断仍带位置前缀，且不产生产物。
-        let dir = TempDir::new().expect("vec env tempdir");
-        let source = dir.path().join("vec_env.yx");
-        let executable = dir.path().join("vec_env");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "prefix: (p: Vec(Int)) -> (Int) -> Vec(Int) = { p }\n",
-                "main: () -> Void = {\n",
-                "    f = prefix([1, 2])\n",
-                "    xs = f(0)\n",
-                "    assert.assert(xs[0] == 1, \"captured vec\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write vec env fixture");
+    fn test_native_vec_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Vec(Int) 句柄；创建点 retain、环境析构 release，
+        // 环境对象与 Vec 对象各回收一次。
+        let source = concat!(
+            "use std.assert\n",
+            "prefix: (p: Vec(Int)) -> (Int) -> Vec(Int) = { p }\n",
+            "main: () -> Void = {\n",
+            "    f = prefix([1, 2])\n",
+            "    xs = f(0)\n",
+            "    assert.assert(xs[0] == 1, \"captured vec\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("a Vec field in a closure environment must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-            "rejection must name the environment field boundary: {detail}"
-        );
-        assert!(
-            detail.contains("Vec(Int)"),
-            "rejection must name the captured container: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:0:0", source.display())),
-            "rejection must carry a source position prefix: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "vec_env");
     }
 
     #[test]
-    fn test_native_container_global_is_rejected() {
-        // Arrange：容器全局（Vec）不在支持集——构建期拒绝、不静默 Void。
-        // 列表字面量的临时槽由全局声明类型定型，拒绝落在**写全局槽的 Store
-        // 指令**上（带真实位置），不落在 span 为 0:0 的构造指令上。
-        let dir = TempDir::new().expect("vec global tempdir");
-        let source = dir.path().join("vec_global.yx");
-        let executable = dir.path().join("vec_global");
-        std::fs::write(
-            &source,
-            "xs: Vec(Int) = [1, 2, 3]\nmain: () -> Void = { }\nmain()\n",
-        )
-        .expect("write vec global fixture");
+    fn test_native_vec_global_matches_vm() {
+        // Arrange：模块级 Vec 全局是程序生命周期的堆根；初始化写入、函数内
+        // 读索引，程序退出时根槽 release 一次。
+        let source = concat!(
+            "use std.io\n",
+            "xs: Vec(Int) = [1, 2, 3]\n",
+            "main: () -> Void = {\n",
+            "    io.println(xs[1])\n",
+            "    io.println(xs.length)\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("container global must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global slot"),
-            "rejection must name the container-global boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:1:16", source.display())),
-            "rejection must carry the global write position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "vec_global");
     }
 
     // ===================== S4.2 容器（Dict）=========================
@@ -5973,82 +6668,96 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_dict_global_is_rejected_with_location() {
-        // Arrange：字典全局没有静态存储形态——拒绝落在写全局槽的指令上，带真实
-        // 位置；构建期拒绝且不产生产物。
-        let dir = TempDir::new().expect("dict global tempdir");
-        let source = dir.path().join("dict_global.yx");
-        let executable = dir.path().join("dict_global");
-        std::fs::write(
-            &source,
-            "use std.assert\nd: Dict(String, Int) = {\"a\": 1}\nmain: () -> Void = { \"ok\" }\nmain()\n",
-        )
-        .expect("write dict global fixture");
+    fn test_native_vec_global_write_replaces_root_matches_vm() {
+        // Arrange：函数把新的 Vec 写进全局根；旧根在 store 时 release，新根
+        // 由程序退出钩子 release。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "mut xs: Vec(Int) = [1, 2, 3]\n",
+            "replace: () -> Void = { xs = [7, 8] }\n",
+            "main: () -> Void = {\n",
+            "    replace()\n",
+            "    io.println(xs[0])\n",
+            "    assert.assert(xs.length == 2, \"vec global replaced\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("container globals must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global slot"),
-            "rejection must name the container-global boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:2:", source.display())),
-            "rejection must carry the global write position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "vec_global_write");
     }
 
     #[test]
-    fn test_native_dict_closure_env_is_rejected_with_location() {
-        // Arrange：闭包环境只收 Int/Bool/Float/String 字段；字典捕获带创建点
-        // 位置拒绝（S6.2a 的 env 边界不因 S4.2 放宽）。
-        let dir = TempDir::new().expect("dict env tempdir");
-        let source = dir.path().join("dict_env.yx");
-        let executable = dir.path().join("dict_env");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "make: (m: Dict(String, Int)) -> (() -> Int) = (m) => () => m[\"a\"]\n",
-                "main: () -> Void = {\n",
-                "    d = {\"a\": 7}\n",
-                "    f = make(d)\n",
-                "    assert.assert(f() == 7, \"captured\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write dict env fixture");
+    fn test_native_struct_global_write_replaces_root_matches_vm() {
+        // Arrange：只读 Struct 是扁平 SSA 值，函数替换全局槽内嵌值（无堆根可释放）。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "mut g: Point = Point(1, 2)\n",
+            "replace: () -> Void = { g = Point(3, 4) }\n",
+            "main: () -> Void = {\n",
+            "    replace()\n",
+            "    assert.assert(g.x == 3 and g.y == 4, \"struct global replaced\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("a Dict field in a closure environment must stay outside the support set");
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_global_write");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-            "rejection must name the environment field boundary: {detail}"
+    #[test]
+    fn test_native_dict_global_matches_vm() {
+        // Arrange：模块级 Dict 全局是程序生命周期的堆根；函数内按键读取。
+        let source = concat!(
+            "use std.io\n",
+            "d: Dict(String, Int) = {\"a\": 1}\n",
+            "main: () -> Void = {\n",
+            "    io.println(d[\"a\"])\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains("Dict"),
-            "rejection must name the captured container: {detail}"
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "dict_global");
+    }
+
+    #[test]
+    fn test_native_tuple_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Tuple(Int, String)；环境析构 release 元组句柄，
+        // 元组析构再 release 自己的 String 字段。
+        let source = concat!(
+            "use std.assert\n",
+            "first: (t: (Int, String)) -> (() -> Int) = (t) => () => t[0]\n",
+            "main: () -> Void = {\n",
+            "    f = first((7, \"x\"))\n",
+            "    assert.assert(f() == 7, \"captured tuple\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:", source.display())),
-            "rejection must carry a source position: {detail}"
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "tuple_env");
+    }
+
+    #[test]
+    fn test_native_dict_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Dict(String, Int)；环境析构 release 字典句柄，
+        // 字典析构再逐条目 release 字符串键。
+        let source = concat!(
+            "use std.assert\n",
+            "make: (m: Dict(String, Int)) -> (() -> Int) = (m) => () => m[\"a\"]\n",
+            "main: () -> Void = {\n",
+            "    d = {\"a\": 7}\n",
+            "    f = make(d)\n",
+            "    assert.assert(f() == 7, \"captured\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "dict_env");
     }
 
     #[test]
@@ -6749,152 +7458,275 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_struct_string_field_is_rejected_with_location() {
-        // Arrange: 第一片只收 Int/Bool/Float 数据字段；String 字段在构造点
-        // 带位置拒绝，不静默按标量布局分配。
-        let dir = TempDir::new().expect("struct string field tempdir");
-        let source = dir.path().join("struct_string_field.yx");
-        let executable = dir.path().join("struct_string_field");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { name: String, x: Int }\n",
-                "main: () -> Void = { p = Point(\"a\", 1) }\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct string field fixture");
+    fn test_native_struct_string_field_matches_vm() {
+        // Arrange: String 字段的构造、读、原地写与内容比较。
+        let source = concat!(
+            "use std.io\n",
+            "use std.assert\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "main: () -> Void = {\n",
+            "    mut n = Named(\"alice\", 7)\n",
+            "    io.println(n.name)\n",
+            "    io.println(n.id)\n",
+            "    n.name = \"bob\"\n",
+            "    io.println(n.name)\n",
+            "    assert.assert(n.name == \"bob\", \"string field after write\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct String fields must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("Struct String fields are outside"),
-            "rejection must name the String field boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:2:", source.display())),
-            "rejection must carry the construction position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_string_field");
     }
 
     #[test]
-    fn test_native_struct_global_is_rejected() {
-        // Arrange: Struct 是堆句柄，没有静态存储形态；模块级 Struct 全局拒绝。
-        let dir = TempDir::new().expect("struct global tempdir");
-        let source = dir.path().join("struct_global.yx");
-        let executable = dir.path().join("struct_global");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { x: Int, y: Int }\n",
-                "g: Point = Point(1, 2)\n",
-                "main: () -> Void = { }\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct global fixture");
-
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct globals must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global"),
-            "rejection must name the Struct global boundary: {detail}"
+    fn test_native_struct_string_field_releases_exactly_once() {
+        // Arrange: 结构体持有 String 字段的一份引用；结构体回收时字段 release。
+        let source = concat!(
+            "use std.io\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "main: () -> Void = {\n",
+            "    n = Named(\"alice\", 7)\n",
+            "    io.println(n.name)\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_string_rc", 1);
     }
 
     #[test]
-    fn test_native_struct_equality_is_rejected_with_location() {
-        // Arrange: Struct 判等不在本片，Eq 在分析层带位置拒绝。
-        let dir = TempDir::new().expect("struct equality tempdir");
-        let source = dir.path().join("struct_equality.yx");
-        let executable = dir.path().join("struct_equality");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.assert\n",
-                "Point: Type = { x: Int, y: Int }\n",
-                "main: () -> Void = {\n",
-                "    p = Point(1, 2)\n",
-                "    q = Point(1, 2)\n",
-                "    assert.assert(p == q, \"eq\")\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct equality fixture");
+    fn test_native_struct_global_matches_vm() {
+        // Arrange：Phase 2 A4 的只读 Struct 是扁平 SSA 值，全局存储即值自身、无堆根。
+        // 函数内读字段与 VM 同结果；不按堆对象计数。
+        let source = concat!(
+            "use std.io\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "g: Point = Point(1, 2)\n",
+            "main: () -> Void = {\n",
+            "    io.println(g.x)\n",
+            "    io.println(g.y)\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct equality must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("equality requires two operands"),
-            "rejection must go through the equality boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:6:", source.display())),
-            "rejection must carry the equality position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_global");
     }
 
     #[test]
-    fn test_native_struct_nested_field_is_rejected_with_location() {
-        // Arrange: Struct 字段暂不收嵌套 Struct；构造 Line 时带位置拒绝。
-        let dir = TempDir::new().expect("nested struct tempdir");
-        let source = dir.path().join("nested_struct.yx");
-        let executable = dir.path().join("nested_struct");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { x: Int, y: Int }\n",
-                "Line: Type = { a: Point, b: Point }\n",
-                "main: () -> Void = { l = Line(Point(1, 2), Point(3, 4)) }\n",
-                "main()\n",
-            ),
-        )
-        .expect("write nested struct fixture");
+    fn test_native_struct_equality_matches_vm() {
+        // Arrange: 同形状 Struct 的 Eq/Ne；String 字段按内容比较，Float 按
+        // VM 容器 deep_eq 的位模式比较。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(Point(1, 2) == Point(1, 2), \"same ints\")\n",
+            "    assert.assert(Point(1, 2) != Point(1, 3), \"differing ints\")\n",
+            "    assert.assert(Named(\"a\", 1) == Named(\"a\", 1), \"same string content\")\n",
+            "    assert.assert(Named(\"a\", 1) != Named(\"b\", 1), \"differing string content\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("nested Struct fields must stay outside the S4.5 slice");
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_equality");
+    }
 
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("Struct type \"Line\" is outside the S4.5 slice")
-                && detail.contains("field \"a\""),
-            "rejection must name the nested field: {detail}"
+    #[test]
+    fn test_native_struct_nested_field_matches_vm() {
+        // Arrange: Struct 字段可以是另一个 Struct；嵌套读、写、判等都按
+        // 递归形状发射。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Line: Type = { a: Point, b: Point }\n",
+            "main: () -> Void = {\n",
+            "    mut l = Line(Point(1, 2), Point(3, 4))\n",
+            "    io.println(l.a.x)\n",
+            "    io.println(l.b.y)\n",
+            "    l.a.x = 9\n",
+            "    io.println(l.a.x)\n",
+            "    assert.assert(l.a == Point(9, 2), \"nested field eq\")\n",
+            "    assert.assert(Line(Point(1, 2), Point(3, 4)) == Line(Point(1, 2), Point(3, 4)), \"nested eq\")\n",
+            "    assert.assert(Line(Point(1, 2), Point(3, 4)) != Line(Point(1, 2), Point(3, 5)), \"nested ne\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            detail.contains(&format!("{}:3:", source.display())),
-            "rejection must carry the construction position: {detail}"
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_nested");
+    }
+
+    #[test]
+    fn test_native_struct_many_fields_matches_vm() {
+        // Arrange: 数据字段数不受 1–4 限制；字段类型混合四个标量。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "Wide: Type = { a: Int, b: Bool, c: Float, d: String, e: Int, f: Bool }\n",
+            "main: () -> Void = {\n",
+            "    w = Wide(1, true, 2.5, \"x\", 3, false)\n",
+            "    io.println(w.a)\n",
+            "    io.println(w.b)\n",
+            "    assert.assert(w.c == 2.5, \"float field\")\n",
+            "    io.println(w.d)\n",
+            "    io.println(w.e)\n",
+            "    io.println(w.f)\n",
+            "    assert.assert(w == Wide(1, true, 2.5, \"x\", 3, false), \"wide eq\")\n",
+            "    assert.assert(w != Wide(1, true, 2.5, \"x\", 3, true), \"wide ne\")\n",
+            "}\n",
+            "main()\n",
         );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_many_fields");
+    }
+
+    #[test]
+    fn test_native_struct_generic_instance_matches_vm() {
+        // Arrange: 泛型类型声明不做 mono 特化；AOT 按调用点实参类型合成
+        // 实例形状，字段类型随实例变化，嵌套实例递归。
+        let source = concat!(
+            "use std.assert\n",
+            "use std.io\n",
+            "Box: (T: Type) -> Type = { v: T }\n",
+            "main: () -> Void = {\n",
+            "    b: Box(Int) = Box(7)\n",
+            "    io.println(b.v)\n",
+            "    s: Box(String) = Box(\"hi\")\n",
+            "    io.println(s.v)\n",
+            "    assert.assert(b.v == 7, \"int instance\")\n",
+            "    assert.assert(s.v == \"hi\", \"string instance\")\n",
+            "}\n",
+            "main()\n",
         );
+
+        // Act / Assert
+        assert_native_matches_vm(source, "struct_generic");
+    }
+
+    #[test]
+    fn test_native_empty_struct_matches_vm() {
+        // Arrange: Phase 2 A4 的 0 字段 Struct 是扁平 SSA 值，构造不分配堆对象；
+        // 构造、判等（若使用）与丢弃都走同一扁平形状。
+        let source = concat!(
+            "Empty: Type = { }\n",
+            "main: () -> Void = {\n",
+            "    a = Empty()\n",
+            "    b = Empty()\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "empty_struct", 0);
+    }
+
+    #[test]
+    fn test_native_struct_method_scalar_return_and_mutation_matches_vm() {
+        // Arrange: 方法体把 self 当借用接收者：标量字段读、&mut 字段写与
+        // 标量返回值；调用方只丢弃自己的临时引用。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Point.sum: (self: &Point) -> Int = { return self.x + self.y }\n",
+            "Point.shift: (self: &mut Point, dx: Int, dy: Int) -> Void = {\n",
+            "    self.x = self.x + dx\n",
+            "    self.y = self.y + dy\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    p.shift(10, 20)\n",
+            "    assert.assert(p.x == 11 and p.y == 22, \"mut receiver\")\n",
+            "    assert.assert(p.sum() == 33, \"scalar method return\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_method_scalar");
+    }
+
+    #[test]
+    fn test_native_struct_method_temporary_receiver_matches_vm() {
+        // Arrange: 自动借用允许在临时构造值上直接调用方法；只读 Point 是
+        // 扁平 SSA 值，调用方丢弃临时值时不产生堆分配。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Point.sum: (self: &Point) -> Int = { return self.x + self.y }\n",
+            "main: () -> Void = {\n",
+            "    assert.assert(Point(1, 2).sum() == 3, \"temporary receiver\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_method_temporary", 0);
+    }
+
+    #[test]
+    fn test_native_struct_method_returns_struct_matches_vm() {
+        // Arrange: 只读 Point 是扁平 SSA 值；方法返回新值按值复制，零堆分配。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "Point.clone: (self: &Point) -> Point = { return Point(self.x, self.y) }\n",
+            "main: () -> Void = {\n",
+            "    p = Point(1, 2)\n",
+            "    q = p.clone()\n",
+            "    assert.assert(q.x == 1 and q.y == 2, \"struct method return\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_method_clone", 0);
+    }
+
+    #[test]
+    fn test_native_struct_method_returns_owned_string_matches_vm() {
+        // Arrange: 方法返回 String 字段；字段读按转移位置 retain，调用方
+        // 的局部槽释放自己的那份，源 Struct 析构仍释放字段原引用。
+        let source = concat!(
+            "use std.assert\n",
+            "Named: Type = { text: String, id: Int }\n",
+            "Named.read: (self: &Named) -> String = { return self.text }\n",
+            "main: () -> Void = {\n",
+            "    n = Named(\"a\" + \"b\", 1)\n",
+            "    s = n.read()\n",
+            "    assert.assert(s == \"ab\", \"string method return\")\n",
+            "    assert.assert(n.text == \"ab\", \"source field intact\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_method_string");
+    }
+
+    #[test]
+    fn test_native_struct_nested_string_releases_exactly_once() {
+        // Arrange: 嵌套 Struct 的 String 字段按父子两条析构各释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "Named: Type = { name: String, id: Int }\n",
+            "Holder: Type = { inner: Named, tag: String }\n",
+            "main: () -> Void = {\n",
+            "    h = Holder(Named(\"alice\", 7), \"tag\")\n",
+            "    io.println(h.inner.name)\n",
+            "    io.println(h.tag)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act / Assert
+        assert_native_owned_rc_counts(source, "struct_nested_rc", 2);
     }
 
     #[test]
@@ -6934,43 +7766,22 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_struct_closure_env_is_rejected_with_location() {
-        // Arrange: Struct 不是闭包 env 支持集的字段类型；捕获 Struct 的闭包
-        // 在创建点带位置拒绝。
-        let dir = TempDir::new().expect("struct closure env tempdir");
-        let source = dir.path().join("struct_closure_env.yx");
-        let executable = dir.path().join("struct_closure_env");
-        std::fs::write(
-            &source,
-            concat!(
-                "Point: Type = { x: Int, y: Int }\n",
-                "make: (p: Point) -> (() -> Int) = (p) => () => p.x\n",
-                "main: () -> Void = {\n",
-                "    f = make(Point(1, 2))\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write struct closure env fixture");
+    fn test_native_struct_closure_env_matches_vm() {
+        // Arrange：闭包环境捕获 Struct 句柄；环境析构 release 结构体，结构体
+        // 析构再 release 自己的拥有字段。
+        let source = concat!(
+            "use std.assert\n",
+            "Point: Type = { x: Int, y: Int }\n",
+            "make: (p: Point) -> (() -> Int) = (p) => () => p.x\n",
+            "main: () -> Void = {\n",
+            "    f = make(Point(1, 2))\n",
+            "    assert.assert(f() == 1, \"captured struct\")\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("Struct closure env must stay outside the S4.5 slice");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("closure environment boundary covers Int, Bool, Float and String"),
-            "rejection must name the closure env boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:3:", source.display())),
-            "rejection must carry the closure creation position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write an artifact"
-        );
+        // Act / Assert
+        assert_native_rc_balanced(source, "struct_env");
     }
 
     #[test]
@@ -7073,42 +7884,21 @@ mod enabled {
     }
 
     #[test]
-    fn test_native_tuple_global_is_rejected_with_location() {
-        // Arrange: 容器全局没有静态存储形态，元组全局必须在写全局槽处拒绝。
-        let dir = TempDir::new().expect("tuple global tempdir");
-        let source = dir.path().join("tuple_global.yx");
-        let executable = dir.path().join("tuple_global");
-        std::fs::write(
-            &source,
-            concat!(
-                "use std.io\n",
-                "g: (Int, Int) = (1, 2)\n",
-                "main: () -> Void = {\n",
-                "    io.println(g[0])\n",
-                "}\n",
-                "main()\n",
-            ),
-        )
-        .expect("write tuple global fixture");
+    fn test_native_tuple_global_matches_vm() {
+        // Arrange：Phase 2 A3 的 Tuple 是扁平 SSA 值，全局存储即值自身、无堆根。
+        // 函数内读索引与 VM 同结果；不按堆对象计数。
+        let source = concat!(
+            "use std.io\n",
+            "g: (Int, Int) = (1, 2)\n",
+            "main: () -> Void = {\n",
+            "    io.println(g[0])\n",
+            "    io.println(g[1])\n",
+            "}\n",
+            "main()\n",
+        );
 
-        // Act
-        let error = build_native_with_options(&source, &executable, false, false)
-            .expect_err("tuple globals must stay outside the support set");
-
-        // Assert
-        let detail = format!("{error:#}");
-        assert!(
-            detail.contains("container module-level global slot"),
-            "rejection must name the container-global boundary: {detail}"
-        );
-        assert!(
-            detail.contains(&format!("{}:2:17", source.display())),
-            "rejection must carry the global declaration position: {detail}"
-        );
-        assert!(
-            !executable.exists(),
-            "rejected build must not write a native artifact"
-        );
+        // Act / Assert
+        assert_native_matches_vm(source, "tuple_global");
     }
 
     #[test]
@@ -8478,7 +9268,10 @@ mod enabled {
         }
     }
 
+    // Unix 静态库 FFI 端到端：直接调用 cc/ar 并嵌入宿主绝对路径；Windows
+    // 的静态库链接切片不在 Windows AOT 测试作业的支持范围。
     #[test]
+    #[cfg(not(windows))]
     fn test_native_extern_c_non_optional_null_returns_fail() {
         // Arrange: RFC-026 §4.5——非可选不透明句柄与 String 收到 C NULL 时都必须失败。
         let dir = TempDir::new().expect("create null opaque return tempdir");
@@ -8626,7 +9419,10 @@ mod enabled {
         }
     }
 
+    // Unix 静态库 FFI 端到端：直接调用 cc/ar 并嵌入宿主绝对路径；Windows
+    // 的静态库链接切片不在 Windows AOT 测试作业的支持范围。
     #[test]
+    #[cfg(not(windows))]
     fn test_native_static_c_archive_with_yx_bindgen_end_to_end() {
         // Arrange: Phase 4 端到端闭环——
         // 1) 编译真实 C 源码为静态库 `libdemo.a`（含不透明句柄、透明纯标量结构体、String 隔离编组、浮点与 32/64 位整数）；
@@ -8817,7 +9613,10 @@ mod enabled {
         }
     }
 
+    // Unix 静态库 FFI 端到端：直接调用 cc/ar 并嵌入宿主绝对路径；Windows
+    // 的静态库链接切片不在 Windows AOT 测试作业的支持范围。
     #[test]
+    #[cfg(not(windows))]
     fn test_native_static_rust_staticlib_end_to_end() {
         // Arrange: 用宿主 rustc 编译真实 Rust `staticlib` (`librust_math.a`)，
         // 通过 `Native.c(".../librust_math.a")` 零开销静态链接进 YaoXiang 原生可执行文件。
@@ -8898,7 +9697,8 @@ mod enabled {
     feature = "llvm",
     any(
         all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64")
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     )
 )))]
 mod unavailable {

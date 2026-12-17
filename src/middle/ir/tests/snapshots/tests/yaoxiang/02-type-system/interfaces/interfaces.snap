@@ -22,9 +22,9 @@ module
     Ret v0
     Ret v0
   fn main() -> Void
-    slot[0] p : Int(64) @depth1
-    slot[1] s : Int(64) @depth1
-    slot[2] x : Int(64) @depth1
+    slot[0] p : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
+    slot[1] s : Generic { name: "String", args: [] } @depth1
+    slot[2] x : Float(64) @depth1
     locals_total=6
     values_total=17
     value v0: Float(64) @block0
