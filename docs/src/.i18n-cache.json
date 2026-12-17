@@ -17,7 +17,7 @@
   "src/explanation/manifesto.md:en": "a603bfac7c5903bf0914c4294d149d87",
   "src/dev/branch-maintenance-guide.md:en": "a700b240bcead92cf37449c33d27b3b3",
   "src/dev/contributing.md:en": "229ac79c4a4d72f31790062dcd019ae9",
-  "src/dev/index.md:en": "67604d7cbcf9ca589ee4b2b298368116",
+  "src/dev/index.md:en": "cafae259c941b5c92e435f932a731d58",
   "src/dev/test-specification.md:en": "e1743664a2338673265abde1e3c594f3",
   "src/guide/index.md:en": "9b77802bbd374c33a42357a5af86ab9b",
   "src/guide/packaging.md:en": "b6c597be4a8ef1fb819a12168500da75",
@@ -54,7 +54,7 @@
   "src/rfc/accepted/006-documentation-site-optimization.md:en": "a4df0bf1c7c84976674b4035cdfa76cc",
   "src/rfc/accepted/007-function-syntax-unification.md:en": "1bd4e7a91488b96222e30e4237c75a7a",
   "src/rfc/accepted/008-runtime-concurrency-model.md:en": "c48378f5823740d766d38190d2811e67",
-  "src/rfc/accepted/009-ownership-model.md:en": "1546fd92255944889a51d2c9fcda4c05",
+  "src/rfc/accepted/009-ownership-model.md:en": "42b3526b604108febf2c67c619de9ed8",
   "src/rfc/accepted/010-unified-type-syntax.md:en": "4cbb6602b0bb6c9bb047fb9e96220b75",
   "src/rfc/accepted/011-generic-type-system.md:en": "c18468a5122820eb39a46cb576540661",
   "src/rfc/accepted/012-f-string-template-strings.md:en": "a998ee274b6a80dbc1822902de90723f",
@@ -114,7 +114,7 @@
   "src/dev/design/formatter/formatting-rules/special-syntax.md:en": "f172a4c5a80ef6eef06bbcfc0c04cb85",
   "src/dev/design/formatter/formatting-rules/types.md:en": "72782494bd7dccc3a79c42375c2524b3",
   "src/guide/repl.md:en": "7965178c0495a6332c111ba9945129f0",
-  "src/rfc/accepted/024-concurrency-model.md:en": "da97161edaf31fc44ed2b4ac5651c930",
+  "src/rfc/accepted/024-concurrency-model.md:en": "0b430d68fddf9c553651b4368d59a79f",
   "src/rfc/deprecated/001-concurrent-model-error-handling.md:en": "f2549b82302bb6d50673e40c0b9f1469",
   "src/rfc/rejected/003-version-planning.md:en": "1d56d5466979443b93548c083a3341bc",
   "src/rfc/rejected/016-quantum-native-support.md:en": "68981030a5be1fa66f6ce8ef0692029e",
@@ -150,7 +150,7 @@
   "src/rfc/review/026a-extensible-ffi-system.md:en": "491c8f808e0ba61ce44e10bf66ae7c21",
   "src/rfc/rejected/025-primitive-extension.md:en": "35425e7b3a2da74e7f565d78c09ac0a2",
   "src/rfc/review/032-spawn-unified-expression.md:en": "f0d0afb967305b5fb463e5112970422a",
-  "src/rfc/TRACKING.md:en": "183cb246fa1305d9d66715b51549a086",
+  "src/rfc/TRACKING.md:en": "5a95596e5a0cd59c283c51babe322357",
   "src/rfc/draft/034-debug-toolchain.md:en": "7b3c43238617ff9a662aeab428683a93",
   "src/rfc/draft/035-mcp-server.md:en": "0ee1dd336e0807899d6dafbe94a33273",
   "src/blog/assert-unification-discussion.md:en": "5b371a0cfe3825b91c0f89c753e9ced0",
@@ -219,5 +219,6 @@
   "src/rfc/draft/027c-relation-specs.md:en": "5b3aafd790481608d06be71d7314fbd8",
   "src/rfc/accepted/018-llvm-aot-compiler.md:en": "7e08e1f237843966d2f29defc1b87017",
   "src/dev/design/numeric-widths.md:en": "a8f730e7392855a20739f1120751ad54",
-  "src/rfc/rejected/028-jit-compiler.md:en": "6d291ef1065e0400cd7a48d4fe89521f"
+  "src/rfc/rejected/028-jit-compiler.md:en": "6d291ef1065e0400cd7a48d4fe89521f",
+  "src/dev/design/shared-ownership-and-structured-concurrency.md:en": "fa51e06311a248dd0b00aae3670451c5"
 }

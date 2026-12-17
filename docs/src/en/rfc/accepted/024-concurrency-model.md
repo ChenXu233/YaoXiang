@@ -1,605 +1,356 @@
 ---
-title: 'RFC-024: spawn-Based Concurrent Runtime Semantics'
+title: 'RFC-024: spawn-Based Structured Parallelism Semantics'
 status: 'Accepted'
-author: 'Chenxu'
+author: 'Chen Xu'
 created: '2026-06-05'
-updated:
-  '2026-07-05 (RFC sync check: implementation progress ~85%, core runtime and frontend analysis
-  complete)'
-
-issue: '#89'
+updated: '2026-12-17 (Typed Capture, Task Scope, and Result Protocol)'
+issue: '#89, #640'
+impl_status: 'not-started'
 ---
 
-# RFC-024: spawn-Based Concurrent Runtime Semantics
+# RFC-024: spawn-Based Structured Parallelism Semantics
 
-> **This document defines the runtime behavioral semantics of `spawn`.** Syntactic orthogonality,
-> AST/IR refactoring, and type system extensions are covered in
-> [RFC-032](../review/032-spawn-unified-expression.md).
->
-> The two RFCs jointly define `spawn`: 024 answers "what to do," while 032 answers "how to represent
-> it."
+> **Implementation Status**: The joint revision in #640 has been accepted, but the migration
+> implementation has not yet started. RFC-032's unified expression lowering will be integrated with
+> this migration into the TaskScope/Future protocol.
 
-> **References**:
->
-> - [Concurrency Model Specification](../../reference/language-spec/concurrency.md)
-> - [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](008-runtime-concurrency-model.md)
-> - [RFC-009: Ownership Model Design](009-ownership-model.md)
-> - [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)
-> - [RFC-032: Unified spawn Expression Modifier — AST/IR Refactoring](../review/032-spawn-unified-expression.md)
+This RFC defines the task decomposition, capture, result, error, and scope semantics of `spawn`.
+[RFC-032](../review/032-spawn-unified-expression.md) defines the unified expression syntax and AST
+representation, while [RFC-008](008-runtime-concurrency-model.md) defines the scheduler and runtime
+organization.
 
 ## Abstract
 
-This document defines the **runtime behavioral semantics** of `spawn` in the YaoXiang programming
-language: `spawn <expr>` is the only parallelism primitive, can modify any expression, and causes
-the caller to block synchronously. The shape of the expression determines task decomposition
-granularity, and the runtime schedules tasks according to the GMP model—independent tasks are placed
-on a work queue, where workers contend to execute them.
+Ordinary code executes according to the language's evaluation order. `spawn <expr>` creates a
+structured task scope. The shape of the expression determines the granularity of task decomposition.
+When the scope closes, it waits for all child tasks and provides the results to the enclosing scope.
 
-**Core design—one primitive, one set of rules**:
+This RFC uses **TaskScope** to refer to the task-scope protocol and **Future** to refer to the
+task-result protocol. Both are carried by standard-library types and a minimal runtime ABI. The
+`spawn` sugar and the library task API share this protocol.
 
+```text
+spawn <expr>
+  → 构造类型化捕获环境
+  → 通过 TaskScope 提交任务
+  → 生成 Future 与结果值
+  → close（join 全部子任务）后向外传播结果
 ```
-spawn <expr>               ← 唯一并行原语
-任务拆解由表达式形状决定    ← 唯一规则
-同步阻塞等待结果            ← 唯一行为
-```
 
-**Eliminated complexity**:
+Task dependencies arise from ordinary expression evaluation, Future readiness and reads, scope
+joins, and explicit synchronization. The scheduler schedules task execution based on these
+dependencies.
 
-- ❌ No `@block`/`@eager`/`@auto` annotations
-- ❌ No `Send`/`Sync` trait
-- ❌ No `Mutex`/`RwLock`/`Atomic`
-- ❌ No `future`/non-blocking handle
-- ❌ No whole-program DAG analysis
-- ❌ No function coloring (async/await)
+## 1. spawn Expressions
 
-> **User mental model**: The ordinary code you write executes sequentially. When you want several
-> things to happen at once, put them inside `spawn <expr>`. There are no callbacks, no `await`, and
-> no strange annotations.
->
-> **Evolution boundary (explicit structured concurrency convergence)**: Parallelism occurs only at
-> explicit concurrency primitives and does not implicitly expand into a whole-program or
-> cross-statement DAG. The existing fine-grained decomposition capability based on expression
-> dependency graphs within `spawn` blocks enters maintenance freeze, and no new implicit parallelism
-> heuristics will be added. Future native backends (LLVM AOT) and standard-library evolution will
-> focus primarily on explicit structured concurrency (scoped task groups, explicit parallel
-> iterators/channels).
+### 1.1 Task Decomposition
 
-## Design Origins
+| Expression Shape                | Task Submission                                                                                    | Result                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `spawn { a, b, c }`             | Each direct subexpression is submitted as a task                                                   | Combines the subexpression results in source order    |
+| `spawn for x in items { body }` | One task is submitted per iteration                                                                | Collects results in the order of the iteration inputs |
+| `spawn while cond { body }`     | One task is submitted per iteration; the condition is evaluated in the parent scope in while order | Settles results in iteration order                    |
+| `spawn if c { a } else { b }`   | The condition is evaluated in the parent scope, and the selected branch is submitted as a task     | Produces the result of the selected branch            |
+| `spawn call(x)`                 | The call is submitted as a task                                                                    | Produces the call result                              |
+| `spawn expr`                    | The expression is submitted as a task                                                              | Produces the expression result                        |
 
-| Document                                                        | Relationship                                                 |
-| --------------------------------------------------------------- | ------------------------------------------------------------ |
-| [RFC-001](../deprecated/001-concurrent-model-error-handling.md) | Superseded by this document                                  |
-| [RFC-008](008-runtime-concurrency-model.md)                     | Runtime architecture, orthogonal to this document            |
-| [RFC-009](009-ownership-model.md)                               | Ownership model, unchanged                                   |
-| [RFC-010](010-unified-type-syntax.md)                           | Unified type syntax                                          |
-| [RFC-032](../review/032-spawn-unified-expression.md)            | AST/IR refactoring, jointly defines spawn with this document |
+Each task retains ordinary expression evaluation order internally. Cross-task data readiness is
+represented by Future, and the task scope provides unified result collection and join.
 
-## Motivation
-
-### Why Is This Design Needed?
-
-The concurrency models of mainstream languages currently have obvious flaws:
-
-| Language   | Concurrency Model   | Problem                                                  |
-| ---------- | ------------------- | -------------------------------------------------------- |
-| Rust       | async/await + tokio | Async contagion, function coloring, steep learning curve |
-| Go         | goroutine           | No type safety, data races are difficult to detect       |
-| Python     | asyncio             | GIL limitations, function coloring                       |
-| JavaScript | Promise/async       | Callback hell, function coloring                         |
-
-### Problems with the Old Design (RFC-001)
-
-The three-tier concurrency architecture (L1/L2/L3) proposed by RFC-001 has the following problems:
-
-| Problem                  | Description                                                             |
-| ------------------------ | ----------------------------------------------------------------------- |
-| Complex mental model     | The three levels of abstraction, L1/L2/L3, increase the learning burden |
-| Redundant annotations    | `@block`/`@eager`/`@auto` annotations make code noisy                   |
-| High analysis complexity | The compile-time overhead of whole-program DAG analysis is substantial  |
-| Complex type constraints | The `Send`/`Sync` trait increases cognitive load                        |
-| Uncontrollable           | Automatic concurrency behavior is difficult to predict and debug        |
-
-### Design Goals
-
-1. **Simple**: There is only one parallelism primitive (`spawn`), which can modify any expression
-2. **Explicit**: Users know exactly where parallelism occurs and where execution remains sequential
-3. **Safe**: Ownership rules extend naturally, with no additional type constraints
-4. **Controllable**: There is no implicit concurrency or unexpected parallel behavior
-5. **Synchronous**: The caller blocks synchronously, with no callbacks or `await`
-
----
-
-## Proposal
-
-### 1. Essence of `{}` Blocks: Dependency-Driven Computation Units
-
-In YaoXiang, `{}` is a **dependency-driven computation unit**.
-
-| Attribute             | Description                                                                                                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dependency-driven     | When executed, the block checks whether all internal variables are ready. If they are, it executes immediately; otherwise, it blocks and waits. |
-| Execution timing      | Determined by dependencies, independently of whether execution is "immediate" or "deferred"                                                     |
-| Return value          | Uses `return` to return a value explicitly; without `return`, `Void` is returned by default                                                     |
-| Syntactic consistency | The semantics are identical in a function body, a variable initializer, or after `spawn`                                                        |
-| Scope isolation       | Variables are strictly confined to `{}` and do not leak into the outer scope                                                                    |
+`spawn while` advances by "evaluating the condition and submitting the current iteration." When
+evaluating the condition for iteration N+1, tasks from the first N iterations may still be running.
+Programs that need to use a previous iteration's result to determine subsequent iterations retain
+the corresponding Future through the library task API and read it explicitly in the condition.
+Shared state between the condition and task body follows the same capture and access proof.
+TaskScope submission operations can provide backpressure, and close waits for all submitted tasks.
 
 ```yaoxiang
-// Dependency-driven example
-x = compute_x()        // x is ready
-y = compute_y()        // y is ready
-result = {
-    // Depends on x and y; executes immediately once both are ready
-    return x + y
-}
-```
-
-### 2. spawn Expression Semantics
-
-`spawn <expr>` is the **only parallelism primitive** in YaoXiang. It can modify any expression, and
-the shape of the expression determines task decomposition granularity.
-
-#### 2.1 Task Creation Rules
-
-| Expression Shape                | Task Decomposition                                               | Synchronous Semantics                    |
-| ------------------------------- | ---------------------------------------------------------------- | ---------------------------------------- |
-| `spawn { a, b, c }`             | Direct child expressions → N independent tasks                   | Wait for all tasks to complete           |
-| `spawn for x in items { body }` | Each iteration → 1 task                                          | Wait for all iterations to complete      |
-| `spawn while cond { body }`     | Each iteration → 1 task (condition-driven between iterations)    | Wait until the condition is false        |
-| `spawn if c { a } else { b }`   | Evaluate c sequentially; the selected branch as a whole → 1 task | Wait for the selected branch to complete |
-| `spawn call(x)`                 | The call itself → 1 task                                         | Wait for the call to complete            |
-| `spawn expr` (any expression)   | The expression itself → 1 task                                   | Wait for the expression to complete      |
-
-> **Design rationale**: Why can spawn modify any expression? See
-> [RFC-032 §Core Design](../review/032-spawn-unified-expression.md).
->
-> **Control-flow orthogonality**: The semantic difference between `spawn <expr>` (spawn first) and
-> `<expr> spawn { body }` (spawn last) is detailed in
-> [RFC-032 §Control-Flow Orthogonality](../review/032-spawn-unified-expression.md) (core
-> definition). The runtime behavior of all reverse-order combinations (`for ... spawn { }` /
-> `while ... spawn { }` / `if ... spawn { }`)—error propagation, resource types, and nesting
-> rules—inherits the rules in §2.4 / §2.5 / §2.6 of this document.
-
-```yaoxiang
-// spawn block: direct child expressions run in parallel
-(a, b) = spawn {
-    t1 = fetch("url1")   // Direct child expression → parallel task 1
-    t2 = fetch("url2")   // Direct child expression → parallel task 2
-    return (t1, t2)      // Explicitly return a tuple
+(left, right) = spawn {
+    fetch(left_url),
+    fetch(right_url)
 }
 
-// spawn for: each iteration runs in parallel
 results = spawn for item in items {
-    process(item)        // Each iteration → independent task
-}
-
-// spawn while: each round runs in parallel
-spawn while has_next() {
-    step()               // Each iteration → independent task
-}
-
-// spawn if: the selected branch as a whole is one task
-result = spawn if cond {
-    branch_a()
-} else {
-    branch_b()
+    process(item)
 }
 ```
 
-#### 2.2 Scope Isolation
+The first example submits two fetch tasks and waits for both results. The second example submits a
+processing task for each element, with the results ordered according to the iteration order of
+`items`.
 
-A spawn expression creates an independent scope, and its internal variables do not affect the outer
-scope:
+### 1.2 Scope and Local Bindings
+
+A task body establishes a local lexical scope. New bindings within the task belong to that task, and
+their Drop is performed when the task ends. Outer bindings enter the task through the capture
+environment.
 
 ```yaoxiang
 x = 10
 result = spawn {
-    x = 20              // This is the local x inside the spawn expression
+    x = 20
     compute(x)
 }
-// x is still 10
-
-result = spawn for item in items {
-    item = item + 1     // Iteration-local item; each iteration has an independent copy
-    process(item)
-}
-// The outer item is unaffected
+print(x)
 ```
 
-The **iteration variable** (the `x` of a `for`) has an independent copy for each iteration and is
-automatically destroyed when the iteration ends.
+The `x` inside the task body is a local binding, and the outer `x` retains its original value. A
+`for` iteration binding is created for each iteration and settled when that iteration's task ends.
 
-#### 2.3 Ownership Rules
+### 1.3 TaskScope Protocol
 
-After a variable enters a spawn expression, it cannot be used outside (Move semantics):
+TaskScope owns the tasks submitted during its lifetime and is responsible for the following:
+
+1. Storing the capture environments and result slots required by the tasks;
+2. Submitting tasks to the runtime and returning the corresponding Future;
+3. Waiting for all tasks to complete when the scope closes;
+4. Collecting values in public order or propagating errors;
+5. Completing the Drop of task and scope resources on normal return, early return, and error paths.
+
+The library task API directly expresses the same protocol. The `spawn` sugar generates the
+environment, submission, result composition, and close call, while task semantics are determined by
+the same type contract.
+
+### 1.4 Future Protocol
+
+A Future represents a task's readiness state, result read, and error result. Reading a Future
+establishes a data dependency from the task completion point to the read point.
+
+A Future's type contains the result type, error type, and cross-task capabilities. After the result
+is read, Move, ValueCopy, or Dup is performed according to that type, and the task result slot is
+then settled according to the protocol.
+
+Joining or reading a single Future settles the corresponding task. TaskScope continues to manage the
+remaining tasks and their borrow facts; the parent-path capabilities remain constrained by the
+scope.
+
+The `spawn` sugar can compose Future reads with scope close, eliminating repetitive boilerplate.
+Library code can manipulate a Future directly to express pipelines, channels, and explicit readiness
+dependencies.
+
+## 2. Capture and Cross-Task Capabilities
+
+### 2.1 Typed Capture Environment
+
+The compiler constructs the capture environment based on the outer bindings used by the task body.
+Environment fields record the access path, mode of use, origin, and task scope; the field types
+determine the capture behavior.
+
+| Capture Form          | Type and Proof Contract                                                                                        | Parent-Scope Behavior                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| ValueCopy             | Produces an independent copy of the value                                                                      | The source binding remains usable                 |
+| Move value            | Ownership is moved into the environment                                                                        | The source binding becomes moved                  |
+| Dup handle            | The type has Dup and the required cross-task capability                                                        | Each handle performs Drop separately              |
+| `&T` scope borrow     | The owner spans the entire TaskScope, and the source remains read-only during the task                         | Full access is restored after close               |
+| `&mut T` scope borrow | The access paths are mutually exclusive and provide exclusive access, and the owner spans the entire TaskScope | Parent-path capabilities are restored after close |
+| Future                | The result and error types satisfy task-boundary constraints                                                   | The read point establishes a dynamic dependency   |
+| Proof gap             | Reports an unresolved capture or access proposition                                                            | Provides the task and source locations            |
+
+Cross-task capabilities are general type constraints. Aggregate types derive them recursively from
+their fields, generic types express them as parameter constraints, and library types provide them
+through public implementations.
+
+Struct, List, and Dict enter the environment according to their own Move/Dup contracts. Shared
+write-back is handled by library types with mutable-access and synchronization contracts.
+
+### 2.2 Move and Dup
+
+Move capture transfers ownership of the source value to the task. Any subsequent read of the source
+path then produces an ownership diagnostic.
 
 ```yaoxiang
 data = load_data()
 result = spawn {
-    process(data)       // Ownership of data is moved into the spawn expression
-}
-// data is unavailable here (move has occurred)
-```
-
-If sharing is required across multiple tasks, use `ref`:
-
-```yaoxiang
-data = load_data()
-shared = ref data       // The compiler automatically chooses Rc or Arc
-
-result = spawn {
-    process_a(shared),  // Shared reference
-    process_b(shared)   // Shared reference
+    process(data)
 }
 ```
 
-**Cross-iteration sharing**: Capture a `ref` in the outer scope to share the same reference across
-iterations.
+Dup capture generates a copy operation according to the handle type. To cross a task boundary, the
+type must also provide the required cross-task capability. Atomic shared handles satisfy this
+constraint through their own implementations.
 
-#### 2.4 Error Propagation Rules
+When multiple tasks obtain the same shared handle, each task holds its own handle value. Each task
+performs Drop when it ends, and the final strong holder destroys the payload according to the shared
+type's contract.
 
-##### `spawn { a, b, c }` (Block)
+### 2.3 Scope Borrows
 
-1. Wait for all tasks to complete, even if some tasks have already failed
-2. Propagate the first error encountered
-3. Use `?` to explicitly identify error propagation points
+When a read-only borrow enters a child task, the prover checks that the owner spans the entire
+TaskScope and keeps the source frozen through close. The parent task regains write capability after
+close.
+
+When a mutable borrow enters a child task, the prover checks mutual exclusion of access paths across
+tasks, as well as the parent's access constraints within the scope. Field-level path splitting
+allows multiple tasks to process independent fields separately. close reclaims the child task tokens
+and restores the parent-path capabilities.
+
+Nested scopes use the same source, access path, and liveness facts. After the inner close completes,
+its result participates in the outer evaluation, and the outer scope then proceeds with its own
+close.
+
+### 2.4 Cross-Module Task API
+
+The exported signatures of the task API include the capture environment, result, error, access
+capabilities, and cross-task constraints. Callers derive capture proofs from the signatures, and
+library implementation bodies satisfy the same contract.
+
+Generic task constraints share a representation with RFC-011's type-parameter and derivation rules.
+Ownership and borrow facts follow RFC-009 and RFC-009a.
+
+## 3. Resource Access and Explicit Coordination
+
+### 3.1 Type Signatures Carry Access Capabilities
+
+Resource types declare read, write, mutual-exclusion, synchronization, and release capabilities in
+function and method signatures. The prover combines access paths, alias relationships, and task
+scopes to validate concurrent operations.
+
+Files, URLs, databases, and consoles are coordinated through the access contracts of their
+respective library types. Path strings, URL text, and other resource keys participate in evaluation
+as ordinary values, while the scheduler consumes task and result dependencies.
+
+### 3.2 Conditions for Parallel Execution
+
+A task may execute in parallel when any of the following conditions holds:
+
+- The access paths do not overlap;
+- All tasks hold only compatible read-only capabilities;
+- The library type provides a synchronization contract that covers payload access;
+- A Future, channel, or other explicit dependency establishes the required ordering.
+
+When a write conflict or proof gap exists, the compiler reports the affected tasks, access paths,
+and source locations. A program can instead use sequential evaluation, an explicit result
+dependency, Mutex, Channel, or a shared type with synchronization semantics.
+
+Atomic shared handles expose count atomicity and payload-access capability separately. Mutable
+payload access is provided by the corresponding lock, channel, or interior-mutability contract.
+
+### 3.3 Backend Consistency
+
+The VM and AOT use the same capture environment, task result, access capabilities, and Drop
+contract. Task creation, waiting, and result and error transfer are performed through a minimal
+runtime ABI.
+
+Calls involving shared handles and the task library use ordinary Call/CallDyn lowering. Backends
+consume generic type facts and proof results, and emit positional build diagnostics for forms
+outside the declared supported set.
+
+## 4. Results, Errors, and close
+
+### 4.1 Result Ordering
+
+TaskScope organizes results in task-submission order. `spawn {}` uses the order of direct
+subexpressions, `spawn for` and `spawn while` use iteration order, and `spawn if` produces the
+result of the selected branch.
+
+The number of workers and the task start and completion times affect execution scheduling, while
+result composition and error selection retain the public ordering described above.
+
+### 4.2 Error Propagation
+
+The `?` in a task body ends the current task with an error result and writes the error to the
+corresponding Future. When TaskScope closes, it performs the following steps:
+
+1. Waiting for all submitted tasks to complete;
+2. Reading results in task-submission order;
+3. Propagating the first error encountered, or combining all successful values;
+4. Settling the remaining results, Futures, capture environment, and scope resources according to
+   their respective types.
+
+When multiple tasks fail, the first error in submission order becomes the error of the `spawn`
+expression. Error propagation occurs after all submitted tasks have completed.
+
+Task errors in `spawn while` follow the same close rules. A program that needs a task error to
+affect a subsequent condition reads the corresponding Future in the condition, bringing the wait and
+error-propagation points into the source code.
+
+When condition, iterator, or parent-scope evaluation produces an error, control flow enters
+TaskScope close. close waits for submitted tasks and settles resources, then propagates the error to
+the enclosing scope.
+
+Explicit `return`, early error propagation, and nested-scope exit all follow the same close path.
+
+### 4.3 close and Borrow Restoration
+
+After TaskScope close has joined all child tasks, the compiler restores the capabilities in the
+parent scope that were frozen or split by task borrows. Scope borrows are released as child tasks
+end, while owning environment fields are dropped according to their types.
+
+Before close, TaskScope manages task results that have not yet been read and child tasks that are
+still executing. Task-result escape is expressed by Future and the result type; escaped values carry
+their own ownership and cross-task contract.
+
+## 5. Proofs and Code Generation
+
+The compiler generates the following obligations at task boundaries:
+
+- Captured values have the required Move, Dup, or ValueCopy capabilities;
+- Captured types satisfy the cross-task constraints;
+- Borrow owners span TaskScope;
+- Mutable access paths are mutually exclusive;
+- Future reads match the result types;
+- Every exit path completes close, Release, and Drop.
+
+Proof results follow RFC-027:
+
+| Result      | Compiler Behavior                                               |
+| ----------- | --------------------------------------------------------------- |
+| `Proved`    | Generates task-submission and result-reading code               |
+| `Disproved` | Reports the counterexample, conflicting tasks, and access paths |
+| `Unproven`  | Reports the unresolved proposition, reason, and source location |
+
+Proofs and certificates are erased before code generation. The solver and proof producers provide
+candidate evidence, which the kernel verifies before yielding an allow conclusion.
+
+`spawn` lowering generates an explicit environment, ordinary library calls, Future result
+operations, and generic Dup/Drop. The runtime receives the task closure, result slots, and
+dependencies; the scheduling policy remains an implementation detail of the runtime.
+
+## 6. Runtime Semantics
+
+The scheduler is responsible for worker management, the ready queue, work stealing, and thread
+configuration. Single-worker and multi-worker configurations share task, result, error, and join
+semantics.
+
+The runtime provides primitives for task creation, waiting, result writing, and error passing. The
+native scheduler and unsafe primitives are part of the trusted ABI, and library types build
+structured interfaces on top of them.
+
+Backend equivalence is defined by the observable behavior of the same program: result values, result
+ordering, error selection, the number of resource releases, and access capabilities after
+restoration to the parent scope remain consistent.
+
+## 7. Comprehensive Example
 
 ```yaoxiang
-(a, b) = spawn {
-    fetch("url1")?,     // May fail
-    fetch("url2")?      // May fail
-}
-// If any task fails, the entire spawn expression propagates the first error
-```
-
-##### `spawn for x in items { body? }`
-
-- Return the first error only after all iterations have completed
-- Remaining iterations **continue executing** after a failed iteration (they are not canceled)
-- Use `?` to explicitly identify error propagation points
-
-```yaoxiang
-results = spawn for item in items {
-    process(item)?      // If any iteration fails → wait for all to complete → propagate the first error
-}
-```
-
-##### `spawn while cond { body? }`
-
-Inherit the error semantics of `while` itself:
-
-- If the step propagates an error with `?`, the entire spawn while fails and does not enter the next
-  iteration
-- If the step does not propagate the error (the error is swallowed), the next iteration begins
-
-```yaoxiang
-spawn while has_next() {
-    item = next()       // When the error is not propagated, a failure still advances to the next iteration
-    process(item)
-}
-```
-
-##### `spawn if c { a } else { b }`
-
-- Condition c is **evaluated sequentially**
-- Error while evaluating c → overall error
-- Error inside the selected branch → overall error
-
-```yaoxiang
-result = spawn if cond()? {  // cond is evaluated sequentially; failure → overall error
-    fetch_a()?
-} else {
-    fetch_b()?
-}
-```
-
-#### 2.5 Resource Type Rules
-
-The compiler tracks resource-type usage to ensure concurrency safety:
-
-| Resource Type | Description         | Compiler Behavior                                              |
-| ------------- | ------------------- | -------------------------------------------------------------- |
-| `FilePath`    | Filesystem path     | Operations on the same path are automatically serialized       |
-| `HttpUrl`     | HTTP endpoint       | Operations on the same URL are automatically serialized        |
-| `DBUrl`       | Database connection | Operations on the same connection are automatically serialized |
-| `Console`     | Standard output     | All Console operations are automatically serialized            |
-
-##### Inside `spawn { ... }` Blocks
-
-```yaoxiang
-// Operations on the same file are automatically serialized
-(a, b) = spawn {
-    read_file("data.txt"),      // Executes first
-    write_file("data.txt", x)   // Waits for the read to complete
-}
-```
-
-##### `spawn for ... { ... }` with the Same Resource Across Iterations
-
-When all iterations operate on the same resource type, the compiler **automatically degrades to
-serial execution** (spawn degrades to a sequential `for`, without reporting an error):
-
-```yaoxiang
-// All iterations write to the same file path → automatically degrade to serial execution
-results = spawn for item in items {
-    write_file("data.txt", item)
-}
-// The compiler automatically serializes all iterations
-```
-
-> **Design rationale**: The spawn keyword still expresses parallel intent. When resources conflict,
-> automatic compiler degradation is more consistent with the principle of least surprise than
-> outright rejection.
-
-##### `spawn while ... { ... }` Capturing `&mut`
-
-**Compile-time error**: `spawn while` does not allow capturing external variables of type `&mut`:
-
-```yaoxiang
-iter = make_iter()
-spawn while iter.has_next() {       // Compile-time error
-    item = iter.next()              // iter is &mut; sharing mutable state across iterations = data race
-}
-```
-
-> **Do not reintroduce the `Sync` trait**: This is consistent with RFC-024's "No Send/Sync"
-> commitment. Users must switch to `ref` or a non-spawn form.
-
-##### `spawn if c { ... } else { ... }` with the Same Resource in Both Branches
-
-**Legal with no warning**: The `if` conditions are mutually exclusive, so at most one branch
-executes and there is no concurrency conflict:
-
-```yaoxiang
-result = spawn if use_cache {
-    load_from_cache(key)            // Branch 1: read from cache
-} else {
-    fetch(key)                      // Branch 2: read from URL
-}
-```
-
-#### 2.6 Nested spawn
-
-Spawn expressions can be nested, and inner expressions create **independent concurrency domains**:
-
-```yaoxiang
-(a, b) = spawn {
-    x = spawn {
-        fetch("url1"),
-        fetch("url2")
-    },
-    y = compute(x)
-}
-```
-
-**Nesting semantics**:
-
-- The inner spawn is an independent concurrency domain (independent task queues, independent error
-  propagation)
-- Inner errors propagate independently to the outer level (the outer task receives the error while
-  waiting for the inner one to complete)
-- Inner resource-type rules are tracked independently (they are not checked jointly with the outer
-  rules)
-
-```yaoxiang
-// spawn for nested inside spawn while
-results = spawn for x in items {
-    inner = spawn while has_more(x) {
-        step(x)
+process_all: (items: List(Item)) -> List(Result) = {
+    results = spawn for item in items {
+        transform(item)
     }
-    process(inner)
+    return results
+}
+
+load_pair: (left_url: Url, right_url: Url) -> Pair = {
+    pair = spawn {
+        fetch(left_url)?,
+        fetch(right_url)?
+    }
+    return pair
 }
 ```
 
-### 3. Breaking with the Old Design
-
-| Old Design (RFC-001)                  | New Design (RFC-024 + RFC-032)                              |
-| ------------------------------------- | ----------------------------------------------------------- |
-| Whole-program automatic DAG analysis  | Analysis only within spawn expressions                      |
-| `@block`/`@eager`/`@auto` annotations | No annotations; dependency-driven                           |
-| `Send`/`Sync` trait                   | Not needed; ownership + ref handled automatically           |
-| `future`/non-blocking handle          | Synchronous blocking, no callbacks                          |
-| `Mutex`/`RwLock`/`Atomic`             | `ref` automatically chooses Rc/Arc                          |
-| L1/L2/L3 three-tier mental model      | Ordinary code is sequential; spawn expressions are parallel |
-| Function coloring (async/await)       | No function coloring                                        |
-| `spawn` modifies only `{}` blocks     | `spawn` modifies any expression (see RFC-032)               |
-
-### 4. Return Rules
-
-YaoXiang's return rules are unified and explicit:
-
-| Form                      | Return Value                                | Description                           |
-| ------------------------- | ------------------------------------------- | ------------------------------------- |
-| `= expr` (without braces) | Returns `expr` directly                     | The expression is the value           |
-| `= { ... }` (with braces) | Must use `return`; otherwise returns `Void` | The block requires an explicit return |
-
-```yaoxiang
-// Without braces: return directly
-add: (a: Int, b: Int) -> Int = a + b
-
-// With braces: return is required
-process: (data: Data) -> Result = {
-    validated = validate(data)?
-    return ok(transform(validated))
-}
-
-// With braces but no return: return Void
-log: (message: String) -> Void = {
-    print(message)  // No return; returns Void
-}
-```
-
-### 5. User Mental Model
-
-> **The ordinary code you write executes sequentially.**
->
-> **When you want several things to happen at once, put them inside `spawn <expr>`.**
->
-> The shape of the expression determines how tasks are decomposed: each direct child expression in a
-> block runs in parallel; each iteration of a `for` runs in parallel; the selected branch of an `if`
-> is one task.
->
-> **The entire spawn expression blocks synchronously, waiting for all tasks to complete.**
->
-> **There are no callbacks, no `await`, and no strange annotations.**
-
-```yaoxiang
-// Ordinary code: sequential execution
-a = compute_a()         // Executes first
-b = compute_b(a)        // Depends on a; executes after a completes
-c = compute_c(b)        // Depends on b; executes after b completes
-
-// When parallelism is needed: use spawn
-(x, y, z) = spawn {
-    fetch("url1"),      // Parallel
-    fetch("url2"),      // Parallel
-    fetch("url3")       // Parallel
-}
-// Continue after all tasks complete
-process(x, y, z)
-
-// Data parallelism: spawn for
-results = spawn for item in items {
-    process(item)
-}
-```
-
----
-
-## Trade-offs
-
-### Advantages
-
-1. **Simple**: There is only one parallelism primitive (`spawn`), and it can modify any expression
-2. **Explicit**: Users know exactly where parallelism occurs and where execution remains sequential,
-   with no implicit concurrency
-3. **Safe**: Ownership rules extend naturally, with no additional type constraints such as
-   `Send`/`Sync`
-4. **Controllable**: There is no automatic concurrency behavior, avoiding unexpected concurrency
-   problems
-5. **Synchronous**: The caller blocks synchronously, making the code easy to understand and debug
-6. **No function coloring**: There is no async/await function-coloring problem
-7. **Efficient compilation**: DAG analysis is limited to spawn expressions, keeping compile time
-   under control
-8. **Orthogonality**: spawn combines naturally with arbitrary control-flow structures (see RFC-032)
-
-### Disadvantages
-
-1. **Explicit spawn required**: Parallelism cannot be automatic, so users must manually mark
-   parallel points
-2. **DAG analysis within spawn expressions**: The compiler must perform dependency analysis within
-   each spawn expression
-3. **Incompatible with existing code**: Code using the old RFC-001 pattern must be migrated
-
----
-
-## Alternatives
-
-| Alternative                           | Why It Was Not Selected                                                 |
-| ------------------------------------- | ----------------------------------------------------------------------- |
-| Whole-program automatic DAG (RFC-001) | High complexity, long compile times, and uncontrollable behavior        |
-| async/await                           | Function coloring, steep learning curve, and poor code readability      |
-| goroutine                             | No type safety, data races are difficult to detect                      |
-| Actor model                           | Complex message passing and difficult debugging                         |
-| CSP (Go channel)                      | No type safety, deadlocks are difficult to detect                       |
-| `spawn` modifies only `{}` blocks     | Breaks orthogonality and makes `spawn for` a special case (see RFC-032) |
-
----
-
-## Implementation Strategy
-
-### Compile-Time Analysis
-
-1. **Expression shape recognition**: Determine task decomposition from the shape of the expression
-   after spawn (see RFC-032 §DAG Analysis)
-2. **DAG construction**: Analyze dependency relationships within the spawn expression
-3. **Topological sorting**: Determine execution order within the spawn expression
-4. **Parallelism identification**: Identify dependency-free subtrees within the spawn expression
-5. **Escape analysis**: `ref` → Rc or Arc
-6. **Resource conflict detection**: Detect potential conflicts among resource types
-
-### Module Organization
-
-All spawn-related code is placed under `frontend/core/spawn/`:
-
-```
-frontend/core/spawn/
-├── mod.rs           # spawn module entry point
-├── placement.rs     # validity check for spawn occurrences
-└── analysis.rs      # task identification, dependency analysis, resource conflict detection
-```
-
-> **Migration note** (2026-06-11): The existing `frontend/core/typecheck/passes/spawn_placement.rs`
-> will be migrated to `frontend/core/spawn/placement.rs`. The `spawn_placement` module declaration
-> under the `typecheck/passes/` directory must be removed at the same time.
-
-### Runtime Execution
-
-The Runtime architecture from [RFC-008](008-runtime-concurrency-model.md) is referenced:
-
-- **Embedded Runtime**: No spawn support; executes immediately
-- **Standard Runtime**: Supports spawn expressions
-- **Full Runtime**: Standard + WorkStealer load balancing
-
-### Dependencies
-
-- RFC-008 (Runtime architecture) → Completed
-- RFC-009 (Ownership model) → Completed
-- RFC-010 (Unified type syntax) → Completed
-- RFC-011 (Generics system) → Completed
-- RFC-032 (AST/IR refactoring) → Jointly defines spawn with this document
-
----
-
-## Design Decision Log
-
-| Decision                           | Resolution                                          | Rationale                                                      | Date       |
-| ---------------------------------- | --------------------------------------------------- | -------------------------------------------------------------- | ---------- |
-| Parallelism primitive              | `spawn <expr>`                                      | Simple, explicit, and controllable                             | 2026-06-05 |
-| Scope of the spawn modifier        | Any expression                                      | Syntactic orthogonality; eliminates `spawn for` special-casing | 2026-07-04 |
-| Task decomposition                 | Determined by expression shape                      | Expressive, unified rules                                      | 2026-07-04 |
-| Execution model                    | Synchronous blocking                                | Easy to understand and debug                                   | 2026-06-05 |
-| DAG analysis scope                 | Only within spawn expressions                       | Efficient compilation, controllable behavior                   | 2026-06-05 |
-| Sharing mechanism                  | `ref` automatically chooses Rc/Arc                  | Simplifies user decisions                                      | 2026-06-05 |
-| Annotations                        | None                                                | Reduces code noise                                             | 2026-06-05 |
-| Send/Sync                          | Removed                                             | Ownership + ref are sufficient                                 | 2026-06-05 |
-| Mutex/RwLock                       | Removed                                             | Handled automatically by ref                                   | 2026-06-05 |
-| future/handle                      | Removed                                             | Synchronous blocking is simpler                                | 2026-06-05 |
-| Function coloring                  | None                                                | Avoids async/await issues                                      | 2026-06-05 |
-| Resource types                     | Built-in + user-defined                             | Automatic serialization                                        | 2026-06-05 |
-| `spawn {}` errors                  | Wait for all to complete, propagate the first error | Deterministic behavior                                         | 2026-06-05 |
-| `spawn for` errors                 | Wait for all to complete, propagate the first error | Consistent with `spawn {}`                                     | 2026-07-04 |
-| `spawn while` errors               | Inherit while error semantics                       | Standard while behavior                                        | 2026-07-04 |
-| `spawn if` condition error         | c evaluated sequentially; failure → overall error   | Intuitive                                                      | 2026-07-04 |
-| `spawn for` with the same resource | Automatically degrade to serial                     | Safe degradation rather than blunt rejection                   | 2026-07-04 |
-| `spawn while` captures `&mut`      | Compile-time error                                  | Avoids data races without introducing Sync                     | 2026-07-04 |
-| `spawn if` with the same resource  | Legal with no warning                               | Mutually exclusive branches do not conflict                    | 2026-07-04 |
-| Nested spawn                       | Independent inner concurrency domain                | Independent task queue, errors, and resources                  | 2026-07-04 |
-
----
+`process_all` creates a task for each element and returns the results in input order. `load_pair`
+returns the combined value after both tasks finish or propagates the first error in submission
+order. The return signatures of both functions carry ownership of the results, and callers receive
+them under the ordinary Move/Dup rules.
 
 ## References
 
-### Official YaoXiang Documentation
-
-- [Concurrency Model Specification](../../reference/language-spec/concurrency.md)
-- [RFC-001 spawn Model (Deprecated)](../deprecated/001-concurrent-model-error-handling.md)
-- [RFC-008 Runtime Concurrency Model](008-runtime-concurrency-model.md)
-- [RFC-009 Ownership Model](009-ownership-model.md)
-- [RFC-010 Unified Type Syntax](010-unified-type-syntax.md)
-- [RFC-011 Generics System](011-generic-type-system.md)
-- [RFC-032 Unified spawn Expression Modifier — AST/IR Refactoring](../review/032-spawn-unified-expression.md)
-
-### External References
-
-- [Rust async book](https://rust-lang.github.io/async-book/)
-- [Go concurrency patterns](https://go.dev/blog/pipelines)
-- [Erlang concurrency](https://www.erlang.org/doc/getting_concurrency/getting_concurrency.html)
-- [Structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency)
-
----
-
-## Lifecycle and Disposition
-
-| Status       | Location                    | Description                                                                   |
-| ------------ | --------------------------- | ----------------------------------------------------------------------------- |
-| **Accepted** | `docs/design/rfc/accepted/` | Supersedes RFC-001 and jointly defines spawn with RFC-032 (runtime semantics) |
+- [Issue #640: Joint Revision on Shared Ownership and Structured Parallelism](https://github.com/ChenXu233/YaoXiang/issues/640)
+- [RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design](008-runtime-concurrency-model.md)
+- [RFC-009: Ownership Model](009-ownership-model.md)
+- [RFC-009a: Borrow Proof Pipeline](009a-borrow-proof-pipeline.md)
+- [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)
+- [RFC-011: Generic Type System](011-generic-type-system.md)
+- [RFC-027: Compile-Time Predicates and Unified Static Verification](027-compile-time-evaluation-types.md)
+- [RFC-032: spawn Unified Expression Modifier](../review/032-spawn-unified-expression.md)
