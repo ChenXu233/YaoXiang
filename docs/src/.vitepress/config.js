@@ -393,6 +393,13 @@ export default defineConfig({
               ],
             },
             {
+              text: "所有权与结构化并行",
+              collapsed: true,
+              items: [
+                { text: "标准库共享与结构化并行改造计划", link: "/dev/design/shared-ownership-and-structured-concurrency" },
+              ],
+            },
+            {
               text: "后端设计",
               collapsed: true,
               items: [

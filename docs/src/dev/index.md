@@ -24,6 +24,7 @@ SSA、05 前端范式、06 清理清单、07 等价性判据、08 维护机制�
 
 - [design/verification.md](./design/verification.md)：验证核心（Π/Σ、路径敏感 Hoare、证书内核、程序等价）的设计与实施纲要。
 - [design/numeric-widths.md](./design/numeric-widths.md)：数值宽度、转换、T2+ 溢出与标准库精化类型的协调设计。
+- [标准库共享与结构化并行改造计划](./design/shared-ownership-and-structured-concurrency.md)：#640 的迁移 DAG、验收与净缩减度量。
 
 ## 性能与基准
 

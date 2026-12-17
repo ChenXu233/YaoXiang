@@ -6,7 +6,7 @@
 | 006-documentation-site-optimization.md | RFC-006: 文档站点建设 | 已接受 | -- | accepted/006-documentation-site-optimization.md | #130 | -- | -- | -- |
 | 007-function-syntax-unification.md | RFC-007: 函数定义语法统一方案 | 已接受 | -- | accepted/007-function-syntax-unification.md | #131 | -- | -- | -- |
 | 008-runtime-concurrency-model.md | RFC-008：Runtime 并发模型与调度器脱耦设计 | 已接受 | -- | accepted/008-runtime-concurrency-model.md | #89 | #50, #89 | #7 | -- |
-| 009-ownership-model.md | RFC-009: 所有权模型设计 | 已接受 | -- | accepted/009-ownership-model.md | #126 | -- | -- | -- |
+| 009-ownership-model.md | RFC-009: 所有权模型设计 | 已接受 | 未开始 | accepted/009-ownership-model.md | #126, #640 | -- | -- | -- |
 | 009a-borrow-proof-pipeline.md | RFC-009a: 令牌生命期分析——基于霍尔证明管道 | 已接受 | -- | accepted/009a-borrow-proof-pipeline.md | #129 | -- | -- | -- |
 | 010-unified-type-syntax.md | RFC-010: 统一类型语法 - name: type = value 模型 | 已接受 | -- | accepted/010-unified-type-syntax.md | #127 | -- | -- | -- |
 | 010a-tail-expression-and-return.md | RFC-010a: 尾表达式求值与 return 语义 | 已接受 | -- | accepted/010a-tail-expression-and-return.md | #342 | -- | -- | -- |
@@ -23,7 +23,7 @@
 | 015-configuration-system.md | RFC-015: YaoXiang 配置系统设计 | 已接受 | -- | accepted/015-configuration-system.md | #133 | -- | -- | -- |
 | 017-lsp-support.md | RFC-017: 语言服务器协议（LSP）支持设计 | 已接受 | 已完成 | accepted/017-lsp-support.md | #11 | -- | -- | -- |
 | 018-llvm-aot-compiler.md | RFC-018：LLVM AOT 编译器设计 | 已接受 | -- | accepted/018-llvm-aot-compiler.md | #14 | -- | -- | -- |
-| 024-concurrency-model.md | RFC-024：基于 spawn 的并发运行时语义 | 已接受 | -- | accepted/024-concurrency-model.md | #89 | -- | -- | -- |
+| 024-concurrency-model.md | RFC-024：基于 spawn 的结构化并行语义 | 已接受 | 未开始 | accepted/024-concurrency-model.md | #89, #640 | -- | -- | -- |
 | 026-ffi-core-mechanism.md | RFC-026：FFI 核心机制 | 已接受 | -- | accepted/026-ffi-core-mechanism.md | #93 | -- | -- | -- |
 | 027-compile-time-evaluation-types.md | RFC-027：编译期谓词与统一静态验证 | 已接受 | 进行中 | accepted/027-compile-time-evaluation-types.md | #90 | -- | -- | -- |
 | 027a-termination-explicit-measure.md | RFC-027a: 终止检查的显式测度 | 已接受 | 部分完成 | accepted/027a-termination-explicit-measure.md | #318 | -- | -- | -- |

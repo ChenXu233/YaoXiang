@@ -1,570 +1,287 @@
 ---
-title: 'RFC-024：基于 spawn 的并发运行时语义'
+title: 'RFC-024：基于 spawn 的结构化并行语义'
 status: '已接受'
 author: '晨煦'
 created: '2026-06-05'
-updated: '2026-07-05（RFC 同步检查：实现进度 ~85%，核心运行时与前端分析已完成）'
-
-issue: '#89'
+updated: '2026-12-17（类型化捕获、任务作用域与结果协议）'
+issue: '#89, #640'
+impl_status: 'not-started'
 ---
 
-# RFC-024：基于 spawn 的并发运行时语义
+# RFC-024：基于 spawn 的结构化并行语义
 
-> **本文档定义 `spawn` 的运行时行为语义**。语法正交性、AST/IR 重构、类型系统扩展见
-> [RFC-032](../review/032-spawn-unified-expression.md)。
->
-> 两个 RFC 协同定义 `spawn` —— 024 回答"做什么"，032 回答"怎么表示"。
+> **实施状态**：#640 联合修订已接受，迁移实现尚未启动。RFC-032 的统一表达式降级随本次迁移接入
+> TaskScope/Future 协议。
 
-> **参考**:
->
-> - [并发模型规范](../../reference/language-spec/concurrency.md)
-> - [RFC-008: Runtime 并发模型与调度器脱耦设计](008-runtime-concurrency-model.md)
-> - [RFC-009: 所有权模型设计](009-ownership-model.md)
-> - [RFC-010: 统一类型语法](010-unified-type-syntax.md)
-> - [RFC-032: spawn 统一表达式修饰 — AST/IR 重构](../review/032-spawn-unified-expression.md)
+本文定义 `spawn`
+的任务拆解、捕获、结果、错误与作用域语义。[RFC-032](../review/032-spawn-unified-expression.md)
+定义统一表达式语法与 AST 表示，[RFC-008](008-runtime-concurrency-model.md) 定义调度器和运行时组织。
 
 ## 摘要
 
-本文档定义 YaoXiang 编程语言 `spawn` 的**运行时行为语义**：`spawn <expr>`
-是唯一的并行原语，可修饰任意表达式，调用方同步阻塞。表达式的形状决定任务拆解粒度，运行时按 GMP 模型调度——无依赖的任务扔进工作队列，worker 抢着跑。
+普通代码按照语言求值顺序执行。`spawn <expr>`
+创建结构化任务作用域，表达式形状决定任务拆解粒度，作用域关闭时等待全部子任务并向外提供结果。
 
-**核心设计——一个原语，一组规则**：
+本文用 **TaskScope** 指代任务作用域协议，用 **Future**
+指代任务结果协议。两者由标准库类型和最小运行时 ABI 承载；`spawn` 糖与库任务 API 共用这套协议。
 
+```text
+spawn <expr>
+  → 构造类型化捕获环境
+  → 通过 TaskScope 提交任务
+  → 生成 Future 与结果值
+  → close（join 全部子任务）后向外传播结果
 ```
-spawn <expr>               ← 唯一并行原语
-任务拆解由表达式形状决定    ← 唯一规则
-同步阻塞等待结果            ← 唯一行为
-```
 
-**消除的复杂性**：
+任务依赖来自普通表达式求值、Future 的就绪与读取、作用域 join 和显式同步。调度器依据这些依赖安排任务执行。
 
-- ❌ 无 `@block`/`@eager`/`@auto` 注解
-- ❌ 无 `Send`/`Sync` trait
-- ❌ 无 `Mutex`/`RwLock`/`Atomic`
-- ❌ 无 `future`/非阻塞句柄
-- ❌ 无全程序 DAG 分析
-- ❌ 无函数着色（async/await）
+## 1. spawn 表达式
 
-> **用户心智模型**：你写的普通代码是顺序执行的。当你希望多件事一起做时，把它们放进 `spawn <expr>`
-> 里。没有回调，没有 `await`，没有奇怪的注解。
->
-> **演进边界（显式结构化并发收敛）**：并行只发生在显式并发原语处，不向全程序或跨语句隐式 DAG 自动并行扩张；既有 `spawn` 块内基于表达式依赖图的细粒度拆解能力进入维护冻结态，不再新增隐式并行启发式，后续原生后端（LLVM AOT）与标准库演进以显式结构化并发（作用域任务组、显式并行迭代器/通道）为主。
+### 1.1 任务拆解
 
-## 设计来源
+| 表达式形状                      | 任务提交                                              | 结果                       |
+| ------------------------------- | ----------------------------------------------------- | -------------------------- |
+| `spawn { a, b, c }`             | 每个直接子表达式提交为一个任务                        | 按源码顺序组合子表达式结果 |
+| `spawn for x in items { body }` | 每次迭代提交一个任务                                  | 按迭代输入顺序收集结果     |
+| `spawn while cond { body }`     | 每轮迭代提交一个任务，条件在父作用域按 while 顺序求值 | 按迭代顺序结算结果         |
+| `spawn if c { a } else { b }`   | 条件在父作用域求值，选中分支提交为一个任务            | 产生选中分支的结果         |
+| `spawn call(x)`                 | 调用提交为一个任务                                    | 产生调用结果               |
+| `spawn expr`                    | 表达式提交为一个任务                                  | 产生表达式结果             |
 
-| 文档                                                                     | 关系                              |
-| ------------------------------------------------------------------------ | --------------------------------- |
-| [RFC-001](../deprecated/001-concurrent-model-error-handling.md) | 被本文取代                        |
-| [RFC-008](008-runtime-concurrency-model.md)                            | 运行时架构，与本文正交            |
-| [RFC-009](009-ownership-model.md)                                      | 所有权模型，不变                  |
-| [RFC-010](010-unified-type-syntax.md)                                  | 统一类型语法                      |
-| [RFC-032](../review/032-spawn-unified-expression.md)                             | AST/IR 重构，与本文协同定义 spawn |
+每个任务内部沿用普通表达式求值顺序。跨任务数据就绪由 Future 表达，任务作用域提供统一的结果收集与 join。
 
-## 动机
-
-### 为什么需要这个设计？
-
-当前主流语言的并发模型存在明显缺陷：
-
-| 语言       | 并发模型            | 问题                             |
-| ---------- | ------------------- | -------------------------------- |
-| Rust       | async/await + tokio | 异步传染、函数着色、学习曲线陡峭 |
-| Go         | goroutine           | 无类型安全、数据竞争难以检测     |
-| Python     | asyncio             | GIL 限制、函数着色               |
-| JavaScript | Promise/async       | 回调地狱、函数着色               |
-
-### 旧设计（RFC-001）的问题
-
-RFC-001 提出的三层并发架构（L1/L2/L3）存在以下问题：
-
-| 问题         | 描述                                         |
-| ------------ | -------------------------------------------- |
-| 心智模型复杂 | L1/L2/L3 三层抽象增加了学习负担              |
-| 注解冗余     | `@block`/`@eager`/`@auto` 注解使代码变得嘈杂 |
-| 分析复杂度高 | 全程序 DAG 分析的编译时间开销大              |
-| 类型约束复杂 | `Send`/`Sync` trait 增加了认知负担           |
-| 不可控       | 自动并发行为难以预测和调试                   |
-
-### 设计目标
-
-1. **简单**：只有一个并行原语（`spawn`），可修饰任意表达式
-2. **显式**：用户明确知道哪里并行，哪里顺序
-3. **安全**：所有权规则自然延伸，无需额外类型约束
-4. **可控**：没有隐式并发，没有意外的并行行为
-5. **同步**：调用方同步阻塞，没有回调和 `await`
-
----
-
-## 提案
-
-### 1. {} 块的本质：依赖驱动的计算单元
-
-在 YaoXiang 中，`{}` 是一个**依赖驱动的计算单元**。
-
-| 属性       | 说明                                                               |
-| ---------- | ------------------------------------------------------------------ |
-| 依赖驱动   | 块在执行时检查内部所有变量是否就绪，若齐备则立即执行，否则阻塞等待 |
-| 执行时机   | 由依赖决定，与"立即"或"延迟"无关                                   |
-| 返回值     | 使用 `return` 显式返回值；无 `return` 时默认返回 `Void`            |
-| 语法统一   | 无论出现在函数体、变量初始化还是 `spawn` 后，语义一致              |
-| 作用域隔离 | 变量严格限于 `{}` 内部，不穿透到外层作用域                         |
+`spawn while`
+按“求值条件、提交本轮任务”的顺序前进。求值第 N+1 次条件时，前 N 轮任务可以仍在执行。需要按前轮结果决定后续迭代的程序通过库任务
+API 保留对应 Future，并在条件中显式读取。条件与任务体的共享状态遵循同一份捕获和访问证明，TaskScope
+的提交操作可以提供背压，close 等待全部已提交任务。
 
 ```yaoxiang
-// 依赖驱动示例
-x = compute_x()        // x 就绪
-y = compute_y()        // y 就绪
-result = {
-    // 依赖 x 和 y，两者就绪后立即执行
-    return x + y
-}
-```
-
-### 2. spawn 表达式语义
-
-`spawn <expr>` 是 YaoXiang 中**唯一的并行原语**。可修饰任意表达式，表达式的形状决定任务拆解粒度。
-
-#### 2.1 任务创建规则
-
-| 表达式形状                      | 任务拆解                                 | 同步语义         |
-| ------------------------------- | ---------------------------------------- | ---------------- |
-| `spawn { a, b, c }`             | 直接子表达式 → N 个独立任务              | 等待全部任务完成 |
-| `spawn for x in items { body }` | 每次迭代 → 1 个任务                      | 等待全部迭代完成 |
-| `spawn while cond { body }`     | 每轮迭代 → 1 个任务（迭代间条件驱动）    | 等待条件为 false |
-| `spawn if c { a } else { b }`   | 条件 c 顺序求值，选中分支整体 → 1 个任务 | 等待选中分支完成 |
-| `spawn call(x)`                 | 调用本身 → 1 个任务                      | 等待调用完成     |
-| `spawn expr`（任意表达式）      | 表达式本身 → 1 个任务                    | 等待表达式完成   |
-
-> **设计动机**：为什么 spawn 能修饰任意表达式？详见
-> [RFC-032 §核心设计](../review/032-spawn-unified-expression.md)。
->
-> **控制流正交性**：`spawn <expr>`（spawn 在前）与
-> `<expr> spawn { body }`（spawn 在后）的语义差异，详见
-> [RFC-032 §控制流正交性](../review/032-spawn-unified-expression.md)（核心定义）。所有反着写组合（`for ... spawn { }`
-> / `while ... spawn { }` /
-> `if ... spawn { }`）的运行时行为——错误传播、资源类型、嵌套规则——继承本文 §2.4 / §2.5 /
-> §2.6 的规则。
-
-```yaoxiang
-// spawn 块：直接子表达式并行
-(a, b) = spawn {
-    t1 = fetch("url1")   // 直接子表达式 → 并行任务 1
-    t2 = fetch("url2")   // 直接子表达式 → 并行任务 2
-    return (t1, t2)      // 显式返回元组
+(left, right) = spawn {
+    fetch(left_url),
+    fetch(right_url)
 }
 
-// spawn for：每次迭代并行
 results = spawn for item in items {
-    process(item)        // 每次迭代 → 独立任务
-}
-
-// spawn while：每轮迭代并行
-spawn while has_next() {
-    step()               // 每轮迭代 → 独立任务
-}
-
-// spawn if：选中分支整体作为任务
-result = spawn if cond {
-    branch_a()
-} else {
-    branch_b()
+    process(item)
 }
 ```
 
-#### 2.2 作用域隔离
+第一个例子提交两个获取任务并等待两项结果。第二个例子为每个元素提交处理任务，结果顺序对应 `items`
+的迭代顺序。
 
-spawn 表达式创建独立的作用域，内部变量不影响外部：
+### 1.2 作用域与局部绑定
+
+任务体建立局部词法作用域。任务内新绑定归该任务所有，并随任务结束执行 Drop。外层绑定通过捕获环境进入任务。
 
 ```yaoxiang
 x = 10
 result = spawn {
-    x = 20              // 这是 spawn 表达式内的局部 x
+    x = 20
     compute(x)
 }
-// x 仍然是 10
-
-result = spawn for item in items {
-    item = item + 1     // 迭代局部 item，每次迭代独立副本
-    process(item)
-}
-// 外层 item 不受影响
+print(x)
 ```
 
-**迭代变量**（for 的 `x`）每轮独立副本，迭代结束自动销毁。
+任务体内的 `x` 是局部绑定，外层 `x` 保持原值。`for` 的迭代绑定按轮创建，并在该轮任务结束时结算。
 
-#### 2.3 所有权规则
+### 1.3 TaskScope 协议
 
-变量进入 spawn 表达式后，外部不能再使用（Move 语义）：
+TaskScope 拥有其创建期间提交的任务，并承担以下职责：
+
+1. 保存任务所需的捕获环境与结果槽；
+2. 向运行时提交任务并返回对应 Future；
+3. 在作用域关闭时等待全部任务完成；
+4. 按公开顺序收集值或传播错误；
+5. 在正常返回、提前返回与错误路径上完成任务和作用域资源的 Drop。
+
+库任务 API 直接表达相同协议。`spawn`
+糖负责生成环境、提交、结果组合与 close 调用，任务语义由同一份类型契约决定。
+
+### 1.4 Future 协议
+
+Future 表示任务的就绪状态、结果读取与错误结果。读取 Future 建立从任务完成点到读取点的数据依赖。
+
+Future 的类型包含结果类型、错误类型与跨任务能力。结果读取后按照该类型执行 Move、ValueCopy 或 Dup，任务结果槽随后按照协议结算。
+
+单个 Future 的 join 或读取结算对应任务。TaskScope 继续管理其余任务及其借用事实，父路径能力保持作用域约束。
+
+`spawn`
+糖可以组合 Future 读取与作用域 close，消除重复样板。库代码可以直接操作 Future，以表达流水线、通道和显式就绪依赖。
+
+## 2. 捕获与跨任务能力
+
+### 2.1 类型化捕获环境
+
+编译器根据任务体使用的外层绑定构造捕获环境。环境字段记录访问路径、使用方式、来源与任务作用域，字段类型决定捕获行为。
+
+| 捕获形态            | 类型与证明契约                                   | 父作用域行为           |
+| ------------------- | ------------------------------------------------ | ---------------------- |
+| ValueCopy           | 生成独立值副本                                   | 源绑定保持可用         |
+| Move 值             | 所有权移入环境                                   | 源绑定进入已移动状态   |
+| Dup 句柄            | 类型具备 Dup 与所需跨任务能力                    | 每个句柄分别执行 Drop  |
+| `&T` 作用域借用     | 所有者覆盖整个 TaskScope，来源在任务期间保持只读 | close 后恢复完整访问   |
+| `&mut T` 作用域借用 | 访问路径互斥且独占，所有者覆盖整个 TaskScope     | close 后恢复父路径能力 |
+| Future              | 结果类型与错误类型满足任务边界约束               | 读取点建立动态依赖     |
+| 证明缺口            | 报告未解捕获或访问命题                           | 给出任务与来源位置     |
+
+跨任务能力是通用类型约束。聚合类型从字段递归派生，泛型类型把该能力表达为参数约束，库类型通过公开实现提供。
+
+Struct、List、Dict 依据自身 Move/Dup 契约进入环境。共享写回由具有可变访问与同步契约的库类型完成。
+
+### 2.2 Move 与 Dup
+
+Move 捕获把源值的所有权转交给任务。源路径随后再次读取会产生所有权诊断。
 
 ```yaoxiang
 data = load_data()
 result = spawn {
-    process(data)       // data 的所有权移入 spawn 表达式
-}
-// data 在此处不可用（已 move）
-```
-
-如果需要在多个任务间共享，使用 `ref`：
-
-```yaoxiang
-data = load_data()
-shared = ref data       // 编译器自动选择 Rc 或 Arc
-
-result = spawn {
-    process_a(shared),  // 共享引用
-    process_b(shared)   // 共享引用
+    process(data)
 }
 ```
 
-**跨迭代共享**：使用 `ref` 捕获到外层，迭代间共享同一引用。
+Dup 捕获按照句柄类型生成复制步骤。跨越任务边界时，该类型还需要提供跨任务能力。原子共享句柄通过自身实现满足这项约束。
 
-#### 2.4 错误传播规则
+多个任务获得同一共享句柄时，每个任务持有自己的句柄值。任务结束分别执行 Drop，最后一个强持有者按照共享类型契约销毁载荷。
 
-##### `spawn { a, b, c }`（块）
+### 2.3 作用域借用
 
-1. 等待所有任务完成（即使某些任务已失败）
-2. 传播第一个遇到的错误
-3. 使用 `?` 显式标记错误传播点
+只读借用进入子任务时，证明器检查所有者覆盖整个 TaskScope，并把来源冻结延续到 close。父任务在 close 后恢复写入能力。
 
-```yaoxiang
-(a, b) = spawn {
-    fetch("url1")?,     // 可能失败
-    fetch("url2")?      // 可能失败
-}
-// 如果任一任务失败，整个 spawn 表达式传播第一个错误
-```
+可变借用进入子任务时，证明器检查任务间访问路径互斥以及父任务在作用域内的访问约束。字段级路径拆分允许多个任务分别处理独立字段。close 回收子任务令牌并恢复父路径能力。
 
-##### `spawn for x in items { body? }`
+嵌套作用域沿用同一份来源、访问路径与活性事实。内层 close 完成后，其结果参与外层求值，外层随后继续执行自身 close。
 
-- 等全部迭代完成再返回第一个错误
-- 失败迭代后剩余迭代**继续执行**（不取消）
-- 使用 `?` 显式标记错误传播点
+### 2.4 跨模块任务 API
 
-```yaoxiang
-results = spawn for item in items {
-    process(item)?      // 任一迭代失败 → 等全部完成 → 传播第一个错误
-}
-```
+任务 API 的导出签名包含捕获环境、结果、错误、访问能力与跨任务约束。调用方依据签名生成捕获证明，库实现体负责满足相同契约。
 
-##### `spawn while cond { body? }`
+通用任务约束与 RFC-011 的类型参数和派生规则共用一套表示。所有权与借用事实遵循 RFC-009 与 RFC-009a。
 
-继承 while 自身的错误语义：
+## 3. 资源访问与显式协调
 
-- step 用 `?` 传播错误 → 整个 spawn while 失败，不再进入下一轮
-- step 不传播错误（错误被吞）→ 进入下一轮迭代
+### 3.1 类型签名承载访问能力
 
-```yaoxiang
-spawn while has_next() {
-    item = next()       // 不传播错误时，失败也进入下一轮
-    process(item)
-}
-```
+资源类型在函数与方法签名中声明读取、写入、互斥、同步和释放能力。证明器结合访问路径、别名关系与任务作用域核对并行操作。
 
-##### `spawn if c { a } else { b }`
+文件、URL、数据库和控制台通过各自库类型的访问契约协调。路径字符串、URL 文本与其他资源键作为普通值参与求值，调度器消费任务与结果依赖。
 
-- 条件 c **顺序求值**
-- c 求值错误 → 整体错误
-- 选中分支内错误 → 整体错误
+### 3.2 并行放行条件
 
-```yaoxiang
-result = spawn if cond()? {  // cond 顺序求值，失败 → 整体错误
-    fetch_a()?
-} else {
-    fetch_b()?
-}
-```
+满足下列任一条件时，任务可以并行执行：
 
-#### 2.5 资源类型规则
+- 访问路径互不重叠；
+- 所有任务只持有相容的只读能力；
+- 库类型提供覆盖载荷访问的同步契约；
+- Future、通道或其他显式依赖已经建立所需顺序。
 
-编译器追踪资源类型的使用，确保并发安全：
+存在写冲突或证明缺口时，编译器报告相关任务、访问路径和来源位置。程序可以采用顺序求值、显式结果依赖、Mutex、Channel 或具有同步语义的共享类型。
 
-| 资源类型   | 说明         | 编译器行为                |
-| ---------- | ------------ | ------------------------- |
-| `FilePath` | 文件系统路径 | 同路径操作自动串行        |
-| `HttpUrl`  | HTTP 端点    | 同 URL 操作自动串行       |
-| `DBUrl`    | 数据库连接   | 同连接操作自动串行        |
-| `Console`  | 标准输出     | 所有 Console 操作自动串行 |
+原子共享句柄分别公开计数原子性与载荷访问能力。载荷可变访问由对应的锁、通道或内部可变性契约提供。
 
-##### `spawn { ... }` 块内
+### 3.3 后端一致性
 
-```yaoxiang
-// 同一文件的操作自动串行化
-(a, b) = spawn {
-    read_file("data.txt"),      // 先执行
-    write_file("data.txt", x)   // 等待读取完成
-}
-```
+VM 与 AOT 使用相同的捕获环境、任务结果、访问能力和 Drop 契约。任务创建、等待、结果与错误传递通过最小运行时 ABI 完成。
 
-##### `spawn for ... { ... }` 跨迭代同资源
+共享句柄与任务库调用使用普通 Call/CallDyn 降级。后端消费通用类型事实和证明结果，并对声明支持集之外的形态给出带位置的构建诊断。
 
-所有迭代对同一资源类型操作时，编译器**自动降级为串行**（spawn 退化为顺序 for，不报错）：
+## 4. 结果、错误与 close
 
-```yaoxiang
-// 所有迭代对同一文件路径写入 → 自动降级为串行
-results = spawn for item in items {
-    write_file("data.txt", item)
-}
-// 编译器自动串行所有迭代
-```
+### 4.1 结果顺序
 
-> **设计理由**：spawn 关键字仍表达并行意图；资源冲突时编译器自动降级，比直接拒绝更符合最小惊讶原则。
+TaskScope 按任务提交顺序组织结果。`spawn {}` 使用直接子表达式顺序，`spawn for` 与 `spawn while`
+使用迭代顺序，`spawn if` 产生选中分支结果。
 
-##### `spawn while ... { ... }` 捕获 `&mut`
+worker 数量、任务开始时间与完成时间影响执行调度，结果组合与错误选择保持上述公开顺序。
 
-**编译期报错**：`spawn while` 不允许捕获 `&mut` 类型的外部变量：
+### 4.2 错误传播
 
-```yaoxiang
-iter = make_iter()
-spawn while iter.has_next() {       // 编译期报错
-    item = iter.next()              // iter 是 &mut，跨迭代共享可变 = 数据竞争
-}
-```
+任务体中的 `?` 把当前任务结束为错误结果，并把错误写入对应 Future。TaskScope 关闭时执行以下步骤：
 
-> **不重新引入 `Sync` trait**：与 RFC-024 "无 Send/Sync" 承诺一致。要求用户改用 `ref`
-> 或非 spawn 写法。
+1. 等待全部已提交任务完成；
+2. 按任务提交顺序读取结果；
+3. 传播遇到的首个错误，或组合全部成功值；
+4. 按各自类型结算其余结果、Future、捕获环境和作用域资源。
 
-##### `spawn if c { ... } else { ... }` 两分支同资源
+多个任务失败时，提交序首个错误作为 `spawn` 表达式的错误。错误传播发生在所有已提交任务完成之后。
 
-**合法无警告**：if 条件互斥，最多一个分支执行，不存在并发冲突：
+`spawn while`
+的任务错误遵循相同的 close 规则。需要让任务错误影响后续条件的程序在条件中读取对应 Future，使等待与错误传播点进入源码。
 
-```yaoxiang
-result = spawn if use_cache {
-    load_from_cache(key)            // 分支 1：读 cache
-} else {
-    fetch(key)                      // 分支 2：读 URL
-}
-```
+条件、迭代器或父作用域求值产生错误时，控制流进入 TaskScope
+close。close 等待已提交任务并结算资源，随后向外传播错误。
 
-#### 2.6 嵌套 spawn
+显式 `return`、提前错误传播与嵌套作用域退出都经过相同的 close 路径。
 
-spawn 表达式可以嵌套，内层创建**独立的并发域**：
+### 4.3 close 与借用恢复
+
+TaskScope
+close 完成全部子任务 join 后，编译器恢复父作用域中被任务借用冻结或拆分的能力。作用域借用随子任务结束而释放，拥有型环境字段按类型
+Drop。
+
+close 之前，TaskScope 管理尚未读取的任务结果和仍在执行的子任务。任务结果逃逸由 Future
+与结果类型表达，逃逸值携带自身的所有权与跨任务契约。
+
+## 5. 证明与代码生成
+
+编译器为任务边界生成以下义务：
+
+- 捕获值具备所需 Move、Dup 或 ValueCopy 能力；
+- 捕获类型满足跨任务约束；
+- 借用所有者覆盖 TaskScope；
+- 可变访问路径互斥；
+- Future 读取与结果类型匹配；
+- 每条退出路径完成 close、Release 与 Drop。
+
+证明结果遵循 RFC-027：
+
+| 结果        | 编译行为                     |
+| ----------- | ---------------------------- |
+| `Proved`    | 生成任务提交与结果读取代码   |
+| `Disproved` | 报告反例、冲突任务与访问路径 |
+| `Unproven`  | 报告未解命题、原因与源码位置 |
+
+证明与证书在代码生成前擦除。求解器和证明生产者提供候选证据，内核验证后形成放行结论。
+
+`spawn`
+降级生成显式环境、普通库调用、Future 结果操作与通用 Dup/Drop。运行时接收任务闭包、结果槽与依赖关系，调度策略保持为运行时实现细节。
+
+## 6. 运行时语义
+
+调度器负责 worker 管理、就绪队列、工作窃取与线程配置。单 worker 与多 worker 配置共享任务、结果、错误和 join 语义。
+
+运行时提供任务创建、等待、结果写入和错误传递原语。原生调度器与 unsafe 原语属于可信 ABI，库类型在其上建立结构化接口。
+
+后端等价性以同一程序的可观察行为为准：结果值、结果顺序、错误选择、资源释放次数与父作用域恢复后的访问能力保持一致。
+
+## 7. 综合示例
 
 ```yaoxiang
-(a, b) = spawn {
-    x = spawn {
-        fetch("url1"),
-        fetch("url2")
-    },
-    y = compute(x)
-}
-```
-
-**嵌套语义**：
-
-- 内层 spawn 是独立的并发域（独立任务队列、独立错误传播）
-- 内层错误独立传播给外层（外层任务等待内层完成时收到错误）
-- 内层资源类型规则独立追踪（不与外层联合检查）
-
-```yaoxiang
-// spawn for 嵌套 spawn while
-results = spawn for x in items {
-    inner = spawn while has_more(x) {
-        step(x)
+process_all: (items: List(Item)) -> List(Result) = {
+    results = spawn for item in items {
+        transform(item)
     }
-    process(inner)
+    return results
+}
+
+load_pair: (left_url: Url, right_url: Url) -> Pair = {
+    pair = spawn {
+        fetch(left_url)?,
+        fetch(right_url)?
+    }
+    return pair
 }
 ```
 
-### 3. 与旧设计的决裂
+`process_all` 为每个元素创建任务，并按输入顺序返回结果。`load_pair`
+在两个任务全部结束后返回组合值或传播提交序首个错误。两个函数的返回签名携带结果所有权，调用方按照普通 Move/Dup 规则接收。
 
-| 旧设计（RFC-001）              | 新设计（RFC-024 + RFC-032）          |
-| ------------------------------ | ------------------------------------ |
-| 全程序自动 DAG 分析            | 仅 spawn 表达式内分析                |
-| `@block`/`@eager`/`@auto` 注解 | 无注解，依赖驱动                     |
-| `Send`/`Sync` trait            | 无需，所有权 + ref 自动处理          |
-| `future`/非阻塞句柄            | 同步阻塞，无回调                     |
-| `Mutex`/`RwLock`/`Atomic`      | `ref` 自动选择 Rc/Arc                |
-| L1/L2/L3 三层心智模型          | 普通代码顺序，spawn 表达式并行       |
-| 函数着色（async/await）        | 无函数着色                           |
-| `spawn` 仅修饰 `{}` 块         | `spawn` 修饰任意表达式（见 RFC-032） |
+## 参考
 
-### 4. 返回规则
-
-YaoXiang 的返回规则统一且明确：
-
-| 写法                    | 返回值                           | 说明           |
-| ----------------------- | -------------------------------- | -------------- |
-| `= expr`（无花括号）    | 直接返回 `expr`                  | 表达式即值     |
-| `= { ... }`（有花括号） | 必须用 `return`，否则返回 `Void` | 块需要显式返回 |
-
-```yaoxiang
-// 无花括号：直接返回
-add: (a: Int, b: Int) -> Int = a + b
-
-// 有花括号：必须用 return
-process: (data: Data) -> Result = {
-    validated = validate(data)?
-    return ok(transform(validated))
-}
-
-// 有花括号但无 return：返回 Void
-log: (message: String) -> Void = {
-    print(message)  // 无 return，返回 Void
-}
-```
-
-### 5. 用户心智模型
-
-> **你写的普通代码是顺序执行的。**
->
-> **当你希望多件事一起做时，把它们放进 `spawn <expr>` 里。**
->
-> 表达式的形状决定任务怎么拆：块里的每个直接子表达式并行；for 的每个迭代并行；if 的选中分支作为一个任务。
->
-> **整个 spawn 表达式同步阻塞，等待所有任务完成。**
->
-> **没有回调，没有 `await`，没有奇怪的注解。**
-
-```yaoxiang
-// 普通代码：顺序执行
-a = compute_a()         // 先执行
-b = compute_b(a)        // 依赖 a，a 完成后执行
-c = compute_c(b)        // 依赖 b，b 完成后执行
-
-// 需要并行时：使用 spawn
-(x, y, z) = spawn {
-    fetch("url1"),      // 并行
-    fetch("url2"),      // 并行
-    fetch("url3")       // 并行
-}
-// 等待所有完成后继续
-process(x, y, z)
-
-// 数据并行：spawn for
-results = spawn for item in items {
-    process(item)
-}
-```
-
----
-
-## 权衡
-
-### 优点
-
-1. **简单**：只有一个并行原语（`spawn`），可修饰任意表达式
-2. **显式**：用户明确知道哪里并行，哪里顺序，没有隐式并发
-3. **安全**：所有权规则自然延伸，无需 `Send`/`Sync` 等额外类型约束
-4. **可控**：没有自动并行行为，避免意外的并发问题
-5. **同步**：调用方同步阻塞，代码易于理解和调试
-6. **无函数着色**：不存在 async/await 的函数着色问题
-7. **编译高效**：DAG 分析仅限 spawn 表达式内，编译时间可控
-8. **正交性**：spawn 与任意控制流结构自然组合（详见 RFC-032）
-
-### 缺点
-
-1. **需要显式 spawn**：不能自动并行，用户需要手动标记并行点
-2. **spawn 表达式内 DAG 分析**：编译器需要在 spawn 表达式内进行依赖分析
-3. **与旧代码不兼容**：使用旧 RFC-001 模式的代码需要迁移
-
----
-
-## 替代方案
-
-| 方案                      | 为什么不选择                                   |
-| ------------------------- | ---------------------------------------------- |
-| 全程序自动 DAG（RFC-001） | 复杂度高，编译时间长，行为不可控               |
-| async/await               | 函数着色，学习曲线陡峭，代码可读性差           |
-| goroutine                 | 无类型安全，数据竞争难以检测                   |
-| Actor 模型                | 消息传递复杂，调试困难                         |
-| CSP（Go channel）         | 无类型安全，死锁难以检测                       |
-| `spawn` 仅修饰 `{}` 块    | 破坏正交性，`spawn for` 成为特例（见 RFC-032） |
-
----
-
-## 实现策略
-
-### 编译期分析
-
-1. **表达式形状识别**：根据 spawn 后表达式形状决定任务拆解（详见 RFC-032 §DAG 分析）
-2. **DAG 构建**：分析 spawn 表达式内的依赖关系
-3. **拓扑排序**：确定 spawn 表达式内执行顺序
-4. **并行识别**：识别 spawn 表达式内无依赖的子树
-5. **逃逸分析**：`ref` → Rc 还是 Arc
-6. **资源冲突检测**：检测资源类型的潜在冲突
-
-### 模块组织
-
-spawn 相关代码统一放置在 `frontend/core/spawn/`：
-
-```
-frontend/core/spawn/
-├── mod.rs           # spawn 模块入口
-├── placement.rs     # spawn 出现位置合法性检查
-└── analysis.rs      # 任务识别、依赖分析、资源冲突检测
-```
-
-> **迁移说明**（2026-06-11）：现有的 `frontend/core/typecheck/passes/spawn_placement.rs` 将迁移至
-> `frontend/core/spawn/placement.rs`。`typecheck/passes/` 目录下的 `spawn_placement`
-> 模块声明需同步移除。
-
-### 运行时执行
-
-引用 [RFC-008](008-runtime-concurrency-model.md) 的 Runtime 架构：
-
-- **Embedded Runtime**：无 spawn 支持，即时执行
-- **Standard Runtime**：支持 spawn 表达式
-- **Full Runtime**：Standard + WorkStealer 负载均衡
-
-### 依赖关系
-
-- RFC-008（Runtime 架构）→ 已完成
-- RFC-009（所有权模型）→ 已完成
-- RFC-010（统一类型语法）→ 已完成
-- RFC-011（泛型系统）→ 已完成
-- RFC-032（AST/IR 重构）→ 与本文协同定义 spawn
-
----
-
-## 设计决策记录
-
-| 决策                      | 决定                        | 原因                              | 日期       |
-| ------------------------- | --------------------------- | --------------------------------- | ---------- |
-| 并行原语                  | `spawn <expr>`              | 简单、显式、可控                  | 2026-06-05 |
-| spawn 修饰范围            | 任意表达式                  | 语法正交，消除 `spawn for` 特殊化 | 2026-07-04 |
-| 任务拆解                  | 由表达式形状决定            | 表达力强、规则统一                | 2026-07-04 |
-| 执行模型                  | 同步阻塞                    | 易于理解、调试                    | 2026-06-05 |
-| DAG 分析范围              | 仅 spawn 表达式内           | 编译高效、行为可控                | 2026-06-05 |
-| 共享机制                  | `ref` 自动选 Rc/Arc         | 简化用户决策                      | 2026-06-05 |
-| 注解                      | 无                          | 减少代码噪音                      | 2026-06-05 |
-| Send/Sync                 | 删除                        | 所有权 + ref 足够                 | 2026-06-05 |
-| Mutex/RwLock              | 删除                        | ref 自动处理                      | 2026-06-05 |
-| future/句柄               | 删除                        | 同步阻塞更简单                    | 2026-06-05 |
-| 函数着色                  | 无                          | 避免 async/await 问题             | 2026-06-05 |
-| 资源类型                  | 内置 + 用户自定义           | 自动串行化                        | 2026-06-05 |
-| `spawn {}` 错误           | 等全部完成，传播第一个错误  | 确定性行为                        | 2026-06-05 |
-| `spawn for` 错误          | 等全部完成，传播第一个错误  | 与 `spawn {}` 一致                | 2026-07-04 |
-| `spawn while` 错误        | 继承 while 错误语义         | while 标准行为                    | 2026-07-04 |
-| `spawn if` 条件错误       | c 顺序求值，失败 → 整体错误 | 符合直觉                          | 2026-07-04 |
-| `spawn for` 同资源        | 自动降级为串行              | 安全降级，不粗暴拒绝              | 2026-07-04 |
-| `spawn while` 捕获 `&mut` | 编译期报错                  | 避免数据竞争，不引入 Sync         | 2026-07-04 |
-| `spawn if` 同资源         | 合法无警告                  | 互斥分支不构成冲突                | 2026-07-04 |
-| 嵌套 spawn                | 内层独立并发域              | 独立任务队列、错误、资源          | 2026-07-04 |
-
----
-
-## 参考文献
-
-### YaoXiang 官方文档
-
-- [并发模型规范](../../reference/language-spec/concurrency.md)
-- [RFC-001 并作模型（已废弃）](../deprecated/001-concurrent-model-error-handling.md)
-- [RFC-008 Runtime 并发模型](008-runtime-concurrency-model.md)
-- [RFC-009 所有权模型](009-ownership-model.md)
-- [RFC-010 统一类型语法](010-unified-type-syntax.md)
-- [RFC-011 泛型系统](011-generic-type-system.md)
-- [RFC-032 spawn 统一表达式修饰 — AST/IR 重构](../review/032-spawn-unified-expression.md)
-
-### 外部参考
-
-- [Rust async book](https://rust-lang.github.io/async-book/)
-- [Go concurrency patterns](https://go.dev/blog/pipelines)
-- [Erlang concurrency](https://www.erlang.org/doc/getting_concurrency/getting_concurrency.html)
-- [Structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency)
-
----
-
-## 生命周期与归宿
-
-| 状态                 | 位置                        | 说明                                    |
-| -------------------- | --------------------------- | --------------------------------------- |
-| **已接受** | `docs/design/rfc/accepted/` | 取代 RFC-001，与 RFC-032 协同定义 spawn（运行时语义） |
+- [Issue #640：共享所有权与结构化并行联合修订](https://github.com/ChenXu233/YaoXiang/issues/640)
+- [RFC-008：Runtime 并发模型与调度器脱耦设计](008-runtime-concurrency-model.md)
+- [RFC-009：所有权模型](009-ownership-model.md)
+- [RFC-009a：借用证明管道](009a-borrow-proof-pipeline.md)
+- [RFC-010：统一类型语法](010-unified-type-syntax.md)
+- [RFC-011：泛型系统](011-generic-type-system.md)
+- [RFC-027：编译期谓词与统一静态验证](027-compile-time-evaluation-types.md)
+- [RFC-032：spawn 统一表达式修饰](../review/032-spawn-unified-expression.md)
