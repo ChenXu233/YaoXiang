@@ -267,7 +267,7 @@ def scan_rfcs(rfc_root=None):
                 continue
 
             frontmatter = parse_frontmatter(filepath)
-            relpath = os.path.join(dirname, filename)
+            relpath = os.path.join(dirname, filename).replace(os.sep, '/')
 
             record = {
                 'filename': filename,

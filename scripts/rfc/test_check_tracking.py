@@ -114,6 +114,7 @@ issue: "#999"
         assert len(records) == 1
         r = records[0]
         assert r['filename'] == '999-test-rfc.md'
+        assert r['relpath'] == 'draft/999-test-rfc.md'
         assert r['state'] == '草案'
         assert r['title'] == 'RFC-999: Integration Test'
         assert r['issue'] == '#999'
