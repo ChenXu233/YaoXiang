@@ -68,6 +68,26 @@ coding-rules 第五部分（`// reason:` + 豁免计数进门禁报告），**�
     python scripts/ci/check-soundness.py --jobs 8        # 并发数（默认 8，1 = 顺序）
     python scripts/ci/check-soundness.py --report-only   # 应急排查：任何情况都不阻塞（不进门禁）
     python scripts/ci/check-soundness.py --corpus <dir>  # 额外语料根：喂场景做复现/自证
+    python scripts/ci/check-soundness.py --from-probe <jsonl>  # 从语料差分 JSONL 判定（CI 用）
+
+--from-probe 数据来源与判定面
+-----------------------------
+corpus_probe（examples/corpus_probe.rs）对与 CORPUS_ROOTS 同源的三层语料
+逐文件执行 check/run，JSONL 每行一文件：{"file", "expectation",
+"check": {exit, diagnostics}, "run": {exit, stdout, diagnostics, stderr}}。
+check/run 均以被测文件所在目录为 cwd，与执行模式使用同一项目发现契约。
+behavior 与 runtime-error 记录同时含 check、run；compile-error 记录在 check 非零时只含
+check，check 为零时也含 run（健全性分叉只能由这次 run 观察）。
+diagnostics 已由探针完成 ANSI 剥离与码解析（capture_check / capture_run），
+run 步对 stdout+stderr 合并解析。本模式对 JSONL 纯解析：
+负控面 = check.exit != 0；判据面 = check.exit == 0 的记录，扫 run.diagnostics
+码前缀 ∈ E0–E5 即分叉——与 probe_file 单点同构。缺 check、check 通过却缺 run、
+重复文件等 schema 缺陷一律 exit 3，不得悄悄转入负控面。
+CI 的 Test job 在 corpus parity 步之后消费 target/corpus-current.jsonl：
+同一份执行产物复用，不再重复执行这些 check/run。pre-commit 不用本模式
+（暂存的语料可能是未提交的新文件，JSONL 里还没有它，必须独立执行）。
+文件集对账：JSONL 与 CORPUS_ROOTS 枚举不一致即 exit 3（数据源过期 /
+schema 变更的硬闸，防「绿但空」）。
 
 退出码：0 = 默认 / --report-only（不论分叉数）；1 = --strict 且分叉 > 0；
 3 = 环境错误（默认与 --strict 下；--report-only 恒 0）。
@@ -97,6 +117,9 @@ CORPUS_ROOTS: tuple[tuple[str, str], ...] = (
 
 # 健全性面 = E0–E5；E6 运行时、E7 I/O、E8 内部、W1 警告不算分叉
 SOUNDNESS_FAMILIES: tuple[str, ...] = ("E0", "E1", "E2", "E3", "E4", "E5")
+
+# CI 内 --from-probe 消费的探针产物默认路径（ci.yml 的 corpus parity 步写出）
+PROBE_JSONL_DEFAULT = "target/corpus-current.jsonl"
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 ERROR_CODE_RE = re.compile(r"error\s*\[\s*(E\d{4})\s*\]")
@@ -238,6 +261,103 @@ def probe_file(binary: Path, corpus_label: str, path: Path, root: Path, timeout:
     return record
 
 
+def load_probe_records(jsonl_path: Path) -> list[dict]:
+    """读语料差分 JSONL：每行一文件，含 expectation / check / run 结构。"""
+    if not jsonl_path.is_file():
+        raise ToolError(f"语料差分 JSONL 不存在：{jsonl_path}——先跑 corpus_probe 生成")
+    records: list[dict] = []
+    with jsonl_path.open(encoding="utf-8") as handle:
+        for line_no, line in enumerate(handle, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise ToolError(f"{jsonl_path}:{line_no} 不是合法 JSON：{exc}")
+    if not records:
+        raise ToolError(f"{jsonl_path} 为空——探针没有执行任何语料，先检查生成步骤")
+    return records
+
+
+def probe_records_from_jsonl(
+    records: list[dict], root: Path
+) -> list[dict]:
+    """把 JSONL 记录映射成本脚本的 record 形态，判定与 probe_file 单点同构。
+
+    判据面 = check.exit == 0（与 probe_file 的负控面语义一致：check 退出码
+    非 0 的语料不进判据面，只计入 check 未通过）；run 码来源 =
+    run.diagnostics 的 [code, file, line] 首元——探针已剥 ANSI 并排序，
+    本处不重复解析，只取码判族（坑 1 已由探针单点解决）。
+    """
+    expected = {
+        path.relative_to(root).as_posix(): label
+        for label, path in discover_corpus(root, [])
+    }
+    mapped: list[dict] = []
+    seen: set[str] = set()
+    for item in records:
+        if not isinstance(item, dict):
+            raise ToolError("JSONL 记录不是对象——探针 schema 变了，先修解析")
+        rel = item.get("file")
+        if not rel:
+            raise ToolError("JSONL 记录缺 file 字段——探针 schema 变了，先修解析")
+        if rel in seen:
+            raise ToolError(f"JSONL 文件重复：{rel}——探针记录集不是一文件一行")
+        seen.add(rel)
+        check = item.get("check")
+        run = item.get("run")
+        if not isinstance(check, dict) or not isinstance(check.get("exit"), int):
+            raise ToolError(f"{rel}: JSONL 记录缺 check.exit——无法判定是否进入健全性判据面")
+        check_exit = check["exit"]
+        check_passed = check_exit == 0
+        if check_passed and not isinstance(run, dict):
+            raise ToolError(f"{rel}: check 通过但 JSONL 记录缺 run——不得按无分叉放行")
+        run_exit = run.get("exit") if isinstance(run, dict) else None
+        codes: list[str] = []
+        if isinstance(run, dict):
+            diagnostics = run.get("diagnostics")
+            if check_passed and not isinstance(diagnostics, list):
+                raise ToolError(f"{rel}: check 通过但 run.diagnostics 不是列表——探针 schema 变了")
+            for diag in diagnostics or []:
+                if not isinstance(diag, (list, tuple)) or not diag:
+                    raise ToolError(f"{rel}: run.diagnostics 含非 [code, file, line] 条目")
+                code = str(diag[0])
+                if re.fullmatch(r"W\d{4}", code):
+                    continue
+                if not re.fullmatch(r"E\d{4}", code):
+                    raise ToolError(f"{rel}: run.diagnostics 含未知诊断码 {code!r}")
+                # 与执行模式 ERROR_CODE_RE 同口径：warning 不进入错误码摘要。
+                codes.append(code)
+        codes = sorted(set(codes))
+        divergences = [c for c in codes if c[:2] in SOUNDNESS_FAMILIES]
+        mapped.append(
+            {
+                "file": rel,
+                "corpus": expected.get(rel, "unknown"),
+                "check_exit": check_exit,
+                "check_timeout": False,
+                "check_passed": check_passed,
+                "run_exit": run_exit,
+                "run_timeout": False,
+                "codes": codes,
+                "divergences": divergences,
+            }
+        )
+    # 文件集对账：JSONL 与 CORPUS_ROOTS 枚举不一致 = 数据源过期或 schema 变更
+    got = {r["file"] for r in mapped}
+    missing = sorted(set(expected) - got)
+    extra = sorted(got - set(expected))
+    if missing or extra:
+        raise ToolError(
+            "JSONL 文件集与当前语料不一致（数据源过期或探针 schema 变更）：\n"
+            f"  缺失 {len(missing)} 条：{missing[:5]}{'...' if len(missing) > 5 else ''}\n"
+            f"  多出 {len(extra)} 条：{extra[:5]}{'...' if len(extra) > 5 else ''}\n"
+            "  重新生成： cargo run --quiet --example corpus_probe > target/corpus-current.jsonl"
+        )
+    return mapped
+
+
 def summarize(records: list[dict], categories: dict[str, tuple[str, ...]]) -> dict:
     passed = [r for r in records if r["check_passed"]]
     diverged = [r for r in passed if r["divergences"]]
@@ -288,10 +408,11 @@ def print_report(
     elapsed: float,
     jobs: int,
     mode: str = "default",
+    cli_note: str = " × 2 次 CLI",
 ) -> None:
     roots = " / ".join(f"{label} {count}" for label, count in summary["corpus_by_root"].items())
     print(f"[soundness] 语料 {summary['corpus']} 条：{roots}")
-    print(f"[soundness] CLI：{binary}；族→类别权威源：src/util/diagnostic/codes/mod.rs")
+    print(f"[soundness] 数据源：{binary}；族→类别权威源：src/util/diagnostic/codes/mod.rs")
     print(
         f"[soundness] 判定面：check 通过 {summary['check_passed']} 条；"
         f"check 未通过 {summary['check_failed']} 条（负控面，不判）"
@@ -328,7 +449,7 @@ def print_report(
             f"[soundness] 附：超时 check {summary['check_timeouts']} 次 / run {summary['run_timeouts']} 次"
             "（--timeout 调整）"
         )
-    print(f"[soundness] 耗时 {elapsed:.1f}s（{summary['corpus']} 条语料 × 2 次 CLI，jobs={jobs}）")
+    print(f"[soundness] 耗时 {elapsed:.1f}s（{summary['corpus']} 条语料{cli_note}，jobs={jobs}）")
     if summary["divergence_count"]:
         # 结论行必须按形态如实报——audit 时把 strict 说成「不阻塞」等于假绿
         verdict = {
@@ -365,38 +486,59 @@ def main(argv=None) -> int:
         help="额外语料根（可重复，按 **/*.yx 枚举）：把项目形态的场景喂给探针做复现，不改官方语料",
     )
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="单次 CLI 超时秒数")
+    parser.add_argument(
+        "--from-probe",
+        metavar="JSONL",
+        default=None,
+        nargs="?",
+        const=PROBE_JSONL_DEFAULT,
+        help="从语料差分 JSONL 判定（不执行 CLI），缺省 target/corpus-current.jsonl；"
+        "CI Test job 用它消费 corpus parity 步产物",
+    )
     args = parser.parse_args(argv)
 
     if args.strict and args.report_only:
         parser.error("--strict 与 --report-only 互斥")
+    if args.from_probe and args.corpus:
+        parser.error("--from-probe 与 --corpus 互斥：JSONL 只覆盖 CORPUS_ROOTS 的官方语料")
     root = Path(args.root).resolve() if args.root else REPO_ROOT
+    jobs = max(1, args.jobs)
+    started = time.monotonic()
     try:
         categories = load_categories(root)
-        binary = resolve_bin(root, args.bin)
-        corpus = discover_corpus(root, args.corpus)
+        # --from-probe 不执行 CLI,二进制可以不存在——只在对拍/执行模式解析
+        binary = None if args.from_probe else resolve_bin(root, args.bin)
+        if args.from_probe:
+            jsonl_path = Path(args.from_probe)
+            if not jsonl_path.is_absolute():
+                jsonl_path = root / jsonl_path
+            records = probe_records_from_jsonl(load_probe_records(jsonl_path), root)
+        else:
+            corpus = discover_corpus(root, args.corpus)
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                records = list(
+                    pool.map(
+                        lambda item: probe_file(binary, item[0], item[1], root, args.timeout),
+                        corpus,
+                    )
+                )
     except ToolError as exc:
         print(f"[error] {exc}", file=sys.stderr)
         return 0 if args.report_only else 3
 
-    jobs = max(1, args.jobs)
-    started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        records = list(
-            pool.map(
-                lambda item: probe_file(binary, item[0], item[1], root, args.timeout),
-                corpus,
-            )
-        )
     elapsed = time.monotonic() - started
 
     summary = summarize(records, categories)
     summary["elapsed_secs"] = round(elapsed, 2)
     summary["jobs"] = jobs
+    summary["mode"] = "from-probe" if args.from_probe else "execute"
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
         mode = "strict" if args.strict else ("report-only" if args.report_only else "default")
-        print_report(summary, categories, str(binary), elapsed, jobs, mode)
+        source = f"JSONL:{jsonl_path}" if args.from_probe else str(binary)
+        cli_note = " × JSONL 解析" if args.from_probe else " × 2 次 CLI"
+        print_report(summary, categories, source, elapsed, jobs, mode, cli_note)
 
     if args.strict and summary["divergence_count"]:
         return 1

@@ -388,7 +388,9 @@ jobs:
       # 判据面只由它消费；此前只挂 pre-commit，CI 与本地钩子口径脱节（直接推送 /
       # 机器人提交无人校验）。
       - name: Soundness probe (check ⇒ run same error family)
-        run: python3 scripts/ci/check-soundness.py --strict
+        run: |
+          python3 -m unittest discover -s scripts/ci -p "test_check_soundness.py" -v
+          python3 scripts/ci/check-soundness.py --from-probe --strict
 
   # Windows x86-64 AOT 宿主测试。此作业编译并运行 AOT 后端，不是打包安装包：
   # 安装包由 dist-release.yml 的 build-installer（Inno Setup）在发布时制作。

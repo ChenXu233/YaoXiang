@@ -14,6 +14,11 @@
 //!   指针形态（`@` 后接 ≥9 位十进制，如 `struct@2189...`）归一为 `@<ptr>`——
 //!   地址不属行为语义（99-demos/borrow_conflict_basic.yx 实测每次进程分配不同）
 //! - `dump_bytecode`：本探针不覆盖——字节码比对仅属 C1/C2 阶段（07 表注）
+//! - 每条记录都带 `check`：behavior 与 runtime-error 同时带 `run`；compile-error 在 check
+//!   非零时只带 `check`，check 为零时也带 `run`（健全性门禁必须观察这条分叉）；CI 的
+//!   soundness 门禁复用同一 JSONL，不再次执行 check/run
+//! - check/run 都在被测文件所在目录执行：多文件夹具从项目目录发现 manifest，不能从仓库根
+//!   目录用绝对路径绕过项目配置
 //!
 //! 判定语义（expect/skip/mode）由 `util::test_markers::TestFileSpec` 单点解析——
 //! 与 yx_runner / yx_multifile_runner / `yaoxiang test` 同一实现（禁令三）。
@@ -143,13 +148,26 @@ fn probe_file(
         Expectation::Behavior => json!({
             "file": relative,
             "expectation": "behavior",
+            "check": capture_check(binary, manifest, file, spec.verify.as_ref()),
             "run": capture_run(binary, manifest, file, spec.mode.as_ref(), spec.verify.as_ref()),
         }),
-        Expectation::CompileError(_) => json!({
-            "file": relative,
-            "expectation": "compile-error",
-            "check": capture_check(binary, manifest, file, spec.verify.as_ref()),
-        }),
+        Expectation::CompileError(_) => {
+            let check = capture_check(binary, manifest, file, spec.verify.as_ref());
+            if check.get("exit").and_then(Value::as_i64) == Some(0) {
+                json!({
+                    "file": relative,
+                    "expectation": "compile-error",
+                    "check": check,
+                    "run": capture_run(binary, manifest, file, spec.mode.as_ref(), spec.verify.as_ref()),
+                })
+            } else {
+                json!({
+                    "file": relative,
+                    "expectation": "compile-error",
+                    "check": check,
+                })
+            }
+        }
         Expectation::RuntimeError(_) => json!({
             "file": relative,
             "expectation": "runtime-error",
@@ -173,6 +191,7 @@ fn capture_check(
     }
     let output = command
         .arg(file)
+        .current_dir(file.parent().unwrap_or(manifest))
         .output()
         .unwrap_or_else(|e| panic!("spawn check 失败 {}: {e}", file.display()));
     let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));
@@ -207,6 +226,7 @@ fn capture_run(
     }
     let output = command
         .arg(file)
+        .current_dir(file.parent().unwrap_or(manifest))
         .output()
         .unwrap_or_else(|e| panic!("spawn run 失败 {}: {e}", file.display()));
     let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));

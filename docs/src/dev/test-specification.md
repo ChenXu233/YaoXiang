@@ -700,6 +700,11 @@ E3 代码生成、E4 泛型、E5 模块。族→类别的权威源是 `src/util/
 把钩子改回 report-only。翻闸判据（三类已知分叉归零 + 变异自证 + 耗时预算）与实测数字写在
 脚本头部注释里。
 
+CI 在语料差分步骤之后以 `--from-probe` 消费该步骤生成的同一份 JSONL，不重复执行 check/run。
+探针对每条语料记录 check 结果；check 通过的记录还必须有 run 与结构化诊断，缺字段、
+重复文件或文件集漂移均按输入错误拒绝。pre-commit 仍独立执行语料，因为暂存的新语料尚未进入
+已生成的 JSONL。
+
 判据面 = 上列三处语料，与语料差分基线的记录集同源。三套 E3 判据面
 （`tests/yaoxiang-multifile/` 下的 `e3005-mono-max-depth`、`e3020-missing-main-binding`、
 `e3022-entry-signature`）以 `// expect: compile-error E30XX` 入库：对应的实现缺陷已在
