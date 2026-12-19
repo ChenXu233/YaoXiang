@@ -3306,6 +3306,21 @@ test_native_fbip_loop_string_concat_reuses_buffer_with_single_alloc	tests/integr
 test_native_loop_overwrite_mut_owned_locals_releases_previous_values	tests/integration/native_aot.rs	helperx8	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fbip_std_list_loop_reuses_vec_in_place_matches_vm	tests/integration/native_aot.rs	helperx5	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_fbip_std_list_string_and_shared_cow_match_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dead_string_phi_with_unknown_incoming_is_rejected	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_dead_vec_phi_with_unknown_incoming_is_rejected	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_string_with_two_discarding_returns_is_released_once_per_path	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_cross_block_mutated_vec_with_discarding_return_is_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_direct_call_string_is_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_direct_call_without_destination_releases_string	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_direct_call_without_destination_releases_vec_string_elements	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_calldyn_string_is_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_calldyn_without_destination_releases_string	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_calldyn_without_destination_releases_vec_string_elements	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_string_add_is_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_alloc_array_is_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_make_closure_is_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_new_tuple_releases_owned_fields	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_discarded_create_variant_releases_owned_payload	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_discarded_list_get_string_is_released	tests/integration/native_aot.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_discarded_list_vec_results_are_released	tests/integration/native_aot.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_discarded_list_append_vec_result_is_released	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

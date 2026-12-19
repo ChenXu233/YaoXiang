@@ -26,9 +26,10 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    owned_value_rule, owns_heap_object, std_list_op, CAbiType, ConstructorSpec, ContainerScalar,
-    EnumLayout, EnumPayload, ExternCFuncSpec, FunctionAnalysis, ModuleAnalysis, OwnedSignature,
-    OwnedValueRule, ScalarType, StdListOp, StructLayout, TupleShape,
+    fn_signature_with_types, owned_value_rule, owns_heap_object, std_list_op, CAbiType,
+    ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload, ExternCFuncSpec, FunctionAnalysis,
+    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, StdListOp, StructLayout,
+    TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -736,7 +737,17 @@ impl<'ctx> Emitter<'ctx> {
                     }
                 }
                 match instruction {
-                    Instruction::Phi { .. } => {}
+                    Instruction::Phi { dst, .. } => {
+                        let Operand::Value(id) = dst else {
+                            bail!("Phi destination must be an SSA value: {dst:?}")
+                        };
+                        if analysis.dead_owned_results.contains(&id.0) {
+                            let value = values.remove(&id.0).ok_or_else(|| {
+                                anyhow!("dead Phi ValueId({}) has no LLVM definition", id.0)
+                            })?;
+                            self.release_owned_value(value)?;
+                        }
+                    }
                     Instruction::Jmp { target, .. } => {
                         let target_block = flat_to_block
                             .get(target)
@@ -1425,7 +1436,26 @@ impl<'ctx> Emitter<'ctx> {
                             .into(),
                     );
                 }
-                let return_type = self.destination_scalar_type(dst.as_ref(), analysis)?;
+                // 返回类型属于 callee 的 Fn 类型事实；dst=None 只表示结果被丢弃，
+                // 不表示函数返回 Void。
+                let return_type = match func {
+                    Operand::Value(id) => {
+                        let mono = analysis.value_mono(*id)?;
+                        fn_signature_with_types(
+                            mono,
+                            &analysis.struct_shapes,
+                            &analysis.enum_layouts,
+                        )?
+                        .map(|(_, returns)| returns)
+                        .ok_or_else(|| {
+                            anyhow!(
+                                "CallDyn callee ValueId({}) has non-function type {mono:?}",
+                                id.0
+                            )
+                        })?
+                    }
+                    other => bail!("CallDyn callee has non-value operand {other:?}"),
+                };
                 let signature = llvm_type(self.context, return_type).map_or_else(
                     || self.context.void_type().fn_type(&param_types, false),
                     |ty| ty.fn_type(&param_types, false),
@@ -1436,19 +1466,17 @@ impl<'ctx> Emitter<'ctx> {
                     &call_arguments,
                     "calldyn",
                 ))?;
-                if let Some(dst) = dst {
-                    let returned = if return_type == ScalarType::Void {
-                        Value::void()
-                    } else {
-                        Value {
-                            ty: return_type,
-                            repr: call.try_as_basic_value().basic(),
-                        }
-                    };
-                    // R3 转移：被调闭包的 Ret 把引用交给 caller，CallDyn 的 dst
-                    // 收养（不再 retain）。
-                    self.write(&mut *locals, values, dst, returned, analysis)?;
-                }
+                let returned = if return_type == ScalarType::Void {
+                    Value::void()
+                } else {
+                    Value {
+                        ty: return_type,
+                        repr: call.try_as_basic_value().basic(),
+                    }
+                };
+                // R3 转移：被调闭包的 Ret 把引用交给 caller；活 dst 收养，
+                // 无 dst 或 owned 死 SSA 立即释放（不再 retain）。
+                self.write_call_result(&mut *locals, values, dst.as_ref(), returned, analysis)?;
             }
             Instruction::LoadUpvalue {
                 dst, upvalue_idx, ..
@@ -1512,14 +1540,16 @@ impl<'ctx> Emitter<'ctx> {
                     )?;
                 } else if name == "std.assert.assert" {
                     self.emit_assert(call_values, *span)?;
-                    if let Some(dst) = dst {
-                        self.write(&mut *locals, values, dst, Value::void(), analysis)?;
-                    }
+                    self.write_call_result(
+                        &mut *locals,
+                        values,
+                        dst.as_ref(),
+                        Value::void(),
+                        analysis,
+                    )?;
                 } else if let Some(builtin) = super::analysis::std_builtin(name) {
                     let returned = self.emit_std_builtin(name, &call_values, &builtin, *span)?;
-                    if let Some(dst) = dst {
-                        self.write(&mut *locals, values, dst, returned, analysis)?;
-                    }
+                    self.write_call_result(&mut *locals, values, dst.as_ref(), returned, analysis)?;
                 } else {
                     let resolved = def
                         .and_then(|id| self.analysis.definitions.get(&id.0))
@@ -1571,24 +1601,36 @@ impl<'ctx> Emitter<'ctx> {
                             );
                         }
                         let call = llvm(self.builder.build_call(target, &call_args, "call"))?;
-                        if let Some(dst) = dst {
-                            let returned = if return_type == ScalarType::Void {
-                                Value::void()
-                            } else {
-                                Value {
-                                    ty: return_type,
-                                    repr: call.try_as_basic_value().basic(),
-                                }
-                            };
-                            // R3 转移：callee 的 Ret 把引用交给 caller，Call 的 dst
-                            // 收养（不再 retain）。
-                            self.write(&mut *locals, values, dst, returned, analysis)?;
-                        }
+                        let returned = if return_type == ScalarType::Void {
+                            Value::void()
+                        } else {
+                            Value {
+                                ty: return_type,
+                                repr: call.try_as_basic_value().basic(),
+                            }
+                        };
+                        // R3 转移：callee 的 Ret 把引用交给 caller；活 dst 收养，
+                        // 无 dst 或 owned 死 SSA 立即释放（不再 retain）。
+                        self.write_call_result(
+                            &mut *locals,
+                            values,
+                            dst.as_ref(),
+                            returned,
+                            analysis,
+                        )?;
                     }
                 }
             }
             Instruction::Ret { value, .. } => {
                 if signature.return_type == ScalarType::Void {
+                    if let Some(id) = analysis.discarded_owned_ret_values.get(&instruction_index) {
+                        // 每个互斥 Void Ret 都在自己的出口释放同一 SSA 的持有引用。
+                        // 不移除编译期值表：其它分支的 Ret 仍需读取同一个定义。
+                        let value = values.get(id).copied().ok_or_else(|| {
+                            anyhow!("discarded Ret ValueId({id}) has no live LLVM definition")
+                        })?;
+                        self.release_owned_value(value)?;
+                    }
                     // S4.1：被移出的容器局部槽在作用域出口补一次 release（每条
                     // Ret 路径各一次；集合只含非帧前段、无 Drop(Local) 事实的 Vec 槽）。
                     self.release_implicit_container_slots(locals, analysis)?;
@@ -2659,6 +2701,14 @@ impl<'ctx> Emitter<'ctx> {
                 bail!("control-flow instruction reached instruction emitter")
             }
             other => bail!("unsupported instruction reached LLVM emission: {other:?}"),
+        }
+        if let Some(id) = analysis.dead_owned_after_mutation.get(&instruction_index) {
+            // 容器必须先完成最后一次初始化/变更，再结清这个没有其他消费者的
+            // SSA 引用；release 只可能跟在 StoreIndex/StoreField 之后。
+            let value = values
+                .remove(id)
+                .ok_or_else(|| anyhow!("dead mutated ValueId({id}) has no live LLVM definition"))?;
+            self.release_owned_value(value)?;
         }
         Ok((matches!(instruction, Instruction::Ret { .. }), split_exit))
     }
@@ -3934,7 +3984,7 @@ impl<'ctx> Emitter<'ctx> {
         Ok(())
     }
 
-    /// 目标操作数的标量类型（CallDyn 的返回类型）：值看值表、槽位看分析层的槽位类型。
+    /// 目标操作数的标量类型：值看值表、槽位看分析层的槽位类型。
     fn destination_scalar_type(
         &self,
         dst: Option<&Operand>,
@@ -5926,6 +5976,12 @@ impl<'ctx> Emitter<'ctx> {
                         value.ty
                     )
                 }
+                if analysis.dead_owned_results.contains(&id.0) {
+                    // 无使用且无 Drop 的 owned 定义在创建点直接结清；不把一个
+                    // 已释放的句柄留在 SSA 值表里供后续意外读取。
+                    self.release_owned_value(value)?;
+                    return Ok(());
+                }
                 values.insert(id.0, value);
                 Ok(())
             }
@@ -5955,8 +6011,8 @@ impl<'ctx> Emitter<'ctx> {
         }
     }
 
-    /// 直接调用结果没有接收者，或接收值已被分析证明无任何使用与 Drop 时，
-    /// 立即释放它持有的引用；其余结果由 dst 按既有所有权规则收养。
+    /// 调用结果没有接收者时立即释放；其余结果交给 `write`，由它统一处理
+    /// 活目的地收养与 owned 死 SSA 的立即释放。
     fn write_call_result(
         &mut self,
         locals: &mut HashMap<usize, Slot<'ctx>>,
@@ -5965,11 +6021,7 @@ impl<'ctx> Emitter<'ctx> {
         returned: Value<'ctx>,
         analysis: &FunctionAnalysis,
     ) -> Result<()> {
-        let is_dead_owned = matches!(
-            dst,
-            Some(Operand::Value(id)) if analysis.dead_owned_call_results.contains(&id.0)
-        );
-        if dst.is_none() || is_dead_owned {
+        if dst.is_none() {
             if owns_heap_object(returned.ty) {
                 self.release_owned_value(returned)?;
             }

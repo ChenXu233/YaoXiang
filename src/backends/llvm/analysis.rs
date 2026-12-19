@@ -1570,9 +1570,14 @@ pub(super) struct FunctionAnalysis {
     pub(super) variant_payloads: HashMap<usize, EnumPayload>,
     /// `VariantPayload` 产出的死值（如通配符 `_`），无任何使用点，跳过 retain。
     pub(super) dead_variant_payloads: HashSet<u32>,
-    /// 语句位置被丢弃（0 次使用且无 `Drop(Value)`）的 owned `Call` 返回 SSA 值集合，
-    /// 发射层立即释放返回值防止堆对象泄漏。
-    pub(super) dead_owned_call_results: HashSet<u32>,
+    /// 0 次使用且无 `Drop(Value)` 的 owned SSA 结果集合，发射层在定义点立即释放。
+    pub(super) dead_owned_results: HashSet<u32>,
+    /// 仅有 `StoreIndex`/`StoreField` 变更使用、无其他使用与 Drop 的 owned SSA：
+    /// 键是同一基本块内最后一个变更指令的扁平序号，值是待释放的 SSA。
+    pub(super) dead_owned_after_mutation: HashMap<usize, u32>,
+    /// Void 函数在尾 `Ret` 丢弃的 owned SSA：键是 Ret 的扁平指令序号。
+    /// 每个运行路径在自己的出口结算，不能按全函数使用数在定义点提前释放。
+    pub(super) discarded_owned_ret_values: HashMap<usize, u32>,
     /// 无 `Drop(Value)` 但有唯一消费点（如 `Move`/`Store`/`Ret`）的 `VariantPayload`
     /// SSA 值：在 `VariantPayload` 处 retain 一次，在唯一消费点直接转移所有权（不再额外 retain）。
     pub(super) transferred_variant_payloads: HashSet<u32>,
@@ -3430,8 +3435,10 @@ fn analyze_stream(
     // 统计 SSA 值的使用次数与 Drop 集合（供 VariantPayload 所有权判定使用）。
     let mut value_use_counts: HashMap<u32, usize> = HashMap::new();
     let mut value_single_consuming_use: HashMap<u32, bool> = HashMap::new();
+    let mut value_mutation_uses: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut value_non_mutation_uses: HashSet<u32> = HashSet::new();
     let mut dropped_values: HashSet<u32> = HashSet::new();
-    for instruction in instructions {
+    for (index, instruction) in instructions.iter().copied().enumerate() {
         if let Instruction::Drop {
             src: Operand::Value(id),
             ..
@@ -3448,6 +3455,17 @@ fn analyze_stream(
                 | Instruction::NewTuple { .. }
                 | Instruction::CreateVariant { .. }
         );
+        let mutation_dst = match instruction {
+            Instruction::StoreIndex {
+                dst: dst @ Operand::Value(id),
+                ..
+            }
+            | Instruction::StoreField {
+                dst: dst @ Operand::Value(id),
+                ..
+            } => Some((id.0, dst)),
+            _ => None,
+        };
         for operand in instruction.use_operands() {
             if let Operand::Value(id) = operand {
                 let count = value_use_counts.entry(id.0).or_insert(0);
@@ -3456,6 +3474,15 @@ fn analyze_stream(
                     value_single_consuming_use.insert(id.0, is_consuming_copy);
                 } else {
                     value_single_consuming_use.insert(id.0, false);
+                }
+                if mutation_dst
+                    .is_some_and(|(target, dst)| target == id.0 && std::ptr::eq(operand, dst))
+                {
+                    value_mutation_uses.entry(id.0).or_default().push(index);
+                } else {
+                    // Void Ret 由 discarded_owned_ret_values 在出口结算；这里把 Ret
+                    // 记为其他使用，避免同块 after-mutation 与 Ret 双重释放。
+                    value_non_mutation_uses.insert(id.0);
                 }
             }
         }
@@ -4106,14 +4133,6 @@ fn analyze_stream(
                 }
                 if let Some(dst) = dst {
                     write(dst, returned, &mut result, globals)?;
-                    if let Operand::Value(id) = dst {
-                        if owns_heap_object(returned)
-                            && value_use_counts.get(&id.0).copied().unwrap_or(0) == 0
-                            && !dropped_values.contains(&id.0)
-                        {
-                            result.dead_owned_call_results.insert(id.0);
-                        }
-                    }
                 }
             }
             Instruction::Ret { value, .. } => {
@@ -4121,15 +4140,16 @@ fn analyze_stream(
                     if let Some(value) = value {
                         let actual = read(value, &result)?;
                         // Void 函数块尾表达式的结果被丢弃（例如 main 最后一条
-                        // `list.pop([...])`）：若它是仅被这条 Ret 使用的拥有堆结果，
-                        // 没有 Drop 也没有返回值收养，发射层须在调用点释放。
+                        // `list.pop([...])`）：owned 结果没有 Drop 也没有返回值收养，
+                        // 每个丢弃 Ret 在自己的运行路径出口释放，不能按全函数使用数
+                        // 在定义点释放（互斥分支可能有多个这样的 Ret）。
                         if let Operand::Value(id) = value {
                             if owns_heap_object(actual)
                                 && !result.borrowed_values.contains(&id.0)
-                                && value_use_counts.get(&id.0).copied() == Some(1)
+                                && !result.borrowed_index_results.contains(&id.0)
                                 && !dropped_values.contains(&id.0)
                             {
-                                result.dead_owned_call_results.insert(id.0);
+                                result.discarded_owned_ret_values.insert(index, id.0);
                             }
                         }
                     }
@@ -4852,12 +4872,19 @@ fn analyze_stream(
                 // 可观察性边界：VM 的帧槽默认值是 Void，而 AOT 只能按 Phi 的 dst
                 // 类型物化 undef。合并值被使用（live）时，undef 会变成可观察的
                 // 未定义值，与 Local「读点在某条路径上没有写」的拒绝口径一致；
-                // 死合流（无使用点）不可观察，保留在支持集内。Void 合并值没有
-                // LLVM phi 形态、不物化 undef，不在此判据内。
+                // 死合流的标量 undef 不可观察，保留在支持集内；owning 死合流会在
+                // 发射层释放整个 Phi，unknown 边的 undef 不能伪造成持有者。Void
+                // 合并值没有 LLVM phi 形态、不物化 undef，不在此判据内。
                 if let Some(label) = unknown_incoming {
                     if phi_type != ScalarType::Void && used_values.contains(&id.0) {
                         return Err(unsupported(format!(
                             "Phi ValueId({}) merges an explicitly unknown value from predecessor {label} into a live result; AOT does not materialize the VM frame-slot default (Void) as undef for observable merge values",
+                            id.0
+                        )));
+                    }
+                    if owns_heap_object(phi_type) {
+                        return Err(unsupported(format!(
+                            "Phi ValueId({}) merges an explicitly unknown value from predecessor {label} into a dead owning result; releasing the merge would release an undef on the unknown path",
                             id.0
                         )));
                     }
@@ -5172,6 +5199,47 @@ fn analyze_stream(
                 return Err(unsupported(format!(
                     "instruction outside the straight-line AOT-1 subset: {other:?}"
                 )))
+            }
+        }
+        // 所有 owned SSA 定义共用同一死结果判据。借用参数/索引结果没有自己的
+        // 引用；dead VariantPayload 只物化零值，三类都不得进入释放集合。
+        for operand in instruction.def_operands() {
+            let Operand::Value(id) = operand else {
+                continue;
+            };
+            if result.borrowed_values.contains(&id.0)
+                || result.borrowed_index_results.contains(&id.0)
+                || result.dead_variant_payloads.contains(&id.0)
+            {
+                continue;
+            }
+            // 这是辅助释放登记，不是新的类型门：原指令臂允许的无 ScalarType
+            // 事实值（如显式未知的死 Phi）保持原有接受/拒绝行为。
+            let Ok(ty) = result.value_type(*id) else {
+                continue;
+            };
+            if !owns_heap_object(ty) || dropped_values.contains(&id.0) {
+                continue;
+            }
+            let use_count = value_use_counts.get(&id.0).copied().unwrap_or(0);
+            if use_count == 0 {
+                result.dead_owned_results.insert(id.0);
+            } else if !value_non_mutation_uses.contains(&id.0) {
+                let block_end = block_starts
+                    .iter()
+                    .copied()
+                    .find(|start| *start > index)
+                    .unwrap_or(instructions.len());
+                if let Some(uses) = value_mutation_uses.get(&id.0) {
+                    if uses
+                        .iter()
+                        .all(|use_index| *use_index > index && *use_index < block_end)
+                    {
+                        if let Some(release_at) = uses.last().copied() {
+                            result.dead_owned_after_mutation.insert(release_at, id.0);
+                        }
+                    }
+                }
             }
         }
         if instruction_uses_variant_derived {

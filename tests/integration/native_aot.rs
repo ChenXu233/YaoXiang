@@ -1,6 +1,7 @@
 //! LLVM AOT-0/AOT-1 构建与运行判据。
 //!
 //! 规范来源：RFC-018 §编译流程、附录 B；llvm-aot-execution §1/§2/双后端等价。
+//! 所有权契约：RFC-009 §1.1（Move/返回接管）与 §3.2（Drop、release 与递归 destroy）。
 //! 测试经公共构建 API 与 CLI 驱动真实 Driver，不手工构造 LLVM 或 ModuleIR。
 
 use std::path::PathBuf;
@@ -8357,6 +8358,668 @@ mod enabled {
         // Act / Assert
         assert_native_matches_vm(source, "fbip_list_string_cow");
         assert_native_rc_release(source, "fbip_list_string_cow_rc");
+    }
+
+    /// 合成 IR：直接/间接调用返回 owned String 或 Vec(String)，但调用没有目的地。
+    /// 两种 ABI 都必须立即释放返回值；Vec 情形还须递归释放元素引用。
+    fn discarded_call_without_destination_module(
+        dynamic: bool,
+        vec_string: bool,
+    ) -> ModuleIR {
+        let (return_type, callee_values, mut callee_instructions, result) = if vec_string {
+            let vec_type = MonoType::make_vec(MonoType::make_string());
+            (
+                vec_type.clone(),
+                vec![
+                    string_value_info(0),
+                    ValueInfo {
+                        ty: vec_type,
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                ],
+                vec![
+                    Instruction::Add {
+                        dst: Operand::Value(ValueId(0)),
+                        lhs: Operand::Const(ConstValue::String("a".to_string())),
+                        rhs: Operand::Const(ConstValue::String("b".to_string())),
+                        span: Span::dummy(),
+                    },
+                    Instruction::AllocArray {
+                        dst: Operand::Value(ValueId(1)),
+                        size: Operand::Const(ConstValue::Int(1)),
+                        elem_size: Operand::Const(ConstValue::Int(8)),
+                        span: Span::dummy(),
+                    },
+                    Instruction::StoreIndex {
+                        dst: Operand::Value(ValueId(1)),
+                        index: Operand::Const(ConstValue::Int(0)),
+                        src: Operand::Value(ValueId(0)),
+                        span: Span::dummy(),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(0)),
+                        span: Span::dummy(),
+                    },
+                ],
+                ValueId(1),
+            )
+        } else {
+            (
+                MonoType::make_string(),
+                vec![string_value_info(0)],
+                vec![Instruction::Add {
+                    dst: Operand::Value(ValueId(0)),
+                    lhs: Operand::Const(ConstValue::String("a".to_string())),
+                    rhs: Operand::Const(ConstValue::String("b".to_string())),
+                    span: Span::dummy(),
+                }],
+                ValueId(0),
+            )
+        };
+        callee_instructions.push(Instruction::Ret {
+            value: Some(Operand::Value(result)),
+            span: Span::dummy(),
+        });
+        let callee = FunctionIR {
+            name: "make_owned".to_string(),
+            def: None,
+            params: vec![],
+            return_type: return_type.clone(),
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: callee_instructions,
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values: callee_values,
+                value_slots: vec![],
+            },
+        };
+        let (values, mut instructions) = if dynamic {
+            (
+                vec![ValueInfo {
+                    ty: MonoType::Fn {
+                        params: vec![],
+                        return_type: Box::new(return_type),
+                    },
+                    debug_name: None,
+                    defining_block: 0,
+                }],
+                vec![
+                    Instruction::MakeClosure {
+                        dst: Operand::Value(ValueId(0)),
+                        func: "make_owned".to_string(),
+                        def: None,
+                        env: vec![],
+                        span: Span::dummy(),
+                    },
+                    Instruction::CallDyn {
+                        dst: None,
+                        func: Operand::Value(ValueId(0)),
+                        args: vec![],
+                        span: Span::dummy(),
+                    },
+                    Instruction::Drop {
+                        src: Operand::Value(ValueId(0)),
+                        span: Span::dummy(),
+                    },
+                ],
+            )
+        } else {
+            (
+                vec![],
+                vec![Instruction::Call {
+                    dst: None,
+                    func: Operand::Const(ConstValue::String("make_owned".to_string())),
+                    args: vec![],
+                    def: None,
+                    span: Span::dummy(),
+                }],
+            )
+        };
+        instructions.push(Instruction::Ret {
+            value: None,
+            span: Span::dummy(),
+        });
+        let main = FunctionIR {
+            name: "main".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions,
+                    successors: vec![],
+                }],
+                entry: 0,
+                locals: vec![],
+                values,
+                value_slots: vec![],
+            },
+        };
+        ModuleIR {
+            entry_function: Some("main".to_string()),
+            functions: vec![main, callee],
+            ..ModuleIR::default()
+        }
+    }
+
+    fn assert_synthetic_owned_allocation_count(
+        module: &ModuleIR,
+        stem: &str,
+        expected_alloc: u64,
+    ) {
+        for optimize in [false, true] {
+            let (_dir, executable) = build_synthetic(module, stem, optimize);
+            let output = run_native_with_rc_trace(&executable);
+            assert!(
+                output.status.success(),
+                "single-allocation fixture {stem} must run (optimize={optimize}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let trace = parse_rc_trace(&output.stderr);
+            assert_eq!(
+                (trace.alloc, trace.free, trace.live),
+                (expected_alloc, expected_alloc, 0),
+                "discarded owned result must recursively release every allocation (fixture={stem}, optimize={optimize})"
+            );
+        }
+    }
+
+    fn assert_synthetic_single_owned_allocation(
+        module: &ModuleIR,
+        stem: &str,
+    ) {
+        assert_synthetic_owned_allocation_count(module, stem, 1);
+    }
+
+    /// 一条真实 owning incoming 与一条显式未知 incoming 合成死 Phi。
+    /// 未知边在发射层会成为 undef，因此不能把整个 Phi 当作 owning 值释放。
+    fn owned_dead_unknown_phi_module(
+        owned_type: MonoType,
+        owned_definition: impl FnOnce(ValueId) -> Instruction,
+    ) -> ModuleIR {
+        let function = FunctionIR {
+            name: "owned_dead_unknown_phi".to_string(),
+            def: None,
+            params: vec![MonoType::Bool],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![
+                    BasicBlock {
+                        label: 0,
+                        instructions: vec![
+                            Instruction::Load {
+                                dst: Operand::Value(ValueId(0)),
+                                src: Operand::Const(ConstValue::Void),
+                                span: Span::dummy(),
+                            },
+                            Instruction::JmpIfNot {
+                                cond: Operand::Arg(0),
+                                target: 4,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![1, 2],
+                    },
+                    BasicBlock {
+                        label: 1,
+                        instructions: vec![
+                            owned_definition(ValueId(1)),
+                            Instruction::Jmp {
+                                target: 5,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![3],
+                    },
+                    BasicBlock {
+                        label: 2,
+                        instructions: vec![Instruction::Jmp {
+                            target: 5,
+                            span: Span::dummy(),
+                        }],
+                        successors: vec![3],
+                    },
+                    BasicBlock {
+                        label: 3,
+                        instructions: vec![
+                            Instruction::Phi {
+                                dst: Operand::Value(ValueId(2)),
+                                incoming: vec![
+                                    (1, Operand::Value(ValueId(1))),
+                                    (2, Operand::Value(ValueId(0))),
+                                ],
+                                span: Span::new(Position::new(6, 9), Position::new(6, 9)),
+                            },
+                            Instruction::Ret {
+                                value: None,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![],
+                    },
+                ],
+                entry: 0,
+                locals: vec![],
+                values: vec![
+                    ValueInfo {
+                        ty: MonoType::TypeRef(
+                            yaoxiang::frontend::core::types::identity::Nominal::flat("?")
+                                .expect("'?' is a valid bare type name"),
+                        ),
+                        debug_name: None,
+                        defining_block: 0,
+                    },
+                    ValueInfo {
+                        ty: owned_type.clone(),
+                        debug_name: None,
+                        defining_block: 1,
+                    },
+                    ValueInfo {
+                        ty: owned_type,
+                        debug_name: None,
+                        defining_block: 3,
+                    },
+                ],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.functions.push(function);
+        for arm in [true, false] {
+            module.init.push(Instruction::Call {
+                dst: None,
+                func: Operand::Const(ConstValue::String("owned_dead_unknown_phi".to_string())),
+                args: vec![Operand::Const(ConstValue::Bool(arm))],
+                def: None,
+                span: Span::dummy(),
+            });
+        }
+        module
+    }
+
+    fn assert_owned_dead_unknown_phi_rejected(
+        module: &ModuleIR,
+        stem: &str,
+    ) {
+        let mut failures = Vec::new();
+        for optimize in [false, true] {
+            let dir = TempDir::new().expect("owned unknown Phi rejection tempdir");
+            let source = dir.path().join(format!("{stem}.yx"));
+            let output = dir.path().join(stem);
+            let stage = if optimize { "O2" } else { "O0" };
+            match compile_ir_to_executable(module, &source.display().to_string(), &output, optimize)
+            {
+                Ok(()) => failures.push(format!("{stage}: accepted")),
+                Err(error) => {
+                    let detail = error.to_string();
+                    if !(detail.contains("ValueId(2)")
+                        && detail.contains("explicitly unknown")
+                        && detail.contains("dead owning result")
+                        && detail.contains(":6:9"))
+                    {
+                        failures.push(format!("{stage}: wrong diagnostic: {detail}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "owned dead Phi with unknown incoming must be rejected with its hazard and position at both optimization levels: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_dead_string_phi_with_unknown_incoming_is_rejected() {
+        // Arrange: String Add 提供真实 owning 边，另一边是物化 undef 的显式未知。
+        let module =
+            owned_dead_unknown_phi_module(MonoType::make_string(), |dst| Instruction::Add {
+                dst: Operand::Value(dst),
+                lhs: Operand::Const(ConstValue::String("a".to_string())),
+                rhs: Operand::Const(ConstValue::String("b".to_string())),
+                span: Span::dummy(),
+            });
+
+        // Act
+        assert_owned_dead_unknown_phi_rejected(&module, "dead_string_unknown_phi");
+
+        // Assert: helper 已在 O0/O2 断言带位置拒绝，不接受释放 undef 的模块。
+    }
+
+    #[test]
+    fn test_native_dead_vec_phi_with_unknown_incoming_is_rejected() {
+        // Arrange: Vec 分配提供真实 owning 边，未知边同样不能按 Vec 句柄释放。
+        let module = owned_dead_unknown_phi_module(MonoType::make_vec(MonoType::Int(64)), |dst| {
+            Instruction::AllocArray {
+                dst: Operand::Value(dst),
+                size: Operand::Const(ConstValue::Int(0)),
+                elem_size: Operand::Const(ConstValue::Int(8)),
+                span: Span::dummy(),
+            }
+        });
+
+        // Act
+        assert_owned_dead_unknown_phi_rejected(&module, "dead_vec_unknown_phi");
+
+        // Assert: helper 已在 O0/O2 断言带位置拒绝，不接受释放 undef 的模块。
+    }
+
+    fn string_with_two_discarding_returns_module(arm: bool) -> ModuleIR {
+        let function = FunctionIR {
+            name: "string_discarding_returns".to_string(),
+            def: None,
+            params: vec![MonoType::Bool],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![
+                    BasicBlock {
+                        label: 0,
+                        instructions: vec![
+                            Instruction::Add {
+                                dst: Operand::Value(ValueId(0)),
+                                lhs: Operand::Const(ConstValue::String("a".to_string())),
+                                rhs: Operand::Const(ConstValue::String("b".to_string())),
+                                span: Span::dummy(),
+                            },
+                            Instruction::JmpIfNot {
+                                cond: Operand::Arg(0),
+                                target: 3,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![1, 2],
+                    },
+                    BasicBlock {
+                        label: 1,
+                        instructions: vec![Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(0))),
+                            span: Span::dummy(),
+                        }],
+                        successors: vec![],
+                    },
+                    BasicBlock {
+                        label: 2,
+                        instructions: vec![Instruction::Ret {
+                            value: Some(Operand::Value(ValueId(0))),
+                            span: Span::dummy(),
+                        }],
+                        successors: vec![],
+                    },
+                ],
+                entry: 0,
+                locals: vec![],
+                values: vec![string_value_info(0)],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.functions.push(function);
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("string_discarding_returns".to_string())),
+            args: vec![Operand::Const(ConstValue::Bool(arm))],
+            def: None,
+            span: Span::dummy(),
+        });
+        module
+    }
+
+    #[test]
+    fn test_native_string_with_two_discarding_returns_is_released_once_per_path() {
+        // Arrange: 同一个 owned String 被两个互斥 Void Ret 使用，定义点不能决定释放路径。
+        for arm in [false, true] {
+            let module = string_with_two_discarding_returns_module(arm);
+
+            // Act
+            assert_synthetic_single_owned_allocation(
+                &module,
+                &format!("string_discarding_returns_{arm}"),
+            );
+
+            // Assert: helper 已在 O0/O2 断言当前路径 (alloc, free, live) == (1, 1, 0)。
+        }
+    }
+
+    fn cross_block_mutated_vec_with_discarding_return_module() -> ModuleIR {
+        let function = FunctionIR {
+            name: "cross_block_mutated_vec".to_string(),
+            def: None,
+            params: vec![],
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![
+                    BasicBlock {
+                        label: 0,
+                        instructions: vec![
+                            Instruction::AllocArray {
+                                dst: Operand::Value(ValueId(0)),
+                                size: Operand::Const(ConstValue::Int(1)),
+                                elem_size: Operand::Const(ConstValue::Int(8)),
+                                span: Span::dummy(),
+                            },
+                            Instruction::Jmp {
+                                target: 2,
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![1],
+                    },
+                    BasicBlock {
+                        label: 1,
+                        instructions: vec![
+                            Instruction::StoreIndex {
+                                dst: Operand::Value(ValueId(0)),
+                                index: Operand::Const(ConstValue::Int(0)),
+                                src: Operand::Const(ConstValue::Int(7)),
+                                span: Span::dummy(),
+                            },
+                            Instruction::Ret {
+                                value: Some(Operand::Value(ValueId(0))),
+                                span: Span::dummy(),
+                            },
+                        ],
+                        successors: vec![],
+                    },
+                ],
+                entry: 0,
+                locals: vec![],
+                values: vec![ValueInfo {
+                    ty: MonoType::make_vec(MonoType::Int(64)),
+                    debug_name: None,
+                    defining_block: 0,
+                }],
+                value_slots: vec![],
+            },
+        };
+        let mut module = ModuleIR::default();
+        module.functions.push(function);
+        module.init.push(Instruction::Call {
+            dst: None,
+            func: Operand::Const(ConstValue::String("cross_block_mutated_vec".to_string())),
+            args: vec![],
+            def: None,
+            span: Span::dummy(),
+        });
+        module
+    }
+
+    #[test]
+    fn test_native_cross_block_mutated_vec_with_discarding_return_is_released() {
+        // Arrange: 分配与 StoreIndex 跨块，Void Ret 必须在使用全部完成后结算 Vec。
+        let module = cross_block_mutated_vec_with_discarding_return_module();
+
+        // Act
+        assert_synthetic_single_owned_allocation(&module, "cross_block_mutated_vec_ret");
+
+        // Assert: helper 已在 O0/O2 断言 (alloc, free, live) == (1, 1, 0)。
+    }
+
+    #[test]
+    fn test_native_discarded_direct_call_string_is_released() {
+        // Arrange: lower 为表达式语句生成无使用、无 Drop 的 direct Call 结果。
+        let source = concat!(
+            "make_owned: () -> String = () => \"a\" + \"b\"\n",
+            "main: () -> Void = {\n",
+            "    make_owned()\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_direct_call_string", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言 alloc == free == 1、live == 0。
+    }
+
+    #[test]
+    fn test_native_direct_call_without_destination_releases_string() {
+        // Arrange: 合成 IR 强制 direct Call.dst=None，不能依赖死 SSA 登记。
+        let module = discarded_call_without_destination_module(false, false);
+
+        // Act
+        assert_synthetic_single_owned_allocation(&module, "direct_call_without_destination");
+
+        // Assert: helper 已在 O0/O2 断言 (alloc, free, live) == (1, 1, 0)。
+    }
+
+    #[test]
+    fn test_native_direct_call_without_destination_releases_vec_string_elements() {
+        // Arrange: 无目的地 direct Call 返回 Vec(String)，容器与唯一元素各分配一次。
+        let module = discarded_call_without_destination_module(false, true);
+
+        // Act
+        assert_synthetic_owned_allocation_count(&module, "direct_call_vec_string", 2);
+
+        // Assert: helper 已在 O0/O2 断言 (alloc, free, live) == (2, 2, 0)。
+    }
+
+    #[test]
+    fn test_native_discarded_calldyn_string_is_released() {
+        // Arrange: 局部 lambda 调用走 CallDyn，表达式语句留下 owned 死 SSA。
+        let source = concat!(
+            "main: () -> Void = {\n",
+            "    f: () -> String = () => \"a\" + \"b\"\n",
+            "    f()\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_calldyn_string", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言唯一字符串恰好回收。
+    }
+
+    #[test]
+    fn test_native_calldyn_without_destination_releases_string() {
+        // Arrange: 返回类型必须来自 callee 的 Fn 类型，而非把 dst=None 当作 Void。
+        let module = discarded_call_without_destination_module(true, false);
+
+        // Act
+        assert_synthetic_single_owned_allocation(&module, "calldyn_without_destination");
+
+        // Assert: helper 已在 O0/O2 断言 (alloc, free, live) == (1, 1, 0)。
+    }
+
+    #[test]
+    fn test_native_calldyn_without_destination_releases_vec_string_elements() {
+        // Arrange: 无目的地 CallDyn 返回 Vec(String)，必须递归释放容器与元素。
+        let module = discarded_call_without_destination_module(true, true);
+
+        // Act
+        assert_synthetic_owned_allocation_count(&module, "calldyn_vec_string", 2);
+
+        // Assert: helper 已在 O0/O2 断言 (alloc, free, live) == (2, 2, 0)。
+    }
+
+    #[test]
+    fn test_native_discarded_string_add_is_released() {
+        // Arrange: 后续独立语句使 String Add 成为真正的 0-use 定义，而非 Void Ret 丢弃。
+        let source = concat!(
+            "main: () -> Void = {\n",
+            "    \"a\" + \"b\"\n",
+            "    0\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_string_add", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言唯一拼接结果恰好回收。
+    }
+
+    #[test]
+    fn test_native_discarded_alloc_array_is_released() {
+        // Arrange: AllocArray 的 Vec 是唯一分配，死结果必须释放容器句柄。
+        let source = concat!("main: () -> Void = {\n", "    [1, 2]\n", "}\n", "main()\n",);
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_alloc_array", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言唯一 Vec 恰好回收。
+    }
+
+    #[test]
+    fn test_native_discarded_make_closure_is_released() {
+        // Arrange: 捕获参数的 lambda 只分配一个环境；死闭包释放它拥有的环境。
+        let source = concat!(
+            "discard_closure: (n: Int) -> Void = {\n",
+            "    (x: Int) => n + x\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    discard_closure(7)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_make_closure", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言唯一环境恰好回收。
+    }
+
+    #[test]
+    fn test_native_discarded_new_tuple_releases_owned_fields() {
+        // Arrange: Tuple 本体是扁平值；唯一分配是其 owned String 字段。
+        let source = concat!(
+            "main: () -> Void = {\n",
+            "    (\"a\" + \"b\",)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_new_tuple", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言字段引用恰好回收。
+    }
+
+    #[test]
+    fn test_native_discarded_create_variant_releases_owned_payload() {
+        // Arrange: Enum 本体是扁平值；唯一分配是其 owned String 载荷。
+        let source = concat!(
+            "use std.option\n",
+            "main: () -> Void = {\n",
+            "    Option(String).some(\"a\" + \"b\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        assert_native_owned_rc_counts(source, "discarded_create_variant", 1);
+
+        // Assert: helper 已比对 VM/O0/O2，并断言载荷引用恰好回收。
     }
 
     #[test]
