@@ -11,6 +11,7 @@
 
 pub mod engine;
 pub mod facade;
+pub mod task_value;
 
 #[cfg(test)]
 mod tests;

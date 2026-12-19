@@ -30,6 +30,7 @@ pub mod math;
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod os;
+pub mod ownership;
 pub mod range;
 pub mod result;
 pub mod string;
@@ -423,6 +424,7 @@ pub fn register_all(
     time::TimeModule.register_ffi(registry);
     #[cfg(not(target_arch = "wasm32"))]
     os::OsModule.register_ffi(registry);
+    ownership::OwnershipModule.register_ffi(registry);
     #[cfg(not(target_arch = "wasm32"))]
     weak::WeakModule.register_ffi(registry);
     assert::AssertModule.register_ffi(registry);
@@ -468,6 +470,7 @@ pub fn all_module_infos() -> Vec<ModuleInfo> {
         time::TimeModule.to_module_info(),
         #[cfg(not(target_arch = "wasm32"))]
         os::OsModule.to_module_info(),
+        ownership::OwnershipModule.to_module_info(),
         #[cfg(not(target_arch = "wasm32"))]
         weak::WeakModule.to_module_info(),
         assert::AssertModule.to_module_info(),

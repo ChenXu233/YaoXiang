@@ -6,6 +6,7 @@
 //! - Memory allocators
 
 pub mod heap;
+pub mod ownership;
 pub mod value;
 
 // Re-exports for convenience

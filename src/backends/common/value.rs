@@ -473,6 +473,24 @@ impl RuntimeValue {
 // Ownership Operations
 
 impl RuntimeValue {
+    /// `Option(T).some` 的 native 表示，供所有 Weak 升级路径共用。
+    pub(crate) fn option_some(value: RuntimeValue) -> Self {
+        RuntimeValue::Enum {
+            type_id: TypeId::OPTION,
+            variant_id: 0,
+            payload: Box::new(value),
+        }
+    }
+
+    /// `Option(T).none` 的 native 表示，供所有 Weak 升级路径共用。
+    pub(crate) fn option_none() -> Self {
+        RuntimeValue::Enum {
+            type_id: TypeId::OPTION,
+            variant_id: 1,
+            payload: Box::new(RuntimeValue::Void),
+        }
+    }
+
     /// Clone: explicit copy
     pub fn explicit_clone(&self) -> Self {
         match self {

@@ -33,6 +33,21 @@ test_quantity_zero_kept_by_call_site_view_only	src/ast/tests/quantity.rs	assert_
 test_quantities_two_views_name_by_name_on_curried_declaration	src/ast/tests/quantity.rs	assert_eqx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_quantity_predicate_argument_is_not_zero	src/ast/tests/quantity.rs	assertx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_resolve_preserves_runtime_quantities	src/ast/tests/quantity.rs	assert_eqx1 matchesx1 assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_atomic_shared_counts_track_every_strong_and_weak_handle	src/backends/common/ownership/tests/atomic.rs	assert_eqx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_atomic_shared_last_drop_destroys_payload_once	src/backends/common/ownership/tests/atomic.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_atomic_weak_upgrade_some_keeps_payload_alive	src/backends/common/ownership/tests/atomic.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_atomic_weak_upgrade_none_after_last_strong_drop	src/backends/common/ownership/tests/atomic.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_atomic_shared_concurrent_dup_drop_preserves_counts	src/backends/common/ownership/tests/atomic.rs	assert_eqx2 expectx3	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_atomic_weak_concurrent_dup_drop_preserves_counts	src/backends/common/ownership/tests/atomic.rs	assert_eqx2 expectx4	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_atomic_weak_upgrade_racing_last_release_is_some_or_none_without_double_drop	src/backends/common/ownership/tests/atomic.rs	assert_eqx4 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_atomic_weak_upgrade_before_last_release_is_deterministically_some	src/backends/common/ownership/tests/atomic.rs	assert_eqx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_atomic_weak_release_before_upgrade_is_deterministically_none	src/backends/common/ownership/tests/atomic.rs	assert_eqx2 assertx1 is_nonex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_local_shared_last_drop_destroys_payload_once	src/backends/common/ownership/tests/local.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_local_weak_upgrade_some_keeps_payload_alive	src/backends/common/ownership/tests/local.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_local_weak_upgrade_none_after_last_strong_drop	src/backends/common/ownership/tests/local.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_local_weak_last_drop_deallocates_actual_control_block	src/backends/common/ownership/tests/local.rs	assert_eqx1 assert_nex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_handle_id_allocation_near_overflow_fails_before_wrap	src/backends/common/ownership/tests/native.rs	assert_eqx2 assertx1 is_errx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_handle_insert_vacant_does_not_replace_live_entry	src/backends/common/ownership/tests/native.rs	assert_eqx1 assertx1 is_errx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_heap_allocate_keeps_no_strong_ref	src/backends/common/tests/heap.rs	assert_eqx1 matchesx1 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_handle_lock_reads_stored_value	src/backends/common/tests/heap.rs	matchesx1 assertx1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_last_handle_drop_frees_value	src/backends/common/tests/heap.rs	assertx1 is_nonex1	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
@@ -267,6 +282,31 @@ cooperative_time_slicing_is_fair_for_two_long_tasks	src/backends/runtime/tests/e
 standard_runtime_coop_tasks_time_slice_fairly	src/backends/runtime/tests/facade.rs	assert_eqx1 matchesx2 assertx2 unwrapx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 standard_runtime_nested_spawn	src/backends/runtime/tests/facade.rs	matchesx1 assertx1 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
 standard_runtime_dependency_ordering	src/backends/runtime/tests/facade_concurrent.rs	assert_eqx1 unwrapx6	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_task_value_local_shared_rejected_before_sync_value	src/backends/runtime/tests/task_value.rs	matchesx1 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_nested_local_weak_rejected_recursively	src/backends/runtime/tests/task_value.rs	assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_weak_cycle_preserves_new_identity	src/backends/runtime/tests/task_value.rs	assertx1 expectx1 match_panicx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_weak_before_arc_preserves_upgrade_liveness	src/backends/runtime/tests/task_value.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_arc_before_weak_preserves_upgrade_liveness	src/backends/runtime/tests/task_value.rs	helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_root_live_weak_without_strong_owner_is_rejected	src/backends/runtime/tests/task_value.rs	assertx2 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_root_dead_weak_remains_expired	src/backends/runtime/tests/task_value.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_function_environment_local_shared_rejected	src/backends/runtime/tests/task_value.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_local_shared_rejected_across_recursive_variant_matrix	src/backends/runtime/tests/task_value.rs	assert_eqx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_mutable_list_isolated_across_recursive_variant_matrix	src/backends/runtime/tests/task_value.rs	assert_eqx1 matchesx3 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_empty_list_after_check_local_insertion_is_not_shared	src/backends/runtime/tests/task_value.rs	assert_eqx2 matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_heap_cycle_snapshot_preserves_topology	src/backends/runtime/tests/task_value.rs	assert_eqx1 assert_nex2 expectx2 match_panicx3	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_strong_arc_back_reference_rejected_without_original_alias	src/backends/runtime/tests/task_value.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_double_root_cycle_does_not_hold_parent_locks	src/backends/runtime/tests/task_value.rs	assertx2 is_okx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_shared_read_only_payload_shares_control_block	src/backends/runtime/tests/task_value.rs	assert_eqx1 matchesx2 assertx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_shared_read_only_aggregate_is_task_safe	src/backends/runtime/tests/task_value.rs	matchesx1 assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_weak_live_read_only_payload_preserves_weak_identity	src/backends/runtime/tests/task_value.rs	assert_eqx1 matchesx1 assertx1 expectx7	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_atomic_weak_dead_payload_remains_none	src/backends/runtime/tests/task_value.rs	assertx1 is_nonex1 expectx5	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_shared_mutable_containers_are_not_synchronized_by_shallow_get	src/backends/runtime/tests/task_value.rs	assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_shared_nested_local_payload_is_rejected	src/backends/runtime/tests/task_value.rs	assertx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_validation_success_preserves_nested_counts	src/backends/runtime/tests/task_value.rs	assert_eqx2 expectx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_atomic_validation_failure_preserves_nested_counts	src/backends/runtime/tests/task_value.rs	assert_eqx1 assertx1 expectx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_task_value_atomic_partial_graph_failure_restores_prior_dup_counts	src/backends/runtime/tests/task_value.rs	assert_eqx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_read_only_recursive_matrix_is_accepted	src/backends/runtime/tests/task_value.rs	expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_value_atomic_unreadable_recursive_matrix_is_rejected	src/backends/runtime/tests/task_value.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bindgen_splits_opaque_handles_transparent_structs_and_functions	src/bindgen/tests.rs	assert_eqx3 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bindgen_target_abi_distinguishes_lp64_and_llp64_long_layout	src/bindgen/tests.rs	assert_eqx14 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bindgen_generated_yx_passes_yaoxiang_frontend_typecheck	src/bindgen/tests.rs	assertx2 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2577,6 +2617,36 @@ test_http_get_timeout_errors	src/std/tests/net.rs	assertx1 is_errx1 unwrapx3 exp
 test_http_get_rejects_bad_argument_types	src/std/tests/net.rs	matchesx3 assertx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_http_get_uses_dead_http_proxy_env_var	src/std/tests/net.rs	assertx1 is_nonex1 is_errx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_http_get_direct_connection_without_proxy_env	src/std/tests/net.rs	assert_eqx1 is_nonex1 expectx2 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_ownership_module_signatures_use_selected_public_types	src/std/tests/ownership.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_module_discovered_from_same_exports	src/std/tests/ownership.rs	assert_eqx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_shared_dup_get_drop_share_one_payload	src/std/tests/ownership.rs	matchesx2 assertx3 is_somex1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_weak_upgrade_some_keeps_payload_alive	src/std/tests/ownership.rs	assert_eqx1 matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_weak_upgrade_none_after_last_strong_drop	src/std/tests/ownership.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_weak_last_drop_releases_control_block	src/std/tests/ownership.rs	assert_eqx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_shared_repeated_drop_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_weak_repeated_drop_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_native_arity_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_native_wrong_shape_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_handles_foreign_thread_rejected	src/std/tests/ownership.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_shared_get_list_is_shallow_owned_dup	src/std/tests/ownership.rs	assert_eqx1 assertx2 is_somex1 is_nonex1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_shared_get_dict_is_shallow_owned_dup	src/std/tests/ownership.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 match_panicx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_matching_shape_unknown_id_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_owner_exit_invalidates_stale_handle	src/std/tests/ownership.rs	assertx2 is_nonex1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_shared_counts_and_payload_release_are_exact	src/std/tests/ownership.rs	assert_eqx3 assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_weak_upgrade_some_uses_option_type_id	src/std/tests/ownership.rs	assert_eqx1 matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_weak_upgrade_none_uses_option_type_id	src/std/tests/ownership.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_shared_repeated_drop_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_weak_repeated_drop_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_matching_shape_unknown_id_diagnostic	src/std/tests/ownership.rs	matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_and_atomic_strong_handles_are_not_interchangeable	src/std/tests/ownership.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_concurrent_dup_drop_preserves_counts	src/std/tests/ownership.rs	assert_eqx1 assertx1 is_okx1 expectx3	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_ownership_atomic_upgrade_racing_last_release_never_leaks_payload	src/std/tests/ownership.rs	assertx3 is_somex1 is_nonex2 expectx3 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_get_nested_handles_are_owned_dups	src/std/tests/ownership.rs	（无断言）	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_local_get_nested_handles_are_owned_dups	src/std/tests/ownership.rs	（无断言）	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_get_list_is_shallow_owned_dup	src/std/tests/ownership.rs	assert_eqx1 assertx2 is_somex1 is_nonex1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_get_nested_failure_rolls_back_partial_dups	src/std/tests/ownership.rs	assert_eqx2 assertx2 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_upgrade_before_release_is_deterministically_some	src/std/tests/ownership.rs	assertx2 is_somex1 is_nonex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_ownership_atomic_release_before_upgrade_is_deterministically_none	src/std/tests/ownership.rs	matchesx1 assertx2 is_nonex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_result_unwrap_method_preserves_native_error_details	src/std/tests/result.rs	assert_eqx2 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_stdlib_docs_match_generation	src/std/tests/stdlib_docs.rs	assertx1 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_stdlib_docs_has_no_orphan_module_pages	src/std/tests/stdlib_docs.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判

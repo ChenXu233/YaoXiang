@@ -3,7 +3,6 @@
 //! Weak references that don't prevent value drop.
 //! Used for caches, observer patterns, and breaking reference cycles.
 
-use crate::backends::common::value::TypeId;
 use crate::backends::common::RuntimeValue;
 use crate::backends::ExecutorError;
 use crate::std::{NativeContext, NativeExport, StdModule};
@@ -126,15 +125,7 @@ pub(crate) fn native_weak_upgrade(
         ));
     }
     match weak_upgrade(&args[0]) {
-        Some(val) => Ok(RuntimeValue::Enum {
-            type_id: TypeId::OPTION,
-            variant_id: 0,
-            payload: Box::new(val),
-        }),
-        None => Ok(RuntimeValue::Enum {
-            type_id: TypeId::OPTION,
-            variant_id: 1,
-            payload: Box::new(RuntimeValue::Void),
-        }),
+        Some(val) => Ok(RuntimeValue::option_some(val)),
+        None => Ok(RuntimeValue::option_none()),
     }
 }
