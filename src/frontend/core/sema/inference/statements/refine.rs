@@ -158,7 +158,7 @@ pub(in crate::frontend::core::sema::inference) fn strip_refined_with_proof_fns(
 /// 产出的 `Refined` 对统一**透明**：`TypeConstraintSolver::unify` 入口剥基
 /// （`strip_refined_for_unify`，RFC-027 §6.1），调用方无须再剥。
 /// 约束本身的满足性不在此消费——由证明管道消费（顶层与函数体绑定经
-/// `revalidate_refined` / proof_calls，RFC-027 §11 三处义务）。
+/// `revalidate_refined` / proof_calls，RFC-027 §3.4）。
 ///
 /// ⚠ 测度保真缺口（T2 范围，随原实现平移）：实参只收 `Type::ConstExpr`，
 /// `Terminates(b)` 的 `b` 在 AST 里是 `Type::Name`，故 `constraint_args`
