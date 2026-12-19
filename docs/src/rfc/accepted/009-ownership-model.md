@@ -28,7 +28,8 @@ impl_status: 'not-started'
 
 共享策略在类型声明或构造处确定。后续赋值、传参、返回与聚合派生遵循该类型公开的 Dup/Drop 契约。标准库据此提供本地共享、原子共享、Weak、区域及其他资源策略。
 
-本文中的 `Shared(T)` 是共享句柄示例名。正式模块、类型与函数名称由标准库 API 设计确定。
+本文示例中的 `Shared(T)` 是协议简写。公共类型为
+`std.ownership.LocalShared(T)`、`std.ownership.AtomicShared(T)`，Weak 为 `std.ownership.Weak(S)`。
 
 ## 1. 所有权与值的使用
 
