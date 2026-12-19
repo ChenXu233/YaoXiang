@@ -1,245 +1,340 @@
 # Coding Rules
 
-> **This document is the sole authoritative source for YaoXiang code change rules.** It precisely
-> describes the rules, without current-state diagnoses or historical rationale. Execution entry
-> point: [HOWTO.md](HOWTO.md) (pre-work self-check) → this document (rules) → PR template (mandatory
-> at submission).
+This document specifies the rules that changes to code, tests, scripts, and generated artifacts must
+follow. The sequence of operations before starting work and the pre-commit commands are described in
+the [Implementer's Manual (HOWTO.md)](HOWTO.md); rules for documentation changes are described in
+[Documentation Rules (docs-rules.md)](docs-rules.md).
 
-## Part One: Three Prohibitions
+Items that can be determined mechanically are enforced by CI and local checks; responsibility
+ownership, option trade-offs, and design judgments are handled through manual review (see Part
+Four).
 
-### Prohibition One: No Inventing New Concepts
+## I. Three Prohibitions
 
-Before adding any `pub` type, enum, constant table, or concept, all four of the following criteria
-must be satisfied for the change to be compliant. A match on any one of them is a violation:
+### Prohibition One: Do Not Invent
 
-| Criterion                                       | Rule                                                                                                                                                                  |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A. Overlapping responsibility                   | The variant name of the new item overlaps that of an existing item by ≥ half, and their responsibilities overlap → violation                                          |
-| B. Insufficient call sites                      | The new `pub` item has < 2 call sites (only the definition and a single call site) → violation; it cannot be shown to be a concept rather than a local implementation |
-| C. An alias is needed for disambiguation        | An alias such as `use … as XxxBinOp` is needed to distinguish items with the same semantics → violation                                                               |
-| D. Differences are bridged with a synonym table | Differences are papered over through hand-written string matching → violation; exhaustive enumeration or explicit conversion is required instead                      |
+Before adding a public type, enum, constant table, or externally visible concept, check the
+following four criteria. If any criterion is met, do not add the item or merge it first.
+`scripts/ci/check-concepts.py` runs the automated initial screening shown below.
 
-### Prohibition Two: No Accumulation of Responsibilities
+| Criterion                        | Rule                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Overlapping responsibility    | The new item expresses the same concept as an existing item, or its variants/fields largely correspond and their responsibilities overlap → merge them into one definition. `check-concepts.py` treats a Jaccard similarity of variant names ≥ 0.5 as a possible match; a human ultimately confirms whether they represent the same concept. |
+| B. Insufficient call sites       | A new `pub` item is referenced by fewer than 2 files outside its defining file → do not add it by default. If it is genuinely a cross-module concept, state its purpose and callers in the PR; otherwise, narrow it to private scope or fold it into the call site.                                                                          |
+| C. Disambiguation alias required | Two semantically equivalent items can only be distinguished with `use … as …` → merge them into one. Renamed same-name imports from external crates are exempt.                                                                                                                                                                              |
+| D. Bridged with a synonym table  | When the type layer can already express the difference but a handwritten string match or synonym table is used to bridge it → replace it with an exhaustive `match` over an enum or a single explicit conversion.                                                                                                                            |
 
-A module is responsible for only one category of responsibility. There is no line-count, size, or
-file-size threshold—scale problems are solved by separating responsibilities, not by numbers.
+### Prohibition Two: Do Not Accumulate Responsibilities
 
-| Criterion                             | Rule                                                                                                                                                                                                                                                                               |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A. Responsibility category            | The new code does not belong to any existing responsibility category of the target module (it would be category 2 or later) → violation; create a new module or move the existing code for that responsibility along with it. **Requires human judgment and cannot be mechanized** |
-| B. Bypassing the authoritative source | A table entry is added without updating the sole authoritative source (a hand-written duplicate that bypasses the authoritative table) → violation                                                                                                                                 |
-| C. Boundary erosion                   | Any new cross-layer dependency (L2→L3, L4→L1/L2), `include!`, or cross-layer `pub(crate)` leakage is added → violation. **Can be mechanized and is checked by CI**                                                                                                                 |
+A module has only one kind of responsibility. There is no threshold for line count, size, or number
+of files; scaling problems are addressed by separating responsibilities.
 
-### Prohibition Three: Do Not Patch a Refactor
+| Criterion                             | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Responsibility category            | The new code does not belong to an existing responsibility category of the target module → create a new module for that responsibility, or migrate all existing code for that responsibility into the new module. Responsibility categories are determined by module documentation comments and the “Directory Responsibilities” table in [Compiler Architecture and Routing](architecture/01-architecture.md), and are judged through manual review. |
+| B. Bypassing the authoritative source | Tabular data is defined in exactly one place. When adding or modifying entries, update the authoritative definition and have it generate or synchronize copies; manually editing a copy is a violation. Error codes, opcodes, types, and compiler phases all fall into this category.                                                                                                                                                                 |
+| C. Boundary erosion                   | Do not add reverse cross-layer dependencies, `include!`, or cross-layer `pub(crate)` leaks; permitted directions and existing leak counts are specified in [RFC-039 Compiler Architecture](../rfc/accepted/039-compiler-architecture.md) and the “Dependency Direction” table in [Compiler Architecture and Routing](architecture/01-architecture.md). `scripts/ci/check-boundary.py` performs the machine check.                                     |
 
-| Criterion                 | Rule                                                                                                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A. Synonymous duplication | The same behavior appears in ≥ 2 places (an alias, conversion, stage wiring, or error mapping) → violation; it must be raised to a shared layer                                 |
-| B. Excessive fan-out      | A single change requires synchronously modifying ≥ 3 existing synonymous mappings → **classified as an architectural change**; stop work and follow the design-document process |
-| C. New entry              | Adding an “Nth entry point / table entry” instead of registering it in the declarative stage table → violation                                                                  |
+### Prohibition Three: Refactor Rather Than Patch
 
-## Part Two: Decision Procedure (D0–D4)
+| Criterion                             | Rule                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Semantically redundant duplication | The same behavior—including aliases, conversions, stage wiring, and error mappings—is implemented separately in two or more locations → extract it into a single shared implementation and make every call site invoke that shared implementation.                                                                                       |
+| B. Excessive fan-out                  | A single change requires synchronously modifying three or more existing semantically equivalent mapping points → treat it as an architectural change, stop implementation, write a design document as required by D3 in Part Two, and obtain user approval.                                                                              |
+| C. New entry point                    | An existing stage primitive requires a new manually wired call chain (a new wiring point) → do not add the call chain. Register the new stage or stage combination in the `Stage` / `ProgramKind` stage table in `src/driver/stage.rs`, and let `Driver` dispatch exhaustively. `scripts/ci/check-fanout.py` performs the machine check. |
 
-Every code change must pass the following five gates in order. Each gate is a decidable Boolean
-condition; **a match ends the process**:
+## II. Change Classification (D0–D4)
 
-```
-D0  门禁本次改动是否触碰任何一张已存在的表（错误码/opcode/类型/入口阶段）？
-             ├─ 是 → 能指出该表的唯一权威实现模块吗？
-             │        ├─ 能 → 继续
-             │        └─ 不能 → ⛔ 停止。先建立权威源
-             └─ 否 → 继续
-                    ↓
-D1  防生造去掉新概念后，能否用「既有概念 + 参数」表达同样的语义？
-             ├─ 能 → ⛔ 禁止新增。理由记入 PR
-             └─ 不能 → 继续
-                    ↓
-D2  防并行新概念是否与某既有概念同语义（变体名重合 ≥ 半数）？
-             ├─ 是 → 有 From/TryFrom 转换且机检吗？
-             │        ├─ 有 → 继续
-             │        └─ 无 → ⛔ 合并为一份（禁止用 import 别名区分）
-             └─ 否 → 继续
-                    ↓
-D3  补丁?    依次判定，命中即止：
-             1) 同一行为需在 ≥2 处复制？        → 是 → ⛔ 必须提到共享层
-             2) 需要新增"第 6 个入口"？         → 是 → ⛔ 禁止手工接线，改为登记进阶段表
-             3) 一次修改要改 ≥3 处同义映射？   → 是 → ⛔ 判定为架构变更，停工走设计文档
-             4) 以上皆否                       → 允许局部补丁，但必须附带回归测试
-                    ↓
-D4  职责?    本次新增代码属于目标模块已有的职责类别吗？
-             ├─ 否（第 2 类及以上）→ ⛔ 新建模块，或把该职责的现有代码一并搬过去
-             └─ 是 → 合规
-```
+Before starting each change, answer the following five questions. D0–D4 are identifiers cited in PRs
+and reviews; each classification is determined solely by the corresponding section's heading and
+body.
 
-**Trade-off criteria (applying throughout D0–D4)**: A solution may be rejected **only** on grounds
-of **correctness** and **readability**; “scope of the change,” “whether a new mechanism is
-introduced,” and “implementation cost” **do not constitute grounds for rejection**. This complements
-Prohibition One without conflict: Prohibition One constrains “whether a concept is duplicated,”
-whereas this provision constrains “whether the grounds for a trade-off are valid.” Any solution
-rejected on the grounds of change scope or a new mechanism must be sent back during review.
+| ID  | Name                              | Classification summary                                                                                                                                                                                  |
+| --- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D0  | Authoritative source              | Before changing a table entry, identify the sole authoritative implementation module. If this cannot be identified, stop implementation and establish an authoritative source first.                    |
+| D1  | New concept                       | If an existing concept plus a parameter can express the same semantics, do not add a new one.                                                                                                           |
+| D2  | Parallel representation           | Merge representations with the same semantics. A second representation may be retained only for contract types in different layers, and it must have an exhaustive, machine-checkable conversion point. |
+| D3  | Local fix or architectural change | Extract shared behavior instead of duplicating it; replace manual wiring with stage-table registration; write a design document when a change fans out to three semantically equivalent mapping points. |
+| D4  | Responsibility ownership          | New code may belong only to one of the target module's existing responsibilities. If it introduces a second responsibility, split it into a separate module.                                            |
 
-For trade-offs requiring a user decision—architecture choice, semantic deviation, registration or
-non-registration, breaking changes, or priority insertion—provide all four items required by the
-“When Requesting User Adjudication (Mandatory)” section of the repository-root `AGENTS.md`:
-situation and evidence, item-by-item pros and cons, a clear recommendation and its cost, and
-explicit identification of breaking changes.
+### D0 Table Changes: Identify the Authoritative Source
 
-**Semantic-correction routing (the routing criteria in 03-ir-and-criteria)**: D0–D4 all remain in
-force, with one additional “error type” label. **Classes A/B/C**—where the old behavior was
-unsuccessful: crash or stack overflow, silent failure, silent mismatch, silent no-op, or silently
-incorrect answer—may be corrected alongside the refactoring, provided that the correction is **red
-before green**, does not change the externally observable behavior of programs that previously
-succeeded, is registered in the same commit, and includes baseline regeneration in the same commit
-and human review. **Classes D/E/F**—those that change the observable behavior of programs that
-previously succeeded, external contract tables, or RFC-level design—require prior user adjudication.
-See [03 §Semantic Correction Routing](architecture/03-ir-and-criteria.md) for the expanded criteria.
-Add an “Error Type (A–F)” line to the required PR block.
+Applies to adding, modifying, or deleting any table entry, including error codes, opcodes, types,
+compiler phases or entry points, and similar lists consumed by generated pages or reconciliation
+scripts.
 
-## Part Three: Red Lines (Always Rejected During Review)
+- The change does not touch a table entry: it passes; write “None” in the PR's D0 field.
+- The change touches a table entry: provide the repository path of the table's sole authoritative
+  implementation module. If this cannot be identified, stop implementation and first locate or
+  establish the authoritative source.
+- The authoritative source already exists: modify only that source. Copies generated by the
+  authoritative source, such as `locales/`, generated documentation, and snapshots, must be
+  synchronized or regenerated in the same commit. Do not create a parallel table or modify only a
+  copy.
 
-1. **Do not modify code you have not read**—if you have not opened the file being changed or
-   searched for related references, you must not change it
-2. **Do not defer core functionality**—do not introduce silent discards such as `todo!()`,
-   `unimplemented!()`, or `Vec::new() // Not implemented yet`, or indefinitely defer work to a
-   “separate issue.” Fix it immediately or register it as a task in the current phase
-3. **Do not delete tests or relax criteria to obtain a green light**—if that is impossible, the
-   implementation is defective; report it truthfully and reassess. Changing the criteria is not a
-   valid response. **Test admission and retirement follow Part Seven**: a test may be retired only
-   if it fails all three gates (clause, history, proof); “delete it because it is red” is always
-   rejected
-4. **Do not use import aliases to reconcile concepts with the same semantics**
-5. **Do not add `include!` or new reverse cross-layer dependencies; cross-layer `pub(crate)` leakage
-   may only decrease, never increase**
-6. **The required PR block must be completed truthfully**—if the authoritative source module name
-   for D0 cannot be provided, the source was not investigated, and the change is rejected outright;
-   a missing “Error Type (A–F, according to the routing criteria in 03-ir-and-criteria)” label, or
-   one that does not match the actual change, is rejected for the same reason
+### D1 New Concepts: Use Existing Concepts and Parameters First
 
-## Part Four: Division of Labor Between Machines and Humans
+Applies to adding public types, enums, constant tables, or externally visible concepts.
 
-**Assign mechanical issues to tools; review should focus only on non-mechanical issues.**
+- If the same semantics can be expressed by an existing concept plus a parameter → do not add a new
+  concept. Implement it using the existing concept and parameter, and state in the PR which concept
+  was reused and why a new concept is unnecessary.
+- If an existing concept plus a parameter cannot express the semantics → proceed to D2 and explain
+  in the PR why the existing concept is insufficient.
 
-| Category                                                                                                                             | Executed by                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Formatting, linting, table consistency, boundary erosion (Prohibition Two C), test wiring, and cross-layer dependencies              | Tools: `cargo fmt` / `clippy` / `build.rs` gates / `scripts/ci/check-*.py` |
-| Responsibility-category determination (Prohibition Two A), the D3 “patch or architectural change” judgment, and exemption rationales | Humans: required PR block + review                                         |
+### D2 Parallel Representations: Keep Only One Definition of a Concept
 
-**Apply corrections directly in the text; do not retain old/new comparisons**: when documentation or
-comments do not match reality, change the text directly to match reality and delete the old wording.
-Do not retain the old text and then append a revision note or a “formerly …, now …”
-comparison—readers should not encounter the incorrect version before the correct one. **Process
-evidence** for corrections (red→green, before/after diff, adjudication number) belongs in the commit
-message, not in the corrected passage. Work orders and change lists, such as `02` §Change List, are
-exempt.
+Classification question: does the new item express the same semantics as an existing item? Determine
+this from the semantics, the correspondence between variants or fields, and the conversion
+relationship. Highly overlapping variant names are only a clue (`check-concepts.py` uses Jaccard ≥
+0.5 as an initial possible-match screen); a human ultimately confirms the result.
 
-## Part Five: Exemption Mechanism
+- Different semantics: passes.
+- Same semantics: merge into one definition by default and do not retain the new item.
 
-- Exemptions from machine-checkable criteria must always use an inline `// reason: <reason>` comment
-- The exemption count itself is included in the gate report and each exemption is reviewed
-  individually
-- An exemption is proof of an exception, not a routine practice; when the second exemption of the
-  same kind appears, the correct action is to change the rule or criterion, not to add a third
-  exemption
+Two representations may be retained only if they belong to different layers and each is a contract
+type for its layer. When retaining them, all of the following must hold:
 
-## Part Six: Code Review Checklist
+- There is exactly one explicit conversion point between them, implemented through `From` /
+  `TryFrom` or an equivalent explicit conversion.
+- The conversion exhausts all variants or fields and does not retain a wildcard fallback.
+- Tests cover the conversion, and machine checks can detect omitted conversions.
+- The two names must not be mixed through a `use … as …` alias or a handwritten string synonym
+  table.
 
-Review every PR against the following items:
+If these conditions are not met, merge the representations into one. Using import aliases to
+distinguish semantically equivalent items after merging is also prohibited (see Prohibition One C).
 
-- [ ] **D0**: Does the change touch any existing table? Which module is the sole authoritative
-      implementation of that table?
-- [ ] **D1**: Can the new concept be expressed using existing concepts and parameters? If not, where
-      is the rationale documented?
-- [ ] **D2**: Is the new concept semantically equivalent to an existing concept? Where is the
-      conversion? Is an import alias needed?
-- [ ] **D3**: Does the same behavior appear in ≥ 2 places? Was an entry point added instead of being
-      registered in the stage table? Must ≥ 3 synonymous mappings be changed?
-- [ ] **D4**: Does the newly added code belong to an existing responsibility category of the target
-      module?
-- [ ] **Silent channel**: For “register-consume” mechanisms—where one side registers data and
-      another consumes it, such as SemanticDB, `proof_calls`, or the obligation ledger—are the
-      producer-side and consumer-side **directly driven** tests delivered in the same batch? If a
-      consumer-side test manually constructs registered data while the producer side has no
-      direct-driving evidence, the mechanism exists only on the surface and the data flow never
-      occurred, so the change is rejected (three existing examples: `proof_calls`,
-      declaration-driven comparison, and the LSP semantic index)
-- [ ] **Boundary**: Has the boundary been eroded? Have a new cross-layer dependency, `include!`, or
-      cross-layer `pub(crate)` leakage been introduced?
-- [ ] **Check admission**: Which of the three gates in Part Seven did the new test or gate pass?
-      Where is the rationale documented? (For a check that passes the **proof** gate, also answer:
-      if it were replaced with a different correct implementation, would it turn red?)
-- [ ] **Division of labor**: Are mechanical issues covered by tools? Is review spending time only on
+### D3 Local Fix or Architectural Change
+
+Before implementing, check the following three questions in order:
+
+1. Must the same behavior be implemented separately in two or more locations? If yes → first extract
+   the behavior into a shared implementation and make every call site invoke it. Do not duplicate it
+   and rely on tests to keep it synchronized.
+2. Must two or more existing stage primitives be manually chained from a new entry point, creating a
+   new call chain or wiring point? If yes → do not add a manual call chain. Register the new stage
+   or stage combination in the `Stage` / `ProgramKind` stage table in `src/driver/stage.rs`, and let
+   `Driver` dispatch it uniformly. Adding logic only within an existing stage does not count as a
+   new wiring point.
+3. Must a single change synchronously modify three or more existing semantically equivalent mapping
+   points? If yes → classify it as an architectural change: stop implementation and first write a
+   design document—either an RFC draft or a design document under `docs/src/dev/design/`, depending
+   on the impact—that explains which parallel source of truth is to be eliminated, the target form,
+   and the migration order. Obtain user approval before implementation.
+
+If the answer to all three questions is no → a local fix is permitted. It must include a regression
+test that reproduces the defect (red before the fix, green after it). If a test that initially fails
+cannot be written, return to questions 1–3 and reassess whether the problem is already structural.
+
+### D4 Responsibility Ownership
+
+Classification question: which existing responsibility category of the target module does the newly
+added or moved code belong to? In the PR's “Responsibility Ownership” field, state the directory and
+responsibility.
+
+- It belongs to one existing responsibility of the target module: it may be placed there.
+- It would give the target module a second category of responsibility: do not place it there; create
+  a new module for that responsibility, or migrate all existing code for that responsibility to a
+  new module.
+- No module is responsible for it: create a new module, or first modify the design document to
+  determine ownership.
+
+Module responsibilities are determined by module documentation comments and the “Directory
+Responsibilities” table in [Compiler Architecture and Routing](architecture/01-architecture.md).
+This classification is completed through manual review and does not use line count, size, or file
+size as criteria for splitting a module.
+
+### Option Trade-offs
+
+When rejecting an option during review, the reason may rely only on correctness or readability.
+Rejection based on “large change surface,” “requires introducing a new mechanism,” or “high
+implementation cost” is invalid.
+
+Trade-offs requiring a user decision—architecture choices, semantic deviations, whether to register
+something, breaking changes, or queue priority—must follow the “Requesting User Adjudication”
+section in the repository-root `AGENTS.md` and provide four items: the situation and evidence, the
+advantages and disadvantages of each option, a clear recommendation and its cost, and any
+irreversible or breaking parts.
+
+### Semantic Correction Triage (A–F)
+
+Refactors that do not change observable behavior are accepted under the C1–C6 equivalence criteria,
+which are defined in the “Equivalence Criteria” table in
+[IR and Equivalence Criteria](architecture/03-ir-and-criteria.md).
+
+When behavior changes, classify the change into one of the following categories according to its
+primary error type. Other types may be included, but the primary type must be stated:
+
+| Category | Name                                                     |
+| -------- | -------------------------------------------------------- |
+| A        | Silent failure                                           |
+| B        | Silent mismatch                                          |
+| C        | Undefined behavior and uncontrolled resource consumption |
+| D        | User-visible semantics                                   |
+| E        | External contract table                                  |
+| F        | RFC-level design change                                  |
+
+Classification criteria: the old behavior in categories A/B/C is never a successful execution, such
+as a crash, stack overflow, silent failure, silent mismatch, silent no-op, or silently incorrect
+result. Categories D/E/F change the externally visible behavior of a previously successful program,
+its external contract table, or an RFC-level design. The entry criterion is whether the old behavior
+conforms to a written specification clause. If the specification is silent or ambiguous, classify
+the change as D/E/F; whether the old compiler accepted the behavior must not be used as the
+classification criterion.
+
+Changes in categories A/B/C may fix the issue incidentally, provided that all five of the following
+conditions are met:
+
+1. The criterion covering the error already existed before the change and was confirmed to fail (red
+   before, green after).
+2. For programs that previously conformed to the specification and ran successfully, externally
+   visible behavior remains unchanged: diagnostic codes, diagnostic messages, and exit codes all
+   remain unchanged. Behavior that previously violated the specification and now fails or reports an
+   error is itself the correction.
+3. The affected specification or design body is corrected in the same commit.
+4. The affected baselines are regenerated in the same commit, and the baseline diff is manually
+   reviewed.
+5. The commit message and PR state the corresponding RFC / SPEC section number and a minimal
+   counterexample (something that should have been reported but was not, should have passed but did
+   not, or silently produced an incorrect result).
+
+Changes in categories D/E/F require user adjudication before implementation.
+
+## III. Red Lines
+
+1. Do not modify code you have not reviewed: no changes are permitted without opening the modified
+   file and grepping for related references.
+2. Do not leave unfinished implementation placeholders for core functionality: do not introduce
+   silent-discard patterns such as `todo!()`, `unimplemented!()`, or
+   `Vec::new() // Not implemented yet`, and do not defer them indefinitely under a “separate issue.”
+   Fix them immediately or record them as a task for the current phase.
+3. Do not delete tests or relax criteria to make checks pass: if this cannot be done, the
+   implementation is defective and must be reported truthfully. Tests and checks are retired
+   according to the three gates in Part Seven; tests or criteria must not be deleted merely because
+   a check fails.
+4. Do not use import aliases to bridge semantically equivalent concepts.
+5. Do not add `include!`, reverse cross-layer dependencies, or cross-layer `pub(crate)` leaks.
+6. The PR's “Responsibility Ownership and Decision Procedure” block must be completed truthfully:
+   being unable to name the D0 authoritative source module means it has not been verified; a missing
+   or inaccurate error type in A–F likewise requires correction.
+
+## IV. Division of Labor Between Machines and Humans
+
+Assign mechanical issues to tools and focus reviews on non-mechanical issues.
+
+| Category                                                                                                                             | Executed by                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| Formatting, linting, table consistency, boundary erosion (Prohibition Two C), test wiring, and cross-layer dependencies              | Tools: `cargo fmt`, `clippy`, `build.rs` gates, and `scripts/ci/check-*.py` |
+| Responsibility-category classification (Prohibition Two A), D3 local-fix-versus-architecture classification, and exemption rationale | Humans: required PR block and review                                        |
+
+When documentation or comments disagree with the facts, correct them in place to match the facts and
+remove the old wording. Do not retain an errata comparison such as “originally … now changed to …”.
+Evidence for the correction (red → green, before/after diff, or adjudication record) belongs in the
+commit message, not in the corrected body. Task plans and change-list documents may enumerate the
+changes.
+
+## V. Exemption Mechanism
+
+- Exemptions from machine-verifiable criteria must always use an inline comment of the form
+  `// reason: <reason>`.
+- The number of exemptions is included in the gate report and each one is checked during review.
+- An exemption is only evidence of an exception. When the same type of exemption occurs for the
+  second time, modify the rule or criterion; do not add a third exemption.
+
+## VI. Code Review Checklist
+
+Review every PR against the following checklist:
+
+- [ ] **D0**: Does the change touch a table? Which module is the table's sole authoritative
+      implementation?
+- [ ] **D1**: Can the new concept be expressed with an existing concept plus a parameter? If not,
+      where is the reason documented?
+- [ ] **D2**: Is the concept semantically equivalent to an existing concept? If so, has it been
+      merged? When a cross-layer representation is permitted, where are the conversion point and
+      exhaustive tests?
+- [ ] **D3**: Does the same behavior appear in two or more locations? Has manual wiring been added
+      without stage-table registration? Does the change require synchronously modifying three or
+      more semantically equivalent mapping points?
+- [ ] **D4**: Which existing responsibility of the target module does the new code belong to? Is a
+      new module or migration of that responsibility required?
+- [ ] **Silent channel**: For mechanisms where one party registers data and another consumes it,
+      such as SemanticDB, `proof_calls`, or an obligation ledger, do the producer and consumer have
+      a directly driven end-to-end test delivered in the same batch? If consumer tests manually
+      construct registered data and the producer has no direct-driving evidence, require that
+      evidence.
+- [ ] **Boundaries**: Does the change add a cross-layer dependency, `include!`, or cross-layer
+      `pub(crate)` leak?
+- [ ] **Check admission**: Under which of the three gates in Part Seven does each new test or gate
+      enter? Where is the rationale documented? For checks admitted through the “Proof” gate, would
+      the check turn red with a different, correct implementation?
+- [ ] **Division of labor**: Are mechanical issues covered by tools? Does the review address only
       non-mechanical issues?
 
-## Part Seven: Admission and Retirement of Checks and Tests
+## VII. Admission and Retirement of Tests and Checks
 
-**A green light proves nothing.** Checks have only negative epistemic value: what they prove is that
-“this time, it did not get this point wrong.” Whether a check is worth keeping depends solely on
-whether it guards a **documented property**. If you cannot answer that question, it is not safety;
-it is a tax on people who follow the rules.
+A check—a test, script, or gate—is worth retaining only if it safeguards an explicitly stated
+property. A green result means only that this run found no error at that point.
 
-### 7.1 The Sole Validation: If You Replace It with a Correct Alternative Implementation, Will It Turn Red?
+### 7.1 Sole Validation: Substitute a Correct Alternative Implementation and See Whether the Check Turns Red
 
-| Result               | Meaning                                                                                                                   | Disposition                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| It turns red         | It freezes an **implementation choice** (rendered text, message wording, exact line number, or internal structural shape) | Characterize it; **do not admit it to the gates** |
-| It does not turn red | It guards a **property**                                                                                                  | Valid check                                       |
+| Result            | Meaning                                                                                                                 | Action                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Turns red         | The check freezes an implementation choice (output text, message wording, exact line number, internal structural shape) | Classify it as a characterization test; do not admit it to the gate |
+| Does not turn red | The check safeguards a property                                                                                         | Valid check                                                         |
 
-Any check that “freezes the current output wholesale,” such as a full snapshot or byte-for-byte
-comparison, will inevitably turn red when the implementation is replaced with a correct alternative.
-By definition, it cannot pass this gate.
+Any check that freezes the current overall output, such as a full snapshot or byte-for-byte
+comparison, necessarily turns red when a different correct implementation is substituted and
+therefore cannot pass this gate.
 
-It follows that the atomic unit of a test is not “one test,” but **one falsifiable distinction**.
-Writing N tests with the same code path, the same class of input, and the same assertion intent adds
-zero incremental information. The mere number “this repository has thousands of tests” does not
-constitute evidence of anything.
+The atomic unit of a test is one falsifiable distinction. Writing N tests with the same code path,
+input category, and assertion intent provides zero incremental evidence; the total number of tests
+is not itself evidence.
 
 ### 7.2 Admission: Three Gates
 
-A new check must pass at least one of the following gates, and its rationale must be documented in a
-header comment in the test file or in the commit message:
+Every new check must pass at least one of the following gates, and the rationale must be recorded in
+a comment at the top of the test file or in the commit message:
 
-| Gate        | What must be provided                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Clause**  | The specific clause of a SPEC / RFC                                                                                                         |
-| **History** | A real failure: which change, which defect, and how it surfaced at the time                                                                 |
-| **Proof**   | ① What is the property? ② Why it **must** hold, independently of implementation choices? ③ Why is this test its cheapest observation point? |
+| Gate    | Required submission                                                                                                                                                  |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clause  | Identify the specific SPEC / RFC clause.                                                                                                                             |
+| History | Identify a real failure: which change introduced it, which defect was involved, and how it surfaced.                                                                 |
+| Proof   | ① What is the property? ② Why is that property independent of implementation choices and necessarily true? ③ Why is this test its least expensive observation point? |
 
-The three gates are **not equivalent**: a clause is an external constraint and may be ambiguously
-worded; history covers only the incident that actually occurred; **proof covers the entire class of
-properties** and therefore lasts the longest. Its value lies not in what it has caught, but in the
-class of violations it blocks.
+The three gates have different evidentiary strength: clauses come from external constraints and may
+be ambiguous; history covers only one failure that has occurred; proof covers the entire class of
+properties and is therefore the most durable. All three gates share the validation from 7.1: a check
+that turns red when a correct alternative implementation is substituted does not qualify as proof
+and must be returned to the characterization category.
 
-The third gate must have teeth. Everyone can say, “This is an invariant,” but most things described
-that way actually freeze the current implementation. All three gates share one validation (7.1): if
-a check turns red when replaced with a correct alternative implementation, send it back to
-characterization—it is not proof, but a freeze disguised as proof.
+### 7.3 Retirement: Burden of Proof
 
-### 7.3 Retirement: The Burden of Proof Is Reversed
+Re-evaluate existing checks under 7.2: retain a check that satisfies any one gate, and delete a
+check that satisfies none. Do not introduce transitional states such as an “observation period,”
+“downgrade to warning,” or “retain after marking as characterization.”
 
-Run existing checks through 7.2: keep those that pass any one gate; delete those that fail all of
-them. There is no “observation period,” “downgrade to advisory,” or “retain after marking as
-characterization”—all three merely prolong the life of things whose basis cannot be explained.
-
-- **Deletion is not an irreversible operation**: history lives in git, and a check can be retrieved
-  by commit when needed. Precisely because it can be retrieved, “delete first and retrieve it when
-  needed” is preferable to “keep everything”;
-- Perform deletions in batches, with one commit per batch that can be reverted as a whole;
-- In each batch’s commit message, record what was deleted, which gate was used to judge it, and
-  whether alternative coverage exists.
+- Deletion is reversible: history is preserved in git, and the check can be retrieved from a commit
+  when needed. Therefore, “delete first and retrieve if needed” is preferable to “retain
+  everything.”
+- Delete in batches, with one commit per batch that can be reverted as a whole.
+- In each commit message, record the deleted content, the gate used to determine its disposition,
+  and whether alternative coverage exists.
 
 ### 7.4 Cost Discipline
 
-Cost is unrelated to legitimacy. It must be measurable—using the repository’s existing `cost:`
-resource-profiling marker—and included in the gate budget. **“CI runs in parallel, so it does not
-matter” is not a valid reason**: parallelism saves wall-clock time, not the time each person spends
-on local self-checks, which is the cost paid every day.
+Calculate cost and justification separately. Measure cost using the repository's existing `cost:`
+resource-profiling tag and include it in the gate budget. Cost must not be ignored on the grounds
+that “CI runs in parallel, so it does not matter”: parallelism saves wall-clock time, not the time
+each person spends running local checks, and the cost of local checks is paid every day.
 
 ### 7.5 Boundary with Red Line 3
 
-Red Line 3 concerns **motivation**—changing a criterion to make CI green—whereas this part concerns
-**cost and benefit**—whether the check is worth keeping. The two do not conflict.
+Red Line 3 governs motivation: criteria must not be modified and tests must not be deleted merely to
+obtain a green result. This section governs cost and benefit: whether a check is worth retaining.
+When a check is currently red, adjudicate it in the following order:
 
-**Adjudication order in cases of conflict (mandatory)**: ① Is it red now because the
-**implementation is wrong**, or because the **criterion is wrong**? ② If that cannot be answered, do
-not delete it and do not change the criterion; ③ If the **criterion is wrong**, retire the check
-through 7.3 rather than changing the assertion.
+1. Determine whether the implementation or the criterion is wrong.
+2. If this cannot be determined, do not delete the check or modify the criterion.
+3. If the criterion is wrong, retire the check under 7.3; do not modify its assertion to accommodate
+   the implementation.

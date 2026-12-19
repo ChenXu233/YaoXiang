@@ -1,25 +1,25 @@
 ---
-title: 'Test Authoring Standards'
+title: 'Test Writing Standards'
 description:
-  Mandatory test-authoring standards for the YaoXiang project, defining standards for unit tests,
-  integration tests, benchmarks, documentation tests, and property tests
+  Mandatory test-writing standards for the YaoXiang project, defining the standards for unit,
+  integration, benchmark, documentation, and property tests
 ---
 
-# Test Authoring Standards
+# Test Writing Standards
 
-This document defines the mandatory test-authoring standards for the YaoXiang project. All
+This document defines the mandatory test-writing standards for the YaoXiang project. All
 contributors must comply with the following rules; violations will be required to be corrected
-during code review.
+during Code Review.
 
 ---
 
 ## Table of Contents
 
-- [General Principles](#general-principles)
-- [yx Corpus and Library Test Layers](#yx-corpus-and-library-test-layers)
+- [General Rules](#general-rules)
+- [yx Corpus and Library Test Hierarchy](#yx-corpus-and-library-test-hierarchy)
 - [Unit Test Standards](#unit-test-standards)
 - [Integration Test Standards](#integration-test-standards)
-- [Benchmark Standards](#benchmark-standards)
+- [Benchmark Test Standards](#benchmark-test-standards)
 - [Documentation Test Standards](#documentation-test-standards)
 - [Property Test Standards](#property-test-standards)
 - [Coverage Requirements](#coverage-requirements-1)
@@ -28,44 +28,43 @@ during code review.
 
 ---
 
-## General Principles
+## General Rules
 
 ### Scope
 
-This specification applies to all Rust test code in the YaoXiang project, including:
+These standards apply to all Rust test code in the YaoXiang project, including:
 
 | Test Type          | Location                   | Framework                  |
 | ------------------ | -------------------------- | -------------------------- |
 | Unit test          | `src/<module>/tests/`      | `#[test]` + `#[cfg(test)]` |
 | Integration test   | `tests/`                   | `#[test]`                  |
-| Benchmark          | `benches/`                 | Criterion.rs               |
+| Benchmark test     | `benches/`                 | Criterion.rs               |
 | Documentation test | API documentation comments | `cargo test --doc`         |
 | Property test      | Any test location          | proptest / quickcheck      |
 
 ### Core Principles
 
-**Principle 0: The authoritative source for tests is the specification, not the code.** This is the
+**Principle 0: The authoritative source of tests is the specification, not the code.** This is the
 most important principle in this document. Tests verify whether the code conforms to the
-specification, not whether it "passes with the current implementation." When a test finds that the
-code behavior differs from the specification, **fix the code; never change the test to accommodate
-it**.
+specification, not whether the code "happens to pass in the current implementation." When a test
+finds that the code behavior differs from the specification, **fix the code, never the test**.
 
 The specification files are located at:
 
 - `docs/src/reference/language-spec/` — core language specifications
-- `docs/rfc/accepted/` — accepted RFC design documents
+- `docs/src/rfc/accepted/` — accepted RFC design documents
 
 Every test file must declare the corresponding specification section at the top (see Rule 2.1). Any
-developer should be able to compare the tests against the specification and verify the correctness
-of the implementation. Conversely, if a piece of code has no corresponding specification, it should
-not exist, let alone be tested.
+developer should be able to use the specification document to compare against the tests and verify
+the correctness of the implementation. Conversely, if a piece of code has no corresponding
+specification, it should not exist, much less be tested.
 
 ```rust
-// 🟢 Good — the test directly references the specification and verifies that the code follows it
+// 🟢 Good — the test directly cites the specification and verifies that the code follows it
 //! Literal tests — based on Language Specification §2.6
 //!
 //! §2.6.1: Integers: Decimal, Octal(0o), Hex(0x), Binary(0b)
-//! §2.6.2: Floating-point numbers (with decimal points and exponents)
+//! §2.6.2: Floating-point numbers (with a decimal point and exponent)
 //! §2.6.3: Strings (escape sequences \\nrt'"\\, \\x, \\u{})
 //! RFC-012: F-String interpolation
 
@@ -76,10 +75,10 @@ fn test_decimal_literal_parsing() {
     assert_eq!(result, Literal::Int(42));
 }
 
-// 🔴 Bad — the test accommodates the current implementation instead of verifying the specification
+// 🔴 Garbage — the test accommodates the current implementation instead of verifying the specification
 #[test]
 fn test_literal_1() {
-    // No idea which specification section this corresponds to
+    // I do not know which section of the specification this corresponds to
     // If parse_literal returns an incorrect value, this test will "pass with a green light"
     // Because it only verifies that the function does not panic
     let result = parse_literal("42");
@@ -90,20 +89,20 @@ fn test_literal_1() {
 **Scenario**: You write a test and discover that the code behavior differs from the specification.
 You have two choices:
 
-| Wrong Approach                                           | Correct Approach                                               |
-| -------------------------------------------------------- | -------------------------------------------------------------- |
-| Change the test so it "passes"                           | Change the code so it follows the specification                |
-| Add `#[ignore]` to the test                              | Fix the implementation immediately                             |
-| Add a special conditional branch to accommodate the code | Remove the branch and let the test expose the problem directly |
+| Wrong Approach                                           | Correct Approach                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------ |
+| Modify the test to make it "pass"                        | Modify the code so that its behavior conforms to the specification |
+| Add `#[ignore]` to the test                              | Fix the implementation immediately                                 |
+| Add a special conditional branch to accommodate the code | Remove the branch so that the test directly exposes the problem    |
 
-Remember: **A red light means the code is wrong, not the test.** (Unless the test itself has a bug,
-which is a separate issue.)
+Remember: **Red means the code is wrong, not the test.** (Unless the test itself has a bug, which is
+a separate issue.)
 
 **Principle 1: Tests are documentation.** Any developer should be able to understand the behavior of
-the code under test by reading the tests, without additional comments or external documentation.
+the code under test by reading its tests, without additional comments or external documentation.
 
 ```rust
-// 🟢 Good — the test name states what is tested and what is expected
+// 🟢 Good — the name says what is being tested and what is expected
 #[test]
 fn test_tokenize_empty_input_returns_eof() {
     let tokens = tokenize("").unwrap();
@@ -111,7 +110,7 @@ fn test_tokenize_empty_input_returns_eof() {
     assert!(matches!(tokens[0].kind, TokenKind::Eof));
 }
 
-// 🔴 Bad — no one knows what this tests
+// 🔴 Garbage — nobody knows what this tests
 #[test]
 fn test_tokenize_1() {
     let tokens = tokenize("").unwrap();
@@ -120,8 +119,8 @@ fn test_tokenize_1() {
 ```
 
 **Principle 2: Zero tolerance for flaky tests.** Tests must be repeatable in any environment. Tests
-that depend on random numbers, system time, or thread scheduling order must use fixed seeds or mocks
-instead.
+that depend on random numbers, system time, or thread scheduling order must use a fixed seed or
+replace those dependencies with mocks.
 
 **Principle 3: One test verifies one thing.** If the test name needs to connect multiple behaviors
 with "and," split it into multiple tests.
@@ -133,7 +132,7 @@ fn test_parse_int_positive() { /* ... */ }
 #[test]
 fn test_parse_int_zero() { /* ... */ }
 
-// 🔴 Bad — one test contains too much unrelated content
+// 🔴 Garbage — one test contains too much unrelated content
 #[test]
 fn test_parser() {
     // Test tokenize, parse, typecheck, codegen...
@@ -144,70 +143,68 @@ fn test_parser() {
 not cause tests to fail. If changing one line of implementation code causes 10 tests to fail, the
 tests are written incorrectly.
 
-However, there is one critical distinction: **the definition of "behavior" comes from the
-specification, not from the behavior of the current code.** If the code changes its behavior—that
-is, adopts new behavior that does not conform to the specification—the tests must fail. If you
-cannot accomplish this, your test is a "test that accommodates the code"—it allows bugs to take
-root.
+However, there is an important distinction here: **the definition of "behavior" comes from the
+specification, not from the current behavior of the code.** If the code changes behavior—that is,
+adopts new behavior that does not conform to the specification—the test must fail. If this cannot be
+achieved, the test is a "test that accommodates the code" and lets bugs take root.
 
 ```
-Specification (language-spec.md / RFC)  ──defines──►  Expected behavior  ──drives──►  Tests
+规范（language-spec.md / RFC）  ──定义──►  期望行为  ──驱动──►  测试
                                            │
-Current code  ──implements──►  Actual behavior  ──compared with──►  Test results
+当前代码  ──实现──►  实际行为  ──对比──►  测试结果
 
-If actual behavior ≠ expected behavior:
-  The test must fail (red light)  ──►  Fix the code  ──►  The test passes (green light)
+如果实际行为 ≠ 期望行为：
+  测试必须失败（红灯）  ──►  修正代码  ──►  测试通过（绿灯）
 
-If actual behavior = expected behavior (but the implementation is poor):
-  The test passes  ──►  Refactor the implementation  ──►  The test still passes  ← This is the meaning of Principle 4
+如果实际行为 = 期望行为（但实现很烂）：
+  测试通过  ──►  重构实现  ──►  测试仍然通过  ← 这才是原则 4 的含义
 ```
 
 **Principle 5: Do not write fallback, compatibility, or mode-specific test code.** The test
-environment is fully under your control. If you need `#[cfg(not(ci))]` to skip a test, the test has
+environment is one you can fully control. If you need `#[cfg(not(ci))]` to skip a test, the test has
 a fundamental design problem.
 
-### Definitions
+### Terminology
 
-| Term               | Definition                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------- |
-| Unit test          | Tests the behavior of an individual function or module without relying on external systems      |
-| Integration test   | Tests collaboration among multiple modules through the public API or a command-line entry point |
-| Benchmark          | Measures code performance and detects performance regressions                                   |
-| Documentation test | Executable code examples embedded in documentation comments                                     |
-| Property test      | Tests invariants using random inputs (properties)                                               |
+| Term               | Definition                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| Unit test          | Tests the behavior of an individual function or module without depending on external systems |
+| Integration test   | Tests the collaboration of multiple modules through a public API or command-line entry point |
+| Benchmark test     | Measures code performance and detects performance regressions                                |
+| Documentation test | An executable code example embedded in documentation comments                                |
+| Property test      | A test that verifies invariants using random inputs                                          |
 
-### Relationship to Commit Conventions
+### Relationship to Commit Standards
 
-All test-related commits must use the `:white_check_mark: test:` type. See the
-[commit conventions](commit-convention.md).
+All test-related commits must use the `:white_check_mark: test:` type, as described in the
+[Commit Standards](commit-convention.md).
 
 ```
-:white_check_mark: test(parser): Add Pratt parser infix expression tests
-:white_check_mark: test(codegen): Complete IR generation tests for switch statements
+:white_check_mark: test(parser): 添加 Pratt 解析器中缀表达式测试
+:white_check_mark: test(codegen): 补全 switch 语句 IR 生成测试
 ```
 
 ---
 
-## yx Corpus and Library Test Layers
+## yx Corpus and Library Test Hierarchy
 
-This specification governs **Rust-side test code**. Tests for the YaoXiang language itself (`.yx`
-corpora and library tests) are divided into two layers according to the object under test. The
-system design and adjudication contract are governed by RFC-036 (§7 suite collection / §8
-three-layer negative testing / §9 test-system layering), while corpus-authoring details are governed
-by `tests/yaoxiang/TEST_STANDARDS.md`:
+These standards govern **Rust-side test code**. Tests of the YaoXiang language itself (`.yx` corpus
+and library tests) are divided into two layers according to the object under test. The architecture
+and adjudication contract are defined by RFC-036 (§7 Suite Collection / §8 Negative Three-Layer
+Model / §9 Test Hierarchy), while corpus-authoring details are defined in
+`tests/yaoxiang/TEST_STANDARDS.md`:
 
-- **Language usability corpus** (`tests/yaoxiang/`) — the object under test is the language itself;
-  std is used only as an assertion tool. Within the corpus, tests are classified into three
-  categories according to the layer at which failure occurs: behavior tests / compile-time rejection
-  tests / runtime failure tests
-- **Library tests** (distributed with the library) — the object under test is the library's public
-  API contract; std's yx-level tests are located in `src/std/tests/`, and tests for future user
-  packages are discovered within each package via `[tool.test]`
+- **Language-usability corpus** (`tests/yaoxiang/`)—the object under test is the language itself;
+  std is used only as an assertion tool. Within the corpus, verdicts are categorized by the layer at
+  which the failure occurs: behavior test / compile-time rejection test / runtime failure test
+- **Library tests** (shipped with the library)—the object under test is the public API contract of
+  the library; std's yx-level tests are located in `src/std/tests/`, and tests for future user
+  packages are discovered within the package through `[tool.test]`
 
-The file header format for `.yx` tests, header directives (`// expect:` / `// skip:` / `// mode:`,
-RFC-036 §8.2), and assertion conventions are defined by TEST_STANDARDS.md. Result adjudication is
-implemented by `src/util/test_markers.rs`, shared by both runners (on the Rust side and subject to
-this specification).
+The `.yx` test file-header format, header directives (`// expect:` / `// skip:` / `// mode:`,
+RFC-036 §8.2), and assertion conventions are governed by TEST_STANDARDS.md. Verdict parsing is
+implemented by `src/util/test_markers.rs`, which is shared by both runners and is subject to these
+standards on the Rust side.
 
 ---
 
@@ -216,20 +213,20 @@ this specification).
 ### File Organization
 
 **Rule 1.1**: A unit test's `tests/` directory must be at the same level as the `mod.rs` of the
-module under test. `tests/` directories must not aggregate upward or summarize across levels.
+module under test. `tests/` must not aggregate upward or summarize across levels.
 
 ```
 src/frontend/core/parser/
 ├── mod.rs              # #[cfg(test)] mod tests; — declares the sibling tests/
 ├── ast.rs
 ├── pratt/
-│   ├── mod.rs          # #[cfg(test)] mod tests; — declares pratt's own tests
+│   ├── mod.rs          # #[cfg(test)] mod tests; — pratt's own tests
 │   └── tests/
 │       ├── mod.rs
 │       ├── led.rs
 │       ├── nud.rs
 │       └── precedence.rs
-└── tests/              # parser module-level tests (excluding pratt submodule content)
+└── tests/              # parser module-level tests (do not include the pratt submodule's contents)
     ├── mod.rs
     ├── ast.rs
     ├── expressions.rs
@@ -238,9 +235,9 @@ src/frontend/core/parser/
 ```
 
 The key criterion is: **wherever the `tests/` directory is placed, that directory's `mod.rs` must
-declare it with `#[cfg(test)] mod tests;`.**
+declare it using `#[cfg(test)] mod tests;`.**
 
-**Rule 1.1 Supplement: Upward aggregation is prohibited.** Tests for a submodule must be placed in
+**Rule 1.1 Addendum: Upward aggregation is prohibited.** Tests for a submodule must be placed in
 that submodule's own `tests/` directory and must not be aggregated into the parent `tests/`
 directory.
 
@@ -263,34 +260,34 @@ src/util/diagnostic/
 │       ├── mod.rs
 │       ├── text.rs
 │       └── ansi.rs
-└── tests/                  # ✅ diagnostic-level tests (single-file modules)
+└── tests/                  # ✅ diagnostic level (single-file modules)
     ├── mod.rs
     ├── session.rs
     ├── suggest.rs
     └── collect.rs
 
-# ❌ Wrong: aggregating emitter and codes tests into diagnostic/tests/
+# ❌ Wrong: aggregate the emitter and codes tests into diagnostic/tests/
 src/util/diagnostic/
 └── tests/
-    ├── mod.rs              # ❌ forced to declare mod emitter; mod codes;
-    ├── emitter/            # ❌ should be in emitter/tests/
-    └── codes/              # ❌ should be in codes/tests/
+    ├── mod.rs              # ❌ Forced to declare mod emitter; mod codes;
+    ├── emitter/            # ❌ Should be in emitter/tests/
+    └── codes/              # ❌ Should be in codes/tests/
 ```
 
-#### Test Placement Rules for Single-File Modules vs. Directory Modules
+#### Single-File Modules vs. Directory Modules: Test Placement Rules
 
-**Core distinction**: the module's organizational form determines where its tests are placed.
+**Core distinction**: The organizational form of a module determines where its tests are placed.
 
-| Module Type            | Identification                                   | Test Location                 | Example                                       |
-| ---------------------- | ------------------------------------------------ | ----------------------------- | --------------------------------------------- |
-| **Directory module**   | Has a dedicated directory and `mod.rs`           | `tests/` under that directory | `inference/tests/`                            |
-| **Single-file module** | Has only a `.rs` file and no dedicated directory | Parent module's `tests/`      | `overload.rs` → `typecheck/tests/overload.rs` |
+| Module Type            | Identification                                     | Test Location                 | Example                                       |
+| ---------------------- | -------------------------------------------------- | ----------------------------- | --------------------------------------------- |
+| **Directory module**   | Has its own directory and `mod.rs`                 | `tests/` under that directory | `inference/tests/`                            |
+| **Single-file module** | Has only an `.rs` file and no directory of its own | Parent module's `tests/`      | `overload.rs` → `typecheck/tests/overload.rs` |
 
-**Detailed explanation**:
+**Detailed description**:
 
 ```
 src/frontend/core/typecheck/
-├── mod.rs                          # typecheck module's mod.rs
+├── mod.rs                          # mod.rs for the typecheck module
 ├── checker.rs                      # Single-file module
 ├── environment.rs                  # Single-file module
 ├── overload.rs                     # Single-file module
@@ -300,19 +297,19 @@ src/frontend/core/typecheck/
 ├── signature.rs                    # Single-file module
 ├── types.rs                        # Single-file module
 │
-├── tests/                          # ✅ typecheck test directory
+├── tests/                          # ✅ typecheck's test directory
 │   ├── mod.rs                      # Declares tests for single-file modules
-│   ├── checker.rs                  # Tests for checker.rs
-│   ├── environment.rs              # Tests for environment.rs
-│   ├── overload.rs                 # Tests for overload.rs (tests for a single-file module go here)
-│   ├── type_eval.rs                # Tests for type_eval.rs
-│   ├── dead_code.rs                # Tests for dead_code.rs
-│   ├── spawn_placement.rs          # Tests for spawn_placement.rs
-│   ├── signature.rs                # Tests for signature.rs
-│   └── types.rs                    # Tests for types.rs
+│   ├── checker.rs                  # checker.rs tests
+│   ├── environment.rs              # environment.rs tests
+│   ├── overload.rs                 # overload.rs tests (single-file module tests go here)
+│   ├── type_eval.rs                # type_eval.rs tests
+│   ├── dead_code.rs                # dead_code.rs tests
+│   ├── spawn_placement.rs          # spawn_placement.rs tests
+│   ├── signature.rs                # signature.rs tests
+│   └── types.rs                    # types.rs tests
 │
 ├── inference/                      # Directory module (has mod.rs)
-│   ├── mod.rs                      # #[cfg(test)] mod tests; — declares sibling tests/
+│   ├── mod.rs                      # #[cfg(test)] mod tests; — declares the sibling tests/
 │   ├── expressions.rs
 │   ├── statements.rs
 │   ├── bounds.rs
@@ -321,53 +318,53 @@ src/frontend/core/typecheck/
 │   ├── compatibility.rs
 │   ├── scope.rs
 │   ├── assignment.rs
-│   └── tests/                      # ✅ inference test directory
+│   └── tests/                      # ✅ inference's test directory
 │       ├── mod.rs
-│       ├── expressions.rs          # Tests for expressions.rs
-│       ├── statements.rs           # Tests for statements.rs
+│       ├── expressions.rs          # expressions.rs tests
+│       ├── statements.rs           # statements.rs tests
 │       └── ...
 │
 └── traits/                         # Removed (logic merged into types/trait_data.rs)
 ```
 
-**Why are tests for single-file modules placed in the parent `tests/` directory?**
+**Why are single-file module tests placed in the parent `tests/` directory?**
 
-A single-file module such as `overload.rs` has no `mod.rs` of its own, so it cannot declare
-`#[cfg(test)] mod tests;`. Under Rust's module system, test files must be declared by a `mod.rs` to
-compile. Therefore, tests for a single-file module can only be declared by the parent module's
-`mod.rs` and placed in the parent `tests/` directory.
+Because a single-file module, such as `overload.rs`, has no `mod.rs` of its own and therefore cannot
+declare `#[cfg(test)] mod tests;`. Under Rust's module system, test files must be declared by some
+`mod.rs` before they can compile. Therefore, tests for a single-file module can only be declared by
+the parent module's `mod.rs` and must be placed in the parent `tests/` directory.
 
 **Decision process**:
 
 ```
-When encountering a module, where should its tests go?
+遇到一个模块，判断测试放哪里？
 │
-├── Is the module a directory (with mod.rs)?
-│   └── Yes → Create tests/ under that directory and declare it from that directory's mod.rs
+├── 该模块是目录（有 mod.rs）？
+│   └── 是 → 在该目录下创建 tests/，由该目录的 mod.rs 声明
 │
-├── Is the module a single file (only .rs)?
-│   └── Yes → Place the tests in the parent tests/ directory and declare them from the parent's mod.rs
+├── 该模块是单文件（只有 .rs）？
+│   └── 是 → 测试放在父级的 tests/ 目录，由父级的 mod.rs 声明
 │
-└── Unsure?
-    └── Check whether it has a dedicated directory and mod.rs
+└── 不确定？
+    └── 检查是否有独立目录和 mod.rs
 ```
 
-**Common errors**:
+**Common mistakes**:
 
 ```
-# ❌ Error 1: creating a dedicated tests/ directory for a single-file module
+# ❌ Error 1: Create a separate tests/ directory for a single-file module
 src/frontend/core/typecheck/
 ├── overload.rs
-└── overload/                       # ❌ Do not create a directory for a single-file module
+└── overload/                       # ❌ A single-file module should not have a directory like this
     └── tests/
         └── overload.rs
 
-# ❌ Error 2: declaring #[cfg(test)] mod tests; inside a single-file module
+# ❌ Error 2: Declare #[cfg(test)] mod tests; inside a single-file module
 # overload.rs
-#[cfg(test)]                        # ❌ A single-file module cannot declare this
+#[cfg(test)]                        # ❌ A single-file module cannot declare it this way
 mod tests;                          # Because there is no overload/tests/ directory
 
-# ✅ Correct approach: place the tests in the parent tests/
+# ✅ Correct approach: put tests in the parent's tests/
 src/frontend/core/typecheck/
 ├── overload.rs                     # Source file
 └── tests/
@@ -377,32 +374,32 @@ src/frontend/core/typecheck/
 ⚠️ **Anti-pattern—do not do this:**
 
 ```
-# ❌ Wrong: concentrating submodule tests in the parent
+# ❌ Wrong: concentrate a submodule's tests in the parent
 src/frontend/core/types/
 ├── mod.rs              # Should declare only base and computation
 ├── base/
 │   ├── mod.rs
 │   └── var.rs
-└── tests/              # ❌ Parent tests/ contains submodule tests
+└── tests/              # ❌ The parent's tests/ contains submodule tests
     ├── mod.rs          # ❌ Forced to declare mod base; mod computation;
-    ├── base/           # ❌ This belongs in base/tests/
+    ├── base/           # ❌ This part should be in base/tests/
     │   └── var.rs
-    └── computation/    # ❌ This belongs in computation/tests/
+    └── computation/    # ❌ This part should be in computation/tests/
         └── ...
 ```
 
 ```
-# ✅ Correct approach: each module's tests remain independent
+# ✅ Correct approach: each module has independent tests
 src/frontend/core/types/
 ├── mod.rs              # Declares only pub mod base; pub mod computation;
 ├── base/
-│   ├── mod.rs          # #[cfg(test)] mod tests; — declares sibling tests/
+│   ├── mod.rs          # #[cfg(test)] mod tests; — declares the sibling tests/
 │   ├── var.rs
 │   └── tests/
 │       ├── mod.rs
 │       └── var.rs
 └── computation/
-    ├── mod.rs          # #[cfg(test)] mod tests; — declares sibling tests/
+    ├── mod.rs          # #[cfg(test)] mod tests; — declares the sibling tests/
     ├── operations.rs
     └── tests/
         ├── mod.rs
@@ -410,13 +407,13 @@ src/frontend/core/types/
 ```
 
 **Why is upward aggregation prohibited?** Rust's module system requires `#[cfg(test)] mod tests;` to
-determine where test files are compiled at the declaration site. If `types/mod.rs` declares
-`mod tests;`, the contents of `types/tests/` are private contents of the `types` module—they should
-not cross into the territory of `base` or `computation`. Each module's tests should be an internal
-implementation detail of that module, not of its parent. This rule also applies during module
-refactoring: when you split `types` into `base` and `computation`, the tests should move with the
-split modules rather than remain in place. **The test directory does not mirror the source
-structure; it follows module boundaries.**
+determine how test files are compiled at the declaration site. If `types/mod.rs` declares
+`mod tests;`, then the contents of `types/tests/` are private contents of the `types` module and
+must not reach into the territory of `base` or `computation`. Each module's tests should be internal
+implementation details of that module, rather than of its parent. The same rule applies during
+module refactoring: when `types` is split into `base` and `computation`, the tests should move with
+the refactored modules rather than remain in place. **Test directories do not mirror the source
+structure; they follow module boundaries.**
 
 **Rule 1.2**: `tests/mod.rs` is responsible only for module declarations and re-exports; it must not
 contain test functions.
@@ -433,20 +430,20 @@ mod integration;
 mod parser_state;
 ```
 
-**Rule 1.3**: Each test file corresponds to exactly one source file. Tests for multiple source
+**Rule 1.3**: Each test file must correspond to exactly one source file. Tests for multiple source
 modules must not be mixed into one file.
 
 **Rule 1.4**: Test declarations must use the file form `mod tests;` (with a semicolon), pointing to
-the sibling `tests/` directory. **The inline form `mod tests { ... }`, which places test code
-directly in the source file, is prohibited.**
+the sibling `tests/` directory. The inline form `mod tests { ... }`, which writes test code directly
+in a source file, is **strictly prohibited**.
 
 ```rust
-// ✅ Correct — file-form declaration; test code lives in a separate file
+// ✅ Correct — file-based declaration, with test code in separate files
 // src/frontend/core/parser/mod.rs
 #[cfg(test)]
 mod tests;
 
-// 🔴 Forbidden — inline form; test code is embedded in the source file
+// 🔴 Forbidden — inline form, with test code embedded in the source file
 // src/frontend/core/parser/mod.rs
 #[cfg(test)]
 mod tests {
@@ -454,7 +451,7 @@ mod tests {
 
     #[test]
     fn test_something() {
-        // Test code should not appear in the source file
+        // Test code should not appear in source files
     }
 }
 ```
@@ -462,35 +459,35 @@ mod tests {
 **Why is the inline form prohibited?**
 
 1. Single responsibility for source files: source files contain only implementations, and test files
-   contain only tests. Mixing them means scrolling to the bottom of a file to modify tests and
-   skipping tests to modify the implementation.
-2. Clear module boundaries: the `tests/` directory provides a physical boundary that makes it
-   immediately apparent which modules have tests and which do not.
-3. Refactoring safety: when modules are split, the `tests/` directory moves with them; inline tests
-   must be manually extracted from the source files.
-4. Code review: source changes and test changes appear in separate files in the PR diff rather than
-   being mixed together.
+   contain only tests. When mixed together, modifying a test requires scrolling to the bottom of the
+   file, while modifying an implementation requires skipping over the tests.
+2. Clear module boundaries: the `tests/` directory is a physical boundary that makes it immediately
+   apparent which modules have tests and which do not.
+3. Refactoring safety: the `tests/` directory moves with the module during a split; inline tests
+   must be manually extracted from source files.
+4. Code review: changes to source code and changes to tests appear in separate files in the PR diff
+   and are not mixed together.
 
 ### Module Declaration Standards
 
 **Rule 2.1**: Every test file must have a module-level documentation comment `//!` at the top,
-describing the specification sources covered by the test (language specification section number +
-RFC number). If a test does not reference any specification section, the code has no specification
-basis—it should not exist.
+explaining the source of the specification covered by the tests (language specification section
+number + RFC number). If a test does not cite any specification section, the code has no
+specification basis and should not exist.
 
 ```rust
 //! Literal tests — based on Language Specification §2.6
 //!
 //! §2.6.1: Integers: Decimal, Octal(0o), Hex(0x), Binary(0b)
-//! §2.6.2: Floating-point numbers (with decimal points and exponents)
+//! §2.6.2: Floating-point numbers (with a decimal point and exponent)
 //! §2.6.3: Strings (escape sequences \\nrt'"\\, \\x, \\u{})
 //! RFC-012: F-String interpolation
 ```
 
-**Why must the specification be referenced?** The expected values in tests come from the
+**Why must the specification be cited?** Because a test's expected values come from the
 specification, not from the "current output of the code." If the code's output changes one day and
-the test is updated accordingly, the test protects nothing. Only specification-anchored tests can
-distinguish an intentional breaking change from an unintentional regression.
+the test is updated to match, the test protects nothing. Only specification-anchored tests can
+distinguish an intentional breaking change from an unintended regression.
 
 **Rule 2.2**: A test module's `use` imports must be precise down to the specific type or function.
 Glob imports such as `use super::*` are prohibited.
@@ -500,7 +497,7 @@ Glob imports such as `use super::*` are prohibited.
 use crate::frontend::core::lexer::{tokenize, TokenKind};
 use crate::frontend::core::parser::{ParserState, ParseError};
 
-// 🔴 Bad — no one knows what you are testing
+// 🔴 Garbage — nobody knows what you are testing
 use super::*;
 ```
 
@@ -518,21 +515,22 @@ fn test_parse_int_overflow() { /* ... */ }
 fn test_typecheck_fn_return_mismatch() { /* ... */ }
 ```
 
-**Rule 3.2**: Test function names must be self-explanatory. After reading the function name, one
-should know what is tested and what is expected. Numeric sequence names are prohibited.
+**Rule 3.2**: Test function names must be self-explanatory. After reading the function name, a
+developer should know what is being tested and what is expected. Numeric sequence names are
+prohibited.
 
 ```rust
 // 🟢 Good
 fn test_skip_semicolon_success() { /* ... */ }
 fn test_skip_semicolon_failure_when_identifier() { /* ... */ }
 
-// 🔴 Bad — no idea what is being tested
+// 🔴 Garbage — nobody knows what is being tested
 fn test_skip_1() { /* ... */ }
 fn test_skip_2() { /* ... */ }
 ```
 
-**Rule 3.3**: Helper functions do not need the `test_` prefix; use a verb or noun that describes
-their purpose.
+**Rule 3.3**: Helper functions do not need a `test_` prefix; use a verb or noun that describes their
+purpose.
 
 ```rust
 fn parse_expr(source: &str) -> Expr { /* ... */ }
@@ -542,8 +540,8 @@ fn setup_parser_with_tokens(tokens: &[Token]) -> ParserState { /* ... */ }
 
 ### Test Structure Standards (Arrange-Act-Assert)
 
-**Rule 4.1**: Every test function must follow the three-part structure: Arrange → Act → Assert, with
-blank lines separating the three parts.
+**Rule 4.1**: Every test function must follow a three-stage structure: Arrange → Act → Assert, with
+blank lines separating the stages.
 
 ```rust
 #[test]
@@ -559,9 +557,9 @@ fn test_parse_binary_addition() {
 }
 ```
 
-**Rule 4.2**: Simple tests (a single call + a single assertion) may omit the section comments, but
-must not exceed 5 lines of logical code. Tests longer than 5 lines must explicitly identify all
-three sections.
+**Rule 4.2**: Simple tests (a single call and a single assertion) may omit the stage comments, but
+must not exceed 5 lines of logical code. Tests longer than 5 lines must explicitly mark all three
+stages.
 
 ### Helper Function Standards
 
@@ -588,17 +586,17 @@ fn test_current_returns_first_token() {
 ```
 
 **Rule 5.2**: An `unwrap()` / `expect()` in a helper function must print sufficient context when it
-panics. It is acceptable to call `unwrap()` directly inside a test function body
-(`#[test] fn ...`)—Rust automatically prints the line number on failure; however, a failure inside a
-helper function points to the helper's definition and does not show the context of the call site.
+panics. A `unwrap()` may be used directly in a test function body (`#[test] fn ...`); when it fails,
+Rust automatically prints the line number. When a helper function fails, however, the line number
+points to the helper's definition and does not show the context of the call site.
 
 ```rust
-// 🟢 Good — the helper prints the source content on failure
+// 🟢 Good — print the source content when the helper fails
 fn run_ok(source: &str) {
     run(source).unwrap_or_else(|e| panic!("Execution failed:\nSource:\n{}\nError:\n{:?}", source, e));
 }
 
-// 🔴 Bad — on failure, you cannot tell which source file caused the problem
+// 🔴 Garbage — when it fails, you cannot tell which source file caused the problem
 fn run_ok(source: &str) {
     run(source).unwrap();
 }
@@ -610,14 +608,14 @@ fn run_ok(source: &str) {
 
 ### Assertion Style
 
-**Rule 6.1**: Enum variant matching should prefer `assert!(matches!(...))`; using `if let` +
-`panic!` is prohibited.
+**Rule 6.1**: Enum variant matching should prefer `assert!(matches!(...))`; `if let` + `panic!` must
+not be used.
 
 ```rust
 // 🟢 Good
 assert!(matches!(tokens[0].kind, TokenKind::IntLiteral(42)));
 
-// 🔴 Bad
+// 🔴 Garbage
 if let TokenKind::IntLiteral(v) = tokens[0].kind {
     assert_eq!(v, 42);
 } else {
@@ -628,20 +626,20 @@ if let TokenKind::IntLiteral(v) = tokens[0].kind {
 **Rule 6.2**: Use `assert_eq!` for exact-value comparisons and `assert!` for Boolean assertions.
 Using `assert!(a == b)` in place of `assert_eq!(a, b)` is prohibited.
 
-**Rule 6.3**: Every assertion must include a custom error message unless the assertion itself fully
+**Rule 6.3**: Every assertion must have a custom error message, unless the assertion itself fully
 describes the reason for failure.
 
 ```rust
-// 🟢 Good — quickly locate the failure
+// 🟢 Good — quickly locate the problem when the assertion fails
 assert!(
     state.infix_info().is_some(),
     "infix_info should handle '{op}'"
 );
 
-// 🟢 Good — assert_eq! automatically prints the value diff, so no extra message is needed
+// 🟢 Good — assert_eq! automatically prints the value difference when it fails, so no extra message is needed
 assert_eq!(error_count, 0);
 
-// 🔴 Bad — on failure, you only know "assertion failed"
+// 🔴 Garbage — all you know is "assertion failed"
 assert!(state.infix_info().is_some());
 ```
 
@@ -650,21 +648,21 @@ first and the expected value second.
 
 ### Anti-Pattern Checklist
 
-The following prohibited patterns and their alternatives are listed below:
+The following practices are prohibited, along with their alternatives:
 
-| Anti-Pattern                                           | Problem                                                                   | Alternative                                                                                      |
-| ------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `#[cfg(test)] mod tests { ... }` inline tests          | Bloats source files, blurs module boundaries, makes refactoring difficult | Place test code in a separate `tests/` directory and declare it with `mod tests;` (see Rule 1.4) |
-| Tests accommodate incorrect code behavior              | Hide specification deviations and legitimize bugs                         | Correct the code against the specification and leave the tests unchanged                         |
-| Test expectations are inferred from code output        | Turn tests into a "recording of the current implementation"               | Derive expected values from the specification                                                    |
-| Permanent `#[ignore]` markers                          | Hide rotting tests                                                        | Fix or remove them                                                                               |
-| `println!` debug output                                | Pollutes test output                                                      | Use explicit `assert!` assertions                                                                |
-| `thread::sleep`                                        | Flaky tests + slow execution                                              | Use synchronization mechanisms or mocks                                                          |
-| Manipulating the real file system in tests             | Slow and non-reproducible                                                 | Use `tempfile`                                                                                   |
-| Dependence on test execution order                     | Flaky tests                                                               | Set up each test independently                                                                   |
-| A test function exceeds 30 lines of logic              | No one can understand it                                                  | Split the test or use helper functions                                                           |
-| An `unwrap()` in a helper function provides no context | Difficult to locate                                                       | Use `expect("why")` or a custom panic message (see Rule 5.2)                                     |
-| The same setup is copy-pasted more than 3 times        | High maintenance cost                                                     | Extract a helper function                                                                        |
+| Anti-Pattern                                        | Problem                                                                          | Alternative                                                                                    |
+| --------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Inline tests using `#[cfg(test)] mod tests { ... }` | Bloats source files, obscures module boundaries, and makes refactoring difficult | Put test code in a separate `tests/` directory and declare it with `mod tests;` (see Rule 1.4) |
+| Tests that accommodate incorrect code behavior      | Hide specification deviations and legitimize bugs                                | Correct the code against the specification and leave the test unchanged                        |
+| Deriving test expectations from code output         | Turns the test into a "recording of the current implementation"                  | Derive expected values from the specification                                                  |
+| Permanently marking tests with `#[ignore]`          | Hides rotting tests                                                              | Fix or delete them                                                                             |
+| Debug output with `println!`                        | Pollutes test output                                                             | Use `assert!` to make the assertion explicit                                                   |
+| `thread::sleep`                                     | Causes flaky tests and is slow                                                   | Use synchronization mechanisms or mocks                                                        |
+| Manipulating the real file system in tests          | Slow and not repeatable                                                          | Use `tempfile`                                                                                 |
+| Depending on test execution order                   | Causes flaky tests                                                               | Set up every test independently                                                                |
+| A test function longer than 30 logical lines        | Nobody can understand it                                                         | Split the test or use a helper function                                                        |
+| An `unwrap()` in a helper function without context  | Makes failures difficult to locate                                               | Use `expect("why")` or a custom panic message (see Rule 5.2)                                   |
+| More than three copies of the same setup            | Expensive to maintain                                                            | Extract a helper function                                                                      |
 
 ---
 
@@ -672,8 +670,8 @@ The following prohibited patterns and their alternatives are listed below:
 
 ### Test Organization
 
-**Rule 7.1**: Integration tests are placed in the project root's `tests/` directory. The entry file
-`tests/integration.rs` uses the `#[path]` attribute to include submodules.
+**Rule 7.1**: Integration tests belong in the project root's `tests/` directory. The entry file,
+`tests/integration.rs`, uses the `#[path]` attribute to include submodules.
 
 ```rust
 // tests/integration.rs
@@ -685,25 +683,25 @@ mod codegen;
 mod execution;
 ```
 
-**Rule 7.2**: Every `tests/integration/*.rs` file corresponds to one test topic (compiler backend,
-code generation, executor, etc.), and topics must not be mixed.
+**Rule 7.2**: Each `tests/integration/*.rs` file must correspond to one test topic (compiler
+backend, code generation, executor, etc.); topics must not be mixed.
 
-**Rule 7.3**: Integration tests must exercise the project through its public API. Directly
+**Rule 7.3**: Integration tests must be performed through the project's public API. Directly
 referencing internal `crate::` modules in integration tests is prohibited. Use the public
-`yaoxiang::` paths.
+`yaoxiang::` path.
 
 ```rust
 // 🟢 Good — through the public API
 use yaoxiang::run;
 
-// 🔴 Bad — bypasses the public API boundary
+// 🔴 Garbage — bypasses the public API boundary
 use yaoxiang::middle::codegen::bytecode::BytecodeFile;
 ```
 
 ### Test Data Management
 
 **Rule 8.1**: Integration tests should prefer inline source strings. Use an external fixture file
-only when the source exceeds 30 lines (stored in `tests/fixtures/`).
+only when the source exceeds 30 lines; place fixtures in `tests/fixtures/`.
 
 ```rust
 #[test]
@@ -727,7 +725,7 @@ fn test_fibonacci() {
 }
 ```
 
-**Rule 8.2**: Fixture files must end with the `.yx` extension, and their filenames must describe the
+**Rule 8.2**: Fixture files must end in the `.yx` extension, and the filename must describe the
 test's intent.
 
 ### E2E Coverage Principles
@@ -737,48 +735,53 @@ test's intent.
 | Path       | Description                                                         |
 | ---------- | ------------------------------------------------------------------- |
 | Happy path | Valid input produces the expected output                            |
-| Error path | Invalid input produces a clear error message (not a panic)          |
+| Error path | Invalid input produces a clear error message rather than a panic    |
 | Boundary   | Boundary values (empty input, maximum value, maximum nesting depth) |
 
 **Rule 9.2**: Integration tests must not depend on the network, system environment variables, or
 external services.
 
-**Rule 9.3**: After the corpora (`tests/yaoxiang/`, `src/std/tests/`, `tests/yaoxiang-multifile/`)
-pass `check` with exit code 0, `run` must not report errors from the same families as compile-time
-errors: E0 lexical/syntax, E1 type, E2 semantic, E3 code generation, E4 generics, E5 modules. The
-authoritative source for family-to-category mappings is `ErrorCategory` in
+**Rule 9.3**: After `check` exits with 0 for the corpora (`tests/yaoxiang/`, `src/std/tests/`,
+`tests/yaoxiang-multifile/`), `run` must not report an error from the same family as a compile-time
+error: E0 lexical/syntax, E1 type, E2 semantic, E3 code generation, E4 generics, or E5 modules. The
+authoritative source for the family-to-category mapping is `ErrorCategory` in
 `src/util/diagnostic/codes/mod.rs`; `run` reporting only E6–E8 (runtime / I/O / internal) does not
 constitute a violation.
 
-The criteria are enforced by `python scripts/ci/check-soundness.py`. As of 2026-11-06, it has **been
-enabled as a blocking gate**: `pre-commit` runs it with `--strict` when the staging area contains
-corpus `.yx` files, and the CI Test job runs it on every push. Any divergence results in exit 1.
-`--report-only` is retained as a **manual troubleshooting** mode (always exits with 0) and is not
-used by any gate. After the gate was enabled, temporary exceptions may only be obtained through Part
-Five of the coding rules (`// reason:` + exemption count included in the gate report); **do not**
-revert the hook to report-only. The gate criteria (three known divergence categories reduced to
-zero + mutation self-verification + time budget) and measured figures are documented in the script's
-header comments.
+The criteria are enforced by `python scripts/ci/check-soundness.py`. It was **gated (blocking)** on
+2026-11-06: `pre-commit` runs it with `--strict` when the staging area contains corpus `.yx` files,
+the CI Test job runs it on every push, and any divergence results in exit 1. `--report-only` remains
+solely for **manual troubleshooting** (it always exits with 0) and is not part of any gate; after
+gating, temporary exceptions must follow part five of the coding rules (`// reason:` plus an
+exemption count in the gate report), and **the hook must not** be changed back to report-only. The
+gate-enabling criteria (zero divergence in the three known categories + mutation self-verification +
+runtime budget) and measured figures are documented in the script's header comments.
 
-The criteria surface consists of the three corpus locations listed above and is the same as the
-record set for the corpus differential baseline. The three E3 criteria surfaces
-(`e3005-mono-max-depth`, `e3020-missing-main-binding`, and `e3022-entry-signature` under
-`tests/yaoxiang-multifile/`) are checked in with `// expect: compile-error E30XX`: the corresponding
-implementation defects were fixed on 2026-11-06 (E3005: `[mono]` now propagates through the check
-chain; E3020 / E3022: entry-contract adjudication added to check), so their "success" form is a
-compilation failure. Writing them as compile-time rejections records the contract rather than a
-violation. There are two regression guards: if the check-side criterion is rolled back, the expect
-criterion in `yx_multifile_runner` turns red; simultaneously, the probe records any case where run
-still reports the same code as one divergence of "check passes ⇒ run reports E0–E5".
+After the corpus-diff step, CI consumes the same JSONL generated by that step through `--from-probe`
+and does not execute check/run again. The probe records the check result for every corpus entry;
+records whose check passes must also have a run and structured diagnostics. Missing fields,
+duplicate files, or file-set drift are rejected as input errors. pre-commit still executes the
+corpus independently because newly staged corpus files have not yet entered the generated JSONL.
+
+The enforcement surface consists of the three corpus locations listed above and is sourced from the
+same record set as the corpus-diff baseline. The three E3 enforcement cases (`e3005-mono-max-depth`,
+`e3020-missing-main-binding`, and `e3022-entry-signature` under `tests/yaoxiang-multifile/`) are
+checked in with `// expect: compile-error E30XX`: the corresponding implementation defects were
+fixed on 2026-11-06 (E3005: `[mono]` was propagated through the check chain; E3020 / E3022:
+entry-contract adjudication was added to check), so their successful outcome is compilation failure.
+Writing them as compile-time rejections therefore records the contract rather than a violation.
+There are two regression guards: if the check-side criterion regresses, the `yx_multifile_runner`
+expect criterion turns red, while the probe simultaneously records the run still reporting the same
+code as a divergence of "check passed ⇒ run reports E0–E5."
 
 ---
 
-## Benchmark Standards
+## Benchmark Test Standards
 
 ### Criterion.rs Usage Standards
 
-**Rule 10.1**: Benchmarks must be placed uniformly in the `benches/` directory, with
-`benches/lib.rs` as the entry file. Organize them into files by test topic.
+**Rule 10.1**: Benchmark tests belong in the `benches/` directory, with `benches/lib.rs` as the
+entry file. Organize them into files by test topic.
 
 ```
 benches/
@@ -786,23 +789,23 @@ benches/
 ├── lang_compare/
 │   └── fibonacci.rs    # Cross-language comparison benchmark
 ├── parser.rs           # Parser benchmark
-└── codegen.rs          # Code generation benchmark
+└── codegen.rs          # Code-generation benchmark
 ```
 
-**Rule 10.2**: Every benchmark function must include a module documentation comment `//!` describing
+**Rule 10.2**: Every benchmark function must include a module documentation comment `//!` explaining
 the test's purpose and measurement metric.
 
 ```rust
-//! YaoXiang interpreter performance benchmark
+//! YaoXiang interpreter performance benchmarks
 //!
-//! Measurement metric: time per iteration (wall time)
+//! Measurement metric: elapsed time per iteration (wall time)
 //! Baseline: native Rust implementation
 ```
 
-### Preventing Compiler Optimization
+### Preventing Compiler Optimizations
 
-**Rule 11.1**: The output of every benchmark under test must be passed through
-`criterion::black_box` to prevent the compiler from eliminating it through optimization.
+**Rule 11.1**: The output of every benchmark test must be passed through `criterion::black_box` to
+prevent the compiler from optimizing it away.
 
 ```rust
 use criterion::{black_box, Criterion};
@@ -817,17 +820,17 @@ fn bench_parse(c: &mut Criterion) {
 }
 ```
 
-**Rule 11.2**: Benchmark input data must be `const` or use `lazy_static`; it must not be generated
-dynamically inside the `iter` closure—otherwise, the measurement includes the time spent generating
-the data in addition to the logic under test.
+**Rule 11.2**: Benchmark input data must be `const` or `lazy_static` and must not be generated
+dynamically inside the `iter` closure; otherwise, the measurement includes both data generation and
+the logic under test.
 
 ### Benchmark Grouping and Naming
 
 **Rule 12.1**: Benchmark names must follow the format `<module-under-test>_<scenario>`, using
 lowercase words separated by underscores. This is consistent with the unit test naming rules.
 
-**Rule 12.2**: Related benchmarks must be logically grouped with `criterion_group!`. Cramming all
-benchmarks into one group is prohibited.
+**Rule 12.2**: Use `criterion_group!` to logically group related benchmarks. Putting all benchmarks
+into one group is prohibited.
 
 ```rust
 criterion_group!(parser, bench_parse_expr, bench_parse_stmt);
@@ -858,23 +861,23 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
 }
 ````
 
-**Rule 13.2**: Documentation test examples must compile and their assertions must succeed. Examples
-marked `ignore` are prohibited unless the example demonstrates a compile-time error.
+**Rule 13.2**: Code examples in documentation tests must compile and their assertions must succeed.
+Examples must not contain an `ignore` marker unless the example demonstrates a compile-time error.
 
 ````rust
 /// ```ignore
-/// // Demonstrates a compile-time error—ignore is allowed
+/// // Demonstrates a compile-time error — may be ignored
 /// let x: int = "string";
 /// ```
 ````
 
 ### Coverage Requirements
 
-**Rule 14.1**: Documentation tests only need to cover the happy path of an API. Edge cases and error
+**Rule 14.1**: Documentation tests only need to cover an API's happy path. Boundary cases and error
 paths are covered by unit tests.
 
 **Rule 14.2**: Example code in documentation tests must be concise—no more than 10 lines. If an
-example needs more context, the API design has a problem.
+example needs more context, the API design is at fault.
 
 ---
 
@@ -882,15 +885,15 @@ example needs more context, the API design has a problem.
 
 ### Use Cases
 
-**Rule 15.1**: The following scenarios must use property tests (proptest or quickcheck) instead of
-hand-written cases with multiple boundary values:
+**Rule 15.1**: The following scenarios must use property tests (proptest or quickcheck) rather than
+hand-written tests for multiple boundary values:
 
 | Scenario                                  | Example                                |
 | ----------------------------------------- | -------------------------------------- |
 | Parser round-trip                         | `parse(pretty_print(ast)) == ast`      |
 | Serialization/deserialization             | `deserialize(serialize(data)) == data` |
-| Mathematical-operation identities         | `a + b == b + a`                       |
-| Compiler optimization preserves semantics | `eval(code) == eval(optimize(code))`   |
+| Mathematical identities                   | `a + b == b + a`                       |
+| Compiler optimizations preserve semantics | `eval(code) == eval(optimize(code))`   |
 
 **Rule 15.2**: Property tests use `proptest` as the primary property-testing framework (already
 declared in `Cargo.toml` under `dev-dependencies`).
@@ -910,8 +913,8 @@ proptest! {
 
 ### Property Definition Principles
 
-**Rule 16.1**: Every property test must have an explicit property declaration—the comment must state
-the invariant being verified.
+**Rule 16.1**: Every property test must have an explicit property declaration—a comment stating the
+invariant being verified.
 
 ```rust
 // Property: any integer literal produces the same value after tokenize → tokens_to_string
@@ -935,7 +938,7 @@ ordinary test.
 
 ### Coverage Targets for New Code
 
-**Rule 17.1**: Coverage requirements for new code are:
+**Rule 17.1**: New code must meet the following test-coverage requirements:
 
 | Code Type                                        | Line Coverage | Branch Coverage |
 | ------------------------------------------------ | ------------- | --------------- |
@@ -945,102 +948,104 @@ ordinary test.
 | Standard library (std)                           | ≥ 75%         | ≥ 70%           |
 | Error handling and diagnostics                   | ≥ 90%         | ≥ 85%           |
 
-**Rule 17.2**: Error-handling paths (all `Err` branches) must have 100% coverage. Every user-visible
-error message must be verified by a test.
+**Rule 17.2**: Error-handling paths (all `Err` branches) must have 100% coverage. Error messages
+visible to users must be verified by tests.
 
 ### PR Review Checklist
 
-**Rule 18.1**: Before submitting a PR, the author must verify the following:
+**Rule 18.1**: Before submitting a PR, the author must check the following items:
 
 - [ ] `python scripts/dev/testsuite.py run fast` passes—the pre-submission self-check runs `--lib`
-      (src/ unit tests) and four integration-side targets (`integration` / `formatter_integration` /
-      `yx_runner` / `yx_multifile_runner`); the first stage of `pre-commit` runs this command, and
-      the second runs `cargo test --all --quiet` to block the commit
+      (unit tests under src/) and four integration-side targets (`integration` /
+      `formatter_integration` / `yx_runner` / `yx_multifile_runner`). The first stage of
+      `pre-commit` is this command; the second stage runs `cargo test --all --quiet` to block the
+      commit
 - [ ] `cargo test --doc` passes—doctests are not covered by `run fast` and are handled by the CI
       test job
-- [ ] `cargo bench` shows no performance regressions (if hot-path changes are involved)
+- [ ] `cargo bench` shows no performance regressions (if hot-path code was changed)
 - [ ] New code meets the coverage targets
-- [ ] Test names comply with the naming standards
-- [ ] Every test file declares the corresponding specification section (Rule 2.1)
-- [ ] Test expectations come from the specification, not from the "current output of the code"
-- [ ] There are no tests marked `#[ignore]` (unless accompanied by an explicit issue-number comment)
+- [ ] Test names follow the naming standards
+- [ ] Every test file declares its corresponding specification section (Rule 2.1)
+- [ ] Test expectations come from specification definitions rather than "the current output of the
+      code"
+- [ ] There are no tests marked with `#[ignore]` (unless accompanied by an explicit issue-number
+      comment)
 - [ ] There are no unnecessary `unwrap()` calls (use `expect` or a custom panic message instead)
 - [ ] The commit message uses the `:white_check_mark: test:` type
-- [ ] **No test expectation was changed because "the code behavior differs from the
-      specification"—change the code, not the tests**
+- [ ] **No test expectations were modified because "the code behavior differs from the
+      specification"—the code is changed, not the test**
 - [ ] **There are no inline tests** (`#[cfg(test)] mod tests { ... }` must be replaced with
-      `mod tests;` + separate files; see Rule 1.4)
+      `mod tests;` plus separate files; see Rule 1.4)
 
-**Rule 18.2**: A Reviewer must reject a PR that contains any of the following problems:
+**Rule 18.2**: Reviewers must reject a PR that contains any of the following problems:
 
-- Only happy-path tests, with missing error paths
-- `thread::sleep` in tests or dependence on execution order
-- Copy-pasted test code repeated more than 3 times without extracting a helper function
-- Test names that do not comply with the naming standards
-- Tests permanently marked `#[ignore]`
-- **Tests that accommodate incorrect code behavior** (when the code differs from the specification,
-  the test was changed instead of the code)
-- **Tests that do not declare the corresponding specification section** (see Rule 2.1)
-- **Test expectations derived from code output rather than the specification** (inferred tests are
-  effectively no tests)
-- **Inline tests** (`#[cfg(test)] mod tests { ... }` instead of `mod tests;` + separate files; see
-  Rule 1.4)
-- Tests that only verify "does not panic" without asserting concrete behavior
-- A failing test that exposed a code bug was deleted instead of fixing the code and then observing
-  it turn green
+- Only happy-path tests, with no error-path coverage
+- `thread::sleep` in tests or a dependency on execution order
+- More than three copies of pasted test code without extracting a helper function
+- Test names that do not follow the naming standards
+- A permanently `#[ignore]`d test
+- **Tests that accommodate incorrect code behavior** (the test is modified instead of the code when
+  the code differs from the specification)
+- **Tests that do not declare their corresponding specification section** (see Rule 2.1)
+- **Test expectations derived from code output rather than specification definitions** (a test
+  derived in reverse is no test at all)
+- **Inline tests** (`#[cfg(test)] mod tests { ... }` rather than `mod tests;` plus separate files;
+  see Rule 1.4)
+- Tests that only verify "does not panic" without asserting specific behavior
+- A failed test that exposed a code bug was deleted instead of fixing the code and then seeing it
+  turn green
 
 ---
 
 ## Test Resource Profiles and Budget Channels
 
-Peak memory and execution time for tests are **declared in place** (`cost:` markers), without a
-central manifest—the boundary approved by RFC-036 on 2026-09-06: a central manifest inevitably
-becomes stale. The only consumer is `scripts/dev/testsuite.py`: `markers` provides bidirectional
-guards, `plan` prints budget bin packing, and `run fast|full` executes tests by channel.
+Test peak memory and elapsed time are **declared in place** (`cost:` markers); no central manifest
+is created—the boundary approved by RFC-036 on 2026-09-06 is that central manifests inevitably
+become stale. The only consumer is `scripts/dev/testsuite.py`: `markers` performs two-way checks,
+`plan` prints budget bin-packing, and `run fast|full` executes by channel.
 
-**Rule 19.1**: Every `#[ignore]` test must have a `cost:` marker. Unmarked tests are estimated at
-`YX_TEST_DEFAULT_PEAK` per thread (128 MiB by default) for bin packing. The marker must be in a
-comment block immediately above `#[test]`, on a single line, with order-independent keys separated
-by spaces:
+**Rule 19.1**: Every `#[ignore]` test must include a `cost:` marker. Unmarked tests are estimated at
+`YX_TEST_DEFAULT_PEAK` per thread (default: 128 MiB) and participate in bin-packing. The marker must
+be in a comment block immediately above `#[test]`, on a single line, with arbitrary key order and
+whitespace separation:
 
 ```text
-// cost: peak=<整数><B|KiB|MiB|GiB>  time=<整数或小数>s  mode=shared|exclusive|manual  source=...
+// cost: peak=<integer><B|KiB|MiB|GiB>  time=<integer or decimal>s  mode=shared|exclusive|manual  source=...
 /// cost: ...   # The documentation-comment form is also accepted
 ```
 
-Unknown keys, unknown units, unknown `mode` values, and unknown `source` forms are all hard errors
+Unknown keys, unknown units, an unknown `mode`, or an unknown `source` form are hard errors
 (`python scripts/dev/testsuite.py markers --check`).
 
-**Rule 19.2**: `mode` has three levels, whose semantics are fixed by the consumer:
+**Rule 19.2**: `mode` has three tiers, with semantics fixed by the consumer:
 
-| Level       | Semantics                                                                                                                                                                                                                                                         |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shared`    | Default level; executed concurrently according to budget bin packing                                                                                                                                                                                              |
-| `exclusive` | Runs in an exclusive wave (not concurrently with other tests); the test body must call `crate::util::test_support::exclusive_lock("<test name>")`, with the argument matching the test name verbatim; a missing call or mismatched argument is a marker violation |
-| `manual`    | Permanently `#[ignore]` and never executed implicitly; running the entire suite with `cargo test -- --ignored` is prohibited (it would execute this level and snapshot regeneration); tests must be run explicitly by name                                        |
+| Tier        | Semantics                                                                                                                                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shared`    | Default tier; executed concurrently according to budget bin-packing                                                                                                                                                                                           |
+| `exclusive` | Runs in an exclusive wave (not concurrently with other tests); the test body must call `crate::util::test_support::exclusive_lock("<测试名>")`, with the argument exactly matching the test name; a missing call or mismatched argument is a marker violation |
+| `manual`    | Permanently `#[ignore]`d and never run implicitly; running the full suite with bare `cargo test -- --ignored` is prohibited (it would execute this tier and snapshot regeneration); execute only by explicit test name                                        |
 
-**Rule 19.3**: `source` answers the question "where did this number come from?":
-`measured@YYYY-MM-DD` (measured) or `extrapolated@<no-space rationale identifier>` (extrapolated); a
-missing `source` for `exclusive` / `manual` is a hard error. New or modified markers must be
-measured; extrapolation is allowed only when measurement is impractical and must include the
-rationale. Calibration rounds must convert extrapolated values into measured values.
+**Rule 19.3**: `source` answers "where did this number come from": `measured@YYYY-MM-DD` (measured)
+or `extrapolated@<无空格依据标识>` (extrapolated); a missing `source` for `exclusive` / `manual` is
+a hard error. New or modified markers must be measured. Extrapolation is permitted only when
+measurement is impractical and must state the basis; the calibration round changes extrapolated
+values to measured values.
 
 **Rule 19.4**: Channels and exit codes:
 
 - `run fast`: pre-submission self-check (the first stage of pre-commit); exclusive waves that do not
-  fit are listed individually as "N skipped" rather than being silently skipped;
+  fit are listed individually as "skipped N tests," rather than being silently skipped;
 - `run full`: pre-push and CI baseline; insufficient budget results in exit 2 and a list of the
-  shortfall;
+  gaps;
 - Marker violations or test failures result in exit 1; environment errors result in exit 3.
 
-The channel baseline is reconciled among `scripts/ci/check-test-channel.py`, pre-commit, CI, and
-HOWTO.
+The channel definitions are reconciled across `scripts/ci/check-test-channel.py`, pre-commit, CI,
+and HOWTO.
 
-**Rule 19.5**: The default timeout for waiting on an exclusive lock is 600 s, overridable through
-`YX_TEST_LOCK_TIMEOUT` (whole seconds); a timeout causes a panic (the message includes the lock
-path), with no silent skipping or fallback to defer. Lock files are placed under the shared
-`target/test-budget/<test name>.lock` path for cross-process mutual exclusion; the first lock
-collision prints `blocked on <path>`.
+**Rule 19.5**: The default wait limit for an exclusive lock is 600 s; `YX_TEST_LOCK_TIMEOUT` (whole
+seconds) overrides it. A timeout panics (with the lock path in the message); it must not silently
+skip or degrade to defer. The lock file is placed in the shared `target/test-budget/<测试名>.lock`
+and provides cross-process mutual exclusion; the first lock collision prints `blocked on <路径>`.
 
 ---
 
@@ -1061,7 +1066,7 @@ cargo test --test integration
 # Run only documentation tests
 cargo test --doc
 
-# Run a specific test (filtered by name)
+# Run a specific test (filter by name)
 cargo test test_parse_expr
 
 # Run benchmarks
@@ -1070,7 +1075,7 @@ cargo bench
 # Display test output (stdout is hidden by default)
 cargo test -- --nocapture
 
-# Run single-threaded (to diagnose concurrency issues)
+# Run single-threaded (troubleshooting concurrency issues)
 cargo test -- --test-threads=1
 
 # Generate a coverage report (requires cargo-llvm-cov)
@@ -1082,28 +1087,28 @@ cargo llvm-cov --html
 Test-related commits must follow this template:
 
 ```
-:white_check_mark: test(<scope>): <short description>
+:white_check_mark: test(<scope>): <简短描述>
 
-<Optional: list of covered scenarios>
+<可选：覆盖的场景列表>
 ```
 
 Example:
 
 ```
-:white_check_mark: test(parser): Add Pratt parser infix operator tests
+:white_check_mark: test(parser): 添加 Pratt 解析器中缀运算符测试
 
-Covered scenarios:
-- Arithmetic operator precedence (+, -, *, /, %)
-- Comparison operator chaining (1 < x < 10)
-- Logical operator short-circuiting
-- Right-associative assignment operators
+覆盖场景：
+- 算术运算符优先级（+, -, *, /, %）
+- 比较运算符链接（1 < x < 10）
+- 逻辑运算符短路
+- 赋值运算符右结合
 ```
 
-### C. Checklist for Adding a Test File
+### C. New Test File Checklist
 
 When creating a new test module, ensure that it contains the following files:
 
-```
+```text
 # Add tests under src/<module>/
 src/<module>/tests/
 ├── mod.rs          # Module declarations + shared helper functions
@@ -1111,25 +1116,25 @@ src/<module>/tests/
 
 # Add integration tests under tests/
 tests/
-├── integration.rs   # Update: add the #[path] declaration
+├── integration.rs   # Update: add #[path] declaration
 └── integration/
     └── <topic>.rs   # New test file
 ```
 
 ### D. References
 
-- [YaoXiang Language Specification](../reference/language-spec/index.md) — **The authoritative
+- [YaoXiang Language Specification](../reference/language-spec/index.md) — **the authoritative
   source for tests**
-- [Accepted RFCs](../rfc/index.md) — **The authoritative source for design decisions**
+- [Accepted RFCs](../rfc/index.md) — **the authoritative source for design decisions**
 - [Rust Testing Documentation](https://doc.rust-lang.org/book/ch11-00-testing.html)
 - [Criterion.rs User Guide](https://bheisler.github.io/criterion.rs/book/)
 - [proptest Documentation](https://docs.rs/proptest/latest/proptest/)
-- [Project Commit Conventions](commit-convention.md)
+- [Project Commit Standards](commit-convention.md)
 - [Project Contribution Guide](contributing.md)
 
 ---
 
-> 💡 **Remember**: Tests do not verify whether your code "can run"—they verify whether your code
+> 💡 **Remember**: Tests do not verify whether your code "runs"—they verify whether your code
 > conforms to the specification. When the specification changes, the tests change with it. If the
 > code is wrong, fix the code, not the test. **Code serves the specification, and tests safeguard
-> the specification. The moment a test accommodates the code, you have lost all protection.**
+> the specification. The moment tests accommodate the code, you lose all protection.**
