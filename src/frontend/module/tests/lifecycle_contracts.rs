@@ -117,6 +117,24 @@ fn valid_probe_source() -> String {
     .to_string()
 }
 
+fn valid_generic_probe_source() -> String {
+    r#"
+        ProbeHandle: (T: Type) -> Type = { value: Int, Dup(ProbeHandle(T)), Drop(ProbeHandle(T)), }
+        ProbeHandle.dup: (T: Type) -> ((self: &ProbeHandle(T)) -> ProbeHandle(T)) = (self) => {
+            return ProbeHandle(T)(self.value)
+        }
+        ProbeHandle.drop: (T: Type) -> ((self: ProbeHandle(T)) -> Void) = (self) => { return }
+        "#
+    .to_string()
+}
+
+fn generic_probe_type(module: &str) -> MonoType {
+    MonoType::Generic {
+        name: Nominal::item(module, "ProbeHandle").expect("generic ProbeHandle identity"),
+        args: vec![MonoType::Int(64)],
+    }
+}
+
 #[test]
 fn test_trait_contract_export_restores_same_target_and_signature() {
     // Arrange
@@ -408,6 +426,52 @@ fn test_trait_contract_same_name_modules_keep_identity_targets() {
 }
 
 #[test]
+fn test_trait_contract_generic_same_name_modules_keep_identity_targets() {
+    // Arrange
+    let source = valid_generic_probe_source();
+    let left = export_module("left", &source);
+    let right = export_module("right", &source);
+    let local = export_module("consumer", &source);
+    let mut registry = ModuleRegistry::new();
+    for info in [left, right, local] {
+        registry.register(info);
+    }
+    let local_traits = registry
+        .trait_implementation_for("Dup", &generic_probe_type("consumer"))
+        .expect("consumer generic Dup must restore")
+        .clone();
+    let mut local_table = crate::frontend::core::types::TraitTable::new();
+    local_table.add_impl(local_traits);
+
+    // Act
+    let targets: Vec<String> = ["left", "right", "consumer"]
+        .into_iter()
+        .map(|module| {
+            crate::frontend::core::sema::layers::ownership::find_trait_implementation(
+                &local_table,
+                &registry,
+                "Dup",
+                &generic_probe_type(module),
+            )
+            .and_then(|implementation| implementation.methods.get("dup"))
+            .and_then(|method| method.target.clone())
+            .expect("each generic identity must have its own direct Dup target")
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(
+        targets,
+        [
+            "left.ProbeHandle.dup",
+            "right.ProbeHandle.dup",
+            "consumer.ProbeHandle.dup"
+        ],
+        "same-bare-name generic types must not steal another module's direct target"
+    );
+}
+
+#[test]
 fn test_trait_contract_qualified_missing_proof_does_not_use_local_bare_name() {
     // Arrange
     let mut registry = ModuleRegistry::new();
@@ -501,6 +565,70 @@ fn test_trait_contract_import_missing_proof_rejects_local_same_name_in_check_mod
     assert_unproven_with_span(
         &result,
         "imported missing proof with valid local same-name contract",
+    );
+}
+
+#[test]
+fn test_trait_contract_generic_import_missing_proof_rejects_local_same_name() {
+    // Arrange
+    let mut info = export_module("probe_lib", &valid_generic_probe_source());
+    info.exports
+        .get_mut("ProbeHandle")
+        .expect("generic ProbeHandle export must exist")
+        .type_payload
+        .as_mut()
+        .expect("generic ProbeHandle payload must exist")
+        .trait_implementations
+        .retain(|implementation| implementation.trait_name != "Dup");
+    let mut registry = ModuleRegistry::new();
+    registry.register(info);
+    let source = "use probe_lib.{ProbeHandle}\nmain: () -> Void = { first = ProbeHandle(Int)(1); second = first; return }";
+    let tokens = tokenize(source).expect("generic same-name import source must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "generic same-name import source must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("generic_same_name_consumer");
+    checker.env().module_registry = registry;
+    let local_type = MonoType::Generic {
+        name: Nominal::item("probe_lib", "ProbeHandle").expect("imported generic identity"),
+        args: vec![MonoType::TypeRef(
+            Nominal::flat("T").expect("generic method parameter identity"),
+        )],
+    };
+    checker.env().trait_table.add_impl(
+        crate::frontend::core::types::trait_data::TraitImplementation {
+            trait_name: "Dup".to_string(),
+            for_type_name: "ProbeHandle".to_string(),
+            methods: std::collections::HashMap::from([(
+                "dup".to_string(),
+                TraitMethodImplementation {
+                    signature: MonoType::Fn {
+                        params: vec![MonoType::Ref {
+                            mutable: false,
+                            inner: Box::new(local_type.clone()),
+                        }],
+                        return_type: Box::new(local_type),
+                    },
+                    target: Some("consumer.ProbeHandle.dup".to_string()),
+                    span: None,
+                },
+            )]),
+        },
+    );
+
+    // Act
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+
+    // Assert
+    assert_unproven_with_span(
+        &result,
+        "generic import missing proof with valid local same-name contract",
     );
 }
 

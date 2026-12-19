@@ -356,6 +356,56 @@ fn test_native_dup_drop_vm_destroys_only_last_holder() {
 }
 
 #[test]
+fn test_native_generic_dup_drop_vm_destroys_only_last_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: (T: Type) -> Type = {
+            value: T,
+            Dup(ProbeHandle(T)),
+            Drop(ProbeHandle(T)),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic lifecycle VM run must succeed: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the generic instance assignment must execute native dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "both generic instance holders must execute Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the generic instance must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final generic holder Drop may destroy the payload"
+    );
+}
+
+#[test]
 fn test_native_bare_return_releases_live_holder() {
     // Arrange
     let _counter_guard = lock_counters(1);
@@ -953,6 +1003,55 @@ fn test_yx_lifecycle_methods_execute_bodies() {
         LIVE_HOLDERS.load(Ordering::SeqCst),
         0,
         "ordinary YX methods must leave no holder"
+    );
+}
+
+#[test]
+fn test_yx_generic_lifecycle_methods_execute_monomorphized_bodies() {
+    // Arrange
+    let source = r#"
+        use std.assert
+        mut dup_calls = 0
+        mut drop_calls = 0
+        ProbeHandle: (T: Type) -> Type = {
+            value: Int,
+            Dup(ProbeHandle(T)),
+            Drop(ProbeHandle(T)),
+        }
+        ProbeHandle.dup: (T: Type) -> ((self: &ProbeHandle(T)) -> ProbeHandle(T)) = (self) => {
+            dup_calls = dup_calls + 1
+            return ProbeHandle(T)(self.value)
+        }
+        ProbeHandle.drop: (T: Type) -> ((self: ProbeHandle(T)) -> Void) = (self) => {
+            drop_calls = drop_calls + 1
+            return
+        }
+        main: () -> Void = {
+            first = ProbeHandle(Int)(1)
+            second = first
+            assert.assert(second.value == 1, "generic Dup must preserve the payload")
+        }
+        main()
+        assert.assert(dup_calls == 1, "generic Dup body must execute once")
+        assert.assert(drop_calls == 2, "both generic holders must execute their Drop bodies")
+    "#;
+    let mut compiler = crate::frontend::Compiler::new();
+    let ir = compiler
+        .compile_with_source("generic_lifecycle.yx", source)
+        .expect("generic lifecycle source must compile through monomorphization");
+    let file = CodegenContext::new(ir)
+        .generate()
+        .expect("generic lifecycle IR must translate");
+    let module = BytecodeModule::from(file);
+    let mut interpreter = Interpreter::new();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic YX Dup/Drop bodies and their count assertions must pass: {execution:?}"
     );
 }
 

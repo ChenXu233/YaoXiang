@@ -36,6 +36,26 @@ fn typecheck_probe(source: &str) -> TypeCheckResult {
     )
 }
 
+fn interface_proofs(
+    source: &str
+) -> Vec<crate::frontend::core::sema::environment::ImplementationProof> {
+    let tokens = tokenize(source).expect("interface proof source must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "interface proof source must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("lifecycle_probe");
+    checker.collect_signatures(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+        &std::collections::HashMap::new(),
+    );
+    checker.finalize_interface_instantiations();
+    checker.env().implementation_proofs.clone()
+}
+
 fn compile_probe_with_plan(source: &str) -> (ModuleIR, ReleasePlan) {
     let tokens = tokenize(source).expect("lifecycle probe must tokenize");
     let parsed = parse_with_probe(&tokens, &SemanticProbe);
@@ -557,6 +577,150 @@ fn test_dup_plan_move_consume_rejects_second_read() {
         "a Move value must be unreadable after Consume: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn test_dup_plan_generic_move_payload_rejects_second_read() {
+    // Arrange
+    let source = r#"
+        MoveProbe: (T: Type) -> Type = { value: T, }
+        main: () -> Void = {
+            first = MoveProbe([1])
+            second = first
+            third = first
+            return
+        }
+    "#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E2014"),
+        "a generic aggregate with a Move payload must reject reading its moved source: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.release_plan.dups.is_empty(),
+        "a generic aggregate with a Move payload must not produce a Dup plan: {:?}",
+        result.release_plan.dups
+    );
+}
+
+#[test]
+fn test_dup_plan_generic_wrong_return_reports_signature_mismatch() {
+    // Arrange
+    let source = r#"
+        ProbeHandle: (T: Type) -> Type = { value: Int, Dup(ProbeHandle(T)), }
+        ProbeHandle.dup: (T: Type) -> ((self: &ProbeHandle(T)) -> Int) = (self) => {
+            return self.value
+        }
+    "#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E1099"),
+        "a generic Dup method with the wrong return type must be rejected: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_dup_plan_generic_extra_type_param_reports_signature_mismatch() {
+    // Arrange
+    let source = r#"
+        ProbeHandle: (T: Type) -> Type = { value: Int, Dup(ProbeHandle(T)), }
+        ProbeHandle.dup: (T: Type, U: Type) -> ((self: &ProbeHandle(T)) -> ProbeHandle(T)) = (self) => {
+            return ProbeHandle(T)(self.value)
+        }
+    "#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E1099"),
+        "an unused extra method type parameter must not be erased before signature validation: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_dup_plan_generic_type_and_const_contract_is_proven() {
+    // Arrange
+    let source = r#"
+        ProbeHandle: (T: Type, N: Int) -> Type = {
+            value: Int,
+            Dup(ProbeHandle(T, N)),
+            Drop(ProbeHandle(T, N)),
+        }
+        ProbeHandle.dup: (T: Type, N: Int) -> ((self: &ProbeHandle(T, N)) -> ProbeHandle(T, N)) = (self) => {
+            return ProbeHandle(T, N)(self.value)
+        }
+        ProbeHandle.drop: (T: Type, N: Int) -> ((self: ProbeHandle(T, N)) -> Void) = (self) => {
+            return
+        }
+    "#;
+
+    // Act
+    let proofs = interface_proofs(source);
+
+    // Assert
+    assert!(
+        ["Dup", "Drop"].into_iter().all(|trait_name| {
+            proofs
+                .iter()
+                .any(|proof| proof.type_name == "ProbeHandle" && proof.interface_name == trait_name)
+        }),
+        "matching Type+Const lifecycle signatures must produce both proofs without erasing N: {:?}",
+        proofs
+    );
+}
+
+#[test]
+fn test_dup_plan_generic_overload_arity_ignores_declaration_order() {
+    // Arrange
+    let declaration = r#"
+        ProbeHandle: (T: Type) -> Type = { value: Int, Dup(ProbeHandle(T)), }
+    "#;
+    let other_arity = r#"
+        ProbeHandle.dup: (T: Type, U: Type) -> ((self: &ProbeHandle(U)) -> ProbeHandle(U)) = (self) => {
+            return ProbeHandle(U)(self.value)
+        }
+    "#;
+    let matching = r#"
+        ProbeHandle.dup: (T: Type) -> ((self: &ProbeHandle(T)) -> ProbeHandle(T)) = (self) => {
+            return ProbeHandle(T)(self.value)
+        }
+    "#;
+
+    // Act
+    let other_first = interface_proofs(&format!("{declaration}\n{other_arity}\n{matching}"));
+    let matching_first = interface_proofs(&format!("{declaration}\n{matching}\n{other_arity}"));
+
+    // Assert
+    for proofs in [&other_first, &matching_first] {
+        assert!(
+            proofs
+                .iter()
+                .any(|proof| { proof.type_name == "ProbeHandle" && proof.interface_name == "Dup" }),
+            "a matching overload must be proven regardless of declaration order: {proofs:?}"
+        );
+    }
 }
 
 #[test]
