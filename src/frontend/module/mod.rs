@@ -32,6 +32,7 @@ use std::path::PathBuf;
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::mono::MonoType;
+use crate::frontend::core::types::trait_data::TraitImplementation;
 use crate::util::span::Span;
 
 /// 导出项类型
@@ -188,6 +189,8 @@ pub struct TypeDefPayload {
         String,
         crate::frontend::core::sema::environment::InterfaceImplEntry,
     )>,
+    /// 已在定义单元通过既有接口完整性证明的 Dup/Drop 调用契约。
+    pub trait_implementations: Vec<TraitImplementation>,
     /// 证据/自引用义务的导出载体；无义务记录为 None（B.4 §三.2）
     pub record_model: Option<crate::frontend::core::sema::record_model::RecordModel>,
     /// 导出侧证据环境指纹（不是 §4.1 签名；B.4 §六）

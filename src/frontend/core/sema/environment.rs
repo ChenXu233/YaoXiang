@@ -150,6 +150,8 @@ pub struct MethodOverloadCandidates {
     pub candidates: Vec<MonoType>,
     /// 与 `candidates` 同序的声明期形参名（不可得时为空表 = 不按名匹配）
     pub param_names: Vec<Vec<String>>,
+    /// 与 candidates 同序的真实外部目标；普通 YX 定义为 None。
+    pub targets: Vec<Option<String>>,
 }
 
 /// 方法身份的 IR 最终函数名（D-8）——**唯一**的生成实现。
@@ -432,6 +434,27 @@ impl TypeEnvironment {
         ty: MonoType,
         param_names: Vec<String>,
     ) -> Option<String> {
+        self.add_method_overload_impl(type_name, method_name, ty, param_names, None)
+    }
+
+    pub fn add_external_method_overload(
+        &mut self,
+        type_name: &str,
+        method_name: &str,
+        ty: MonoType,
+        target: String,
+    ) -> Option<String> {
+        self.add_method_overload_impl(type_name, method_name, ty, Vec::new(), Some(target))
+    }
+
+    fn add_method_overload_impl(
+        &mut self,
+        type_name: &str,
+        method_name: &str,
+        ty: MonoType,
+        param_names: Vec<String>,
+        target: Option<String>,
+    ) -> Option<String> {
         let key = self.resolve_method_key(type_name, method_name)?;
         // 形参名必须与候选签名逐一对应；对不齐视为「这个名字的来源不可信」。
         let param_names = match &ty {
@@ -451,6 +474,7 @@ impl TypeEnvironment {
             MethodOverloadCandidates {
                 candidates: vec![ty],
                 param_names: vec![param_names],
+                targets: vec![target],
             },
         );
         // 把同一处算出的名字交还调用方登记「声明身份 → 名字」（typecheck 产出的
@@ -476,6 +500,14 @@ impl TypeEnvironment {
                     key.project(),
                     group.candidates.len(),
                     group.param_names.len()
+                );
+                debug_assert_eq!(
+                    group.candidates.len(),
+                    group.targets.len(),
+                    "快照候选组 targets 必须等长（键 {}：候选 {} / targets {}）",
+                    key.project(),
+                    group.candidates.len(),
+                    group.targets.len()
                 );
                 (key.clone(), group.clone())
             })
@@ -508,6 +540,7 @@ impl TypeEnvironment {
         let MethodOverloadCandidates {
             candidates,
             param_names,
+            targets,
         } = group;
         debug_assert_eq!(
             candidates.len(),
@@ -517,9 +550,24 @@ impl TypeEnvironment {
             candidates.len(),
             param_names.len()
         );
-        let entry = self.method_overloads.entry(key).or_default();
+        debug_assert_eq!(
+            candidates.len(),
+            targets.len(),
+            "候选组 targets 必须等长（键 {}：候选 {} / targets {}）",
+            key.project(),
+            candidates.len(),
+            targets.len()
+        );
+        let entry = self.method_overloads.entry(key.clone()).or_default();
         entry.candidates.extend(candidates);
         entry.param_names.extend(param_names);
+        entry.targets.extend(targets);
+        debug_assert_eq!(
+            entry.candidates.len(),
+            entry.targets.len(),
+            "候选组合并后 targets 必须等长（键 {}）",
+            key.project()
+        );
     }
 
     /// RFC-011b: 查方法重载候选（键是方法身份）

@@ -118,7 +118,7 @@ impl AstToIrGenerator {
             {
                 self.generate_local_stmt_ir(stmt, instructions, constants)?;
                 // Release: 语句边界消费释放计划（PlanId 键控）
-                self.emit_release_drops(stmt.plan_id, instructions);
+                self.emit_release_drops(stmt.plan_id, instructions)?;
             }
         }
 
@@ -182,7 +182,7 @@ impl AstToIrGenerator {
             let generated_in_loop = !crate::frontend::core::spawn::analysis::is_direct_child(stmt)
                 || crate::frontend::core::spawn::analysis::is_spawn_tail_expr(body, i);
             if !generated_in_loop {
-                self.emit_release_drops(stmt.plan_id, instructions);
+                self.emit_release_drops(stmt.plan_id, instructions)?;
             }
         }
 

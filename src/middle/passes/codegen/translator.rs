@@ -937,7 +937,11 @@ impl Translator {
 
             Push { src: operand, .. } => self.translate_push(operand),
             Pop { dst: operand, .. } => self.translate_pop(operand),
-            Dup { .. } => Ok(BytecodeInstruction::new(opcode::NOP, vec![])),
+            Dup { span } => Err(ErrorCodeDefinition::ir_internal_error(
+                "IR Dup 没有生产链；Dup 必须在 lowering 降级为普通 Call/CallDyn",
+            )
+            .at(*span)
+            .build()),
             Swap { .. } => Ok(BytecodeInstruction::new(opcode::NOP, vec![])),
 
             ArcNew { dst, src, .. } => self.translate_arc_new(dst, src),

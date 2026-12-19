@@ -17,6 +17,40 @@ pub struct TraitMethodSignature {
     pub is_static: bool,
 }
 
+/// Trait 实现中的一个可调用方法。
+///
+/// `signature` 是普通函数签名；`target` 是定义侧已经解析出的最终调用名。
+/// 旧的签名-only 条目（Clone/Debug 自动派生与内建 marker）没有目标，不能被
+/// 当作可调用的 Dup/Drop 契约。
+#[derive(Debug, Clone)]
+pub struct TraitMethodImplementation {
+    pub target: Option<String>,
+    pub signature: MonoType,
+    pub span: Option<crate::util::span::Span>,
+}
+
+impl TraitMethodImplementation {
+    pub fn signature_only(signature: MonoType) -> Self {
+        Self {
+            target: None,
+            signature,
+            span: None,
+        }
+    }
+
+    pub fn proven(
+        target: String,
+        signature: MonoType,
+        span: crate::util::span::Span,
+    ) -> Self {
+        Self {
+            target: Some(target),
+            signature,
+            span: Some(span),
+        }
+    }
+}
+
 /// Trait 定义
 #[derive(Debug, Clone)]
 pub struct TraitDefinition {
@@ -42,7 +76,7 @@ pub type TraitBounds = Vec<TraitBound>;
 pub struct TraitImplementation {
     pub trait_name: String,
     pub for_type_name: String,
-    pub methods: HashMap<String, MonoType>,
+    pub methods: HashMap<String, TraitMethodImplementation>,
 }
 
 // TraitTable
@@ -141,6 +175,27 @@ impl TraitTable {
         self.implementations
             .get(&(trait_name.to_string(), for_type.to_string()))
             .and_then(|impl_| impl_.methods.get(method_name))
+            .map(|method| &method.signature)
+    }
+
+    /// 按已经解析的类型身份查实现；内建标量的注册键仍由 `trait_key` 归一。
+    pub fn implementation_for(
+        &self,
+        trait_name: &str,
+        ty: &MonoType,
+    ) -> Option<&TraitImplementation> {
+        self.get_impl(trait_name, &Self::trait_key(ty))
+    }
+
+    /// 读取实现方法的可调用载荷（目标 + 签名 + 定义位置）。
+    pub fn method_for(
+        &self,
+        trait_name: &str,
+        ty: &MonoType,
+        method_name: &str,
+    ) -> Option<&TraitMethodImplementation> {
+        self.implementation_for(trait_name, ty)
+            .and_then(|implementation| implementation.methods.get(method_name))
     }
 
     pub fn trait_names(&self) -> impl Iterator<Item = &String> {
@@ -271,7 +326,7 @@ impl TraitTable {
             "Clone" => {
                 methods.insert(
                     "clone".to_string(),
-                    MonoType::Fn {
+                    TraitMethodImplementation::signature_only(MonoType::Fn {
                         params: vec![MonoType::TypeRef(
                             Nominal::flat(AsRef::<str>::as_ref(&("Self")))
                                 .expect("type name must be bare and non-empty"),
@@ -280,13 +335,13 @@ impl TraitTable {
                             Nominal::flat(AsRef::<str>::as_ref(&(type_name)))
                                 .expect("type name must be bare and non-empty"),
                         )),
-                    },
+                    }),
                 );
             }
             "Equal" => {
                 methods.insert(
                     "equal".to_string(),
-                    MonoType::Fn {
+                    TraitMethodImplementation::signature_only(MonoType::Fn {
                         params: vec![
                             MonoType::TypeRef(
                                 Nominal::flat(AsRef::<str>::as_ref(&("Self")))
@@ -298,13 +353,13 @@ impl TraitTable {
                             ),
                         ],
                         return_type: Box::new(MonoType::Bool),
-                    },
+                    }),
                 );
             }
             "Debug" => {
                 methods.insert(
                     "debug".to_string(),
-                    MonoType::Fn {
+                    TraitMethodImplementation::signature_only(MonoType::Fn {
                         params: vec![
                             MonoType::TypeRef(
                                 Nominal::flat(AsRef::<str>::as_ref(&("Self")))
@@ -316,7 +371,7 @@ impl TraitTable {
                             ),
                         ],
                         return_type: Box::new(MonoType::Void),
-                    },
+                    }),
                 );
             }
             _ => return None,
@@ -373,14 +428,49 @@ impl TraitTable {
             is_marker: false,
         });
 
-        // Dup（标记 trait）
+        // Dup：复制只借用来源，返回同类型的新持有者。
         self.add_trait(TraitDefinition {
             name: "Dup".to_string(),
-            methods: HashMap::new(),
+            methods: HashMap::from([(
+                "dup".to_string(),
+                TraitMethodSignature {
+                    name: "dup".to_string(),
+                    params: vec![MonoType::Ref {
+                        mutable: false,
+                        inner: Box::new(MonoType::TypeRef(
+                            Nominal::flat("Self").expect("Self must be a valid type name"),
+                        )),
+                    }],
+                    return_type: MonoType::TypeRef(
+                        Nominal::flat("Self").expect("Self must be a valid type name"),
+                    ),
+                    is_static: false,
+                },
+            )]),
             parent_traits: Vec::new(),
-            generic_params: vec![],
+            generic_params: vec!["Self".to_string()],
             span: None,
-            is_marker: true,
+            is_marker: false,
+        });
+
+        // Drop：消费一个持有者；普通函数契约负责效果、失败与终止性。
+        self.add_trait(TraitDefinition {
+            name: "Drop".to_string(),
+            methods: HashMap::from([(
+                "drop".to_string(),
+                TraitMethodSignature {
+                    name: "drop".to_string(),
+                    params: vec![MonoType::TypeRef(
+                        Nominal::flat("Self").expect("Self must be a valid type name"),
+                    )],
+                    return_type: MonoType::Void,
+                    is_static: false,
+                },
+            )]),
+            parent_traits: Vec::new(),
+            generic_params: vec!["Self".to_string()],
+            span: None,
+            is_marker: false,
         });
 
         // Equal
@@ -482,10 +572,10 @@ impl TraitTable {
     }
 
     fn init_primitive_impls(&mut self) {
-        let clone_fn = || -> HashMap<String, MonoType> {
+        let clone_fn = || -> HashMap<String, TraitMethodImplementation> {
             HashMap::from([(
                 "clone".to_string(),
-                MonoType::Fn {
+                TraitMethodImplementation::signature_only(MonoType::Fn {
                     params: vec![MonoType::TypeRef(
                         Nominal::flat(AsRef::<str>::as_ref(&("Self")))
                             .expect("type name must be bare and non-empty"),
@@ -494,13 +584,13 @@ impl TraitTable {
                         Nominal::flat(AsRef::<str>::as_ref(&("Self")))
                             .expect("type name must be bare and non-empty"),
                     )),
-                },
+                }),
             )])
         };
-        let equal_fn = || -> HashMap<String, MonoType> {
+        let equal_fn = || -> HashMap<String, TraitMethodImplementation> {
             HashMap::from([(
                 "equal".to_string(),
-                MonoType::Fn {
+                TraitMethodImplementation::signature_only(MonoType::Fn {
                     params: vec![
                         MonoType::TypeRef(
                             Nominal::flat(AsRef::<str>::as_ref(&("Self")))
@@ -512,13 +602,13 @@ impl TraitTable {
                         ),
                     ],
                     return_type: Box::new(MonoType::Bool),
-                },
+                }),
             )])
         };
-        let debug_fn = || -> HashMap<String, MonoType> {
+        let debug_fn = || -> HashMap<String, TraitMethodImplementation> {
             HashMap::from([(
                 "debug".to_string(),
-                MonoType::Fn {
+                TraitMethodImplementation::signature_only(MonoType::Fn {
                     params: vec![
                         MonoType::TypeRef(
                             Nominal::flat(AsRef::<str>::as_ref(&("Self")))
@@ -530,7 +620,7 @@ impl TraitTable {
                         ),
                     ],
                     return_type: Box::new(MonoType::Void),
-                },
+                }),
             )])
         };
 

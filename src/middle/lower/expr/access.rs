@@ -85,12 +85,26 @@ impl AstToIrGenerator {
                 span: self.cur_span,
             });
         } else if let Some(local_idx) = self.lookup_local(var_name) {
-            // 局部变量：直接加载
-            instructions.push(Instruction::Load {
-                dst: result_reg.clone(),
-                src: Operand::Local(local_idx),
-                span: self.cur_span,
-            });
+            let source = Operand::Local(local_idx);
+            if self.release_plan.consume_value_moves.contains(var_span) {
+                if let Operand::Value(id) = &result_reg {
+                    self.owned_move_values.insert((self.cur_frame, id.0));
+                }
+            }
+            if !self.emit_planned_dup(
+                source.clone(),
+                result_reg.clone(),
+                *var_span,
+                instructions,
+            )? {
+                // 非复制点的普通读取保持 Load；Dup 点已由普通 Call 完整接管。
+                instructions.push(Instruction::Load {
+                    dst: result_reg.clone(),
+                    src: source,
+                    span: self.cur_span,
+                });
+            }
+            self.mark_planned_move(*var_span, instructions)?;
         } else if let Some(global_idx) = self.lookup_global(var_name) {
             // 全局变量（T2）：直接从全局槽位加载，不再调用访问器函数
             instructions.push(Instruction::Load {

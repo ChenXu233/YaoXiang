@@ -112,6 +112,27 @@ test_c_ffi_call_nonexistent_symbol_returns_error	src/backends/interpreter/tests/
 test_frame_new_initializes_slots_to_local_count	src/backends/interpreter/tests/frames.rs	assert_eqx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_frame_slot_set_and_get_roundtrip	src/backends/interpreter/tests/frames.rs	assert_eqx1 unwrapx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_slots_unified_read_write_after_merge	src/backends/interpreter/tests/frames.rs	assert_eqx4 unwrapx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_native_dup_drop_vm_destroys_only_last_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_bare_return_releases_live_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_nested_return_releases_outer_and_reassigned	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_try_after_consume_does_not_drop_moved_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_reassignment_releases_previous_holder_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_borrow_releases_only_source_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_consume_releases_dup_temporary_and_source_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx4 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_branch_move_releases_alive_path	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_branch_move_try_releases_alive_path	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_for_normal_exit_drops_iteration_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_for_break_drops_iteration_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_for_continue_drops_iteration_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_for_return_drops_iteration_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_for_try_failure_drops_iteration_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_move_consume_empty_yx_body_drops_argument	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_overwrite_after_move_skips_old_and_drops_new	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_overwrite_self_move_reacquires_one_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_owning_rebase_phi_preserves_jump_and_value	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_owning_rebase_phi_true_branch_preserves_value	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_yx_lifecycle_methods_execute_bodies	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_translation_zero_production_reports_source_span	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/variant_guard.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
@@ -1724,6 +1745,12 @@ test_trait_definition_with_generic_params	src/frontend/core/types/tests/trait_da
 test_trait_bound	src/frontend/core/types/tests/trait_data.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_bound_equality	src/frontend/core/types/tests/trait_data.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_implementation_creation	src/frontend/core/types/tests/trait_data.rs	assert_eqx2 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_contract_two_distinct_probe_types_register_from_source	src/frontend/core/types/tests/trait_data.rs	assert_eqx1 matchesx3 assertx4 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_contract_external_decoy_does_not_replace_proven_candidate	src/frontend/core/types/tests/trait_data.rs	assert_eqx1 assertx2 expectx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_contract_positions_candidate_keeps_bound_signature_and_target	src/frontend/core/types/tests/trait_data.rs	assert_eqx1 matchesx1 assertx3 expectx4 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_contract_duplicate_signature_keeps_candidate_target_aligned	src/frontend/core/types/tests/trait_data.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_method_overload_three_columns_survive_snapshot_injection	src/frontend/core/types/tests/trait_data.rs	assert_eqx4 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_method_overload_mismatched_targets_rejected	src/frontend/core/types/tests/trait_data.rs	（无断言）	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_var_new_and_index	src/frontend/core/types/tests/var.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_var_display	src/frontend/core/types/tests/var.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_var_equality	src/frontend/core/types/tests/var.rs	assert_eqx1 assert_nex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1776,6 +1803,21 @@ import_surface_exports_over_lib_over_none	src/frontend/module/roles.rs	assertx4 
 default_rules_hit_tests_dir	src/frontend/module/roles.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 custom_patterns_hit_nested_dir	src/frontend/module/roles.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 exclude_removes_from_include_subtree	src/frontend/module/roles.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_trait_contract_export_restores_same_target_and_signature	src/frontend/module/tests/lifecycle_contracts.rs	assert_eqx1 matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_export_without_proof_has_no_callable_target	src/frontend/module/tests/lifecycle_contracts.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_without_proof_is_unproven_with_span	src/frontend/module/tests/lifecycle_contracts.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_without_target_is_unproven_with_span	src/frontend/module/tests/lifecycle_contracts.rs	expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_without_signature_is_unproven_with_span	src/frontend/module/tests/lifecycle_contracts.rs	expectx3 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_dup_borrowed_int_param_is_unproven	src/frontend/module/tests/lifecycle_contracts.rs	expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_dup_int_return_is_unproven	src/frontend/module/tests/lifecycle_contracts.rs	expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_drop_int_param_is_unproven	src/frontend/module/tests/lifecycle_contracts.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_drop_int_return_is_unproven	src/frontend/module/tests/lifecycle_contracts.rs	expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_drop_borrow_receiver_is_unproven	src/frontend/module/tests/lifecycle_contracts.rs	expectx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_error_uses_consumer_span	src/frontend/module/tests/lifecycle_contracts.rs	assert_eqx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_same_name_modules_keep_identity_targets	src/frontend/module/tests/lifecycle_contracts.rs	assert_eqx1 expectx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_qualified_missing_proof_does_not_use_local_bare_name	src/frontend/module/tests/lifecycle_contracts.rs	assertx1 is_nonex1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_import_missing_proof_rejects_local_same_name_in_check_module	src/frontend/module/tests/lifecycle_contracts.rs	assertx1 expectx4 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_trait_contract_valid_import_produces_dup_plan_in_check_module	src/frontend/module/tests/lifecycle_contracts.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_is_yx_std_export_export_granular_on_mixed_surface	src/frontend/module/tests/registry.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_name_native_name_answers_by_form	src/frontend/module/tests/registry.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_name_function_code_export_answers_by_form	src/frontend/module/tests/registry.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2231,6 +2273,21 @@ test_lower_nominal_for_written_keeps_flat_and_phantom_names_flat	src/middle/lowe
 test_aliased_import_write_name_keeps_definition_identity_end_to_end	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx1 expectx1 helperx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_lower_whole_import_sum_type_resolves_once_for_variants_and_param_names	src/middle/lower/tests/identity_keys.rs	assert_eqx2 assertx3 is_nonex1 expectx5	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_lower_union_pattern_arm_resolves_flat_scrutinee_payload_types	src/middle/lower/tests/identity_keys.rs	assert_eqx1 assertx1 is_okx1 expectx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_dup_lowering_assignment_emits_contract_call	src/middle/lower/tests/lifecycle.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_lowering_repeated_consume_preserves_source	src/middle/lower/tests/lifecycle.rs	assert_eqx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_dup_lowering_borrow_argument_skips_dup	src/middle/lower/tests/lifecycle.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_lowering_method_consume_receiver_uses_var_occurrence	src/middle/lower/tests/lifecycle.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_lowering_method_borrow_receiver_skips_dup	src/middle/lower/tests/lifecycle.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_lowering_return_emits_dup_for_source	src/middle/lower/tests/lifecycle.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_drop_lowering_scope_exit_emits_drop_call	src/middle/lower/tests/lifecycle.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_drop_lowering_return_releases_before_ret	src/middle/lower/tests/lifecycle.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_drop_lowering_try_failure_releases_before_ret	src/middle/lower/tests/lifecycle.rs	assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_drop_lowering_reassignment_releases_old_after_rhs	src/middle/lower/tests/lifecycle.rs	assert_eqx4 matchesx4 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_plan_value_copy_stays_empty	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_dup_plan_move_consume_rejects_second_read	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_release_plan_duplicate_consumption_is_rejected	src/middle/lower/tests/lifecycle.rs	matchesx3 assertx6 is_errx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_drop_guard_same_bare_name_uses_distinct_identities	src/middle/lower/tests/lifecycle.rs	assert_nex1 expectx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_drop_guard_generic_args_include_module_identities	src/middle/lower/tests/lifecycle.rs	assert_nex1 expectx2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_range_pattern_compiles_to_closed_ge_le_chain	src/middle/lower/tests/pattern_range.rs	matchesx1 assertx2	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_range_pattern_negative_bounds_compile_to_negative_constants	src/middle/lower/tests/pattern_range.rs	assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_ir_view_type_args_normalize_list_to_vec	src/middle/lower/tests/query.rs	assert_eqx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

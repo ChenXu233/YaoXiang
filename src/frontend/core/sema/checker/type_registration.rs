@@ -97,6 +97,15 @@ impl TypeChecker {
             type_def,
             sum_variants,
             interface_impls,
+            trait_implementations: self
+                .env
+                .trait_table
+                .all_implementations()
+                .filter(|((trait_name, for_type), _)| {
+                    matches!(trait_name.as_str(), "Dup" | "Drop") && for_type == name
+                })
+                .map(|(_, implementation)| implementation.clone())
+                .collect(),
             record_model,
             signature_hash,
         })

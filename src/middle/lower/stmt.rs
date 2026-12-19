@@ -625,7 +625,7 @@ impl AstToIrGenerator {
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
                     // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions);
+                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
                     instructions.push(Instruction::Ret {
                         value: Some(result_reg.clone()),
                         span: frame.cur_span,
@@ -637,7 +637,7 @@ impl AstToIrGenerator {
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
             // Release: 语句边界消费释放计划（PlanId 键控）
-            frame.emit_release_drops(stmt.plan_id, &mut instructions);
+            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
             frame.set_cur_span(stmt.span);
         }
         if !tail_handled {
@@ -835,7 +835,7 @@ impl AstToIrGenerator {
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
                     // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions);
+                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
                     instructions.push(Instruction::Ret {
                         value: Some(result_reg.clone()),
                         span: frame.cur_span,
@@ -852,7 +852,7 @@ impl AstToIrGenerator {
             );
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
             // Release: 在语句边界消费释放计划并插入 Drop 指令
-            frame.emit_release_drops(stmt.plan_id, &mut instructions);
+            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
             tlog!(
                 debug,
                 MSG::IrGenAfterProcessStmt,
@@ -937,18 +937,41 @@ impl AstToIrGenerator {
         &mut self,
         statement: PlanId,
         instructions: &mut Vec<Instruction>,
-    ) {
+    ) -> Result<(), Diagnostic> {
+        self.emit_release_drops_filtered(statement, instructions, false)
+    }
+
+    pub(in crate::middle) fn emit_generic_release_drops(
+        &mut self,
+        statement: PlanId,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        self.emit_release_drops_filtered(statement, instructions, true)
+    }
+
+    fn emit_release_drops_filtered(
+        &mut self,
+        statement: PlanId,
+        instructions: &mut Vec<Instruction>,
+        skip_typed: bool,
+    ) -> Result<(), Diagnostic> {
         let Some(vars) = self.release_plan.consume(statement) else {
-            return;
+            return Ok(());
         };
+        let vars = vars.to_vec();
         for var in vars {
-            if let Some(local_idx) = self.lookup_local(var) {
+            if let Some(drop) = self.release_plan.typed_drop(statement, &var).cloned() {
+                if !skip_typed {
+                    self.emit_owned_drop(&drop, self.cur_span, instructions)?;
+                }
+            } else if let Some(local_idx) = self.lookup_local(&var) {
                 instructions.push(Instruction::Drop {
                     src: Operand::Local(local_idx),
                     span: self.cur_span,
                 });
             }
         }
+        Ok(())
     }
 
     pub(in crate::middle) fn generate_local_stmt_ir(
@@ -957,6 +980,7 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
+        self.current_plan_id = stmt.plan_id;
         match &stmt.kind {
             ast::StmtKind::Expr(expr) => {
                 let result_reg = self.next_temp_reg();
@@ -1239,11 +1263,31 @@ impl AstToIrGenerator {
                                     span: *lit_span,
                                 });
                             }
+                            self.initialize_ownership_flag(&name, var_idx, instructions)?;
                             return Ok(());
                         }
                     }
-                    // 统一走 generate_expr_ir — 把 RHS 值直接放入 var_idx 槽
-                    self.generate_expr_ir(expr, Operand::Local(var_idx), instructions, constants)?;
+                    if self
+                        .release_plan
+                        .overwrite_drops
+                        .contains_key(&stmt.plan_id)
+                    {
+                        let result = self.next_temp_reg();
+                        self.generate_expr_ir(expr, result.clone(), instructions, constants)?;
+                        self.emit_overwrite_drops(stmt.plan_id, instructions)?;
+                        instructions.push(Instruction::Move {
+                            dst: Operand::Local(var_idx),
+                            src: result,
+                            span: self.cur_span,
+                        });
+                    } else {
+                        self.generate_expr_ir(
+                            expr,
+                            Operand::Local(var_idx),
+                            instructions,
+                            constants,
+                        )?;
+                    }
                 } else {
                     instructions.push(Instruction::Load {
                         dst: Operand::Local(var_idx),
@@ -1251,6 +1295,7 @@ impl AstToIrGenerator {
                         span: self.cur_span,
                     });
                 }
+                self.initialize_ownership_flag(&name, var_idx, instructions)?;
             }
             ast::StmtKind::If {
                 condition,
@@ -1333,12 +1378,14 @@ impl AstToIrGenerator {
                 Some(e) => {
                     let result_reg = self.next_temp_reg();
                     self.generate_expr_ir(e, result_reg.clone(), instructions, constants)?;
+                    self.emit_early_release_drops(stmt.plan_id, instructions)?;
                     instructions.push(Instruction::Ret {
                         value: Some(result_reg.clone()),
                         span: self.cur_span,
                     });
                 }
                 None => {
+                    self.emit_early_release_drops(stmt.plan_id, instructions)?;
                     instructions.push(Instruction::Ret {
                         value: None,
                         span: self.cur_span,
@@ -1500,6 +1547,7 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<bool, Diagnostic> {
+        self.current_plan_id = stmt.plan_id;
         match &stmt.kind {
             ast::StmtKind::Expr(expr) => {
                 self.generate_expr_ir(expr, result_reg, instructions, constants)?;
@@ -1548,7 +1596,7 @@ impl AstToIrGenerator {
             if let (Some(reg), true) = (result_reg.clone(), is_last) {
                 if self.generate_tail_stmt_ir(stmt, reg, instructions, constants)? {
                     // 尾语句路径同款消费（块值已进 reg，Drop 排在块出口之前）
-                    self.emit_release_drops(stmt.plan_id, instructions);
+                    self.emit_release_drops(stmt.plan_id, instructions)?;
                     self.set_cur_span(stmt.span);
                     continue;
                 }
@@ -1558,7 +1606,7 @@ impl AstToIrGenerator {
             // Release: 块内每条语句边界都消费释放计划（PlanId 键控）——
             // 嵌套块（if/for/while/块表达式的体）的语句也各有自己的条目，
             // 作用域退出的 Drop 就归属在块的最后一条语句上
-            self.emit_release_drops(stmt.plan_id, instructions);
+            self.emit_release_drops(stmt.plan_id, instructions)?;
             self.set_cur_span(stmt.span);
         }
 

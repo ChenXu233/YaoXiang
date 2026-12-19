@@ -719,7 +719,7 @@ impl AstToIrGenerator {
 
         // LoadIndex 保留既有边界检查与 E6003；推进放在循环体前以支持 continue。
         let element_reg = self.next_temp_reg();
-        self.note_value_type(&element_reg, element_ty);
+        self.note_value_type(&element_reg, element_ty.clone());
         instructions.push(Instruction::LoadIndex {
             dst: element_reg.clone(),
             src: iterable_reg,
@@ -731,6 +731,7 @@ impl AstToIrGenerator {
             src: element_reg,
             span: for_span,
         });
+        self.initialize_ownership_flag_typed(var_name, var_reg, &element_ty, instructions)?;
         let next_reg = self.next_temp_reg();
         instructions.push(Instruction::Add {
             dst: next_reg.clone(),
@@ -866,6 +867,9 @@ impl AstToIrGenerator {
             src: element_reg.clone(),
             span: for_span,
         });
+        if let Some(ty) = element_ty.clone() {
+            self.initialize_ownership_flag_typed(var_name, var_reg, &ty, instructions)?;
+        }
 
         // 8. 执行循环体
         // #409：尾表达式直接写入值寄存器（RFC-010a 规则①；与 while 同款）。
@@ -985,6 +989,9 @@ impl AstToIrGenerator {
             src: element_reg.clone(),
             span,
         });
+        if let Some(ty) = element_ty.clone() {
+            self.initialize_ownership_flag_typed(var_name, var_reg, &ty, instructions)?;
+        }
 
         // 11. 在循环体内创建闭包：(item) => { body }
         //     迭代变量作为参数传入，当前值通过 env 捕获

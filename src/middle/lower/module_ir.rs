@@ -10,7 +10,7 @@ use crate::ast;
 use crate::frontend::core::types::identity::{DefKind, DefPath, Nominal};
 use crate::frontend::module::ExportKind;
 use crate::middle::ir::ir::{ConstValue, Instruction, ModuleIR, Operand};
-use crate::util::diagnostic::Diagnostic;
+use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use std::collections::HashMap;
 
 impl AstToIrGenerator {
@@ -188,6 +188,41 @@ impl AstToIrGenerator {
             self.assign_defs(&mut ir, Some(&def_paths));
         } else {
             self.assign_defs(&mut ir, None);
+        }
+        if let Some(span) = self.release_plan.first_unconsumed_dup() {
+            return Err(vec![ErrorCodeDefinition::ir_internal_error(
+                "Dup 复制计划未被 lowering 消费；不得回退为表示级 Load/clone",
+            )
+            .at(span)
+            .build()]);
+        }
+        if let Some(span) = self.release_plan.first_unconsumed_early_drop() {
+            return Err(vec![ErrorCodeDefinition::ir_internal_error(
+                "? 提前退出 Drop 计划未被消费",
+            )
+            .at(span)
+            .build()]);
+        }
+        if let Some(point) = self.release_plan.first_unconsumed_return() {
+            return Err(vec![ErrorCodeDefinition::ir_internal_error(&format!(
+                "return Drop 计划未被消费：{point:?}"
+            ))
+            .at(self.cur_span)
+            .build()]);
+        }
+        if let Some(point) = self.release_plan.first_unconsumed_overwrite() {
+            return Err(vec![ErrorCodeDefinition::ir_internal_error(&format!(
+                "overwrite Drop 计划未被消费：{point:?}"
+            ))
+            .at(self.cur_span)
+            .build()]);
+        }
+        if let Some(span) = self.release_plan.first_unconsumed_move() {
+            return Err(vec![ErrorCodeDefinition::ir_internal_error(
+                "Move 计划未被 lowering 消费",
+            )
+            .at(span)
+            .build()]);
         }
         // PlanId 键控 / 消费侧完整跑完一轮（生成成功返回）——
         // 结算据此区分「消费者跑完但漏了条目」（响亮）与「消费者没跑完 / 失败」

@@ -60,6 +60,17 @@ impl<K: Eq + Hash + Copy> ConsumptionLedger<K> {
         }
     }
 
+    /// 首次消费记账；重复消费返回 false。
+    pub fn mark_new(
+        &self,
+        key: K,
+    ) -> bool {
+        self.inner
+            .lock()
+            .map(|mut ledger| ledger.consumed.insert(key))
+            .unwrap_or(false)
+    }
+
     /// 标记消费侧已完整跑完一轮（IR 生成成功返回；幂等）。
     pub fn mark_completed(&self) {
         if let Ok(mut ledger) = self.inner.lock() {

@@ -10,6 +10,7 @@
 mod budget;
 mod constructor;
 mod identity_keys;
+mod lifecycle;
 mod pattern_range;
 mod query;
 mod range_loop;

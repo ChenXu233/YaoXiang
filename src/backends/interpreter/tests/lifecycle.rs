@@ -1,0 +1,1011 @@
+//! RFC-009 §1.2/§3.2：普通/native Dup/Drop 的 VM 直驱与零生产 IR 负例。
+//!
+//! 准入门（证明）：逻辑持有数必须随 Dup 增加、随每次 Drop 减少，最后持有者
+//! 才能 destroy；直接观察 native 契约计数比观察 Rust 表示层 clone 更强且与槽位无关。
+
+use crate::backends::common::RuntimeValue;
+use crate::backends::interpreter::executor::Interpreter;
+use crate::backends::{Executor, ExecutorError};
+use crate::frontend::core::lexer::tokenize;
+use crate::frontend::core::parser::parse_with_probe;
+use crate::frontend::core::sema::checker::TypeChecker;
+use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
+use crate::frontend::core::types::{MonoType, PolyType};
+use crate::frontend::module::registry::ModuleRegistry;
+use crate::middle::bytecode::BytecodeModule;
+use crate::middle::ir::ir::{BasicBlock, FunctionBody, FunctionIR, Instruction, ModuleIR};
+use crate::middle::lower::AstToIrGenerator;
+use crate::middle::passes::codegen::CodegenContext;
+use crate::std::NativeContext;
+use crate::util::span::{Position, Span};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+static LIFECYCLE_COUNTERS_LOCK: Mutex<()> = Mutex::new(());
+static DUP_CALLS: AtomicUsize = AtomicUsize::new(0);
+static LIVE_HOLDERS: AtomicUsize = AtomicUsize::new(0);
+static DESTROY_CALLS: AtomicUsize = AtomicUsize::new(0);
+static DROP_CALLS: AtomicUsize = AtomicUsize::new(0);
+static EXPECT_TWO_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+fn native_dup(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    DUP_CALLS.fetch_add(1, Ordering::SeqCst);
+    LIVE_HOLDERS.fetch_add(1, Ordering::SeqCst);
+    Ok(args[0].clone())
+}
+
+fn native_drop(
+    _args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    DROP_CALLS.fetch_add(1, Ordering::SeqCst);
+    let previous = LIVE_HOLDERS.fetch_sub(1, Ordering::SeqCst);
+    if previous == 1 {
+        DESTROY_CALLS.fetch_add(1, Ordering::SeqCst);
+    }
+    Ok(RuntimeValue::Void)
+}
+
+fn native_consume(
+    _args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    let previous = LIVE_HOLDERS.fetch_sub(1, Ordering::SeqCst);
+    if previous == 1 {
+        DESTROY_CALLS.fetch_add(1, Ordering::SeqCst);
+    }
+    Ok(RuntimeValue::Int(0))
+}
+
+fn native_dup_value(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    DUP_CALLS.fetch_add(1, Ordering::SeqCst);
+    LIVE_HOLDERS.fetch_add(1, Ordering::SeqCst);
+    Ok(args[0].clone())
+}
+
+fn native_drop_value(
+    args: &[RuntimeValue],
+    ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    native_drop(args, ctx)
+}
+
+fn result_is_failure(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    match &args[0] {
+        RuntimeValue::Enum { variant_id, .. } => Ok(RuntimeValue::Bool(*variant_id == 1)),
+        other => panic!("Result.is_failure expects enum, got {other:?}"),
+    }
+}
+
+fn result_success(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    match &args[0] {
+        RuntimeValue::Enum {
+            variant_id: 0,
+            payload,
+            ..
+        } => Ok((**payload).clone()),
+        other => panic!("Result.success expects ok, got {other:?}"),
+    }
+}
+
+fn result_residual(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    match &args[0] {
+        RuntimeValue::Enum {
+            variant_id: 1,
+            payload,
+            ..
+        } => Ok((**payload).clone()),
+        other => panic!("Result.residual expects err, got {other:?}"),
+    }
+}
+
+fn result_from_error(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    Ok(crate::std::result::result_err(args[0].clone()))
+}
+
+fn native_expect_two(
+    args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    assert!(
+        matches!(args[0], RuntimeValue::Int(2)),
+        "Phi result must be two, got {:?}",
+        args[0]
+    );
+    EXPECT_TWO_CALLS.fetch_add(1, Ordering::SeqCst);
+    Ok(RuntimeValue::Void)
+}
+
+const DUP_DROP_SIGNATURES: &[(&str, &str)] = &[
+    ("probe_dup", "(self: &Self) -> Self"),
+    ("probe_drop", "(self: Self) -> Void"),
+];
+
+fn native_ir(
+    source: &str,
+    signatures: &[(&str, &str)],
+) -> ModuleIR {
+    let tokens = tokenize(source).expect("native lifecycle source must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "native lifecycle source must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("native_lifecycle");
+    for (name, signature) in signatures {
+        checker
+            .env()
+            .add_native_signature(name, signature)
+            .expect("native lifecycle signature must register");
+        let ty = checker
+            .env()
+            .get_native_signature(name)
+            .expect("registered native signature must be readable")
+            .clone();
+        checker
+            .env()
+            .add_var((*name).to_string(), PolyType::mono(ty));
+    }
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "native lifecycle source must typecheck: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result.release_plan.drops.is_empty()
+            || !result.release_plan.consume_value_moves.is_empty(),
+        "native ProbeHandle scope must produce Drop facts: {:?}",
+        result.release_plan
+    );
+    AstToIrGenerator::new_with_type_result(
+        &result,
+        ModuleRegistry::with_std(),
+        None,
+        TypeLevelNamespace::scan_one(&parsed.module),
+    )
+    .generate_module_ir(&parsed.module)
+    .expect("native lifecycle source must lower")
+}
+
+fn native_bytecode(ir: ModuleIR) -> BytecodeModule {
+    let file = CodegenContext::new(ir)
+        .generate()
+        .expect("native lifecycle calls must translate");
+    BytecodeModule::from(file)
+}
+
+fn native_module(
+    source: &str,
+    signatures: &[(&str, &str)],
+) -> BytecodeModule {
+    native_bytecode(native_ir(source, signatures))
+}
+
+fn native_interpreter() -> Interpreter {
+    let mut interpreter = Interpreter::new();
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_dup", native_dup);
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_drop", native_drop);
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_consume", native_consume);
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_dup_value", native_dup_value);
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_drop_value", native_drop_value);
+    interpreter
+        .ffi_registry_mut()
+        .register("std.result.Result.is_failure", result_is_failure);
+    interpreter
+        .ffi_registry_mut()
+        .register("std.result.Result.success", result_success);
+    interpreter
+        .ffi_registry_mut()
+        .register("std.result.Result.residual", result_residual);
+    interpreter
+        .ffi_registry_mut()
+        .register("std.result.Result.from_error", result_from_error);
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_expect_two", native_expect_two);
+    interpreter
+}
+
+fn lock_counters(live: usize) -> MutexGuard<'static, ()> {
+    let guard = LIFECYCLE_COUNTERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    DUP_CALLS.store(0, Ordering::SeqCst);
+    LIVE_HOLDERS.store(live, Ordering::SeqCst);
+    DESTROY_CALLS.store(0, Ordering::SeqCst);
+    DROP_CALLS.store(0, Ordering::SeqCst);
+    EXPECT_TWO_CALLS.store(0, Ordering::SeqCst);
+    guard
+}
+
+fn assert_single_holder_released(source: &str) {
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "single-holder source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the holder must execute exactly one user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the holder must not leak"
+    );
+}
+
+fn assert_direct_calls(
+    ir: &ModuleIR,
+    target: &str,
+    expected: usize,
+) {
+    let main = ir
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("native lifecycle module must contain main");
+    let direct_targets: Vec<&str> = main
+        .all_instructions()
+        .filter_map(|instruction| match instruction {
+            Instruction::Call {
+                func:
+                    crate::middle::ir::ir::Operand::Const(crate::middle::ir::ir::ConstValue::String(
+                        target,
+                    )),
+                ..
+            } => Some(target.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        direct_targets
+            .iter()
+            .filter(|name| **name == target)
+            .count(),
+        expected,
+        "native source must emit {expected} direct {target} calls: {direct_targets:?}"
+    );
+}
+
+fn native_probe_module() -> BytecodeModule {
+    let ir = native_ir(
+        r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        main: () -> Void = { first = ProbeHandle(1); second = first; third = first }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    assert_direct_calls(&ir, "probe_dup", 2);
+    assert_direct_calls(&ir, "probe_drop", 3);
+    native_bytecode(ir)
+}
+
+#[test]
+fn test_native_dup_drop_vm_destroys_only_last_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_probe_module();
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "native lifecycle VM run must succeed: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        2,
+        "two assignments must each execute native dup"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "every holder must execute Drop"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final Drop may destroy the payload"
+    );
+}
+
+#[test]
+fn test_native_bare_return_releases_live_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Drop(ProbeHandle), drop = probe_drop[0], }
+        main: () -> Void = { resource = ProbeHandle(1); if true { return } }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    native_interpreter()
+        .execute_module(&module)
+        .expect("bare return must execute successfully");
+
+    // Assert
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "bare return must release the holder"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "bare return must execute Drop before Ret"
+    );
+}
+
+#[test]
+fn test_native_nested_return_releases_outer_and_reassigned() {
+    // Arrange
+    let _counter_guard = lock_counters(2);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Drop(ProbeHandle), drop = probe_drop[0], }
+        main: () -> Int = {
+            mut resource = ProbeHandle(1)
+            if true { resource = ProbeHandle(2); return 0 } else { 1 }
+            return 1
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    native_interpreter()
+        .execute_module(&module)
+        .expect("nested return must execute successfully");
+
+    // Assert
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "outer and inner holders must both be released"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "nested return must execute exactly two Drops"
+    );
+}
+
+#[test]
+fn test_native_try_after_consume_does_not_drop_moved_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(2);
+    let module = native_module(
+        r#"
+        use std.result
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (resource: LinearHandle, outcome: Result(Int, String)) -> Result(Int, String) = {
+            return outcome
+        }
+        run: (outcome: Result(Int, String)) -> Result(Int, String) = {
+            resource = LinearHandle(1)
+            value = consume(resource, outcome)?
+            return Result(Int, String).ok(value)
+        }
+        main: () -> Void = {
+            run(Result(Int, String).ok(1))
+            run(Result(Int, String).err("boom"))
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    native_interpreter()
+        .execute_module(&module)
+        .expect("success and failure ? paths must execute successfully");
+
+    // Assert
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Consume must own both holders on both paths"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "only the two explicit Consume Drops may execute"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the final transferred holder must destroy the payload once"
+    );
+}
+
+#[test]
+fn test_native_reassignment_releases_previous_holder_once() {
+    // Arrange
+    let _counter_guard = lock_counters(2);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Drop(ProbeHandle), drop = probe_drop[0], }
+        main: () -> Void = { mut resource = ProbeHandle(1); resource = ProbeHandle(2) }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    native_interpreter()
+        .execute_module(&module)
+        .expect("reassignment must execute successfully");
+
+    // Assert
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "both old and new holders must be released"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "reassignment must execute one old Drop and one scope Drop"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the final holder drop must destroy the payload once"
+    );
+}
+
+#[test]
+fn test_native_borrow_releases_only_source_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        read: (value: &ProbeHandle) -> Int = { return value.value }
+        main: () -> Void = { source = ProbeHandle(1); read(source) }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    native_interpreter()
+        .execute_module(&module)
+        .expect("Borrow call must execute successfully");
+
+    // Assert
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "Borrow must not create an owning Dup temporary"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "Borrow must drop only the source holder"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Borrow must leave no live holder"
+    );
+}
+
+#[test]
+fn test_native_consume_releases_dup_temporary_and_source_once() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        consume: (value: ProbeHandle) -> Int = { return value.value }
+        main: () -> Void = { source = ProbeHandle(1); consume(source) }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    native_interpreter()
+        .execute_module(&module)
+        .expect("Consume call must execute successfully");
+
+    // Assert
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "Consume must create one owning Dup temporary"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "Consume temporary and source must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Consume must leave no live holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final holder drop may destroy"
+    );
+}
+
+#[test]
+fn test_native_branch_move_releases_alive_path() {
+    // Arrange
+    let _counter_guard = lock_counters(2);
+    let module = native_module(
+        r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (resource: LinearHandle) -> Void = { return }
+        run: (move_it: Bool) -> Void = {
+            resource = LinearHandle(1)
+            if move_it { consume(resource) } else {}
+        }
+        main: () -> Void = { run(true); run(false) }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "both branch outcomes must execute successfully: {execution:?}; bytecode={module:#?}"
+    );
+
+    // Assert
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "Move and Alive branches must each release once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "normal exit must release the Alive branch holder"
+    );
+}
+
+#[test]
+fn test_native_branch_move_try_releases_alive_path() {
+    // Arrange
+    let _counter_guard = lock_counters(4);
+    let ir = native_ir(
+        r#"
+        use std.result
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (resource: LinearHandle) -> Void = { return }
+        noop: () -> Void = { return }
+        run: (outcome: Result(Int, String), move_it: Bool) -> Result(Int, String) = {
+            resource = LinearHandle(1)
+            if move_it { consume(resource) } else { noop() }
+            value = outcome?
+            return Result(Int, String).ok(value)
+        }
+        main: () -> Void = {
+            run(Result(Int, String).ok(1), false)
+            run(Result(Int, String).ok(1), true)
+            run(Result(Int, String).err("boom"), false)
+            run(Result(Int, String).err("boom"), true)
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let module = native_bytecode(ir.clone());
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "branch and ? combinations must execute successfully: {execution:?}"
+    );
+
+    // Assert
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        4,
+        "every branch and ? outcome must release exactly once; run_ir={:#?}",
+        ir.functions
+            .iter()
+            .find(|function| function.name == "run")
+            .expect("run bytecode must exist")
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "no branch or ? path may leak a holder"
+    );
+}
+
+#[test]
+fn test_for_normal_exit_drops_iteration_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { for resource in [LinearHandle(1), LinearHandle(2)] { resource.value } }
+        main()
+    "#;
+    // Act
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(execution.is_ok(), "normal for must execute: {execution:?}");
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "each iteration must reset owning and Drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "normal for must not leak"
+    );
+}
+
+#[test]
+fn test_for_break_drops_iteration_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { for resource in [LinearHandle(1)] { break } }
+        main()
+    "#;
+    // Act
+    assert_single_holder_released(source);
+    // Assert: the helper checks execution, one Drop and zero live holders.
+}
+
+#[test]
+fn test_for_continue_drops_iteration_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { for resource in [LinearHandle(1)] { continue } }
+        main()
+    "#;
+    // Act
+    assert_single_holder_released(source);
+    // Assert: the helper checks execution, one Drop and zero live holders.
+}
+
+#[test]
+fn test_for_return_drops_iteration_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        run: () -> Int = { for resource in [LinearHandle(1)] { return 0 }; return 1 }
+        main: () -> Void = { run() }
+        main()
+    "#;
+    // Act
+    assert_single_holder_released(source);
+    // Assert: the helper checks execution, one Drop and zero live holders.
+}
+
+#[test]
+fn test_for_try_failure_drops_iteration_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        use std.result
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        run: (outcome: Result(Int, String)) -> Result(Int, String) = {
+            for resource in [LinearHandle(1)] { value = outcome? }
+            return Result(Int, String).ok(0)
+        }
+        main: () -> Void = { run(Result(Int, String).err("boom")) }
+        main()
+    "#;
+    // Act
+    assert_single_holder_released(source);
+    // Assert: the helper checks execution, one Drop and zero live holders.
+}
+
+#[test]
+fn test_move_consume_empty_yx_body_drops_argument() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (resource: LinearHandle) -> Void = { return }
+        main: () -> Void = { resource = LinearHandle(1); consume(resource) }
+        main()
+    "#;
+    // Act
+    assert_single_holder_released(source);
+    // Assert: the helper checks the real user Drop, not a native self-count.
+}
+
+#[test]
+fn test_overwrite_after_move_skips_old_and_drops_new() {
+    // Arrange
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        take: (resource: LinearHandle) -> Void = { return }
+        main: () -> Void = { mut resource = LinearHandle(1); take(resource); resource = LinearHandle(2) }
+        main()
+    "#;
+    // Act
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Move then overwrite must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "only consumed and replacement holders Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Move then overwrite must not leak"
+    );
+}
+
+#[test]
+fn test_overwrite_self_move_reacquires_one_holder() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { mut resource = LinearHandle(1); resource = resource }
+        main()
+    "#;
+    // Act
+    assert_single_holder_released(source);
+    // Assert: the helper checks exactly one final Drop.
+}
+
+#[test]
+fn test_owning_rebase_phi_preserves_jump_and_value() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        run: (choose_left: Bool) -> Int = {
+            resource = LinearHandle(1)
+            value = if choose_left { 1 } else { 2 }
+            probe_expect_two(value)
+            return value
+        }
+        main: () -> Void = { run(false) }
+        main()
+    "#;
+    let signatures = [
+        ("probe_drop", "(self: Self) -> Void"),
+        ("probe_expect_two", "(value: Int) -> Void"),
+    ];
+    // Act
+    let module = native_module(source, &signatures);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Phi and owning init must execute: {execution:?}"
+    );
+    assert_eq!(
+        EXPECT_TWO_CALLS.load(Ordering::SeqCst),
+        1,
+        "Phi value must survive rebase"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "owning holder must Drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Phi path must not leak"
+    );
+}
+
+#[test]
+fn test_owning_rebase_phi_true_branch_preserves_value() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        run: (choose_left: Bool) -> Int = {
+            resource = LinearHandle(1)
+            value = if choose_left { 2 } else { 1 }
+            probe_expect_two(value)
+            return value
+        }
+        main: () -> Void = { run(true) }
+        main()
+    "#;
+    let signatures = [
+        ("probe_drop", "(self: Self) -> Void"),
+        ("probe_expect_two", "(value: Int) -> Void"),
+    ];
+    // Act
+    let module = native_module(source, &signatures);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "true Phi branch must execute: {execution:?}"
+    );
+    assert_eq!(
+        EXPECT_TWO_CALLS.load(Ordering::SeqCst),
+        1,
+        "true branch value must survive rebase"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "true branch holder must Drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "true branch must not leak"
+    );
+}
+
+#[test]
+fn test_yx_lifecycle_methods_execute_bodies() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let signatures = [
+        ("probe_dup_value", "(value: Int) -> Int"),
+        ("probe_drop_value", "(value: Int) -> Void"),
+    ];
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            probe_dup_value(self.value)
+            return ProbeHandle(self.value + 1)
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+        "#,
+        &signatures,
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "ordinary YX dup/drop bodies and their native assertions must pass: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "ordinary YX dup body must execute once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "ordinary YX drop body must execute twice"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "ordinary YX methods must leave no holder"
+    );
+}
+
+#[test]
+fn test_dup_translation_zero_production_reports_source_span() {
+    // Arrange
+    let span = Span::new(
+        Position {
+            line: 3,
+            column: 5,
+            offset: 17,
+        },
+        Position {
+            line: 3,
+            column: 8,
+            offset: 20,
+        },
+    );
+    let module = ModuleIR {
+        functions: vec![FunctionIR {
+            name: "invalid_dup".to_string(),
+            def: None,
+            params: Vec::new(),
+            return_type: MonoType::Void,
+            generic_params: None,
+            body: FunctionBody::Code {
+                blocks: vec![BasicBlock {
+                    label: 0,
+                    instructions: vec![Instruction::Dup { span }],
+                    successors: Vec::new(),
+                }],
+                entry: 0,
+                locals: Vec::new(),
+                values: Vec::new(),
+                value_slots: Vec::new(),
+            },
+        }],
+        ..ModuleIR::default()
+    };
+
+    // Act
+    let result = CodegenContext::new(module).generate();
+
+    // Assert
+    let diagnostic = result.expect_err("zero-production IR Dup must be rejected");
+    assert_eq!(
+        diagnostic.span,
+        Some(span),
+        "the IR error must preserve its source position"
+    );
+    assert!(
+        diagnostic.message.contains("IR Dup"),
+        "the error must name the unlowered IR instruction: {}",
+        diagnostic.message
+    );
+}

@@ -233,6 +233,7 @@ impl AstToIrGenerator {
             err_reg.clone(),
             e_reg.clone(),
         ));
+        self.emit_early_exit_drops(span, instructions)?;
         instructions.push(Instruction::Ret {
             value: Some(err_reg.clone()),
             span: self.cur_span,

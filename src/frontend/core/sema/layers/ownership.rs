@@ -14,6 +14,8 @@ use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
+use crate::frontend::core::types::trait_data::{TraitImplementation, TraitTable};
+use crate::frontend::core::types::MonoType;
 use crate::util::consumption::ConsumptionLedger;
 use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
@@ -24,6 +26,153 @@ use crate::frontend::core::sema::proof::smt::backend::{with_shared_solver, Solve
 use crate::frontend::core::sema::proof::smt::translate::{infer_var_sorts, translate_constraint};
 
 // ── ReleasePlan ───────────────────────────────────────────
+
+/// 本地表与定义模块导出面共享的 TraitImplementation 查询。
+pub fn find_trait_implementation<'a>(
+    local: &'a TraitTable,
+    registry: &'a crate::frontend::module::registry::ModuleRegistry,
+    trait_name: &str,
+    ty: &MonoType,
+) -> Option<&'a TraitImplementation> {
+    let qualified = match ty {
+        MonoType::TypeRef(name) => !name.module().is_empty(),
+        MonoType::Struct(ty) => !ty.identity.module().is_empty(),
+        MonoType::Enum(ty) => !ty.name.module().is_empty(),
+        _ => false,
+    };
+    if qualified {
+        registry
+            .trait_implementation_for(trait_name, ty)
+            .or_else(|| {
+                local
+                    .implementation_for(trait_name, ty)
+                    .filter(|implementation| {
+                        lifecycle_type_identity(ty).as_deref()
+                            == Some(implementation.for_type_name.as_str())
+                    })
+            })
+    } else {
+        local
+            .implementation_for(trait_name, ty)
+            .or_else(|| registry.trait_implementation_for(trait_name, ty))
+    }
+}
+
+fn lifecycle_contract_error(
+    trait_name: &str,
+    type_name: &str,
+    reason: &str,
+    span: Span,
+) -> ProofResult {
+    Err(ProofFailure::Unproven {
+        reason: super::super::proof::verdict::UnprovenReason::BeyondKernel(format!(
+            "{trait_name}({type_name}) {reason}"
+        )),
+        proof_calls: Vec::new(),
+        budget: super::super::proof::verdict::BudgetReport {
+            steps_used: 0,
+            steps_limit: 0,
+        },
+        subject: None,
+        span: Some(span),
+    })
+}
+
+/// 导出面只携带已证明实现；缺证明、目标或签名都必须走既有 Unproven 入口。
+fn validate_lifecycle_contracts(
+    module: &Module,
+    env: &crate::frontend::core::sema::environment::TypeEnvironment,
+) -> Vec<ProofResult> {
+    let mut results = Vec::new();
+    for trait_name in ["Dup", "Drop"] {
+        let Some(entries) = env.interface_impl_registry.get(trait_name) else {
+            continue;
+        };
+        for entry in entries {
+            let ty = entry.args.iter().find(|arg| {
+                let bare = match arg {
+                    MonoType::TypeRef(name) => Some(name.bare()),
+                    MonoType::Struct(ty) => Some(ty.identity.bare()),
+                    MonoType::Enum(ty) => Some(ty.name.bare()),
+                    MonoType::Generic { name, .. } => Some(name.bare()),
+                    _ => None,
+                };
+                bare == Some(entry.impl_type.as_str())
+            });
+            let Some(ty) = ty else {
+                results.push(lifecycle_contract_error(
+                    trait_name,
+                    &entry.impl_type,
+                    "缺少 Self 类型身份",
+                    module.span,
+                ));
+                continue;
+            };
+            let expected_identity = lifecycle_type_identity(ty);
+            let implementation =
+                find_trait_implementation(&env.trait_table, &env.module_registry, trait_name, ty);
+            let Some(implementation) = implementation else {
+                results.push(lifecycle_contract_error(
+                    trait_name,
+                    &entry.impl_type,
+                    "缺少实现证明",
+                    module.span,
+                ));
+                continue;
+            };
+            let method_name = if trait_name == "Dup" { "dup" } else { "drop" };
+            let Some(method) = implementation.methods.get(method_name) else {
+                results.push(lifecycle_contract_error(
+                    trait_name,
+                    &entry.impl_type,
+                    "缺少方法目标与签名",
+                    module.span,
+                ));
+                continue;
+            };
+            let valid_signature = match &method.signature {
+                MonoType::Fn {
+                    params,
+                    return_type,
+                } if params.len() == 1 => {
+                    if trait_name == "Dup" {
+                        matches!(
+                            &params[0],
+                            MonoType::Ref { inner, mutable: false }
+                                if inner.as_ref() == return_type.as_ref()
+                                    && lifecycle_type_identity(inner) == expected_identity
+                        )
+                    } else {
+                        !matches!(params[0], MonoType::Ref { .. })
+                            && lifecycle_type_identity(&params[0]) == expected_identity
+                            && matches!(**return_type, MonoType::Void)
+                    }
+                }
+                _ => false,
+            };
+            if method.target.as_deref().is_none_or(str::is_empty) || !valid_signature {
+                results.push(lifecycle_contract_error(
+                    trait_name,
+                    &entry.impl_type,
+                    "缺少有效 target 或契约签名",
+                    module.span,
+                ));
+            }
+        }
+    }
+    results
+}
+
+fn lifecycle_type_identity(ty: &MonoType) -> Option<String> {
+    match ty {
+        MonoType::TypeRef(name) => Some(name.project()),
+        MonoType::Struct(ty) => Some(ty.identity.project()),
+        MonoType::Enum(ty) => Some(ty.name.project()),
+        MonoType::Generic { name, .. } => Some(name.project()),
+        MonoType::Ref { inner, .. } => lifecycle_type_identity(inner),
+        _ => None,
+    }
+}
 
 /// 局部释放计划（PlanId 键控；#614）
 ///
@@ -43,14 +192,45 @@ use crate::frontend::core::sema::proof::smt::translate::{infer_var_sorts, transl
 /// 释放后同槽读 215 处（复现命令见 `middle/ir/tests/local_release.rs` 模块头）。
 /// 令牌活性只服务借用冲突判定（E2018/E2014），不参与所有权释放。
 ///
-/// 消费侧在语句边界经 [`Self::consume`] 取条目——取即记账；结算侧读
-/// [`Self::unconsumed`]，非空即响亮（义务账本 W1090，消费判据）。
+/// 消费侧在语句边界经 [`ReleasePlan::consume`] 取条目——取即记账；结算侧读
+/// [`ReleasePlan::unconsumed`]，非空即响亮（义务账本 W1090，消费判据）。
+#[derive(Debug, Clone)]
+pub struct TypedDrop {
+    pub var: String,
+    pub ty: MonoType,
+    pub scope_depth: usize,
+    pub conditional: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DropCandidates {
+    node: usize,
+    op_index: usize,
+    drops: Vec<TypedDrop>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ReleasePlan {
     /// 产出：语句身份 → 该边界释放的变量名（LIFO 顺序）
     pub drops: HashMap<PlanId, Vec<String>>,
+    /// 需要真实 Dup 调用的源变量 occurrence：源 span → 已收敛类型。
+    pub dups: HashMap<Span, MonoType>,
+    /// 有已证明 Drop 契约的局部释放；其余条目继续走通用 Drop。
+    pub typed_drops: HashMap<PlanId, Vec<TypedDrop>>,
+    /// `?` 提前返回点 → 在该 CFG 节点仍为 Alive 的契约持有者。
+    pub early_drops: HashMap<Span, Vec<TypedDrop>>,
+    pub return_drops: HashMap<PlanId, Vec<TypedDrop>>,
+    pub overwrite_drops: HashMap<PlanId, Vec<TypedDrop>>,
+    pub moves: HashMap<Span, TypedDrop>,
+    /// Move Consume 实参 Load 的 occurrence；其调用后临时值拥有真实 Drop。
+    pub consume_value_moves: HashSet<Span>,
     /// 消费台账（与计划同体；4.5.2 的重载决议表共用同一实现）
     consumption: ConsumptionLedger<PlanId>,
+    dup_consumption: ConsumptionLedger<Span>,
+    early_drop_consumption: ConsumptionLedger<Span>,
+    return_drop_consumption: ConsumptionLedger<PlanId>,
+    overwrite_consumption: ConsumptionLedger<PlanId>,
+    move_consumption: ConsumptionLedger<Span>,
 }
 
 impl ReleasePlan {
@@ -62,9 +242,138 @@ impl ReleasePlan {
         &self,
         statement: PlanId,
     ) -> Option<&[String]> {
+        if self.consumption.contains(statement) {
+            return None;
+        }
         let vars = self.drops.get(&statement)?;
         self.consumption.mark(statement);
         Some(vars.as_slice())
+    }
+
+    /// 读取一个精确源位置上的 Dup 事实；只有发射成功后才标记消费。
+    pub fn dup_type(
+        &self,
+        source: Span,
+    ) -> Option<&MonoType> {
+        self.dups.get(&source)
+    }
+
+    pub fn typed_drops_at(
+        &self,
+        statement: PlanId,
+    ) -> Option<&[TypedDrop]> {
+        self.typed_drops.get(&statement).map(Vec::as_slice)
+    }
+
+    pub fn typed_drop(
+        &self,
+        statement: PlanId,
+        var: &str,
+    ) -> Option<&TypedDrop> {
+        self.typed_drops_at(statement)?
+            .iter()
+            .find(|drop| drop.var == var)
+    }
+
+    pub fn mark_dup_consumed(
+        &self,
+        source: Span,
+    ) -> bool {
+        self.dup_consumption.mark_new(source)
+    }
+
+    pub fn consume_early_drops(
+        &self,
+        span: Span,
+    ) -> Result<Option<&[TypedDrop]>, Span> {
+        let Some(drops) = self.early_drops.get(&span) else {
+            return Ok(None);
+        };
+        if !self.early_drop_consumption.mark_new(span) {
+            return Err(span);
+        }
+        Ok(Some(drops))
+    }
+
+    pub fn first_unconsumed_early_drop(&self) -> Option<Span> {
+        self.early_drops
+            .keys()
+            .copied()
+            .filter(|span| !self.early_drop_consumption.contains(*span))
+            .min_by_key(|span| (span.start.offset, span.end.offset))
+    }
+
+    pub fn consume_return_drops(
+        &self,
+        point: PlanId,
+    ) -> Result<Option<&[TypedDrop]>, PlanId> {
+        let Some(drops) = self.return_drops.get(&point) else {
+            return Ok(None);
+        };
+        if !self.return_drop_consumption.mark_new(point) {
+            return Err(point);
+        }
+        Ok(Some(drops))
+    }
+
+    pub fn consume_overwrite_drops(
+        &self,
+        point: PlanId,
+    ) -> Result<Option<&[TypedDrop]>, PlanId> {
+        let Some(drops) = self.overwrite_drops.get(&point) else {
+            return Ok(None);
+        };
+        if !self.overwrite_consumption.mark_new(point) {
+            return Err(point);
+        }
+        Ok(Some(drops))
+    }
+
+    pub fn move_type(
+        &self,
+        point: Span,
+    ) -> Option<&TypedDrop> {
+        self.moves.get(&point)
+    }
+
+    pub fn mark_move_consumed(
+        &self,
+        point: Span,
+    ) -> bool {
+        self.move_consumption.mark_new(point)
+    }
+
+    pub fn first_unconsumed_return(&self) -> Option<PlanId> {
+        self.return_drops
+            .keys()
+            .copied()
+            .filter(|point| !self.return_drop_consumption.contains(*point))
+            .min()
+    }
+
+    pub fn first_unconsumed_overwrite(&self) -> Option<PlanId> {
+        self.overwrite_drops
+            .keys()
+            .copied()
+            .filter(|point| !self.overwrite_consumption.contains(*point))
+            .min()
+    }
+
+    pub fn first_unconsumed_move(&self) -> Option<Span> {
+        self.moves
+            .keys()
+            .copied()
+            .filter(|point| !self.move_consumption.contains(*point))
+            .min_by_key(|span| (span.start.offset, span.end.offset))
+    }
+
+    /// lowering 成功前的本地结算：任何计划点未变成普通 Call 都带其位置返回。
+    pub fn first_unconsumed_dup(&self) -> Option<Span> {
+        self.dups
+            .keys()
+            .copied()
+            .filter(|span| !self.dup_consumption.contains(*span))
+            .min_by_key(|span| (span.start.offset, span.end.offset))
     }
 
     /// 未被消费的产出键（**结算判据：必须为空**；消费判据）。
@@ -471,16 +780,24 @@ pub struct CfgNode {
 #[derive(Debug, Clone)]
 pub enum VarOp {
     /// 声明/重绑定 → Alive（覆盖旧状态，Python 风格重声明）
-    Declare { var: String },
+    Declare { var: String, scope_depth: usize },
     /// move 转移 → Moved
-    Move { var: String },
+    Move { var: String, scope_depth: usize },
     /// 读取检查点（分析时判定 E2014/E2018）
-    Read { var: String, span: Span },
+    Read {
+        var: String,
+        span: Span,
+        scope_depth: usize,
+    },
     /// 作用域退出：Alive → Dropped（#264：Dropped 语义 = 作用域外不可见）。
     ///
     /// `plan_id` = 释放边界所在语句的身份（PlanId 键控）：数据流分析据此把
     /// 「哪条语句负责释放」带进释放计划，取代原先的位置量。
-    Drop { var: String, plan_id: PlanId },
+    Drop {
+        var: String,
+        plan_id: PlanId,
+        scope_depth: usize,
+    },
 }
 
 /// 变量状态格：Dropped(2) > Moved(1) > Alive(0)，汇合取 max（保守）
@@ -920,7 +1237,20 @@ pub struct OwnershipChecker {
     scope_vars: Vec<Vec<String>>,
     /// 作用域退出时收集的 Drop 记录（释放边界所在语句的身份, 变量名）
     /// build_release_plan 会将这些与 BrandTree 消费者分析合并
-    scope_drops: Vec<(PlanId, String)>,
+    scope_drops: Vec<(PlanId, usize, String, bool)>,
+    /// 作用域弹出前解析的释放绑定类型；(语句身份, 变量名) 防止同名串型。
+    drop_type_facts: HashMap<(PlanId, usize, String), MonoType>,
+    early_drop_candidates: HashMap<Span, DropCandidates>,
+    return_drop_candidates: HashMap<PlanId, DropCandidates>,
+    return_drops: HashMap<PlanId, Vec<TypedDrop>>,
+    overwrite_drops: HashMap<PlanId, Vec<TypedDrop>>,
+    move_sites: HashMap<Span, TypedDrop>,
+    consume_value_moves: HashSet<Span>,
+    loop_vars: Vec<TypedDrop>,
+    loop_depths: Vec<usize>,
+    early_drops: HashMap<Span, Vec<TypedDrop>>,
+    /// 模块级 Dup 生产面；每个函数收尾时移入该函数的 ReleasePlan。
+    dup_sites: HashMap<Span, MonoType>,
     /// 类型环境引用（用裸指针避免生命周期重写；env 生命周期 > checker）
     env: Option<*const crate::frontend::core::sema::environment::TypeEnvironment>,
     /// ref 创建的变量（Expr::Ref 的赋值目标）
@@ -932,6 +1262,8 @@ pub struct OwnershipChecker {
     call_ownership: CallOwnershipTable,
     /// 变量名 → 定义语句键（镜像 scope_vars，随作用域 push/pop）
     scope_keys: Vec<HashMap<String, usize>>,
+    /// 最近见过的绑定深度（含已弹出作用域），供越界 Read 报 UseAfterDrop。
+    binding_depths: HashMap<String, usize>,
     /// 当前 walk 的语句键（span 起始 offset）
     cur_stmt_key: usize,
     /// spawn 体内使用的 ref 变量（逃逸 → 选 Arc）
@@ -984,11 +1316,23 @@ impl OwnershipChecker {
             last_created_token: None,
             scope_vars: Vec::new(),
             scope_drops: Vec::new(),
+            drop_type_facts: HashMap::new(),
+            early_drop_candidates: HashMap::new(),
+            return_drop_candidates: HashMap::new(),
+            return_drops: HashMap::new(),
+            overwrite_drops: HashMap::new(),
+            move_sites: HashMap::new(),
+            consume_value_moves: HashSet::new(),
+            loop_vars: Vec::new(),
+            loop_depths: Vec::new(),
+            early_drops: HashMap::new(),
+            dup_sites: HashMap::new(),
             env: None,
             ref_vars: HashSet::new(),
             type_ledger: HashMap::new(),
             call_ownership: CallOwnershipTable::new(),
             scope_keys: vec![HashMap::new()],
+            binding_depths: HashMap::new(),
             cur_stmt_key: 0,
             escaped_refs: HashSet::new(),
             inside_spawn: false,
@@ -1014,9 +1358,20 @@ impl OwnershipChecker {
         self.pending_writes.clear();
         self.scope_vars.clear();
         self.scope_drops.clear();
+        self.drop_type_facts.clear();
+        self.early_drop_candidates.clear();
+        self.return_drop_candidates.clear();
+        self.return_drops.clear();
+        self.overwrite_drops.clear();
+        self.move_sites.clear();
+        self.consume_value_moves.clear();
+        self.loop_vars.clear();
+        self.loop_depths.clear();
+        self.early_drops.clear();
         self.ref_vars.clear();
         // 注：type_ledger 是模块级数据（check_module 注入），不随函数重置
         self.scope_keys.clear();
+        self.binding_depths.clear();
         self.scope_keys.push(HashMap::new());
         self.cur_stmt_key = 0;
         self.escaped_refs.clear();
@@ -1159,15 +1514,20 @@ impl OwnershipChecker {
         &mut self,
         var_name: &str,
         ownership: &ParamOwnership,
+        span: Span,
     ) {
         match ownership {
             ParamOwnership::Move => {
                 // #256：类型驱动——Dup/ValueCopy 传参是复制，不 move
                 match self.classify_var(var_name) {
-                    CopySemantics::Dup | CopySemantics::ValueCopy => {}
+                    CopySemantics::Dup => self.record_dup_site(var_name, span),
+                    CopySemantics::ValueCopy => {}
                     _ => {
+                        self.record_move_site(var_name, span);
+                        self.consume_value_moves.insert(span);
                         self.push_var_op(VarOp::Move {
                             var: var_name.to_string(),
+                            scope_depth: 0,
                         });
                     }
                 }
@@ -1296,17 +1656,47 @@ impl OwnershipChecker {
         &mut self,
         name: &str,
     ) {
+        if self.scope_keys.iter().any(|scope| scope.contains_key(name)) {
+            return;
+        }
         if let Some(scope) = self.scope_keys.last_mut() {
             scope.insert(name.to_string(), self.cur_stmt_key);
         }
+        self.binding_depths
+            .insert(name.to_string(), self.scope_keys.len().saturating_sub(2));
     }
 
     /// #264：把变量操作记录到当前 CFG 节点（数据流分析阶段消费）
     fn push_var_op(
         &mut self,
-        op: VarOp,
+        mut op: VarOp,
     ) {
+        let depth = match &op {
+            VarOp::Read { var, .. } | VarOp::Move { var, .. } => self.binding_scope_depth(var),
+            _ => self.scope_vars.len().saturating_sub(1),
+        };
+        match &mut op {
+            VarOp::Declare { scope_depth, .. }
+            | VarOp::Move { scope_depth, .. }
+            | VarOp::Read { scope_depth, .. }
+            | VarOp::Drop { scope_depth, .. } => *scope_depth = depth,
+        }
         self.cfg.nodes[self.current_node].ops.push(op);
+    }
+
+    fn set_last_var_op_depth(
+        &mut self,
+        depth: usize,
+    ) {
+        let Some(op) = self.cfg.nodes[self.current_node].ops.last_mut() else {
+            return;
+        };
+        match op {
+            VarOp::Declare { scope_depth, .. }
+            | VarOp::Move { scope_depth, .. }
+            | VarOp::Read { scope_depth, .. }
+            | VarOp::Drop { scope_depth, .. } => *scope_depth = depth,
+        }
     }
 
     /// #264：检查点改记录 Read op——真正的 Move/Drop 判定延迟到
@@ -1320,13 +1710,20 @@ impl OwnershipChecker {
         self.push_var_op(VarOp::Read {
             var: name.to_string(),
             span,
+            scope_depth: 0,
         });
         Ok(())
     }
 
     /// #256：类型驱动的复制语义分类（SPEC §11.2）
-    fn classify_mono(ty: &crate::frontend::core::types::MonoType) -> CopySemantics {
+    fn classify_mono(
+        &self,
+        ty: &crate::frontend::core::types::MonoType,
+    ) -> CopySemantics {
         use crate::frontend::core::types::MonoType;
+        if self.has_explicit_dup(ty) {
+            return CopySemantics::Dup;
+        }
         match ty {
             MonoType::Ref { mutable: false, .. } => CopySemantics::Dup,
             MonoType::Ref { mutable: true, .. } => CopySemantics::Linear,
@@ -1381,6 +1778,17 @@ impl OwnershipChecker {
     ///
     /// 容器（Vec / Dict / Set / Option / Result / Array）与枚举不在本行范围内，
     /// 仍落 Move（RFC-009 表未列，另案）。
+    fn has_explicit_drop(
+        &self,
+        ty: &MonoType,
+    ) -> bool {
+        let Some(env_ptr) = self.env else {
+            return false;
+        };
+        let env = unsafe { &*env_ptr };
+        find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", ty).is_some()
+    }
+
     fn classify_mono_deep(
         &self,
         ty: &crate::frontend::core::types::MonoType,
@@ -1390,8 +1798,14 @@ impl OwnershipChecker {
         if depth == 0 {
             return CopySemantics::Move;
         }
+        if self.has_explicit_dup(ty) {
+            return CopySemantics::Dup;
+        }
         match ty {
             MonoType::Struct(st) => {
+                if self.has_explicit_drop(ty) {
+                    return CopySemantics::Move;
+                }
                 if st
                     .instantiated_fields()
                     .iter()
@@ -1414,12 +1828,205 @@ impl OwnershipChecker {
                     CopySemantics::Move
                 }
             }
-            MonoType::TypeRef(name) => match self.resolve_type_def(name.bare()) {
-                Some(body) => self.classify_mono_deep(&body, depth - 1),
-                None => CopySemantics::Move,
-            },
-            leaf => Self::classify_mono(leaf),
+            MonoType::TypeRef(name) => {
+                if self.has_explicit_drop(ty) {
+                    return CopySemantics::Move;
+                }
+                match self.resolve_type_def(name.bare()) {
+                    Some(body) => self.classify_mono_deep(&body, depth - 1),
+                    None => CopySemantics::Move,
+                }
+            }
+            leaf => self.classify_mono(leaf),
         }
+    }
+
+    /// 新类型只能凭已登记的 Dup 实现进入复制语义；结构派生仍走字段递归。
+    fn has_explicit_dup(
+        &self,
+        ty: &MonoType,
+    ) -> bool {
+        let Some(env_ptr) = self.env else {
+            return false;
+        };
+        let env = unsafe { &*env_ptr };
+        find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", ty).is_some()
+    }
+
+    fn record_dup_site(
+        &mut self,
+        var_name: &str,
+        span: Span,
+    ) {
+        let Some(ty) = self.lookup_var_type(var_name) else {
+            return;
+        };
+        // 旧 String/Bytes/Arc 的表示级复制不在本切片迁移；新类型必须有实现。
+        if ty.is_string() || ty.is_bytes() || ty.is_arc() {
+            return;
+        }
+        let Some(env_ptr) = self.env else {
+            return;
+        };
+        let env = unsafe { &*env_ptr };
+        if find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty).is_some() {
+            self.dup_sites.insert(span, ty);
+        }
+    }
+
+    fn record_early_drop_candidates(
+        &mut self,
+        span: Span,
+    ) {
+        let candidates = DropCandidates {
+            node: self.current_node,
+            op_index: self.cfg.nodes[self.current_node].ops.len(),
+            drops: self.active_drop_candidates(),
+        };
+        if !candidates.drops.is_empty() {
+            self.early_drop_candidates.insert(span, candidates);
+        }
+    }
+
+    fn record_return_drop_candidates(&mut self) {
+        let candidates = DropCandidates {
+            node: self.current_node,
+            op_index: self.cfg.nodes[self.current_node].ops.len(),
+            drops: self.active_drop_candidates(),
+        };
+        if !candidates.drops.is_empty() {
+            self.return_drop_candidates
+                .insert(self.current_plan_id, candidates);
+        }
+    }
+
+    fn record_loop_exit_drop_candidates(
+        &mut self,
+        span: Span,
+    ) {
+        let Some(depth) = self.loop_depths.last().copied() else {
+            return;
+        };
+        let drops = self
+            .active_drop_candidates()
+            .into_iter()
+            .filter(|drop| drop.scope_depth >= depth)
+            .collect::<Vec<_>>();
+        if !drops.is_empty() {
+            self.early_drop_candidates.insert(
+                span,
+                DropCandidates {
+                    node: self.current_node,
+                    op_index: self.cfg.nodes[self.current_node].ops.len(),
+                    drops,
+                },
+            );
+        }
+    }
+
+    fn record_move_site(
+        &mut self,
+        var: &str,
+        span: Span,
+    ) {
+        let Some(ty) = self.lookup_var_type(var) else {
+            return;
+        };
+        let Some(env_ptr) = self.env else {
+            return;
+        };
+        let env = unsafe { &*env_ptr };
+        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
+        {
+            self.move_sites.insert(
+                span,
+                TypedDrop {
+                    var: var.to_string(),
+                    ty,
+                    scope_depth: self.binding_scope_depth(var),
+                    conditional: false,
+                },
+            );
+        }
+    }
+
+    fn record_overwrite_candidate(
+        &mut self,
+        var: &str,
+    ) {
+        let Some(ty) = self.lookup_var_type(var) else {
+            return;
+        };
+        let Some(env_ptr) = self.env else {
+            return;
+        };
+        let env = unsafe { &*env_ptr };
+        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
+        {
+            self.overwrite_drops.insert(
+                self.current_plan_id,
+                vec![TypedDrop {
+                    var: var.to_string(),
+                    ty,
+                    scope_depth: self.binding_scope_depth(var),
+                    conditional: true,
+                }],
+            );
+        }
+    }
+
+    fn binding_scope_depth(
+        &self,
+        var: &str,
+    ) -> usize {
+        if let Some(depth) = self.binding_depths.get(var) {
+            return *depth;
+        }
+        self.scope_keys
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, scope)| scope.contains_key(var))
+            .map(|(index, _)| index.saturating_sub(1))
+            .unwrap_or_else(|| self.scope_vars.len().saturating_sub(1))
+    }
+
+    fn lookup_var_type_at_depth(
+        &self,
+        var: &str,
+        depth: usize,
+    ) -> Option<MonoType> {
+        let key = self.scope_keys.get(depth + 1)?.get(var)?;
+        self.type_ledger
+            .get(&(*key, var.to_string()))
+            .map(|poly| poly.body.clone())
+    }
+
+    fn active_drop_candidates(&self) -> Vec<TypedDrop> {
+        let Some(env_ptr) = self.env else {
+            return Vec::new();
+        };
+        let env = unsafe { &*env_ptr };
+        let mut candidates = Vec::new();
+        for (scope_depth, scope) in self.scope_vars.iter().enumerate().rev() {
+            for var in scope {
+                let Some(ty) = self.lookup_var_type_at_depth(var, scope_depth) else {
+                    continue;
+                };
+                if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty)
+                    .is_some()
+                {
+                    candidates.push(TypedDrop {
+                        var: var.clone(),
+                        ty,
+                        scope_depth,
+                        conditional: false,
+                    });
+                }
+            }
+        }
+        candidates.extend(self.loop_vars.iter().cloned());
+        candidates
     }
 
     /// #398：字段 / 元素是否属于「可复制集合」（ValueCopy ∪ Dup）。
@@ -1783,6 +2390,8 @@ impl OwnershipChecker {
         let mut results = self.walk_expr(iterable);
         self.var_mutability.insert(var.to_string(), var_mut);
         self.record_binding(var);
+        self.binding_depths
+            .insert(var.to_string(), self.scope_vars.len());
 
         let head_node = self.cfg.add_node(None);
         self.cfg
@@ -1795,10 +2404,30 @@ impl OwnershipChecker {
         // 迭代变量当成已 Moved/Dropped（体内重新绑定后的读会误报 E2014/E2020）。
         self.push_var_op(VarOp::Declare {
             var: var.to_string(),
+            scope_depth: 0,
         });
+        let loop_depth = self.scope_vars.len();
+        self.set_last_var_op_depth(loop_depth);
+        let has_loop_var = self
+            .lookup_var_type(var)
+            .filter(|ty| self.has_explicit_drop(ty))
+            .map(|ty| {
+                self.loop_vars.push(TypedDrop {
+                    var: var.to_string(),
+                    ty,
+                    scope_depth: loop_depth,
+                    conditional: true,
+                });
+            })
+            .is_some();
+        self.loop_depths.push(loop_depth);
         // #290 F1b：循环体语句不继承入边条件（与 body_start 无条件一致）
         let saved_condition = self.current_condition.take();
         results.extend(self.walk_stmts(body));
+        self.loop_depths.pop();
+        if has_loop_var {
+            self.loop_vars.pop();
+        }
         self.current_condition = saved_condition;
 
         // 迭代变量的释放边界 = 当次迭代的末尾（§3.9.1）。空循环体没有语句
@@ -1806,10 +2435,23 @@ impl OwnershipChecker {
         // 一次绑定；此前各轮的旧值本就无人释放——槽覆写不释放是另一条事实）。
         self.push_var_op(VarOp::Drop {
             var: var.to_string(),
+            scope_depth: 0,
             plan_id: body
                 .last()
                 .map_or(self.current_plan_id, |stmt| stmt.plan_id),
         });
+        self.set_last_var_op_depth(loop_depth);
+        if let Some(ty) = self.lookup_var_type(var) {
+            self.drop_type_facts.insert(
+                (
+                    body.last()
+                        .map_or(self.current_plan_id, |stmt| stmt.plan_id),
+                    loop_depth,
+                    var.to_string(),
+                ),
+                ty,
+            );
+        }
 
         self.cfg
             .add_edge(self.current_node, head_node, EdgeKind::BackEdge);
@@ -1960,11 +2602,15 @@ impl OwnershipChecker {
             } => {
                 if *op == crate::ast::BinOp::Assign {
                     // #257：表达式层赋值同样拒绝 Linear（&mut）令牌复制
-                    if let Expr::Var(src_name, _) = right.as_ref() {
-                        if self.classify_var(src_name) == CopySemantics::Linear {
+                    if let Expr::Var(src_name, source_span) = right.as_ref() {
+                        let semantics = self.classify_var(src_name);
+                        if semantics == CopySemantics::Linear {
                             let mut r = vec![Self::linear_copy_error(src_name, self.current_span)];
                             r.extend(self.walk_expr(right));
                             return r;
+                        }
+                        if semantics == CopySemantics::Dup {
+                            self.record_dup_site(src_name, *source_span);
                         }
                     }
                     if let Expr::Var(name, _) = left.as_ref() {
@@ -2006,7 +2652,10 @@ impl OwnershipChecker {
                                 }
                             }
                             r.extend(self.walk_expr(left));
-                            self.push_var_op(VarOp::Declare { var: name.clone() });
+                            self.push_var_op(VarOp::Declare {
+                                var: name.clone(),
+                                scope_depth: 0,
+                            });
                             self.var_mutability.insert(name.clone(), false);
                             if let Some(scope) = self.scope_vars.last_mut() {
                                 scope.push(name.clone());
@@ -2060,7 +2709,11 @@ impl OwnershipChecker {
             Expr::Tuple(elements, _) | Expr::List(elements, _) => {
                 elements.iter().flat_map(|e| self.walk_expr(e)).collect()
             }
-            Expr::Try { expr: inner, .. } => self.walk_expr(inner),
+            Expr::Try { expr: inner, span } => {
+                let results = self.walk_expr(inner);
+                self.record_early_drop_candidates(*span);
+                results
+            }
             Expr::Call {
                 func,
                 args,
@@ -2091,6 +2744,10 @@ impl OwnershipChecker {
                 // 显式实参对齐方法签名 params[1..]；未命中（链式/泛型/std native）
                 // 回退原路径。无条件计算——裸变量接收者的写令牌由本路径应用，
                 // 不受调用点所有权表命中与否影响。
+                let receiver_span = match func.as_ref() {
+                    Expr::FieldAccess { expr, .. } => Self::expr_span(expr),
+                    _ => Self::expr_span(func),
+                };
                 let method_sig = self.method_receiver_ownership(func, args.len(), env);
                 if let Some((root, field_path, recv_own, _arg_owns)) = &method_sig {
                     let is_write = matches!(recv_own, ParamOwnership::WriteBorrow);
@@ -2112,7 +2769,7 @@ impl OwnershipChecker {
                         if !is_write {
                             self.add_consumer_for_var(root);
                         }
-                        self.apply_param_ownership(root, recv_own);
+                        self.apply_param_ownership(root, recv_own, receiver_span);
                     } else {
                         // 链式接收者（a.b.foo()）：镜像字段写令牌语义——
                         // ref 绑定则登记消费者延长既有令牌；否则建瞬态根令牌
@@ -2188,7 +2845,7 @@ impl OwnershipChecker {
                         if !is_write_borrow {
                             self.add_consumer_for_var(name);
                         }
-                        self.apply_param_ownership(name, ownership);
+                        self.apply_param_ownership(name, ownership, Self::expr_span(arg));
                     }
                 }
                 results
@@ -2198,15 +2855,29 @@ impl OwnershipChecker {
                 if let Expr::Var(name, _) = inner.as_ref() {
                     // #256：Dup/ValueCopy 返回是复制；Move/Linear 转移所有权
                     match self.classify_var(name) {
-                        CopySemantics::Dup | CopySemantics::ValueCopy => {}
+                        CopySemantics::Dup => self.record_dup_site(name, Self::expr_span(inner)),
+                        CopySemantics::ValueCopy => {}
                         _ => {
-                            self.push_var_op(VarOp::Move { var: name.clone() });
+                            self.record_move_site(name, Self::expr_span(inner));
+                            self.push_var_op(VarOp::Move {
+                                var: name.clone(),
+                                scope_depth: 0,
+                            });
                         }
                     }
                 }
+                self.record_return_drop_candidates();
                 results
             }
-            Expr::Return(None, _) => vec![],
+            Expr::Return(None, _) => {
+                self.record_return_drop_candidates();
+                vec![]
+            }
+
+            Expr::Break(span) | Expr::Continue(span) => {
+                self.record_loop_exit_drop_candidates(*span);
+                vec![]
+            }
 
             // Block：直接遍历内部语句
             Expr::Block(block) => self.walk_stmts(&block.stmts),
@@ -2364,10 +3035,20 @@ impl OwnershipChecker {
                 // #264：is_new 判断用作用域账本——必须在 record_binding 之前查
                 //（record_binding 会把 name 插入当前作用域，先查才能区分首声明/重绑定）
                 let is_new = !self.scope_keys.iter().any(|m| m.contains_key(&name));
+                if !is_new {
+                    self.record_overwrite_candidate(&name);
+                }
                 self.record_binding(&name);
                 let initializer = value.as_deref();
                 let mut results = Vec::new();
-                self.push_var_op(VarOp::Declare { var: name.clone() });
+                self.push_var_op(VarOp::Declare {
+                    var: name.clone(),
+                    scope_depth: 0,
+                });
+                if !is_new {
+                    let depth = self.binding_scope_depth(&name);
+                    self.set_last_var_op_depth(depth);
+                }
                 self.var_mutability.insert(name.clone(), *is_mut);
                 if is_new {
                     if let Some(scope) = self.scope_vars.last_mut() {
@@ -2433,10 +3114,15 @@ impl OwnershipChecker {
                                 results.push(Self::linear_copy_error(src_name, self.current_span));
                                 return results;
                             }
-                            CopySemantics::Dup | CopySemantics::ValueCopy => {}
+                            CopySemantics::Dup => {
+                                self.record_dup_site(src_name, Self::expr_span(init))
+                            }
+                            CopySemantics::ValueCopy => {}
                             CopySemantics::Move => {
+                                self.record_move_site(src_name, Self::expr_span(init));
                                 self.push_var_op(VarOp::Move {
                                     var: src_name.clone(),
+                                    scope_depth: 0,
                                 });
                             }
                         }
@@ -2446,6 +3132,14 @@ impl OwnershipChecker {
                         }
                     }
                 }
+                self.push_var_op(VarOp::Declare {
+                    var: name.clone(),
+                    scope_depth: 0,
+                });
+                if !is_new {
+                    let depth = self.binding_scope_depth(&name);
+                    self.set_last_var_op_depth(depth);
+                }
                 // 递归处理 Lambda/Block 函数体
                 if let Some(init) = initializer {
                     if let Expr::Lambda { params, body, .. } = init {
@@ -2453,6 +3147,7 @@ impl OwnershipChecker {
                             for param in params {
                                 self.push_var_op(VarOp::Declare {
                                     var: param.name.clone(),
+                                    scope_depth: 0,
                                 });
                                 self.var_mutability.insert(param.name.clone(), param.is_mut);
                                 self.record_binding(&param.name);
@@ -2473,15 +3168,24 @@ impl OwnershipChecker {
                 if let Expr::Var(name, _) = expr.as_ref() {
                     // #256：Dup/ValueCopy 返回是复制；Move/Linear 转移所有权
                     match self.classify_var(name) {
-                        CopySemantics::Dup | CopySemantics::ValueCopy => {}
+                        CopySemantics::Dup => self.record_dup_site(name, Self::expr_span(expr)),
+                        CopySemantics::ValueCopy => {}
                         _ => {
-                            self.push_var_op(VarOp::Move { var: name.clone() });
+                            self.record_move_site(name, Self::expr_span(expr));
+                            self.push_var_op(VarOp::Move {
+                                var: name.clone(),
+                                scope_depth: 0,
+                            });
                         }
                     }
                 }
+                self.record_return_drop_candidates();
                 results
             }
-            StmtKind::Return(None) => vec![],
+            StmtKind::Return(None) => {
+                self.record_return_drop_candidates();
+                vec![]
+            }
 
             StmtKind::If {
                 condition,
@@ -2541,11 +3245,18 @@ impl OwnershipChecker {
         // 某条语句 span」的位置巧合）。
         let exit_plan_id = stmts.last().map_or(PlanId::UNPLANNED, |stmt| stmt.plan_id);
         if let Some(scope) = self.scope_vars.pop() {
+            let scope_depth = self.scope_vars.len();
             for var in &scope {
+                if let Some(ty) = self.lookup_var_type(var) {
+                    self.drop_type_facts
+                        .insert((exit_plan_id, scope_depth, var.clone()), ty);
+                }
                 self.push_var_op(VarOp::Drop {
                     var: var.clone(),
+                    scope_depth: 0,
                     plan_id: exit_plan_id,
                 });
+                self.set_last_var_op_depth(scope_depth);
             }
         }
         self.scope_keys.pop();
@@ -2657,35 +3368,85 @@ impl OwnershipChecker {
     /// 之后，这种漂移会直接写进 IR（同一文件两次编译的 Drop 顺序不同），
     /// 快照 / 语料 C1 zero-diff 判据据不住。故此处改为确定性排序。
     fn build_release_plan(
-        &self,
+        &mut self,
         params: &[crate::ast::Param],
     ) -> ReleasePlan {
         let param_names: HashSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
-        let mut plan_groups: HashMap<PlanId, Vec<&str>> = HashMap::new();
+        let mut plan_groups: HashMap<PlanId, Vec<(usize, &str, bool)>> = HashMap::new();
 
         // 唯一来源：作用域退出的 Drop 记录（含 for 迭代变量的逐迭代边界）。
         // 形参由调用方负责释放，不入计划。
-        for (plan_id, var) in &self.scope_drops {
+        for (plan_id, scope_depth, var, conditional) in &self.scope_drops {
             if !param_names.contains(var.as_str()) {
-                plan_groups.entry(*plan_id).or_default().push(var);
+                plan_groups
+                    .entry(*plan_id)
+                    .or_default()
+                    .push((*scope_depth, var, *conditional));
             }
         }
 
         // 每组内去重 + 确定性排序（子先父后 → 同深度按名字升序）
         let mut drops: HashMap<PlanId, Vec<String>> = HashMap::new();
+        let mut typed_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();
+        let env = self.env.map(|env| unsafe { &*env });
         for (plan_id, vars) in plan_groups {
-            let mut unique: Vec<String> = vars.iter().map(|s| s.to_string()).collect();
+            let mut unique: Vec<String> =
+                vars.iter().map(|(_, name, _)| name.to_string()).collect();
             unique.sort_unstable();
             unique.dedup();
             // 全序（反深度, 名字）：子令牌（品牌树深）先释放；同名不同节点的
             // 深度取最大值——取值本身也不许依赖 HashMap 迭代顺序
             unique.sort_by_key(|var| (std::cmp::Reverse(self.brand_depth(var)), var.clone()));
-            drops.insert(plan_id, unique);
+            drops.insert(plan_id, unique.clone());
+            if let Some(env) = env {
+                for (scope_depth, var, conditional) in &vars {
+                    let Some(ty) = self
+                        .drop_type_facts
+                        .get(&(plan_id, *scope_depth, var.to_string()))
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    if find_trait_implementation(
+                        &env.trait_table,
+                        &env.module_registry,
+                        "Drop",
+                        &ty,
+                    )
+                    .is_some()
+                    {
+                        let entry = typed_drops.entry(plan_id).or_default();
+                        if !entry
+                            .iter()
+                            .any(|drop| drop.scope_depth == *scope_depth && drop.var == *var)
+                        {
+                            entry.push(TypedDrop {
+                                var: var.to_string(),
+                                ty,
+                                scope_depth: *scope_depth,
+                                conditional: *conditional,
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         ReleasePlan {
             drops,
+            dups: std::mem::take(&mut self.dup_sites),
+            typed_drops,
+            early_drops: std::mem::take(&mut self.early_drops),
+            return_drops: std::mem::take(&mut self.return_drops),
+            overwrite_drops: std::mem::take(&mut self.overwrite_drops),
+            moves: std::mem::take(&mut self.move_sites),
+            consume_value_moves: std::mem::take(&mut self.consume_value_moves),
             consumption: ConsumptionLedger::default(),
+            dup_consumption: ConsumptionLedger::default(),
+            early_drop_consumption: ConsumptionLedger::default(),
+            return_drop_consumption: ConsumptionLedger::default(),
+            overwrite_consumption: ConsumptionLedger::default(),
+            move_consumption: ConsumptionLedger::default(),
         }
     }
 
@@ -2699,18 +3460,74 @@ impl OwnershipChecker {
     /// 3. 循环回边 → 迭代到不动点（状态格有限单调，必收敛）
     /// 4. 检查：每节点按序执行 ops，Read 时按当前状态判 E2014/E2018；
     ///    Drop 时 Alive → Dropped 并收集 scope_drops（release plan）
+    fn drops_at_point(
+        &self,
+        ins: &[HashMap<(usize, String), VarState>],
+        outs: &[HashMap<(usize, String), VarState>],
+        candidates: &DropCandidates,
+    ) -> Vec<TypedDrop> {
+        let mut state = ins[candidates.node].clone();
+        for op in self.cfg.nodes[candidates.node]
+            .ops
+            .iter()
+            .take(candidates.op_index)
+        {
+            Self::apply_op_state(&mut state, op);
+        }
+        candidates
+            .drops
+            .iter()
+            .filter_map(|drop| {
+                let key = (drop.scope_depth, drop.var.clone());
+                let alive_here = state.get(&key) == Some(&VarState::Alive);
+                let alive_on_edge =
+                    self.alive_on_branch_path(candidates.node, &key, outs, &mut HashSet::new());
+                (alive_here || alive_on_edge).then(|| TypedDrop {
+                    conditional: !alive_here && alive_on_edge,
+                    ..drop.clone()
+                })
+            })
+            .collect()
+    }
+
+    fn alive_on_branch_path(
+        &self,
+        node: usize,
+        key: &(usize, String),
+        outs: &[HashMap<(usize, String), VarState>],
+        visited: &mut HashSet<usize>,
+    ) -> bool {
+        if outs[node].get(key) == Some(&VarState::Alive) {
+            return true;
+        }
+        let moved_here = self.cfg.nodes[node].ops.iter().any(|op| {
+            matches!(
+                op,
+                VarOp::Move { var, scope_depth }
+                    if (*scope_depth, var.clone()) == *key
+            )
+        });
+        if moved_here || !visited.insert(node) {
+            return false;
+        }
+        self.cfg.nodes[node]
+            .predecessors
+            .iter()
+            .any(|pred| self.alive_on_branch_path(*pred, key, outs, visited))
+    }
+
     fn analyze_var_flow(&mut self) -> Vec<ProofResult> {
         let n = self.cfg.nodes.len();
         // in/out 状态（Vec 下标 = CFG 节点 id）
-        let mut ins: Vec<HashMap<String, VarState>> = vec![HashMap::new(); n];
-        let mut outs: Vec<HashMap<String, VarState>> = vec![HashMap::new(); n];
+        let mut ins: Vec<HashMap<(usize, String), VarState>> = vec![HashMap::new(); n];
+        let mut outs: Vec<HashMap<(usize, String), VarState>> = vec![HashMap::new(); n];
 
         // 不动点迭代：直到所有节点 in/out 不再变化
         loop {
             let mut changed = false;
             for i in 0..n {
                 // in = meet(所有前驱 out)
-                let mut new_in: HashMap<String, VarState> = HashMap::new();
+                let mut new_in: HashMap<(usize, String), VarState> = HashMap::new();
                 for &pred in &self.cfg.nodes[i].predecessors {
                     Self::meet_into(&mut new_in, &outs[pred]);
                 }
@@ -2731,12 +3548,29 @@ impl OwnershipChecker {
         }
 
         // 检查阶段：每节点从 in 出发顺序执行，Read 判定 + Drop 收集
+        for (span, candidates) in &self.early_drop_candidates {
+            let drops = self.drops_at_point(&ins, &outs, candidates);
+            if !drops.is_empty() {
+                self.early_drops.insert(*span, drops);
+            }
+        }
+        for (point, candidates) in &self.return_drop_candidates {
+            let drops = self.drops_at_point(&ins, &outs, candidates);
+            if !drops.is_empty() {
+                self.return_drops.insert(*point, drops);
+            }
+        }
+
         let mut results = Vec::new();
         for (i, in_state) in ins.iter().enumerate() {
             let mut state = in_state.clone();
             for op in &self.cfg.nodes[i].ops {
                 match op {
-                    VarOp::Read { var, span } => match state.get(var) {
+                    VarOp::Read {
+                        var,
+                        span,
+                        scope_depth,
+                    } => match state.get(&(*scope_depth, var.clone())) {
                         Some(VarState::Moved) => {
                             results.push(emit_move_predicate(var, true, *span));
                         }
@@ -2745,11 +3579,29 @@ impl OwnershipChecker {
                         }
                         _ => {}
                     },
-                    VarOp::Drop { var, plan_id } => {
-                        if state.get(var) == Some(&VarState::Alive) {
-                            state.insert(var.clone(), VarState::Dropped);
-                            self.scope_drops.push((*plan_id, var.clone()));
+                    VarOp::Drop {
+                        var,
+                        plan_id,
+                        scope_depth,
+                    } => {
+                        let key = (*scope_depth, var.clone());
+                        let alive_here = state.get(&key) == Some(&VarState::Alive);
+                        let alive_on_edge =
+                            self.alive_on_branch_path(i, &key, &outs, &mut HashSet::new());
+                        let typed_on_edge = alive_on_edge
+                            && self
+                                .drop_type_facts
+                                .get(&(*plan_id, *scope_depth, var.clone()))
+                                .is_some_and(|ty| self.has_explicit_drop(ty));
+                        if alive_here || typed_on_edge {
+                            self.scope_drops.push((
+                                *plan_id,
+                                *scope_depth,
+                                var.clone(),
+                                !alive_here && typed_on_edge,
+                            ));
                         }
+                        state.insert(key, VarState::Dropped);
                     }
                     other => Self::apply_op_state(&mut state, other),
                 }
@@ -2760,8 +3612,8 @@ impl OwnershipChecker {
 
     /// meet：把 other 合并进 acc（逐变量保守 max，单方存在保留原值）
     fn meet_into(
-        acc: &mut HashMap<String, VarState>,
-        other: &HashMap<String, VarState>,
+        acc: &mut HashMap<(usize, String), VarState>,
+        other: &HashMap<(usize, String), VarState>,
     ) {
         for (k, v) in other {
             match acc.get(k) {
@@ -2778,21 +3630,24 @@ impl OwnershipChecker {
 
     /// transfer：单条 op 对状态的更新（Declare/Move/Drop；Read 不影响）
     fn apply_op_state(
-        state: &mut HashMap<String, VarState>,
+        state: &mut HashMap<(usize, String), VarState>,
         op: &VarOp,
     ) {
         match op {
-            VarOp::Declare { var } => {
-                state.insert(var.clone(), VarState::Alive);
+            VarOp::Declare { var, scope_depth } => {
+                state.insert((*scope_depth, var.clone()), VarState::Alive);
             }
-            VarOp::Move { var } => {
-                state.insert(var.clone(), VarState::Moved);
+            VarOp::Move { var, scope_depth } => {
+                state.insert((*scope_depth, var.clone()), VarState::Moved);
             }
             // #264：transfer 与检查阶段一致——Drop 把 Alive 降为 Dropped
             //（scope_drops 收集只在检查阶段做一次，transfer 多轮迭代不重复）
-            VarOp::Drop { var, .. } => {
-                if state.get(var) == Some(&VarState::Alive) {
-                    state.insert(var.clone(), VarState::Dropped);
+            VarOp::Drop {
+                var, scope_depth, ..
+            } => {
+                let key = (*scope_depth, var.clone());
+                if state.get(&key) == Some(&VarState::Alive) {
+                    state.insert(key, VarState::Dropped);
                 }
             }
             VarOp::Read { .. } => {}
@@ -2819,6 +3674,7 @@ impl OwnershipChecker {
         for param in params {
             self.push_var_op(VarOp::Declare {
                 var: param.name.clone(),
+                scope_depth: 0,
             });
             self.var_mutability.insert(param.name.clone(), param.is_mut);
             self.record_binding(&param.name);
@@ -2859,8 +3715,15 @@ impl OwnershipChecker {
     ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
         self.type_ledger = type_ledger.clone();
         self.call_ownership = call_ownership.clone();
-        let mut results = Vec::new();
+        let mut results = validate_lifecycle_contracts(module, _env);
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();
+        let mut merged_dups: HashMap<Span, MonoType> = HashMap::new();
+        let mut merged_typed_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();
+        let mut merged_early_drops: HashMap<Span, Vec<TypedDrop>> = HashMap::new();
+        let mut merged_return_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();
+        let mut merged_overwrite_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();
+        let mut merged_moves: HashMap<Span, TypedDrop> = HashMap::new();
+        let mut merged_consume_value_moves = HashSet::new();
         let mut merged_escaped: HashSet<String> = HashSet::new();
         for stmt in &module.items {
             if let StmtKind::Assign { target, value, .. } = &stmt.kind {
@@ -2888,6 +3751,13 @@ impl OwnershipChecker {
                     self.check_function(&name, &params, &body, _env, stmt.span.start.offset);
                 results.extend(func_results);
                 merged_drops.extend(func_plan.drops);
+                merged_dups.extend(func_plan.dups);
+                merged_typed_drops.extend(func_plan.typed_drops);
+                merged_early_drops.extend(func_plan.early_drops);
+                merged_return_drops.extend(func_plan.return_drops);
+                merged_overwrite_drops.extend(func_plan.overwrite_drops);
+                merged_moves.extend(func_plan.moves);
+                merged_consume_value_moves.extend(func_plan.consume_value_moves);
                 merged_escaped.extend(escaped);
             }
         }
@@ -2909,7 +3779,19 @@ impl OwnershipChecker {
             results,
             ReleasePlan {
                 drops: merged_drops,
+                dups: merged_dups,
+                typed_drops: merged_typed_drops,
+                early_drops: merged_early_drops,
+                return_drops: merged_return_drops,
+                overwrite_drops: merged_overwrite_drops,
+                moves: merged_moves,
+                consume_value_moves: merged_consume_value_moves,
                 consumption: ConsumptionLedger::default(),
+                dup_consumption: ConsumptionLedger::default(),
+                early_drop_consumption: ConsumptionLedger::default(),
+                return_drop_consumption: ConsumptionLedger::default(),
+                overwrite_consumption: ConsumptionLedger::default(),
+                move_consumption: ConsumptionLedger::default(),
             },
             merged_escaped,
         )

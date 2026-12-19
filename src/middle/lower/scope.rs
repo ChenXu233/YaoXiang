@@ -195,6 +195,14 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 当前帧具名槽的已登记类型；类型归槽位而非跨函数变量名。
+    pub(in crate::middle) fn local_value_type(
+        &self,
+        slot: usize,
+    ) -> Option<MonoType> {
+        self.cur_locals.get(slot).map(|local| local.ty.clone())
+    }
+
     /// 查找当前词法链上的命名 upvalue。
     pub(super) fn lookup_upvalue(
         &self,
@@ -530,9 +538,16 @@ impl AstToIrGenerator {
     ///   块图，`take_cur_locals` 的旧口径继续服务 `ModuleIR.init_locals`。
     pub(in crate::middle) fn finalize_code_body(
         &mut self,
-        instructions: Vec<Instruction>,
+        mut instructions: Vec<Instruction>,
         params: &[MonoType],
     ) -> Result<FinalizedCodeBody, Diagnostic> {
+        if !self.ownership_flag_inits.is_empty() {
+            let mut inits = std::mem::take(&mut self.ownership_flag_inits);
+            let init_count = inits.len();
+            Self::rebase_jump_targets(&mut instructions, init_count);
+            inits.append(&mut instructions);
+            instructions = inits;
+        }
         let span = self.cur_span;
         let values = self.take_body_values(&instructions, params);
         let blocks = crate::middle::ir::ir::partition_blocks(instructions);
@@ -554,7 +569,8 @@ impl AstToIrGenerator {
         // 看到同一份事实；插入同时重编跳转目标（展平绝对下标）。
         let live = super::liveness::Liveness::analyze(&blocks, values.len());
         let releases = super::release::plan_value_releases(&blocks, &values, &live);
-        let blocks = super::release::apply_value_releases(blocks, &releases);
+        let mut blocks = super::release::apply_value_releases(blocks, &releases);
+        self.lower_value_drops(&mut blocks, &values)?;
         // 具名基址 = 本帧具名槽的上界：高水位与当前计数器取大（语句级回收
         // 可能把 next_temp 回滚到高水位之下，而任何具名分配都抬高两者之一）。
         let named_base = self.temp_high_water.max(self.next_temp);
@@ -744,6 +760,8 @@ struct SavedFrame {
     /// 当前帧的形参槽 / upvalue 声明类型（#600）；随帧边界整体保存/恢复。
     frame_slot_types: std::collections::HashMap<usize, MonoType>,
     frame_upvalue_types: std::collections::HashMap<usize, MonoType>,
+    ownership_flags: std::collections::HashMap<(usize, String), usize>,
+    ownership_flag_inits: Vec<Instruction>,
 }
 
 /// 嵌套函数体的寄存器帧 guard。
@@ -783,6 +801,8 @@ impl<'a> NestedBodyGuard<'a> {
             value_mode: gen.value_mode,
             frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
             frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
+            ownership_flags: std::mem::take(&mut gen.ownership_flags),
+            ownership_flag_inits: std::mem::take(&mut gen.ownership_flag_inits),
         };
         gen.cur_frame = gen.alloc_frame();
         gen.next_value = 0;
@@ -809,6 +829,8 @@ impl<'a> NestedBodyGuard<'a> {
             value_mode: gen.value_mode,
             frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
             frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
+            ownership_flags: std::mem::take(&mut gen.ownership_flags),
+            ownership_flag_inits: std::mem::take(&mut gen.ownership_flag_inits),
         };
         gen.cur_frame = gen.alloc_frame();
         gen.next_value = 0;
@@ -844,6 +866,8 @@ impl Drop for NestedBodyGuard<'_> {
         self.gen.value_mode = self.saved.value_mode;
         self.gen.frame_slot_types = std::mem::take(&mut self.saved.frame_slot_types);
         self.gen.frame_upvalue_types = std::mem::take(&mut self.saved.frame_upvalue_types);
+        self.gen.ownership_flags = std::mem::take(&mut self.saved.ownership_flags);
+        self.gen.ownership_flag_inits = std::mem::take(&mut self.saved.ownership_flag_inits);
         if let Some((next_temp, temp_high_water)) = self.saved.counters {
             self.gen.next_temp = next_temp;
             self.gen.temp_high_water = temp_high_water;

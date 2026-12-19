@@ -48,7 +48,8 @@ impl TypeChecker {
                         | Type::Ref { .. }
                 )
             });
-            return all_type_args && self.env.has_generic_def(head);
+            return all_type_args
+                && (matches!(head.as_str(), "Dup" | "Drop") || self.env.has_generic_def(head));
         }
         false
     }
@@ -331,6 +332,14 @@ impl TypeChecker {
         if let Some(spec) = super::super::operator_interfaces::spec(head) {
             return vec![spec.method.to_string()];
         }
+        if matches!(head, "Dup" | "Drop") {
+            let mut methods: Vec<String> = env
+                .get_trait(head)
+                .map(|definition| definition.methods.keys().cloned().collect())
+                .unwrap_or_default();
+            methods.sort();
+            return methods;
+        }
         env.generic_def(head)
             .map(|d| match &d.poly.body {
                 MonoType::Struct(s) => s
@@ -359,6 +368,50 @@ impl TypeChecker {
             return Ok(Vec::new());
         }
         visiting.push(interface_name.to_string());
+
+        if matches!(interface_name, "Dup" | "Drop") {
+            let Some(definition) = self.env.get_trait(interface_name).cloned() else {
+                self.add_error(
+                    ErrorCodeDefinition::unknown_interface(interface_name)
+                        .at(span)
+                        .build(),
+                );
+                return Err(());
+            };
+            if definition.generic_params.len() != args.len() {
+                self.add_error(
+                    ErrorCodeDefinition::interface_arity_mismatch(
+                        interface_name,
+                        definition.generic_params.len(),
+                        args.len(),
+                    )
+                    .at(span)
+                    .build(),
+                );
+                return Err(());
+            }
+            let mut members: Vec<(String, MonoType)> = definition
+                .methods
+                .values()
+                .map(|method| {
+                    let signature = MonoType::Fn {
+                        params: method.params.clone(),
+                        return_type: Box::new(method.return_type.clone()),
+                    };
+                    (
+                        method.name.clone(),
+                        TypeEnvironment::replace_type_params(
+                            &signature,
+                            &definition.generic_params,
+                            args,
+                        ),
+                    )
+                })
+                .collect();
+            members.sort_by(|left, right| left.0.cmp(&right.0));
+            visiting.pop();
+            return Ok(members);
+        }
 
         // RFC-011b 阶段 2: Try 接口（四成员）编译器侧展开
         if interface_name == super::super::operator_interfaces::TRY_NAME {
@@ -559,13 +612,16 @@ impl TypeChecker {
         // RFC-011b: 按重载候选集匹配——同名方法存在多个签名（实例化级重载）
         // 时任一匹配即可；method_bindings 单值表会互相覆盖，不可用。
         let mut methods: Vec<String> = Vec::new();
+        let lifecycle = matches!(interface_name, "Dup" | "Drop");
+        let mut callable_methods = std::collections::HashMap::new();
         for (member, expected) in &members {
             // 键由 env 单点解析（D-5）：接口成员是方法身份，不是拼出来的字符串
-            let candidates = self
+            let group = self
                 .env
                 .resolve_method_key(impl_type, member)
-                .and_then(|key| self.env.get_method_overloads(&key).cloned())
+                .and_then(|key| self.env.overload_group(&key).cloned())
                 .unwrap_or_default();
+            let candidates = &group.candidates;
             if candidates.is_empty() {
                 self.add_error(
                     ErrorCodeDefinition::interface_method_missing(
@@ -582,10 +638,38 @@ impl TypeChecker {
             // 两侧用同一实参替换后再比较，impl 写 &Self 或 &Dog 均匹配
             let mut matched = false;
             let mut last_found = None;
-            for candidate in &candidates {
+            for (ordinal, candidate) in candidates.iter().enumerate() {
                 let found =
                     TypeEnvironment::replace_type_params(candidate, &["Self".to_string()], args);
                 if &found == expected {
+                    if lifecycle {
+                        let Some(key) = self.env.resolve_method_key(impl_type, member) else {
+                            self.add_error(
+                                ErrorCodeDefinition::internal_error(
+                                    "生命周期方法已有候选但缺少方法身份",
+                                )
+                                .at(span)
+                                .build(),
+                            );
+                            return Err(());
+                        };
+                        let target = group
+                            .targets
+                            .get(ordinal)
+                            .cloned()
+                            .flatten()
+                            .unwrap_or_else(|| {
+                                super::super::environment::method_ir_name(&key, ordinal)
+                            });
+                        callable_methods.insert(
+                            member.clone(),
+                            crate::frontend::core::types::TraitMethodImplementation::proven(
+                                target,
+                                found.clone(),
+                                span,
+                            ),
+                        );
+                    }
                     matched = true;
                     break;
                 }
@@ -608,6 +692,15 @@ impl TypeChecker {
                 return Err(());
             }
             methods.push(member.clone());
+        }
+
+        if lifecycle {
+            self.env
+                .add_trait_impl(crate::frontend::core::types::TraitImplementation {
+                    trait_name: interface_name.to_string(),
+                    for_type_name: impl_type.to_string(),
+                    methods: callable_methods,
+                });
         }
 
         // 通过 → 生成实现证明（纯编译期概念，运行时擦除，§5.3/§6.4）
@@ -697,11 +790,11 @@ impl TypeChecker {
             // #452：外部绑定的形参名在 typecheck 侧拿不到（被绑函数只留签名、
             // 不留名字），留空 = 调用点不按名匹配（不冒充「名字已核对」）。
             // 外部绑定不生成方法体 IR，没有定义身份可登记——只维护调用侧候选表。
-            let _ = self.env.add_method_overload_with_params(
+            let _ = self.env.add_external_method_overload(
                 type_name,
                 method_name,
                 method_ty,
-                Vec::new(),
+                func_name.to_string(),
             );
         }
     }

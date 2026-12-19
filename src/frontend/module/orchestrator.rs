@@ -1108,6 +1108,8 @@ pub(crate) fn extract_module_info(
     let predicate_defs =
         crate::frontend::core::sema::predicate_resolver::collect_predicate_defs(ast);
     checker.collect_signatures(ast, namespace, &predicate_defs);
+    // Registry 面也只能导出已完成既有签名证明的 Dup/Drop 契约。
+    checker.finalize_interface_instantiations();
     // #397：无标注顶层绑定也要进导出面——收割推断出的具体类型。
     // 此前这类绑定既不在签名表也无标注可读，导出面直接丢弃，
     // 导入方访问时报误导性的「成员未找到」。

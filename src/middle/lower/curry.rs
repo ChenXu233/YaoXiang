@@ -337,7 +337,7 @@ impl AstToIrGenerator {
                     // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
                     //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
                     // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions);
+                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
                     instructions.push(Instruction::Ret {
                         value: Some(result_reg.clone()),
                         span: frame.cur_span,
@@ -349,7 +349,7 @@ impl AstToIrGenerator {
             }
             frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
             // Release: 语句边界消费释放计划（PlanId 键控）
-            frame.emit_release_drops(stmt.plan_id, &mut instructions);
+            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
             frame.set_cur_span(stmt.span);
         }
         if !tail_handled {

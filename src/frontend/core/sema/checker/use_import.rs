@@ -280,7 +280,45 @@ impl TypeChecker {
                 .add_sum_type(name.to_string(), payload.sum_variants.clone());
         }
         for (interface_name, entry) in &payload.interface_impls {
-            self.env.add_interface_impl(interface_name, entry.clone());
+            let mut entry = entry.clone();
+            if matches!(interface_name.as_str(), "Dup" | "Drop") {
+                if let Some((module, _)) = export.full_path.rsplit_once('.') {
+                    if let Some(identity) = crate::frontend::core::types::identity::Nominal::item(
+                        module,
+                        &entry.impl_type,
+                    ) {
+                        for arg in &mut entry.args {
+                            match arg {
+                                crate::frontend::core::types::MonoType::TypeRef(name)
+                                    if name.module().is_empty()
+                                        && name.bare() == entry.impl_type =>
+                                {
+                                    *name = identity.clone();
+                                }
+                                crate::frontend::core::types::MonoType::Struct(ty)
+                                    if ty.identity.module().is_empty()
+                                        && ty.identity.bare() == entry.impl_type =>
+                                {
+                                    ty.identity = identity.clone();
+                                }
+                                crate::frontend::core::types::MonoType::Enum(ty)
+                                    if ty.name.module().is_empty()
+                                        && ty.name.bare() == entry.impl_type =>
+                                {
+                                    ty.name = identity.clone();
+                                }
+                                crate::frontend::core::types::MonoType::Generic {
+                                    name, ..
+                                } if name.module().is_empty() && name.bare() == entry.impl_type => {
+                                    *name = identity.clone();
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            self.env.add_interface_impl(interface_name, entry);
         }
         // B.4 §五.1②：恢复记录模型（本地名键 + 定义名同源双键）。
         if let Some(model) = &payload.record_model {

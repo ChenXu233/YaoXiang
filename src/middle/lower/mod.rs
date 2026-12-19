@@ -24,6 +24,7 @@ mod constructor;
 mod curry;
 mod expr;
 mod globals;
+mod lifecycle;
 pub(in crate::middle) mod liveness;
 mod loops;
 mod module_ir;
@@ -48,7 +49,7 @@ use crate::middle::ir::ir::{ConstValue, FrameId, FunctionIR, Instruction, LocalS
 use crate::util::diagnostic::Diagnostic;
 use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// 写名 → 类型身份：L3 边界上的**转调点**（表键归一）。
 ///
@@ -276,6 +277,13 @@ pub struct AstToIrGenerator {
     /// [`ReleasePlan::consume`] 取条目（取即记账），故计划本体同时携带
     /// 「产出」与「已消费」两侧事实：结算（义务账本 W1090）读的是同一份账。
     pub(super) release_plan: ReleasePlan,
+    /// 当前语句的释放边界；return 与 `?` 的提前 Ret 在发指令前消费它。
+    pub(super) current_plan_id: PlanId,
+    /// 契约局部绑定（作用域深度, 名字）→ owning 标志槽；仅新 Drop 契约使用。
+    pub(super) ownership_flags: HashMap<(usize, String), usize>,
+    pub(super) owned_move_values: HashSet<(crate::middle::ir::ir::FrameId, u32)>,
+    /// 函数入口统一初始化 false，避免未走到的声明分支留下 Void 条件。
+    pub(super) ownership_flag_inits: Vec<Instruction>,
     /// RFC-029 #243：用户模块命名空间变量（别名 → 模块限定键）。
     /// 由 `use lib` / `use lib as l` 等整体导入填充，使 `lib.helper()` 在 IR 生成
     /// 阶段被识别为命名空间调用并解析为限定名 `lib.helper`（与 `qualify_module_ir`
@@ -470,6 +478,7 @@ impl AstToIrGenerator {
             constraint_var_concrete_types: HashMap::new(),
             anon_function_irs: Vec::new(),
             release_plan: type_result.release_plan.clone(),
+            current_plan_id: PlanId::UNPLANNED,
             user_namespaces: HashMap::new(),
             use_aliases: HashMap::new(),
             registry,
@@ -525,6 +534,9 @@ impl AstToIrGenerator {
             loop_stack: Vec::new(),
             cur_span: Span::dummy(),
             cur_locals: Vec::new(),
+            ownership_flags: HashMap::new(),
+            owned_move_values: HashSet::new(),
+            ownership_flag_inits: Vec::new(),
             // 帧 0 = 模块级初始化序列；嵌套函数体在 NestedBodyGuard 里领新帧号。
             cur_frame: FrameId(0),
             next_frame: 0,

@@ -12,6 +12,7 @@ use super::{Export, ExportKind, ModuleError, ModuleInfo, ModuleSource};
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::types::identity::{DefKind, DefPath};
 use crate::frontend::core::types::mono::MonoType;
+use crate::frontend::core::types::trait_data::TraitImplementation;
 
 /// 「限定名指向什么」的关注面——issue #494三臂收敛后的查询参数。
 ///
@@ -172,6 +173,58 @@ impl ModuleRegistry {
         path: &str,
     ) -> Option<&HashMap<String, Export>> {
         self.modules.get(path).map(|m| &m.exports)
+    }
+
+    /// 按类型身份读取定义单元导出的 Dup/Drop 契约。
+    pub fn trait_implementation_for(
+        &self,
+        trait_name: &str,
+        ty: &MonoType,
+    ) -> Option<&TraitImplementation> {
+        let identity = match ty {
+            MonoType::TypeRef(name) => name,
+            MonoType::Struct(structure) => &structure.identity,
+            MonoType::Enum(enumeration) => &enumeration.name,
+            MonoType::Generic { name, .. } => name,
+            _ => return None,
+        };
+        let module = self.modules.get(identity.module())?;
+        let export = module.exports.get(identity.bare())?;
+        export
+            .type_payload
+            .as_ref()?
+            .trait_implementations
+            .iter()
+            .find(|implementation| implementation.trait_name == trait_name)
+    }
+
+    /// 校验导入声明时使用裸类型名；同名多模块契约不猜其中一个。
+    pub fn trait_implementation_named(
+        &self,
+        trait_name: &str,
+        type_name: &str,
+    ) -> Option<&TraitImplementation> {
+        let mut modules: Vec<&ModuleInfo> = self.modules.values().collect();
+        modules.sort_by(|left, right| left.path.cmp(&right.path));
+        let mut found = None;
+        for module in modules {
+            let Some(export) = module.exports.get(type_name) else {
+                continue;
+            };
+            let Some(payload) = export.type_payload.as_ref() else {
+                continue;
+            };
+            for implementation in &payload.trait_implementations {
+                if implementation.trait_name != trait_name {
+                    continue;
+                }
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(implementation);
+            }
+        }
+        found
     }
 
     /// 获取所有模块的方法绑定（RFC-029 跨文件方法调用）。
@@ -699,6 +752,7 @@ mod tests {
             MethodOverloadCandidates {
                 candidates: vec![MonoType::Int(64)],
                 param_names: vec![vec!["self".to_string()]],
+                targets: vec![None],
             },
         );
         let mut b = ModuleInfo::new("b".to_string(), ModuleSource::User);
@@ -708,6 +762,7 @@ mod tests {
             MethodOverloadCandidates {
                 candidates: vec![MonoType::Bool],
                 param_names: vec![vec!["self".to_string()]],
+                targets: vec![None],
             },
         );
         registry.register(a);

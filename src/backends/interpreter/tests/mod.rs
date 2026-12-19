@@ -6,5 +6,6 @@ mod bytecode_load;
 mod ffi;
 mod ffi_c_integration;
 mod frames;
+mod lifecycle;
 mod variant_guard;
 mod weak;

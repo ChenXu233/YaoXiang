@@ -176,11 +176,13 @@ impl AstToIrGenerator {
         // 生成返回指令
         if let Some(e) = expr {
             self.generate_expr_ir(e, result_reg.clone(), instructions, constants)?;
+            self.emit_early_release_drops(self.current_plan_id, instructions)?;
             instructions.push(Instruction::Ret {
                 value: Some(result_reg.clone()),
                 span: self.cur_span,
             });
         } else {
+            self.emit_early_release_drops(self.current_plan_id, instructions)?;
             instructions.push(Instruction::Ret {
                 value: None,
                 span: self.cur_span,
@@ -194,6 +196,7 @@ impl AstToIrGenerator {
         span: &Span,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
+        self.emit_early_exit_drops(*span, instructions)?;
         // #311: break → 跳出最近一层循环；出口生成期未知，占位后由
         // exit_loop_targets 回填。#314：标签语法已移除（Python 风格定案），
         // break 恒指最近一层循环。
@@ -223,6 +226,7 @@ impl AstToIrGenerator {
         span: &Span,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
+        self.emit_early_exit_drops(*span, instructions)?;
         // #311: continue → 跳回最近一层循环的条件重判点（生成时即知）
         match self.loop_stack.last() {
             Some(top) => {
