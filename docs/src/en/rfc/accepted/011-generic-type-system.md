@@ -1,11 +1,10 @@
 ---
-title: 'RFC-011: Generic Type System Design - Zero-Cost Abstractions and Macro Alternatives'
+title: 'RFC-011: Generic System Design - Zero-Cost Abstractions and Macro Replacement'
 status: 'Accepted'
-author: 'Chenxu'
+author: 'Chen Xu'
 created: '2026-02-14'
-updated:
-  '2026-07-15 (type-body code blocks + compile-time specifications + effect seeds implemented)'
-issue: '#128'
+updated: '2026-12-18 (type contracts, general lowering, and cross-task capability wiring)'
+issue: '#128, #640'
 issues_impl:
   - '#45'
   - '#46'
@@ -18,55 +17,63 @@ pr_impl:
   - '#122'
 ---
 
-# RFC-011: Generic Type System Design - Zero-Cost Abstractions and Macro Alternatives
+# RFC-011: Generic System Design - Zero-Cost Abstractions and Macro Replacement
+
+> **Implementation Status**: The joint revision for #640 has been accepted, but the migration of
+> C1's type contracts and general lowering has not yet begun. The implementation status of existing
+> features in this document is unchanged by the revision's status.
 
 ## Abstract
 
-This document defines the **generic type system design** of the YaoXiang language. It uses powerful
-generics to implement zero-cost abstractions, reduces reliance on macros through compile-time
-optimization, and provides a dead-code elimination mechanism.
+This document defines the **generic system design** of the YaoXiang language. It uses powerful
+generics to achieve zero-cost abstraction, reduces reliance on macros through compile-time
+optimization, and provides a dead code elimination mechanism.
 
-**Core design**:
+**Core Design**:
 
-- **Unified signature syntax**: Generic parameters and ordinary parameters are unified as
-  `(T: Type, R: Type) -> ...`
-- **`Type` self-description mechanism**: `Type` is a language-level special entity, and `Type`
-  positions in signatures can be inferred and filled automatically
-- **Type constraints**: Multiple constraints such as `T: Dup + Add`, as well as function type
-  constraints
+- **Unified signature syntax**: Generic parameters `(T: Type, R: Type) -> ...` use the same syntax
+  as ordinary parameters
+- **Type self-description mechanism**: `Type` is a language-level special entity, and `Type`
+  positions in signatures are inferred and filled automatically
+- **Type constraints**: Multiple constraints such as `T: Dup + Add`, and function type constraints
+- **Ownership and resource contracts**: Move, ValueCopy, Dup, Clone, and Drop are determined by the
+  type; aggregate derivation and cross-module signature reuse use the same constraint representation
+- **Cross-task capability TaskSafe**: Aggregates and task environments are recursively derived
+  automatically; library types expose implementations; generic constraints are written as
+  `T: TaskSafe`
 - **Associated types**:
   `Iterator: (Item: Type) -> Type = { next: () -> Option(Item), has_next: () -> Bool }`
 - **Compile-time generics**: `N: Int` generic value parameters, instantiated with compile-time
   constants
-- **Conditional types**: Type-level computation with `If: (C: Bool, T: Type, E: Type) -> Type`,
-  forming type families
+- **Conditional types**: `If: (C: Bool, T: Type, E: Type) -> Type` type-level computation and type
+  families
 
-**Benefits**:
+**Value**:
 
-- Zero-cost abstraction: Compile-time monomorphization with no runtime overhead
-- Dead-code elimination: Instantiation graph analysis + LLVM optimization
-- Macro replacement: Generics replace 90% of macro use cases
-- Type safety: Compile-time checks and IDE-friendly diagnostics
-- **Explicit over implicit**: Self-describing `Type` with automatic compiler inference
+- Zero-cost abstraction: compile-time monomorphization with no runtime overhead
+- Dead code elimination: instantiation graph analysis + LLVM optimization
+- Macro replacement: generics replace 90% of macro use cases
+- Type safety: compile-time checking and IDE-friendly diagnostics
+- **Explicit over implicit**: `Type` is self-describing, and the compiler infers it automatically
 
 ## Reference Documents
 
-This design is based on the following documents:
+This document's design is based on the following documents:
 
-| Document                                                                                                 | Relationship              | Description                                                                          |
-| -------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
-| [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)                                               | **Syntax basis**          | Integrates generic syntax with the unified `name: type = value` model                |
-| [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)                                               | **Call syntax**           | Section 6: Generic call syntax—unified `()` application and complete removal of `[]` |
-| [RFC-009: Ownership Model](009-ownership-model.md)                                                       | **Type system**           | Natural integration of move semantics and generics                                   |
-| [RFC-024: spawn-Based Concurrent Runtime Semantics](024-concurrency-model.md)                            | **Execution model**       | DAG analysis and generic type checking                                               |
-| [RFC-008: Runtime Model](008-runtime-concurrency-model.md)                                               | **Compiler architecture** | Generic monomorphization and compile-time optimization strategies                    |
-| The Type Universe Idea (see the identically named section below)                                         | **Theoretical core**      | Type universe hierarchy model and value-dependent type design                        |
-| [RFC-027: Compile-Time Predicates and Unified Static Verification](027-compile-time-evaluation-types.md) | **Termination checking**  | Automatic measure synthesis and compile-time evaluation safety guarantees            |
+| Document                                                                                                 | Relationship              | Description                                                                         |
+| -------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------- |
+| [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)                                               | **Syntax basis**          | Integrates generic syntax with the unified `name: type = value` model               |
+| [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)                                               | **Call syntax**           | Section 6: generic call syntax—unified `()` application; `[]` is completely removed |
+| [RFC-009: Ownership Model](009-ownership-model.md)                                                       | **Type system**           | Move/ValueCopy/Dup/Clone/Drop and generic constraints                               |
+| [RFC-024: Structured Parallelism Semantics Based on spawn](024-concurrency-model.md)                     | **Execution model**       | TaskScope, Future, and TaskSafe                                                     |
+| [RFC-008: Runtime Model](008-runtime-concurrency-model.md)                                               | **Compiler architecture** | Generic monomorphization and compile-time optimization strategies                   |
+| The type universe idea (see the identically named section below)                                         | **Theoretical core**      | Type universe hierarchy model and value-dependent type design                       |
+| [RFC-027: Compile-Time Predicates and Unified Static Verification](027-compile-time-evaluation-types.md) | **Termination checking**  | Automatic measure synthesis and compile-time evaluation safety guarantees           |
 
 ## The Type Universe Idea and Value-Dependent Types
 
-YaoXiang's generic type system is built on the **Type Universe Idea**. This mental model unifies all
-concepts in the language into a layered structure, with its core innovation being the elevation of
+YaoXiang's generic system is built on the **type universe idea**, a mental model that unifies all
+concepts in the language into a layered structure. Its central innovation is elevating
 **value-dependent types** to first-class citizens at the Type2 layer.
 
 ### What Are Value-Dependent Types?
@@ -76,122 +83,123 @@ other types. These values can be evaluated at compile time, providing type-safet
 compilation.
 
 ```yaoxiang
-# Traditional generics: type parameters
+# Traditional generics: type parameter
 List: (T: Type) -> Type
 
-# Value-dependent types: value parameters
-Array: (T: Type, N: Int) -> Type  # The array type depends on the length value N
-Matrix: (T: Type, Rows: Int, Cols: Int) -> Type  # The matrix type depends on the number of rows and columns
+# Value-dependent types: value parameter
+Array: (T: Type, N: Int) -> Type  # Array type depends on length value N
+Matrix: (T: Type, Rows: Int, Cols: Int) -> Type  # Matrix type depends on number of rows and columns
 ```
 
 ### Layering of Container Type Names
 
-The language layer has three container concepts. The fundamental distinction between them is where
-length information belongs:
+The language layer has three container concepts. The ownership of length information is their
+fundamental distinction:
 
-| Type          | Length        | Semantics                                                     | Underlying implementation                            |
-| ------------- | ------------- | ------------------------------------------------------------- | ---------------------------------------------------- |
-| `Array(T, N)` | In the type   | **Fixed-length** array with N in the type                     | Core primitive (stack/inline preferred)              |
-| `Vec(T)`      | Runtime value | **Primitive buffer with a runtime length**, capable of growth | Core primitive (contiguous heap buffer)              |
-| `List(T)`     | Runtime value | Growable-list annotation whose source name is `List`          | Same as `Vec(T)` (source-name landing is normalized) |
+| Type          | Length        | Semantics                                            | Underlying implementation                         |
+| ------------- | ------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| `Array(T, N)` | Type          | **Fixed-length** array, with N in the type           | Core primitive (stack/inline preferred)           |
+| `Vec(T)`      | Runtime value | **Primitive buffer with runtime length**, growable   | Core primitive (contiguous heap buffer)           |
+| `List(T)`     | Runtime value | Growable-list annotation with the source name `List` | Same as `Vec(T)` (source-name landing normalized) |
 
-The division of responsibility among the three is as follows:
+The division of responsibility among the three is:
 
-- **`Array(T, N)` is the only form that places the length in the type**—the length is a compile-time
-  constant, so out-of-bounds failures can be rejected at compile time (`a[5]` produces a direct
-  compile-time error when `a: Array(Int, 3)`; see “Compile-Time Dimension Validation” below).
-- **`Vec(T)` is the minimal foundation for runtime lengths**—it provides only four capabilities:
-  allocation, length retrieval, reading and writing, and growth. Capacity policy, growth factors,
-  and whether to shrink are all deliberately omitted. It serves as the raw material for building
-  other containers.
-- **`List(T)` is not a type independent of `Vec(T)`**—since commit 22a67d93, `std/list.yx` is built
-  entirely on `Vec(T)` and no longer defines a `List` record; the source name `List` is normalized
-  to the `Vec` side in the type domain (landing normalization for #403). All growable-semantics
-  policies—when to grow, how much to grow, and whether sharing is possible—live in the library. The
-  compiler is not involved.
+- **`Array(T, N)` is the only form that places length in the type**—because length is a compile-time
+  constant, out-of-bounds failures can be rejected at compile time (`a[5]` when `a: Array(Int, 3)`
+  is a direct compile-time error; see “Compile-Time Dimension Validation” below).
+- **`Vec(T)` is the minimal foundation for runtime-length data**—it provides only four capabilities:
+  allocation, length retrieval, reading and writing, and growth. Capacity policy, growth factor, and
+  shrinking behavior are intentionally unspecified. It is the raw material for building other
+  containers.
+- **`List(T)` is not a type independent of `Vec(T)`**—since commit 22a67d93, `std/list.yx` is
+  implemented entirely on `Vec(T)` and no longer defines a `List` record; the source name `List`
+  uniformly lands in the `Vec` domain of the type system (#403 landing normalization). The library
+  owns all growable semantics, including when to grow, how much to grow, and whether sharing is
+  possible. The compiler does not participate.
 
-The construction form of `Vec(T)` (two layers: type parameters first, then construction arguments):
+The construction form of `Vec(T)` has two layers: type parameters first, then construction
+arguments:
 
 ```yaoxiang
-# Empty construction—length 0, with elements appended later
+# Empty construction—length 0, elements appended later
 v = Vec(Int)()
 
-# Element construction—length determined by the number of elements
+# Element construction—length determined by number of elements
 w = Vec(Int)(1, 2, 3)          # Length 3
 
-# Slot allocation—allocate n zero-valued slots
-buf = Vec(Int)(len=64)         # Length 64, with all elements set to zero
+# Slot allocation—allocate n zero-value slots
+buf = Vec(Int)(len=64)         # Length 64, all elements are zero values
 ```
 
-> Slot allocation uses a **field-name form** (`len=`) rather than a positional form: a positional
-> single integer would be ambiguous with a “single-element vector” (`Vec(Int)(64)` cannot
+> Slot allocation uses the **field-name form** (`len=`) rather than the positional form: a
+> positional single integer would be ambiguous with a “single-element vector” (`Vec(Int)(64)` cannot
 > distinguish “length 64” from “one element whose value is 64”). This is consistent with the unified
-> rules for generic construction: field-name arguments are bound by name and are unaffected by
+> generic construction rule: field-name arguments are bound by name and are not affected by
 > positional inference.
 >
 > This is the only primitive required for library-level growth—`std.list`'s `push` writes directly
-> at the end of the buffer (`Vec` growth leaves room), while growth and relocation are completed by
-> the library on top of the `Vec` primitive:
+> at the end of the buffer (`Vec` growth leaves gaps), while expansion and relocation are performed
+> by the library on the `Vec` primitive:
 >
 > ```yaoxiang
 > new_data = Vec(T)(len=self.length * 2)
 > ```
 >
-> `std.list` determines when to grow, how much to grow, and whether to shrink. `Vec` does not
-> implement a capacity policy.
+> All decisions about when to grow, how much to grow, and whether to shrink are made by `std.list`.
+> `Vec` does not implement a capacity policy.
 
-From bottom to top, performance decreases while flexibility increases: `Array` > `Vec`.
+Moving upward from the foundation, performance decreases while flexibility increases: `Array` >
+`Vec`.
 
-> Naming rationale: `Vec`/`vector` denotes a runtime-length growable sequence in mainstream
-> languages (Rust/C++), whereas `Array` specifies a fixed length.
+> Naming rationale: `Vec`/`vector` refer to a growable sequence with runtime length in mainstream
+> languages (Rust/C++), whereas `Array` has a fixed length.
 
 ### Core Advantages of Value-Dependent Types
 
 Compared with traditional generics, YaoXiang's value-dependent types offer the following core
 advantages:
 
-| Feature                      | Traditional Generics (C++/Rust)                            | YaoXiang Value-Dependent Types                                   |
-| ---------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
-| Values on which types depend | Depend only on type parameters                             | May depend on any value, including the result of a function call |
-| Compile-time evaluation      | C++ templates require manual specialization; Rust has none | Automatic compile-time evaluation with guaranteed termination    |
-| Type-level computation       | Template metaprogramming (complex/dangerous)               | Unified type-level computation engine                            |
-| Type safety                  | Unavailable in C++; limited in Rust                        | Complete type safety with compile-time checks                    |
-| Dimension validation         | Runtime checks or manual specialization                    | Compile-time dimension validation with no runtime overhead       |
+| Feature                  | Traditional generics (C++/Rust)                            | YaoXiang value-dependent types                                   |
+| ------------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| Values a type depends on | Depends only on type parameters                            | May depend on any value, including the result of a function call |
+| Compile-time evaluation  | C++ templates require manual specialization; Rust has none | Automatic compile-time evaluation with guaranteed termination    |
+| Type-level computation   | Template metaprogramming (complex/dangerous)               | Unified type-level computation engine                            |
+| Type safety              | None in C++; limited in Rust                               | Complete type safety with compile-time checking                  |
+| Dimension validation     | Runtime checks or manual specialization                    | Compile-time dimension validation with no runtime overhead       |
 
-### Type Universe Hierarchy and Value-Dependent Types
+### The Type Universe Hierarchy and Value-Dependent Types
 
-The Type Universe Idea divides language concepts into different levels according to their semantic
-roles. Value-dependent types reside at the **Type2 layer**:
+The type universe idea divides language concepts into different layers according to semantic role.
+Value-dependent types reside at the **Type2 layer**:
 
-| Level     | Role                                                  | Examples                                                                                                        |
+| Layer     | Role                                                  | Examples                                                                                                        |
 | --------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Type-1    | Values                                                | `42`, `factorial(5)`, and functions themselves                                                                  |
+| Type-1    | Values                                                | `42`, `factorial(5)`, the function itself                                                                       |
 | Type0     | Metatype keyword                                      | `Type`                                                                                                          |
 | Type1     | Concrete types                                        | `Int`, `String`, `Array(Int, 3)`                                                                                |
 | **Type2** | **Functions/type constructors/value-dependent types** | `add: (Int, Int) -> Int`, `Array: (T: Type, N: Int) -> Type`, `Matrix: (T: Type, Rows: Int, Cols: Int) -> Type` |
 
 **Key design**: Functions, type constructors, and value-dependent types at the Type2 layer use
-**unified syntax**. All have the form `(params) -> result`:
+**unified syntax**; all have the form `(params) -> result`:
 
 - Ordinary function: `(Int, Int) -> Int` → the result is a value
 - Type constructor: `(T: Type) -> Type` → the result is a type
-- Value-dependent type: `(T: Type, N: Int) -> Type` → the result is a type and depends on the value
+- Value-dependent type: `(T: Type, N: Int) -> Type` → the result is a type that depends on value
   parameter N
 
-> **Curry-Howard correspondence**: This unification is not coincidental. The Curry-Howard
-> correspondence states that “types are propositions, and programs are proofs”—the function type
+> **Curry-Howard correspondence**: This unification is not an accident. The Curry-Howard
+> correspondence states that “types are propositions and programs are proofs”—the function type
 > `A → B` corresponds to the logical implication “if A, then B”; the generic type
 > `(T: Type) -> Type` corresponds to universal quantification, “for every type T”; and the
 > value-dependent type `(n: Int) -> Type` corresponds to “for every integer n, there exists a type.”
 > YaoXiang unifies functions, type constructors, and value-dependent types at the Type2 layer,
 > essentially unifying “proof” and “computation” as the same concept—**constructive proof**. This is
-> precisely how the Curry-Howard correspondence manifests directly in language design: one form
-> (`(params) -> result`) carries both logical propositions and computational processes.
+> the direct expression of the Curry-Howard correspondence in language design: one form,
+> `(params) -> result`, carries both logical propositions and computational processes.
 
 ### Compile-Time Determinism Guarantees
 
-YaoXiang's Type Universe Idea requires that **everything at the Type level be determined at compile
-time**.
+The type universe idea requires that **everything at the Type level is determined at compile time**.
 
 ```yaoxiang
 # Compile-time dimension validation example
@@ -208,42 +216,42 @@ identity: (T: Add + Zero + One, N: Int) -> ((size: N) -> Matrix(T, N, N)) = {
     # ...
 }
 
-# Compile-time computation: factorial(3) = 6; the array size is determined at compile time
+# Compile-time computation: factorial(3) = 6; array size determined at compile time
 arr: Array(Int, factorial(3)) = Array(Int, 6)()
 ```
 
 The compiler automatically:
 
 1. Detects function calls in type positions
-2. Performs compile-time termination checks on functions (see the termination-checking mechanism
-   below)
-3. Evaluates them at compile time
-4. Embeds the results in the generated type
+2. Performs compile-time termination checking on the function (see the termination-checking
+   mechanism below)
+3. Evaluates it at compile time
+4. Embeds the result in the generated type
 
 ### Use Cases for Value-Dependent Types
 
 #### Compile-Time Dimension Validation
 
 ```yaoxiang
-# Matrix multiplication: dimensions are validated at compile time
+# Matrix multiplication: compile-time validation of matching dimensions
 multiply: (T: Add + Multiply + Zero,
            Rows: Int, Cols: Int, M: Int) -> ((
     a: Matrix(T, Rows, Cols),
     b: Matrix(T, Cols, M)
 ) -> Matrix(T, Rows, M)) = {
-    # Compile-time check: a.Cols == b.Rows; otherwise, a compile error is reported
+    # Compile-time check: a.Cols == b.Rows, otherwise compile error
     result = Matrix(T, Rows, M)()
     # ...
 }
 
-# The error is caught at compile time:
+# Errors are caught at compile time:
 # multiply(matrix_2x3, matrix_4x2)  # Compile error: 2 != 4
 ```
 
 #### Type-Safe Array Sizes
 
 ```yaoxiang
-# The array size is a compile-time constant
+# Array size is a compile-time constant
 Array: (T: Type, N: Int) -> Type = {
     data: Array(T, N),
     length: N,
@@ -254,25 +262,24 @@ first_three: Array(Int, 3) = Array(Int, 3)(1, 2, 3)
 # first_three.length == 3 (known at compile time)
 ```
 
-#### Goal of Covering Boundary Failures at Compile Time
+#### Compile-Time Coverage Goal for Boundary Failures
 
-> **Implementation status**: Container types have been de-specialized—`Array(T, N)` is a const
-> generic constructor, and literal-context landing and `in` membership predicates have both been
-> implemented. The N and element type of an `Array(T, N)` literal landing are enforced by
-> compile-time validation (E1002), so **N is trusted**. The mechanism described in this section can
-> therefore be built on “the annotation N == the runtime length.” At present, out-of-bounds `[]`
-> indexing (E6003) and missing Dict keys (E6008) are in a **transitional runtime-error state**.
-> Value-dependent types are the target mechanism for moving these boundary failures to **compile
-> time**:
+> **Implementation status note**: Container types have been de-specialized—`Array(T, N)` is a const
+> generic constructor, and literal-context landing and `in` membership predicates have been
+> implemented. The N and element type at the `Array(T, N)` literal landing site are enforced by
+> compile-time validation (E1002), so **N is trusted**—the mechanism in this section can be built on
+> “annotation N == runtime length.” The current `[]` out-of-bounds error (E6003) and missing Dict
+> key (E6008) are **runtime errors during the transition**; value-dependent types in this section
+> are the target mechanism for moving these boundary failures to **compile time**:
 >
-> - Const index: `a[5]` (where 5 is a compile-time constant) is rejected directly at compile time
->   when `a: Array(Int, 3)`;
-> - Value index: `a[i]` requires the precondition `i < len(a)`, proven by a value-dependent type
+> - Const index: `a[5]` (where 5 is a compile-time constant) is rejected at compile time when
+>   `a: Array(Int, 3)`;
+> - Value index: `a[i]` requires the precondition `i < len(a)`, proven by the value-dependent type
 >   contract;
-> - The `in` predicate forms the basis of Hoare-logic preconditions: `n in 1..10` and
+> - The `in` predicate is the foundation of Hoare-logic preconditions: `n in 1..10` and
 >   `x in some_set` are both compile-time-provable propositions.
 >
-> The complete design of refined types will be added to this section separately when implemented.
+> The complete design of refinement types will be added to this section when implemented.
 
 #### Conditional Types
 
@@ -295,7 +302,7 @@ AsString: (T: Type) -> Type = match T {
 #### Generic Functions
 
 ```yaoxiang
-# map: a generic function whose type parameters T and R are determined at compile time
+# map: generic function; type parameters T and R are determined at compile time
 map: (T: Type, R: Type) -> (
     (list: List(T), f: (x: T) -> R) -> List(R)
 ) = (list, f) => {
@@ -306,7 +313,7 @@ map: (T: Type, R: Type) -> (
     return result
 }
 
-# Usage is completely transparent, with types inferred automatically
+# Usage is fully transparent; types are inferred automatically
 numbers = List(Int)()   # Value construction uses the two-layer form (see §9.1); populate elements with push
 numbers.push(1)
 numbers.push(2)
@@ -316,94 +323,95 @@ doubled = map(numbers, (x) => x * 2)  # Inferred as map[Int, Int]
 
 ### Comparison with Other Languages
 
-| Feature                                                      | C++ Templates          | Rust Generics  | Haskell GADT   | **YaoXiang**                                                              |
-| ------------------------------------------------------------ | ---------------------- | -------------- | -------------- | ------------------------------------------------------------------------- |
-| Type parameters                                              | ✅                     | ✅             | ✅             | ✅                                                                        |
-| Value-dependent types                                        | ❌                     | ❌             | ✅             | ✅                                                                        |
-| Compile-time evaluation                                      | Template instantiation | ❌             | ✅             | ✅                                                                        |
-| Termination guarantee                                        | ❌                     | ❌             | ❌ (dangerous) | ✅ (automatic measure exploration + explicit measures, RFC-027)           |
-| Type safety                                                  | ❌ (macro expansion)   | ✅             | ✅             | ✅                                                                        |
-| Unified syntax                                               | ❌                     | ❌             | ❌             | ✅                                                                        |
-| Compile-time dimension validation                            | Manual specialization  | Runtime checks | Type families  | Automatic compile-time validation                                         |
-| Semi-automatic termination annotations (decreases/invariant) | ❌                     | ❌             | ❌             | ❌ (no annotation syntax; explicit measures are written in type position) |
+| Feature                                                       | C++ templates          | Rust generics  | Haskell GADT   | **YaoXiang**                                                               |
+| ------------------------------------------------------------- | ---------------------- | -------------- | -------------- | -------------------------------------------------------------------------- |
+| Type parameters                                               | ✅                     | ✅             | ✅             | ✅                                                                         |
+| Value-dependent types                                         | ❌                     | ❌             | ✅             | ✅                                                                         |
+| Compile-time evaluation                                       | Template instantiation | ❌             | ✅             | ✅                                                                         |
+| Termination guarantee                                         | ❌                     | ❌             | ❌ (dangerous) | ✅ (automatic measure exploration + explicit measure, RFC-027)             |
+| Type safety                                                   | ❌ (macro expansion)   | ✅             | ✅             | ✅                                                                         |
+| Unified syntax                                                | ❌                     | ❌             | ❌             | ✅                                                                         |
+| Compile-time dimension validation                             | Manual specialization  | Runtime checks | Type families  | Automatic compile-time validation                                          |
+| Semi-automatic termination annotation (`decreases/invariant`) | ❌                     | ❌             | ❌             | ❌ (no annotation syntax; explicit measures are written in type positions) |
 
 ### Termination Checking Mechanism (Unified with RFC-027)
 
-Compile-time evaluation of value-dependent types must **guarantee termination**; otherwise, the type
+Compile-time evaluation of value-dependent types must **guarantee termination**; otherwise the type
 system could enter an infinite loop. Termination checking is performed by RFC-027's compile-time
-proof pipeline with **fully automatic operation preferred**: the compiler first explores measures
-automatically, allowing recursive functions and loops that can be proven to terminate; if it cannot
-find a measure and no explicit measure was supplied, it reports a compile error (RFC-027 §6.9
-specifies the explicit measure fallback for type positions). **No provision is made for separate
-annotation syntax**: RFC-022's `//! decreases` and `/*! invariant !*/` were deprecated together with
-RFC-022, and the specification is the type annotation itself.
+proof pipeline with **automatic processing preferred**—the compiler first explores measures
+automatically, allowing recursive functions and loops that can be proven to terminate; if
+exploration fails and no explicit measure is provided, a compile error is reported (RFC-027 §6.9
+defines the explicit measure fallback in type positions). **No annotation syntax escape hatch is
+provided**: RFC-022's `//! decreases` and `/*! invariant !*/` directives were deprecated along with
+RFC-022, and the rule is that the type annotation itself serves as the measure.
 
-> **Trigger criterion (RFC-027 §7)**: Termination obligations are triggered by **refined types**—a
-> type enters verification mode as soon as it is refined. Ordinary types that are not refined do not
+> **Trigger criterion (RFC-027 §7)**: Termination obligations are triggered by **refined
+> types**—refining a type places it in verification mode. Ordinary types that are not refined do not
 > enter verification mode and generate no termination obligation.
 
 #### Termination Checking for Recursive Functions
 
 For recursive functions with refined signatures, the compiler checks whether recursive-call
-arguments strictly decrease along every recursive path (RFC-027 §6.7). No specification comments are
+arguments strictly decrease on every recursive path (RFC-027 §6.7). No specification comments are
 required:
 
 ```yaoxiang
-# A recursive function with a refined signature: no //! requires/ensures/decreases; the compiler automatically explores the decrease
+# Recursion with a refined signature: no //! requires/ensures/decreases; the compiler automatically explores the decrease
 factorial: (n: NonNegative(n)) -> Int = {
     if n <= 1 { return 1 }
-    return n * factorial(n - 1)  # The compiler explores: n-1 < n → decreases → termination is proven
+    return n * factorial(n - 1)  # Compiler explores: n-1 < n → decrease → termination
 }
 ```
 
-| Scenario                                                                             | Behavior                               |
-| ------------------------------------------------------------------------------------ | -------------------------------------- |
-| The compiler can discover a decrease (such as `n-1`)                                 | Pass                                   |
-| Exploration fails, but the type position supplies a measure (§6.9)                   | Pass if proven by SMT                  |
-| Exploration fails and there is no explicit measure / the measure is disproved by SMT | Compile error                          |
-| The signature has no refinement (does not enter verification mode)                   | No termination obligation is generated |
+| Scenario                                                                                       | Behavior                               |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------- |
+| The compiler can explore a decrease (such as `n-1`)                                            | Pass                                   |
+| Exploration fails, but the type position provides a measure (§6.9)                             | Pass if the SMT solver proves it       |
+| Exploration fails and there is no explicit measure, or the SMT solver proves the measure false | Compile error                          |
+| The signature has no refinement and does not enter verification mode                           | No termination obligation is generated |
 
 #### Termination Checking for Loops
 
 Loops do not require `: Invariant(...)` or `: decreases(...)` annotations. A refined type annotation
-on a variable (such as `UpTo(n)`) simultaneously provides a loop invariant and a measure bound. The
-compiler tries four measure-exploration strategies in priority order and stops as soon as it finds
-one (RFC-027 §6.1–6.5):
+on a variable (such as `UpTo(n)`) simultaneously provides the loop invariant and measure boundary.
+The compiler tries four measure-exploration strategies in priority order and stops when it finds one
+(RFC-027 §6.1–6.5):
 
-1. **Automatic synthesis of a linear rank function**—extract variable bounds from type annotations,
-   enumerate linear combinations, and use SMT to verify m ≥ 0 and m' < m on every path
-2. **Predicate-violation counting** (experimental)—extract `violation_count` from the target type
-   definition (such as `Sorted`) and cover adjacent swaps/moves
+1. **Automatic synthesis of a linear ranking function**—extract variable bounds from type
+   annotations, enumerate linear combinations, and use the SMT solver to verify that m ≥ 0 and that
+   m' < m on every path
+2. **Predicate violation counting** (experimental)—extract `violation_count` from a target type
+   definition (such as `Sorted`), covering adjacent swaps/moves
 3. **Bounded increment/decrement patterns**—`v += const` → measure `upper - v` (a degenerate form of
-   Strategy 1 and the fastest path)
-4. **Multiplicative scaling measure template**—`v *= const` (const > 1) → measure
+   strategy 1 and the fastest path)
+4. **Multiplicative scaling measure templates**—`v *= const` (const > 1) → measure
    `ceil(log_const(upper / v))`
 
 ```yaoxiang
 sum: (arr: Array(Int, n)) -> Int = {
-    mut i: UpTo(arr.len) = 0   # The type annotation provides the upper bound arr.len and lower bound 0 → verification mode is entered
+    mut i: UpTo(arr.len) = 0   # Type annotation gives upper bound arr.len and lower bound 0 → enters verification mode
     while i < arr.len {
-        # The compiler automatically explores: measure arr.len - i, strictly decreasing by 1 on each iteration → termination is proven
+        # Compiler automatically explores: measure arr.len - i, strictly decreases by 1 on each iteration → termination proven
         s += arr[i]; i += 1
     }
     return s
 }
 ```
 
-When exploration fails, a name may be bound to the loop and a measure supplied in the type position
+When exploration fails, a loop binding can be given an explicit measure in its type position
 (RFC-027 §6.9):
 
 ```yaoxiang
 loop: (n: Int) -> Int = {
     mut i = 0
     // The loop body is a `{}` block, whose value is given by the tail expression (spec §2.9): after the assignment statement at the end of the body, `i` must also be written;
-    // otherwise, the block value is `Void`, and `return acc` returning `Void` from `-> Int` is invalid.
+    // otherwise the block value is `Void`, and returning `Void` from `-> Int` is invalid.
     acc: Terminates(n - i) = while i < n { i = i + 1; i }
     return acc
 }
 ```
 
-#### Termination Checking Workflow
+#### Termination-Checking Workflow
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -435,48 +443,48 @@ loop: (n: Int) -> Int = {
 
 #### Advantages
 
-- **Safety**: Ensures that compile-time evaluation must terminate, preventing the type system from
-  entering an infinite loop
-- **Unification**: Termination checking and correctness verification (VC generation) share one
-  compile-time proof pipeline (RFC-027), with no independent specification syntax
-- **Fully automatic operation preferred**: The compiler automatically explores measures from type
-  annotations and passes the check whenever it can prove termination; when exploration fails, a
-  measure can be supplied in the type position (`Terminates`) and is still evaluated by SMT—there is
-  no need for programmers to write `decreases` syntax manually
+- **Safety**: Ensures that compile-time evaluation necessarily terminates, preventing the type
+  system from entering an infinite loop
+- **Unification**: Termination checking and correctness verification (VC generation) share the same
+  compile-time proof pipeline (RFC-027), with no separate specification syntax
+- **Automatic processing preferred**: The compiler automatically explores measures from type
+  annotations and passes the proof whenever possible; if exploration fails, a measure can be
+  provided in a type position (`Terminates`), which is still determined by the SMT solver—no
+  manually written `decreases` syntax is required
 
 ## Motivation
 
-### Why Is a Strong Generic Type System Needed?
+### Why Do We Need a Strong Generic System?
 
 Generics in current mainstream languages have limitations:
 
-| Language     | Generic Capabilities      | Problem                                                                                           |
+| Language     | Generic capabilities      | Problem                                                                                           |
 | ------------ | ------------------------- | ------------------------------------------------------------------------------------------------- |
 | Java         | Bounded types             | Compile-time monomorphization without generic specialization                                      |
-| C#           | Generic constraints       | Runtime type checks with performance overhead                                                     |
+| C#           | Generic constraints       | Runtime type checking with performance overhead                                                   |
 | Rust         | Generics + Trait          | The Trait system is complex and has a steep learning curve                                        |
-| C++          | Templates                 | Template specialization is complex, and compile errors are poor                                   |
+| C++          | Templates                 | Template specialization is complex and produces poor compile errors                               |
 | **YaoXiang** | **Value-dependent types** | **Types can depend on values, with compile-time dimension validation and termination guarantees** |
 
-### Core Tensions
+### The Core Tension
 
-1. **Performance vs. flexibility**: Runtime flexibility vs. compile-time optimization
-2. **Complexity vs. simplicity**: A powerful type system vs. ease of use
-3. **Macros vs. generics**: Macro code generation vs. generic type safety
-4. **Value dependence vs. type safety**: Traditional generics cannot validate dimensions at compile
+1. **Performance vs flexibility**: Runtime flexibility vs compile-time optimization
+2. **Complexity vs simplicity**: A powerful type system vs ease of use
+3. **Macros vs generics**: Macro code generation vs generic type safety
+4. **Value dependency vs type safety**: Traditional generics cannot validate dimensions at compile
    time
 
 ### Core Advantages of Value-Dependent Types
 
-YaoXiang's **value-dependent types** are its core advantage over traditional generics:
+YaoXiang's **value-dependent types** are the core advantage over traditional generics:
 
-| Advantage                   | Description                                                                                                         |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Types depend on values**  | `Array: (T: Type, N: Int) -> Type` lets a type depend on a concrete value                                           |
-| **Compile-time evaluation** | Function calls in type positions are evaluated at compile time, and the results are embedded directly in types      |
-| **Dimension validation**    | `Matrix(Float, 3, 3)` validates matrix dimensions at compile time                                                   |
-| **Type-level computation**  | Conditional types such as `If` and `Match` support type-level computation                                           |
-| **Termination guarantee**   | Compile-time termination checking (automatic measure synthesis) ensures that compile-time evaluation must terminate |
+| Advantage                   | Description                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Types depend on values**  | `Array: (T: Type, N: Int) -> Type` lets a type depend on a concrete value                                                |
+| **Compile-time evaluation** | Function calls in type positions are evaluated at compile time, and the result is embedded directly in the type          |
+| **Dimension validation**    | `Matrix(Float, 3, 3)` validates matrix dimensions at compile time                                                        |
+| **Type-level computation**  | Conditional types such as `If` and `Match` support type-level computation                                                |
+| **Termination guarantee**   | Compile-time termination checking through automatic measure synthesis guarantees that compile-time evaluation terminates |
 
 ```yaoxiang
 # Compile-time validation that C++/Rust cannot perform
@@ -489,11 +497,11 @@ identity: Matrix(Float, 3, 3) = ...
 # multiply(matrix_2x3, identity_3x3)  # Compile error: 2 != 3
 ```
 
-### Value of the Generic Type System
+### Value of the Generic System
 
 ```yaoxiang
 # Example: unified API design
-# map operations for different container types
+# map operation for different container types
 
 # Traditional approach: implement each type separately
 map_int_array: (array: Vec(Int), f: Fn(Int) -> Int) -> Vec(Int) = ...
@@ -501,7 +509,7 @@ map_string_array: (array: Vec(String), f: Fn(String) -> String) -> Vec(String) =
 map_int_list: (list: List(Int), f: Fn(Int) -> Int) -> List(Int) = ...
 map_string_list: (list: List(String), f: Fn(String) -> String) -> List(String) = ...
 
-# Generic approach: one generic function covers every type
+# Generic approach: one generic function covers all types
 map: (T: Type, R: Type)(container: Container(T), f: Fn(T) -> R) -> Container(R) = {
     for item in container {
         result.push(f(item))
@@ -514,10 +522,10 @@ map: (T: Type, R: Type)(container: Container(T), f: Fn(T) -> R) -> Container(R) 
 
 ### Core Goals
 
-1. **Zero-cost abstraction** - A generic call is equivalent to a call with a concrete type
-2. **Dead-code elimination** - Compile-time analysis instantiates only the generics that are used
+1. **Zero-cost abstraction** - Generic calls are equivalent to calls with concrete types
+2. **Dead code elimination** - Compile-time analysis instantiates only the generics that are used
 3. **Macro replacement** - Generics replace 90% of macro use cases
-4. **Type safety** - Compile-time checks with no runtime type overhead
+4. **Type safety** - Compile-time checking with no runtime type overhead
 5. **IDE-friendly** - Smart suggestions and clear error messages
 6. **Value-dependent types** - Types can depend on values, supporting compile-time dimension
    validation
@@ -526,8 +534,8 @@ map: (T: Type, R: Type)(container: Container(T), f: Fn(T) -> R) -> Container(R) 
 
 ### Design Principles
 
-- **Compile-time determination**: Generic parameters are determined at compile time
-- **Monomorphization first**: Generate concrete code and avoid virtual-function calls
+- **Compile-time determinism**: Generic parameters are determined at compile time
+- **Monomorphization first**: Generate concrete code to avoid virtual function calls
 - **Constraint-driven**: Type constraints guide instantiation
 - **Platform optimization**: Specialization supports platform-specific optimizations
 - **Unified type universe**: Functions, type constructors, and value-dependent types are unified at
@@ -540,16 +548,16 @@ map: (T: Type, R: Type)(container: Container(T), f: Fn(T) -> R) -> Container(R) 
 
 #### 1.1 Generic Type Parameters
 
-> **Key rule**: Generic type definitions **must explicitly annotate `: Type`**; otherwise, HM infers
-> them as functions.
+> **Key rule**: A generic type definition **must explicitly annotate `: Type`**, otherwise HM
+> inference treats it as a function.
 >
-> | Form                              | Meaning                                     |
-> | --------------------------------- | ------------------------------------------- |
-> | `List: (T: Type) -> Type = {...}` | ✅ Type constructor                         |
-> | `List = {...}`                    | ❌ Inferred by HM as a function, not a type |
+> | Form                              | Meaning                             |
+> | --------------------------------- | ----------------------------------- |
+> | `List: (T: Type) -> Type = {...}` | ✅ Type constructor                 |
+> | `List = {...}`                    | ❌ HM infers a function, not a type |
 
 ```yaoxiang
-# Generic type definitions (must have : Type)
+# Generic type definition (must have : Type)
 Option: (T: Type) -> Type = {
     some: (T) -> Self,
     none: () -> Self
@@ -563,11 +571,11 @@ Result: (T: Type, E: Type) -> Type = {
 List: (T: Type) -> Type = {
     data: Vec(T),
     length: Int,
-    push: (self: List(T), item: T) -> Void,   # self is merely a conventional name, not a keyword
+    push: (self: List(T), item: T) -> Void,   # self is only a conventional name, not a keyword
     get: (self: List(T), index: Int) -> Option(T),
 }
 
-# Generic functions (without : Type; inferred by HM as functions)
+# Generic function (no : Type; HM infers a function)
 map: (T: Type, R: Type) -> ((opt: Option(T), f: Fn(T) -> R) -> Option(R)) = {
     return match opt {
         some => Option.some(f(some)),
@@ -575,7 +583,7 @@ map: (T: Type, R: Type) -> ((opt: Option(T), f: Fn(T) -> R) -> Option(R)) = {
     }
 }
 
-# Generic constraints (direct expressions; return may be omitted on a single line)
+# Generic constraint (direct expression; return may be omitted on one line)
 clone: (T: Clone)(value: T) -> T = value.clone()
 
 # Multiple type parameters
@@ -594,22 +602,22 @@ map: (T: Type, R: Type) -> ((list: List(T), f: (x: T) -> R) -> List(R)) = ...
 combine: (T: Type, U: Type) -> ((a: T, b: U) -> (T, U)) = (a, b)
 ```
 
-#### 1.2 The Self-Describing `Type` Mechanism
+#### 1.2 Type Self-Description Mechanism
 
-`Type` is a language-level special entity. The compiler can inherently recognize `Type` positions in
-signatures and automatically infer and fill them from the types of the actual arguments.
+`Type` is a language-level special entity. The compiler naturally recognizes `Type` positions in
+signatures and automatically infers and fills them from actual argument types.
 
 ```yaoxiang
-# The compiler automatically infers generic parameters
+# Compiler automatically infers generic parameters
 numbers: List(Int) = List(Int)()
 #         ^^^^^^^^   ^^^^^^^^
-#         Type declaration and construction call: Int fills T, and () constructs the value
+#         Type declaration construction call: Int fills T, () is value construction
 
 # Function-call inference
 numbers: List(Int) = List(Int)()
 f: (x: Int) -> String = (x) => x.to_string()
 strings: List(String) = map(numbers, f)
-# The compiler infers: T=Int, R=String
+# Compiler infers: T=Int, R=String
 ```
 
 #### 1.3 Monomorphization
@@ -624,12 +632,12 @@ map: (T: Type, R: Type) -> ((list: List(T), f: (x: T) -> R) -> List(R)) = {
     return result
 }
 
-# Use sites
+# Use site
 int_list: List(Int) = List(Int)()
-doubled: List(Int) = map(int_list, (x: Int) => x * 2)  # Instantiate map[Int, Int]
+doubled: List(Int) = map(int_list, (x: Int) => x * 2)  # Instantiates map[Int, Int]
 
 string_list: List(String) = List(String)()
-uppercased: List(String) = map(string_list, (s: String) => s.to_uppercase())  # Instantiate map[String, String]
+uppercased: List(String) = map(string_list, (s: String) => s.to_uppercase())  # Instantiates map[String, String]
 
 # After compilation (equivalent code)
 map_Int_Int: (list: List(Int), f: (Int) -> Int) -> List(Int) = {
@@ -649,19 +657,19 @@ map_String_String: (list: List(String), f: (String) -> String) -> List(String) =
 }
 ```
 
-#### 1.4 Explicit Population (When Inference Fails)
+#### 1.4 Explicit Filling (When Inference Fails)
 
 ````yaoxiang
 # Omit Type parameters when inference is possible
 numbers: List(Int) = List(Int)()
 strings: List(String) = map(numbers, (x: Int) => x.to_string())
 
-# Type parameters must be supplied explicitly when inference fails
+# Explicit filling is required when inference fails
 # map(numbers, (x) => x)  # ❌ Error: Cannot infer R
 
-### 2. Type Constraint System
+### 2. 类型约束系统
 
-#### 2.1 Single Constraint
+#### 2.1 单一约束
 
 ```yaoxiang
 # Basic trait definition (interface type)
@@ -690,7 +698,7 @@ debug_print: (T: Debug)(value: T) -> Void = {
 #### 2.2 Multiple Constraints
 
 ```yaoxiang
-# Multiple-constraint syntax
+# Multiple constraint syntax
 combine: (T: Clone + Add)(a: T, b: T) -> T = {
     a.clone() + b
 }
@@ -703,7 +711,7 @@ sort: (T: Clone + PartialOrd)(list: List(T)) -> List(T) = {
     return result
 }
 
-# Function type constraints
+# Function type constraint
 map: (T: Type, R: FnMut(T))(array: Vec(T), f: R) -> Vec(R) = {
     result: Vec(R) = Vec()
     for item in array {
@@ -713,16 +721,16 @@ map: (T: Type, R: FnMut(T))(array: Vec(T), f: R) -> Vec(R) = {
 }
 
 # Usage
-doubled: Vec(Int) = map(Vec(1, 2, 3), (x: Int) => x * 2)  # Inferred by the compiler
+doubled: Vec(Int) = map(Vec(1, 2, 3), (x: Int) => x * 2)  # Compiler inference
 ```
 
-> **Origin of constraint names (note dated 2026-09-22)**: Operator constraints such as `Add` /
+> **Constraint name sources (note dated 2026-09-22)**: Operator constraints such as `Add` /
 > `Subtract` / `Multiply` / `Divide` / `Modulo` are defined and implemented by
 > [RFC-011b: Operator Overloading and Interface-Driven Operators](011b-operator-overloading.md)—
-> `T: Add` ≜ means that an `Add(T, T, T)` interface instance has been registered (three type
-> parameters, with the result type `O` explicit). `Zero` / `One` / `PartialOrd` / `Fn` / `FnMut`
-> currently **have no defined source** and are dangling constraint names awaiting implementation in
-> later RFCs. Until then, examples involving these names are illustrative only.
+> `T: Add` ≜ instantiation of a registered `Add(T, T, T)` interface (three type parameters, with
+> result type `O` explicit). `Zero` / `One` / `PartialOrd` / `Fn` / `FnMut` currently **have no
+> definition source** and are dangling constraint names awaiting implementation in separate RFCs.
+> Until then, examples involving these names are conceptual only.
 
 #### 2.3 Function Type Constraints
 
@@ -734,7 +742,7 @@ call_with_arg: (T: Type, U: Type, F: Fn(T) -> U)(arg: T, f: F) -> U = f(arg)
 
 compose: (A: Type, B: Type, C: Type, F: Fn(A) -> B, G: Fn(B) -> C)(a: A, f: F, g: G) -> C = g(f(a))
 
-# Usage examples
+# Usage example
 result: Int = call_with_arg(42, (x: Int) => x * 2)  # result = 84
 composed: String = compose(
     "hello",
@@ -743,84 +751,160 @@ composed: String = compose(
 )  # composed = "HELLO WORLD"
 ```
 
-#### 2.4 Built-in marker traits: Dup and Clone
+#### 2.4 Type-Contract-Driven Ownership and Resource Operations
 
-**Three kinds of copy semantics**:
+Move, ValueCopy, Dup, Clone, and Drop describe the use, copying, and release of values. They are
+determined by type contracts, not by concrete type names or internal representations.
 
-| Type                     | Meaning                                                                                 | Trigger                                  | Applicable scenarios               |
-| ------------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------- |
-| **Primitive value copy** | Values are copied automatically on assignment, and the two values are fully independent | Automatic on assignment/argument passing | Int, Float, Bool, Char             |
-| **Dup**                  | Shallow copy: copies the handle/token while sharing the underlying data                 | Automatic on assignment/argument passing | `&T` tokens, `ref T`, String/Bytes |
-| **Clone**                | Deep copy: creates a complete, independent copy                                         | `value.clone()`                          | Any type that implements Clone     |
+| Contract      | Trigger                                                                                        | Semantics                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Move**      | Default for assignments, argument passing, and returns                                         | Transfers the value's representation and destructor responsibility; the source binding enters a moved state |
+| **ValueCopy** | Automatically performed for primitive values during assignments, argument passing, and returns | Creates an independent copy of the value without invoking Dup                                               |
+| **Dup**       | Automatically performed according to the type contract                                         | Copies a handle or token and performs the resource-management steps declared by the contract                |
+| **Clone**     | Explicitly invokes `value.clone()`                                                             | Creates an independent copy according to the Clone implementation                                           |
+| **Drop**      | Automatically performed when an owned value leaves its lifetime                                | Settles resources according to the type contract; aggregate values recursively settle their fields          |
 
-**Semantics of Dup**: A type that implements Dup does not transfer ownership on assignment or
-argument passing—the compiler copies the handle/token, allowing multiple holders to refer to the
-same underlying data. This complements the default move semantics of the RFC-009 ownership model.
-
-**Dup and Clone are orthogonal concepts**:
-
-```
-Dup = 复制句柄，共享数据（修改互相影响）
-Clone = 复制数据，副本独立（修改互不影响）
-```
-
-**Rules**:
-
-```
-1. 原语值类型（Int, Float, Bool, Char） — 编译器内置值复制，不属于 Dup
-2. Dup  — 只适用于引用/令牌类型和内部引用计数的类型
-3. Clone — 显式深拷贝，任何类型可实现
-4. 默认 Move — 其他类型保持默认 Move 语义
-```
-
-**Which types are Dup**:
-
-| Type                     | Dup     | Reason                                                                                             |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------- |
-| `&T` (borrowed token)    | ✅      | A zero-sized token; copying the token gives multiple views of the same data                        |
-| `ref T`                  | ✅      | Copying an Rc/Arc increments the reference count and shares the heap data                          |
-| String, Bytes            | ✅      | Internal reference counting; copying the handle shares the underlying buffer                       |
-| `&mut T` (mutable token) | ❌      | Linear and exclusive; cannot be copied                                                             |
-| struct                   | Derived | All fields ∈ (primitive value types ∪ Dup) → Dup; otherwise Move (RFC-009 §derivation rules, #398) |
-| enum                     | Derived | All fields of all variants are copyable → the enum is Dup (design stage; not yet implemented)      |
-| tuple                    | Derived | Determined element by element, using the same rules as struct (#398)                               |
-| Fn (closure)             | ❌      | The captured environment may not be Dup                                                            |
-| `*T` (raw pointer)       | ❌      | unsafe and outside the ownership system                                                            |
-
-**Int/Float/Bool/Char are not Dup**—they are value types, and the compiler automatically copies
-their values on assignment (the two values are fully independent). This is not a “shallow copy”; it
-is built-in compiler behavior for primitives and neither needs nor should be expressed through a Dup
-type attribute.
+`&T` copies a read-only token through Dup, while `&mut T` remains linearly exclusive. Dup and Clone
+are orthogonal: the former governs copying and resource steps at use sites, while the latter is an
+explicit data-copy operation. Dup does not imply that data is writable, and Clone does not
+automatically give a Move type Dup.
 
 ```yaoxiang
-# Primitive value types: the compiler copies values automatically (not Dup)
+# ValueCopy: the two values are completely independent
 x: Int = 42
-y = x          # Value copy; x and y are fully independent
-print(x)       # ✅
+y = x
+print(x)
 
-# Dup: shallow copy; copying the handle shares the data
+# Dup: copy a read-only borrow token; the source remains frozen
 view: &Point = &point
-view2 = view    # ✅ Dup: copies the token; both refer to the same point
-print(view.x)   # ✅
+view2 = view
+print(view.x)
 
-# Clone: explicit deep copy that creates an independent copy
-backup = big_struct.clone()  # Explicit call
-
-# Generic constraints
-dup_use: (T: Dup) -> T = x         # T: Dup → shallow copies are permitted
-clone_use: (T: Clone) -> T = x.clone()  # T: Clone → deep copies are permitted
+# Clone: explicitly create an independent copy
+backup = big_struct.clone()
 ```
 
-> **Note**: `Send`/`Sync` are not user-visible traits. Cross-task safety is guaranteed through the
-> `ref` keyword and fully automatic compiler handling—`ref` automatically selects Rc or Arc, so
-> users need not understand Send/Sync.
+##### General Lowering
+
+The compiler performs the same general lowering during assignments, argument passing, returns,
+branches and Phi merges, scope exits, closure environments, and task environments: it selects Move,
+ValueCopy, or Dup according to the type contract and generates Drop at the corresponding lifecycle
+endpoint.
+
+The compiler's general Dup/Drop lowering **does not select semantics based on `Shared`, `Rc`, `Arc`,
+or the names of concrete shared-library types**, nor does it treat internal reference counts, atomic
+counts, or particular heap layouts as evidence of Dup. String, Bytes, containers, and
+standard-library shared handles obtain copying and release semantics through public type contracts.
+Library implementations may choose local counting, atomic counting, regions, or other resource
+strategies, but these implementation details do not change lowering rules at call sites.
+
+Every value that owns resources executes Drop exactly once according to its own type. Normal scope
+exit, `return`, `?`, branch merging, closure-environment destruction, and TaskScope close all use
+the same general settlement path.
+
+The standard library names its shared types `std.ownership.LocalShared(T)`,
+`std.ownership.AtomicShared(T)`, and `std.ownership.Weak(S)`. These names identify library types;
+they do not constitute special cases for Dup/Drop in the compiler. Type usage, resources, and
+cross-task capabilities are still determined by public contracts.
+
+The VM implementation of `LocalShared(T)` uses a genuine non-atomic `Rc`, not `Arc` as its
+underlying representation. This representation belongs to the library's VM implementation contract
+and does not change general Dup/Drop lowering or cross-task capability checks.
+
+##### Aggregate Derivation and Generic Constraints
+
+Usage semantics are derived recursively by field for structs and tuples:
+
+1. If every field is ValueCopy or Dup, the aggregate type derives Dup;
+2. If any field is a Move or linear type, the aggregate type uses Move;
+3. Named field types participate in the decision after expansion; cyclic definitions are
+   conservatively treated as Move;
+4. Enums undergo the same recursive decision over the fields of all their variants;
+5. Closures and task environments undergo the same recursive decision over captured fields, without
+   presuming that the entire environment is copyable;
+6. Raw pointers such as `*T` carry only unsafe address semantics and do not automatically acquire
+   ownership capabilities because their machine representation is copyable.
+
+Generic aggregates express the capabilities required for derivation as type-parameter constraints
+and recheck them against actual fields during instantiation. Function signatures may directly
+declare `T: Dup`, `T: Clone`, or multiple constraints:
+
+```yaoxiang
+duplicate: (T: Dup)(value: T) -> (T, T) = (value, value)
+clone_value: (T: Clone)(value: T) -> T = value.clone()
+```
+
+Standard-library containers provide their own copying and release semantics through public type
+contracts. The derivation process does not inspect whether field types have an internal RC and does
+not change its result because a type name matches a word list.
+
+##### Cross-Module Signatures
+
+An exported type signature carries Move, ValueCopy, Dup, Clone, and Drop capabilities, the parameter
+constraints involved in aggregate derivation, Dup/Drop resource contracts, and TaskSafe. Function
+and method signatures additionally carry borrow origins, field-access paths, and task-scope
+constraints. The concrete liveness algorithm is specified in
+[RFC-009a](009a-borrow-proof-pipeline.md).
+
+Cross-module calls depend only on exported signatures to generate copying, release, capture, and
+proof obligations; they do not inspect library implementation bodies. The compiler checks
+implementations against exported contracts. If a derived result or contract changes, callers are
+checked again against the new signature.
+
+##### Cross-Task Capability TaskSafe
+
+The cross-task capability is named `TaskSafe`. TaskSafe is an ordinary type constraint; it does not
+copy `Send`/`Sync`, nor does it replace them with synonymous aliases.
+
+- Structs, tuples, enums, closure environments, and task-capture environments derive TaskSafe
+  recursively from their fields;
+- Generic types express parameter constraints as `T: TaskSafe` and propagate them through exported
+  signatures;
+- Library types provide this capability through public implementations, and the compiler checks
+  implementations against signatures;
+- Move, ValueCopy, and Dup captures are checked separately against task-boundary requirements; Dup
+  itself does not imply cross-task capability;
+- Scope borrows through `&T` and `&mut T` must also satisfy the owner-liveness, path-exclusion, and
+  TaskScope close constraints in [RFC-009a](009a-borrow-proof-pipeline.md).
+
+When TaskSafe derivation lacks facts or evidence, it returns `Unproven`, and the compiler reports a
+positional diagnostic at the task boundary. The compiler does not automatically convert values into
+a shared type, select lowering based on `Rc`/`Arc` names, or use automatic serialization to bypass
+proof.
+
+##### Copy Costs, Effects, Failures, and Termination
+
+Dup and Drop may be implemented by ordinary YaoXiang functions, including user-defined functions, or
+by native implementations. Both share the same type contract, and no separate pure-function checker
+is introduced. Signatures, effects, failures, and termination reuse ordinary function contracts and
+RFC-027's existing proof entry points. When these facts are missing, the result is `Unproven`, and
+execution is not silently permitted.
+
+The public contracts for Dup and Drop must specify:
+
+- Time, allocation, atomic-operation, and synchronization costs;
+- Observable resource-management steps and effects;
+- Failure modes and resource-settlement requirements on failure;
+- Termination constraints.
+
+Implicit Dup performs only the copying and resource-management steps declared by its contract;
+effects must not be hidden outside the ordinary function contract. Partially completed resource
+steps must not escape settlement, and callers can consult the copy costs and handle the public
+failure semantics accordingly.
+
+Failure semantics are exposed at the operation level:
+
+- **Implicit Dup**: Does not return `Result` and does not invent an implicit error-return channel;
+- **Safe construction**: OOM is a fatal error;
+- **Weak**: Upgrade failure returns `None`;
+- **Tasks**: Task creation or submission failure is represented by `SpawnError`.
 
 ### 3. Associated Types
 
-#### 3.1 Associated Type Definition
+#### 3.1 Associated Type Definitions
 
 ```yaoxiang
-# Iterator trait (using the (Item: Type) -> Type syntax)
+# Iterator trait (uses the (Item: Type) -> Type syntax)
 Iterator: (Item: Type) -> Type = {
     next: (Self) -> Option(Item),
     has_next: (Self) -> Bool,
@@ -839,8 +923,8 @@ collect_all: (T: Type, I: Iterator(T))(iter: I) -> List(T) = {
 }
 
 # Vec's Iterator implementation
-# Method-call syntactic sugar: Vec.Item, Vec.next, Vec.has_next
-# The iteration position is carried by the wrapper record (Vec itself is a raw buffer with no index field)
+# Method-call syntax sugar: Vec.Item, Vec.next, Vec.has_next
+# The iteration position is carried by the wrapper record (Vec itself is a primitive buffer with no index field)
 VecIter: (T: Type) -> Type = {
     data: &Vec(T),
     index: Int,
@@ -874,10 +958,10 @@ Producer: (Item: Type) -> Type = {
     produce: (Self) -> Option(Item),
 }
 
-# Associated types may be generic
+# Associated types can be generic
 Container: (Item: Type) -> Type = {
     Item: T,
-    IteratorType: Iterator(Item),  # Associated types may also be generic
+    IteratorType: Iterator(Item),  # The associated type is also generic
     iter: (Self) -> IteratorType,
 }
 
@@ -891,86 +975,91 @@ process_container: (T: Type, C: Container(T))(container: C) -> List(T) = {
 
 #### 4.1 Compile-Time Value Parameters
 
-**Core design**: The `Type` marker in a generic signature denotes a type parameter. Whether a
-parameter annotated with a concrete type (`Int`/`Bool`/`Float` and so on) enters compile-time
-processing depends on whether its value is referenced in a type position (value dependence). No
-`const` keyword is required.
+**Core design**: `Type` in a generic signature marks a type parameter. Whether a parameter annotated
+with a concrete type (`Int`/`Bool`/`Float` etc.) participates in compile-time evaluation depends on
+whether its value is referenced in a type position, making it value-dependent. No `const` keyword is
+required.
 
 The decision is driven by **locally readable strength declarations within the signature**: when the
-author references a value parameter in a type position (`(k: N)`, `Array(T, N)`, `Assert(N > 0)`),
-that reference is a strength declaration; the **quantity is its mechanical reading**. This is not
-implicit—when the author writes `n: N`, the appearance of the value name in a type position is
-itself a declaration, just like writing `b: Positive(b)` (RFC-027 §3.1).
+author references a value parameter in a type position—`(k: N)`, `Array(T, N)`, or
+`Assert(N > 0)`—that reference is a strength declaration; its **quantity is the mechanical
+reading**. This is not implicit: when the author writes `n: N`, the appearance of the value name in
+a type position is itself a declaration, equivalent to writing `b: Positive(b)` (RFC-027 §3.1).
 
 Each binding infers a quantity `q ∈ {0, 1, ω}`:
 
 - **q = 0 (zero quantity)**: The value is computed at compile time and erased at runtime, occupying
-  no slot. The parameter is referenced in a type position ⇒ q=0.
-- **q = 1 (linear)**: Move—ownership is transferred on assignment or argument passing (RFC-009).
-- **q = ω (free)**: Dup—the value may be copied and shared (RFC-009).
+  no slot. A parameter referenced in a type position ⇒ q=0.
+- **q = 1 (linear)**: Move—assignment or argument passing transfers ownership (RFC-009).
+- **q = ω (free)**: ValueCopy or Dup—the binding may be used freely (RFC-009).
 
-**Slot allocation uses q as its sole input**. The call-site argument sequence and the
-implementation-head binding sequence thus become two **derived views** of the same function, rather
-than two independent ledgers:
+q continues to describe the number of uses and erasure reading of the binding, while Dup/Drop
+describe runtime resource steps. The compile-time evaluation, runtime erasure, and slot rules for
+q=0 remain unchanged; q=ω does not imply internal RC, data sharing, or TaskSafe, and q=1 does not
+replace the Drop contract. Use analysis and resource lowering retain separate facts and converge
+during type checking and code generation.
+
+**Slot allocation uses q as its only input**. The call-site argument sequence and the
+implementation-header binding sequence therefore become two **derived views** of the same function,
+rather than two independent ledgers:
 
 - **Call-site argument view** = formal parameters − type parameters (in declaration order). A q=0
-  parameter still occupies an argument slot: `factorial(k - 1)` places the compile-time value in N's
-  position, and the argument slot records “how many values the author filled in declaration order.”
-- **Implementation-head binding view** = formal parameters − type parameters − q=0 parameters (in
-  declaration order). The implementation head binds only names for which runtime values exist:
-  `= (k) => k` is valid, whereas `= (N, k) => k` reports E1112.
+  parameter still occupies one argument slot: `factorial(k - 1)` places the compile-time value in
+  N's position, and the argument slot records how many values the author supplied in declaration
+  order.
+- **Implementation-header binding view** = formal parameters − type parameters − q=0 parameters (in
+  declaration order). The implementation header binds only names for which runtime values exist:
+  `= (k) => k` is valid, while `= (N, k) => k` reports E1112.
 
-E1011 and E1112 are both counted according to the **implementation-head binding view**.
+E1011 and E1112 are both counted according to the **implementation-header binding view**.
 
-The decision for **type-position references** traverses all `Type` subtrees in the declaration
-(formal-parameter annotations, return types, type-body fields, the types of inner `Fn`s, `Assert`
-predicates, and type-constructor argument positions), resolving names to confirm the reference
-target (resolution to a declared type or type parameter ⇒ independent of the formal parameter;
-failure to resolve when the signature has a candidate with the same name ⇒ the strength declaration
-is matched). Self-reference is handled with a monotonic fixed point (the set only grows, for at most
-|candidates| rounds).
+**Determining type-position references** traverses every `Type` subtree in a declaration: parameter
+annotations, return types, type-body fields, the types of inner `Fn` expressions, `Assert`
+predicates, and type-constructor argument positions. Namespace resolution determines whether the
+reference target is a declared type or type parameter, in which case it is unrelated to the formal
+parameter, or cannot be resolved despite a same-named candidate in the signature, in which case it
+constitutes a strength declaration. Self-reference is handled through a monotonic fixed point, where
+the set only grows and requires at most |candidates| rounds.
 
-**Call-site obligations are checked according to declaration strength**: the validity of `f(y)`
-depends on whether the actual argument y carries **compile-time evidence** (a literal, a value
-environment, a single-value pin, a Γ equality—see RFC-027 §12), **rather than on a global analysis
-of f's declaration**. When there is no evidence, the error is reported at the call site and points
-to the q=0 slot visible in f's type. Classical types (without strength declarations) do not enter
-the proof pipeline and undergo no quantity inference, so their cost scales with declaration
-strength.
+**Call-side obligations are checked according to declaration strength**: the validity of `f(y)`
+depends on whether argument y carries **compile-time evidence** (a literal, value environment,
+single-value pinning, Γ equality—see RFC-027 §12), not on a global analysis of f's declaration. When
+evidence is absent, the diagnostic is reported at the call site and points to the q=0 slot visible
+in f's type. Classical types with no strength declaration do not enter the proof pipeline or undergo
+quantity inference, so costs scale with declaration strength.
 
-| Form                                                       | Decision                               | Reason                                                                              |
-| ---------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------- |
-| `add: (a: Int, b: Int) -> Int`                             | a/b are runtime value parameters       | They appear only in value positions and do not participate in type construction     |
-| `Array: (T: Type, N: Int) -> Type = { data: Array(T, N) }` | N is a compile-time value parameter    | N appears in the type-constructor argument position of `Array(T, N)`                |
-| `factorial: (N: Int) -> (k: N) -> Int`                     | N is a compile-time value parameter    | N is the type of the inner parameter `k`                                            |
-| `Foo: (T: Type, N: Int) -> Type = { x: T }`                | N is an ordinary parameter (see below) | N is not referenced in the type body, so there is no strength declaration and q=1/ω |
+| Form                                                       | Decision                               | Reason                                                                          |
+| ---------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
+| `add: (a: Int, b: Int) -> Int = a + b`                     | a/b are runtime value parameters       | They appear only in value positions and do not participate in type construction |
+| `Array: (T: Type, N: Int) -> Type = { data: Array(T, N) }` | N is a compile-time value parameter    | N appears in the type-constructor argument position `Array(T, N)`               |
+| `factorial: (N: Int) -> (k: N) -> Int`                     | N is a compile-time value parameter    | N serves as the type of inner parameter `k`                                     |
+| `Foo: (T: Type, N: Int) -> Type = { x: T }`                | N is an ordinary parameter (see below) | N is not referenced in the type body, has no strength declaration, and is q=1/ω |
 
-> **Essential nature of value dependence**: A compile-time value parameter is a value-dependent
-> type—only values used to **construct types** need to be determined at compile time. The form
-> (`: Int`) determines candidate eligibility, while its use (whether it appears in a type position)
-> determines whether it is a compile-time value parameter. This follows the same criterion as
-> “function calls in type positions are evaluated at compile time” in “Compile-Time Determinism
-> Guarantees.”
+> **The essence of value dependency**: A compile-time value parameter is a value-dependent type—the
+> value need only be determined at compile time when it is used to **construct a type**. Its form
+> (`: Int`) determines candidate eligibility, while its use in a type position determines whether it
+> is a compile-time value parameter. This uses the same criterion as “function calls in type
+> positions are evaluated at compile time” in “Compile-Time Determinism Guarantees” above.
 
 ```yaoxiang
 # ════════════════════════════════════════════════════════
-# Compile-time value parameter: N is referenced in a type position (the Measure length slot)
+# Compile-time value parameter: N is referenced in a type position (Measure length slot)
 # ════════════════════════════════════════════════════════
 Measure: (T: Type, N: Int) -> Type = {
     data: Array(T, N),  # N appears in a type-constructor argument position → compile-time value parameter
     length: N,
 }
 
-# Usage: factorial(5) is evaluated in a type position (at compile time), and the result 120 is embedded in the type
+# Usage: factorial(5) is evaluated in a type position (compile time), and the result 120 is embedded in the type
 m: Measure(Int, factorial(5))  # Measure(Int, 120)
 
 # ════════════════════════════════════════════════════════
-# Value dependence: N is the type of the inner parameter k
+# Value dependency: N serves as the type of inner parameter k
 # ════════════════════════════════════════════════════════
-# N is a compile-time value parameter (it appears in the type position of (k: N), q=0);
-# k is a runtime value parameter whose type is the literal type N (a single-value type).
-# Single-value pin: k: N and N is a compile-time value ⇒ k's value is pinned by its single-value type and is known at compile time,
-# so k - 1 carries compile-time evidence and can fill N's position in a recursive call.
+# N is a compile-time value parameter (it appears in the type position (k: N), q=0);
+# k is a runtime value parameter whose type is the literal type N (single-value type).
+# Single-value pinning: k: N and N is a compile-time value ⇒ k's value is pinned by its single-value type and is known at compile time,
+# so k - 1 carries compile-time evidence and can fill N's position in the recursive call.
 factorial: (N: Int) -> (k: N) -> Int = {
     return match k {
         0 => 1,
@@ -979,13 +1068,14 @@ factorial: (N: Int) -> (k: N) -> Int = {
 }
 ```
 
-> **Handling of candidates that do not qualify**: A candidate annotated with a concrete type but not
-> referenced in a type position (such as `Foo`'s `N` above) is an **ordinary parameter without a
-> strength declaration** and is processed normally with q=1/ω: the function-level path occupies a
-> runtime value slot; for the type-constructor path, a candidate without a type-body reference has
-> no compile-time semantics. The declaration side reports “the type-constructor parameter is not
-> referenced in the type body,” suggesting that a reference be added or that it be changed to an
-> ordinary function. There is no longer a separate code path for candidates that do not qualify.
+> **Handling candidates that do not qualify**: A candidate annotated with a concrete type but not
+> referenced in a type position, such as N in `Foo` above, is an **ordinary parameter without a
+> strength declaration** and is handled normally as q=1/ω: the function-level path occupies a
+> runtime value slot; a type-constructor-path candidate with no type-body reference has no
+> compile-time semantics, and the declaration side reports “type constructor parameter is not
+> referenced in the type body,” suggesting that a reference be added or that the declaration be
+> changed to an ordinary function. There is no longer a separate code path for candidates that do
+> not qualify.
 
 #### 4.2 Compile-Time Computation
 
@@ -994,7 +1084,7 @@ factorial: (N: Int) -> (k: N) -> Int = {
 # Compile-time computation example
 # ════════════════════════════════════════════════════════
 
-# The compiler computes function calls on literal types at compile time
+# The compiler evaluates calls to functions with literal types at compile time
 SIZE: Int = factorial(5)  # 120 at compile time
 
 # Matrix type usage
@@ -1021,51 +1111,51 @@ identity_matrix: (T: Add + Zero + One, N: Int)(size: N) -> Matrix(T, N, N) = {
 identity_3x3: Matrix(Float, 3, 3) = identity_matrix(Float, 3)(3)
 ```
 
-### Never and Void: ⊥ and ⊤ in the Type System
+### Never and Void: ⊥ and ⊤ of the Type System
 
-YaoXiang's type system provides both ⊥ (false/empty type) and ⊤ (true/Unit) under the Curry-Howard
-correspondence, represented by the two built-in type names `Never` and `Void`:
+In the Curry-Howard correspondence, YaoXiang's type system provides both ⊥ (false/empty type) and ⊤
+(true/Unit), represented by the built-in type names `Never` and `Void`:
 
 **Never (⊥)** — three non-negotiable core properties:
 
-1. **Zero constructors**: No literal or expression can produce a value of type `Never`. This is a
+1. **Zero constructor**: No literal or expression can produce a value of type `Never`. This is a
    meta-level property and must be built in.
-2. **Explosion principle**: `Never <: T` holds for every type `T`. A `Never` value may be used as
-   any type—this is precisely why code after `assert(false)` still passes type checking (although it
-   is never executed).
-3. **Divergence marker**: `f: (...) -> Never` indicates that `f` is guaranteed not to return. The
-   compiler uses this for dead-code analysis.
+2. **Explosion principle**: `Never <: T` holds for every type `T`. A `Never` value can be used as
+   any type—this is why code after `assert(false)` still passes type checking, even though it is
+   never executed.
+3. **Divergence marker**: `f: (...) -> Never` indicates that `f` guarantees it will not return. The
+   compiler uses this for dead code analysis.
 
-`Never` is a built-in type name, not a keyword, and is transparent to the parser. No empty-sum or
-type-literal syntax is exposed.
+`Never` is a built-in type name, not a keyword, and is transparent to the parser. Empty-sum and
+type-literal syntax is not exposed.
 
-**Void (⊤, namely Unit)** — has exactly one resident (the default void value) and carries the true
+**Void (⊤, or Unit)** — has exactly one inhabitant (the default void value) and represents the truth
 proposition “always true.” `Void` is the unit of the zero-field product type, while `Never` is the
-unit of the zero-variant sum type—the two are dual. `x: Void = <default>` is valid, whereas
+unit of the zero-variant sum type; the two are dual. `x: Void = <default>` is legal, while
 `x: Never = ...` has no right-hand side to write.
 
 #### 4.3 Compile-Time Validation (Standard Library Implementation)
 
 ```yaoxiang
 # ════════════════════════════════════════════════════════
-# Standard library implementation: using conditional types
+# Standard library implementation: uses conditional types
 # ════════════════════════════════════════════════════════
 
-# Standard library definition
-# IsTrue: a bridge from the value universe to the type universe—maps a Boolean truth value to a type
+# Standard library definitions
+# IsTrue: bridge from the value universe to the type universe—maps a Bool truth value to a type
 IsTrue: (b: Bool) -> Type = match b {
-    true => Void,      # ⊤, has a value, and the program continues
+    true => Void,      # ⊤, has a value, and execution continues
     false => Never,    # ⊥, has no value, and diverges
 }
 
-# Assert: a compile-time refined-type primitive—the type-level expression of a Boolean proposition
+# Assert: compile-time refinement type primitive—the type-level expression of a Bool proposition
 Assert: (cond: Bool) -> Type = IsTrue(cond)
 #
-# cond is true  → Assert(true)  = Void    (always true; erased)
-# cond is false → Assert(false) = Never   (always false; compile error/divergence)
-# cond cannot be decided → the proof pipeline decides by dispatch mode:
-#                  CompileTime → Unknown, requiring proof
-#                  Runtime     → inserts a check and injects a Γ assumption
+# cond is true  → Assert(true)  = Void    (always true, erased)
+# cond is false → Assert(false) = Never   (always false, compile error/divergence)
+# cond cannot be determined → the proof pipeline chooses according to the dispatch mode:
+#                  CompileTime → Unknown, requires prove
+#                  Runtime     → insert a check and inject a Γ assumption
 
 # Usage 1: use as a constraint in a type definition
 Bounded: (T: Type, N: Int) -> Type = {
@@ -1111,12 +1201,11 @@ sum: (T: Type, N: Int) -> ((arr: Array(T, N)) -> T) = {
 
 > **Curry-Howard correspondence**: From the Curry-Howard perspective, conditional types are **case
 > analysis** in logic. The `Bool` type corresponds to a proposition with two possible values
-> (True/False), and `If` selects a different result according to the truth of that proposition—this
-> is precisely case disjunction in logic. `match C { True => T, False => E }` actually expresses:
-> “if the proposition C is known to be True, the conclusion is T; if it is known to be False, the
-> conclusion is E.”
+> (True/False), and `If` selects a different result according to the proposition's truth value—this
+> is case disjunction in logic. `match C { True => T, False => E }` actually expresses: “if the
+> proposition C is known to be True, the conclusion is T; if C is False, the conclusion is E.”
 
-#### 5.1 If Conditional Type
+#### 5.1 If Conditional Types
 
 ```yaoxiang
 # Type-level If
@@ -1141,12 +1230,12 @@ Optional: (T: Type) -> Type = If(T != Void, T, Void)
 #### 5.2 Type Families
 
 > **Curry-Howard correspondence**: Type families are the most direct expression of “propositions as
-> types.” `Add: (A: Type, B: Type) -> Type` does not “write an addition function at the type level”;
-> it **constructs a proposition about natural-number addition**. `(Zero, B) => B` means “the
+> types.” `Add: (A: Type, B: Type) -> Type` is not “writing an addition function at the type level”;
+> it is **constructing a proposition about natural-number addition**. `(Zero, B) => B` means “the
 > proposition Add(Zero, B) is equivalent to B,” and `(Succ(A'), B) => Succ(Add(A', B))` means “if
-> Add(A', B) holds, then Add(Succ(A'), B) also holds.” This is the definition of addition in the
-> Peano axioms themselves. The type checker verifies that this match expression type-checks, which
-> is equivalent to verifying the logical consistency of the definition.
+> Add(A', B) holds, then Add(Succ(A'), B) also holds.” This is precisely the definition of addition
+> in Peano arithmetic. The type checker verifies that this match expression type-checks, which is
+> equivalent to verifying the logical consistency of the definition.
 
 ```yaoxiang
 # Compile-time type conversion
@@ -1177,7 +1266,7 @@ Three: Type = Succ(Succ(Succ(Zero)))
 Five: Type = Add[Two, Three]  # Succ(Succ(Succ(Succ(Succ(Zero)))))
 ```
 
-### 6. Function Overload Specialization
+### 6. Function-Overload Specialization
 
 #### 6.1 Basic Specialization
 
@@ -1206,9 +1295,9 @@ sum: (T: Type) -> ((arr: Vec(T)) -> T) = {
 #### 6.2 Conditional Specialization
 
 ```yaoxiang
-# A specialization form fully compliant with RFC-010 syntax: function overloading
+# Specialization approach fully conforming to RFC-010 syntax: function overloading
 
-# Concrete-type specialization
+# Concrete type specialization
 sum: (arr: Vec(Int)) -> Int = {
     return native_sum_int(arr.data, arr.length)
 }
@@ -1217,7 +1306,7 @@ sum: (arr: Vec(Float)) -> Float = {
     return simd_sum_float(arr.data, arr.length)
 }
 
-# Generic implementation (the compiler automatically selects the optimum)
+# Generic implementation (the compiler automatically selects the optimal version)
 sum: (T: Type) -> ((arr: Vec(T)) -> T) = {
     result = Zero::zero()
     for item in arr {
@@ -1226,7 +1315,7 @@ sum: (T: Type) -> ((arr: Vec(T)) -> T) = {
     return result
 }
 
-# Usage is completely transparent
+# Usage is fully transparent
 int_arr = Vec(Int)(1, 2, 3)
 float_arr = Vec(Float)(1.0, 2.0, 3.0)
 
@@ -1237,8 +1326,8 @@ sum(float_arr)    # Selects sum: (Vec(Float)) -> Float
 
 #### 6.3 Perfect Integration of Function Overloading and Inlining
 
-**Key feature**: Function overloading and inline optimization integrate naturally to implement
-zero-cost abstractions.
+**Key feature**: Function overloading naturally integrates with inlining optimization to achieve
+zero-cost abstraction.
 
 ```yaoxiang
 # ======== Source code ========
@@ -1279,7 +1368,7 @@ result = native_sum_int(int_arr.data, int_arr.length)
    sum(custom_arr)  # Automatically selects sum: (T: Type) -> ((arr: Vec(T)) -> T)
    ```
 
-2. **Inline optimization**
+2. **Inlining optimization**
    - Small functions are automatically inlined at call sites
    - Zero function-call overhead
    - Completely equivalent to hand-written optimized code
@@ -1287,7 +1376,7 @@ result = native_sum_int(int_arr.data, int_arr.length)
 3. **Type safety**
    - Compile-time type checking
    - Zero runtime overhead
-   - No virtual function table required
+   - No virtual function tables required
 
 4. **Perfect fit with RFC-010**
 
@@ -1297,7 +1386,7 @@ result = native_sum_int(int_arr.data, int_arr.length)
    # No new keywords such as impl or where are needed
    ```
 
-**Example of practical application**:
+**Practical example**:
 
 ```yaoxiang
 # Performance-sensitive numerical computation
@@ -1307,7 +1396,7 @@ fibonacci: (n: Int) -> Int = {
 }
 
 fibonacci: (n: Float) -> Float = {
-    # Use Binet's formula
+    # Uses Binet's formula
     phi = (1.0 + 5.0.sqrt()) / 2.0
     return (phi.pow(n) - (-phi).pow(-n)) / 5.0.sqrt()
 }
@@ -1319,25 +1408,25 @@ fibonacci(10.5)    # Selects the Float version and uses Binet's formula
 
 **What does this mean?**
 
-- ✅ **Generic specialization** → Function overloading solves it naturally
-- ✅ **Performance optimization** → Inlining is performed automatically
-- ✅ **Code reuse** → One function name with multiple implementations
-- ✅ **Zero-cost abstraction** → Compile-time polymorphism with zero runtime overhead
-- ✅ **No new keywords** → Perfectly compliant with RFC-010's unified syntax
+- ✅ **Generic specialization** → naturally solved by function overloading
+- ✅ **Performance optimization** → completed automatically through inlining
+- ✅ **Code reuse** → one function name, multiple implementations
+- ✅ **Zero-cost abstraction** → compile-time polymorphism with zero runtime overhead
+- ✅ **No new keywords** → fully conforms to the unified RFC-010 syntax
 
 ````
 
-### 7. Dead-Code Elimination Mechanism
+### 7. 死代码消除机制
 
-#### 7.1 Instantiation Graph Analysis
+#### 7.1 实例化图分析
 
 ```rust
-// Compiler internals: construct the generic instantiation dependency graph
+// Compiler internals: build a generic instantiation dependency graph
 struct InstantiationGraph {
-    // Nodes: generic instantiations
+    // Node: generic instantiation
     nodes: HashMap<InstanceKey, InstanceNode>,
 
-    // Edges: usage relationships
+    // Edge: usage relationship
     edges: HashMap<InstanceKey, Vec<InstanceKey>>,
 }
 
@@ -1366,20 +1455,20 @@ fn eliminate_dead_instantiations(graph: &InstantiationGraph) {
 }
 ````
 
-#### 7.2 Use-Site Analysis
+#### 7.2 Use-Point Analysis
 
 ```yaoxiang
 # Source analysis
 map: (T: Type, R: Type)(list: List(T), f: Fn(T) -> R) -> List(R) = ...
 
-# Use site 1: instantiate map(Int, Int)
+# Use point 1: instantiates map(Int, Int)
 int_list = List(Int)()
 int_list.push(1)
 int_list.push(2)
 int_list.push(3)
 doubled = map(int_list, (x) => x * 2)  # Requires map[Int, Int]
 
-# Use site 2: instantiate map(String, String)
+# Use point 2: instantiates map(String, String)
 string_list = List(String)()
 string_list.push("a")
 string_list.push("b")
@@ -1387,9 +1476,9 @@ string_list.push("c")
 uppercased = map(string_list, (s) => s.to_uppercase())  # Requires map[String, String]
 
 # Unused: map[Float, Float], etc.
-# These generic instances will not be generated
+# These generic instantiations will not be generated
 
-# The compiled output contains only the instances that are used
+# After compilation, only the used instances are included
 map_Int_Int: (list: List(Int), f: Fn(Int) -> Int) -> List(Int) = ...
 map_String_String: (list: List(String), f: Fn(String) -> String) -> List(String) = ...
 ```
@@ -1404,13 +1493,13 @@ Array: (T: Type, N: Int) -> Type = {
 
 # Actual usage
 arr_10_int = Array(Int, 10)(data=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])  # Two layers: type parameters + construction arguments
-arr_100_int = Array(Int, 100)()   # Empty construction; data is assigned later
+arr_100_int = Array(Int, 100)()   # Empty construction, data assigned later
 
-# Only used sizes are generated after compilation
+# After compilation, only used Sizes are generated
 Array_Int_10: (Array(Int, 10)) = ...
 Array_Int_100: (Array(Int, 100)) = ...
 
-# Unused sizes are not generated
+# Unused Sizes are not generated
 # Array(Int, 50) will not be generated
 ```
 
@@ -1428,7 +1517,7 @@ int_list = List(Int)()
 int_list.push(1)
 int_list.push(2)
 int_list.push(3)
-doubled = map(int_list, (x) => x * 2)  # Instantiate map(Int, Int)
+doubled = map(int_list, (x) => x * 2)  # Instantiates map(Int, Int)
 
 # Module C
 # C.yx
@@ -1437,9 +1526,9 @@ string_list = List(String)()
 string_list.push("a")
 string_list.push("b")
 string_list.push("c")
-uppercased = map(string_list, (s) => s.to_uppercase())  # Instantiate map(String, String)
+uppercased = map(string_list, (s) => s.to_uppercase())  # Instantiates map(String, String)
 
-# Compile analysis:
+# Compilation analysis:
 # - Module B uses map[Int, Int]
 # - Module C uses map[String, String]
 # - The compiled binary contains only these two instances
@@ -1453,7 +1542,7 @@ fn optimize_ir(ir: &mut IR) {
     // 1. Monomorphization (YaoXiang compiler)
     ir.monomorphize();
 
-    // 2. Inline optimization
+    // 2. Inlining optimization
     ir.inline_small_functions();
 
     // 3. Constant propagation
@@ -1468,14 +1557,14 @@ fn optimize_ir(ir: &mut IR) {
     llvm_ir.add_pass(Passes::GLOBAL_DCE);
     llvm_ir.add_pass(Passes::MERGE_FUNC);
 
-    // 6. Run optimization
+    // 6. Run optimizations
     llvm_ir.run_optimization_passes();
 }
 ```
 
 ### 8. Macro Replacement Strategy
 
-#### 8.1 Code Generation Replacement
+#### 8.1 Code-Generation Replacement
 
 ```yaoxiang
 # ❌ Macro approach: code generation
@@ -1490,14 +1579,14 @@ macro_rules! impl_debug {
 }
 
 # ✅ Generic approach: automatic derivation
-# Use the function-overloading approach for automatic derivation
+# Use function overloading to derive automatically
 debug_fmt: (T: fields...) -> ((self: Point(T)) -> String) = {
     return "Point { x: " + self.x.to_string() + ", y: " + self.y.to_string() + " }"
 }
 
 # Usage
 p = Point { x: 1, y: 2 }
-p.debug_fmt(&formatter)  # The call is generated automatically
+p.debug_fmt(&formatter)  # Automatically generated call
 ```
 
 #### 8.2 DSL Replacement
@@ -1575,19 +1664,19 @@ result_type = Add[Int, Float]  # Inferred as Float
 ```
 
 > **Relationship to RFC-011b (note dated 2026-09-22)**: The lifted type family `Add(A, B)` in this
-> section is the type-level view of the operator interface registry in
-> [RFC-011b](011b-operator-overloading.md)—the core registry entry `Add(Int, Float, Float)` and this
+> section is the type-level view of the operator interface registration table in
+> [RFC-011b](011b-operator-overloading.md)—the core registration `Add(Int, Float, Float)` and this
 > table's `(Int, Float) => Float` are the same rule, and each user interface instantiation adds a
 > row to this table. The Peano type-level `Add` in §5.2 is pure type-level computation (the same
-> name, but a different concept) and does not interfere with the value-level operator interface—the
-> operator query uses the implementation registry rather than name resolution.
+> name but a different concept), does not interfere with value-level operator interfaces, and uses
+> the operator lookup implementation registry rather than name resolution.
 
 ### 9. Examples
 
 #### 9.1 Complete Generic Container Example
 
 ```yaoxiang
-# ======== 1. Define the generic container ========
+# ======== 1. Define generic containers ========
 # Use the (T: Type) -> Type syntax
 Result: (T: Type, E: Type) -> Type = {
     ok: (T) -> Self,
@@ -1611,10 +1700,10 @@ List: (T: Type) -> Type = {
     fold: (U: Type) -> ((self: List(T), initial: U, f: (U, T) -> U) -> U),
 }
 
-# ======== 2. Implement the generic methods ========
-# The function definition is under the List namespace (the List. prefix = namespace ownership)
-# To make call syntax such as list.push(item) work, an explicit binding is required: List.push = push[0]
-# self is merely a conventional parameter name; the compiler uses types rather than names
+# ======== 2. Implement generic methods ========
+# Function definitions are in the List namespace (the List. prefix = namespace membership)
+# For list.push(item) method-call syntax to work, an explicit binding is required: List.push = push[0]
+# self is only a conventional parameter name; the compiler checks types, not names
 
 List.push: (T: Type) -> ((self: List(T), item: T) -> Void) = {
     if self.length >= self.data.length {
@@ -1736,7 +1825,7 @@ quicksort: (T: Clone) -> ((array: Vec(T), cmp: Comparator(T)) -> Vec(T)) = {
 }
 
 # ======== 2. IntComparator implementation ========
-# Use function overloading
+# Use function overloading to implement
 compare: (a: Int, b: Int) -> Int = {
     if a < b {
         return -1
@@ -1752,7 +1841,7 @@ compare: (a: Int, b: Int) -> Int = {
 numbers = Vec(Int)(3, 1, 4, 1, 5, 9, 2, 6)
 sorted = quicksort(numbers, Comparator(Int)())
 
-# Sort a String array (StringComparator is required)
+# Sort a String array (requires StringComparator)
 strings = Vec(String)("hello", "world", "foo", "bar")
 sorted_strings = quicksort(strings, Comparator(String)())
 ```
@@ -1764,9 +1853,9 @@ sorted_strings = quicksort(strings, Comparator(String)())
 Matrix: (T: Type, Rows: Int, Cols: Int) -> Type = {
     data: Array(Array(T, Cols), Rows),
 
-    # Compile-time dimension validation: use the Assert standard-library type
-    _assert: Assert(Rows > 0),  # Rows > 0; otherwise, a compile error is reported
-    _assert: Assert(Cols > 0),  # Cols > 0; otherwise, a compile error is reported
+    # Compile-time dimension validation: uses the Assert standard-library type
+    _assert: Assert(Rows > 0),  # Rows > 0, otherwise compile-time error
+    _assert: Assert(Cols > 0),  # Cols > 0, otherwise compile-time error
 
     # Matrix operations
     multiply: (M: Int) -> ((self: Matrix(T, Rows, Cols), other: Matrix(T, Cols, M)) -> Matrix(T, Rows, M)) = {
@@ -1822,44 +1911,44 @@ matrix_3x2.data[2][1] = 12.0
 # Matrix multiplication: 2x3 * 3x2 = 2x2
 result = matrix_2x3.multiply(matrix_3x2)
 
-# Compile-time validation: the type of result is Matrix(Float, 2, 2)
+# Compile-time validation: result's type is Matrix(Float, 2, 2)
 # 2x2 identity matrix
 identity_3x3 = identity(Float, 3)()
 
-# Dimension mismatch: compile error
+# Dimension mismatch: compile-time error
 # bad_multiply = matrix_2x3.multiply(identity_3x3)  # Compile error: 3x3 != 2x3
 ```
 
-## Trade-offs
+## Trade-Offs
 
 ### Advantages
 
 1. **Zero-cost abstraction**
    - Compile-time monomorphization with no runtime overhead
-   - No virtual functions and no RTTI
+   - No virtual functions or RTTI required
 
-2. **Dead-code elimination**
+2. **Dead code elimination**
    - Compile-time analysis instantiates only the generics that are used
-   - Manageable code growth
+   - Controlled code bloat
 
 3. **Macro replacement**
    - Type-safe code generation
-   - IDE-friendly with clear error messages
+   - IDE-friendly, with clear error messages
 
 4. **Compile-time computation**
    - Compile-time generics support compile-time computation
-   - Features such as dimension validation
-   - No `const` keyword; pure type constraints
+   - Dimension validation and similar features
+   - No `const` keyword required; pure type constraints
 
 ### Disadvantages
 
 1. **Compilation time**
    - Generic instantiation increases compilation time
-   - Constraint solving may be relatively slow
+   - Constraint solving may be slow
 
 2. **Memory usage**
-   - Increased compiler memory usage
-   - The caching mechanism requires memory
+   - Compiler memory usage increases
+   - Caching mechanisms require memory
 
 3. **Implementation complexity**
    - The constraint solver is complex
@@ -1869,7 +1958,7 @@ identity_3x3 = identity(Float, 3)()
    - Generic errors may be complex
    - Clear error messages are required
 
-### Mitigations
+### Mitigation Measures
 
 1. **Caching strategy**
    - Cache instantiation results
@@ -1877,11 +1966,11 @@ identity_3x3 = identity(Float, 3)()
 
 2. **Incremental compilation**
    - Cache compilation results
-   - Instantiate incrementally
+   - Perform incremental instantiation
 
 3. **Error messages**
    - Clear error messages
-   - Suggestions for inferring generic parameters
+   - Generic parameter inference suggestions
 
 4. **Parallel compilation**
    - Instantiate generics in parallel
@@ -1889,19 +1978,19 @@ identity_3x3 = identity(Float, 3)()
 
 ## Alternatives
 
-| Alternative         | Why It Was Not Chosen                  |
-| ------------------- | -------------------------------------- |
-| Basic generics only | Cannot replace complex macros          |
-| A pure macro system | No type safety and poor error messages |
-| Constraints only    | Insufficient flexibility               |
-| Runtime generics    | Performance overhead                   |
+| Alternative         | Why it was not selected             |
+| ------------------- | ----------------------------------- |
+| Basic generics only | Cannot replace complex macros       |
+| Macros only         | No type safety; poor error messages |
+| Constraints only    | Insufficient flexibility            |
+| Runtime generics    | Performance overhead                |
 
 ### Risks
 
 | Risk                          | Impact                     | Mitigation                    |
 | ----------------------------- | -------------------------- | ----------------------------- |
 | Constraint-solving complexity | Excessive compilation time | Incremental solving + caching |
-| Code growth                   | Oversized binary files     | DCE + threshold control       |
+| Code bloat                    | Oversized binary files     | DCE + threshold control       |
 | Implementation complexity     | Extended development cycle | Phased implementation         |
 | Error diagnostics             | Poor user experience       | Detailed error messages       |
 
@@ -1931,7 +2020,7 @@ identity_3x3 = identity(Float, 3)()
 # Generic parameters use the unified () syntax as part of the function type
 # For example, map: (T: Type, R: Type) -> ((list: List(T), f: (T) -> R) -> List(R))
 
-# Type constraints (in generic parameters)
+# Type constraints (within generic parameters)
 type_bound ::= identifier
              | identifier '+' identifier ('+' identifier)*
 
@@ -1948,10 +2037,10 @@ function ::= identifier ':' type '=' (expression | block)
 method ::= identifier '.' identifier ':' type '=' (expression | block)
 
 # Type definition (unified Binding syntax)
-# A generic type such as List: (T: Type) -> Type = { ... }
+# Generic types such as List: (T: Type) -> Type = { ... }
 generic_type ::= identifier ':' type '=' type_expression
 
-# Type in generic parameters is automatically filled by the compiler from the actual argument types
+# Type within generic parameters is automatically filled by the compiler from actual argument types
 # For example, in map(numbers, f), T is extracted from numbers: List(Int), and R from f: (Int) -> String
 ```
 
@@ -1988,7 +2077,7 @@ generic_type ::= identifier ':' type '=' type_expression
 
 - [RFC-010: Unified Type Syntax](010-unified-type-syntax.md)
 - [RFC-009: Ownership Model](009-ownership-model.md)
-- [RFC-024: spawn-Based Concurrent Runtime Semantics](024-concurrency-model.md)
+- [RFC-024: Concurrency Runtime Semantics Based on spawn](024-concurrency-model.md)
 - [RFC-008: Runtime Model](008-runtime-concurrency-model.md)
 - [tutorial/ Tutorial](../../tutorial/index.md)
 
@@ -1999,4 +2088,4 @@ generic_type ::= identifier ':' type '=' type_expression
 - [Haskell Type Classes](https://www.haskell.org/tutorial/classes.html)
 - [Swift Generics](https://docs.swift.org/swift-book/LanguageGuide/Generics.html)
 - [Monomorphization Optimization](https://llvm.org/docs/Monomorphization.html)
-- [Dead-Code Elimination](https://en.wikipedia.org/wiki/Dead_code_elimination)
+- [Dead Code Elimination](https://en.wikipedia.org/wiki/Dead_code_elimination)

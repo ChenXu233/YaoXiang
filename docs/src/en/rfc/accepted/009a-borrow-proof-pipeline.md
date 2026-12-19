@@ -1,79 +1,81 @@
 ---
-title: 'RFC-009a: Token Lifetime Analysis—Based on the Hoare Proof Pipeline'
+title: 'RFC-009a: Token Lifetime Analysis—A Hoare-Proof-Pipeline-Based Approach'
 status: 'Accepted'
 author: 'Chenxu'
 created: '2026-06-13'
-updated: '2026-08-17'
+updated: '2026-12-18 (borrow provenance, task scope, and fail-closed wiring)'
 group: 'rfc-009'
 
-issue: '#129'
+issue: '#129, #640'
 
 impl: 'partial'
 ---
 
-# RFC-009a: Token Lifetime Analysis—Based on the Hoare Proof Pipeline
+# RFC-009a: Token Lifetime Analysis—A Hoare-Proof-Pipeline-Based Approach
 
 > **Parent RFC**: [RFC-009: Ownership Model Design](009-ownership-model.md)
 >
-> **Dependency**:
+> **Dependencies**:
 > [RFC-027: Compile-Time Predicates and Unified Static Verification](027-compile-time-evaluation-types.md)
 >
-> **Prerequisite**: RFC-027 has been accepted. All mechanisms in this RFC—the proof pipeline, SMT
-> fallback, and path-condition collection—depend on RFC-027's implementation.
+> **Prerequisites**: RFC-027 has been accepted. All mechanisms in this RFC (proof pipeline, SMT
+> fallback, path-condition collection) depend on the implementation of RFC-027.
 >
-> **This RFC corrects and supersedes RFC-009 §"Token Conflict Detection: Flow-Sensitive Liveness
-> Analysis" (lines 663-684).**
+> **Implementation status**: The joint revision in #640 has been accepted, but C1's provenance, task
+> scoping, and proof wiring have not yet begun.
+>
+> This RFC expands RFC-009's borrow provenance, liveness, and conflict proofs and integrates
+> TaskScope settlement from RFC-024.
 
 ## Abstract
 
-RFC-009 line 684 claims that token conflict detection "does not require ... NLL." The conclusion is
-correct, but the reasoning is wrong.
+**Token liveness is a Hoare logic proposition, not a second analysis independent of type checking.**
 
-It is not "because tokens are values, so linear tracking is sufficient." It is because **token
-liveness is a Hoare logic proposition, not a specialized flow-sensitive analysis.**
+`{all conflicting_tokens dead} op {WriteToken safely acquired}` — the same `{P} op {Q}` form shares
+RFC-027's proof pipeline with type checking and predicate verification. There is no new analysis
+framework. One pipeline, many propositions.
 
-`{conflicting_tokens all dead} op {WriteToken safely acquired}` — the same `{P} op {Q}` form shared
-with type checking and predicate verification in RFC-027's proof pipeline. There is no new analysis
-framework. One pipeline, many kinds of proposition.
+The borrow-liveness DAG records token creation, derivation, consumption, and control-flow
+reachability relations. Reverse BFS computes subsequent consumers over this DAG; it does not perform
+task scheduling or generate scheduling dependencies.
 
 ---
 
 ## Motivation
 
-### RFC-009's confusion
+### Linear Tracking and Token Lifetimes
 
-RFC-009 conflates two questions:
+Ownership checking needs to distinguish two questions:
 
-1. **Linear tracking** (unavailable after a move)—`{v has not been moved} use(v) {type matches}`.
-   The type checker already handles this.
-2. **Token lifetime interactions** (child token alive → parent token suspended → child token dies →
-   parent token revives)—`{conflicting_tokens all dead} write(data) {safe}`. This requires
+1. **Linear tracking** (unavailable after a Move) — `{v not moved} use(v) {type matches}`. The type
+   checker already does this.
+2. **Token-lifetime interactions** (child token alive → parent token suspended → child token dies →
+   parent token revives) — `{all conflicting_tokens dead} write(data) {safe}`. This requires
    **liveness analysis**, not linear tracking.
 
-### The actual state of the current code
+### The Actual State of the Current Code
 
 | Component                                  | Status                                                                                   |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `BorrowChecker`                            | Linearly scans the IR and passively responds to explicit `Borrow`/`Release` instructions |
 | `ControlFlowAnalyzer::analyze_instruction` | Empty implementation (`control_flow.rs:145-153`)                                         |
-| `liveness_analysis`                        | Exists, but is used only for Drop insertion and is not connected to token conflicts      |
-| Release insertion                          | Hardcoded after Call instructions—purely lexical scope (`ir_gen.rs:2734-2736`)           |
+| `liveness_analysis`                        | Exists but is used only for Drop insertion and is not connected to token conflicts       |
+| Release insertion                          | Hard-coded after Call instructions—purely lexical scope (`ir_gen.rs:2734-2736`)          |
 
 **User-visible consequence**:
 
 ```yaoxiang
 data = vec![1, 2, 3]
-view = &data              # Creates a ReadToken
+view = &data              # Create a ReadToken
 x = view.total_count      # Last use of view
-data.push(4)              # ❌ Release(view) has not run yet; the ReadToken is still "alive"
+data.push(4)              # ❌ Release(view) has not run; the ReadToken is still "alive"
 ```
 
-### Why a rewrite is needed
+### A Unified Proof Pipeline
 
-The previous version (009a v1) used a "replace NLL with a DAG" narrative and introduced unnecessary
-new concepts (conservative branch rules, special handling for loops). It failed to articulate the
-core contradiction: **borrow checking is not an independent system—it is one kind of Hoare
-proposition.**
+**Borrow checking is not an independent system—it is one kind of Hoare proposition.** The brand tree
+and DAG generate propositions and candidate structural evidence, while RFC-027's proof kernel makes
+the final determination.
 
 ---
 
@@ -88,42 +90,42 @@ proposition.**
 回边切断：  { i == n }        下一轮循环     { cond == false }
 ```
 
-The same form `{P} op {Q}`. For every operation, the compiler generates a precondition proposition P
-and sends it through the proof pipeline for verification.
+The same formal form `{P} op {Q}`. The compiler generates a precondition proposition P for every
+operation and sends it to the proof pipeline for verification.
 
 **Borrow checking and user predicates share the same pipeline.** The only differences are who
 generates the proposition and what happens when it cannot be proved.
 
 ### Two Kinds of Predicates, One Pipeline
 
-|                        | User predicates                    | System predicates (borrowing)                              |
-| ---------------------- | ---------------------------------- | ---------------------------------------------------------- |
-| Proposition generation | Programmer (type annotations)      | Compiler (brand tree + ownership rules)                    |
-| Proof provider         | Compiler + programmer              | **Fully automated by the compiler**                        |
-| If unprovable          | Write a proof function or refactor | Refactor the code (the gate remains, but is rarely needed) |
-| Visibility             | Visible in the signature           | Implicit; does not pollute the type signature              |
-| Learning cost          | Learn only if needed               | Zero                                                       |
+|                        | User predicates                    | System predicates (borrowing)                                       |
+| ---------------------- | ---------------------------------- | ------------------------------------------------------------------- |
+| Proposition generation | Programmer (type annotations)      | Compiler (brand tree + ownership rules)                             |
+| Proof provision        | Compiler + programmer              | **Fully automated by the compiler**                                 |
+| Cannot be proved       | Write a proof function or refactor | Refactor the code (the escape hatch exists but is rarely needed)    |
+| Visibility             | Visible in the signature           | Provenance and paths enter the signature; brand IDs are not exposed |
+| Learning cost          | Learn it only if desired           | Zero                                                                |
 
-**The compiler automatically discharges proofs of system predicates; it does not ask programmers to
-write proof functions.** When it cannot prove a proposition, the user refactors the code.
+**System-predicate proofs do not expose proof functions to programmers—the compiler is fully
+automatic.** When a proposition cannot be proved, the user refactors the code.
 
-**Three failure modes, one verification engine.** If a type proposition cannot be proved → compile
-error (cannot be bypassed). If a borrow proposition cannot be proved → compile error and code
-refactoring (cannot be bypassed). If a user predicate cannot be proved → compile error, but a proof
-function may be written (can be bypassed). The failure policies differ, but the verification engine
-is the same—an SMT solver plus compiler-internal inference rules. The only difference is "who is
-responsible for supplying the proof when a proposition cannot be proved." The compiler refuses to
-write borrow proofs on the programmer's behalf—the borrow-proposition proof strategy consists of
-structural analysis + SMT and requires no programmer intervention—but it accepts programmer-written
-proof functions for user predicates. This is not an inconsistency in the pipeline; it is a
-difference in responsibility boundaries between categories of propositions.
+**Three-valued outcomes through the same validation entry point.** `Proved` allows the operation,
+`Disproved` provides a kernel-confirmed counterexample, and `Unproven` provides the unresolved
+proposition, reason, and location; the latter two reject compilation. User predicates may supply
+explicit proofs, while system borrow predicates require refactoring the provenance or access
+relationships. This difference determines who is responsible for the evidence; it does not create a
+way to bypass checking.
 
-This differs from Rust's `'a`: `'a` is a required course, while proof functions are an elective—most
-users never encounter the elective's gate.
+DAG structural analysis and the SMT producer provide only candidate proofs or counterexamples. Every
+result is determined by RFC-027's `Kernel::check`; the solver's `unsat`, `sat`, timeout, or
+unavailable states cannot directly become compilation conclusions.
+
+This differs from Rust's `'a`: `'a` is a required course, while proof functions are an elective
+course—and most users will never encounter the elective course's door.
 
 ### Borrow Propositions: Automatically Generated by the Compiler
 
-When the user writes `data.push(4)`, the compiler automatically generates the proposition:
+The user writes `data.push(4)`. The compiler automatically generates the proposition:
 
 ```
 WriteToken(data, node) 可获取
@@ -133,14 +135,44 @@ WriteToken(data, node) 可获取
 
 **Three rules, with no special cases:**
 
-1. The **brand tree** (RFC-009 §2.7) answers "who conflicts with whom": prefix matching, O(depth),
-   depth ≤ 3
-2. The **consumer list** (automatically collected while building the DAG) answers "who last consumes
-   each token"
-3. **Forward reachability** answers "whether a consumer can still be reached": structural cut +
-   logical cut
+1. The **brand tree** answers “who conflicts with whom”: prefix matching, O(depth), with depth ≤ 3.
+2. The **consumer list**, collected automatically while constructing the DAG, answers “which node
+   finally consumes the token?”
+3. **Forward reachability** answers “can the consumer still be reached?”: structural cuts plus
+   logical cuts.
 
-### Forward Reachability: Walk Backward from Consumers
+### Owners, Return Provenance, and Field Access Paths
+
+Each borrow token simultaneously records its root owner, direct provenance, field access path, and
+scope. The root owner keeps the data alive; the direct provenance identifies the local binding or
+parameter from which the token was derived; the field access path determines the extent of the
+access covered by the token.
+
+Returned borrows and borrows stored in struct fields must record their source parameters and field
+access paths in the exported signature. Source code still uses `&T` and `&mut T`, and programmers
+are not required to write named lifetimes; brand IDs exist only inside the compiler. Cross-module
+calls read only the exported signature, replacing the formal parameter's provenance with the actual
+owner at the call site without inspecting the implementation body.
+
+```yaoxiang
+Point.get_x: (self: &Point) -> (&Float, &Point) = {
+    return (&self.x, self)
+}
+```
+
+The first result in this signature records the source `self` and the field path `self.x`; the second
+records the source `self` and the root path. The caller uses this information to establish
+owner-liveness, provenance-freezing, and path-mutual-exclusion facts. Returning a borrow of a local
+owner, insufficient owner liveness, or a missing provenance relationship produces proof obligations;
+a constructible counterexample yields `Disproved`, while insufficient evidence yields `Unproven`.
+Neither is allowed through.
+
+Field paths overlap according to prefix relationships: a root path covers all its descendant paths,
+while sibling field paths do not overlap. A write immediately invalidates old access assumptions on
+affected paths. When path non-overlap or continued source liveness cannot be proved, the compiler
+returns `Unproven` rather than treating the case as conflict-free.
+
+### Forward Reachability: Walking Backward from Consumers
 
 For every consumer C of token T:
 
@@ -148,7 +180,7 @@ For every consumer C of token T:
 从 C 出发，反向 BFS DAG。
 边被切断，如果：
   1. 它是 break（结构切断）
-  2. 路径条件 ⇒ !loop_cond 被 SMT 证明为真（逻辑切断，RFC-027 管道）
+  2. 路径条件 ⇒ !loop_cond 经 RFC-027 内核验证为 Proved（逻辑切断）
 
 沿所有未切断的边反向传播（包括回边，回边将活性传播到前一轮迭代）。
 标记所有能到达的节点 → unsafe。
@@ -156,46 +188,48 @@ For every consumer C of token T:
 
 Query: the write operation is at node W → W ∉ unsafe → safe.
 
-**There is no need to invent "conservative branch rules." There is no need for "conservative
-liveness within loops." One reverse BFS + two cutting rules.**
+**There is no need to invent a “conservative branch rule.” There is no need for “conservative loop
+liveness.” One reverse BFS and two cutting rules.**
 
-### Proof Strategy: Fast Path First, SMT as Fallback
+### Proof Strategy: Fast Path First, SMT Fallback
 
 ```
 每个需要令牌的写操作
   │
-  ├→ 快速通道：DAG 结构分析（覆盖 95%+ 场景）
+  ├→ 快速通道：DAG 结构分析
   │     │
   │     ├→ 品牌树前缀匹配 → 找出冲突令牌（O(depth)）
   │     ├→ 反向 BFS，break 切断回边
-  │     └→ 无回边可穿越 → 直接判定 Proved / Disproved
+  │     └→ 生成结构证明或反例候选 → Kernel::check
   │
   └→ 慢速通道：SMT 逻辑切断（仅当快速通道遇到可穿越回边时）
         │
-        ├→ 回边起点有路径条件 → SMT 判 path_cond ⇒ !loop_cond
+        ├→ 写节点有路径条件 → producer 生成候选证书 → Kernel::check
         │     ├→ Proved → 逻辑切断 → 降级回快速通道继续
-        │     └→ Disproved / Unproven → 回边穿越 → 标记 unsafe
+        │     └→ Disproved / Unproven → 不切断，保留未解或冲突事实
         │
-        └→ 回边起点无路径条件 → 回边直接穿越
+        └→ 写节点无路径条件 → 回边直接穿越
 ```
 
 **Fast-path coverage**: linear code, if/else, loop + break, and while loops without path conditions.
-**Slow-path coverage**: while-loop bodies where a path condition indicates that the loop will exit.
-**Not covered**: runtime conditions that cannot be proved statically → traverse the back edge →
-unsafe → compile error (the user refactors).
+**Slow-path coverage**: while-loop bodies where path conditions imply that the loop will exit. **Not
+covered**: runtime conditions that cannot be proved statically → the back edge is traversed →
+`Unproven` or a kernel-confirmable conflict `Disproved` → compilation error (the user refactors).
 
-SMT is not the primary mechanism—it is a safety net. Unlike RFC-027's user predicates, user
-predicates rely primarily on SMT; borrowing system predicates rely primarily on structural analysis,
-with SMT covering only the edges that structural analysis cannot reach.
+SMT is not the primary mechanism—it is an untrusted candidate-certificate producer. Borrow system
+predicates use structural analysis first, and SMT only covers the corners that structural analysis
+cannot reach; user predicates and borrow predicates share the same kernel.
 
-**SMT is a precision layer, not a soundness dependency.** The sound verdict for borrowing system
-predicates is handled entirely by the fast path (interval + reverse BFS + break cut); SMT logical
-cuts only determine whether "a valid program at a loop boundary may be admitted." When SMT is
-unavailable, times out, or is unimplemented (RFC-027 impl: in_progress), the fallback is to traverse
-the back edge and conservatively reject the program; everything that should be rejected is still
-rejected. **Conservatism without SMT is equivalent to rejecting every borrow + write inside a loop,
-on par with Rust NLL** (Rust's production-grade borrow checking likewise uses no SMT). SMT is a pure
-precision gain and does not block delivery of the sound core.
+**SMT is a precision layer, not a trust root.** Intervals, reverse BFS, and break cuts generate
+candidate structural evidence, which the proof kernel verifies. SMT logical cuts only add
+loop-boundary forms that may be allowed through; without a kernel-checked certificate, there is no
+`Proved`.
+
+When SMT is unavailable, times out, is unimplemented, or produces an incomplete certificate, the
+producer returns `Unproven` and the compiler rejects the corresponding obligation. When structural
+analysis can confirm a conflict, it returns `Disproved`; when it can only confirm insufficient
+information, it retains `Unproven`. The two kinds of failure must not be conflated into the same
+diagnostic.
 
 ---
 
@@ -205,38 +239,38 @@ precision gain and does not block delivery of the sound core.
 
 ```yaoxiang
 data = vec![1, 2, 3]        # Node 1
-view = &data                # Node 2: consumes data, produces ReadToken(#1)
-x = view.total_count        # Node 3: consumes view (the last consumer of #1)
+view = &data                # Node 2: consume data, produce ReadToken(#1)
+x = view.total_count        # Node 3: consume view (= #1's last consumer)
 data.push(4)                # Node 4: requires WriteToken(data)
 ```
 
-Reverse BFS starts from `view.total_count` (node 3) → node 3 is the last consumer of #1 → node 4 >
-node 3 → node 4 is not unsafe → ✅
+Reverse BFS starts at `view.total_count` (node 3) → node 3 is #1's last consumer → node 4 > node 3 →
+node 4 is not in unsafe → ✅
 
 ### if/else: No Special Rules
 
 ```yaoxiang
 view = &data
 if cond {
-    use(view)               # The then branch consumes view
+    use(view)               # then branch consumes view
 } else {
-    do_something_else()     # Does not touch view
+    do_something_else()     # does not touch view
 }
-data.push(4)                # The last consumer of view is inside the if → no consumer after the if → ✅
+data.push(4)                # view's last consumer is inside the if → no consumers after the if → ✅
 ```
 
-An if/else is a composite node in the DAG. Internal consumption is attributed to this node. It does
-not merge branch states or conservatively combine them. **Whether a later consumer exists comes down
-to an integer comparison.**
+An if/else is one composite node in the DAG. Internal consumption is attributed to that node. Branch
+states are not merged, and there is no conservative voting. **Whether a later consumer exists is an
+integer comparison.**
 
-> **Clarification**: "does not merge branch states" refers only to **borrowing liveness** (backward
-> BFS over brand consumers). **Move state** (variable ownership) is a separate analysis:
-> per-CFG-node forward dataflow (NLL/Polonius style), with a conservative **meet** at branch joins
-> (Moved in either branch → Moved at the join). A branch made unreachable by a literal (`if false`)
-> does not participate. The two analyses are layered: borrowing liveness asks "is there a later
-> consumer?", while move analysis asks "might the variable already have been transferred?"
+> **Clarification**: “Do not merge branch states” applies only to **borrow liveness** (reverse BFS
+> over brand consumers). **Move state** (variable ownership) is a separate analysis: per-CFG-node
+> forward dataflow (NLL/Polonius style), with a **conservative meet** at branch merges (Moved in
+> either branch → Moved at the merge); statically unreachable branches (`if false`) do not
+> participate. The two are layered: borrow liveness asks “is there a later consumer,” while move
+> analysis asks “might the variable already have been moved?”
 
-### if/else with a Returning Value That Escapes
+### if/else with a Return Value That Escapes
 
 ```yaoxiang
 view = &data
@@ -245,13 +279,13 @@ result = if cond {
 } else {
     something_else
 }
-use(result)                  # Indirectly consumes view
+use(result)                  # indirect consumption of view
 data.push(4)                 # view still has a consumer (use(result))
-                             # → push is in unsafe → ❌ correct error
+                             # → push is unsafe → ❌ correct error
 ```
 
 view escapes through the return value → `use(result)` is a consumer of view → walking backward from
-`push` reaches `use(result)` → unsafe.
+`push` can reach `use(result)` → unsafe.
 
 ### Loops: break Cuts the Back Edge
 
@@ -266,8 +300,8 @@ loop {
 }
 ```
 
-Reverse BFS starts from `use(view)` → back edge → moves forward to `data.push(4)` → encounters
-`break` → **cut** → `data.push(4)` is not unsafe → ✅
+Reverse BFS starts at `use(view)` → back edge → move forward to `data.push(4)` → encounter `break` →
+**cut** → `data.push(4)` is not in unsafe → ✅
 
 Without a break:
 
@@ -275,8 +309,8 @@ Without a break:
 view = &data
 loop {
     use(view)
-    data.push(4)             # No break cut → the back edge can be traversed → use(view) in the next iteration is reachable
-                             # → push is in unsafe → ❌ correct error
+    data.push(4)             # no break cut → back edge is traversable → next iteration's use(view) is reachable
+                             # → push is unsafe → ❌ correct error
 }
 ```
 
@@ -289,66 +323,73 @@ while i < n {
     use(view)                # consumer
     i += 1
     if i == n {
-        data.push(4)         # Path condition: i == n
+        data.push(4)         # path condition: i == n
     }
 }
 ```
 
-Reverse BFS starts from `use(view)` → back edge → reaches `data.push(4)` → checks the path condition
-`i == n` → SMT query: `i == n ⇒ !(i < n)`? → Proved → **logical cut** → `data.push(4)` is not unsafe
-→ ✅
+Reverse BFS starts at `use(view)` → back edge → move to `data.push(4)` → inspect path condition
+`i == n` → the SMT producer generates a candidate certificate for `i == n ⇒ !(i < n)` →
+`Kernel::check` returns Proved → **logical cut** → `data.push(4)` is not in unsafe → ✅
 
-Note that the decision target is the **write node's own** path condition (`i == n` belongs to
-`data.push(4)` inside the `if` branch), not the path condition of the back-edge node.
+Note that the target of the determination is the path condition of the **write node itself**
+(`i == n` belongs to the `data.push(4)` inside the `if` branch), not the path condition of the
+back-edge node.
 
 ---
 
 ## Essence: A Brand ID Is `'a`
 
-Do not say "we do not need `'a`." Say "`#42` is `'42`."
+Do not say “we do not need `'a`.” Say “`#42` is `'42`.”
 
-| Rust                                       | YaoXiang                           | Equivalence                              |
-| ------------------------------------------ | ---------------------------------- | ---------------------------------------- |
-| `'a`                                       | `#42`                              | Compile-time lifetime identifier         |
-| `'a: 'b` outlives constraint               | `#42` is a prefix of `#42.field_x` | String prefix comparison = partial order |
-| NLL liveness propagation (CFG fixed point) | Reverse BFS (DAG)                  | Both are reachability computations       |
-| Polonius facts                             | SMT logical cut                    | Both are path-condition reasoning        |
-| Constraint-system fixed-point solving      | Brand-tree prefix matching + BFS   | Different encoding, same problem         |
+| Rust                                       | YaoXiang                           | Equivalence                                       |
+| ------------------------------------------ | ---------------------------------- | ------------------------------------------------- |
+| `'a`                                       | `#42`                              | Compile-time lifetime identifier                  |
+| `'a: 'b` outlives constraint               | `#42` is a prefix of `#42.field_x` | String-prefix comparison = partial-order relation |
+| NLL liveness propagation (CFG fixed point) | Reverse BFS (DAG)                  | Both compute reachability                         |
+| Polonius facts                             | SMT logical cutting                | Both reason about path conditions                 |
+| Constraint-system fixed-point solving      | Brand-tree prefix matching + BFS   | Different encodings of the same problem           |
 
-**We have not invented a new analysis. We have merely lowered `'a` from the type-signature layer to
-the proof layer.** A brand ID does exactly what `'a` does—it identifies a borrow, tracks derivation
-relationships, and determines conflicts. There is only one difference: `'a` appears in type
-signatures written by users; `#42` exists inside the compiler.
+**We have not invented a new analysis. We have merely moved `'a` from the type-signature layer down
+to the proof layer.** A brand ID does exactly what `'a` does—mark the identity of a borrowing, track
+derivation relationships, and determine conflicts. There is only one difference: `'a` appears in
+type signatures written by users; `#42` exists inside the compiler.
 
-There is nothing shameful about this. Curry-Howard says that types are propositions and programs are
-proofs. `'a` is not part of the proposition—it is part of the proof strategy. Rust writes the proof
-strategy into the proposition's signature. We put it back where it belongs.
+There is nothing embarrassing about this. Curry-Howard says that types are propositions and programs
+are proofs. `'a` is not part of the proposition—it is part of the proof strategy. Rust writes the
+proof strategy into the proposition signature. We put it back where it belongs.
 
-### What Language Design Constraints Eliminate
+### What the Language-Design Constraints Eliminate
 
-| Source of complexity                           | Avoided? | Reason                                                                                 |
-| ---------------------------------------------- | -------- | -------------------------------------------------------------------------------------- |
-| Variable shadowing                             | ✅       | The language prohibits it—one name always refers to the same thing                     |
-| Borrowing across `for` iterations              | ✅       | Every iteration has a new binding—iterations are naturally isolated                    |
-| `'a` lifetime annotations                      | ✅       | Brand paths such as `#42.field_x` are inferred by the compiler                         |
-| Named lifetimes + constraint propagation       | ✅       | Brand-path prefix comparison replaces explicit constraint sets                         |
-| Borrow-graph constraint solving (Polonius)     | ✅       | Brand-tree prefix matching + DAG consumer queries                                      |
-| Borrow-liveness propagation within loop bodies | ❌       | As in Rust, this must be handled—using reverse BFS + logical cuts                      |
-| Conservatism for conditional branches          | ❌       | As in Rust—SMT covers what can be proved, and the remainder is conservatively rejected |
+| Complexity Source                               | Avoided? | Reason                                                                     |
+| ----------------------------------------------- | -------- | -------------------------------------------------------------------------- |
+| Variable shadowing                              | ✅       | The language forbids it—one name always refers to the same thing           |
+| Borrowing across `for` iterations               | ✅       | Every iteration creates a new binding—iterations are naturally isolated    |
+| `'a` lifetime annotations                       | ✅       | Brand path = `#42.field_x`, inferred by the compiler                       |
+| Named lifetimes + constraint propagation        | ✅       | Brand-path prefix comparisons replace explicit constraint sets             |
+| Borrow-graph constraint solving (Polonius)      | ✅       | Brand-tree prefix matching + DAG consumer queries                          |
+| Borrow-liveness propagation through loop bodies | ❌       | Requires the same handling as Rust—use reverse BFS + logical cuts          |
+| Conditional-branch conservatism                 | ❌       | The producer + kernel cover what can be proved; the remainder fails closed |
 
 ### Why a DAG Is Feasible
 
 Three language-design constraints in YaoXiang make DAG analysis feasible:
 
-- **No variable shadowing**—one name always refers to the same thing, eliminating the need to track
-  rebinding
-- **A new binding for every `for` iteration**—iterations are naturally isolated, with no borrowing
-  across iterations
-- **Structured concurrency**—clear task boundaries eliminate the need for liveness propagation
-  across tasks
+- **No variable shadowing**—one name always refers to the same thing, so there is no need to track
+  across rebinding
+- **A new binding for each `for` iteration**—iterations are naturally isolated, with no
+  cross-iteration borrowing
+- **Structured concurrency**—TaskScope provides explicit borrow-liveness boundaries, and close
+  provides a unified settlement point
 
-These constraints eliminate the main sources of complexity in Rust's CFG fixed-point iteration. A
-DAG is not "more advanced" than a CFG—simpler language design permits simpler analysis.
+These constraints eliminate the main sources of complexity in Rust CFG fixed-point iteration. A DAG
+is not “more advanced” than a CFG—it is that a simpler language design permits a simpler analysis.
+
+The DAG here is the **borrow-liveness DAG**: nodes represent proof events such as creation, use,
+write, Release, and TaskScope close, while edges represent control-flow and derived-consumption
+relationships. Task scheduling in RFC-024 uses dynamic dependencies formed by Future readiness,
+result reads, joins, and explicit synchronization. The borrow-liveness DAG does not provide
+execution order to the scheduler and does not share authoritative facts with the scheduling DAG.
 
 ---
 
@@ -356,10 +397,10 @@ DAG is not "more advanced" than a CFG—simpler language design permits simpler 
 
 ### System Predicate Inventory
 
-The compiler automatically generates the following propositions and sends them through the RFC-027
-proof pipeline:
+The compiler automatically generates the following propositions and sends them to RFC-027's proof
+pipeline:
 
-| System predicate  | Trigger                        | Proposition form                              |
+| System Predicate  | Trigger                        | Proposition Form                              |
 | ----------------- | ------------------------------ | --------------------------------------------- |
 | `borrow_conflict` | Requires WriteToken(v)         | `forall t ∈ conflicting(v): dead_at(t, node)` |
 | `use_after_move`  | Uses variable v                | `¬moved(v)`                                   |
@@ -368,17 +409,17 @@ proof pipeline:
 | `mut_violation`   | Writes to immutable variable v | `is_mut(v)`                                   |
 
 The existing `BorrowChecker`, `MoveChecker`, `DropChecker`, and `MutChecker` **become proposition
-emitters**—they do not disappear; they change identity. They generate propositions, and the pipeline
-verifies those propositions.
+generators**—they do not disappear; they change roles. They generate propositions, and the pipeline
+verifies them.
 
 ### Brand Tree
 
-RFC-009 §2.7's brand mechanism is formalized as a brand tree.
+RFC-009's borrow provenance and permission mechanisms are formalized as a brand tree.
 
-**Token semantics—freezing takes priority over copying**:
+**Token semantics—freezing takes precedence over copying**:
 
-The essential difference between `&T` and `&mut T` is not "whether it can be copied," but "whether
-concurrent writing is allowed":
+The essential difference between `&T` and `&mut T` is not “can it be copied,” but “is concurrent
+writing allowed”:
 
 ```
 ReadToken(T)： 授予只读权限，同时冻结源数据 T——任何 WriteToken(T) 在此期间
@@ -408,38 +449,45 @@ BrandTree:
   nodes: Map<BrandId, BrandNode>
 
 BrandNode:
-  id: BrandId               # "#42", "#42.field_x"
+  id: BrandId               # "#42"、"#42.field_x"
   kind: ReadToken | WriteToken
-  source_var: Operand
-  parent: Option<BrandId>   # Parent node of the derivation relationship
+  owner: Operand            # Root owner responsible for keeping the data alive
+  source_var: Operand       # Direct source binding or parameter
+  access_path: FieldPath    # Field access path from the root owner
+  task_scope: Option<NodeId> # Close node of the TaskScope to which the borrow belongs
+  parent: Option<BrandId>   # Parent node in the derivation relationship
   children: Set<BrandId>    # Derived child tokens
   consumers: Set<NodeId>    # DAG nodes that consume this token
-  ref_count: usize          # Number of safe copies while the ReadToken holds the freeze
+  ref_count: usize          # Safe-copy count while the ReadToken's freeze is in effect
 ```
 
-**Conflict determination**—the enforcement mechanism for the freezing guarantee:
+**Conflict determination**—the enforcement mechanism provided by freezing:
 
 ```rust
-fn conflicts(a: &BrandId, b: &BrandId) -> bool {
-    // Conflict condition: same source + at least one side is a write + overlapping brand paths
+fn conflicts(a: &BrandNode, b: &BrandNode) -> bool {
+    // Conflict condition: same source + at least one side is a write + brand paths overlap
     // This means:
-    //   1. ReadToken vs ReadToken → no conflict (both are read-only, so there can be no mutation)
-    //   2. WriteToken vs ReadToken → conflict (the write breaks the read's freezing guarantee)
+    //   1. ReadToken vs ReadToken → no conflict (both are read-only, with no mutation)
+    //   2. WriteToken vs ReadToken → conflict (the write breaks the read's freeze guarantee)
     //   3. WriteToken vs WriteToken → conflict (two writes cannot coexist)
-    a.source() == b.source()
+    a.owner() == b.owner()
         && (a.is_write() || b.is_write())
-        && (a.is_prefix_of(b) || b.is_prefix_of(a))
+        && (a.access_path.is_prefix_of(b.access_path)
+            || b.access_path.is_prefix_of(a.access_path))
 }
 ```
 
-O(depth) string-prefix comparison, depth ≤ 3. Constant-time.
+O(depth) string-prefix comparison, with depth ≤ 3. This is constant-time complexity. No conflict is
+generated when the root owners differ or the field paths can be proved non-overlapping. When owner
+identity, write permission, or the path relationship cannot be determined, the corresponding
+obligation returns `Unproven`.
 
 ### Reverse-BFS Liveness Analysis
 
-This algorithm introduces a "token creation time" dimension. Token liveness is an **interval**
-`[created_at, last_use]`, not a reverse-reachable set; a write operation conflicts only within the
-token's live interval. This covers the valid "write first, borrow later" ordering (§2.4 semantics: a
-parameter token is released when the call ends), avoiding a false positive.
+This algorithm introduces a “token creation time” dimension. Token liveness is the **interval**
+`[created_at, last_use]`, not a reverse-reachable set; a write operation conflicts with a token only
+within the token's liveness interval. This covers the legal “write first, borrow later” order (§2.4
+semantics: a parameter token is released when the call ends) and avoids false positives.
 
 ```
 算法：check_borrow(token, node, dag, brand_tree)
@@ -448,7 +496,7 @@ parameter token is released when the call ends), avoiding a false positive.
   token: 需要检查的 WriteToken
   node:  写操作所在的 DAG 节点
 
-输出：Proved | Disproved
+输出：Proved | Disproved | Unproven
 
 算法：
   # Fast path: reverse BFS
@@ -460,46 +508,61 @@ parameter token is released when the call ends), avoiding a false positive.
     unsafe.add(cur)
 
     for each pred in dag.predecessors(cur):
-      # Structural cut: do not traverse break
+      # Structural cut: do not cross break
       if pred 是 break 边:
         continue
 
       # Back edge → check whether SMT fallback is needed
       if pred 是回边:
-        path_cond = 写节点 node 的路径条件   # The decision target is the write node's own condition
+        path_cond = 写节点 node 的路径条件   # The target is the write node's own condition
         loop_cond = 循环条件
-        # First check whether it can be cut structurally (the corresponding break has already cut the path → this path is not taken)
-        # Then examine the path condition
+        # First check whether it can be cut structurally (the corresponding break already cut the path → it will not be reached)
+        # Then inspect the path condition
         if path_cond 非空:
           result = smt_fallback(path_cond, loop_cond)   # ← Slow path
           if result == Proved:
             continue                    # Logical cut
-        # No path condition, or SMT cannot prove it → traverse the back edge
+        # No path condition or the cut proposition was not Proved → traverse the back edge
         # fall through
 
       if pred ∉ unsafe:
         queue.push(pred)
 
-  # Decision (write first, borrow later)
+  # Determination (write first, borrow later)
   # node < created_at(token) → the token did not exist when the write occurred → Safe
   if node ∈ unsafe and created_at(token) ≤ node:
-    return Disproved
+    candidate = 冲突反例候选
+    proposition = 写操作与活跃令牌冲突
   else:
-    return Proved
+    candidate = 无冲突结构证明候选
+    proposition = 写操作不与活跃令牌冲突
+  return Kernel::check(Γ, candidate, proposition, signature)
 
 
 smt_fallback(path_cond, loop_cond):
-  # Called only when there is a back edge + a path condition
-  # Uses the RFC-027 proof pipeline and shares the same SMT solver and budget
-  return smt.prove(path_cond ⇒ !loop_cond)
+  # Called only on a back edge with a path condition
+  # The SMT producer provides only a candidate proof; the kernel gives the three-valued conclusion
+  candidate = smt_producer(path_cond ⇒ !loop_cond)
+  return Kernel::check(Γ, candidate, path_cond ⇒ !loop_cond, signature)
   # Proved → logical cut
-  # Disproved / Unproven → do not cut; traverse the back edge (conservative rejection)
-  # SMT unavailable/timed out/unimplemented = Disproved branch—
-  # SMT affects only precision (whether a valid program can pass), not soundness (everything that must be rejected is rejected);
-  # Without SMT, conservatism = rejecting every borrow + write within a loop, on par with Rust NLL.
+  # Disproved / Unproven → do not cut; traverse the back edge
+  # unknown / timeout / budget exhausted / missing certificate step → Unproven
+  # unsat does not map directly to Proved, and sat does not map directly to Disproved.
 ```
 
-BrandNode gains the following field:
+The final conclusion follows RFC-027's fail-closed contract:
+
+| Result      | Borrow-Checking Behavior                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `Proved`    | Accept the corresponding borrow, write, or Release obligation                                                            |
+| `Disproved` | Reject compilation and provide the kernel-confirmed counterexample, conflict path, and source location                   |
+| `Unproven`  | Reject compilation and provide the unresolved proposition, reason, and source location; do not treat it as conflict-free |
+
+Normal code generation consumes only `Proved`. `Disproved`, `Unproven`, an unavailable producer, and
+an exhausted budget never produce a safe pass; runtime checks or automatic serialization do not
+substitute for a borrow proof.
+
+BrandNode gains a field:
 
 ```
 BrandNode:
@@ -508,8 +571,8 @@ BrandNode:
 ```
 
 O(N), where the number of SMT calls = the number of back edges × the proportion of back edges with
-path conditions. SMT calls are extremely rare in the actual implementation—they are triggered only
-inside `while` loops when path conditions contain refined type variables.
+path conditions. SMT calls are extremely rare in actual code—they are triggered only by path
+conditions inside `while` loop bodies that contain refined type variables.
 
 ### Path-Condition Collection
 
@@ -517,73 +580,72 @@ This is provided by the existing mechanism in RFC-027 §3.2-3.3:
 
 - **if guard**: `if y > 0` → the true branch pushes `y > 0`
 - **match pattern**: `if let Some(v) = opt` → the branch pushes `opt == Some(v)`
-- **Assignment**: `i += 1`; the compiler maintains variable range information
+- **Assignment**: `i += 1`; the compiler maintains variable value-range information
 - **while cond**: the loop body pushes `cond == true`
 
 Each DAG node carries a set of path conditions. When reverse BFS traverses a back edge, it takes the
-path condition at the back edge's origin and uses SMT to determine whether the next iteration's
-loop-entry condition is excluded.
+write node's path condition, has the producer construct a candidate certificate, and has the kernel
+determine whether it excludes the next iteration's entry condition.
 
 Path-condition propagation rules:
 
-1. **A path condition is attached to the write node itself**: a write operation W within a branch
-   carries that branch's condition (`if i == n { W }` → path_cond(W) = `i == n`). When reverse BFS
-   traverses a back edge, SMT evaluates `path_cond(W) ⇒ !loop_cond` (a path that can reach W must
-   exit the loop → the consumer in the next iteration is unreachable → cut), not the back-edge
-   node's path condition.
-2. **Conservative clearing at joins**: an if/else join point does not carry path conditions from
-   within either branch (the disjunction of the two branch conditions is generally undecidable, so
-   it is cleared directly). A write operation after the join has an empty path_cond → traverse the
-   back edge.
+1. **A path condition is attached to the write node itself**: a write W in a branch carries that
+   branch's condition (`if i == n { W }` → path_cond(W) = `i == n`). When reverse BFS traverses a
+   back edge, the proof pipeline determines `path_cond(W) ⇒ !loop_cond` (a path that can reach W
+   must exit the loop → the next consumer is unreachable → cut), not the path condition of the
+   back-edge node.
+2. **Conservative clearing at joins**: an if/else join point does not carry branch-local path
+   conditions (the disjunction of the two branch conditions is usually undecidable, so it is cleared
+   directly). A write after the join point has an empty path_cond → the back edge is traversed.
 3. **Semantic path conditions**: path_cond is a ConstExpr (the semantics defined in RFC-027 §3.2),
-   not source text; smt_cut translates it into an SMT constraint and solves it.
-4. **No path condition → traverse the back edge directly** (unsafe); do not invoke SMT.
+   not source text; smt_cut translates it into an SMT constraint, and the resulting candidate
+   certificate must still be checked by the kernel.
+4. **No path condition → traverse the back edge directly** (unsafe), without invoking SMT.
 
 ### Interface with RFC-027
 
-Borrowing system predicates and user predicates share the same proof pipeline; the difference lies
-in their **primary proof strategies**:
+Borrow system predicates and user predicates share the same proof pipeline; they differ only in
+their **primary proof strategy**:
 
-| Query type      | Proposition source                      | Primary strategy                        | Fallback                  |
-| --------------- | --------------------------------------- | --------------------------------------- | ------------------------- |
-| Type equality   | Type checker                            | Structural equivalence                  | —                         |
-| User predicate  | Programmer type annotation              | SMT                                     | Programmer proof function |
-| Borrow conflict | Automatically generated by the compiler | **DAG structural analysis (fast path)** | SMT logical cut           |
+| Query Type      | Proposition Source                      | Primary Strategy                        | Fallback                    |
+| --------------- | --------------------------------------- | --------------------------------------- | --------------------------- |
+| Type equality   | Type checker                            | Structural equivalence                  | —                           |
+| User predicate  | Programmer's type annotation            | SMT                                     | Programmer proof function   |
+| Borrow conflict | Automatically generated by the compiler | **DAG structural analysis (fast path)** | SMT producer + kernel check |
 
-The SMT solver's role in borrow checking is: **not the primary mechanism, but a safety net.** It is
-invoked only when a while-loop back edge requires a logical cut. The vast majority of borrow checks
-complete on the fast path—O(N) reverse BFS with zero SMT overhead.
+The SMT solver's role in borrow checking is that of an **untrusted producer**. It is invoked only
+when a while-loop back edge requires a logical cut, and its candidate results do not bypass
+`Kernel::check`. Linear code and structurally cuttable branches produce evidence on the fast path;
+the O(N) reverse BFS consumes no SMT search budget.
 
-### Relationship to the Existing Code
+### Relationship to Existing Code
 
-| Existing component               | Handling                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `BorrowChecker`                  | Becomes `BorrowPredicateEmitter`—generates Hoare propositions for borrows |
-| `MoveChecker`                    | Becomes `MovePredicateEmitter`—generates `¬moved(v)` propositions         |
-| `DropChecker`                    | Likewise—generates Drop-related propositions                              |
-| `MutChecker`                     | Likewise—generates `is_mut(v)` propositions                               |
-| `ControlFlowAnalyzer`            | No longer needed—the pipeline handles everything uniformly                |
-| `liveness_analysis`              | Retained—Drop insertion still requires variable liveness information      |
-| Hardcoded Release in `ir_gen.rs` | Removed—Release positions are driven by DAG consumer analysis             |
+| Existing Component              | Treatment                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `BorrowChecker`                 | Becomes `BorrowPredicateEmitter`—generates Hoare propositions for borrows |
+| `MoveChecker`                   | Becomes `MovePredicateEmitter`—generates the `¬moved(v)` proposition      |
+| `DropChecker`                   | Likewise—generates Drop-related propositions                              |
+| `MutChecker`                    | Likewise—generates the `is_mut(v)` proposition                            |
+| `ControlFlowAnalyzer`           | No longer needed—the unified pipeline handles it                          |
+| `liveness_analysis`             | Retained—Drop insertion still requires variable-liveness information      |
+| `ir_gen.rs` Release hard-coding | Removed—Release placement is driven by DAG consumer analysis              |
 
 ### NLL and Iteration Boundaries
 
-Token liveness is an **interval** `[created_at, last_use]`, not a reverse-reachable set.
-`created_at` is the token creation node; `last_use` is the maximum consuming node identified by
-consumer analysis. The necessary and sufficient condition for write operation W and token T to
-conflict is: `conflicts(T, W) ∧ created_at(T) ≤ node(W) ∧ node(W) can forward-reach last_use(T)`
-(determined by reverse BFS). The valid "write first, borrow later" ordering (§2.4: a parameter token
-is released when the call ends) is directly excluded by `created_at(T) ≤ node(W)`, without any
-special rules. This model makes the claim in §Trade-Offs, Advantage 5, "the algorithm is not
-conservative," hold under every ordering.
+Token liveness is the **interval** `[created_at, last_use]`, not a reverse-reachable set.
+`created_at` = the token's creation node; `last_use` = the maximum consumer node in consumer
+analysis. The necessary and sufficient condition for write operation W and token T to conflict is:
+`conflicts(T, W) ∧ created_at(T) ≤ node(W) ∧ node(W) 可前向到达 last_use(T)` (determined by reverse
+BFS). The legal “write first, borrow later” order is directly excluded by `created_at(T) ≤ node(W)`
+and requires no special rule.
 
-**The token's death point is its last use (NLL), not the end of its lexical scope.**
+**The token death point = the last-use point (NLL), not the end of the lexical scope.**
 
-This is a natural consequence of consumer analysis: a consumer's position defines the token's last
-use. `use(v)` is a consumer of `v` → `v` dies immediately after `use(v)`. No additional `{}` or
-`drop()` is needed to end the token's lifetime early.
+This follows naturally from consumer analysis: a consumer's location defines the token's last use.
+`use(v)` is a consumer of `v` → `v` dies immediately after `use(v)`. No additional `{}` or `drop()`
+is needed to end the token's lifetime early.
 
-**A loop iteration boundary is the death line for token copies.** Three rules:
+**The loop iteration boundary is the death line for token copies.** Three rules:
 
 ```
 规则 1：循环内声明的变量在每次迭代结束时自动死亡。
@@ -599,93 +661,129 @@ use. `use(v)` is a consumer of `v` → `v` dies immediately after `use(v)`. No a
 Example:
 
 ```yaoxiang
-view = &data                          # Loop head: ref_count = 1, consumer = use(view)
 loop {
-    v2: &Point = view                 # Dup inside the loop → ref_count = 2
-    use(v2)                           # Consumer: last use of v2 → v2 dies → ref_count = 1
-    data.push(4)                      # ✅ Safe! v2 is dead; only view remains (ref_count = 1, no write conflict)
-    # Iteration boundary: Rule 3—do not carry v2 into the next iteration. At the start of the next iteration, v2 is recreated by a new binding.
+    view: &Point = &data              # A new read-only token is created each iteration
+    use(view)                         # consumer: last use of view
+    data.push(4)                      # ✅ Writing after the last use is safe; the back edge does not carry this iteration's view
+    # Iteration boundary: view dies; the token is recreated in the next iteration.
 }
 ```
 
-This design does not require an additional "conservative liveness within loops" rule. Reverse BFS
-starts from the consumer; because the consumer is inside the loop body, liveness is confined to the
-current iteration → the back edge is not traversed. This is fully consistent with the loop example
-in RFC-009a §Use-Case Analysis.
+This design requires no additional “conservative loop liveness” rule. Reverse BFS starts at the
+consumer, and because the consumer is inside the loop body → liveness is limited to the current
+iteration → the back edge is not traversed. This is fully consistent with the loop example in
+§Use-Case Analysis of RFC-009a.
 
-### `?` Error Propagation and Scope-Driven Release
+### TaskScope Liveness Boundary and close
 
-`?` is an early return—an additional exit path beyond the normal scope exit. Tokens must be released
-along this path; releasing them in the wrong order results in UB.
+When a subtask captures `&T` or `&mut T`, the borrow-liveness DAG connects the task-submission
+point, consumers inside the task body, and the TaskScope's close node. Scope borrows must not cross
+that close node; values returned or stored in a longer-lived location must separately prove their
+provenance and ownership.
 
-**Release instructions are generated by scope analysis, not hardcoded after Call.**
+- The root owner's liveness covers the entire TaskScope and extends at least until close completes;
+- An `&T` capture extends the read-only freeze on the source path until close, allowing multiple
+  compatible read-only borrows to coexist;
+- An `&mut T` capture requires the write field paths of the subtasks to be non-overlapping, and the
+  parent task does not acquire conflicting capabilities before close;
+- Joining or reading a single Future settles only the corresponding task and does not prematurely
+  restore a parent path still borrowed by other subtasks;
+- When provenance, ownership, or path mutual exclusion cannot be proved, return `Unproven`; when a
+  verifiable conflict exists, return `Disproved`. The compiler does not rewrite the code into shared
+  values or automatically serialize it.
 
-The compiler maintains a list of exit points for every scope:
+TaskScope close first completes the join of **all submitted subtasks**, then settles subtask
+borrows, the captured environment, and scope resources. Only after all subtasks have finished does
+the compiler reclaim the scope-borrow facts and restore the parent path's read, write, or move
+capabilities. Error results propagate according to RFC-024's submission-order rules, but error
+selection does not skip the join of any subtask.
 
-- `}` (normal end of scope)
-- `?` (error propagation and early return)
-- Explicit `return`
+Nested TaskScopes reuse the same owner, provenance, and field-path facts. After the inner close
+completes the join of all inner subtasks, it restores the outer task's capabilities, and the outer
+close subsequently performs the same settlement. An early inner exit does not bypass subtasks that
+remain incomplete in the outer scope.
 
-At every exit point, Release instructions are inserted in reverse declaration order (LIFO) for all
-live tokens in that scope. Parent-child relationships in the brand tree automatically handle
-cascading release of derived tokens:
+The borrow-liveness DAG expresses only the proof events described above and their reachability. When
+tasks run is determined by RFC-024's Futures, joins, and runtime dependencies; close is a semantic
+boundary that must be completed, not a basis for generating scheduling edges from variable names.
+
+### Settlement on Normal Exit, `return`, `?`, and Nested Exits
+
+`?` is an early return—an additional exit path beyond the scope's normal exit. The token must be
+released along this path, and an incorrect release order is UB.
+
+**Release instructions are generated by scope analysis, not hard-coded after Call.**
+
+The compiler maintains a list of exit points for each scope:
+
+- `}` (normal end of the scope)
+- `?` (error propagation, early return)
+- An explicit `return`
+- Exits from nested blocks and nested TaskScopes
+
+At every exit point, Release instructions for all live tokens in that scope are inserted in reverse
+declaration order (LIFO), and Drops are settled according to each token's type. Parent-child
+relationships in the brand tree automatically handle cascading release of derived tokens. When a
+TaskScope is present, the exit path first completes all joins for the corresponding close, then
+restores the parent capabilities and continues outer settlement; normal completion, `return`, `?`,
+and nested exits all share this rule.
 
 ```yaoxiang
 Point.get_x: (self: &Point) -> (&Float, &Point) = {
-    return (&self.x, self)    # Returns the child token &Float + the parent token &Point
+    return (&self.x, self)    # Return child token &Float + parent token &Point
 }
 
-fn use_case(p: Point) -> Result<(), Error> = {
-    (x_ref, p_ref) = p.get_x()?   # If ? propagates:
-    # The brand tree knows that x_ref is derived from p_ref (#42.field_x is a prefix of #42)
-    # Release order: x_ref (child) → p_ref (parent) → automatically satisfies LIFO
+use_case: (p: Point) -> Result<(), Error> = {
+    (x_ref, p_ref) = p.get_x()
+    validate(x_ref)?             # If ? propagates:
+    # The brand tree knows x_ref is derived from p_ref (#42.field_x is a prefix of #42)
+    # Release order: x_ref (child) → p_ref (parent) → LIFO automatically satisfied
     p.modify()                     # WriteToken—all ReadTokens have been released
     Ok(())
 }
 ```
 
-Implementation location: retained in `ir_gen.rs`, but converted to scope-driven operation—no new
-compiler pass is introduced.
+Implementation location: remain in `ir_gen.rs`, but become scope-driven—no new compiler pass is
+introduced.
 
-| Conflict check | O(1) | Every time a token is needed | | DAG consumer query | O(1) | Every time a
-token is needed | | Reverse BFS (fast path) | O(N) | Every time a token is needed, N = number of
-nodes in the block | | SMT logical cut (fallback) | ~1ms | **Extremely rare**—only while + a path
-condition |
+| Operation                  | Design Estimate | Trigger Condition                                            |
+| -------------------------- | --------------- | ------------------------------------------------------------ |
+| Conflict determination     | O(1)            | Whenever a token is needed                                   |
+| DAG consumer query         | O(1)            | Whenever a token is needed                                   |
+| Reverse BFS (fast path)    | O(N)            | Whenever a token is needed; N = number of nodes in the block |
+| SMT logical cut (fallback) | ~1ms            | While-loop back edge + write node has a path condition       |
 
-> The complexities in the table above are **design estimates, not measured values**; "~1ms" and
-> "extremely rare" should be treated as order-of-magnitude expectations rather than measurements,
-> and should be calibrated against observability data after implementation.
+> The complexities above are **design estimates and have not been measured**; “~1ms” is an
+> order-of-magnitude expectation rather than a measurement. After implementation, calibrate them
+> using observability data.
 
-**The conditions for triggering the SMT fallback are extremely restrictive**: all four of the
-following must hold: (1) a while loop, (2) a write operation inside the loop body, (3) a path
-condition after the write that can determine loop termination, and (4) the compiler must rely on
-that condition to cut the back edge. Its prevalence in the actual implementation will be far below
-1%. All other borrow checks complete on the fast path.
+The SMT fallback is triggered only when a while-loop back edge requires a logical cut and the write
+node has a path condition. Without a path condition, the back-edge fact is retained directly and SMT
+is not invoked.
 
-The relationship to RFC-027's user predicates is as follows: user predicates rely primarily on SMT,
-whereas borrowing system predicates rely primarily on structural analysis. Both share the same SMT
-solver and budget cap (RFC-027 §8), but borrowing system predicates consume virtually none of the
-SMT budget.
+Relationship to RFC-027 user predicates: both share the producer, kernel, and budget cap (RFC-027
+§8). Borrow system predicates prioritize structural analysis and request an SMT candidate
+certificate only for logical cuts; every candidate is checked by the kernel.
 
-Linear code → no back edge → Tier 1 completes in O(N) time. A loop + path condition → an SMT
-invocation using linear arithmetic in milliseconds (RFC-027 budget: 100ms). One BFS result can be
+Linear code has no back edges and therefore performs only an O(N) reverse BFS. Producer searches
+triggered by loops and path conditions are constrained by the RFC-027 budget. One BFS result can be
 cached and reused for multiple queries involving the same token.
 
 ### Error-Message Design
 
-**Core principle: error messages contain only symbols the user wrote.**
+**Core principle: error messages contain only symbols that the user wrote.**
 
 Rust's borrow-related errors fall into two categories:
 
-**Variable-level errors**: E0597 (does not live long enough), E0502 (mutable and immutable borrow at
-the same time), E0499 (multiple mutable borrows). Rust is already the benchmark—variable name + line
-number, with no `'a`. YaoXiang matches Rust in precision. All the information is in the brand tree:
-token creation point, consumer location, and request point.
+**Variable-level errors**: E0597 (does not live long enough), E0502 (mutable and immutable borrow
+simultaneously), E0499 (multiple mutable borrows). Rust is already the benchmark—variable name plus
+line number, with no `'a`. YaoXiang achieves equal precision. All the information resides in the
+brand tree: token creation point, consumer location, and request point.
 
 **Signature-level errors**: E0623 (lifetime mismatch), E0106 (missing lifetime specifier), E0477
-(does not satisfy the required lifetime). These center on `'a`. YaoXiang **has no such
-errors**—there is no `'a` in its signatures. This is not "they cannot be reported"; it is that
-things the user never wrote need not be reported.
+(does not satisfy required lifetime). These revolve around `'a`. YaoXiang **does not have such
+errors**—there is no `'a` in its signatures. This is not “they cannot be reported”; it is that
+things the user never wrote do not need to be reported.
 
 Example of a conflict within a function:
 
@@ -700,110 +798,113 @@ Example of a conflict within a function:
   |         ^^^^ 此处需要可变权限
 ```
 
-(On par with Rust E0499 in precision—variable name + line number, with no brand ID.)
+(This matches the precision of Rust E0499—variable name plus line number, with no brand ID.)
 
-Example of an escape across functions:
+Example of cross-function escape:
 
 ```
 错误：`num`（第 4 行）持有的数据来源之一是 `default_str`（第 3 行），
 但 `default_str` 在第 6 行失效，`num` 在第 5 行仍在被使用。
 
-考虑：将 `default_str` 的声明提前到调用方，或使用 `ref default_str` 共享持有。
+考虑：把 `default_str` 的所有者移到覆盖全部使用点的外层作用域，或改用具有公开 Dup/Drop 与活性契约的标准库共享句柄类型。
 ```
 
-(On par with Rust E0597 in precision. The brand summary knows that `num` has two source
-paths—information already available in the compiler and usable in the error wording.)
+(This matches the precision of Rust E0597. The brand summary knows that `num` has two source
+paths—this information already exists in the compiler and can be used in the error wording.)
 
 ---
 
-## Corrections to the Main Body of RFC-009
+## Wiring to the Parent RFC
 
-RFC-009 §"Token Conflict Detection: Flow-Sensitive Liveness Analysis" has been updated:
-
-1. Remove "what is not needed: ... NLL"—not because the conclusion was wrong, but because the
-   rationale was wrong ("tokens are values, so linear tracking is sufficient")
-2. Retain the Tier 1/Tier 2 transition solution; point the complete solution to this RFC
-3. Clarify that the brand ID (`#42`) is `'a`—exactly the same information, encoded differently. This
-   is not a new analysis—it moves the lifetime from the type layer to the proof layer
+RFC-009 defines Move, borrowing permissions, provenance, and resource contracts; this RFC defines
+the brand tree, borrow-liveness DAG, reverse BFS, and exit settlement. RFC-024 defines TaskScope's
+tasks, results, and error protocol; this RFC uses close only as a borrow-liveness boundary. RFC-027
+defines the unified proof kernel and three-valued outcomes; this RFC introduces no separate trusted
+decision entry point.
 
 ---
 
-## Trade-Offs
+## Trade-offs
 
 ### Advantages
 
-1. **No lifetimes in type signatures**: `#42` is `'42`—the same information, encoded in the brand
-   tree and not exposed in type signatures. This claim is unfalsifiable: count how many `'a`
-   parameters Rust's three generic types with reference parameters require, and how many YaoXiang
-   requires. The answer is 3 vs 0.
+1. **No named lifetimes in type signatures**: `#42` is `'42`'s internal encoding. Return provenance
+   and field paths are exposed as part of the call contract, while brand IDs remain hidden from
+   programmers.
 
-2. **Conceptual unification**: borrow checking and user predicates share one proof
-   pipeline—`{P} op {Q}`, with the pipeline verifying P. Consistent with Curry-Howard.
+2. **Conceptual unity**: borrow checking and user predicates share one proof pipeline—`{P} op {Q}`,
+   with the pipeline verifying P. This is consistent with Curry-Howard.
 
-3. **No new analysis framework**: no new analysis framework is introduced. Users are unaware that a
-   "borrow checker" exists—just as they are unaware of the type checker's implementation details.
+3. **Zero new analysis frameworks**: no new analysis framework is introduced. Users do not perceive
+   the existence of a “borrow checker”—just as users do not perceive implementation details of the
+   “type checker.”
 
-4. **Error messages contain only symbols the user wrote**: this eliminates an entire category of
-   errors (E0623, E0106, E0477—all centered on `'a`). Variable-level errors are on par with Rust in
-   precision.
+4. **Error messages contain only symbols that the user wrote**: an entire category of errors
+   disappears (E0623, E0106, E0477—all revolve around `'a`). Variable-level errors achieve the same
+   precision as Rust.
 
-5. **The algorithm is not conservative**: reverse BFS + break cuts + SMT logical cuts. No need for
-   "conservative liveness within loops." No need for "conservative branch merging."
+5. **Structure first and fail closed**: reverse BFS + break cuts + kernel-checked SMT logical cuts.
+   Forms that cannot be proved return `Unproven` and are never silently allowed through.
 
 ### Disadvantages
 
-1. **Not a new invention**: a brand ID does exactly what `'a` does—the constraint-solving complexity
-   inside the compiler has not disappeared; only its encoding has changed from "variable name +
-   constraint set" to "brand path + prefix matching." The only difference for end users is that the
-   signature does not contain `'a`.
+1. **Not a new invention**: a brand ID does exactly what `'a` does—the compiler's constraint-solving
+   complexity has not disappeared; it has merely changed its encoding from “variable name +
+   constraint set” to “brand path + prefix matching.” The only difference for end users is that `'a`
+   is not written in signatures.
 
-2. **An entirely new implementation**: the brand tree exists in the code only as a concept and must
-   be implemented from scratch. BorrowChecker and ControlFlowAnalyzer are replaced.
+2. **Entirely new implementation**: the brand tree exists only conceptually in the code and must be
+   implemented from scratch. BorrowChecker and ControlFlowAnalyzer are replaced.
 
-3. **SMT dependency**: logical cuts depend on Z3 (introduced by RFC-027, with no new dependency).
-   Borrow checking rarely triggers it—only for while + a path condition.
+3. **Producer capability boundaries**: some while-loop path conditions require the SMT producer to
+   provide a candidate certificate. When the producer is unavailable or the evidence is incomplete,
+   the result is `Unproven`, and even a valid program may require refactoring.
 
-4. **A small number of patterns require refactoring**: users must refactor cross-branch borrows that
-   the compiler cannot prove automatically. Unlike Rust's `'a` fallback, where `'a` acts as a crutch
-   (adding the annotation makes it pass), YaoXiang's fallback—proof functions—is not part of the
+4. **A few patterns require refactoring**: cross-branch borrows that the compiler cannot prove
+   automatically require users to refactor their code. Unlike Rust's `'a` fallback, where an
+   annotation can make the program pass, YaoXiang's fallback—a proof function—is not part of the
    MVP.
 
 ---
 
 ## Alternatives
 
-| Alternative                                   | Why it was not selected                                                                                                                                            |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Implement full Rust NLL                       | YaoXiang's design constraints (no shadowing, new bindings for `for`) have already eliminated NLL's main sources of complexity, so a CFG fixed point is unnecessary |
-| Keep the current approach (hardcoded Release) | Insufficient—users must manually manage token scopes                                                                                                               |
-| Analyze only within spawn blocks              | Insufficient—token usage in non-spawn code is the majority                                                                                                         |
-| Replace borrow checking with a GC             | Violates the language-design principles—YaoXiang has no GC                                                                                                         |
+| Alternative                                    | Why It Was Not Selected                                                                                                                                                     |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Implement full Rust NLL                        | YaoXiang's design constraints (no shadowing, a new binding for each `for` iteration) already eliminate the main sources of NLL complexity; a CFG fixed point is unnecessary |
+| Keep the current behavior (hard-coded Release) | Insufficient—users would have to manage token scopes manually                                                                                                               |
+| Analyze only spawn blocks                      | Insufficient—token use in non-spawn code accounts for the majority                                                                                                          |
+| Replace borrow checking with a GC              | Violates the language-design principle—YaoXiang has no GC                                                                                                                   |
 
 ---
 
 ## Implementation Phases
 
-| Phase   | Contents                                                        | Dependencies              |
-| ------- | --------------------------------------------------------------- | ------------------------- |
-| Phase 1 | Brand-tree data structure implementation                        | —                         |
-| Phase 2 | System predicate emitters (Borrow/Move/Drop/Mut → propositions) | Phase 1                   |
-| Phase 3 | Reverse-BFS liveness analysis + pipeline integration (Tier 1)   | Phase 2                   |
-| Phase 4 | Path-condition collection + SMT logical cuts (Tier 2)           | Phase 3 + RFC-027 Phase 2 |
-| Phase 5 | Release instructions driven by DAG consumers                    | Phase 3                   |
-| Phase 6 | Remove ControlFlowAnalyzer and refactor BorrowChecker           | Phase 4                   |
+| Phase     | Content                                                                                       | Dependencies              |
+| --------- | --------------------------------------------------------------------------------------------- | ------------------------- |
+| Phase 1   | Brand-tree data structure implementation                                                      | —                         |
+| Phase 2   | System-predicate generators (Borrow/Move/Drop/Mut → propositions)                             | Phase 1                   |
+| Phase 3   | Reverse-BFS liveness analysis + pipeline integration (layer 1)                                | Phase 2                   |
+| Phase 4   | Path-condition collection + SMT logical cutting (layer 2)                                     | Phase 3 + RFC-027 Phase 2 |
+| Phase 5   | Change Release instructions to be driven by DAG consumers                                     | Phase 3                   |
+| Phase 6   | Delete ControlFlowAnalyzer and refactor BorrowChecker                                         | Phase 4                   |
+| C1 wiring | Owners/return provenance, field paths, TaskScope close, and three-valued fail-closed behavior | Phase 1–5 + RFC-024/027   |
 
 ---
 
 ## Open Questions
 
-- [x] **Cross-iteration semantics for `ref_count` in the brand tree when loops are unrolled**—follow
-      NLL: a token dies after its last use. Copies bound within a loop die at the iteration
-      boundary, and reverse BFS does not carry liveness across iterations. See §NLL and Iteration
-      Boundaries.
-- [x] **Token release order along the `?` error-propagation path**—Release is driven by scope
-      analysis (retained in `ir_gen.rs`). At every scope exit point (`}`, `?`, explicit return),
-      live tokens are released in LIFO order. Parent-child relationships in the brand tree
-      automatically handle cascading release. See §`?` Error Propagation and Scope-Driven Release.
+- [x] **Brand-tree `ref_count` semantics across iterations during loop expansion**—follow NLL: a
+      token dies after its last use. Copies bound within a loop die at the iteration boundary, and
+      reverse BFS does not carry cross-iteration liveness. See §NLL and Iteration Boundaries.
+- [x] **Token release order on normal completion, `return`, `?`, and nested exits**—Release is
+      driven by scope analysis (retained in ir_gen.rs). Every scope exit releases live tokens in
+      LIFO order. Parent-child relationships in the brand tree automatically handle cascading
+      release; TaskScope completes close first. See §Settlement on Normal Exit, `return`, `?`, and
+      Nested Exits.
+- [x] **When TaskScope borrows restore parent capabilities**—they are restored only after close
+      completes the join of all subtasks; normal completion, `return`, `?`, and nested exits share
+      this boundary.
 - [ ] Proof-function syntax (long term, not part of the MVP—does not block any Phase)
 
 ---
@@ -814,11 +915,12 @@ RFC-009 §"Token Conflict Detection: Flow-Sensitive Liveness Analysis" has been 
 - [RFC-027: Compile-Time Predicates and Unified Static Verification](027-compile-time-evaluation-types.md)
   — Proof pipeline
 - [RFC-010: Unified Type Syntax](010-unified-type-syntax.md) — `{}` semantics
-- [RFC-024: Concurrency Model Based on spawn Blocks](024-concurrency-model.md) — spawn DAG
+- [RFC-024: Spawn-Based Structured Concurrency Semantics](024-concurrency-model.md) — TaskScope,
+  Future, and dynamic task dependencies; does not define the borrow-liveness DAG's semantics
 
 ---
 
-## Lifecycle and Disposition
+## Lifecycle and Destination
 
 | Status       | Location                    | Description                         |
 | ------------ | --------------------------- | ----------------------------------- |
