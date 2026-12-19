@@ -1,102 +1,74 @@
 # 实现者手册（HOWTO）
 
-> **本页是所有改动的统一入口，不是规则本体。** 规则的唯一权威：
->
-> - 改代码 → [coding-rules.md](coding-rules.md)（三条禁令 + D0–D4，精确规则本体）与
->   [RFC-039](../rfc/accepted/039-compiler-architecture.md) 与 `architecture/` 附属文档
-> - 改文档 → [docs-rules.md](docs-rules.md)（Diátaxis 分类规则 + 维基式语言风格）
->
-> 本页只做两件事：**动工前强制自检**和**"补丁式修复"的判定**。若本页与规则本体冲突，以规则本体为准。
+本手册给出一次改动的工作顺序：开工前读什么、自检什么、提交前跑什么。规则本体在两份文档：
 
-## 第 0 步：判定你要改什么
+- 代码、测试、脚本与生成物的改动规则：[代码编写规则（coding-rules.md）](coding-rules.md)
+- 文档的分类、语言风格与结构规则：[文档规则（docs-rules.md）](docs-rules.md)
 
-| 你的改动                   | 读哪一节 | 规则本体                           | 提交前验证   |
-| -------------------------- | -------- | ---------------------------------- | ------------ |
-| 改代码（`src/`、`tests/`） | 第一节   | [coding-rules.md](coding-rules.md) | 见第一节末尾 |
-| 改文档（`docs/`）          | 第二节   | [docs-rules.md](docs-rules.md)     | 见第二节末尾 |
-| 两者都改                   | 两节都读 | 两本都守                           | 两套命令都跑 |
+架构与设计依据从 [编译器架构文档索引](architecture/index.md)
+进入；四层模型、阶段契约和 C1–C6 判据分级的总纲见
+[RFC-039 编译器架构](../rfc/accepted/039-compiler-architecture.md)。
 
-注意：改代码常常必须同步改文档——错误码表、CLI 参数、用户可见行为都在文档里有断言。第一节的验收通过不等于完事，先回答「这个行为在哪篇文档里被描述过，要不要跟着改」。
+## 第 0 步：确定改动对象
+
+| 改动对象                               | 开工前读什么                              | 执行步骤         | 提交前验证                     |
+| -------------------------------------- | ----------------------------------------- | ---------------- | ------------------------------ |
+| 代码（`src/`、`tests/`、脚本、生成物） | 《代码编写规则》全文；相关架构与 RFC 正文 | 第一节「改代码」 | 第一节「提交前验证（改代码）」 |
+| 文档（`docs/`）                        | 《文档规则》全文；相关上游 RFC 与设计文档 | 第二节「改文档」 | 第二节「提交前验证（改文档）」 |
+| 代码与文档都改                         | 两份规则都读                              | 两节都执行       | 两套命令都跑                   |
+
+代码改动经常需要同步文档：错误码表、CLI 参数和用户可见行为在文档里都有描述。完成代码验证前，先确认本次行为变更涉及哪些文档、是否需要同步修改。
 
 ## 一、改代码
 
-### 你的改动属于哪一层
+### 开工前自检
 
-先读 [RFC-039](../rfc/accepted/039-compiler-architecture.md) 的四层模型与各层契约，确定改动所属的层；再用 [03](architecture/03-ir-and-criteria.md) 确认它属于 C1–C6 的哪一级。跨层或改变对外契约的改动，先确认决议依据，写不出依据就停下来补。
+- [ ] 已读完《代码编写规则》全文，以及本次改动对应的架构文档和相关 RFC 正文。
+- [ ] 已打开并阅读将要修改的文件和实际上下文，已 grep 相关引用点；判断依据是代码，不只是任务标题或任务描述。
+- [ ] 已按《代码编写规则》第二节「改动判定（D0–D4）」逐项判定，并记下结果：D0 触碰的表与权威源模块；D1 新概念为何不能由既有概念与参数表达；D2 是否与既有概念同语义；D3 是否命中「复制两份行为 / 手工接线 / 三处同义映射」；D4 归入目标模块的哪条既有职责。结果写入 PR 的「职责归属与决策程序」块。
+- [ ] 已确定本次改动的等价性判据级别（C1–C6，定义见
+      [IR 与等价性判据](architecture/03-ir-and-criteria.md)
+      的「等价性判据」表）；按改动实际触及的层选择，跨层时取并集。
+- [ ] 若改动会改变已有行为：已按《代码编写规则》的「语义修正的分流（A–F）」确定主错类型与处理方式。A/B/C 类须有修改前已确认失败的红判据，且不改变原先成功程序的对外表现；D/E/F 类须先取得用户裁决并留下记录。
+- [ ] 若要新增或修改测试：已读
+      [测试编写规范（test-specification.md）](test-specification.md)，并遵守该规范中的命名、AAA 结构、断言消息与文件放置规则。
+- [ ] 若改动会改变 IR 或语料运行行为（前端、IR 构造与变换、标准库 `std`、语料 `.yx`
+      等）：已计划在同一提交更新 IR 快照与语料差分基线，并人工 review 两份 diff；命令见本章「基线再生」。
+- [ ] 若新增「一方登记数据、另一方消费」的机制（如 SemanticDB、`proof_calls`、义务账本）：生产端与消费端已同批交付直驱的端到端测试；消费端测试没有手工构造登记数据。
+- [ ] 没有删除失败测试、放宽判据或增加白名单来让检查通过的打算；实现做不到时按规则如实报告。
+- [ ] 已确认本次改动涉及哪些现有文档、是否需要同步修改；需要时按第二节执行。
 
-### 动工前自检（全部过一遍，写代码之前）
+### 卡住时
 
-- [ ] 我读过本改动对应的架构文档与 RFC 决议原文，不是只看了任务标题
-- [ ] 我读过被改代码的**实际上下文**（打开文件看过，不是凭任务描述想象）
-- [ ] 我知道本任务的验收判据级别（C1 zero-diff / C2 诊断集 / C3 诊断码 / C4 行为等价 / C5
-      AST+诊断+行为 / C6 纯删除）
-- [ ] 我标注过**错误类型（A–F，按 03-ir-and-criteria 的分流判据）**：A/B/C 类（旧行为**非成功**——崩溃/爆栈、静默失败、静默错配、静默给错答案）可随重构顺路修，须**先红后绿**且不改变「原先成功」程序的对外表现；D/E/F 类（用户可见语义／对外契约表／RFC 级设计）必须先经用户裁决（判据见 [03 §语义修正分流](architecture/03-ir-and-criteria.md)）
-- [ ] 我跑过
-      **D0**：本次改动触碰任何表（错误码/opcode/类型/阶段）吗？权威源模块是哪个？——写不出模块名就是没查
-- [ ] 我跑过
-      **D1/D2**：新加的类型/枚举/常量表，能用既有概念+参数表达吗？与既有概念同语义吗？（同语义禁止用 import 别名弥合）
-- [ ] 我跑过 **D4**：新增代码属于目标模块**已有的职责类别**吗？（职责类别权威定义见
-      [01-architecture.md](architecture/01-architecture.md) 目录职责表）
-- [ ] 我跑过 **取舍判据**：我（或方案提出方）的否决理由是否只基于**正确性**与**可读性**？
-      以「改动面大／要引入新机制／成本高」为由否决方案 = 无效否决，review 打回
-      （coding-rules 第二部分）；需用户拍板的取舍按仓库根 `AGENTS.md` 给全四件
-- [ ] 我的新机制是「登记-消费」型吗（一方登记数据、另一方消费）？是的话，生产端与消费端
-      **直驱**的端到端测试同批交付了吗？消费端测试手工构造登记数据 = 静默通道，review 打回
-      （coding-rules 第六部分；先例见 [01-architecture](architecture/01-architecture.md) 的 LSP 能力路由）
-- [ ] 若本任务要写/改测试：我读过 [test-specification.md](test-specification.md)——命名 `test_<what>_<scenario>` 前缀、超 5 行 AAA 三段注释、断言带自定义消息、枚举匹配 `assert!(matches!(...))`、无 `use super::*`、无 inline `mod tests {}`
-- [ ] 若我的改动会改变 IR 或语料运行行为（前端/ir_gen/std/语料 `.yx`）：我计划**同提交**更新 IR 快照与语料差分基线（命令见 AGENTS.md 常用命令区），并人工 review 两者 diff——并行流 #385 曾漏同步快照被门禁拦（先例 dabdfd96）
-- [ ] 若改动按 03-ir-and-criteria 的分流判据走 A/B/C 类，我确认红判据已存在且当前确实是红的
-- [ ] 我没有为了过验收而准备"删掉失败测试"或"放宽判据"——**做不到是实现缺陷，如实报告，不是放宽的理由**（不存在 C5′）
-- [ ] 我问过自己：这个行为在哪篇文档里有描述，本次改动要不要同步改文档（改→第二节）
-
-### 这是不是"补丁式修复"（D3，命中即止）
-
-```
-1) 同一行为需要在 ≥2 处复制？        → 是 → ⛔ 必须提到共享层，禁止复制
-2) 需要新增"第 6 个入口/接线点"？    → 是 → ⛔ 禁止手工接线，改为登记进阶段表
-3) 一次修改要同步改 ≥3 处同义映射？  → 是 → ⛔ 这是架构变更，停工，走设计文档流程
-4) 以上皆否                          → 允许局部补丁，但必须附带回归测试
-```
-
-**第 3 条是本手册存在的理由。**
-"改 ≥3 处同义映射"意味着你在维护一份平行事实——正确动作是消灭平行，不是再加一处。
-
-### 几条容易踩的硬规矩
-
-- **不看的代码不改**：没有打开过文件、没有 grep 过引用点，就不许动它。行号以仓库现状为准，文档行号会漂移。
-- **不留待实现遗留**：核心功能不许出现 `todo!()` / `Vec::new() // Not implemented yet` /
-  "独立 issue 以后再修"。发现了就修；不许带出新遗留。`.42` 的 `upvalue_count` 与 `globals` 两处真丢失必须落盘；`exception_handlers` 是死字段，不落盘。
-- **核实项必须逐行核实**：任务标注"必须逐行核实，不能假定等价"时，把核实结论写进 PR 描述。
-- **删测试换绿灯 = 违规**：提交后测试数不得低于提交前。
-- **机械问题已被工具兜住的部分不要人肉 check**：fmt / clippy / `build.rs` 门禁 /
-  `scripts/ci/check-*.py`。review 只看机器查不了的（职责判定、D3）。
-
-### 卡住了怎么办
-
-| 情况               | 正确动作                                                                                    | 错误动作                       |
-| ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------ |
-| 判据跑不绿         | 如实报告，修实现；怀疑判据错了就回到 [03](architecture/03-ir-and-criteria.md) 提案改判据 | 给判据加白名单/豁免            |
-| 发现设计前提不成立 | 回到 [RFC-039](../rfc/accepted/039-compiler-architecture.md) 或 [03](architecture/03-ir-and-criteria.md) 改判据并说明原因         | 绕开决定悄悄做                 |
-| 任务比预想大       | 拆成可独立验证的小步，每步只带一个判据                                                      | 一个超大 commit 混多个验收判据 |
-| 发现文档与代码矛盾 | 先信代码，再修文档（先例：`layers/README.md` 的层序表与实际调用序不一致）                                 | 照着错的文档写代码             |
+| 情况                   | 动作                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 验证判据不通过         | 如实报告并修实现；怀疑判据本身有错时，回到 [IR 与等价性判据](architecture/03-ir-and-criteria.md) 提案修改判据并取得裁决，不用白名单或豁免绕过。                                 |
+| 发现上游设计前提不成立 | 回到 [RFC-039 编译器架构](../rfc/accepted/039-compiler-architecture.md) 或 [IR 与等价性判据](architecture/03-ir-and-criteria.md) 修改设计或判据并说明原因，不绕开决定继续实现。 |
+| 任务规模超出预期       | 拆成可独立验证的小步，每步只带一个判据。                                                                                                                                        |
+| 文档与代码矛盾         | 对照上游 RFC 或规范判断哪一方违反已写条款：文档写错就改文档；代码违反规范就修代码并按语义修正分流归类。作出判断前不照任一侧继续实现。                                           |
+| 需要用户拍板           | 按仓库根目录 `AGENTS.md` 的「请求用户裁决时」给出四项：情况与证据、逐项优缺点、明确推荐及代价、不可逆或破坏性的部分。                                                           |
 
 ### 提交前验证（改代码）
 
+必跑：
+
 ```bash
-cargo fmt                                              # 格式化（必跑）
+cargo fmt
 cargo clippy --all --all-features --all-targets -- -D warnings
-python scripts/dev/testsuite.py run fast               # 提交前必跑：lib + 集成侧，见下
-python scripts/ci/check-test-channel.py                # 四处口径同源（本页 / AGENTS.md / test-specification / pre-commit）
-python scripts/dev/test-gate-census.py --check         # 普查表与当前树一致（pre-commit 在 .rs / 普查表变动时自动跑）
+python scripts/dev/testsuite.py run fast
+python scripts/ci/check-test-channel.py
+python scripts/dev/test-gate-census.py --check
 ```
 
-`run fast` 的目标集是显式的：`--lib`（src/ 单元测试）加四个集成侧目标
-`integration` / `formatter_integration` / `yx_runner` / `yx_multifile_runner`；
-`pre-commit` 第一段跑的就是这条命令，第二段跑 `cargo test --all --quiet` 拦提交。
-doctest（`cargo test --doc`）与语料差分不在 `run fast` 的覆盖面内，由 CI 兜底。
-预算装不下的独占波会在结束时逐条列出「跳过 N 条测试」并提供降级路径，不静默跳过。
+- `python scripts/dev/testsuite.py run fast` 覆盖 `--lib`（`src/`
+  单元测试）与四个集成测试目标：`integration`、`formatter_integration`、`yx_runner`、`yx_multifile_runner`。pre-commit 第一段运行同一命令，第二段运行
+  `cargo test --all --quiet`；`cargo test --doc` 与语料差分由 CI 执行。`run fast`
+  在预算不足时逐条列出未运行的测试，不静默跳过。
+- `python scripts/ci/check-test-channel.py`
+  校验 testsuite、三处文档口径、pre-commit 与 CI 使用同一测试目标集；`python scripts/dev/test-gate-census.py --check`
+  校验测试普查表与当前树一致。
 
-推送前另跑 CI 独有的门禁——它们不在本地清单里，就等于不存在：
+提交前另跑以下检查（与 CI 一致）：
 
 ```bash
 python scripts/ci/check-docs-truth.py
@@ -105,83 +77,120 @@ python scripts/ci/check-fanout.py --strict
 python scripts/ci/check-docs-refs.py
 ```
 
-**错误码参考页是构建期产物，不入库**：文档站构建时由 `scripts/docs/gen-error-code-docs.py` 从码表注册表与 `locales/*.json` 重新生成（zh 与 en 两侧），因此本地不再「再生入库」。改诊断码时改的是权威源——`define_codes!` 注册表与文案：新增码必须同时补齐 `locales/zh.json` 与 `locales/en.json`，否则生成页该码显示「locales 无条目」。要预览生成结果跑 `node docs/gen-error-docs.js`。
+改诊断码时，权威定义在 `src/util/diagnostic/codes/` 的码表注册表与
+`locales/zh.json`、`locales/en.json` 的文案中；新增码须同时补齐两份 locale 文案。错误码参考页由
+`scripts/docs/gen-error-code-docs.py` 在构建期生成，不入库；本地预览生成结果可运行
+`node docs/gen-error-docs.js`。
+
+#### 基线再生
+
+改动影响 IR 或语料行为时，在同一提交再生基线并人工 review diff：
+
+```bash
+UPDATE_SNAPSHOTS=1 cargo test --lib snapshot -- --ignored
+cargo run --quiet --example corpus_probe > tests/baselines/corpus-parity.jsonl
+```
 
 ## 二、改文档
 
-### 分类：这篇文档属于哪个目录
+### 开工前自检
 
-用 [docs-rules.md](docs-rules.md) §1 的决策树回答，答案必须唯一（tutorial / guide / reference /
-explanation / dev / rfc）。**答不出唯一答案，说明这篇文档在服务两种受众——先拆分，再动手。**
+- [ ] 已读完《文档规则》全文，并用《文档规则》第 1 节的分类规则确定目标目录；每篇文档只有一个分类，答案属于 tutorial
+      / guide / reference / explanation / dev / rfc 之一。
+- [ ] 已 grep 同类内容并查过 `docs/glossary.json`
+      与既有文档；同一内容只保留一处，能并入既有文档就在既有文档上修改，不新建重复文档。
+- [ ] 新增文档已写 frontmatter 的 `title`；已在 `docs/src/.vitepress/config.js` 与
+      `docs/src/.vitepress/i18n/en.json` 挂好侧边栏（自动扫描目录内文件的栏目无需手工登记）。
+- [ ] 移动或重命名文档时，已按下方「移动文档六同步」完成全部同步。
+- [ ] 规范或设计正文的改动已核对上游 RFC 或设计文档及同层相邻文档：本次结论有上游依据，同一张表或同一组术语没有第二份定义（见《文档规则》第 5 节）。
+- [ ] 语言风格已按《文档规则》第 2 节检查：主动语态、确定陈述、现在时、一句一意、术语一致、无营销词；代词都有唯一指代对象，否则改用了具体名称。
+- [ ] 每个行为断言都能由代码或测试证实；可执行示例已能运行（`python scripts/ci/check-docs-examples.py`
+      会运行这些示例），无法执行的示例按规则标注 `<!-- docs-example: skip -->` 并给出理由。
+- [ ] 引用写清目标文档的确切路径与章节标题，不写裸编号（如「见 03」）或行号；确需逐字核对的行号，按《文档规则》第 3 节从对应 revision 上重取。
 
-### 动工前自检（全部过一遍，改文档之前）
+### 移动文档六同步
 
-- [ ] 我用 docs-rules §1 决策树确定了目录，答案唯一
-- [ ] 我 grep 过同类内容；同一内容没有 ≥2 处副本（有则合并，不新增第 3 处）
-- [ ] 我查过 docs/glossary.json 与既有文档，沿用既有术语，没有生造新名字
-- [ ] 新增文档：frontmatter `title` 已写；侧边栏已挂（`config.js` +
-      `i18n/en.json`；generateSidebar 扫描目录内的文件无需手工挂载）
-- [ ] 移动/重命名文档：六处同步全部完成（见下方「移动文档六同步」）
-- [ ] 语言风格已过 docs-rules §2：主动语态、确定陈述句、现在时、术语一致、无营销词
+移动文件等于修改 URL，以下六项都要完成：
 
-### 移动文档六同步（移动 = 改 URL，缺一不可）
+1. 用 `git mv` 移动文件，保留文件历史。
+2. 用 grep 找出全站对旧路径的引用并更新为相对路径；构建的死链检查会拦截遗漏。
+3. 同步更新 `docs/src/.vitepress/config.js` 与 `docs/src/.vitepress/i18n/en.json`
+   中的侧边栏和导航路径。
+4. 同步移动 `docs/src/en/` 下英文镜像的对应文件。
+5. 更新引用该路径的脚本与配置：`scripts/`、`docs/scripts/`、`.github/`
+   工作流、`AGENTS.md`、`README.md`。
+6. 更新 `docs/src/.i18n-cache.json` 中包含该路径的缓存键。
 
-1. 用 `git mv` 移动（保留文件历史）
-2. 全站链接：grep 旧路径逐一更新（构建的死链检查会兜底，但不替你做）
-3. 侧边栏与导航：`docs/src/.vitepress/config.js` 与 `docs/src/.vitepress/i18n/en.json`
-4. en/ 镜像：同步移动对应英文文件
-5. 引用了该路径的脚本与配置：`scripts/`、`docs/scripts/`、`.github/`
-   工作流、`AGENTS.md`、`README.md`
-6. `docs/src/.i18n-cache.json` 的缓存键（键含文件路径）
+### 局部修改还是结构问题
 
-### 这是不是"补丁式修复"（文档版 D3，命中即止）
-
-```
-1) 同一内容要改到第 2 处副本？                    → 是 → ⛔ 合并副本，只留一处
-2) 要给一个目录新增第 N 个"例外说明"？           → 是 → ⛔ 这是分类问题，先调结构
-3) 读者要在两个顶级目录间来回跳转才能凑齐一件事？ → 是 → ⛔ 拆分或合并，先调结构
-4) 以上皆否                                        → 允许局部修改
-```
+同一内容需要复制到第 2 篇文档、要给某个目录再加一条例外说明，或读者要在两个顶级目录之间来回跳转才能读完一件事时，先按《文档规则》第 0 节第 3 条调整结构（合并重复内容、拆分受众），再修改内容。
 
 ### 提交前验证（改文档）
 
 ```bash
 cd docs
-pnpm docs:build                                # 死链零容忍，构建必须绿
-pnpm lint:md                                   # markdownlint
-pnpm format:md:check                           # prettier
-python ../scripts/ci/check-docs-examples.py    # 文档示例真实执行
-python ../scripts/ci/check-docs-orphan.py      # 孤儿页与重复 H1
-python ../scripts/ci/check-docs-truth.py       # 版本注入与事实对账
-python ../scripts/ci/check-docs-refs.py        # 引用路径可解析（入库路径才算）
+pnpm docs:build
+pnpm lint:md
+pnpm format:md:check
+python ../scripts/ci/check-docs-examples.py
+python ../scripts/ci/check-docs-orphan.py
+python ../scripts/ci/check-docs-truth.py
+python ../scripts/ci/check-docs-refs.py
 ```
 
-markdownlint 抓不到 VitePress 的 Vue 编译错误（尖括号占位符被当成元素，报 `Element is missing end tag`），而它在仅含 docs 的提交里会被判 `no files to check` 跳过——**真构建是唯一判据**。占位符一律进反引号。
-
-改了 `rfc/` 的，再加一条：
+- `pnpm docs:build` 检查死链并渲染全部文档；结构是否正确以该构建产出的 `dist/**/*.html`
+  为准（见《文档规则》第 3 节）。
+- markdownlint 不编译 Vue 模板。裸尖括号会被 VitePress 当成元素并报
+  `Element is missing end tag`，所以占位符一律放在反引号内。
+- 改动 `rfc/` 时另跑：
 
 ```bash
-python ../scripts/rfc/check_tracking.py        # RFC 状态一致性
+python ../scripts/rfc/check_tracking.py
 ```
 
 ## 三、验证量测（批次树）
 
-量测必须在**冻结的 revision** 上做。cargo 的指纹含源码路径——**换树 = 全量重建，同一棵树切 revision = 增量**，所以一个批次一棵树，统一走 `scripts/dev/scratch.py` 的批次树（`target/yx-scratch/<batch>/tree`，已被 `.gitignore` 覆盖）；不自创构建命令。工作区是 linked worktree、cargo workspace 元数据无法解析时，可以在独立 clone 中建批次树，但 clone 也必须冻结到被测 revision。
+量测在冻结的 revision 上做。cargo 的指纹包含源码路径：换树会触发全量重建，同一棵树切换 revision 才走增量。因此每个批次一棵树，统一使用
+`scripts/dev/scratch.py` 的批次树 `target/yx-scratch/<batch>/tree`（整个批次目录树已被 `.gitignore`
+覆盖），不另创构建命令。工作区为 linked worktree、cargo
+workspace 元数据无法解析时，可以在冻结到同一被测 revision 的独立 clone 中建立批次树。
 
-**收尾必须清理**：批次结束必须 `release` + `gc`，并删除 clone、探针、日志等临时目录；任务输出要贴 `scratch.py status`（无批次树残留）。有残留 = 验证未完成，门禁红。
+每批收尾执行 `release` 和 `gc`，并删除本次创建的 clone、探针、日志等临时目录；任务输出贴出
+`python scripts/dev/scratch.py status` 的结果，确认没有批次树残留。有残留视为验证未完成。
 
-流程：`init <batch>` 建树（首次全量约 5 分钟 / 约 3 GB）→ `use <batch> --rev <sha> --by <成员> --task <id>` 上锁切 revision → `build <batch>` 统一构建（默认执行 `cargo build --bin yaoxiang-rs`）→ 量测 → `release <batch>` 解锁 → 收口 `gc` 并把 `status` 输出贴进任务输出。性能量测使用 `build <batch> --release`，产物位于批次树的 `target/release/`；功能验证默认使用 debug 档。两种档位都只能通过该入口构建，不要自创命令。参数见 `python scripts/dev/scratch.py --help`。
+流程：
 
-- **同一时刻只允许一个持有者**；实现者不进这棵树（它在主仓工作树写代码）。
-- 确需两人真并行量测不同 revision 时，才开 `<batch>-b` 第二棵树，并在批次记录里写明理由（代价 = 再一次全量构建）。
-- **`trial` 的命令形态**：`trial <batch> --patch <p> -- <command...>`（推荐；`--` 之后的 token 原样作为命令，命令可含 `-`/`--` 参数）与 `trial <batch> <command...> --patch <p>`（命令不含 `-` 开头参数时可用）等价。`--patch` 必须写在 `--` 之前；命令不可为空；混用两种形态（`--` 前后都有命令）会被拒绝（exit 2）。
-- **`trial` 之后必须 `build` 再量测**：trial 的机械还原只覆盖源码文件，变异版测试已把批次树二进制重编——不重建则后续量测全部出自变异产物。
-- 探针（`.yx`）也放 `target/yx-scratch/<batch>/`（`target/` 被忽略，不进语料差分）；它是工作区产物，不是文档出处（见 AGENTS 元规则 ①）。
+1. `python scripts/dev/scratch.py init <batch>`：建立批次树（首次全量构建约 5 分钟、占用约 3 GB）。
+2. `python scripts/dev/scratch.py use <batch> --rev <sha> --by <成员> --task <id>`：上锁并切到被测 revision。
+3. `python scripts/dev/scratch.py build <batch>`：统一构建，默认执行
+   `cargo build --bin yaoxiang-rs`。性能量测使用
+   `python scripts/dev/scratch.py build <batch> --release`，产物在批次树的
+   `target/release/`；功能验证使用默认的 debug 档。两种档位都只通过 `scripts/dev/scratch.py build`
+   构建。
+4. 执行量测或探针。
+5. `python scripts/dev/scratch.py release <batch> --by <成员>` 解锁，再执行
+   `python scripts/dev/scratch.py gc` 收口并贴出 `status`。
 
-## 参考
+约束：
 
-- [coding-rules.md](coding-rules.md) — 三条禁令、D0–D4、红线、review 清单（**代码规则本体**）
-- [docs-rules.md](docs-rules.md) — Diátaxis 分类规则、维基式语言风格（**文档规则本体**）
-- [03-ir-and-criteria.md](architecture/03-ir-and-criteria.md) — C1–C6 判据定义
-- [01-architecture.md](architecture/01-architecture.md) — 职责类别权威定义、目标目录结构
-- [RFC-039](../rfc/accepted/039-compiler-architecture.md) — 四层模型、阶段契约、判据分级
+- 同一时刻只允许一个持有者。实现者在本机主工作树写代码，不进入批次树。
+- 确需两人并行量测不同 revision 时，才建立第二棵树
+  `<batch>-b`，并在批次记录中写明理由（代价是再执行一次全量构建）。
+- `python scripts/dev/scratch.py trial <batch> --patch <p> -- <command...>`：变异后运行命令并自动还原（推荐；`--`
+  后的 token 原样作为命令，可含 `-` / `--` 参数）。命令不含以 `-` 开头的参数时，也可写成
+  `python scripts/dev/scratch.py trial <batch> <command...> --patch <p>`。`--patch` 必须写在 `--`
+  之前；命令不能为空；同时在 `--` 前后写命令会被拒绝（exit 2）。
+- 每次 `trial` 之后必须重新 `build`
+  再量测：trial 的机械还原只覆盖源码文件，变异版本已使批次树二进制重新编译；不重建时后续量测可能继续使用变异产物。
+- 探针（`.yx` 文件）放在 `target/yx-scratch/<batch>/` 下。探针属于工作区临时产物，不写入
+  `docs/`、测试语料或基线。
+
+## 相关文档
+
+| 文档                                                               | 内容                                                             |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| [代码编写规则（coding-rules.md）](coding-rules.md)                 | 三条禁令、D0–D4 改动判定、红线、审查清单、测试与检查的准入和退役 |
+| [文档规则（docs-rules.md）](docs-rules.md)                         | 文档分类、语言风格、结构规则、目录索引页、权威链                 |
+| [编译器架构文档索引](architecture/index.md)                        | 01 分层与路由、02 前端与类型、03 IR 与等价性判据                 |
+| [RFC-039 编译器架构](../rfc/accepted/039-compiler-architecture.md) | 四层模型、阶段契约、等价性判据分级、术语                         |
+| [测试编写规范（test-specification.md）](test-specification.md)     | 测试分层、命名、AAA 结构、断言与资源标记                         |
