@@ -316,9 +316,12 @@ on:
   schedule:
     - cron: '17 22 * * *'
 jobs:
+  changes:   # 判重：默认分支 HEAD 与上一轮已构建提交（nightly tag 指向处）相同则本轮全跳过
   build:     # cargo dist build + package-dist.sh（与正式版同一套）
   publish:   # 现状保留：打/移 nightly tag → 覆盖 GitHub Pre-release
 ```
+
+`changes` job 在默认分支没有新提交时拦下整轮构建：nightly 构建默认分支，`publish` 每晚成功后把 `nightly` tag 打在上一次构建的提交上；HEAD 与该 tag 相同即「无更新」，本轮其余 job 全部跳过、以绿色结束。tag 不存在或上一轮 `publish` 未成功时照常构建。`workflow_dispatch` 手动触发不判重，总是构建。
 
 ### cargo-dist 配置（已落地 dist-workspace.toml）
 

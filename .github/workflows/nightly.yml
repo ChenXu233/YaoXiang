@@ -11,10 +11,50 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # 无新提交则整轮跳过：cron 每晚都触发，触发 ≠ 默认分支有新提交。
+  # 判据：远端 nightly tag 指向上一轮成功 publish 的提交（publish 每晚成功后
+  # 删掉重建该 tag），它与本轮要构建的 HEAD 相同即「没有更新」，下游全部跳过，
+  # 整轮以绿色结束。tag 不存在（首跑 / 被手删 / 上轮 publish 未成功）时照常
+  # 构建——判重只拦「已构建过同一提交」，不拦失败重试。
+  # 单独一个 gate job 而不是每个 job 各写一遍判定：判定逻辑只写一处，下游统一
+  # 引用它的输出。workflow_dispatch 不判重直接放行：dispatch 存在的意义就是
+  # 人主动要一次构建（on.workflow_dispatch 注释），无新提交的 dispatch = 重建一次。
+  changes:
+    name: Check for new commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: compare
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "手动触发，不判重，直接构建。"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BUILT_SHA="$(git rev-parse nightly^{} 2>/dev/null || true)"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          echo "上一轮已构建提交：${BUILT_SHA:-<nightly tag 不存在>}"
+          echo "本轮待构建提交：$HEAD_SHA"
+          if [[ -n "$BUILT_SHA" && "$BUILT_SHA" == "$HEAD_SHA" ]]; then
+            echo "::notice::默认分支与上一轮 nightly 构建的提交相同，本轮无更新，跳过全部 job。"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # RFC-037：nightly 构建切到 cargo dist build + package-dist.sh（与正式版同一套），
   # 兼作新流水线的 24h 验证面；发布逻辑保持不变（覆盖 nightly Pre-release）
   plan:
     name: Plan dist build
+    needs: changes
+    if: ${{ needs.changes.outputs.changed == 'true' }}
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
@@ -39,8 +79,10 @@ jobs:
 
   build:
     name: Cross-platform Build (${{ join(matrix.targets, ', ') }})
-    needs: plan
-    if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
+    needs: [changes, plan]
+    # changed=false 时 plan 被跳过、outputs.val 为空，fromJson('') 会求值报错；
+    # 判重条件必须写在前，短路保护它。
+    if: ${{ needs.changes.outputs.changed == 'true' && fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null }}
     strategy:
       fail-fast: false
       # runner / dist-args / install_dist / packages_install 由 dist 计算
@@ -109,6 +151,8 @@ jobs:
 
   build-wasm:
     name: Build Wasm
+    needs: changes
+    if: ${{ needs.changes.outputs.changed == 'true' }}
     uses: ./.github/workflows/_build-wasm.yml
     with:
       artifact-name: yaoxiang-nightly-wasm
@@ -116,6 +160,8 @@ jobs:
 
   security:
     name: Security Audit
+    needs: changes
+    if: ${{ needs.changes.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -134,6 +180,8 @@ jobs:
 
   benchmark:
     name: Benchmarks
+    needs: changes
+    if: ${{ needs.changes.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -202,6 +250,8 @@ jobs:
   # 后者看自身回归。结果写进 nightly release notes（见 publish job）。
   shootout:
     name: Shootout (multi-language)
+    needs: changes
+    if: ${{ needs.changes.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -299,8 +349,10 @@ jobs:
   # GitHub 的防递归规则下不会触发新的 workflow run，[skip ci] 只是双保险。
   bench-history:
     name: Perf history (commit)
-    needs: [benchmark, shootout]
-    if: always() && !cancelled()
+    # if 带 always()，不会被「依赖被跳过」级联拦住；不显式接判重输出的话，
+    # 无新提交的夜里本 job 照跑并因拿不到基准数据而变红。
+    needs: [benchmark, shootout, changes]
+    if: always() && !cancelled() && needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -398,8 +450,9 @@ jobs:
   # nightly release 的 body。
   bench-notes:
     name: Benchmark notes
-    needs: [benchmark, shootout]
-    if: always() && !cancelled()
+    # 同 bench-history：always() 绕过跳过级联，判重条件要显式写。
+    needs: [benchmark, shootout, changes]
+    if: always() && !cancelled() && needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -437,6 +490,8 @@ jobs:
 
   coverage:
     name: Coverage
+    needs: changes
+    if: ${{ needs.changes.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
