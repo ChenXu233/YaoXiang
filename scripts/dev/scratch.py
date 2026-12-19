@@ -258,11 +258,25 @@ def cmd_trial(args):
     changed = [l[3:].strip() for l in run(["git", "status", "--porcelain"], cwd=path).stdout.splitlines() if l.strip()]
     if not changed:
         die("补丁没有产生任何改动（空补丁？）")
-    head_blob = {f: run(["git", "rev-parse", f"HEAD:{f}"], cwd=path).stdout.strip() for f in changed}
-    mutated_blob = {f: run(["git", "hash-object", f], cwd=path).stdout.strip() for f in changed}
+    def head_blob(f):
+        exists = run(["git", "cat-file", "-e", f"HEAD:{f}"], cwd=path)
+        if exists.returncode != 0:
+            return None
+        return run(["git", "rev-parse", f"HEAD:{f}"], cwd=path).stdout.strip()
+
+    def working_blob(f):
+        if not (path / f).is_file():
+            return None
+        return run(["git", "hash-object", f], cwd=path).stdout.strip()
+
+    def blob_label(blob):
+        return "<absent>" if blob is None else f"{blob[:12]}…"
+
+    head_blob = {f: head_blob(f) for f in changed}
+    mutated_blob = {f: working_blob(f) for f in changed}
     print(f"[trial] 已应用变异补丁：{', '.join(changed)}")
     for f in changed:
-        print(f"[trial]   {f}: HEAD={head_blob[f][:12]}… → 变异后={mutated_blob[f][:12]}…")
+        print(f"[trial]   {f}: HEAD={blob_label(head_blob[f])} → 变异后={blob_label(mutated_blob[f])}")
     print(f"[trial] 执行：{' '.join(cmd)}")
     # 还原必达（#516）：命令启动失败（如路径错 FileNotFoundError）等异常
     # 不得跳过 restore——否则批次树残留变异态，违反「trial 全自动
@@ -277,12 +291,12 @@ def cmd_trial(args):
         if fallback:
             run(["git", "checkout", "--", *changed], cwd=path)
         after_status = run(["git", "status", "--porcelain"], cwd=path).stdout.strip()
-        restored_blob = {f: run(["git", "hash-object", f], cwd=path).stdout.strip() for f in changed}
+        restored_blob = {f: working_blob(f) for f in changed}
         back_to_head = all(restored_blob[f] == head_blob[f] for f in changed)
         print(f"[trial] 还原：{'apply -R 成功' if not fallback else 'apply -R 失败（已 git checkout 兜底）'}")
         for f in changed:
             ok = '是' if restored_blob[f] == head_blob[f] else '否'
-            print(f"[trial]   {f}: 还原后={restored_blob[f][:12]}…  与 HEAD 一致={ok}")
+            print(f"[trial]   {f}: 还原后={blob_label(restored_blob[f])}  与 HEAD 一致={ok}")
         print(f"[trial] 还原后 git status：{after_status if after_status else 'CLEAN'}")
         if after_status or not back_to_head:
             print("[trial] 警告：树没回到 HEAD 状态，请人工核对后再继续", file=sys.stderr)
