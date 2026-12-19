@@ -106,6 +106,8 @@ impl TraitTable {
             MonoType::Generic { name, args } if name == "Bytes" => "Bytes".to_string(),
             MonoType::Void => "Void".to_string(),
             MonoType::Never => "Never".to_string(),
+            // 实现按名义类型头登记；实例实参属于方法签名替换，不属于实现表键。
+            MonoType::Generic { name, .. } => name.bare().to_string(),
             _ => ty.type_name(),
         }
     }

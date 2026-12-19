@@ -38,6 +38,7 @@ pub fn find_trait_implementation<'a>(
         MonoType::TypeRef(name) => !name.module().is_empty(),
         MonoType::Struct(ty) => !ty.identity.module().is_empty(),
         MonoType::Enum(ty) => !ty.name.module().is_empty(),
+        MonoType::Generic { name, .. } => !name.module().is_empty(),
         _ => false,
     };
     if qualified {

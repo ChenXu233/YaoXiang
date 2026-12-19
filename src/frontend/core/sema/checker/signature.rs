@@ -813,6 +813,27 @@ impl TypeChecker {
                     self.env
                         .add_method_overload_with_params(tn, &name, fn_ty.clone(), param_names);
                 if let Some(ir_name) = registered {
+                    let method_key = self
+                        .env
+                        .resolve_method_key(tn, &name)
+                        .expect("已登记的方法候选必须有方法身份");
+                    let ordinal = crate::frontend::core::sema::environment::method_ordinal(
+                        &ir_name,
+                        &method_key,
+                    )
+                    .expect("方法候选名必须保留其 ordinal");
+                    let type_names = type_generic_params
+                        .iter()
+                        .map(|param| param.name.clone())
+                        .collect();
+                    let candidates = self
+                        .declared_method_type_params
+                        .entry(method_key.project())
+                        .or_default();
+                    if candidates.len() <= ordinal {
+                        candidates.resize_with(ordinal + 1, Vec::new);
+                    }
+                    candidates[ordinal] = type_names;
                     // 定义身份（声明语句 PlanId）→ IR 最终函数名，唯一权威来源。
                     self.method_def_ir_names.insert(stmt.plan_id, ir_name);
                 }

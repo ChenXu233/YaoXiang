@@ -391,7 +391,12 @@ impl TypeChecker {
                             let self_is_own_shape = args
                                 .first()
                                 .is_some_and(|a| Self::type_mentions_type(a, name));
-                            if !abstract_ref {
+                            // 泛型生命周期实现也必须经过完整性与签名检查，产出生
+                            // Dup/Drop 查询消费的 TraitImplementation。其它泛型接口
+                            // 继续保留模板条目，由派发查询按实例实参绑定。
+                            let lifecycle_self_shape =
+                                self_is_own_shape && matches!(head.as_str(), "Dup" | "Drop");
+                            if !abstract_ref || lifecycle_self_shape {
                                 self.pending_interface_instantiations.push(
                                     interface::PendingInterfaceInstantiation {
                                         impl_type: name.to_string(),

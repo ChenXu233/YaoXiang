@@ -102,6 +102,9 @@ pub struct TypeChecker {
     /// RFC-011a §3: 已声明方法签名 (类型名, 方法名) -> 签名。
     /// 同签名重复声明 = 覆盖 → E1100；不同签名 = 重载 → 放行。
     declared_methods: HashMap<(String, String), MonoType>,
+    /// 方法身份 → 按重载 ordinal 排列的 Type-only 参数名。
+    /// 只在候选真正加入重载表时登记，避免首条声明遮蔽后续合法实现。
+    declared_method_type_params: HashMap<String, Vec<Vec<String>>>,
     /// 7c.3：方法声明身份（声明语句 PlanId）→ 混编 IR 名。
     ///
     /// typecheck 的**唯一权威定义名映射**：与重载候选的 IR 名在同一次登记
@@ -286,6 +289,7 @@ impl TypeChecker {
             type_definition_spans: HashMap::new(),
             pending_interface_instantiations: Vec::new(),
             declared_methods: HashMap::new(),
+            declared_method_type_params: HashMap::new(),
             method_def_ir_names: HashMap::new(),
             imported_names: Vec::new(),
             import_watch: HashMap::new(),

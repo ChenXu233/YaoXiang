@@ -641,7 +641,12 @@ impl TypeChecker {
             for (ordinal, candidate) in candidates.iter().enumerate() {
                 let found =
                     TypeEnvironment::replace_type_params(candidate, &["Self".to_string()], args);
-                if &found == expected {
+                if &found == expected
+                    || (lifecycle
+                        && self.lifecycle_signature_alpha_equivalent(
+                            impl_type, member, ordinal, expected, &found,
+                        ))
+                {
                     if lifecycle {
                         let Some(key) = self.env.resolve_method_key(impl_type, member) else {
                             self.add_error(
@@ -761,6 +766,163 @@ impl TypeChecker {
             }
         }
         Ok(())
+    }
+
+    /// 泛型生命周期方法的声明参数名与 freshen TypeVar 做 α 等价比较。
+    ///
+    /// 签名收集按声明序为每个类型参数创建 TypeVar；这里用同一声明序把两侧
+    /// 归一到占位变量。参数数目、出现位置或具体类型不同仍判不匹配，不能用
+    /// unify 把本应独立的生命周期参数合并；重载元数按当前 ordinal 读取。
+    fn lifecycle_signature_alpha_equivalent(
+        &self,
+        impl_type: &str,
+        method_name: &str,
+        ordinal: usize,
+        expected: &MonoType,
+        found: &MonoType,
+    ) -> bool {
+        fn collect_type_vars(
+            ty: &MonoType,
+            out: &mut std::collections::BTreeSet<usize>,
+        ) {
+            if let MonoType::TypeVar(var) = ty {
+                out.insert(var.index());
+            }
+            for child in ty.type_children() {
+                collect_type_vars(child, out);
+            }
+        }
+
+        fn structure_matches(
+            expected: &MonoType,
+            found: &MonoType,
+            const_bases: &std::collections::HashMap<String, MonoType>,
+        ) -> bool {
+            if let MonoType::TypeRef(name) = expected {
+                if const_bases
+                    .get(name.bare())
+                    .is_some_and(|base| base == found)
+                {
+                    return true;
+                }
+            }
+            match (expected, found) {
+                (
+                    MonoType::Generic {
+                        name: expected_name,
+                        args: expected_args,
+                    },
+                    MonoType::Generic {
+                        name: found_name,
+                        args: found_args,
+                    },
+                ) => {
+                    expected_name == found_name
+                        && expected_args.len() == found_args.len()
+                        && expected_args
+                            .iter()
+                            .zip(found_args)
+                            .all(|(expected, found)| {
+                                structure_matches(expected, found, const_bases)
+                            })
+                }
+                (MonoType::Struct(expected), MonoType::Struct(found)) => {
+                    expected.identity == found.identity
+                        && expected.args.len() == found.args.len()
+                        && expected
+                            .args
+                            .iter()
+                            .zip(&found.args)
+                            .all(|(expected, found)| {
+                                structure_matches(expected, found, const_bases)
+                            })
+                }
+                (
+                    MonoType::Fn {
+                        params: expected_params,
+                        return_type: expected_return,
+                    },
+                    MonoType::Fn {
+                        params: found_params,
+                        return_type: found_return,
+                    },
+                ) => {
+                    expected_params.len() == found_params.len()
+                        && expected_params
+                            .iter()
+                            .zip(found_params)
+                            .all(|(expected, found)| {
+                                structure_matches(expected, found, const_bases)
+                            })
+                        && structure_matches(expected_return, found_return, const_bases)
+                }
+                (
+                    MonoType::Ref {
+                        mutable: expected_mutable,
+                        inner: expected_inner,
+                    },
+                    MonoType::Ref {
+                        mutable: found_mutable,
+                        inner: found_inner,
+                    },
+                ) => {
+                    expected_mutable == found_mutable
+                        && structure_matches(expected_inner, found_inner, const_bases)
+                }
+                _ => expected == found,
+            }
+        }
+
+        let Some(definition) = self.env.generic_def(impl_type).cloned() else {
+            return false;
+        };
+        let param_names = definition.type_param_names;
+        if param_names.is_empty() {
+            return false;
+        }
+        let Some(method_key) = self.env.resolve_method_key(impl_type, method_name) else {
+            return false;
+        };
+        let method_key = method_key.project();
+        let declared_arity = self
+            .declared_method_type_params
+            .get(&method_key)
+            .and_then(|candidates| candidates.get(ordinal))
+            .map(Vec::len);
+        if declared_arity != Some(param_names.len()) {
+            return false;
+        }
+        let canonical: Vec<MonoType> = (0..param_names.len())
+            .map(|index| MonoType::TypeVar(crate::frontend::core::types::TypeVar::new(index)))
+            .collect();
+        let expected = TypeEnvironment::replace_type_params(expected, &param_names, &canonical);
+        let mut vars = std::collections::BTreeSet::new();
+        collect_type_vars(found, &mut vars);
+        if vars.len() != canonical.len() {
+            return false;
+        }
+        let substitutions: std::collections::HashMap<usize, MonoType> =
+            vars.into_iter().zip(canonical).collect();
+        let found = crate::frontend::core::types::substitute::Substituter::new()
+            .substitute_with_map(found, &substitutions);
+        let const_bases = definition
+            .poly
+            .const_binders
+            .iter()
+            .map(|binder| {
+                let base = match binder.kind {
+                    crate::frontend::core::types::const_data::ConstKind::Int(_) => {
+                        MonoType::Int(64)
+                    }
+                    crate::frontend::core::types::const_data::ConstKind::Bool => MonoType::Bool,
+                    crate::frontend::core::types::const_data::ConstKind::Float(_) => {
+                        MonoType::Float(64)
+                    }
+                };
+                (binder.name.clone(), base)
+            })
+            .collect();
+        structure_matches(&expected, &found, &const_bases)
     }
 
     /// RFC-004: 将 `Type.method = fn[pos]` 形态的绑定登记到 method_bindings。
