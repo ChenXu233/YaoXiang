@@ -5,85 +5,59 @@ description: 'use imports, module definitions, and directory organization'
 
 # Module System
 
-YaoXiang has no `import` keyword, nor any "declare-then-export" module declarations. **A `.yx` file
-is a module**, and `use` brings another module's bindings into scope.
+A `.yx` file is a module. `use` brings bindings from another module into the current scope. See the
+[Module System Specification](../reference/language-spec/modules.md) for design decisions.
 
-This page covers how to use it. For design decisions, see the
-[Module System Specification](../reference/language-spec/modules).
-
-## 60-Second Quick Start
+## Getting Started in 60 Seconds
 
 ```yaoxiang
 use std.io
 use std.math.{sqrt}
 
-// Whole module import → access via namespace
+// Import the entire module: access it through the module name
 io.println("hello")
 
-// Specific item import → use directly bare
+// Import specific items: use their names directly
 result = sqrt(16.0)
 ```
 
-## Four Ways to Write Imports
+## Four Ways to Import
 
-### 1. Import the Whole Module
+### 1. Importing an Entire Module
 
 ```yaoxiang
 use std.io
 
-main = () => {
-    io.println("Access via the io. prefix")
-    io.print("Both print and println live in std.io")
-}
+io.println("用 io. 前缀访问")
+io.print("print 和 println 都在 std.io 里")
 ```
 
-`use std.io` introduces a **namespace**, and members are accessed with the `io.` prefix.
+`use std.io` binds the namespace `io`; members are accessed through the `io.` prefix.
 
-### 2. Import Only Specific Items
+### 2. Importing Only Specific Items
 
-Names listed inside curly braces are bound directly into the current scope, **without a prefix**:
+Names listed in braces are bound directly to the current scope:
 
 ```yaoxiang
 use std.math.{sqrt, sin, cos}
 
-main = () => {
-    print(sqrt(16.0))
-    print(sin(0.0))
-}
+print(sqrt(16.0))
+print(sin(0.0))
 ```
 
-This form is great when you only need a few functions from a module — it saves you from repeatedly
-typing the prefix while avoiding pulling the entire namespace into scope.
+### 3. Item Aliases
 
-### 3. Inline Item Aliases
-
-The rename is written **inside** the curly braces:
+To rename an item, place the alias inside braces:
 
 ```yaoxiang
 use std.io.{print as say}
 
-main = () => {
-    say("Using say instead of print")
-}
+say("用 say 代替 print")
 ```
 
-::: warning Aliases Must Go Inside the Curly Braces This form is supported:
+### 4. Module Aliases
 
-```yaoxiang
-use std.io.{print as say}   // ✅
-```
-
-The one below is rejected — the compiler will suggest the inline form:
-
-<!-- docs-example: skip -->
-
-```yaoxiang
-use std.io.{print} as say   // ❌ Positional alias, not supported
-```
-
-:::
-
-### 4. Module Alias
+To give an entire module an alias, place it after the module name:
 
 <!-- docs-example: skip -->
 
@@ -91,43 +65,39 @@ use std.io.{print} as say   // ❌ Positional alias, not supported
 use helper as h
 
 main = () => {
-    h.shout("Access helper through h")
+    h.shout("通过 h 访问 helper")
 }
 ```
 
-::: danger Known Issue: Aliasing Standard Library Modules Crashes
-`use <project-internal-module> as <alias>` works, but `use <standard-library-module> as <alias>`
-currently triggers an internal compiler error (`E8001` closure function not registered in the
-function name map):
+Standard library modules can be imported directly as namespaces, or you can import the functions you
+need as individual items:
 
 ```yaoxiang
-use std.math as m   // ❌ Calling m.sqrt(...) reports E8001
+use std.math.{sqrt}
+use std.string as str
 ```
 
-**Workaround**: Use inline item aliases instead — they work fine for standard library modules:
+## Organizing Modules in Directories
 
-```yaoxiang
-use std.math.{sqrt, sin, cos}   // ✅
-```
+### Directory Entry Point
 
-This issue is tracked separately and does not affect the three forms above. :::
+The entry file for a directory module is called `mod.yx`:
 
-## Module Directory Organization
-
-### mod.yx Is the Directory Entry Point
-
-For a directory to become a module, its entry file must be named `mod.yx`:
-
-```
+```text
 src/
 ├── main.yx
 ├── math/
-│   ├── mod.yx       ← directory entry, module math
-│   └── vector.yx    ← module math.vector
+│   ├── mod.yx       ← 模块 math
+│   └── vector.yx    ← 模块 math.vector
 └── utils/
-    ├── mod.yx       ← directory entry, module utils
-    └── string.yx    ← module utils.string
+    ├── mod.yx       ← 模块 utils
+    └── string.yx    ← 模块 utils.string
 ```
+
+Both `helper.yx` and `helper/mod.yx` can serve as the `helper` module. Use `mod.yx` as the entry
+point for directory modules.
+
+### Module Example
 
 <!-- docs-example: skip -->
 
@@ -135,11 +105,11 @@ src/
 // src/helper/mod.yx
 use std.io
 
-shout: (msg: string) -> Void = {
+shout: (msg: String) -> Void = {
     io.print(msg)
 }
 
-label: () -> string = "src/helper/mod.yx"
+label: () -> String = "src/helper/mod.yx"
 ```
 
 <!-- docs-example: skip -->
@@ -151,113 +121,46 @@ use helper
 
 main = () => {
     io.print(helper.label())
-    helper.shout("Cross-module call succeeded")
+    helper.shout("跨模块调用成功")
 }
 ```
 
-### index.yx Is Not Recognized
+## Exports
 
-This is the most common pitfall for those coming from Rust. Writing it as `index.yx` cannot be
-resolved:
-
-<!-- docs-example: skip -->
-
-```yaoxiang
-// src/helper/index.yx
-label: () => string = "This will fail"
-```
-
-<!-- docs-example: skip -->
-
-```yaoxiang
-use helper   // ❌ E5001: module 'helper' not found
-```
-
-**Reason**: Path mapping only recognizes two forms — `name.yx` and `name/mod.yx` — and `index.yx` is
-not one of them. `mod.yx` is a convention rather than a hard rule — `helper.yx` can serve as module
-`helper` just as well.
-
-## Exports: No `pub` Needed
-
-**This language has no visibility mechanism.** No `pub`, no `private`, no `export`.
-
-Every top-level binding in a module is visible to any code that can write the module's path:
-
-<!-- docs-example: skip -->
+All top-level bindings in a module can be imported. The language has no visibility modifiers such as
+`pub`.
 
 ```yaoxiang
 // src/helper/mod.yx
-// plain has no modifier in front of it
-plain: () => string = "Importable even without pub"
+plain: () -> String = "顶层绑定可被导入"
 ```
 
-<!-- docs-example: skip -->
+Names needed only within a module should be placed in the scope of a function or block.
+
+## Methods
+
+Methods are explicitly defined on a type, with the receiver as the first parameter:
 
 ```yaoxiang
-use helper
-// helper.plain() can be called directly, no pub needed
-```
+use std.math
 
-If you want to "restrict" a binding from being used externally, the only way is to not place it at
-the module's top level.
-
-> **History of `pub`**: Earlier specs taught "use `pub` to declare exports, default to private."
-> That design was overturned by RFC-029, and RFC-029g removed the `pub` keyword entirely — it's now
-> just an ordinary identifier, and writing `pub x = 1` will report an error for an undefined name.
-> Top-level bindings are importable by default, regardless of any modifier. See
-> [Spec §3](../reference/language-spec/modules#第三章导出面) for details.
-
-## Methods Must Be Explicitly Bound
-
-Methods aren't auto-generated by `pub`; they are written explicitly on the type:
-
-<!-- docs-example: skip -->
-
-```yaoxiang
 Point: Type = { x: Float, y: Float }
 
-// Explicit method: first parameter is self
 Point.distance: (self: &Point, other: &Point) -> Float = {
     dx = self.x - other.x
     dy = self.y - other.y
-    (dx * dx + dy * dy).sqrt()
+    math.sqrt(dx * dx + dy * dy)
 }
-```
-
-## Troubleshooting
-
-### E5001: module not found
-
-Check in order of likelihood:
-
-1. **The directory entry is written as `index.yx`** — change it to `mod.yx`; this is the most common
-   cause
-2. **Path is misspelled or at the wrong level** — `use math.vector` corresponds to
-   `src/math/vector.yx`
-3. **Dependencies aren't installed** — the error message will suggest running `yx install`
-4. **The file is outside the project** — the lookup starts only at two places: "the importer's
-   directory" and "the project root"
-
-### E5003: export not found
-
-The module was found, but it doesn't contain the name you want. Often it's a spelling difference —
-for example, in `std.io` it's `read_line` rather than `read`:
-
-<!-- docs-example: skip -->
-
-```yaoxiang
-use std.io.{read_line}   // ✅
-use std.io.{read}        // ❌ E5003
 ```
 
 ## Quick Reference
 
-| Syntax                      | Effect                                                          |
-| --------------------------- | --------------------------------------------------------------- |
-| `use std.io`                | Namespace `io`, access via `io.x`                               |
-| `use std.math.{sqrt}`       | Bare use of `sqrt`                                              |
-| `use std.io.{print as say}` | Bare use of `say`                                               |
-| `use helper as h`           | Namespace `h`, access via `h.x`                                 |
-| `use std.io.{print} as say` | Syntax error, use the inline form                               |
-| `use .relative`             | Syntax error, path must be written in full from the module root |
-| `pub fn foo`                | Semantically invalid, no visibility                             |
+| Syntax                      | Effect                               |
+| --------------------------- | ------------------------------------ |
+| `use std.io`                | Namespace `io`, accessed with `io.x` |
+| `use std.math.{sqrt}`       | Use `sqrt` directly                  |
+| `use std.io.{print as say}` | Use `say` directly                   |
+| `use helper as h`           | Namespace `h`, accessed with `h.x`   |
+
+Continue reading about [Package Management](packaging.md) or the
+[Module System Specification](../reference/language-spec/modules.md).

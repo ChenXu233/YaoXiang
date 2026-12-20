@@ -1,13 +1,13 @@
 # Language Specification
 
-The syntax and semantic specification document for the yaoxiang language.
+The syntax and semantic specification for the YaoXiang programming language.
 
-## Table of Contents
+## Contents
 
 - [Syntax Specification](syntax.md) - Lexical structure, grammar rules, operator precedence
-- [Type System](type-system.md) - Primitive types, composite types, generics, trait
-- [Module System](modules.md) - Module definition, import/export, scope
-- [FFI Specification](ffi.md) - `native` extensions, C ABI type mapping and opaque types
+- [Type System](type-system.md) - Primitive types, compound types, generics, interfaces
+- [Module System](modules.md) - Module definitions, imports and exports, scopes
+- [FFI Specification](ffi.md) - `native` extensions, C ABI type mappings, and opaque types
 - [Concurrency Model](concurrency.md) - Block semantics, spawn concurrency primitives, error
   handling, resource types
 - [Standard Library](stdlib.md) - Module overview, core library, IO library, math library
@@ -15,16 +15,17 @@ The syntax and semantic specification document for the yaoxiang language.
 ## Overview
 
 This specification defines the core syntax and semantics of the YaoXiang programming language. It is
-the authoritative reference for the language, intended for compiler and tool implementers.
+the authoritative reference for the language and is intended for compiler and toolchain
+implementers.
 
 ### Specification Structure
 
 1. **Syntax Specification**: Defines the language's lexical structure, grammar rules, and operator
    precedence
-2. **Type System**: Defines the language's type system, including primitive types, composite types,
-   generics, and trait
-3. **Module System**: Defines the language's module system, including module definition,
-   import/export, and scope
+2. **Type System**: Defines the language's type system, including primitive types, compound types,
+   generics, and traits
+3. **Module System**: Defines the language's module system, including module definitions, imports
+   and exports, and scopes
 4. **FFI Specification**: Defines `native("symbol")` declarations, `unsafe {}` opaque types, and
    `[0]` method bindings
 5. **Concurrency Model**: Defines the language's concurrency model, including spawn primitives and
@@ -34,20 +35,19 @@ the authoritative reference for the language, intended for compiler and tool imp
 
 ### Version Information
 
-- Compiler version: Synchronized with the `version` field in `Cargo.toml`, current
-  <!-- yx-version -->
+- Compiler version: Synchronized with the `version` in `Cargo.toml`; currently <!-- yx-version -->
 - Status: Specification
-- Author: Chenxu
+- Author: 晨煦
 
-> This page no longer self-reports a "specification version" — the specification is released
-> alongside the compiler at the same version, and the version number is governed by the
-> `CHANGELOG.md` and `Cargo.toml` at the repository root, to prevent the two numbers from drifting
-> apart. The **module-level API signatures** in this directory are derived from
-> `StdModule::exports()` and guarded by a gate (see
-> [Standard Library Reference](../stdlib/index.md#documentation-maintenance)).
+The specification version is synchronized with the compiler version. See `CHANGELOG.md` and
+`Cargo.toml` in the repository root for the version number.
+
+The **module-level API signatures** in this directory are derived from `StdModule::exports()` and
+protected by a gate (see
+[Standard Library Reference](../stdlib/index.md#documentation-maintenance)).
 
 ### Related Resources
 
-- [Tutorial](../../tutorial/index.md) - Getting started tutorial and example code
-- [Design Documents](../../explanation/) - Language design documents
-- [RFC Documents](../../rfc/) - Language change proposals
+- [Tutorial](../../tutorial/index.md) - introductory tutorial and sample code
+- [Design Documents](../../explanation/) - language design documents
+- [RFC Documents](../../rfc/) - language change proposals

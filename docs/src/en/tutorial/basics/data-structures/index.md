@@ -1,150 +1,115 @@
 ---
 title: 'Lists and Dictionaries'
+description: 'Create lists and dictionaries; use indexing, updates, length, and comprehensions'
 ---
 
 # Lists and Dictionaries
 
-Data structures are the backbone of a program. YaoXiang's collection types are layered: `Vec(T)` is
-a runtime-length raw buffer, `List(T)` is a standard library type (`{ data: Vec(T), length: Int }`),
-and dictionaries are built on the same layering mechanism. Users can also define their own container
-types — after implementing the `Index` interface (RFC-011b), they likewise support `[]` subscript
-access.
+## Lists
 
-## List
-
-A list is an **ordered** sequence of values, where all elements have the same type. Create one with
-`[]`:
+Lists are created with `[]`, their elements have the same type, and indexing starts at 0:
 
 ```yaoxiang
-// Create a list
 numbers = [1, 2, 3, 4, 5]
 names = ["Alice", "Bob", "Charlie"]
 
-// Note: `empty: List(Int) = []` raises E1002 — the `List(T)` annotation on an empty list is incompatible with the `Vec` inferred from the literal. For empty lists, please use a function like list.push to construct them.
+print(numbers[0])    // 1
+print(names[2])      // Charlie
 ```
 
-### Index Access
-
-Use `[]` to access an element by position, with indices starting from 0:
+A function's list parameter type is written as `Vec(T)`:
 
 ```yaoxiang
-scores = [95, 87, 73, 91]
+first: (xs: Vec(Int)) -> Int = xs[0]
 
-first = scores[0]    // 95
-second = scores[1]   // 87
-last = scores[3]     // 91
+print(first([10, 20, 30]))    // 10
 ```
 
 ### Common Operations
 
+`std.list` provides list operations. `push` returns a new list with the element added:
+
 ```yaoxiang
 use std.list
 
-main = () => {
-    mut items = [1, 2, 3]
+mut items = [1, 2, 3]
+items = list.push(items, 4)
 
-    // Add an element
-    items = list.push(items, 4)   // [1, 2, 3, 4]
-
-    // Length
-    count = list.len(items)   // 4
-
-    // Slice
-    // Note: range slicing items[0..2] currently raises E6007 at runtime (verified), please use std.list.slice
-    sl = list.slice(items, 0, 2)   // [1, 2]
-    print(items)
-    print(count)
-    print(sl)
-}
+print(items)               // [1, 2, 3, 4]
+print(list.len(items))     // 4
+print(list.slice(items, 0, 2))    // [1, 2]
+print(list.contains(items, 2))    // true
 ```
+
+Other common functions:
+
+```yaoxiang
+use std.list
+
+numbers = [1, 2, 3, 4, 5]
+
+print(list.first(numbers))    // 1
+print(list.last(numbers))     // 5
+print(list.reverse(numbers))  // [5, 4, 3, 2, 1]
+print(list.concat(numbers, [6, 7]))    // [1, 2, 3, 4, 5, 6, 7]
+```
+
+For the complete list of functions, see [std.list](../../../reference/stdlib/list.md).
 
 ### List Comprehensions
 
-List comprehensions are a powerful tool for creating lists — generating new lists from existing
-ones:
+Generate a new list from an existing list:
 
 ```yaoxiang
-use std.string
+squares = [x * x for x in [1, 2, 3, 4, 5]]
+evens = [x for x in [1, 2, 3, 4, 5, 6] if x % 2 == 0]
 
-main = () => {
-    // Basic comprehension
-    squares = [x * x for x in [1, 2, 3, 4, 5]]
-    print(squares)  // [1, 4, 9, 16, 25]
-
-    // Comprehension with filter
-    evens = [x for x in [1, 2, 3, 4, 5, 6] if x % 2 == 0]
-    print(evens)  // [2, 4, 6]
-
-    // Transform types
-    names = ["Alice", "Bob", "Charlie"]
-    lengths = [string.len(n) for n in names]
-    print(lengths)  // [5, 3, 7]
-}
+print(squares)    // [1, 4, 9, 16, 25]
+print(evens)      // [2, 4, 6]
 ```
 
-Syntax: `[expression for variable in list if condition]` — the `if condition` part is optional.
+The syntax is `[expression for variable in list if condition]`, where `if condition` may be omitted.
 
-## Dictionary
+## Dictionaries
 
-A dictionary is a collection of **key-value pairs**, where keys are strings and values can be of any
-type. Create one with `{}`:
+Dictionaries are created with `{key: value}` and values are read by key:
+
+```yaoxiang
+scores = {"Alice": 90, "Bob": 85, "Charlie": 92}
+
+print(scores["Alice"])    // 90
+print(scores["Bob"])      // 85
+```
+
+`std.dict` provides dictionary operations:
 
 ```yaoxiang
 use std.dict
 
-main = () => {
-    // Create a dictionary
-    scores = {"Alice": 90, "Bob": 85, "Charlie": 92}
-    // Note: `{}` is parsed as an empty block (E1108), so empty dictionaries must use dict.new()
-    empty = dict.new()
-    print(scores)
-    print(empty)
-}
-```
-
-### Key Access
-
-Use `[]` to access a value by its key:
-
-```yaoxiang
 scores = {"Alice": 90, "Bob": 85}
 
-alice = scores["Alice"]   // 90
-bob = scores["Bob"]       // 85
+scores = dict.set(scores, "Charlie", 92)
+print(scores["Charlie"])    // 92
+print(dict.len(scores))     // 3
+print(dict.has(scores, "Bob"))    // true
 ```
 
-### Modifying a Dictionary
-
-```yaoxiang
-use std.dict
-
-main = () => {
-    // Add/update a key-value pair
-    // Dictionary subscript assignment works (verified on 0.8.2: `data["k"] = v` can be read back after writing),
-    // but please use dict.set — it returns a new dictionary that needs to be rebound.
-    data = dict.set({"name": "Alice"}, "age", 25)
-
-    print(data["name"])  // Alice
-    print(data["age"])   // 25
-}
-```
-
-### Membership Check
-
-Use `in` to check whether a key exists:
+To check whether a key exists:
 
 ```yaoxiang
 config = {"host": "localhost", "port": "8080"}
 
-has_host = "host" in config    // true
-has_user = "user" in config    // false
+print("host" in config)    // true
+print("user" in config)    // false
 ```
+
+For the complete list of functions, see [std.dict](../../../reference/stdlib/dict.md).
 
 ## Summary
 
-| Type       | Syntax      | Ordered? | Duplicates?       | Key Type      |
-| ---------- | ----------- | -------- | ----------------- | ------------- |
-| List       | `[1, 2, 3]` | ✅       | ✅                | Integer index |
-| Dictionary | `{"a": 1}`  | ✅       | No duplicate keys | String        |
+| Type       | Literal     | Description                                                                 |
+| ---------- | ----------- | --------------------------------------------------------------------------- |
+| List       | `[1, 2, 3]` | An ordered sequence of elements of the same type, accessed by integer index |
+| Dictionary | `{"a": 1}`  | A mapping from keys to values, accessed by key                              |
 
-Lists are your workhorse container, and dictionaries are suited for key-value lookups.
+Continue learning about [pattern matching](../pattern-matching/index.md).

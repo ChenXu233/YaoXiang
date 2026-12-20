@@ -1,12 +1,12 @@
 # Module System Specification
 
-This document defines YaoXiang’s module system specification: how modules are defined, how `use`
-imports bindings, what the export surface is, and how scopes are divided.
+This document defines the module system specification for YaoXiang: how modules are defined, how
+`use` imports them, what the export surface is, and how scopes are organized.
 
 Design basis: [RFC-029 Module Semantics](../../rfc/accepted/029-module-semantics.md),
 [RFC-029g Removing the `pub` Keyword and Automatic Binding](../../rfc/accepted/029g-remove-pub-and-auto-bind.md).
 
-For a user-facing how-to guide, see [Module System](../../guide/modules).
+For user-facing guidance, see [Module System](../../guide/modules).
 
 ---
 
@@ -14,7 +14,7 @@ For a user-facing how-to guide, see [Module System](../../guide/modules).
 
 ### 1.1 A Module Is a File
 
-Modules use files as their boundary. Every `.yx` file is a module; there are no `module` or `mod`
+A module uses a file as its boundary. Each `.yx` file is a module, with no `module` / `mod`
 declaration keywords.
 
 ```yaoxiang
@@ -24,49 +24,50 @@ Point: Type = { x: Float, y: Float }
 distance: (a: Point, b: Point) -> Float = { ... }
 ```
 
-### 1.2 A Module Is a Set of Top-Level Bindings
+### 1.2 A Module = a Set of Top-Level Bindings
 
-The “contents” of a module are simply its set of top-level bindings. In the preceding example, the
-contents of module `math.geometry` are equivalent to:
+The “contents” of a module are precisely its set of top-level bindings. In the preceding example,
+the contents of the `math.geometry` module are equivalent to:
 
 ```
 { Point: Type, distance: (Point, Point) -> Float }
 ```
 
 A module is therefore an **open record**—there is no export list that must be declared item by item;
-a module is all of its top-level bindings.
+the module is all of its top-level bindings.
 
 ### 1.3 Path Mapping
 
-Module paths map segment by segment to files, **file first, directory second**:
+A module path maps segment by segment to files, with the **file form checked before the directory
+form**:
 
-| Module Path | Lookup Order                                        |
+| Module path | Lookup order                                        |
 | ----------- | --------------------------------------------------- |
 | `a.b`       | `<base>/a/b.yx` → if not found, `<base>/a/b/mod.yx` |
 | `a`         | `<base>/a.yx` → if not found, `<base>/a/mod.yx`     |
 
-`mod.yx` is the **convention** for a directory entry file (the “house number”), not its only entry
+`mod.yx` is the **convention** for a directory entry file (the “house number”), not the sole entry
 point (the “lock”)—both `a.yx` and `a/mod.yx` can host module `a`.
 
-::: danger Do Not Use index.yx The Rust convention of `index.yx` is **not recognized** in YaoXiang.
-When `src/helper/index.yx` is used, `use helper` reports E5001. Directory entry files must be named
-`mod.yx`. :::
+::: danger Do not use `index.yx` Following the Rust convention, `index.yx` is **not recognized** in
+YaoXiang. When using `src/helper/index.yx`, `use helper` reports E5001. Directory entry files must
+be named `mod.yx`. :::
 
-If both forms exist simultaneously, module path ambiguity is triggered and an error is reported
+When both forms exist simultaneously, the module path becomes ambiguous and an error is reported
 (RFC-029 §4).
 
 ### 1.4 Lookup Starting Point
 
-`<base>` is tried in the following order:
+`<base>` is resolved by trying the following locations in order:
 
-1. The importer’s directory
+1. The importer's directory
 2. The project root
 
 ---
 
 ## Chapter 2: Module Imports
 
-`use` is record destructuring: it brings bindings from the target module into the current scope.
+`use` performs record destructuring: it brings the target module's bindings into the current scope.
 
 ### 2.1 Grammar
 
@@ -81,36 +82,35 @@ ModuleRef    ::= Identifier ('.' Identifier)*
 
 ### 2.2 Forms
 
-| Syntax              | Semantics                                             | Example                                  |
-| ------------------- | ----------------------------------------------------- | ---------------------------------------- |
-| `use path`          | Introduces the `path` namespace, accessed as `path.x` | `use std.io` → `io.print(...)`           |
-| `use path.{x, y}`   | Binds `x` and `y` directly in the current scope       | `use std.math.{sqrt}` → `sqrt(...)`      |
-| `use path.{x as y}` | Binds `x` as `y`                                      | `use std.io.{print as say}` → `say(...)` |
-| `use path as alias` | Introduces the `path` namespace and renames it        | `use helper as h` → `h.label(...)`       |
+| Syntax              | Semantics                                              | Example                                  |
+| ------------------- | ------------------------------------------------------ | ---------------------------------------- |
+| `use path`          | Introduces the `path` namespace; access it as `path.x` | `use std.io` → `io.print(...)`           |
+| `use path.{x, y}`   | Directly binds `x` and `y` in the current scope        | `use std.math.{sqrt}` → `sqrt(...)`      |
+| `use path.{x as y}` | Binds `x` as `y`                                       | `use std.io.{print as say}` → `say(...)` |
+| `use path as alias` | Introduces the `path` namespace and renames it         | `use helper as h` → `h.label(...)`       |
 
-`use path.{a, b}` binds two paths to the **same set of top-level bindings**, so `use a.{Point}` and
-`use a.geometry.{Point}` refer to the same binding.
+The two paths bound by `use path.{a, b}` refer to **the same set of top-level bindings**, so
+`use a.{Point}` and `use a.geometry.{Point}` point to the same binding.
 
-### 2.3 Explicitly Unsupported Syntax
+### 2.3 Explicitly Unsupported Syntaxes
 
-The following forms are explicitly rejected in RFC-029 and are likewise rejected by the
-implementation:
+The following forms are explicitly rejected in RFC-029, and the implementation rejects them as well:
 
-| Syntax                     | Disposition                                 | Actual Behavior                                                  |
-| -------------------------- | ------------------------------------------- | ---------------------------------------------------------------- |
-| `use path.*`               | Wildcard import; not adopted                | Parse error                                                      |
-| `from path use item`       | Python-style; not adopted                   | Parse error                                                      |
-| `use path.{item} as alias` | Positional alias; not adopted               | Parse error; suggests the inline form `use path.{item as alias}` |
-| `use .relative`            | Relative import; not included in the design | Parse error (E0011)                                              |
+| Syntax                     | Disposition                        | Actual behavior                                    |
+| -------------------------- | ---------------------------------- | -------------------------------------------------- |
+| `use path.*`               | Wildcard import; not adopted       | Parsing fails                                      |
+| `from path use item`       | Python-style; not adopted          | Parsing fails                                      |
+| `use path.{item} as alias` | Positional alias; not adopted      | Parsing fails; suggests `use path.{item as alias}` |
+| `use .relative`            | Relative import; not in the design | Parsing fails (E0011)                              |
 
-::: warning Positional and Inline Aliases Are Not the Same `use std.io.{print} as p` (an alias
-**after** the braces) is explicitly rejected; `use std.io.{print as p}` (**inside** the braces) is
-supported. The compiler’s error message points this out. :::
+::: warning Positional aliases and inline aliases are not the same `use std.io.{print} as p` (an
+alias **after** the braces) is explicitly rejected; `use std.io.{print as p}` (an alias **inside**
+the braces) is supported. The compiler's diagnostic points this out. :::
 
 ### 2.4 Name Conflicts
 
-When two module paths refer to a binding with the same name, the import fails. An inline alias must
-be used to distinguish them.
+When two module paths refer to bindings with the same name, the import fails. Use an inline alias to
+distinguish them.
 
 ---
 
@@ -118,20 +118,20 @@ be used to distinguish them.
 
 ### 3.1 No Visibility Mechanism
 
-**The language introduces no visibility mechanism.** There is no `pub`, no `private`, and no
+**This language does not introduce any visibility mechanism.** There is no `pub`, `private`, or
 `export`.
 
-RFC-029 made this decision, and RFC-029g further removed the `pub` keyword entirely from the lexer,
+RFC-029 makes this decision, and RFC-029g further removes the `pub` keyword entirely from the lexer,
 AST, type checker, dead-code exemptions, formatter, and LSP.
 
 ### 3.2 All Top-Level Bindings Are Importable by Default
 
-Every top-level binding in a module—functions, types, and constants, with or without type
-annotations—is visible to all code that can write the module’s path.
+Every top-level binding in a module—functions, types, and constants, whether or not annotated with a
+type—is visible to all code that can write that module's path.
 
 ```yaoxiang
-// helper/mod.yx — note that plain has no modifiers
-plain: () -> string = "no pub keyword at all"
+// helper/mod.yx
+plain: () -> String = "顶层绑定可被导入"
 
 // Another module can import it directly
 use helper
@@ -141,21 +141,15 @@ main = () => {
 }
 ```
 
-Therefore, **there is no such thing as “private by default.”** Debating whether a binding is
-exported is an invalid question in YaoXiang.
+All top-level bindings are importable by default, without visibility modifiers.
 
-Accessing a name that does not exist on a module, or is not top-level, reports E1043, “the module
-does not export that member.” To introduce only selected names, use the brace form
-`use helper.{plain}`.
-
-> Regarding the history of the `pub` keyword: before 029g decided to remove it, `pub` only affected
-> dead-code exemptions (the W1001 family) and **never participated in export determination**—writing
-> `pub` did not affect whether a binding could be imported. The old documentation’s statement that
-> “all items are private by default” was the opposite of the implementation.
+Accessing a name that does not exist on the module, or that is not a top-level binding, reports
+E1043, “The module does not export this member.” To bring in only selected names, use the braced
+form `use helper.{plain}` to import them selectively.
 
 ### 3.3 Method Bindings Are Explicit
 
-Methods are not automatically bound through `pub`. The method form is an **explicit composition**:
+Methods are not bound automatically through `pub`. The method form is an **explicit composition**:
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
@@ -168,8 +162,8 @@ Point.distance: (self: &Point, other: &Point) -> Float = {
 }
 ```
 
-The explicit form is strictly more expressive (it supports multi-position binding and unit binding)
-and is the only method form.
+The explicit form is strictly more expressive—it supports multi-position bindings and unit
+bindings—and is the only method form.
 
 ---
 
@@ -178,16 +172,16 @@ and is the only method form.
 ### 4.1 Scope Hierarchy
 
 - **Module scope**: bindings at the top level of a file
-- **Block scope**: each `{}` establishes a scope; inner declarations do not leak into the outer
-  scope
+- **Block scope**: each `{}` establishes a level; declarations in an inner scope do not leak into
+  the outer scope
 - **Function scope**: inside a function body
 
 ### 4.2 Declarations and Shadowing
 
-YaoXiang has no `let` keyword. Is `x = value` a declaration or an assignment? One principle applies:
+YaoXiang has no `let` keyword. Is `x = value` a declaration or an assignment? Follow one principle:
 
-**Assignment takes precedence.** A declaration occurs only once, whereas assignments may occur
-hundreds of times. Keep high-frequency operations on the shortest path.
+**Assignments take priority.** A declaration happens only once, but an assignment happens many
+times. Keep the high-frequency operation on the shortest path.
 
 ```
 x = value:
@@ -202,13 +196,14 @@ mut x = value:
     → 无冲突：新可变声明
 ```
 
-- **Same scope**: Any name may be declared only once (E2002)
-- **No `mut` in the inner scope**: Look outward first, then assign or report an error
-- **`mut` in the inner scope**: An explicit new declaration; shadowing an outer name is prohibited
-  (E2013)
+- **Same scope**: A name may be declared only once (E2002)
+- **Inner scope without `mut`**: Look outward first, then assign or report an error
+- **Inner scope with `mut`**: An explicit new declaration; sharing a name with the outer scope is
+  forbidden (E2013)
 
-> **Blocks are real scopes**: The premise of “look up along the scope chain” is that every `{}`
-> block really establishes a scope—names declared inside **do not leak outward**.
+> **Blocks are true scopes**: The premise of "looking up the scope chain" is that each `{}` block
+> actually establishes a level—names declared in the inner scope **do not leak into the outer
+> scope**.
 
 #### Same Scope
 
@@ -218,50 +213,35 @@ x = 20              // E2010: 'x' is immutable and cannot be reassigned
 
 mut y = 10
 y = 20              // OK: same binding, reassigned
-mut y = 30          // E2002: 'y' is already defined in this scope (explicit new declaration collides with the name)
+mut y = 30          // E2002: 'y' is already defined in this scope (the explicit new declaration conflicts with the existing name)
 
 z = 10
-mut z = 20          // E2002: 'z' is already defined in this scope (mut cannot overwrite an existing declaration)
+mut z = 20          // E2002: 'z' is already defined in this scope (mut cannot replace an existing declaration)
 ```
 
-Note that `x = 20` reports **E2010** (cannot be reassigned), not E2002 (duplicate definition):
-Without `mut`, `x = value` is semantically an **assignment** (it looks up the scope chain), rather
-than “declaring another x.” Only `mut x = value` is an explicit new declaration, and only a
-collision there reports E2002.
+Note that `x = 20` reports **E2010** (immutable and cannot be reassigned), not E2002 (duplicate
+definition): `x = value` without `mut` is semantically an **assignment** that searches outward along
+the scope chain, not “declaring another x.” Only `mut x = value` is an explicit new declaration, and
+a name collision there reports E2002.
 
 #### Rebinding After a Move
 
-When an immutable variable owns its value and that value is moved (consumed), the original binding
-enters the **moved** state—the name still occupies its scope slot, but the value is no longer
-accessible.
+When the value of an immutable variable is moved (consumed), the variable enters the **moved**
+state—the name still occupies a slot in the scope, but the value is no longer accessible.
 
-**A `moved` state is not considered when determining whether a declaration is allowed.** The way to
-reclaim the name is an **explicit redeclaration**:
+**The moved state is not an input to the declaration decision.** To make the name available again,
+use an **explicit redeclaration**:
 
 ```yaoxiang
-// Pipeline data flow: each step consumes the old value and produces a new one
+// Pipeline-style data flow: each step consumes the old value and produces a new one
 mut data = fetch()           // Explicit mutable declaration
 mut data = transform(data)   // E2002: data already exists in the same scope
 ```
 
-> **Why “already moved → redeclarable” is not used**:
->
-> A move is a **path-sensitive** dataflow property—after `if c { move p }`, `p` has been moved on
-> one path but not yet on another, so it is “possibly moved” rather than a Boolean truth value. A
-> binding-level flag structurally cannot represent the merge of branches; treating it as a switch
-> that permits the name to be redeclared would produce incorrect diagnostics (a move on a single
-> branch would be treated as moved).
->
-> The actual move analysis is in `layers/ownership.rs`: it constructs the function-body CFG and
-> performs dataflow over the `Alive < Moved < Dropped` lattice, taking the **max (conservative)** at
-> branch merges and reporting E2014/E2018 at read checkpoints. It answers “can this be read here?”,
-> while “can this name be declared again?” is answered independently by the assignment-first rule in
-> 4.2.
->
-> The two have different responsibilities and should not be coupled. This is also why the old text’s
-> “already moved branch” state was never reachable: it depended on a flag that was never written.
+The moved state is a path-sensitive data-flow property: a move in a branch produces a conservative
+result at the merge point. Redeclaring a name follows the assignment-first rule in 4.2.
 
-**Rebinding relies on an explicit `mut` declaration:**
+**Rebinding requires an explicit `mut` declaration:**
 
 ```yaoxiang
 // Equivalent explicit form
@@ -272,20 +252,20 @@ mut data3 = filter(data2)
 
 **Semantic separation:**
 
-| Operation                 | Meaning                                          | Mechanism              | Syntax                             |
-| ------------------------- | ------------------------------------------------ | ---------------------- | ---------------------------------- |
-| **Rebinding**             | The old value disappears and a new value is born | move + new declaration | `mut x = f(x)` (new name or `mut`) |
-| **In-place modification** | The value at the same memory location changes    | mut assignment         | `mut x = v`; `x = w`               |
+| Operation                 | Meaning                                             | Mechanism              | Syntax                             |
+| ------------------------- | --------------------------------------------------- | ---------------------- | ---------------------------------- |
+| **Rebinding**             | The old value disappears and a new value is created | Move + new declaration | `mut x = f(x)` (new name or `mut`) |
+| **In-place modification** | The value at the same memory location changes       | mut assignment         | `mut x = v`; `x = w`               |
 
 **Constraints:**
 
-- Only values that own their data can be moved. References (`&T`, `&mut T`) are copied rather than
-  moved
-- Move checking is performed at compile time (CFG + dataflow); reading a variable in the moved state
-  in any expression reports E2014
-- A declaration must have an initializer:
+- Only values that own their contents can be moved. References (`&T`, `&mut T`) are copied rather
+  than moved
+- Move checking is performed at compile time (CFG + data flow), and reading a variable in the moved
+  state in any expression reports E2014
+- A declaration must include an initializer:
   `LetStmt ::= ('mut')? Identifier (':' TypeExpr)? '=' Expr`—a pure annotation declaration such as
-  `x: Int` is not grammatical and reports E0012
+  `x: Int` does not conform to the grammar and reports E0012
 
 ```yaoxiang
 // Reading after a move → error
@@ -295,47 +275,47 @@ print(data)              // E2014: 'data' has been moved and cannot be used agai
 
 // References do not trigger a move
 ref_data = &value
-copy1 = ref_data         // Copies the reference; ref_data remains usable
+copy1 = ref_data         // The reference is copied; ref_data remains usable
 copy2 = ref_data         // OK
 
 // Across scopes: the moved state propagates
 data = fetch()
 {
-    data = transform(data)  // Moves the outer data → rebinds it (new inner declaration)
+    data = transform(data)  // Moves the outer data → rebinding (a new declaration in the inner scope)
     print(data)             // OK: uses the inner data
 }
 print(data)                 // E2014: the outer data has been moved
 ```
 
-#### Cross-Scope
+#### Across Scopes
 
 ```yaoxiang
-// Outer immutable; inner assignment → the immutable variable cannot be reassigned
+// Outer immutable; inner assignment → an immutable variable cannot be reassigned
 x = 10
 {
     x = 20          // E2010: 'x' is immutable and cannot be reassigned
 }
 {
-    mut x = 20      // E2013: cannot shadow existing variable 'x' (explicit declaration of a new binding)
+    mut x = 20      // E2013: cannot shadow the existing variable 'x' (explicitly declares a new binding)
 }
 
 // Outer mut; inner assignment → modifies the same binding
 mut y = 10
 {
-    y = 20          // OK: same binding, modified through the &mut token
+    y = 20          // OK: same binding, modified through an &mut token
 }
 print(y)            // 20
 
-// Outer mut; inner scope cannot declare the same name
+// Outer mut; the inner scope cannot declare the same name
 mut z = 10
 {
     z = 30          // OK: same binding
 }
 {
-    mut z = 30      // E2013: cannot shadow existing variable 'z'
+    mut z = 30      // E2013: cannot shadow the existing variable 'z'
 }
 
-// Multi-level nesting: mut penetrates every level
+// Multiple nested levels: mut reaches through every level
 mut a = 0
 {
     {
@@ -344,7 +324,7 @@ mut a = 0
 }
 print(a)            // 10
 
-// Immutable also cannot be reassigned through every level
+// Immutable values also cannot be reassigned at any nesting level
 b = 0
 {
     {
@@ -353,13 +333,13 @@ b = 0
 }
 ```
 
-#### for Loops
+#### `for` Loops
 
 ```yaoxiang
 // The loop variable is a new binding on each iteration, not a modification
 for i in 1..5 {
     print(i)        // OK: binds a new value on each iteration
-    i = 10          // E2010: immutable loop variable cannot be reassigned
+    i = 10          // E2010: the immutable loop variable cannot be reassigned
 }
 
 for mut i in 1..5 {
@@ -368,17 +348,17 @@ for mut i in 1..5 {
 
 // The loop variable cannot shadow an outer variable
 i = 0
-for i in 1..5 {     // E2013: cannot shadow existing variable 'i'
+for i in 1..5 {     // E2013: cannot shadow the existing variable 'i'
 }
 
-// A mutable outer accumulator can be modified in the loop body
+// A mut outer accumulator can be modified inside the loop
 mut sum = 0
 for i in 1..5 {
-    sum = sum + i   // OK: same binding, modified through the &mut token
+    sum = sum + i   // OK: same binding, modified through an &mut token
 }
 print(sum)          // 15
 
-// An immutable outer variable cannot be modified in the loop body
+// An immutable outer variable cannot be modified inside the loop
 sum2 = 0
 for i in 1..5 {
     sum2 = sum2 + i // E2010: 'sum2' is immutable and cannot be reassigned
@@ -387,12 +367,12 @@ for i in 1..5 {
 
 #### Related Error Codes
 
-| Error Code | Message                                        | Trigger Scenario                                                                             |
-| ---------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| E2002      | `'{name}' is already defined in this scope`    | Duplicate declaration in the same scope (whether `mut` or not)                               |
-| E2010      | `Cannot assign to immutable variable '{name}'` | Inner assignment without `mut`, where the outer variable is immutable and has not been moved |
-| E2013      | `Cannot shadow existing variable '{name}'`     | Explicit inner declaration (`mut x` or `x: Type`) has the same name as an outer one          |
-| E2014      | `'{name}' has been moved and cannot be used`   | Reads a variable that has been moved                                                         |
+| Error code | Message                                        | Trigger                                                                             |
+| ---------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
+| E2002      | `'{name}' is already defined in this scope`    | Duplicate declaration in the same scope, whether mut or not                         |
+| E2010      | `Cannot assign to immutable variable '{name}'` | Inner assignment without `mut` where the outer variable is immutable and not moved  |
+| E2013      | `Cannot shadow existing variable '{name}'`     | Inner explicit declaration (`mut x` or `x: Type`) has the same name as an outer one |
+| E2014      | `'{name}' has been moved and cannot be used`   | Reading a variable that has been moved                                              |
 
 ---
 
@@ -404,17 +384,17 @@ for i in 1..5 {
 src/
 ├── main.yx          // Top-level file
 ├── math/
-│   ├── mod.yx       // Directory entry point (module math)
+│   ├── mod.yx       // Directory entry (module math)
 │   ├── vector.yx    // Module math.vector
 │   └── matrix.yx    // Module math.matrix
 └── utils/
-    ├── mod.yx       // Directory entry point (module utils)
+    ├── mod.yx       // Directory entry (module utils)
     └── string.yx    // Module utils.string
 ```
 
-### 5.2 Directory Entry Point
+### 5.2 Directory Entry
 
-The `mod.yx` file in a directory serves as that directory’s module entry point:
+A directory's `mod.yx` serves as the module entry point for that directory:
 
 ```yaoxiang
 // math/mod.yx
@@ -426,16 +406,16 @@ Matrix = matrix.Matrix
 ```
 
 Notice that there is **no `pub`** here—`Vector` and `Matrix` are ordinary top-level bindings and are
-directly visible to importers (see §3.2).
+directly visible to importing code (see §3.2).
 
 ---
 
 ## Chapter 6: Diagnostics
 
-| Error Code | Meaning                                           | Typical Trigger                                                                      |
-| ---------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| E5001      | Module not found                                  | Incorrect path; `index.yx` used as a directory entry point; dependency not installed |
-| E5003      | The requested export does not exist in the module | Misspelled import name (such as `read` instead of `read_line`)                       |
+| Error code | Meaning                                           | Typical trigger                                                                |
+| ---------- | ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| E5001      | Module not found                                  | Incorrect path; `index.yx` used as a directory entry; dependency not installed |
+| E5003      | The requested export does not exist in the module | Import name is misspelled, such as `read` instead of `read_line`               |
 
 In project mode, E5001 includes an additional hint: when a dependency is missing, it recommends
 running `yx install`.

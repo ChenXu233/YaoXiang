@@ -1,5 +1,5 @@
 ---
-title: 'RFC-010: Unified Type Syntax - `name: type = value` Model'
+title: 'RFC-010: Unified Type Syntax - The `name: type = value` Model'
 status: 'Accepted'
 author: 'Chenxu'
 created: '2026-02-14'
@@ -7,26 +7,27 @@ updated: '2026-09-25'
 issue: '#127'
 ---
 
-# RFC-010: Unified Type Syntax - `name: type = value` Model
+# RFC-010: Unified Type Syntax - The `name: type = value` Model
 
 ## Abstract
 
-This RFC proposes a minimalist, unified type syntax model: **everything is `name: type = value`**.
+This RFC proposes an extremely simple, unified type syntax model: **everything is
+`name: type = value`**.
 
-YaoXiang has only one declaration form:
+YaoXiang has only one form of declaration:
 
 ```
 identifier : type = expression
 ```
 
 Here, `type` may be any type expression, and `expression` may be any value expression. **There is no
-`fn`, no `struct`, no `trait`, no `impl`, and no lowercase `type` keyword (although `Type` exists as
+`fn`, no `struct`, no `trait`, no `impl`, and no lowercase `type` keyword (but there is `Type` as
 the metatype keyword)**.
 
 > **Core design**: `Type` itself is a generic type. `(T: Type) -> Type` means "a type that accepts
-> the type parameter T."
+> the type parameter T".
 
-| Concept          | Syntax                                                                       |
+| Concept          | Code                                                                         |
 | ---------------- | ---------------------------------------------------------------------------- |
 | Variable         | `x: Int = 42`                                                                |
 | Function         | `add: (a: Int, b: Int) -> Int = a + b`                                       |
@@ -37,22 +38,22 @@ the metatype keyword)**.
 | Method           | `Point.draw: (p: Point, s: Surface) -> Void = ...`<br>`Point.draw = draw[0]` |
 | Generic function | `map: (T: Type, R: Type) -> ((list: List(T), f: (x: T) -> R) -> List(R))`    |
 
-**`Type` is the only metatype keyword in the language.**
+**`Type` is the only metatype keyword in the language**.
 
 > **Namespace vs. method binding**: The `Type.name` prefix indicates **namespace membership**, and
 > nothing more. It does not trigger any implicit binding. For `.` call syntax such as
 > `p.draw(screen)` to work, an explicit binding is required: `Point.draw = draw[0]`. See the
-> "Namespaces and Method Binding" section below. It is used to annotate the type hierarchy; the
-> compiler automatically handles distinctions such as Type0, Type1, Type2, and so on, transparently
-> to users.
+> "Namespace and Method Binding" section below. It is used to annotate the type hierarchy; the
+> compiler automatically handles distinctions such as Type0, Type1, and Type2, transparently to
+> users.
 
 ```yaoxiang
-// Core syntax: unified + distinction
+// Core syntax: unification + differentiation
 
 // Variable
 x: Int = 42
 
-// Function (parameter names are in the signature)
+// Function (parameter names in the signature)
 add: (a: Int, b: Int) -> Int = a + b
 
 // Record type
@@ -82,7 +83,7 @@ Point.serialize: (self: Point) -> String = {
     "Point(${self.x}, ${self.y})"
 }
 
-// Generic type ((T: Type) -> Type = a generic type that accepts type parameters)
+// Generic type ((T: Type) -> Type = a generic type that accepts a type parameter)
 List: (T: Type) -> Type = {
     data: Array(T),
     length: Int
@@ -96,7 +97,7 @@ Map: (K: Type, V: Type) -> Type = {
 // Usage
 p: Point = Point(1.0, 2.0)
 p.draw(screen)           // Syntax sugar → Point.draw(p, screen)
-s: Drawable = p           // Structural subtyping: Point implements Drawable
+s: Drawable = p           // Structural subtype: Point implements Drawable
 drawables: List(Drawable) = [p, r]
 process_all(drawables)
 ```
@@ -107,32 +108,32 @@ process_all(drawables)
 
 The current type system has several separate concepts:
 
-- Syntax for variable declarations
-- Syntax for function definitions
-- Syntax for type definitions (different syntaxes)
-- Syntax for interface definitions
-- Syntax for method bindings
+- Variable declaration syntax
+- Function definition syntax
+- Type definition syntax (different syntaxes)
+- Interface definition syntax
+- Method binding syntax
 
 These concepts lack unification, resulting in fragmented syntax and a high learning cost.
 
-### Design goals
+### Design Goals
 
-1. **Maximum unification**: one syntax rule covers every case
-2. **Concise elegance**: the symmetric aesthetics of `name: type = value`
-3. **No new keywords**: reuse existing syntactic elements
-4. **Theoretical elegance**: types themselves are values of type Type
-5. **Generics-friendly**: integrates seamlessly with the generics system (RFC-011)
+1. **Ultimate unification**: A single syntax rule covers every case
+2. **Concise elegance**: The symmetric aesthetics of `name: type = value`
+3. **No new keywords**: Reuse existing syntactic elements
+4. **Theoretical elegance**: Types themselves are values of type Type
+5. **Generics-friendly**: Seamless integration with the generics system (RFC-011)
 
-### Integration with the generics system
+### Integration with the Generics System
 
 RFC-010's unified syntax model naturally fits RFC-011's generics system design. Generic parameters
-can be incorporated into the unified model seamlessly:
+can be incorporated seamlessly into the unified model:
 
 ```yaoxiang
 // Basic generics (RFC-011 Phase 1)
 List: (T: Type) -> Type = { data: Array(T), length: Int }
 
-// Generic function (RFC-023 syntax: Type positions in the signature may be omitted and are inferred automatically at the call site)
+// Generic function (RFC-023 syntax: Type positions in the signature may be omitted and are inferred automatically at call sites)
 map: (: Type, R: Type) -> (( list: List(T), f: (T) -> R) -> List(R)) = ...
 
 // Type constraint (RFC-011 Phase 2)
@@ -144,20 +145,20 @@ Array: (T: Type, N: Int) -> Type = { data: Array(T, N), length: N }
 
 **Dependencies**:
 
-- RFC-011 Phase 1 (basic generics) is a **strong dependency** of RFC-010
+- RFC-011 Phase 1 (basic generics) is a **hard dependency** of RFC-010
 - Without basic generics, RFC-010's generics examples cannot compile
-- Recommendation: implement RFC-011 Phase 1 and RFC-010 in parallel
+- Recommendation: Implement RFC-011 Phase 1 and RFC-010 together
 
 ## Proposal
 
-### Core principle: type constructors vs. functions/variables
+### Core Principle: Type Constructors vs. Functions/Variables
 
-**This is a critical design choice that determines the syntax's disambiguation rules:**
+**This is a critical design choice that determines the syntax's ambiguity-resolution rules:**
 
-| Syntax              | Meaning              | Rule                                                    |
-| ------------------- | -------------------- | ------------------------------------------------------- |
-| **`x: Type = ...`** | Type constructor     | Explicit `: Type` declaration → forced to be a type     |
-| **`f = ...`**       | Function or variable | No `: Type` → HM proactively infers a function/variable |
+| Syntax              | Meaning              | Rule                                                 |
+| ------------------- | -------------------- | ---------------------------------------------------- |
+| **`x: Type = ...`** | Type constructor     | `: Type` is explicit → it is forced to be a type     |
+| **`f = ...`**       | Function or variable | No `: Type` → HM actively infers a function/variable |
 
 **Why is it designed this way?**
 
@@ -168,8 +169,8 @@ The `{ ... }` syntax is inherently ambiguous:
 
 **Rules for resolving the ambiguity**:
 
-- **With** `: Type` → forced to parse as a type constructor; `{ ... }` is a type literal
-- **Without** `: Type` → HM proactively parses `{ ... }` as a code block and infers a function type
+- **With** `: Type` → it is forcibly parsed as a type constructor, and `{ ... }` is a type literal
+- **Without** `: Type` → HM actively parses `{ ... }` as a code block and infers a function type
 
 ```yaoxiang
 # ✅ Type constructor: has : Type
@@ -207,16 +208,16 @@ Point = { x: Float, y: Float }  // HM infers a function, not a type!
 │
 ├── 命名空间函数
 │   └── draw: (p: Point, surface: Surface) -> Void = ...
-│       Point.draw = draw[0]  # Dot-call syntax is available only after an explicit binding
+│       Point.draw = draw[0]  # Dot-call syntax is available only after explicit binding
 │
 └── 泛型函数
     └── map: (T: Type, R: Type) -> ((list: List(T), f: (x: T) -> R) -> List(R))  # Does not return Type; HM infers a function
 ```
 
-### Metatype hierarchy (compiler internals)
+### Metatype Hierarchy (Compiler Internals)
 
-Internally, the **compiler** maintains a universe hierarchy `level: selfpointnum` (stored as a
-string and theoretically extendable without limit).
+**Internally**, the compiler maintains a universe hierarchy `level: selfpointnum` (stored as a
+string and theoretically infinitely extendable).
 
 | Level    | Description                              |
 | -------- | ---------------------------------------- |
@@ -226,7 +227,7 @@ string and theoretically extendable without limit).
 
 **Users never see these numbers**; they see only `: Type`.
 
-### Curry-Howard correspondence: types are propositions, programs are proofs
+### Curry-Howard Correspondence: Types Are Propositions, Programs Are Proofs
 
 YaoXiang's unified syntax `name: type = value` was not chosen arbitrarily—it is a direct mapping of
 the Curry-Howard correspondence. This correspondence reveals a profound fact: **the type system and
@@ -235,7 +236,7 @@ the logical system are two sides of the same thing**.
 | Logic (proposition)                | Type system (YaoXiang)              | Example                              |
 | ---------------------------------- | ----------------------------------- | ------------------------------------ |
 | Proposition P                      | Type T                              | `Int`, `Bool`                        |
-| Proof that P is true               | A value of type T                   | `42: Int`, `true: Bool`              |
+| A proof that P is true             | A value of type T                   | `42: Int`, `true: Bool`              |
 | P → Q (implication)                | Function type `(P) -> Q`            | `(x: Int) -> Bool`                   |
 | P ∧ Q (conjunction)                | Record type `{ p: P, q: Q }`        | `{ x: Int, y: Bool }`                |
 | ∀x.P(x) (universal quantification) | Generic function `(T: Type) -> ...` | `map: (T: Type, R: Type) -> ...`     |
@@ -244,46 +245,46 @@ the logical system are two sides of the same thing**.
 **The meaning of `name: type = value` under Curry-Howard**:
 
 ```yaoxiang
-// "x: Int = 42" reads as: "there exists a proof of type Int named x whose value is 42"
+// "x: Int = 42" reads as: "There exists a proof of type Int named x whose value is 42"
 x: Int = 42
 
 // "add: (a: Int, b: Int) -> Int = a + b" reads as:
-// "there exists an implication proof: given proofs a and b of type Int, an Int proof can be constructed"
+// "There exists an implication proof: given proofs a and b of Int, one can construct a proof of Int"
 add: (a: Int, b: Int) -> Int = a + b
 
 // "Point: Type = { x: Float, y: Float }" reads as:
-// "Point is a proposition whose proof requires simultaneously providing a Float proof x and a Float proof y"
+// "Point is a proposition whose proof requires simultaneously providing Float proofs x and y"
 Point: Type = { x: Float, y: Float }
 ```
 
 **Why is this important?**
 
-1. **Logical consistency = type safety**: if the type system permits constructing a value of type
-   `T` with no valid runtime representation, that is like allowing logic to prove a false
-   proposition—the system collapses. Curry-Howard tells us: **a type-safe language is naturally a
-   logically consistent system**.
+1. **Logical consistency = type safety**: If the type system permits constructing a value of type
+   `T` without any valid runtime representation, that is like allowing a proof of a false
+   proposition in logic—the system collapses. Curry-Howard tells us that **a type-safe language is
+   naturally a logically consistent system**.
 
-2. **A universe hierarchy is necessary**: as detailed below, allowing `Type: Type` (that is, "the
-   type of types is itself a type") would produce Russell's paradox (manifested as Girard's paradox
-   in type theory). YaoXiang's `Type₀ : Type₁ : Type₂ : ...` layering ensures that every type
-   belongs to exactly one level, forming an upward chain that never closes and thereby fundamentally
-   avoiding paradoxes. This means that YaoXiang's type system is **logically consistent** in the
-   Curry-Howard sense.
+2. **A universe hierarchy is a necessary condition**: As detailed below, allowing `Type: Type` (that
+   is, "the type of types is itself a type") leads to Russell's paradox (expressed as Girard's
+   paradox in type theory). YaoXiang's `Type₀ : Type₁ : Type₂ : ...` hierarchy ensures that every
+   type belongs to exactly one level, forming an ascending chain that never closes and thereby
+   fundamentally avoiding paradox. This means that YaoXiang's type system is **logically
+   consistent** in the Curry-Howard sense.
 
-3. **The theoretical foundation of unified syntax**: the fact that `name: type = value` can use one
-   syntax to cover variables, functions, types, interfaces, and generics stems from their being the
-   same thing under Curry-Howard—**the provision of proofs for propositions**. Variables are
-   evidence of propositions, functions are evidence of implications, records are evidence of
-   conjunctions, and generics are evidence of universal quantification. Unified syntax is not an
-   arbitrary coincidence, but a natural consequence of the Curry-Howard correspondence.
+3. **The theoretical foundation of unified syntax**: `name: type = value` can cover variables,
+   functions, types, interfaces, and generics with a single syntax precisely because, under
+   Curry-Howard, they are all the same thing—**providing proofs for propositions**. Variables are
+   evidence for propositions, functions are evidence for implications, records are evidence for
+   conjunctions, and generics are evidence for universal quantification. Unified syntax is not an
+   artificial coincidence, but a natural consequence of the Curry-Howard correspondence.
 
 > **Further reading**: Wadler, P. (2015). _"Propositions as Types."_ Communications of the ACM,
 > 58(12), 75–84. This article explains the history and significance of the Curry-Howard
 > correspondence in accessible terms.
 
-### Syntax definition
+### Syntax Definition
 
-#### 1. Variable declarations
+#### 1. Variable Declaration
 
 ```yaoxiang
 // Basic syntax
@@ -291,25 +292,25 @@ x: Int = 42
 name: String = "Alice"
 flag: Bool = true
 
-// Type inference (can be omitted)
+// Type inference (may be omitted)
 y = 100  // Inferred as Int
 ```
 
-#### 2. Function definitions
+#### 2. Function Definition
 
-**The value of a block is its trailing expression; `return` exits the function (type `Never`)**—see
-[RFC-010a](010a-tail-expression-and-return.md) for details.
+**The value of a block is its tail expression; `return` exits the function (type `Never`)**—see
+[RFC-010a](010a-tail-expression-and-return.md).
 
 ```yaoxiang
 // Single-expression form
 add: (a: Int, b: Int) -> Int = a + b
 greet: (name: String) -> String = "Hello, ${name}!"
 
-// Code block form: the value is the trailing expression
+// Code block form: the value is the tail expression
 process: (x: Int) -> Int = {
     a = x * 2
     b = a + 1
-    b                    // Trailing expression → value of the block
+    b                    // Tail expression → value of the block
 }
 
 // Multi-line code block
@@ -318,115 +319,113 @@ calc: (x: Float, y: Float, op: String) -> Float = {
         "+" -> x + y,
         "-" -> x - y,
         _ -> 0.0
-    }                    // match is the trailing expression
+    }                    // match is the tail expression
 }
 
-// Void function: the trailing expression is Void
+// Void function: the tail expression is of type Void
 print: (msg: String) -> Void = {
     console.write(msg)   // console.write : Void
 }
 ```
 
-#### Return rules
+#### Return Rules
 
-**The value of a block is its trailing expression (the sole exit)**:
+**The value of a block is its tail expression (the sole exit point)**:
 
-| Form                                                  | Value                                         |
-| ----------------------------------------------------- | --------------------------------------------- |
-| `= expr` (without braces)                             | `expr`                                        |
-| `= { ...; e }` (with braces)                          | Trailing expression `e`                       |
-| `= { ...; s }` (final item is a statement/assignment) | `Void` (the value of an assignment is `Void`) |
-| `= {}` (empty block)                                  | `Void`                                        |
+| Syntax                                            | Value                                       |
+| ------------------------------------------------- | ------------------------------------------- |
+| `= expr` (without braces)                         | `expr`                                      |
+| `= { ...; e }` (with braces)                      | Tail expression `e`                         |
+| `= { ...; s }` (ending in a statement/assignment) | `Void` (an assignment has the value `Void`) |
+| `= {}` (empty block)                              | `Void`                                      |
 
-**Semantics of `return`**: non-local exit that **exits the nearest function boundary** (rather than
-"returning to the block"), with type `Never`. `Never <: T` holds for every type (the principle of
-explosion), so `return` may appear anywhere a return type is expected.
+**Semantics of `return`**: A non-local exit that **exits the nearest function boundary** (rather
+than "returning to the block"), with type `Never`. `Never <: T` holds for every type (the principle
+of explosion), so `return` may appear wherever a return type is expected.
 
 ```yaoxiang
-# Single expression: directly returns the value
+# Single expression: directly return the value
 add: (a: Int, b: Int) -> Int = a + b
 
-# Code block: the value is the trailing expression
+# Code block: the value is the tail expression
 process: (x: Int) -> Int = {
     a = x * 2
     b = a + 1
     b
 }
 
-# Early return: return penetrates the block and exits the function (type Never)
+# Early return: return pierces the block and exits the function (type Never)
 factorial: (n: Int) -> Int = {
     if n <= 1 { return 1 }
-    n * factorial(n - 1)     # Trailing expression
+    n * factorial(n - 1)     # Tail expression
 }
 ```
 
 **Design rationale**: `{ ... }` is a dependency-driven computation unit (see below), and its
 evaluation semantics differ from those of a single expression—braces introduce a multi-statement
-context, and **its value is given by the trailing expression**, eliminating the ambiguity of whether
-"the last expression is the return value."
+context, and **its value is given by the tail expression**, eliminating any ambiguity over whether
+the last expression is the return value.
 
-#### `{}` semantics: dependency-driven computation units
+#### `{}` Semantics: Dependency-Driven Computation Unit
 
 In YaoXiang, `{ ... }` is not merely a code block—it is a **dependency-driven computation unit**.
-This semantics remains consistent in function bodies, variable initializers, and `spawn`:
+This semantics remains consistent across function bodies, variable initialization, and `spawn`:
 
 **Core rules**:
 
-- Assignment statements inside `{}` are ordered automatically according to dependencies, rather than
-  source order
-- A statement executes immediately once its dependencies are satisfied; otherwise, it blocks and
-  waits
-- **The value of a block is its trailing expression** (see the return rules); `return` is a
-  non-local exit of type `Never` that exits the function
+- Assignments inside `{}` are automatically ordered by dependency rather than written order
+- A task executes immediately when its dependencies are available; otherwise, it blocks and waits
+- **The value of a block is its tail expression** (see the return rules); `return` is a non-local
+  exit of type `Never` that exits the function
 
 ```yaoxiang
-# Dependency-driven execution: b depends on a, so the compiler orders it automatically
+# Dependency-driven: b depends on a, so the compiler orders them automatically
 result: Int = {
-    b = a + 1      # Depends on a → automatically ordered after a
-    a = 10         # No dependencies → may execute first
-    b              # Trailing expression → value of the block is 11
+    b = a + 1      # Depends on a → automatically placed after a
+    a = 10         # No dependency → may execute first
+    b              # Tail expression → value of the block is 11
 }
 ```
 
 > **Difference from a single expression**: `= expr` (without braces) is a simple binding that
 > directly returns a value; `= { ... }` (with braces) introduces a dependency-driven computation
-> context, permits multiple statements, and has a value given by its trailing expression.
+> context, permits multiple statements, and derives its value from the tail expression.
 
-#### `spawn` blocks
+#### `spawn` Blocks
 
 `spawn { ... }` is YaoXiang's only parallel primitive. It uses the dependency-driven semantics of
 `{}` to implement automatic parallelization:
 
 - Direct child assignments inside `spawn { ... }` automatically create parallel tasks
-- Tasks execute concurrently as soon as their dependencies are satisfied
-- The caller blocks until all child tasks complete
+- Tasks execute concurrently as soon as their dependencies are available
+- The caller blocks until all child tasks have completed
 
 ```yaoxiang
 result = spawn {
     a = fetch_data("url1")    # Task 1
-    b = fetch_data("url2")    # Task 2 (independent of a, so it runs in parallel)
-    c = process(a, b)         # Depends on a and b → waits for both to complete
-    c                         # Trailing expression → value of spawn
+    b = fetch_data("url2")    # Task 2 (no dependency on a; executes in parallel)
+    c = process(a, b)         # Depends on a, b → executes after both complete
+    c                         # Tail expression → value of spawn
 }
 // The caller blocks here until all tasks in the spawn block have completed
 ```
 
-> **Detailed definition**: the complete semantics of `spawn`, task creation rules, and the blocking
+> **Detailed definition**: The complete semantics of `spawn`, task-creation rules, and blocking
 > model are described in `008-runtime-concurrency-model.md`.
 
-#### `unsafe` blocks
+#### `unsafe` Blocks
 
 `unsafe { ... }` is used to define opaque types and manipulate raw pointers. It uses the evaluation
-semantics of `{}` to delegate type definitions to the enclosing scope (the value exits through the
-trailing expression):
+semantics of `{}` to delegate the type definition to the enclosing scope (the value exits through
+the tail expression):
 
 **Core rules**:
 
 - Types may be defined and raw pointers manipulated inside `unsafe {}`
-- The **trailing expression** gives the value of `unsafe {}` (the type definition is delegated to
-  the enclosing scope)
-- Returned types are available outside `unsafe {}`
-- Accessing a type's fields requires `unsafe` permission
+- The **tail expression** gives the value of `unsafe {}` (the type definition is delegated to the
+  enclosing scope)
+- The returned type is available outside `unsafe {}`
+- Accessing the type's fields requires unsafe permission
 
 ```yaoxiang
 # Define an opaque type inside an unsafe block
@@ -434,30 +433,30 @@ SqliteDb = unsafe {
     SqliteDb: Type = {
         handle: *Void  # Raw pointer
     }
-    SqliteDb           # Trailing expression → value of the unsafe block
+    SqliteDb           # Tail expression → value of the unsafe block
 }
 
 # SqliteDb is available outside the unsafe block
 db = sqlite3_open("test.db")
 
-# ❌ Compile error: accessing the handle field requires unsafe permission
+# ❌ Compilation error: access to the handle field requires unsafe permission
 handle = db.handle
 
-# ✅ Use a method call instead
+# ✅ Through a method call
 db.close()
 ```
 
-> **Detailed definition**: the complete semantics of `unsafe`, FFI type definitions, and method
-> bindings are described in `ffi.md`.
+> **Detailed definition**: The complete semantics of `unsafe`, FFI type definitions, and method
+> binding are described in `ffi.md`.
 
-#### 3. Type definitions
+#### 3. Type Definition
 
-Type definitions are the core of YaoXiang's unified syntax. They include fields, default values,
-method bindings, and interface implementations:
+Type definitions are central to YaoXiang's unified syntax and include fields, default values, bound
+methods, and interface implementations:
 
-##### Basic types
+##### Basic Types
 
-**Record type**: a list of fields, whose field types may be arbitrary type expressions.
+**Record type**: A list of fields, whose field types may be arbitrary type expressions.
 
 ```yaoxiang
 Point: Type = {
@@ -466,7 +465,8 @@ Point: Type = {
 }
 ```
 
-**Fields with default values**: fields may have default values and are optional during construction.
+**Fields with default values**: A field may have a default value and become optional during
+construction.
 
 ```yaoxiang
 Point: Type = {
@@ -483,7 +483,7 @@ Point(x=1) → Point(x=1, y=0)
 Point(x=1, y=2) → Point(x=1, y=2)
 ```
 
-**Fields without default values**: these must be supplied during construction.
+**Fields without default values**: They must be supplied during construction.
 
 ```yaoxiang
 Point2: Type = {
@@ -500,37 +500,37 @@ Point2() //✗
 Point2(x=1) //✗
 ```
 
-##### Built-in types
+##### Built-in Types
 
-YaoXiang's identifier system has three layers, recognized successively by different compiler stages:
+YaoXiang's identifier system has three layers, recognized by different compiler stages in order:
 
-1. **Keywords** (independent parser tokens)—control-flow and declaration keywords such as `if`,
-   `match`, `pub`, and `return`
-2. **Literal reserved words** (independent parser tokens)—`true`, `false`, `void`, and `Type`; these
+1. **Keywords** (standalone parser tokens)—control-flow structures and declaration keywords, such as
+   `if`, `match`, `pub`, and `return`
+2. **Literal reserved words** (standalone parser tokens)—`true`, `false`, `void`, and `Type`; these
    cannot be used as ordinary identifiers
-3. **Built-in type names** (preregistered by the type checker)—the parser treats them as ordinary
+3. **Built-in type names** (pre-registered by the type checker)—the parser treats them as ordinary
    identifiers, while the type checker resolves them. **They are not reserved words and may be
-   shadowed (though this is not recommended)**
+   shadowed (not recommended)**
 
-The distinction between `void` (lowercase, a literal reserved word) and `Void` (uppercase, a
-built-in type name): `void` is a value literal (the sole value of Unit), whereas `Void` is a type
-name (the Unit type, logically ⊤). `let x: Void = void` is valid.
+The difference between `void` (lowercase, a literal reserved word) and `Void` (uppercase, a built-in
+type name): `void` is a value literal (equal to Unit's sole value), whereas `Void` is a type name
+(equal to the Unit type, logical ⊤). `let x: Void = void` is valid.
 
 Predefined built-in type names:
 
-| Type     | Logical correspondence | Description                                                                                                                                                                                                                                                                       |
-| -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Never`  | ⊥ (false/empty type)   | Zero constructor; no value can inhabit this type. It represents "impossible"—divergence, panic, and dead code. `Never <: T` holds for every `T` (principle of explosion). A function returning `Never` never returns normally. **It is not a keyword, but a built-in type name.** |
-| `Void`   | ⊤ (true/Unit)          | Exactly one inhabitant (the default `void` value). `x: Void = <default>` is valid. The identity of a sum type corresponds to the identity of a product type—`Void` is the zero-field product type (Unit), while `Never` is the zero-variant sum type.                             |
-| `Int`    | —                      | Signed integer                                                                                                                                                                                                                                                                    |
-| `Float`  | —                      | Floating-point number                                                                                                                                                                                                                                                             |
-| `Bool`   | —                      | Boolean value: `true` / `false`                                                                                                                                                                                                                                                   |
-| `Char`   | —                      | Unicode character                                                                                                                                                                                                                                                                 |
-| `String` | —                      | String                                                                                                                                                                                                                                                                            |
+| Type     | Logical correspondence | Description                                                                                                                                                                                                                                                                              |
+| -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Never`  | ⊥ (false/empty type)   | Zero constructors; no value can inhabit this type. It represents "impossible"—divergence, panic, and dead code. `Never <: T` holds for every `T` (the principle of explosion). A function returning `Never` never returns normally. **It is not a keyword; it is a built-in type name.** |
+| `Void`   | ⊤ (true/Unit)          | Exactly one inhabitant (the default void value). `x: Void = <default>` is valid. It corresponds to the identity of product types and the identity of sum types—`Void` is the zero-field product type (Unit), while `Never` is the zero-variant sum type.                                 |
+| `Int`    | —                      | Signed integer                                                                                                                                                                                                                                                                           |
+| `Float`  | —                      | Floating-point number                                                                                                                                                                                                                                                                    |
+| `Bool`   | —                      | Boolean value: `true` / `false`                                                                                                                                                                                                                                                          |
+| `Char`   | —                      | Unicode character                                                                                                                                                                                                                                                                        |
+| `String` | —                      | String                                                                                                                                                                                                                                                                                   |
 
-##### Method bindings
+##### Binding Methods
 
-**Method 1: bind an external function directly within the type definition**
+**Method 1: Directly bind an external function inside the type definition**
 
 ```yaoxiang
 distance: (a: Point, b: Point) -> Float = { ... }
@@ -542,7 +542,7 @@ Point: Type = {
 // Invocation: p1.distance(p2) → distance(p1, p2)
 ```
 
-**Method 2: anonymous function + positional binding**
+**Method 2: Anonymous function + positional binding**
 
 ```yaoxiang
 Point: Type = {
@@ -551,16 +551,16 @@ Point: Type = {
     distance: ((a: Point, b: Point) -> Float)[0] = ((a, b) => {
         dx = a.x - b.x
         dy = a.y - b.y
-        (dx * dx + dy * dy).sqrt()      # Trailing expression
+        (dx * dx + dy * dy).sqrt()      # Tail expression
     })
 }
 // Syntax: ((params) => body)[position]
 // Invocation: p1.distance(p2) → distance(p1, p2)
 ```
 
-##### Interface implementations
+##### Interface Implementation
 
-**The interface name is written in the type body, and the compiler automatically checks the
+**Write the interface name inside the type body; the compiler automatically checks its
 implementation**
 
 ```yaoxiang
@@ -581,7 +581,7 @@ Point: Type = {
 }
 ```
 
-##### Interface definitions
+##### Interface Definition
 
 **An interface is a record type whose fields are all functions**
 
@@ -600,7 +600,7 @@ EmptyType: Type = {}
 Empty: Type = {}
 ```
 
-##### Namespace function definitions
+##### Namespace Function Definition
 
 **The `Type.name` prefix indicates namespace membership**, and nothing more. It does not trigger any
 implicit binding.
@@ -615,39 +615,40 @@ Point.serialize: (p: &Point) -> String = {
     "Point(${p.x}, ${p.y})"
 }
 
-// Invocation: an ordinary function call
+// Invocation: this is an ordinary function call
 Point.draw(p, screen)
 Point.serialize(p)
 ```
 
 > **Note**: `self` is not a keyword; it is merely a conventional parameter name. Writing `p`,
-> `this`, or `x` has exactly the same effect. The compiler examines types, not parameter names.
+> `this`, or `x` has exactly the same effect. The compiler does not inspect parameter names; it
+> inspects types.
 
-##### Method binding (the only mechanism)
+##### Method Binding (The Only Method)
 
-For `.` method-call syntax such as `p.draw(screen)` to work, an **explicit binding is mandatory**.
+For `.` method-call syntax such as `p.draw(screen)` to work, **an explicit binding is mandatory**.
 The `[position]` syntax is the only mechanism for binding a function as a "method" (see RFC-004 for
-the detailed syntax).
+detailed syntax).
 
 ```yaoxiang
-// Define a function
+// Define the function
 draw: (p: &Point, surface: Surface) -> Void = {
     surface.plot(p.x, p.y)
 }
 
-// Explicit binding — p.draw(screen) syntax is available only after this
-Point.draw = draw[0]   // The parameter at position 0 (&Point) is supplied by the caller
+// Explicit binding—only after this is p.draw(screen) syntax available
+Point.draw = draw[0]   // The argument at position 0 (&Point) is supplied by the caller
 
 // Usage
 p.draw(screen)          // Syntax sugar → draw(&p, screen)
-Point.draw(p, screen)   // The two invocation forms are equivalent
+Point.draw(p, screen)   // Both invocation forms are equivalent
 
-// Without [0] = no binding. Point.draw is merely an alias for an ordinary function and has no . syntax
-Point.draw = draw       // No binding: only Point.draw(p, screen) is possible
+// Without [0] = no binding. Point.draw is merely an alias for an ordinary function, with no . syntax
+Point.draw = draw       // No binding: only Point.draw(p, screen) can be used
 ```
 
-**Default behavior**: omitting `[n]` binds no arguments. The user must explicitly determine which
-arguments are supplied by the caller.
+**Default behavior**: Omitting `[n]` means that no argument is bound. The user must explicitly
+decide which arguments are supplied by the caller.
 
 **Multi-positional binding**:
 
@@ -657,14 +658,14 @@ Point.transform = transform_points[0, 1]
 // Invocation: p1.transform(p2)(2.0) → transform_points(p1, p2, 2.0)
 ```
 
-**Reverse operation** (converting a method into an ordinary function):
+**Reverse operation** (turning a method into an ordinary function):
 
 ```yaoxiang
 // Extract the function from a binding
 draw_point: (p: &Point, surface: Surface) -> Void = Point.draw
 ```
 
-#### 4. Interface composition
+#### 4. Interface Composition
 
 ```yaoxiang
 // Interface composition = type intersection
@@ -677,7 +678,7 @@ process: (T: Drawable & Serializable) -> ((item: T, screen: Surface) -> String) 
 }
 ```
 
-#### 5. Generic types
+#### 5. Generic Types
 
 ```yaoxiang
 // Basic generics (RFC-011 Phase 1)
@@ -720,14 +721,14 @@ List.get: (self: List(T), index: Int) -> Maybe(T) = {
 }
 ```
 
-#### 6. Generic invocation syntax
+#### 6. Generic Call Syntax
 
-Generic types and generic functions uniformly use `()` for invocation. `[]` is not used in any
-generic context.
+Generic types and generic functions uniformly use `()` syntax. `[]` is not used in any generic
+context.
 
 **Core rules**:
 
-1. **`()` does everything**: type application, function calls, and value construction all use `()`
+1. **`()` does everything**: Type application, function calls, and value construction all use `()`
 
 ```yaoxiang
 # Type annotation
@@ -736,31 +737,31 @@ numbers: List(Int) = List(1, 2, 3)
 # Empty container: T comes from the left
 empty: List(Int) = List()
 
-# Generic function invocation—types flow automatically from the arguments
+# Generic function call—types flow automatically from the arguments
 strings = map(numbers, f)
 // T=Int comes from numbers: List(Int)
 // R=String comes from f: (Int) -> String
 ```
 
 2. **Type on the left, value on the right**: `name: type = value`—Type parameters are declared on
-   the left, and the right-hand side is always a concrete value. The `T` of an empty container
+   the left, while the right side always contains a concrete value. The `T` of an empty container
    `List()` must be obtained from the type annotation on the left.
 
-3. **Type information need only be written once**—the compiler carries it along when processing
-   parameter declarations:
+3. **Type information need only be written once**—the compiler carries it through when parameters
+   are declared:
 
 ```yaoxiang
 numbers: List(Int) = List(1, 2, 3)  // Int is written once on the left
 f: (Int) -> String = (x) => x.to_string()
-strings = map(numbers, f)   // T=Int and R=String are inferred automatically from numbers and f
+strings = map(numbers, f)   // T=Int and R=String are obtained automatically from numbers and f
 ```
 
-4. **Value construction infers its type from its elements**:
+4. **Value construction infers the type from the elements**:
 
 ```yaoxiang
 x = List(1, 2, 3)       // Inferred as List(Int)
 y = List("a", "b")      // Inferred as List(String)
-z = List()              // ❌ Compile error: cannot infer T
+z = List()              // ❌ Compilation error: cannot infer T
 z: List(Int) = List()   // ✅ T=Int comes from the annotation on the left
 ```
 
@@ -778,12 +779,12 @@ Matrix3x3: Type = Matrix(Float, 3, 3)
 
 ### Examples
 
-#### Complete example
+#### Complete Example
 
 ```yaoxiang
 // ======== 1. Interface definitions ========
-// An interface is a record type whose fields are all function types
-// Interfaces do not need a self parameter—an interface defines only the function signature "with the caller's position removed"
+// An interface = a record type whose fields are all function types
+// Interfaces do not need a self parameter—the interface only defines the function signature after removing the caller's position
 
 Drawable: Type = {
     draw: (surface: Surface) -> Void,
@@ -795,7 +796,7 @@ Serializable: Type = {
 }
 
 Transformable: Type = {
-    translate: (dx: Float, dy: Float) -> Transformable,  // Returns the interface type; a concrete implementation returns its own type
+    translate: (dx: Float, dy: Float) -> Transformable,  // Returns the interface type; concrete implementations return their own type
     scale: (factor: Float) -> Transformable
 }
 
@@ -848,7 +849,7 @@ distance: (p1: &Point, p2: &Point) -> Float = {
     (dx * dx + dy * dy).sqrt()
 }
 
-// Explicit binding—dot-call syntax is available only after binding
+// Explicit bindings—dot-call syntax is available only after binding
 Point.draw = draw[0]
 Point.bounding_box = bounding_box[0]
 Point.serialize = serialize[0]
@@ -856,7 +857,7 @@ Point.translate = translate[0]
 Point.scale = scale[0]
 Point.distance = distance[0]
 
-// Rect's methods are defined similarly
+// Rect's methods are similar
 draw: (r: &Rect, surface: Surface) -> Void = {
     surface.draw_rect(r.x, r.y, r.width, r.height)
 }
@@ -886,14 +887,14 @@ Rect.scale = scale[0]
 p: Point = Point(1.0, 2.0)
 r: Rect = Rect(0.0, 0.0, 10.0, 20.0)
 
-// Method invocation (syntax sugar)
+// Method calls (syntax sugar)
 p.draw(screen)
 r.draw(screen)
 
-// Ordinary method invocation (direct call)
+// Ordinary method calls (direct calls)
 d: Float = distance(p, Point(0.0, 0.0))
 
-// Chained invocation
+// Chained calls
 p2: Point = p.translate(1.0, 1.0).scale(2.0)
 
 // Interface assignment
@@ -902,7 +903,7 @@ for d in drawables {
     d.draw(screen)
 }
 
-// Generic function (RFC-023 syntax: type parameters are omitted at the call site and inferred automatically)
+// Generic function (RFC-023 syntax: type parameters are omitted at call sites and inferred automatically)
 process_all: (items: List(T)) -> Void = {
     for item in items {
         print(item.serialize())
@@ -912,9 +913,9 @@ process_all: (items: List(T)) -> Void = {
 process_all([p, r])
 ```
 
-## Detailed design
+## Detailed Design
 
-### Interface checking algorithm
+### Interface Checking Algorithm
 
 ```rust
 fn check_type_implements_interface(
@@ -925,7 +926,7 @@ fn check_type_implements_interface(
     for (field_name, iface_field) in &iface.fields {
         // Check whether the type has a method with the same name
         if let Some(method) = typ.methods.get(field_name) {
-            // Check whether the method signature is compatible
+            // Check whether the method signatures are compatible
             // Interface field: (Surface) -> Void
             // Method signature: (Point, Surface) -> Void
             // Comparison: they should match after removing the self parameter
@@ -948,46 +949,47 @@ fn check_type_implements_interface(
 }
 ```
 
-### Direct interface assignment and compile-time optimization
+### Direct Interface Assignment and Compile-Time Optimization
 
-Interface types support direct assignment. The compiler automatically selects the optimal dispatch
-strategy based on the type of the right-hand value:
+Interface types support direct assignment. The compiler automatically selects the optimal call
+strategy based on the type of the assignment's right-hand side:
 
 ```yaoxiang
-// Direct assignment of a concrete type → the concrete type can be determined at compile time, with zero-overhead calls
+// Direct assignment of a concrete type → the concrete type can be determined at compile time; zero-overhead calls
 d: Drawable = Circle(1)
 d.draw(screen)  // After compilation: direct call to circle_draw(screen), with no vtable
 
-// Function return value → the concrete type cannot be determined at compile time, so a vtable is used
+// Function return value → the concrete type cannot be determined at compile time; use a vtable
 d: Drawable = get_shape()
-d.draw(screen)  // The method is looked up through a vtable
+d.draw(screen)  // Look up the method through the vtable
 
-// Heterogeneous collection → a vtable is used
+// Heterogeneous collection → use a vtable
 shapes: List(Drawable) = [Circle(1), Rect(2, 3)]
 for s in shapes {
-    s.draw(screen)  // The method is looked up through a vtable
+    s.draw(screen)  // Look up the method through the vtable
 }
 ```
 
 **Compile-time optimization strategy**:
 
-| Scenario                         | Inferred result        | Dispatch method             |
-| -------------------------------- | ---------------------- | --------------------------- |
-| `d: Drawable = Circle(1)`        | Concrete type `Circle` | Direct call (zero overhead) |
-| `d: Drawable = get_shape()`      | Unknown                | vtable                      |
-| `shapes: List(Drawable) = [...]` | Heterogeneous          | vtable                      |
+| Scenario                         | Inference result     | Invocation method           |
+| -------------------------------- | -------------------- | --------------------------- |
+| `d: Drawable = Circle(1)`        | Concrete type Circle | Direct call (zero overhead) |
+| `d: Drawable = get_shape()`      | Unknown              | vtable                      |
+| `shapes: List(Drawable) = [...]` | Heterogeneous        | vtable                      |
 
 **Rules**:
 
-1. When the right-hand value is a concrete type constructor that can be determined at compile time,
+1. When the right-hand side is a concrete type constructor that can be determined at compile time,
    generate direct-call IR
-2. When the right-hand type cannot be determined at compile time, fall back to the vtable mechanism
-3. The vtable fallback ensures the correctness of runtime polymorphism
+2. When the right-hand side's type cannot be determined at compile time, fall back to the vtable
+   mechanism
+3. The vtable fallback guarantees correct runtime polymorphism
 
-### Duck typing support
+### Duck Typing Support
 
 ```yaoxiang
-// A value may be assigned to an interface type as long as it has the same methods
+// Any value with the same methods can be assigned to an interface type
 CustomPoint: Type = {
     draw: (self: CustomPoint, surface: Surface) -> Void,
     x: Float,
@@ -1001,29 +1003,10 @@ custom: CustomPoint = CustomPoint(
 )
 ```
 
-### Syntax changes
+### Sum Types
 
-| Before                                   | After                                                                                        |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `type Point = Point(x: Float, y: Float)` | `type Point = { x: Float, y: Float }`                                                        |
-| `type Result(T, E) = ok(T) \| err(E)`    | `Result: (T: Type, E: Type) -> Type = { ok: (T) -> Result(T, E), err: (E) -> Result(T, E) }` |
-| Requires the `impl` keyword              | No keyword required; write the interface name in the type body                               |
-
-### Deprecated: `|` variant syntax
-
-> **Deprecation announcement (2026-07-25)**: the `|` variant syntax is officially deprecated and
-> removed from the implementation.
-
-The following forms are **no longer supported**:
-
-```
-type Color = red | green | blue                # ❌ Deprecated
-type Result(T, E) = ok(T) | err(E)             # ❌ Deprecated
-type Option(T) = some(T) | none                # ❌ Deprecated
-```
-
-Use record types uniformly to express sum types. When every field of a record type is a function and
-every function returns the record type itself, the record type is a sum type:
+Use record types to express sum types. When every field of a record type is a function type and
+every field returns that record type itself, the record is a sum type:
 
 ```yaoxiang
 Color: Type = {
@@ -1043,193 +1026,142 @@ Option: (T: Type) -> Type = {
 }
 ```
 
-**Design rationale**:
+Under the Curry-Howard correspondence, the disjunction P ⊕ Q corresponds to a sum type equivalent to
+a record type whose fields are all functions returning the type itself. The semantic properties of
+sum types (variant construction, `match` exhaustiveness checking, and tagged union memory layout)
+are inferred by the typecheck layer from the `Type::Struct` structure. The complete semantics of
+variant construction is described in the following section, [Record-Style Sum Type Variant
+Construction (Authoritative Definition)].
 
-1. **Eliminating special cases**: `|` is the only grammatical form in the BNF that does not follow
-   `name: type = value`. After its removal, the `type_expr` production is completely unified, and
-   the parser no longer needs a separate path and lookahead backtracking for variant types.
-2. **Mathematical equivalence**: under the Curry-Howard correspondence, the sum type corresponding
-   to the disjunction P ⊕ Q is equivalent to a record type "whose fields are all functions returning
-   the type itself." Both express the same semantics and require no two separate syntaxes.
-3. **Zero breaking changes**: before removal, the `|` syntax was only partially supported by the
-   parser (parameterless variants could be parsed, but parameter types were lost during
-   monomorphization), and no user code depended on it.
-4. **AST simplification**: the `Type::Variant(Vec<VariantDef>)` node is removed, all variant types
-   follow the `Type::Struct` path, and all special-case branches in downstream
-   typecheck/mono/formatter components are eliminated.
+### Record-Style Sum Type Variant Construction (Authoritative Definition)
 
-> **Note**: the semantic properties of sum types (variant construction, match exhaustiveness
-> checking, and tagged union memory layout) are inferred by the typecheck layer from the
-> `Type::Struct` structure and do not depend on a separate AST node. The complete semantics of
-> variant construction is described in the following section, [Record-Style Sum Type Variant
-> Construction (Authoritative Definition)].
+This section establishes four decisions: type-qualified calls, zero-payload variants are functions
 
-### Record-style sum type variant construction (authoritative definition)
+> Call form, self-contained type inference, and all-or-nothing promotion of variant names.
 
-> This section expands the recognition criteria from the [Deprecated: `|` Variant Syntax] section
-> into a complete semantic definition (finalized on 2026-09-25 as a prerequisite for issue #341
-> RFC-011b Phase 2). Four decisions: type-qualified invocation, zero-payload variants taking the
-> form of function calls, self-contained type inference, and all-or-nothing promotion of variant
-> names.
-
-#### Decision rule: all or nothing
+#### Decision Rule: All or Nothing
 
 A record type is classified as a **sum type** when it satisfies both of the following conditions:
 
-1. Every field type in the type body is a function type;
-2. After type-parameter substitution (`Self`/generic arguments), every field's return type is the
-   record type itself.
+1. All field types in the type body are function types;
+2. The return type of every field, after type-parameter substitution (`Self`/generic arguments), is
+   that record type itself.
 
-This classification is **all or nothing**: when it succeeds, all function fields are simultaneously
-promoted to variant constructors; when it fails, the entire type is an ordinary record (whose
-function fields are data fields containing function values), and no hybrid form of "some variants
+The classification is **all or nothing**: when it succeeds, all function fields are promoted to
+variant constructors simultaneously; otherwise, the entire type is an ordinary record (whose
+function fields are data fields containing function values), and no hybrid form with "some variants
 and some data" exists. When data and variant semantics must be carried simultaneously, model them as
-two separate types—a data record and a sum type—and do not combine their declarations.
+two types—a data record and a sum type—rather than combining their declarations.
 
-#### Invocation form: type-qualified, with no bare names
+#### Call Form: Type-Qualified, No Bare Name
 
-The **only** invocation form for a variant constructor is a type-qualified invocation: obtain the
-variant member from the type value and call it:
+The **only** call form for a variant constructor is a type-qualified call: obtain the variant member
+from the type value and invoke it:
 
 ```yaoxiang
 r1 = Result(Int, String).ok(5)   // Result(Int, String), payload 5
-c  = Color.red()                 // Zero-payload variant: takes the form of a function call matching the field signature
+c  = Color.red()                 // Zero-payload variant: a function call form matching the field signature
 ```
 
-**No bare-name form is provided** (`ok(5)` is not a constructor invocation). The reason is that a
-bare name depends on backward inference from the contextually expected type to determine its owning
-sum type and type arguments, whereas types in this language must be explicitly writable and
-inference must flow in one direction from the expected position (the same discipline as RFC-011a
-["Self is an explicit type parameter; no magic"]). The qualified-name form is self-contained and
-requires no context. If bare names are introduced in the future, they may only be expansion sugar
-for cases in which "context uniquely determines the answer"; the qualified-name form remains the
-semantic baseline.
+**No bare-name form is provided** (`ok(5)` is not a constructor call). The reason is that a bare
+name depends on back-inference from the contextually expected type to determine its sum type and
+type arguments, whereas types in this language must be explicitly writable and inference must flow
+in one direction from the expected position (the same discipline as RFC-011a's "Self is an explicit
+type parameter, with no magic"). Under the qualified-name form, the type is completely
+self-contained and requires no context. In the future, if bare names are introduced, they may only
+be expansion sugar for cases where the context uniquely determines the type; the qualified form in
+this section remains the semantic baseline.
 
-#### Inference: self-contained types
+#### Inference: Self-Contained Types
 
-Once the qualified name provides the complete type arguments, the signature of a variant constructor
-is the **result of substituting the type arguments into the field signature**:
+Once the qualified name provides all type arguments, the variant constructor's signature is the
+result of **substituting the type arguments into the field signature**:
 
 ```yaoxiang
 Result(Int, String).ok   // : (Int) -> Result(Int, String)
 ```
 
 Payload type checking is ordinary function-call argument checking (a mismatch reports E1002); there
-are no new inference rules. Generics and type constructors are naturally monomorphized as type
-instances are created, with no separate mechanism.
+are no new inference rules. Generics and type constructors naturally become monomorphic as type
+instances, with no separate mechanism required.
 
-#### Field promotion: variant names are not data fields
+#### Field Promotion: Variant Names Are Not Data Fields
 
-After a type is classified as a sum type, variant names are removed from the data-field
-namespace—accessing a variant-name field on a **value** of the sum type is rejected at compile time:
+Once a type is classified as a sum type, variant names are removed from the data-field
+namespace—access to a variant-name field on a sum type **value** is rejected at compile time:
 
 ```yaoxiang
-r1.ok    // Compile error: ok is Result's variant constructor, not a data field
+r1.ok    // Compilation error: ok is a variant constructor of Result, not a data field
 ```
 
-The reason is that a sum-type value is represented at runtime as a tagged union (see below) and does
-not carry a variant declaration table. Allowing field access would inevitably silently misinterpret
-the value. This extends the same discipline as RFC-011a §1.2 (a unified field/method namespace and
-conflict errors). Construction uses type qualification (`Result.ok`), while consumption uses match
-destructuring (RFC-010b).
+The reason is that the runtime representation of a sum-type value is a tagged union (see below) and
+does not carry a table of variant declarations; allowing field access would inevitably silently
+misinterpret the value. This extends the same discipline as RFC-011a §1.2 (a unified field/method
+namespace with conflicts reported as errors). Construction uses type qualification (`Result.ok`),
+while extraction uses `match` destructuring (RFC-010b).
 
-#### Runtime representation and equality
+#### Runtime Representation and Equality
 
 The runtime representation of a sum-type value is a tagged union:
 `Enum { type identity, variant_id, payload }`.
 
-- The **type identity** carries the concrete sum type—not a global placeholder—so values of
+- **Type identity** carries the concrete sum type (rather than a global placeholder)—values of
   different sum types are incomparable;
-- The **variant_id** is assigned according to the **declaration order** of the variants in the type
-  body; this order also provides the variant-set input for RFC-010b exhaustiveness checking;
-- **Equality** (`==`/`!=`): the type identities are identical, the variant_ids are identical, and
-  the payloads are equal recursively.
+- **variant_id** is assigned according to the **declaration order** of the variants in the type
+  body. This order also serves as the input to RFC-010b's exhaustiveness checking;
+- **Equality** (`==`/`!=`): the type identities are equal, the variant_ids are equal, and the
+  payloads are recursively equal.
 
-#### std migration
+#### std Migration
 
-`std.result` uses this mechanism to define `ok` / `err` (the native `result_ok` / `result_err`
-functions are retired), and variant construction in `std` follows the same rules as user-defined sum
-types, with no privileged path. Removal of the parser's special handling for `Result` / `Option` in
-type positions and for `make_result` by name is handled by Phase 2 of
-[RFC-011b](011b-operator-overloading.md)—once `?` is interface-based, `Result` becomes an ordinary
-std sum type.
+`std.result` defines `ok` / `err` using the mechanism in this section (the native `result_ok` /
+`result_err` are retired), and std variant construction follows the same rules as user-defined sum
+types, with no privileged channel. Parser special-casing of `Result` / `Option` at type positions
+and removal of the `make_result` name-based special case are handled in phase 2 of
+[RFC-011b](011b-operator-overloading.md). After the `?` operator is interfaced, `Result` becomes an
+ordinary std sum type.
 
-### Logical operators: `and` / `or` / `!` (authoritative definition, Zig-style)
+### Logical Operators: `and` / `or` / `!` (Authoritative Definition, Zig-Style)
 
-> **Definition announcement (2026-08-03)**: the authoritative forms of the logical operators are the
-> keywords `and` / `or` plus the symbolic unary operator `!` (consistent with the priority table in
-> SPEC `syntax.md` §2.2). This design follows Zig: **short-circuit control flow uses keywords, while
-> pure unary operations use symbols**. Earlier implementations that drifted toward C's `&&` / `||`,
-> as well as the intermediate keyword `not`, have been removed.
+> **Definition declaration (2026-08-03)**: The authoritative forms of the logical operators are the
+> keywords `and` / `or` plus the symbolic unary operator `!` (consistent with the SPEC `syntax.md`
+> §2.2 precedence table). This design aligns with Zig: **short-circuit control flow uses keywords,
+> while pure unary operations use symbols**. The early C-like `&&` / `||` implementations and the
+> intermediate `not` keyword have all been removed.
 
 **Semantics**:
 
-| Operator | Priority (SPEC §2.2)              | Associativity | Semantics                                         |
-| -------- | --------------------------------- | ------------- | ------------------------------------------------- |
-| `!`      | 3 (unary prefix, tightly binding) | Right to left | Logical negation (pure function, no control flow) |
-| `and`    | 10                                | Left to right | Short-circuit logical AND                         |
-| `or`     | 11                                | Left to right | Short-circuit logical OR                          |
+| Operator | Precedence (SPEC §2.2)            | Associativity | Semantics                                           |
+| -------- | --------------------------------- | ------------- | --------------------------------------------------- |
+| `!`      | 3 (unary prefix, tightly binding) | Right to left | Logical NOT (a pure function, with no control flow) |
+| `and`    | 10                                | Left to right | Short-circuit logical AND                           |
+| `or`     | 11                                | Left to right | Short-circuit logical OR                            |
 
 ```yaoxiang
-# Short-circuit evaluation: when the left side of and is false or the left side of or is true, the right side is not evaluated
-if x != 0 and y / x > 1 { ... }   # No division by zero occurs when x == 0
+# Short-circuit evaluation: when the left side of and is false / the left side of or is true, the right side is not evaluated
+if x != 0 and y / x > 1 { ... }   # x == 0 will not cause division by zero
 
-# Tight binding: !a == b ≡ (!a) == b (Zig-style; opposite of Python's not a == b ≡ not (a == b))
+# Tight binding: !a == b ≡ (!a) == b (Zig-style; unlike Python's not a == b ≡ not (a == b))
 !3 == 4          # false: (!3) == 4 → false
 !(3 == 4)        # true
 !x != 0          # ≡ (!x) != 0
-!list.is_empty(xs)   # ≡ !(list.is_empty(xs)); negate the result of the call
+!list.is_empty(xs)   # ≡ !(list.is_empty(xs)); negate after the call
 ```
 
-The following forms are **no longer supported** (the lexer reports an error and suggests the
-corresponding alternative):
+## Syntax Design: Named Functions Are Syntax Sugar for Lambdas
 
-```
-x && y     # ❌ Removed; use x and y
-x || y     # ❌ Removed; use x or y
-not x      # ❌ Removed; use !x (not is restored as an ordinary identifier; != is unaffected)
-```
+### Core Understanding
 
-**Design rationale** (aligned with Zig, ziglang/zig#272 / #6625):
-
-1. **Short-circuiting is control flow → keywords; pure functions are operations → symbols**. `and` /
-   `or` change evaluation order by skipping the right-hand side on demand, and are therefore
-   analogous to `if`; `!` applies pure negation to an already evaluated operand and is therefore
-   analogous to `-` and `+`. YaoXiang uses `?` for error propagation (§2.11), so `!` creates no
-   conflict.
-2. **Tight binding eliminates ambiguity**: `!` visually “hugs” its operand, making its high
-   precedence immediately apparent. The keyword `not` requires whitespace before its operand, making
-   it ambiguous which expression it binds to (such as `not a == b`).
-3. **Disambiguation**: `&` already has two roles—the borrow token (`&p` / `&mut p`, RFC-009) and
-   bitwise AND (priority 8 in SPEC §2.2). Introducing `&&` would give one symbol three meanings.
-   `and` / `or` / `!` completely separate borrowing, bitwise operations, and logic visually.
-4. **Precedent**: Zig (a modern systems language in a comparable ecosystem) combines the `and` /
-   `or` keywords with the `!` symbol; Python / Lua / Ada / SQL use keywords exclusively (including
-   `not`), while the C family uses symbols exclusively—YaoXiang takes Zig's hybrid approach and
-   gains the benefits of both.
-5. **Curry-Howard consistency**: types are propositions (see the correspondence section above), and
-   logical conjunctions in refined types are naturally written using `and` / `or` (such as
-   `{ 0 <= idx and idx < arr.len }`); `!` serves as the unary negation symbol corresponding to ¬.
-
-> **Implementation**: `and` / `or` are expanded at the IR level into short-circuiting jump sequences
-> (`a and b ≡ if a { b } else { false }`), and `!` is parsed as a tightly binding unary operator
-> (with the operand parsed according to `BP_UNARY + 1`). Regression tests:
-> `tests/yaoxiang/01-syntax/basics/logical_ops.yx`, `logical_not.yx`.
-
-## Syntax design rationale: named functions are syntactic sugar for lambdas
-
-### Core understanding
-
-**Named functions and lambda expressions are the same thing!** The only difference is that a named
-function gives a lambda a name.
+**Named functions and Lambda expressions are the same thing!** The only difference is that a named
+function gives a Lambda a name.
 
 ```yaoxiang
-// These two are essentially completely identical
+// These two are essentially identical
 add: (a: Int, b: Int) -> Int = a + b           // Named function (recommended)
 add: (a: Int, b: Int) -> Int = (a, b) => a + b        // Lambda form (completely equivalent)
 ```
 
-### Syntactic-sugar model
+### Syntax Sugar Model
 
 ```
 // Named function = Lambda + name
@@ -1239,99 +1171,99 @@ name: (Params) -> ReturnType = body
 name: (Params) -> ReturnType = (params) => body
 ```
 
-**Key point**: when a signature fully declares parameter types, the parameter names in the lambda
-header become redundant and may be omitted.
+**Key point**: When the signature completely declares the parameter types, the parameter names in
+the Lambda header become redundant and may be omitted.
 
-### Parameter scope rules
+### Parameter Scope Rules
 
-**Parameters shadow outer variables**: the scope of a parameter in the signature covers the function
-body, and the inner scope has higher precedence.
+**Parameters shadow outer variables**: A parameter in the signature scopes over the function body
+and takes precedence over inner scopes.
 
 ```yaoxiang
 x = 10  // Outer variable
 
-double: (x: Int) -> Int = x * 2  // ✅ Parameter x shadows outer x; the result is 20
+double: (x: Int) -> Int = x * 2  // ✅ The parameter x shadows the outer x; the result is 20
 ```
 
-### Flexible annotation placement
+### Flexible Annotation Placement
 
-Type annotations may be placed in any of the following locations; **at least one annotation is
-required**:
+Type annotations may appear in any of the following positions. **Annotating at least one place is
+sufficient**:
 
-| Annotation location | Form                                     | Description            |
-| ------------------- | ---------------------------------------- | ---------------------- |
-| Signature only      | `double: (x: Int) -> Int = x * 2`        | ✅ Recommended         |
-| Lambda header only  | `double = (x: Int) => x * 2`             | ✅ Valid               |
-| Both                | `double: (x: Int) -> Int = (x) => x * 2` | ✅ Redundant but valid |
+| Annotation position | Form                                     | Description              |
+| ------------------- | ---------------------------------------- | ------------------------ |
+| Signature only      | `double: (x: Int) -> Int = x * 2`        | ✅ Recommended           |
+| Lambda header only  | `double = (x: Int) => x * 2`             | ✅ Valid                 |
+| Both                | `double: (x: Int) -> Int = (x) => x * 2` | ✅ Redundant but allowed |
 
-### Complete example
+### Complete Example
 
 ```yaoxiang
-// ✅ Recommended: complete signature; omit the lambda header
+// ✅ Recommended: complete signature, with the Lambda header omitted
 add: (a: Int, b: Int) -> Int = a + b
 inc: (x: Int) -> Int = x + 1
 main: () -> Void = { print("hi") }
 
-// ✅ Valid: annotate the type in the lambda header
+// ✅ Valid: type annotation in the Lambda header
 double = (x: Int) => x * 2
 
-// ✅ Valid: annotate both sides
+// ✅ Valid: annotations on both sides
 double: (x: Int) -> Int = (x) => x * 2
 ```
 
-### Design advantages
+### Design Advantages
 
-| Feature        | Advantage                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------- |
-| **Concise**    | Parameter names need not be repeated when the signature is complete                               |
-| **Flexible**   | Supports the lambda form; use whichever is preferred                                              |
-| **Consistent** | Uses the same pattern as variable declaration `x: Int = 42`                                       |
-| **Intuitive**  | `name: Type = body` directly expresses "a value named name, of type Type, with body as its value" |
+| Feature        | Advantage                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| **Concise**    | Parameter names need not be repeated when the signature is complete                            |
+| **Flexible**   | Retains the Lambda form; use whichever is preferred                                            |
+| **Consistent** | Maintains the unified pattern of variable declaration `x: Int = 42`                            |
+| **Intuitive**  | `name: Type = body` directly corresponds to "a name named name, of type Type, with value body" |
 
 ## Trade-offs
 
 ### Advantages
 
-| Advantage            | Description                                            |
-| -------------------- | ------------------------------------------------------ |
-| Maximum unification  | One syntax rule covers every case                      |
-| Theoretical elegance | Perfect symmetry of `name: type = value`               |
-| No new keywords      | Reuses existing syntactic elements                     |
-| Easy to implement    | The compiler only needs to handle one declaration form |
-| Easy to learn        | Remember one pattern to write all code                 |
-| Easy to extend       | New features fit naturally into this model             |
+| Advantage            | Description                                                |
+| -------------------- | ---------------------------------------------------------- |
+| Ultimate unification | A single syntax rule covers every case                     |
+| Theoretical elegance | Perfect symmetry of `name: type = value`                   |
+| No new keywords      | Reuses existing syntactic elements                         |
+| Easy to implement    | The compiler only needs to handle one declaration form     |
+| Easy to learn        | Remembering one pattern is enough to write all code        |
+| Easy to extend       | New features can be incorporated naturally into this model |
 
 ### Disadvantages
 
-| Disadvantage       | Description                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| Naming conventions | Methods must follow the `Type.method` naming convention                               |
-| Verbosity          | The complete syntax is longer than the simplified syntax, although it can be inferred |
-| Learning curve     | The unified model must be understood                                                  |
+| Disadvantage       | Description                                                                   |
+| ------------------ | ----------------------------------------------------------------------------- |
+| Naming conventions | Methods must follow the `Type.method` naming convention                       |
+| Verbosity          | The complete syntax is longer than the simplified syntax, but can be inferred |
+| Learning curve     | Requires understanding the unified model                                      |
 
 ### Mitigations
 
 ```yaoxiang
 // 1. Clear error messages
-// Example compilation error:
+// Compilation error example:
 // Error: Point does not implement Serializable
 //   Required method 'serialize: (self: Point) -> String' not found
 //   Note: Define Point.serialize to implement Serializable
 
 // 2. Type inference
-// Type annotations may be omitted and inferred by the compiler
+// The type may be omitted and inferred by the compiler
 Point.draw = (self: Point, surface: Surface) => surface.plot(self.x, self.y)
 
-// 3. IDE hints
+// 3. IDE suggestions
 // The IDE automatically suggests missing methods
 ```
 
 ### Risks
 
-| Risk                 | Impact                                        | Mitigation                                 |
-| -------------------- | --------------------------------------------- | ------------------------------------------ |
-| Parser complexity    | Unified syntax may increase parser complexity | Use a recursive-descent parser             |
-| Performance overhead | vtable lookups may incur additional overhead  | Compile-time monomorphization optimization |
+| Risk                 | Impact                                         | Mitigation                                 |
+| -------------------- | ---------------------------------------------- | ------------------------------------------ |
+| Parsing complexity   | Unified syntax may increase parsing complexity | Use a recursive-descent parser             |
+| Performance overhead | vtable lookups may incur additional overhead   | Compile-time monomorphization optimization |
 
 ---
 
@@ -1340,11 +1272,11 @@ Point.draw = (self: Point, surface: Surface) => surface.plot(self.x, self.y)
 > ✨ **Type: Type = Type** ✨
 
 ```yaoxiang
-// Try to define the type of types...
+// Try defining the type of types...
 Type: Type = Type
 ```
 
-**Warning**: this is an **ineffable** thing!
+**Warning**: This is an **unspeakable** thing!
 
 ```
 ╔══════════════════════════════════════════════════════════════╗
@@ -1361,9 +1293,9 @@ Type: Type = Type
 ╚══════════════════════════════════════════════════════════════╝
 ```
 
-> **Note**: the compiler cannot correctly process `Type: Type = Type` (it causes a Type0/Type1
-> universe paradox), but we have deliberately preserved this "Easter egg"—when you try to compile
-> it, you receive a zen message from the language's creator. This is not merely a technical
+> **Note**: The compiler cannot correctly handle `Type: Type = Type` (it causes a Type0/Type1
+> universe paradox), but we have deliberately preserved this "Easter Egg." When you try to compile
+> it, you receive a Zen message from the language's creator. This is not merely a technical
 > boundary, but also YaoXiang's tribute to the philosophy of types.
 
 ---
@@ -1391,9 +1323,9 @@ type_field ::= identifier ':' type_expr
              | identifier                           # Interface constraint
 
 # Generic parameters: part of a function type, e.g. (T: Type, R: Type) -> (...)
-# No separate BNF rule is needed—the : Type parameters are ordinary function parameters
+# No separate BNF rule is needed—the : Type parameter is an ordinary function parameter
 
-# Expressions
+# Expression
 expression ::= literal
               | identifier
               | identifier '(' expression (',' expression)* ')'  # Function call / constructor call
@@ -1417,14 +1349,14 @@ block ::= expression | '{' expression* '}'
 | Record type        | A `{ ... }` type containing named fields                                                              |
 | Interface          | A record type whose fields are all function types                                                     |
 | Generic type       | A type defined as `Name: (T: Type) -> Type = { ... }` that accepts type parameters                    |
-| Namespace function | A function of the form `Type.name` that belongs to the Type namespace; it implies no binding          |
-| Method binding     | `Type.name = func[n]`, binding position n of func as the caller so that `obj.name(args)` is available |
-| Generic function   | A function using `(T: Type)` syntax, with type parameters as its first parameter group                |
-| Metatype           | `Type`, the language's only type-level marker                                                         |
+| Namespace function | A function of the form `Type.name` that belongs to the Type namespace and implies no binding          |
+| Method binding     | `Type.name = func[n]`, binding argument n of func to the caller and making `obj.name(args)` available |
+| Generic function   | A function using `(T: Type)` syntax, with type parameters in the first parameter group                |
+| Metatype           | `Type`, the only type-level marker in the language                                                    |
 
 ---
 
-## Lifecycle and destination
+## Lifecycle and Fate
 
 ```
 ┌─────────────┐

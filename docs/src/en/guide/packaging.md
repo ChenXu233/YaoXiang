@@ -1,30 +1,31 @@
 ---
 title: 'Package Management System'
-description: 'YaoXiang Package Manager Guide: Dependency Management, Workspaces, and Publishing'
+description:
+  'A guide to the YaoXiang package manager: dependency management, workspaces, and publishing'
 ---
 
 # Package Management System
 
-YaoXiang includes a package manager that provides declarative dependency management, version
-locking, and workspace support.
+YaoXiang includes a package manager with declarative dependency management, version locking, and
+workspace support.
 
 ## Current Capabilities
 
-Dependency source availability is inconsistent, so **check this table before getting started**:
+Dependency source availability is inconsistent, so **check this table before proceeding**:
 
-| Source               | Declaration             | Status                                                     |
-| -------------------- | ----------------------- | ---------------------------------------------------------- |
-| **Workspace member** | `{ workspace = "key" }` | ✅ Available; preferred for local multi-package projects   |
-| **Git repository**   | `{ git = "<url>" }`     | ✅ Available; currently the only cross-repository channel  |
-| Official registry    | `name = "1.0.0"`        | ⛔ **Not yet implemented**; see below                      |
-| Local path           | `{ path = "../lib" }`   | ⚠️ Known issue: cannot `use` after installation; see below |
+| Source               | Declaration             | Status                                                                               |
+| -------------------- | ----------------------- | ------------------------------------------------------------------------------------ |
+| **Workspace member** | `{ workspace = "key" }` | ✅ Available; preferred for local multi-package projects                             |
+| **Git repository**   | `{ git = "<url>" }`     | ✅ Available; currently the only channel for cross-repository distribution           |
+| Official registry    | `name = "1.0.0"`        | ⛔ **Not yet implemented**; see below                                                |
+| Local path           | `{ path = "../lib" }`   | ⚠️ Known issue: packages cannot be imported with `use` after installation; see below |
 
-::: danger Official Registry Not Yet Open RFC-014a has ruled that the official registry server,
+::: danger Official registry is not yet open RFC-014a has decided that the official registry server,
 authentication, and yank are **indefinitely postponed**. Therefore:
 
 - `yx publish` without arguments fails immediately
-- `yx add <bare package name>` writes to the manifest, but the subsequent `yx install` will
-  necessarily fail:
+- `yx add <bare-package-name>` writes to the manifest, but the subsequent `yx install` inevitably
+  fails:
 
 ```bash
 $ yx add http
@@ -36,20 +37,20 @@ $ yx install
 Error: Failed to install dependencies
 ```
 
-**Always use `--git` for external package dependencies.** For publishing, use `yx publish --github`;
-see [Publishing](#publishing). :::
+**Always use `--git` for external dependencies.** To publish, use `yx publish --github`; see
+[Publishing](#publishing). :::
 
-::: warning Local Path Dependencies Are Currently Unavailable `yx add --path` can write the
-dependency to `yaoxiang.toml` and `yaoxiang.lock`, but it does not place the package in the vendor
-directory. The subsequent `use <package-name>` then reports E5001.
+::: warning Local path dependencies are currently unavailable `yx add --path` can write the
+dependency into `yaoxiang.toml` and `yaoxiang.lock`, but does not place the package in the vendor
+directory. A subsequent `use <package-name>` reports E5001.
 
-**Use a [workspace](#getting-started-local-multi-package-projects) for local multi-package
-projects**—it is designed for this use case and is fully functional. This issue is tracked
-separately. :::
+**For local multi-package projects, use a
+[workspace](#getting-started-local-multi-package-workspaces) instead**—it was designed for this use
+case and is fully functional. This issue is tracked separately. :::
 
-## Getting Started: Local Multi-Package Projects
+## Getting Started: Local Multi-Package Workspaces
 
-The following workflow has been tested end to end and can be copied as-is.
+The following workflow can be copied and used directly.
 
 ### 1. Create the Workspace Root
 
@@ -65,17 +66,17 @@ mkdir my-project && cd my-project
 members = { }
 ```
 
-An empty `members` is allowed—the `init` command below automatically registers entries in it.
+An empty `members` is allowed—the `init` command below will automatically register packages in it.
 
-### 2. Create a Member Under the Root
+### 2. Create a Member Under the Root Directory
 
 ```bash
 yx init mylib --lib
 yx init app
 ```
 
-When `init` detects a workspace in a parent directory, it **automatically registers** the member.
-There is no need to edit the root manifest manually:
+When `init` detects a workspace in a parent directory, it **automatically registers** the member, so
+there is no need to edit the root manifest manually:
 
 ```bash
 ✓ Registered to workspace (key 'mylib')
@@ -93,11 +94,11 @@ mylib = "mylib/yaoxiang.toml"
 [workspace.dependencies]
 ```
 
-::: warning `members` Values Are Manifest File Paths The value of `members` must point to a
-`yaoxiang.toml` **file**, not a directory. Using `"app"` produces the misleading error
-`nested workspace is not supported`. :::
+::: warning `members` values are manifest file paths The value of `members` must point to a
+`yaoxiang.toml` **file**, not a directory. Using `"app"` produces the misleading
+`nested workspace is not supported` error. :::
 
-Verify the registration:
+Check the registration result:
 
 ```bash
 $ yx workspace list
@@ -108,7 +109,7 @@ Workspace my-project (2 members)
 
 ### 3. Write the Library Implementation
 
-The `src/lib.yx` generated by `yx init --lib` **contains only comments and no code**, so you need to
+The `src/lib.yx` generated by `yx init --lib` contains **only comments and no code**, so you need to
 fill it in:
 
 ```yaoxiang
@@ -116,12 +117,12 @@ fill it in:
 greet: () -> String = "hello from mylib"
 ```
 
-All top-level bindings are visible externally by default, so `pub` is unnecessary—see the
+All top-level bindings are publicly visible by default, with no need for `pub`; see
 [Module System](modules#导出不需要-pub).
 
 ### 4. Declare the Dependency in the Application
 
-A member references a sibling member with `{ workspace = "<key>" }`, where `key` is the name used
+A member references a sibling member with `{ workspace = "<key>" }`, where the key is the name used
 during registration:
 
 ```toml
@@ -138,7 +139,7 @@ mylib = { workspace = "mylib" }
 ### 5. Install and Run
 
 ```bash
-# Run from the workspace root
+# Run at the workspace root
 yx install
 
 $ yx install
@@ -165,12 +166,12 @@ $ yx run app/src/main.yx
 hello from mylib
 ```
 
-> `run` must be executed inside the project directory. Running `run` on a single `.yx` file outside
-> the project silently produces no output.
+> `run` must be executed inside a project directory. Running `run` on an individual `.yx` file
+> outside the project silently produces no output.
 
-## Getting Started: Dependencies on External Repositories
+## Getting Started: External Repository Dependencies
 
-For cross-repository dependencies or any Git source, use `--git`:
+Use `--git` for cross-repository dependencies or any Git source:
 
 ```bash
 yx init app
@@ -187,8 +188,8 @@ $ yx install
   some-lib (0.1.0) [Installed]
 ```
 
-After installation, the package is placed in `.yaoxiang/vendor/<package-name>-<version>/` and can be
-used with `use`:
+After installation, the package is placed in `.yaoxiang/vendor/<package-name>-<version>/`, making it
+available to `use`:
 
 <!-- docs-example: skip -->
 
@@ -198,18 +199,17 @@ use some_lib
 
 ### Specify a Version
 
-Use the `-v` / `--version` option for versions; it is **not a positional argument**:
+Versions are specified with the `-v` / `--version` option, **not as positional arguments**:
 
 ```bash
 yx add some-lib --git https://github.com/example/some-lib --version "^0.1.0"
 ```
 
-Writing `yx add some-lib 0.1.0` reports `unexpected argument`.
+Using `yx add some-lib 0.1.0` produces an `unexpected argument` error.
 
 ### Pin a Branch or Tag
 
-Write the ref in the **Git URL's query string**, rather than adding a `branch` field to the
-manifest:
+The ref is written in the **Git URL query string**, not by adding a `branch` field to the manifest:
 
 ```bash
 yx add some-lib --git "https://github.com/example/some-lib?branch=dev"
@@ -217,12 +217,12 @@ yx add some-lib --git "https://github.com/example/some-lib?tag=v1.0.0"
 yx add some-lib --git "https://github.com/example/some-lib?rev=abc1234"
 ```
 
-Dependencies pinned this way are reported as `pinned` by `yx outdated` and are excluded from version
-comparisons.
+Dependencies pinned in this way are reported as `pinned` by `yx outdated` and are excluded from
+version comparisons.
 
-::: warning The `branch` Field in the Manifest Is Ineffective Writing
-`some-lib = { git = "...", branch = "dev" }` neither produces an error nor takes effect—the
-dependency is still resolved from the default branch. The ref must be passed through the URL query
+::: warning The `branch` field in the manifest has no effect Writing
+`some-lib = { git = "...", branch = "dev" }` neither reports an error nor takes effect—the
+dependency is still resolved from the default branch. The ref must be supplied through the URL query
 string. :::
 
 Supported version specifications:
@@ -234,10 +234,10 @@ Supported version specifications:
 | `^1.0.0`            | Caret; allows upgrades within the minor version |
 | `~1.0.0`            | Allows patch-version upgrades                   |
 | `>=1.0.0`, `<2.0.0` | Lower and upper bounds                          |
-| `1.*`               | Segment-level wildcard                          |
+| `1.*`               | Per-segment wildcard                            |
 | `>=1.2.3, <2.0.0`   | Comma-separated combination                     |
 
-`1.2` and `1` are automatically expanded to `1.2.0` and `1.0.0`.
+`1.2` and `1` are automatically completed to `1.2.0` and `1.0.0`.
 
 ## Manifest Files
 
@@ -250,7 +250,7 @@ version = "0.1.0"           # Required
 description = "项目描述"     # Required when publishing
 authors = ["作者 <a@b.c>"]
 license = "MIT"
-repository = "https://github.com/org/repo"   # Required for --github publishing
+repository = "https://github.com/org/repo"   # Required for publishing with --github
 
 [dependencies]
 some-lib = { git = "https://github.com/example/some-lib", version = "^0.1.0" }
@@ -267,7 +267,7 @@ app = "app/yaoxiang.toml"
 mylib = "mylib/yaoxiang.toml"
 
 [workspace.dependencies]
-# Versions are pinned centrally here; members inherit them with { workspace = true }
+# Pin versions centrally here; members inherit them with { workspace = true }
 ```
 
 ### yaoxiang.lock
@@ -296,7 +296,7 @@ Dependencies are placed under the project's `.yaoxiang/vendor/` directory:
 ```
 
 The `.gitignore` generated by `init` already includes `.yaoxiang/`, so there is no need to add it
-manually. Delete the entire `.yaoxiang/` directory and run `yx install` again to rebuild it.
+manually. Delete the entire `.yaoxiang/` directory and rerun `yx install` to rebuild it.
 
 ## Command Reference
 
@@ -306,10 +306,10 @@ manually. Delete the entire `.yaoxiang/` directory and run `yx install` again to
 yx init [NAME] [--lib]
 ```
 
-When `NAME` is omitted, the current directory name is used. `--lib` generates a library project
-(`src/lib.yx`, **with empty content**); otherwise, it generates `src/main.yx`.
+If `NAME` is omitted, the current directory name is used. `--lib` generates a library project
+(`src/lib.yx`, **an empty shell**); otherwise, it generates `src/main.yx`.
 
-Artifacts: `yaoxiang.toml`, `yaoxiang.lock`, `.gitignore`, `tests/`, and `.yaoxiang/vendor/std/`.
+Artifacts: `yaoxiang.toml`, `yaoxiang.lock`, `.gitignore`, `tests/`, `.yaoxiang/vendor/std/`.
 
 ### yx add
 
@@ -320,20 +320,20 @@ yx add <DEP> [--git <GIT> | --path <PATH>] [-v <VERSION>] [-D]
 | Option          | Description                                                                    |
 | --------------- | ------------------------------------------------------------------------------ |
 | `--git <URL>`   | Git source; **must be specified explicitly for cross-repository dependencies** |
-| `--path <P>`    | Local path; see the known issue above                                          |
+| `--path <P>`    | Local path (see the known issue above)                                         |
 | `-v, --version` | Version specification                                                          |
-| `-D, --dev`     | Adds the dependency to `dev-dependencies`                                      |
-| `--trust`       | Trusts the package's `build.yx`                                                |
+| `-D, --dev`     | Record in `dev-dependencies`                                                   |
+| `--trust`       | Trust this package's `build.yx`                                                |
 
-Without `--git` or `--path`, the command falls back to the registry source, which has not yet been
+Without `--git` / `--path`, dependencies fall back to the registry source, which has not yet been
 implemented.
 
 ### yx install / update / rm / list
 
 ```bash
-yx install              # Resolve and download according to the manifest, then write the lock file
-yx update [PKG]         # Update all without arguments; update only the specified package with a name
-yx rm <DEP> [-D]        # Remove a dependency
+yx install              # Resolve, download, and write the lock file according to the manifest
+yx update [PKG]         # Without arguments, update all; with a package name, update only that package
+yx rm <DEP> [-D]        # Remove the dependency
 yx list                 # List dependencies and their sources
 ```
 
@@ -343,9 +343,9 @@ yx list                 # List dependencies and their sources
 yx outdated
 ```
 
-Checks whether dependencies have newer versions. This currently works for the default branch of Git
-sources. Path and workspace sources are skipped, while dependencies pinned to a tag, branch, or rev
-are reported as pinned.
+Checks whether dependencies have newer versions. It currently works for the default branch of Git
+sources; path / workspace sources are skipped, while dependencies pinned to a tag / branch / rev are
+reported as pinned.
 
 ### yx clean / yx cache clean
 
@@ -359,14 +359,13 @@ yx cache clean   # Clear the global package cache
 ```bash
 yx workspace list                  # List members
 yx workspace add <PATH> [--as KEY] # Register an existing package as a member
-yx workspace remove <KEY>          # Deregister the member (the directory is retained)
+yx workspace remove <KEY>          # Unregister it (the directory is retained)
 ```
 
-::: warning Command Differences Between the Root and Member Directories The workspace **root**
-manifest has no `[package]` section, so `list`, `outdated`, and `update` report
-`missing field package` when run in the root directory. Run these commands **inside a member
-directory**. `install`, `workspace`, `publish`, `cache`, and `clean` are available in the root
-directory. :::
+::: warning Command differences between the root and member directories The workspace **root**
+manifest has no `[package]` section, so `list`, `outdated`, and `update` fail at the root with
+`missing field package`. Run these commands **inside a member directory**; `install`, `workspace`,
+`publish`, `cache`, and `clean` are available at the root. :::
 
 ## Publishing
 
@@ -377,8 +376,8 @@ cd mylib
 yx publish --dry-run
 ```
 
-Prerequisite: `[package].description` is required; otherwise, the command reports
-`发布要求 [package] 提供 description`.
+Prerequisite: `[package].description` is required; otherwise, the error
+`发布要求 [package] 提供 description` is reported.
 
 ```bash
 $ yx publish --dry-run
@@ -387,11 +386,11 @@ No tests found.
 ✓ Packed mylib/target/yxpkg/mylib-0.1.0.yxpkg (SHA-256 47a2c83…)
 ```
 
-Process: run the `[tool.test]` tests (`--no-test` skips them) → materialize workspace references as
-`^version` → package the `.yxpkg` → calculate the SHA-256. **The entire process makes zero network
+The process is: run `[tool.test]` tests (`--no-test` skips them) → materialize workspace references
+as `^version` → package the `.yxpkg` → calculate SHA-256. **The entire process makes zero network
 requests.**
 
-### Publish to a GitHub Release
+### Publishing to a GitHub Release
 
 This is currently the only available distribution channel:
 
@@ -401,7 +400,7 @@ git tag v0.1.0
 git push origin v0.1.0
 
 # 2. Configure the repository URL
-#    Set [package].repository in yaoxiang.toml, or ensure that the git remote origin exists
+#    Write [package].repository in yaoxiang.toml, or make sure the git remote origin exists
 
 # 3. Provide the token
 export YX_GITHUB_TOKEN=<your-token>
@@ -410,42 +409,42 @@ export YX_GITHUB_TOKEN=<your-token>
 yx publish --github
 ```
 
-The target repository is determined by `[package].repository`, with `git remote origin` as the
-fallback. Publication is rejected if a Release with the same name already exists; **the tag must
-already exist**.
+The target repository is determined first by `[package].repository`, falling back to
+`git remote origin`. Publishing is rejected if a Release with the same name already exists; **the
+tag must already exist**.
 
-Consumers can import the package through a Git source:
+Consumers import the package through a Git source:
 
 ```bash
 yx add mylib --git https://github.com/org/repo --version "^0.1.0"
 ```
 
-### Currently Unavailable
+### Not Yet Available
 
 The following capabilities belong to the official registry, which has not yet been implemented, and
-**must not be included in dependency declarations**: bare `yx publish`, `yx login` / `logout`,
-`yank`, third-party registries, and `--registry <url>`.
+**must not be included in dependency declarations**: `yx publish` (without arguments), `yx login` /
+`logout`, `yank`, third-party registries, `--registry <url>`.
 
 ## Troubleshooting
 
 ### `registry source not implemented`
 
 The dependency is a bare package name. Use `--git` to specify a Git source; see
-[Dependencies on External Repositories](#getting-started-dependencies-on-external-repositories).
+[External Repository Dependencies](#getting-started-external-repository-dependencies).
 
 ### E5001: module not found
 
-1. The dependency is not installed—run `yx install` in the workspace root or member directory.
-2. A local path dependency was used—switch to a workspace.
+1. The dependency is not installed—run `yx install` at the workspace root or in the member directory
+2. A local path dependency was used—switch to a workspace
 3. This is a module path issue rather than a dependency issue—see
-   [Module System Troubleshooting](modules#排错).
+   [Module System Troubleshooting](modules#排错)
 
 ### `missing field package`
 
-You ran `list` / `outdated` / `update` in the workspace root directory. Enter a member directory and
-run the command there.
+You ran `list` / `outdated` / `update` at the workspace root. Enter the member directory and run
+them again.
 
 ### `nested workspace is not supported`
 
-The value of `[workspace.members]` points to a directory. Change it to the manifest file path, such
+The value of `[workspace.members]` was set to a directory. Change it to a manifest file path, such
 as `"app/yaoxiang.toml"`.

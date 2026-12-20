@@ -10,40 +10,42 @@ issue: '#113'
 
 # RFC-014c: Workspace Support
 
-> This RFC is a sub-RFC of [RFC-014: Package Management System Design](014-package-manager.md).
+> This RFC is a sub-RFC of [RFC-014: Package Manager Design](014-package-manager.md).
 
 ## 2026-09-15 Review Decision
 
 The following decisions were finalized by the owner on 2026-09-15:
 
-1. **Implementation order moved up**: Workspace does not depend on the network or build system
-   (`{ workspace = "key" }` path resolution + shared lockfile is purely local), so the schedule is
-   moved up to **before** RFC-014b (overall execution order adjusted to `3 → 3.5 → 6 → 4 → 5`). The
-   compiler repository itself (compiler + vscode extension + wasm + docs) is the first user.
-2. **Workspace-level `[build]`**: Not supported. Adhere to the principle of "root only coordinates,
-   members are self-contained"; build declarations are only written in member toml.
-3. **Member-owned lockfile**: Not allowed; the root `yaoxiang.lock` is the only one.
-4. **Nested workspace**: Not supported initially.
+1. **Implementation order moved up**: The workspace does not depend on the network or the build
+   system (`{ workspace = "key" }` path resolution + shared lockfile is purely local), so its
+   schedule has been moved ahead of RFC-014b (the overall execution order is adjusted to
+   `3 → 3.5 → 6 → 4 → 5`). The compiler repository itself (compiler + VS Code extension + WASM +
+   docs) is the first user.
+2. **Workspace-level `[build]`**: Not supported. We adhere to the principle that “the root only
+   coordinates; members are self-contained”; build declarations are written only in member TOML
+   files.
+3. **Members' own lockfiles**: Not allowed; the root `yaoxiang.lock` is the only one.
+4. **Nested workspaces**: Not supported initially.
 
 ## Summary
 
-Defines the workspace mechanism in YaoXiang: dependency sharing, path references, lockfile
-unification, and Cargo workspace integration when multiple related packages are developed together.
+Define YaoXiang's workspace mechanism: dependency sharing, path references, lockfile unification,
+and integration with Cargo workspace when developing multiple related packages together.
 
 ## Motivation
 
-As project scale grows, the code needs to be split into multiple packages. These packages need:
+As a project grows, its code needs to be split into multiple packages. These packages need to:
 
 - Reference each other (path dependencies)
-- Share external dependency versions (avoid version drift)
-- Unified lockfile (guarantee build consistency)
-- Cooperate with Cargo workspace (FFI parts)
+- Share external dependency versions (avoiding version drift)
+- Use a unified lockfile (ensuring build consistency)
+- Collaborate with Cargo workspace (FFI parts)
 
-### Current Issues
+### Current Problems
 
-- Each project independently manages dependencies, cannot share
-- No auto-replacement mechanism for path dependencies at publish time
-- No integration with Cargo workspace
+- Each project manages its dependencies independently, making sharing impossible
+- There is no automatic replacement mechanism for path dependencies when publishing
+- There is no integration with Cargo workspace
 
 ## Proposal
 
@@ -60,28 +62,27 @@ core = "packages/core/yaoxiang.toml"
 utils = "packages/utils/yaoxiang.toml"
 app = "packages/app/yaoxiang.toml"
 
-[workspace.dependencies]        # 2026-09-29 revision: authoritative versions for shared dependencies
+[workspace.dependencies]        # Authoritative shared dependency versions
 regex = "^1.0"
 json = "^2.0"
 ```
 
-**The root toml only does four things:**
+**The root TOML does only four things:**
 
-1. Declare the member list (dictionary form, key is member name, value is toml path)
-2. Provide a shared lockfile (`yaoxiang.lock`)
-3. Provide a shared vendor directory (`.yaoxiang/vendor/`)
-4. (2026-09-29 revision) Declare shared dependency versions (`[workspace.dependencies]`)
+1. Declare the member list (dictionary form, where the key is the member name and the value is the
+   TOML path)
+2. Provide the shared lockfile (`yaoxiang.lock`)
+3. Provide the shared vendor directory (`.yaoxiang/vendor/`)
+4. Declare shared dependency versions (`[workspace.dependencies]`)
 
-> **2026-09-29 revision: Add `[workspace.dependencies]` inheritance (the original "root toml does
-> not define dependencies" restriction is relaxed).** Under strict unified version rules, friction
-> from multiple members independently declaring same-named packages is foreseeable; following the
-> Cargo/uv precedent, the root declares authoritative versions for shared dependencies, and members
-> inherit one by one with `{ workspace = true }` (upgrading a shared version only requires changing
-> the root once). Member references are still `{ workspace = "<key>" }` (string) — same key,
-> different type, isomorphic with Cargo. Merged resolution: all members' deps + dev-deps are merged
-> into the shared lockfile; same-named packages require computing the intersection; an empty
-> intersection reports a conflict and lists the source members; inconsistent base URLs for git
-> dependencies are treated as a conflict.
+The workspace root may declare shared dependency versions in `[workspace.dependencies]`, which
+members inherit individually with `{ workspace = true }`. To reference a sibling member, a member
+writes `{ workspace = "<key>" }`.
+
+During merged resolution, all members' deps and dev-deps are merged into the shared lockfile.
+Packages with the same name require a version intersection; an empty intersection is reported as a
+conflict, with the source members listed. Inconsistent git dependency base URLs are also treated as
+conflicts.
 
 ### Member yaoxiang.toml
 
@@ -93,7 +94,7 @@ version = "0.1.0"
 
 [dependencies]
 json = "^2.0.0"
-utils = { workspace = "utils" }    # Reference workspace member
+utils = { workspace = "utils" }    # Reference a workspace member
 regex = "^1.0.0"
 ```
 
@@ -131,9 +132,9 @@ my-workspace/
 ### Dependency Resolution
 
 - Each member reads its own `[dependencies]`
-- When resolving, merge all members' dependencies and generate a shared lockfile
-- Version conflicts are reported as errors when the lockfile is generated
-- The same package must be resolved to the same version across different members
+- During resolution, all members' dependencies are merged to generate a shared lockfile
+- Version conflicts cause an error when the lockfile is generated
+- The same package must resolve to the same version in different members
 
 ### Workspace Dependency References
 
@@ -153,42 +154,42 @@ name = "app"
 
 [dependencies]
 utils = { workspace = "utils" }   # ✅ Reference key "utils"
-# Even if packages/utils/yaoxiang.toml has name = "my-utils"
+# Even if packages/utils/yaoxiang.toml declares name = "my-utils"
 ```
 
-**Why use key instead of name:**
+**Why use a key rather than a name:**
 
-- The key is controlled by the workspace, stable and unique
-- `[package].name` is a public name, which may change at publish time
-- The key is the key of a BTreeMap, inherently unique
-- At publish time, workspace references are replaced with version dependencies; the key is not
-  leaked into the public API
+- The key is controlled by the workspace, making it stable and unique
+- `[package].name` is the public name and may change when published
+- The key is a BTreeMap key and is therefore inherently unique
+- At publication, workspace references are replaced with version dependencies, so the key does not
+  leak into the public API
 
 ### Path Dependencies and Publishing
 
-Use workspace references during development:
+During development, use workspace references:
 
 ```toml
 [dependencies]
 utils = { workspace = "utils" }
 ```
 
-Automatically replaced with version dependencies at publish time:
+At publication, they are automatically replaced with version dependencies:
 
 ```toml
 [dependencies]
 utils = "^0.2.0"
 ```
 
-**Version source:** Reads the `[package].version` of the depended-on member, with a `^` prefix. Does
-not check the Registry — the authoritative source of the version is the member's `yaoxiang.toml`;
-the Registry is just a distribution channel.
+**Version source:** Read the referenced member's `[package].version` and add the `^` prefix. The
+Registry is not checked—the authoritative source of the version is the member's `yaoxiang.toml`; the
+Registry is only a distribution channel.
 
 The package manager automatically performs this replacement during `yaoxiang publish`.
 
 ### Integration with Cargo Workspace
 
-If there are FFI packages in the workspace, you can define a Cargo workspace at the same time:
+If the workspace contains FFI packages, a Cargo workspace can be defined at the same time:
 
 ```toml
 # Root Cargo.toml
@@ -199,7 +200,7 @@ members = ["packages/core/native", "packages/utils/native"]
 ```
 my-workspace/
 ├── yaoxiang.toml          # YaoXiang workspace
-├── Cargo.toml             # Cargo workspace (FFI parts)
+├── Cargo.toml             # Cargo workspace (FFI section)
 ├── packages/
 │   ├── core/
 │   │   ├── src/lib.yx     # YaoXiang code
@@ -213,27 +214,27 @@ my-workspace/
 │           └── src/lib.rs
 ```
 
-`yaoxiang build` automatically detects and invokes `cargo build` to compile the native parts.
+`yaoxiang build` automatically detects it and invokes `cargo build` to compile the native portion.
 
 ### CLI Commands
 
-| Command                            | Function                                                                                                 |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `yaoxiang workspace list`          | List workspace members                                                                                   |
-| `yaoxiang workspace add <path>`    | Add a member (key taken from [package].name, `--as` can override; ✅ Implemented)                        |
-| `yaoxiang workspace remove <name>` | Remove a member (only unregister, do not delete the directory; warn if still referenced; ✅ Implemented) |
-| `yaoxiang build`                   | Build all members (sorted by dependency topology)                                                        |
-| `yaoxiang build core`              | Build the specified member                                                                               |
-| `yaoxiang test`                    | Run all members' tests                                                                                   |
+| Command                            | Function                                                                                                        |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `yaoxiang workspace list`          | List workspace members                                                                                          |
+| `yaoxiang workspace add <path>`    | Add a member (the key uses [package].name; `--as` can override it; ✅ Implemented)                              |
+| `yaoxiang workspace remove <name>` | Remove a member (only unregister it; do not delete the directory; prompt when still referenced; ✅ Implemented) |
+| `yaoxiang build`                   | Build all members (in dependency topological order)                                                             |
+| `yaoxiang build core`              | Build the specified member                                                                                      |
+| `yaoxiang test`                    | Run all members' tests                                                                                          |
 
-**`yaoxiang build` behavior:** Builds all members, sorted by dependency topology. If core → utils →
+**`yaoxiang build` behavior:** Build all members in dependency topological order. If core → utils →
 app, the build order is core → utils → app.
 
 ## Detailed Design
 
 ### WorkspaceManifest Structure
 
-The root toml uses a dedicated `WorkspaceManifest` type, not reusing `PackageManifest`:
+The root TOML uses a separate `WorkspaceManifest` type and does not reuse `PackageManifest`:
 
 ```rust
 struct WorkspaceManifest {
@@ -241,7 +242,7 @@ struct WorkspaceManifest {
 }
 
 struct WorkspaceConfig {
-    members: BTreeMap<String, String>,  // key -> toml path
+    members: BTreeMap<String, String>,  // key -> TOML path
 }
 
 struct Workspace {
@@ -252,95 +253,94 @@ struct Workspace {
 }
 
 struct WorkspaceMember {
-    name: String,           // key from [workspace.members]
+    name: String,           // key in [workspace.members]
     root: PathBuf,
     manifest: PackageManifest,
 }
 ```
 
-**Detection logic:** When loading the toml, if there is a `[workspace]` section, it is parsed as
-`WorkspaceManifest`; otherwise, parsed as `PackageManifest`.
+**Detection logic:** When loading the TOML, if it contains a `[workspace]` section, parse it as a
+`WorkspaceManifest`; otherwise, parse it as a `PackageManifest`.
 
 ### Workspace Dependency References
 
-The semantics of `{ workspace = "member-name" }`:
+The semantics of `{ workspace = "member-name" }` are:
 
-- References another workspace member in `dependencies`
-- Resolved to a local path during development
-- Replaced with the Registry version at publish time
-- The member name must exist in `[workspace.members]`
+- Reference another workspace member in `dependencies`
+- Resolve to a local path during development
+- Be replaced with a Registry version at publication
+- Require the member name to exist in `[workspace.members]`
 
-### Member Visibility (2026-09-29 finalized: pnpm-style strict)
+### Member Visibility (Ratified 2026-09-29: pnpm-Style Strictness)
 
-A member's code's `use` only resolves from **its own declared dependencies** (versioned + path
-dependencies + workspace references) — packages declared by other members in the shared vendor are
-**not visible** to this member. Undeclared means uninstalled; misuse directly reports "module not
-found" prompting a supplement of the declaration: ghost dependencies (the famous pitfall of npm
-hoisting) are exposed at compile time, rather than becoming a bomb for consumers after the package
-is published.
+A member's `use` resolves only from **the dependencies it declares itself** (version dependencies +
+path dependencies + workspace references)—packages declared by other members in the shared vendor
+directory are **not visible** to that member. If something is not declared, it is simply not
+installed; misuse immediately reports “module not found” and suggests adding the declaration.
+Phantom dependencies (the notorious pitfall of npm hoisting) are exposed at compile time instead of
+becoming a time bomb for consumers after the package is published.
 
-Member references and path dependencies resolve by path to the target package root's `src/` layout
-(same vendor entry structure, no version suffix), and apply the target's import surface (RFC-029f).
-Consistency checks also use the workspace root as the anchor: merged dependencies vs root lockfile
-vs root vendor.
+Member references and path dependencies resolve by path to the target package's root `src/` layout
+(the same structure as a vendor entry, without a version suffix), and the target's import surface is
+applied (RFC-029f). Consistency checks are likewise anchored at the workspace root: merged
+dependencies vs. the root lockfile vs. the root vendor.
 
-### Shared Lockfile
+### Lockfile Sharing
 
-- The workspace has only one `yaoxiang.lock` (in the root directory)
+- A workspace has only one `yaoxiang.lock` (in the root directory)
 - All members' dependency resolutions are merged into the same lockfile
-- Version conflicts are reported as errors when the lockfile is generated, with information about
-  the conflict source
+- Version conflicts cause an error when the lockfile is generated, with information about the
+  conflict's source included
 
 ## Trade-offs
 
 ### Advantages
 
 - Unified management of multi-package projects
-- Shared lockfile guarantees consistency
-- Good development experience with path dependencies
+- A shared lockfile ensures consistency
+- A good development experience for path dependencies
 - Seamless integration with Cargo workspace
 
 ### Disadvantages
 
-- All members must use the same external dependency versions (may be too strict)
-- The root toml cannot have its own dependencies (design constraint)
+- All members must use the same external dependency versions (which may be overly strict)
+- The root TOML cannot have its own dependencies (a design constraint)
 - Cargo workspace integration adds complexity
 
 ## Alternatives
 
-| Alternative                      | Why not chosen                                       |
-| -------------------------------- | ---------------------------------------------------- |
-| Independent projects + path deps | Lockfile not unified, version drift risk             |
-| npm workspaces-like              | npm's workspace has many issues, not worth imitating |
-| Cargo workspace direct reuse     | YaoXiang and Cargo are different package ecosystems  |
+| Alternative                              | Why it was not chosen                                         |
+| ---------------------------------------- | ------------------------------------------------------------- |
+| Independent projects + path dependencies | The lockfile is not unified, creating a risk of version drift |
+| An approach similar to npm workspaces    | npm workspaces have many problems and are not worth imitating |
+| Directly reusing Cargo workspace         | YaoXiang and Cargo are different package ecosystems           |
 
 ## Implementation Strategy
 
-### Phase Division
+### Phase Breakdown
 
-| Phase    | Content                                                                                                      | Status                                                                                                                                                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phase 6a | `[workspace.members]` parsing + WorkspaceManifest                                                            | ✅ Done                                                                                                                                                                                                                            |
-| Phase 6b | Shared lockfile + merged dependency resolution (`[workspace.dependencies]` inheritance, 2026-09-29 revision) | ✅ Done                                                                                                                                                                                                                            |
-| Phase 6c | `{ workspace = "name" }` path dependency reference (pnpm-style strict visibility, 2026-09-29 revision)       | ✅ Done                                                                                                                                                                                                                            |
-| Phase 6d | Auto-replacement of path dependencies at publish time                                                        | ✅ Done (with publish: replacement is materialized into the in-archive manifest at **pack time**; the on-disk manifest keeps the workspace form; `workspace = true` inheritance is similarly materialized to the root declaration) |
-| Phase 6e | Cargo workspace integration                                                                                  | Deferred                                                                                                                                                                                                                           |
+| Phase    | Content                                                                                 | Status                                                                                                                                                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Phase 6a | `[workspace.members]` parsing + WorkspaceManifest                                       | ✅ Completed                                                                                                                                                                                                                                                |
+| Phase 6b | Shared lockfile + merged dependency resolution (`[workspace.dependencies]` inheritance) | ✅ Completed                                                                                                                                                                                                                                                |
+| Phase 6c | `{ workspace = "name" }` path dependency references (pnpm-style strict visibility)      | ✅ Completed                                                                                                                                                                                                                                                |
+| Phase 6d | Automatic replacement of path dependencies at publication                               | ✅ Completed (with publish: the replacement is **materialized at packaging time** into the manifest within the archive; the on-disk manifest retains the workspace form; `workspace = true` inheritance is likewise materialized into the root declaration) |
+| Phase 6e | Cargo workspace integration                                                             | Deferred                                                                                                                                                                                                                                                    |
 
 ### Dependencies
 
 - Depends on RFC-014 Phase 3 (global cache)
-- Optional dependence on RFC-014b (build system, for native members)
+- Optionally depends on RFC-014b (build system, for native members)
 
 ## Open Questions
 
-- [x] Are cyclic dependencies between members allowed? → **Not allowed.** Members are independent
-      packages; cyclic dependencies between packages are compilation errors. (RFC-029 decision,
-      2026-07-30)
-- [x] Is workspace-level `[build]` configuration supported? → Not supported, members are
-      self-contained (2026-09-15 Decision 2)
-- [x] Can members have their own lockfile (overriding the root lockfile)? → Not allowed; the root
-      lockfile is the only one (2026-09-15 Decision 3)
-- [x] Is nested workspace supported? → Not supported initially (2026-09-15 Decision 4)
+- [x] Are cyclic dependencies between members allowed? → **No.** Members are independent packages,
+      and cycles between packages are compile errors. (RFC-029 decision, 2026-07-30)
+- [x] Is workspace-level `[build]` configuration supported? → No; members are self-contained
+      (2026-09-15 decision 2)
+- [x] Can members have their own lockfile (overriding the root lockfile)? → No; the root lockfile is
+      the only one (2026-09-15 decision 3)
+- [x] Are nested workspaces supported? → Not supported initially (2026-09-15 decision 4)
 
 ---
 

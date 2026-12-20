@@ -1,183 +1,121 @@
 ---
 title: 'Ownership Model'
+description: 'Moving, borrowing, sharing, and explicit copying'
 ---
 
 # Ownership Model
 
-YaoXiang uses neither garbage collection (GC) nor lifetime annotations. Its memory safety is built
-on **five concepts and one spectrum**.
+YaoXiang manages memory through ownership: values are moved by default on assignment and when passed
+as arguments, permissions are borrowed when temporary access is needed, and reference counting is
+used when a value must be shared. Memory is managed by compile-time rules, so no garbage collector
+is required.
 
-## Five Concepts, One Spectrum
+## Move
 
-```
-看一眼/原地改拿走共享持有复制一份系统级
-    │              │              │              │              │
-   &T            Move           ref          concat()      unsafe
-  &mut T         零拷贝编译器自动显式深拷贝      *T
-  零大小令牌默认选Rc/Arc                   用户负责
-```
-
-## Move: Default Ownership Transfer
-
-In YaoXiang, **assignment = ownership transfer**. This is the default behavior and involves zero
-copying:
+Assignment, argument passing, and returning values transfer ownership by default:
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
 
-main: () -> Void = {
-    p = Point(x=1.0, y=2.0)
-    p2 = p              // Move! Ownership of p is transferred to p2
-                        // p cannot be read afterward
+p = Point(x=1.0, y=2.0)
+p2 = p
 
-    // Want to modify p2? Rebind with mut
-    mut p3 = Point(x=3.0, y=4.0)
-    p3 = Point(x= p3.x + 1.0, y= p3.y + 1.0)
-    print(p2)
-    print(p3)
-}
+print(p2.x)    // 1.0
 ```
 
-Function parameters and return values are also moved:
+After the assignment, the value of `p` has been transferred to `p2`. Subsequently reading `p`
+produces a “use of moved value” error.
+
+## Borrowing (`&T` / `&mut T`)
+
+Read-only access is declared with `&T`, and mutable access with `&mut T`:
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
 
-// Parameter: passed by Move
-process: (p: Point) -> Point = p
-
-main: () -> Void = {
-    p = Point(x=1.0, y=2.0)
-    result = process(p)    // p is moved away
-    print(result)
+Point.show: (self: &Point) -> String = {
+    f"({self.x}, {self.y})"
 }
+
+Point.shift: (self: &mut Point, dx: Float) -> Void = {
+    self.x = self.x + dx
+}
+
+mut p = Point(x=1.0, y=2.0)
+print(p.show())
+p.shift(1.0)
+print(p.show())
 ```
 
-## &T / &mut T: Borrowing Tokens
-
-If you do not want to take ownership and only want to temporarily "take a look" (`&T`) or "modify it
-in place" (`&mut T`), the compiler automatically generates **zero-sized borrowing tokens**:
+`&T` is a copyable, read-only permission token, and multiple read-only borrows can exist at the same
+time. `&mut T` is an exclusive, writable permission token. Both are zero-sized compile-time types
+that the compiler automatically creates and passes at the call site:
 
 ```yaoxiang
 use std.list
 
-main: () -> Void = {
-    data = [1, 2, 3, 4, 5]
+data = [1, 2, 3, 4, 5]
 
-    // The compiler automatically passes an &List(Int) token—it does not take ownership
-    print(list.len(data))    // 5
-    print(data)              // ✅ data is still there; you only took a look
-}
+print(list.len(data))    // 5
+print(data)              // data remains usable after the call
 ```
 
-`&T` and `&mut T` are **zero-sized types**—they exist at compile time and disappear at runtime. You
-do not need to write `&` manually; the compiler automatically chooses based on the usage context:
+## Sharing (`ref`)
+
+When the same value must be held in multiple locations at the same time, create a shared reference
+with `ref`. Based on the usage context, the compiler selects either a single-threaded reference
+count (Rc) or an atomic reference count (Arc):
 
 ```yaoxiang
-Point: Type = { x: Float, y: Float }
-
-// Read-only access → automatically &T
-// Note: do not name the function print, as that would shadow the built-in print function
-show: (point: &Point) -> Void = {
-    print("({point.x}, {point.y})")
-}
-
-// Mutable modification → automatically &mut T
-shift: (point: &mut Point, dx: Float, dy: Float) -> Void = {
-    point.x = point.x + dx
-    point.y = point.y + dy
-}
-
-main: () -> Void = {
-    mut p = Point(x=1.0, y=2.0)
-    show(p)             // Passes &Point
-    shift(p, 1.0, 1.0)  // Passes &mut Point
-    show(p)
-}
+data = [1, 2, 3, 4, 5]
+shared = ref data
 ```
 
-**Key distinction**: `&T` is copyable (shared and read-only), while `&mut T` is not copyable
-(exclusive and mutable). This is not a special rule—it follows from two type properties.
+Functions can accept parameters of type `ref`, allowing the same data to be shared across multiple
+locations.
 
-## ref: Sharing Across Scopes
+## Explicit Copying
 
-When you need to **hold a value in multiple places at the same time**, use `ref`:
-
-```yaoxiang
-main: () -> Void = {
-    data = [1, 2, 3, 4, 5]
-
-    // ref creates shared ownership
-    shared = ref data
-
-    // Cross-task sharing: the spawn block's receiver binding `(绑定) = spawn { 块 }` obtains the shared value,
-    // and the compiler automatically selects the reference counter:
-    // - Without crossing tasks → Rc (single-threaded reference counting)
-    // - Across tasks → Arc (atomic reference counting)
-    (shared) = spawn {
-        print(shared)
-    }
-
-    // You do not need to know the difference between Rc and Arc—the compiler chooses for you
-}
-```
-
-## Copying: Explicitly Creating a New Value
-
-When you need an independent copy, explicitly create a new value (YaoXiang does not perform implicit
-copying):
+When an independent copy is needed, explicitly create a new value. A list can be copied with
+`std.list.concat`:
 
 ```yaoxiang
 use std.list
 
-main: () -> Void = {
-    original = [1, 2, 3]
-    // Note: lists have neither clone() nor copy() (both result in E1042 in practice).
-    // To create an independent copy, use concat to create a new list:
-    backup = list.concat(original, [])   // Independent of original
+original = [1, 2, 3]
+backup = list.concat(original, [])
 
-    // Each is independent: changing original does not affect backup
-    print(original)   // [1, 2, 3]
-    print(backup)     // [1, 2, 3]
-}
+print(original)    // [1, 2, 3]
+print(backup)      // [1, 2, 3]
 ```
 
-Explicit copying is explicit—you explicitly request a copy, unlike some languages that copy by
-default. ⚠️ In 0.8.2, `std.list` does not yet provide `clone()` / `copy()` (`list.clone` reports
-`E1042`); for now, the only way to make a copy is `list.concat(xs, [])`.
+`backup` is a newly created list. The copying operation is explicitly written in the code, making
+its cost easy to see.
 
-## No Lifetimes
+## No Lifetime Annotations
 
-YaoXiang has no lifetime `'a`. This design choice comes from a key observation:
+Borrowing permissions are managed within ordinary scopes: a token is created for the scope and
+ceases to exist when the scope ends. The code requires neither lifetime parameters nor an
+implementation of the `Drop` interface to release memory.
 
-> The borrowing conflict problem is essentially equivalent to verifying Hoare propositions. Leaving
-> it to the type checker's proof pipeline to solve it in a unified way means that no additional
-> borrow-checking framework is needed.
+## No Garbage Collection
 
-You do not need to annotate `'a` or understand lifetimes—the compiler automatically verifies
-ownership safety during type checking.
+Memory is managed through ownership relationships:
 
-## No GC
-
-The entire ownership model has no garbage collection. The timing of all memory releases is
-determined at compile time:
-
-- **After Move** → the original variable is no longer usable, and RAII releases it automatically
-- **After ref** → it is released when the reference count reaches zero
-- **When the scope ends** → stack variables are released automatically
-
-Zero GC pauses and zero runtime overhead.
+- After a value's ownership is transferred, the old binding can no longer use that value;
+- `&T` and `&mut T` tokens expire when the scope ends;
+- A value shared through `ref` is released when its reference count reaches zero;
+- Values on the stack are released when the scope ends.
 
 ## Summary
 
-| Operation        | Keyword/Syntax           | Copy?              | When to use                        |
-| ---------------- | ------------------------ | ------------------ | ---------------------------------- |
-| Take ownership   | Default behavior         | Zero-copy          | Function arguments, assignment     |
-| Take a look      | Automatic `&T`           | Zero-sized token   | Read-only access                   |
-| Modify in place  | Automatic `&mut T`       | Zero-sized token   | Mutable modification               |
-| Shared ownership | `ref`                    | Reference counting | Across scopes/tasks                |
-| Explicit copy    | No `clone()` (0.8.2 gap) | Create a new value | When an independent copy is needed |
-| Raw pointer      | `unsafe` + `*T`          | Manual             | System-level operations            |
+| Operation        | Syntax                | Description                                    |
+| ---------------- | --------------------- | ---------------------------------------------- |
+| Move             | `p2 = p`              | Default semantics; ownership moves             |
+| Read-only borrow | `self: &Point`        | Copyable, read-only token                      |
+| Mutable borrow   | `self: &mut Point`    | Exclusive, writable token                      |
+| Sharing          | `shared = ref data`   | Reference counting; shared by multiple parties |
+| Copying          | `list.concat(xs, [])` | Explicitly creates an independent value        |
 
-**Remember**: Move is the default, `ref` is for sharing, and copying must be explicit. Three rules,
-and no GC.
+Return to the [tutorial home page](../../index.md), or consult the
+[language specification](../../../reference/language-spec/index.md).

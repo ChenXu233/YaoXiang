@@ -1,296 +1,246 @@
 ---
-title: 'Syntax Cheat Sheet'
+title: 'Syntax Quick Reference'
+description: 'Master the common syntax of YaoXiang on one page'
 ---
 
-# Syntax Cheat Sheet
+# Syntax Quick Reference
 
-Understand the core syntax of YaoXiang in 5 minutes. For an in-depth introduction, see the
+This page summarizes common syntax. For complete semantics, see the
+[Language Specification](../reference/language-spec/index.md); for step-by-step learning, see the
 [Tutorial](../tutorial/index.md).
 
 ## Variables
 
 ```yaoxiang
-x = 42                    // Immutable (by default)
-mut y = 0                 // Mutable
+x = 42                    // Read-only binding
+mut y = 0                 // Mutable binding
+y = y + 1
 
-name: String = "hello"    // Explicit type
-count: Int = 100          // Type annotation
-
-// Top-level bindings are importable by default — the language has no pub/private/export modifiers
+name: String = "hello"    // Type annotation
 ```
 
 ## Functions
 
-Everything is `name: type = value`. Functions are values too.
-
 ```yaoxiang
-use std.io
-
-// Expression form (returns a value directly)
+// Expression body
 add: (a: Int, b: Int) -> Int = a + b
 
-// Block form (explicit return)
+// Block body: the tail expression is the return value; return is used for early return
 factorial: (n: Int) -> Int = {
-    if n <= 1 { return 1 }
-    return n * factorial(n - 1)
+    if n <= 1 {
+        return 1
+    }
+    n * factorial(n - 1)
 }
 
-// Lambda (parameter names can be omitted when the signature is complete)
+// Lambda
 double = (x) => x * 2
-add = (a, b) => a + b
-inc = x => x + 1            // Parentheses can be omitted for a single parameter
+inc = x => x + 1
 
-// A return is required inside a block
-process: (x: Int) -> Int = {
-    a = x * 2
-    b = a + 1
-    return b
-}
-
-// Void functions do not need a return
-greet: (name: String) -> Void = {
-    io.println("Hello, " + name)
-}
+// Named arguments
+result = add(a = 1, b = 2)
 ```
 
 ## Types
 
-There are no `type`, `struct`, `trait`, or `impl` keywords. A single unified declaration handles
-everything.
-
-<!-- docs-example: skip -->
-
 ```yaoxiang
-// Record type
+// Record types and default values
 Point: Type = { x: Float, y: Float }
-p = Point(1.0, 2.0)            // Positional arguments
-p = Point(x=1.0, y=2.0)        // Named arguments
+User: Type = { name: String, age: Int = 0 }
 
-// Fields with default values
-Point: Type = { x: Float = 0, y: Float = 0 }
-Point()                        // OK: x=0, y=0
-Point(x=1.0)                   // OK: x=1.0, y=0
+p = Point(x=1.0, y=2.0)
+u = User(name="Alice")
 
-// Variant type (enum)
-Color: Type = { red: () -> Color, green: () -> Color, blue: () -> Color }
-
-// Note: std.option (Option + Try) is built into the standard library; defining your own is not recommended
-// Option: (T: Type) -> Type = { some: (T) -> Option(T), none: () -> Option(T) }
-// Note: the bare constructors ok/err currently produce E1001 (observed); see std.result in the standard library
-// Result: (T: Type, E: Type) -> Type = { ok: (T) -> Result(T, E), err: (E) -> Result(T, E) }
-
-// Interface (a record type whose fields are all function types)
-Drawable: Type = { draw: (Surface) -> Void }
-
-// Interface composition
-DrawableSerializable: Type = Drawable & Serializable
-
-// Declare interface implementations within a type
-Circle: Type = {
-    radius: Float,
-    Drawable,              // Implements the Drawable interface
-    Serializable,          // Implements the Serializable interface
+// Variant type
+Color: Type = {
+    red: () -> Color,
+    green: () -> Color,
+    blue: () -> Color,
 }
+
+c: Color = Color.red()
+
+// Interface
+Named: Type = { get_name: () -> String }
+Person: Type = { name: String, Named }
+Person.get_name: (self: Person) -> String = self.name
 
 // Generic type
-List: (T: Type) -> Type = {
-    data: Array(T),
-    length: Int,
-    push: (self: List(T), item: T) -> Void,
-    map: (R: Type) -> ((self: List(T), f: (T) -> R) -> List(R)),
-}
-
-// Generic constraints
-// The generic-constraint signature is not yet supported by the parser; testing reports E0011
-clone: (value: T) -> T = value
-// The generic-constraint signature is not yet supported by the parser; testing reports E0011
-sort: (list: List(T)) -> List(T)
+Pair: (T: Type, U: Type) -> Type = { first: T, second: U }
+pair = Pair(Int, String)(1, "hello")
 ```
 
 ## Methods
 
-<!-- docs-example: skip -->
-
 ```yaoxiang
-// Namespace function (Type.method is only an association marker, not a binding)
-Point.distance: (a: &Point, b: &Point) -> Float = {
-    dx = a.x - b.x
-    dy = a.y - b.y
-    // Note: a method cannot be attached directly to a parenthesized expression (observed E1053); bind it to a variable first
-    d2 = dx * dx + dy * dy
-    return d2.sqrt()
+use std.math
+
+Point: Type = { x: Float, y: Float }
+
+Point.length: (self: &Point) -> Float = {
+    d = self.x * self.x + self.y * self.y
+    math.sqrt(d)
 }
 
-// The . call syntax is available only after an explicit binding
-Point.distance = distance[0]
-// From then on, p1.distance(p2) → distance(p1, p2)
-
-// Quick definition + binding
-Point.draw: (self: &Point, surface: Surface) -> Void = {
-    surface.plot(self.x, self.y)
+Point.shift: (self: &mut Point, dx: Float) -> Void = {
+    self.x = self.x + dx
 }
+
+mut p = Point(x=3.0, y=4.0)
+print(p.length())
+p.shift(1.0)
+print(p.x)
 ```
 
 ## Control Flow
 
 ```yaoxiang
-use std.result
+score = 82
+grade = if score >= 90 { "A" } else if score >= 60 { "B" } else { "C" }
 
-// if is an expression
-score = 72
-value: Result(Int, String) = Result(Int, String).ok(1)
-grade = if score >= 90 { "A" } else if score >= 60 { "B" } else { "C" }   // "B"
-
-// match
-result = match value {
-    ok(v) -> "success: {v}",
-    err(e) -> "error: {e}",
-    _ -> "unknown",
+for i in 0..5 {
+    print(i)
 }
 
-// Loops
-for i in 0..5 { io.println(i) }
-for item in items { io.println(item) }
-
 mut n = 0
-while n < 5 { io.println(n); n = n + 1 }
+while n < 3 {
+    print(n)
+    n = n + 1
+}
+
+use std.result
+r: Result(Int, String) = Result(Int, String).ok(1)
+
+text = match r {
+    ok(value) -> f"成功：{value}",
+    err(error) -> f"失败：{error}",
+}
 ```
 
 ## Data Structures
 
 ```yaoxiang
-use std.dict
 use std.list
 
-// List
 nums = [1, 2, 3, 4, 5]
-first = nums[0]           // 1
+first = nums[0]
 
-// Dictionary
-scores = {"Alice": 90, "Bob": 85}
-a = scores["Alice"]       // 90
-
-// List comprehension
 evens = [x for x in nums if x % 2 == 0]
 doubled = [x * 2 for x in nums]
+
+scores = {"Alice": 90, "Bob": 85}
+alice = scores["Alice"]
+
+mut updated = list.push(nums, 6)
 ```
 
 ## Pattern Matching
 
-> **Note**: 0.8.2 **does not yet implement record/struct destructuring patterns** (testing
-> `match s { circle(r) -> ... }` reports E0010). The following is the target syntax and cannot run
-> yet.
-
-<!-- docs-example: skip -->
-
 ```yaoxiang
-match shape {
-    circle(r) -> pi * r * r,
-    rect(w, h) -> w * h,
-    point -> 0,
+Direction: Type = {
+    north: () -> Direction,
+    south: () -> Direction,
+    east: () -> Direction,
+    west: () -> Direction,
 }
 
-// Struct/tuple patterns
-match p {
-    { x: 0, y: 0 } -> "origin",
-    { x, y } -> "({x}, {y})",
-}
-match t {
-    (0, 0) -> "origin",
-    (x, y) -> "({x}, {y})",
+opposite: (d: Direction) -> Direction = match d {
+    north() -> Direction.south(),
+    south() -> Direction.north(),
+    east() -> Direction.west(),
+    west() -> Direction.east(),
 }
 
-// Destructuring assignment
-a, b = (1, 2)              // a=1, b=2
+// Records, tuples, and guards
+Rect: Type = { x: Float, y: Float, width: Float, height: Float }
 
-// Guard expression
-match age {
-    n if n >= 18 -> true,
-    _ -> false,
+area: (r: Rect) -> Float = match r {
+    Rect { width, height, .. } -> width * height,
+}
+
+classify: (p: (Int, String)) -> String = match p {
+    (0, _) -> "零",
+    (n, label) if n > 0 -> label,
+    _ -> "其他",
 }
 ```
 
-## Modules and Imports
+## Modules
 
 ```yaoxiang
-// Import an entire module and access it through its namespace
+// Import the entire module and access it through the module name
 use std.io
 
-// Import only selected entries and use them directly without a namespace
+// Import specific items
 use std.math.{sqrt, sin, cos}
-use std.{list, string}
 
-// Inline alias for an entry
+// Item alias
 use std.io.{print as say}
 
-io.println("hello")
-result = sqrt(16.0)       // 4.0 (note: an Int argument returns 0.0; you must pass a Float)
-say("aliased")
+// Module alias
+use std.string as str
 
-// All top-level bindings in a module can be imported externally by default; no pub is required
-add: (a: Int, b: Int) -> Int = a + b
-Point: Type = { x: Float, y: Float }
+io.println("hello")
+say("aliased")
 ```
 
-For module paths, directory entry-point conventions, and the complete forms of `use`, see the
-[Module System](modules).
+All top-level bindings are visible to importers by default.
 
 ## Ownership
 
 ```yaoxiang
-// Move: ownership is transferred by default
-p1 = Point(1.0, 2.0)
-p2 = p1                   // p1 is moved
+use std.math
 
-// Borrow &: tokens are created automatically (you do not need to add & manually)
-distance: (a: &Point, b: &Point) -> Float = ...
-d = distance(p1, p2)      // The compiler automatically creates a borrow token
+Point: Type = { x: Float, y: Float }
 
-// Mutable borrow &mut
-update: (p: &mut Point, x: Float) -> Void = { p.x = x }
+// Move: assignment transfers ownership
+p1 = Point(x=1.0, y=2.0)
+p2 = p1
 
-// ref: shared ownership (the compiler automatically chooses Rc/Arc)
+// Borrowing: the function signature declares &T or &mut T
+distance: (a: &Point, b: &Point) -> Float = {
+    math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+}
+
+// Shared: reference counting
+data = [1, 2, 3]
 shared = ref data
-
-// clone: explicit deep copy
-backup = data.clone()
 ```
+
+When calling a function, the compiler automatically creates borrow tokens based on the parameter
+types.
 
 ## Concurrency
 
-spawn is the only primitive for parallelism. There is no async/await and no Send/Sync.
-
-<!-- docs-example: skip -->
-
 ```yaoxiang
-// spawn block: subexpressions run in parallel automatically
+twice: (x: Int) -> Int = x * 2
+
 result = spawn {
-    user = fetch_user(1)
-    posts = fetch_posts()
-    return (user, posts)
+    a = twice(20)
+    b = twice(22)
+    a + b
 }
 
-// spawn for: data parallelism
-results = spawn for item in items {
-    return process(item)
-}
-
-// spawn + ref: sharing across tasks
-main: () -> Void = {
-    shared = ref data
-    result = spawn {
-        a = shared
-        return a
-    }
-}
+print(result)    // 84
 ```
 
-## F-string
+The direct child statements in a `spawn` block execute in parallel. The block's tail expression
+provides the result, and the entire block waits for all tasks to finish.
+
+## F-strings
 
 ```yaoxiang
-pi = 3.14159
 name = "YaoXiang"
-print(f"Hello {name}")               // Hello YaoXiang
-print(f"Sum: {10 + 20}")             // Sum: 30
-print(f"Pi: {pi}")                    // Observed: format specifiers are not yet implemented; output: 3.14159
+pi = 3.14159
+
+print(f"Hello {name}")
+print(f"Sum: {10 + 20}")
+print(f"Pi: {pi:.2f}")
 ```
+
+## Next Steps
+
+- [Installation and Usage](../guide/installation.md)
+- [Module System](modules.md)
+- [Package Management](packaging.md)
+- [Language Specification](../reference/language-spec/index.md)

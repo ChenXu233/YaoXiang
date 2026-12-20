@@ -1,9 +1,9 @@
 ---
 title: 'RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design'
-status: 'accepted'
+status: 'Accepted'
 author: 'Chenxu'
 created: '2025-01-05'
-updated: '2026-07-05 (Aligned with RFC-024, added issue references)'
+updated: '2026-07-05 (Aligned with RFC-024; added Issue references)'
 issue: '#89'
 issues_impl:
   - '#50'
@@ -14,15 +14,15 @@ pr_impl:
 
 # RFC-008: Runtime Concurrency Model and Scheduler Decoupling Design
 
-> **⚠️ Alignment Note**: This document has been aligned with
-> [RFC-024 New Concurrency Model](../../reference/language-spec/concurrency.md). The former
+> **⚠️ Alignment Note**: This document has been aligned with the
+> [RFC-024 New Concurrency Model](../../reference/language-spec/concurrency.md). The previous
 > whole-program DAG analysis, `@block`/`@eager` annotations, and L1/L2/L3 tier model have been
-> replaced by the `spawn {}` block parallelism primitive. DAG analysis now applies only inside
+> replaced by the `spawn {}` block-level parallelism primitive. DAG analysis now applies only within
 > `spawn {}` blocks.
 
 > **References**:
 >
-> - [RFC-011: Generic Type System Design](011-generic-type-system.md)
+> - [RFC-011: Generics System Design](011-generic-type-system.md)
 > - [Concurrency Model Specification (RFC-024)](../../reference/language-spec/concurrency.md)
 
 ## Summary
@@ -31,13 +31,13 @@ This document defines key design aspects of the Runtime architecture:
 
 1. **Three-tier runtime architecture**: Embedded (immediate execution) → Standard (spawn + DAG
    scheduling) → Full (work stealing)
-2. **Compilation/runtime separation**: The compilation stage is identical; only the runtime
-   execution method differs
+2. **Separation of compilation and runtime**: The compilation stage is identical; only runtime
+   execution differs
 3. **Dual-backend model**: VM (development and debugging) and LLVM AOT (production release), with
    identical behavior
-4. **Scheduler = static library**: During AOT compilation, the scheduler is linked into the exe,
-   approximately 200-500KB, with no GC
-5. **Synchronization is merely a special case of scheduling**: num_workers=1 means synchronous mode
+4. **Scheduler = static library**: Linked into the exe during AOT compilation, approximately
+   200-500KB, with no GC
+5. **Synchronization is merely a special case of scheduling**: num_workers=1 is synchronous mode
 
 ### Key Clarification: This Is Not Java
 
@@ -54,17 +54,17 @@ VM 是开发工具，不是运行时本质。跟 Go 的 go run vs go build 一�
 
 ### Core Contradiction
 
-| Contradiction                  | Description                                                                                                       |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Transparency vs. control       | spawn blocks provide explicit concurrency control, while ordinary code executes sequentially                      |
-| Core vs. optional              | spawn is the core parallel primitive; WorkStealing is an advanced feature when num_workers>1                      |
-| Single-threaded vs. concurrent | In single-threaded mode, concurrency appears asynchronous; synchronization is merely a special case of scheduling |
+| Contradiction                    | Description                                                                                                           |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Transparency vs. Controllability | spawn blocks provide explicit concurrency control, while ordinary code executes sequentially                          |
+| Core vs. Optional                | spawn is the core parallelism primitive, while WorkStealing is an advanced feature when num_workers>1                 |
+| Single-Threaded vs. Concurrent   | In single-threaded mode, concurrency manifests asynchronously; synchronization is merely a special case of scheduling |
 
 ---
 
 ## Proposal
 
-### 1. Three-Tier Runtime Architecture
+### 1. Three-Layer Runtime Architecture
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -85,29 +85,29 @@ VM 是开发工具，不是运行时本质。跟 Go 的 go run vs go build 一�
 └──────────────────┘ └───────────────┘ └──────────────────┘
 ```
 
-| Stage                    | Embedded    | Standard                        | Full                           |
-| ------------------------ | ----------- | ------------------------------- | ------------------------------ |
-| Compilation              | Same        | Same                            | Same                           |
-| Execution mode           | Synchronous | Concurrency within spawn blocks | Parallel                       |
-| Memory footprint         | Low         | Medium                          | High                           |
-| Concurrency capabilities | None        | Within spawn blocks             | Within spawn blocks + parallel |
-| spawn support            | ❌          | ✅                              | ✅                             |
-| DAG analysis             | None        | Within spawn blocks             | Within spawn blocks            |
-| WorkStealer              | None        | None                            | ✅                             |
+| Stage                  | Embedded    | Standard                        | Full                           |
+| ---------------------- | ----------- | ------------------------------- | ------------------------------ |
+| Compilation            | Same        | Same                            | Same                           |
+| Execution mode         | Synchronous | Concurrency within spawn blocks | Parallel                       |
+| Memory footprint       | Low         | Medium                          | High                           |
+| Concurrency capability | None        | Within spawn blocks             | Within spawn blocks + parallel |
+| spawn support          | ❌          | ✅                              | ✅                             |
+| DAG analysis           | None        | Within spawn blocks             | Within spawn blocks            |
+| WorkStealer            | None        | None                            | ✅                             |
 
-**Embedded Runtime**: Targets WASM, game scripts, and rule engines. An immediate executor with no
-spawn support, offering high performance with low overhead.
+**Embedded Runtime**: Targets WASM, game scripts, and rule engines. Uses an immediate executor,
+provides no spawn support, and offers high performance with a low footprint.
 
-**Standard Runtime**: Targets web services and data pipelines. Supports `spawn {}` blocks and
-performs DAG analysis and automatic concurrency within spawn blocks. num_workers=1 means
+**Standard Runtime**: Targets web services and data pipelines. Supports `spawn {}` blocks,
+performing DAG analysis and automatic concurrency within each spawn block. num_workers=1 is
 single-threaded asynchronous execution.
 
-**Full Runtime**: Targets scientific computing and large-scale parallelism. Standard + WorkStealer
-load balancing.
+**Full Runtime**: Targets scientific computing and large-scale parallelism. Provides Standard plus
+WorkStealer load balancing.
 
 ### 2. Scheduler Decoupling: Generics + Injection
 
-The core principle is that the VM does not directly depend on a concrete scheduler and calls it
+Core principle: The VM does not directly depend on a concrete scheduler; the scheduler is called
 through the generic parameter `[S]`.
 
 ```yaoxiang
@@ -144,10 +144,10 @@ create_vm: [S: Scheduler](scheduler: S) -> VM = (scheduler) => {
 }
 ```
 
-**Key points**:
+**Core points**:
 
 - Compile-time polymorphism with zero runtime overhead
-- No Trait objects needed
+- No Trait objects required
 - The generic type constraint `[S: Scheduler]` has already been defined in RFC-011
 
 ### 3. Synchronization = A Special Case of Scheduling
@@ -162,11 +162,10 @@ num_workers > 1 → 多线程并行调度
 同一个调度器接口，只是配置不同。消除特殊情况。
 ```
 
-### 4. The Role of DAGs
+### 4. The Role of the DAG
 
-> **Important Change**: DAG analysis no longer applies to the whole program and is performed only
-> inside `spawn {}` blocks. Ordinary code (outside spawn blocks) executes sequentially and does not
-> require DAG analysis.
+Ordinary code executes sequentially. DAG analysis applies only within `spawn {}` blocks, where it
+identifies tasks that can run in parallel within the block.
 
 | Tier             | spawn support | DAG analysis scope  | Description                         |
 | ---------------- | ------------- | ------------------- | ----------------------------------- |
@@ -175,9 +174,6 @@ num_workers > 1 → 多线程并行调度
 | Embedded Runtime | ❌            | None                | Immediate execution, no concurrency |
 
 ### 5. Bottom-Up Execution Model (Within spawn Blocks)
-
-> **Important Change**: Bottom-up DAG analysis is now performed only inside `spawn {}` blocks and is
-> no longer applied to the whole program.
 
 ```
 用户代码（spawn 块内并发）：
@@ -198,11 +194,11 @@ num_workers > 1 → 多线程并行调度
     print(a)                       ← spawn 块外，顺序执行
 ```
 
-**Key points**:
+**Core points**:
 
-- Bottom-up dependency analysis is limited to the inside of `spawn {}` blocks
-- Tasks without dependencies within a spawn block execute in parallel
-- Code outside a spawn block executes sequentially and waits for the spawn block to finish
+- Bottom-up dependency analysis is limited to the interior of `spawn {}` blocks
+- Tasks within a spawn block that have no dependencies execute in parallel
+- Code outside a spawn block executes sequentially and waits for the spawn block to complete
 
 ---
 
@@ -235,11 +231,11 @@ num_workers > 1 → 多线程并行调度
            行为完全一致行为完全一致
 ```
 
-**VM backend**: Used during development. Modify code → run immediately → step-through debugging →
-rapid iteration. Its behavior exactly matches that of the final exe.
+**VM backend**: Used during development. Modify code → run immediately → step-debug → iterate
+rapidly. Its behavior is exactly the same as that of the final exe.
 
-**LLVM backend**: Used for release. AOT-compiles to native code, with the scheduler linked in as a
-static library. No interpreter, no JIT.
+**LLVM backend**: Used for releases. AOT-compiles to native code, with the scheduler linked in as a
+static library. There is no interpreter and no JIT.
 
 #### 6.2 Scheduler = Static Library, Not a Virtual Machine
 
@@ -269,18 +265,18 @@ static library. No interpreter, no JIT.
 
 Comparison:
 
-| Language          | Java                   | Go                    | YaoXiang                                |
-| ----------------- | ---------------------- | --------------------- | --------------------------------------- |
-| Build output      | Bytecode               | Native code           | Native code                             |
-| Execution         | JVM interpretation/JIT | Direct execution      | Direct execution                        |
-| Runtime size      | ~200MB (JVM)           | ~1-2MB (including GC) | **~200-500KB (no GC)**                  |
-| Memory management | GC                     | GC                    | **RAII (deterministic)**                |
-| Reflection        | Resident in memory     | Resident in memory    | **Stored in the exe, loaded on demand** |
+| Language           | Java                   | Go                    | YaoXiang                                |
+| ------------------ | ---------------------- | --------------------- | --------------------------------------- |
+| Compilation output | Bytecode               | Native code           | Native code                             |
+| Execution          | JVM interpretation/JIT | Direct execution      | Direct execution                        |
+| Runtime size       | ~200MB (JVM)           | ~1-2MB (including GC) | **~200-500KB (no GC)**                  |
+| Memory management  | GC                     | GC                    | **RAII (deterministic)**                |
+| Reflection         | Resident in memory     | Resident in memory    | **Stored in the exe, loaded on demand** |
 
 #### 6.3 Why Scheduler Performance Is Constant
 
-**Key insight**: Most of the work is completed at compile time; the runtime only performs the
-"execution".
+**Key insight**: Most of the work is completed at compile time; at runtime, only "execution" takes
+place.
 
 ```
 编译期（一次性，不进入运行时）：
@@ -298,19 +294,19 @@ Comparison:
     └── 就这些。
 ```
 
-**The scheduler itself is a fixed-size data structure**: a thread pool, event loop, and work queues.
-There is no dynamic growth, no adaptive re-optimization, and no GC scanning. Its behavior is
-completely predictable.
+**The scheduler itself is a fixed-size data structure**: the thread pool, event loop, and work
+queues. There is no dynamic growth, no adaptive re-optimization, and no GC scanning. Its behavior is
+entirely predictable.
 
-Compilation has already determined what to schedule within spawn blocks, so the runtime only
-performs the "execution". This differs from tokio—tokio dynamically constructs the Future chain at
-runtime. YaoXiang's DAG is static and limited to within spawn blocks.
+The compile-time phase has already determined "what to schedule" within spawn blocks; at runtime, it
+only executes it. This differs from tokio—tokio dynamically constructs Future chains at runtime.
+YaoXiang's DAG is static and is limited to the interior of spawn blocks.
 
 #### 6.4 Reflection: Stored but Not Resident
 
 Reflection metadata is generated at compile time and stored in a separate section of the exe. It is
-not loaded when the program starts. On the first reflection request, it is mmap'd into memory on
-demand. This is similar to:
+not loaded at program startup. On the first reflection request, it is mmap'ed into memory on demand.
+Similar to:
 
 ```
 exe 布局：
@@ -320,9 +316,9 @@ exe 布局：
               mmap 按需加载，不访问不占内存
 ```
 
-**Trade-off**: The exe grows in size because it includes reflection data, but there is no memory
-overhead if the data is not accessed at runtime. The first access incurs a loading delay similar to
-JIT warm-up, while subsequent accesses have zero overhead.
+**Trade-off**: The exe grows in size because it contains reflection data, but incurs zero memory
+overhead if it is never accessed at runtime. The first access has loading latency (similar to JIT
+warm-up), while subsequent accesses have zero overhead.
 
 ```
 src/
@@ -364,8 +360,8 @@ src/
 │   ├── events/
 │   ├── module/
 │   └── pipeline/
-├── middle/                            # Middle end
-│   ├── core/                          # IR & bytecode
+├── middle/                            # Middle tier
+│   ├── core/                          # IR and bytecode
 │   │   ├── bytecode.rs
 │   │   ├── ir.rs                      #   IR definitions (shared by VM and LLVM)
 │   │   └── ir_gen.rs
@@ -374,7 +370,7 @@ src/
 │       ├── lifetime/                  # Lifetime/borrow analysis
 │       └── mono/                      # Monomorphization
 ├── lsp/                               # Language Server
-├── formatter/                         # Source formatter
+├── formatter/                         # Source code formatter
 ├── package/                           # Package manager
 ├── std/                               # Standard library
 │   ├── concurrent.rs
@@ -390,18 +386,18 @@ src/
     └── config/
 ```
 
-**Directory Mapping (Old → New)**:
+**Directory Mapping** (Old → New):
 
-| Old directory   | New location                                 | Description                                                             |
-| --------------- | -------------------------------------------- | ----------------------------------------------------------------------- |
-| `frontend/dag/` | `frontend/core/typecheck/spawn_placement.rs` | DAG analysis within spawn blocks has been integrated into type checking |
-| `codegen/`      | `middle/passes/codegen/`                     | Code generation has moved into a middle-end pass                        |
-| `embedded/`     | `backends/interpreter/`                      | Tree-walking interpreter                                                |
-| `runtime/`      | `backends/runtime/`                          | Compiled VM runtime                                                     |
-| `vm/`           | `backends/interpreter/`                      | Merged with embedded                                                    |
-| `full/`         | (Not implemented)                            | Full Runtime + work stealing, planned for a later version               |
-| `reflect/`      | (Not implemented)                            | Reflection metadata, planned for a later version                        |
-| `core/`         | `backends/common/`                           | Shared values/heap/opcodes                                              |
+| Old directory   | New location                                 | Description                                                     |
+| --------------- | -------------------------------------------- | --------------------------------------------------------------- |
+| `frontend/dag/` | `frontend/core/typecheck/spawn_placement.rs` | spawn block DAG analysis has been integrated into type checking |
+| `codegen/`      | `middle/passes/codegen/`                     | Code generation has moved into the middle-tier passes           |
+| `embedded/`     | `backends/interpreter/`                      | Tree-walking interpreter                                        |
+| `runtime/`      | `backends/runtime/`                          | Compiled VM runtime                                             |
+| `vm/`           | `backends/interpreter/`                      | Merged with embedded                                            |
+| `full/`         | (Not implemented)                            | Full Runtime + work stealing, pending a future version          |
+| `reflect/`      | (Not implemented)                            | Reflection metadata, pending a future version                   |
+| `core/`         | `backends/common/`                           | Shared values/heap/opcodes                                      |
 
 ---
 
@@ -409,7 +405,7 @@ src/
 
 ### Advantages
 
-- **Clear layering**: Embedded / Standard / Full tiers
+- **Clear layering**: Embedded / Standard / Full three tiers
 - **Compilation reuse**: Frontend code is fully shared
 - **Generic decoupling**: Compile-time polymorphism with zero overhead
 - **Consistency**: Synchronization is merely a special case of scheduling
@@ -417,27 +413,27 @@ src/
 
 ### Disadvantages
 
-- **Initial complexity**: Scheduler interfaces and multiple runtime variants need to be defined
+- **Initial complexity**: The scheduler interface and multiple runtime variants must be defined
 - **Compile-time binding**: The scheduler type is determined at compile time
 
 ---
 
 ## Design Decision Record
 
-| Decision Area                  | Decision                                                               | Date       |
+| Decision                       | Resolution                                                             | Date       |
 | ------------------------------ | ---------------------------------------------------------------------- | ---------- |
 | Scheduler decoupling approach  | Generics + injection                                                   | 2025-01-05 |
 | Single-threaded mode           | Synchronization is a special case of scheduling                        | 2025-01-05 |
-| Asynchronous implementation    | Natively supported by DAG                                              | 2025-01-05 |
+| Async implementation           | DAG provides natural support                                           | 2025-01-05 |
 | WorkStealer                    | Advanced Full Runtime feature                                          | 2025-01-05 |
 | Embedded design                | Immediate execution, no DAG scheduling                                 | 2025-01-05 |
-| Compilation stage              | All runtimes share the same frontend                                   | 2025-01-05 |
+| Compilation phase              | All runtimes share the same frontend                                   | 2025-01-05 |
 | Runtime tiering                | Embedded / Standard / Full                                             | 2025-01-05 |
-| Type constraint                | Defined in RFC-011                                                     | 2025-01-25 |
+| Type constraints               | Already defined in RFC-011                                             | 2025-01-25 |
 | Dependency graph construction  | Static dependency graph, determined at compile time                    | 2025-01-05 |
 | Dual-backend model             | VM (development/debugging) + LLVM AOT (production), identical behavior | 2026-05-11 |
 | Scheduler form                 | Static library linked into the exe, ~200-500KB, no GC                  | 2026-05-11 |
-| Reflection metadata            | Compiled into a separate exe section, mmap loaded on demand            | 2026-05-11 |
+| Reflection metadata            | Compiled into a separate section of the exe, loaded on demand via mmap | 2026-05-11 |
 | Scheduler performance          | DAG analysis completed at compile time; runtime only executes          | 2026-05-11 |
 | DAG scope alignment            | DAG analysis limited to spawn blocks, aligned with RFC-024             | 2026-06-05 |
 | Three-tier architecture update | Embedded has no spawn; Standard supports spawn                         | 2026-06-05 |
@@ -447,7 +443,7 @@ src/
 ## References
 
 - [Concurrency Model Specification (RFC-024)](../../reference/language-spec/concurrency.md)
-- [RFC-011: Generic Type System Design](011-generic-type-system.md)
+- [RFC-011: Generics System Design](011-generic-type-system.md)
 - [Rust async Runtime Design](https://tokio.rs/)
 - [Go Scheduler Design](https://golang.org/src/runtime/proc.go)
 
@@ -458,6 +454,6 @@ src/
 | Status           | Location                | Description                   |
 | ---------------- | ----------------------- | ----------------------------- |
 | **Draft**        | `docs/design/rfc/`      | Author draft                  |
-| **Under review** | `docs/design/rfc/`      | Open community discussion     |
+| **Under Review** | `docs/design/rfc/`      | Open community discussion     |
 | **Accepted**     | `docs/design/accepted/` | Formal design document        |
 | **Rejected**     | `docs/design/rfc/`      | Retained in the RFC directory |
