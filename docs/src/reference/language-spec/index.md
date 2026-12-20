@@ -5,7 +5,7 @@ yaoxiang 语言的语法和语义规范文档。
 ## 目录
 
 - [语法规范](syntax.md) - 词法结构、语法规则、运算符优先级
-- [类型系统](type-system.md) - 基本类型、复合类型、泛型、trait
+- [类型系统](type-system.md) - 基本类型、复合类型、泛型、接口
 - [模块系统](modules.md) - 模块定义、导入导出、作用域
 - [FFI 规范](ffi.md) - `native` 扩展、C ABI 类型映射与不透明类型
 - [并发模型](concurrency.md) - 块语义、spawn 并发原语、错误处理、资源类型
@@ -30,10 +30,9 @@ yaoxiang 语言的语法和语义规范文档。
 - 状态：规范
 - 作者：晨煦
 
-> 本页不再自报「规范版本」——规范与编译器同版本发布，版本号以仓库根的
-> `CHANGELOG.md` 与 `Cargo.toml` 为准，避免两处数字漂移。
-> 本目录的**模块级 API 签名**由 `StdModule::exports()` 派生并有门禁守护
-> （见[标准库参考](../stdlib/index.md#文档维护)）。
+规范版本与编译器版本同步，版本号见仓库根的 `CHANGELOG.md` 与 `Cargo.toml`。
+本目录的**模块级 API 签名**由 `StdModule::exports()` 派生并有门禁守护
+（见[标准库参考](../stdlib/index.md#文档维护)）。
 
 ### 相关资源
 

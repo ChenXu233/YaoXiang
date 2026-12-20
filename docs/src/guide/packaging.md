@@ -11,12 +11,12 @@ YaoXiang 内置包管理器，提供声明式依赖管理、版本锁定与工�
 
 依赖来源的可用性并不一致，**动手前先看这张表**：
 
-| 来源                       | 声明方式                   | 状态                                     |
-| -------------------------- | -------------------------- | ---------------------------------------- |
-| **工作空间成员**           | `{ workspace = "key" }`   | ✅ 可用，本地多包的首选                  |
-| **Git 仓库**               | `{ git = "<url>" }`        | ✅ 可用，跨仓库分发的当前唯一渠道        |
-| 官方 registry              | `name = "1.0.0"`           | ⛔ **尚未落地**，见下方说明               |
-| 本地路径                   | `{ path = "../lib" }`      | ⚠️ 已知问题，装上后无法 `use`，见下方说明 |
+| 来源             | 声明方式                | 状态                                      |
+| ---------------- | ----------------------- | ----------------------------------------- |
+| **工作空间成员** | `{ workspace = "key" }` | ✅ 可用，本地多包的首选                   |
+| **Git 仓库**     | `{ git = "<url>" }`     | ✅ 可用，跨仓库分发的当前唯一渠道         |
+| 官方 registry    | `name = "1.0.0"`        | ⛔ **尚未落地**，见下方说明               |
+| 本地路径         | `{ path = "../lib" }`   | ⚠️ 已知问题，装上后无法 `use`，见下方说明 |
 
 ::: danger 官方 registry 尚未开放
 RFC-014a 已决议：官方 registry 服务器、认证与 yank **无限期后置**。因此：
@@ -38,14 +38,15 @@ Error: Failed to install dependencies
 :::
 
 ::: warning 本地路径依赖目前不可用
-`yx add --path` 能把依赖写进 `yaoxiang.toml` 与 `yaoxiang.lock`，但不会把包放进 vendor 目录，随后 `use <包名>` 会报 E5001。
+`yx add --path` 能把依赖写进 `yaoxiang.toml` 与 `yaoxiang.lock`，但不会把包放进 vendor 目录，随后
+`use <包名>` 会报 E5001。
 
 **本地多包请改用[工作空间](#从零开始-本地多包)**——它是为此场景设计的，功能完整。该问题已单独记录。
 :::
 
 ## 从零开始：本地多包
 
-下面这套流程是**实测可完整跑通**的，可直接复制。
+下面这套流程可以直接复制。
 
 ### 1. 建立工作空间根
 
@@ -89,7 +90,8 @@ mylib = "mylib/yaoxiang.toml"
 ```
 
 ::: warning members 的值是清单文件路径
-`members` 的值必须写到 `yaoxiang.toml` **文件**，不是目录。写成 `"app"` 时会得到一个误导性的 `nested workspace is not supported` 报错。
+`members` 的值必须写到 `yaoxiang.toml` **文件**，不是目录。写成 `"app"` 时会得到一个误导性的
+`nested workspace is not supported` 报错。
 :::
 
 确认登记结果：
@@ -209,20 +211,21 @@ yx add some-lib --git "https://github.com/example/some-lib?rev=abc1234"
 这样钉住的依赖，`yx outdated` 会报 `pinned`，不参与版本比较。
 
 ::: warning 清单里的 `branch` 字段无效
-写 `some-lib = { git = "...", branch = "dev" }` 不报错也不生效——依赖仍按默认分支解析。ref 必须走 URL 查询串。
+写 `some-lib = { git = "...", branch = "dev" }`
+不报错也不生效——依赖仍按默认分支解析。ref 必须走 URL 查询串。
 :::
 
 支持的版本规范：
 
-| 写法              | 含义                       |
-| ----------------- | -------------------------- |
-| `1.0.0`           | 精确匹配（**不是** caret） |
-| `*`               | 任意版本                   |
-| `^1.0.0`          | caret，允许次版本内升级    |
-| `~1.0.0`          | 允许补丁版本升级           |
-| `>=1.0.0`、`<2.0.0` | 上下界                   |
-| `1.*`             | 段级通配                   |
-| `>=1.2.3, <2.0.0` | 逗号组合                   |
+| 写法                | 含义                       |
+| ------------------- | -------------------------- |
+| `1.0.0`             | 精确匹配（**不是** caret） |
+| `*`                 | 任意版本                   |
+| `^1.0.0`            | caret，允许次版本内升级    |
+| `~1.0.0`            | 允许补丁版本升级           |
+| `>=1.0.0`、`<2.0.0` | 上下界                     |
+| `1.*`               | 段级通配                   |
+| `>=1.2.3, <2.0.0`   | 逗号组合                   |
 
 `1.2`、`1` 会自动补齐为 `1.2.0`、`1.0.0`。
 
@@ -282,7 +285,8 @@ source = "workspace"
     └── some-lib-0.1.0/       # 第三方依赖，目录名 = <包名>-<版本>
 ```
 
-`init` 生成的 `.gitignore` 已包含 `.yaoxiang/`，无需再手工添加。删掉整个 `.yaoxiang/` 后重跑 `yx install` 即可重建。
+`init` 生成的 `.gitignore` 已包含 `.yaoxiang/`，无需再手工添加。删掉整个 `.yaoxiang/` 后重跑
+`yx install` 即可重建。
 
 ## 命令参考
 
@@ -292,7 +296,8 @@ source = "workspace"
 yx init [NAME] [--lib]
 ```
 
-`NAME` 省略时用当前目录名。`--lib` 生成库项目（`src/lib.yx`，**内容为空壳**），否则生成 `src/main.yx`。
+`NAME` 省略时用当前目录名。`--lib` 生成库项目（`src/lib.yx`，**内容为空壳**），否则生成
+`src/main.yx`。
 
 产物：`yaoxiang.toml`、`yaoxiang.lock`、`.gitignore`、`tests/`、`.yaoxiang/vendor/std/`。
 
@@ -302,13 +307,13 @@ yx init [NAME] [--lib]
 yx add <DEP> [--git <GIT> | --path <PATH>] [-v <VERSION>] [-D]
 ```
 
-| 选项          | 说明                                       |
-| ------------- | ------------------------------------------ |
-| `--git <URL>` | Git 来源，**跨仓库依赖必须显式指定**       |
-| `--path <P>`  | 本地路径（见上方已知问题）                  |
-| `-v, --version` | 版本规范                                 |
-| `-D, --dev`   | 记入 `dev-dependencies`                    |
-| `--trust`     | 信任该包的 `build.yx`                      |
+| 选项            | 说明                                 |
+| --------------- | ------------------------------------ |
+| `--git <URL>`   | Git 来源，**跨仓库依赖必须显式指定** |
+| `--path <P>`    | 本地路径（见上方已知问题）           |
+| `-v, --version` | 版本规范                             |
+| `-D, --dev`     | 记入 `dev-dependencies`              |
+| `--trust`       | 信任该包的 `build.yx`                |
 
 不带 `--git` / `--path` 时会落到尚未落地的 registry 源。
 
@@ -327,7 +332,8 @@ yx list                 # 列出依赖及来源
 yx outdated
 ```
 
-检查依赖是否有新版本。目前对 Git 来源的默认分支有效；path / workspace 来源会跳过，固定到 tag / branch / rev 的依赖会报告为 pinned。
+检查依赖是否有新版本。目前对 Git 来源的默认分支有效；path / workspace 来源会跳过，固定到 tag /
+branch / rev 的依赖会报告为 pinned。
 
 ### yx clean / yx cache clean
 
@@ -345,7 +351,9 @@ yx workspace remove <KEY>          # 取消登记（目录保留）
 ```
 
 ::: warning 根目录与成员目录的命令差异
-工作空间**根**的清单没有 `[package]` 段，因此 `list`、`outdated`、`update` 在根目录会报 `missing field package`。这些命令请在**成员目录内**执行；`install`、`workspace`、`publish`、`cache`、`clean` 在根目录可用。
+工作空间**根**的清单没有 `[package]` 段，因此 `list`、`outdated`、`update` 在根目录会报
+`missing field package`。这些命令请在**成员目录内**执行；`install`、`workspace`、`publish`、`cache`、`clean`
+在根目录可用。
 :::
 
 ## 发布
@@ -366,7 +374,8 @@ No tests found.
 ✓ Packed mylib/target/yxpkg/mylib-0.1.0.yxpkg (SHA-256 47a2c83…)
 ```
 
-流程：跑 `[tool.test]` 测试（`--no-test` 可跳过）→ 把 workspace 引用物化为 `^version` → 打包 `.yxpkg` → 计算 SHA-256。**全程零网络请求。**
+流程：跑 `[tool.test]` 测试（`--no-test` 可跳过）→ 把 workspace 引用物化为 `^version` → 打包
+`.yxpkg` → 计算 SHA-256。**全程零网络请求。**
 
 ### 发布到 GitHub Release
 
@@ -387,7 +396,8 @@ export YX_GITHUB_TOKEN=<your-token>
 yx publish --github
 ```
 
-目标仓库由 `[package].repository` 优先、回退 `git remote origin`。若同名 Release 已存在会被拒绝；**tag 必须已存在**。
+目标仓库由 `[package].repository` 优先、回退
+`git remote origin`。若同名 Release 已存在会被拒绝；**tag 必须已存在**。
 
 消费方通过 Git 源引入：
 
@@ -397,7 +407,8 @@ yx add mylib --git https://github.com/org/repo --version "^0.1.0"
 
 ### 暂不可用
 
-以下能力属于尚未落地的官方 registry，**不要写进依赖声明**：`yx publish`（裸）、`yx login` / `logout`、`yank`、第三方 registry、`--registry <url>`。
+以下能力属于尚未落地的官方 registry，**不要写进依赖声明**：`yx publish`（裸）、`yx login` /
+`logout`、`yank`、第三方 registry、`--registry <url>`。
 
 ## 排错
 

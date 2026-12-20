@@ -25,7 +25,7 @@ spawn { ... }        ← 唯一并行原语
 | ---------- | ------------------------------------------------------------------ |
 | 依赖驱动   | 块在执行时检查内部所有变量是否就绪，若齐备则立即执行，否则阻塞等待 |
 | 执行时机   | 由依赖决定，与"立即"或"延迟"无关                                   |
-| 返回值     | 使用 `return` 显式返回值；无 `return` 时默认返回 `Void`            |
+| 返回值     | 块的值由尾表达式给出；`return` 用于提前退出函数                    |
 | 语法统一   | 无论出现在函数体、变量初始化还是 `spawn` 后，语义一致              |
 | 作用域隔离 | 变量严格限于 `{}` 内部，不穿透到外层作用域                         |
 
@@ -35,31 +35,30 @@ x = compute_x()        // x 就绪
 y = compute_y()        // y 就绪
 result = {
     // 依赖 x 和 y，两者就绪后立即执行
-    return x + y
+    x + y
 }
 ```
 
 ### 1.2 返回规则
 
-| 写法                    | 返回值                           | 说明           |
-| ----------------------- | -------------------------------- | -------------- |
-| `= expr`（无花括号）    | 直接返回 `expr`                  | 表达式即值     |
-| `= { ... }`（有花括号） | 必须用 `return`，否则返回 `Void` | 块需要显式返回 |
+| 写法                    | 返回值                        | 说明              |
+| ----------------------- | ----------------------------- | ----------------- |
+| `= expr`（无花括号）    | 直接给出 `expr` 的值          | 表达式即值        |
+| `= { ... }`（有花括号） | 尾表达式的值；空块给出 `Void` | `return` 提前退出 |
 
 ```yaoxiang
-// 无花括号：直接返回
+// 表达式形式
 add: (a: Int, b: Int) -> Int = a + b
 
-// 有花括号：必须用 return
+// 块形式：尾表达式给出结果，return 提前退出
 process: (data: Data) -> Result(Data, Error) = {
     validated = validate(data)?
-    // 变体构造必须类型限定——裸 ok(...) 报 E1001 Unknown variable: 'ok'
-    return Result(Data, Error).ok(transform(validated))
+    Result(Data, Error).ok(transform(validated))
 }
 
-// 有花括号但无 return：返回 Void
+// 返回 Void 的块
 log: (message: String) -> Void = {
-    print(message)  // 无 return，返回 Void
+    print(message)
 }
 ```
 
@@ -228,7 +227,7 @@ result = spawn {
 
 ### 3.3 ref 共享
 
-`ref` 是跨作用域共享的唯一方式。编译器自动选择 `Rc`（单任务）或 `Arc`（跨任务），用户不需要关心。
+`ref` 是跨作用域共享的唯一方式。编译器自动选择 `Rc`（单任务）或 `Arc`（跨任务）。
 
 ```yaoxiang
 data = load_data()

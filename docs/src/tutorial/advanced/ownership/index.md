@@ -1,173 +1,110 @@
 ---
 title: '所有权模型'
+description: '移动、借用、共享与显式复制'
 ---
 
 # 所有权模型
 
-YaoXiang 不用垃圾回收（GC），也不用生命周期标注。它的内存安全建立在**五个概念、一个梯度**之上。
+YaoXiang 用所有权管理内存：值默认随赋值和传参移动，需要临时访问时借出权限，需要多方共享时使用引用计数。内存由编译期规则管理，不需要垃圾回收器。
 
-## 五个概念，一个梯度
+## 移动（Move）
 
-```
-看一眼/原地改拿走共享持有复制一份系统级
-    │              │              │              │              │
-   &T            Move           ref          concat()      unsafe
-  &mut T         零拷贝编译器自动显式深拷贝      *T
-  零大小令牌默认选Rc/Arc                   用户负责
-```
-
-## Move：默认所有权转移
-
-在 YaoXiang 中，**赋值 = 所有权转移**。这是默认行为，零拷贝：
+赋值、传参和返回默认转移所有权：
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
 
-main: () -> Void = {
-    p = Point(x=1.0, y=2.0)
-    p2 = p              // Move! p 的所有权转给 p2
-                        // 此后不能再读 p
+p = Point(x=1.0, y=2.0)
+p2 = p
 
-    // 想要修改 p2？用 mut 重新绑定
-    mut p3 = Point(x=3.0, y=4.0)
-    p3 = Point(x= p3.x + 1.0, y= p3.y + 1.0)
-    print(p2)
-    print(p3)
-}
+print(p2.x)    // 1.0
 ```
 
-函数传参和返回也是 Move：
+赋值之后，`p` 的值已经转移到 `p2`，继续读取 `p` 会得到“使用已移动的值”错误。
+
+## 借用（`&T` / `&mut T`）
+
+只读访问声明为 `&T`，可变访问声明为 `&mut T`：
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
 
-// 参数：Move 传入
-process: (p: Point) -> Point = p
-
-main: () -> Void = {
-    p = Point(x=1.0, y=2.0)
-    result = process(p)    // p 被 Move 走了
-    print(result)
+Point.show: (self: &Point) -> String = {
+    f"({self.x}, {self.y})"
 }
+
+Point.shift: (self: &mut Point, dx: Float) -> Void = {
+    self.x = self.x + dx
+}
+
+mut p = Point(x=1.0, y=2.0)
+print(p.show())
+p.shift(1.0)
+print(p.show())
 ```
 
-## &T / &mut T：借用令牌
-
-如果你不想拿走所有权，只是临时"看一眼"（`&T`）或"原地改一下"（`&mut T`），编译器会自动生成**零大小的借用令牌**：
+`&T` 是可复制的只读权限令牌，多个只读借用可以同时存在。`&mut T`
+是独占的可写权限令牌。两者都是零大小的编译期类型，调用时由编译器自动创建并传递：
 
 ```yaoxiang
 use std.list
 
-main: () -> Void = {
-    data = [1, 2, 3, 4, 5]
+data = [1, 2, 3, 4, 5]
 
-    // 编译器自动传 &List(Int) 令牌——不拿走所有权
-    print(list.len(data))    // 5
-    print(data)              // ✅ data 还在，只是看了一眼
-}
+print(list.len(data))    // 5
+print(data)              // 调用后 data 仍然可用
 ```
 
-`&T` 和 `&mut T` 是**零大小类型**——编译期存在，运行时消失。你不需要手动写
-`&`，编译器根据使用场景自动决定：
+## 共享（`ref`）
+
+需要在多个位置同时持有一个值时，用 `ref`
+创建共享引用。编译器按使用范围选择单线程引用计数（Rc）或原子引用计数（Arc）：
 
 ```yaoxiang
-Point: Type = { x: Float, y: Float }
-
-// 只读访问 → 自动 &T
-// 注意：不要把函数命名为 print，那会遮蔽内建打印函数
-show: (point: &Point) -> Void = {
-    print("({point.x}, {point.y})")
-}
-
-// 可变修改 → 自动 &mut T
-shift: (point: &mut Point, dx: Float, dy: Float) -> Void = {
-    point.x = point.x + dx
-    point.y = point.y + dy
-}
-
-main: () -> Void = {
-    mut p = Point(x=1.0, y=2.0)
-    show(p)             // 传入 &Point
-    shift(p, 1.0, 1.0)  // 传入 &mut Point
-    show(p)
-}
+data = [1, 2, 3, 4, 5]
+shared = ref data
 ```
 
-**关键区别**：`&T` 可复制（共享只读），`&mut T`
-不可复制（独占可变）。这不是特殊规则——是两条类型属性。
+函数可以接受 `ref` 类型的参数，在多个位置共享同一份数据。
 
-## ref：跨作用域共享
+## 显式复制
 
-当你需要在多个地方**同时持有**一个值时，用 `ref`：
-
-```yaoxiang
-main: () -> Void = {
-    data = [1, 2, 3, 4, 5]
-
-    // ref 创建共享持有
-    shared = ref data
-
-    // 跨任务共享：spawn 块的接收式绑定 `(绑定) = spawn { 块 }` 拿到共享值，
-    // 编译器自动选择引用计数器：
-    // - 不跨任务 → Rc（单线程引用计数）
-    // - 跨任务 → Arc（原子引用计数）
-    (shared) = spawn {
-        print(shared)
-    }
-
-    // 你不需要知道 Rc 和 Arc 的区别——编译器自动帮你选
-}
-```
-
-## 复制：显式造一份新值
-
-当你需要独立的副本时，显式造一个新值（YaoXiang 没有隐式复制）：
+需要独立副本时，显式创建新值。列表可以用 `std.list.concat` 复制：
 
 ```yaoxiang
 use std.list
 
-main: () -> Void = {
-    original = [1, 2, 3]
-    // 注意：列表既无 clone() 也无 copy()（实测均 E1042）。
-    // 要一份独立副本，用 concat 造新列表：
-    backup = list.concat(original, [])   // 与 original 互不影响
+original = [1, 2, 3]
+backup = list.concat(original, [])
 
-    // 各自独立：改动 original 不会波及 backup
-    print(original)   // [1, 2, 3]
-    print(backup)     // [1, 2, 3]
-}
+print(original)    // [1, 2, 3]
+print(backup)      // [1, 2, 3]
 ```
 
-显式复制是显式的——你明确要复制，不像某些语言默认复制。⚠️ 0.8.2 的 `std.list` 尚未提供
-`clone()` / `copy()`（`list.clone` 报 `E1042`），目前只能用 `list.concat(xs, [])` 造副本。
+`backup` 是新建的列表。复制操作在代码中明确写出，成本也容易看清。
 
-## 无生命周期
+## 没有生命周期标注
 
-YaoXiang 没有生命周期 `'a`。这个设计选择来自一个关键观察：
+借用权限在普通作用域中管理：令牌随作用域创建，离开作用域时结束。代码中不需要写生命周期参数，也不需要实现
+`Drop` 接口来释放内存。
 
-> 借用冲突问题本质上等价于霍尔命题验证。把它交给类型检查器的证明管道统一解决，不需要额外的借用检查框架。
+## 无垃圾回收
 
-你不需要标注 `'a`、不需要理解生命周期——编译器在类型检查阶段自动验证所有权安全。
+内存由所有权关系管理：
 
-## 无 GC
-
-整个所有权模型没有垃圾回收。所有内存的释放时机在编译期就确定了：
-
-- **Move 后** → 原变量不可用，RAII 自动释放
-- **ref 后** → 引用计数归零时释放
-- **作用域结束** → 栈变量自动释放
-
-零 GC 暂停，零运行时开销。
+- 值的所有权转移后，旧绑定不再使用该值；
+- `&T`、`&mut T` 令牌在作用域结束时失效；
+- `ref` 共享值在引用计数归零时释放；
+- 栈上的值随作用域结束释放。
 
 ## 小结
 
-| 操作       | 关键字/语法     | 拷贝？     | 何时用          |
-| ---------- | --------------- | ---------- | --------------- |
-| 拿走所有权 | 默认行为        | 零拷贝     | 函数传参、赋值  |
-| 看一眼     | 自动 `&T`       | 零大小令牌 | 只读访问        |
-| 原地改     | 自动 `&mut T`   | 零大小令牌 | 可变修改        |
-| 共享持有   | `ref`           | 引用计数   | 跨作用域/跨任务 |
-| 显式复制   | 无 `clone()`（0.8.2 缺口） | 造新值     | 需要独立副本    |
-| 裸指针     | `unsafe` + `*T` | 手动       | 系统级操作      |
+| 操作     | 写法                  | 说明                 |
+| -------- | --------------------- | -------------------- |
+| 移动     | `p2 = p`              | 默认语义，所有权转移 |
+| 只读借用 | `self: &Point`        | 可复制的只读令牌     |
+| 可变借用 | `self: &mut Point`    | 独占的可写令牌       |
+| 共享     | `shared = ref data`   | 引用计数，多方持有   |
+| 复制     | `list.concat(xs, [])` | 显式创建独立值       |
 
-**记住**：Move 是默认，ref 是共享，复制要显式。三个规则，永别 GC。
+回到[教程首页](../../index.md)，或查阅[语言规范](../../../reference/language-spec/index.md)。

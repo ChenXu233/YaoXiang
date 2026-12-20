@@ -30,7 +30,9 @@ issue: '#232'
 
 1. **编译器只支持单文件**：`Pipeline::run(name, source)` 接收一个字符串，无法处理跨文件依赖
 2. **`use` 只能解析 std 模块**：本地文件间的 `use` 全部报 "Unknown variable"
-3. **模块解析器放错了位置**：唯一的路径解析逻辑在 `package/source/module_resolver.rs`，`frontend/module/resolver.rs` 实际是编译期谓词正格化（RFC-027）
+3. **模块解析器放错了位置**：唯一的路径解析逻辑在
+   `package/source/module_resolver.rs`，`frontend/module/resolver.rs`
+   实际是编译期谓词正格化（RFC-027）
 
 ### 设计目标
 
@@ -83,18 +85,12 @@ Point = math.geometry.Point
 distance = math.geometry.distance
 ```
 
-| 语法 | 语义 |
-|------|------|
-| `use path.{item}` | 取 `path` record 的 `item` 字段，绑定到当前作用域 |
-| `use path.{a, b}` | 取多个字段 |
-| `use path` | 取 `path` record 本身，绑定到最后一段名字 |
-| `use path as alias` | 取 `path` record 本身，绑定到 `alias` |
-
-#### 不存在的语法
-
-- ~~`use path.*`~~：通配导入。不需要，显式列出绑定。
-- ~~`from path use item`~~：Python 式。不采用。
-- ~~`use path.{item as alias}`~~：花括号内别名。Phase 4 可选，不阻塞主线路径。
+| 语法                | 语义                                              |
+| ------------------- | ------------------------------------------------- |
+| `use path.{item}`   | 取 `path` record 的 `item` 字段，绑定到当前作用域 |
+| `use path.{a, b}`   | 取多个字段                                        |
+| `use path`          | 取 `path` record 本身，绑定到最后一段名字         |
+| `use path as alias` | 取 `path` record 本身，绑定到 `alias`             |
 
 #### 导入冲突
 
@@ -115,11 +111,11 @@ distance = math.geometry.distance
 
 #### 设计依据
 
-| 想表达的 | 怎么做 | 机制 |
-|----------|--------|------|
-| "这是 API" | 放在发布的包里 | 分发 |
-| "这是内部的" | 放在不发布的包里 | 分发 |
-| "这是函数内部的" | 写在函数体里 | 作用域 |
+| 想表达的         | 怎么做           | 机制   |
+| ---------------- | ---------------- | ------ |
+| "这是 API"       | 放在发布的包里   | 分发   |
+| "这是内部的"     | 放在不发布的包里 | 分发   |
+| "这是函数内部的" | 写在函数体里     | 作用域 |
 
 三层全是已有机制：包、文件、作用域。不需要新东西。
 
@@ -169,12 +165,6 @@ base/name/mod.yx
 
 同一模块键在**两个根**各命中一个文件且都被引用（如 `tests/lib.yx` 与 `<root>/lib.yx`
 分别被 tests/ 入口与根入口引用）→ 同样报歧义错，而非静默遮蔽。
-
-> 2026-08-03 修订（RFC-036 驱动）：发现与解析按实现落地。发现沿 `use` 追踪
-> （本 RFC §5 既定协议），替代初版实现的目录递归——不相关文件的编译错误不再阻塞运行，
-> `yaoxiang test` 的测试文件隔离才成立。双根规则中「导入者目录优先」保证同目录项目行为
-> 不变；「项目根兑底」使子目录入口（如 `tests/foo_test.yx`）能导入项目根模块。
-> `src/` 布局（RFC-014 包）落地时在 vendor 层一并处理，不影响本地双根。
 
 #### mod.yx = 目录入口（约定）
 
@@ -258,24 +248,17 @@ native 函数的特殊处理推迟到 IR gen / codegen 层。
 
 ## 编译器改动
 
-| 组件 | 改动 |
-|------|------|
-| `frontend/module/resolver.rs` | **重写**：当前是谓词正格化（RFC-027），移至 `frontend/core/types/eval/`。此文件改为真正的模块路径解析（从 `package/source/module_resolver.rs` 迁移） |
-| `frontend/module/mod.rs` | 扩展：补充合并 AST 所需的来源文件追踪（Span 带文件名） |
-| `frontend/module/registry.rs` | 扩展：支持注册用户模块（当前只注册 std） |
-| `frontend/module/orchestrator.rs` | **新建**：多文件编排器（发现 → 解析 → 合并 → 调用 Pipeline） |
-| `frontend/pipeline.rs` | **不改** |
-| `frontend/core/parser/statements/imports.rs` | 不改（`use` 解析已实现） |
-| `package/source/module_resolver.rs` | **删除**，逻辑迁移到 `frontend/module/resolver.rs` |
-| `frontend/core/typecheck/` | `use` 处理改为查 Registry（当前只查 std） |
-| AST `is_pub: bool` | ~~不动~~（029g 已裁定推翻：随 `pub` 关键字删除一并移除；**2026-10-08 已落地**，见 [029g](029g-remove-pub-and-auto-bind.md) 与） |
-
-### 不存在的文件（RFC 旧版声称"已实现"但实际不存在）
-
-- ~~`frontend/module/loader.rs`~~ — 不存在，职责由编排器承担
-- ~~`frontend/module/dep_graph.rs`~~ — 不存在，包内不需要拓扑排序（合并 AST）
-- ~~`frontend/module/cache.rs`~~ — 不存在，属于子 RFC 029a
-- ~~`frontend/module/hot_reload.rs`~~ — 不存在，属于子 RFC 029b
+| 组件                                         | 改动                                                                                                                                                 |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `frontend/module/resolver.rs`                | **重写**：当前是谓词正格化（RFC-027），移至 `frontend/core/types/eval/`。此文件改为真正的模块路径解析（从 `package/source/module_resolver.rs` 迁移） |
+| `frontend/module/mod.rs`                     | 扩展：补充合并 AST 所需的来源文件追踪（Span 带文件名）                                                                                               |
+| `frontend/module/registry.rs`                | 扩展：支持注册用户模块（当前只注册 std）                                                                                                             |
+| `frontend/module/orchestrator.rs`            | **新建**：多文件编排器（发现 → 解析 → 合并 → 调用 Pipeline）                                                                                         |
+| `frontend/pipeline.rs`                       | **不改**                                                                                                                                             |
+| `frontend/core/parser/statements/imports.rs` | 不改（`use` 解析已实现）                                                                                                                             |
+| `package/source/module_resolver.rs`          | **删除**，逻辑迁移到 `frontend/module/resolver.rs`                                                                                                   |
+| `frontend/core/typecheck/`                   | `use` 处理改为查 Registry（当前只查 std）                                                                                                            |
+| AST `is_pub: bool`                           | 随 `pub` 关键字删除一并移除（见 [029g](029g-remove-pub-and-auto-bind.md)）                                                                           |
 
 ## 实现策略
 
@@ -310,31 +293,29 @@ native 函数的特殊处理推迟到 IR gen / codegen 层。
 
 ## 子 RFC 规划
 
-| 子 RFC | 能力 | 前提 |
-|--------|------|------|
-| 029a | 模块缓存与增量重编译 | 编排器稳定 |
-| 029b | 文件监听与热重载 | 029a |
-| 029d | CLI `--entry` 覆盖入口 | 编排器可用 |
-| 029e | 多文件诊断 `--json` 输出 | 诊断聚合 |
-| 029f | 编译目标角色与导入面语义（已接受 2026-09-13，#334） | 编排器稳定 |
-| 029g | 移除 `pub` 关键字与自动绑定（可见性机制最终裁定；已接受 2026-10-02） | 无 |
-
-已删除：~~029c（重导出）~~ — 不需要。`use` 就是重导出，没有 "pub use" 概念。
+| 子 RFC | 能力                                                                 | 前提       |
+| ------ | -------------------------------------------------------------------- | ---------- |
+| 029a   | 模块缓存与增量重编译                                                 | 编排器稳定 |
+| 029b   | 文件监听与热重载                                                     | 029a       |
+| 029d   | CLI `--entry` 覆盖入口                                               | 编排器可用 |
+| 029e   | 多文件诊断 `--json` 输出                                             | 诊断聚合   |
+| 029f   | 编译目标角色与导入面语义（已接受 2026-09-13，#334）                  | 编排器稳定 |
+| 029g   | 移除 `pub` 关键字与自动绑定（可见性机制最终裁定；已接受 2026-10-02） | 无         |
 
 ## 设计决策记录
 
-| 决策 | 结论 | 日期 | 依据 |
-|------|------|------|------|
-| 模块是什么 | 文件顶层绑定的 record | 2026-07-30 | RFC-010 `name: type = value` 统一模型 |
-| `use` 语义 | record 解构 | 2026-07-30 | 不引入新机制，复用已有 record 语义 |
-| 可见性 | 不存在 | 2026-07-30 | 作用域 + 分发边界覆盖所有场景，不需要新关键字 |
-| `pub` 关键字 | 不要 | 2026-07-30 | "不想让别人用就别放顶层/别发布那个包" |
-| mod.yx 语义 | 目录入口（约定，非强制） | 2026-07-30 | Python `__init__.py` 模型：门不上锁 |
-| 模块类型标注 | 不需要 | 2026-07-30 | 内部绑定已自带类型，标注是冗余 |
-| 包内循环 | 允许（合并 AST） | 2026-07-30 | 路径 A：管线零改动，Rust crate 内模型 |
-| 包间循环 | 暂不处理 | 2026-07-30 | 无第三方生态，遇到报错即可 |
-| Registry 加载 | 按需（只装可达模块） | 2026-07-30 | 不是优化，是定义 |
-| 单文件 vs 项目 | 同一机制 | 2026-07-30 | Registry 内容不同，查找逻辑相同 |
+| 决策           | 结论                     | 日期       | 依据                                          |
+| -------------- | ------------------------ | ---------- | --------------------------------------------- |
+| 模块是什么     | 文件顶层绑定的 record    | 2026-07-30 | RFC-010 `name: type = value` 统一模型         |
+| `use` 语义     | record 解构              | 2026-07-30 | 不引入新机制，复用已有 record 语义            |
+| 可见性         | 不存在                   | 2026-07-30 | 作用域 + 分发边界覆盖所有场景，不需要新关键字 |
+| `pub` 关键字   | 不要                     | 2026-07-30 | "不想让别人用就别放顶层/别发布那个包"         |
+| mod.yx 语义    | 目录入口（约定，非强制） | 2026-07-30 | Python `__init__.py` 模型：门不上锁           |
+| 模块类型标注   | 不需要                   | 2026-07-30 | 内部绑定已自带类型，标注是冗余                |
+| 包内循环       | 允许（合并 AST）         | 2026-07-30 | 路径 A：管线零改动，Rust crate 内模型         |
+| 包间循环       | 暂不处理                 | 2026-07-30 | 无第三方生态，遇到报错即可                    |
+| Registry 加载  | 按需（只装可达模块）     | 2026-07-30 | 不是优化，是定义                              |
+| 单文件 vs 项目 | 同一机制                 | 2026-07-30 | Registry 内容不同，查找逻辑相同               |
 
 ## 参考文献
 

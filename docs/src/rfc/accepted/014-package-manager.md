@@ -166,7 +166,8 @@ integrity = "sha256-xxxx"
 
 **核心包源判定（互斥，永不混用）**：
 
-- 项目存在 `.yaoxiang/vendor/` → **vendor 是唯一核心包源**。所有非本地模块的 `use` 只从 vendor 解析，vendor 缺包直接报错（提示 `yaoxiang install`），**不做全局回落**。
+- 项目存在 `.yaoxiang/vendor/` → **vendor 是唯一核心包源**。所有非本地模块的 `use`
+  只从 vendor 解析，vendor 缺包直接报错（提示 `yaoxiang install`），**不做全局回落**。
 - 否则 → **全局是核心包源**（安装目录 std + 全局缓存）。
 
 不存在「vendor 里没有就退回全局缓存」的逐包穿透——两套来源混用正是版本漂移与「在我机器上能跑」的根源。
@@ -179,27 +180,22 @@ use foo.bar.baz;
 查找顺序:
 1. ./src/foo/bar/baz.yx     本地模块 —— 最高优先级，可覆盖核心源中的同名模块
 2. <核心包源>/foo/bar/baz.yx
-   · vendor 模式: .yaoxiang/vendor/<pkg>-<ver>/src/foo/bar/baz.yx（2026-09-28 修订：std 不在 vendor 内，见项目模式规则）
+   · vendor 模式: .yaoxiang/vendor/<pkg>-<ver>/src/foo/bar/baz.yx
    · 全局模式:   <install-dir>/yx/<ver>/std/foo/bar/baz.yx + ~/.yaoxiang/cache/...
-3. std.* 专属兜底: 嵌入二进制（仅 std.* 命名空间；2026-09-28 修订：正式机制，见项目模式规则）
+3. std.* 专属兜底: 嵌入二进制（仅 std.* 命名空间）
 4. 报错（模块不存在）；vendor 模式下缺包提示 `yaoxiang install`
 ```
 
 **项目模式规则**：
 
-- vendor 存在但与 `yaoxiang.lock` 不一致时，`run`/`build` 报错并提示 `yaoxiang install`（Node 语义：不静默自动安装）
+- vendor 存在但与 `yaoxiang.lock` 不一致时，`run`/`build` 报错并提示
+  `yaoxiang install`（Node 语义：不静默自动安装）
 - 本地模块覆盖核心源同名模块时，默认发射 W 级诊断提示遮蔽（`--deny-shadowing` 可升级为错误）
 - `path` 依赖视同本地模块的延伸，直接按路径解析，不经核心包源
 
-> **2026-09-28 修订：std 不包化（推翻 2026-09-15 决议中的 std 包化部分）。**
-> 嵌入二进制 std 从「过渡兜底」转正为**正式机制**：std 与编译器 ABI 级耦合
-> （native 层/runtime 内建须匹配 VM 布局），按包锁 std 版本会制造「std-1.0.1 +
-> 编译器 1.0.2」式的隐晦错乱；std 漂移的正解是项目级工具链锁定（如需，另议），
-> 而非 std 包。Go/Rust/Python 先例一致——语言自带的 std 跟工具链走。
-> `yaoxiang add std@<ver>` 不可用；`std.*` 为保留命名空间，本地模块不可遮蔽
-> （嵌入 std 无文件形态，遮蔽无从谈起）；RFC-037 的 `.yaoxiang/vendor/std/`
-> 接口文件目录（LSP 查找链第一级）保留，继续承担「查看源码」职责。
-> 顺带修正：本地模块遮蔽的诊断范围即依赖包，不再含 std.* 特例文案。
+**std 与工具链同版本发布。** std 嵌入编译器二进制；`std.*` 是保留命名空间，
+本地模块不遮蔽它。`yaoxiang add std@<ver>` 不提供。RFC-037 的
+`.yaoxiang/vendor/std/` 保存接口文件，供 LSP 查找和查看源码。
 
 #### 单文件模式（无 yaoxiang.toml）
 
@@ -240,8 +236,7 @@ use foo.bar.baz;
 
 #### 项目级标准库
 
-> **2026-09-15 决议：不再设独立 `.yaoxiang/std/` 目录。**
-> **2026-09-28 修订：std 不包化**（推理见「项目模式规则」末尾）——std 保持嵌入二进制 + RFC-037 接口文件目录，`add std@<ver>` 不可用，`std.*` 保留不可遮蔽。目录互斥结论（无独立 `.yaoxiang/std/`）维持有效。
+项目不安装独立的 std 包。std 随编译器发布；`.yaoxiang/vendor/std/` 是 RFC-037 的接口文件目录。
 
 ```
 my-project/
@@ -249,7 +244,6 @@ my-project/
 ├── yaoxiang.lock
 ├── .yaoxiang/
 │   └── vendor/
-│       ├── std-1.0.1/           # std 作为普通 vendor 包
 │       └── foo-1.2.3/
 ├── src/
 │   └── main.yx
@@ -257,10 +251,9 @@ my-project/
 
 **设计要点**：
 
-- 嵌入二进制作为兼容层：在文件系统标准库完全落地前，先通过嵌入二进制提供 std 模块
-- 版本目录隔离：`yx/<version>/std/` 使不同版本的标准库共存，不会互相影响
-- std 与普通依赖同机制（add/lock/vendor），无特殊目录、无特殊查找层
-- 单文件模式退回全局 std；vendor 存在时 std 同样来自嵌入二进制/接口目录（2026-09-28 修订：std 不包化，不随 vendor）
+- std 随工具链发布，与编译器版本一致
+- 第三方依赖按 add/lock/vendor 管理
+- `.yaoxiang/vendor/std/` 仅用于 LSP 查找和源码查看
 
 ### 核心数据结构
 
@@ -326,34 +319,34 @@ enum BuildStrategy {
 
 #### 命令详解
 
-| 命令                               | 功能                       | 示例                                                 |
-| ---------------------------------- | -------------------------- | ---------------------------------------------------- |
-| `yaoxiang`                         | 直接进入 REPL              | `yaoxiang`                                           |
-| `yaoxiang run <file>`              | 运行单文件/项目            | `yaoxiang run main.yx`                               |
-| `yaoxiang init <name>`             | 创建新项目                 | `yaoxiang init my-app`                               |
-| `yaoxiang build`                   | 构建项目                   | `yaoxiang build`                                     |
-| `yaoxiang build <file>`            | 构建单个文件               | `yaoxiang build foo.yx`                              |
-| `yaoxiang add <dep>`               | 添加依赖                   | `yaoxiang add foo`                                   |
-| `yaoxiang add -D <dep>`            | 添加开发依赖               | `yaoxiang add -D test`                               |
-| `yaoxiang rm <dep>`                | 移除依赖                   | `yaoxiang rm foo`                                    |
-| `yaoxiang update`                  | 更新所有依赖               | `yaoxiang update`                                    |
-| `yaoxiang update foo`              | 更新指定依赖               | `yaoxiang update foo`                                |
-| `yaoxiang install`                 | 安装所有依赖               | `yaoxiang install`                                   |
-| `yaoxiang list`                    | 列出依赖                   | `yaoxiang list`                                      |
-| `yaoxiang outdated`                | 检查过时依赖               | `yaoxiang outdated`                                  |
-| `yaoxiang fmt`                     | 格式化代码                 | `yaoxiang fmt`                                       |
-| `yaoxiang check`                   | 类型检查                   | `yaoxiang check`                                     |
-| `yaoxiang clean`                   | 清理构建产物               | `yaoxiang clean`                                     |
-| `yaoxiang task <name>`             | 运行自定义任务             | `yaoxiang task lint`                                 |
-| `yaoxiang publish`                 | 发布包到 Registry          | 后置：官方 Registry 无限期后置，裸 publish 报错指路   |
-| `yaoxiang publish --dry-run`       | 校验 + 打包 `.yxpkg` 到 `target/yxpkg/` | `yaoxiang publish --dry-run`             |
-| `yaoxiang publish --github`        | 发布为 GitHub Release（`.yxpkg` 资产；要求 tag 已存在） | `yaoxiang publish --github` |
-| `yaoxiang yank <pkg>@<ver>`        | 删除已发布版本（不可恢复） | 后置：随官方 Registry                                 |
-| `yaoxiang login --registry <url>`  | Registry 认证              | 后置：随官方 Registry（GitHub 侧当前用 `$YX_GITHUB_TOKEN`） |
-| `yaoxiang login --github`          | GitHub 认证                | 后置：同上                                            |
-| `yaoxiang logout --registry <url>` | 登出                       | 后置：同上                                            |
-| `yaoxiang cache clean`             | 清理全局缓存               | `yaoxiang cache clean`                               |
-| `yaoxiang workspace <cmd>`         | 工作空间操作               | `yaoxiang workspace list`                            |
+| 命令                               | 功能                                                    | 示例                                                        |
+| ---------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------- |
+| `yaoxiang`                         | 直接进入 REPL                                           | `yaoxiang`                                                  |
+| `yaoxiang run <file>`              | 运行单文件/项目                                         | `yaoxiang run main.yx`                                      |
+| `yaoxiang init <name>`             | 创建新项目                                              | `yaoxiang init my-app`                                      |
+| `yaoxiang build`                   | 构建项目                                                | `yaoxiang build`                                            |
+| `yaoxiang build <file>`            | 构建单个文件                                            | `yaoxiang build foo.yx`                                     |
+| `yaoxiang add <dep>`               | 添加依赖                                                | `yaoxiang add foo`                                          |
+| `yaoxiang add -D <dep>`            | 添加开发依赖                                            | `yaoxiang add -D test`                                      |
+| `yaoxiang rm <dep>`                | 移除依赖                                                | `yaoxiang rm foo`                                           |
+| `yaoxiang update`                  | 更新所有依赖                                            | `yaoxiang update`                                           |
+| `yaoxiang update foo`              | 更新指定依赖                                            | `yaoxiang update foo`                                       |
+| `yaoxiang install`                 | 安装所有依赖                                            | `yaoxiang install`                                          |
+| `yaoxiang list`                    | 列出依赖                                                | `yaoxiang list`                                             |
+| `yaoxiang outdated`                | 检查过时依赖                                            | `yaoxiang outdated`                                         |
+| `yaoxiang fmt`                     | 格式化代码                                              | `yaoxiang fmt`                                              |
+| `yaoxiang check`                   | 类型检查                                                | `yaoxiang check`                                            |
+| `yaoxiang clean`                   | 清理构建产物                                            | `yaoxiang clean`                                            |
+| `yaoxiang task <name>`             | 运行自定义任务                                          | `yaoxiang task lint`                                        |
+| `yaoxiang publish`                 | 发布包到 Registry                                       | 后置：官方 Registry 无限期后置，裸 publish 报错指路         |
+| `yaoxiang publish --dry-run`       | 校验 + 打包 `.yxpkg` 到 `target/yxpkg/`                 | `yaoxiang publish --dry-run`                                |
+| `yaoxiang publish --github`        | 发布为 GitHub Release（`.yxpkg` 资产；要求 tag 已存在） | `yaoxiang publish --github`                                 |
+| `yaoxiang yank <pkg>@<ver>`        | 删除已发布版本（不可恢复）                              | 后置：随官方 Registry                                       |
+| `yaoxiang login --registry <url>`  | Registry 认证                                           | 后置：随官方 Registry（GitHub 侧当前用 `$YX_GITHUB_TOKEN`） |
+| `yaoxiang login --github`          | GitHub 认证                                             | 后置：同上                                                  |
+| `yaoxiang logout --registry <url>` | 登出                                                    | 后置：同上                                                  |
+| `yaoxiang cache clean`             | 清理全局缓存                                            | `yaoxiang cache clean`                                      |
+| `yaoxiang workspace <cmd>`         | 工作空间操作                                            | `yaoxiang workspace list`                                   |
 
 #### 命令约束说明
 
@@ -475,41 +468,74 @@ token = "xxx"
 
 ### 阶段划分
 
-| 阶段          | 内容                                         | 状态      |
-| ------------- | -------------------------------------------- | --------- |
-| **Phase 1**   | toml 解析、本地依赖、lock 生成、基础算法     | ✅ 已完成 |
-| **Phase 2**   | GitHub 支持、.yaoxiang/vendor 管理、下载工具 | ✅ 已完成 |
-| **Phase 3**   | 全局缓存、semver crate 替换、CLI 完善        | ✅ 已完成 |
-| **Phase 3.5** | Source 分发 enum 化 + 原生 async（014a 决议 4，不引 async-trait） | ✅ 已完成 |
-| **Phase 4**   | GitHub 适配层、.yxpkg 打包、publish --github（RFC-014a 缩减后范围；官方 Registry/auth/yank 后置） | ✅ 已完成 |
-| **Phase 5**   | 构建系统、预编译二进制（RFC-014b）           | ✅ 已完成 |
-| **Phase 6**   | 工作空间支持（RFC-014c）                     | ✅ 6a-c + 成员管理 + 6d 完成（6e 后置） |
+| 阶段          | 内容                                                                                              | 状态                                    |
+| ------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| **Phase 1**   | toml 解析、本地依赖、lock 生成、基础算法                                                          | ✅ 已完成                               |
+| **Phase 2**   | GitHub 支持、.yaoxiang/vendor 管理、下载工具                                                      | ✅ 已完成                               |
+| **Phase 3**   | 全局缓存、semver crate 替换、CLI 完善                                                             | ✅ 已完成                               |
+| **Phase 3.5** | Source 分发 enum 化 + 原生 async（014a 决议 4，不引 async-trait）                                 | ✅ 已完成                               |
+| **Phase 4**   | GitHub 适配层、.yxpkg 打包、publish --github（RFC-014a 缩减后范围；官方 Registry/auth/yank 后置） | ✅ 已完成                               |
+| **Phase 5**   | 构建系统、预编译二进制（RFC-014b）                                                                | ✅ 已完成                               |
+| **Phase 6**   | 工作空间支持（RFC-014c）                                                                          | ✅ 6a-c + 成员管理 + 6d 完成（6e 后置） |
 
 **执行顺序调整（2026-09-15）**：`3 → 3.5 → 6 → 4 → 5`。
 
-- 工作空间（Phase 6）提前至构建系统之前——它不依赖网络与构建系统（纯本地路径解析 + 共享 lockfile），对多包开发收益最直接。
-- Phase 4 范围缩减：**官方 Registry 服务器与 auth/yank 无限期后置**，先交付 GitHub Release/Git 适配层 + `.yxpkg` 打包 + `publish --github`。生态冷启动只需 git/GitHub 渠道（Go 早期同型），Registry 服务器的运维与治理成本在无第三方包阶段是纯负债。
-- 随之约束：官方 Registry 上线前 `yaoxiang add <裸包名>` 不可用，添加依赖须显式来源（`--git` / `--path`）。
+- 工作空间（Phase
+  6）提前至构建系统之前——它不依赖网络与构建系统（纯本地路径解析 + 共享 lockfile），对多包开发收益最直接。
+- Phase 4 范围缩减：**官方 Registry 服务器与 auth/yank 无限期后置**，先交付 GitHub
+  Release/Git 适配层 + `.yxpkg` 打包 +
+  `publish --github`。生态冷启动只需 git/GitHub 渠道（Go 早期同型），Registry 服务器的运维与治理成本在无第三方包阶段是纯负债。
+- 随之约束：官方 Registry 上线前 `yaoxiang add <裸包名>` 不可用，添加依赖须显式来源（`--git` /
+  `--path`）。
 
 **Phase 3 落地说明（2026-09-28）**：
 
-- Phase 3.5 落地说明（2026-09-29）：Source 分发按决议 4 采用 `AnySource` 四源封闭集合（Local/Git/Registry/GitHub，后两者为 Phase 4 占位）；`Source` trait 的 resolve/download 为原生 async fn in trait，命令层以 `futures::executor::block_on` 驱动（无运行时，Git 子进程保持 std::process；Phase 4 接 reqwest 时换真执行器即可）；新增 `futures` 依赖（wasm32 兼容）。install 并行下载推迟到引入真运行时时一并做。
+- Phase 3.5 落地说明（2026-09-29）：Source 分发按决议 4 采用 `AnySource`
+  四源封闭集合（Local/Git/Registry/GitHub，后两者为 Phase 4 占位）；`Source`
+  trait 的 resolve/download 为原生 async fn in trait，命令层以 `futures::executor::block_on`
+  驱动（无运行时，Git 子进程保持 std::process；Phase 4 接 reqwest 时换真执行器即可）；新增 `futures`
+  依赖（wasm32 兼容）。install 并行下载推迟到引入真运行时时一并做。
 - Phase 4 落地说明（2026-09-29，提交 234dfea5/e1873133/5ffee636）：
-  - **GitHub 适配层**（4a）：github.com 的 git 依赖路由到 `GitHubSource`——版本解析走 REST API（releases 端点，空则回退 tags），下载优先 Release 的 `.yxpkg` 资产（解包校验后入 `cache/github/` 再复制 vendor），无资产回退 git 克隆（SourceKind 如实报 `Git`）。API 访问带指数退避（1s/2s/4s，Retry-After 优先）+ **ETag 条件请求缓存**（`cache/github/*.etag|body`，304 不计 GitHub 速率配额）；403+`x-ratelimit-remaining: 0` 识别为主速率限制、不重试。
-  - **`.yxpkg` 包格式**（4b）：tar.gz + `SHA256SUMS` 清单（coreutils 双空格格式），打包确定性（条目排序、mtime/uid/gid 归零）；解包强制校验（清单缺失/篡改/清单外文件/路径逃逸/解压总量超限一律报错）；内容总量 20 MiB 上限（决议 7）。排除项取黑名单（`.git`/`.yaoxiang`/`target`/`node_modules`/`*.yxpkg` 等）而非白名单——`[exports]` 允许把 src/ 外的文件纳入导出面，白名单会静默漏掉。
-  - **`publish`**（4c）：裸 `publish` 报错指路（Registry 后置）；`--dry-run` 完成「校验（description 必填）→ 打包 → SHA-256」；`--github` 继而查重 Release → 校验 tag 已存在（Cargo 同款语义：打 tag 是用户的事）→ 创建 Release → 上传资产。目标仓库取 `[package].repository`，回退 `git remote origin`；认证读 `$YX_GITHUB_TOKEN`（credentials.toml 随官方 Registry 落地）。HTTP 栈为 reqwest（rustls）+ 包管理自有 tokio current_thread 运行时（`package::runtime::drive`），`futures` 依赖随之移除。
+  - **GitHub 适配层**（4a）：github.com 的 git 依赖路由到 `GitHubSource`——版本解析走 REST
+    API（releases 端点，空则回退 tags），下载优先 Release 的 `.yxpkg` 资产（解包校验后入
+    `cache/github/` 再复制 vendor），无资产回退 git 克隆（SourceKind 如实报
+    `Git`）。API 访问带指数退避（1s/2s/4s，Retry-After 优先）+
+    **ETag 条件请求缓存**（`cache/github/*.etag|body`，304 不计 GitHub 速率配额）；403+`x-ratelimit-remaining: 0`
+    识别为主速率限制、不重试。
+  - **`.yxpkg` 包格式**（4b）：tar.gz + `SHA256SUMS`
+    清单（coreutils 双空格格式），打包确定性（条目排序、mtime/uid/gid 归零）；解包强制校验（清单缺失/篡改/清单外文件/路径逃逸/解压总量超限一律报错）；内容总量 20
+    MiB 上限（决议 7）。排除项取黑名单（`.git`/`.yaoxiang`/`target`/`node_modules`/`*.yxpkg`
+    等）而非白名单——`[exports]` 允许把 src/ 外的文件纳入导出面，白名单会静默漏掉。
+  - **`publish`**（4c）：裸 `publish` 报错指路（Registry 后置）；`--dry-run`
+    完成「校验（description 必填）→ 打包 → SHA-256」；`--github` 继而查重 Release
+    → 校验 tag 已存在（Cargo 同款语义：打 tag 是用户的事）→ 创建 Release → 上传资产。目标仓库取
+    `[package].repository`，回退 `git remote origin`；认证读
+    `$YX_GITHUB_TOKEN`（credentials.toml 随官方 Registry 落地）。HTTP 栈为 reqwest（rustls）+ 包管理自有 tokio
+    current_thread 运行时（`package::runtime::drive`），`futures` 依赖随之移除。
   - 发布前测试运行（014a 校验清单第 3 步）随 Phase 5 接线（03929ffa）。
 - Phase 5 落地说明（2026-09-30，feat/rfc014）：
-  - **安装决策树接线**（b6a5b98f 前后多个提交）：`install/update` 下载依赖后对有 `[build]`/`[binaries]` 的包走 `build::run_install_build`——预编译优先（整包 SHA-256 + 安全解包）→ headers（026b 前明确报错）→ 策略执行（cargo 真实现 / cmake 待实现 / custom 信任门）。无构建声明的包零成本直过。
-  - **cargo 策略**：`[build.cargo]` 拼命令 + 平台覆盖合并；scratch 经 `CARGO_TARGET_DIR` 隔离到 `.yaoxiang/build/`，FFI 产物复制进 vendor `build/native/<triple>/`；vendor 完整性语义明确为源码树完整性（`build/` 不入校验和）。
-  - **信任门**（014b 决议 1）：信任记录在用户配置 `[trust] build-scripts`；`--trust` 放行即持久化；非交互环境默认拒绝。
+  - **安装决策树接线**（b6a5b98f 前后多个提交）：`install/update` 下载依赖后对有
+    `[build]`/`[binaries]` 的包走 `build::run_install_build`——预编译优先（整包 SHA-256 + 安全解包）→
+    headers（026b 前明确报错）→ 策略执行（cargo 真实现 / cmake 待实现 /
+    custom 信任门）。无构建声明的包零成本直过。
+  - **cargo 策略**：`[build.cargo]` 拼命令 + 平台覆盖合并；scratch 经 `CARGO_TARGET_DIR` 隔离到
+    `.yaoxiang/build/`，FFI 产物复制进 vendor
+    `build/native/<triple>/`；vendor 完整性语义明确为源码树完整性（`build/` 不入校验和）。
+  - **信任门**（014b 决议 1）：信任记录在用户配置 `[trust] build-scripts`；`--trust`
+    放行即持久化；非交互环境默认拒绝。
   - publish 发布前测试默认运行（RFC-036 发现机制），`--no-test` 跳过。
   - cmake 执行与 yx-bindgen 生成器（RFC-026b）待后续；其余详见 014b 落地说明。
 
-- 全局缓存先覆盖 **git 渠道**（`cache/git/<url>-<tag|rev|commit>/`，分支经 `ls-remote` 解析 commit 入缓存并写指针文件供离线回退）；`cache/registry/`、`cache/binaries/` 为目录预留。vendor 副本剔除 `.git`，目录名以依赖 manifest 探测到的真实版本命名（vendor/lock/清理三者同源）。
+- 全局缓存先覆盖 **git 渠道**（`cache/git/<url>-<tag|rev|commit>/`，分支经 `ls-remote`
+  解析 commit 入缓存并写指针文件供离线回退）；`cache/registry/`、`cache/binaries/`
+  为目录预留。vendor 副本剔除
+  `.git`，目录名以依赖 manifest 探测到的真实版本命名（vendor/lock/清理三者同源）。
 - `semver` 与 `sha2` crate 按依赖表替换手写实现；`is_compatible` 由 10 万次枚举改为区间交集判定。
-- CLI 新增 `outdated` / `clean` / `cache clean`，并给 `add` 加上 `--git` / `--path` 显式来源（即上述约束的落地）。`clean` 除 `.yaoxiang/build/` 外同时裁剪 vendor 中不被 lock 引用的残留包。
-- 缓存 `[cache] dir` 配置并入既有 `~/.config/yaoxiang/config.toml` 用户配置体系（RFC 草拟时的 `~/.yaoxiang/config.toml` 未曾存在），缓存数据默认位置仍为 `~/.yaoxiang/cache`。
+- CLI 新增 `outdated` / `clean` / `cache clean`，并给 `add` 加上 `--git` / `--path`
+  显式来源（即上述约束的落地）。`clean` 除 `.yaoxiang/build/`
+  外同时裁剪 vendor 中不被 lock 引用的残留包。
+- 缓存 `[cache] dir` 配置并入既有 `~/.config/yaoxiang/config.toml` 用户配置体系（RFC 草拟时的
+  `~/.yaoxiang/config.toml` 未曾存在），缓存数据默认位置仍为 `~/.yaoxiang/cache`。
 
 ### 依赖关系
 
@@ -528,20 +554,22 @@ token = "xxx"
 
 - [x] `dev-dependencies` 条件编译语法？→ 由 RFC-014b 构建系统统一处理
 - [x] 完整性校验算法（SHA-256 / BLAKE3）？→ SHA-256
-- [x] 包命名规范（是否支持 namespace，如 `@org/pkg`）？→ 初期扁平包名，不支持 namespace；`@org/pkg` 预留（2026-09-15 决议）
-- [x] Registry API 版本化策略？→ URL 路径 `/api/v1/` + 响应头携带协议版本，破坏性变更升 v2 并存（2026-09-15 决议，见 RFC-014a）
+- [x] 包命名规范（是否支持 namespace，如 `@org/pkg`）？→ 初期扁平包名，不支持 namespace；`@org/pkg`
+      预留（2026-09-15 决议）
+- [x] Registry API 版本化策略？→ URL 路径
+      `/api/v1/` + 响应头携带协议版本，破坏性变更升 v2 并存（2026-09-15 决议，见 RFC-014a）
 - [ ] `excludes` 排除特定文件不下载？
 
 ---
 
 ## 依赖项（Cargo.toml 需新增）
 
-| 用途        | crate            | 说明           |
-| ----------- | ---------------- | -------------- |
-| 语义化版本  | `semver`         | 替换手写解析器 |
+| 用途        | crate            | 说明                     |
+| ----------- | ---------------- | ------------------------ |
+| 语义化版本  | `semver`         | 替换手写解析器           |
 | HTTP 客户端 | `reqwest`        | Registry 通信（Phase 4） |
-| SHA-256     | `sha2`           | 完整性校验     |
-| 压缩        | `flate2` + `tar` | 包格式处理     |
+| SHA-256     | `sha2`           | 完整性校验               |
+| 压缩        | `flate2` + `tar` | 包格式处理               |
 
 ---
 

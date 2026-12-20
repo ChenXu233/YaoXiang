@@ -1,100 +1,27 @@
 ---
 title: '教程'
-description: '系统学习 YaoXiang 核心概念'
+description: '从第一个程序开始，学习 YaoXiang 的核心语法与常用概念'
 ---
 
-# 欢迎来到爻象宇宙！
+# 学习 YaoXiang
 
-> 「无极而太极。太极动而生阳，静而生阴。」—— 周敦颐《太极图说》
-
-这里是爻象宇宙的中心。
-
-在东方哲学中，「爻」是组成卦象的基本符号，阴阳变化，尽在其中。「象」是事物本质的外在表现，万象万物，皆有规律可循。
-
-**爻象编程语言**，便是将这套古老的智慧融入现代类型系统的尝试。
-
-## 什么是爻象？
-
-想象你在搭建乐高积木：
-
-| 概念     | 乐高       | 爻象         |
-| -------- | ---------- | ------------ |
-| 基本单元 | 积木块     | **类型**     |
-| 组合方式 | 拼接       | **函数映射** |
-| 成品     | 飞机、汽车 | **程序**     |
-
-在爻象的世界里，**一切皆类型**：
-
-- 数字是类型，文本是类型
-- 类型本身也是类型（元类型）
-- 函数是类型到类型的桥梁
-
-## 核心特性
-
-| 特性     | 爻象                  | 其他语言举例 |
-| -------- | --------------------- | ------------ |
-| 类型系统 | 依赖类型 + 参数化多态 | TypeScript   |
-| 内存管理 | 所有权模型（无 GC）   | Rust         |
-| 异步编程 | 并作模型（无感并发）  | async/await  |
-| 语法风格 | Python 风格           | Python       |
-
-**一句话总结**：像写 Python 一样流畅，像 Rust 一样安全。
+本教程从第一个程序开始，依次介绍变量、函数、控制流、数据结构、模式匹配、类型和所有权。每节围绕一个主题展开，并给出可运行的例子。
 
 ## 学习路径
 
-### 有编程基础的用户
+1. [快速入门](getting-started) — 安装编译器，运行第一个程序
+2. [变量与声明](basics/variables/index.md) — 绑定、可变性与作用域
+3. [字符串与 f-string](basics/string/index.md) — 字符串与插值
+4. [函数](basics/functions/index.md) — 参数、返回值与方法
+5. [Lambda](basics/lambda/index.md) — 匿名函数与闭包
+6. [列表和字典](basics/data-structures/index.md) — 常用集合
+7. [模式匹配](basics/pattern-matching/index.md) — 解构与穷尽性检查
+8. [控制流](basics/control-flow/index.md) — 条件、循环与分支
+9. [类型系统](advanced/type-system/index.md) — 记录、枚举、接口与泛型
+10. [所有权](advanced/ownership/index.md) — 移动、借用与共享
 
-如果你是有编程基础的用户，我们建议你从「有基础入门」开始。
+## 查阅
 
-[🚀 有基础入门 →](getting-started)
-
-### 没有编程基础的用户
-
-如果你是没有编程基础的用户，我们建议你从「零基础入门」开始。
-
-[💡 零基础入门 →](basics/variables/index.md)
-
-> **💡 提示**：没有编程基础反而是优势——没有其他语言的包袱，能最直接地理解爻象的设计哲学。
-
-## 谁适合学习爻象？
-
-- ✅ 想了解编程语言设计的探索者
-- ✅ 喜欢函数式编程的爱好者
-- ✅ 对类型系统感兴趣的实践者
-- ✅ 想体验「无感并发」的开发者
-- ❌ 需要立即投入生产项目的团队（语言仍在实验阶段）
-
-> 「道可道，非常道。」—— 爻象仍处于早期探索阶段，每一位先行者都在塑造它的未来。
-
-## 下一步
-
-[🚀 快速开始 →](getting-started)
-
-或者，从核心概念开始：
-
-- [什么是「一切皆类型」？](basics/variables/)
-- [为什么不需要写 await？](getting-started#并作编程并发)
-- [所有权是什么？](advanced/ownership/)
-
-### 零基础入门全部章节
-
-- [变量与字面量](basics/variables/index.md)
-- [字符串](basics/string/index.md)
-- [函数](basics/functions/index.md)
-- [Lambda 与闭包](basics/lambda/index.md)
-- [数据结构](basics/data-structures/index.md)
-- [模式匹配](basics/pattern-matching/index.md)
-- [控制流](basics/control-flow/index.md)
-
-### 进阶
-
-- [类型系统](advanced/type-system/index.md) - 泛型、接口、运算符重载
-- [所有权](advanced/ownership/index.md) - 借用、引用与所有权模型
-
-推荐从 [快速开始](getting-started) 开始系统学习。
-
----
-
-> 「天行健，君子以自强不息。」
->
-> 愿你在爻象宇宙中，探索到属于自己的道。
+- [语法速查](../guide/language-overview.md) — 一页看完常用语法
+- [语言规范](../reference/language-spec/index.md) — 精确的语义定义
+- [标准库参考](../reference/stdlib/index.md) — 标准库函数与用法

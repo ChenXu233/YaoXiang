@@ -12,14 +12,14 @@
 
 `std` 下共 **18 个模块路径**，由两种实现组成：
 
-| 实现形式           | 模块                                                                                          | 注册来源                                     |
-| ------------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| native `StdModule` | `assert` `concurrent` `convert` `dict` `fs` `io` `math` `net` `os` `range` `result` `string` `time` `weak` | `src/std/mod.rs:17-39`（模块声明）+ `:460-482`（`all_module_infos()`） |
-| 纯 yx（`.yx` 嵌入） | `list` `test` `option` `json`                                                                | `src/std/yx_sources.rs:12-18`                |
-| 双实现（合并）     | `result`                                                                                      | `src/std/result.rs`（工具族）+ `src/std/result.yx`（`Result` 类型），`src/frontend/module/registry.rs:315-334` 做并集合并 |
+| 实现形式            | 模块                                                                                                       | 注册来源                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| native `StdModule`  | `assert` `concurrent` `convert` `dict` `fs` `io` `math` `net` `os` `range` `result` `string` `time` `weak` | `src/std/mod.rs:17-39`（模块声明）+ `:460-482`（`all_module_infos()`）                                                    |
+| 纯 yx（`.yx` 嵌入） | `list` `test` `option` `json`                                                                              | `src/std/yx_sources.rs:12-18`                                                                                             |
+| 双实现（合并）      | `result`                                                                                                   | `src/std/result.rs`（工具族）+ `src/std/result.yx`（`Result` 类型），`src/frontend/module/registry.rs:315-334` 做并集合并 |
 
-**平台可用性**：`concurrent` / `fs` / `net` / `os` / `weak` 以及 `io.read_line` /
-`time.sleep` 依赖操作系统能力，在 `wasm32` 目标上**不导出**（`src/std/mod.rs` 各模块
+**平台可用性**：`concurrent` / `fs` / `net` / `os` / `weak` 以及 `io.read_line` / `time.sleep`
+依赖操作系统能力，在 `wasm32` 目标上**不导出**（`src/std/mod.rs` 各模块
 声明上的 `#[cfg(not(target_arch = "wasm32"))]`）。
 
 ---
@@ -28,25 +28,27 @@
 
 ### 1.1 基础类型
 
-| 类型                 | 模块                 | 说明                                    |
-| -------------------- | -------------------- | --------------------------------------- |
-| `Option(T)`          | `std.option`         | 可选值（和类型）                        |
-| `Result(T, E)`       | `std.result`         | 错误处理（和类型）                      |
-| `Vec(T)`             | 核心原语             | 运行时长度的原始缓冲；`std.list` 在其上实现 |
-| `Dict(K, V)`         | 核心原语             | 字典；`std.dict` 提供模块级读写函数      |
-| `String`             | `std.string`         | 字符串；`std.string` 提供操作函数        |
-| `Array(T, N)`        | 核心原语             | 固定大小数组（语法见 [语法规范 §1.6.4](syntax.md)） |
+| 类型           | 模块         | 说明                                                |
+| -------------- | ------------ | --------------------------------------------------- |
+| `Option(T)`    | `std.option` | 可选值（和类型）                                    |
+| `Result(T, E)` | `std.result` | 错误处理（和类型）                                  |
+| `Vec(T)`       | 核心原语     | 运行时长度的原始缓冲；`std.list` 在其上实现         |
+| `Dict(K, V)`   | 核心原语     | 字典；`std.dict` 提供模块级读写函数                 |
+| `String`       | `std.string` | 字符串；`std.string` 提供操作函数                   |
+| `Array(T, N)`  | 核心原语     | 固定大小数组（语法见 [语法规范 §1.6.4](syntax.md)） |
 
-**统一长度方法 `.len()`**：`Vec(T)` / `Array(T, N)` / `Dict(K, V)` / `String` 均支持零参方法 `x.len() -> Int`（无需先导入对应 `std.*` 模块，也不消费接收者）：
+**统一长度方法 `.len()`**：`Vec(T)` / `Array(T, N)` / `Dict(K, V)` / `String` 均支持零参方法
+`x.len() -> Int`（无需先导入对应 `std.*` 模块，也不消费接收者）：
 
 - `Vec(T)` / `Array(T, N)` / `Dict(K, V)` 返回元素或条目数；
 - `String` 返回 UTF-8 字符（码点）数，与 `string.len(s)` 同口径；
-- 模块级函数 `list.len(v)` / `dict.len(d)` / `string.len(s)` 以及 `Vec` / `Array` 的 `.length` 字段保持可用。
+- 模块级函数 `list.len(v)` / `dict.len(d)` / `string.len(s)` 以及 `Vec` / `Array` 的 `.length`
+  字段保持可用。
 
 > **`List(T)` / `Map(K, V)` 不是标准库类型**。`std.list` 是**模块级函数集合**，
 > 底座是核心原语 `Vec(T)`（`src/std/list.yx:1-21`）；`std.dict` 同样是一组
-> 操作 `Dict(K, V)` 的模块级函数（`src/std/dict.rs`）。写 `List(T)` /
-> `Map(K, V)` 作为类型会在类型检查阶段失败。
+> 操作 `Dict(K, V)` 的模块级函数（`src/std/dict.rs`）。写 `List(T)` / `Map(K, V)`
+> 作为类型会在类型检查阶段失败。
 
 ### 1.2 Option 类型
 
@@ -62,23 +64,23 @@ Option: (T: Type) -> Type = {
 
 **变体构造**（表达式位置必须类型限定，见 [语法规范 §1.4.2](syntax.md)）：
 
-| 变体           | 语法                    | 说明 |
-| -------------- | ----------------------- | ---- |
-| `Option.some`  | `Option(Int).some(5)`   | 有值 |
-| `Option.none`  | `Option(Int).none()`    | 无值 |
+| 变体          | 语法                  | 说明 |
+| ------------- | --------------------- | ---- |
+| `Option.some` | `Option(Int).some(5)` | 有值 |
+| `Option.none` | `Option(Int).none()`  | 无值 |
 
 **方法**（在类型体里声明，**不是模块级导出**——`option.is_failure(...)` 报 `E1042`）：
 
-| 方法                  | 签名                                          | `some` 臂        | `none` 臂         |
-| --------------------- | --------------------------------------------- | ---------------- | ----------------- |
-| `is_failure`          | `(T: Type)(self: &Option(T)) -> Bool`          | `false`          | `true`            |
-| `success`             | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷         | `assert(false)`   |
-| `residual`            | `(T: Type)(self: &Option(T)) -> Void`          | `assert(false)`  | 返回 `void`       |
-| `from_error`          | `(T: Type)(v: Void) -> Option(T)`              | 恒返回 `none()`  | 恒返回 `none()`   |
-| `is_some`             | `(T: Type)(self: &Option(T)) -> Bool`          | `true`           | `false`           |
-| `is_none`             | `(T: Type)(self: &Option(T)) -> Bool`          | `false`          | `true`            |
-| `unwrap`              | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷         | `assert(false)`   |
-| `unwrap_or`           | `(T: Type)(self: &Option(T), default: T) -> T` | 返回载荷         | 返回 `default`    |
+| 方法         | 签名                                           | `some` 臂       | `none` 臂       |
+| ------------ | ---------------------------------------------- | --------------- | --------------- |
+| `is_failure` | `(T: Type)(self: &Option(T)) -> Bool`          | `false`         | `true`          |
+| `success`    | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷        | `assert(false)` |
+| `residual`   | `(T: Type)(self: &Option(T)) -> Void`          | `assert(false)` | 返回 `void`     |
+| `from_error` | `(T: Type)(v: Void) -> Option(T)`              | 恒返回 `none()` | 恒返回 `none()` |
+| `is_some`    | `(T: Type)(self: &Option(T)) -> Bool`          | `true`          | `false`         |
+| `is_none`    | `(T: Type)(self: &Option(T)) -> Bool`          | `false`         | `true`          |
+| `unwrap`     | `(T: Type)(self: &Option(T)) -> T`             | 返回载荷        | `assert(false)` |
+| `unwrap_or`  | `(T: Type)(self: &Option(T), default: T) -> T` | 返回载荷        | 返回 `default`  |
 
 `assert(false)` 分支是 `Never` 型的死路（`Never <: T`，见
 [类型系统 §2.2](type-system.md)），运行时报 `E6005`。
@@ -103,14 +105,15 @@ Result: (T: Type, E: Type) -> Type = {
 
 **变体构造**（必须类型限定——裸 `ok(5)` 报 `E1001 Unknown variable: 'ok'`）：
 
-| 变体           | 语法                            | 说明   |
-| -------------- | ------------------------------- | ------ |
-| `Result.ok`    | `Result(Int, String).ok(5)`     | 成功值 |
-| `Result.err`   | `Result(Int, String).err("e")`  | 错误值 |
+| 变体         | 语法                           | 说明   |
+| ------------ | ------------------------------ | ------ |
+| `Result.ok`  | `Result(Int, String).ok(5)`    | 成功值 |
+| `Result.err` | `Result(Int, String).err("e")` | 错误值 |
 
 **方法与工具导出**：类型体提供 `Try` 四方法（`is_failure` / `success` / `residual` /
 `from_error`）以及常用方法（`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err`），
-均可直接以方法调用语法 `r.unwrap_or(default)` 访问；同时 `src/std/result.rs` 导出 8 个模块级 native 工具函数：
+均可直接以方法调用语法 `r.unwrap_or(default)` 访问；同时 `src/std/result.rs`
+导出 8 个模块级 native 工具函数：
 
 ```
 is_ok:      (T: Type, E: Type)(self: &Result(T, E)) -> Bool
@@ -488,45 +491,28 @@ for i in 0..10..2 {
 
 下表只列**真实存在**的模块路径（与 [标准库参考](../stdlib/index.md) 的两张表对应）。
 
-| 模块            | 实现   | 说明                                                       |
-| --------------- | ------ | ---------------------------------------------------------- |
-| `std.assert`    | native | 运行时 `assert`（+ 两个尚未可用的类型族 `IsTrue` / `Assert`） |
-| `std.option`    | yx     | `Option(T)` 可选值与和类型                                 |
-| `std.result`    | 双实现 | `Result(T, E)` 与 `Error`；`?` 传播当前唯一可用处          |
-| `std.list`      | yx     | `Vec(T)` 上的列表操作与 `Iter` 迭代器                      |
-| `std.dict`      | native | `Dict(K, V)` 读写、键值视图与合并                          |
-| `std.string`    | native | 字符串查找、切分、格式化、解析与码点                        |
-| `std.math`      | native | 整数族、浮点族、三角函数与 `PI` / `E` / `TAU`              |
-| `std.time`      | native | Unix 时间戳、UTC 格式化与解析、`datetime_*` 访问器          |
-| `std.range`     | native | `Range` 迭代器协议、区间谓词与惰性适配器                   |
-| `std.json`      | yx     | JSON 解析与序列化（RFC 8259）                              |
-| `std.convert`   | native | 任意值到 `String` 的转换                                   |
-| `std.test`      | yx     | 测试断言库（值语义，RFC-036 §3），首个纯 yx dogfooding 模块 |
+| 模块          | 实现   | 说明                                                          |
+| ------------- | ------ | ------------------------------------------------------------- |
+| `std.assert`  | native | 运行时 `assert`（+ 两个尚未可用的类型族 `IsTrue` / `Assert`） |
+| `std.option`  | yx     | `Option(T)` 可选值与和类型                                    |
+| `std.result`  | 双实现 | `Result(T, E)` 与 `Error`；`?` 传播当前唯一可用处             |
+| `std.list`    | yx     | `Vec(T)` 上的列表操作与 `Iter` 迭代器                         |
+| `std.dict`    | native | `Dict(K, V)` 读写、键值视图与合并                             |
+| `std.string`  | native | 字符串查找、切分、格式化、解析与码点                          |
+| `std.math`    | native | 整数族、浮点族、三角函数与 `PI` / `E` / `TAU`                 |
+| `std.time`    | native | Unix 时间戳、UTC 格式化与解析、`datetime_*` 访问器            |
+| `std.range`   | native | `Range` 迭代器协议、区间谓词与惰性适配器                      |
+| `std.json`    | yx     | JSON 解析与序列化（RFC 8259）                                 |
+| `std.convert` | native | 任意值到 `String` 的转换                                      |
+| `std.test`    | yx     | 测试断言库（值语义，RFC-036 §3），首个纯 yx dogfooding 模块   |
 
 ### A.2 平台相关模块
 
-| 模块            | 实现   | 依赖         | wasm32  |
-| --------------- | ------ | ------------ | ------- |
-| `std.io`        | native | 标准 I/O     | 仅 `read_line` 不导出 |
-| `std.fs`        | native | 文件系统     | 不导出  |
-| `std.os`        | native | 文件/进程    | 不导出  |
-| `std.net`       | native | 网络（`ureq` + rustls TLS，同步阻塞） | 不导出 |
-| `std.concurrent`| native | 线程         | 不导出  |
-| `std.weak`      | native | 原子引用计数 | 不导出  |
-
-### A.3 已移除的模块名
-
-以下名字曾是 `std` 的模块名，但**在 `src/` 全仓 0 命中**，不得再使用（查证方式：
-对 `src/` 目录全文检索这些标识符）：
-
-| 旧名           | 现由谁承担                        |
-| -------------- | --------------------------------- |
-| `collection`   | `std.list`（`Vec(T)`）＋ `std.dict`（`Dict(K, V)`） |
-| `array`        | 核心原语 `Array(T, N)`            |
-| `iterator`     | `std.range` / `std.list` 的协议面 |
-| `file`         | `std.fs`                          |
-| `dir`          | `std.fs`                          |
-| `math.trig`    | `std.math`（`sin` / `cos` / `tan`）|
-| `math.log`     | 无对数函数族                      |
-| `random`       | 无                                |
-| `regex`        | 无                                |
+| 模块             | 实现   | 依赖                                  | wasm32                |
+| ---------------- | ------ | ------------------------------------- | --------------------- |
+| `std.io`         | native | 标准 I/O                              | 仅 `read_line` 不导出 |
+| `std.fs`         | native | 文件系统                              | 不导出                |
+| `std.os`         | native | 文件/进程                             | 不导出                |
+| `std.net`        | native | 网络（`ureq` + rustls TLS，同步阻塞） | 不导出                |
+| `std.concurrent` | native | 线程                                  | 不导出                |
+| `std.weak`       | native | 原子引用计数                          | 不导出                |

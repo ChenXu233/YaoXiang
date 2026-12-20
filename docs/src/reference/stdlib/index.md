@@ -12,22 +12,22 @@ YaoXiang 标准库（`std`）以模块为组织单位，每个模块通过 `use`
 
 <!-- stdlib:index:modules start -->
 
-| 模块 | 导出数 | 说明 |
-| ---- | ------ | ---- |
-| [`std.convert`](./convert) | 11 | 任意值到 String 的转换 |
-| [`std.dict`](./dict) | 11 | 字典读写、键值视图与合并 |
-| [`std.fs`](./fs) | 22 | 文件、目录与路径操作 |
-| [`std.io`](./io) | 4 | 标准输出、标准输入与格式化 |
-| [`std.math`](./math) | 18 | 整数、浮点与三角函数，含 PI/E/TAU 常量 |
-| [`std.string`](./string) | 21 | 字符串查找、切分、格式化与解析 |
-| [`std.time`](./time) | 14 | 时间戳、格式化与日期分量访问 |
-| [`std.result`](./result) | 8 | Result 与 Error 的构造和拆包 |
-| [`std.range`](./range) | 10 | 区间迭代、谓词与惰性适配器 |
-| [`std.assert`](./assert) | 1 | 断言 |
-| [`std.net`](./net) | 4 | HTTP 请求与 URL 百分号编解码 |
-| [`std.concurrent`](./concurrent) | 3 | 休眠、让出调度与线程标识 |
-| [`std.os`](./os) | 12 | 文件句柄、环境变量与工作目录 |
-| [`std.weak`](./weak) | 2 | Arc / Weak 弱引用 |
+| 模块                             | 导出数 | 说明                                   |
+| -------------------------------- | ------ | -------------------------------------- |
+| [`std.convert`](./convert)       | 11     | 任意值到 String 的转换                 |
+| [`std.dict`](./dict)             | 11     | 字典读写、键值视图与合并               |
+| [`std.fs`](./fs)                 | 22     | 文件、目录与路径操作                   |
+| [`std.io`](./io)                 | 4      | 标准输出、标准输入与格式化             |
+| [`std.math`](./math)             | 18     | 整数、浮点与三角函数，含 PI/E/TAU 常量 |
+| [`std.string`](./string)         | 21     | 字符串查找、切分、格式化与解析         |
+| [`std.time`](./time)             | 14     | 时间戳、格式化与日期分量访问           |
+| [`std.result`](./result)         | 8      | Result 与 Error 的构造和拆包           |
+| [`std.range`](./range)           | 10     | 区间迭代、谓词与惰性适配器             |
+| [`std.assert`](./assert)         | 1      | 断言                                   |
+| [`std.net`](./net)               | 4      | HTTP 请求与 URL 百分号编解码           |
+| [`std.concurrent`](./concurrent) | 3      | 休眠、让出调度与线程标识               |
+| [`std.os`](./os)                 | 12     | 文件句柄、环境变量与工作目录           |
+| [`std.weak`](./weak)             | 2      | Arc / Weak 弱引用                      |
 
 <!-- stdlib:index:modules end -->
 
@@ -37,12 +37,12 @@ YaoXiang 标准库（`std`）以模块为组织单位，每个模块通过 `use`
 `StdModule`，因此不在上表的生成范围内（`src/std/gen_docs.rs:43` 的
 `modules_for_docs()` 显式不含它们）。它们的页面是手写页，签名逐字取自 `.yx` 源文件。
 
-| 模块               | 源码                 | 说明                                                 |
-| ------------------ | -------------------- | ---------------------------------------------------- |
-| [`std.list`](list)   | `src/std/list.yx`   | 列表增删、切片、高阶函数与迭代器协议                 |
-| [`std.json`](json)   | `src/std/json.yx`   | JSON 解析与序列化（RFC 8259）                        |
-| [`std.option`](option) | `src/std/option.yx` | `Option(T)` 可选值与和类型                           |
-| [`std.test`](test)   | `src/std/test.yx`   | 测试断言库（值语义，RFC-036 §3）                     |
+| 模块                   | 源码                | 说明                                 |
+| ---------------------- | ------------------- | ------------------------------------ |
+| [`std.list`](list)     | `src/std/list.yx`   | 列表增删、切片、高阶函数与迭代器协议 |
+| [`std.json`](json)     | `src/std/json.yx`   | JSON 解析与序列化（RFC 8259）        |
+| [`std.option`](option) | `src/std/option.yx` | `Option(T)` 可选值与和类型           |
+| [`std.test`](test)     | `src/std/test.yx`   | 测试断言库（值语义，RFC-036 §3）     |
 
 > `std.result` 是**双实现**模块：native 工具族（`src/std/result.rs`）与纯 yx 的
 > `Result` 类型（`src/std/result.yx`）合并为同一导出面——`Result` 变体构造走 yx，
@@ -114,9 +114,9 @@ main: () -> Void = {
 
 标准库有两类失败形态，各函数条目中分别以「错误」和「返回 …」标注：
 
-| 形态           | 表现                              | 典型场景                                     |
-| -------------- | --------------------------------- | -------------------------------------------- |
-| 抛出运行时错误 | 以 `E6xxx` 码终止当前执行         | 字典缺键 `E6008`、索引越界 `E6003`、断言失败 `E6005` |
+| 形态           | 表现                              | 典型场景                                                       |
+| -------------- | --------------------------------- | -------------------------------------------------------------- |
+| 抛出运行时错误 | 以 `E6xxx` 码终止当前执行         | 字典缺键 `E6008`、索引越界 `E6003`、断言失败 `E6005`           |
 | 返回哨兵值     | 不中断，返回 `Void` / `-1` / `""` | `list.find_index` 未命中、`string.index_of` 未命中、缺环境变量 |
 
 `list` 是**纯 YaoXiang 实现**（`src/std/list.yx`）：取值类函数直接用 `[]` 下标，不做
@@ -156,9 +156,9 @@ main: () -> Void = {
 照搬任一侧的写法到另一侧都会不匹配：
 
 | 函数       | `std.list`（`src/std/list.yx`） | `std.range`（`src/std/range.rs`） |
-| ---------- | ------------------------------ | ------------------------------- |
-| `has_next` | `(it: &Iter(T)) -> Bool`       | `(it: Iterator(Any)) -> Bool`   |
-| `next`     | `(it: &mut Iter(T)) -> T`      | `(it: &Iterator(Any)) -> Any`   |
+| ---------- | ------------------------------- | --------------------------------- |
+| `has_next` | `(it: &Iter(T)) -> Bool`        | `(it: Iterator(Any)) -> Bool`     |
+| `next`     | `(it: &mut Iter(T)) -> T`       | `(it: &Iterator(Any)) -> Any`     |
 
 也就是说：`list` 侧**借用**迭代器（`next` 取 `&mut`，`has_next` 取 `&`），同一个迭代器
 可以连续取元素；`range` 侧的 `has_next` **按值消耗**迭代器（签名无 `&`），每次判定都要
@@ -212,13 +212,13 @@ main: () -> Void = {
 
 以下内容依赖操作系统能力，在 `wasm32` 目标上**不导出**：
 
-| 范围                                                            | 需要      |
-| --------------------------------------------------------------- | --------- |
-| `std.os` 全部、`std.net` 全部、`std.weak` 全部                  | 文件/网络 |
-| `std.concurrent` 全部                                           | 线程      |
-| `std.io.read_line`                                              | 标准 I/O  |
-| `std.fs` 全部                                                   | 文件系统  |
-| `std.time.sleep`                                                | 线程休眠  |
+| 范围                                           | 需要      |
+| ---------------------------------------------- | --------- |
+| `std.os` 全部、`std.net` 全部、`std.weak` 全部 | 文件/网络 |
+| `std.concurrent` 全部                          | 线程      |
+| `std.io.read_line`                             | 标准 I/O  |
+| `std.fs` 全部                                  | 文件系统  |
+| `std.time.sleep`                               | 线程休眠  |
 
 `std.string` / `std.dict` / `std.math` / `std.convert` / `std.result` / `std.range` /
 `std.assert`，纯 yx 的 `std.list` / `std.json` / `std.option` / `std.test`，以及
@@ -226,22 +226,22 @@ main: () -> Void = {
 
 ## 已知缺口
 
-以下条目在撰写文档时逐个真跑示例实测确认：
+以下条目的示例已逐项运行核对：
 
-| 位置 | 原问题 | 现状 |
-| ---- | ------ | ---- |
-| [`os.open`](os#open) | 句柄一次性，`open`→`write`→`close` 无法编译 | 句柄改按引用传递 ✅ |
-| [`time.datetime_*`](time#日期分量访问) | 8 个访问器无从源码调用（导出名含 `::`）| 改扁平名 `datetime_year` 等 ✅ |
-| [`time.parse_time`](time#parse_time) | `fmt` 参数被忽略；返回值无法继续使用 | 按 fmt 步进解析，返回 `Int` ✅ |
-| [`math.clamp`](math#clamp) | `min > max` 会 panic 解释器而非返回错误 | 返回 `E6007` ✅ |
-| [`net.http_get`](net#http_get) / [`http_post`](net#http_post) | 曾是占位实现，不发请求 | 已改为真实实现（`ureq` 同步阻塞 + rustls TLS，issue #56）✅ |
+| 位置                                                          | 原问题                                      | 现状                                                        |
+| ------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------- |
+| [`os.open`](os#open)                                          | 句柄一次性，`open`→`write`→`close` 无法编译 | 句柄改按引用传递 ✅                                         |
+| [`time.datetime_*`](time#日期分量访问)                        | 8 个访问器无从源码调用（导出名含 `::`）     | 改扁平名 `datetime_year` 等 ✅                              |
+| [`time.parse_time`](time#parse_time)                          | `fmt` 参数被忽略；返回值无法继续使用        | 按 fmt 步进解析，返回 `Int` ✅                              |
+| [`math.clamp`](math#clamp)                                    | `min > max` 会 panic 解释器而非返回错误     | 返回 `E6007` ✅                                             |
+| [`net.http_get`](net#http_get) / [`http_post`](net#http_post) | 曾是占位实现，不发请求                      | 已改为真实实现（`ureq` 同步阻塞 + rustls TLS，issue #56）✅ |
 
 仍开放的问题：
 
-| 位置 | 问题 | 追踪 |
-| ---- | ---- | ---- |
+| 位置                            | 问题                                                                                              | 追踪               |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------ |
 | [`std.option`](option#已知缺口) | `Try(Option(T), T, Void)` 实例化未被类型检查器承认，`?` 报 `E1081`；`from_error` 运行时报 `E6006` | 见该页「已知缺口」 |
-| [`list.slice`](list#slice) | 越界下标不做钳制，直接 `E6003` | 见该页条目 |
+| [`list.slice`](list#slice)      | 越界下标不做钳制，直接 `E6003`                                                                    | 见该页条目         |
 
 ## 文档维护
 

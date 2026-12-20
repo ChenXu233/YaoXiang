@@ -16,7 +16,9 @@ issue: '#113'
 
 以下决议由所有者于 2026-09-15 拍板：
 
-1. **实施顺序提前**：工作空间不依赖网络与构建系统（`{ workspace = "key" }` 路径解析 + 共享 lockfile 纯本地），排期提前至 RFC-014b **之前**（总纲执行顺序调整为 `3 → 3.5 → 6 → 4 → 5`）。编译器仓库自身（编译器 + vscode 扩展 + wasm + docs）即是第一个用户。
+1. **实施顺序提前**：工作空间不依赖网络与构建系统（`{ workspace = "key" }`
+   路径解析 + 共享 lockfile 纯本地），排期提前至 RFC-014b **之前**（总纲执行顺序调整为
+   `3 → 3.5 → 6 → 4 → 5`）。编译器仓库自身（编译器 + vscode 扩展 + wasm + docs）即是第一个用户。
 2. **workspace 级 `[build]`**：不支持。坚持「根只协调、成员自包含」原则，构建声明只写在成员 toml。
 3. **成员自有 lockfile**：不允许，根 `yaoxiang.lock` 唯一。
 4. **嵌套 workspace**：初期不支持。
@@ -56,7 +58,7 @@ core = "packages/core/yaoxiang.toml"
 utils = "packages/utils/yaoxiang.toml"
 app = "packages/app/yaoxiang.toml"
 
-[workspace.dependencies]        # 2026-09-29 修订：共享依赖权威版本
+[workspace.dependencies]        # 共享依赖权威版本
 regex = "^1.0"
 json = "^2.0"
 ```
@@ -66,15 +68,12 @@ json = "^2.0"
 1. 声明成员列表（字典形式，key 为成员名，value 为 toml 路径）
 2. 提供共享 lockfile（`yaoxiang.lock`）
 3. 提供共享 vendor 目录（`.yaoxiang/vendor/`）
-4. （2026-09-29 修订）声明共享依赖版本（`[workspace.dependencies]`）
+4. 声明共享依赖版本（`[workspace.dependencies]`）
 
-> **2026-09-29 修订：新增 `[workspace.dependencies]` 继承（原「根 toml 不定义
-> dependencies」放宽）。** 严格统一版本规则下，多成员各自声明同名包的摩擦可
-> 预见；吸收 Cargo/uv 先例，根声明共享依赖的权威版本，成员以
-> `{ workspace = true }` 逐条继承（升共享版本只改根一处）。成员引用仍是
-> `{ workspace = "<key>" }`（字符串）——同键不同型，与 Cargo 同构。
-> 合并解析：全部成员 deps + dev-deps 并入共享 lockfile；同名包要求求交集，
-> 空交集报冲突并列出来源成员；git 依赖 base URL 不一致视为冲突。
+工作空间根可以声明 `[workspace.dependencies]` 共享依赖版本，成员用
+`{ workspace = true }` 逐条继承。成员引用兄弟成员写作 `{ workspace = "<key>" }`。
+合并解析时，全部成员的 deps 与 dev-deps 并入共享 lockfile；同名包要求求交集，
+空交集报冲突并列出来源成员；git 依赖 base URL 不一致视为冲突。
 
 ### 成员 yaoxiang.toml
 
@@ -208,14 +207,14 @@ my-workspace/
 
 ### CLI 命令
 
-| 命令                               | 功能                           |
-| ---------------------------------- | ------------------------------ |
-| `yaoxiang workspace list`          | 列出工作空间成员               |
+| 命令                               | 功能                                                        |
+| ---------------------------------- | ----------------------------------------------------------- |
+| `yaoxiang workspace list`          | 列出工作空间成员                                            |
 | `yaoxiang workspace add <path>`    | 添加成员（key 取 [package].name，`--as` 可覆盖；✅ 已实现） |
-| `yaoxiang workspace remove <name>` | 移除成员（仅摘登记不删目录；仍被引用时提示；✅ 已实现） |
-| `yaoxiang build`                   | 构建所有成员（按依赖拓扑排序） |
-| `yaoxiang build core`              | 构建指定成员                   |
-| `yaoxiang test`                    | 运行所有成员的测试             |
+| `yaoxiang workspace remove <name>` | 移除成员（仅摘登记不删目录；仍被引用时提示；✅ 已实现）     |
+| `yaoxiang build`                   | 构建所有成员（按依赖拓扑排序）                              |
+| `yaoxiang build core`              | 构建指定成员                                                |
+| `yaoxiang test`                    | 运行所有成员的测试                                          |
 
 **`yaoxiang build` 行为：** 构建所有成员，按依赖拓扑排序。如果 core → utils → app，构建顺序为 core →
 utils → app。
@@ -305,13 +304,13 @@ struct WorkspaceMember {
 
 ### 阶段划分
 
-| 阶段     | 内容                                           | 状态 |
-| -------- | ---------------------------------------------- | ---- |
-| Phase 6a | `[workspace.members]` 解析 + WorkspaceManifest | ✅ 已完成 |
-| Phase 6b | 共享 lockfile + 依赖合并解析（`[workspace.dependencies]` 继承，2026-09-29 修订） | ✅ 已完成 |
-| Phase 6c | `{ workspace = "name" }` 路径依赖引用（pnpm 式严格可见性，2026-09-29 修订） | ✅ 已完成 |
-| Phase 6d | 发布时路径依赖自动替换                         | ✅ 已完成（随 publish：替换在**打包时**物化进归档内 manifest，磁盘 manifest 保持工作空间形态；`workspace = true` 继承同样物化为根声明） |
-| Phase 6e | Cargo workspace 集成                           | 后置 |
+| 阶段     | 内容                                                            | 状态                                                                                                                                    |
+| -------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Phase 6a | `[workspace.members]` 解析 + WorkspaceManifest                  | ✅ 已完成                                                                                                                               |
+| Phase 6b | 共享 lockfile + 依赖合并解析（`[workspace.dependencies]` 继承） | ✅ 已完成                                                                                                                               |
+| Phase 6c | `{ workspace = "name" }` 路径依赖引用（pnpm 式严格可见性）      | ✅ 已完成                                                                                                                               |
+| Phase 6d | 发布时路径依赖自动替换                                          | ✅ 已完成（随 publish：替换在**打包时**物化进归档内 manifest，磁盘 manifest 保持工作空间形态；`workspace = true` 继承同样物化为根声明） |
+| Phase 6e | Cargo workspace 集成                                            | 后置                                                                                                                                    |
 
 ### 依赖关系
 
@@ -320,7 +319,8 @@ struct WorkspaceMember {
 
 ## 开放问题
 
-- [x] 是否允许成员之间的循环依赖？→ **不允许。** 成员是独立包，包间循环是编译错误。（RFC-029 决策，2026-07-30）
+- [x] 是否允许成员之间的循环依赖？→ **不允许。**
+      成员是独立包，包间循环是编译错误。（RFC-029 决策，2026-07-30）
 - [x] 是否支持 workspace 级别的 `[build]` 配置？→ 不支持，成员自包含（2026-09-15 决议 2）
 - [x] 成员是否可以有自己的 lockfile（覆盖根 lockfile）？→ 不允许，根 lockfile 唯一（2026-09-15 决议 3）
 - [x] 是否支持嵌套 workspace？→ 初期不支持（2026-09-15 决议 4）

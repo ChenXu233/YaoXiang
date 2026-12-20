@@ -1,144 +1,115 @@
 ---
 title: '列表和字典'
+description: '创建列表与字典，使用索引、更新、长度和推导式'
 ---
 
 # 列表和字典
 
-数据结构是程序的骨架。YaoXiang 的集合类型分层构建：`Vec(T)` 是运行时长度的原始缓冲，`List(T)` 是标准库类型（`{ data: Vec(T), length: Int }`），字典基于同样的分层机制。用户也可以定义自己的容器类型——实现 `Index` 接口（RFC-011b）后同样支持 `[]` 下标访问。
-
 ## 列表
 
-列表是一个**有序**的值的序列，所有元素类型相同。用 `[]` 创建：
+列表用 `[]` 创建，元素类型相同，索引从 0 开始：
 
 ```yaoxiang
-// 创建列表
 numbers = [1, 2, 3, 4, 5]
 names = ["Alice", "Bob", "Charlie"]
 
-// 注意：`empty: List(Int) = []` 报 E1002——空列表的 `List(T)` 标注与
-// 字面量推断出的 `Vec` 不兼容。空列表请交给 list.push 之类的函数构造。
+print(numbers[0])    // 1
+print(names[2])      // Charlie
 ```
 
-### 索引访问
-
-用 `[]` 按位置访问元素，索引从 0 开始：
+函数的列表参数类型写作 `Vec(T)`：
 
 ```yaoxiang
-scores = [95, 87, 73, 91]
+first: (xs: Vec(Int)) -> Int = xs[0]
 
-first = scores[0]    // 95
-second = scores[1]   // 87
-last = scores[3]     // 91
+print(first([10, 20, 30]))    // 10
 ```
 
 ### 常用操作
 
+`std.list` 提供列表操作。`push` 返回加入元素后的新列表：
+
 ```yaoxiang
 use std.list
 
-main = () => {
-    mut items = [1, 2, 3]
+mut items = [1, 2, 3]
+items = list.push(items, 4)
 
-    // 添加元素
-    items = list.push(items, 4)   // [1, 2, 3, 4]
-
-    // 长度
-    count = list.len(items)   // 4
-
-    // 切片
-    // 注意：范围切片 items[0..2] 当前运行时报 E6007（实测），请用 std.list.slice
-    sl = list.slice(items, 0, 2)   // [1, 2]
-    print(items)
-    print(count)
-    print(sl)
-}
+print(items)               // [1, 2, 3, 4]
+print(list.len(items))     // 4
+print(list.slice(items, 0, 2))    // [1, 2]
+print(list.contains(items, 2))    // true
 ```
+
+其他常用函数：
+
+```yaoxiang
+use std.list
+
+numbers = [1, 2, 3, 4, 5]
+
+print(list.first(numbers))    // 1
+print(list.last(numbers))     // 5
+print(list.reverse(numbers))  // [5, 4, 3, 2, 1]
+print(list.concat(numbers, [6, 7]))    // [1, 2, 3, 4, 5, 6, 7]
+```
+
+完整函数列表见 [std.list](../../../reference/stdlib/list.md)。
 
 ### 列表推导式
 
-列表推导式是创建列表的强大工具——从已有列表生成新列表：
+从已有列表生成新列表：
 
 ```yaoxiang
-use std.string
+squares = [x * x for x in [1, 2, 3, 4, 5]]
+evens = [x for x in [1, 2, 3, 4, 5, 6] if x % 2 == 0]
 
-main = () => {
-    // 基本推导式
-    squares = [x * x for x in [1, 2, 3, 4, 5]]
-    print(squares)  // [1, 4, 9, 16, 25]
-
-    // 带过滤条件的推导式
-    evens = [x for x in [1, 2, 3, 4, 5, 6] if x % 2 == 0]
-    print(evens)  // [2, 4, 6]
-
-    // 转换类型
-    names = ["Alice", "Bob", "Charlie"]
-    lengths = [string.len(n) for n in names]
-    print(lengths)  // [5, 3, 7]
-}
+print(squares)    // [1, 4, 9, 16, 25]
+print(evens)      // [2, 4, 6]
 ```
 
-语法：`[表达式 for 变量 in 列表 if 条件]`——`if 条件` 部分是可选的。
+语法是 `[表达式 for 变量 in 列表 if 条件]`，其中 `if 条件` 可以省略。
 
 ## 字典
 
-字典是**键值对**的集合，键是字符串，值可以是任意类型。用 `{}` 创建：
+字典用 `{键: 值}` 创建，通过键读取值：
+
+```yaoxiang
+scores = {"Alice": 90, "Bob": 85, "Charlie": 92}
+
+print(scores["Alice"])    // 90
+print(scores["Bob"])      // 85
+```
+
+`std.dict` 提供字典操作：
 
 ```yaoxiang
 use std.dict
 
-main = () => {
-    // 创建字典
-    scores = {"Alice": 90, "Bob": 85, "Charlie": 92}
-    // 注意：`{}` 会被解析为空块（E1108），空字典必须用 dict.new()
-    empty = dict.new()
-    print(scores)
-    print(empty)
-}
-```
-
-### 键访问
-
-用 `[]` 通过键访问值：
-
-```yaoxiang
 scores = {"Alice": 90, "Bob": 85}
 
-alice = scores["Alice"]   // 90
-bob = scores["Bob"]       // 85
+scores = dict.set(scores, "Charlie", 92)
+print(scores["Charlie"])    // 92
+print(dict.len(scores))     // 3
+print(dict.has(scores, "Bob"))    // true
 ```
 
-### 修改字典
-
-```yaoxiang
-use std.dict
-
-main = () => {
-    // 添加/更新键值
-    // 字典下标赋值可用（0.8.2 实测：`data["k"] = v` 写入后可正常读出），
-    // 请用 dict.set——它返回新字典，需要重新绑定。
-    data = dict.set({"name": "Alice"}, "age", 25)
-
-    print(data["name"])  // Alice
-    print(data["age"])   // 25
-}
-```
-
-### 成员检测
-
-用 `in` 检查键是否存在：
+判断键是否存在：
 
 ```yaoxiang
 config = {"host": "localhost", "port": "8080"}
 
-has_host = "host" in config    // true
-has_user = "user" in config    // false
+print("host" in config)    // true
+print("user" in config)    // false
 ```
+
+完整函数列表见 [std.dict](../../../reference/stdlib/dict.md)。
 
 ## 小结
 
-| 类型 | 语法        | 有序？ | 可重复？ | 键类型   |
-| ---- | ----------- | ------ | -------- | -------- |
-| 列表 | `[1, 2, 3]` | ✅     | ✅       | 整数索引 |
-| 字典 | `{"a": 1}`  | ✅     | 键不重复 | String   |
+| 类型 | 字面量      | 说明                             |
+| ---- | ----------- | -------------------------------- |
+| 列表 | `[1, 2, 3]` | 同类型元素的有序序列，用整数索引 |
+| 字典 | `{"a": 1}`  | 键到值的映射，用键访问           |
 
-列表是你的主力容器，字典适合键值查找。
+继续学习[模式匹配](../pattern-matching/index.md)。

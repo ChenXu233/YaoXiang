@@ -10,8 +10,8 @@ tracking_issue: 'https://github.com/ChenXu233/YaoXiang/issues/134'
 
 # RFC-018：LLVM AOT 编译器设计
 
-> **实现现状**：AOT-0/AOT-1 原型位于 `src/backends/llvm/`，由 Cargo
-> feature `llvm` 显式启用，固定使用 Inkwell 0.11.0 与 LLVM 23.1。当前只支持
+> **实现现状**：AOT-0/AOT-1 原型位于 `src/backends/llvm/`，由 Cargo feature `llvm`
+> 显式启用，固定使用 Inkwell 0.11.0 与 LLVM 23.1。当前只支持
 > Linux x86-64 单文件直线标量子集，包含直接调用、模块初始化、checked 整数运算和最小原生诊断。
 > 通用控制流、多文件、运行时值/闭包/资源、外部 FFI、并作、调试格式及目标平台发布验收仍未完成。
 > 裸 `build` 继续默认生成 `.42`；`--emit exe` 选择原型原生路径，`--emit bytecode` 显式选择字节码。
@@ -23,12 +23,6 @@ tracking_issue: 'https://github.com/ChenXu233/YaoXiang/issues/134'
 > - [RFC-009：所有权模型设计](009-ownership-model.md)
 > - [RFC-026：FFI 核心机制](026-ffi-core-mechanism.md)
 > - [RFC-010：统一类型语法](010-unified-type-syntax.md)
-
-> **废弃**:
->
-> - 旧版"自底向上自动 DAG 分析"模型 — 已被 RFC-024 spawn 块直接子表达式模型取代
-> - `@IO`/`@Pure` 隐式副作用推断 — 已被 RFC-024 资源类型机制取代
-> - `Arc(T)` 类型映射 — 已被 RFC-009 v9 `ref` 关键字取代
 
 ## 摘要
 
@@ -44,14 +38,14 @@ AOT（Ahead-of-Time）编译器。LLVM 后端与 VM 后端（解释器）共享�
 
 编译器将 YaoXiang 源码编译为原生机器码，其中：
 
-| 语言特性             | 编译策略                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| 普通代码             | 顺序机器码，零调度开销                                                                     |
-| `spawn { }` 块       | 直接子表达式 → 任务分发 + 同步等待（对齐 [RFC-024](024-concurrency-model.md)） |
-| `native("symbol")`   | LLVM `declare external` + 参数 marshalling（对齐 [RFC-026](026-ffi-core-mechanism.md)）  |
-| `.drop` 析构         | RAII cleanup 代码插入（对齐 [RFC-009](009-ownership-model.md)）                |
-| `&T` / `&mut T` 令牌 | 零大小类型，编译后消失                                                                     |
-| `ref T` 共享         | `{ refcount_ptr, data_ptr }` 胖指针，编译器自动选 Rc/Arc                                   |
+| 语言特性             | 编译策略                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| 普通代码             | 顺序机器码，零调度开销                                                                  |
+| `spawn { }` 块       | 直接子表达式 → 任务分发 + 同步等待（对齐 [RFC-024](024-concurrency-model.md)）          |
+| `native("symbol")`   | LLVM `declare external` + 参数 marshalling（对齐 [RFC-026](026-ffi-core-mechanism.md)） |
+| `.drop` 析构         | RAII cleanup 代码插入（对齐 [RFC-009](009-ownership-model.md)）                         |
+| `&T` / `&mut T` 令牌 | 零大小类型，编译后消失                                                                  |
+| `ref T` 共享         | `{ refcount_ptr, data_ptr }` 胖指针，编译器自动选 Rc/Arc                                |
 
 **与 RFC-024 的关系**：RFC-024 定义了 spawn 块的**用户语义**（直接子表达式创建任务、同步阻塞等待）。本文档定义这些语义**如何编译为机器码**。
 
@@ -222,21 +216,14 @@ IR 是 SSA 形式，不接受栈操作。
 
 **算术指令**：
 
-| IR 指令                 | LLVM IR                              | 说明                     |
-| ----------------------- | ------------------------------------ | ------------------------ |
-| `Add { dst, lhs, rhs }` | `add`（整数）/ `fadd`（浮点）        | 按类型选择整数或浮点加法 |
-| `Sub { dst, lhs, rhs }` | `sub` / `fsub`                       |                          |
-| `Mul { dst, lhs, rhs }` | `mul` / `fmul`                       |                          |
-| `Div { dst, lhs, rhs }` | `sdiv` / `udiv` / `fdiv`             | 有符号/无符号/浮点除法   |
-| `Mod { dst, lhs, rhs }` | `srem` / `urem`                      | 有符号/无符号取模        |
-| `Neg { dst, src }`      | `sub 0, src`（整数）/ `fneg`（浮点） |                          |
-
-> **`Mod` 行修订预告（2026-09-22 注，随 RFC-011b）**：`srem` / `urem` 是**截断余数**
-> （符号跟随被除数），本行说明栏「取模」系术语混用。[RFC-011b](011b-operator-overloading.md)
-> 已确认 `%`
-> 的既定语义是**数学取模**（结果符号跟随除数，语言参考优先级表「乘除取模」为先证），该语义落地后本行映射需改为
-> `srem` + 符号修正序列（或 `sdiv`+`mul`+`sub` 合成），实现侧（解释器
-> `checked_rem`、常量折叠、字节码 `I64_REM`）同步修改。
+| IR 指令                 | LLVM IR                              | 说明                       |
+| ----------------------- | ------------------------------------ | -------------------------- |
+| `Add { dst, lhs, rhs }` | `add`（整数）/ `fadd`（浮点）        | 按类型选择整数或浮点加法   |
+| `Sub { dst, lhs, rhs }` | `sub` / `fsub`                       |                            |
+| `Mul { dst, lhs, rhs }` | `mul` / `fmul`                       |                            |
+| `Div { dst, lhs, rhs }` | `sdiv` / `udiv` / `fdiv`             | 有符号/无符号/浮点除法     |
+| `Mod { dst, lhs, rhs }` | `srem` / `urem` + 符号修正           | 数学取模，结果符号跟随除数 |
+| `Neg { dst, src }`      | `sub 0, src`（整数）/ `fneg`（浮点） |                            |
 
 **位运算指令**：
 
@@ -641,8 +628,7 @@ db2 = db                // Move：所有权转移给 db2
 // ← 作用域结束：只为 db2 插入 drop
 ```
 
-编译器追踪 Move 语义（[RFC-009](009-ownership-model.md)
-§1），只在变量的最终持有者处插入析构调用。
+编译器追踪 Move 语义（[RFC-009](009-ownership-model.md) §1），只在变量的最终持有者处插入析构调用。
 
 #### 7.4 析构失败处理
 
@@ -987,54 +973,5 @@ FFI 调用默认使用平台的 C 调用约定。用户可通过 `native("symbol
 
 ### 附录 B：设计决策记录
 
-| 决策           | 决定                                                      | 日期       |
-| -------------- | --------------------------------------------------------- | ---------- |
-| 采用 LLVM AOT  | 直接 Codegen，不过度抽象                                  | 2026-02-15 |
-| 并发模型对齐   | 对齐 RFC-024 spawn 块直接子表达式模型                     | 2026-06-10 |
-| DAG 分析范围   | spawn 块内，不跨 spawn 块（对齐 RFC-024）                 | 2026-06-05 |
-| 所有权模型对齐 | 对齐 RFC-009 v9：`&T`/`&mut T` 令牌 + `ref` 关键字        | 2026-06-10 |
-| 双后端模型     | VM（开发）+ LLVM（生产），对齐 RFC-008                    | 2026-05-11 |
-| 构建产物入口   | `yx build` 终态默认生成原生可执行文件；`--emit exe` 显式选择原生产物，`--emit bytecode` 显式生成 `.42`。先增加 `--emit` 并保持旧默认，达到发布门槛后一次性切换默认值；不使用 `--backend llvm` 作为长期用户接口 | 2026-11-17 |
-| 调度器形态     | 静态库链接进 exe，约 500KB-1MB（取决于平台与功能），无 GC | 2026-05-11 |
-| FFI 代码生成   | 整合 RFC-026：`native()` declare + marshalling            | 2026-06-10 |
-| 析构函数       | `.drop` → RAII cleanup 插入，对齐 RFC-026 §7              | 2026-06-10 |
-| 副作用处理     | 删除 `@IO`/`@Pure` 推断，改用 RFC-024 资源类型            | 2026-06-10 |
-| 反射元数据     | 编译进 exe .reflect 段，mmap 按需加载                     | 2026-05-11 |
-| 论文引用       | 保留 Lazy Task Creation 等，明确 YaoXiang 的区别          | 2026-02-16 |
-
----
-
-## 参考文献
-
-[^1]:
-    Larus, J. R., & Halstead, R. H. (1990). _Lazy Task Creation: A Technique for Increasing the
-    Granularity of Parallel Programs_. MIT.
-
-[^2]:
-    Tzannes, A., & Caragea, G. (2014). _Lazy Scheduling: A Runtime Adaptive Scheduler for
-    Declarative Parallelism_. University of Maryland.
-
-[^3]:
-    Feo, J. T., et al. (1990). _A report on the SISAL language project_. Lawrence Livermore National
-    Laboratory.
-
-[^4]: Mohr, E., et al. (1991). _Mul-T: A high-performance parallel lisp_. MIT.
-
-- [inkwell LLVM bindings](https://github.com/TheDan64/inkwell)
-- [RFC-024：基于 spawn 块的并发模型](024-concurrency-model.md)
-- [RFC-008：Runtime 并发模型与调度器脱耦设计](008-runtime-concurrency-model.md)
-- [RFC-009：所有权模型设计](009-ownership-model.md)
-- [RFC-026：FFI 核心机制](026-ffi-core-mechanism.md)
-
----
-
-## 生命周期与归宿
-
-| 状态       | 位置                        | 说明                   |
-| ---------- | --------------------------- | ---------------------- |
-| **草案**   | `docs/design/rfc/`          | 作者草稿，等待提交审核 |
-| **审核中** | `docs/design/rfc/review/`   | 开放社区讨论和反馈     |
-| **已接受** | `docs/design/rfc/accepted/` | 成为正式设计文档       |
-| **已拒绝** | `docs/design/rfc/`          | 保留在 RFC 目录        |
-
-> 当前状态：**已接受** — 已对齐 RFC-024 spawn 块并发模型、RFC-009 v9 所有权模型、RFC-026 FFI 机制
+| 决策 | 决定 | 日期 |
+| ---- | ---- | ---- |
