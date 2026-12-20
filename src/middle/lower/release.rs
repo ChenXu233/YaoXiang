@@ -14,7 +14,8 @@
 //!
 //! 保守边界（本批明确不发，宁漏不错）：
 //!
-//! - 无使用者的值（dead def）；
+//! - 无使用者的值（dead def），除非调用方已经证明它是带用户 Drop 的丢弃 direct
+//!   Call 结果；这种结果在定义点后立即释放；
 //! - 只作为某 `Phi` incoming 的值（前驱出口使用、后继块没有 use 点，安全落点需要
 //!   边分裂，另立）；
 //! - `wrapped`（回边上跨迭代的值）。
@@ -90,6 +91,38 @@ pub(in crate::middle) fn plan_value_releases(
                 value: ValueId(value),
                 span: anchor.span(),
             });
+        }
+    }
+    releases
+}
+
+/// 为已经判定为未绑定、未使用的 direct Call 结果补定义点释放事实。
+///
+/// 候选集由 `lifecycle` 通过全函数操作数事实与接口证明产生；本函数只负责把
+/// 事实落在定义指令之后，不重新猜测类型或所有权。
+pub(in crate::middle) fn plan_discarded_value_releases(
+    blocks: &[BasicBlock],
+    discarded: &std::collections::HashSet<u32>,
+) -> Vec<ValueRelease> {
+    let mut releases = Vec::new();
+    for (block_index, block) in blocks.iter().enumerate() {
+        for (offset, instruction) in block.instructions.iter().enumerate() {
+            let Instruction::Call {
+                dst: Some(Operand::Value(id)),
+                span,
+                ..
+            } = instruction
+            else {
+                continue;
+            };
+            if discarded.contains(&id.0) {
+                releases.push(ValueRelease {
+                    block: block_index,
+                    after: offset,
+                    value: *id,
+                    span: *span,
+                });
+            }
         }
     }
     releases

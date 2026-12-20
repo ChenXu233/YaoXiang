@@ -540,6 +540,7 @@ impl AstToIrGenerator {
         &mut self,
         mut instructions: Vec<Instruction>,
         params: &[MonoType],
+        return_type: Option<&MonoType>,
     ) -> Result<FinalizedCodeBody, Diagnostic> {
         if !self.ownership_flag_inits.is_empty() {
             let mut inits = std::mem::take(&mut self.ownership_flag_inits);
@@ -565,12 +566,18 @@ impl AstToIrGenerator {
         let blocks = ssa.blocks;
         let values = ssa.values;
         let pinned = ssa.pins;
+        let discarded_results =
+            self.discarded_direct_call_results(&blocks, &values, &pinned, return_type)?;
         // #591：值释放事实先于槽位分配——插入的 `Drop` 是普通 use，分配器与后端
         // 看到同一份事实；插入同时重编跳转目标（展平绝对下标）。
         let live = super::liveness::Liveness::analyze(&blocks, values.len());
-        let releases = super::release::plan_value_releases(&blocks, &values, &live);
+        let mut releases = super::release::plan_value_releases(&blocks, &values, &live);
+        releases.extend(super::release::plan_discarded_value_releases(
+            &blocks,
+            &discarded_results,
+        ));
         let mut blocks = super::release::apply_value_releases(blocks, &releases);
-        self.lower_value_drops(&mut blocks, &values)?;
+        self.lower_value_drops(&mut blocks, &values, &discarded_results)?;
         // 具名基址 = 本帧具名槽的上界：高水位与当前计数器取大（语句级回收
         // 可能把 next_temp 回滚到高水位之下，而任何具名分配都抬高两者之一）。
         let named_base = self.temp_high_water.max(self.next_temp);

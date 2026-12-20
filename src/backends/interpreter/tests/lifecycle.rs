@@ -406,6 +406,57 @@ fn test_native_generic_dup_drop_vm_destroys_only_last_holder() {
 }
 
 #[test]
+fn test_native_discarded_direct_call_releases_result() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        make: () -> ProbeHandle = { value = ProbeHandle(1); return value }
+        main: () -> Void = { make() }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded direct Call VM run must succeed: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "returning the local must duplicate one holder"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "both the returned local and the discarded result must execute user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the discarded direct Call result must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final discarded-result Drop may destroy the payload"
+    );
+}
+
+#[test]
 fn test_native_bare_return_releases_live_holder() {
     // Arrange
     let _counter_guard = lock_counters(1);

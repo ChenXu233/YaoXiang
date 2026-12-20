@@ -519,6 +519,59 @@ impl AstToIrGenerator {
         Ok(true)
     }
 
+    /// 找出既未绑定也未读取、且类型具有已证明用户 Drop 的 direct Call 结果。
+    ///
+    /// 使用事实必须覆盖整个函数：只看定义块会把 Phi incoming 当成 dead；值钉子
+    /// 则代表没有额外 Load 的具名绑定，也必须保留给既有作用域释放计划。返回契约
+    /// 已稳定为 Void 时，`Ret.value` 只是尾表达式求值形态，不向调用方转移所有权；
+    /// 返回类型仍待推导的 lambda 不享受这条例外。
+    pub(in crate::middle) fn discarded_direct_call_results(
+        &self,
+        blocks: &[BasicBlock],
+        values: &[ValueInfo],
+        pinned: &[(crate::middle::ir::ir::ValueId, usize)],
+        return_type: Option<&MonoType>,
+    ) -> Result<std::collections::HashSet<u32>, Diagnostic> {
+        let mut used = std::collections::HashSet::new();
+        for instruction in blocks.iter().flat_map(|block| block.instructions.iter()) {
+            if matches!(return_type, Some(MonoType::Void))
+                && matches!(instruction, Instruction::Ret { .. })
+            {
+                continue;
+            }
+            for operand in instruction.use_operands() {
+                if let Operand::Value(id) = operand {
+                    used.insert(id.0);
+                }
+            }
+        }
+        let pinned: std::collections::HashSet<u32> = pinned.iter().map(|(id, _)| id.0).collect();
+        let mut discarded = std::collections::HashSet::new();
+        for instruction in blocks.iter().flat_map(|block| block.instructions.iter()) {
+            let Instruction::Call {
+                dst: Some(Operand::Value(id)),
+                span,
+                ..
+            } = instruction
+            else {
+                continue;
+            };
+            if used.contains(&id.0) || pinned.contains(&id.0) {
+                continue;
+            }
+            let Some(info) = values.get(id.0 as usize) else {
+                continue;
+            };
+            if self
+                .lifecycle_method("Drop", &info.ty, "drop", *span)?
+                .is_some()
+            {
+                discarded.insert(id.0);
+            }
+        }
+        Ok(discarded)
+    }
+
     /// 将一个释放事实降级为普通 Drop 调用；未声明 Drop 的旧类型保持通用 Drop。
     pub(in crate::middle) fn typed_drop(
         &self,
@@ -545,6 +598,7 @@ impl AstToIrGenerator {
         &self,
         blocks: &mut [BasicBlock],
         values: &[ValueInfo],
+        discarded_results: &std::collections::HashSet<u32>,
     ) -> Result<(), Diagnostic> {
         let owned_values: std::collections::HashSet<u32> = blocks
             .iter()
@@ -563,7 +617,7 @@ impl AstToIrGenerator {
                 _ => None,
             })
             .collect();
-        let owned_values = owned_values
+        let mut owned_values = owned_values
             .into_iter()
             .chain(
                 self.owned_move_values
@@ -572,6 +626,7 @@ impl AstToIrGenerator {
                     .map(|(_, id)| *id),
             )
             .collect::<std::collections::HashSet<_>>();
+        owned_values.extend(discarded_results.iter().copied());
         for block in blocks {
             for instruction in &mut block.instructions {
                 let Instruction::Drop { src, span } = instruction else {

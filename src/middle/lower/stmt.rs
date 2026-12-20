@@ -657,7 +657,7 @@ impl AstToIrGenerator {
         // 行为等价论证：Frame 预分配槽位初值同为 Void，set_slot 容错路径不再
         // 触发但结果相同；调试信息 local_names 只取具名槽，不受空槽扩展影响。
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸 → 取表（7b.4）
-        let body = frame.finalize_code_body(instructions, &param_types)?;
+        let body = frame.finalize_code_body(instructions, &param_types, Some(&return_type))?;
 
         // 构建函数 IR
         let func_ir = FunctionIR {
@@ -888,7 +888,10 @@ impl AstToIrGenerator {
             .iter()
             .map(|ty| ty.clone().unwrap_or(MonoType::Int(64)))
             .collect();
-        let body = frame.finalize_code_body(instructions, &param_types)?;
+        // 未注解的局部 lambda 会在收尾后由 Ret 值推导返回位；临时 Void 不是
+        // 稳定的丢弃契约，必须让候选分析把 Ret 保守视为真实使用。
+        let return_contract = type_annotation.map(|_| &return_type);
+        let body = frame.finalize_code_body(instructions, &param_types, return_contract)?;
 
         // 还原闭包定型上下文（避免串到下一个函数）——非寄存器状态，仍手工配对
         frame.closure_decl_params = saved_closure_decl;

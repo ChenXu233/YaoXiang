@@ -473,10 +473,9 @@ impl AstToIrGenerator {
             .filter_map(|p| p.ty.clone())
             .map(|t| t.into())
             .collect();
-        let body = frame.finalize_code_body(instructions, &param_types)?;
-
         // 解析返回类型
         let ret_type: MonoType = return_type.clone().into();
+        let body = frame.finalize_code_body(instructions, &param_types, Some(&ret_type))?;
 
         let func_ir = FunctionIR {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充

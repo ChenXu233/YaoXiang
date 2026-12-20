@@ -41,6 +41,7 @@ impl AstToIrGenerator {
         param_types: &[MonoType],
         param_slot_types: &[Option<MonoType>],
         upvalue_types: &[(usize, MonoType)],
+        return_contract: Option<&MonoType>,
     ) -> Result<LambdaBodyIR, Diagnostic> {
         let env_count = env.slot_count();
         let named_env_base = env.named_slot_base();
@@ -147,7 +148,9 @@ impl AstToIrGenerator {
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表。
         // 形参签名取**调用点解析的那一份**（与 `FunctionIR.params` 同源），
         // 不在这里按注解二次推导。
-        let body = frame.finalize_code_body(instructions, param_types)?;
+        // sema 已给出的签名是稳定契约；缺失签名时，局部 lambda 可在收尾后由
+        // Ret 值推导返回位，不能把临时 Void 当成丢弃契约。
+        let body = frame.finalize_code_body(instructions, param_types, return_contract)?;
 
         Ok(LambdaBodyIR {
             blocks: body.blocks,
@@ -276,6 +279,7 @@ impl AstToIrGenerator {
             &param_types,
             &param_slot_types,
             &upvalue_types,
+            signature.as_ref().map(|(_, ret)| ret),
         )?;
         // 7. 创建闭包函数 IR
         // 形参类型取调用点已解析的那一份（声明 / sema lambda 类型 / Int 占位）——

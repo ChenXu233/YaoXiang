@@ -10,9 +10,14 @@ use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::layers::ownership::{ReleasePlan, TypedDrop};
 use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
+use crate::frontend::core::types::{identity::Nominal, MonoType};
 use crate::frontend::module::registry::ModuleRegistry;
-use crate::middle::ir::ir::{ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand};
+use crate::middle::ir::ir::{
+    BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
+    ValueInfo,
+};
 use crate::middle::lower::AstToIrGenerator;
+use crate::util::span::Span;
 
 const PROBE_CONTRACT: &str = r#"
     ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
@@ -188,6 +193,64 @@ fn contract_call_count(
             )
         })
         .count()
+}
+
+fn candidate_generator() -> AstToIrGenerator {
+    let tokens = tokenize(PROBE_CONTRACT).expect("candidate contract must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "candidate contract must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("lifecycle_probe");
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "candidate contract must typecheck: {:?}",
+        result.diagnostics
+    );
+    AstToIrGenerator::new_with_type_result(
+        &result,
+        ModuleRegistry::with_std(),
+        None,
+        TypeLevelNamespace::scan_one(&parsed.module),
+    )
+}
+
+fn probe_type() -> MonoType {
+    MonoType::TypeRef(Nominal::flat("ProbeHandle").expect("ProbeHandle must be a bare name"))
+}
+
+fn direct_call_value() -> Instruction {
+    Instruction::Call {
+        dst: Some(Operand::Value(ValueId(0))),
+        func: Operand::Const(ConstValue::String("make".to_string())),
+        args: Vec::new(),
+        span: Span::dummy(),
+        def: None,
+    }
+}
+
+fn direct_call_block() -> BasicBlock {
+    BasicBlock {
+        label: 0,
+        instructions: vec![direct_call_value()],
+        successors: Vec::new(),
+    }
+}
+
+fn candidate_values(count: usize) -> Vec<ValueInfo> {
+    (0..count)
+        .map(|_| ValueInfo {
+            ty: probe_type(),
+            debug_name: None,
+            defining_block: 0,
+        })
+        .collect()
 }
 
 #[test]
@@ -391,6 +454,178 @@ fn test_drop_lowering_return_releases_before_ret() {
         .collect();
     // Assert
     assert_drop_before_ret(&instructions, "returning ProbeHandle");
+}
+
+#[test]
+fn test_drop_lowering_discarded_direct_call_releases_result() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        make: () -> ProbeHandle = {{ value = ProbeHandle(1); return value }}\n\
+        main: () -> Void = {{ make() }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "a discarded direct Call result must execute its user Drop exactly once: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_drop_lowering_bound_direct_call_releases_result_once() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        make: () -> ProbeHandle = {{ value = ProbeHandle(1); return value }}\n\
+        main: () -> Void = {{ value = make(); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "binding a direct Call result must retain only its scope-exit Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_discarded_call_analysis_phi_incoming_counts_as_use() {
+    // Arrange
+    let generator = candidate_generator();
+    let blocks = vec![
+        direct_call_block(),
+        BasicBlock {
+            label: 1,
+            instructions: vec![Instruction::Phi {
+                dst: Operand::Value(ValueId(1)),
+                incoming: vec![(0, Operand::Value(ValueId(0)))],
+                span: Span::dummy(),
+            }],
+            successors: Vec::new(),
+        },
+    ];
+    let values = candidate_values(2);
+
+    // Act
+    let without_phi = generator
+        .discarded_direct_call_results(&blocks[..1], &values, &[], None)
+        .expect("bare direct Call analysis must succeed");
+    let with_phi = generator
+        .discarded_direct_call_results(&blocks, &values, &[], None)
+        .expect("Phi direct Call analysis must succeed");
+
+    // Assert
+    assert!(
+        without_phi.contains(&0),
+        "the bare Call must be discarded so this fixture distinguishes the Phi guard"
+    );
+    assert!(
+        !with_phi.contains(&0),
+        "a direct Call value used only by Phi incoming must not be discarded"
+    );
+}
+
+#[test]
+fn test_discarded_call_analysis_pinned_value_is_not_discarded() {
+    // Arrange
+    let generator = candidate_generator();
+    let blocks = vec![direct_call_block()];
+    let values = candidate_values(1);
+
+    // Act
+    let without_pin = generator
+        .discarded_direct_call_results(&blocks, &values, &[], None)
+        .expect("unpinned direct Call analysis must succeed");
+    let with_pin = generator
+        .discarded_direct_call_results(&blocks, &values, &[(ValueId(0), 0)], None)
+        .expect("pinned direct Call analysis must succeed");
+
+    // Assert
+    assert!(
+        without_pin.contains(&0),
+        "the bare Call must be discarded so this fixture distinguishes the pin guard"
+    );
+    assert!(
+        !with_pin.contains(&0),
+        "a direct Call value pinned to a named slot must not be discarded"
+    );
+}
+
+#[test]
+fn test_drop_lowering_returned_direct_call_preserves_result() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        make: () -> ProbeHandle = {{ value = ProbeHandle(1); return value }}\n\
+        forward: () -> ProbeHandle = {{ make() }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "forward")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        0,
+        "a non-Void direct Call result must escape without a caller-side Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_drop_lowering_inferred_lambda_return_preserves_direct_call_result() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        make: () -> ProbeHandle = {{ value = ProbeHandle(1); return value }}\n\
+        main: () -> Void = {{ forward = () => make(); value = forward(); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let forward = module
+        .functions
+        .iter()
+        .find(|function| {
+            function.name != "make"
+                && function.all_instructions().any(|instruction| {
+                    matches!(
+                        instruction,
+                        Instruction::Call {
+                            func: Operand::Const(ConstValue::String(target)),
+                            ..
+                        } if target == "make"
+                    )
+                })
+        })
+        .expect("inferred lambda must contain the direct make call");
+    let instructions: Vec<Instruction> = forward.all_instructions().cloned().collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        0,
+        "an inferred lambda return must not drop its result before the return type is derived: {instructions:?}"
+    );
 }
 
 #[test]

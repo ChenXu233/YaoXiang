@@ -258,7 +258,7 @@ impl AstToIrGenerator {
         let param_types = Self::curry_layer_param_types(layer);
         let return_type: MonoType = layer.return_type.clone().into();
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
-        let body = self.finalize_code_body(instructions, &param_types)?;
+        let body = self.finalize_code_body(instructions, &param_types, Some(&return_type))?;
 
         Ok(FunctionIR {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
@@ -362,7 +362,7 @@ impl AstToIrGenerator {
         // 同上——无注解参数占位而非丢弃
         let param_types = Self::curry_layer_param_types(layer);
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
-        let body = frame.finalize_code_body(instructions, &param_types)?;
+        let body = frame.finalize_code_body(instructions, &param_types, Some(&return_type))?;
 
         Ok(FunctionIR {
             def: None, // 由 generate_module_ir 尾部 assign_defs 填充
