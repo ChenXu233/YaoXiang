@@ -3,12 +3,14 @@ title: 'RFC-008：Runtime 并发模型与调度器脱耦设计'
 status: '已接受'
 author: '晨煦'
 created: '2025-01-05'
-updated: '2026-07-05（与 RFC-024 对齐，添加 Issue 关联）'
+updated: '2026-12-20（补充 docs_impl 关联）'
 issue: '#89'
 issues_impl:
   - '#50'
   - '#89'
 pr_impl:
+  - '#7'
+docs_impl:
   - '#7'
 ---
 

@@ -5,19 +5,19 @@
 | 004-curry-multi-position-binding.md | RFC-004: 柯里化方法的多位置联合绑定设计 | 已接受 | -- | accepted/004-curry-multi-position-binding.md | #132 | -- | -- | -- |
 | 006-documentation-site-optimization.md | RFC-006: 文档站点建设 | 已接受 | -- | accepted/006-documentation-site-optimization.md | #130 | -- | -- | -- |
 | 007-function-syntax-unification.md | RFC-007: 函数定义语法统一方案 | 已接受 | -- | accepted/007-function-syntax-unification.md | #131 | -- | -- | -- |
-| 008-runtime-concurrency-model.md | RFC-008：Runtime 并发模型与调度器脱耦设计 | 已接受 | -- | accepted/008-runtime-concurrency-model.md | #89 | #50, #89 | #7 | -- |
+| 008-runtime-concurrency-model.md | RFC-008：Runtime 并发模型与调度器脱耦设计 | 已接受 | -- | accepted/008-runtime-concurrency-model.md | #89 | #50, #89 | #7 | #7 |
 | 009-ownership-model.md | RFC-009: 所有权模型设计 | 已接受 | 未开始 | accepted/009-ownership-model.md | #126, #640 | -- | -- | -- |
 | 009a-borrow-proof-pipeline.md | RFC-009a: 令牌生命期分析——基于霍尔证明管道 | 已接受 | -- | accepted/009a-borrow-proof-pipeline.md | #129, #640 | -- | -- | -- |
 | 010-unified-type-syntax.md | RFC-010: 统一类型语法 - name: type = value 模型 | 已接受 | -- | accepted/010-unified-type-syntax.md | #127 | -- | -- | -- |
 | 010a-tail-expression-and-return.md | RFC-010a: 尾表达式求值与 return 语义 | 已接受 | -- | accepted/010a-tail-expression-and-return.md | #342 | -- | -- | -- |
 | 010b-pattern-matching-completeness.md | RFC-010b: 模式匹配完备化（变体解构与穷尽性） | 已接受 | -- | accepted/010b-pattern-matching-completeness.md | #330 | #330, #389 | -- | -- |
 | 011-generic-type-system.md | RFC-011: 泛型系统设计 - 零成本抽象与宏替代 | 已接受 | -- | accepted/011-generic-type-system.md | #128, #640 | #45, #46, #73, #90, #96, #40, #151 | #122 | -- |
-| 011a-interface-implementation.md | RFC-011a: 接口实现与动态分发 | 已接受 | -- | accepted/011a-interface-implementation.md | -- | -- | -- | -- |
+| 011a-interface-implementation.md | RFC-011a: 接口实现与动态分发 | 已接受 | -- | accepted/011a-interface-implementation.md | #96, #307 | -- | -- | -- |
 | 011b-operator-overloading.md | RFC-011b: 运算符重载与接口驱动运算符 | 已接受 | -- | accepted/011b-operator-overloading.md | #341 | -- | -- | -- |
 | 012-f-string-template-strings.md | RFC 012: F-String 模板字符串 | 已接受 | -- | accepted/012-f-string-template-strings.md | #124 | -- | -- | -- |
-| 013-error-code-specification.md | RFC 013: 错误代码规范 | 已接受 | -- | accepted/013-error-code-specification.md | #125 | #125 | #7, #9, #29, #66 | -- |
+| 013-error-code-specification.md | RFC 013: 错误代码规范 | 已接受 | -- | accepted/013-error-code-specification.md | #125 | #125 | #7, #9, #29, #66 | #7, #9, #29, #66 |
 | 014-package-manager.md | RFC-014: 包管理系统设计 | 已接受 | 已完成 | accepted/014-package-manager.md | #88 | -- | -- | -- |
-| 014a-registry-protocol.md | RFC-014a: Registry 协议规范 | 已接受 | -- | accepted/014a-registry-protocol.md | -- | -- | -- | -- |
+| 014a-registry-protocol.md | RFC-014a: Registry 协议规范 | 已接受 | -- | accepted/014a-registry-protocol.md | #91, #113 | -- | -- | -- |
 | 014b-build-system.md | RFC-014b: 构建系统与二进制分发 | 已接受 | 已完成 | accepted/014b-build-system.md | #113 | -- | -- | -- |
 | 014c-workspace.md | RFC-014c: 工作空间支持 | 已接受 | -- | accepted/014c-workspace.md | #113 | -- | -- | -- |
 | 015-configuration-system.md | RFC-015: YaoXiang 配置系统设计 | 已接受 | -- | accepted/015-configuration-system.md | #133 | -- | -- | -- |
@@ -47,7 +47,7 @@
 | 027b-certificate-exchange-kernel-check.md | RFC-027b: 证书与逻辑签名的可交换格式与 Kernel::check 验证面 | 草案 | 未开始 | draft/027b-certificate-exchange-kernel-check.md | #15 | -- | -- | -- |
 | 027c-relation-specs.md | RFC-027c: L2 关系规格（程序等价、细化与翻译验证） | 草案 | 未开始 | draft/027c-relation-specs.md | #603 | -- | -- | -- |
 | 029a-module-cache-incremental.md | RFC-029a: 模块缓存与增量重编译 | 草案 | -- | draft/029a-module-cache-incremental.md | #293 | -- | -- | -- |
-| 031-optimization-levels.md | RFC-031：优化级别与 Pass 管理器 | 草案 | -- | draft/031-optimization-levels.md | -- | -- | -- | -- |
+| 031-optimization-levels.md | RFC-031：优化级别与 Pass 管理器 | 草案 | -- | draft/031-optimization-levels.md | #99 | -- | -- | -- |
 | 033-reflection-operator.md | RFC-033: `^^` 反射运算符 | 草案 | -- | draft/033-reflection-operator.md | #136 | -- | -- | -- |
 | 034-debug-toolchain.md | RFC-034: 统一调试工具链 | 草案 | -- | draft/034-debug-toolchain.md | #164 | -- | -- | -- |
 | 035-mcp-server.md | RFC-035: MCP Server 支持（AI Agent 集成） | 草案 | -- | draft/035-mcp-server.md | #154 | -- | -- | -- |

@@ -3,7 +3,8 @@ title: 'RFC-031：优化级别与 Pass 管理器'
 status: '草案'
 author: '晨煦'
 created: '2026-06-16'
-updated: '2026-07-05'
+updated: '2026-12-20（补充追踪字段）'
+issue: '#99'
 ---
 
 # RFC-031：优化级别与 Pass 管理器

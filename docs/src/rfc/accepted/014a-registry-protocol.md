@@ -3,8 +3,9 @@ title: 'RFC-014a: Registry 协议规范'
 status: '已接受'
 author: '晨煦'
 created: '2026-06-11'
-updated: '2026-09-29'
+updated: '2026-12-20（补充追踪字段）'
 group: 'rfc-014'
+issue: '#91, #113'
 ---
 
 # RFC-014a: Registry 协议规范

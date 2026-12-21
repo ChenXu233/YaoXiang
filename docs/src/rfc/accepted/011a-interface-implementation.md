@@ -3,8 +3,9 @@ title: 'RFC-011a: 接口实现与动态分发'
 status: '已接受'
 author: '晨煦'
 created: '2026-06-14'
-updated: '2026-08-19'
+updated: '2026-12-20（补充追踪字段）'
 group: 'rfc-011'
+issue: '#96, #307'
 ---
 
 # RFC-011a: 接口实现与动态分发
