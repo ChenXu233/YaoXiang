@@ -657,6 +657,19 @@ impl TypeChecker {
             // #335 G3 调用点所有权表）。缺失即降级为空输入并留诊断（第三项），
             // 在下方 warnings 汇聚点发射——静默降级曾是「静默不动作」通道。
             let (ledger, call_ownership, degradation) = self.ownership_inputs(module.span);
+            // 顶层值绑定的事实存放在 StatementChecker 的 global 链，作为
+            // 所有权分类的显式输入，与函数级类型账本一起移交。
+            let global_var_types = self
+                .body_checker
+                .as_ref()
+                .map(|body_checker| {
+                    body_checker
+                        .scope_globals()
+                        .iter()
+                        .map(|(name, info)| (name.clone(), info.poly.clone()))
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default();
             let mut proof_ctx =
                 crate::frontend::core::sema::proof::context::ProofContext::new(&self.env);
             let allow_smt = self.verify_level != crate::frontend::config::VerifyLevel::L0;
@@ -666,6 +679,7 @@ impl TypeChecker {
                     module,
                     &self.env,
                     &ledger,
+                    &global_var_types,
                     &call_ownership,
                     allow_smt,
                 );

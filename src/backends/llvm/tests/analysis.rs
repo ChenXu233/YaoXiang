@@ -456,6 +456,45 @@ fn test_native_load_upvalue_unknown_destination_is_rejected() {
 }
 
 #[test]
+fn test_native_load_upvalue_typed_destination_is_accepted() {
+    // Arrange：与未知类型负例同构，但生产端已经给出 LoadUpvalue 结果类型。
+    let creator = curry_creator(vec![Operand::Local(0)], at(3, 5));
+    let layer = curry_layer(
+        1,
+        vec![MonoType::Int(64)],
+        vec![ValueInfo {
+            ty: MonoType::Int(64),
+            debug_name: None,
+            defining_block: 0,
+        }],
+        vec![
+            Instruction::LoadUpvalue {
+                dst: Operand::Value(ValueId(0)),
+                upvalue_idx: 0,
+                span: at(8, 13),
+            },
+            Instruction::Ret {
+                value: Some(Operand::Local(1)),
+                span: Span::dummy(),
+            },
+        ],
+    );
+    let mut module = curry_module(creator);
+    module.functions.push(layer);
+
+    // Act
+    let analysis = analyze_module(&module, "upvalue_typed.yx")
+        .expect("a typed LoadUpvalue destination must be accepted");
+
+    // Assert
+    assert_eq!(
+        analysis.functions["curry_layer"].values[0],
+        MonoType::Int(64),
+        "AOT must preserve the production-side upvalue value type"
+    );
+}
+
+#[test]
 fn test_native_closure_env_layout_mismatch_is_rejected() {
     // Arrange：同一闭包目标的两个创建点给出不同布局（Int vs Bool）——隐藏 env
     // ABI 只有一套布局，第二个站点必须带位置拒绝。

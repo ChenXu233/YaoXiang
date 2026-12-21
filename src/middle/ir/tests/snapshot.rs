@@ -63,6 +63,10 @@ fn normalize_corpus_file(path: &Path) -> Option<String> {
         &TypeLevelNamespace::scan_one(&parsed.module),
     );
     if !type_result.diagnostics.is_empty() {
+        eprintln!(
+            "snapshot typecheck failed for {path:?}: {:?}",
+            type_result.diagnostics
+        );
         return None;
     }
     let mut generator = AstToIrGenerator::new_with_type_result(
@@ -71,7 +75,13 @@ fn normalize_corpus_file(path: &Path) -> Option<String> {
         None,
         TypeLevelNamespace::scan_one(&parsed.module),
     );
-    let module_ir = generator.generate_module_ir(&parsed.module).ok()?;
+    let module_ir = match generator.generate_module_ir(&parsed.module) {
+        Ok(module) => module,
+        Err(errors) => {
+            eprintln!("snapshot lowering failed for {path:?}: {errors:?}");
+            return None;
+        }
+    };
     Some(normalize_module(&module_ir))
 }
 

@@ -34,10 +34,11 @@ impl TypeChecker {
         &mut self,
         export: &crate::frontend::module::Export,
     ) -> MonoType {
-        export
+        let ty = export
             .mono_type
             .clone()
-            .unwrap_or_else(|| self.loose_native_type())
+            .unwrap_or_else(|| self.loose_native_type());
+        crate::frontend::module::qualify_export_type(&self.env.module_registry, export, ty)
     }
 
     pub(super) fn register_module_as_struct(

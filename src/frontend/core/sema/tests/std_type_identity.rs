@@ -44,6 +44,7 @@ use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::MonoType;
+use crate::frontend::module::qualify_export_type;
 use crate::frontend::module::registry::ModuleRegistry;
 use crate::frontend::module::ModuleInfo;
 use crate::util::diagnostic::Severity;
@@ -332,6 +333,38 @@ fn test_phantom_names_file_error_carry_no_type_identity() {
         face.type_identity(WrittenTypeName::from_ast("Json")),
         Nominal::item("std.json", "Json"),
         "正对照：同一解析器必须给已声明类型 Json 一个有模块键的身份，否则本条判据空转"
+    );
+}
+
+#[test]
+fn test_result_native_signatures_keep_phantom_error_flat() {
+    // Arrange
+    let registry = ModuleRegistry::with_std();
+    let code = registry
+        .get("std.result")
+        .and_then(|module| module.exports.get("code"))
+        .expect("std.result.code must be registered");
+    let mut checker = TypeChecker::new("phantom_error_signature");
+    let original = checker
+        .env()
+        .get_native_signature("std.result.code")
+        .expect("native code signature must be registered")
+        .clone();
+
+    // Act
+    let qualified = qualify_export_type(&registry, code, original.clone());
+    let source = "use std.result\nf: (e: &Error) -> Void = (e) => { result.code(e); result.message(e) }\nmain: () -> Void = {}\n";
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert_eq!(
+        qualified, original,
+        "phantom Error in native signatures must remain flat"
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "result.code/message must accept the flat &Error annotation: {:?}",
+        result.diagnostics
     );
 }
 

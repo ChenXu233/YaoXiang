@@ -79,11 +79,29 @@ impl AstToIrGenerator {
     ) -> Result<(), Diagnostic> {
         // #254：闭包体内——先查捕获表（外层变量经 env 捕获，LoadUpvalue 读）
         if let Some(env_idx) = self.lookup_upvalue(var_name) {
-            instructions.push(Instruction::LoadUpvalue {
-                dst: result_reg.clone(),
-                upvalue_idx: env_idx,
-                span: self.cur_span,
-            });
+            if self.release_plan.dup_type(*var_span).is_some() {
+                let captured = self.next_temp_reg();
+                instructions.push(Instruction::LoadUpvalue {
+                    dst: captured.clone(),
+                    upvalue_idx: env_idx,
+                    span: self.cur_span,
+                });
+                let emitted =
+                    self.emit_planned_dup(captured, result_reg.clone(), *var_span, instructions)?;
+                if !emitted {
+                    return Err(ErrorCodeDefinition::ir_internal_error(
+                        "upvalue Dup 计划在发射前发生变化",
+                    )
+                    .at(*var_span)
+                    .build());
+                }
+            } else {
+                instructions.push(Instruction::LoadUpvalue {
+                    dst: result_reg.clone(),
+                    upvalue_idx: env_idx,
+                    span: self.cur_span,
+                });
+            }
         } else if let Some(local_idx) = self.lookup_local(var_name) {
             let source = Operand::Local(local_idx);
             if self.release_plan.consume_value_moves.contains(var_span) {
@@ -91,36 +109,34 @@ impl AstToIrGenerator {
                     self.owned_move_values.insert((self.cur_frame, id.0));
                 }
             }
-            if !self.emit_planned_dup(
-                source.clone(),
+            self.emit_planned_dup_or_load(
+                source,
                 result_reg.clone(),
                 *var_span,
+                self.cur_span,
                 instructions,
-            )? {
-                // 非复制点的普通读取保持 Load；Dup 点已由普通 Call 完整接管。
-                instructions.push(Instruction::Load {
-                    dst: result_reg.clone(),
-                    src: source,
-                    span: self.cur_span,
-                });
-            }
+            )?;
             self.mark_planned_move(*var_span, instructions)?;
         } else if let Some(global_idx) = self.lookup_global(var_name) {
             // 全局变量（T2）：直接从全局槽位加载，不再调用访问器函数
-            instructions.push(Instruction::Load {
-                dst: result_reg.clone(),
-                src: Operand::Global(global_idx),
-                span: *var_span,
-            });
+            self.emit_planned_dup_or_load(
+                Operand::Global(global_idx),
+                result_reg.clone(),
+                *var_span,
+                *var_span,
+                instructions,
+            )?;
         } else if let Some(slot) = self.use_alias_value_slot(var_name) {
             // T5：`use lib.{value}`（含 `as` 别名）引入的跨文件顶层值 → 读全局槽位。
             // 别名 → 限定名 → 槽位这两表联查归 `use_alias_value_slot`——调用形态
             // 判据（`is_static_fn_name`）读同一实现，两条路径不会各猜一个答案。
-            instructions.push(Instruction::Load {
-                dst: result_reg.clone(),
-                src: Operand::Global(slot),
-                span: *var_span,
-            });
+            self.emit_planned_dup_or_load(
+                Operand::Global(slot),
+                result_reg.clone(),
+                *var_span,
+                *var_span,
+                instructions,
+            )?;
         } else if let Some(alias) = self.use_aliases.get(var_name).cloned() {
             // 三条实现来源的判据与发射点只有一份（emit_module_export_value）：
             // 代码 → MakeClosure、原生函数 → 原生函数值、native 常量 → 零参调用。
@@ -191,11 +207,13 @@ impl AstToIrGenerator {
         // 保证（E1043），落到这里属 typecheck 漏网，按原逻辑响亮失败。
         if let Some(qualified) = self.resolve_namespace_data_access(expr, field) {
             if let Some(&slot) = self.global_slot_layout.get(&qualified) {
-                instructions.push(Instruction::Load {
-                    dst: result_reg.clone(),
-                    src: Operand::Global(slot),
-                    span: *span,
-                });
+                self.emit_planned_dup_or_load(
+                    Operand::Global(slot),
+                    result_reg.clone(),
+                    *span,
+                    *span,
+                    instructions,
+                )?;
                 return Ok(());
             }
             // ②③ 同一判据（emit_module_export_value）：native 常量 → 零参调用；

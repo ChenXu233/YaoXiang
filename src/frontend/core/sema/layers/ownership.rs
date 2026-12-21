@@ -90,16 +90,7 @@ fn validate_lifecycle_contracts(
             continue;
         };
         for entry in entries {
-            let ty = entry.args.iter().find(|arg| {
-                let bare = match arg {
-                    MonoType::TypeRef(name) => Some(name.bare()),
-                    MonoType::Struct(ty) => Some(ty.identity.bare()),
-                    MonoType::Enum(ty) => Some(ty.name.bare()),
-                    MonoType::Generic { name, .. } => Some(name.bare()),
-                    _ => None,
-                };
-                bare == Some(entry.impl_type.as_str())
-            });
+            let ty = lifecycle_self_type(&entry.args, &entry.impl_type);
             let Some(ty) = ty else {
                 results.push(lifecycle_contract_error(
                     trait_name,
@@ -173,6 +164,58 @@ fn lifecycle_type_identity(ty: &MonoType) -> Option<String> {
         MonoType::Ref { inner, .. } => lifecycle_type_identity(inner),
         _ => None,
     }
+}
+
+/// 生命周期查询只消费已登记的类型身份；导入值携带的裸写名经
+/// TypeEnvironment 的唯一写名解析点恢复，不按同名模块猜测。
+fn resolve_lifecycle_type(
+    env: &crate::frontend::core::sema::environment::TypeEnvironment,
+    ty: &MonoType,
+) -> MonoType {
+    let resolve_name = |name: &str| {
+        env.type_identity(name)
+            .or_else(|| env.resolve_written(name))
+    };
+    match ty {
+        MonoType::TypeRef(name) if name.module().is_empty() => resolve_name(name.bare())
+            .map(MonoType::TypeRef)
+            .unwrap_or_else(|| ty.clone()),
+        MonoType::Struct(structure) if structure.identity.module().is_empty() => {
+            let mut resolved = structure.clone();
+            if let Some(identity) = resolve_name(structure.identity.bare()) {
+                resolved.identity = identity;
+            }
+            MonoType::Struct(resolved)
+        }
+        MonoType::Enum(enumeration) if enumeration.name.module().is_empty() => {
+            let mut resolved = enumeration.clone();
+            if let Some(identity) = resolve_name(enumeration.name.bare()) {
+                resolved.name = identity;
+            }
+            MonoType::Enum(resolved)
+        }
+        MonoType::Generic { name, args } if name.module().is_empty() => MonoType::Generic {
+            name: resolve_name(name.bare()).unwrap_or_else(|| name.clone()),
+            args: args.clone(),
+        },
+        _ => ty.clone(),
+    }
+}
+
+fn lifecycle_self_type<'a>(
+    args: &'a [MonoType],
+    impl_type: &str,
+) -> Option<&'a MonoType> {
+    args.iter().find(|arg| {
+        let bare = match arg {
+            MonoType::TypeRef(name) => Some(name.bare()),
+            MonoType::Struct(ty) => Some(ty.identity.bare()),
+            MonoType::Enum(ty) => Some(ty.name.bare()),
+            MonoType::Generic { name, .. } => Some(name.bare()),
+            _ => None,
+        };
+        bare == Some(impl_type)
+    })
 }
 
 /// 局部释放计划（PlanId 键控；#614）
@@ -1170,9 +1213,18 @@ pub fn check_ownership(
     module: &Module,
     env: &crate::frontend::core::sema::environment::TypeEnvironment,
     type_ledger: &HashMap<(usize, String), crate::frontend::core::types::PolyType>,
+    global_var_types: &HashMap<String, crate::frontend::core::types::PolyType>,
     call_ownership: &CallOwnershipTable,
 ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
-    check_ownership_with_smt(ctx, module, env, type_ledger, call_ownership, true)
+    check_ownership_with_smt(
+        ctx,
+        module,
+        env,
+        type_ledger,
+        global_var_types,
+        call_ownership,
+        true,
+    )
 }
 
 pub fn check_ownership_with_smt(
@@ -1180,6 +1232,7 @@ pub fn check_ownership_with_smt(
     module: &Module,
     env: &crate::frontend::core::sema::environment::TypeEnvironment,
     type_ledger: &HashMap<(usize, String), crate::frontend::core::types::PolyType>,
+    global_var_types: &HashMap<String, crate::frontend::core::types::PolyType>,
     call_ownership: &CallOwnershipTable,
     allow_smt: bool,
 ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
@@ -1187,7 +1240,7 @@ pub fn check_ownership_with_smt(
     checker.allow_smt = allow_smt;
     // #265：共享假设栈——walk_if/walk_while 的分支守卫注入 ctx.assumptions
     std::mem::swap(&mut checker.gamma, &mut ctx.assumptions);
-    let result = checker.check_module(module, env, type_ledger, call_ownership);
+    let result = checker.check_module(module, env, type_ledger, global_var_types, call_ownership);
     std::mem::swap(&mut checker.gamma, &mut ctx.assumptions);
     result
 }
@@ -1258,6 +1311,8 @@ pub struct OwnershipChecker {
     ref_vars: HashSet<String>,
     /// 变量类型账本（推断层移交）：(定义语句 span offset, 变量名) → 类型（#256）
     type_ledger: HashMap<(usize, String), crate::frontend::core::types::PolyType>,
+    /// 模块级值绑定类型（StatementChecker global 链移交；不随函数 reset）
+    global_var_types: HashMap<String, crate::frontend::core::types::PolyType>,
     /// 调用点所有权解析表（#335 G3 类型信息流接口；check_module 注入，
     /// 模块级数据不随函数 reset）
     call_ownership: CallOwnershipTable,
@@ -1331,6 +1386,7 @@ impl OwnershipChecker {
             env: None,
             ref_vars: HashSet::new(),
             type_ledger: HashMap::new(),
+            global_var_types: HashMap::new(),
             call_ownership: CallOwnershipTable::new(),
             scope_keys: vec![HashMap::new()],
             binding_depths: HashMap::new(),
@@ -1748,7 +1804,7 @@ impl OwnershipChecker {
             // #469 处 3：绑定失败毒化登记（以底部类型 `Never` 占位）的变量没有
             // 运行时值，一切所有权操作 vacuous——按值语义放行，不参与 move/drop
             // 判定。否则毒化修掉 E1001 级联后，E2014 又会从所有权层冒出来。
-            MonoType::Never => CopySemantics::ValueCopy,
+            MonoType::Void | MonoType::Never => CopySemantics::ValueCopy,
             // #398：struct / tuple 的组合派生在 classify_mono_deep 里处理
             //（需要 env 展开具名类型，本函数只认叶子）。
             _ => CopySemantics::Move,
@@ -1787,7 +1843,8 @@ impl OwnershipChecker {
             return false;
         };
         let env = unsafe { &*env_ptr };
-        find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", ty).is_some()
+        let ty = resolve_lifecycle_type(env, ty);
+        find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
     }
 
     fn classify_mono_deep(
@@ -1851,7 +1908,8 @@ impl OwnershipChecker {
             return false;
         };
         let env = unsafe { &*env_ptr };
-        find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", ty).is_some()
+        let ty = resolve_lifecycle_type(env, ty);
+        find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty).is_some()
     }
 
     fn record_dup_site(
@@ -1862,17 +1920,63 @@ impl OwnershipChecker {
         let Some(ty) = self.lookup_var_type(var_name) else {
             return;
         };
-        // 旧 String/Bytes/Arc 的表示级复制不在本切片迁移；新类型必须有实现。
-        if ty.is_string() || ty.is_bytes() || ty.is_arc() {
-            return;
-        }
+        self.record_dup_site_type(ty, span);
+    }
+
+    fn record_dup_site_type(
+        &mut self,
+        ty: MonoType,
+        span: Span,
+    ) {
         let Some(env_ptr) = self.env else {
             return;
         };
         let env = unsafe { &*env_ptr };
-        if find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty).is_some() {
-            self.dup_sites.insert(span, ty);
+        let ty = resolve_lifecycle_type(env, &ty);
+        // 旧 String/Bytes/Arc 的表示级复制不在本切片迁移；新类型必须有实现。
+        if ty.is_string() || ty.is_bytes() || ty.is_arc() {
+            return;
         }
+        let Some(implementation) =
+            find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty)
+        else {
+            return;
+        };
+        if implementation
+            .methods
+            .get("dup")
+            .and_then(|method| method.target.as_deref())
+            .is_none()
+        {
+            return;
+        }
+        self.dup_sites.insert(span, ty);
+    }
+
+    /// 命名空间值绑定与普通字段访问共用路径形状，但只有模块别名根会
+    /// 进入 global-slot lowering；其它 Struct 字段不得凭空留下 Dup 计划。
+    fn record_namespace_dup_site(
+        &mut self,
+        expr: &Expr,
+        span: Span,
+    ) {
+        let Some(ty) = self.lookup_namespace_value_type(expr) else {
+            return;
+        };
+        self.record_dup_site_type(ty, span);
+    }
+
+    fn lookup_namespace_value_type(
+        &self,
+        expr: &Expr,
+    ) -> Option<MonoType> {
+        let (root, path) = Self::receiver_root_and_path(expr)?;
+        let env_ptr = self.env?;
+        let env = unsafe { &*env_ptr };
+        if !env.module_aliases.contains(&root) {
+            return None;
+        }
+        self.lookup_var_path_type(&root, &path)
     }
 
     fn record_early_drop_candidates(
@@ -2075,6 +2179,9 @@ impl OwnershipChecker {
                 return self.classify_mono_deep(&poly.body, Self::MAX_COPY_DERIVE_DEPTH);
             }
         }
+        if let Some(poly) = self.global_var_types.get(name) {
+            return self.classify_mono_deep(&poly.body, Self::MAX_COPY_DERIVE_DEPTH);
+        }
         // ref T（Arc/Rc）语法回退：账本/env 都查不到时保留 #251 的追踪结果
         if self.ref_vars.contains(name) {
             return CopySemantics::Dup;
@@ -2097,7 +2204,44 @@ impl OwnershipChecker {
         }
         let env_ptr = self.env?;
         let env = unsafe { &*env_ptr };
-        env.get_var(name).map(|p| p.body.clone())
+        env.get_var(name)
+            .or_else(|| self.global_var_types.get(name))
+            .map(|p| p.body.clone())
+    }
+
+    /// 沿既有根绑定与字段路径解析值类型；模块命名空间与普通 Struct 共用。
+    fn lookup_var_path_type(
+        &self,
+        root: &str,
+        path: &[String],
+    ) -> Option<MonoType> {
+        let env_ptr = self.env?;
+        let env = unsafe { &*env_ptr };
+        let mut cur = self.lookup_var_type(root)?;
+        for fname in path {
+            cur = match &cur {
+                crate::frontend::core::types::MonoType::Struct(st) => st
+                    .instantiated_fields()
+                    .iter()
+                    .find(|field| &field.name == fname)
+                    .map(|field| field.ty.clone())?,
+                crate::frontend::core::types::MonoType::Ref { inner, .. } => inner.as_ref().clone(),
+                crate::frontend::core::types::MonoType::TypeRef(n) => {
+                    let poly = env.types.get(n.bare())?;
+                    let body = poly.body.clone();
+                    match &body {
+                        crate::frontend::core::types::MonoType::Struct(st) => st
+                            .instantiated_fields()
+                            .iter()
+                            .find(|field| &field.name == fname)
+                            .map(|field| field.ty.clone())?,
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+        }
+        Some(cur)
     }
 
     /// #315：方法调用接收者签名解析（#290 F4 路线 A 最小管道）
@@ -2124,33 +2268,7 @@ impl OwnershipChecker {
         // 修复：此前 extract_var_name 穿透到根变量后按根类型查方法键——
         // `a.b.foo()` 会错查 "A.foo" 并把令牌打到 a（错绑定）。
         let (root, path) = Self::receiver_root_and_path(obj)?;
-        let root_ty = self.lookup_var_type(&root)?;
-        // 沿字段链解析接收者类型：Struct 逐字段下钻；链中 &T 自动解引用
-        //（RFC-009 §2.8 读透明）；TypeRef 经 env.types 展开；其余形态回退
-        let mut cur = root_ty;
-        for fname in &path {
-            cur = match &cur {
-                crate::frontend::core::types::MonoType::Struct(st) => st
-                    .instantiated_fields()
-                    .iter()
-                    .find(|field| &field.name == fname)
-                    .map(|field| field.ty.clone())?,
-                crate::frontend::core::types::MonoType::Ref { inner, .. } => inner.as_ref().clone(),
-                crate::frontend::core::types::MonoType::TypeRef(n) => {
-                    let poly = env.types.get(n.bare())?;
-                    let body = poly.body.clone();
-                    match &body {
-                        crate::frontend::core::types::MonoType::Struct(st) => st
-                            .instantiated_fields()
-                            .iter()
-                            .find(|field| &field.name == fname)
-                            .map(|field| field.ty.clone())?,
-                        _ => return None,
-                    }
-                }
-                _ => return None,
-            };
-        }
+        let cur = self.lookup_var_path_type(&root, &path)?;
         let type_name = match &cur {
             crate::frontend::core::types::MonoType::Struct(st) => st.identity.clone(),
             crate::frontend::core::types::MonoType::TypeRef(n) => n.clone(),
@@ -2613,6 +2731,8 @@ impl OwnershipChecker {
                         if semantics == CopySemantics::Dup {
                             self.record_dup_site(src_name, *source_span);
                         }
+                    } else if matches!(right.as_ref(), Expr::FieldAccess { .. }) {
+                        self.record_namespace_dup_site(right, Self::expr_span(right));
                     }
                     if let Expr::Var(name, _) = left.as_ref() {
                         // 仅在变量已存在且已记录可变性时检查（重赋值场景）
@@ -2847,6 +2967,10 @@ impl OwnershipChecker {
                             self.add_consumer_for_var(name);
                         }
                         self.apply_param_ownership(name, ownership, Self::expr_span(arg));
+                    } else if matches!(arg, Expr::FieldAccess { .. })
+                        && matches!(ownership, ParamOwnership::Move)
+                    {
+                        self.record_namespace_dup_site(arg, Self::expr_span(arg));
                     }
                 }
                 results
@@ -2866,6 +2990,8 @@ impl OwnershipChecker {
                             });
                         }
                     }
+                } else if matches!(inner.as_ref(), Expr::FieldAccess { .. }) {
+                    self.record_namespace_dup_site(inner, Self::expr_span(inner));
                 }
                 self.record_return_drop_candidates();
                 results
@@ -3131,6 +3257,8 @@ impl OwnershipChecker {
                         if self.ref_vars.contains(src_name) {
                             self.ref_vars.insert(name.clone());
                         }
+                    } else if matches!(init, Expr::FieldAccess { .. }) {
+                        self.record_namespace_dup_site(init, Self::expr_span(init));
                     }
                 }
                 self.push_var_op(VarOp::Declare {
@@ -3179,6 +3307,8 @@ impl OwnershipChecker {
                             });
                         }
                     }
+                } else if matches!(expr.as_ref(), Expr::FieldAccess { .. }) {
+                    self.record_namespace_dup_site(expr, Self::expr_span(expr));
                 }
                 self.record_return_drop_candidates();
                 results
@@ -3712,9 +3842,11 @@ impl OwnershipChecker {
         module: &Module,
         _env: &crate::frontend::core::sema::environment::TypeEnvironment,
         type_ledger: &HashMap<(usize, String), crate::frontend::core::types::PolyType>,
+        global_var_types: &HashMap<String, crate::frontend::core::types::PolyType>,
         call_ownership: &CallOwnershipTable,
     ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
         self.type_ledger = type_ledger.clone();
+        self.global_var_types = global_var_types.clone();
         self.call_ownership = call_ownership.clone();
         let mut results = validate_lifecycle_contracts(module, _env);
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();

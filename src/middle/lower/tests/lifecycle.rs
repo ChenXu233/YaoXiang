@@ -1,4 +1,4 @@
-//! RFC-009 §1.2 与 §3.2：类型化 Dup/Drop 的普通调用降级。
+//! RFC-009 §1.2、§2.4 与 §3.2：类型化 Dup/Drop 的普通调用降级。
 //!
 //! 准入门（证明）：只有真实源码经接口证明注册的 ProbeHandle 才能产生调用；
 //! 直接检查完整 typecheck → lower 链是区分「名字被当作 Dup」与「实现驱动调用」
@@ -11,6 +11,7 @@ use crate::frontend::core::sema::layers::ownership::{ReleasePlan, TypedDrop};
 use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
 use crate::frontend::core::types::{identity::Nominal, MonoType};
+use crate::frontend::module::orchestrator::extract_module_info;
 use crate::frontend::module::registry::ModuleRegistry;
 use crate::middle::ir::ir::{
     BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, ModuleIR, Operand, ValueId,
@@ -92,6 +93,155 @@ fn compile_probe_with_plan(source: &str) -> (ModuleIR, ReleasePlan) {
 
 fn compile_probe(source: &str) -> ModuleIR {
     compile_probe_with_plan(source).0
+}
+
+fn compile_imported_probe(
+    source: &str,
+    library_source: &str,
+) -> ModuleIR {
+    let library_tokens = tokenize(library_source).expect("lifecycle library must tokenize");
+    let library = parse_with_probe(&library_tokens, &SemanticProbe);
+    assert!(
+        !library.has_errors,
+        "lifecycle library must parse: {:?}",
+        library.errors
+    );
+    let info = extract_module_info(
+        "probe_lib",
+        &library.module,
+        &TypeLevelNamespace::scan_one(&library.module),
+    );
+    let tokens = tokenize(source).expect("lifecycle import source must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "lifecycle import source must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("lifecycle_import_probe");
+    checker.env().module_registry.register(info);
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "lifecycle import source must typecheck: {:?}",
+        result.diagnostics
+    );
+    let registry = checker.env().module_registry.clone();
+    let mut generator = AstToIrGenerator::new_with_type_result(
+        &result,
+        registry,
+        None,
+        TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    generator.seed_cross_file_types(&[("", &library.module), ("", &parsed.module)]);
+    generator.seed_cross_file_globals(&[("probe_lib.resource".to_string(), 0)]);
+    generator
+        .generate_module_ir(&parsed.module)
+        .expect("lifecycle import source must lower")
+}
+
+fn imported_probe_library() -> String {
+    format!("{PROBE_CONTRACT}\nresource: ProbeHandle = ProbeHandle(1)")
+}
+
+fn assert_local_dup_drop(
+    instructions: &[Instruction],
+    dup_target: &str,
+    drop_target: &str,
+) {
+    let slot = instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            Instruction::Call {
+                dst: Some(Operand::Local(slot)),
+                func: Operand::Const(ConstValue::String(target)),
+                ..
+            } if target == dup_target => Some(*slot),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("local assignment must store the Dup result: {instructions:?}"));
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::Call {
+                func: Operand::Const(ConstValue::String(target)),
+                args,
+                ..
+            } if target == drop_target && args.as_slice() == [Operand::Local(slot)]
+        )),
+        "local owner must execute exactly the qualified user Drop: {instructions:?}"
+    );
+    assert!(
+        instructions.iter().all(|instruction| !matches!(
+            instruction,
+            Instruction::Drop {
+                src: Operand::Global(_),
+                ..
+            }
+        )),
+        "the global root must not be dropped by a local assignment: {instructions:?}"
+    );
+}
+
+fn assert_typed_dup_drop_chain(
+    function: &FunctionIR,
+    load: &Instruction,
+    dup_target: &str,
+    drop_target: &str,
+) {
+    let instructions: Vec<Instruction> = function.all_instructions().cloned().collect();
+    let source = match load {
+        Instruction::LoadUpvalue { dst, .. }
+        | Instruction::Load {
+            dst,
+            src: Operand::Global(_),
+            ..
+        } => dst,
+        other => panic!("chain must start at an Upvalue/Global load: {other:?}"),
+    };
+    let dup_result = instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            Instruction::Call {
+                dst: Some(result),
+                func: Operand::Const(ConstValue::String(target)),
+                args,
+                ..
+            } if target == dup_target && args.as_slice() == std::slice::from_ref(source) => {
+                Some(result)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Dup must consume the loaded SSA {source:?}: {instructions:?}"));
+    assert_ne!(
+        dup_result, source,
+        "Dup source and result must be distinct SSA values: {instructions:?}"
+    );
+    let FunctionBody::Code { values, .. } = &function.body else {
+        panic!("lifecycle chain must belong to a code function")
+    };
+    let Operand::Value(id) = source else {
+        panic!("loaded Dup source must be an SSA value: {source:?}")
+    };
+    let source_type = &values[id.0 as usize].ty;
+    assert!(
+        !crate::middle::ir::ir::is_explicit_unknown_type(source_type),
+        "the loaded Dup source must carry a concrete type, got {source_type:?}"
+    );
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::Call {
+                func: Operand::Const(ConstValue::String(target)),
+                args,
+                ..
+            } if target == drop_target && args.as_slice() == std::slice::from_ref(dup_result)
+        )),
+        "user Drop must consume the Dup result {dup_result:?}: {instructions:?}; values={values:?}"
+    );
 }
 
 fn function_instructions<'a>(
@@ -398,6 +548,342 @@ fn test_dup_lowering_return_emits_dup_for_source() {
         contract_call_count(instructions, "ProbeHandle.dup"),
         1,
         "returning a Dup parameter must duplicate the returned holder"
+    );
+}
+
+#[test]
+fn test_dup_lowering_spawn_upvalue_releases_consume_temporary() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        consume: (value: ProbeHandle) -> Void = {{ return }}\n\
+        noop: () -> Void = {{ return }}\n\
+        main: () -> Void = {{ resource = ProbeHandle(1); result = spawn {{ consume(resource); noop() }}; return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let closure = module
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .all_instructions()
+                .any(|instruction| matches!(instruction, Instruction::LoadUpvalue { .. }))
+        })
+        .expect("spawn task must load its captured ProbeHandle");
+    let load = closure
+        .all_instructions()
+        .find(|instruction| matches!(instruction, Instruction::LoadUpvalue { .. }))
+        .expect("the upvalue chain must have a load")
+        .clone();
+    let instructions: Vec<Instruction> = closure.all_instructions().cloned().collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.dup"),
+        1,
+        "the captured Dup value must create one owning Consume temporary: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "the upvalue Consume temporary must execute its user Drop once: {instructions:?}"
+    );
+    assert_typed_dup_drop_chain(closure, &load, "ProbeHandle.dup", "ProbeHandle.drop");
+}
+
+#[test]
+fn test_dup_lowering_global_releases_consume_temporary() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        resource: ProbeHandle = ProbeHandle(1)\n\
+        consume: (value: ProbeHandle) -> Int = {{ return value.value }}\n\
+        main: () -> Void = {{ observed = consume(resource); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("global Consume must have a main function");
+    let load = main
+        .all_instructions()
+        .find(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Load {
+                    src: Operand::Global(_),
+                    ..
+                }
+            )
+        })
+        .expect("the global Dup chain must load its source slot")
+        .clone();
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.dup"),
+        1,
+        "the global Dup value must create one owning Consume temporary: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "the global Consume temporary must execute its user Drop once: {instructions:?}"
+    );
+    assert_typed_dup_drop_chain(main, &load, "ProbeHandle.dup", "ProbeHandle.drop");
+}
+
+#[test]
+fn test_dup_lowering_spawn_upvalue_borrow_skips_contract_calls() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        read: (T: Type) -> ((value: &T) -> Void) = (value) => {{ return }}\n\
+        noop: () -> Void = {{ return }}\n\
+        main: () -> Void = {{ resource = ProbeHandle(1); result = spawn {{ read(resource); noop() }}; return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let closure = module
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .all_instructions()
+                .any(|instruction| matches!(instruction, Instruction::LoadUpvalue { .. }))
+        })
+        .expect("spawn task must load its borrowed ProbeHandle");
+    let instructions: Vec<Instruction> = closure.all_instructions().cloned().collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.dup"),
+        0,
+        "a borrowed upvalue must not create an owning Dup temporary: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        0,
+        "a borrowed upvalue must not execute the user's owning Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_dup_lowering_global_borrow_skips_contract_calls() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        resource: ProbeHandle = ProbeHandle(1)\n\
+        read: (value: &ProbeHandle) -> Int = {{ return value.value }}\n\
+        main: () -> Void = {{ observed = read(resource); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.dup"),
+        0,
+        "a borrowed global must not create an owning Dup temporary: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        0,
+        "a borrowed global must not execute the user's owning Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_dup_lowering_namespaced_global_releases_consume_temporary() {
+    // Arrange
+    let source = "use probe_lib\nuse probe_lib.{ProbeHandle}\n\
+        consume: (value: ProbeHandle) -> Void = { return }\n\
+        main: () -> Void = { observed = consume(probe_lib.resource); return }";
+
+    // Act
+    let module = compile_imported_probe(source, &imported_probe_library());
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("namespaced global Consume must have a main function");
+    let load = main
+        .all_instructions()
+        .find(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Load {
+                    src: Operand::Global(_),
+                    ..
+                }
+            )
+        })
+        .expect("namespaced global Dup must load its source slot")
+        .clone();
+
+    // Assert
+    assert_typed_dup_drop_chain(
+        main,
+        &load,
+        "probe_lib.ProbeHandle.dup",
+        "probe_lib.ProbeHandle.drop",
+    );
+}
+
+#[test]
+fn test_dup_lowering_namespaced_global_borrow_skips_contract_calls() {
+    // Arrange
+    let source = "use probe_lib\nuse probe_lib.{ProbeHandle}\n\
+        read: (T: Type) -> ((value: &T) -> Void) = (value) => { return }\n\
+        main: () -> Void = { observed = read(probe_lib.resource); return }";
+
+    // Act
+    let module = compile_imported_probe(source, &imported_probe_library());
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "probe_lib.ProbeHandle.dup"),
+        0,
+        "a borrowed namespaced global must not create a Dup temporary: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "probe_lib.ProbeHandle.drop"),
+        0,
+        "a borrowed namespaced global must not execute user Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_dup_lowering_import_alias_global_releases_consume_temporary() {
+    // Arrange
+    let source = "use probe_lib.{ProbeHandle, resource}\n\
+        consume: (value: ProbeHandle) -> Void = { return }\n\
+        main: () -> Void = { observed = consume(resource); return }";
+
+    // Act
+    let module = compile_imported_probe(source, &imported_probe_library());
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("import-alias global Consume must have a main function");
+    let load = main
+        .all_instructions()
+        .find(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Load {
+                    src: Operand::Global(_),
+                    ..
+                }
+            )
+        })
+        .expect("import-alias global Dup must load its source slot")
+        .clone();
+
+    // Assert
+    assert_typed_dup_drop_chain(
+        main,
+        &load,
+        "probe_lib.ProbeHandle.dup",
+        "probe_lib.ProbeHandle.drop",
+    );
+}
+
+#[test]
+fn test_dup_lowering_import_alias_local_owner_executes_qualified_drop() {
+    // Arrange
+    let source = "use probe_lib.{ProbeHandle, resource}\n\
+        main: () -> Void = { local = resource; return }";
+
+    // Act
+    let module = compile_imported_probe(source, &imported_probe_library());
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_local_dup_drop(
+        &instructions,
+        "probe_lib.ProbeHandle.dup",
+        "probe_lib.ProbeHandle.drop",
+    );
+}
+
+#[test]
+fn test_dup_lowering_namespaced_local_owner_executes_qualified_drop() {
+    // Arrange
+    let source = "use probe_lib\nuse probe_lib.{ProbeHandle}\n\
+        main: () -> Void = { local = probe_lib.resource; return }";
+
+    // Act
+    let module = compile_imported_probe(source, &imported_probe_library());
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_local_dup_drop(
+        &instructions,
+        "probe_lib.ProbeHandle.dup",
+        "probe_lib.ProbeHandle.drop",
+    );
+}
+
+#[test]
+fn test_dup_lowering_namespaced_expression_assignment_executes_qualified_drop() {
+    // Arrange
+    let source = "use probe_lib\nuse probe_lib.{ProbeHandle}\n\
+        main: () -> Void = { other = (local = probe_lib.resource); return }";
+
+    // Act
+    let module = compile_imported_probe(source, &imported_probe_library());
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("expression assignment must have a main function");
+    let load = main
+        .all_instructions()
+        .find(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Load {
+                    src: Operand::Global(_),
+                    ..
+                }
+            )
+        })
+        .expect("expression assignment must load its global slot")
+        .clone();
+
+    // Assert
+    assert_typed_dup_drop_chain(
+        main,
+        &load,
+        "probe_lib.ProbeHandle.dup",
+        "probe_lib.ProbeHandle.drop",
     );
 }
 
@@ -783,6 +1269,28 @@ fn test_dup_plan_value_copy_stays_empty() {
         result.release_plan.dups.is_empty(),
         "ValueCopy must not produce a Dup call plan: {:?}",
         result.release_plan.dups
+    );
+}
+
+#[test]
+fn test_dup_plan_void_global_stays_value_copy() {
+    // Arrange
+    let source = "empty = {}\nmain: () -> Void = { e: Void = empty; return }";
+
+    // Act
+    let (module, plan) = compile_probe_with_plan(source);
+
+    // Assert
+    assert!(
+        plan.dups.is_empty(),
+        "Void must remain ValueCopy instead of producing an uncallable Dup plan: {plan:?}"
+    );
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|function| function.name == "main"),
+        "the Void global program must reach IR generation"
     );
 }
 

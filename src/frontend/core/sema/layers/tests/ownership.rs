@@ -335,6 +335,7 @@ fn run_module(
         module,
         &make_test_env(),
         &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
         &Default::default(),
     )
 }
@@ -366,6 +367,7 @@ fn run_check_on(
     checker.check_module(
         &make_module(vec![make_binding(name, params, stmts)]),
         &make_test_env(),
+        &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
         &Default::default(),
     )
@@ -1608,6 +1610,7 @@ fn test_check_ownership_entry_proves_valid_module() {
             &module,
             &env,
             &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
             &Default::default(),
         );
 
@@ -1642,6 +1645,7 @@ fn test_check_ownership_entry_shares_guards_cleared() {
         &mut ctx,
         &module,
         &env,
+        &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
         &Default::default(),
     );

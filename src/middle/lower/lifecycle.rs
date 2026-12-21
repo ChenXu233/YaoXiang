@@ -164,7 +164,20 @@ impl AstToIrGenerator {
         slot: usize,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
-        let Some(ty) = self.local_value_type(slot) else {
+        let planned = self
+            .release_plan
+            .typed_drops
+            .values()
+            .flatten()
+            .find(|drop| {
+                drop.var == name
+                    && self
+                        .cur_locals
+                        .get(slot)
+                        .is_some_and(|local| local.scope_depth == drop.scope_depth + 1)
+            })
+            .map(|drop| drop.ty.clone());
+        let Some(ty) = planned.or_else(|| self.local_value_type(slot)) else {
             return Ok(());
         };
         self.initialize_ownership_flag_typed(name, slot, &ty, instructions)
@@ -503,6 +516,7 @@ impl AstToIrGenerator {
                 .build()
             })?;
         let target = method.target.expect("lifecycle_method checked target");
+        self.note_value_type(&source, ty.clone());
         self.note_value_type(&result, ty);
         instructions.push(Instruction::Call {
             dst: Some(result),
@@ -517,6 +531,39 @@ impl AstToIrGenerator {
                 .build());
         }
         Ok(true)
+    }
+
+    /// 普通 Local/Global 读取的单一降级：已证明的 Dup occurrence 发普通调用，
+    /// 其余读取保留原有 Load。两个 span 分离以保留调用方现有的源码坐标。
+    pub(in crate::middle) fn emit_planned_dup_or_load(
+        &mut self,
+        source: Operand,
+        result: Operand,
+        dup_span: Span,
+        load_span: Span,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        let source = if matches!(&source, Operand::Global(_))
+            && self.release_plan.dup_type(dup_span).is_some()
+        {
+            let loaded = self.next_temp_reg();
+            instructions.push(Instruction::Load {
+                dst: loaded.clone(),
+                src: source,
+                span: load_span,
+            });
+            loaded
+        } else {
+            source
+        };
+        if !self.emit_planned_dup(source.clone(), result.clone(), dup_span, instructions)? {
+            instructions.push(Instruction::Load {
+                dst: result,
+                src: source,
+                span: load_span,
+            });
+        }
+        Ok(())
     }
 
     /// 找出既未绑定也未读取、且类型具有已证明用户 Drop 的 direct Call 结果。
@@ -600,7 +647,7 @@ impl AstToIrGenerator {
         values: &[ValueInfo],
         discarded_results: &std::collections::HashSet<u32>,
     ) -> Result<(), Diagnostic> {
-        let owned_values: std::collections::HashSet<u32> = blocks
+        let mut owned_values: std::collections::HashMap<u32, MonoType> = blocks
             .iter()
             .flat_map(|block| block.instructions.iter())
             .filter_map(|instruction| match instruction {
@@ -608,25 +655,34 @@ impl AstToIrGenerator {
                     dst: Some(Operand::Value(id)),
                     span,
                     ..
-                } if self.release_plan.dup_type(*span).is_some() => Some(id.0),
+                } => self
+                    .release_plan
+                    .dup_type(*span)
+                    .cloned()
+                    .map(|ty| (id.0, ty)),
                 Instruction::Load {
                     dst: Operand::Value(id),
                     src: Operand::Local(_),
                     span,
-                } if self.release_plan.consume_value_moves.contains(span) => Some(id.0),
+                } if self.release_plan.consume_value_moves.contains(span) => values
+                    .get(id.0 as usize)
+                    .map(|info| (id.0, info.ty.clone())),
                 _ => None,
             })
             .collect();
-        let mut owned_values = owned_values
-            .into_iter()
-            .chain(
-                self.owned_move_values
-                    .iter()
-                    .filter(|(frame, _)| *frame == self.cur_frame)
-                    .map(|(_, id)| *id),
-            )
-            .collect::<std::collections::HashSet<_>>();
-        owned_values.extend(discarded_results.iter().copied());
+        for (frame, id) in &self.owned_move_values {
+            if *frame != self.cur_frame {
+                continue;
+            }
+            if let Some(info) = values.get(*id as usize) {
+                owned_values.entry(*id).or_insert_with(|| info.ty.clone());
+            }
+        }
+        for id in discarded_results {
+            if let Some(info) = values.get(*id as usize) {
+                owned_values.entry(*id).or_insert_with(|| info.ty.clone());
+            }
+        }
         for block in blocks {
             for instruction in &mut block.instructions {
                 let Instruction::Drop { src, span } = instruction else {
@@ -635,10 +691,7 @@ impl AstToIrGenerator {
                 let Operand::Value(id) = src else {
                     continue;
                 };
-                let ty = owned_values
-                    .contains(&id.0)
-                    .then(|| values.get(id.0 as usize).map(|info| info.ty.clone()))
-                    .flatten();
+                let ty = owned_values.get(&id.0).cloned();
                 if let Some(ty) = ty {
                     *instruction = self.typed_drop(src.clone(), ty, *span)?;
                 }

@@ -1,4 +1,4 @@
-//! RFC-009 §1.2/§3.2：普通/native Dup/Drop 的 VM 直驱与零生产 IR 负例。
+//! RFC-009 §1.2/§2.4/§3.2：普通/native Dup/Drop 的 VM 直驱与零生产 IR 负例。
 //!
 //! 准入门（证明）：逻辑持有数必须随 Dup 增加、随每次 Drop 减少，最后持有者
 //! 才能 destroy；直接观察 native 契约计数比观察 Rust 表示层 clone 更强且与槽位无关。
@@ -682,6 +682,96 @@ fn test_native_consume_releases_dup_temporary_and_source_once() {
         DESTROY_CALLS.load(Ordering::SeqCst),
         1,
         "only the final holder drop may destroy"
+    );
+}
+
+#[test]
+fn test_native_spawn_upvalue_consume_releases_dup_temporary() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        consume: (value: ProbeHandle) -> Int = { return value.value }
+        noop: () -> Void = { return }
+        main: () -> Void = { resource = ProbeHandle(1); result = spawn { consume(resource); noop() }; return }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "spawn upvalue Consume must execute successfully: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the captured value must create one owning Consume temporary"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the Consume temporary and source local must each Drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the completed spawn must not leak its Consume temporary"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final source-holder Drop may destroy the payload"
+    );
+}
+
+#[test]
+fn test_native_global_consume_releases_only_dup_temporary() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        resource: ProbeHandle = ProbeHandle(1)
+        consume: (value: ProbeHandle) -> Int = { return value.value }
+        main: () -> Void = { observed = consume(resource); return }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "global Consume must execute successfully: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the global value must create one owning Consume temporary"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the Consume temporary drops; the global root remains alive"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        1,
+        "exactly the global root must remain after main returns"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        0,
+        "releasing a global Consume temporary must not destroy the global payload"
     );
 }
 

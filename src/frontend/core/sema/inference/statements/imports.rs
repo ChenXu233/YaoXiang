@@ -122,6 +122,11 @@ impl StatementChecker {
                     .or_else(|| export.mono_type.clone())
                     .or_else(|| self.native_signatures.get(&export.name).cloned())
                     .unwrap_or_else(|| self.default_callable_type());
+                let chosen = crate::frontend::module::qualify_export_type(
+                    &self.module_registry,
+                    export,
+                    chosen,
+                );
                 self.freshen_imported_type_vars(chosen)
             }
         }

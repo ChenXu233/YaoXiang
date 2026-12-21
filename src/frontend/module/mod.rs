@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
-use crate::frontend::core::types::identity::DefPath;
+use crate::frontend::core::types::identity::{DefPath, Nominal};
 use crate::frontend::core::types::mono::MonoType;
 use crate::frontend::core::types::trait_data::TraitImplementation;
 use crate::util::span::Span;
@@ -173,6 +173,70 @@ pub struct Export {
     /// 同款：`const_params` 留空，q=0 名以 [`Export::const_binders`] 为登记口），
     /// 判定函数零改动。
     pub call_site_params: Vec<String>,
+}
+
+/// 恢复导出值中定义模块自己的名义类型；只有定义模块实际导出的
+/// Type 才参与替换，标准库和其它模块的同名写名保持原身份。
+pub(in crate::frontend) fn qualify_export_type(
+    registry: &registry::ModuleRegistry,
+    export: &Export,
+    ty: MonoType,
+) -> MonoType {
+    let Some((module_key, _)) = export.full_path.rsplit_once('.') else {
+        return ty;
+    };
+    let Some(exports) = registry.get_exports(module_key) else {
+        return ty;
+    };
+    let qualify = |name: &Nominal| {
+        if !name.module().is_empty() {
+            return None;
+        }
+        exports
+            .get(name.bare())
+            .filter(|export| export.kind == ExportKind::Type && export.mono_type.is_some())
+            .and_then(|_| Nominal::item(module_key, name.bare()))
+    };
+    match ty {
+        MonoType::TypeRef(name) => qualify(&name)
+            .map(MonoType::TypeRef)
+            .unwrap_or(MonoType::TypeRef(name)),
+        MonoType::Struct(mut structure) => {
+            if let Some(identity) = qualify(&structure.identity) {
+                structure.identity = identity;
+            }
+            MonoType::Struct(structure)
+        }
+        MonoType::Enum(mut enumeration) => {
+            if let Some(identity) = qualify(&enumeration.name) {
+                enumeration.name = identity;
+            }
+            MonoType::Enum(enumeration)
+        }
+        MonoType::Generic { name, args } => {
+            let name = qualify(&name).unwrap_or(name);
+            let args = args
+                .into_iter()
+                .map(|arg| qualify_export_type(registry, export, arg))
+                .collect();
+            MonoType::Generic { name, args }
+        }
+        MonoType::Fn {
+            params,
+            return_type,
+        } => MonoType::Fn {
+            params: params
+                .into_iter()
+                .map(|param| qualify_export_type(registry, export, param))
+                .collect(),
+            return_type: Box::new(qualify_export_type(registry, export, *return_type)),
+        },
+        MonoType::Ref { mutable, inner } => MonoType::Ref {
+            mutable,
+            inner: Box::new(qualify_export_type(registry, export, *inner)),
+        },
+        other => other,
+    }
 }
 
 /// 类型定义导出载荷（见 [`Export::type_payload`]）。

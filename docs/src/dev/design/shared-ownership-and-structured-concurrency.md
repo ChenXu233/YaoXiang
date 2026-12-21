@@ -254,8 +254,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
 ### 实施切片与接合
 
 - C1A 已使用内部测试句柄验证类型契约、跨模块导出、普通 Call 与 Consume/Borrow 事实，并通过独立复审；generic 生命周期本体与执行链、discarded
-  direct Call 死结果均有 lowering 与 VM 直驱；closure upvalue、global、非 Call dead
-  SSA、wrapped/liveness 回边用户 Drop 仍无专门直驱；
+  direct Call 死结果均有 lowering 与 VM 直驱；closure
+  upvalue、global（含跨模块限定名与别名）的 Dup 读取、Consume 临时值及局部 owning
+  Drop 均有直驱；非 Call dead SSA、wrapped/liveness 回边用户 Drop 仍无专门直驱；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；
