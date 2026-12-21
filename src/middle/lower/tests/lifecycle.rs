@@ -967,6 +967,38 @@ fn test_drop_lowering_discarded_direct_call_releases_result() {
 }
 
 #[test]
+fn test_discarded_branch_lowering_releases_only_unbound_results() {
+    // Arrange
+    let source = format!(
+        r#"{PROBE_CONTRACT}
+        make: (n: Int) -> ProbeHandle = {{ return ProbeHandle(n) }}
+        discard: (side: Bool) -> Void = {{ (if side {{ make(1) }} else {{ make(2) }}); return }}
+        tail: (side: Bool) -> Void = {{ if side {{ make(1) }} else {{ make(2) }} }}
+        forward: (side: Bool) -> ProbeHandle = {{ if side {{ make(1) }} else {{ make(2) }} }}
+    "#
+    );
+
+    // Act
+    let module = compile_probe(&source);
+
+    // Assert
+    for name in ["discard", "tail", "forward"] {
+        let instructions = all_function_instructions(&module, name);
+        let has_drop = instructions.iter().any(|instruction| matches!(
+            instruction, Instruction::Call { func: Operand::Const(ConstValue::String(target)), .. }
+                if target == "ProbeHandle.drop"
+        ));
+        assert_eq!(
+            has_drop,
+            name != "forward",
+            "only discarded branch results need a user Drop in {name}: {instructions:?}"
+        );
+    }
+    crate::middle::ir::verify::verify_ssa(&module)
+        .expect("branch result disposal must preserve strict SSA");
+}
+
+#[test]
 fn test_drop_lowering_bound_direct_call_releases_result_once() {
     // Arrange
     let source = format!(
@@ -1024,6 +1056,103 @@ fn test_discarded_call_analysis_phi_incoming_counts_as_use() {
     assert!(
         !with_phi.contains(&0),
         "a direct Call value used only by Phi incoming must not be discarded"
+    );
+}
+
+#[test]
+fn test_discarded_branch_loop_phi_keeps_incoming_uses() {
+    // Arrange: the entry value can survive a zero-iteration loop; the back edge
+    // carries the next iteration value. Neither is an ordinary dead definition.
+    let generator = candidate_generator();
+    let blocks = crate::middle::ir::ir::partition_blocks(vec![
+        direct_call_value(),
+        Instruction::Jmp {
+            target: 2,
+            span: Span::dummy(),
+        },
+        Instruction::Phi {
+            dst: Operand::Value(ValueId(1)),
+            incoming: vec![
+                (0, Operand::Value(ValueId(0))),
+                (2, Operand::Value(ValueId(2))),
+            ],
+            span: Span::dummy(),
+        },
+        Instruction::JmpIfNot {
+            cond: Operand::Local(0),
+            target: 6,
+            span: Span::dummy(),
+        },
+        Instruction::Call {
+            dst: Some(Operand::Value(ValueId(2))),
+            func: Operand::Const(ConstValue::String("next".to_string())),
+            args: Vec::new(),
+            span: Span::dummy(),
+            def: None,
+        },
+        Instruction::Jmp {
+            target: 2,
+            span: Span::dummy(),
+        },
+        Instruction::Ret {
+            value: Some(Operand::Value(ValueId(1))),
+            span: Span::dummy(),
+        },
+    ]);
+    let mut values = candidate_values(3);
+    values[1].defining_block = 1;
+    values[2].defining_block = 2;
+
+    // Act
+    let discarded = generator
+        .discarded_direct_call_results(&blocks, &values, &[], Some(&MonoType::Void))
+        .expect("analyzing loop-carried holders must succeed");
+
+    // Assert
+    assert!(
+        discarded.is_empty(),
+        "a loop Phi cannot be treated as a discarded forward transfer: {discarded:?}"
+    );
+}
+
+#[test]
+fn test_discarded_branch_other_uses_protect_forwarded_owner() {
+    // Arrange
+    let generator = candidate_generator();
+    let mut block = direct_call_block();
+    block.instructions.push(Instruction::Move {
+        dst: Operand::Value(ValueId(1)),
+        src: Operand::Value(ValueId(0)),
+        span: Span::dummy(),
+    });
+    let values = candidate_values(2);
+    let analyze = |block, pins| {
+        generator
+            .discarded_direct_call_results(&[block], &values, pins, None)
+            .expect("analyzing a forwarded direct Call must succeed")
+    };
+
+    // Act
+    let dead = analyze(block.clone(), &[]);
+    let pinned = analyze(block.clone(), &[(ValueId(1), 0)]);
+    block.instructions.push(Instruction::Ret {
+        value: Some(Operand::Value(ValueId(0))),
+        span: Span::dummy(),
+    });
+    let returned = analyze(block, &[]);
+
+    // Assert
+    assert!(
+        dead.contains(&0),
+        "dead transfer alone must not keep the owner alive"
+    );
+    assert!(
+        pinned.is_empty(),
+        "a named destination takes responsibility for the source"
+    );
+    assert!(
+        returned.is_empty(),
+        "a dead copy cannot cancel a real use of the same source"
     );
 }
 

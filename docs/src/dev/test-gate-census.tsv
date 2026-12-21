@@ -130,6 +130,13 @@ test_slots_unified_read_write_after_merge	src/backends/interpreter/tests/frames.
 test_native_dup_drop_vm_destroys_only_last_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_generic_dup_drop_vm_destroys_only_last_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx4 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_discarded_direct_call_releases_result	src/backends/interpreter/tests/lifecycle.rs	assert_eqx4 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_moves_release_each_taken_arm	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_void_tail_releases_selected_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_mixed_local_read_never_drops_twice	src/backends/interpreter/tests/lifecycle.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_nested_forwarding_releases_once	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_bound_result_keeps_local_owner	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_return_survives_borrow_until_owner_exit	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_without_else_skips_untaken_owner	src/backends/interpreter/tests/lifecycle.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_bare_return_releases_live_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_nested_return_releases_outer_and_reassigned	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_try_after_consume_does_not_drop_moved_holder	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2341,8 +2348,11 @@ test_dup_lowering_namespaced_expression_assignment_executes_qualified_drop	src/m
 test_drop_lowering_scope_exit_emits_drop_call	src/middle/lower/tests/lifecycle.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_drop_lowering_return_releases_before_ret	src/middle/lower/tests/lifecycle.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_drop_lowering_discarded_direct_call_releases_result	src/middle/lower/tests/lifecycle.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_lowering_releases_only_unbound_results	src/middle/lower/tests/lifecycle.rs	assert_eqx1 matchesx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_drop_lowering_bound_direct_call_releases_result_once	src/middle/lower/tests/lifecycle.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_discarded_call_analysis_phi_incoming_counts_as_use	src/middle/lower/tests/lifecycle.rs	assertx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_loop_phi_keeps_incoming_uses	src/middle/lower/tests/lifecycle.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_discarded_branch_other_uses_protect_forwarded_owner	src/middle/lower/tests/lifecycle.rs	assertx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_discarded_call_analysis_pinned_value_is_not_discarded	src/middle/lower/tests/lifecycle.rs	assertx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_drop_lowering_returned_direct_call_preserves_result	src/middle/lower/tests/lifecycle.rs	assert_eqx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_drop_lowering_inferred_lambda_return_preserves_direct_call_result	src/middle/lower/tests/lifecycle.rs	assert_eqx1 matchesx1 expectx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留

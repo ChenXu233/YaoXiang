@@ -270,6 +270,46 @@ fn assert_single_holder_released(source: &str) {
     );
 }
 
+fn assert_branch_holders(
+    body: &str,
+    side: bool,
+    temporaries: usize,
+) {
+    // Keep an independent local alive across each branch, including the read-only arm.
+    let holders = 1 + temporaries;
+    let _counter_guard = lock_counters(holders);
+    let source = format!(
+        r#"
+        LinearHandle: Type = {{ value: Int, Drop(LinearHandle), drop = probe_drop[0], }}
+        make: (n: Int) -> LinearHandle = {{ return LinearHandle(n) }}
+        run: (side: Bool) -> Void = {{ h = make(9); {body} }}
+        main: () -> Void = {{ run({side}) }}
+        main()
+    "#
+    );
+    let module = native_module(&source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "branch must execute: {execution:?} for {source}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        holders,
+        "one Drop per owner for {source}"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "no leaked holder for {source}"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "destroy only after the final holder for {source}"
+    );
+}
+
 fn assert_direct_calls(
     ir: &ModuleIR,
     target: &str,
@@ -454,6 +494,109 @@ fn test_native_discarded_direct_call_releases_result() {
         1,
         "only the final discarded-result Drop may destroy the payload"
     );
+}
+
+#[test]
+fn test_discarded_branch_moves_release_each_taken_arm() {
+    // Arrange
+    let body = "(if side { make(1) } else { make(2) }); return";
+
+    // Act & Assert
+    for side in [true, false] {
+        assert_branch_holders(body, side, 1);
+    }
+}
+
+#[test]
+fn test_discarded_branch_void_tail_releases_selected_holder() {
+    // Arrange
+    let body = "if side { make(1) } else { make(2) }";
+
+    // Act & Assert
+    for side in [true, false] {
+        assert_branch_holders(body, side, 1);
+    }
+}
+
+#[test]
+fn test_discarded_branch_mixed_local_read_never_drops_twice() {
+    // Arrange
+    let body = "if side { make(1) } else { h }";
+
+    // Act & Assert
+    assert_branch_holders(body, false, 0);
+    assert_branch_holders(body, true, 1);
+}
+
+#[test]
+fn test_discarded_branch_nested_forwarding_releases_once() {
+    // Arrange
+    let body = "if side { if side { make(1) } else { make(2) } } else { make(3) }";
+
+    // Act & Assert
+    assert_branch_holders(body, true, 1);
+}
+
+#[test]
+fn test_discarded_branch_bound_result_keeps_local_owner() {
+    assert_branch_holders(
+        "bound = if side { make(1) } else { make(2) }; bound.value",
+        false,
+        1,
+    );
+}
+
+#[test]
+fn test_discarded_branch_return_survives_borrow_until_owner_exit() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        pick: (side: Bool) -> LinearHandle = { if side { LinearHandle(1) } else { LinearHandle(2) } }
+        read: (value: &LinearHandle) -> Int = { return value.value }
+        main: () -> Void = { h = pick(false); probe_expect_two(read(h)) }
+        main()
+        "#,
+        &[
+            ("probe_drop", "(self: Self) -> Void"),
+            ("probe_expect_two", "(value: Int) -> Void"),
+        ],
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "a returned holder must stay readable: {execution:?}"
+    );
+    assert_eq!(
+        EXPECT_TWO_CALLS.load(Ordering::SeqCst),
+        1,
+        "the borrow must observe the selected holder"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final owner drops the result"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the returned holder must not leak"
+    );
+}
+
+#[test]
+fn test_discarded_branch_without_else_skips_untaken_owner() {
+    // Arrange
+    let body = "if side { make(1) }";
+
+    // Act & Assert
+    assert_branch_holders(body, false, 0);
+    assert_branch_holders(body, true, 1);
 }
 
 #[test]

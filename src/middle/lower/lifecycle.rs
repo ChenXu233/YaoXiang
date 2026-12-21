@@ -1,10 +1,13 @@
 //! Dup/Drop 契约到普通 direct Call 的唯一降级实现。
 
+use std::collections::{HashMap, HashSet};
+
 use crate::frontend::core::sema::layers::ownership::{find_trait_implementation, TypedDrop};
 use crate::frontend::core::types::trait_data::TraitMethodImplementation;
 use crate::frontend::core::types::MonoType;
 use crate::middle::ir::ir::{
-    BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, Operand, ValueInfo,
+    BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, Operand, ValueId,
+    ValueInfo,
 };
 use crate::middle::lower::AstToIrGenerator;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
@@ -566,21 +569,20 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    /// 找出既未绑定也未读取、且类型具有已证明用户 Drop 的 direct Call 结果。
-    ///
-    /// 使用事实必须覆盖整个函数：只看定义块会把 Phi incoming 当成 dead；值钉子
-    /// 则代表没有额外 Load 的具名绑定，也必须保留给既有作用域释放计划。返回契约
-    /// 已稳定为 Void 时，`Ret.value` 只是尾表达式求值形态，不向调用方转移所有权；
-    /// 返回类型仍待推导的 lambda 不享受这条例外。
+    /// 反向追踪无人接管的结果。仅撤销无活跃去向的 SSA 转发：普通读取、具名槽、
+    /// 真正的返回与循环携带值都保留使用。混合分支按来源判断，不能按 Phi 结果
+    /// 的类型给借用或局部读取补析构。
     pub(in crate::middle) fn discarded_direct_call_results(
         &self,
         blocks: &[BasicBlock],
         values: &[ValueInfo],
-        pinned: &[(crate::middle::ir::ir::ValueId, usize)],
+        pinned: &[(ValueId, usize)],
         return_type: Option<&MonoType>,
-    ) -> Result<std::collections::HashSet<u32>, Diagnostic> {
-        let mut used = std::collections::HashSet::new();
-        for instruction in blocks.iter().flat_map(|block| block.instructions.iter()) {
+    ) -> Result<HashSet<u32>, Diagnostic> {
+        // Phi incoming 也是使用；钉子等价于具名绑定额外读取一次，不随转发抵消。
+        let mut uses = vec![0usize; values.len()];
+        for instruction in blocks.iter().flat_map(|b| &b.instructions) {
+            // 只有已确定的 Void 尾表达式不转移所有权，待推导的 lambda 仍保留返回值。
             if matches!(return_type, Some(MonoType::Void))
                 && matches!(instruction, Instruction::Ret { .. })
             {
@@ -588,35 +590,125 @@ impl AstToIrGenerator {
             }
             for operand in instruction.use_operands() {
                 if let Operand::Value(id) = operand {
-                    used.insert(id.0);
+                    uses[id.0 as usize] += 1;
                 }
             }
         }
-        let pinned: std::collections::HashSet<u32> = pinned.iter().map(|(id, _)| id.0).collect();
-        let mut discarded = std::collections::HashSet::new();
-        for instruction in blocks.iter().flat_map(|block| block.instructions.iter()) {
-            let Instruction::Call {
-                dst: Some(Operand::Value(id)),
-                span,
-                ..
-            } = instruction
-            else {
-                continue;
-            };
-            if used.contains(&id.0) || pinned.contains(&id.0) {
-                continue;
-            }
-            let Some(info) = values.get(id.0 as usize) else {
-                continue;
-            };
-            if self
-                .lifecycle_method("Drop", &info.ty, "drop", *span)?
-                .is_some()
-            {
-                discarded.insert(id.0);
+        for (id, _) in pinned {
+            uses[id.0 as usize] += 1;
+        }
+
+        // 块标签按布局递增。逆序只抵消同块 Move 和严格前向 Phi，因而无需迭代，
+        // 也不会跨过循环头，把上一轮仍要传递的值当作废弃结果。
+        let mut discarded = HashSet::new();
+        for block in blocks.iter().rev() {
+            for instruction in block.instructions.iter().rev() {
+                match instruction {
+                    Instruction::Move {
+                        dst: Operand::Value(dst),
+                        src: Operand::Value(src),
+                        ..
+                    } if uses[dst.0 as usize] == 0
+                        && values[src.0 as usize].defining_block == block.label =>
+                    {
+                        uses[src.0 as usize] -= 1;
+                    }
+                    Instruction::Phi {
+                        dst: Operand::Value(dst),
+                        incoming,
+                        ..
+                    } if uses[dst.0 as usize] == 0
+                        && incoming.iter().all(|(pred, _)| *pred < block.label) =>
+                    {
+                        for (pred, source) in incoming {
+                            let Operand::Value(src) = source else {
+                                continue;
+                            };
+                            // 只回到定义所在的独占前驱；条件出边需要边级释放。
+                            if values[src.0 as usize].defining_block == *pred
+                                && blocks
+                                    .get(*pred)
+                                    .is_some_and(|b| b.successors == [block.label])
+                            {
+                                uses[src.0 as usize] -= 1;
+                            }
+                        }
+                    }
+                    Instruction::Call {
+                        dst: Some(Operand::Value(id)),
+                        span,
+                        ..
+                    } if uses[id.0 as usize] == 0
+                        && self
+                            .lifecycle_method("Drop", &values[id.0 as usize].ty, "drop", *span)?
+                            .is_some() =>
+                    {
+                        discarded.insert(id.0);
+                    }
+                    _ => {}
+                }
             }
         }
         Ok(discarded)
+    }
+
+    /// 已确认丢弃的持有者不能继续被 Move/Phi 读取。用 Void 表达这些纯转发的
+    /// 空结果，保持原块边界和跳转坐标，其他调用、局部读取及其副作用不变。
+    pub(super) fn clear_discarded_transfers(
+        blocks: &mut [BasicBlock],
+        values: &mut [ValueInfo],
+        discarded: &HashSet<u32>,
+    ) {
+        if discarded.is_empty() {
+            return;
+        }
+        let mut cleared = discarded.clone();
+        for block in blocks {
+            let phi_count = block
+                .instructions
+                .iter()
+                .take_while(|i| matches!(i, Instruction::Phi { .. }))
+                .count();
+            for instruction in &mut block.instructions {
+                let dst = match instruction {
+                    Instruction::Move {
+                        dst: Operand::Value(dst),
+                        src: Operand::Value(src),
+                        ..
+                    } if cleared.contains(&src.0) => *dst,
+                    Instruction::Phi {
+                        dst: Operand::Value(dst),
+                        incoming,
+                        ..
+                    } if incoming.iter().any(
+                        |(_, op)| matches!(op, Operand::Value(id) if cleared.contains(&id.0)),
+                    ) =>
+                    {
+                        *dst
+                    }
+                    Instruction::Ret {
+                        value: Some(Operand::Value(id)),
+                        span,
+                    } if cleared.contains(&id.0) => {
+                        *instruction = Instruction::Ret {
+                            value: None,
+                            span: *span,
+                        };
+                        continue;
+                    }
+                    _ => continue,
+                };
+                cleared.insert(dst.0);
+                values[dst.0 as usize].ty = MonoType::Void;
+                *instruction = Instruction::Load {
+                    dst: Operand::Value(dst),
+                    src: Operand::Const(ConstValue::Void),
+                    span: instruction.span(),
+                };
+            }
+            // 仍有活跃 Phi 时，它们必须在所有普通指令之前。
+            block.instructions[..phi_count].sort_by_key(|i| !matches!(i, Instruction::Phi { .. }));
+        }
     }
 
     /// 将一个释放事实降级为普通 Drop 调用；未声明 Drop 的旧类型保持通用 Drop。
@@ -640,14 +732,14 @@ impl AstToIrGenerator {
         })
     }
 
-    /// 只有真实 Dup Call 的 SSA 结果是拥有者；其它 liveness Drop 保持 IR 事实。
+    /// 只有已证明的 Dup、Consume 移动和丢弃结果执行用户 Drop，普通读取保留活性标记。
     pub(in crate::middle) fn lower_value_drops(
         &self,
         blocks: &mut [BasicBlock],
-        values: &[ValueInfo],
-        discarded_results: &std::collections::HashSet<u32>,
+        values: &mut Vec<ValueInfo>,
+        discarded_results: &HashSet<u32>,
     ) -> Result<(), Diagnostic> {
-        let mut owned_values: std::collections::HashMap<u32, MonoType> = blocks
+        let mut owned_values: HashMap<u32, MonoType> = blocks
             .iter()
             .flat_map(|block| block.instructions.iter())
             .filter_map(|instruction| match instruction {
@@ -694,6 +786,16 @@ impl AstToIrGenerator {
                 let ty = owned_values.get(&id.0).cloned();
                 if let Some(ty) = ty {
                     *instruction = self.typed_drop(src.clone(), ty, *span)?;
+                    // 无 dst 的字节码调用写回槽 0。给 Void 结果独立的 SSA 定义，
+                    // 既不覆盖活跃局部，也不重复定义被消费的值。
+                    if let Instruction::Call { dst, .. } = instruction {
+                        *dst = Some(Operand::Value(ValueId(values.len() as u32)));
+                        values.push(ValueInfo {
+                            ty: MonoType::Void,
+                            debug_name: None,
+                            defining_block: block.label,
+                        });
+                    }
                 }
             }
         }
