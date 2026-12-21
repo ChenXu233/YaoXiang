@@ -95,6 +95,23 @@ repos:
         exclude: '^docs/(node_modules|public|dist|superpowers)/|^docs/src/\.vitepress/|^docs/src/(en|ja|ru|archive)/|^docs/src/design/rfc/(deprecated|rejected)/'
         stages: [pre-commit]
 
+      - id: prettier-md
+        name: prettier format zh docs
+        # docs/ 下源文的 prettier 门禁（站点 zh 源文与 docs/gh GitHub 页；两侧手维护）。
+        # 此前 prettier 只在 auto-translate 流水线以
+        # --check + continue-on-error 跑，格式漂移永远只是日志（2026-12-21 全站清零前
+        # 81 个文件带病存活数月即证据），本地无任何拦截——本钩子补上执行点。
+        # 包装脚本负责：仓库根 → docs/ 的路径映射、pnpm exec 兜底、复用
+        # docs/.prettierignore（生成器管辖页不参与 prettier）。语义与
+        # markdownlint --fix 一致：就地修复，文件被改时退出 1，重新 git add 再提交。
+        # 站点 en 镜像不在此管：由 auto-translate 流水线 prettier --write 处理。
+        entry: python scripts/hooks/prettier-md.py
+        language: system
+        files: '^docs/.*\.md$'
+        types: [markdown]
+        exclude: '^docs/(node_modules|public|dist|superpowers)/|^docs/src/\.vitepress/|^docs/src/(en|ja|ru|archive)/|^docs/src/design/rfc/(deprecated|rejected)/'
+        stages: [pre-commit]
+
       - id: test-gate-census
         name: 测试门禁普查表与当前树一致
         # 普查表与分布页都是生成物：改了测试（增删改名、断言变化）就必须同提交再生，

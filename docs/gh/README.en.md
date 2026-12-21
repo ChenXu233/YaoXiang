@@ -11,21 +11,22 @@
 
 ## Introduction
 
-YaoXiang (爻象) is **an experimental programming language under active development**, designed to explore the fusion of type theory, ownership models, and natural syntax.
+YaoXiang (爻象) is **an experimental programming language under active development**, designed to
+explore the fusion of type theory, ownership models, and natural syntax.
 
-> **Project Status: Experimental Validation**
-> This is a research project for learning compiler development. The implementation is incomplete and not production-ready.
+> **Project Status: Experimental Validation** This is a research project for learning compiler
+> development. The implementation is incomplete and not production-ready.
 
 ### Core Design Goals
 
-| Goal | Description |
-|------|-------------|
-| **Everything is Type** | Values, functions, modules, generics — all are types; types are first-class citizens |
-| **Unified Syntax** | Everything is `name: type = value` — one rule covers all declarations |
-| **Natural Syntax** | Python-like readability, close to natural language |
-| **Ownership Model** | Move semantics + borrow tokens + ref sharing — no GC, no lifetime annotations |
-| **Concurrency Model** | Synchronous syntax, asynchronous essence (design phase, not yet implemented) |
-| **Value-Dependent Types** | Types can depend on values, enabling compile-time dimension verification |
+| Goal                      | Description                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| **Everything is Type**    | Values, functions, modules, generics — all are types; types are first-class citizens |
+| **Unified Syntax**        | Everything is `name: type = value` — one rule covers all declarations                |
+| **Natural Syntax**        | Python-like readability, close to natural language                                   |
+| **Ownership Model**       | Move semantics + borrow tokens + ref sharing — no GC, no lifetime annotations        |
+| **Concurrency Model**     | Synchronous syntax, asynchronous essence (design phase, not yet implemented)         |
+| **Value-Dependent Types** | Types can depend on values, enabling compile-time dimension verification             |
 
 ## Code Examples
 
@@ -96,22 +97,24 @@ main: () -> Void = {
 
 YaoXiang has only one declaration form: **`identifier : type = expression`**
 
-| Concept | Notation |
-|---------|----------|
-| Variable | `x: Int = 42` |
-| Function | `add: (a: Int, b: Int) -> Int = a + b` |
-| Record type | `Point: Type = { x: Float, y: Float }` |
-| Interface | `Drawable: Type = { draw: (Surface) -> Void }` |
+| Concept      | Notation                                                    |
+| ------------ | ----------------------------------------------------------- |
+| Variable     | `x: Int = 42`                                               |
+| Function     | `add: (a: Int, b: Int) -> Int = a + b`                      |
+| Record type  | `Point: Type = { x: Float, y: Float }`                      |
+| Interface    | `Drawable: Type = { draw: (Surface) -> Void }`              |
 | Generic type | `List: (T: Type) -> Type = { data: Array(T), length: Int }` |
-| Method | `Point.draw: (self: &Point, s: Surface) -> Void = ...` |
+| Method       | `Point.draw: (self: &Point, s: Surface) -> Void = ...`      |
 
-**No `fn`, `struct`, `trait`, `impl` keywords.** `Type` is the only metatype keyword in the language.
+**No `fn`, `struct`, `trait`, `impl` keywords.** `Type` is the only metatype keyword in the
+language.
 
 See [RFC-010: Unified Type Syntax](docs/src/design/rfc/accepted/010-unified-type-syntax.md).
 
 ### Generics & Value-Dependent Types
 
-YaoXiang's generic system supports **types depending on values**, enabling compile-time dimension verification:
+YaoXiang's generic system supports **types depending on values**, enabling compile-time dimension
+verification:
 
 ```yaoxiang
 # Matrix type: dimensions determined at compile time
@@ -148,11 +151,15 @@ cargo test
 cargo run --example hello
 ```
 
-> Z3 is the SMT solving module used by the compiler for compile-time predicate proving (RFC-027). `tools/setup-z3` automatically downloads a prebuilt package matching your platform from GitHub Releases to `.z3/`, and writes `.cargo/config.toml`. After first run, `cargo build` works directly. See [RFC-027](docs/src/design/rfc/accepted/027-compile-time-evaluation-types.md).
+> Z3 is the SMT solving module used by the compiler for compile-time predicate proving (RFC-027).
+> `tools/setup-z3` automatically downloads a prebuilt package matching your platform from GitHub
+> Releases to `.z3/`, and writes `.cargo/config.toml`. After first run, `cargo build` works
+> directly. See [RFC-027](docs/src/design/rfc/accepted/027-compile-time-evaluation-types.md).
 
 ### Development Environment Setup
 
-We use `pre-commit` to run project checks before each commit (cross-platform). The repo includes `.pre-commit-config.yaml`, which runs `cargo fmt` and `cargo clippy`.
+We use `pre-commit` to run project checks before each commit (cross-platform). The repo includes
+`.pre-commit-config.yaml`, which runs `cargo fmt` and `cargo clippy`.
 
 Recommended installation (using `pipx` to avoid polluting global site-packages):
 
@@ -178,29 +185,30 @@ pre-commit run --all-files
 
 ## Comparison with Existing Languages
 
-> ⚠️ YaoXiang is in the experimental stage. The "Current" column reflects the real state, and the "Goal" column indicates the design direction.
+> ⚠️ YaoXiang is in the experimental stage. The "Current" column reflects the real state, and the
+> "Goal" column indicates the design direction.
 
-| Dimension | YaoXiang Current | YaoXiang Goal | Rust | Python | Go | Java | TypeScript |
-|-----------|-----------------|---------------|------|--------|----|------|------------|
-| Production Ready | ❌ Experimental | ✅ Stable Release | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Type Safety | 🚧 Refinement Types + Compile-time Proofs | ✅ Refinement Types + Compile-time Proofs | ✅ | ❌ Dynamic | ❌ Weak | ✅ Strong | 🚧 Has Escape Hatches |
-| Runtime Performance | 🚧 Not Measured | ✅ Close to Rust | ✅ | ❌ Slow | ✅ Fast | ✅ Fast | ❌ Slow |
-| Learning Curve | 🚧 To Be Verified | ✅ Smooth | ❌ Steep | ✅ Smooth | ✅ Smooth | ✅ Medium | ✅ Medium |
-| Dev Experience | 🚧 Basic LSP | ✅ Mature | ✅ rust-analyzer | ✅ Mature | ✅ Mature | ✅ Mature | ✅ Mature |
-| Package Management / Ecosystem | ❌ None | ✅ Unified Package Manager | ✅ crates.io | ✅ PyPI | ✅ Standard Library | ✅ Maven | ✅ npm |
-| Memory Management | ✅ Ownership Model | ✅ Low-Cost Ownership | ✅ Ownership | ❌ GC | ❌ GC | ❌ GC | ❌ GC |
-| Concurrency | 🚧 In Design | ✅ Safe Concurrency | ✅ Send+Sync | ❌ GIL | ✅ goroutine | 🚧 Thread Model | ❌ Single-threaded |
-| Compile Speed | 🚧 Fast Check/new | 💥 Very Slow (compile-time proofs) / Incremental Compilation | 💥 Slow / Incremental Compilation | ✅ No Compilation | ✅ Fast | ✅ Fast | 🚧 tsc Slow |
-| Startup Speed | 🚧 Interpreter Init + JIT Wait | ✅ Interpreter Mode / AOT Dual Mode | ✅ No Warmup | 🚧 Interpreter Init + JIT Wait | ✅ No Warmup | ❌ JVM Warmup | 🚧 Interpreter Init + JIT Wait |
-| Generics / Polymorphism | 🚧 Basic Implementation | ✅ Full Generics | ✅ Trait System | ✅ Duck Typing | ❌ None | ✅ Erasure-based | ✅ Structural |
+| Dimension                      | YaoXiang Current                          | YaoXiang Goal                                                | Rust                              | Python                         | Go                  | Java             | TypeScript                     |
+| ------------------------------ | ----------------------------------------- | ------------------------------------------------------------ | --------------------------------- | ------------------------------ | ------------------- | ---------------- | ------------------------------ |
+| Production Ready               | ❌ Experimental                           | ✅ Stable Release                                            | ✅                                | ✅                             | ✅                  | ✅               | ✅                             |
+| Type Safety                    | 🚧 Refinement Types + Compile-time Proofs | ✅ Refinement Types + Compile-time Proofs                    | ✅                                | ❌ Dynamic                     | ❌ Weak             | ✅ Strong        | 🚧 Has Escape Hatches          |
+| Runtime Performance            | 🚧 Not Measured                           | ✅ Close to Rust                                             | ✅                                | ❌ Slow                        | ✅ Fast             | ✅ Fast          | ❌ Slow                        |
+| Learning Curve                 | 🚧 To Be Verified                         | ✅ Smooth                                                    | ❌ Steep                          | ✅ Smooth                      | ✅ Smooth           | ✅ Medium        | ✅ Medium                      |
+| Dev Experience                 | 🚧 Basic LSP                              | ✅ Mature                                                    | ✅ rust-analyzer                  | ✅ Mature                      | ✅ Mature           | ✅ Mature        | ✅ Mature                      |
+| Package Management / Ecosystem | ❌ None                                   | ✅ Unified Package Manager                                   | ✅ crates.io                      | ✅ PyPI                        | ✅ Standard Library | ✅ Maven         | ✅ npm                         |
+| Memory Management              | ✅ Ownership Model                        | ✅ Low-Cost Ownership                                        | ✅ Ownership                      | ❌ GC                          | ❌ GC               | ❌ GC            | ❌ GC                          |
+| Concurrency                    | 🚧 In Design                              | ✅ Safe Concurrency                                          | ✅ Send+Sync                      | ❌ GIL                         | ✅ goroutine        | 🚧 Thread Model  | ❌ Single-threaded             |
+| Compile Speed                  | 🚧 Fast Check/new                         | 💥 Very Slow (compile-time proofs) / Incremental Compilation | 💥 Slow / Incremental Compilation | ✅ No Compilation              | ✅ Fast             | ✅ Fast          | 🚧 tsc Slow                    |
+| Startup Speed                  | 🚧 Interpreter Init + JIT Wait            | ✅ Interpreter Mode / AOT Dual Mode                          | ✅ No Warmup                      | 🚧 Interpreter Init + JIT Wait | ✅ No Warmup        | ❌ JVM Warmup    | 🚧 Interpreter Init + JIT Wait |
+| Generics / Polymorphism        | 🚧 Basic Implementation                   | ✅ Full Generics                                             | ✅ Trait System                   | ✅ Duck Typing                 | ❌ None             | ✅ Erasure-based | ✅ Structural                  |
 
 ## Core RFCs
 
-| RFC | Title | Description |
-|-----|-------|-------------|
-| [RFC-009](docs/src/design/rfc/accepted/009-ownership-model.md) | Ownership Model | Move + borrow tokens + ref — no GC, no lifetimes |
-| [RFC-010](docs/src/design/rfc/accepted/010-unified-type-syntax.md) | Unified Type Syntax | Everything is `name: type = value` |
-| [RFC-011](docs/src/design/rfc/accepted/011-generic-type-system.md) | Generic System | Value-dependent types, zero-cost abstraction |
+| RFC                                                                | Title               | Description                                      |
+| ------------------------------------------------------------------ | ------------------- | ------------------------------------------------ |
+| [RFC-009](docs/src/design/rfc/accepted/009-ownership-model.md)     | Ownership Model     | Move + borrow tokens + ref — no GC, no lifetimes |
+| [RFC-010](docs/src/design/rfc/accepted/010-unified-type-syntax.md) | Unified Type Syntax | Everything is `name: type = value`               |
+| [RFC-011](docs/src/design/rfc/accepted/011-generic-type-system.md) | Generic System      | Value-dependent types, zero-cost abstraction     |
 
 ## Contributing
 
@@ -229,10 +237,10 @@ YaoXiang's design is inspired by the following projects and languages:
 
 Before you criticize, check this out:
 
-- [YaoXiang Design Manifesto (Satirical Version)](docs/src/design/manifesto-wtf.md) — DeepSeek's Review
+- [YaoXiang Design Manifesto (Satirical Version)](docs/src/design/manifesto-wtf.md) — DeepSeek's
+  Review
 
-> "The One generates two, two generates three, three generates all things."
-> — Tao Te Ching
+> "The One generates two, two generates three, three generates all things." — Tao Te Ching
 >
 > Types are like the Way, all things are born from them.
 
