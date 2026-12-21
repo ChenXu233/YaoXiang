@@ -8,7 +8,8 @@ updated: '2026-06-05（废弃）'
 
 # RFC-021: 库驱动 FFI 扩展与跨语言调用支持
 
-> **⚠️ 废弃**：本文档已废弃，内容已合并到 [RFC-026: FFI 核心机制](../accepted/026-ffi-core-mechanism.md)。
+> **⚠️ 废弃**：本文档已废弃，内容已合并到
+> [RFC-026: FFI 核心机制](../accepted/026-ffi-core-mechanism.md)。
 
 > **参考**:
 >

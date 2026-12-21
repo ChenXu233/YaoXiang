@@ -22,29 +22,29 @@ use std.test
 
 ## 导出
 
-| 导出              | 签名                                                              | 说明                         |
-| ----------------- | ----------------------------------------------------------------- | ---------------------------- |
-| `assert_eq`       | `(a: Any, b: Any) -> Result(Void, String)`                          | 相等断言                     |
-| `assert_ne`       | `(a: Any, b: Any) -> Result(Void, String)`                          | 不等断言                     |
-| `assert_true`     | `(cond: Bool) -> Result(Void, String)`                              | 为真断言                     |
-| `assert_false`    | `(cond: Bool) -> Result(Void, String)`                              | 为假断言                     |
-| `assert_not`      | `(cond: Bool) -> Result(Void, String)`                              | `assert_false` 同体          |
-| `assert_err`      | `(T: Type, E: Type)(r: Result(T, E)) -> Result(Void, String)`       | `Result` 为 `Err`            |
-| `assert_err_code` | `(T: Type)(r: Result(T, Error), want: String) -> Result(Void, String)` | 错误码相等断言           |
-| `assert_approx_eq`| `(a: Float, b: Float, eps: Float) -> Result(Void, String)`         | 浮点近似相等断言             |
-| `suite`           | `(tests: Vec((String, () -> Result(Void, String)))) -> Void`         | 逐个跑并汇总                 |
+| 导出               | 签名                                                                   | 说明                |
+| ------------------ | ---------------------------------------------------------------------- | ------------------- |
+| `assert_eq`        | `(a: Any, b: Any) -> Result(Void, String)`                             | 相等断言            |
+| `assert_ne`        | `(a: Any, b: Any) -> Result(Void, String)`                             | 不等断言            |
+| `assert_true`      | `(cond: Bool) -> Result(Void, String)`                                 | 为真断言            |
+| `assert_false`     | `(cond: Bool) -> Result(Void, String)`                                 | 为假断言            |
+| `assert_not`       | `(cond: Bool) -> Result(Void, String)`                                 | `assert_false` 同体 |
+| `assert_err`       | `(T: Type, E: Type)(r: Result(T, E)) -> Result(Void, String)`          | `Result` 为 `Err`   |
+| `assert_err_code`  | `(T: Type)(r: Result(T, Error), want: String) -> Result(Void, String)` | 错误码相等断言      |
+| `assert_approx_eq` | `(a: Float, b: Float, eps: Float) -> Result(Void, String)`             | 浮点近似相等断言    |
+| `suite`            | `(tests: Vec((String, () -> Result(Void, String)))) -> Void`           | 逐个跑并汇总        |
 
 ## 断言函数
 
 前五个的形态一致：`Ok(void)` 表示通过，`Err(消息)` 表示失败，**不中断执行**。
 
-| 函数          | 失败消息                                     |
-| ------------- | -------------------------------------------- |
-| `assert_eq`   | `Expected {b}, got {a}`                      |
-| `assert_ne`   | `Expected not equal to {b}, got {a}`         |
-| `assert_true` | `Expected true, got {cond}`                  |
-| `assert_false`| `Expected false, got {cond}`                 |
-| `assert_not`  | 同 `assert_false`                             |
+| 函数           | 失败消息                             |
+| -------------- | ------------------------------------ |
+| `assert_eq`    | `Expected {b}, got {a}`              |
+| `assert_ne`    | `Expected not equal to {b}, got {a}` |
+| `assert_true`  | `Expected true, got {cond}`          |
+| `assert_false` | `Expected false, got {cond}`         |
+| `assert_not`   | 同 `assert_false`                    |
 
 `assert_not` 与 `assert_false` 当前是同一份实现——一元形态 `!assert` 要等 `not` 语法落地
 后才换装（RFC-036 §8.1）。

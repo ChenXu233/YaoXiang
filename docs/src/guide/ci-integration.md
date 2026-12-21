@@ -42,7 +42,8 @@ jobs:
 yaoxiang-check:
   image: rust:latest
   script:
-    - curl -fsSL https://raw.githubusercontent.com/ChenXu233/YaoXiang/main/scripts/install/install.sh | sh
+    - curl -fsSL
+      https://raw.githubusercontent.com/ChenXu233/YaoXiang/main/scripts/install/install.sh | sh
     - export PATH="$HOME/.yaoxiang/bin:$PATH"
     - yx check --color never --no-progress
     - yx format --dry-run .

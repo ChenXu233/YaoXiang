@@ -1,36 +1,40 @@
 # IR 与等价性判据
 
 > 本文描述 L3 的 IR/SSA 结构、校验与快照，以及一次改动如何证明没有改坏。
-> 类型表示见 [02-frontend.md](02-frontend.md)；分层与阶段见 [01-architecture.md](01-architecture.md)。
+> 类型表示见 [02-frontend.md](02-frontend.md)；分层与阶段见
+> [01-architecture.md](01-architecture.md)。
 
 ## 结构
 
 `src/middle/ir/ir.rs` 定义：
 
 - `ModuleIR`：函数表、模块初始化序列、类型表等。
-- `FunctionIR`：`name`、绑定身份 `def: Option<DefId>`、`params`、`return_type`、`generic_params`、`body`。
+- `FunctionIR`：`name`、绑定身份
+  `def: Option<DefId>`、`params`、`return_type`、`generic_params`、`body`。
 - `FunctionBody`：
   - `Code { blocks, entry, locals, values, value_slots }`——普通函数体；
   - `TypeDecl { body: TypeDeclBody }`——类型声明体，只保留 IR 消费的字段表、字段类型与类型表项。
 - `BasicBlock`：线性指令序列 + 终止指令。
 - `Instruction`：IR 指令；操作数是 `Operand`。
-- `Operand`：`Const(ConstValue)` / `Value(ValueId)` / `Local(usize)` / `Arg(usize)` / `Global(usize)`；值表 `values` 与 `value_slots` 按 `ValueId` 同索引。
+- `Operand`：`Const(ConstValue)` / `Value(ValueId)` / `Local(usize)` / `Arg(usize)` /
+  `Global(usize)`；值表 `values` 与 `value_slots` 按 `ValueId` 同索引。
 
-IR 的类型标注只能是 `MonoType` 的已解析子集（`TypeVar`、`MetaType`、`Literal`、`ConstExpr` 不得出现，见 [02-frontend](02-frontend.md)）。
+IR 的类型标注只能是 `MonoType` 的已解析子集（`TypeVar`、`MetaType`、`Literal`、`ConstExpr`
+不得出现，见 [02-frontend](02-frontend.md)）。
 
 ## SSA 纪律
 
 `verify`（`src/middle/ir/verify.rs`）按模式检查：
 
-| 不变量 | 内容 |
-| --- | --- |
-| 单一定义 | 每个 `ValueId` 只定义一次；`Phi` 不计入普通定义的重复 |
-| 支配性 | 使用点的定义必须支配使用点；`Phi` 的每个前驱都必须有对应入边 |
-| 前驱一致 | `Phi` 的入边数 = 前驱数，且来自正确的基本块 |
-| 跳转目标 | 分支/跳转目标必须是存在的块或标签 |
-| 槽位边界 | 槽号在函数帧范围内；超过上限报错而非截断 |
-| 类型一致 | 指令操作数与结果类型和 `MonoType` 标注一致 |
-| 内层隔离 | `TypeDecl` 与代码体、闭包环境槽与函数参数槽不互相污染 |
+| 不变量   | 内容                                                         |
+| -------- | ------------------------------------------------------------ |
+| 单一定义 | 每个 `ValueId` 只定义一次；`Phi` 不计入普通定义的重复        |
+| 支配性   | 使用点的定义必须支配使用点；`Phi` 的每个前驱都必须有对应入边 |
+| 前驱一致 | `Phi` 的入边数 = 前驱数，且来自正确的基本块                  |
+| 跳转目标 | 分支/跳转目标必须是存在的块或标签                            |
+| 槽位边界 | 槽号在函数帧范围内；超过上限报错而非截断                     |
+| 类型一致 | 指令操作数与结果类型和 `MonoType` 标注一致                   |
+| 内层隔离 | `TypeDecl` 与代码体、闭包环境槽与函数参数槽不互相污染        |
 
 两个入口：
 
@@ -52,8 +56,10 @@ IR 的类型标注只能是 `MonoType` 的已解析子集（`TypeVar`、`MetaTyp
 
 ## Lowering 边界
 
-- AST → IR 的唯一构造路径是 `src/middle/lower/`（`module_ir.rs` / `expr/` / `stmt.rs` / `scope.rs` 等）。`middle/` 的其他模块不得从 AST 直接造 IR。
-- `src/middle/lower/synth.rs` 是 L3 生产代码中唯一允许构造 `ast::Expr` / `ast::Stmt` / `ast::Type` 的地方；合成 AST 与真实 AST 的边界显式，隐式回调不得绕过。
+- AST → IR 的唯一构造路径是 `src/middle/lower/`（`module_ir.rs` / `expr/` / `stmt.rs` / `scope.rs`
+  等）。`middle/` 的其他模块不得从 AST 直接造 IR。
+- `src/middle/lower/synth.rs` 是 L3 生产代码中唯一允许构造 `ast::Expr` / `ast::Stmt` / `ast::Type`
+  的地方；合成 AST 与真实 AST 的边界显式，隐式回调不得绕过。
 - 调用表达式生成已按职责拆分；新增分支应落在 `expr/call.rs` 的对应阶段，不再把逻辑堆回单函数。
 - 局部 lambda 绑定与返回闭包的类型信息在 lower 内一次性补齐；不要在下游再猜闭包体类型。
 
@@ -77,14 +83,14 @@ IR 的类型标注只能是 `MonoType` 的已解析子集（`TypeVar`、`MetaTyp
 
 ## 等价性判据
 
-| 类别 | 改动内容 | 判据 |
-| --- | --- | --- |
-| C1 | 纯搬移（拆文件、改目录、提取子模块） | 规范化 IR 快照零 diff |
-| C2 | 编排变更（阶段化、统一 Driver） | 各入口诊断集相同 + 语料行为相同 |
-| C3 | 类型表示收敛 | 诊断码与消息相同（顺序可规范化） |
-| C4 | IR 形态变更（SSA 化） | 行为等价 + IR 结构不变量 |
-| C5 | 前端范式变更 | AST 快照 + 诊断 code/span + 行为，三者全用 |
-| C6 | 纯删除 | 确认无引用，无等价性判据 |
+| 类别 | 改动内容                             | 判据                                       |
+| ---- | ------------------------------------ | ------------------------------------------ |
+| C1   | 纯搬移（拆文件、改目录、提取子模块） | 规范化 IR 快照零 diff                      |
+| C2   | 编排变更（阶段化、统一 Driver）      | 各入口诊断集相同 + 语料行为相同            |
+| C3   | 类型表示收敛                         | 诊断码与消息相同（顺序可规范化）           |
+| C4   | IR 形态变更（SSA 化）                | 行为等价 + IR 结构不变量                   |
+| C5   | 前端范式变更                         | AST 快照 + 诊断 code/span + 行为，三者全用 |
+| C6   | 纯删除                               | 确认无引用，无等价性判据                   |
 
 判据按改动**实际触及的层**选，不按改动大小选；一次改动跨层时取并集。
 
@@ -115,19 +121,20 @@ IR 的类型标注只能是 `MonoType` 的已解析子集（`TypeVar`、`MetaTyp
 4. 基线同提交再生，并人工 review diff。
 5. 提交信息与 PR 写出 RFC/SPEC 的**节号**与该行为的**最小反例**。
 
-**D/E/F 三类**——D 用户可见语义、E 对外契约表、F RFC 级设计变更——必须先经用户裁决。规范未写明或存在歧义时一律回落 D/E/F；「我觉得更对」不是入口判据。
+**D/E/F 三类**——D 用户可见语义、E 对外契约表、F
+RFC 级设计变更——必须先经用户裁决。规范未写明或存在歧义时一律回落 D/E/F；「我觉得更对」不是入口判据。
 
 一笔改动按主错类型归类；同一根因内的附带行为变更在 PR 的「D3 补丁判定」行单列。
 
 ## 回归门禁
 
-| 门禁 | 作用 |
-| --- | --- |
-| `verify_loose` / `verify_ssa` | IR 结构与 SSA 不变量 |
-| 快照比对 | IR 文本零漂移 |
-| 语料差分 | 诊断/退出码/stdout/stderr 零漂移 |
-| 直驱测试 | 每个机制的生产端与消费端都在真实入口上被驱动 |
-| `check-obligations.py` | 义务字段交付与真实消费一致 |
+| 门禁                          | 作用                                         |
+| ----------------------------- | -------------------------------------------- |
+| `verify_loose` / `verify_ssa` | IR 结构与 SSA 不变量                         |
+| 快照比对                      | IR 文本零漂移                                |
+| 语料差分                      | 诊断/退出码/stdout/stderr 零漂移             |
+| 直驱测试                      | 每个机制的生产端与消费端都在真实入口上被驱动 |
+| `check-obligations.py`        | 义务字段交付与真实消费一致                   |
 
 基线再生命令：
 

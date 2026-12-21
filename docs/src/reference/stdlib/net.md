@@ -21,12 +21,12 @@ HTTP 函数基于同步阻塞客户端实现（rustls TLS），重定向默认�
 
 <!-- stdlib:table:net start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `http_get` | `(url: &String, ?headers: &Dict(String, String), ?timeout_secs: Int) -> Dict(String, Any)` |
-| `http_post` | `(url: &String, body: &String, ?headers: &Dict(String, String), ?timeout_secs: Int) -> Dict(String, Any)` |
-| `url_encode` | `(s: &String) -> String` |
-| `url_decode` | `(s: &String) -> String` |
+| 函数         | 签名                                                                                                      |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `http_get`   | `(url: &String, ?headers: &Dict(String, String), ?timeout_secs: Int) -> Dict(String, Any)`                |
+| `http_post`  | `(url: &String, body: &String, ?headers: &Dict(String, String), ?timeout_secs: Int) -> Dict(String, Any)` |
+| `url_encode` | `(s: &String) -> String`                                                                                  |
+| `url_decode` | `(s: &String) -> String`                                                                                  |
 
 <!-- stdlib:table:net end -->
 
@@ -44,11 +44,11 @@ http_get: (url: &String, ?headers: &Dict(String, String), ?timeout_secs: Int) ->
 
 发起 HTTP GET 请求，返回结构化响应字典：
 
-| 键 | 类型 | 含义 |
-| --- | --- | --- |
-| `status` | `Int` | HTTP 状态码（如 `200`、`404`） |
+| 键        | 类型                   | 含义                                       |
+| --------- | ---------------------- | ------------------------------------------ |
+| `status`  | `Int`                  | HTTP 状态码（如 `200`、`404`）             |
 | `headers` | `Dict(String, String)` | 响应头，键统一小写；同名多值以 `", "` 合并 |
-| `body` | `String` | 响应体（按 UTF-8 解码） |
+| `body`    | `String`               | 响应体（按 UTF-8 解码）                    |
 
 - `url` —— 请求地址（只读借用）
 - `headers` —— 可选请求头字典；省略时发送 `{}`

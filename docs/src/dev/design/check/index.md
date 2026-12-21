@@ -10,14 +10,15 @@ description: 'yx check 的实际执行范围与实现位置'
 
 ## 入口
 
-| 层 | 位置 | 关键符号 |
-| --- | --- | --- |
-| 编排 | `src/frontend/module/orchestrator.rs` | `check_project(entry, config)` |
-| 驱动 | `src/driver/program.rs` | `ProgramKind::Check` → `CHECK_STAGES` |
-| 驱动臂 | `src/driver/arms.rs` | 各阶段的 Check 形态 |
+| 层     | 位置                                  | 关键符号                              |
+| ------ | ------------------------------------- | ------------------------------------- |
+| 编排   | `src/frontend/module/orchestrator.rs` | `check_project(entry, config)`        |
+| 驱动   | `src/driver/program.rs`               | `ProgramKind::Check` → `CHECK_STAGES` |
+| 驱动臂 | `src/driver/arms.rs`                  | 各阶段的 Check 形态                   |
 
 `check_project` 构造 `Program { kind: Check }` 并跑一次 Driver；返回 `Vec<(文件, 诊断)>`，
-发现文件即使无诊断也有条目。vendor / 发现 / 解析失败仍按 `OrchestratorError` 硬中止（4.10.1 的既有行为）。
+发现文件即使无诊断也有条目。vendor / 发现 / 解析失败仍按 `OrchestratorError`
+硬中止（4.10.1 的既有行为）。
 
 ## 实际阶段表
 
@@ -41,12 +42,12 @@ description: 'yx check 的实际执行范围与实现位置'
 
 ## 与其它命令的边界
 
-| 命令 | 做的事 | 与 check 的差别 |
-| --- | --- | --- |
-| `yx check` | 上面 12 个阶段 | 不产可执行产物；IR 只服务诊断与后续检查阶段 |
-| `yx build` / `yx run` | 同一套阶段表 + 代码生成 + 后端 | 产出 `.42` 并执行 |
-| `yx lsp` | `ProgramKind::Lsp`：同一次编译产出诊断与语义数据 | 面向编辑器，诊断过滤到目标文件 |
-| `yx format` | 只做词法与格式 | 与 check 无共享阶段 |
+| 命令                  | 做的事                                           | 与 check 的差别                             |
+| --------------------- | ------------------------------------------------ | ------------------------------------------- |
+| `yx check`            | 上面 12 个阶段                                   | 不产可执行产物；IR 只服务诊断与后续检查阶段 |
+| `yx build` / `yx run` | 同一套阶段表 + 代码生成 + 后端                   | 产出 `.42` 并执行                           |
+| `yx lsp`              | `ProgramKind::Lsp`：同一次编译产出诊断与语义数据 | 面向编辑器，诊断过滤到目标文件              |
+| `yx format`           | 只做词法与格式                                   | 与 check 无共享阶段                         |
 
 ## 不存在的能力
 

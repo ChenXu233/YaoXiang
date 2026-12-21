@@ -262,8 +262,10 @@ spawn if use_cache {
 
 ### 缺点
 
-1. **破坏性变更**：内部 AST 表示变化，需更新全部 13 个消费 `Expr::SpawnFor` 的源文件（清单见「影响范围」）；IR 快照须同提交再生
-2. **证明管道需适配**：删除 `SpawnFor` 后，证明管道通过 AST 分发（`match body { Expr::For => ..., Expr::While => ... }`）——该适配在本 RFC 范围内通过 DAG 统一入口完成
+1. **破坏性变更**：内部 AST 表示变化，需更新全部 13 个消费 `Expr::SpawnFor`
+   的源文件（清单见「影响范围」）；IR 快照须同提交再生
+2. **证明管道需适配**：删除 `SpawnFor`
+   后，证明管道通过 AST 分发（`match body { Expr::For => ..., Expr::While => ... }`）——该适配在本 RFC 范围内通过 DAG 统一入口完成
 
 ## 替代方案
 
@@ -274,9 +276,14 @@ spawn if use_cache {
 
 ## 计算结构类型（推迟到独立 RFC）
 
-本 RFC 删除 `SpawnFor` 后，`spawn` 的证明管道集成面临一个架构问题：证明管道工作在类型层，需要知道 spawn 内部的计算结构（For/While/Block/If/Call）才能选择正确的证明策略。当前证明管道通过 AST 分发，但长期方向是将计算结构编码为 `MonoType` 变体（`Block`/`ForExpr`/`WhileExpr`/`IfExpr`/`Call`/`Spawn`），使管道完全在类型层工作。
+本 RFC 删除 `SpawnFor` 后，`spawn`
+的证明管道集成面临一个架构问题：证明管道工作在类型层，需要知道 spawn 内部的计算结构（For/While/Block/If/Call）才能选择正确的证明策略。当前证明管道通过 AST 分发，但长期方向是将计算结构编码为
+`MonoType` 变体（`Block`/`ForExpr`/`WhileExpr`/`IfExpr`/`Call`/`Spawn`），使管道完全在类型层工作。
 
-这是 [RFC-019: 类型级同像性](../deprecated/019-typed-homoiconicity.md) 的弱化实用版——编译器内置的计算结构进入类型系统，但不开放用户自定义语法。理论基础为 ECMTT（Contextual Modal Types for Algebraic Effects and Handlers, ICFP 2021）：`Spawn<T>` 对应模态算子 `□`，证明管道对应 handler。
+这是 [RFC-019: 类型级同像性](../deprecated/019-typed-homoiconicity.md)
+的弱化实用版——编译器内置的计算结构进入类型系统，但不开放用户自定义语法。理论基础为 ECMTT（Contextual
+Modal Types for Algebraic Effects and Handlers, ICFP 2021）：`Spawn<T>` 对应模态算子
+`□`，证明管道对应 handler。
 
 该机制不限于 spawn——未来任何 effect（纯计算、IO、fallible）都可以通过同一种模式进入类型系统。spawn 是第一个消费者，不是唯一消费者。
 
@@ -287,31 +294,32 @@ spawn if use_cache {
 ### 阶段划分
 
 1. **AST + Parser**：`Spawn { body: Box<Expr> }`，删除 `SpawnFor`
-2. **DAG 分析统一**：合并入口，统一 `TaskSource` 枚举。单任务 spawn（`spawn call(x)`、`spawn 42`）产生编译警告
+2. **DAG 分析统一**：合并入口，统一 `TaskSource`
+   枚举。单任务 spawn（`spawn call(x)`、`spawn 42`）产生编译警告
 3. **IR / Codegen 适配**：删除 `Ir::SpawnFor`，统一处理路径
 4. **Placement 简化**：删除 `SpawnFor` 分支
 5. **测试验证**：现有 `spawn for` 测试全部通过
 
 ### 影响范围
 
-| 文件/目录                                          | 改动                                                            |
-| -------------------------------------------------- | --------------------------------------------------------------- |
-| `frontend/core/parser/ast.rs`                     | `Spawn` body 改为 `Box<Expr>`，删除 `SpawnFor`（79/:1070） |
-| `frontend/core/parser/pratt/nud.rs`               | 删除 `parse_spawn_for`（154），`spawn` 改为通用表达式解析   |
-| `frontend/core/parser/pratt/mod.rs`               | span 辅助删除 `SpawnFor` 分支（52）                          |
-| `frontend/core/spawn/analysis.rs`                 | 统一入口；删除 `SpawnForAnalysis`（46），`TaskSource` 合并  |
-| `frontend/core/spawn/placement.rs`                | 删除 `SpawnFor` 分支（218）                                   |
-| `frontend/core/typecheck/checker.rs`              | `For \| SpawnFor` 合并臂改为单 `For`（4812）                 |
-| `frontend/core/typecheck/passes/dead_code.rs`     | 删除 `SpawnFor` 分支（325）                                   |
-| `frontend/core/typecheck/inference/expressions.rs`| 删除 `SpawnFor` 分支（3950）                                  |
-| `frontend/core/typecheck/inference/existential.rs`| span 辅助删除 `SpawnFor` 分支（60）                          |
-| `frontend/core/typecheck/layers/ownership.rs`     | 删除 `SpawnFor` 分支（1271、:2291）                           |
-| `frontend/core/typecheck/layers/termination.rs`    | `For \| SpawnFor` 合并臂改为单 `For`（1994）                 |
-| `middle/core/ir_gen.rs`                           | 合并 `generate_spawn_for_expr_ir`（8605）；:4638/:5418 删分支 |
-| `middle/core/ir.rs`                               | **不变**——指令层本无 `SpawnFor`；`Spawn`(:330)/`SpawnFromList`(:340) 保留 |
-| `formatter/handlers/expr.rs`                      | 删除 `SpawnFor` 格式化分支（186），`spawn for` 由 `Spawn`+`For` 合成 |
-| `tests/yaoxiang/04-concurrency/spawn_for.yx`      | 语义不变，验证通过                                              |
-| IR 快照 `src/middle/core/tests/snapshots/`        | 相关表达式 IR 形状变化，**同提交再生**（AGENTS.md 红线）        |
+| 文件/目录                                          | 改动                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------- |
+| `frontend/core/parser/ast.rs`                      | `Spawn` body 改为 `Box<Expr>`，删除 `SpawnFor`（79/:1070）                |
+| `frontend/core/parser/pratt/nud.rs`                | 删除 `parse_spawn_for`（154），`spawn` 改为通用表达式解析                 |
+| `frontend/core/parser/pratt/mod.rs`                | span 辅助删除 `SpawnFor` 分支（52）                                       |
+| `frontend/core/spawn/analysis.rs`                  | 统一入口；删除 `SpawnForAnalysis`（46），`TaskSource` 合并                |
+| `frontend/core/spawn/placement.rs`                 | 删除 `SpawnFor` 分支（218）                                               |
+| `frontend/core/typecheck/checker.rs`               | `For \| SpawnFor` 合并臂改为单 `For`（4812）                              |
+| `frontend/core/typecheck/passes/dead_code.rs`      | 删除 `SpawnFor` 分支（325）                                               |
+| `frontend/core/typecheck/inference/expressions.rs` | 删除 `SpawnFor` 分支（3950）                                              |
+| `frontend/core/typecheck/inference/existential.rs` | span 辅助删除 `SpawnFor` 分支（60）                                       |
+| `frontend/core/typecheck/layers/ownership.rs`      | 删除 `SpawnFor` 分支（1271、:2291）                                       |
+| `frontend/core/typecheck/layers/termination.rs`    | `For \| SpawnFor` 合并臂改为单 `For`（1994）                              |
+| `middle/core/ir_gen.rs`                            | 合并 `generate_spawn_for_expr_ir`（8605）；:4638/:5418 删分支             |
+| `middle/core/ir.rs`                                | **不变**——指令层本无 `SpawnFor`；`Spawn`(:330)/`SpawnFromList`(:340) 保留 |
+| `formatter/handlers/expr.rs`                       | 删除 `SpawnFor` 格式化分支（186），`spawn for` 由 `Spawn`+`For` 合成      |
+| `tests/yaoxiang/04-concurrency/spawn_for.yx`       | 语义不变，验证通过                                                        |
+| IR 快照 `src/middle/core/tests/snapshots/`         | 相关表达式 IR 形状变化，**同提交再生**（AGENTS.md 红线）                  |
 
 ### 依赖关系
 
@@ -320,16 +328,16 @@ spawn if use_cache {
 
 ## 设计决策记录
 
-| 决策               | 决定                                                                 | 原因                                                | 日期       |
-| ------------------ | -------------------------------------------------------------------- | --------------------------------------------------- | ---------- |
-| spawn 修饰范围     | 任意表达式                                                           | 消除 `spawn for` 特殊情况                           | 2026-06-16 |
-| `spawn while` 支持 | 支持                                                                 | 语法正交，实现成本低。证明管道可能拒绝跨迭代依赖用例 | 2026-06-16 |
-| `spawn if` 语义    | 修饰整个 if-else                                                     | 与 `if spawn { }` 区分                              | 2026-06-16 |
-| spawn 绑定优先级   | 最低（等同 return）                                                  | 吃掉后面整个表达式                                  | 2026-06-16 |
-| DAG 对 for 内部    | 不展开 for 内部子表达式                                              | 直接子表达式规则不变，for 整体为一个任务来源        | 2026-06-16 |
-| 单任务 spawn 警告  | `spawn call(x)` / `spawn 42` 产生编译警告                            | 无并发效果，提醒用户检查意图                        | 2026-08-19 |
-| 计算结构类型       | 推迟到独立 RFC                                                       | 通用机制，不限于 spawn。ECMTT 理论基础              | 2026-08-19 |
-| IR 层事实修正     | 指令层无 `SpawnFor`；合并的是 ir_gen 翻译路径                      | `ir.rs` 仅 `Spawn`/`SpawnFromList`，原表述有误   | 2026-10-14 |
+| 决策               | 决定                                          | 原因                                                 | 日期       |
+| ------------------ | --------------------------------------------- | ---------------------------------------------------- | ---------- |
+| spawn 修饰范围     | 任意表达式                                    | 消除 `spawn for` 特殊情况                            | 2026-06-16 |
+| `spawn while` 支持 | 支持                                          | 语法正交，实现成本低。证明管道可能拒绝跨迭代依赖用例 | 2026-06-16 |
+| `spawn if` 语义    | 修饰整个 if-else                              | 与 `if spawn { }` 区分                               | 2026-06-16 |
+| spawn 绑定优先级   | 最低（等同 return）                           | 吃掉后面整个表达式                                   | 2026-06-16 |
+| DAG 对 for 内部    | 不展开 for 内部子表达式                       | 直接子表达式规则不变，for 整体为一个任务来源         | 2026-06-16 |
+| 单任务 spawn 警告  | `spawn call(x)` / `spawn 42` 产生编译警告     | 无并发效果，提醒用户检查意图                         | 2026-08-19 |
+| 计算结构类型       | 推迟到独立 RFC                                | 通用机制，不限于 spawn。ECMTT 理论基础               | 2026-08-19 |
+| IR 层事实修正      | 指令层无 `SpawnFor`；合并的是 ir_gen 翻译路径 | `ir.rs` 仅 `Spawn`/`SpawnFromList`，原表述有误       | 2026-10-14 |
 
 ---
 
@@ -337,7 +345,8 @@ spawn if use_cache {
 
 - [RFC-024: 基于 spawn 块的并发模型](../accepted/024-concurrency-model.md)
 - [RFC-010: 统一类型语法](../accepted/010-unified-type-syntax.md)
-- [ECMTT: Contextual Modal Types for Algebraic Effects and Handlers (ICFP 2021)](https://arxiv.org/abs/2103.02976) — 计算结构类型的理论基础
+- [ECMTT: Contextual Modal Types for Algebraic Effects and Handlers (ICFP 2021)](https://arxiv.org/abs/2103.02976)
+  — 计算结构类型的理论基础
 - [并发模型规范](../../reference/language-spec/concurrency.md)
 
 ---

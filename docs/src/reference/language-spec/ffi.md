@@ -105,23 +105,23 @@ sqlite3_exec: (db: SqliteDb, sql: String) -> Int32 = native("sqlite3_exec")
 
 FFI 函数的参数类型直接使用 YaoXiang 类型，编译器自动处理 C 类型映射：
 
-| C 类型               | YaoXiang 类型     |
-| -------------------- | ----------------- |
-| `int`                | `Int32`           |
-| `long`               | `Int64`           |
-| `float`              | `Float32`         |
-| `double`             | `Float64`         |
-| `char`               | `Char`            |
-| `char*`              | `String`          |
-| `bool`               | `Bool`            |
+| C 类型               | YaoXiang 类型          |
+| -------------------- | ---------------------- |
+| `int`                | `Int32`                |
+| `long`               | `Int64`                |
+| `float`              | `Float32`              |
+| `double`             | `Float64`              |
+| `char`               | `Char`                 |
+| `char*`              | `String`               |
+| `bool`               | `Bool`                 |
 | `size_t`             | **无直接映射**（见下） |
-| `void*`              | `*Void`           |
-| `struct T*`          | `T`（透明类型）   |
-| `typedef struct T T` | `T`（不透明类型） |
+| `void*`              | `*Void`                |
+| `struct T*`          | `T`（透明类型）        |
+| `typedef struct T T` | `T`（不透明类型）      |
 
 > **`size_t` 没有对应的 YaoXiang 类型**：类型系统只有**有符号**整数族
-> （`src/frontend/core/types/mono.rs:618-632`：`Int` / `Int8` / `Int16` / `Int32` /
-> `Int64` 与 `Float` / `Float32` / `Float64`），**没有 `Uint` 或任何无符号类型**。
+> （`src/frontend/core/types/mono.rs:618-632`：`Int` / `Int8` / `Int16` / `Int32` / `Int64` 与
+> `Float` / `Float32` / `Float64`），**没有 `Uint` 或任何无符号类型**。
 > 尺寸 / 长度类参数请用 `Int64` 并在你自己的一侧处理上界（`size_t` 的实际取值不会
 > 超过 `i64::MAX`，但回传负数的上游约定需要你自己防守）。
 >
@@ -248,8 +248,7 @@ SqliteDb.exec = sqlite3_exec[0]
 >
 > - `Cargo.toml` 只声明了一个二进制 `[[bin]] yaoxiang-rs`，没有 `yx-bindgen`；
 > - 包清单里写 `[build].headers` 会**直接报错**——
->   `[build].headers 需要 yx-bindgen（RFC-026b，尚未实现）；移除 headers 或改用
->   [binaries] 预编译分发`（`src/package/build/mod.rs:152-159`）。
+>   `[build].headers 需要 yx-bindgen（RFC-026b，尚未实现）；移除 headers 或改用 [binaries] 预编译分发`（`src/package/build/mod.rs:152-159`）。
 
 因此本节只记录**设计意图**（RFC-026b 落地后应当生成的形态），不是当前可用的 CLI。
 今天要做同样的事，手写第二至第四章的内容即可——那三章描述的 `unsafe {}` 类型定义、

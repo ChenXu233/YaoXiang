@@ -24,23 +24,23 @@
 
 ## 当前状态
 
-| 模块             | 状态      | 描述       | 参考 |
-| ---------------- | --------- | ---------- | ---- |
-| `std.io`         | ✅ 已实现 | 输入输出   | [io](stdlib/io.md) |
-| `std.string`     | ✅ 已实现 | 字符串操作 | [string](stdlib/string.md) |
-| `std.list`       | ✅ 已实现 | 列表操作   | [list](stdlib/list.md) |
-| `std.dict`       | ✅ 已实现 | 字典操作   | [dict](stdlib/dict.md) |
-| `std.range`      | ✅ 已实现 | 区间与迭代器（#302） | [range](stdlib/range.md) |
-| `std.math`       | ✅ 已实现 | 数学函数   | [math](stdlib/math.md) |
-| `std.net`        | ✅ 已实现 | 网络操作（ureq + rustls） | [net](stdlib/net.md) |
-| `std.concurrent` | ✅ 已实现 | 并发原语   | [concurrent](stdlib/concurrent.md) |
-| `std.os`         | ✅ 已实现 | 操作系统接口 | [os](stdlib/os.md) |
-| `std.fs`         | ✅ 已实现 | 文件系统   | [fs](stdlib/fs.md) |
-| `std.time`       | ✅ 已实现 | 时间与日期 | [time](stdlib/time.md) |
-| `std.convert`    | ✅ 已实现 | 类型转换   | [convert](stdlib/convert.md) |
-| `std.result`     | ✅ 已实现 | 结果类型   | [result](stdlib/result.md) |
-| `std.assert`     | ✅ 已实现 | 断言       | [assert](stdlib/assert.md) |
-| `std.weak`       | ✅ 已实现 | 弱引用     | [weak](stdlib/weak.md) |
+| 模块             | 状态      | 描述                      | 参考                               |
+| ---------------- | --------- | ------------------------- | ---------------------------------- |
+| `std.io`         | ✅ 已实现 | 输入输出                  | [io](stdlib/io.md)                 |
+| `std.string`     | ✅ 已实现 | 字符串操作                | [string](stdlib/string.md)         |
+| `std.list`       | ✅ 已实现 | 列表操作                  | [list](stdlib/list.md)             |
+| `std.dict`       | ✅ 已实现 | 字典操作                  | [dict](stdlib/dict.md)             |
+| `std.range`      | ✅ 已实现 | 区间与迭代器（#302）      | [range](stdlib/range.md)           |
+| `std.math`       | ✅ 已实现 | 数学函数                  | [math](stdlib/math.md)             |
+| `std.net`        | ✅ 已实现 | 网络操作（ureq + rustls） | [net](stdlib/net.md)               |
+| `std.concurrent` | ✅ 已实现 | 并发原语                  | [concurrent](stdlib/concurrent.md) |
+| `std.os`         | ✅ 已实现 | 操作系统接口              | [os](stdlib/os.md)                 |
+| `std.fs`         | ✅ 已实现 | 文件系统                  | [fs](stdlib/fs.md)                 |
+| `std.time`       | ✅ 已实现 | 时间与日期                | [time](stdlib/time.md)             |
+| `std.convert`    | ✅ 已实现 | 类型转换                  | [convert](stdlib/convert.md)       |
+| `std.result`     | ✅ 已实现 | 结果类型                  | [result](stdlib/result.md)         |
+| `std.assert`     | ✅ 已实现 | 断言                      | [assert](stdlib/assert.md)         |
+| `std.weak`       | ✅ 已实现 | 弱引用                    | [weak](stdlib/weak.md)             |
 
 > `std.net` 早期是「占位实现、不发请求」，现已改为真实实现（#56）。
 
@@ -48,22 +48,22 @@
 
 ### 原始类型
 
-| 类型     | 描述          | 示例            |
-| -------- | ------------- | --------------- |
-| `Never`  | 零构造子（发散） | —               |
-| `Void`   | 空值/无返回值 | `()`            |
-| `Bool`   | 布尔值        | `true`, `false` |
-| `Int`    | 整数（= `Int64`） | `42`, `-10`     |
-| `Int8`   | 8 位整数      | `1`             |
-| `Int16`  | 16 位整数     | `1`             |
-| `Int32`  | 32 位整数     | `1`             |
-| `Int64`  | 64 位整数     | `1`             |
-| `Float`  | 浮点数（= `Float64`） | `3.14`, `-0.5`  |
-| `Float32`| 32 位浮点数   | `3.14`          |
-| `Float64`| 64 位浮点数   | `3.14`          |
-| `Char`   | 字符          | `'a'`, `'中'`   |
-| `String` | 字符串        | `"hello"`       |
-| `Bytes`  | 原始字节      | —               |
+| 类型      | 描述                  | 示例            |
+| --------- | --------------------- | --------------- |
+| `Never`   | 零构造子（发散）      | —               |
+| `Void`    | 空值/无返回值         | `()`            |
+| `Bool`    | 布尔值                | `true`, `false` |
+| `Int`     | 整数（= `Int64`）     | `42`, `-10`     |
+| `Int8`    | 8 位整数              | `1`             |
+| `Int16`   | 16 位整数             | `1`             |
+| `Int32`   | 32 位整数             | `1`             |
+| `Int64`   | 64 位整数             | `1`             |
+| `Float`   | 浮点数（= `Float64`） | `3.14`, `-0.5`  |
+| `Float32` | 32 位浮点数           | `3.14`          |
+| `Float64` | 64 位浮点数           | `3.14`          |
+| `Char`    | 字符                  | `'a'`, `'中'`   |
+| `String`  | 字符串                | `"hello"`       |
+| `Bytes`   | 原始字节              | —               |
 
 > 这就是全部 15 个内置类型名（`()` 是 `Void` 的类型写法）。权威表与拼写规则见
 > [语言规范 §2.1](language-spec/type-system.md)：**只有大写这一种拼写**，
@@ -199,18 +199,18 @@ data = fetch_file(path)?
 
 ## 运算符优先级
 
-| 优先级 | 运算符                 |
-| ------ | ---------------------- |
-| 最高   | `( )` 函数调用         |
-|        | `.` 字段访问           |
-|        | `[ ]` 索引             |
-|        | `unary -` 一元负号     |
-|        | `* / %` 乘除取模       |
+| 优先级 | 运算符                                                                                                        |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| 最高   | `( )` 函数调用                                                                                                |
+|        | `.` 字段访问                                                                                                  |
+|        | `[ ]` 索引                                                                                                    |
+|        | `unary -` 一元负号                                                                                            |
+|        | `* / %` 乘除取模                                                                                              |
 |        | （运算符的优先级与结合性是语言固定的；`+ - * / %` `== !=` `[]` 的语义可由实现对应接口（RFC-011b）的类型重载） |
-|        | `+ -` 加减             |
-|        | `== != < > <= >=` 比较 |
-|        | `and or` 逻辑运算      |
-| 最低   | `=` 赋值               |
+|        | `+ -` 加减                                                                                                    |
+|        | `== != < > <= >=` 比较                                                                                        |
+|        | `and or` 逻辑运算                                                                                             |
+| 最低   | `=` 赋值                                                                                                      |
 
 ## 标准库使用示例
 

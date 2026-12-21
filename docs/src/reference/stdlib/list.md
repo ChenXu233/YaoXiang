@@ -17,11 +17,11 @@ use std.list
 签名中带 `&` 的参数为只读借用，调用后源值仍可用；不带 `&`
 的参数按值传入，调用后源值**已被移动**，再次使用会报 `E2014`。
 
-| 类别               | 函数                                                                                                                    | 行为                       |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| **消耗源列表** | `push` `append` `prepend` `set` `pop` `remove_at` `iter` | 源列表被移动，之后不可再用 |
+| 类别           | 函数                                                                                                             | 行为                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| **消耗源列表** | `push` `append` `prepend` `set` `pop` `remove_at` `iter`                                                         | 源列表被移动，之后不可再用                                           |
 | 只读借用       | `len` `is_empty` `get` `first` `last` `slice` `reverse` `concat` `contains` `find_index` `map` `filter` `reduce` | 源列表可反复使用；`contains`/`find_index` 的 `item` 亦按借用（`&A`） |
-| 迭代协议       | `has_next`（`&Iter(T)`）`next`（`&mut Iter(T)`） | 两者都**借用**迭代器，不消耗 |
+| 迭代协议       | `has_next`（`&Iter(T)`）`next`（`&mut Iter(T)`）                                                                 | 两者都**借用**迭代器，不消耗                                         |
 
 ```yaoxiang
 use std.assert
@@ -65,9 +65,9 @@ main: () -> Void = {
 | `first`      | `(A: Type) -> (list: &Vec(A)) -> A`                                                        |
 | `last`       | `(A: Type) -> (list: &Vec(A)) -> A`                                                        |
 | `slice`      | `(A: Type) -> (list: &Vec(A), start: Int, end: Int) -> Vec(A)`                             |
-| `contains`   | `(A: Type) -> (list: &Vec(A), item: &A) -> Bool`                                            |
-| `find_index` | `(A: Type) -> (list: &Vec(A), item: &A) -> Int`                                             |
-| `Iter`       | `(T: Type) -> Type`                                                                         |
+| `contains`   | `(A: Type) -> (list: &Vec(A), item: &A) -> Bool`                                           |
+| `find_index` | `(A: Type) -> (list: &Vec(A), item: &A) -> Int`                                            |
+| `Iter`       | `(T: Type) -> Type`                                                                        |
 | `iter`       | `(T: Type) -> (list: Vec(T)) -> Iter(T)`                                                   |
 | `next`       | `(T: Type) -> (it: &mut Iter(T)) -> T`                                                     |
 | `has_next`   | `(T: Type) -> (it: &Iter(T)) -> Bool`                                                      |
@@ -455,7 +455,8 @@ contains: (A: Type) -> (list: &Vec(A), item: &A) -> Bool
 
 <!-- stdlib:sig:list.contains end -->
 
-`item` 是否在列表中（按值相等比较；元素类型须支持 `==`——基础类型原生支持，记录类型由 RFC-011b 的 `Equal` 自动派生或显式实例化提供）。`item`
+`item` 是否在列表中（按值相等比较；元素类型须支持 `==`——基础类型原生支持，记录类型由 RFC-011b 的
+`Equal` 自动派生或显式实例化提供）。`item`
 按只读借用传入（调用端自动创建 `&A` 令牌），调用后实参仍可用。
 
 返回：存在为 `true`；不存在为 `false`（线性扫描，不抛错）。

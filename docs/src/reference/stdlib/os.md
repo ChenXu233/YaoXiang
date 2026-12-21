@@ -16,8 +16,8 @@ use std.os
 
 ## 文件句柄模型
 
-> **句柄按引用传递（#337 已修复）**：`read` / `write` / `seek` / `tell` / `flush` /
-> `close` 的签名均为 `(file: &File, ...)`，故句柄可反复使用：
+> **句柄按引用传递（#337 已修复）**：`read` / `write` / `seek` / `tell` / `flush` / `close`
+> 的签名均为 `(file: &File, ...)`，故句柄可反复使用：
 >
 > ```yaoxiang
 > f = os.open(p, "w")
@@ -76,20 +76,20 @@ main: () -> Void = {
 
 <!-- stdlib:table:os start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `open` | `(path: &String, mode: &String) -> File` |
-| `close` | `(file: &File) -> Void` |
-| `read` | `(file: &File, n: Int) -> String` |
-| `write` | `(file: &File, content: String) -> Int` |
-| `seek` | `(file: &File, offset: Int) -> Bool` |
-| `tell` | `(file: &File) -> Int` |
-| `flush` | `(file: &File) -> Void` |
-| `get_env` | `(name: &String) -> String` |
+| 函数      | 签名                                      |
+| --------- | ----------------------------------------- |
+| `open`    | `(path: &String, mode: &String) -> File`  |
+| `close`   | `(file: &File) -> Void`                   |
+| `read`    | `(file: &File, n: Int) -> String`         |
+| `write`   | `(file: &File, content: String) -> Int`   |
+| `seek`    | `(file: &File, offset: Int) -> Bool`      |
+| `tell`    | `(file: &File) -> Int`                    |
+| `flush`   | `(file: &File) -> Void`                   |
+| `get_env` | `(name: &String) -> String`               |
 | `set_env` | `(name: &String, value: &String) -> Void` |
-| `args` | `() -> String` |
-| `chdir` | `(path: &String) -> Bool` |
-| `getcwd` | `() -> String` |
+| `args`    | `() -> String`                            |
+| `chdir`   | `(path: &String) -> Bool`                 |
+| `getcwd`  | `() -> String`                            |
 
 <!-- stdlib:table:os end -->
 
@@ -110,8 +110,8 @@ open: (path: &String, mode: &String) -> File
 - `path` —— 文件路径（只读借用）
 - `mode` —— 打开模式，见上表
 
-返回：`File` 句柄值。**句柄按引用传递**——`write` / `seek` / `read` / `tell` / `flush` /
-`close` 的形参都是 `&File`（`src/std/os.rs:35-65`），所以同一个句柄可以反复使用，
+返回：`File` 句柄值。**句柄按引用传递**——`write` / `seek` / `read` / `tell` / `flush` / `close`
+的形参都是 `&File`（`src/std/os.rs:35-65`），所以同一个句柄可以反复使用，
 直到显式 [`close`](#close)。通常把 `open` 内联进单次调用以省去收尾。
 
 错误：模式非法、文件不存在或无权限时抛出 `E6007`。

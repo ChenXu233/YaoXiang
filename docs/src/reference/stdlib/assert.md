@@ -15,8 +15,8 @@ use std.assert
 
 <!-- stdlib:table:assert start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
+| 函数     | 签名                                  |
+| -------- | ------------------------------------- |
 | `assert` | `(cond: Bool, ?msg: String) -> Never` |
 
 <!-- stdlib:table:assert end -->
@@ -73,17 +73,17 @@ main: () -> Void = {
 `std.assert` 除 1 个 native 导出外，还注册了两个**类型族**（`TypeFamilyExport`），
 它们属于类型宇宙而非值宇宙，因此**不计入上表的「函数一览」**：
 
-| 名称     | 定义                                          | 来源                       |
-| -------- | --------------------------------------------- | -------------------------- |
+| 名称     | 定义                                                   | 来源                      |
+| -------- | ------------------------------------------------------ | ------------------------- |
 | `IsTrue` | `(b: Bool) -> Type`，`true => Void` / `false => Never` | `src/std/assert.rs:34-44` |
-| `Assert` | `(cond: Bool) -> Type`，即 `IsTrue(cond)`     | `src/std/assert.rs:45-49`  |
+| `Assert` | `(cond: Bool) -> Type`，即 `IsTrue(cond)`              | `src/std/assert.rs:45-49` |
 
 另有 `EffectSpec::new("assert", [GammaAssume { predicate_arg: 0 }], true)`
 （`src/std/assert.rs:53-59`），供流敏感假设集 `Γ` 注入。
 
-> **当前无法在类型位置书写这两个名字**：`Assert(true)` 报 `E0010 Expected a type,
-> found BoolLiteral(true)`，`assert.Assert(true)` 报 `E0012 Invalid syntax:
-> declaration requires an initializer`。也就是说**只有运行时 `assert` 可用，
+> **当前无法在类型位置书写这两个名字**：`Assert(true)` 报
+> `E0010 Expected a type, found BoolLiteral(true)`，`assert.Assert(true)` 报
+> `E0012 Invalid syntax: declaration requires an initializer`。也就是说**只有运行时 `assert` 可用，
 > 编译期精化原语尚未接通**。规范层面的记法见
 > [标准库规范 §1.5](../language-spec/stdlib.md)。
 

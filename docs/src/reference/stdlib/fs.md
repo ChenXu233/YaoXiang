@@ -16,37 +16,37 @@ use std.fs
 
 ## 平台可用性
 
-本模块在 `wasm32` 目标上**不导出**（无文件系统语义）。`mkdtemp` / `tmpfile` /
-`temp_dir` 依赖安全临时文件创建，仅在原生目标可用。
+本模块在 `wasm32` 目标上**不导出**（无文件系统语义）。`mkdtemp` / `tmpfile` / `temp_dir`
+依赖安全临时文件创建，仅在原生目标可用。
 
 ## 函数一览
 
 <!-- stdlib:table:fs start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `read_file` | `(path: &String) -> String` |
-| `write_file` | `(path: &String, content: &String) -> Bool` |
-| `append_file` | `(path: &String, content: &String) -> Bool` |
-| `exists` | `(path: &String) -> Bool` |
-| `is_file` | `(path: &String) -> Bool` |
-| `is_dir` | `(path: &String) -> Bool` |
-| `mkdir` | `(path: &String) -> Bool` |
-| `mkdir_all` | `(path: &String) -> Bool` |
-| `rmdir` | `(path: &String) -> Bool` |
-| `remove` | `(path: &String) -> Bool` |
-| `copy` | `(src: &String, dst: &String) -> Bool` |
-| `rename` | `(src: &String, dst: &String) -> Bool` |
-| `read_dir` | `(path: &String) -> Vec(String)` |
-| `walk` | `(path: &String) -> Vec(String)` |
-| `stat` | `(path: &String) -> Dict(String, Any)` |
-| `temp_dir` | `() -> String` |
-| `mkdtemp` | `(prefix: &String) -> String` |
-| `tmpfile` | `(prefix: &String) -> String` |
-| `path_join` | `(base: &String, rel: &String) -> String` |
-| `path_basename` | `(path: &String) -> String` |
-| `path_dirname` | `(path: &String) -> String` |
-| `path_extension` | `(path: &String) -> String` |
+| 函数             | 签名                                        |
+| ---------------- | ------------------------------------------- |
+| `read_file`      | `(path: &String) -> String`                 |
+| `write_file`     | `(path: &String, content: &String) -> Bool` |
+| `append_file`    | `(path: &String, content: &String) -> Bool` |
+| `exists`         | `(path: &String) -> Bool`                   |
+| `is_file`        | `(path: &String) -> Bool`                   |
+| `is_dir`         | `(path: &String) -> Bool`                   |
+| `mkdir`          | `(path: &String) -> Bool`                   |
+| `mkdir_all`      | `(path: &String) -> Bool`                   |
+| `rmdir`          | `(path: &String) -> Bool`                   |
+| `remove`         | `(path: &String) -> Bool`                   |
+| `copy`           | `(src: &String, dst: &String) -> Bool`      |
+| `rename`         | `(src: &String, dst: &String) -> Bool`      |
+| `read_dir`       | `(path: &String) -> Vec(String)`            |
+| `walk`           | `(path: &String) -> Vec(String)`            |
+| `stat`           | `(path: &String) -> Dict(String, Any)`      |
+| `temp_dir`       | `() -> String`                              |
+| `mkdtemp`        | `(prefix: &String) -> String`               |
+| `tmpfile`        | `(prefix: &String) -> String`               |
+| `path_join`      | `(base: &String, rel: &String) -> String`   |
+| `path_basename`  | `(path: &String) -> String`                 |
+| `path_dirname`   | `(path: &String) -> String`                 |
+| `path_extension` | `(path: &String) -> String`                 |
 
 <!-- stdlib:table:fs end -->
 
@@ -401,13 +401,13 @@ stat: (path: &String) -> Dict(String, Any)
 
 读取文件/目录元数据，返回字典：
 
-| 键 | 类型 | 含义 |
-| --- | --- | --- |
-| `size` | `Int` | 字节数 |
-| `is_dir` | `Bool` | 是否目录 |
-| `is_file` | `Bool` | 是否常规文件 |
-| `readonly` | `Bool` | 是否只读权限 |
-| `mtime` | `Int` | 修改时间（Unix 秒） |
+| 键         | 类型   | 含义                |
+| ---------- | ------ | ------------------- |
+| `size`     | `Int`  | 字节数              |
+| `is_dir`   | `Bool` | 是否目录            |
+| `is_file`  | `Bool` | 是否常规文件        |
+| `readonly` | `Bool` | 是否只读权限        |
+| `mtime`    | `Int`  | 修改时间（Unix 秒） |
 
 错误：路径不存在时抛出 `E6007`。
 

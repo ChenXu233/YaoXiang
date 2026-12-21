@@ -19,13 +19,14 @@ use std.option
 
 ## 导出
 
-| 导出     | 签名       | 说明                                          |
-| -------- | ---------- | --------------------------------------------- |
+| 导出     | 签名                | 说明                                |
+| -------- | ------------------- | ----------------------------------- |
 | `Option` | `(T: Type) -> Type` | 和类型，含 `some` / `none` 两个变体 |
 
 模块**只导出 `Option` 这一个绑定**。`Try` 的四个方法在类型体里声明（见下文），
-**不是模块级导出**——`option.is_failure(...)` 报 `E1042 field 'is_failure' not found in
-struct 'option'`。它们以**方法调用**语法 `o.is_failure()` 访问。
+**不是模块级导出**——`option.is_failure(...)` 报
+`E1042 field 'is_failure' not found in struct 'option'`。它们以**方法调用**语法 `o.is_failure()`
+访问。
 
 ## 类型体
 
@@ -49,16 +50,16 @@ Option: (T: Type) -> Type = {
 
 类型体里定义的方法（`src/std/option.yx`）：
 
-| 方法                      | 签名                                          | `some` 上 | `none` 上        |
-| ------------------------- | --------------------------------------------- | --------- | ---------------- |
-| `is_failure()`            | `(self: &Option(T)) -> Bool`                   | `false`   | `true`           |
-| `success()`               | `(self: &Option(T)) -> T`                     | 返回载荷  | `E6005`（死路）  |
-| `residual()`              | `(self: &Option(T)) -> Void`                  | `E6005`（死路） | 返回 `void` |
-| `from_error(v: Void)`     | `(v: Void) -> Option(T)`                      | 见[已知缺口](#已知缺口) | 见[已知缺口](#已知缺口) |
-| `is_some()`               | `(self: &Option(T)) -> Bool`                   | `true`    | `false`          |
-| `is_none()`               | `(self: &Option(T)) -> Bool`                   | `false`   | `true`           |
-| `unwrap()`                | `(self: &Option(T)) -> T`                     | 返回载荷  | `E6005`（死路）  |
-| `unwrap_or(default: T)`   | `(self: &Option(T), default: T) -> T`         | 返回载荷  | 返回 `default`   |
+| 方法                    | 签名                                  | `some` 上               | `none` 上               |
+| ----------------------- | ------------------------------------- | ----------------------- | ----------------------- |
+| `is_failure()`          | `(self: &Option(T)) -> Bool`          | `false`                 | `true`                  |
+| `success()`             | `(self: &Option(T)) -> T`             | 返回载荷                | `E6005`（死路）         |
+| `residual()`            | `(self: &Option(T)) -> Void`          | `E6005`（死路）         | 返回 `void`             |
+| `from_error(v: Void)`   | `(v: Void) -> Option(T)`              | 见[已知缺口](#已知缺口) | 见[已知缺口](#已知缺口) |
+| `is_some()`             | `(self: &Option(T)) -> Bool`          | `true`                  | `false`                 |
+| `is_none()`             | `(self: &Option(T)) -> Bool`          | `false`                 | `true`                  |
+| `unwrap()`              | `(self: &Option(T)) -> T`             | 返回载荷                | `E6005`（死路）         |
+| `unwrap_or(default: T)` | `(self: &Option(T), default: T) -> T` | 返回载荷                | 返回 `default`          |
 
 `success()` 的 `none` 分支、`residual()` 的 `some` 分支和 `unwrap()` 的 `none` 分支
 都是类型体里显式写的 `assert(false)`，
@@ -82,7 +83,8 @@ main: () -> Void = {
 
 ## match 变体解构
 
-解构 `Option` 需要变体集在场，即先 `use std.option`（见[语法规范 §2.8](../language-spec/syntax.md)）。
+解构 `Option` 需要变体集在场，即先
+`use std.option`（见[语法规范 §2.8](../language-spec/syntax.md)）。
 穷尽性检查按变体集全查——`some` / `none` 两个臂都要写，兜底臂 `_` 可豁免。
 
 ```yaoxiang
@@ -111,8 +113,9 @@ main: () -> Void = {
 以下三处「声明了但当前跑不通」，逐条都经 `yaoxiang-rs run` 实测确认：
 
 1. **`?` 传播不适用于 `Option`。** 类型体实例化了 `Try(Option(T), T, Void)`，但类型检查器
-   只承认 `Result`：`o?` 报 `E1081 ? is only allowed in functions returning a type that
-   implements Try`。`Result` 上的 `?` 正常工作，可作对照。
+   只承认 `Result`：`o?` 报
+   `E1081 ? is only allowed in functions returning a type that implements Try`。`Result` 上的 `?`
+   正常工作，可作对照。
 2. **`from_error` 无法调用。** 写成方法 `o.from_error()` 编译通过但运行时报
    `E6006 Function not found: from_error`；写成 `Option(T).from_error(...)` 编译期即报
    `E1042`。它是 `?` 传播的内部桥，既然 `?` 不可用，这座桥也就没有调用点。

@@ -14,18 +14,18 @@ use std.io
 
 ## 平台可用性
 
-`read_line` 依赖操作系统 I/O，在 `wasm32` 目标上**不导出**。`print` / `println` /
-`format_fallback` 在所有目标上可用。
+`read_line` 依赖操作系统 I/O，在 `wasm32` 目标上**不导出**。`print` / `println` / `format_fallback`
+在所有目标上可用。
 
 ## 函数一览
 
 <!-- stdlib:table:io start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `print` | `(...args) -> Void` |
-| `println` | `(...args) -> ()` |
-| `read_line` | `() -> String` |
+| 函数              | 签名                                    |
+| ----------------- | --------------------------------------- |
+| `print`           | `(...args) -> Void`                     |
+| `println`         | `(...args) -> ()`                       |
+| `read_line`       | `() -> String`                          |
 | `format_fallback` | `(value, type_name: &String) -> String` |
 
 <!-- stdlib:table:io end -->

@@ -37,19 +37,19 @@ main: () -> Void = {
 
 <!-- stdlib:table:dict start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `get` | `(K: Type, V: Type)(dict: &Dict(K, V), key: Any) -> Any` |
-| `set` | `(K: Type, V: Type)(dict: Dict(K, V), key: Any, value: Any) -> Dict(K, V)` |
-| `has` | `(K: Type, V: Type)(dict: &Dict(K, V), key: Any) -> Bool` |
-| `values` | `(A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)` |
-| `keys` | `(A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)` |
-| `entries` | `(A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)` |
-| `delete` | `(K: Type, V: Type)(dict: Dict(K, V), key: Any) -> Dict(K, V)` |
-| `len` | `(K: Type, V: Type)(dict: &Dict(K, V)) -> Int` |
-| `is_empty` | `(K: Type, V: Type)(dict: &Dict(K, V)) -> Bool` |
-| `merge` | `(A: Type, B: Type)(a: &Dict(A, B), b: &Dict(A, B)) -> Dict(A, B)` |
-| `new` | `(K: Type, V: Type)() -> Dict(K, V)` |
+| 函数       | 签名                                                                       |
+| ---------- | -------------------------------------------------------------------------- |
+| `get`      | `(K: Type, V: Type)(dict: &Dict(K, V), key: Any) -> Any`                   |
+| `set`      | `(K: Type, V: Type)(dict: Dict(K, V), key: Any, value: Any) -> Dict(K, V)` |
+| `has`      | `(K: Type, V: Type)(dict: &Dict(K, V), key: Any) -> Bool`                  |
+| `values`   | `(A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)`                 |
+| `keys`     | `(A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)`                 |
+| `entries`  | `(A: Type, B: Type, C: Type)(dict: &Dict(A, B)) -> Vec(C)`                 |
+| `delete`   | `(K: Type, V: Type)(dict: Dict(K, V), key: Any) -> Dict(K, V)`             |
+| `len`      | `(K: Type, V: Type)(dict: &Dict(K, V)) -> Int`                             |
+| `is_empty` | `(K: Type, V: Type)(dict: &Dict(K, V)) -> Bool`                            |
+| `merge`    | `(A: Type, B: Type)(a: &Dict(A, B), b: &Dict(A, B)) -> Dict(A, B)`         |
+| `new`      | `(K: Type, V: Type)() -> Dict(K, V)`                                       |
 
 <!-- stdlib:table:dict end -->
 

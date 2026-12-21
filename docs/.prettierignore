@@ -1,0 +1,18 @@
+// 生成器管辖的 Markdown 不参与 prettier：格式由各自的生成器决定，
+// 手工格式化会在下一次生成时被打回（与 .markdownlintignore 的分工一致）。
+// - 错误码 / 警告码 / 包错误参考页：scripts/docs/gen-error-code-docs.py 构建期再生，不入库
+// - rfc/TRACKING.md：scripts/rfc/check_tracking.py 生成，rfc-bot 在 CI 再生并提交
+// - rfc/index.md：docs/scripts/generate-rfc-index.js 生成
+// - dev/test-gate-census.md：scripts/dev/test-gate-census.py 用单命中正则对账数字，
+//   表格补对齐空格会让模式失配（--check 报「模式未命中」）
+src/reference/error-code/
+src/en/reference/error-code/
+src/reference/warning-code/
+src/en/reference/warning-code/
+src/reference/package/error-codes.md
+src/en/reference/package/error-codes.md
+src/rfc/TRACKING.md
+src/rfc/index.md
+src/dev/test-gate-census.md
+// gitignore 的本地文件（个人草稿），不入库也不检查
+src/blog/cubk-style-comment.md

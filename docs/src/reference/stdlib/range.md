@@ -74,18 +74,18 @@ main: () -> Void = {
 
 <!-- stdlib:table:range start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `iter` | `(r: Range(Int)) -> Result(Iterator(Any), Error)` |
-| `has_next` | `(it: Iterator(Any)) -> Bool` |
-| `next` | `(it: &Iterator(Any)) -> Any` |
-| `contains` | `(r: Range(Int), x: Int) -> Result(Bool, Error)` |
-| `abort_invalid_step` | `(r: Range(Int)) -> Any` |
-| `map` | `(it: Iterator(Any), f: (Any) -> Any) -> Iterator(Any)` |
-| `filter` | `(it: Iterator(Any), p: (Any) -> Bool) -> Iterator(Any)` |
-| `collect` | `(it: Iterator(Any)) -> Vec(Any)` |
-| `reduce` | `(it: Iterator(Any), init: Any, f: (Any, Any) -> Any) -> Any` |
-| `for_each` | `(it: Iterator(Any), f: (Any) -> Void) -> Void` |
+| 函数                 | 签名                                                          |
+| -------------------- | ------------------------------------------------------------- |
+| `iter`               | `(r: Range(Int)) -> Result(Iterator(Any), Error)`             |
+| `has_next`           | `(it: Iterator(Any)) -> Bool`                                 |
+| `next`               | `(it: &Iterator(Any)) -> Any`                                 |
+| `contains`           | `(r: Range(Int), x: Int) -> Result(Bool, Error)`              |
+| `abort_invalid_step` | `(r: Range(Int)) -> Any`                                      |
+| `map`                | `(it: Iterator(Any), f: (Any) -> Any) -> Iterator(Any)`       |
+| `filter`             | `(it: Iterator(Any), p: (Any) -> Bool) -> Iterator(Any)`      |
+| `collect`            | `(it: Iterator(Any)) -> Vec(Any)`                             |
+| `reduce`             | `(it: Iterator(Any), init: Any, f: (Any, Any) -> Any) -> Any` |
+| `for_each`           | `(it: Iterator(Any), f: (Any) -> Void) -> Void`               |
 
 <!-- stdlib:table:range end -->
 

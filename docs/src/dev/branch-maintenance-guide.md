@@ -21,10 +21,10 @@
 
 ### 核心分支（Core Branches）
 
-| 分支名   | 用途             | 生命周期 | 保护级别 |
-| -------- | ---------------- | -------- | -------- |
-| `main`   | 生产环境代码     | 永久     | 严格保护 |
-| `dev`    | 主开发分支       | 永久     | 中等保护 |
+| 分支名 | 用途         | 生命周期 | 保护级别 |
+| ------ | ------------ | -------- | -------- |
+| `main` | 生产环境代码 | 永久     | 严格保护 |
+| `dev`  | 主开发分支   | 永久     | 中等保护 |
 
 ### 功能分支（Feature Branches）
 
@@ -178,11 +178,17 @@ graph TD
 
 ### Dependabot 安全更新（恒定向 `main`，按紧急修复处理）
 
-GitHub 的 Dependabot **安全更新**不读 `.github/dependabot.yml` 的 `target-branch`：它由**默认分支**（本仓库为 `main`）的依赖图告警驱动，PR 一律指向 `main`。每周的**版本更新** PR 才照常进 `dev`。这是 GitHub 的既有行为，不是配置写错（[dependabot-core#2767](https://github.com/dependabot/dependabot-core/issues/2767) 至今未支持改向）。
+GitHub 的 Dependabot **安全更新**不读 `.github/dependabot.yml` 的
+`target-branch`：它由**默认分支**（本仓库为 `main`）的依赖图告警驱动，PR 一律指向
+`main`。每周的**版本更新** PR 才照常进
+`dev`。这是 GitHub 的既有行为，不是配置写错（[dependabot-core#2767](https://github.com/dependabot/dependabot-core/issues/2767)
+至今未支持改向）。
 
 因此安全更新 PR 按上面这条流程处理，两步缺一不可：
 
-1. 把它**合并进 `main`**。不要改基线到 `dev`——告警判定基于默认分支，改基线只会让告警一直挂着，Dependabot 还可能就同一条告警再对 `main` 开一张。
+1. 把它**合并进 `main`**。不要改基线到
+   `dev`——告警判定基于默认分支，改基线只会让告警一直挂着，Dependabot 还可能就同一条告警再对 `main`
+   开一张。
 2. **当天**把 `main` 反向合并回 `dev`：
 
 ```bash
@@ -192,10 +198,12 @@ git merge --ff-only origin/main   # dev 无独立提交时直接快进
 git push origin dev
 ```
 
-若 `dev` 已有独立提交无法快进，改用 `git merge origin/main`（历史形态即 `Merge remote-tracking branch 'origin/main' into dev`）。
+若 `dev` 已有独立提交无法快进，改用 `git merge origin/main`（历史形态即
+`Merge remote-tracking branch 'origin/main' into dev`）。
 
 > **适用范围**：`docs/` 这类**构建期**依赖（不进发布产物）按上面走。
-> **Cargo 生产依赖**（进二进制的运行时依赖）**不适用**：等每周版本更新或下一次发版会把修复拖到一周以上，此时应在 `dev` 上人工提 PR 修，随发版进 `main`。
+> **Cargo 生产依赖**（进二进制的运行时依赖）**不适用**：等每周版本更新或下一次发版会把修复拖到一周以上，此时应在
+> `dev` 上人工提 PR 修，随发版进 `main`。
 
 ### 发布流程
 
@@ -216,7 +224,9 @@ graph TD
 
 ## 🗂️ Worktree 并行工作台 {#worktree-parallel-workbench}
 
-> 适用场景：单人需要并行处理多件"必须开分支"的事，同时保持 `dev` 工作目录稳定。约定一个 worktree 作为个人并行工作台——**按需创建、用完即删**，不常驻：空置的工作台只占磁盘（本机曾有一台常驻工作台 `E:/git/YaoXiang-wt`，2026-10-15 因空置且无未合并提交而删除）。
+> 适用场景：单人需要并行处理多件"必须开分支"的事，同时保持 `dev`
+> 工作目录稳定。约定一个 worktree 作为个人并行工作台——**按需创建、用完即删**，不常驻：空置的工作台只占磁盘（本机曾有一台常驻工作台
+> `E:/git/YaoXiang-wt`，2026-10-15 因空置且无未合并提交而删除）。
 
 ### 约定
 
@@ -226,7 +236,9 @@ graph TD
 | 停车分支   | `scratch`            | 任务间的"停车位"，仅本地存在，不推送；随工作台一起删除 |
 | 任务分支   | 遵循上文命名规则     | 每个任务在 worktree 里现切现用，做完删除               |
 
-> **与 AGENTS.md 团队编排约定「验证证据」的分工**：它约束的是**批次验证树**（唯一入口 `scripts/dev/scratch.py`，固定建在仓库**工作区内、被 `.gitignore` 排除**的 `target/yx-scratch/<batch>/tree`（**不入库**；其中的内容不得作为文档引用出处——AGENTS 元规则 ①），禁止成员在仓库外新建目录）；本节讲的是**人类并行的个人分支工作台**——前者服务于冻结点量测，后者服务于分支开发，用途不同，但同一个原则：**不常驻**。
+> **与 AGENTS.md 团队编排约定「验证证据」的分工**：它约束的是**批次验证树**（唯一入口
+> `scripts/dev/scratch.py`，固定建在仓库**工作区内、被 `.gitignore` 排除**的
+> `target/yx-scratch/<batch>/tree`（**不入库**；其中的内容不得作为文档引用出处——AGENTS 元规则 ①），禁止成员在仓库外新建目录）；本节讲的是**人类并行的个人分支工作台**——前者服务于冻结点量测，后者服务于分支开发，用途不同，但同一个原则：**不常驻**。
 
 ### 一次任务的完整回路
 
@@ -257,13 +269,22 @@ git branch -d scratch
 
 ### 硬性约束与坑
 
-1. **同一分支不能被两个 worktree 同时检出**。`dev` 常驻主仓库，worktree 里 `git switch dev` 会被拒绝，只能以 `dev` 为基点切新分支——这正是需要 `scratch` 停车位的原因。
+1. **同一分支不能被两个 worktree 同时检出**。`dev` 常驻主仓库，worktree 里 `git switch dev`
+   会被拒绝，只能以 `dev` 为基点切新分支——这正是需要 `scratch` 停车位的原因。
 2. **合并一律在主仓库做**。主仓库持有 `dev`，是唯一合并点；worktree 只负责任务分支上的开发与提交。
-3. **`target/` 构建产物不共享**。每个 worktree 独立编译（本仓库约 16 万行 Rust，首次全量重编需数分钟）；反过来说，只有「连着几天开分支干活」的时段构建缓存才持续有效，这是它主要的收益；空置时收益为零，应当及时删掉。
-4. **钩子共享且正常执行**。worktree 与主仓库共享同一套钩子配置，提交时完整钩子链照常跑（历史上 worktree 的 `GIT_DIR` 泄漏问题已修复）；不要在 worktree 里执行 `pre-commit install` / `autoupdate`。
+3. **`target/`
+   构建产物不共享**。每个 worktree 独立编译（本仓库约 16 万行 Rust，首次全量重编需数分钟）；反过来说，只有「连着几天开分支干活」的时段构建缓存才持续有效，这是它主要的收益；空置时收益为零，应当及时删掉。
+4. **钩子共享且正常执行**。worktree 与主仓库共享同一套钩子配置，提交时完整钩子链照常跑（历史上 worktree 的
+   `GIT_DIR` 泄漏问题已修复）；不要在 worktree 里执行 `pre-commit install` / `autoupdate`。
 5. **路径一律写绝对路径**，Windows 下相对路径易踩坑。
-6. 常用管理命令：`git worktree list` / `git worktree move <旧路径> <新路径>` / `git worktree remove <路径>`。
-7. **`git worktree remove` 在 Windows 上可能留下目录残留**：装过 `node_modules` 的工作台（pnpm 用联接点）删完后，文件已清空、worktree 也已从 `.git/worktrees` 注销，但联接点骨架与空目录会留下（实测一次：残留 1238 个联接点、0 个文件、0 字节）。此时该路径已是普通目录，用 `cmd /c rd /s /q <路径>` 清掉即可；删之前先确认所有联接点的目标都落在该目录内（`Get-ChildItem -Recurse -Force` 逐个取 `.Target`），否则递归删除可能穿透到别的树。
+6. 常用管理命令：`git worktree list` / `git worktree move <旧路径> <新路径>` /
+   `git worktree remove <路径>`。
+7. **`git worktree remove` 在 Windows 上可能留下目录残留**：装过 `node_modules`
+   的工作台（pnpm 用联接点）删完后，文件已清空、worktree 也已从 `.git/worktrees`
+   注销，但联接点骨架与空目录会留下（实测一次：残留 1238 个联接点、0 个文件、0 字节）。此时该路径已是普通目录，用
+   `cmd /c rd /s /q <路径>`
+   清掉即可；删之前先确认所有联接点的目标都落在该目录内（`Get-ChildItem -Recurse -Force` 逐个取
+   `.Target`），否则递归删除可能穿透到别的树。
 
 ---
 
@@ -376,7 +397,9 @@ git checkout -b feature/new-feature
 3. 合并并解决冲突：`git rebase dev` 或 `git merge dev`
 4. 解决冲突后继续开发
 
-**解冲突禁止整文件取一方**：不得用 `git checkout --ours` / `--theirs`（或等价手段）整文件取一侧——这会静默丢弃另一端的全部增量。正确做法是 `git merge-file` 三方合并或逐 hunk 解；解完必须本地编译 + 跑受影响面测试后才能提交。自称「纯搬移」的提交同样受约束——搬移的正确性判据是「除路径外零语义 diff」。
+**解冲突禁止整文件取一方**：不得用 `git checkout --ours` /
+`--theirs`（或等价手段）整文件取一侧——这会静默丢弃另一端的全部增量。正确做法是 `git merge-file`
+三方合并或逐 hunk 解；解完必须本地编译 + 跑受影响面测试后才能提交。自称「纯搬移」的提交同样受约束——搬移的正确性判据是「除路径外零语义 diff」。
 
 ### Q5: hotfix 分支如何处理？
 

@@ -29,22 +29,22 @@ use std.time
 
 <!-- stdlib:table:time start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `now` | `() -> Int` |
-| `timestamp` | `() -> Int` |
-| `timestamp_ms` | `() -> Int` |
-| `sleep` | `(seconds: Float) -> Void` |
-| `format_time` | `(dt: Int, fmt: String) -> String` |
-| `parse_time` | `(fmt: String, s: String) -> Int` |
-| `datetime_year` | `(dt: Int) -> Int` |
-| `datetime_month` | `(dt: Int) -> Int` |
-| `datetime_day` | `(dt: Int) -> Int` |
-| `datetime_hour` | `(dt: Int) -> Int` |
-| `datetime_minute` | `(dt: Int) -> Int` |
-| `datetime_second` | `(dt: Int) -> Int` |
-| `datetime_weekday` | `(dt: Int) -> Int` |
-| `datetime_to_string` | `(dt: Int) -> String` |
+| 函数                 | 签名                               |
+| -------------------- | ---------------------------------- |
+| `now`                | `() -> Int`                        |
+| `timestamp`          | `() -> Int`                        |
+| `timestamp_ms`       | `() -> Int`                        |
+| `sleep`              | `(seconds: Float) -> Void`         |
+| `format_time`        | `(dt: Int, fmt: String) -> String` |
+| `parse_time`         | `(fmt: String, s: String) -> Int`  |
+| `datetime_year`      | `(dt: Int) -> Int`                 |
+| `datetime_month`     | `(dt: Int) -> Int`                 |
+| `datetime_day`       | `(dt: Int) -> Int`                 |
+| `datetime_hour`      | `(dt: Int) -> Int`                 |
+| `datetime_minute`    | `(dt: Int) -> Int`                 |
+| `datetime_second`    | `(dt: Int) -> Int`                 |
+| `datetime_weekday`   | `(dt: Int) -> Int`                 |
+| `datetime_to_string` | `(dt: Int) -> String`              |
 
 <!-- stdlib:table:time end -->
 
@@ -258,16 +258,16 @@ main: () -> Void = {
 
 `std.time` 导出 8 个日期分量访问器（`#338` 已修复，导出名为扁平形式）：
 
-| 导出名                  | 签名                  | 说明                |
-| ----------------------- | --------------------- | ------------------- |
-| `datetime_year`         | `(dt: Int) -> Int`    | 四位年份            |
-| `datetime_month`        | `(dt: Int) -> Int`    | 月份（1–12）        |
-| `datetime_day`          | `(dt: Int) -> Int`    | 日期（1–31）        |
-| `datetime_hour`         | `(dt: Int) -> Int`    | 小时（0–23）        |
-| `datetime_minute`       | `(dt: Int) -> Int`    | 分钟（0–59）        |
-| `datetime_second`       | `(dt: Int) -> Int`    | 秒（0–59）          |
-| `datetime_weekday`      | `(dt: Int) -> Int`    | 星期（0 = 周日）    |
-| `datetime_to_string`    | `(dt: Int) -> String` | ISO 8601 形态字符串 |
+| 导出名               | 签名                  | 说明                |
+| -------------------- | --------------------- | ------------------- |
+| `datetime_year`      | `(dt: Int) -> Int`    | 四位年份            |
+| `datetime_month`     | `(dt: Int) -> Int`    | 月份（1–12）        |
+| `datetime_day`       | `(dt: Int) -> Int`    | 日期（1–31）        |
+| `datetime_hour`      | `(dt: Int) -> Int`    | 小时（0–23）        |
+| `datetime_minute`    | `(dt: Int) -> Int`    | 分钟（0–59）        |
+| `datetime_second`    | `(dt: Int) -> Int`    | 秒（0–59）          |
+| `datetime_weekday`   | `(dt: Int) -> Int`    | 星期（0 = 周日）    |
+| `datetime_to_string` | `(dt: Int) -> String` | ISO 8601 形态字符串 |
 
 `now()` / `parse_time()` 的返回值是 `Int` 时间戳——可直接传入这些访问器，
 也可直接用于 [`format_time`](#format-time)。拆解按 **UTC**

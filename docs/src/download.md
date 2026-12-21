@@ -26,7 +26,9 @@ versions:
   - version: 0.8.2
     latest: true
     # 一行命令安装（RFC-037 傻瓜渠道）；0.8.0 起随重组包格式生效
-    install_command: 'curl -fsSL https://raw.githubusercontent.com/ChenXu233/YaoXiang/main/scripts/install/install.sh | sh'
+    install_command:
+      'curl -fsSL
+      https://raw.githubusercontent.com/ChenXu233/YaoXiang/main/scripts/install/install.sh | sh'
     downloads:
       - os: Windows
         arch: x64

@@ -18,8 +18,8 @@ e = Result(Int, String).err("boom")
 
 > **本模块是「双实现」合并面**：`Result` 类型、`Try` 四方法与常用方法
 > （`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err`）来自纯 yx 的
-> `src/std/result.yx`，`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err` /
-> `code` / `message` / `error` 这 8 个模块级工具来自 native 的 `src/std/result.rs`。
+> `src/std/result.yx`，`is_ok` / `is_err` / `unwrap` / `unwrap_or` / `unwrap_err` / `code` /
+> `message` / `error` 这 8 个模块级工具来自 native 的 `src/std/result.rs`。
 > 两者注册到同一导出面，所以 `use std.result` 后既可写 `r.unwrap_or(0)` 方法语法，
 > 也可写 `result.unwrap_or(r, 0)` 模块函数语法。
 > 但**模块级 `Try` 方法不可见**——`result.is_failure(...)` 报 `E1042`；`Try` 四方法
@@ -27,11 +27,11 @@ e = Result(Int, String).err("boom")
 
 ## 运行时表示
 
-| 值                            | 表示                             |
-| ----------------------------- | -------------------------------- |
-| `Result(T, E).ok(value)`      | 枚举变体，携带 `value`           |
-| `Result(T, E).err(error)`     | 枚举变体，携带 `error`           |
-| `Error`                       | 结构体，字段为 `(code, message)` |
+| 值                        | 表示                             |
+| ------------------------- | -------------------------------- |
+| `Result(T, E).ok(value)`  | 枚举变体，携带 `value`           |
+| `Result(T, E).err(error)` | 枚举变体，携带 `error`           |
+| `Error`                   | 结构体，字段为 `(code, message)` |
 
 `Error.code` 为 RFC-013 的 `E6xxx` / `E7xxx` 段注册码（跨版本稳定契约）， `Error.message`
 为人类可读描述。
@@ -42,12 +42,12 @@ e = Result(Int, String).err("boom")
 `?` 运算符据此驱动。这些方法也可显式调用，但**只能走方法语法**（模块级
 `result.is_failure(...)` 报 `E1042`）：
 
-| 方法                       | 签名                                       |
-| -------------------------- | ------------------------------------------ |
-| `r.is_failure()`           | `(T: Type, E: Type)(self: &Result(T, E)) -> Bool` |
-| `r.success()`              | `(T: Type, E: Type)(self: &Result(T, E)) -> T`     |
-| `r.residual()`             | `(T: Type, E: Type)(self: &Result(T, E)) -> E`     |
-| `Result(T, E).from_error(e)` | `(T: Type, E: Type)(e: E) -> Result(T, E)`   |
+| 方法                         | 签名                                              |
+| ---------------------------- | ------------------------------------------------- |
+| `r.is_failure()`             | `(T: Type, E: Type)(self: &Result(T, E)) -> Bool` |
+| `r.success()`                | `(T: Type, E: Type)(self: &Result(T, E)) -> T`    |
+| `r.residual()`               | `(T: Type, E: Type)(self: &Result(T, E)) -> E`    |
+| `Result(T, E).from_error(e)` | `(T: Type, E: Type)(e: E) -> Result(T, E)`        |
 
 与 [`std.option`](option) 不同，`Result` 上的 `?` 传播是**可用**的：
 
@@ -74,16 +74,16 @@ main: () -> Void = {
 
 <!-- stdlib:table:result start -->
 
-| 函数 | 签名 |
-| ---- | ---- |
-| `is_ok` | `(T: Type, E: Type)(self: &Result(T, E)) -> Bool` |
-| `is_err` | `(T: Type, E: Type)(self: &Result(T, E)) -> Bool` |
-| `unwrap` | `(T: Type, E: Type)(self: &Result(T, E)) -> T` |
-| `unwrap_or` | `(T: Type, E: Type)(self: &Result(T, E), default: T) -> T` |
-| `unwrap_err` | `(T: Type, E: Type)(self: &Result(T, E)) -> E` |
-| `code` | `(self: &Error) -> String` |
-| `message` | `(self: &Error) -> String` |
-| `error` | `(code: &String, message: &String) -> Error` |
+| 函数         | 签名                                                       |
+| ------------ | ---------------------------------------------------------- |
+| `is_ok`      | `(T: Type, E: Type)(self: &Result(T, E)) -> Bool`          |
+| `is_err`     | `(T: Type, E: Type)(self: &Result(T, E)) -> Bool`          |
+| `unwrap`     | `(T: Type, E: Type)(self: &Result(T, E)) -> T`             |
+| `unwrap_or`  | `(T: Type, E: Type)(self: &Result(T, E), default: T) -> T` |
+| `unwrap_err` | `(T: Type, E: Type)(self: &Result(T, E)) -> E`             |
+| `code`       | `(self: &Error) -> String`                                 |
+| `message`    | `(self: &Error) -> String`                                 |
+| `error`      | `(code: &String, message: &String) -> Error`               |
 
 <!-- stdlib:table:result end -->
 

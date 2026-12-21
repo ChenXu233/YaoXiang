@@ -93,11 +93,15 @@ jobs:
       # docs/src/** 的格式约定（表格对齐、围栏空行）完全靠人工维持。
       # zh 侧用 --check（只报告不改动）：CI 里没有本地 prettier 可供比对，
       # 让流水线自动改中文源码会在 bot 提交里混入大批与翻译无关的格式 diff。
+      # --ignore-path 指向 docs/.prettierignore：从仓库根目录跑时 prettier
+      # 不会自动发现 docs/ 下的 ignore 文件；生成器管辖页（错误码参考页、
+      # TRACKING.md、rfc/index.md、普查分布页）的格式由各自生成器决定。
       - name: Format translated Markdown files
         continue-on-error: true
         run: |
           prettier --write "docs/src/en/**/*.md" --config docs/.prettierrc.json
-          prettier --check  "docs/src/**/*.md"  --config docs/.prettierrc.json
+          prettier --check  "docs/src/**/*.md"  --config docs/.prettierrc.json \
+            --ignore-path docs/.prettierignore
 
       # markdownlint：修掉「吞掉退出码」这个真 bug。
       # 此前是 `|| echo "::warning::..."`，自接上以来从未真正拦住过任何东西。
@@ -129,4 +133,3 @@ jobs:
         uses: ./.github/actions/notify-cnb
         with:
           token: ${{ secrets.CNB_TOKEN }}
-
