@@ -148,14 +148,12 @@ recurses. A single `..` is allowed at the end of the field list to omit the rema
   is a binding, so the pattern is irrefutable; `Point { .. }` has no field subpatterns and is
   likewise irrefutable; `Point { x: 0, .. }` contains a literal field and is refutable.
 
-### Generic Record Patterns
-
-Field types are instantiated by the type arguments of the matched value before recursive checking.
-Both `Box { v }` for a `Box(Int)` value and `Box { v: Box { v } }` for a `Box(Box(Int))` value are
-valid. Refutability and exhaustiveness follow the same rules as for non-generic records (a pattern
-is a fallback only when all field subpatterns are irrefutable). The IR takes its field positions
-from declaration order (type arguments do not reorder fields); for nested patterns, field types are
-substituted according to the declared type-parameter names before descending further.
+**Generic record patterns**: field types are instantiated by the type arguments of the matched value
+before recursive checking. Both `Box { v }` for a `Box(Int)` value and `Box { v: Box { v } }` for a
+`Box(Box(Int))` value are valid. Refutability and exhaustiveness follow the same rules as for
+non-generic records (a pattern is a fallback only when all field subpatterns are irrefutable). The
+IR takes its field positions from declaration order (type arguments do not reorder fields); for
+nested patterns, field types are substituted according to the declared type-parameter names before
 
 ### Variant Destructuring (Symmetric with RFC-010 Construction)
 

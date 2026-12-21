@@ -517,7 +517,7 @@ List: (T: Type) -> Type = { ... }
 Map: (K: Type, V: Type) -> Type = { ... }
 ```
 
-#### 4.1.1 Container Types
+### 4.1.1 Container Types
 
 Container types are generic type constructors, not built-in primitives—they receive the same
 treatment as user-defined generics and are handled through a unified generic instantiation path.
