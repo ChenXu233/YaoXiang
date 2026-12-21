@@ -86,39 +86,18 @@ jobs:
         run: node scripts/cleanup-translations.mjs
         working-directory: docs
 
-      - name: Install markdown tools
-        run: npm install -g prettier markdownlint-cli
-
-      # 中英两侧都要处理。中文侧此前无人调用 format:md，
-      # docs/src/** 的格式约定（表格对齐、围栏空行）完全靠人工维持。
-      # zh 侧用 --check（只报告不改动）：CI 里没有本地 prettier 可供比对，
-      # 让流水线自动改中文源码会在 bot 提交里混入大批与翻译无关的格式 diff。
-      # --ignore-path 指向 docs/.prettierignore：从仓库根目录跑时 prettier
-      # 不会自动发现 docs/ 下的 ignore 文件；生成器管辖页（错误码参考页、
-      # TRACKING.md、rfc/index.md、普查分布页）的格式由各自生成器决定。
       - name: Format translated Markdown files
-        continue-on-error: true
         run: |
           prettier --write "docs/src/en/**/*.md" --config docs/.prettierrc.json
-          prettier --check  "docs/src/**/*.md"  --config docs/.prettierrc.json \
-            --ignore-path docs/.prettierignore
+          # zh 源文与 gh 页的格式门禁在本地 pre-commit（prettier-md 钩子，
+          # 豁免清单 docs/.prettierignore）；流水线不重复检查中文源。
 
-      # markdownlint：修掉「吞掉退出码」这个真 bug。
-      # 此前是 `|| echo "::warning::..."`，自接上以来从未真正拦住过任何东西。
-      #
-      # 仍然用 continue-on-error 阻塞主流程，原因是本次改动无法在本地验证
-      # 中文侧能否通过 —— markdownlint 只在 CI 里 `npm install -g` 装，
-      # 仓库的 docs/package.json 没把它列为依赖，node_modules 里也没有。
-      # 直接去掉 `||` 会让这条从未跑过的检查第一次真正生效，风险未知。
-      # 待本地装上 markdownlint 并把基线清零后，把 continue-on-error 去掉即可。
-      # 排除范围统一交给 docs/.markdownlintignore（已含 node_modules、
-      # .vitepress、dist、en、archive、rfc/deprecated、rfc/rejected）。
-      - name: Lint Markdown
-        continue-on-error: true
-        run: |
-          markdownlint "docs/src/en/**/*.md" --config docs/.markdownlint.jsonc
-          markdownlint "docs/src/**/*.md" --config docs/.markdownlint.jsonc \
-            --ignore-path docs/.markdownlintignore
+      # prettier zh --check 与 markdownlint 两道检查已退役（2026-12-21）。
+      # 依据 coding-rules 7.1/7.3：判据已由本地 pre-commit 承接——prettier-md
+      # 钩子对 zh 源文就地修复，markdownlint 钩子覆盖 zh 侧；这两道流水线
+      # --check 从未拦截过任何提交（continue-on-error 只写日志），属同一判据
+      # 的第二份平行实现，替换实现后信号恒为 0。
+      # 站点 en 镜像的 prettier --write 保留：bot 再生后仍需就地格式化。
 
       - name: Commit translations
         run: |
