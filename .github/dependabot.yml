@@ -28,6 +28,11 @@ updates:
     commit-message:
       prefix: ":arrow_up: chore"
       include: "scope"
+    ignore:
+      # inkwell 0.11.0 无条件 import LLVM_Initialize* 聚合符号；llvm-sys 231.0.6 起
+      # 这些声明挂在 disable-alltargets-init 的反向 cfg 下（上游 bd6b2d20），特性一开
+      # inkwell 编译即挂。等 inkwell 适配后移除本条 ignore。
+      - dependency-name: "llvm-sys"
     groups:
       dev-dependencies:
         dependency-type: "development"
