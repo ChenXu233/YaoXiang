@@ -1,22 +1,22 @@
 ---
 title: 'std.net'
-description: 'HTTP Requests and URL Percent-Encoding'
+description: 'HTTP requests and URL percent encoding/decoding'
 ---
 
 # std.net
 
-Networking module.
+The network module.
 
 ```yaoxiang
 use std.net
 ```
 
-> This module depends on the operating system's networking capabilities and is **not exported** for
-> the `wasm32` target.
+> This module relies on operating system networking capabilities and is **not exported** on the
+> `wasm32` target.
 
-The HTTP functions are based on a synchronous blocking client (rustls TLS) and follow redirects by
-default (up to 5 times). Blocking only affects the execution thread where the call is made, which is
-consistent with the explicit concurrency model of [`spawn`](../language-spec/concurrency).
+HTTP functions use a synchronous blocking client (rustls TLS). Redirects are followed by default (up
+to 5 times). Blocking affects only the execution thread where the call occurs, which is consistent
+with the explicit concurrency model of [`spawn`](../language-spec/concurrency).
 
 ## Function Overview
 
@@ -43,25 +43,26 @@ http_get: (url: &String, ?headers: &Dict(String, String), ?timeout_secs: Int) ->
 
 <!-- stdlib:sig:net.http_get end -->
 
-Initiates an HTTP GET request and returns a structured response dictionary:
+Sends an HTTP GET request and returns a structured response dictionary:
 
-| Key       | Type                   | Meaning                                                                                          |
+| Key       | Type                   | Description                                                                                      |
 | --------- | ---------------------- | ------------------------------------------------------------------------------------------------ |
-| `status`  | `Int`                  | HTTP status code (e.g., `200`, `404`)                                                            |
-| `headers` | `Dict(String, String)` | Response headers with keys lowercased; multiple values with the same name are joined with `", "` |
+| `status`  | `Int`                  | HTTP status code (such as `200` or `404`)                                                        |
+| `headers` | `Dict(String, String)` | Response headers; keys are lowercased; multiple values with the same name are joined with `", "` |
 | `body`    | `String`               | Response body (decoded as UTF-8)                                                                 |
 
 - `url` — Request URL (read-only borrow)
-- `headers` — Optional request header dictionary; sends `{}` when omitted
+- `headers` — Optional request headers dictionary; `{}` is sent when omitted
 - `timeout_secs` — Optional overall timeout in seconds; defaults to `30`
 
-**4xx/5xx are normal responses** (the `status` field carries the status code), not errors; only
-transport-layer failures (DNS resolution failure, connection refused, timeout, etc.) throw `E6007`.
+**4xx/5xx responses are normal** (the status code is carried by the `status` field), not errors;
+only transport-layer failures (DNS resolution failure, connection refused, timeout, etc.) throw
+`E6007`.
 
 ```yaoxiang
 use std.net
 
-// Response shape illustration (requires network, not a runnable example):
+// Example response shape (requires network; not a runnable example):
 // resp = net.http_get("https://httpbin.org/get")
 // status = resp["status"]        // 200
 // body   = resp["body"]          // Response body text
@@ -90,12 +91,12 @@ http_post: (url: &String, body: &String, ?headers: &Dict(String, String), ?timeo
 
 <!-- stdlib:sig:net.http_post end -->
 
-Initiates an HTTP POST request; the request body is sent as UTF-8 encoded, and `Content-Length` is
-set automatically. The response dictionary structure is the same as [`http_get`](#http_get).
+Sends an HTTP POST request. The request body is sent UTF-8 encoded, and `Content-Length` is set
+automatically. The response dictionary has the same structure as [`http_get`](#http_get).
 
 - `url` — Request URL (read-only borrow)
 - `body` — Request body (read-only borrow)
-- `headers` — Optional request header dictionary; sends `{}` when omitted
+- `headers` — Optional request headers dictionary; `{}` is sent when omitted
 - `timeout_secs` — Optional overall timeout in seconds; defaults to `30`
 
 ```yaoxiang
@@ -118,14 +119,14 @@ url_encode: (s: &String) -> String
 
 <!-- stdlib:sig:net.url_encode end -->
 
-Percent-encoding.
+Percent encoding.
 
-- `s` — String to encode (read-only borrow)
+- `s` — The string to encode (read-only borrow)
 
-Returns: the encoded string. Spaces are encoded as `%20` (not `+`); reserved characters are escaped
-per RFC 3986; unreserved characters are left as-is.
+Returns: The encoded string. Spaces are encoded as `%20` (not `+`); reserved characters are escaped
+according to RFC 3986; unreserved characters remain unchanged.
 
-Errors: throws `E6007` if the argument is missing; throws a type error if the argument is not a
+Errors: Throws `E6007` when the argument is missing; throws a type error when the argument is not a
 `String`.
 
 ```yaoxiang
@@ -148,13 +149,13 @@ url_decode: (s: &String) -> String
 
 <!-- stdlib:sig:net.url_decode end -->
 
-Percent-decoding; the inverse of `url_encode`.
+Percent decoding, the inverse of `url_encode`.
 
-- `s` — Already-encoded string (read-only borrow)
+- `s` — The encoded string (read-only borrow)
 
-Returns: the decoded string. Illegal escape sequences are left as-is.
+Returns: The decoded string. Invalid escape sequences are preserved as-is.
 
-Errors: throws `E6007` if the argument is missing; throws a type error if the argument is not a
+Errors: Throws `E6007` when the argument is missing; throws a type error when the argument is not a
 `String`.
 
 ```yaoxiang
@@ -172,4 +173,4 @@ main: () -> Void = {
 
 ## Related
 
-- [Error Code Reference](../error-code/) — `E6007` General Runtime Error
+- [Error code reference](../error-code/) — `E6007` generic runtime error

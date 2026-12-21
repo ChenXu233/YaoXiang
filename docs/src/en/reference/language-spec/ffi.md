@@ -4,7 +4,7 @@ This document defines the FFI (foreign function interface) specification for the
 programming language, including type definitions, function declarations, method bindings, and the
 handling of opaque types.
 
-> **Detailed design**: The complete FFI design, motivations, and trade-offs are detailed in
+> **Detailed design**: The complete design, motivations, and trade-offs of FFI are described in
 > [RFC-026: FFI Core Mechanism](../../rfc/accepted/026-ffi-core-mechanism.md).
 
 ---
@@ -18,13 +18,13 @@ handling of opaque types.
 默认没有 return 为返回 Void
 ```
 
-### 1.2 FFI Components
+### 1.2 Components of FFI
 
 | Component            | Description                                 | Syntax                 |
 | -------------------- | ------------------------------------------- | ---------------------- |
-| Type Definition      | Defines an FFI type (opaque or transparent) | `unsafe {}` + `return` |
-| Function Declaration | Declares an external function               | `native("symbol")`     |
-| Method Binding       | Binds a method to a type                    | `[0]` syntax           |
+| Type definition      | Defines an FFI type (opaque or transparent) | `unsafe {}` + `return` |
+| Function declaration | Declares an external function               | `native("symbol")`     |
+| Method binding       | Binds a method to a type                    | `[0]` syntax           |
 
 ---
 
@@ -32,11 +32,10 @@ handling of opaque types.
 
 ### 2.1 Opaque Types
 
-Opaque types are defined inside an `unsafe {}` block and returned to the enclosing scope using
-`return`:
+Opaque types are defined in an `unsafe {}` block and returned to the enclosing scope with `return`:
 
 ```yaoxiang
-// Define an opaque type inside an unsafe block
+// Define an opaque type in an unsafe block
 SqliteDb = unsafe {
     SqliteDb: Type = {
         handle: *Void  // Raw pointer
@@ -47,10 +46,10 @@ SqliteDb = unsafe {
 // SqliteDb is available outside the unsafe block
 db = sqlite3_open("test.db")
 
-// ❌ Compile error: the handle field requires unsafe access
+// ❌ Compilation error: the handle field requires unsafe permissions
 handle = db.handle
 
-// ✅ Access through a method call
+// ✅ Use a method call
 db.close()
 ```
 
@@ -65,11 +64,11 @@ Point: Type = {
     y: Int32
 }
 
-// Users can instantiate it directly
+// Users can create instances directly
 p: Point = Point { x: 1, y: 2 }
 ```
 
-### 2.3 Determining Opaque Types
+### 2.3 Identifying Opaque Types
 
 The compiler automatically determines whether a type is opaque or empty:
 
@@ -81,10 +80,10 @@ sqlite3_open: (filename: String) -> SqliteDb = native("sqlite3_open")
 
 // Empty type (not referenced by any native function)
 MyType: Type = {}
-// → MyType is not referenced by a native function → empty type
+// → MyType is not referenced by any native function → empty type
 ```
 
-**Decision rules**:
+**Identification rules**:
 
 - If the type is referenced by a `native` function → opaque type
 - Otherwise → empty type
@@ -106,10 +105,10 @@ sqlite3_exec: (db: SqliteDb, sql: String) -> Int32 = native("sqlite3_exec")
 
 ### 3.2 Parameter Type Mapping
 
-FFI function parameter types use YaoXiang types directly, and the compiler automatically handles C
-type mapping:
+FFI function parameters use YaoXiang types directly, and the compiler automatically handles C type
+mapping:
 
-| C Type               | YaoXiang Type                     |
+| C type               | YaoXiang type                     |
 | -------------------- | --------------------------------- |
 | `int`                | `Int32`                           |
 | `long`               | `Int64`                           |
@@ -123,16 +122,16 @@ type mapping:
 | `struct T*`          | `T` (transparent type)            |
 | `typedef struct T T` | `T` (opaque type)                 |
 
-> **`size_t` has no corresponding YaoXiang type**: The type system has only **signed** numeric types
-> (`src/frontend/core/types/mono.rs:618-632`: `Int` / `Int8` / `Int16` / `Int32` / `Int64` and
-> `Float` / `Float32` / `Float64`), with **no `Uint` or any unsigned type**. Use `Int64` for size or
-> length parameters and enforce the upper bound yourself (the actual values of `size_t` will never
-> exceed `i64::MAX`, but you must guard against upstream conventions that pass back negative
-> values).
+> **`size_t` has no corresponding YaoXiang type**: the type system has only **signed** integer types
+> (`src/frontend/core/types/mono.rs:618-632`: `Int` / `Int8` / `Int16` / `Int32` / `Int64`) and
+> floating-point types (`Float` / `Float32` / `Float64`), with **no `Uint` or any unsigned types**.
+> Use `Int64` for size or length parameters and enforce the upper bound yourself (the actual values
+> of `size_t` will never exceed `i64::MAX`, but you must guard against upstream conventions that
+> pass negative values back).
 >
-> (The name `Uint` does indeed appear in the repository, but only in two **non-type** contexts: the
-> completion candidate table in `src/lsp/world.rs`, and the fallback branch for `sizeof` in
-> `src/frontend/core/types/eval/const_eval/eval.rs`. It is not a usable type name.)
+> (The name `Uint` does appear in the repository, but only in two **non-type** contexts: the
+> completion candidate table in `src/lsp/world.rs`, and the `sizeof` fallback branch in
+> `src/frontend/core/types/eval/const_eval/eval.rs`. It is not an available type name.)
 
 ### 3.3 Return Types
 
@@ -153,9 +152,9 @@ get_value: () -> Int32 = native("get_value")
 
 ## Chapter 4: Method Bindings
 
-### 4.1 [0] Syntax
+### 4.1 `[0]` Syntax
 
-Use the `[0]` syntax to specify the position of the `self` parameter in the function parameter
+Use the `[0]` syntax to specify the position of the self parameter in the function's parameter
 tuple:
 
 ```yaoxiang
@@ -180,20 +179,20 @@ db.exec("SELECT * FROM users")  // Equivalent to sqlite3_exec(db, "SELECT * FROM
 
 ### 4.2 Constructor Bindings
 
-Constructors do not use `[0]` and are bound as regular functions:
+Constructor bindings do not use `[0]`; bind them as ordinary functions:
 
 ```yaoxiang
 // FFI function
 sqlite3_open: (filename: String) -> SqliteDb = native("sqlite3_open")
 
-// Constructor binding (regular function)
+// Constructor binding (ordinary function)
 SqliteDb.open = sqlite3_open
 ```
 
 **Invocation**:
 
 ```yaoxiang
-// Create through the constructor
+// Create an instance through the constructor
 db = SqliteDb.open("test.db")
 ```
 
@@ -208,34 +207,33 @@ SqliteDb.close = sqlite3_close[0]
 // Bind in another file
 SqliteDb.exec = sqlite3_exec[0]
 
-// The compiler performs the final check in every case
+// The compiler checks it eventually
 ```
 
 ---
 
 ## Chapter 5: FFI Behavior in spawn Blocks
 
-### 5.1 Automatic Sequential Execution for Resource Types
+### 5.1 Automatic Serialization of Resource Types
 
-If an FFI type is a resource type, operations on it are automatically serialized within spawn
-blocks:
+If an FFI type is a resource type, it is automatically serialized in spawn blocks:
 
 ```yaoxiang
 // SqliteDb is a resource type
 (a, b) = spawn {
     db1 = SqliteDb.open("db1.sqlite"),  // SqliteDb resource
-    db2 = SqliteDb.open("db2.sqlite")   // Different instances; can run in parallel
+    db2 = SqliteDb.open("db2.sqlite")   // Different instance, can run in parallel
 }
 
 (a, b) = spawn {
-    result1 = db.exec("SELECT ..."),  // Same SqliteDb
-    result2 = db.exec("INSERT ...")   // Automatically run serially
+    result1 = db.exec("SELECT ..."),  // The same SqliteDb
+    result2 = db.exec("INSERT ...")   // Automatically serialized
 }
 ```
 
 ### 5.2 Non-Resource Types Can Run in Parallel
 
-If an FFI type is not a resource type, operations in spawn blocks can run in parallel:
+If an FFI type is not a resource type, it can run in parallel in spawn blocks:
 
 ```yaoxiang
 // Float is not a resource type
@@ -251,37 +249,36 @@ If an FFI type is not a resource type, operations in spawn blocks can run in par
 
 > **Status: Not implemented.** Automatically generating bindings from C header files is the goal of
 > [RFC-026b](../../rfc/accepted/026-ffi-core-mechanism.md) (the automation sub-proposal for this
-> chapter; the repository does not yet have a standalone document), and there is currently **no
+> chapter; there is no separate document in the repository yet), and there is currently **no
 > executable entry point**:
 >
-> - `Cargo.toml` only declares one binary, `[[bin]] yaoxiang-rs`; there is no `yx-bindgen`;
-> - Specifying `[build].headers` in the package manifest causes an **immediate error**—
+> - `Cargo.toml` declares only one binary, `[[bin]] yaoxiang-rs`, and does not include `yx-bindgen`;
+> - Writing `[build].headers` in the package manifest causes an **immediate error**——
 >   `[build].headers requires yx-bindgen (RFC-026b, not yet implemented); remove headers or use [binaries] for precompiled distribution`
 >   (`src/package/build/mod.rs:152-159`).
 
-Therefore, this section documents only the **design intent** (the form that should be generated
-after RFC-026b is implemented), not a currently available CLI. To achieve the same result today,
-manually write the content from Chapters 2 through 4. The `unsafe {}` type definitions,
-`native("symbol")` declarations, and `[0]` method bindings described in those three chapters have
-all been implemented.
+Therefore, this section records only the **design intent** (the form that should be generated after
+RFC-026b is implemented), not a currently usable CLI. To do the same thing today, manually write the
+content of Chapters 2 through 4—the `unsafe {}` type definitions, `native("symbol")` declarations,
+and `[0]` method bindings described in those chapters are all implemented.
 
-### 6.1 Content Planned for Generation
+### 6.1 Planned Generated Content
 
 - FFI type definitions (unsafe block + return)
 - FFI function declarations (native syntax)
 - Method bindings ([0] syntax)
 
-### 6.2 Planned Invocation Form and Handwritten Equivalent
+### 6.2 Planned Usage and Handwritten Equivalent
 
 ```bash
 # Planned, not yet implemented:
 # yx-bindgen --header /usr/include/sqlite3.h --output sqlite3_bindings.yx
 ```
 
-The generated output is equivalent to the handwritten version:
+The generated output is equivalent to the following handwritten version:
 
 ```
-// sqlite3_bindings.yx (must currently be written by hand)
+// sqlite3_bindings.yx (currently must be written by hand)
 // Automatically generated; do not edit manually
 
 // ============================================================================
@@ -317,7 +314,7 @@ sqlite3_finalize: (stmt: SqliteStmt) -> Int32 = native("sqlite3_finalize")
 // Method bindings
 // ============================================================================
 
-// Constructor (regular function)
+// Constructor (ordinary function)
 SqliteDb.open = sqlite3_open
 
 // Method (self at position 0)
@@ -325,7 +322,7 @@ SqliteDb.close = sqlite3_close[0]
 SqliteDb.exec = sqlite3_exec[0]
 SqliteDb.prepare = sqlite3_prepare_v2[0]
 
-// SqliteStmt methods
+// Methods of SqliteStmt
 SqliteStmt.step = sqlite3_step[0]
 SqliteStmt.finalize = sqlite3_finalize[0]
 ```
@@ -363,7 +360,7 @@ sqlite3_close: (db: SqliteDb) -> Int32 = native("sqlite3_close")
 ### A.3 Method Bindings
 
 ```yaoxiang
-// Constructor (regular function)
+// Constructor (ordinary function)
 SqliteDb.open = sqlite3_open
 
 // Method (self at position 0)
@@ -373,7 +370,7 @@ SqliteDb.close = sqlite3_close[0]
 ### A.4 Invocation
 
 ```yaoxiang
-// Create through the constructor
+// Create an instance through the constructor
 db = SqliteDb.open("test.db")
 
 // Invoke through a method

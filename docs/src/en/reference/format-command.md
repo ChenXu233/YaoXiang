@@ -1,6 +1,6 @@
 # yx format
 
-Format YaoXiang source code and unify code style.
+Format YaoXiang source code and standardize code style.
 
 ## Usage
 
@@ -16,35 +16,35 @@ yx format [OPTIONS] <PATH>
 
 ## Options
 
-| Option             | Description                                                                  | Default      |
-| ------------------ | ---------------------------------------------------------------------------- | ------------ |
-| `-n`, `--dry-run`  | Dry run: show formatting diffs without writing back                          | No           |
-| `-w`, `--write`    | Write formatting result back in place                                        | No           |
-| `--stdout`         | Output to standard output (default behavior when `-n`/`-w` is not specified) | --           |
-| `--no-verify`      | Skip post-format verification (performance optimization)                     | No           |
-| `--indent <N>`     | Override indent width                                                        | Config value |
-| `--line-width <N>` | Override maximum line width                                                  | Config value |
-| `--use-tabs`       | Use Tab for indentation                                                      | Config value |
-| `--single-quote`   | Use single quotes for strings                                                | Config value |
+| Option             | Description                                                                 | Default          |
+| ------------------ | --------------------------------------------------------------------------- | ---------------- |
+| `-n`, `--dry-run`  | Dry run: show formatting differences without writing them back              | No               |
+| `-w`, `--write`    | Write formatted results back in place                                       | No               |
+| `--stdout`         | Output to standard output (default when neither `-n` nor `-w` is specified) | `--`             |
+| `--no-verify`      | Skip post-format validation (performance optimization)                      | No               |
+| `--indent <N>`     | Override the indentation width                                              | Configured value |
+| `--line-width <N>` | Override the maximum line width                                             | Configured value |
+| `--use-tabs`       | Use tabs for indentation                                                    | Configured value |
+| `--single-quote`   | Use single quotes for strings                                               | Configured value |
 
-## Configuration Priority
+## Configuration Precedence
 
-Formatting options take effect in the following priority (higher takes precedence):
+Formatting options take effect in the following order of precedence (highest first):
 
 1. Command-line flags
-2. Formatting configuration in the project `yaoxiang.toml`
+2. Formatting configuration in the project configuration file `yaoxiang.toml`
 3. User-level configuration file
 
-For configuration items and default values, see
-[Formatter Configuration Design](../dev/design/formatter/configuration.md).
+For configuration options and default values, see the
+[Formatting Configuration Design](../dev/design/formatter/configuration.md).
 
 ## Exit Codes
 
-| Code | Description                                                               |
-| ---- | ------------------------------------------------------------------------- |
-| `0`  | Success (including when no formatting is needed)                          |
-| `2`  | Files needing formatting found under `--dry-run`, or no `.yx` files found |
-| `1`  | Other errors                                                              |
+| Exit code | Description                                                                         |
+| --------- | ----------------------------------------------------------------------------------- |
+| `0`       | Success (including when no formatting is needed)                                    |
+| `2`       | Files requiring formatting were found under `--dry-run`, or no `.yx` file was found |
+| `1`       | Other errors                                                                        |
 
 ## Examples
 
@@ -52,13 +52,13 @@ For configuration items and default values, see
 # Format and output to standard output (default)
 yx format src/main.yx
 
-# Write back in place
+# Write formatted results back in place
 yx format -w src/
 
-# CI check: fail with exit code 2 when files need formatting
+# CI check: exit with code 2 when files require formatting
 yx format -n .
 
-# Temporarily override indent and line width
+# Temporarily override indentation and line width
 yx format --indent 4 --line-width 100 main.yx
 ```
 
@@ -70,12 +70,12 @@ yx format --indent 4 --line-width 100 main.yx
   run: yx format --dry-run .
 ```
 
-Exit code `2` indicates files that need formatting. For detailed CI configuration, see
-[CI Integration Guide](../guide/ci-integration.md).
+Exit code `2` indicates that files requiring formatting were found. See the
+[CI Integration Guide](../guide/ci-integration.md) for detailed CI configuration.
 
 ## See Also
 
-- [`yx check`](check-command.md) -- Static check
+- [`yx check`](check-command.md) -- Static analysis
 - [`yx test`](test-command.md) -- Run tests
 - [Formatting Rules Overview](../dev/design/formatter/formatting-rules/index.md) -- Individual
   formatting rules

@@ -1,6 +1,6 @@
 ---
-title: 'RFC-006: Documentation Site Construction'
-status: 'Accepted'
+title: 'RFC-006: Documentation Site Development'
+status: 'accepted'
 author: 'Chenxu'
 created: '2025-01-05'
 updated: '2026-07-05'
@@ -8,22 +8,22 @@ updated: '2026-07-05'
 issue: '#130'
 ---
 
-# RFC-006: Documentation Site Construction
+# RFC-006: Documentation Site Development
 
-> **Reference**: See [RFC Template](../RFC_TEMPLATE.md) to understand the RFC specification.
+> **Reference**: See the [RFC Template](../RFC_TEMPLATE.md) for the RFC specification.
 
 ## Summary
 
-Build the YaoXiang documentation site, consolidate scattered documentation, and provide search,
-navigation, multi-language, and version switching support.
+Establish a YaoXiang documentation site that consolidates scattered documentation and provides
+search, navigation, multilingual support, and version switching.
 
 ## Motivation
 
 ### Why is this feature needed?
 
-Currently, documentation is scattered across multiple directories and is only displayed via the
-GitHub Readme. New users have difficulty finding the information they need, there is no search, and
-the Chinese and English documentation are not kept in sync.
+Currently, the documentation is scattered across multiple directories and is presented only through
+a GitHub README. New users have difficulty finding the information they need, cannot search, and the
+Chinese and English documentation is not synchronized.
 
 ### Current Problems
 
@@ -38,15 +38,15 @@ docs/
 ├── plans/                # Implementation plans
 ├── implementation/       # Implementation documentation
 ├── maintenance/          # Maintenance documentation
-└── archived/             # Archives
+└── archived/             # Archive
 ```
 
 Problems:
 
-1. No unified entry point, only the GitHub Readme
-2. No search capability
-3. No version switching, users may read outdated documentation
-4. .obsidian mixed into version control
+1. No unified entry point; relies only on the GitHub README
+2. No search
+3. No version switching, so users may read outdated documentation
+4. `.obsidian` is mixed into version control
 
 ## Proposal
 
@@ -54,9 +54,9 @@ Problems:
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                 Documentation Site Frontend             │
+│                    文档站点前端                          │
 │  ┌───────────┐ ┌───────────┐ ┌─────────────────────┐   │
-│  │ Navbar    │ │ Sidebar   │ │ Version Switch Dropdown│  │
+│  │ 导航栏    │ │ 侧边栏    │ │ 版本切换下拉菜单     │   │
 │  └───────────┘ └───────────┘ └─────────────────────┘   │
 └─────────────────────────────────────────────────────────┘
                           │
@@ -67,7 +67,7 @@ Problems:
                           │
                           ▼
 ┌─────────────────────────────────────────────────────────┐
-│              GitHub Pages (Hosting)                     │
+│              GitHub Pages（托管）                        │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -77,7 +77,7 @@ Problems:
 docs/
 ├── .vitepress/
 │   ├── config.mts              # Site configuration
-│   ├── navbar.ts              # Navbar configuration
+│   ├── navbar.ts              # Navigation bar configuration
 │   └── sidebar/               # Sidebar configuration
 │       ├── zh.ts
 │       └── en.ts
@@ -101,32 +101,32 @@ docs/
     └── getting-started.md
 ```
 
-### URL Path Specification (Core Design)
+### URL Path Conventions (Core Design)
 
-| Scenario         | URL Format                  | Description                 |
-| ---------------- | --------------------------- | --------------------------- |
-| Latest Chinese   | `/zh/getting-started/`      | Redirects to latest version |
-| Latest English   | `/en/getting-started/`      | Redirects to latest version |
-| Specific version | `/v0.5/zh/getting-started/` | Version number prefix       |
-| Homepage         | `/zh/` or `/en/`            | Language homepage           |
+| Scenario               | URL Format                  | Description                     |
+| ---------------------- | --------------------------- | ------------------------------- |
+| Latest Chinese version | `/zh/getting-started/`      | Redirects to the latest version |
+| Latest English version | `/en/getting-started/`      | Redirects to the latest version |
+| Specific version       | `/v0.5/zh/getting-started/` | Version prefix                  |
+| Homepage               | `/zh/` or `/en/`            | Language homepage               |
 
-**Version Switching Design**:
+**Version switching design**:
 
 ```
-Version Switch Dropdown:
+版本切换下拉菜单：
 ├── v0.6 (latest)
 ├── v0.5
 ├── v0.4
 └── v0.3
 ```
 
-**Version Path Specification** (Key decision, hard to change later):
+**Version path conventions** (a key decision that will be difficult to change later):
 
-- Latest version: `/zh/xxx/` → Redirects to the latest version
-- Specific version: `/v0.5/zh/xxx/` → Fixed version
-- Navbar version switching: Toggle the combination of `/v0.5/` and `/zh/`
+- Latest: `/zh/xxx/` → Redirect to the latest version
+- Specific version: `/v0.5/zh/xxx/` → Pinned version
+- Navbar version switching: Switch between combinations of `/v0.5/` and `/zh/`
 
-### Sidebar Specification
+### Sidebar Conventions
 
 ```typescript
 // docs/.vitepress/sidebar/zh.ts
@@ -226,38 +226,38 @@ export default defineConfig({
 
 ### Advantages
 
-- A professional documentation site enhances the project's image
+- A professional documentation site improves the project's image
 - Users can quickly find the information they need
-- Local search is free and sufficient
-- Multi-language support serves the international community
-- Version switching avoids reading outdated documentation
+- Free local search is sufficient
+- Multilingual support serves the international community
+- Version switching prevents users from reading outdated documentation
 
 ### Disadvantages
 
-- Maintenance cost: Site configuration needs to be maintained
-- Technology stack introduction: Node.js
+- Maintenance cost: Site configuration must be maintained
+- Technology stack overhead: Node.js
 
 ## Alternatives
 
-| Option      | Why Not Chosen                  |
-| ----------- | ------------------------------- |
-| GitHub Wiki | Poor search, low customization  |
-| README only | No search, no navigation        |
-| Docusaurus  | Relatively heavy, slow to start |
+| Option      | Why it was not selected               |
+| ----------- | ------------------------------------- |
+| GitHub Wiki | Poor search and limited customization |
+| README only | No search or navigation               |
+| Docusaurus  | Relatively heavy and slow startup     |
 
 ## Implementation Strategy
 
-### Phases
+### Phase Breakdown
 
-| Phase | Content                                        | Status |
-| ----- | ---------------------------------------------- | ------ |
-| P0    | Initialize VitePress + Starlight config        | Todo   |
-| P0    | Configure directory structure, navbar, sidebar | Todo   |
-| P0    | Migrate README + Quick Start                   | Todo   |
-| P0    | CI/CD auto-deploy to GitHub Pages              | Todo   |
-| P1    | Migrate tutorials and reference documentation  | Todo   |
-| P1    | Configure version switch menu                  | Todo   |
-| P2    | Add English documentation                      | Todo   |
+| Phase | Content                                                | Status  |
+| ----- | ------------------------------------------------------ | ------- |
+| P0    | Initialize VitePress + Starlight configuration         | Pending |
+| P0    | Configure the directory structure, navbar, and sidebar | Pending |
+| P0    | Migrate the README and Quick Start                     | Pending |
+| P0    | Automatically deploy to GitHub Pages through CI/CD     | Pending |
+| P1    | Migrate tutorials and reference documentation          | Pending |
+| P1    | Configure the version switching menu                   | Pending |
+| P2    | Add English documentation                              | Pending |
 
 ### Dependencies
 
@@ -265,9 +265,9 @@ No external RFC dependencies
 
 ### Risks
 
-| Risk         | Impact | Mitigation                   |
-| ------------ | ------ | ---------------------------- |
-| Content loss | Major  | Full backup before migration |
+| Risk         | Impact | Mitigation                                |
+| ------------ | ------ | ----------------------------------------- |
+| Content loss | High   | Create a complete backup before migration |
 
 ## Open Questions
 
@@ -277,15 +277,15 @@ No external RFC dependencies
 
 ## Appendix
 
-### Appendix A: Design Decision Records
+### Appendix A: Design Decision Record
 
-| Decision                 | Choice                   | Date       | Recorder |
-| ------------------------ | ------------------------ | ---------- | -------- |
-| SSG selection            | VitePress + Starlight    | 2025-02-07 | Chenxu   |
-| Hosting platform         | GitHub Pages             | 2025-02-07 | Chenxu   |
-| Search solution          | Local search             | 2025-02-07 | Chenxu   |
-| Multi-language structure | `/zh/` and `/en/` prefix | 2025-02-07 | Chenxu   |
-| Version path             | `/v0.5/zh/` format       | 2025-02-07 | Chenxu   |
+| Decision               | Decision                   | Date       | Recorded by |
+| ---------------------- | -------------------------- | ---------- | ----------- |
+| SSG selection          | VitePress + Starlight      | 2025-02-07 | Chenxu      |
+| Hosting platform       | GitHub Pages               | 2025-02-07 | Chenxu      |
+| Search solution        | Local search               | 2025-02-07 | Chenxu      |
+| Multilingual structure | `/zh/` and `/en/` prefixes | 2025-02-07 | Chenxu      |
+| Version path           | `/v0.5/zh/` format         | 2025-02-07 | Chenxu      |
 
 ---
 

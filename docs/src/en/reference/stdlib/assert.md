@@ -1,11 +1,11 @@
 ---
 title: 'std.assert'
-description: 'Assertion'
+description: 'Assertions'
 ---
 
 # std.assert
 
-Assertion module. The most commonly used tool in tests and examples.
+The assertion module. The most commonly used tool in tests and examples.
 
 ```yaoxiang
 use std.assert
@@ -33,21 +33,21 @@ assert: (cond: Bool, ?msg: String) -> Never
 
 <!-- stdlib:sig:assert.assert end -->
 
-Assert that `cond` is true.
+Asserts that `cond` is true.
 
-- `cond` —— the boolean expression to be evaluated
-- `msg` —— optional message, `?` indicates it can be omitted; printed with the diagnostic when the
-  condition is not met
+- `cond` — The Boolean expression to evaluate
+- `msg` — An optional message; `?` indicates that it may be omitted; it is output with the
+  diagnostic when the condition does not hold
 
-Return: returns `Void` when the condition holds, without interrupting execution (the implementation
-at `src/std/assert.rs:82-83` returns `RuntimeValue::Void` in the passing branch). **The declared
-return type, however, is `Never`** — the signature `(cond: Bool, ?msg: String) -> Never` comes from
-`src/std/assert.rs:24-29`; the two do not contradict: use sites of `Void` (such as
+Returns: When the condition holds, returns `Void` without interrupting execution (the implementation
+at `src/std/assert.rs:82-83` returns `RuntimeValue::Void` in the passing branch). **However, the
+declared return type is `Never`**—the signature `(cond: Bool, ?msg: String) -> Never` comes from
+`src/std/assert.rs:24-29`; the two are not contradictory: sites expecting `Void` (such as
 `x = assert(true)`) already accept `Never <: T` (principle of explosion, see
 [Type System §2.2](../language-spec/type-system.md)).
 
-Error: throws `E6005` (assertion failed) when the condition is false; the program exits with a
-non-zero code.
+Error: When the condition is false, throws `E6005` (assertion failure), and the program exits with a
+non-zero exit code.
 
 ```yaoxiang
 use std.assert
@@ -58,8 +58,8 @@ main: () -> Void = {
 }
 ```
 
-Assertions are the **primary means of evaluation for test corpora** — `src/std/tests/*.yx` and
-`tests/yaoxiang/**` both work by having `assert` failures cause the process to error out:
+Assertions are the **primary mechanism for determining test outcomes**—both `src/std/tests/*.yx` and
+`tests/yaoxiang/**` work by having an `assert` failure immediately produce a process error:
 
 ```yaoxiang
 use std.assert
@@ -73,26 +73,27 @@ main: () -> Void = {
 
 ## Type Families (Undocumented)
 
-In addition to one native export, `std.assert` also registers two **type families**
-(`TypeFamilyExport`), which belong to the type universe rather than the value universe, and are
-therefore **not counted in the "Function Overview" table above**:
+Besides one native export, `std.assert` also registers two **type families** (`TypeFamilyExport`).
+They belong to the type universe rather than the value universe, so they are **not included in the
+“Function Overview” above**:
 
 | Name     | Definition                                             | Source                    |
 | -------- | ------------------------------------------------------ | ------------------------- |
 | `IsTrue` | `(b: Bool) -> Type`, `true => Void` / `false => Never` | `src/std/assert.rs:34-44` |
-| `Assert` | `(cond: Bool) -> Type`, i.e. `IsTrue(cond)`            | `src/std/assert.rs:45-49` |
+| `Assert` | `(cond: Bool) -> Type`, i.e., `IsTrue(cond)`           | `src/std/assert.rs:45-49` |
 
 There is also `EffectSpec::new("assert", [GammaAssume { predicate_arg: 0 }], true)`
-(`src/std/assert.rs:53-59`), used for injecting into the flow-sensitive assumption set `Γ`.
+(`src/std/assert.rs:53-59`), used to inject into the flow-sensitive assumption set `Γ`.
 
-> **Currently you cannot write these two names in type position**: `Assert(true)` reports
-> `E0010 Expected a type, found BoolLiteral(true)`, and `assert.Assert(true)` reports
+> **These two names currently cannot be written in type position**: `Assert(true)` reports
+> `E0010 Expected a type, found BoolLiteral(true)`, while `assert.Assert(true)` reports
 > `E0012 Invalid syntax: declaration requires an initializer`. In other words, **only the runtime
-> `assert` is available; compile-time refinement primitives are not yet wired up**. For the
-> spec-level notation, see [Standard Library Specification §1.5](../language-spec/stdlib.md).
+> `assert` is available; the compile-time refinement primitives have not yet been wired up**. For
+> the notation at the specification level, see
+> [Standard Library Specification §1.5](../language-spec/stdlib.md).
 
 ## Related
 
-- [Test Specification](../../dev/test-specification.md) — corpus organization and evaluation
+- [Test Specification](../../dev/test-specification.md) — Corpus organization and evaluation
   conventions
-- [Error Code Reference](../error-code/) — `E6005` assertion failed
+- [Error Code Reference](../error-code/) — `E6005` assertion failure

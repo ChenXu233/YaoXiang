@@ -9,52 +9,52 @@ issue: '#124'
 
 # RFC 012: F-String Template Strings
 
-## Summary
+## Abstract
 
-Add f-string template string feature to the YaoXiang language, supporting variable interpolation,
-expression evaluation, and formatted output. f-strings use Python-style syntax (the `f"..."` prefix)
-and embed expressions in strings via the `{expression}` syntax, which the compiler converts into
-efficient string operations.
+Add the f-string template string feature to the YaoXiang language, supporting variable
+interpolation, expression evaluation, and formatted output. f-strings use Python-style syntax (the
+`f"..."` prefix), embed expressions in strings using the `{expression}` syntax, and are converted at
+compile time into efficient string operations.
 
-> **Note**: f-string syntax and behavior are kept consistent with Python; for the full
-> specification, refer to the
-> [Python official documentation](https://docs.python.org/3/tutorial/inputoutput.html#formatted-string-literals).
+> **Note**: The f-string syntax and behavior remain consistent with Python. For the exact
+> specification, see the
+> [official Python documentation](https://docs.python.org/3/tutorial/inputoutput.html#formatted-string-literals).
 
 ## Motivation
 
 ### Why is this feature needed?
 
-The current string concatenation style in YaoXiang is cumbersome:
+The current method of concatenating strings in YaoXiang is rather cumbersome:
 
 ```yaoxiang
-# Current state: using + concatenation
+# Current approach: concatenate with +
 name = "Alice"
 age = 30
 message = "Hello ".concat(name).concat(", age: ").concat(age.to_string())
 print(message)
 
-# Or use the format function
+# Alternatively, use the format function
 message2 = format("Hello {}, age: {}", name, age)
 ```
 
 ### Current Problems
 
-1. **Poor readability**: String concatenation and formatting require many calls, making the code
+1. **Poor readability**: String concatenation and formatting require multiple calls, making the code
    verbose
-2. **Error-prone**: Manual type conversion makes it easy to miss `.to_string()`
-3. **Performance concerns**: Multiple string concatenations may affect performance
-4. **Insufficient expressiveness**: Complex expressions cannot be embedded in strings intuitively
+2. **Error-prone**: Manual type conversions make it easy to overlook `.to_string()`
+3. **Performance concerns**: Repeated string concatenation may affect performance
+4. **Insufficient expressiveness**: Complex expressions cannot be embedded intuitively in strings
 
 ## Proposal
 
 ### Core Design
 
-Introduce f-string as a new string literal prefix, supporting:
+Introduce f-strings as a new string literal prefix, supporting:
 
 - **Variable interpolation**: `f"Hello {name}"`
 - **Expression evaluation**: `f"Sum: {x + y}"`
 - **Format specifiers**: `f"Pi: {pi:.2f}"`
-- **Type safety**: Compile-time check of expression types
+- **Type safety**: Compile-time checking of expression types
 
 ### Examples
 
@@ -72,11 +72,11 @@ result = f"Sum: {x + y}"    # "Sum: 30"
 pi = 3.14159
 formatted = f"Pi: {pi:.2f}"  # "Pi: 3.14"
 
-# Complex expressions
+# Complex expression
 items = [1, 2, 3]
 s = f"Count: {len(items)}, sum: {sum(items)}"  # "Count: 3, sum: 6"
 
-# Object method calls
+# Object method invocation
 user = User("Bob", 25)
 bio = f"Name: {user.name}, age: {user.get_age()}"
 ```
@@ -98,7 +98,7 @@ FStringContent       ::= FStringChar | EscapeSequence | BraceEscape | FStringInt
 FStringInterpolation ::= '{' Expression (':' FormatSpec)? '}'
 BraceEscape          ::= '{{' | '}}'
 FormatSpec           ::= [[fill] align] [sign] ['#'] ['0'] [width] ['.' precision] [type]
-fill                 ::= <any non '}' character>
+fill                 ::= <任意非 '}' 字符>
 align                ::= '<' | '>' | '^'
 sign                 ::= '+' | '-' | ' '
 width                ::= digit+
@@ -107,38 +107,39 @@ type                 ::= 'b' | 'c' | 'd' | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' | '
 ```
 
 - **Escape protocol**: Backslash escapes (`\n`, `\u{...}`, etc.) are decoded by the lexer; brace
-  escapes <code v-pre>{{</code> / <code v-pre>}}</code> are preserved verbatim in the raw content,
-  and are restored to literal `{` / `}` when the parser splits segments. The two layers are handled
-  separately, so that an "escaped `{`" is not treated again as the start of an interpolation.
-- **Multi-line**: `f"""..."""` is isomorphic to ordinary `"""` multi-line strings; newlines are
-  content, and the literal ends at the first `"""`. Nested `"""` inside an interpolation is not
-  supported (consistent with ordinary multi-line strings — please split the expression if needed).
-- **Format specifier**: For the full specification, see
+  escapes <code v-pre>{{</code> / <code v-pre>}}</code> are preserved verbatim in the raw content
+  and restored to literal `{` / `}` by the parser when segmenting the string. The two are handled
+  separately to avoid an "escaped `{` being treated again as the start of an interpolation".
+- **Multiline strings**: `f"""..."""` is structurally identical to a regular `"""` multiline string.
+  Newlines are part of the content, and the string ends at the first `"""`. Triple quotes inside an
+  interpolation are not supported, consistent with regular multiline strings; split the expression
+  where necessary.
+- **Format specifiers**: See the complete specification in the
   [Python Format Specification Mini-Language](https://docs.python.org/3/library/string.html#format-specification-mini-language).
-  The BNF in this RFC is a subset of it. `n` is locale-aware numeric display; it is currently
-  locale-neutral (synonymous with `d` / default).
+  The BNF in this RFC is a subset of it. `n` provides locale-aware numeric display and is currently
+  locale-neutral, equivalent to `d` / the default.
 
 ### Capability Support Matrix
 
-| Capability                                                   | Status             | Description                                                                            |
-| ------------------------------------------------------------ | ------------------ | -------------------------------------------------------------------------------------- |
-| Variable / expression interpolation                          | ✅ Implemented     | Compile-time conversion to `std.string.format` call or constant folding                |
-| <code v-pre>{{</code> / <code v-pre>}}</code> literal braces | ✅ Implemented     | #402: lexer preserves raw content, parser splits and restores                          |
-| `f"""` multi-line template                                   | ✅ Implemented     | #402: newlines are content, `"""` ends the literal                                     |
-| Format specifier (width / precision / type)                  | ✅ Implemented     | #402: `std.string.format` formats by typed value, illegal specifiers report at runtime |
-| Nested same-kind triple quotes inside interpolation          | ❌ Not supported   | Consistent with ordinary `"""` strings — `"""` is always the terminator                |
-| Compile-time format check of interpolation expression        | ❌ Not implemented | Illegal `type` currently reports at runtime; compile-time check is left for later      |
+| Capability                                                   | Status             | Description                                                                                 |
+| ------------------------------------------------------------ | ------------------ | ------------------------------------------------------------------------------------------- |
+| Variable / expression interpolation                          | ✅ Implemented     | Converted at compile time to `std.string.format` calls or constant-folded                   |
+| Literal <code v-pre>{{</code> / <code v-pre>}}</code> braces | ✅ Implemented     | #402: The lexer preserves the raw content; the parser restores it                           |
+| `f"""` multiline templates                                   | ✅ Implemented     | #402: Newlines are content, and `"""` terminates the template                               |
+| Format specifiers (width / precision / type)                 | ✅ Implemented     | #402: `std.string.format` formats typed values; invalid specifiers report errors at runtime |
+| Nesting triple quotes of the same kind inside interpolation  | ❌ Not supported   | Consistent with regular `"""` strings, `"""` is always the terminator                       |
+| Compile-time format validation for interpolation expressions | ❌ Not implemented | Invalid types currently report errors at runtime; compile-time checking is deferred         |
 
 ## Detailed Design
 
 ### Parsing
 
-The compiler recognizes `f`-prefixed string literals at the lexing stage, and parses the expressions
-and optional format specifiers inside braces.
+The compiler recognizes `f`-prefixed string literals during lexing and parses expressions inside
+braces along with optional format specifiers.
 
 ### Conversion Strategy
 
-f-strings are converted into efficient string operations at compile time:
+At compile time, f-strings are converted into efficient string operations:
 
 **Simple interpolation**:
 
@@ -146,7 +147,7 @@ f-strings are converted into efficient string operations at compile time:
 f"Hello {name}"
 ```
 
-is converted to:
+Is converted to:
 
 ```yaoxiang
 "Hello ".concat(name.to_string())
@@ -158,7 +159,7 @@ is converted to:
 f"Sum: {x + y}"
 ```
 
-is converted to:
+Is converted to:
 
 ```yaoxiang
 "Sum: ".concat((x + y).to_string())
@@ -170,7 +171,7 @@ is converted to:
 f"Pi: {pi:.2f}"
 ```
 
-is converted to:
+Is converted to:
 
 ```yaoxiang
 format("Pi: {:.2f}", pi)
@@ -182,7 +183,7 @@ format("Pi: {:.2f}", pi)
 f"Hello {name}, you are {age} years old"
 ```
 
-is converted to:
+Is converted to:
 
 ```yaoxiang
 "Hello ".concat(name.to_string()).concat(", you are ").concat(age.to_string()).concat(" years old")
@@ -190,50 +191,50 @@ is converted to:
 
 ### Type System Impact
 
-- Interpolation expressions must implement the `Stringable` interface (automatically implemented for
-  primitive types and `String`)
-- Format specifiers require that the type supports the corresponding formatting
-- The compiler checks the matching of expression types against format rules
+- Interpolated expressions must implement the `Stringable` interface, which is implemented
+  automatically for primitive types and strings
+- Format specifiers require the corresponding formatting support for the type
+- The compiler checks that the expression type matches the formatting rules
 
 ### Compiler Changes
 
-| Component | Changes                                                               |
-| --------- | --------------------------------------------------------------------- |
-| lexer     | Recognize the `f` prefix and parse in-string interpolation syntax     |
-| parser    | Add a new `FStringLiteral` syntax node                                |
-| typecheck | Check the type of interpolation expressions and validate format rules |
-| codegen   | Emit string concatenation or formatting call code                     |
+| Component | Change                                                               |
+| --------- | -------------------------------------------------------------------- |
+| lexer     | Recognize the f prefix and parse interpolation syntax within strings |
+| parser    | Add the FStringLiteral syntax node                                   |
+| typecheck | Check interpolation expression types and validate formatting rules   |
+| codegen   | Generate string concatenation or formatting call code                |
 
 ### Backward Compatibility
 
 - ✅ Fully backward compatible
 - Existing string literals `"..."` remain unchanged
-- f-string is new syntax and does not affect existing code
+- f-strings are new syntax and do not affect existing code
 
 ## Trade-offs
 
 ### Advantages
 
-1. **Concise syntax**: Reduces boilerplate and improves readability
+1. **Concise syntax**: Reduces boilerplate code and improves readability
 2. **Type safety**: Compile-time checks reduce runtime errors
 3. **Performance optimization**: The compiler can optimize string concatenation
-4. **Strong expressiveness**: Supports any expression and any formatting
-5. **Low learning cost**: Consistent with the Python ecosystem
+4. **Strong expressiveness**: Supports arbitrary expressions and formatting
+5. **Low learning curve**: Consistent with the Python ecosystem
 
 ### Disadvantages
 
-1. **Compiler complexity**: Requires new syntax analysis and conversion logic
-2. **Syntax ambiguity**: Must be distinguished from existing string syntax
-3. **Debugging difficulty**: The compiled code structure differs from the source
+1. **Compiler complexity**: Requires new parsing and conversion logic
+2. **Syntax ambiguity**: Must be distinguished from the existing string syntax
+3. **Debugging challenges**: The compiled code has a different structure from the source code
 
 ## Alternatives
 
-| Plan                                 | Why not chosen                                |
-| ------------------------------------ | --------------------------------------------- |
-| Support variable interpolation only  | Cannot satisfy complex formatting needs       |
-| Use a functional `format(...)` style | Not concise enough                            |
-| Defer to v2.0                        | Users have a clear need for string ergonomics |
-| Use backticks or other prefixes      | Inconsistent with the Python ecosystem        |
+| Alternative                            | Why it was not selected                         |
+| -------------------------------------- | ----------------------------------------------- |
+| Supporting variable interpolation only | Cannot meet complex formatting requirements     |
+| Using a functional style `format(...)` | The syntax is not concise enough                |
+| Deferring until v2.0                   | Users have a clear need for string conveniences |
+| Using backticks or another prefix      | Inconsistent with the Python ecosystem          |
 
 ## Implementation Strategy
 
@@ -242,59 +243,62 @@ is converted to:
 1. **Phase 1 (v0.9) — ✅ Delivered**:
    - Basic f-string syntax support
    - Variable and simple expression interpolation
-   - Basic type conversion
+   - Primitive type conversion
 
 2. **Phase 2 (v1.0) — ✅ Delivered (#402)**:
-   - Format specifier support (width / precision / type; illegal specifiers report at runtime)
+   - Format specifier support (width / precision / type; invalid specifiers report errors at
+     runtime)
    - Complex expression interpolation
-   - <code v-pre>{{</code> / <code v-pre>}}</code> escaping and `f"""` multi-line templates
+   - <code v-pre>{{</code> / <code v-pre>}}</code> escaping and `f"""` multiline templates
 
 3. **Phase 3 (v1.1)**:
-   - Enhanced debug information
+   - Enhanced debugging information
    - Improved error messages
    - Compile-time format validation for interpolation expressions
 
 ### Dependencies
 
 - No external dependencies
-- Requires the basic type system to be in place
+- Requires basic support from the type system
 - Requires basic string library functionality
 
 ### Risks
 
-1. **Performance risk**: Multiple interpolations may create too many string objects
-   - **Mitigation**: The compiler optimizes merging of adjacent string constants
-2. **Type check complexity**: Type checking of format specifiers
-   - **Mitigation**: Reference the Python implementation and use simple, direct checks
+1. **Performance risk**: Multiple interpolations may create an excessive number of string objects
+   - **Mitigation**: The compiler optimizes the merging of adjacent string constants
+2. **Type-checking complexity**: Type checking for format specifiers
+   - **Mitigation**: Reference the Python implementation and use simple, straightforward checks
 3. **Syntax ambiguity**: Nested use of `{` and `}`
-   - **Mitigation**: Make the grammar rules explicit and limit nesting
+   - **Mitigation**: Define clear syntax rules and restrict nesting
 
 ## Open Questions
 
-- [x] Support escaped braces? Consistent with Python: use double braces for a single brace, e.g.
-      <code v-pre>{{</code> represents <code v-pre>{</code>, <code v-pre>}}</code> represents
+- [x] Should escaped braces be supported? Consistent with Python: use double braces to represent a
+      single brace, where
+      <code v-pre>{{</code> represents <code v-pre>{</code> and <code v-pre>}}</code> represents
       <code v-pre>}</code>
-- [x] Support custom format functions? Consistent with Python: support customizing a type's
-      formatting behavior through an `__format__` method
-- [x] Full specification of format specifiers? Consistent with Python; see the BNF above
-- [x] Specific strategy for performance optimization? Consistent with Python: concatenation at
-      runtime, no special optimization needed
-- [x] Best practices for error diagnostics? Consistent with Python: when reporting an error, show
-      the original f-string content and position
+- [x] Should custom formatting functions be supported? Consistent with Python: support custom
+      formatting behavior for a type through the `__format__` method
+- [x] What is the complete specification for format specifiers? Consistent with Python; see the BNF
+      above
+- [x] What is the specific strategy for performance optimization? Consistent with Python: runtime
+      concatenation, with no special optimization required
+- [x] What are the best practices for error diagnostics? Consistent with Python: display the
+      original f-string content and position when reporting an error
 
 ## Appendix
 
 ### Appendix A: Format Specifier Reference
 
-| Type        | Specifier | Example         | Output         |
-| ----------- | --------- | --------------- | -------------- |
-| Integer     | `d`       | `f"{42:d}"`     | "42"           |
-| Float       | `f`       | `f"{3.14:.2f}"` | "3.14"         |
-| Scientific  | `e`       | `f"{1000:e}"`   | "1.000000e+03" |
-| String      | `s`       | `f"{name:s}"`   | "Alice"        |
-| Hexadecimal | `x`       | `f"{255:x}"`    | "ff"           |
+| Type                | Specifier | Example         | Output         |
+| ------------------- | --------- | --------------- | -------------- |
+| Integer             | `d`       | `f"{42:d}"`     | "42"           |
+| Floating point      | `f`       | `f"{3.14:.2f}"` | "3.14"         |
+| Scientific notation | `e`       | `f"{1000:e}"`   | "1.000000e+03" |
+| String              | `s`       | `f"{name:s}"`   | "Alice"        |
+| Hexadecimal         | `x`       | `f"{255:x}"`    | "ff"           |
 
-### Appendix B: Usage Scenario Examples
+### Appendix B: Usage Examples
 
 ```yaoxiang
 # Logging
@@ -308,7 +312,7 @@ json = "{\n    \"name\": \"".concat(user.name).concat("\",\n    \"age\": ")
     .concat(user.age.to_string()).concat(",\n    \"email\": \"")
     .concat(user.email).concat("\"\n}")
 
-# SQL query construction (note SQL injection risk)
+# SQL query construction (note the risk of SQL injection)
 query = f"SELECT * FROM users WHERE age > {min_age} AND status = '{status}'"
 
 # Debug information
@@ -333,30 +337,29 @@ status_msg = if is_active {
 
 ---
 
-## Lifecycle and Destination
+## Lifecycle and Final Destination
 
-RFCs have the following state transitions:
+RFCs transition through the following states:
 
 ```
 ┌─────────────┐
-│   Draft     │  ← Author creates
+│   草案      │  ← 作者创建
 └──────┬──────┘
        │
        ▼
 ┌─────────────┐
-│ Under Review│  ← Community discussion
+│  审核中     │  ← 社区讨论
 └──────┬──────┘
        │
        ├──────────────────┐
        ▼                  ▼
 ┌─────────────┐    ┌─────────────┐
-│  Accepted   │    │  Rejected   │
+│  已接受     │    │  已拒绝     │
 └──────┬──────┘    └──────┬──────┘
        │                  │
        ▼                  ▼
 ┌─────────────┐    ┌─────────────┐
 │   accepted/ │    │    rfc/     │
-│ (official   │    │ (stays in   │
-│   design)   │    │   place)    │
+│ (正式设计)  │    │ (保留原位)  │
 └─────────────┘    └─────────────┘
 ```

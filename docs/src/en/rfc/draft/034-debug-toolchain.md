@@ -15,16 +15,15 @@ Introduce a unified debugging toolchain for YaoXiang. The core design is **one s
 consumers**: the compiler frontend embeds source locations, variable names, and type information
 into YaoXiang IR as first-class citizens, while the interpreter, JIT, and LLVM backends each consume
 the same metadata. Users start a DAP (Debug Adapter Protocol) server with `yaoxiang run --debug`; VS
-Code connects over stdio, providing a unified experience for breakpoints, stepping, variable
+Code connects over stdio and provides a unified experience for breakpoints, stepping, variable
 inspection, call stacks, expression evaluation, and concurrent debugging—regardless of the
 underlying execution engine.
 
 ## Motivation
 
-### Why Is This Feature Needed?
+### Why is this feature needed?
 
-The tools currently available for troubleshooting errors in YaoXiang programs are extremely
-primitive:
+The current tools for diagnosing bugs in YaoXiang programs are extremely primitive:
 
 ```yaoxiang
 io.println("DEBUG: x = " + x.to_string())
@@ -33,26 +32,25 @@ io.println("DEBUG: entered branch A")
 
 Three fatal problems:
 
-1. **Compiler bootstrap is blocked**: Write a YaoXiang compiler in YaoXiang, but the people writing
-   the compiler cannot debug the code they have written. The lack of interactive debugging during
-   bootstrap is a dead end.
-2. **Three engines, no debugging**: The interpreter, JIT, and LLVM each run independently. When
-   something goes wrong, users can only check whether `ALL TESTS PASSED` appears on stdout. An
-   assertion failed? There is no way to know which line it failed on or what the variable values
-   were.
-3. **Concurrency is a black box**: `spawn` creates multiple tasks. Which task crashed? Who moved the
-   variable? Everything is guesswork.
+1. **Compiler bootstrapping is blocked**: A YaoXiang compiler can be written in YaoXiang, but the
+   people writing it cannot debug their own code. The lack of interactive debugging during
+   bootstrapping is a dead end.
+2. **Three engines, zero debugging**: The interpreter, JIT, and LLVM each run independently. When
+   something goes wrong, users can only check whether `ALL TESTS PASSED` appeared in stdout.
+   Assertion failure? No idea which line it occurred on or what the variable values were.
+3. **Concurrency is a black box**: `spawn` creates multiple tasks. Which task failed? Who moved the
+   variable? It all comes down to guessing.
 
 ### Design Goals
 
-- **Unified experience**: A breakpoint hit by the interpreter is also hit by the JIT, and LLVM has
-  consistent source mapping. Users do not perceive differences between the underlying engines.
-- **One source**: Debug metadata flows with the IR, with no duplicate definitions or two sets of
-  mappings to maintain.
-- **Zero intrusion**: `yaoxiang run --debug` is a single argument; compilation and execution
-  behavior remain exactly unchanged when it is omitted.
-- **DAP standard**: Connect directly to the VS Code ecosystem instead of reinventing an editor
-  protocol.
+- **Unified experience**: Breakpoints supported by the interpreter also work in the JIT, and LLVM
+  has consistent source mappings. Users are shielded from differences between execution engines.
+- **One source**: Debug metadata flows with the IR, with no duplication or two separate mapping
+  systems to maintain.
+- **Zero intrusion**: `yaoxiang run --debug` requires one argument; without it, compilation and
+  execution behavior remain completely unchanged.
+- **DAP standard**: Integrate directly with the VS Code ecosystem rather than inventing another
+  editor protocol.
 
 ## Proposal
 
@@ -88,26 +86,26 @@ Architecture overview:
 **Key design decisions**:
 
 1. **The DAP server is decoupled from the runtime through a trait**. The server does not care
-   whether the underlying engine is the interpreter or the JIT—it issues commands solely through the
+   whether the underlying engine is the interpreter or the JIT—it issues commands only through the
    `DebugEngine` trait. Each engine independently implements the same trait.
 2. **`yaoxiang run --debug` forces the use of the interpreter**. Debugging requires controllability,
-   not performance. LLVM mode only generates DWARF for postmortem analysis (core dump / crash
+   not performance. LLVM mode only generates DWARF for post-mortem analysis (core dump / crash
    report) and does not support interactive debugging.
-3. **Reuse the entry-point discovery logic from `yaoxiang run`**. No new subcommand is introduced;
-   the mental model is simply "run my program in debug mode."
+3. **Reuse entry-point discovery logic from `yaoxiang run`**. No new subcommand is introduced; the
+   mental model is simply “run my program in debug mode.”
 
 ### IR Debug Metadata
 
 Attach metadata to the existing YaoXiang IR without introducing a new kind of IR. All metadata is
-generated in one place in the **compiler frontend**, and backend consumption is read-only:
+generated in one place in the **compiler frontend** and consumed read-only by backends:
 
-| Metadata         | Attachment Point                   | Description                                      |
-| ---------------- | ---------------------------------- | ------------------------------------------------ |
-| `SourceLocation` | Every IR node                      | Source file:line:column                          |
-| `VarName`        | Variable declaration/binding nodes | Variable name in the source code                 |
-| `TypeAnnotation` | Variable/expression nodes          | Inferred type, including compile-time predicates |
-| `ScopeBoundary`  | Block/function entry and exit      | Lifetime of a variable scope                     |
-| `SpanInfo`       | spawn nodes                        | Task boundary within a spawn block               |
+| Metadata         | Attachment Point                  | Description                                      |
+| ---------------- | --------------------------------- | ------------------------------------------------ |
+| `SourceLocation` | Each IR node                      | Source file:line:column                          |
+| `VarName`        | Variable declaration/binding node | Variable name in the source                      |
+| `TypeAnnotation` | Variable/expression node          | Inferred type, including compile-time predicates |
+| `ScopeBoundary`  | Block/function entry and exit     | Lifetime of the variable scope                   |
+| `SpanInfo`       | spawn node                        | Task boundaries within a spawn block             |
 
 ### Startup Flow
 
@@ -131,13 +129,13 @@ yaoxiang run --debug file.yx
     └── Phase 4: 程序结束 / 调试会话结束 → 退出
 ```
 
-### Differences Between Modes
+### Differences by Mode
 
-| Mode                     | Debugging Approach                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------- |
-| `yaoxiang run --debug`   | Forces the interpreter; full-featured interactive DAP debugging                        |
-| `yaoxiang run --release` | Generates DWARF for postmortem analysis (core dump / crash report); does not start DAP |
-| `yaoxiang run` (normal)  | No debug metadata or debugging support                                                 |
+| Mode                     | Debugging Approach                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `yaoxiang run --debug`   | Force the interpreter and provide full-featured interactive DAP debugging            |
+| `yaoxiang run --release` | Generate DWARF for post-mortem analysis (core dump / crash report); do not start DAP |
+| `yaoxiang run` (normal)  | No debug metadata or debugging support                                               |
 
 ## Detailed Design
 
@@ -166,15 +164,15 @@ DAP 服务器:
     └── 条件断点 → 求值条件表达式 → true 才暂停
 ```
 
-**Implementation across the three engines**:
+**Implementations across the three engines**:
 
-|                                   | Interpreter                             | JIT                                              | LLVM                                        |
-| --------------------------------- | --------------------------------------- | ------------------------------------------------ | ------------------------------------------- |
-| Breakpoint insertion              | Check IR node IDs in the execution loop | Insert `int3` into machine code                  | Use LLVM DWARF + hardware breakpoints       |
-| Conditional breakpoint evaluation | Interpret the expression directly       | Temporarily JIT-compile the condition expression | DWARF expression stack + evaluation         |
-| Performance overhead              | One additional table lookup per IR node | Overhead only at breakpoints                     | Almost zero overhead (hardware breakpoints) |
+|                                   | Interpreter                             | JIT                                                | LLVM                                        |
+| --------------------------------- | --------------------------------------- | -------------------------------------------------- | ------------------------------------------- |
+| Breakpoint insertion              | Check IR node IDs in the execution loop | Insert `int3` into machine code                    | Use LLVM DWARF + hardware breakpoints       |
+| Conditional breakpoint evaluation | Directly interpret the expression       | Temporarily JIT-compile the conditional expression | DWARF expression stack + evaluation         |
+| Performance overhead              | One additional table lookup per IR node | Overhead only at breakpoints                       | Nearly zero overhead (hardware breakpoints) |
 
-### 2. Stepping
+### 2. Step Execution
 
 ```
 Step Over    → 执行当前行，跳过函数调用内部，停在下一行
@@ -183,9 +181,9 @@ Step Out     → 执行到当前函数返回
 Continue     → 恢复执行直到下一个断点或程序结束
 ```
 
-**Implementation logic**: A step operation is essentially a **temporary breakpoint**. It shares the
-same mechanism with user-defined breakpoints; these are not two separate systems, but two uses of
-one system.
+**Implementation logic**: Stepping is essentially a **temporary breakpoint**. It shares the same
+mechanism as user-defined breakpoints. These are not two separate systems, but two uses of one
+system.
 
 ```
 Step Over:
@@ -207,18 +205,18 @@ Step Out:
 
 **Four edge cases for temporary breakpoints**:
 
-1. **Concurrency ownership**: A temporary breakpoint is bound to the current task ID, and hits from
-   other tasks are ignored.
-2. **Step Over a spawn block**: Step Over outside a spawn block runs the entire spawn block and
-   jumps past it. To debug inside the spawn block, use Step Into.
-3. **Temporary breakpoint not hit**: Set a watchdog timeout (30 seconds without hitting any
-   breakpoint) → force a pause → notify VS Code. Also listen for the program-exit event → clean up
+1. **Concurrency attribution**: A temporary breakpoint is bound to the current task ID. Other tasks
+   that hit it ignore it.
+2. **Step Over on a spawn block**: Stepping Over from outside a spawn block is equivalent to running
+   the entire spawn block and then jumping past it. To debug inside a spawn block, use Step Into.
+3. **Temporary breakpoint not hit**: Set a watchdog timeout (30 seconds without any breakpoint being
+   hit) → force a pause → notify VS Code. Also listen for the program exit event → clean up
    immediately.
-4. **Multiple IR nodes on the same line**: The temporary breakpoint for Step Over is marked
-   `ignore_current_line`; if the source line number equals the current line number when it is hit →
-   ignore it and continue.
+4. **Multiple IR nodes on the same line**: The Step Over temporary breakpoint is marked
+   `ignore_current_line`. When hit, if the source line number equals the current line number, ignore
+   it and continue.
 
-### 3. Variable Inspection and Scopes
+### 3. Variable Inspection and Scope
 
 ```
 VS Code 请求: "当前帧的变量列表"
@@ -247,13 +245,13 @@ DAP 服务器:
 
 **Engine differences**:
 
-| Engine      | Obtaining Variable Values                                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Interpreter | Directly read the VM stack frames and heap. Every value has an explicit in-memory representation                                    |
-| JIT         | Values in registers and on the stack → a "variable → register/stack slot" mapping table recorded during JIT compilation is required |
-| LLVM        | DWARF `.debug_info` section → `DW_AT_location` → natively supported by LLDB                                                         |
+| Engine      | Obtaining Variable Values                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Interpreter | Read the VM stack frame and heap directly. Every value has an explicit in-memory representation.                                |
+| JIT         | Values in registers and on the stack → require a “variable → register/stack slot” mapping table recorded during JIT compilation |
+| LLVM        | DWARF `.debug_info` section → `DW_AT_location` → natively supported by LLDB                                                     |
 
-**Special type display**: Types refined by compile-time predicates display information that is
+**Special type display**: Types refined by compile-time predicates expose information that is
 valuable during debugging:
 
 ```
@@ -284,11 +282,11 @@ Each frame records the function signature, call location (source file + line num
 variables (lazily evaluated), and spawn context (task ID).
 
 The interpreter and JIT each maintain a linked list of frames. Retrieving frames is not free—but
-debug mode does not aim for zero overhead.
+debug mode does not pursue zero overhead.
 
 ### 5. Expression Evaluation (Watch / REPL)
 
-Users can enter any YaoXiang expression at a breakpoint:
+At a breakpoint, the user can enter any YaoXiang expression:
 
 ```
 Watch: x + y         → 返回计算结果
@@ -311,13 +309,12 @@ Watch: f(x)          → 调用函数（有副作用风险）
 └── 返回结果值 → 原始帧状态完全不变
 ```
 
-**The interpreter is inherently a sandbox**: Expression evaluation does not create a new sandbox—the
-interpreter itself is the sandbox. Expression evaluation merely pushes a temporary frame, then
-destroys it when finished. It shares the same VM as normal execution, but does not commit any side
-effects.
+**The interpreter is naturally sandboxed**: Expression evaluation does not create a new sandbox—the
+interpreter itself is the sandbox. Expression evaluation merely pushes a temporary frame, which is
+destroyed after use. It shares the same VM as normal execution but commits no side effects.
 
-**Function-call evaluation**: Allowed by default, but the user is warned that "this expression may
-have side effects" and must confirm before execution.
+**Function-call evaluation**: Allowed by default, but the user is warned that “this expression may
+have side effects” and must confirm before execution.
 
 **Engine differences**:
 
@@ -325,13 +322,13 @@ have side effects" and must confirm before execution.
 | ----------- | ----------------------------------------------------------------------------------------------------------- |
 | Interpreter | Reuse the existing eval code path and inject the current frame environment                                  |
 | JIT         | Temporarily compile the expression → link it to the current frame → execute it → discard the temporary code |
-| LLVM        | Not supported—LLVM mode does not support interactive debugging                                              |
+| LLVM        | Unsupported—LLVM mode does not support interactive debugging                                                |
 
 ### 6. Concurrent Debugging
 
-**Task-model visibility**:
+**Visibility of the task model**:
 
-The DAP `threads` concept maps to YaoXiang `spawn` tasks. Each task has its own linked list of stack
+DAP’s `threads` concept maps to YaoXiang’s `spawn` tasks. Each task has its own linked list of stack
 frames and execution state.
 
 ```
@@ -345,114 +342,113 @@ frames and execution state.
 
 **Breakpoints in concurrent contexts**:
 
-| Pause Mode           | Behavior                                                           | Use Cases                             |
-| -------------------- | ------------------------------------------------------------------ | ------------------------------------- |
-| `stop-all` (default) | One task hits the breakpoint → all tasks pause                     | Debugging data races and global state |
-| `stop-this-only`     | Only the task that hit the breakpoint pauses; other tasks continue | Debugging independent task logic      |
+| Pause Mode           | Behavior                                      | Applicable Scenarios                  |
+| -------------------- | --------------------------------------------- | ------------------------------------- |
+| `stop-all` (default) | One task hits a breakpoint → all tasks pause  | Debugging data races and global state |
+| `stop-this-only`     | Only the hitting task pauses; others continue | Debugging independent task logic      |
 
 **Stepping semantics for spawn blocks**:
 
 ```
 spawn {          // Step Over → run the entire spawn block
     task_a()     // Step Into → enter task_a
-    task_b()     // Runs in parallel; not affected by stepping individually
+    task_b()     // Runs in parallel; unaffected by individual stepping
 }
 ```
 
 ### 7. DAP Protocol Mapping
 
-#### Phase One: Core Requests
+#### Phase 1: Core Requests
 
-| DAP Request         | YaoXiang Semantics                                                                     |
-| ------------------- | -------------------------------------------------------------------------------------- |
-| `initialize`        | Capability negotiation: support for breakpoints, stepping, variables, and stack frames |
-| `launch` / `attach` | Launch/attach to a YaoXiang program (`--debug` uses attach mode)                       |
-| `setBreakpoints`    | Set source-line breakpoints                                                            |
-| `configurationDone` | Breakpoints are ready; begin execution                                                 |
-| `threads`           | Return the list of all active spawn tasks                                              |
-| `stackTrace`        | Return the stack frame list for the specified task                                     |
-| `scopes`            | Return the variable scopes for the current frame                                       |
-| `variables`         | Return the variable list for the specified scope                                       |
-| `continue`          | Resume execution                                                                       |
-| `next`              | Step Over                                                                              |
-| `stepIn`            | Step Into                                                                              |
-| `stepOut`           | Step Out                                                                               |
-| `pause`             | Interrupt all tasks                                                                    |
-| `evaluate`          | Evaluate an expression in the current frame                                            |
-| `disconnect`        | End the debug session                                                                  |
+| DAP Request         | YaoXiang Semantics                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------- |
+| `initialize`        | Capability negotiation: support breakpoints, stepping, variables, and stack frames |
+| `launch` / `attach` | Start or attach to a YaoXiang program (`--debug` uses attach mode)                 |
+| `setBreakpoints`    | Set source-line breakpoints                                                        |
+| `configurationDone` | Breakpoints are ready; begin execution                                             |
+| `threads`           | Return a list of all active spawn tasks                                            |
+| `stackTrace`        | Return the stack frames for a specified task                                       |
+| `scopes`            | Return the variable scopes for the current frame                                   |
+| `variables`         | Return the variables in a specified scope                                          |
+| `continue`          | Resume execution                                                                   |
+| `next`              | Step Over                                                                          |
+| `stepIn`            | Step Into                                                                          |
+| `stepOut`           | Step Out                                                                           |
+| `pause`             | Interrupt all tasks                                                                |
+| `evaluate`          | Evaluate an expression in the current frame                                        |
+| `disconnect`        | End the debugging session                                                          |
 
-#### Phase Two: Enhanced Requests
+#### Phase 2: Enhanced Requests
 
-| DAP Request               | YaoXiang Semantics                                       |
-| ------------------------- | -------------------------------------------------------- |
-| `setFunctionBreakpoints`  | Function-name breakpoints                                |
-| `setExceptionBreakpoints` | Pause on an error or panic                               |
-| `dataBreakpointInfo`      | Data breakpoints (triggered when a variable is modified) |
+| DAP Request               | YaoXiang Semantics                                      |
+| ------------------------- | ------------------------------------------------------- |
+| `setFunctionBreakpoints`  | Function-name breakpoints                               |
+| `setExceptionBreakpoints` | Pause on an error or panic                              |
+| `dataBreakpointInfo`      | Data breakpoints, triggered when a variable is modified |
 
 ## Implementation Strategy
 
-### Phase Zero: Infrastructure (Prerequisite for All Phases)
+### Phase Zero: Infrastructure (before all other phases)
 
 **Goal**: The compiler frontend attaches debug metadata to the IR.
 
-| Component      | Changes                                                                       |
-| -------------- | ----------------------------------------------------------------------------- |
-| IR definitions | Add metadata fields such as `SourceLocation`, `VarName`, and `TypeAnnotation` |
-| Parser         | Record the source location of every AST node                                  |
-| TypeChecker    | Attach type information to IR nodes                                           |
-| Testing        | Verify that the IR dump contains location and variable information            |
+| Component     | Change                                                                        |
+| ------------- | ----------------------------------------------------------------------------- |
+| IR definition | Add metadata fields such as `SourceLocation`, `VarName`, and `TypeAnnotation` |
+| Parser        | Record the source location for every AST node                                 |
+| TypeChecker   | Attach type information to IR nodes                                           |
+| Tests         | Verify that the IR dump contains location and variable information            |
 
 **The runtime is not involved.**
 
 **Implementation progress (2026-09-17)**:
 
-| Deliverable       | Status   | Implementation Form                                                                                                                                                                                                                                                                                           |
-| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source locations  | Complete | All 76 `Instruction` variants carry a `span` field; the `span()` method deliberately has no catch-all arm, so a newly added variant that omits `span` causes a compilation failure. Location coverage is 40/41 instructions                                                                                   |
-| Variable names    | Complete | `LocalSlot { name, ty, scope_depth }` is attached to `FunctionBody::Code::locals`; `register_local` generates the name in place at write time. Debug section v2 in `.42` carries the names, and v1 artifacts remain backward-compatible when read.                                                            |
-| Global slot names | Complete | Debug section v3 in `.42` carries a "slot number → top-level binding name" table. Top-level bindings use `Operand::Global` and are not present in any function's local-name table; without this table, only numeric values can be reported, not variable names. v1/v2 artifacts are read with an empty table. |
-| Type information  | Partial  | Slots already contain `ty`; standalone `TypeAnnotation` metadata has not been implemented.                                                                                                                                                                                                                    |
-| dump visibility   | Complete | `dump` outputs `; <file>:<line>:<col>` for each instruction and lists `locals: 名字@槽位`                                                                                                                                                                                                                     |
+| Deliverable       | Status   | Implementation                                                                                                                                                                                                                                                                                                  |
+| ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source locations  | Complete | All 76 `Instruction` variants carry a `span` field. The `span()` method deliberately has no wildcard arm, so a newly added variant that omits `span` fails to compile. Locations cover 40/41 instructions.                                                                                                      |
+| Variable names    | Complete | `LocalSlot { name, ty, scope_depth }` is attached to `FunctionBody::Code::locals`; `register_local` writes it in place during generation. Debug section v2 in `.42` carries the names, and v1 artifacts remain readable for backward compatibility.                                                             |
+| Global slot names | Complete | Debug section v3 in `.42` carries a “slot number → top-level binding name” table. Top-level bindings use `Operand::Global` and are not present in any function’s local-name table, so without this table only numeric values can be reported, not variable names. v1/v2 artifacts are read with an empty table. |
+| Type information  | Partial  | Slots already contain `ty`; standalone `TypeAnnotation` metadata has not been implemented.                                                                                                                                                                                                                      |
+| dump visibility   | Complete | `dump` outputs `; <file>:<line>:<col>` for each instruction and lists locals in the form `locals: name@slot`.                                                                                                                                                                                                   |
 
-The data format delivered by the table above integrates directly with Phase One: DAP breakpoint
-resolution consumes `debug_map`, while the variables panel consumes `local_names` (names) and
-`locals` (types).
+The data formats implemented in the table integrate directly with Phase 1: DAP breakpoint resolution
+consumes `debug_map`, while the variables panel consumes `local_names` (names) and `locals` (types).
 
-### Phase One: Interpreter DAP MVP
+### Phase 1: Interpreter DAP MVP
 
-**Goal**: `yaoxiang run --debug file.yx` can set breakpoints, step through execution, and inspect
+**Goal**: `yaoxiang run --debug file.yx` supports setting breakpoints, stepping, and inspecting
 variables.
 
-| Component                         | Changes                                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| DAP server (new yx-core module)   | stdio transport layer, core request handling, and breakpoint manager (source line → IR node mapping)                                        |
-| Runtime debugging trait (yx-core) | `DebugEngine` trait definition (pause, resume, step, get_frames, eval, get_variables)                                                       |
-| Interpreter                       | Breakpoint checks in the execution loop, pause/resume mechanism, frame linked-list maintenance, and `InterpreterDebugEngine` implementation |
-| CLI                               | `yaoxiang run --debug` argument                                                                                                             |
+| Component                          | Change                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| DAP server (new module in yx-core) | stdio transport layer, core request handling, and breakpoint manager (source line → IR node mapping)                                        |
+| Runtime debug trait (yx-core)      | `DebugEngine` trait definition (pause, resume, step, get_frames, eval, get_variables)                                                       |
+| Interpreter                        | Breakpoint checks in the execution loop, pause/resume mechanism, frame linked-list maintenance, and `InterpreterDebugEngine` implementation |
+| CLI                                | `yaoxiang run --debug` option                                                                                                               |
 
-**Acceptance criteria**: For any `.yx` file under `tests/yaoxiang/`, a breakpoint can be set in VS
-Code, Step Over can be performed, and variable values can be inspected.
+**Acceptance criteria**: For any `.yx` file under `tests/yaoxiang/`, it must be possible to set a
+breakpoint in VS Code, perform Step Over, and inspect variable values.
 
-### Phase Two: Advanced Debugging Capabilities
+### Phase 2: Advanced Debugging Capabilities
 
 **Goal**: Expression evaluation, function breakpoints, concurrent debugging, and exception
 breakpoints.
 
-| Component                      | Changes                                                                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| Expression evaluation engine   | Microprogram compilation (reusing parser + typechecker), temporary frame pushed onto the VM, side-effect isolation |
-| Concurrent debugging           | Mapping spawn task lists, binding breakpoints to task IDs, stop-all / stop-this-only pause policies                |
-| Function/exception breakpoints | Mapping `setFunctionBreakpoints` and `setExceptionBreakpoints`                                                     |
-| VS Code extension              | Provide a default `launch.json` template                                                                           |
+| Component                      | Change                                                                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Expression evaluation engine   | Microprogram compilation (reuse parser + typechecker), temporary frame pushed onto the VM, and side-effect isolation |
+| Concurrent debugging           | spawn task list mapping, binding breakpoints to task IDs, and stop-all / stop-this-only pause policies               |
+| Function/exception breakpoints | Mapping for `setFunctionBreakpoints` and `setExceptionBreakpoints`                                                   |
+| VS Code extension              | Provide a default `launch.json` template                                                                             |
 
-### Phase Three: JIT Debugging & LLVM DWARF
+### Phase 3: JIT Debugging & LLVM DWARF
 
-**Goal**: Enable the JIT engine to reuse DAP, and have LLVM emit DWARF for crash backtraces.
+**Goal**: The JIT engine reuses DAP, while LLVM emits DWARF for crash backtraces.
 
-| Component | Changes                                                                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| JIT       | Implement the `DebugEngine` trait, generate a variable → register mapping table at compile time, maintain runtime frame linked lists, and temporarily compile expressions |
-| LLVM      | IR debug metadata → LLVM `DILocation` / `DISubprogram` → DWARF (no interactive DAP)                                                                                       |
+| Component | Change                                                                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| JIT       | Implement the `DebugEngine` trait, generate a variable → register mapping table during compilation, maintain the runtime frame linked list, and temporarily compile expressions |
+| LLVM      | IR debug metadata → LLVM `DILocation` / `DISubprogram` → DWARF (no interactive DAP)                                                                                             |
 
 ### Dependencies
 
@@ -468,53 +464,53 @@ breakpoints.
 
 ### Risks
 
-| Risk                                          | Mitigation                                                                                                            |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Complexity of the interpreter pause mechanism | Use a simple channel/signal instead of a complex state machine; pausing simply prevents fetching the next instruction |
-| Type safety of expression evaluation          | Reuse the existing typechecker, read-only references, and do not commit side effects                                  |
-| DAP protocol details                          | Refer to the debugpy / delve implementations; the protocol is mature                                                  |
-| stop-all livelock during concurrent debugging | Timeout mechanism + forced pause                                                                                      |
+| Risk                                             | Mitigation                                                                                                              |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Complexity of the interpreter’s pause mechanism  | Use a simple channel/signal rather than a complex state machine; pausing simply means not fetching the next instruction |
+| Type safety of expression evaluation             | Reuse the existing typechecker and read-only references; do not commit side effects                                     |
+| DAP protocol details                             | Refer to the debugpy / delve implementations; the protocol is mature                                                    |
+| Livelock from concurrent debugging with stop-all | Use a timeout mechanism and forced pauses                                                                               |
 
 ## Trade-offs
 
 ### Advantages
 
-- **One source**: Debug metadata is generated only once and shared by all three engines. There is no
-  situation where "the interpreter's debug information is correct but LLVM's is wrong."
-- **Zero intrusion**: `--debug` is a single argument, and behavior is completely unchanged when it
-  is omitted.
-- **DAP standard**: Integrate directly with the VS Code ecosystem without requiring a custom editor
-  protocol or debugger UI.
-- **Interpreter first**: Debugging naturally suits an interpreter—flexible, controllable, and with
-  simple expression evaluation. Not supporting interactive debugging in LLVM mode is the most
+- **One source**: Debug metadata is generated only once and shared by all three engines. There will
+  be no cases where “the interpreter’s debugging information is correct but LLVM’s is wrong.”
+- **Zero intrusion**: `--debug` requires one argument; behavior without it remains completely
+  unchanged.
+- **DAP standard**: Integrate directly with the VS Code ecosystem without a custom editor protocol
+  or debugger UI.
+- **Interpreter-first**: Debugging naturally suits the interpreter—it is flexible, controllable, and
+  makes expression evaluation simple. Not supporting interactive debugging in LLVM mode is the most
   pragmatic choice.
 
-### Disadvantages
+### Drawbacks
 
-- **Poor performance in debug mode**: The interpreter is much slower than the JIT or LLVM. But
-  debugging does not need performance—nobody expects debug mode to run production workloads.
-- **Limited LLVM debugging**: AOT compilation cannot support interactive debugging and can only be
-  inspected with GDB/LLDB + DWARF. But this is the trade-off: interactive debugging is not expected
-  to behave identically in LLVM mode in the first place.
+- **Poor performance in debug mode**: The interpreter is much slower than the JIT or LLVM. Debugging
+  does not need performance—nobody expects debug mode to run production workloads.
+- **Limited LLVM debugging**: AOT compilation cannot support interactive debugging and can only use
+  GDB/LLDB + DWARF. However, this is the trade-off: LLVM mode inherently should not behave
+  differently with respect to debugging.
 - **Complex concurrent pausing**: Implementing stop-all semantics in the interpreter requires
   traversing all active tasks.
 
 ### Alternatives
 
-| Alternative                                              | Why It Was Not Chosen                                                                                                                              |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Implement DAP separately in each of the three engines    | Three times the work and three sets of bugs. This violates "good taste."                                                                           |
-| Use only DWARF without a custom DAP                      | The interpreter and JIT have no DWARF concept, and LLDB cannot enter the internals of the VM.                                                      |
-| Build a command-line debugger modeled after Python's pdb | The VS Code experience is vastly superior to that of a command-line debugger.                                                                      |
-| Put DAP in the LSP process                               | Their lifecycles are completely different—LSP follows the project, whereas DAP follows the debug session. Process isolation is a hard requirement. |
+| Alternative                                            | Why It Was Not Selected                                                                                                                          |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Implement DAP separately for all three engines         | Three times the work and three sets of bugs. This violates “good taste.”                                                                         |
+| Use only DWARF without a custom DAP                    | The interpreter and JIT have no DWARF concept, and LLDB cannot enter the VM’s internals                                                          |
+| Build a command-line debugger modeled after Python pdb | The VS Code experience is vastly superior to a command-line debugger                                                                             |
+| Put DAP in the LSP process                             | Their lifecycles are entirely different—LSP follows a project, whereas DAP follows a debugging session. Process isolation is a hard requirement. |
 
 ## Open Questions
 
-- [ ] Should the expression syntax for conditional breakpoints be exactly the same as normal
-      YaoXiang? (Recommendation: exactly the same, reusing the parser)
-- [ ] Step Into behavior within a `spawn` block: When a user presses Step Into to enter a spawn
-      block, which of the multiple parallel tasks should be shown? (Recommendation: pause on the
-      first task that has been created.)
+- [ ] Is the expression syntax for conditional breakpoints exactly the same as in normal YaoXiang?
+      (Recommendation: exactly the same, reusing the parser)
+- [ ] Step Into behavior inside `spawn` blocks: When the user presses Step Into to enter a spawn
+      block, which of the multiple parallel tasks should be displayed? (Recommendation: pause on the
+      first created task)
 - [ ] VS Code extension: Should the debugging configuration be placed under the existing
       `vscode-extension/` directory or in a separate repository?
 
@@ -522,8 +518,8 @@ breakpoints.
 
 - [RFC-024: Concurrency Model Based on spawn Blocks](../accepted/024-concurrency-model.md)
 - [RFC-027: Compile-Time Predicates and Unified Static Verification](../accepted/027-compile-time-evaluation-types.md)
-- [RFC-028: JIT Compiler — Multi-Level Execution Engine Within the VM (Rejected)](../rejected/028-jit-compiler.md)
+- [RFC-028: JIT Compiler — Multi-Level Execution Engine in the VM (Rejected)](../rejected/028-jit-compiler.md)
 - [RFC-030: assert Assertion Mechanism](../accepted/030-assert-mechanism.md)
 - [DAP Protocol Specification](https://microsoft.github.io/debug-adapter-protocol/)
-- [debugpy — Python DAP Implementation Reference](https://github.com/microsoft/debugpy)
+- [debugpy — Reference Implementation of Python DAP](https://github.com/microsoft/debugpy)
 - [Delve — Go Debugger Reference](https://github.com/go-delve/delve)

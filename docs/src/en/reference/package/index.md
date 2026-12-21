@@ -1,37 +1,37 @@
 ---
 title: 'Package Manager'
-description: 'YaoXiang Package Manager Reference'
+description: 'YaoXiang Package Manager Reference Documentation'
 ---
 
 # Package Manager
 
-YaoXiang has a built-in package manager that provides project initialization, dependency management,
-version locking, and workspace support.
+YaoXiang includes a built-in package manager that supports project initialization, dependency
+management, version locking, and workspaces.
 
-See the [Package Management System Guide](../../guide/packaging) for the complete end-user workflow
-(including copy-pasteable repository setup steps). This page is a reference index.
+For the complete user-facing workflow, including ready-to-copy repository creation steps, see the
+[Package Manager Guide](../../guide/packaging). This page is a reference index.
 
 ## Design Principles
 
-- **Declarative dependencies**: declare required dependencies in `yaoxiang.toml`
-- **Deterministic builds**: lock versions through `yaoxiang.lock` to ensure reproducible builds
-- **Local cache**: dependencies are downloaded to `.yaoxiang/vendor/`, supporting offline reuse
+- **Declarative dependencies**: Declare required dependencies in `yaoxiang.toml`
+- **Deterministic builds**: Lock versions through `yaoxiang.lock` to ensure reproducible builds
+- **Local cache**: Download dependencies to `.yaoxiang/vendor/` for offline reuse
 
 ## Current Dependency Sources
 
-| Source            | Manifest syntax         | Status                                                   |
-| ----------------- | ----------------------- | -------------------------------------------------------- |
-| Workspace member  | `{ workspace = "key" }` | ✅ Available                                             |
-| Git repository    | `{ git = "<url>" }`     | ✅ Available                                             |
-| Official registry | `name = "1.0.0"`        | ⛔ Not yet implemented (RFC-014a postponed indefinitely) |
-| Local path        | `{ path = "../lib" }`   | ⚠️ Known issues, see the guide                           |
+| Source            | Manifest Syntax         | Status                                                  |
+| ----------------- | ----------------------- | ------------------------------------------------------- |
+| Workspace member  | `{ workspace = "key" }` | ✅ Available                                            |
+| Git repository    | `{ git = "<url>" }`     | ✅ Available                                            |
+| Official registry | `name = "1.0.0"`        | ⛔ Not yet implemented (RFC-014a deferred indefinitely) |
+| Local path        | `{ path = "../lib" }`   | ⚠️ Known issue; see the guide                           |
 
-`yx add` without `--git` / `--path` falls through to the not-yet-implemented registry source, and
-`yx install` subsequently fails.
+When `yx add` is run without `--git` or `--path`, it falls back to the registry source that has not
+yet been implemented, and `yx install` subsequently fails.
 
 ## Project Structure
 
-The actual output of `yx init`:
+The actual output of `yx init` is:
 
 ```
 my-project/
@@ -40,11 +40,11 @@ my-project/
 ├── .gitignore               # Already includes .yaoxiang/
 ├── tests/                   # Test directory
 ├── src/
-│   └── main.yx              # Entry file (lib.yx with --lib)
+│   └── main.yx              # Entry-point file (lib.yx when using --lib)
 └── .yaoxiang/
     └── vendor/
-        ├── std/              # Standard library interface files
-        └── <package>-<version>/    # Third-party dependencies
+        ├── std/              # Standard library interface file
+        └── <package>-<version>/    # Third-party dependency
 ```
 
 ## Command Overview
@@ -53,15 +53,15 @@ my-project/
 
 | Command                                     | Description                                         |
 | ------------------------------------------- | --------------------------------------------------- |
-| [`yx init`](commands#yx-init)               | Initialize project, supports `--lib`                |
-| [`yx add`](commands#yx-add)                 | Add dependency                                      |
+| [`yx init`](commands#yx-init)               | Initialize a project; supports `--lib`              |
+| [`yx add`](commands#yx-add)                 | Add dependencies                                    |
 | [`yx install`](commands#yx-install)         | Install dependencies                                |
 | [`yx update`](commands#yx-update)           | Update dependencies                                 |
-| [`yx list`](commands#yx-list)               | List dependencies and sources                       |
-| [`yx rm`](commands#yx-rm)                   | Remove dependency                                   |
-| [`yx outdated`](commands#yx-outdated)       | Check upgradable dependencies                       |
+| [`yx list`](commands#yx-list)               | List dependencies and their sources                 |
+| [`yx rm`](commands#yx-rm)                   | Remove dependencies                                 |
+| [`yx outdated`](commands#yx-outdated)       | Check for upgradable dependencies                   |
 | [`yx clean`](commands#yx-clean)             | Clean build artifacts and redundant vendor packages |
-| [`yx cache clean`](commands#yx-cache-clean) | Clear global cache                                  |
+| [`yx cache clean`](commands#yx-cache-clean) | Clear the global cache                              |
 | [`yx workspace`](commands#yx-workspace)     | Manage workspace members                            |
 | [`yx publish`](commands#yx-publish)         | Package and publish                                 |
 
@@ -70,8 +70,8 @@ The remaining subcommands (`run`, `check`, `test`, `build`, `format`, `lsp`, `re
 
 ## Documentation Index
 
-- [Command-Line Interface](commands) - Detailed description of all package management commands
+- [Command-Line Interface](commands) - Detailed descriptions of all package management commands
 - [yaoxiang.toml Format](manifest) - Project configuration file format
-- [yaoxiang.lock Format](lock) - Lock file format description
-- [Error Codes](error-codes) - Package management related errors and how to handle them
-- [Package Management System Guide](../../guide/packaging) - Complete end-user workflow
+- [yaoxiang.lock Format](lock) - Lock file format
+- [Error Codes](error-codes) - Package management errors and how to handle them
+- [Package Manager Guide](../../guide/packaging) - Complete user-facing workflow

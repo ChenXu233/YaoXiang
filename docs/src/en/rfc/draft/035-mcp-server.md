@@ -12,152 +12,156 @@ issue: '#154'
 ## Summary
 
 Add an MCP (Model Context Protocol) server to YaoXiang, enabling AI agents (Claude Code, Continue,
-Cody, Zed, etc.) to directly query YaoXiang source code for **AST, parsing errors, types, symbols,
-references, and formatting results**. Reuse the `World` backend already implemented in RFC-017, add
-the `yaoxiang mcp` subcommand, single binary with dual mode, multi-process independent World.
+Cody, Zed, etc.) to directly query the **AST, parse errors, types, symbols, references, and
+formatting results** of YaoXiang source code. Reuse the `World` backend delivered in RFC-017 and add
+a `yaoxiang mcp` subcommand: one binary, two modes, and an independent `World` for each process.
 
 ## Motivation
 
 ### Why is this feature needed?
 
-RFC-017 enabled YaoXiang to be understood by editors (hover / goto-def / completion). But LSP is a
-**position-driven** protocol:
+RFC-017 enabled editors to understand YaoXiang (**hover / goto-def / completion**). However, LSP is
+a **position-driven** protocol:
 
-- Each request strongly depends on `textDocument` URI + `Position`
-- Editor must first open file, save, and maintain long connection with LSP server
-- AI agent workflow is **code snippet-based**: "paste a piece of code" in conversation to ask
-  questions, **without** saving to disk first
+- Every request relies heavily on a `textDocument` URI + `Position`
+- Editors must first open the file, save it, and maintain a long-lived connection to the LSP server
+- The AI agent workflow is **code snippets**: paste a piece of code into a conversation and ask a
+  question, **without** saving it first
 
-AI agents actually usable LSP clients (vscode-langservers-extracted, `mcp-lsp-bridge` type projects)
-**only translate L1**: goto-def, hover. What AI wants to do:
+The LSP clients actually available to AI agents (projects such as `vscode-langservers-extracted` and
+`mcp-lsp-bridge`) only **translate L1**: goto-def and hover. What AI wants is:
 
-- 「Does this code **parse correctly**」—— requires parse + full diagnostic stream
-- 「How is this symbol **used in the file**」—— requires lookup_symbol by name
-- 「What does this code **look like after formatting**」—— requires format_source
-- 「Where are **all** type errors」—— requires typecheck to run full workspace
+- **"Does this code parse correctly?"** — requires parse + a complete diagnostic stream
+- **"How is this symbol used in the file?"** — requires `lookup_symbol` by name
+- **"What does this code look like after formatting?"** — requires `format_source`
+- **"Where are all the type errors?"** — requires `typecheck` across the entire workspace
 
-These L1 LSP translation capabilities **cannot do it**, because LSP is not designed to support this.
+These L1 LSP translation capabilities **cannot do this**, because LSP does not support it by design.
 
 ### Current Problems
 
-1. Poor AI agent LSP experience: requires mock documents, huge JSON, strong URI dependency
-2. YaoXiang project lacks "AI-First" interface layer: humans use LSP in IDE, AI agents cannot use
-   LSP
-3. Mainstream AI agents like Claude Code / Continue have default MCP support, which is a blank
-   ecosystem for YaoXiang
+1. AI agents have a poor experience calling LSP: it requires mock documents, enormous JSON, and
+   heavy URI dependencies
+2. The YaoXiang project lacks an "AI-First" interface layer: humans use LSP in an IDE, but AI agents
+   cannot use LSP
+3. Mainstream AI agents such as Claude Code / Continue support MCP by default, leaving a gap in
+   YaoXiang's ecosystem
 
 ### What is MCP?
 
-MCP (Model Context Protocol) is an AI agent tool-calling protocol released and open-sourced by
-Anthropic in 2024-2025, and has become a de facto standard (adopted by OpenAI, Google, Microsoft,
-Zed, Continue, Cody, etc.). Features:
+MCP (Model Context Protocol) is an AI agent tool-calling protocol released and open-sourced under
+the leadership of Anthropic in 2024-2025. It has become the de facto standard (integrated by OpenAI,
+Google, Microsoft, Zed, Continue, Cody, etc.). Its characteristics include:
 
-- Based on JSON-RPC 2.0 (same origin as LSP)
-- Three primitives: **Tools** (actions), Resources (data), Prompts (templates)
-- Transport: `stdio` (subprocess) / streamable `HTTP` / SSE
-- Tool input/output has **JSON Schema** strong typing (LLM-friendly)
-- 2025-06+ streamable HTTP specification released, this RFC is compatible with both old SSE
+- Based on JSON-RPC 2.0 (the same foundation as LSP)
+- Three core primitives: **Tools** (actions), Resources (data), Prompts (templates)
+- Transports: `stdio` (child process) / streamable `HTTP` / SSE
+- Tool inputs and outputs use strongly typed **JSON Schema** (LLM-friendly)
+- The streamable HTTP specification was released in 2025-06+; this RFC also remains compatible with
+  legacy SSE
 
-**This RFC uses only Tools primitive**——aligned with LSP's "provide service" concept, without
-introducing the file model complexity of Resources.
+**This RFC uses only the Tools primitive**—aligning with LSP's service-oriented model without
+introducing the complexity of the Resources file model.
 
 ## Proposal
 
 ### Core Design
 
-Single binary with dual mode:
+One binary, two modes:
 
 ```text
 ┌─────────────────────────────────────────────────────────┐
-│                    yaoxiang (v0.7.7+)                   │
+│                    yaoxiang（v0.7.7+）                  │
 │  ┌─────────────────┐      ┌──────────────────────────┐  │
 │  │ yaoxiang lsp    │      │   yaoxiang mcp           │  │
 │  │ (stdio JSON-RPC)│      │   (stdio default         │  │
-│  │ RFC-017 impl    │      │    + HTTP optional)      │  │
+│  │ RFC-017 已实现  │      │    + HTTP 可选)          │  │
 │  └────────┬────────┘      └──────────┬───────────────┘  │
 │           │                         │                   │
 │           ▼                         ▼                   │
 │  ┌──────────────────────────────────────────────────┐  │
-│  │  Shared lib crate (`yaoxiang`)                    │  │
+│  │  共享 lib crate（`yaoxiang`）                      │  │
 │  │  src/lsp/{server,session,world}.rs                │  │
 │  │  src/frontend/{lexer,parser,core}/...             │  │
 │  │  src/middle/...                                   │  │
 │  └──────────────────────────────────────────────────┘  │
 │                                                          │
 │  ┌──────────────────────────────────────────────────┐  │
-│  │            src/mcp/  ← New                       │  │
-│  │  ├── mod.rs          (module entry + startup)    │  │
-│  │  ├── transport/      (stdio + HTTP/SSE)          │  │
-│  │  ├── server.rs       (JSON-RPC message loop)      │  │
-│  │  ├── tools/          (6 tool handlers)           │  │
-│  │  ├── schema.rs       (input/output JSON Schema)   │  │
-│  │  └── project.rs      (project root detection +   │  │
-│  │                        path resolution)          │  │
+│  │            src/mcp/  ← 新增                       │  │
+│  │  ├── mod.rs          （模块入口 + 启动函数）       │  │
+│  │  ├── transport/      （stdio + HTTP/SSE）         │  │
+│  │  ├── server.rs       （JSON-RPC 消息循环）         │  │
+│  │  ├── tools/          （6 个 tool handler）        │  │
+│  │  ├── schema.rs       （输入输出 JSON Schema）     │  │
+│  │  └── project.rs      （项目根识别 + 路径解析）    │  │
 │  └──────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────┘
 ```
 
-**Key Decisions**:
+**Key decisions**:
 
-- **Same binary**: `yaoxiang` switches via subcommand; LSP process and MCP process **do not
-  coexist** in same runtime
-- **Multi-process independent World**: Each `yaoxiang mcp` process holds one `World`; independent
-  from LSP process and other MCP processes (no lock contention, independent crash isolation)
-- **stdio default**: Avoid port conflicts, zero network config; HTTP as optional fallback
-- **Reuse not duplicate**: Directly call `yaoxiang::frontend` / `yaoxiang::middle` /
-  `yaoxiang::lsp::handlers` lib APIs, **do not** go through LSP-client relay
+- **Same binary**: `yaoxiang` switches modes through a subcommand; the LSP and MCP processes **do
+  not coexist** in the same runtime
+- **Independent World per process**: Each `yaoxiang mcp` process holds one `World` and is
+  independent of the LSP process and other MCP processes (no lock contention, isolated crashes)
+- **stdio by default**: avoids port conflicts and requires no network configuration; HTTP is an
+  optional fallback
+- **Reuse rather than duplicate**: directly calls the lib APIs of `yaoxiang::frontend` /
+  `yaoxiang::middle` / `yaoxiang::lsp::handlers`, with **no** LSP-client relay
 
-### Tool Set (8 tools, delivered in 3 phases)
+### Tool Set (8 Tools, Delivered in 3 Phases)
 
-Designed with "eliminate edge cases + phased delivery" principle: pure source tools stateless first,
-workspace tools share LSP World, AST rewrite tools added independently.
+Designed according to the principle of "eliminating special cases + phased delivery": pure-source
+tools are stateless and come first, workspace tools share the LSP World, and AST-rewriting tools are
+new additions.
 
-| Tool Name            | Input                                                                                           | Output                                                       | Reuse                                                                 | Phase       |
-| -------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- | ----------- |
-| `parse_source`       | `source: String`, `tab_size?: u32`                                                              | `{ast: Node, diagnostics: Diagnostic[]}`                     | Direct call to `frontend::parse`                                      | v0.8.x      |
-| `format_source`      | `source: String`, `tab_size?: u32`                                                              | `{formatted: String, diff: Hunk[]}`                          | Direct call to `formatter::format`                                    | v0.8.x      |
-| `lookup_symbol`      | `query: String`, `workspace_root?: String`, `kind?: SymbolKind[]`                               | `{symbols: Symbol[]}`                                        | Reuse `lsp::handlers::workspace_symbol` (fuzzy match by `query`)      | v0.8.x      |
-| `find_references`    | `query: String`, `workspace_root?: String`                                                      | `{locations: Location[]}`                                    | Reuse `lsp::handlers::references` (by `query` not position)           | v0.8.x      |
-| `typecheck`          | `file_paths: String[]`, `project_root: String`                                                  | `{diagnostics: Diagnostic[], summary: Counts}`               | Reuse `lsp::world::typecheck_full`                                    | v0.8.x      |
-| `explain_diagnostic` | `code: String` (e.g. `E0001`), `lang?: String`                                                  | `{code, category, title, description, example, help}`        | **Direct call** to `util::diagnostic::command::render_explain_output` | **v0.9.x**  |
-| `list_imports`       | `file_path: String`, `project_root?: String`                                                    | `{imports: [{module, items, source_file}]}`                  | Reuse `middle::passes::module::ModuleGraph::validate_imports`         | **v0.9.x**  |
-| `rename_symbol`      | `source: String`, `old_name: String`, `new_name: String`, `scope?: "module" \| "function:name"` | `{source: String, edits: Edit[], diagnostics: Diagnostic[]}` | **New** `src/middle/rename.rs` (AST rewrite)                          | **v0.10.x** |
+| Tool Name            | Input                                                                                           | Output                                                       | Reuse                                                                      | Phase       |
+| -------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------- | ----------- |
+| `parse_source`       | `source: String`, `tab_size?: u32`                                                              | `{ast: Node, diagnostics: Diagnostic[]}`                     | Directly calls `frontend::parse`                                           | v0.8.x      |
+| `format_source`      | `source: String`, `tab_size?: u32`                                                              | `{formatted: String, diff: Hunk[]}`                          | Directly calls `formatter::format`                                         | v0.8.x      |
+| `lookup_symbol`      | `query: String`, `workspace_root?: String`, `kind?: SymbolKind[]`                               | `{symbols: Symbol[]}`                                        | Reuses `lsp::handlers::workspace_symbol` (fuzzy match on `query`)          | v0.8.x      |
+| `find_references`    | `query: String`, `workspace_root?: String`                                                      | `{locations: Location[]}`                                    | Reuses `lsp::handlers::references` (match by `query` rather than position) | v0.8.x      |
+| `typecheck`          | `file_paths: String[]`, `project_root: String`                                                  | `{diagnostics: Diagnostic[], summary: Counts}`               | Reuses `lsp::world::typecheck_full`                                        | v0.8.x      |
+| `explain_diagnostic` | `code: String` (e.g., `E0001`), `lang?: String`                                                 | `{code, category, title, description, example, help}`        | **Directly calls** `util::diagnostic::command::render_explain_output`      | **v0.9.x**  |
+| `list_imports`       | `file_path: String`, `project_root?: String`                                                    | `{imports: [{module, items, source_file}]}`                  | Reuses `middle::passes::module::ModuleGraph::validate_imports`             | **v0.9.x**  |
+| `rename_symbol`      | `source: String`, `old_name: String`, `new_name: String`, `scope?: "module" \| "function:name"` | `{source: String, edits: Edit[], diagnostics: Diagnostic[]}` | **New** `src/middle/rename.rs` (AST rewrite)                               | **v0.10.x** |
 
 **Boundaries of the 8 tools**:
 
-- `parse_source` / `format_source` —— **Pure source stateless**, no World involvement
-- `lookup_symbol` / `find_references` —— Accept `workspace_root` (if not passed, use
-  `--project-root` from startup)
-- `typecheck` —— **Required** `file_paths`, ensures workspace completeness
-- `explain_diagnostic` —— **Zero file dependency**, pure string query to error code registry
-- `list_imports` —— `file_path` is physical file, output import parsing result for that file
-- `rename_symbol` —— **Pure source AST rewrite**, no LSP-style position query (semantics differ from
-  existing `lsp::handlers::rename`)
-- ~~`hover` / `completion` / `signature_help`~~ —— **All cut**: AI agent doesn't do
-  "position-sensitive" semantics, use `lookup_symbol` by name instead
+- `parse_source` / `format_source` — **pure-source stateless tools**, not loaded into the World
+- `lookup_symbol` / `find_references` — accept `workspace_root` (if omitted, use the startup
+  `--project-root`)
+- `typecheck` — `file_paths` is **required**, ensuring workspace completeness
+- `explain_diagnostic` — **no file dependencies**, a pure string query against the error-code
+  registry
+- `list_imports` — `file_path` is a physical file; outputs that file's import-resolution results
+- `rename_symbol` — **pure-source AST rewrite**, without LSP-style positional lookup (with semantics
+  different from the existing `lsp::handlers::rename`)
+- ~~`hover` / `completion` / `signature_help`~~ — **all removed**: AI agents do not perform
+  "position-sensitive" operations; use `lookup_symbol` by name instead
 
-**World Loading Timing**: At server startup, scan `yaoxiang.toml` and `src/**/*.yx` by
-`--project-root`, reuse LSP-017's already implemented `World::load_*` API to load `World.documents`
-at once. **No new** lib API added.
+**World load timing**: At server startup, scan `yaoxiang.toml` and `src/**/*.yx` according to
+`--project-root`, then use the `World::load_*` APIs already delivered in LSP-017 to populate
+`World.documents` in a single load. **No** new lib API is added.
 
 ### Tool Contract
 
-**Input**: Described with JSON Schema, each field has `description` + `examples` (LLM automatically
-understands).
+**Input**: Described using JSON Schema, with every field providing a `description` + `examples`
+(which LLMs can understand automatically).
 
-**Output**: Structured JSON, uniformly with `schemaVersion: "1.0"` field:
+**Output**: Structured JSON with a uniform `schemaVersion: "1.0"` field:
 
 ```jsonc
-// Success response
+// Successful response
 {
   "schemaVersion": "1.0",
   "isError": false,
   "content": [
-    { "type": "json", "json": { /* tool-specific data */ } }
+    { "type": "json", "json": { /* Tool-specific data */ } }
   ]
 }
 
-// Diagnostics structured return (not considered tool error)
+// Diagnostics are returned in a structured form (not treated as tool errors)
 {
   "schemaVersion": "1.0",
   "isError": false,
@@ -169,30 +173,30 @@ understands).
   }}]
 }
 
-// Tool-level error (e.g. parse_source receives invalid UTF-8)
+// Tool-level error (e.g., parse_source receives invalid UTF-8)
 {
   "schemaVersion": "1.0",
   "isError": true,
-  "content": [{ "type": "text", "text": "MCP-INVALID-INPUT: source is not valid UTF-8" }],
+  "content": [{ "type": "text", "text": "MCP-INVALID-INPUT: source 不是合法 UTF-8" }],
   "errorCode": "MCP-INVALID-INPUT"
 }
 ```
 
-**Error System**:
+**Error model**:
 
-- **Diagnostics**: Parse/type errors, follow RFC-013 (`E0001` etc.) —— **Not considered tool
-  errors**
-- **Tool-level errors**: Use `MCP-` prefix (`MCP-INVALID-INPUT`, `MCP-PROJECT-NOT-FOUND`,
-  `MCP-INTERNAL`) —— Treated as `isError: true`
-- **panic/crash**: JSON-RPC `-32603 Internal error`, server does not exit
+- **Diagnostics**: Parse/type errors following RFC-013 (`E0001`, etc.)— **not tool errors**
+- **Tool-level errors**: Use the `MCP-` prefix (`MCP-INVALID-INPUT`, `MCP-PROJECT-NOT-FOUND`,
+  `MCP-INTERNAL`)— treated as `isError: true`
+- **panic/crash**: JSON-RPC `-32603 Internal error`; the server does not exit
 
-**Path Resolution Rules** (applicable to `workspace_root` for `lookup_symbol` / `find_references`,
-`file_paths` for `typecheck`):
+**Path resolution rules** (applicable to the `workspace_root` of `lookup_symbol` / `find_references`
+and the `file_paths` of `typecheck`):
 
-1. Command line `--project-root <dir>` highest priority (overrides default)
-2. Otherwise: Find `yaoxiang.toml` upward from cwd until filesystem root (follow RFC-015)
-3. Otherwise: cwd itself
-4. `file_paths` must be within project root (prevent traversal); out of bounds →
+1. The command-line `--project-root <dir>` has the highest priority (overriding the default)
+2. Otherwise: search upward from the cwd for `yaoxiang.toml` until the filesystem root (following
+   RFC-015)
+3. Otherwise: use the cwd itself
+4. `file_paths` must be within the project root (preventing path traversal); out-of-bounds →
    `MCP-PATH-OUTSIDE-PROJECT`
 
 ### Transport Layer
@@ -201,39 +205,40 @@ understands).
 
 ```bash
 yaoxiang mcp
-# After startup, read JSON-RPC from stdin, write to stdout, stderr for logs
+# After startup, read JSON-RPC from stdin, write to stdout, and use stderr for logs
 ```
 
 AI agent configuration (Claude Code `.mcp.json` / Continue `config.json`):
 
-```jsonc
+```json
 {
   "mcpServers": {
     "yaoxiang": {
       "command": "yaoxiang",
-      "args": ["mcp", "--project-root", "${workspaceFolder}"],
-    },
-  },
+      "args": ["mcp", "--project-root", "${workspaceFolder}"]
+    }
+  }
 }
 ```
 
 **streamable HTTP (optional)**:
 
 ```bash
-yaoxiang mcp --http --addr 127.0.0.1:7325  # Single HTTP port, new MCP spec
-yaoxiang mcp --http --sse --addr 127.0.0.1:7325  # Compatible with old SSE (v0.10)
+yaoxiang mcp --http --addr 127.0.0.1:7325  # Single HTTP port; new MCP specification
+yaoxiang mcp --http --sse --addr 127.0.0.1:7325  # Compatible with legacy SSE (v0.10)
 ```
 
-**Security Constraints**:
+**Security constraints**:
 
-- **Listen on loopback only** (127.0.0.1 / ::1); public network binding explicitly refused with
-  error and exit
-- HTTP **no authentication** (loopback trusted by default); future add `--require-token <hex>` field
-- stdio subprocess mode naturally isolated (parent process controls permissions)
+- **Listen only on loopback** (127.0.0.1 / ::1); public bindings are explicitly rejected and cause
+  an error exit
+- HTTP **has no authentication** (loopback is trusted by default); a future `--require-token <hex>`
+  field will be added
+- The stdio child-process mode is naturally isolated (the parent process controls permissions)
 
-### Multi-process and Concurrency
+### Multiple Processes and Concurrency
 
-Each `yaoxiang mcp` process holds one `World`, not shared:
+Each `yaoxiang mcp` process holds one `World`, with no sharing between processes:
 
 ```text
 ┌─────────────┐   ┌─────────────┐   ┌─────────────┐
@@ -247,40 +252,43 @@ Each `yaoxiang mcp` process holds one `World`, not shared:
    └────────┘        └────────┘        └────────┘
 ```
 
-**Port Conflicts**: AI agent config "start subprocess"——naturally zero port conflicts. HTTP mode
-requires users to manage port allocation. **World Isolation**: Each process has independent LSP sync
-state——one MCP process crash **does not affect** LSP/other MCP processes. **Future Sessions**: v2
-considers multi-workspace dispatch (multiple `Session` in same process), **this RFC does not**.
+**Port conflicts**: AI agent configurations "launch child processes", naturally resulting in zero
+port conflicts. In HTTP mode, users must manage port allocation themselves.
+
+**World isolation**: Each process has independent LSP synchronization state, so one MCP process
+crashing **does not affect** the LSP or other MCP processes. **Future Sessions**: Multi-workspace
+dispatch (multiple `Session` instances within the same process) will only be considered in v2;
+**this RFC does not implement it**.
 
 ## Detailed Design
 
 ### Data Structures
 
-New `src/mcp/project.rs`:
+Add `src/mcp/project.rs`:
 
 ```rust
 pub struct ProjectRoot {
     /// Absolute path
     pub root: PathBuf,
-    /// Strategy source for project root detection at load time
+    /// Source of the strategy used to identify the project root during loading
     pub source: ProjectRootSource,
 }
 
 pub enum ProjectRootSource {
     CliFlag,           // yaoxiang mcp --project-root
     AutoDetected,      // Search upward for yaoxiang.toml
-    FallbackCwd,       // Fallback to cwd
+    FallbackCwd,       // Fall back to cwd
 }
 
 pub struct ResolvedPath {
-    /// Path relative to project root (recommended for AI to read)
+    /// Relative path from the project root (recommended for AI consumption)
     pub relative: String,
     /// Resolved absolute path (used for World operations)
     pub absolute: PathBuf,
 }
 
 impl ProjectRoot {
-    /// Resolve "file_path" to safe path——prevent traversal
+    /// Resolve "file_path" as a safe path—prevent path traversal
     pub fn resolve(&self, file_path: &str) -> Result<ResolvedPath, McpError>;
 }
 ```
@@ -289,199 +297,208 @@ impl ProjectRoot {
 
 ```rust
 pub struct ProjectRoot {
-    /// Absolute path (must contain `yaoxiang.toml` or fallback)
+    /// Absolute path (must include `yaoxiang.toml` or use a backward-compatible fallback)
     pub root: PathBuf,
     pub source: ProjectRootSource,
 }
 
 impl ProjectRoot {
-    /// Detect once at CLI startup, result cached in `McpServer` context——all tools reuse
+    /// Identify it once during CLI startup; cache the result in the `McpServer` context—reused by all tools
     pub fn detect(cli_override: Option<PathBuf>) -> Result<Self, McpError>;
 }
 ```
 
-Tool schema auto-generated from input structs using `schemars` crate, avoiding manual JSON Schema
-drift:
+Tool schemas are automatically generated from the input structs using the `schemars` crate, avoiding
+drift from hand-written JSON Schema:
 
 ```rust
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ParseSourceInput {
-    /// Complete YaoXiang source snippet——**not** saved to disk, pure transient
+    /// Complete YaoXiang source snippet—**not** saved to disk; purely transient
     pub source: String,
     pub tab_size: Option<u32>,
 }
 ```
 
-**`parse_source` / `format_source` tool schema has no `file_path` field** ——these two tools only
-accept string source, do not participate in project semantics. `lookup_symbol` / `find_references` /
-`typecheck` accept `workspace_root` or `file_paths` (required or not per tool table).
+**The `parse_source` / `format_source` tool schemas contain no `file_path` field**—these tools
+accept only source strings and do not participate in project semantics. `lookup_symbol` /
+`find_references` / `typecheck` accept `workspace_root` or `file_paths` (whether they are required
+is shown in the tool table).
 
 ### Compiler Changes
 
-| Module                                 | Change                                                                                         |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `src/lsp/world.rs`                     | **Zero change**——MCP startup calls already existing `World::load_*` API to load workspace once |
-| `src/lsp/handlers/workspace_symbol.rs` | **Zero change**——`mcp/tools/lookup.rs` wraps to convert `query` to LSP params                  |
-| `src/lsp/handlers/references.rs`       | **Zero change**——same as above                                                                 |
-| `src/lsp/handlers/formatter.rs`        | **Zero change**——format_source calls directly                                                  |
-| `src/main.rs`                          | Add `Mcp` subcommand branch                                                                    |
-| `Cargo.toml`                           | Add `mcp-server` feature (or main binary always includes it)                                   |
-| `src/util/diagnostic/`                 | **Zero change** (RFC-017 already implemented)                                                  |
+| Module                                 | Change                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `src/lsp/world.rs`                     | **No changes**—at MCP startup, call the existing `World::load_*` APIs once to load the workspace |
+| `src/lsp/handlers/workspace_symbol.rs` | **No changes**—`mcp/tools/lookup.rs` wraps the conversion of `query` into LSP arguments          |
+| `src/lsp/handlers/references.rs`       | **No changes**—same as above                                                                     |
+| `src/lsp/handlers/formatter.rs`        | **No changes**—called directly by `format_source`                                                |
+| `src/main.rs`                          | Add an `Mcp` subcommand branch                                                                   |
+| `Cargo.toml`                           | Add an `mcp-server` feature (or always include it in the main binary)                            |
+| `src/util/diagnostic/`                 | **No changes** (delivered in RFC-017)                                                            |
 
-**Key Constraint**: `src/mcp/` **must not** reverse-depend on `src/lsp/` private symbols——can only
-call handlers via `crate::lsp::` public API.
+**Key constraint**: `src/mcp/` **must not** depend on private symbols from `src/lsp/` in
+reverse—handlers may only be called through the public APIs under `crate::lsp/`.
 
 ### Backward Compatibility
 
-- ✅ **Fully backward compatible**: New subcommand `yaoxiang mcp`, does not change any existing
-  behavior of `yaoxiang` / `yaoxiang lsp`
-- ✅ **LSP server unchanged**: All capabilities, APIs, internal state implemented by RFC-017
-  unchanged
-- ✅ **lib crate public API unchanged**: All `pub` paths unchanged; MCP only consumes existing
-  APIs—— **zero** new `pub` methods
+- ✅ **Fully backward compatible**: The new `yaoxiang mcp` subcommand does not change the behavior
+  of `yaoxiang` or `yaoxiang lsp`
+- ✅ **LSP server untouched**: All capabilities, APIs, and internal state implemented by RFC-017
+  remain unchanged
+- ✅ **lib crate public API untouched**: All `pub` paths remain unchanged; MCP only consumes
+  existing APIs—**zero** new `pub` methods
 
-### Integration with Existing Systems
+### Integration with the Existing System
 
-| Existing Module                           | MCP Integration Method                                                                                  |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `src/frontend/lexer`                      | parse_source directly calls lexer                                                                       |
-| `src/frontend/core/parser`                | parse_source directly calls parser; failure produces `Missing*` nodes (RFC-017)                         |
-| `src/frontend/core/typecheck/inference/*` | typecheck reuses `collect_diagnostics` pattern (RFC-017 §Problem 1)                                     |
-| `src/middle/`                             | typecheck runs all middle passes (dependency analysis, etc.)                                            |
-| `src/lsp/world.rs`                        | Call `World::load_*` API at startup (already exists); World **does not** accept any "virtual documents" |
-| `src/lsp/handlers/workspace_symbol.rs`    | `mcp/tools/lookup.rs` wraps, converting `query: String` to LSP params (by-name query)                   |
-| `src/lsp/handlers/references.rs`          | `mcp/tools/find_refs.rs` wraps, converting `query: String` to LSP params                                |
-| `src/lsp/handlers/formatter.rs`           | `mcp/tools/format.rs` calls directly (if not implemented, add `formatter::format_with_diff`)            |
-| `src/util/i18n/`                          | Error messages go through multilingual resource files (zh-CN/en)                                        |
+| Existing Module                           | MCP Integration Approach                                                                                             |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `src/frontend/lexer`                      | `parse_source` calls the lexer directly                                                                              |
+| `src/frontend/core/parser`                | `parse_source` calls the parser directly; failures produce `Missing*` nodes (RFC-017)                                |
+| `src/frontend/core/typecheck/inference/*` | `typecheck` reuses the `collect_diagnostics` pattern (RFC-017 §Issue 1)                                              |
+| `src/middle/`                             | `typecheck` runs all middle passes (dependency analysis, etc.)                                                       |
+| `src/lsp/world.rs`                        | Calls the `World::load_*` APIs at startup (already available); the World **does not accept any "virtual documents"** |
+| `src/lsp/handlers/workspace_symbol.rs`    | `mcp/tools/lookup.rs` wraps the conversion of `query: String` into LSP arguments (lookup by name)                    |
+| `src/lsp/handlers/references.rs`          | `mcp/tools/find_refs.rs` wraps the conversion of `query: String` into LSP arguments                                  |
+| `src/lsp/handlers/formatter.rs`           | Called directly (if not yet implemented, add `formatter::format_with_diff`)                                          |
+| `src/util/i18n/`                          | Error messages use multilingual resource files (zh-CN/en)                                                            |
 
 ### Error Handling
 
-| Source                                   | Handling                                                                                      |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Parse error                              | `Diagnostic{code:"E0xxx", severity, message, span}` (**not tool error**, returned in content) |
-| Type error                               | Same as above                                                                                 |
-| `file_paths` out of bounds (`typecheck`) | Tool-level error `MCP-PATH-OUTSIDE-PROJECT`                                                   |
-| `source` invalid UTF-8                   | Tool-level error `MCP-INVALID-INPUT`                                                          |
-| Tool panic                               | JSON-RPC `-32603 Internal error`; server **does not exit**                                    |
-| Client sends non-JSON-RPC                | Stream ends directly (stdio EOF), restart = new session                                       |
+| Source                                              | Handling                                                                                        |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Parse error                                         | `Diagnostic{code:"E0xxx", severity, message, span}` (**not a tool error**, returned in content) |
+| Type error                                          | Same as above                                                                                   |
+| `file_paths` outside the project (`typecheck` tool) | Tool-level error `MCP-PATH-OUTSIDE-PROJECT`                                                     |
+| Invalid UTF-8 in `source`                           | Tool-level error `MCP-INVALID-INPUT`                                                            |
+| Tool panic                                          | JSON-RPC `-32603 Internal error`; the server **does not exit**                                  |
+| Client sends non-JSON-RPC                           | Close the stream directly (stdio EOF); restarting begins a new session                          |
 
-Diagnostic severity levels follow RFC-017 (already implemented)
+Diagnostic severity continues to follow RFC-017's already-delivered
 `enum ErrorKind { Error, Warning, Note }`.
 
-### Testing Strategy
+### Test Strategy
 
-| Layer           | Testing                                                                                              |
-| --------------- | ---------------------------------------------------------------------------------------------------- |
-| **Unit**        | `src/mcp/project.rs::resolve` path traversal, `src/mcp/schema.rs` schema validation                  |
-| **Integration** | Mock stdio: start a server, pump JSON-RPC to stdin, read response from stdout, compare fixtures      |
-| **E2E**         | Run real `yaoxiang mcp` process, Claude Code style tool call chain: parse → fix → format → typecheck |
-| **Fuzz**        | `cargo-fuzz` for MCP JSON-RPC parsing (libFuzzer harness)                                            |
+| Layer           | Test                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **Unit**        | Path traversal in `src/mcp/project.rs::resolve`; schema validation in `src/mcp/schema.rs`                          |
+| **Integration** | Mock stdio: start a server, feed JSON-RPC through stdin, read responses from stdout, and compare against fixtures  |
+| **E2E**         | Run an actual `yaoxiang mcp` process through a Claude Code-style tool-call chain: parse → fix → format → typecheck |
+| **Fuzz**        | `cargo-fuzz` for MCP JSON-RPC parsing (libFuzzer harness)                                                          |
 
-Each tool must have at least 1 happy path + 1 diagnostic scenario + 1 tool-error scenario
-integration test.
+Every tool must have at least one happy path + one diagnostic scenario + one tool-error scenario as
+an integration test.
 
-## Tradeoffs
+## Trade-offs
 
-### Pros
+### Advantages
 
-- **Extremely low reuse cost**: `World` / `Session` / `handlers` / diagnostic collection all already
-  implemented (RFC-017), this RFC is "add an MCP shell"
-- **AI-First interface**: Tool contract is 3-5x more intuitive than LSP; LLM directly reads schema
-- **Multi-process isolation**: Decoupled from LSP editor session and other MCP processes, **zero
-  lock contention**
-- **stdio friendly**: All mainstream AI agents default subprocess mode, zero-config integration
-- **YAGNI passed**: This RFC cuts Resources, Sessions, cross-process state, remote MCP——v2 reopens
-  these
+- **Extremely low reuse cost**: `World` / `Session` / `handlers` / diagnostic collection have all
+  been delivered in RFC-017; this RFC simply "adds an MCP shell"
+- **AI-First interface**: The tool contract is 3-5 times more intuitive than LSP; LLMs can read the
+  schema directly
+- **Multi-process isolation**: Decoupled from LSP editor sessions and other MCP processes, with
+  **zero lock contention**
+- **stdio-friendly**: All mainstream AI agents default to child-process mode, enabling
+  zero-configuration integration
+- **YAGNI satisfied**: This RFC cuts Resources, Sessions, cross-process state, and remote MCP—they
+  can be revisited in v2
 
-### Cons
+### Disadvantages
 
-- **Protocol fragmentation**: Future LSP / MCP / DAP three protocols evolve independently,
-  consistency maintenance cost
-- **HTTP mode is second-class citizen**: Loopback restriction positions as local tool, remote
-  scenarios need v2 redesign
-- **Repeated parse overhead**: AI repeatedly fine-tuning source and calling `parse_source` re-runs
-  lexer+parser. **Mitigation**: RFC-017's `DocumentCache` still accelerates second parse of **disk**
-  same source; pure transient source unavoidable
-- **Testing coverage cost**: 5 tools × 3 scenarios = 15 integration tests minimum
+- **Protocol fragmentation**: LSP / MCP / DAP may each evolve independently in the future,
+  increasing the cost of maintaining consistency
+- **HTTP mode as a second-class citizen**: The loopback restriction positions it as a local tool;
+  remote use cases require a v2 redesign
+- **Repeated parse overhead**: When AI repeatedly tweaks the source and repeatedly invokes
+  `parse_source`, the lexer and parser run again. **Mitigation**: RFC-017's `DocumentCache` can
+  still accelerate a second parse of the same source **on disk**; one parse is unavoidable for
+  purely transient source
+- **Test coverage cost**: 5 tools × 3 scenarios = 15 integration tests to begin with
 
-## Alternative Approaches
+## Alternatives
 
-| Approach                                                   | Why Not Chosen                                                                                                 |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **In-process dual protocol** (LSP+MCP listener coexisting) | stdin/stdout can only have one consumer; HTTP also needs coexistence——complexity > benefit                     |
-| **MCP as LSP-client bridge**                               | Extra layer of IPC; LSP design doesn't support symbol lookup by name——capabilities MCP wants LSP can't provide |
-| **Use gRPC / custom protocol**                             | Deviate from de facto standard; community already has MCP SDK (TypeScript, Python, Rust), with ecosystem       |
-| **Reuse all LSP handler capabilities** (L3 tool set)       | Lots of position↔intent adapter work; diminishing marginal returns                                             |
-| **First version HTTP only** (no stdio)                     | Claude Code / Continue default stdio, too high barrier                                                         |
+| Solution                                                               | Why it was not selected                                                                                                        |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **In-process coexistence of both protocols** (LSP+MCPlistener coexist) | stdin/stdout can have only one consumer; HTTP would also have to coexist—complexity > benefit                                  |
+| **MCP as an LSP-client bridge**                                        | Adds an IPC layer; LSP does not support symbol lookup by name—the capabilities MCP wants are unavailable from LSP              |
+| **Use gRPC / a custom protocol**                                       | Deviates from the de facto standard; the community already has MCP SDKs (TypeScript, Python, Rust) with established ecosystems |
+| **Reuse all LSP handler capabilities** (L3 tool set)                   | Requires extensive position↔intent adaptation work, with diminishing marginal returns                                          |
+| **HTTP only in the first version** (no stdio)                          | Claude Code / Continue and others default to stdio, making the barrier too high                                                |
 
 ## Implementation Strategy
 
 ### Dependencies
 
-- **Strong dependency**: RFC-017 LSP implementation (already implemented)
-- **Strong dependency**: RFC-013 error code system (already implemented)
-- **Strong dependency**: RFC-014 / RFC-015 project root detection (partially implemented)
-- **New dependencies** (Rust crate):
-  - `mcp-rust-sdk` (pending evaluation, reference
+- **Strong dependency**: RFC-017 LSP implementation (already delivered)
+- **Strong dependency**: RFC-013 error-code system (already delivered)
+- **Strong dependency**: RFC-014 / RFC-015 project-root detection (partially delivered)
+- **New dependencies** (Rust crates):
+  - `mcp-rust-sdk` (to be evaluated; reference
     [modelcontextprotocol/rust-sdk](https://github.com/modelcontextprotocol/rust-sdk))
-  - `tokio` (**already have**, optional feature)
-  - `axum` (HTTP mode) or `hyper` directly——pending evaluation
-- **Zero language spec changes**: Pure toolchain increment
+  - `tokio` (**already present**, optional feature)
+  - `axum` (HTTP mode) or direct use of `hyper`—to be evaluated
+- **No language specification changes**: A toolchain-only incremental change
 
 ### Implementation Phases
 
-| Phase                              | Content                                                                                                                                                                                                                                | Time Estimate |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| **v0.8.x (MVP)**                   | `src/mcp/{mod.rs, server.rs, transport/stdio.rs, project.rs, schema.rs}` + `parse_source` + `format_source` + `lookup_symbol` + `find_references` + `typecheck` (**5 tools**) + `yaoxiang mcp` subcommand + `World::load_*` at startup | **3-4 weeks** |
-| **v0.9.x (YaoXiang Intelligence)** | `+ explain_diagnostic` (**direct call** to `render_explain_output`) + `+ list_imports` (wrap `ModuleGraph::validate_imports`) + unit/integration tests                                                                                 | **1-2 weeks** |
-| **v0.10.x (AST + HTTP)**           | `+ rename_symbol` (**new** `src/middle/rename.rs`, AST rewrite) + streamable HTTP transport + performance tuning (parse_source P99 < 100ms)                                                                                            | **2-3 weeks** |
+| Phase                              | Content                                                                                                                                                                                                                                     | Estimated Duration |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| **v0.8.x (MVP)**                   | `src/mcp/{mod.rs, server.rs, transport/stdio.rs, project.rs, schema.rs}` + `parse_source` + `format_source` + `lookup_symbol` + `find_references` + `typecheck` (**5 tools**) + `yaoxiang mcp` subcommand + load `World::load_*` at startup | **3-4 weeks**      |
+| **v0.9.x (YaoXiang Intelligence)** | `+ explain_diagnostic` (**directly calls** `render_explain_output`) + `+ list_imports` (wraps `ModuleGraph::validate_imports`) + unit/integration tests                                                                                     | **1-2 weeks**      |
+| **v0.10.x (AST + HTTP)**           | `+ rename_symbol` (**new** `src/middle/rename.rs`, AST rewrite) + streamable HTTP transport + performance tuning (parse_source P99 < 100ms)                                                                                                 | **2-3 weeks**      |
 
-**Why 3 phases**: MVP first validates stdio + 5 tools to verify interface design; v0.9.x adds
-low-risk zero-adaptation "YaoXiang-specific" tools to verify integration correctness; v0.10.x opens
-high-risk "AST rewrite" new module (independent PR review more focused).
+**Why three phases**: The MVP first validates the interface design by running stdio + 5 tools;
+v0.9.x adds low-risk, zero-adaptation "YaoXiang-specific" tools to validate integration correctness;
+v0.10.x then introduces the high-risk new "AST rewrite" module, allowing more focused review through
+an independent PR.
 
 ### Risks
 
-1. **`mcp-rust-sdk` maintenance activity**: Released in 2025, API may change drastically.
-   **Mitigation**: If unstable, write lightweight JSON-RPC 2.0 + tool dispatcher ourselves (< 500
-   lines)
-2. **Repeated parse overhead**: AI repeatedly fine-tuning source and calling `parse_source` re-runs
-   lexer+parser. **Mitigation**: RFC-017's `DocumentCache` still accelerates second parse of
-   **disk** same source; pure transient source unavoidable
-3. **AI agent schema compatibility**: Different agents have different MCP schema strictness.
-   **Mitigation**: Use `schemars` crate to auto-generate schema from Rust input structures, zero
-   manual drift
-4. **Cross-platform path resolution**: Windows paths case-insensitive, UNC paths, `\\` boundaries.
-   **Mitigation**: Use `camino::Utf8Path` for path resolution instead of `std::path`
-5. **MCP tool schema not 1:1 with LSP params**: LSP `workspace_symbol` takes `(query)`; when passing
-   to LSP internals, need to wrap into position+URI for existing handler reuse. **Mitigation**: Do
-   adaptation layer in `mcp/tools/lookup.rs`, encapsulation details on MCP side
-6. **`rename_symbol` AST rewrite semantics differ from LSP `rename`**: LSP `textDocument/rename` is
-   URI + position + new_name → WorkspaceEdit; MCP `rename_symbol` is source + old_name + new_name →
-   new source. **Cannot reuse directly**. **Mitigation**: Implement `src/middle/rename.rs`
-   separately, scope-aware rewrite references, does not interfere with LSP handler implementation
+1. **`mcp-rust-sdk` maintenance activity**: It was only released in 2025, and its API may change
+   drastically. **Mitigation**: If it proves unstable, implement a lightweight JSON-RPC 2.0 + tool
+   dispatcher ourselves (< 500 lines)
+2. **Repeated parse overhead**: When AI repeatedly tweaks the source and repeatedly invokes
+   `parse_source`, the lexer and parser run again. **Mitigation**: RFC-017's `DocumentCache` can
+   still accelerate a second parse of the same source **on disk**; one parse is unavoidable for
+   purely transient source
+3. **AI agent schema compatibility**: Different agents enforce MCP schemas with differing
+   strictness. **Mitigation**: Use the `schemars` crate to generate schemas automatically from Rust
+   input structs, eliminating hand-written drift
+4. **Cross-platform path resolution**: Windows paths are case-insensitive, and there are UNC paths
+   and `\\` boundaries. **Mitigation**: Use `camino::Utf8Path` instead of `std::path` for path
+   resolution
+5. **MCP tool schemas and LSP arguments are not 1:1**: LSP `workspace_symbol` accepts `(query)`;
+   passing it into the LSP internals requires wrapping it as a position + URI to allow reuse of the
+   existing handler. **Mitigation**: Perform the adaptation in `mcp/tools/lookup.rs`, encapsulating
+   the details on the MCP side
+6. **`rename_symbol` AST rewriting has different semantics from LSP `rename`**: LSP
+   `textDocument/rename` is URI + position + new_name → WorkspaceEdit; MCP `rename_symbol` is
+   source + old_name + new_name → a new source. **It cannot be reused directly**. **Mitigation**:
+   Separately implement `src/middle/rename.rs`, performing scope-aware reference rewriting
+   independently of the LSP handler implementation
 
 ## Open Questions
 
-- [ ] `mcp-rust-sdk` selection / self-implementation? (@Chen Xu: evaluate rust-sdk June version
-      first, then decide)
-- [ ] HTTP authentication path? (RFC for v0.10)
-- [ ] Does MCP need to output `tools/list` at startup for AI proactive discovery? (MCP standard
-      requires, **implement by default**)
-- [ ] Does `typecheck` support `mode: "fast|full"` (fast = current file subset only, full = full
-      workspace)?
-- [ ] Is parse_source P99 < 100ms performance budget realistic? (Need benchmark RFC-017's
-      implemented `DocumentCache` actual overhead in source-string mode)
+- [ ] `mcp-rust-sdk` selection / self-implementation? (@Chen Xu: evaluate the June version of
+      rust-sdk first, then decide)
+- [ ] HTTP authentication path? (revisit in the v0.10 RFC)
+- [ ] Should `MCP` output `tools/list` at startup for proactive AI discovery? (required by the MCP
+      standard, **implemented by default**)
+- [ ] Should `typecheck` support `mode: "fast|full"` (fast = only a subset of the current file, full
+      = the entire workspace)?
+- [ ] Is the parse_source P99 < 100ms performance budget realistic? (needs to benchmark the actual
+      overhead of RFC-017's delivered `DocumentCache` in source-string mode)
 
 ## References
 
 - [RFC-017: Language Server Protocol (LSP) Support Design](../accepted/017-lsp-support.md)
 - [RFC-013: Error Code Specification Design](../accepted/013-error-code-specification.md)
-- [RFC-014: Package Manager System Design](../accepted/014-package-manager.md)
+- [RFC-014: Package Management System Design](../accepted/014-package-manager.md)
 - [RFC-015: YaoXiang Configuration System Design](../accepted/015-configuration-system.md)
 - [MCP Specification](https://modelcontextprotocol.io/)
 - [MCP Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)
 - [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
 - [LSP Specification 3.18](https://github.com/microsoft/language-server-protocol/blob/main/specifications/specification-3-18.md)
-- [Rust Analyzer](https://rust-analyzer.github.io/) —— M2 / MCP integration reference
+- [Rust Analyzer](https://rust-analyzer.github.io/) — M2 / MCP integration reference
 - [zed-industries/zed MCP implementation](https://github.com/zed-industries/zed/tree/main/crates/mcp)

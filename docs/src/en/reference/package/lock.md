@@ -1,17 +1,17 @@
 ---
 title: 'yaoxiang.lock Format'
-description: 'Dependency lock file format specification'
+description: 'Description of the dependency lockfile format'
 ---
 
 # yaoxiang.lock Format
 
-`yaoxiang.lock` records the exact version information after dependency resolution.
+`yaoxiang.lock` records the exact version information resolved for each dependency.
 
 ## Overview
 
-- **Automatically generated**: maintained by `yx install` and `yx update`
+- **Automatically generated**: Maintained by `yx install` and `yx update`
 - **Do not edit manually**
-- **Should be committed to version control**: to ensure team members and CI use the same versions
+- **Should be committed to version control**: Ensures that team members and CI use the same versions
 
 ## File Structure
 
@@ -26,36 +26,35 @@ source = "来源"
 checksum = "SHA-256"
 ```
 
-::: warning `version` is at the top level, not in the `[package]` section `version = 1` is a
-top-level key for the file, describing the **lock file format version**. Each dependency forms its
-own `[package.<dependency name>]` table, with no `version` format version field inside the table.
-:::
+::: warning `version` is at the top level, not in the `[package]` section `version = 1` is the
+file's top-level key and describes the **lockfile format version**. Each dependency forms its own
+`[package.<dependency name>]` table, and the table contains no `version` format-version field. :::
 
-## Field Description
+## Field Descriptions
 
 ### Top Level
 
-| Field     | Type    | Description                                 |
-| --------- | ------- | ------------------------------------------- |
-| `version` | integer | Lock file format version, currently `1`     |
-| `package` | table   | One `[package.<name>]` table per dependency |
+| Field     | Type    | Description                                      |
+| --------- | ------- | ------------------------------------------------ |
+| `version` | integer | Lockfile format version; currently `1`           |
+| `package` | table   | One `[package.<name>]` table for each dependency |
 
 ### `[package.<dependency name>]`
 
-| Field      | Type   | Description                                                                                            |
-| ---------- | ------ | ------------------------------------------------------------------------------------------------------ |
-| `version`  | string | Resolved version number                                                                                |
-| `source`   | string | Dependency source; **the default value is `registry`, and the line is omitted when using the default** |
-| `checksum` | string | SHA-256 checksum; not written for local sources                                                        |
+| Field      | Type   | Description                                                                         |
+| ---------- | ------ | ----------------------------------------------------------------------------------- |
+| `version`  | string | Resolved version number                                                             |
+| `source`   | string | Dependency source; **defaults to `registry` and is omitted when using the default** |
+| `checksum` | string | SHA-256 checksum; omitted for local sources                                         |
 
 ## Source Values
 
-| `source` value | Corresponding declaration | Checksum written    |
-| -------------- | ------------------------- | ------------------- |
-| `git`          | `{ git = "https://..." }` | ✅                  |
-| `path`         | `{ path = "../lib" }`     | ❌                  |
-| `workspace`    | `{ workspace = "key" }`   | ❌                  |
-| `registry`     | `some-lib = "1.0.0"`      | Not yet implemented |
+| `source` Value | Corresponding Declaration | Checksum Written                    |
+| -------------- | ------------------------- | ----------------------------------- |
+| `git`          | `{ git = "https://..." }` | ✅                                  |
+| `path`         | `{ path = "../lib" }`     | ❌                                  |
+| `workspace`    | `{ workspace = "key" }`   | ❌                                  |
+| `registry`     | `some-lib = "1.0.0"`      | Not yet implemented for this source |
 
 ## Examples
 
@@ -84,7 +83,7 @@ version = "0.1.0"
 source = "workspace"
 ```
 
-## Relationship with the Manifest
+## Relationship to the Manifest
 
 ```
 yaoxiang.toml                yaoxiang.lock
@@ -92,17 +91,17 @@ yaoxiang.toml                yaoxiang.lock
      │  yx install / yx update     │
      ├────────────────────────────►│
      │                             │
-     │  declares "^0.1.0"          │  locks "0.1.0" + checksum
+     │  声明 "^0.1.0"              │  锁定 "0.1.0" + checksum
 ```
 
-- `yaoxiang.toml`: declares the **desired** range
-- `yaoxiang.lock`: records the **actually resolved** version
+- `yaoxiang.toml`: Declares the **desired** range
+- `yaoxiang.lock`: Records the **actually resolved** version
 
-If the two are inconsistent at build time, an error is reported prompting you to run `yx install` —
-it does not silently auto-install.
+If the two differ during the build, an error is reported instructing you to run `yx install`—the
+dependency will not be installed silently.
 
-## vendor Consistency
+## Vendor Consistency
 
-`yx run` / `yx check` verifies that `.yaoxiang/vendor/` is consistent with the lock file. When the
-manifest declares dependencies but `install` has never been run, the error message will suggest
-running `yaoxiang install`.
+`yx run` / `yx check` verify whether `.yaoxiang/vendor/` is consistent with the lockfile. If the
+manifest declares a dependency but no `install` has ever been run, the error message instructs you
+to run `yaoxiang install`.

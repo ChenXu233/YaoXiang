@@ -3,25 +3,25 @@ layout: page
 is_download: true
 
 title: 'TYPE THE UNIVERSE'
-description: 'Choose your platform and start building worlds.'
+description: 'Choose your platform and start building the world.'
 
 download:
   latest_stable: 'Latest stable v{version}'
-  quick_install: 'Quick Install'
+  quick_install: 'Quick install'
   copy: 'Copy'
   copied: 'Copied!'
   supported: 'Supported platforms: Windows (PowerShell), macOS, Linux (x64/ARM64)'
   download_btn: 'Download'
   coming_soon: 'Coming soon'
-  checksum: 'Checksum / Signature'
+  checksum: 'Checksum files / signatures'
   build_from_source:
     title: 'Build from source'
     description: 'Build YaoXiang from source using Cargo. Make sure Rust is installed.'
   nightly_builds:
     title: 'Nightly builds'
     description:
-      'The latest cutting-edge builds are now available. Recommended for testing; use with caution
-      in production environments.'
+      'The latest cutting-edge builds are now available. Recommended for testing; use them with
+      caution in production environments.'
   github_actions: 'Go to GitHub Actions'
 
 versions:

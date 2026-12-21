@@ -1,12 +1,12 @@
 ---
 title: 'yaoxiang.toml Format'
-description: 'Project configuration file format specification'
+description: 'Description of the project configuration file format'
 ---
 
 # yaoxiang.toml Format
 
-`yaoxiang.toml` is the manifest file for a YaoXiang project, declaring project metadata,
-dependencies, and entry points.
+`yaoxiang.toml` is the YaoXiang project's manifest file, declaring project metadata, dependencies,
+and the entry point.
 
 ## File Structure
 
@@ -23,42 +23,42 @@ repository = "https://github.com/org/repo"
 # Runtime dependencies
 
 [dev-dependencies]
-# Dev dependencies
+# Development dependencies
 ```
 
 ## [package]
 
-| Field         | Type   | Required | Description                                                       |
-| ------------- | ------ | -------- | ----------------------------------------------------------------- |
-| `name`        | string | Yes      | Project name                                                      |
-| `version`     | string | Yes      | Semantic version number                                           |
-| `description` | string | No       | Project description; **required for `publish`**                   |
-| `authors`     | array  | No       | List of authors                                                   |
-| `license`     | string | No       | License identifier                                                |
-| `repository`  | string | No       | Repository URL; one of the targets resolved by `publish --github` |
+| Field         | Type   | Required | Description                                                                    |
+| ------------- | ------ | -------- | ------------------------------------------------------------------------------ |
+| `name`        | string | Yes      | Project name                                                                   |
+| `version`     | string | Yes      | Semantic version number                                                        |
+| `description` | string | No       | Project description; **required when `publish` is run**                        |
+| `authors`     | array  | No       | List of authors                                                                |
+| `license`     | string | No       | License identifier                                                             |
+| `repository`  | string | No       | Repository URL; one of the sources for resolving the `publish --github` target |
 
-## Dependency Declaration
+## Dependency Declarations
 
 ### Available Sources
 
-| Source            | Syntax                    | Status                                              |
-| ----------------- | ------------------------- | --------------------------------------------------- |
-| Workspace member  | `{ workspace = "key" }`   | ✅ Available                                        |
-| Git repository    | `{ git = "https://..." }` | ✅ Available                                        |
-| Official registry | `some-lib = "1.0.0"`      | ⛔ Not implemented (RFC-014a deferred indefinitely) |
-| Local path        | `{ path = "../lib" }`     | ⚠️ Known issue: cannot be `use`d after install      |
+| Source            | Syntax                    | Status                                                   |
+| ----------------- | ------------------------- | -------------------------------------------------------- |
+| Workspace member  | `{ workspace = "key" }`   | ✅ Available                                             |
+| Git repository    | `{ git = "https://..." }` | ✅ Available                                             |
+| Official registry | `some-lib = "1.0.0"`      | ⛔ Not yet implemented (RFC-014a indefinitely postponed) |
+| Local path        | `{ path = "../lib" }`     | ⚠️ Known issue: cannot `use` after installation          |
 
 ### Example
 
 ```toml
 [dependencies]
-# Git dependency (currently the only channel for cross-repo distribution)
+# Git dependency (currently the only channel for cross-repository distribution)
 some-lib = { git = "https://github.com/example/some-lib", version = "^0.1.0" }
 
 # Workspace member
 utils = { workspace = "mylib" }
 
-# Dev dependency
+# Development dependency
 test-utils = { git = "https://github.com/example/test-utils" }
 ```
 
@@ -68,14 +68,14 @@ test-utils = { git = "https://github.com/example/test-utils" }
 | ----------- | -------------- | ------------------------------------------------------------ |
 | `version`   | string         | Version number or version range                              |
 | `git`       | string         | Git repository URL                                           |
-| `path`      | string         | Local relative path (see known issue above)                  |
+| `path`      | string         | Local relative path (see the known issue above)              |
 | `workspace` | string \| bool | Reference a workspace member or inherit the root declaration |
 
-::: warning The `branch` field is currently invalid There is **no** `branch` field on dependencies.
-Writing `branch = "main"` will not produce an error, but it will not take effect — the dependency is
-still resolved against the default branch.
+::: warning The `branch` field is currently ineffective The dependency fields do **not** include
+`branch`. Writing `branch = "main"` does not report an error, but it also has no effect—the
+dependency is still resolved from the default branch.
 
-To pin a branch, tag, or commit, put the ref into the **git URL's query string**:
+When you need to pin a branch, tag, or commit, put the ref in the **query string of the Git URL**:
 
 ```toml
 [dependencies]
@@ -84,27 +84,27 @@ at-tag    = { git = "https://github.com/example/lib?tag=v1.0.0" }
 at-rev    = { git = "https://github.com/example/lib?rev=abc1234" }
 ```
 
-Dependencies pinned this way are reported as `pinned` by `yx outdated` and are excluded from version
-comparison. :::
+Dependencies pinned in this way are reported as `pinned` by `yx outdated` and do not participate in
+version comparisons. :::
 
-## Version Syntax
+## Version Number Syntax
 
-| Syntax              | Description                  | Example             |
-| ------------------- | ---------------------------- | ------------------- |
-| `1.0.0`             | **Exact match** (not caret)  | `"1.0.0"`           |
-| `*`                 | Any version                  | `"*"`               |
-| `^1.0.0`            | caret, allows minor upgrades | `"^1.0.0"`          |
-| `~1.0.0`            | Allows patch upgrades        | `"~1.0.0"`          |
-| `>=1.0.0`, `<2.0.0` | Lower/upper bound            | `">=1.0.0"`         |
-| `>=1.0.0, <2.0.0`   | Comma combination            | `">=1.0.0, <2.0.0"` |
-| `1.*`               | Segment wildcard             | `"1.*"`             |
+| Syntax              | Description                                     | Example             |
+| ------------------- | ----------------------------------------------- | ------------------- |
+| `1.0.0`             | **Exact match** (not caret)                     | `"1.0.0"`           |
+| `*`                 | Any version                                     | `"*"`               |
+| `^1.0.0`            | Caret; allows upgrades within the minor version | `"^1.0.0"`          |
+| `~1.0.0`            | Allows patch-version upgrades                   | `"~1.0.0"`          |
+| `>=1.0.0`, `<2.0.0` | Lower and upper bounds                          | `">=1.0.0"`         |
+| `>=1.0.0, <2.0.0`   | Comma-separated combination                     | `">=1.0.0, <2.0.0"` |
+| `1.*`               | Segment-level wildcard                          | `"1.*"`             |
 
-`1.2` and `1` are automatically padded to `1.2.0` and `1.0.0`.
+`1.2` and `1` are automatically expanded to `1.2.0` and `1.0.0`, respectively.
 
 ## [workspace]
 
-The `yaoxiang.toml` at the **root** of a workspace uses the `[workspace]` section, and contains no
-`[package]`:
+The `yaoxiang.toml` file in the **workspace root directory** uses the `[workspace]` section and does
+not contain `[package]`:
 
 ```toml
 [workspace.members]
@@ -112,28 +112,28 @@ app = "app/yaoxiang.toml"
 mylib = "mylib/yaoxiang.toml"
 
 [workspace.dependencies]
-# Pin versions at the root, members inherit via { workspace = true }
+# Pin versions centrally at the root; members inherit them with { workspace = true }
 ```
 
-The value of `members` must be the **manifest file path**, not a directory. A member references a
-sibling member with `{ workspace = "<key>" }`, where `key` is the name it was registered under.
+The values of `members` must be **manifest file paths**, not directories. To reference a sibling
+member, write `{ workspace = "<key>" }`, where `key` is the name used during registration.
 
-::: warning Differences between the root and member directories The workspace root has no
-`[package]` section, so `list`, `outdated`, and `update` report `missing field package` when run at
-the root — these must be run inside a member directory. `install`, `workspace`, `publish`, `cache`,
-and `clean` are available at the root. :::
+::: warning Difference between the root directory and member directories The workspace root does not
+have a `[package]` section, so `list`, `outdated`, and `update` report `missing field package` in
+the root directory; run them in a member directory instead. `install`, `workspace`, `publish`,
+`cache`, and `clean` are available in the root directory. :::
 
 ## Other Sections
 
-| Section      | Description                                                                        |
-| ------------ | ---------------------------------------------------------------------------------- |
-| `[lib]`      | Library entry file (relative to the manifest directory)                            |
-| `[[bin]]`    | Binary target entries                                                              |
-| `[run]`      | Default entry and arguments                                                        |
-| `[exports]`  | `use` path prefix → file path mapping (cross-package export surface, RFC-015/029f) |
-| `[build]`    | Build declaration: strategy, C headers, tool version requirements (RFC-014b)       |
-| `[binaries]` | Pre-built artifact declaration, platform triple → artifact                         |
-| `[i18n]`     | Project-level language configuration                                               |
+| Section      | Description                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------- |
+| `[lib]`      | Library entry file (relative to the manifest directory)                                  |
+| `[[bin]]`    | Binary target entry                                                                      |
+| `[run]`      | Default entry point and arguments                                                        |
+| `[exports]`  | Mapping from use path prefixes → file paths (cross-package export surface, RFC-015/029f) |
+| `[build]`    | Build declarations: strategy, C headers, and tool version requirements (RFC-014b)        |
+| `[binaries]` | Prebuilt artifact declarations, platform triple → artifact                               |
+| `[i18n]`     | Project-level language configuration                                                     |
 
 ## Complete Example
 

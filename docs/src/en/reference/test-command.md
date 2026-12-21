@@ -1,7 +1,7 @@
 # yx test
 
-Run YaoXiang test files. Test files are regular `.yx` source files that declare assertions and
-expectations through the `std.test` standard testing module.
+Run YaoXiang test files. A test file is an ordinary `.yx` source file that declares assertions and
+expectations through the `std.test` standard test module.
 
 ## Usage
 
@@ -13,47 +13,46 @@ yx test [OPTIONS] [PATH]...
 
 When `PATH` is not specified, the test scope is determined in the following order:
 
-1. The `patterns` configuration in `[tool.test]` in `./yaoxiang.toml`
-2. When not configured, the default discovery is `tests/**/*.yx`
+1. The `patterns` configuration under `[tool.test]` in `./yaoxiang.toml`
+2. When no configuration is present, discover `tests/**/*.yx` by default
 
-When `PATH` is specified, only the explicitly given paths are run (the `patterns` config is not
-read); the exclude patterns and `--filter` from the config are still applied afterwards.
+When `PATH` is specified, only the explicitly provided paths are run (without reading the `patterns`
+configuration). The configured exclude patterns and `--filter` are still applied afterward.
 
-Each test file is divided into four categories by its declared expectations (stable schema, for CI
-consumption):
+Each test file is classified into one of four categories based on its declared expectations (the
+schema is stable and intended for consumption by CI):
 
-| Category        | Pass Criteria                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------------- |
-| `behavior`      | Run the file; exit code 0 means pass                                                                    |
-| `compile-error` | `check` exits with non-zero and all declared error codes appear (file is not run)                       |
-| `runtime-error` | `check` must pass and run must fail; all declared error codes appear                                    |
-| `invalid`       | File declaration is invalid (e.g., expected codes contradict the category); not counted as pass or fail |
+| Category        | Determination method                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `behavior`      | The file runs successfully and exits with code 0                                                                                           |
+| `compile-error` | `check` exits with a nonzero code, and all declared error codes appear (the file is not run)                                               |
+| `runtime-error` | `check` must pass, execution must fail, and all declared error codes appear                                                                |
+| `invalid`       | The file declaration is invalid (for example, the expected error code contradicts the category); it counts as neither a pass nor a failure |
 
-The expectation declaration grammar is described in
-[RFC-036](../rfc/accepted/036-test-framework.md).
+See [RFC-036](../rfc/accepted/036-test-framework.md) for the expectation declaration grammar.
 
 ## Options
 
-| Option            | Description                                                                             | Default |
-| ----------------- | --------------------------------------------------------------------------------------- | ------- |
-| `--filter <NAME>` | Only run test files whose filename contains the substring                               | None    |
-| `--fail-fast`     | Stop after the first failing test file completes                                        | No      |
-| `-v`, `--verbose` | Show captured stdout/stderr for each test file                                          | No      |
-| `--list`          | Only list discovered test files, do not run them                                        | No      |
-| `--no-progress`   | Suppress progress output (titles and PASS lines); failures and summary are always shown | No      |
-| `--json`          | Output a JSON report instead of human-readable text                                     | No      |
-| `--parallel`      | Run test files in parallel (one worker per CPU core)                                    | No      |
+| Option            | Description                                                                                   | Default |
+| ----------------- | --------------------------------------------------------------------------------------------- | ------- |
+| `--filter <NAME>` | Run only test files whose filename contains the substring                                     | None    |
+| `--fail-fast`     | Stop after the first failing test file has finished running                                   | No      |
+| `-v`, `--verbose` | Show captured stdout/stderr for each test file                                                | No      |
+| `--list`          | Only list discovered test files without running them                                          | No      |
+| `--no-progress`   | Suppress progress output (headings and PASS lines); failures and the summary are always shown | No      |
+| `--json`          | Output a JSON report instead of human-readable text                                           | No      |
+| `--parallel`      | Run test files in parallel (one worker per CPU core)                                          | No      |
 
 ## Exit Codes
 
-| Exit Code | Description                                 |
-| --------- | ------------------------------------------- |
-| `0`       | All pass (or no test files discovered)      |
-| `1`       | Failures exist, or a runtime error occurred |
+| Exit code | Description                                        |
+| --------- | -------------------------------------------------- |
+| `0`       | All tests passed (or no test files were found)     |
+| `1`       | Failures exist, or an error occurred while running |
 
 ## JSON Output Format
 
-When using `--json`, the output format is:
+When `--json` is used, the output format is:
 
 ```json
 {
@@ -78,11 +77,11 @@ When using `--json`, the output format is:
 }
 ```
 
-- Failed files include `exit_code` and `stderr` (for CI forensics); with `--verbose` all files
+- Failed files include `exit_code` and `stderr` (for CI evidence); with `--verbose`, all files
   include `stdout`/`stderr`
-- `files` is sorted by path; output is stable
-- `by_kind` has fixed four keys (`behavior` / `compile-error` / `runtime-error` / `invalid`); zero
-  counts are also output
+- `files` is sorted by path, producing stable output
+- `by_kind` always contains the same four keys (`behavior` / `compile-error` / `runtime-error` /
+  `invalid`), even when their counts are zero
 
 ## Examples
 
@@ -90,19 +89,19 @@ When using `--json`, the output format is:
 # Run all project tests
 yx test
 
-# Run a specified directory
+# Run the specified directory
 yx test tests/yaoxiang/
 
-# Only run test files whose filename contains parser
+# Run only test files whose filename contains parser
 yx test --filter parser
 
-# Stop after the first failure, and show captured output
+# Stop after the first failure and show captured output
 yx test --fail-fast -v
 
 # Only list discovered test files
 yx test --list
 
-# CI mode: parallel, no progress
+# CI mode: parallel execution with no progress output
 yx test --parallel --no-progress
 
 # Output a JSON report
@@ -117,11 +116,11 @@ yx test --json > report.json
   run: yx test --parallel --no-progress
 ```
 
-For detailed CI configuration, see [CI Integration Guide](../guide/ci-integration.md).
+See the [CI Integration Guide](../guide/ci-integration.md) for detailed CI configuration.
 
-## See also
+## See Also
 
-- [`yx check`](check-command.md) -- Static check
+- [`yx check`](check-command.md) -- Static checking
 - [`yx format`](format-command.md) -- Code formatting
 - [RFC-036: std.test Test Framework](../rfc/accepted/036-test-framework.md) -- Test framework design
 - [CI Integration Guide](../guide/ci-integration.md) -- CI/CD integration

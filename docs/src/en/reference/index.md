@@ -1,15 +1,15 @@
 # YaoXiang Reference Documentation
 
-> YaoXiang is currently in the **experimental validation stage** (for the current version, see
+> YaoXiang is currently at the **experimental validation stage** (for the current version, see
 > [Language Specification Overview](language-spec/index.md)); the standard library and APIs are
 > being gradually improved.
 >
-> The **authoritative per-module reference** for the standard library is in the
+> The **authoritative, module-by-module reference** for the standard library is in
 > [Standard Library Reference](stdlib/index.md); this page serves only as an entry-point index.
 
 ## Reference Entry Points
 
-- [Error Code Reference](error-code/index.md) - Overview of diagnostic codes and lookup by category
+- [Error Code Reference](error-code/index.md) - Overview of diagnostic codes and categorized lookup
 - [Warning Codes](warning-code/warning-codes.md)
 - [Package Management](package/index.md) - Manifests, lockfiles, and commands
 - [Tool Commands](check-command.md) / [format](format-command.md) / [test](test-command.md)
@@ -17,36 +17,37 @@
 ## Language Specification
 
 - [Language Specification Overview](language-spec/index.md)
-- [Syntax Specification](language-spec/syntax.md) - Lexical structure, grammar rules, operator
+- [Syntax Specification](language-spec/syntax.md) - Lexical structure, grammar rules, and operator
   precedence
-- [Type System](language-spec/type-system.md) - Primitive types, composite types, generics, trait
-- [Module System](language-spec/modules.md) - Module definitions, imports and exports, scopes
+- [Type System](language-spec/type-system.md) - Primitive types, composite types, generics, and
+  traits
+- [Module System](language-spec/modules.md) - Module definitions, imports and exports, and scopes
 - [Concurrency Model](language-spec/concurrency.md) - Asynchronous programming, concurrency
-  primitives, memory model
+  primitives, and the memory model
 - [FFI](language-spec/ffi.md) - Foreign function interface
 - [Standard Library](language-spec/stdlib.md) - Standard library overview
 
 ## Current Status
 
-| Module           | Status         | Description                           | Reference                          |
-| ---------------- | -------------- | ------------------------------------- | ---------------------------------- |
-| `std.io`         | ✅ Implemented | Input and output                      | [io](stdlib/io.md)                 |
-| `std.string`     | ✅ Implemented | String operations                     | [string](stdlib/string.md)         |
-| `std.list`       | ✅ Implemented | List operations                       | [list](stdlib/list.md)             |
-| `std.dict`       | ✅ Implemented | Dictionary operations                 | [dict](stdlib/dict.md)             |
-| `std.range`      | ✅ Implemented | Ranges and iterators (#302)           | [range](stdlib/range.md)           |
-| `std.math`       | ✅ Implemented | Mathematical functions                | [math](stdlib/math.md)             |
-| `std.net`        | ✅ Implemented | Networking operations (ureq + rustls) | [net](stdlib/net.md)               |
-| `std.concurrent` | ✅ Implemented | Concurrency primitives                | [concurrent](stdlib/concurrent.md) |
-| `std.os`         | ✅ Implemented | Operating system interfaces           | [os](stdlib/os.md)                 |
-| `std.fs`         | ✅ Implemented | File system                           | [fs](stdlib/fs.md)                 |
-| `std.time`       | ✅ Implemented | Time and date                         | [time](stdlib/time.md)             |
-| `std.convert`    | ✅ Implemented | Type conversion                       | [convert](stdlib/convert.md)       |
-| `std.result`     | ✅ Implemented | Result type                           | [result](stdlib/result.md)         |
-| `std.assert`     | ✅ Implemented | Assertions                            | [assert](stdlib/assert.md)         |
-| `std.weak`       | ✅ Implemented | Weak references                       | [weak](stdlib/weak.md)             |
+| Module           | Status         | Description                        | Reference                          |
+| ---------------- | -------------- | ---------------------------------- | ---------------------------------- |
+| `std.io`         | ✅ Implemented | Input and output                   | [io](stdlib/io.md)                 |
+| `std.string`     | ✅ Implemented | String operations                  | [string](stdlib/string.md)         |
+| `std.list`       | ✅ Implemented | List operations                    | [list](stdlib/list.md)             |
+| `std.dict`       | ✅ Implemented | Dictionary operations              | [dict](stdlib/dict.md)             |
+| `std.range`      | ✅ Implemented | Ranges and iterators (#302)        | [range](stdlib/range.md)           |
+| `std.math`       | ✅ Implemented | Mathematical functions             | [math](stdlib/math.md)             |
+| `std.net`        | ✅ Implemented | Network operations (ureq + rustls) | [net](stdlib/net.md)               |
+| `std.concurrent` | ✅ Implemented | Concurrency primitives             | [concurrent](stdlib/concurrent.md) |
+| `std.os`         | ✅ Implemented | Operating system interface         | [os](stdlib/os.md)                 |
+| `std.fs`         | ✅ Implemented | File system                        | [fs](stdlib/fs.md)                 |
+| `std.time`       | ✅ Implemented | Time and date                      | [time](stdlib/time.md)             |
+| `std.convert`    | ✅ Implemented | Type conversion                    | [convert](stdlib/convert.md)       |
+| `std.result`     | ✅ Implemented | Result type                        | [result](stdlib/result.md)         |
+| `std.assert`     | ✅ Implemented | Assertions                         | [assert](stdlib/assert.md)         |
+| `std.weak`       | ✅ Implemented | Weak references                    | [weak](stdlib/weak.md)             |
 
-> `std.net` was initially a “placeholder implementation that sent no requests” and has now been
+> `std.net` was initially a "placeholder implementation that issued no requests", but has now been
 > changed to a real implementation (#56).
 
 ## Built-in Types
@@ -55,8 +56,8 @@
 
 | Type      | Description                         | Example         |
 | --------- | ----------------------------------- | --------------- |
-| `Never`   | Zero constructors (diverges)        | —               |
-| `Void`    | Void / no return value              | `()`            |
+| `Never`   | Zero constructor (divergence)       | —               |
+| `Void`    | Void/no return value                | `()`            |
 | `Bool`    | Boolean value                       | `true`, `false` |
 | `Int`     | Integer (= `Int64`)                 | `42`, `-10`     |
 | `Int8`    | 8-bit integer                       | `1`             |
@@ -70,11 +71,12 @@
 | `String`  | String                              | `"hello"`       |
 | `Bytes`   | Raw bytes                           | —               |
 
-> These are all 15 built-in type names (`()` is the type syntax for `Void`). For the authoritative
-> table and spelling rules, see [Language Specification §2.1](language-spec/type-system.md): **only
-> the capitalized spelling is valid**; `int` / `i64` / `str` / `bool` and similar names are not type
-> names. `DateTime` is not a built-in name—the `now` / `parse_time` functions in `std.time` return
-> an `Int` timestamp (using a bare `DateTime` annotation produces an unknown-type error).
+> These are all 15 built-in type names (`()` is how the type `Void` is written). For the
+> authoritative table and spelling rules, see
+> [Language Specification §2.1](language-spec/type-system.md): **only the capitalized spelling is
+> valid**; names such as `int` / `i64` / `str` / `bool` are not type names. `DateTime` is not a
+> built-in name—the `now` / `parse_time` functions in `std.time` return `Int` timestamps (using a
+> bare `DateTime` annotation produces an unknown-type error).
 
 ### Composite Types
 
@@ -84,15 +86,15 @@
 | `(Args) -> Ret`      | Function type               | `(Int) -> Int` |
 
 > #299: Container types (`List(T)` / `Vec(T)` / `Array(T, N)` / `Dict(K, V)`) are not built-in
-> primitives—they are generic type constructors and are treated just like user-defined generics,
-> handled through a unified generic instantiation path. Literal syntax (`[...]` / `{...}`) remains
-> in the core, and contextual inference determines where it resolves. Set has been removed (#300);
-> see the [Language Specification](language-spec/syntax.md).
+> primitives—they are generic type constructors and are treated the same as user-defined generics,
+> handled through a unified generic instantiation path. Literal syntax (`[...]` / `{...}`) is
+> retained in the core, and the type they resolve to is determined by contextual inference. Set has
+> been removed (#300); see the [Language Specification](language-spec/syntax.md).
 >
-> The three container concepts are distinguished by where their length information resides:
-> `Array(T, N)` stores its length in the type (fixed-length), `Vec(T)` has a runtime-valued length
-> (a raw-buffer primitive), and `List(T)` is a standard library type
-> (`{ data: Vec(T), length: Int }`, with all of its behavior defined in the library).
+> The three container concepts are distinguished by where length information belongs: `Array(T, N)`
+> stores its length in the type (fixed length), `Vec(T)` has a runtime length (raw buffer
+> primitive), and `List(T)` is a standard-library type (`{ data: Vec(T), length: Int }`, with all
+> policies in the library).
 
 ### User-defined Types
 
@@ -143,12 +145,12 @@ is_type(value, type)  // Check the type
 | `match`                   | Pattern matching       |
 | `while` / `for`           | Loops                  |
 | `return`                  | Return value           |
-| `ref`                     | Creates a reference    |
+| `ref`                     | Create a reference     |
 | `mut`                     | Mutable marker         |
 
 ## Syntax Quick Reference
 
-### Variable Declarations
+### Variable Declaration
 
 ```yaoxiang
 // Immutable variable (default)
@@ -160,13 +162,13 @@ mut count: Int = 0
 count = count + 1
 ```
 
-### Function Definitions
+### Function Definition
 
 ```yaoxiang
 // Regular function
 add: (a: Int, b: Int) -> Int = a + b
 
-// Spawn function (automatically concurrent)
+// Spawn function (automatic concurrency)
 fetch: (url: String) -> JSON spawn = HTTP.get(url).json()
 
 // Generic function
@@ -176,7 +178,7 @@ identity: [T](x: T) -> T = x
 ### Control Flow
 
 ```yaoxiang
-// Conditional
+// Condition
 if x > 0 {
     print("positive")
 } else if x < 0 {
@@ -206,18 +208,18 @@ data = fetch_file(path)?
 
 ## Operator Precedence
 
-| Precedence | Operator                                                                                                                                                                                                   |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Highest    | `( )` function call                                                                                                                                                                                        |
-|            | `.` field access                                                                                                                                                                                           |
-|            | `[ ]` indexing                                                                                                                                                                                             |
-|            | `unary -` unary minus                                                                                                                                                                                      |
-|            | `* / %` multiplication, division, and modulo                                                                                                                                                               |
-|            | (Operator precedence and associativity are fixed by the language; the semantics of `+ - * / %`, `== !=`, and `[]` can be type-overloaded by types that implement the corresponding interfaces (RFC-011b).) |
-|            | `+ -` addition and subtraction                                                                                                                                                                             |
-|            | `== != < > <= >=` comparisons                                                                                                                                                                              |
-|            | `and or` logical operations                                                                                                                                                                                |
-| Lowest     | `=` assignment                                                                                                                                                                                             |
+| Precedence | Operator                                                                                                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Highest    | `( )` function call                                                                                                                                                                           |
+|            | `.` field access                                                                                                                                                                              |
+|            | `[ ]` indexing                                                                                                                                                                                |
+|            | `unary -` unary minus                                                                                                                                                                         |
+|            | `* / %` multiplication, division, and modulo                                                                                                                                                  |
+|            | (Operator precedence and associativity are fixed by the language; the semantics of `+ - * / %` `== !=` `[]` can be overloaded by types implementing the corresponding interfaces (RFC-011b).) |
+|            | `+ -` addition and subtraction                                                                                                                                                                |
+|            | `== != < > <= >=` comparison                                                                                                                                                                  |
+|            | `and or` logical operations                                                                                                                                                                   |
+| Lowest     | `=` assignment                                                                                                                                                                                |
 
 ## Standard Library Usage Examples
 
@@ -231,12 +233,12 @@ use std.list.{list_push, list_pop, list_len}
 // Mathematical functions
 use std.math.{sqrt, sin, cos, PI}
 
-// Usage
+// Use
 println("Hello, YaoXiang!")
 result = sqrt(16.0)  // 4.0
 ```
 
-## Command-Line Tools
+## Command-line Tools
 
 ```bash
 # Run a script
@@ -245,7 +247,7 @@ yx run hello.yx
 # Build bytecode
 yx build hello.yx --emit bytecode -o hello.42
 
-# Native host executable (Linux x86-64 / macOS arm64 / Windows x86-64; O0 by default, the engine must enable the llvm feature)
+# Host-native executable (Linux x86-64 / macOS arm64 / Windows x86-64; default O0, engine must enable llvm feature)
 yx build hello.yx --emit exe -o hello
 
 # Optimize the same native path with LLVM O2
@@ -264,7 +266,7 @@ yaoxiang --help
 use std.convert
 use std.io
 
-// Compute the Fibonacci sequence
+// Calculate the Fibonacci sequence
 fib: (n: Int) -> Int = if n <= 1 {
     n
 } else {
