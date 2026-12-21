@@ -67,7 +67,7 @@ independent—pattern matching is a general language capability serving every ty
 | -------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Union Variant Patterns                 | ✅     | `Variant` / `Variant(binding)` / multi-payload `make(a, b)` + payload bindings brought into arm scope                                                         |
 | Struct / Tuple Patterns                | ✅     | Field patterns (shorthand binding / `name: subpattern`), trailing `..` omission, generic record patterns; without `..`, declared fields must be fully covered |
-| Or Patterns and Guards                 | ✅     | `p1                                                                                                                                                           | p2`and`pat if cond`: alternative-level failure chain; a failed guard falls through to the next arm |
+| Or Patterns and Guards                 | ✅     | `p1 \| p2` and `pat if cond`: alternative-level failure chain; a failed guard falls through to the next arm                                                   |
 | Exhaustiveness Checking                | ✅     | E1030 missing branch, E1031 unreachable; scope covers the variant set                                                                                         |
 | Identifier Pattern Semantics Confirmed | ✅     | Finalized as **binding** (see the section below)                                                                                                              |
 
