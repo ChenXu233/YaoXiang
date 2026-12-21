@@ -3,7 +3,7 @@ title: 'RFC 013: Error Code Specification'
 status: 'Accepted'
 author: 'Chenxu'
 created: '2026-02-02'
-updated: '2026-09-03'
+updated: '2026-12-20 (added docs_impl associations)'
 issue: '#125'
 issues_impl:
   - '#125'
@@ -12,35 +12,40 @@ pr_impl:
   - '#9'
   - '#29'
   - '#66'
+docs_impl:
+  - '#7'
+  - '#9'
+  - '#29'
+  - '#66'
 ---
 
 # RFC 013: Error Code Specification
 
-## Abstract
+## Summary
 
-This RFC proposes a classification specification for error codes in the YaoXiang compiler. It uses a
-flat numbering system similar to Rust, supports multiple languages through JSON resource files, and
-provides error explanations through the `yaoxiang explain` command.
+This RFC proposes an error-code classification specification for the YaoXiang compiler. It uses a
+flat numbering system similar to Rust, combined with JSON resource files for multilingual support,
+and provides error explanations through the `yaoxiang explain` command.
 
 ## Motivation
 
-### Why do we need standardized error codes?
+### Why Do We Need Standardized Error Codes?
 
-1. **User experience**: Seeing an error code lets users quickly determine the error type and
-   severity
-2. **Documentation organization**: Grouping by category makes it easier to write and maintain an
-   error reference
-3. **Tool integration**: IDE/LSP can provide quick-fix suggestions and documentation links based on
-   error codes
-4. **Internationalization support**: Separating error messages from codes makes multilingual
-   translation easier
+1. **User experience**: Error codes allow users to quickly identify the type and severity of an
+   error.
+2. **Documentation organization**: Grouping codes by category makes error-reference documentation
+   easier to write and maintain.
+3. **Tooling integration**: IDEs and LSPs can provide quick-fix suggestions and documentation links
+   based on error codes.
+4. **Internationalization**: Separating error messages from codes makes multilingual translation
+   easier.
 
 ### Design Goals
 
-- **Concise**: Flat numbering means users do not need to memorize complex classification rules
-- **Friendly**: A Rust-like error message format with help text and examples
-- **Extensible**: Driven by resource files, making it easy to add new errors and languages
-- **Tool-friendly**: The explain command and JSON output support IDE/LSP integration
+- **Concise**: Flat numbering means users do not need to memorize complex classification rules.
+- **Friendly**: Rust-like error-message formats with help text and examples.
+- **Extensible**: Resource-file-driven design makes it easy to add new errors and languages.
+- **Tool-friendly**: The explain command and JSON output support IDE/LSP integration.
 
 ---
 
@@ -48,7 +53,7 @@ provides error explanations through the `yaoxiang explain` command.
 
 ### Core Design: Flat Numbering System
 
-Four-digit numeric identifiers are used, grouped by compilation phase:
+Use four-digit numeric codes grouped by compiler phase:
 
 ```
 Exxxx
@@ -58,28 +63,28 @@ Exxxx
 └───── 固定前缀 'E'
 ```
 
-### Phase Categorization
+### Phase Classification
 
-| Phase | Range | Description                    |
-| ----- | ----- | ------------------------------ |
-| **0** | E0xxx | Lexical and syntactic analysis |
-| **1** | E1xxx | Type checking                  |
-| **2** | E2xxx | Semantic analysis              |
-| **3** | E3xxx | Code generation                |
-| **4** | E4xxx | Generics and traits            |
-| **5** | E5xxx | Modules and imports            |
-| **6** | E6xxx | Runtime errors                 |
-| **7** | E7xxx | I/O and system errors          |
-| **8** | E8xxx | Internal compiler errors       |
-| **9** | E9xxx | Reserved/experimental          |
+| Phase | Range | Description                 |
+| ----- | ----- | --------------------------- |
+| **0** | E0xxx | Lexical and syntax analysis |
+| **1** | E1xxx | Type checking               |
+| **2** | E2xxx | Semantic analysis           |
+| **3** | E3xxx | Code generation             |
+| **4** | E4xxx | Generics and traits         |
+| **5** | E5xxx | Modules and imports         |
+| **6** | E6xxx | Runtime errors              |
+| **7** | E7xxx | I/O and system errors       |
+| **8** | E8xxx | Internal compiler errors    |
+| **9** | E9xxx | Reserved/experimental       |
 
-### Error Category Enum
+### Error Category Enumeration
 
 ```rust
 /// Error category
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCategory {
-    Lexer,      // E0xxx: Lexical and syntactic analysis
+    Lexer,      // E0xxx: Lexical and syntax analysis
     Parser,     // E0xxx: Parser errors
     TypeCheck,  // E1xxx: Type checking
     Semantic,   // E2xxx: Semantic analysis
@@ -93,12 +98,12 @@ pub enum ErrorCategory {
 
 ### Error Code Definitions and Generic Builder
 
-**Core principle**: Separate error code definitions from display text
+**Core principle**: Separate error-code definitions from display text.
 
-- `ErrorCodeDefinition`: Error code metadata (code, category, template), with no display text
-- `locales/*.json`: Display text in each language (title, message, help; error codes are nested
-  objects)
-- `DiagnosticBuilder`: A generic builder that replaces the trait-per-error design
+- `ErrorCodeDefinition`: Error-code metadata (code, category, template), without display text.
+- `locales/*.json`: Display text for each language (title, message, help; error codes are nested
+  objects).
+- `DiagnosticBuilder`: A generic builder that replaces the trait-per-error design.
 
 #### Error Code Definitions
 
@@ -113,7 +118,7 @@ use crate::util::diagnostic::{Diagnostic, Severity};
 pub struct ErrorCodeDefinition {
     pub code: &'static str,
     pub category: ErrorCategory,
-    pub message_template: &'static str,  // Message template; supports {param} placeholders
+    pub message_template: &'static str,  // Message template, supports {param} placeholders
 }
 
 /// Generic diagnostic builder
@@ -134,21 +139,21 @@ impl DiagnosticBuilder {
         }
     }
 
-    /// Adds a template parameter
+    /// Add a template parameter
     pub fn param(mut self, key: &'static str, value: impl Into<String>) -> Self {
         self.params.push((key, value.into()));
         self
     }
 
-    /// Sets the position
+    /// Set the location
     pub fn at(mut self, span: Span) -> Self {
         self.span = Some(span);
         self
     }
 
-    /// Builds a Diagnostic (template rendering is completed at compile time)
+    /// Build a Diagnostic (template rendering is completed at compile time)
     pub fn build(&self, i18n: &I18nRegistry) -> Diagnostic {
-        // Verify that all {key} entries in the template have corresponding parameters
+        // Check that every {key} in the template has a corresponding parameter
         self.validate_params();
 
         let message = i18n.render(self.message_template, &self.params);
@@ -166,7 +171,7 @@ impl DiagnosticBuilder {
 }
 ```
 
-#### Convenience Method for Each Error Code
+#### Shortcut Methods for Each Error Code
 
 ```rust
 // diagnostic/codes/e1xxx.rs
@@ -196,12 +201,12 @@ impl ErrorCodeDefinition {
 
 use crate::util::diagnostic::codes::{ErrorCodeDefinition, E1001};
 
-// Simplified form
+// Simplified approach
 return Err(E1001::unknown_variable(&var_name)
     .at(span)
     .build(&i18n_registry));
 
-// Manual form
+// Manual approach
 return Err(ErrorCodeDefinition::find("E1001")
     .builder()
     .param("name", var_name)
@@ -209,7 +214,7 @@ return Err(ErrorCodeDefinition::find("E1001")
     .build(&i18n_registry));
 ```
 
-#### Error Code Definition Example
+#### Example Error Code Definitions
 
 ```rust
 // diagnostic/codes/e1xxx.rs
@@ -231,19 +236,19 @@ pub static E1XXX: &[ErrorCodeDefinition] = &[
 
 #### Design Advantages
 
-| Feature                   | Description                                                 |
-| ------------------------- | ----------------------------------------------------------- |
-| **Single Builder**        | One generic `DiagnosticBuilder` for all error codes         |
-| **Type safety**           | Convenience methods ensure correct parameters               |
-| **Self-documenting**      | `E1001::unknown_variable(name)` is immediately clear        |
-| **Template separation**   | Message templates are separate from code, facilitating i18n |
-| **Zero runtime overhead** | Rendered at compile time; AOT binaries perform no lookups   |
+| Feature                   | Description                                                  |
+| ------------------------- | ------------------------------------------------------------ |
+| **Single Builder**        | One `DiagnosticBuilder` serves every error code              |
+| **Type safety**           | Shortcut methods ensure parameter correctness                |
+| **Self-documenting**      | `E1001::unknown_variable(name)` is self-explanatory          |
+| **Template separation**   | Message templates are separated from codes, easing i18n      |
+| **Zero runtime overhead** | Compile-time rendering; AOT binaries require no lookup table |
 
 ---
 
 ### Error Macro Simplification
 
-#### `error!` Macro (Automatically Injects Context)
+#### error! Macro (Automatic Context Injection)
 
 ```rust
 /// Macro that automatically obtains the span and i18n configuration at compile time
@@ -256,15 +261,15 @@ macro_rules! error {
     };
 }
 
-/// Usage: pass only the parameters; span and i18n are injected automatically
+/// Usage: only pass parameters; span and i18n are injected automatically
 return Err(error!(E1001, name = var_name));
 return Err(error!(E1002, expected = "bool", found = cond_ty));
 ```
 
-#### Manually Using the Builder
+#### Manual Use of the Builder
 
 ```rust
-// Manual control when needed
+// When manual control is needed
 E1001::unknown_variable(&var_name)
     .at(my_span)           // Custom span
     .build(&custom_i18n)   // Custom i18n
@@ -276,24 +281,24 @@ E1001::unknown_variable(&var_name)
 
 ### Error Code List
 
-#### E0xxx: Lexical and Syntactic Analysis
+#### E0xxx: Lexical and Syntax Analysis
 
 <!-- code-table:E0xxx start -->
 
-| Code  | Description                    |
-| ----- | ------------------------------ |
-| E0001 | Invalid character              |
-| E0002 | Invalid numeric literal        |
-| E0003 | Unterminated string            |
-| E0004 | Invalid character literal      |
-| E0010 | Expected token                 |
-| E0011 | Unexpected token               |
-| E0012 | Invalid syntax                 |
-| E0013 | Mismatched parentheses         |
-| E0014 | Missing semicolon              |
-| E0016 | Expected expression            |
-| E0018 | Keyword used as a name         |
-| E0019 | Expression nesting is too deep |
+| Code  | Description                 |
+| ----- | --------------------------- |
+| E0001 | Invalid character           |
+| E0002 | Invalid numeric literal     |
+| E0003 | Unterminated string         |
+| E0004 | Invalid character literal   |
+| E0010 | Expected token              |
+| E0011 | Unexpected token            |
+| E0012 | Invalid syntax              |
+| E0013 | Mismatched parentheses      |
+| E0014 | Missing semicolon           |
+| E0016 | Expected expression         |
+| E0018 | Keyword used as a name      |
+| E0019 | Expression nesting too deep |
 
 <!-- code-table:E0xxx end -->
 
@@ -301,83 +306,82 @@ E1001::unknown_variable(&var_name)
 
 <!-- code-table:E1xxx start -->
 
-| Code  | Description                                                               |
-| ----- | ------------------------------------------------------------------------- |
-| E1001 | Unknown variable                                                          |
-| E1002 | Type mismatch                                                             |
-| E1003 | Unknown type                                                              |
-| E1010 | Argument count mismatch                                                   |
-| E1011 | Implementation formal parameter annotation does not match the declaration |
-| E1012 | Return type mismatch                                                      |
-| E1013 | Function not found                                                        |
-| E1014 | Unknown named argument                                                    |
-| E1015 | Argument specified more than once                                         |
-| E1020 | Unable to infer type                                                      |
-| E1021 | Type inference conflict                                                   |
-| E1030 | Incomplete pattern                                                        |
-| E1031 | Unreachable pattern                                                       |
-| E1032 | Duplicate pattern binding                                                 |
-| E1033 | Inconsistent bindings in or-patterns                                      |
-| E1034 | Struct pattern missing a field                                            |
-| E1040 | Unsupported operation                                                     |
-| E1041 | Index out of bounds                                                       |
-| E1042 | Field not found                                                           |
-| E1043 | Module member not found                                                   |
-| E1050 | Boolean operand required                                                  |
-| E1051 | Logical NOT requires a boolean operand                                    |
-| E1052 | Invalid dereference                                                       |
-| E1053 | Field access on a non-struct                                              |
-| E1054 | Conditional type mismatch                                                 |
-| E1055 | Constraint in a non-generic context                                       |
-| E1060 | Type parameter count mismatch                                             |
-| E1061 | Unable to instantiate generic                                             |
-| E1062 | const generic constraint failed                                           |
-| E1064 | Invalid index in binding position                                         |
-| E1065 | Call of a non-function value                                              |
-| E1071 | Type definitions may only exist at module scope                           |
-| E1081 | `?` may only be used in functions that return a propagatable type         |
-| E1082 | `?` may only be used with types that implement `Try`                      |
-| E1083 | The error type of `?` does not match                                      |
-| E1090 | ✨ Unspeakable ✨                                                         |
-| E1091 | Invalid generic meta-type                                                 |
-| E1092 | Illegal shape of a refinement type argument                               |
-| E1093 | Refinement argument count mismatch                                        |
-| E1094 | Unused compile-time value parameter                                       |
-| E1095 | Unknown interface                                                         |
-| E1096 | Interface argument count mismatch                                         |
-| E1097 | Interface member name conflict                                            |
-| E1098 | Interface method not implemented                                          |
-| E1099 | Interface method signature mismatch                                       |
-| E1100 | Duplicate implementation of an interface method                           |
-| E1101 | Type does not implement the interface                                     |
-| E1102 | Loop control statement appears outside a loop                             |
-| E1103 | Square brackets cannot be used in a type position                         |
-| E1104 | Interface implementation is not in the type's defining module             |
-| E1105 | Variant constructor cannot be used for field access                       |
-| E1106 | Constraint method dispatch failed                                         |
-| E1107 | Ambiguous method overload                                                 |
-| E1108 | Empty block fell into the container's expected slot                       |
-| E1109 | `return` appears outside a function                                       |
-| E1110 | Method binding lacks a signature annotation                               |
-| E1111 | Argument is used more than once or in an illegal order                    |
-| E1112 | Implementation formal parameter count exceeds the declaration             |
-| E1113 | Compile-time value parameter lacks compile-time evidence                  |
-| E1114 | witness field cannot be read at the value level                           |
-| E1115 | witness-bearing record is immutable                                       |
-| E1116 | Bare name conflicts with the export of multiple standard library units    |
+| Code  | Description                                                                       |
+| ----- | --------------------------------------------------------------------------------- |
+| E1001 | Unknown variable                                                                  |
+| E1002 | Type mismatch                                                                     |
+| E1003 | Unknown type                                                                      |
+| E1010 | Argument count mismatch                                                           |
+| E1011 | Implementation formal parameter annotation does not match the declaration         |
+| E1012 | Return type mismatch                                                              |
+| E1013 | Function not found                                                                |
+| E1014 | Unknown named parameter                                                           |
+| E1015 | Argument specified more than once                                                 |
+| E1020 | Unable to infer type                                                              |
+| E1021 | Conflicting type inference                                                        |
+| E1030 | Non-exhaustive pattern                                                            |
+| E1031 | Unreachable pattern                                                               |
+| E1032 | Duplicate binding in pattern                                                      |
+| E1033 | Inconsistent bindings in an or-pattern                                            |
+| E1034 | Missing field in a struct pattern                                                 |
+| E1040 | Operation not supported                                                           |
+| E1041 | Index out of bounds                                                               |
+| E1042 | Field not found                                                                   |
+| E1043 | Module member not found                                                           |
+| E1050 | Boolean operand required                                                          |
+| E1051 | Logical NOT requires a boolean operand                                            |
+| E1052 | Invalid dereference                                                               |
+| E1053 | Field access on a non-struct                                                      |
+| E1054 | Conditional type mismatch                                                         |
+| E1055 | Constraint in a non-generic context                                               |
+| E1060 | Type parameter count mismatch                                                     |
+| E1061 | Unable to instantiate a generic                                                   |
+| E1062 | const generic constraint failed                                                   |
+| E1064 | Invalid binding-site index                                                        |
+| E1065 | Call of a non-function value                                                      |
+| E1071 | Type definitions are only allowed at module scope                                 |
+| E1081 | `?` may only be used in functions that return a type supporting error propagation |
+| E1082 | `?` can only be used with types that implement Try                                |
+| E1083 | Error type of `?` does not match                                                  |
+| E1090 | ✨ Unspeakable ✨                                                                 |
+| E1091 | Invalid generic meta type                                                         |
+| E1092 | Illegal form of a refinement type argument                                        |
+| E1093 | Mismatched number of refinement arguments                                         |
+| E1094 | Unused compile-time value parameter                                               |
+| E1095 | Unknown interface                                                                 |
+| E1096 | Interface argument count mismatch                                                 |
+| E1097 | Interface member naming conflict                                                  |
+| E1098 | Interface method not implemented                                                  |
+| E1099 | Interface method signature mismatch                                               |
+| E1100 | Duplicate implementation of an interface method                                   |
+| E1101 | Type does not implement the interface                                             |
+| E1102 | Loop control statement outside a loop                                             |
+| E1103 | Square brackets cannot be used in type position                                   |
+| E1104 | Interface implementation is outside the type's defining module                    |
+| E1105 | A variant constructor cannot be accessed as a field                               |
+| E1106 | Constraint method dispatch failed                                                 |
+| E1107 | Ambiguous method overload                                                         |
+| E1108 | Empty block occupies the slot expected by the container                           |
+| E1109 | `return` outside a function                                                       |
+| E1110 | Method binding lacks a signature annotation                                       |
+| E1111 | Argument occupies the same slot more than once or is out of order                 |
+| E1112 | Number of implementation formal parameters exceeds the declaration                |
+| E1113 | Compile-time value parameter lacks compile-time evidence                          |
+| E1114 | The witness field cannot be read at the value level                               |
+| E1115 | A witness-bearing record is immutable                                             |
+| E1116 | A bare name conflicts with exports from multiple standard library units           |
 
 <!-- code-table:E1xxx end -->
 
-> **RFC-011b association**: [RFC-011b: Operator Overloading](011b-operator-overloading.md) During
-> implementation, three areas in this section will be affected—① the wording of `E1081` / `E1082`
-> will be changed to remove "Result" (`?` will instead be determined according to the `Try`
-> interface, no longer bound to a specific type name), and this will be synchronized during phase 2
-> according to the "three-way consistency" process in this document (codes/*.rs ↔ locales ↔ code
-> table); ② the rejection diagnostic for an unsatisfied `Equal` precondition (linear token) will
-> reuse the `E1101` (type does not implement the interface) family; ③ after phase 1 integration,
-> `Struct == Struct` will change from the `E6007` runtime error to compile-time determination,
-> reducing the trigger surface of `E6007`. The registered wording in the table will remain unchanged
-> until the implementation lands.
+> **RFC-011b association**: [RFC-011b: Operator Overloading](011b-operator-overloading.md)
+> Implementation will involve three areas in this section—① the wording for `E1081` / `E1082` will
+> remove "Result" (`?` is determined according to the `Try` interface rather than being bound to a
+> specific type name), and will be synchronized with phase 2 under this document's "three-way
+> consistency" process (codes/*.rs ↔ locales ↔ code tables); ② rejection diagnostics for an unmet
+> `Equal` precondition (linear token) reuse the `E1101` family (type does not implement the
+> interface); ③ after phase 1 is wired, `Struct == Struct` changes from the `E6007` runtime error to
+> a compile-time determination, reducing the trigger surface of `E6007`. The registered wording in
+> the table remains unchanged until the implementation lands.
 
 #### E2xxx: Semantic Analysis
 
@@ -388,12 +392,12 @@ E1001::unknown_variable(&var_name)
 | E2001 | Scope error                            |
 | E2002 | Duplicate definition                   |
 | E2003 | Ownership error                        |
-| E2010 | Assignment to an immutable value       |
+| E2010 | Assignment to an immutable binding     |
 | E2011 | Use of an uninitialized variable       |
 | E2012 | Mutability conflict                    |
 | E2013 | Variable shadowing                     |
 | E2014 | Use of a moved value                   |
-| E2016 | Assignment to an immutable value       |
+| E2016 | Assignment to an immutable binding     |
 | E2018 | Mutable/immutable borrow conflict      |
 | E2019 | Double free                            |
 | E2020 | Use after free                         |
@@ -411,33 +415,33 @@ E1001::unknown_variable(&var_name)
 
 <!-- code-table:E2xxx end -->
 
-> Reserved-code notes (inventory, #251 release criteria): E2019 (double free), E2020 (use after
-> free), E2027 (unsafe dereference), and E2029 (reference cycle within spawn) have been registered
-> and are anchored by unit tests, but there is still no reachable surface in yx source code
-> (explicit drop statements, Ptr dereference grammar, spawn ref cycle construction path). The claim
-> of complete semantic correctness does not cover these four codes; treat them as "reserved" until
-> the implementation is completed.
+> Reserved-code explanation (inventory, #251 release wording): E2019 (double free), E2020 (use after
+> free), E2027 (unsafe dereference), and E2029 (ref cycle within spawn) have completed registration
+> and unit-test anchors, but currently have no reachable yx source surface (explicit drop
+> statements, Ptr dereference grammar, or a spawn ref-cycle construction path). The claim of
+> complete semantic correctness does not cover these four codes; treat them as "reserved" until
+> their implementations are completed.
 
 #### E3xxx: Code Generation
 
 <!-- code-table:E3xxx start -->
 
-| Code  | Description                                        |
-| ----- | -------------------------------------------------- |
-| E3004 | Unsupported iterator                               |
-| E3005 | IR generation error                                |
-| E3006 | Unresolved variable                                |
-| E3007 | Top-level binding initializer must be constant     |
-| E3008 | Unsupported match pattern                          |
-| E3014 | Register overflow                                  |
-| E3017 | Invalid operand (code generation)                  |
-| E3018 | Monomorphization instantiation failed              |
-| E3019 | Circular dependency between top-level bindings     |
-| E3020 | Missing program entry point                        |
-| E3021 | Entry point is not a function                      |
-| E3022 | Entry-point main signature mismatch                |
-| E3023 | Executable statements are not allowed at top level |
-| E3024 | Project configuration cannot be read               |
+| Code  | Description                                            |
+| ----- | ------------------------------------------------------ |
+| E3004 | Unsupported iterator                                   |
+| E3005 | IR generation error                                    |
+| E3006 | Unresolved variable                                    |
+| E3007 | Top-level binding initializer must be a constant       |
+| E3008 | Unsupported match pattern                              |
+| E3014 | Register overflow                                      |
+| E3017 | Invalid operand (code generation)                      |
+| E3018 | Monomorphization instantiation failure                 |
+| E3019 | Top-level binding cycle                                |
+| E3020 | Missing program entry point                            |
+| E3021 | Entry point is not a function                          |
+| E3022 | Entry point main signature mismatch                    |
+| E3023 | Executable statements are not allowed at the top level |
+| E3024 | Project configuration cannot be read                   |
 
 <!-- code-table:E3xxx end -->
 
@@ -452,54 +456,54 @@ E1001::unknown_variable(&var_name)
 | E4003 | Missing trait implementation                    |
 | E4004 | Conflicting trait implementations               |
 | E4005 | Associated type not found                       |
-| E4010 | Division by zero in a constant                  |
+| E4010 | Constant division by zero                       |
 | E4011 | Constant overflow                               |
-| E4012 | Constant recursion is too deep                  |
+| E4012 | Constant recursion too deep                     |
 | E4014 | Constant evaluation failed                      |
 | E4018 | Refinement predicate violation                  |
 | E4019 | Type equality does not hold                     |
 | E4020 | Proof function required                         |
-| E4021 | Loop termination cannot be automatically proved |
+| E4021 | Loop termination cannot be proved automatically |
 | E4022 | Measure does not hold                           |
 | E4023 | Cannot be proved within the kernel              |
 
 <!-- code-table:E4xxx end -->
 
-> E4006/E8004 currently have no emission points (reserved codes): Sized constraints and optimizer
-> error paths await implementation; wire them to the actual trigger surfaces during implementation.
+> E4006/E8004 currently have no emission points (reserved codes): the Sized constraint and the
+> optimization error path remain to be implemented and will be wired according to their actual
+> trigger surfaces.
 
 #### E4023: General "Unable to Prove"
 
-> **Status: Registered**. This section documents the code semantics and division of responsibility;
-> the code is emitted through the general `Unproven` path, and the four mechanical registration
-> items were submitted in the same batch.
+> **Status: Registered**. This section records the meaning and division of responsibility of the
+> code. It is emitted along the general `Unproven` path, and all four registration-mechanics items
+> were submitted together.
 
 - **Code**: `E4023`
-- **Category (face)**: `Generic` (E4xxx, generics and proof surface), in the same family as `E4021`
-  and `E4022`.
-- **Semantics**: A general "unable to prove" condition. It is emitted when a proof cannot be
-  constructed within the resource limit; it is not tied to a specific proposition shape.
+- **Category (face)**: `Generic` (E4xxx, the generics and proof surface), in the same family as
+  `E4021` and `E4022`.
+- **Semantics**: A general "unable to prove". It is emitted when an obligation point fails to
+  construct a proof within resource limits; it is not tied to a specific proposition form.
 - **Template**: `Unable to prove: {proposition} ({reason})`
-- **Parameters**: `proposition` (renderable text of the unsolved proposition), `reason` (capability
-  limit / budget exhausted / contains an unbound symbol name).
-- **Position**: Non-exempt—the emission point provides the source location; a decision point that
-  genuinely has no location uses the default location, and the reason is documented in an
-  implementation comment.
-- **Division of responsibility with E2031**: `E2031` is specific to refinement constraints, is
-  emitted by the refinement pipeline, and carries the actual location; its message includes the name
-  being assigned, the variable, and the constraint. `E4023` is the general fallback for `Unproven`
-  at equality checks and other obligation points, and carries the proposition and reason. The two
-  codes must not replace each other: a missing proof for a refinement constraint still reports
-  E2031, while an equality check or other obligation that cannot be determined reports E4023.
+- **Parameters**: `proposition` (renderable text of the unresolved proposition) and `reason`
+  (capability boundary / budget exhausted / contains an unbound symbol name).
+- **Location**: Non-exempt—the emission point provides the source location. A decision point that
+  truly has no location uses the default location, with the reason documented in an implementation
+  comment.
+- **Division of responsibility with E2031**: `E2031` is specific to refinement constraints. It is
+  emitted by the refinement channel with a real location, and its wording includes the assigned
+  name, variable, and constraint. `E4023` is the general fallback for `Unproven` at equality and
+  other obligation points, carrying the proposition and reason. The two codes must not replace each
+  other: a missing refinement-constraint proof still reports E2031, while an undecidable equality or
+  other obligation reports E4023.
 - **Boundaries with existing codes**: `E4019` (type equality does not hold) corresponds to
   `Disproved`; `E4023` corresponds to `Unproven`. `E4014` (constant evaluation failed) corresponds
-  to deterministic failure in closed-term evaluation and is not used for "not proved within the
-  resource limit."
-- **Registration mechanics (completed)**: `define_codes!` entry in
-  `src/util/diagnostic/codes/e4xxx.rs` → templates and parameters in the six `locales/` language
-  files → the E4xxx code table in this document (regenerated by the error code documentation
-  generator) → generated pages under `docs/src/reference/error-code/`. All four items were submitted
-  in the same batch.
+  to a deterministic failure in closed-term evaluation and is not used for "not proved within
+  resource limits".
+- **Registration mechanics (completed)**: The `define_codes!` entry in
+  `src/util/diagnostic/codes/e4xxx.rs` → templates and parameters in the six files under `locales/`
+  → the E4xxx code table in this document (regenerated by the error-code documentation generator) →
+  the generated page under `docs/src/reference/error-code/`. All four items were submitted together.
 
 #### E5xxx: Modules and Imports
 
@@ -524,7 +528,7 @@ E1001::unknown_variable(&var_name)
 
 | Code  | Description                  |
 | ----- | ---------------------------- |
-| E6001 | Division by zero             |
+| E6001 | Division by zero error       |
 | E6003 | Array index out of bounds    |
 | E6004 | Stack overflow               |
 | E6005 | Assertion failed             |
@@ -539,12 +543,12 @@ E1001::unknown_variable(&var_name)
 
 <!-- code-table:E6xxx end -->
 
-**E6xxx code semantics**: This family covers only trigger surfaces that genuinely exist at
-runtime—YaoXiang has value semantics and therefore has no null pointers, heap allocation failures,
-or type conversions; runtime overflow paths are also not detected. E6002 is unused; E6003 is Runtime
-index out of bounds; E6005 is Assertion failed (the actual path of `std.assert`); E6006 is Function
-not found; E6007 is the generic Runtime error (the unified landing point for unmapped
-`ExecutorError` variants).
+**E6xxx code-space semantics**: This family only covers trigger surfaces that genuinely exist at
+runtime—YaoXiang has value semantics, so there are no null pointers, heap-allocation failures, or
+type-conversion concepts, and runtime overflow paths are not detected. E6002 is unused; E6003 is
+Runtime index out of bounds; E6005 is Assertion failed (the real path of `std.assert`); E6006 is
+Function not found; E6007 is the general Runtime error landing point for unmapped `ExecutorError`
+variants.
 
 #### E7xxx: I/O and System Errors
 
@@ -592,122 +596,123 @@ not found; E6007 is the generic Runtime error (the unified landing point for unm
 
 <!-- code-table:W1xxx end -->
 
-> W code rules: Structurally identical to E codes and grouped by phase (W + phase-thousands
-> segment); W1xxx = warnings in the type-checking phase.
+> W-code rules: W codes are isomorphic to E codes and grouped by phase (W + the phase's thousand
+> segment); W1xxx = warnings from the type-checking phase.
 >
 > **Dead-code semantics (RFC-029f role semantics + RFC-029g)**: W1001/W1002/W1004/W1005 report
-> **top-level bindings and type definitions that are never referenced**—they are reported if they
-> are never referenced during file-level reachability analysis starting from `main`; methods (W1005)
-> are matched by their short name at the call site. The only exemption is the **package-internal
-> reference pool** (RFC-029f: a name referenced by any file in the project is considered
-> live—cross-file consumers are not visible in this file, so err toward under-reporting).
+> **unreferenced top-level bindings and type definitions**—they are reported if they are never
+> referenced during the within-file reachability analysis starting from `main`; methods (W1005) are
+> matched by their short name at call sites. The only exemption is the **in-package reference pool**
+> (RFC-029f: a name referenced by any file in the project is considered live—cross-file consumers
+> are not visible in this file, so the direction favors missing reports).
 >
-> **Dead-code exemption (RFC-029g)**: The `pub` keyword has been removed, so modifiers no longer
-> provide exemptions; the dead-code exemption is narrowed to a single condition: whether an
-> in-package reference pool is provided. See [029g](029g-remove-pub-and-auto-bind.md) for the
-> behavior.
+> **Dead-code exemption (RFC-029g)**: The `pub` keyword has been removed, and modifiers no longer
+> provide an exemption; dead-code exemption is reduced to a single condition: whether an in-package
+> reference pool is provided. See [029g](029g-remove-pub-and-auto-bind.md) for the behavior.
 >
-> **Unused import (W1003)**: Detected by typecheck's use elaboration (pass2 registers imported local
-> names; a hit during expression resolution or at a type-annotation position counts as use),
-> covering both whole imports (`use std.io` → module alias) and named imports
+> **Unused imports (W1003)**: Detected by typecheck's `use` elaboration (pass2 registers the
+> imported local name; a hit during expression resolution or at the type-annotation position is
+> considered used), covering both whole imports (`use std.io` → module alias) and named imports
 > (`use std.io.{print}`).
 >
-> **Emission channel**: The builder marks W-prefixed diagnostics with `Severity::Warning` by default
-> (an explicit setting takes precedence). They are collected and presented along the same path as
-> errors (`warning[W####]` prefix rendering), but do not block compilation or affect a successful
-> exit code. `yaoxiang check --deny-warnings` escalates warnings to failures (it exits with a
-> non-zero code when warnings exist), for use in CI strict mode. Per-code suppression (such as allow
-> attributes) is a future extension.
+> **Emission channel**: W-code diagnostics are marked `Severity::Warning` by default by the builder
+> based on the W prefix (an explicit value takes precedence). Collection and presentation follow the
+> same path as errors (rendered with the `warning[W####]` prefix), but they do not block compilation
+> or affect a successful exit code. `yaoxiang check --deny-warnings` upgrades warnings to failures
+> (exits with a nonzero code when warnings exist), for use in CI strict mode. Per-code suppression
+> (such as allow attributes) is a future extension.
 >
-> **Decoupling the code family from the emission level (W1090 uses the same code but is elevated to
-> E, by user decision)**: **The code prefix determines only the numbering category, not the emission
-> level**—the level is determined by the explicit `severity` at the diagnostic construction point
-> (`E` prefix defaults to Error, `W` prefix defaults to Warning; an explicit setting takes
-> precedence). Accordingly, `W1090` (obligation produced but has no consumer) retains **its W-family
-> code number unchanged** (no new E code is added: two codes for the same fact would be parallel
-> representations), but changes to an **emission level of error**: when triggered, it is counted in
-> `error_count`, rendered as `error[W1090]`, and changes the exit code (the **terminal state** of
-> obligation settlement; categorized as a D-class breaking item under semantic-correction routing
-> and faithfully recorded in the obligation ledger in 01-architecture). Healthy programs emit
-> nothing (no report is generated when all obligations have delivery markers), so this elevation
-> affects the build result only when a phase-contract defect actually occurs.
+> **Decoupling code families from emission severity (W1090 elevated to E by user decision)**: **The
+> code prefix determines only its numbering family, not its emission severity**—severity is
+> determined by the explicit `severity` at the diagnostic construction point (the `E` prefix
+> defaults to Error and the `W` prefix defaults to Warning; an explicit value takes precedence).
+> Accordingly, `W1090` (an obligation was produced but has no consumer) **retains its W-family
+> code** (no new E code is added: parallel representations of the same fact use two codes), while
+> its **emission severity is error**: triggering it increments `error_count`, renders as
+> `error[W1090]`, and changes the exit code (the terminal state of obligation settlement; a
+> semantic-correction Category D breaking change, faithfully registered in 01-architecture
+> §Obligation Ledger). Healthy programs produce no emissions (no report when every obligation has a
+> delivery marker), so this upgrade affects the build result only when a stage-contract defect
+> genuinely occurs.
 
 ### Message Quality Specification
 
-> This section was introduced by the message single-track and quality revisions. It is enforced in
-> CI by `scripts/audit_diagnostics.py`.
+> This section was introduced by the single-track message and quality revision. It is enforced in CI
+> by `scripts/audit_diagnostics.py`.
 
-1. **Single-track messages**: All user-visible diagnostic messages must be rendered through an
-   authoritative registry convenience method and locale templates; the code must pass only
-   structured parameters. Directly constructing native values such as `Diagnostic::error(...)` is
-   prohibited because it bypasses the registry, code validation, and i18n.
-2. **Code validity**: Unregistered codes and pseudo-codes such as `E_INTERNAL` are prohibited; a
-   code literal at its use site must already be defined in the registry. Internal errors must always
-   use E8001 (`internal_error`).
-3. **Type display**: Type Display must distinguish pre- and post-instantiation forms
-   (`Expected 'Container', found 'Container'` cannot distinguish bare names).
-4. **Isolation of solver internal state**: Intermediate solver state TypeVar (Display form `t<N>`)
-   must not appear in user-visible messages. Test anchor:
+1. **Single-track messages**: Every user-visible diagnostic message must be rendered through an
+   authoritative registry shortcut method and the locales templates; the code passes only structured
+   parameters. Directly constructing raw values such as `Diagnostic::error(...)` is prohibited—this
+   path bypasses code validation and i18n.
+2. **Code validity**: Unregistered codes and pseudo-codes such as `E_INTERNAL` are prohibited; every
+   code literal used at a call site must already be defined in the registry. Internal errors must
+   always use E8001 (`internal_error`).
+3. **Type display**: A type's Display representation must distinguish its pre-instantiation and
+   post-instantiation forms (`Expected 'Container', found 'Container'` cannot distinguish bare
+   names).
+4. **Isolation of solver internal state**: Solver intermediate states such as TypeVar (with the
+   Display form `t<N>`) must not enter user-visible messages. Test anchor:
    `test_type_error_message_no_solver_typevar_leak`.
-5. **E8xxx boundary**: E8xxx is reserved exclusively for compiler internal consistency problems
-   (ICEs). E8001 must not be used as a fallback for user-fixable errors; ICE messages must include
-   instructions for a minimal reproduction.
+5. **E8xxx boundary**: E8xxx is only for internal compiler consistency issues (ICEs). E8001 must not
+   be used as a fallback for user-fixable errors; ICE messages must include instructions for a
+   minimal reproduction.
 
 ---
 
 ### Runtime Error Values and Code Integration
 
-> This section was introduced by the revision adding codes to runtime Error values. The E6xxx/E7xxx
-> semantic space carries both channels simultaneously, with the same code space and different
-> presentation channels.
+> This section was introduced by the revision that added codes to runtime Error values. The
+> E6xxx/E7xxx semantic space carries both channels simultaneously: the code space is the same, while
+> the presentation channels differ.
 
 #### Two Channels
 
-| Channel                         | Carrier                                                   | Presentation                                                       |
-| ------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------ |
-| Compiler/CLI diagnostic channel | Host-layer hard errors such as `ExecutorError`            | stderr `error[E####]:` (E6003/E6005/E6007 already wired)           |
-| In-program error value channel  | Err carrier `Error` of the std library `Result(T, Error)` | A language value, consumed by the program through match/comparison |
+| Channel                         | Carrier                                                       | Presentation                                          |
+| ------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------- |
+| Compiler/CLI diagnostic channel | Host-level hard errors such as `ExecutorError`                | stderr `error[E####]:` (E6003/E6005/E6007 wired)      |
+| In-program error value channel  | The Err carrier `Error` of the std-library `Result(T, Error)` | A language value consumed by program match/comparison |
 
-#### Error Structure (Since v0.8, Breaking Change)
+#### Error Structure (Since v0.8, a Breaking Change)
 
 ```
 Error { code: String, message: String }
 ```
 
-- `code` reuses the E6xxx/E7xxx numbering from this specification, in string form (e.g. `"E6008"`).
-- **Stable contract**: The semantics of allocated codes remain unchanged across versions; a deleted
-  code is never reused for different semantics (E6002 is the precedent).
-- **Consumption surface**: In-program `e.code == "E6xxx"` comparison is the only programmable
-  decision contract; `yaoxiang explain E6xxx` documentation is integrated; the toolchain (LSP / DAP,
-  see RFC-034) uses the code as `exceptionId`.
+- `code` reuses the E6xxx/E7xxx numbering from this specification, in string form (for example,
+  `"E6008"`).
+- **Stable contract**: The semantics of an allocated code remain unchanged across versions; the
+  semantics of a deleted code are never reused (E6002 is the precedent).
+- **Consumption surface**: The `e.code == "E6xxx"` comparison within a program is the only
+  programmable decision contract; `yaoxiang explain E6xxx` provides the corresponding documentation;
+  toolchains (LSP / DAP, see RFC-034) use the code as the exceptionId.
 - **Accessors**: `std.result.code(e)` / `std.result.message(e)`.
-- **User-defined errors**: The E in `Result(T, E)` is a generic parameter; careful modeling should
-  use a user-defined type. The std `Error` is only a convenient fallback carrier, and its code
-  system does not constrain the user's E type.
+- **User-defined errors**: E in `Result(T, E)` is a generic parameter. Proper modeling should use a
+  user-defined type; the std `Error` is only a convenient fallback carrier, and its code system does
+  not constrain user-defined E types.
 
 #### Code Allocation Rules
 
-1. Runtime error value codes and compiler diagnostic codes share the E6xxx/E7xxx space. New codes
-   are allocated according to **actual trigger surfaces**, and slots are not reserved for
+1. Runtime error-value codes and compiler diagnostic codes share the E6xxx/E7xxx space. New codes
+   are allocated according to **actual trigger surfaces**, and space is not reserved for
    hypothetical scenarios.
 2. Register before use: A new code must enter the authoritative registry and pass three-way
-   consistency validation (codes/*.rs ↔ locales ↔ the code table in this document) before it can be
-   emitted. The registration source for runtime error value codes is the `RUNTIME_ERROR_CODES` table
-   in `src/std/result.rs` (subject to the same `build.rs` build-time gate and `tools/code-tables`
+   consistency validation (codes/*.rs ↔ locales ↔ the code tables in this document) before it can be
+   emitted. The registration source for runtime error-value codes is the `RUNTIME_ERROR_CODES` table
+   in `src/std/result.rs` (subject to the `build.rs` build-time gate + `tools/code-tables`
    validation).
-3. The E7xxx segment is reserved for std.io / std.net error values (currently unused; it will be
-   enabled when io/net are converted to Result).
-4. Emission point: Each std module constructs an Error value through `error_new(code, message)`; on
-   the consumer side, `std.result.unwrap_err` extracts the Err carrier, and
-   `std.result.code/message` reads its fields.
+3. E7xxx is reserved for std.io / std.net error values (currently empty; activated when io/net are
+   converted to use Result).
+4. Emission points: std modules construct Error values through `error_new(code, message)`; consumers
+   retrieve the Err carrier through `std.result.unwrap_err` and read its fields through
+   `std.result.code/message`.
 
 #### Evolution Path (Track C, Not Implemented)
 
-Once exhaustive pattern matching (RFC-010b) has been implemented, `Error` can be upgraded to
-`{ kind: ErrorKind, message: String }`, with `code` converted into a property derived from `kind`
-(the variant definition serves as the code registry). During the evolution, this section's stable
-code contract remains unchanged; the upgrade is an independent decision and does not constitute a
-commitment in this section.
+After pattern-matching completeness (RFC-010b) is implemented, `Error` may be upgraded to
+`{ kind: ErrorKind, message: String }`, with `code` becoming a property derived from the kind (the
+code registry is located at the variant definition). During the evolution period, the code stable
+contract in this section remains unchanged; this upgrade is an independent decision and does not
+constitute a commitment under this section.
 
 ---
 
@@ -762,13 +767,13 @@ commitment in this section.
 #### I18nRegistry Implementation
 
 ```rust
-// locales/*.json (error code objects)
+// locales/*.json（错误码对象）
 
-/// i18n display-text registry (loaded from JSON at compile time, zero lookups at runtime)
+/// i18n display-text registry (loaded from JSON at compile time, with zero lookup overhead at runtime)
 pub struct I18nRegistry {
-    /// Title
+    /// Titles
     titles: HashMap<&'static str, &'static str>,
-    /// Description
+    /// Descriptions
     messages: HashMap<&'static str, &'static str>,
     /// Help text
     helps: HashMap<&'static str, &'static str>,
@@ -789,7 +794,7 @@ pub struct ErrorInfo<'a> {
 }
 
 impl I18nRegistry {
-    /// Gets the registry for a language code
+    /// Get a registry based on the language code
     pub fn new(lang: &str) -> Self {
         match lang {
             "zh" => Self::zh(),
@@ -797,7 +802,7 @@ impl I18nRegistry {
         }
     }
 
-    /// Gets error information
+    /// Get error information
     pub fn get_info(&self, code: &str) -> Option<ErrorInfo<'_>> {
         Some(ErrorInfo {
             title: self.titles.get(code)?,
@@ -808,7 +813,7 @@ impl I18nRegistry {
         })
     }
 
-    /// Renders a template (completed at compile time, zero runtime overhead)
+    /// Render a template (completed at compile time, with zero runtime overhead)
     pub fn render(&self, template: &'static str, params: &[(&str, String)]) -> String {
         let mut result = String::with_capacity(template.len() + 64);
         let mut chars = template.chars().peekable();
@@ -842,21 +847,20 @@ impl I18nRegistry {
 
 ##### Predefined Placeholders (Common)
 
-| Placeholder  | Purpose                                                     | Example                             |
-| ------------ | ----------------------------------------------------------- | ----------------------------------- |
-| `{name}`     | Variable name, type name, trait name, and other identifiers | `Unknown variable: '{name}'`        |
-| `{expected}` | Expected type                                               | `Expected type '{expected}'`        |
-| `{found}`    | Actual/found type                                           | `, found type '{found}'`            |
-| `{method}`   | Method name                                                 | `Method {method} is not a function` |
-| `{trait}`    | Trait name                                                  | `Cannot find trait: {trait}`        |
-| `{path}`     | Module path                                                 | `Invalid path: {path}`              |
-| `{ty}`       | Type expression                                             | `Invalid type: {ty}`                |
-| `{message}`  | Internal error message                                      | `Internal error: {message}`         |
+| Placeholder  | Purpose                                                         | Example                             |
+| ------------ | --------------------------------------------------------------- | ----------------------------------- |
+| `{name}`     | Identifiers such as variable names, type names, and trait names | `Unknown variable: '{name}'`        |
+| `{expected}` | Expected type                                                   | `Expected type '{expected}'`        |
+| `{found}`    | Actual/found type                                               | `, found type '{found}'`            |
+| `{method}`   | Method name                                                     | `Method {method} is not a function` |
+| `{trait}`    | Trait name                                                      | `Cannot find trait: {trait}`        |
+| `{path}`     | Module path                                                     | `Invalid path: {path}`              |
+| `{ty}`       | Type expression                                                 | `Invalid type: {ty}`                |
+| `{message}`  | Internal error message                                          | `Internal error: {message}`         |
 
 ##### Arbitrary Key Support
 
-**`params` supports arbitrary keys and is not limited to the predefined ones.** Callers may pass any
-`key`:
+**`params` supports any key and is not limited to the predefined ones.** Callers can pass any `key`:
 
 ```rust
 // Use an arbitrary key
@@ -914,9 +918,9 @@ default = "zh"
 5. 所有错误使用该 I18nRegistry 渲染消息
 ```
 
-#### The Key to Zero Lookup Overhead
+#### Key to Zero Lookup Overhead
 
-**Rendering occurs when compiling the user's project, not at runtime.**
+**Rendering occurs when the user project is compiled, not at runtime.**
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -942,20 +946,20 @@ default = "zh"
 │  阶段 3: 用户程序运行时                                                  │
 │                                                                           │
 │  println!("{}", diagnostic.message)                                      │
-│  // Output the final string directly, with no lookups                    │
+│  // Directly output the final string, with no lookups                    │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-| Component                    | Responsibility                       | Rendering time                    |
-| ---------------------------- | ------------------------------------ | --------------------------------- |
-| `I18nRegistry`               | Supplies templates and display text  | When the user project is compiled |
-| `DiagnosticBuilder.render()` | Template + parameters → final string | When the user project is compiled |
-| `Diagnostic.message`         | Rendered string                      | Stores the final result           |
-| AOT binary                   | Contains the final string            | Used directly at runtime          |
+| Component                    | Responsibility                       | Rendering time                  |
+| ---------------------------- | ------------------------------------ | ------------------------------- |
+| `I18nRegistry`               | Provides templates and display text  | When compiling the user project |
+| `DiagnosticBuilder.render()` | Template + parameters → final string | When compiling the user project |
+| `Diagnostic.message`         | Rendered string                      | Stores the final result         |
+| AOT binary                   | Contains the final strings           | Used directly at runtime        |
 
 ---
 
-## Error Message Format
+### Error Message Format
 
 Error messages use the following format:
 
@@ -966,7 +970,7 @@ error[E####]: <简短描述>
           ^^^<高亮>
 ```
 
-### Complete Example
+#### Complete Example
 
 ```
 error[E1001]: Unknown variable: x
@@ -978,17 +982,16 @@ error[E1001]: Unknown variable: x
 
 ---
 
-## Severity Levels
+### Severity Levels
 
-Error severity is managed through the `DiagnosticLevel` enum and is decoupled from error code
-numbering:
+Error severity is managed through the `DiagnosticLevel` enum, decoupled from error-code numbering:
 
 ```rust
 pub enum DiagnosticLevel {
     Error,    // Causes compilation to fail
-    Warning,  // Does not affect compilation, but a fix is recommended
+    Warning,  // Does not affect compilation, but suggests a fix
     Note,     // Supplementary information
-    Help,     // Fix suggestion
+    Help,     // Suggested fix
 }
 ```
 
@@ -997,11 +1000,11 @@ pub enum DiagnosticLevel {
 | Error   | `error[E####]:`   | Causes compilation to fail  |
 | Warning | `warning[E####]:` | Does not affect compilation |
 | Note    | `note[E####]:`    | Supplementary information   |
-| Help    | `help[E####]:`    | Fix suggestion              |
+| Help    | `help[E####]:`    | Suggested fix               |
 
 ---
 
-## `yaoxiang explain` Command
+### `yaoxiang explain` Command
 
 #### Command Syntax
 
@@ -1011,15 +1014,15 @@ yaoxiang explain <ERROR_CODE> [OPTIONS]
 
 #### Options
 
-| Option          | Description                                        |
-| --------------- | -------------------------------------------------- |
-| `--lang <code>` | Specify the language (en-US, zh-CN, default en-US) |
-| `--json`        | JSON-formatted output (for IDE/LSP use)            |
-| `--json-pretty` | Pretty-printed JSON output                         |
-| `--examples`    | Show only example code                             |
-| `--help`        | Show help information                              |
+| Option          | Description                                       |
+| --------------- | ------------------------------------------------- |
+| `--lang <code>` | Specify a language (en-US, zh-CN; default: en-US) |
+| `--json`        | JSON output (for IDE/LSP use)                     |
+| `--json-pretty` | Formatted JSON output                             |
+| `--examples`    | Show only example code                            |
+| `--help`        | Show help information                             |
 
-#### Usage Example
+#### Usage Examples
 
 ```bash
 # Default English
@@ -1067,16 +1070,16 @@ $ yaoxiang explain E1001 --json
 
 ---
 
-## Backward Compatibility
+### Backward Compatibility
 
-Because this RFC designs the error code system from scratch, there are no backward compatibility
-issues.
+Because this RFC designs the error-code system from the ground up, there are no
+backward-compatibility issues.
 
-**Future migration strategy** (for reference in later versions):
+**Future migration strategy** (for reference by later versions):
 
-1. Maintain a mapping from old error codes to new error codes
-2. Display both the old and new codes during migration
-3. Provide a deprecation timeline
+1. Maintain a mapping from old error codes to new error codes.
+2. Display both the old and new codes during migration.
+3. Provide a deprecation timeline.
 
 ---
 
@@ -1084,31 +1087,31 @@ issues.
 
 ### Phase One: Error Code Infrastructure
 
-1. Create the `src/diagnostics/` directory structure
-2. Implement the `ErrorCode` enum
-3. Implement `Diagnostic` and `DiagnosticLevel`
-4. Create the resource file directory and sample JSON
+1. Create the `src/diagnostics/` directory structure.
+2. Implement the `ErrorCode` enum.
+3. Implement `Diagnostic` and `DiagnosticLevel`.
+4. Create the resource-file directory and sample JSON.
 
 ### Phase Two: explain Command
 
-1. Implement the `yaoxiang explain` CLI command
-2. Support the `--lang` and `--json` options
-3. Integrate resource file loading
-4. Implement parameter template rendering
+1. Implement the `yaoxiang explain` CLI command.
+2. Support the `--lang` and `--json` options.
+3. Integrate resource-file loading.
+4. Implement parameter template rendering.
 
 ### Phase Three: Compile-Time Integration
 
-1. Update all error reporting sites to use the new system
-2. Implement message template parameter injection
-3. Add language priority logic
-4. Add unit test coverage
+1. Update every error-reporting site to use the new system.
+2. Implement message-template parameter injection.
+3. Add language-priority logic.
+4. Add unit-test coverage.
 
 ### Phase Four: IDE/LSP Integration
 
-1. Integrate explain JSON output into the LSP server
-2. Display error code links in the IDE
-3. Display error explanations on hover
-4. Provide quick-fix suggestions
+1. Integrate the LSP server with the explain JSON output.
+2. Display error-code links in IDEs.
+3. Show error explanations on hover.
+4. Provide quick-fix suggestions.
 
 ---
 
@@ -1116,18 +1119,18 @@ issues.
 
 ### Complete Error Code Quick Reference
 
-| Range | Category                       |
-| ----- | ------------------------------ |
-| E0xxx | Lexical and syntactic analysis |
-| E1xxx | Type checking                  |
-| E2xxx | Semantic analysis              |
-| E3xxx | Code generation                |
-| E4xxx | Generics and traits            |
-| E5xxx | Modules and imports            |
-| E6xxx | Runtime errors                 |
-| E7xxx | I/O and system errors          |
-| E8xxx | Internal compiler errors       |
-| E9xxx | Reserved                       |
+| Range | Category                    |
+| ----- | --------------------------- |
+| E0xxx | Lexical and syntax analysis |
+| E1xxx | Type checking               |
+| E2xxx | Semantic analysis           |
+| E3xxx | Code generation             |
+| E4xxx | Generics and traits         |
+| E5xxx | Modules and imports         |
+| E6xxx | Runtime errors              |
+| E7xxx | I/O and system errors       |
+| E8xxx | Internal compiler errors    |
+| E9xxx | Reserved                    |
 
 ### Supported Languages
 
@@ -1158,5 +1161,5 @@ error[E1001]: 未知变量: x
 
 - [Rust Compiler Error Index](https://doc.rust-lang.org/error_codes/error-index.html)
 - [GCC Error Message Format](https://gcc.gnu.org/onlinedocs/gcc-13.1.0/gcc/Warning-Options.html)
-- [Clang Diagnostic Format](https://clang.llvm.org/diagnostics.html)
+- [Clang Diagnostic Formats](https://clang.llvm.org/diagnostics.html)
 - [Language Server Protocol](https://microsoft.github.io/language-server-protocol/)
