@@ -1626,6 +1626,34 @@ fn test_dup_plan_move_consume_rejects_second_read() {
 }
 
 #[test]
+fn test_match_arm_reads_moved_value_reports_e2014() {
+    // Arrange: match 的 arm 体内读取已在 match 之前 move 的 Move binding。
+    let source = r#"
+        MoveProbe: Type = { items: List(Int), }
+        take: (value: MoveProbe) -> Void = { return }
+        main: () -> Void = {
+            value = MoveProbe([1])
+            take(value)
+            match 1 { _ -> take(value) }
+            return
+        }
+    "#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E2014"),
+        "a match arm reading a moved Move binding must report E2014: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn test_dup_plan_generic_move_payload_rejects_second_read() {
     // Arrange
     let source = r#"

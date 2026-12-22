@@ -2545,6 +2545,75 @@ impl OwnershipChecker {
         results
     }
 
+    /// walk_match：match 表达式的分支 CFG——scrutinee 只求值一次，每个 arm
+    /// 是 split→merge 的独立路径。此前 `walk_expr` 的 Match 落进 `_` 分支，
+    /// arm 体内对外层变量的读/移动完全没有进所有权数据流。
+    fn walk_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[crate::ast::MatchArm],
+    ) -> Vec<ProofResult> {
+        let split_node = self.current_node;
+        let mut results = self.walk_expr(scrutinee);
+        let merge_node = self.cfg.add_node(None);
+        let saved_condition = self.current_condition.clone();
+        for arm in arms {
+            let arm_start = self.cfg.add_node(None);
+            self.cfg.add_edge(split_node, arm_start, EdgeKind::Normal);
+            self.current_node = arm_start;
+            // pattern 绑定由 typecheck 建账，ownership 此前没接；这里至少把它们
+            // 作为本 arm 的 Declare（同深度）登记，避免被当 Move 用过一次后
+            // 在循环下一轮误报 E2014。
+            let mut bindings = Vec::new();
+            Self::collect_match_binding_names(&arm.pattern, &mut bindings);
+            for name in bindings {
+                self.binding_depths
+                    .insert(name.clone(), self.scope_vars.len().saturating_sub(1));
+                self.push_var_op(VarOp::Declare {
+                    var: name,
+                    scope_depth: 0,
+                });
+            }
+            if let crate::ast::Pattern::Guard { condition, .. } = &arm.pattern {
+                results.extend(self.walk_expr(condition));
+            }
+            results.extend(self.walk_stmts(&arm.body.stmts));
+            self.cfg
+                .add_edge(self.current_node, merge_node, EdgeKind::Normal);
+        }
+        self.current_node = merge_node;
+        self.current_condition = saved_condition;
+        results
+    }
+
+    fn collect_match_binding_names(
+        pattern: &crate::ast::Pattern,
+        out: &mut Vec<String>,
+    ) {
+        use crate::ast::Pattern;
+        match pattern {
+            Pattern::Identifier(name) => out.push(name.clone()),
+            Pattern::Tuple(items) | Pattern::Or(items) => {
+                for item in items {
+                    Self::collect_match_binding_names(item, out);
+                }
+            }
+            Pattern::Struct { fields, .. } => {
+                for (_, _, field) in fields {
+                    Self::collect_match_binding_names(field, out);
+                }
+            }
+            Pattern::Union {
+                pattern: Some(inner),
+                ..
+            } => Self::collect_match_binding_names(inner, out),
+            Pattern::Guard { pattern, .. } => {
+                Self::collect_match_binding_names(pattern, out);
+            }
+            _ => {}
+        }
+    }
+
     /// #264：字面量 Bool 条件提取（仅认 `true`/`false` 字面量，
     /// 不做 const_eval——路径条件 soundness 未解决前的保守裁剪）
     fn literal_bool(expr: &Expr) -> Option<bool> {
@@ -3134,6 +3203,8 @@ impl OwnershipChecker {
                 let else_body = else_branch.as_ref().map(|b| b.stmts.as_slice());
                 self.walk_if(condition, &then_branch.stmts, &else_ifs, else_body)
             }
+
+            Expr::Match { expr, arms, .. } => self.walk_match(expr, arms),
 
             Expr::While {
                 condition, body, ..

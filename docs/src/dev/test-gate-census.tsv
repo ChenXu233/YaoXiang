@@ -2394,6 +2394,7 @@ test_drop_lowering_while_value_binding_drops_final_holder	src/middle/lower/tests
 test_dup_plan_value_copy_stays_empty	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dup_plan_void_global_stays_value_copy	src/middle/lower/tests/lifecycle.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dup_plan_move_consume_rejects_second_read	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_match_arm_reads_moved_value_reports_e2014	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dup_plan_generic_move_payload_rejects_second_read	src/middle/lower/tests/lifecycle.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dup_plan_generic_wrong_return_reports_signature_mismatch	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dup_plan_generic_extra_type_param_reports_signature_mismatch	src/middle/lower/tests/lifecycle.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
