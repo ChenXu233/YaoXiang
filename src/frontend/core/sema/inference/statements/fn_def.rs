@@ -717,6 +717,54 @@ impl StatementChecker {
         }
         Ok(())
     }
+    /// 为未注解绑定补全推断确定的返回位（非拒绝式，不新增诊断）。
+    ///
+    /// 未注解分支在体检查前注册的返回位是自由 `TypeVar` 且不设置
+    /// `expected_return_type`，体尾 `return` 与尾表达式均不与它统一。这里收集体
+    /// 检查已算出的载荷与尾值，先在克隆 solver 沙箱试统一——全部相容且结果不含
+    /// 未解 TypeVar 时才提交真实 solver 并按声明键回写 `type_ledger`/`scope` 中的
+    /// 函数类型；不一致或仍含变量时直接不写回，维持原有类型与诊断不变。
+    fn bind_inferred_return_type(
+        &mut self,
+        name: &str,
+        decl_stmt_key: usize,
+        fn_type: MonoType,
+        mut candidates: Vec<MonoType>,
+        tail_ty: Option<MonoType>,
+    ) {
+        let MonoType::Fn { return_type, .. } = &fn_type else {
+            return;
+        };
+        if let Some(tail) = tail_ty {
+            candidates.push(tail);
+        }
+        candidates.retain(|ty| *ty != MonoType::Never);
+        if candidates.is_empty() {
+            return;
+        }
+        let mut trial = self.solver.clone();
+        for ty in &candidates {
+            if trial.unify(return_type, ty).is_err() {
+                return;
+            }
+        }
+        let resolved_ret = trial.resolve_type(return_type);
+        if resolved_ret == MonoType::Never
+            || crate::frontend::core::types::substitute::contains_type_vars(&resolved_ret)
+        {
+            return;
+        }
+        if self.solver.unify(return_type, &resolved_ret).is_err() {
+            return;
+        }
+        let resolved_fn_type = self.solver.resolve_type(&fn_type);
+        self.scope.update_var_type_at_declaration(
+            name,
+            decl_stmt_key,
+            PolyType::mono(resolved_fn_type),
+        );
+    }
+
     /// 检查函数语句
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_fn_stmt(
@@ -927,6 +975,7 @@ impl StatementChecker {
         // 类型参数名 → 新鲜类型变量（与签名同一批变量）：函数体值位置引用
         // 类型参数（如 `Result(T, E).err(e)` 的 T/E）以此为解析依据。
         let mut value_sig: Option<(Vec<MonoType>, MonoType)> = None;
+        let mut inferred_fn_binding: Option<(usize, MonoType)> = None;
         let mut type_param_vars: std::collections::HashMap<String, MonoType> =
             std::collections::HashMap::new();
         if let Some(type_ann) = type_annotation {
@@ -1098,8 +1147,14 @@ impl StatementChecker {
                 params: param_types,
                 return_type: Box::new(self.solver.new_var()),
             };
-            self.scope
-                .add_var(name.to_string(), PolyType::mono(fn_type), false, name_span);
+            let decl_stmt_key = self.scope.current_stmt_key();
+            self.scope.add_var(
+                name.to_string(),
+                PolyType::mono(fn_type.clone()),
+                false,
+                name_span,
+            );
+            inferred_fn_binding = Some((decl_stmt_key, fn_type));
         }
 
         // Result 错误类型（用于 `?` 运算符检查）——取值级返回类型的 E 位
@@ -1191,6 +1246,7 @@ impl StatementChecker {
             std::collections::HashMap::new()
         };
 
+        let saved_inferred_returns = std::mem::take(&mut self.inferred_return_types);
         let out = self.check_fn_def_with_subst(
             name,
             &params,
@@ -1201,6 +1257,21 @@ impl StatementChecker {
             declared_value_params.as_deref(),
             &type_param_vars,
         );
+        let inferred_returns =
+            std::mem::replace(&mut self.inferred_return_types, saved_inferred_returns);
+
+        if out.is_ok() {
+            if let Some((decl_stmt_key, fn_type)) = inferred_fn_binding {
+                let tail_ty = self.body_value_ty(body_stmts, expression_body);
+                self.bind_inferred_return_type(
+                    name,
+                    decl_stmt_key,
+                    fn_type,
+                    inferred_returns,
+                    tail_ty,
+                );
+            }
+        }
 
         // Clear expected return type after function body checking
         self.expected_return_type = None;

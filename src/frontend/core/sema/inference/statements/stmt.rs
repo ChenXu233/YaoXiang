@@ -344,6 +344,7 @@ impl StatementChecker {
                     ));
                 }
                 let found = self.check_expr(expr)?;
+                self.inferred_return_types.push(found.clone());
                 // RFC-010a 规则②：return 值与最近函数边界的值级返回位统一
                 //（issue #501 形态 gb2——lambda 尾表达式糖使体末位是
                 // `Return(Lambda)`，尾校验按 Never 放行，载荷类型若不在此处
@@ -358,6 +359,7 @@ impl StatementChecker {
                             .build(),
                     ));
                 }
+                self.inferred_return_types.push(MonoType::Void);
                 Ok(())
             }
             // 类型定义是模块级概念（checker.rs pass1 只扫 module.items 注册）——

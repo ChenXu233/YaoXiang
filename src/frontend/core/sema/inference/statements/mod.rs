@@ -306,6 +306,8 @@ pub struct StatementChecker {
     /// 此前用 `peek_expr_type` 事后重建类型，而它只识字面量与变量，
     /// `if` / `match` / 调用等其他形态一律返回 `None` → **静默跳过校验**（#354）。
     last_expr_stmt_ty: Option<MonoType>,
+    /// 当前函数体内已推断出的 `return` 载荷类型（按函数边界保存/隔离；仅作类型补全输入）。
+    inferred_return_types: Vec<MonoType>,
     /// 当前函数**返回类型注解**的位置（#353：尾表达式不符时指向注解而非表达式）。
     tail_annotation_span: Option<crate::util::span::Span>,
     /// RFC-014 §项目模式：vendor 根目录（`<project>/.yaoxiang/vendor`）。
@@ -428,6 +430,7 @@ impl StatementChecker {
             body_imports: Vec::new(),
             import_sources: HashMap::new(),
             last_expr_stmt_ty: None,
+            inferred_return_types: Vec::new(),
             tail_annotation_span: None,
             vendor_root: None,
             semantic_imports: Vec::new(),

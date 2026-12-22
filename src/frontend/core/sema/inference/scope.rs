@@ -854,24 +854,55 @@ impl ScopeManager {
     ) {
         self.type_ledger
             .insert((self.current_stmt_key, name.to_string()), poly.clone());
+        if !self.set_var_poly_in_scopes(name, poly.clone()) {
+            // 未找到：按局部变量添加
+            self.add_var(name.to_string(), poly, false, Span::default());
+        }
+    }
+
+    /// 当前正在检查的语句键（`type_ledger` 定位键）。
+    pub fn current_stmt_key(&self) -> usize {
+        self.current_stmt_key
+    }
+
+    /// 按声明语句键同步更新 `type_ledger` 与可见作用域中的变量 `poly`。
+    ///
+    /// 供函数体推断结束后回写声明时的函数类型：不依赖当前 `current_stmt_key`
+    /// （此时它已指向体内末条语句），也不触发未找到时的 `add_var`。
+    pub fn update_var_type_at_declaration(
+        &mut self,
+        name: &str,
+        decl_stmt_key: usize,
+        poly: PolyType,
+    ) {
+        self.type_ledger
+            .insert((decl_stmt_key, name.to_string()), poly.clone());
+        self.set_var_poly_in_scopes(name, poly);
+    }
+
+    /// 按局部 → 参数 → 全局顺序更新第一个同名绑定的 `poly`；返回是否命中。
+    fn set_var_poly_in_scopes(
+        &mut self,
+        name: &str,
+        poly: PolyType,
+    ) -> bool {
         for scope in self.local_scopes.iter_mut().rev() {
             if let Some(info) = scope.get_mut(name) {
                 info.poly = poly;
-                return;
+                return true;
             }
         }
         for scope in self.param_scopes.iter_mut().rev() {
             if let Some(info) = scope.get_mut(name) {
                 info.poly = poly;
-                return;
+                return true;
             }
         }
         if let Some(info) = self.globals.get_mut(name) {
             info.poly = poly;
-            return;
+            return true;
         }
-        // 未找到：按局部变量添加
-        self.add_var(name.to_string(), poly, false, Span::default());
+        false
     }
 
     /// 检查变量是否存在于当前局部层

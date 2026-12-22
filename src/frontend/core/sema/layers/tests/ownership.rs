@@ -1588,6 +1588,83 @@ fn test_branch_guard_scope_balanced() {
 }
 
 #[test]
+fn test_typed_drop_bound_calldyn_local_registered() {
+    // Arrange: 局部 lambda 的 CallDyn 结果绑定给具名局部 kept，所有权层应为其作用域出口登记类型化 Drop 事实。
+    // 条款：RFC-009 §3.2「Drop 与释放」——拥有资源的值在其作用域正常结束时执行一次 Drop（含动态调用产生的值）。
+    fn plan_for(source: &str) -> crate::frontend::core::sema::layers::ownership::ReleasePlan {
+        let tokens = crate::frontend::core::lexer::tokenize(source)
+            .expect("typed Drop probe source must tokenize");
+        let parsed = crate::frontend::core::parser::parse_with_probe(
+            &tokens,
+            &crate::frontend::core::sema::probe::SemanticProbe,
+        );
+        assert!(
+            !parsed.has_errors,
+            "typed Drop probe source must parse: {:?}",
+            parsed.errors
+        );
+        let mut checker =
+            crate::frontend::core::sema::checker::TypeChecker::new("typed_drop_calldyn_owner");
+        let result = checker.check_module(
+            &parsed.module,
+            &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+        );
+        assert!(
+            result.diagnostics.is_empty(),
+            "typed Drop probe source must typecheck: {:?}",
+            result.diagnostics
+        );
+        result.release_plan
+    }
+
+    let source = r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = self,
+            drop = self,
+        }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = { return ProbeHandle(self.value) }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { return }
+        main: () -> Void = {
+            make_fn = () => { return ProbeHandle(1) }
+            kept = make_fn()
+            return
+        }
+    "#;
+
+    // Act
+    let plan = plan_for(source);
+    let kept_drops: Vec<&crate::frontend::core::sema::layers::ownership::TypedDrop> = plan
+        .typed_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "kept")
+        .collect();
+
+    // Assert
+    assert_eq!(
+        kept_drops.len(),
+        1,
+        "typed_drops must register exactly one typed Drop for local kept: typed={:?}, generic={:?}",
+        plan.typed_drops,
+        plan.drops
+    );
+    assert_eq!(
+        kept_drops[0].ty.type_name(),
+        "ProbeHandle",
+        "typed Drop fact for kept must carry concrete result type ProbeHandle: {:?}",
+        kept_drops[0].ty
+    );
+    assert!(
+        !crate::frontend::core::types::substitute::contains_type_vars(&kept_drops[0].ty),
+        "typed Drop fact for kept must not contain unresolved TypeVars: {:?}",
+        kept_drops[0].ty
+    );
+}
+
+#[test]
 fn test_check_ownership_entry_proves_valid_module() {
     // Arrange: 带 if 的合法模块——经证明管线入口 check_ownership 检查
     let cond = Expr::Var("c".into(), Span::default());

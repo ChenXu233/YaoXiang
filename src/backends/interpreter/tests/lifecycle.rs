@@ -602,6 +602,171 @@ fn test_native_returned_calldyn_drops_only_at_caller_discard() {
 }
 
 #[test]
+fn test_native_bound_calldyn_drops_once_at_scope_exit() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        main: () -> Void = {
+            make_fn = () => { return ProbeHandle(1) }
+            kept = make_fn()
+            return
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "bound CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        live,
+        0,
+        "bound CallDyn local must not leak its holder at scope exit (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        1,
+        "a bound CallDyn local with no inner local Drop must execute exactly one user Drop at scope exit (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "the bound CallDyn holder must be destroyed exactly once at scope exit (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
+fn test_native_bound_calldyn_dup_return_drops_each_holder_once() {
+    // Arrange: ProbeHandle 实现 Dup 契约——RFC-009 §1.2 规定返回时自动执行 Dup，原绑定在作用域出口照常释放。
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        give: () -> ProbeHandle = {
+            make_fn = () => { return ProbeHandle(1) }
+            kept = make_fn()
+            return kept
+        }
+        main: () -> Void = { give() }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Dup-return bound CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        dups,
+        1,
+        "returning a Dup-contract local must execute one user Dup (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        2,
+        "both the retained original holder and the Dup return holder must each be dropped once (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        live,
+        0,
+        "no holder may leak after Dup-return and caller discard (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "underlying resource must be destroyed only once after both holders drop (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
+fn test_native_linear_bound_calldyn_moved_drops_only_at_caller() {
+    // Arrange: LinearHandle 只实现 Drop 不实现 Dup——无 Dup 契约默认 Move，移出后源绑定在作用域出口不再 Drop。
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        give: () -> LinearHandle = {
+            make_fn = () => { return LinearHandle(1) }
+            kept = make_fn()
+            return kept
+        }
+        main: () -> Void = { give() }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "moved linear bound CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        dups,
+        0,
+        "returning a Drop-only linear local must move without Dup (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        1,
+        "a moved-out linear local must not be dropped at give scope exit, only by caller discard (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        live,
+        0,
+        "moved linear holder must not leak (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "moved linear resource must be destroyed exactly once (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
 fn test_discarded_branch_moves_release_each_taken_arm() {
     // Arrange
     let body = "(if side { make(1) } else { make(2) }); return";

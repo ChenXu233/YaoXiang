@@ -1116,6 +1116,37 @@ fn test_drop_lowering_bound_direct_call_releases_result_once() {
 }
 
 #[test]
+fn test_drop_lowering_bound_calldyn_releases_at_scope_exit() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+         main: () -> Void = {{ make_fn = () => {{ return ProbeHandle(1) }}; kept = make_fn(); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Instruction::CallDyn { dst: Some(_), .. })),
+        "binding a local closure call result must produce a CallDyn instruction: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "a bound CallDyn local must emit exactly one scope-exit user Drop: {instructions:?}"
+    );
+    crate::middle::ir::verify::verify_ssa(&module)
+        .expect("bound CallDyn scope-exit disposal must preserve strict SSA");
+}
+
+#[test]
 fn test_discarded_call_analysis_phi_incoming_counts_as_use() {
     // Arrange
     let generator = candidate_generator();
