@@ -767,6 +767,109 @@ fn test_native_linear_bound_calldyn_moved_drops_only_at_caller() {
 }
 
 #[test]
+fn test_native_exit_path_calldyn_early_return_drops_once() {
+    // Arrange: 外层局部 kept 由 CallDyn 结果绑定；内层 if side { return } 走提前返回路径，必须释放一次 kept（RFC-009 §3.2「显式返回」）。
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        abort_early: (side: Bool) -> Void = {
+            make_fn = () => { return LinearHandle(1) }
+            kept = make_fn()
+            if side { return }
+            return
+        }
+        main: () -> Void = { abort_early(true) }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "early-return bound CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        dups,
+        0,
+        "LinearHandle has no Dup contract so passing its holder must not Dup (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        1,
+        "kept must execute one user Drop before early return (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        live,
+        0,
+        "kept must not leak on the early-return path (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "kept holder must destroy its resource once before returning (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
+fn test_native_exit_path_calldyn_loop_body_drops_each_iteration() {
+    // Arrange: 循环体内每轮绑定 item = make_fn()，item 不出块也不跨轮回边携带，须在每轮词法块出口各释放一次（RFC-009 §3.2「循环」）。
+    let _counter_guard = lock_counters(2);
+    let module = native_module(
+        r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = {
+            make_fn = () => { return LinearHandle(1) }
+            for i in [1, 2] {
+                item = make_fn()
+            }
+            return
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "loop-body bound CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        dups,
+        0,
+        "loop-local LinearHandle must not execute Dup (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        2,
+        "each loop-body item must execute one user Drop at iteration end (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        live,
+        0,
+        "all loop-body holders must be released after two iterations (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
 fn test_discarded_branch_moves_release_each_taken_arm() {
     // Arrange
     let body = "(if side { make(1) } else { make(2) }); return";

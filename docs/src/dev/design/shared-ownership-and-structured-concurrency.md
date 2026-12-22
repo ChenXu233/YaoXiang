@@ -262,12 +262,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   编译器只在产生持有者的分支执行用户 Drop。具名绑定、真实返回和混合分支中的局部读取保留原有所有权。
   `CallDyn` 丢弃结果已与 direct `Call`
   共用同一候选识别、定义点释放与用户 Drop 降级管线（局部 lambda 物化返回类型的 `expr_value_type`
-  回退同步补齐）；其他非调用来源的死值和 `wrapped` 或循环携带值的用户 Drop 仍待覆盖；具名绑定
-  `CallDyn` 结果（如 `kept = make_fn()`）也已接入上游 `typed_drops`：未注解局部函数/lambda
-  绑定的返回位在候选推断一致且不含未解类型变量时回写 `type_ledger` 与
-  `scope`（非拒绝式，不一致候选不写回），
-  使 `kept` 在作用域出口执行类型化用户 Drop（带 `Dup` 契约的类型按 RFC-009 §1.2 在返回时执行 `Dup`
-  并释放原绑定）；
+  回退同步补齐）；具名绑定 `CallDyn` 结果（如 `kept = make_fn()`）也已接入上游 `typed_drops`：
+  未注解局部函数/lambda 绑定的返回位在候选推断一致且不含未解类型变量时回写 `type_ledger` 与
+  `scope`（非拒绝式，不一致候选不写回），使 `kept` 在作用域出口及提前 `return`
+  路径执行类型化用户 Drop
+  （带 `Dup` 契约的类型按 RFC-009 §1.2 在返回时执行 `Dup` 并释放原绑定）；循环词法块内 `CallDyn`
+  绑定局部的每轮出口 Drop 已接通（类型化 Drop 槽位查找与通用 Drop 统一走当前词法链 `lookup_local`，
+  消除 lowering `symbols` 与所有权 `scope_vars`
+  双栈深度错位导致的循环内 E3005）；其他非调用来源的死值
+  和跨轮携带值（`wrapped` 或循环携带）的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

@@ -1665,6 +1665,77 @@ fn test_typed_drop_bound_calldyn_local_registered() {
 }
 
 #[test]
+fn test_return_drop_exit_path_calldyn_outer_local_registered() {
+    // Arrange: 外层 kept 在内层 if side { return } 提前返回时仍存活，return_drops 应为提前返回路径登记具体类型的 Drop 事实（RFC-009 §3.2）。
+    fn plan_for(source: &str) -> crate::frontend::core::sema::layers::ownership::ReleasePlan {
+        let tokens = crate::frontend::core::lexer::tokenize(source)
+            .expect("return Drop probe source must tokenize");
+        let parsed = crate::frontend::core::parser::parse_with_probe(
+            &tokens,
+            &crate::frontend::core::sema::probe::SemanticProbe,
+        );
+        assert!(
+            !parsed.has_errors,
+            "return Drop probe source must parse: {:?}",
+            parsed.errors
+        );
+        let mut checker =
+            crate::frontend::core::sema::checker::TypeChecker::new("return_drop_calldyn_owner");
+        let result = checker.check_module(
+            &parsed.module,
+            &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+        );
+        assert!(
+            result.diagnostics.is_empty(),
+            "return Drop probe source must typecheck: {:?}",
+            result.diagnostics
+        );
+        result.release_plan
+    }
+
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = self }
+        LinearHandle.drop: (self: LinearHandle) -> Void = { return }
+        abort_early: (side: Bool) -> Void = {
+            make_fn = () => { return LinearHandle(1) }
+            kept = make_fn()
+            if side { return }
+            return
+        }
+    "#;
+
+    // Act
+    let plan = plan_for(source);
+    let kept_return_drops: Vec<&crate::frontend::core::sema::layers::ownership::TypedDrop> = plan
+        .return_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "kept")
+        .collect();
+
+    // Assert
+    assert!(
+        !kept_return_drops.is_empty(),
+        "return_drops must include outer kept on early-return paths: return_drops={:?}, typed_drops={:?}",
+        plan.return_drops,
+        plan.typed_drops
+    );
+    for drop in &kept_return_drops {
+        assert_eq!(
+            drop.ty.type_name(),
+            "LinearHandle",
+            "each return Drop entry for kept must carry concrete LinearHandle type: {:?}",
+            drop.ty
+        );
+        assert!(
+            !crate::frontend::core::types::substitute::contains_type_vars(&drop.ty),
+            "return Drop type for kept must not contain unresolved TypeVars: {:?}",
+            drop.ty
+        );
+    }
+}
+
+#[test]
 fn test_check_ownership_entry_proves_valid_module() {
     // Arrange: 带 if 的合法模块——经证明管线入口 check_ownership 检查
     let cond = Expr::Var("c".into(), Span::default());

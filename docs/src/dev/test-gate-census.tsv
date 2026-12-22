@@ -135,6 +135,8 @@ test_native_returned_calldyn_drops_only_at_caller_discard	src/backends/interpret
 test_native_bound_calldyn_drops_once_at_scope_exit	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_bound_calldyn_dup_return_drops_each_holder_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx4 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_linear_bound_calldyn_moved_drops_only_at_caller	src/backends/interpreter/tests/lifecycle.rs	assert_eqx4 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_exit_path_calldyn_early_return_drops_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx4 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_native_exit_path_calldyn_loop_body_drops_each_iteration	src/backends/interpreter/tests/lifecycle.rs	assert_eqx3 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_discarded_branch_moves_release_each_taken_arm	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_discarded_branch_void_tail_releases_selected_holder	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_discarded_branch_mixed_local_read_never_drops_twice	src/backends/interpreter/tests/lifecycle.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -955,6 +957,7 @@ test_e2e_lambda_cannot_access_outer	src/frontend/core/sema/layers/tests/ownershi
 test_e2e_spawn_accesses_outer	src/frontend/core/sema/layers/tests/ownership.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_branch_guard_scope_balanced	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_typed_drop_bound_calldyn_local_registered	src/frontend/core/sema/layers/tests/ownership.rs	assert_eqx2 assertx3 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_return_drop_exit_path_calldyn_outer_local_registered	src/frontend/core/sema/layers/tests/ownership.rs	assert_eqx1 assertx4 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_check_ownership_entry_proves_valid_module	src/frontend/core/sema/layers/tests/ownership.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_check_ownership_entry_shares_guards_cleared	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_e2e_move_not_leak_from_unreachable_branch	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

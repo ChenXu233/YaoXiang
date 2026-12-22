@@ -150,6 +150,19 @@ impl AstToIrGenerator {
         &self,
         drop: &TypedDrop,
     ) -> Option<usize> {
+        // 与通用 Drop 分支（`emit_release_drops_filtered` 的 `lookup_local(&var)`）同走
+        // 当前词法链活动槽查询：循环体在 lowering 的 `symbols` 里比所有权层 `scope_vars`
+        // 多一层循环变量作用域，槽上的 `local.scope_depth` 与 `drop.scope_depth` 计数不同源，
+        // 硬比 `local.scope_depth == drop.scope_depth + 1` 会把循环内绑定误判为缺槽（E3005）。
+        // 发射点位于块 `exit_scope` 之前且语言禁止局部遮蔽，词法链命中的即本绑定所在槽。
+        if let Some(slot) = self.lookup_local(&drop.var) {
+            if self.cur_locals.get(slot).is_some_and(|local| {
+                local.name.as_deref() == Some(drop.var.as_str())
+                    && local.origin == Some(self.cur_frame)
+            }) {
+                return Some(slot);
+            }
+        }
         self.cur_locals
             .iter()
             .enumerate()
