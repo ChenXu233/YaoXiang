@@ -1994,6 +1994,11 @@ impl OwnershipChecker {
             }
             Expr::Block(block) => self.record_block_value_dups(&block.stmts),
             Expr::While { body, .. } => self.record_block_value_dups(&body.stmts),
+            Expr::Match { arms, .. } => {
+                for arm in arms {
+                    self.record_block_value_dups(&arm.body.stmts);
+                }
+            }
             Expr::Cast { expr, .. } => self.record_consumed_value_dups(expr),
             _ => {}
         }

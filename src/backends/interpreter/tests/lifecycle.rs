@@ -2219,6 +2219,25 @@ fn test_native_field_read_temporary_drops_once() {
 }
 
 #[test]
+fn test_native_match_arm_tail_dup_read_balances_holders() {
+    // Arrange: match 表达式在赋值右值中，arm 尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            source = ProbeHandle(1)
+            h = match 1 { 1 -> source, _ -> source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

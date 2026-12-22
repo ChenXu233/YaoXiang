@@ -278,8 +278,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   Drop 释放上一轮持有者（`scope_drops` 记条件项，lowering 先落临时值、在旧值 Drop 后
   `Move` 进结果槽并重设 owning 标志；条件 Drop 守卫调用改用独立的 Void SSA 结果，
   避免无 dst 的字节码调用覆写槽 0）；赋值右值、按值实参等消费位置上的 `if` 分支尾、
-  块尾与 `while` 体尾读取 `Dup` 契约变量时会补登隐式 Dup 点（此前未登记，同一持有者
-  会被两处 Drop）；函数体尾表达式隐式返回也按同一尾值口径登记（直接尾读与 `if`
+  块尾、`while` 体尾与 `match` 各 arm 尾读取 `Dup` 契约变量时会补登隐式 Dup 点
+  （此前未登记，同一持有者会被两处 Drop；match 其余 ownership 遍历仍未整体
+  接入）；函数体尾表达式隐式返回也按同一尾值口径登记（直接尾读与 `if`
   分支尾均进入 `dups`），并把 Move/Phi 转交链上的持有权传到最终使用者（转交源
   的 `Drop(Value)` 不再降级成第二次用户 Drop，实参在 callee 运行期间仍存活）；
   显式 `return` 携带分支表达式时先捕获返回语句的 plan id 再生成表达式，不再因体尾
