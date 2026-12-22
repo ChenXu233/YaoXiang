@@ -3464,6 +3464,16 @@ impl OwnershipChecker {
         &mut self,
         stmts: &[Stmt],
     ) -> Vec<ProofResult> {
+        self.walk_stmts_inner(stmts, false)
+    }
+
+    /// `record_return_tail` 仅函数体顶层为 true：函数体尾语句是隐式返回值，
+    /// 与 `return` 表达式同款登记尾读的隐式 Dup。
+    fn walk_stmts_inner(
+        &mut self,
+        stmts: &[Stmt],
+        record_return_tail: bool,
+    ) -> Vec<ProofResult> {
         self.scope_vars.push(Vec::new());
         self.scope_keys.push(HashMap::new());
         let mut results = Vec::new();
@@ -3477,6 +3487,9 @@ impl OwnershipChecker {
                 .add_edge(self.current_node, stmt_node, EdgeKind::Normal);
             self.current_node = stmt_node;
             results.extend(self.walk_stmt(stmt));
+        }
+        if record_return_tail {
+            self.record_block_value_dups(stmts);
         }
         // 作用域退出：将本作用域内声明且仍 Alive 的变量标记为 Dropped
         // #264：判定延迟到数据流分析（Drop op 在分析时检查状态）；
@@ -3925,7 +3938,7 @@ impl OwnershipChecker {
         }
 
         // 一趟遍历：构建 CFG + 记录变量操作 + 收集待定写操作
-        let mut results = self.walk_stmts(body);
+        let mut results = self.walk_stmts_inner(body, true);
         self.cfg.exit = self.current_node;
 
         // #264：数据流分析——per-node 变量状态（汇合 meet + 循环不动点），

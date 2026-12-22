@@ -783,21 +783,6 @@ impl AstToIrGenerator {
         values: &mut Vec<ValueInfo>,
         discarded_results: &HashSet<u32>,
     ) -> Result<(), Diagnostic> {
-        // Move 到具名局部槽就是把持有者交给该槽：槽的 typed Drop 计划（作用域出口、
-        // 返回或重赋值守卫）负责那次用户 Drop。值释放事实在 Move 之后按活跃性补的
-        // 那条 Drop 只服务后端的拷贝记账，不能在这里再降级成第二次用户 Drop 调用。
-        let transferred_to_local: HashSet<u32> = blocks
-            .iter()
-            .flat_map(|block| block.instructions.iter())
-            .filter_map(|instruction| match instruction {
-                Instruction::Move {
-                    dst: Operand::Local(_),
-                    src: Operand::Value(id),
-                    ..
-                } => Some(id.0),
-                _ => None,
-            })
-            .collect();
         let mut owned_values: HashMap<u32, MonoType> = blocks
             .iter()
             .flat_map(|block| block.instructions.iter())
@@ -821,9 +806,6 @@ impl AstToIrGenerator {
                 _ => None,
             })
             .collect();
-        for id in &transferred_to_local {
-            owned_values.remove(id);
-        }
         for (frame, id) in &self.owned_move_values {
             if *frame != self.cur_frame {
                 continue;
@@ -837,6 +819,71 @@ impl AstToIrGenerator {
                 owned_values.entry(*id).or_insert_with(|| info.ty.clone());
             }
         }
+        // Move 把持有者交给目标：Move 到具名局部槽时由该槽的 typed Drop 计划
+        // （作用域出口、返回或重赋值守卫）负责那次用户 Drop；Move 到另一个 SSA
+        // 值则把持有权交给那个值，最后使用处的 Drop 才该降级成用户 Drop 调用。
+        // 分支汇合 Phi 同样在全部入边持有者都来自这条链时接过持有权。沿 Move/Phi
+        // 做不动点传递；源上的 Drop(Value) 只留给后端拷贝记账，不能再用户 Drop。
+        loop {
+            let mut changed = false;
+            for block in blocks.iter() {
+                for instruction in &block.instructions {
+                    match instruction {
+                        Instruction::Move {
+                            dst: Operand::Value(dst),
+                            src: Operand::Value(src),
+                            ..
+                        } => {
+                            if let Some(ty) = owned_values.remove(&src.0) {
+                                owned_values.insert(dst.0, ty);
+                                changed = true;
+                            }
+                        }
+                        Instruction::Move {
+                            dst: Operand::Local(_),
+                            src: Operand::Value(src),
+                            ..
+                        } => {
+                            changed |= owned_values.remove(&src.0).is_some();
+                        }
+                        Instruction::Phi {
+                            dst: Operand::Value(dst),
+                            incoming,
+                            ..
+                        } if !owned_values.contains_key(&dst.0) => {
+                            let mut ty: Option<MonoType> = None;
+                            let mut all_owned = !incoming.is_empty();
+                            for (_, operand) in incoming {
+                                let Operand::Value(src) = operand else {
+                                    all_owned = false;
+                                    break;
+                                };
+                                match owned_values.get(&src.0) {
+                                    Some(source_ty) => {
+                                        if ty.is_none() {
+                                            ty = Some(source_ty.clone());
+                                        }
+                                    }
+                                    None => {
+                                        all_owned = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if let (true, Some(ty)) = (all_owned, ty) {
+                                owned_values.insert(dst.0, ty);
+                                changed = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
         for block in blocks {
             for instruction in &mut block.instructions {
                 let Instruction::Drop { src, span } = instruction else {

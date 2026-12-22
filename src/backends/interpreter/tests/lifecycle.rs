@@ -134,6 +134,22 @@ fn native_expect_two(
     Ok(RuntimeValue::Void)
 }
 
+fn native_expect_live_two(
+    _args: &[RuntimeValue],
+    _ctx: &mut NativeContext<'_>,
+) -> Result<RuntimeValue, ExecutorError> {
+    assert_eq!(
+        (
+            DUP_CALLS.load(Ordering::SeqCst),
+            DROP_CALLS.load(Ordering::SeqCst),
+            LIVE_HOLDERS.load(Ordering::SeqCst)
+        ),
+        (1, 0, 2),
+        "the duplicated if-result argument must stay alive until the callee runs"
+    );
+    Ok(RuntimeValue::Void)
+}
+
 const DUP_DROP_SIGNATURES: &[(&str, &str)] = &[
     ("probe_dup", "(self: &Self) -> Self"),
     ("probe_drop", "(self: Self) -> Void"),
@@ -236,6 +252,9 @@ fn native_interpreter() -> Interpreter {
     interpreter
         .ffi_registry_mut()
         .register("probe_expect_two", native_expect_two);
+    interpreter
+        .ffi_registry_mut()
+        .register("probe_expect_live_two", native_expect_live_two);
     interpreter
 }
 
@@ -1947,7 +1966,12 @@ fn test_yx_generic_lifecycle_methods_execute_monomorphized_bodies() {
 
 fn assert_value_position_dup_balances(source: &str) {
     let _counter_guard = lock_counters(1);
-    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let signatures = [
+        DUP_DROP_SIGNATURES,
+        &[("probe_expect_live_two", "(marker: Int) -> Void")],
+    ]
+    .concat();
+    let module = native_module(source, &signatures);
     let execution = native_interpreter().execute_module(&module);
     assert!(
         execution.is_ok(),
@@ -2038,12 +2062,44 @@ fn test_native_call_arg_if_tail_dup_read_balances_holders() {
     // Arrange: 按值实参的 if 分支尾读 Dup 契约绑定 source。
     let source = r#"
         ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
-        take: (p: ProbeHandle) -> Void = { return }
+        take: (p: ProbeHandle) -> Void = { probe_expect_live_two(0); return }
         main: () -> Void = {
             source = ProbeHandle(1)
             take(if true { source } else { source })
             return
         }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_implicit_return_tail_dup_read_balances_holders() {
+    // Arrange: 函数体尾表达式隐式返回，尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        make: () -> ProbeHandle = { source = ProbeHandle(1); source }
+        main: () -> Void = { h = make(); return }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_implicit_return_if_tail_dup_read_balances_holders() {
+    // Arrange: 函数体尾是 if 表达式，分支尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        make: (c: Bool) -> ProbeHandle = { source = ProbeHandle(1); if c { source } else { source } }
+        main: () -> Void = { h = make(true); return }
         main()
     "#;
 
