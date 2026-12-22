@@ -1966,6 +1966,68 @@ impl OwnershipChecker {
         self.record_dup_site_type(ty, span);
     }
 
+    /// 值被消费的表达式若是分支/块/循环尾值形态，其尾值的变量读取同样要登记
+    /// 隐式 Dup（RFC-009 §1.2「分支汇合」）。值上下文由调用方限定：赋值右值、
+    /// 返回表达式、按值实参；语句位置的分支不走这里。
+    fn record_consumed_value_dups(
+        &mut self,
+        expr: &Expr,
+    ) {
+        match expr {
+            Expr::Var(name, span) => self.record_dup_site(name, *span),
+            Expr::FieldAccess { .. } => {
+                self.record_namespace_dup_site(expr, Self::expr_span(expr));
+            }
+            Expr::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                self.record_block_value_dups(&then_branch.stmts);
+                for (_, branch) in else_if_branches {
+                    self.record_block_value_dups(&branch.stmts);
+                }
+                if let Some(branch) = else_branch {
+                    self.record_block_value_dups(&branch.stmts);
+                }
+            }
+            Expr::Block(block) => self.record_block_value_dups(&block.stmts),
+            Expr::While { body, .. } => self.record_block_value_dups(&body.stmts),
+            Expr::Cast { expr, .. } => self.record_consumed_value_dups(expr),
+            _ => {}
+        }
+    }
+
+    /// 块/分支体尾语句贡献的值；尾语句自身是 StmtKind::If 时按 if 表达式的
+    /// 分支尾值继续下钻（lowering 的 generate_tail_stmt_ir 同款口径）。
+    fn record_block_value_dups(
+        &mut self,
+        stmts: &[Stmt],
+    ) {
+        let Some(last) = stmts.last() else {
+            return;
+        };
+        match &last.kind {
+            crate::ast::StmtKind::Expr(expr) => self.record_consumed_value_dups(expr),
+            crate::ast::StmtKind::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                self.record_block_value_dups(&then_branch.stmts);
+                for (_, branch) in else_if_branches {
+                    self.record_block_value_dups(&branch.stmts);
+                }
+                if let Some(branch) = else_branch {
+                    self.record_block_value_dups(&branch.stmts);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn lookup_namespace_value_type(
         &self,
         expr: &Expr,
@@ -2771,6 +2833,8 @@ impl OwnershipChecker {
                         }
                     } else if matches!(right.as_ref(), Expr::FieldAccess { .. }) {
                         self.record_namespace_dup_site(right, Self::expr_span(right));
+                    } else {
+                        self.record_consumed_value_dups(right);
                     }
                     if let Expr::Var(name, _) = left.as_ref() {
                         // 仅在变量已存在且已记录可变性时检查（重赋值场景）
@@ -3009,6 +3073,8 @@ impl OwnershipChecker {
                         && matches!(ownership, ParamOwnership::Move)
                     {
                         self.record_namespace_dup_site(arg, Self::expr_span(arg));
+                    } else if matches!(ownership, ParamOwnership::Move) {
+                        self.record_consumed_value_dups(arg);
                     }
                 }
                 results
@@ -3030,6 +3096,8 @@ impl OwnershipChecker {
                     }
                 } else if matches!(inner.as_ref(), Expr::FieldAccess { .. }) {
                     self.record_namespace_dup_site(inner, Self::expr_span(inner));
+                } else {
+                    self.record_consumed_value_dups(inner);
                 }
                 self.record_return_drop_candidates();
                 results
@@ -3300,6 +3368,8 @@ impl OwnershipChecker {
                         }
                     } else if matches!(init, Expr::FieldAccess { .. }) {
                         self.record_namespace_dup_site(init, Self::expr_span(init));
+                    } else {
+                        self.record_consumed_value_dups(init);
                     }
                 }
                 self.push_var_op(VarOp::Declare {
@@ -3350,6 +3420,8 @@ impl OwnershipChecker {
                     }
                 } else if matches!(expr.as_ref(), Expr::FieldAccess { .. }) {
                     self.record_namespace_dup_site(expr, Self::expr_span(expr));
+                } else {
+                    self.record_consumed_value_dups(expr);
                 }
                 self.record_return_drop_candidates();
                 results

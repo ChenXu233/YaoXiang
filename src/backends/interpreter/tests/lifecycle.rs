@@ -1945,6 +1945,114 @@ fn test_yx_generic_lifecycle_methods_execute_monomorphized_bodies() {
     );
 }
 
+fn assert_value_position_dup_balances(source: &str) {
+    let _counter_guard = lock_counters(1);
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "value-position Dup source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "reading a Dup-contract binding in value-tail position must call its Dup exactly once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the original binding and the duplicated value must each drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "no holder may leak or be dropped twice"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "destroy happens only after the final holder is dropped"
+    );
+}
+
+#[test]
+fn test_native_if_branch_tail_dup_read_balances_holders() {
+    // Arrange: if 表达式在赋值右值中，分支尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            source = ProbeHandle(1)
+            h = if true { source } else { source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_block_tail_dup_read_balances_holders() {
+    // Arrange: 块表达式在赋值右值中，块尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            source = ProbeHandle(1)
+            h = { source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_while_value_tail_dup_read_balances_holders() {
+    // Arrange: while 体尾读 Dup 契约绑定 source，值绑定 last 每轮写入前先求值。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            source = ProbeHandle(1)
+            mut i = 0
+            last = while i < 1 { i = i + 1; source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_call_arg_if_tail_dup_read_balances_holders() {
+    // Arrange: 按值实参的 if 分支尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = {
+            source = ProbeHandle(1)
+            take(if true { source } else { source })
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
 #[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
