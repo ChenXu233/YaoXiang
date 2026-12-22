@@ -789,13 +789,14 @@ impl AstToIrGenerator {
             .filter_map(|instruction| match instruction {
                 Instruction::Call {
                     dst: Some(Operand::Value(id)),
-                    span,
                     ..
-                } => self
-                    .release_plan
-                    .dup_type(*span)
-                    .cloned()
-                    .map(|ty| (id.0, ty)),
+                }
+                | Instruction::CallDyn {
+                    dst: Some(Operand::Value(id)),
+                    ..
+                } => values
+                    .get(id.0 as usize)
+                    .map(|info| (id.0, info.ty.clone())),
                 Instruction::Load {
                     dst: Operand::Value(id),
                     src: Operand::Local(_),
@@ -815,73 +816,6 @@ impl AstToIrGenerator {
             }
         }
         for id in discarded_results {
-            if let Some(info) = values.get(*id as usize) {
-                owned_values.entry(*id).or_insert_with(|| info.ty.clone());
-            }
-        }
-        // 新建资源的调用结果若只是作为调用实参的临时值，没有局部绑定或容器
-        // 接管释放；最后使用处的 Drop(Value) 应由该类型的 Drop 契约结算。
-        // 只沿 Move/Phi 反追实参来源，避免把 StoreIndex 等聚合写入的源误判为
-        // 临时实参（容器拥有其元素）。
-        let mut call_arg_sources: HashSet<u32> = HashSet::new();
-        let mut call_result_ids: HashSet<u32> = HashSet::new();
-        for instruction in blocks.iter().flat_map(|block| &block.instructions) {
-            if let Instruction::Call {
-                dst: Some(Operand::Value(id)),
-                ..
-            }
-            | Instruction::CallDyn {
-                dst: Some(Operand::Value(id)),
-                ..
-            } = instruction
-            {
-                call_result_ids.insert(id.0);
-            }
-            let args: &[Operand] = match instruction {
-                Instruction::Call { args, .. }
-                | Instruction::CallDyn { args, .. }
-                | Instruction::CallVirt { args, .. } => args,
-                _ => continue,
-            };
-            for arg in args {
-                if let Operand::Value(id) = arg {
-                    call_arg_sources.insert(id.0);
-                }
-            }
-        }
-        loop {
-            let mut changed = false;
-            for instruction in blocks.iter().flat_map(|block| &block.instructions) {
-                match instruction {
-                    Instruction::Move {
-                        dst: Operand::Value(dst),
-                        src: Operand::Value(src),
-                        ..
-                    } if call_arg_sources.contains(&dst.0) => {
-                        changed |= call_arg_sources.insert(src.0);
-                    }
-                    Instruction::Phi {
-                        dst: Operand::Value(dst),
-                        incoming,
-                        ..
-                    } if call_arg_sources.contains(&dst.0) => {
-                        for (_, src) in incoming {
-                            if let Operand::Value(id) = src {
-                                changed |= call_arg_sources.insert(id.0);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        for id in call_arg_sources
-            .iter()
-            .filter(|id| call_result_ids.contains(id))
-        {
             if let Some(info) = values.get(*id as usize) {
                 owned_values.entry(*id).or_insert_with(|| info.ty.clone());
             }
@@ -949,6 +883,71 @@ impl AstToIrGenerator {
             if !changed {
                 break;
             }
+        }
+
+        // 生成聚合的指令会接过操作数的持有权：把这些源沿 Move/Phi 反追出来，
+        // 从 owned_values 剔除——聚合负责后续结算，不能按「最后使用」再用户
+        // Drop 一遍（for 迭代元素的 StoreIndex 源曾因此多 Drop 一次）。
+        let mut aggregate_escaped: HashSet<u32> = HashSet::new();
+        for instruction in blocks.iter().flat_map(|block| &block.instructions) {
+            let mut mark = |op: &Operand| {
+                if let Operand::Value(id) = op {
+                    aggregate_escaped.insert(id.0);
+                }
+            };
+            match instruction {
+                Instruction::StoreIndex { src, .. }
+                | Instruction::StoreField { src, .. }
+                | Instruction::Push { src, .. }
+                | Instruction::StoreUpvalue { src, .. }
+                | Instruction::ArcNew { src, .. }
+                | Instruction::RcNew { src, .. }
+                | Instruction::ArcClone { src, .. }
+                | Instruction::PtrStore { src, .. } => mark(src),
+                Instruction::NewTuple { items, .. } => items.iter().for_each(&mut mark),
+                Instruction::CreateStruct { fields, .. } => fields.iter().for_each(&mut mark),
+                Instruction::NewDict { keys, values, .. } => {
+                    keys.iter().for_each(&mut mark);
+                    values.iter().for_each(&mut mark);
+                }
+                Instruction::CreateVariant { payload, .. } => mark(payload),
+                Instruction::MakeClosure { env, .. } => env.iter().for_each(&mut mark),
+                Instruction::Spawn { closures, .. } => closures.iter().for_each(&mut mark),
+                Instruction::SpawnFromList { closures_list, .. } => mark(closures_list),
+                _ => {}
+            }
+        }
+        loop {
+            let mut changed = false;
+            for instruction in blocks.iter().flat_map(|block| &block.instructions) {
+                match instruction {
+                    Instruction::Move {
+                        dst: Operand::Value(dst),
+                        src: Operand::Value(src),
+                        ..
+                    } if aggregate_escaped.contains(&dst.0) => {
+                        changed |= aggregate_escaped.insert(src.0);
+                    }
+                    Instruction::Phi {
+                        dst: Operand::Value(dst),
+                        incoming,
+                        ..
+                    } if aggregate_escaped.contains(&dst.0) => {
+                        for (_, op) in incoming {
+                            if let Operand::Value(id) = op {
+                                changed |= aggregate_escaped.insert(id.0);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for id in &aggregate_escaped {
+            owned_values.remove(id);
         }
 
         for block in blocks {

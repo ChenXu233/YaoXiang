@@ -2125,7 +2125,7 @@ fn test_native_explicit_return_if_tail_dup_read_balances_holders() {
     // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
 }
 
-fn assert_call_arg_temporary_drops(source: &str) {
+fn assert_constructed_temporary_drops(source: &str) {
     let _counter_guard = lock_counters(2);
     let module = native_module(source, DUP_DROP_SIGNATURES);
     let execution = native_interpreter().execute_module(&module);
@@ -2141,7 +2141,7 @@ fn assert_call_arg_temporary_drops(source: &str) {
     assert_eq!(
         DROP_CALLS.load(Ordering::SeqCst),
         2,
-        "the anchor holder and the call-argument temporary must each drop exactly once"
+        "the anchor holder and the constructed temporary must each drop exactly once"
     );
     assert_eq!(
         LIVE_HOLDERS.load(Ordering::SeqCst),
@@ -2166,7 +2166,7 @@ fn test_native_ctor_call_arg_temporary_drops_once() {
     "#;
 
     // Act
-    assert_call_arg_temporary_drops(source);
+    assert_constructed_temporary_drops(source);
 
     // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
 }
@@ -2182,7 +2182,7 @@ fn test_native_if_call_arg_temporary_drops_once() {
     "#;
 
     // Act
-    assert_call_arg_temporary_drops(source);
+    assert_constructed_temporary_drops(source);
 
     // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
 }
@@ -2198,7 +2198,22 @@ fn test_native_block_call_arg_temporary_drops_once() {
     "#;
 
     // Act
-    assert_call_arg_temporary_drops(source);
+    assert_constructed_temporary_drops(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_field_read_temporary_drops_once() {
+    // Arrange: 新建资源的调用结果只用于读取字段，没有局部绑定，仍须用户 Drop 一次。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { anchor = ProbeHandle(0); x = ProbeHandle(1).value; return }
+        main()
+    "#;
+
+    // Act
+    assert_constructed_temporary_drops(source);
 
     // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
 }

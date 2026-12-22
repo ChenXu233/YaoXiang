@@ -284,10 +284,12 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   的 `Drop(Value)` 不再降级成第二次用户 Drop，实参在 callee 运行期间仍存活）；
   显式 `return` 携带分支表达式时先捕获返回语句的 plan id 再生成表达式，不再因体尾
   语句改写 `current_plan_id` 而漏消费 return Drop 计划（E3005），该路径的
-  Dup/Drop 计数正确；新建资源的调用结果（构造器、`if`/块尾）直接作为按值实参时，
-  只沿 Move/Phi 反追实参来源，把其使用后的 `Drop(Value)` 按类型 Drop 契约结算
-  （此前保持通用 Drop，VM 为 NOP 而泄漏；不把 StoreIndex 等聚合写入源误判为
-  临时实参）；元组元素读取的同类隐式 Dup 仍待覆盖；`wrapped` 与跨轮携带值仍未
+  Dup/Drop 计数正确；新建资源的调用结果（构造器、`if`/块尾）在字段读取、按值实参等非聚合转交
+  使用上的 `Drop(Value)` 都按类型 Drop 契约结算（此前只认 Dup/consume 结果，
+  通用 Drop 在 VM 为 NOP 而泄漏）；同时沿 Move/Phi 反追聚合写入源并从
+  owned_values 剔除，避免把 StoreIndex、StoreField、NewTuple、CreateStruct、
+  MakeClosure 等的源误当临时值再 Drop（曾使 for 列表字面量元素多一次 Drop）；
+  元组元素读取的同类隐式 Dup 仍待覆盖；`wrapped` 与跨轮携带值仍未
   覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
