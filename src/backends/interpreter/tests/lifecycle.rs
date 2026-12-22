@@ -497,6 +497,111 @@ fn test_native_discarded_direct_call_releases_result() {
 }
 
 #[test]
+fn test_native_discarded_calldyn_releases_result() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        main: () -> Void = {
+            make_fn = () => { return ProbeHandle(1) }
+            make_fn()
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        live,
+        0,
+        "discarded CallDyn result must not leak holders (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        1,
+        "a fresh CallDyn result with no inner local must execute one user Drop (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "only the discarded CallDyn holder Drop may destroy the payload (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
+fn test_native_returned_calldyn_drops_only_at_caller_discard() {
+    // Arrange
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = probe_dup[0],
+            drop = probe_drop[0],
+        }
+        forward: () -> ProbeHandle = {
+            make_fn = () => { return ProbeHandle(1) }
+            return make_fn()
+        }
+        main: () -> Void = { forward() }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+    let mut interpreter = native_interpreter();
+
+    // Act
+    let execution = interpreter.execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "returned CallDyn VM run must succeed: {execution:?}"
+    );
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        live,
+        0,
+        "returned CallDyn result must reach caller and release without leaking (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        drops,
+        1,
+        "caller-discarded forward() must drop once without a premature Drop inside forward (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "payload must be destroyed exactly once after caller discard (dups={dups}, drops={drops}, live={live}, destroys={destroys})"
+    );
+}
+
+#[test]
 fn test_discarded_branch_moves_release_each_taken_arm() {
     // Arrange
     let body = "(if side { make(1) } else { make(2) }); return";

@@ -967,6 +967,99 @@ fn test_drop_lowering_discarded_direct_call_releases_result() {
 }
 
 #[test]
+fn test_drop_lowering_discarded_calldyn_releases_result() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+         main: () -> Void = {{ make_fn = () => {{ value = ProbeHandle(1); return value }}; make_fn(); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::CallDyn {
+                dst: Some(Operand::Value(_)),
+                ..
+            }
+        )),
+        "local closure call must produce a CallDyn result instruction: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "a discarded CallDyn result must execute its user Drop exactly once: {instructions:?}"
+    );
+    crate::middle::ir::verify::verify_ssa(&module)
+        .expect("discarded CallDyn disposal must preserve strict SSA");
+}
+
+#[test]
+fn test_discarded_calldyn_analysis_keeps_live_uses() {
+    // Arrange
+    let generator = candidate_generator();
+    let mut block = BasicBlock {
+        label: 0,
+        instructions: vec![
+            Instruction::CallDyn {
+                dst: Some(Operand::Value(ValueId(0))),
+                func: Operand::Local(0),
+                args: Vec::new(),
+                span: Span::dummy(),
+            },
+            Instruction::Move {
+                dst: Operand::Value(ValueId(1)),
+                src: Operand::Value(ValueId(0)),
+                span: Span::dummy(),
+            },
+        ],
+        successors: Vec::new(),
+    };
+    let values = candidate_values(2);
+
+    // Act
+    let dead = generator
+        .discarded_call_results(std::slice::from_ref(&block), &values, &[], None)
+        .expect("analyzing a forwarded CallDyn result must succeed");
+    let pinned = generator
+        .discarded_call_results(
+            std::slice::from_ref(&block),
+            &values,
+            &[(ValueId(1), 0)],
+            None,
+        )
+        .expect("analyzing a pinned CallDyn forwarder must succeed");
+    block.instructions.push(Instruction::Ret {
+        value: Some(Operand::Value(ValueId(0))),
+        span: Span::dummy(),
+    });
+    let returned = generator
+        .discarded_call_results(&[block], &values, &[], None)
+        .expect("analyzing a returned CallDyn source must succeed");
+
+    // Assert
+    assert!(
+        dead.contains(&0),
+        "a dead Move forwarder must not hide a discarded CallDyn owner: {dead:?}"
+    );
+    assert!(
+        pinned.is_empty(),
+        "a pinned forwarder destination owns the value and must keep it alive: {pinned:?}"
+    );
+    assert!(
+        returned.is_empty(),
+        "a real Ret use must survive Move cancellation on a CallDyn source: {returned:?}"
+    );
+}
+
+#[test]
 fn test_discarded_branch_lowering_releases_only_unbound_results() {
     // Arrange
     let source = format!(
@@ -1042,10 +1135,10 @@ fn test_discarded_call_analysis_phi_incoming_counts_as_use() {
 
     // Act
     let without_phi = generator
-        .discarded_direct_call_results(&blocks[..1], &values, &[], None)
+        .discarded_call_results(&blocks[..1], &values, &[], None)
         .expect("bare direct Call analysis must succeed");
     let with_phi = generator
-        .discarded_direct_call_results(&blocks, &values, &[], None)
+        .discarded_call_results(&blocks, &values, &[], None)
         .expect("Phi direct Call analysis must succeed");
 
     // Assert
@@ -1105,7 +1198,7 @@ fn test_discarded_branch_loop_phi_keeps_incoming_uses() {
 
     // Act
     let discarded = generator
-        .discarded_direct_call_results(&blocks, &values, &[], Some(&MonoType::Void))
+        .discarded_call_results(&blocks, &values, &[], Some(&MonoType::Void))
         .expect("analyzing loop-carried holders must succeed");
 
     // Assert
@@ -1128,7 +1221,7 @@ fn test_discarded_branch_other_uses_protect_forwarded_owner() {
     let values = candidate_values(2);
     let analyze = |block, pins| {
         generator
-            .discarded_direct_call_results(&[block], &values, pins, None)
+            .discarded_call_results(&[block], &values, pins, None)
             .expect("analyzing a forwarded direct Call must succeed")
     };
 
@@ -1165,10 +1258,10 @@ fn test_discarded_call_analysis_pinned_value_is_not_discarded() {
 
     // Act
     let without_pin = generator
-        .discarded_direct_call_results(&blocks, &values, &[], None)
+        .discarded_call_results(&blocks, &values, &[], None)
         .expect("unpinned direct Call analysis must succeed");
     let with_pin = generator
-        .discarded_direct_call_results(&blocks, &values, &[(ValueId(0), 0)], None)
+        .discarded_call_results(&blocks, &values, &[(ValueId(0), 0)], None)
         .expect("pinned direct Call analysis must succeed");
 
     // Assert

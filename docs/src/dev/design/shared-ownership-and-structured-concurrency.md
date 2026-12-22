@@ -260,7 +260,11 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   upvalue、global（含跨模块限定名与别名）的 Dup 读取、Consume 临时值及局部 owning Drop 均有直驱；
 - C1A 的 lowering 与 VM 直驱覆盖直接调用结果经同块 `Move`、独占前驱上的前向 `Phi` 转发后丢弃的路径。
   编译器只在产生持有者的分支执行用户 Drop。具名绑定、真实返回和混合分支中的局部读取保留原有所有权。
-  `CallDyn` 丢弃结果、其他非调用来源的死值和 `wrapped` 或循环携带值的用户 Drop 仍待覆盖；
+  `CallDyn` 丢弃结果已与 direct `Call`
+  共用同一候选识别、定义点释放与用户 Drop 降级管线（局部 lambda 物化返回类型的 `expr_value_type`
+  回退同步补齐）；其他非调用来源的死值和 `wrapped` 或循环携带值的用户 Drop 仍待覆盖；具名绑定
+  `CallDyn` 结果（如 `kept = make_fn()`）的上游 `typed_drops`/`drop_type_facts`
+  产生尚未接通，仅落通用 `Drop(Local)`，归后续切片；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；
