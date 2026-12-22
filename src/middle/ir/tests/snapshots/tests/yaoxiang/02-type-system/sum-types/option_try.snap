@@ -42,7 +42,7 @@ module
     value v1: Void @block0
     value v2: Generic { name: "Option", args: [Int(64)] } @block0
     value v3: Generic { name: "Option", args: [Int(64)] } @block0
-    value v4: Void @block0
+    value v4: Never @block0
     value v5: Generic { name: "Option", args: [Int(64)] } @block0
     value v6: TypeRef("?") @block0
     value v7: Int(64) @block0
@@ -61,7 +61,7 @@ module
     value v20: Generic { name: "String", args: [] } @block3
     value v21: Generic { name: "Option", args: [Int(64)] } @block4
     value v22: Generic { name: "Option", args: [Int(64)] } @block4
-    value v23: Void @block4
+    value v23: Never @block4
     value v24: Generic { name: "Option", args: [Int(64)] } @block4
     value v25: TypeRef("?") @block4
     value v26: Int(64) @block4
@@ -76,11 +76,11 @@ module
     value v35: Never @block7
     value v36: Bool @block7
     value v37: Generic { name: "String", args: [] } @block7
-    value v38: Void @block1
-    value v39: Void @block3
-    value v40: Void @block5
-    value v41: Void @block7
-    value v42: Void @block8
+    value v38: Never @block1
+    value v39: Never @block3
+    value v40: Never @block5
+    value v41: Never @block7
+    value v42: Never @block8
     Load v0 <- int(4)
     CreateVariant %0 <- Option::0 v0
     Load v1 <- void

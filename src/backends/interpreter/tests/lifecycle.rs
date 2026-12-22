@@ -2305,6 +2305,80 @@ fn test_native_match_tail_move_linear_holder_balances() {
     // Assert: 共享判据钉住 dups=0、drops=1、live=0、destroys=1。
 }
 
+fn assert_linear_tail_call_arg_drops(source: &str) {
+    let _counter_guard = lock_counters(2);
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "the branch-tail linear call argument source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "a linear Drop value has no implicit Dup site to call"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the anchor holder and the moved call argument must each drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the moved call argument must not leak or be dropped twice"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "destroy happens only after the final holder is dropped"
+    );
+}
+
+#[test]
+fn test_native_if_tail_move_call_arg_drops_once() {
+    // Arrange: if 分支尾读 Move 绑定 source，结果直接作为按值实参（callee 消费）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        take: (v: LinearHandle) -> Void = { return }
+        main: () -> Void = {
+            anchor = ProbeHandle(0)
+            source = LinearHandle(1)
+            take(if true { source } else { source })
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_linear_tail_call_arg_drops(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=2（anchor + source）、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_match_tail_move_call_arg_drops_once() {
+    // Arrange: match arm 尾读 Move 绑定 source，结果直接作为按值实参（callee 消费）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        take: (v: LinearHandle) -> Void = { return }
+        main: () -> Void = {
+            anchor = ProbeHandle(0)
+            source = LinearHandle(1)
+            take(match 1 { 1 -> source, _ -> source })
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_linear_tail_call_arg_drops(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=2（anchor + source）、live=0、destroys=1。
+}
+
 #[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange

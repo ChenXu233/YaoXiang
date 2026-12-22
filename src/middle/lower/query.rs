@@ -579,6 +579,24 @@ impl AstToIrGenerator {
                 .as_ref()
                 .and_then(|tr| tr.expr_result_types.get(plan_id))
                 .cloned(),
+            ast::Expr::Match { arms, .. } => {
+                // match 结果类型：各 arm 尾值同型才采信。此前这里缺臂，match 的
+                // result_reg 只被预置 Load Void，SSA 版本/Phi 继承 Void 类型，
+                // 值释放规划看不到 needs_release → 分支尾的 LinearHandle 调用实参
+                // 没有 Drop 事实（用户 Drop 漏发）。
+                let mut result: Option<MonoType> = None;
+                for arm in arms {
+                    let arm_ty = self.block_tail_value_type(&arm.body)?;
+                    if let Some(previous) = &result {
+                        if previous != &arm_ty {
+                            return None;
+                        }
+                    } else {
+                        result = Some(arm_ty);
+                    }
+                }
+                result
+            }
             ast::Expr::Call { func, plan_id, .. } => {
                 // 调用点结果类型：sema 在 `infer_call_expr` 返回处落的表（同一节点的
                 // 同一 `PlanId`，PlanId 键控）。限定名 / native / 方法 / 泛型调用的
@@ -606,6 +624,42 @@ impl AstToIrGenerator {
                 match self.expr_value_type(func) {
                     Some(MonoType::Fn { return_type, .. }) => Some(*return_type),
                     _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// 块尾值类型（match arm 结果类型推断用）：只认块尾表达式与 if 尾。
+    fn block_tail_value_type(
+        &self,
+        block: &crate::ast::Block,
+    ) -> Option<MonoType> {
+        self.stmt_tail_value_type(block.stmts.last()?)
+    }
+
+    fn stmt_tail_value_type(
+        &self,
+        stmt: &crate::ast::Stmt,
+    ) -> Option<MonoType> {
+        match &stmt.kind {
+            crate::ast::StmtKind::Expr(expr) => self.expr_value_type(expr),
+            crate::ast::StmtKind::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                let ty = self.block_tail_value_type(then_branch)?;
+                for (_, branch) in else_if_branches {
+                    if self.block_tail_value_type(branch).as_ref() != Some(&ty) {
+                        return None;
+                    }
+                }
+                if self.block_tail_value_type(else_branch.as_ref()?)?.eq(&ty) {
+                    Some(ty)
+                } else {
+                    None
                 }
             }
             _ => None,

@@ -1981,6 +1981,7 @@ impl OwnershipChecker {
                         CopySemantics::ValueCopy => {}
                         _ => {
                             self.record_move_site(name, *span);
+                            self.consume_value_moves.insert(*span);
                             self.push_var_op(VarOp::Move {
                                 var: name.clone(),
                                 scope_depth: 0,

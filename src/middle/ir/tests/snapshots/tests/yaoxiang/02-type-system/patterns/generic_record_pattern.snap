@@ -10,11 +10,11 @@ module
     slot[1] v : Int(64) @depth2
     locals_total=4
     values_total=5
-    value v0: Void @block0
+    value v0: Int(64) @block0
     value v1: Generic { name: "Box", args: [Int(64)] } @block0
     value v2: TypeRef("?") @block0
     value v3: Int(64) @block0
-    value v4: Void @block0
+    value v4: Int(64) @block0
     Load %0 <- arg%0
     Load v0 <- void
     Load v1 <- %0
@@ -30,12 +30,12 @@ module
     slot[1] v : Int(64) @depth2
     locals_total=4
     values_total=6
-    value v0: Void @block0
+    value v0: Int(64) @block0
     value v1: Generic { name: "Box", args: [Int(64)] } @block0
     value v2: TypeRef("?") @block0
     value v3: TypeRef("?") @block0
     value v4: Int(64) @block0
-    value v5: Void @block0
+    value v5: Int(64) @block0
     Load %0 <- arg%0
     Load v0 <- void
     Load v1 <- %0
@@ -52,11 +52,11 @@ module
     slot[1] tag : Int(64) @depth2
     locals_total=4
     values_total=5
-    value v0: Void @block0
+    value v0: Int(64) @block0
     value v1: Generic { name: "Wrap", args: [Int(64)] } @block0
     value v2: TypeRef("?") @block0
     value v3: Int(64) @block0
-    value v4: Void @block0
+    value v4: Int(64) @block0
     Load %0 <- arg%0
     Load v0 <- void
     Load v1 <- %0

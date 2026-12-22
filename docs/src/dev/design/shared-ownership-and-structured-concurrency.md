@@ -280,10 +280,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   避免无 dst 的字节码调用覆写槽 0）；赋值右值、按值实参等消费位置上的 `if` 分支尾、
   块尾、`while` 体尾与 `match` 各 arm 尾读取 `Dup` 契约变量时会补登隐式 Dup 点
   （此前未登记，同一持有者会被两处 Drop）；尾读 Move 契约变量也登记 move 点，
-  并在消费表达式后的 merge 节点补 VarOp::Move（此前只按 Read 统计，原槽与结果
-  槽各 Drop 一次而 live 下溢）；`match` 的 scrutinee 与各 arm 体也接入分支 CFG
+  把该 Var span 记入 consume_value_moves（lowering 把尾读 SSA 结果计作
+  owned_move，分支尾实参才进入 owned_values 而非仍走通用 Drop），并在消费
+  表达式后的 merge 节点补 VarOp::Move（此前只按 Read 统计，原槽与结果槽各
+  Drop 一次而 live 下溢）；`match` 的 scrutinee 与各 arm 体也接入分支 CFG
   遍历，arm 内对外层变量的读/移动进入数据流（pattern 绑定按 arm 声明登记，避免
-  循环中误报 E2014；此前 match 整体落到 `_` 被跳过）；只有非 Void 返回的函数体
+  循环中误报 E2014；此前 match 整体落到 `_` 被跳过）；`expr_value_type` 补
+  Match 结果类型（沿各 arm 尾值与 if 尾递归），消除 match 结果寄存器预置
+  Load Void 后 SSA/Phi 继承 Void 的类型错误——值释放规划据真实类型为分支尾
+  实参插 Drop，并纠正 15 份快照中的结果槽/值类型；只有非 Void 返回的函数体
   才对尾表达式做隐式返回值消费（Void 函数体尾是丢弃语句，否则 `if ... else { h }`
   会把 h Move 掉却无人 Drop）；函数体尾表达式隐式返回也按同一尾值口径登记
   （直接尾读与 `if` 分支尾均进入 `dups`），并把 Move/Phi 转交链上的持有权传到

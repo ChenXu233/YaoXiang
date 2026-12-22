@@ -37,7 +37,7 @@ module
     slot[1] k : Int(64) @depth1
     locals_total=8
     values_total=18
-    value v0: Void @block0
+    value v0: Int(64) @block0
     value v1: Int(64) @block0
     value v2: Int(64) @block0
     value v3: Bool @block0
@@ -52,9 +52,9 @@ module
     value v12: Int(64) @block2
     value v13: Int(64) @block2
     value v14: Int(64) @block2
-    value v15: Void @block1
-    value v16: Void @block2
-    value v17: Void @block3
+    value v15: Int(64) @block1
+    value v16: Int(64) @block2
+    value v17: Int(64) @block3
     Load v0 <- void
     Load v1 <- %0
     Load v2 <- int(0)
