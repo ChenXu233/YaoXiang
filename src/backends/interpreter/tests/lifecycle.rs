@@ -2380,6 +2380,25 @@ fn test_native_match_tail_move_call_arg_drops_once() {
 }
 
 #[test]
+fn test_native_block_tail_move_assignment_balances() {
+    // Arrange: 赋值右值 block 尾读 Move 绑定 source；Block 初始化器曾被 walk 两遍。
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = {
+            source = LinearHandle(1)
+            h = { source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_linear_branch_tail_move_balances(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=1、live=0、destroys=1。
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

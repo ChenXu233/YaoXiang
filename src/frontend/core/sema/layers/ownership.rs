@@ -3471,24 +3471,19 @@ impl OwnershipChecker {
                     let depth = self.binding_scope_depth(&name);
                     self.set_last_var_op_depth(depth);
                 }
-                // 递归处理 Lambda/Block 函数体
-                if let Some(init) = initializer {
-                    if let Expr::Lambda { params, body, .. } = init {
-                        if !body.stmts.is_empty() {
-                            for param in params {
-                                self.push_var_op(VarOp::Declare {
-                                    var: param.name.clone(),
-                                    scope_depth: 0,
-                                });
-                                self.var_mutability.insert(param.name.clone(), param.is_mut);
-                                self.record_binding(&param.name);
-                            }
-                            results.extend(self.walk_stmts(&body.stmts));
+                // Lambda 体不在 walk_expr 的 Expr::Lambda 分支内，单独递归；
+                // Expr::Block 已由 walk_expr 遍历，不能再走一遍（会重读刚 Move 的尾值）。
+                if let Some(Expr::Lambda { params, body, .. }) = initializer {
+                    if !body.stmts.is_empty() {
+                        for param in params {
+                            self.push_var_op(VarOp::Declare {
+                                var: param.name.clone(),
+                                scope_depth: 0,
+                            });
+                            self.var_mutability.insert(param.name.clone(), param.is_mut);
+                            self.record_binding(&param.name);
                         }
-                    } else if let Expr::Block(block) = init {
-                        if !block.stmts.is_empty() {
-                            results.extend(self.walk_stmts(&block.stmts));
-                        }
+                        results.extend(self.walk_stmts(&body.stmts));
                     }
                 }
                 results

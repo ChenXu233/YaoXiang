@@ -283,7 +283,11 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   把该 Var span 记入 consume_value_moves（lowering 把尾读 SSA 结果计作
   owned_move，分支尾实参才进入 owned_values 而非仍走通用 Drop），并在消费
   表达式后的 merge 节点补 VarOp::Move（此前只按 Read 统计，原槽与结果槽各
-  Drop 一次而 live 下溢）；`match` 的 scrutinee 与各 arm 体也接入分支 CFG
+  Drop 一次而 live 下溢）；赋值初始化器为 `Expr::Block` 时，`walk_expr` 已遍历其
+  语句，旧的“递归处理 Lambda/Block 函数体”又 `walk_stmts` 一遍，令新补的 merge `VarOp::Move`
+  被第二遍读误报 E2014（`h = { source }`）；移除这次重复 block
+  遍历后 block 尾 move 计数为 dups=0、drops=1、live=0、destroys=1（Lambda 的
+  单独体遍历保留）；`match` 的 scrutinee 与各 arm 体也接入分支 CFG
   遍历，arm 内对外层变量的读/移动进入数据流（pattern 绑定按 arm 声明登记，避免
   循环中误报 E2014；此前 match 整体落到 `_` 被跳过）；`expr_value_type` 补
   Match 结果类型（沿各 arm 尾值与 if 尾递归），消除 match 结果寄存器预置
