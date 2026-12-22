@@ -3,15 +3,16 @@ title: 'RFC-024：基于 spawn 的结构化并行语义'
 status: '已接受'
 author: '晨煦'
 created: '2026-06-05'
-updated: '2026-12-17（类型化捕获、任务作用域与结果协议）'
+updated: '2026-12-22（登记 D1 实现 Issue 与迁移状态）'
 issue: '#89, #640'
 impl_status: 'not-started'
+issues_impl:
+  - '#647'
 ---
 
 # RFC-024：基于 spawn 的结构化并行语义
 
-> **实施状态**：#640 联合修订已接受，迁移实现尚未启动。RFC-032 的统一表达式降级随本次迁移接入
-> TaskScope/Future 协议。
+> **实施状态**：#640 联合修订已接受，TaskScope/Future 协议与 spawn 捕获迁移尚未启动，实施由 #647 跟踪（共享句柄底座在 C1 先行交付）。RFC-032 的统一表达式降级随本次迁移接入 TaskScope/Future 协议。
 
 本文定义 `spawn`
 的任务拆解、捕获、结果、错误与作用域语义。[RFC-032](../review/032-spawn-unified-expression.md)

@@ -43,10 +43,11 @@ description:
 - **任务作用域**：保证子任务不超过约定作用域，并在关闭时执行 join 的库协议。`TaskScope`
   只是协议职责名。
 - **任务结果**：表示任务就绪、读取、结果和错误的库类型。`Future` 只是协议职责名。
-- **跨任务能力**：决定一个值能否穿越任务边界的通用类型约束；正式名称由类型系统工作项确定。
+- **跨任务能力**：决定一个值能否穿越任务边界的通用类型约束；正式名称为
+  `TaskSafe`（RFC-011 与 RFC-024 已定名）。
 - **访问路径**：用于区分变量、字段和派生借用来源的编译期事实。
 
-TaskScope、Future 的正式模块与函数名由后续库设计确定；共享类型公共命名见 §7。
+TaskScope、Future 的正式模块与函数名由 D1 裁决（#647）；共享类型公共命名见本计划 §7「C1：通用类型与可信资源 ABI」（#645）。
 
 语义修改顺序固定为：
 
@@ -60,18 +61,18 @@ TaskScope、Future 的正式模块与函数名由后续库设计确定；共享�
 
 ## 4. 总体工作分解
 
-| 工作项 | 内容                                                | 依赖          | 放行条件                                                          |
-| ------ | --------------------------------------------------- | ------------- | ----------------------------------------------------------------- |
-| A0     | 裁决、文档映射与度量基线                            | 本计划与 #640 | 范围、删除/替换/保留账和兼容性口径完整                            |
-| B0     | 普通 Call、CallDyn 与 owned dead def 的独立安全修复 | 无            | 未修修订红判据、当前修订绿判据、O0/O2 与 VM 对照齐备              |
-| C1     | 通用类型、Dup/Drop 降级与可信资源 ABI               | A0            | 无具体共享类型名特判；证明失败关闭；ABI 有正负例                  |
-| C2     | 本地 Shared/Weak 纵向切片                           | C1            | 类型→IR→VM/AOT 全链路通过；未知形态拒绝                           |
-| D1     | 通用捕获事实、任务作用域与结果协议                  | C1            | 捕获矩阵、join、错误和任务能力均有正负例                          |
-| E1     | 旧语料迁移与语言级 ref 删除                         | C2、D1        | 迁移覆盖完整；无旧语法和 escaped_refs 生产者                      |
-| E2     | 旧 RC/Weak IR、字节码与 VM 面删除                   | E1            | 字节码升版、旧产物拒绝、opcode 与义务门禁对账                     |
-| F1     | 隐式调度 DAG 与资源名串行退役                       | D1            | Future/结果依赖单源；无 ExecutionPlan 与 ResourceKey 语言专用路径 |
-| F2     | AOT 通用库调用与结构化任务支持                      | C2、D1、B0    | 声明支持集内 VM/O0/O2 等价，未支持形态带位置拒绝                  |
-| G0     | 文档、兼容性与净缩减收口                            | E2、F1、F2    | 全部工作项终端化，账本和文档无欠账                                |
+| 工作项 | 内容                                                | 依赖          | 放行条件                                                                        |
+| ------ | --------------------------------------------------- | ------------- | ------------------------------------------------------------------------------- |
+| A0     | 裁决、文档映射与度量基线                            | 本计划与 #640 | 范围、删除/替换/保留账和兼容性口径完整                                          |
+| B0     | 普通 Call、CallDyn 与 owned dead def 的独立安全修复 | 无            | 未修修订红判据、当前修订绿判据、O0/O2 与 VM 对照齐备                            |
+| C1     | 通用类型、Dup/Drop 降级与可信资源 ABI               | A0            | 无具体共享类型名特判；证明失败关闭；最小资源与任务原语 ABI 及跨后端边界有正负例 |
+| C2     | 本地 Shared/Weak 纵向切片                           | C1            | 类型→IR→VM/AOT 全链路通过；未知形态拒绝                                         |
+| D1     | 通用捕获事实、任务作用域与结果协议                  | C1            | 捕获矩阵、join、错误和任务能力均有正负例                                        |
+| E1     | 旧语料迁移与语言级 ref 删除                         | C2、D1        | 迁移覆盖完整；无旧语法和 escaped_refs 生产者                                    |
+| E2     | 旧 RC/Weak IR、字节码与 VM 面删除                   | E1            | 字节码升版、旧产物拒绝、opcode 与义务门禁对账                                   |
+| F1     | 隐式调度 DAG 与资源名串行退役                       | D1            | Future/结果依赖单源；无 ExecutionPlan 与 ResourceKey 语言专用路径               |
+| F2     | AOT 通用库调用与结构化任务支持                      | C2、D1、B0    | 声明支持集内 VM/O0/O2 等价，未支持形态带位置拒绝                                |
+| G0     | 文档、兼容性与净缩减收口                            | E2、F1、F2    | 全部工作项终端化，账本和文档无欠账                                              |
 
 B0 与 A0 可以并行。C2 的 VM 与 AOT 适配可以分开施工，但在 C2 总体验收前不得宣称 Shared 已具备双后端支持。D1 不必等待 C2 的 AOT 部分。
 
@@ -116,11 +117,12 @@ A0 只建立计划和对账，不改语言行为。
 | 普通 Struct/List/Dict 经 spawn 隐式共享写回                                                    | 使用具有公开可变访问与同步契约的库类型                                                                                                                | 增加 Move 捕获正例、共享写回正例和普通容器冲突负例                                                                                                                            |
 | FilePath、HttpUrl、DBUrl、Console 按资源名自动串行                                             | 使用顺序求值、Future 依赖、Mutex、Channel 或库同步契约                                                                                                | 覆盖互斥路径放行、读写冲突诊断和显式同步结果顺序                                                                                                                              |
 | `spawn for` 的结果                                                                             | TaskScope 按输入顺序收集 Future 结果                                                                                                                  | 增加非 Void 结果与部分失败用例；当前 VM 丢弃结果的路径由新协议替换                                                                                                            |
+| `spawn { a, b, c }` 的结果                                                                     | TaskScope 按直接子表达式源码顺序组合结果（RFC-024 §1.1）                                                                                              | 增加多结果非 Void、解构赋值与部分失败用例；与块内语句值出口的交互按修订后 RFC-024/RFC-010a 核对                                                                               |
 | `spawn while`                                                                                  | RFC-032 新增形态；按迭代顺序收集结果（含零轮），条件在父作用域顺序求值，close 等待全部已提交任务并传播提交序首错；需要前轮结果或错误时读取对应 Future | 新增跨轮提交、显式等待、条件错误与 close 测试；9469 旧 RFC 的结果收集未定义，`?` 停止后续迭代，未 `?` 的错误被吞并继续，迁移时分别由条件 Future read/`?` 与任务体显式处理表达 |
 | spawn 块/迭代的错误                                                                            | close 等待全部任务，按提交序传播首个错误                                                                                                              | 覆盖失败后的剩余任务 join、结果 Drop、条件错误和提前返回                                                                                                                      |
 | `ref` 作为保留关键字                                                                           | `ref` 成为普通标识符                                                                                                                                  | 退役 `ref_keyword_bug.yx` 的旧诊断判据，并以普通绑定用例覆盖新行为                                                                                                            |
 | type-system 的任务内静默、跨任务 lint，RFC-008 的环策略，以及 manifesto-wtf 的“不会泄漏”旧叙述 | 使用 Weak、满足所有权与逃逸契约的区域或专用环策略                                                                                                     | 覆盖强环生命周期、Weak 断环和区域关闭时的集中析构                                                                                                                             |
-| 含旧 RC/Weak opcode 的字节码                                                                   | 使用新版本字节码与普通库调用编码                                                                                                                      | E2 将 VERSION 从 5 升为 6，验证旧产物诊断、79→73 的 opcode 库存和编解码边界                                                                                                   |
+| 含旧 RC/Weak opcode 的字节码                                                                   | 使用新版本字节码与普通库调用编码                                                                                                                      | E2 将 VERSION 从 5 升为 6（E2 阶段值），验证旧产物诊断、79→73 的 opcode 库存和编解码边界；F1 删除 Spawn 组后继续升版                                                          |
 | 含旧 Spawn/SpawnFromList 的任务指令                                                            | TaskScope/Future 落地后删除旧 Spawn 与 SpawnFromList，由普通 Call/CallDyn 和最小任务 ABI 接管                                                         | 每次指令变更分别升版并登记 opcode 库存、编解码、旧产物诊断与执行测试                                                                                                          |
 
 受影响文档见 §12，初始删除、替换与保留账见 §14。生产者/消费者表给出每项证据所在路径与符号。
@@ -144,7 +146,7 @@ A0 只建立计划和对账，不改语言行为。
 
 | 机制           | 生产端                                                                                                                      | 消费端与当前证据                                                                                                                                                                                                                  | 迁移落点                                                                                                                                               |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| spawn 专用 AST | `parse_spawn` 只接受 block/for，产 `Expr::Spawn{body:Block}` 与 `Expr::SpawnFor`                                            | formatter、placement、inference、refinement、ownership、dead_code、termination、semantic_tokens、existential、lower free-var/query/expr 消费。`spawn while/if/expr` 当前没有入口                                                  | RFC-032 统一为 `Spawn{body:Expr}`，保留 block/for 源码并扩展新形态；先撤销其中 ExecutionPlan、reads/writes/resource_vars 与保留 SpawnFromList 的旧条款 |
+| spawn 专用 AST | `parse_spawn` 只接受 block/for，产 `Expr::Spawn{body:Block}` 与 `Expr::SpawnFor`                                            | formatter、placement、inference、refinement、ownership、dead_code、termination、semantic_tokens、existential、lower free-var/query/expr 消费。`spawn while`、`spawn if` 与 `spawn expr`（含 `spawn call(x)`）当前没有入口         | RFC-032 统一为 `Spawn{body:Expr}`，保留 block/for 源码并扩展新形态；先撤销其中 ExecutionPlan、reads/writes/resource_vars 与保留 SpawnFromList 的旧条款 |
 | 静态调度分析   | `spawn/analysis.rs` 按变量名收集 reads/writes/resource_vars，`build_execution_plan` 生成 RAW/WAW 与同名资源边               | `lower/expr/spawn.rs` 与 `lower/loops.rs` 消费；`ExecutionPlan.groups` 仅用于 normalize 和分析测试，运行时另按 TaskMeta 建图                                                                                                      | F1 删除调度 DAG；通用环境、Future 和显式依赖接管                                                                                                       |
 | 捕获与结果     | `lower/expr/spawn.rs` 用 reads 构造 SynthEnv；`lower/loops.rs` 顺序收集闭包 list；`dispatch.rs` 将 spawn for 推导为 List(T) | VM 两个 SpawnFromList 分支都丢弃结果；普通 Spawn 写回 closure 寄存器。`spawn_for.yx` 不读取结果，快照还有结果类型与 closure 返回类型断链                                                                                          | D1 统一类型化环境和 Future 结果；新增非 Void、输入顺序、部分失败与结果 Drop 测试                                                                       |
 | 静态与动态依赖 | `ExecutionPlan.task_deps` 经 translator/decode 到 VM；`executor.rs::deps_from_args` 再从 Async 参数/env 发现依赖            | `ops/call.rs` 合并两类 TaskId；内部 Async 当前立即 force。`Frame::push_spawn_group` 没有生产调用者，记录不会形成非空组，Return join 通常为空，实际等待在 Spawn 臂                                                                 | D1/F1 统一为 Future 读取与 close；库 API、spawn 糖和嵌套 return 共用一套证明                                                                           |
@@ -263,10 +265,17 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；
 - C1C 的 AtomicShared/Atomic Weak
-  VM 原生底座已交付并通过独立复审；任务/Future 原语与 AOT 接合在 C1A 收口后实施，同步可变载荷、root
+  VM 原生底座已交付并通过独立复审；C1 范围内承接最小任务原语 ABI 与共享底座的跨后端消费边界接合，同步可变载荷、root
   live Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝；
 - B0 独占旧调用族的返回接管与死结果释放，C1 只增加参数消费和新类型调用事实，避免同一函数形成两套结果释放；
-- C1 完成需要类型契约、直接与动态调用、Rc/Weak、任务 ABI、失败关闭和跨后端证据全部到位，首个测试句柄通过只代表切片完成。
+- C1 完成需要通用类型契约、`Call`/`CallDyn`
+  的 Dup/Drop 降级、来源与访问路径证明、`LocalShared`/`AtomicShared`/`Weak`
+  普通库类型接入、`TaskSafe`
+  类型约束、失败关闭、最小 ABI 与跨后端边界证据全部到位；首个测试句柄通过只代表切片完成；
+- C1 的“任务 ABI”范围是任务边界值的能力与隔离契约，以及任务创建、等待、结果和错误传递原语的 ABI 形状与正负例。完整
+  `TaskScope`/`Future` 库协议、`spawn` 糖与生产任务接线归 D1；
+- C1 的“跨后端证据”范围是通用类型契约驱动的普通 `Call` 与用户 `Drop`
+  调用、以及共享句柄底座在声明支持集内的 VM 与 AOT 消费边界，支持形态通过且未支持形态带位置拒绝。完整 Shared/Weak 源级纵向切片的 AOT 最终 destroy 判据归 C2，原生结构化任务支持归 F2。
 
 ## 8. C2：Shared/Weak 纵向切片
 
@@ -294,13 +303,15 @@ VM 的 Drop 空操作不能作为回收证据。至少一条判据必须穿透 A
 
 ### 保留的语法职责
 
-- `spawn {}` 创建结构化任务作用域；
-- `spawn for` 表达并行迭代；
-- 语法糖生成显式任务环境；
-- 作用域关闭时执行 join；
-- 常用等待与结果样板可以由糖消除。
+- `spawn {}` 覆盖结构化作用域，并按直接子表达式源码顺序组合子表达式结果；
+- `spawn for` 表达并行迭代，按迭代输入顺序收集结果；
+- `spawn while` 在父作用域顺序求值条件，并按迭代顺序结算结果（含零轮）；
+- `spawn if` 在父作用域求值条件，提交选中分支并产生该分支结果；
+- `spawn expr`（含 `spawn call(x)`）提交单个表达式任务并产生表达式结果；
+- 语法糖生成显式任务环境，作用域关闭时执行 join，常用等待与结果样板可以由糖消除。
 
-普通 Lambda 继续禁止隐式捕获。spawn 糖与库任务 API 必须共用同一份环境和任务能力证明。
+普通 Lambda 继续禁止隐式捕获。spawn 糖与库任务 API 必须共用同一份环境和任务能力证明。上述形态的精确定义由 RFC-024
+§1.1 与修订后 RFC-032 承担，本节规定 D1 的验收覆盖形状；各形状的非 Void 结果与部分失败用例均为必选项。
 
 ### 捕获矩阵
 
@@ -318,8 +329,9 @@ VM 的 Drop 空操作不能作为回收证据。至少一条判据必须穿透 A
 ### join 与错误
 
 - 关闭任务作用域前必须等待全部子任务；
-- 错误优先级按 RFC-024 修订后的公开规则执行；
-- 失败路径同样完成剩余任务的 join 和作用域析构；
+- 错误优先级按 RFC-024「错误传播」执行：close 等待全部已提交任务后按提交序传播首个错误，或组合全部成功结果；
+- 失败、提前 `return` 与 `?`
+  路径同样完成剩余任务的 join，并结算其余结果、Future、捕获环境 Drop 与父路径能力恢复；
 - 嵌套作用域继承捕获事实，不建立彼此不可见的独立资源盲区。
 
 ## 10. E1/E2：迁移与旧通道删除
@@ -356,7 +368,9 @@ VM 的 Drop 空操作不能作为回收证据。至少一条判据必须穿透 A
 旧 RC 指令已有真实生产者。E2 回收 `RcNew`、`ArcNew`、`ArcClone`、`ArcDrop`、`WeakNew`、`WeakUpgrade`
 六个 opcode，`check-boundary.py` 库存从 79 项变为 73 项，`.42` 的 `file::VERSION`
 从 5 升为 6。同步删除 `EXPECTED_UNENCODED`
-中两个 Weak 条目，版本测试由 4/5 更新为 5/6，读取端对旧版本给出重新构建诊断；不得静默解释旧 opcode。`std.weak`
+中两个 Weak 条目，版本测试由 4/5 更新为 5/6，读取端对旧版本给出重新构建诊断；不得静默解释旧 opcode。这里的 79→73 与 VERSION
+6 是 E2 完成后的阶段对账值；F1 删除 `Spawn`/`SpawnFromList`
+时继续按删除的 opcode 数下调库存、按指令组递增 VERSION 并更新版本测试，G0 以 F1 完成后的终态值收口。`std.weak`
 native 与对应运行时测试按新库路径保留。
 
 ## 11. F1/F2：并行与 AOT 终清理
@@ -384,22 +398,22 @@ String/Bytes、闭包环境、Vec/Dict 的 RC 退役或保留分别由后续工�
 
 ## 12. 文档改造清单
 
-| 类别                  | 路径与当前证据                                                                                                                                                                               | 工作项与目标                                                                                                                  |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 所有权与类型 RFC      | `accepted/009a` 的借用 DAG、`ref default_str` 与旧 spawn 链接；`accepted/011` 的 ref Dup、自动 Rc/Arc 和 Send/Sync 缺席理由；`accepted/027` 的 ref 术语                                      | C1/D1 补 TaskScope 来源、路径互斥和 close；改为通用 Dup/Drop 与跨任务能力。借用 DAG 进入 K                                    |
-| 并行 RFC              | `accepted/008` 的静态 DAG、Rc/Arc 与环策略；`accepted/010` 的普通块依赖排序；`review/032` 的 ExecutionPlan、reads/writes/resource_vars 和 SpawnFromList                                      | D1/F1 改普通求值、统一 spawn 形状和 TaskScope/Future；按当前固定 worker/ready queue/coop yield 核运行时，不沿用未实现调度承诺 |
-| 执行与 FFI RFC        | `accepted/018` 的 ref 胖指针、RC 指令、静态 spawn 与资源串行；`accepted/026` 以 `.drop` 识别资源并自动串行                                                                                   | E1/E2/F1/F2 改普通 Call/CallDyn、通用 Dup/Drop、类型化访问和最小 ABI；借用 Ref 与内部 RC 保留                                 |
-| 诊断 RFC 与文案       | `accepted/013` 的 E2029；`proof/verdict.rs`、`util/diagnostic/codes/e2xxx.rs` 与六个 locales 的 spawn ref 环条目                                                                             | 撤销生产者后保留码号且永不复用；同提交核对码表、六个 locale、测试和 RFC 生命周期，错误码页构建期生成                          |
-| 条件 RFC              | `010a` 的上游表述；draft `002` 的资源串行、`034` 的 ref 展示；`011c`/`027b`/`027c` 的 q/证书/关系规格；`039` 与 `architecture/02` 的阶段模型                                                 | 只在对应工作推进时改接线；`impl ≡ ref`、`total_ref`、参考实现和借用 Ref 保持原义                                              |
-| SPEC concurrency      | `reference/language-spec/concurrency.md` 整篇仍有普通块依赖排序、借用不可跨任务、自动 Rc/Arc、否定 spawn while、资源名串行与旧运行时文法                                                     | D1/F1/E1/G0 整篇改写为统一 spawn 形状、捕获矩阵、作用域借用、TaskScope/Future、提交序结果/首错和 close                        |
-| SPEC 类型、语法与 FFI | `syntax.md` 的 RefExpr/关键字与共享写回；`type-system.md` 的 ref Dup、环策略和借用限制；`ffi.md` 的资源自动串行                                                                              | C1/D1/E1/F1 按 ValueCopy/Move/Dup/作用域借用与类型化访问重写；顶层初始化依赖序和 `ref_data = &value` 借用保留                 |
-| 标准库参考            | `reference/stdlib/weak.md` 的 ref/Arc 与 upgrade 缺口；`stdlib/index.md`、`language-spec/stdlib.md` 的模块全景；`concurrent.md`/`net.md` 的任务链接                                          | C2 写正式强弱句柄、Some/None、控制块和原子升级；D1 后按实际 exports 更新任务 API。生成区与手写区分别处理                      |
-| 开发契约              | `architecture/01` 的 17 项义务；`architecture/03` 的版本与等价判据；`llvm-aot-execution.md` 的旧布局/RC/ExecutionPlan；`verification.md` 的 ref/spawn 资源；formatter `types.md` 的 ref 规则 | C1/D1/E2/F2/G0 同步义务字段、版本、布局、普通调用、任务 ABI、结果/错误顺序、Drop 次数和父路径恢复；Γ 隔离负例保留             |
-| 教程与指南            | `tutorial/advanced/ownership`、`getting-started`、`tutorial/index.md`；`guide/language-overview.md` 的 ref/spawn；`reference/index.md` 的关键字表                                            | C2/D1/G0 使用正式库 API、真实捕获和结果/close 示例；区分无全局 GC 暂停与具体回收成本                                          |
-| 现行叙事              | `explanation/manifesto.md`、`manifesto-wtf.md`、`2006-born-language-design.md`；`docs/src/index.md` 的 DAG/编译期安全承诺；`tests/yaoxiang/99-demos/COMPARISON.md` 的 ref 替代同步概念       | G0 更新库共享、通用跨任务能力、Future 与显式同步；保留文体和历史代际叙事，删除不可证的成本与认知承诺                          |
-| README                | 根 `README.md` 的 ref/自动 Rc-Arc；`docs/gh/README.en.md` 的对应英文内容                                                                                                                     | C2/G0 分别同步库共享与准确成本口径；`docs/gh` 不在 docs auto-translate 覆盖内                                                 |
-| 语料与直驱测试        | 七个 ref 语料、`spawn_capture_standard.yx` 隐式写回、spawn env/VM/runtime/bytecode/driver/ownership/unsafe/W1003 测试                                                                        | 按测试意图迁移；拆成 Move/库共享正例和普通容器冲突负例；保留 unsafe、W1003、hard dependency、Γ 隔离与通用 opcode 判据         |
-| 工具与生成链          | `src/std/gen_docs.rs`/`gen_interfaces.rs`、code-tables、`check-obligations.py`、`test-gate-census.py`、`check-docs-truth.py` 的 ref 词表、LSP、bindgen、VSCode tmLanguage                    | C1/C2/E1/E2 先改权威源再生成；检查器词表随 lexer 更新；生成区、普查表、TRACKING、英文镜像与错误码页走各自工作流               |
+| 类别                  | 路径与当前证据                                                                                                                                                                                                                                | 工作项与目标                                                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 所有权与类型 RFC      | `accepted/009a` 已写入 TaskScope 来源与 close 条款（其头部实施状态注明代码接线未启动）；`accepted/011` 已写入通用 Dup/Drop、跨模块签名与 `TaskSafe` 条款（缺代码落地）；`accepted/027` 已接入三值与证明契约                                   | C1/D1 把 RFC-009a/011 已写条款接入代码（TaskScope 来源、路径互斥、close、`TaskSafe`、通用 Dup/Drop）并核对 RFC-027 义务与证书接线；借用活性 DAG 进入 K                     |
+| 并行 RFC              | `accepted/008` 的 spawn 内 DAG/拓扑排序、`ref → Rc/Arc` 逃逸分析与自动降级 Weak 环检测；`accepted/010` 的「`spawn {}` 利用 `{}` 依赖驱动语义」与旧 `008` 引用；`review/032` 的 ExecutionPlan、reads/writes/resource_vars 和保留 SpawnFromList | D1/F1 改普通求值、统一 spawn 形状和 TaskScope/Future；`accepted/008` 收缩为调度器与最小运行时 ABI，按当前固定 worker/ready queue/coop yield 核运行时，不沿用未实现调度承诺 |
+| 执行与 FFI RFC        | `accepted/018` 的 ref 胖指针、RC 指令、静态 spawn 与资源串行；`accepted/026` 以 `.drop` 识别资源并自动串行                                                                                                                                    | E1/E2/F1/F2 改普通 Call/CallDyn、通用 Dup/Drop、类型化访问和最小 ABI；借用 Ref 与内部 RC 保留                                                                              |
+| 诊断 RFC 与文案       | `accepted/013` 的 E2029；`proof/verdict.rs`、`util/diagnostic/codes/e2xxx.rs` 与六个 locales 的 spawn ref 环条目                                                                                                                              | 撤销生产者后保留码号且永不复用；同提交核对码表、六个 locale、测试和 RFC 生命周期，错误码页构建期生成                                                                       |
+| 条件 RFC              | `010a` 的 `spawn {}` 尾表达式值出口与 `return` 归块表述；draft `002` 的 FilePath/HttpUrl/Console 同路径自动串行、`034` 的 `ref 共享` 展示；`011c`/`027b`/`027c` 的 q/证书/关系规格；`039` 与 `architecture/02` 的阶段模型                     | 只在对应工作推进时改接线；`impl ≡ ref`、`total_ref`、参考实现和借用 Ref 保持原义                                                                                           |
+| SPEC concurrency      | `reference/language-spec/concurrency.md` 整篇仍有普通块依赖排序、借用不可跨任务、自动 Rc/Arc、否定 spawn while、资源名串行与旧运行时文法                                                                                                      | D1/F1/E1/G0 整篇改写为统一 spawn 形状、捕获矩阵、作用域借用、TaskScope/Future、提交序结果/首错和 close                                                                     |
+| SPEC 类型、语法与 FFI | `syntax.md` 的 RefExpr/关键字与共享写回；`type-system.md` 的 ref Dup、环策略和借用限制；`ffi.md` 的资源自动串行                                                                                                                               | C1/D1/E1/F1 按 ValueCopy/Move/Dup/作用域借用与类型化访问重写；顶层初始化依赖序和 `ref_data = &value` 借用保留                                                              |
+| 标准库参考            | `reference/stdlib/weak.md` 的 ref/Arc 与 upgrade 缺口；`stdlib/index.md`、`language-spec/stdlib.md` 的模块全景；`concurrent.md`/`net.md` 的任务链接                                                                                           | C2 写正式强弱句柄、Some/None、控制块和原子升级；D1 后按实际 exports 更新任务 API。生成区与手写区分别处理                                                                   |
+| 开发契约              | `architecture/01` 的 17 项义务；`architecture/03` 的版本与等价判据；`llvm-aot-execution.md` 的旧布局/RC/ExecutionPlan；`verification.md` 的 ref/spawn 资源；formatter `types.md` 的 ref 规则                                                  | C1/D1/E2/F2/G0 同步义务字段、版本、布局、普通调用、任务 ABI、结果/错误顺序、Drop 次数和父路径恢复；Γ 隔离负例保留                                                          |
+| 教程与指南            | `tutorial/advanced/ownership`、`getting-started`、`tutorial/index.md`；`guide/language-overview.md` 的 ref/spawn；`reference/index.md` 的关键字表                                                                                             | C2/D1/G0 使用正式库 API、真实捕获和结果/close 示例；区分无全局 GC 暂停与具体回收成本                                                                                       |
+| 现行叙事              | `explanation/manifesto.md`、`manifesto-wtf.md`、`2006-born-language-design.md`；`docs/src/index.md` 的 DAG/编译期安全承诺；`tests/yaoxiang/99-demos/COMPARISON.md` 的 ref 替代同步概念                                                        | G0 更新库共享、通用跨任务能力、Future 与显式同步；保留文体和历史代际叙事，删除不可证的成本与认知承诺                                                                       |
+| README                | 根 `README.md` 的 ref/自动 Rc-Arc；`docs/gh/README.en.md` 的对应英文内容                                                                                                                                                                      | C2/G0 分别同步库共享与准确成本口径；`docs/gh` 不在 docs auto-translate 覆盖内                                                                                              |
+| 语料与直驱测试        | 七个 ref 语料、`spawn_capture_standard.yx` 隐式写回、spawn env/VM/runtime/bytecode/driver/ownership/unsafe/W1003 测试                                                                                                                         | 按测试意图迁移；拆成 Move/库共享正例和普通容器冲突负例；保留 unsafe、W1003、hard dependency、Γ 隔离与通用 opcode 判据                                                      |
+| 工具与生成链          | `src/std/gen_docs.rs`/`gen_interfaces.rs`、code-tables、`check-obligations.py`、`test-gate-census.py`、`check-docs-truth.py` 的 ref 词表、LSP、bindgen、VSCode tmLanguage                                                                     | C1/C2/E1/E2 先改权威源再生成；检查器词表随 lexer 更新；生成区、普查表、TRACKING、英文镜像与错误码页走各自工作流                                                            |
 
 保留白名单包括 `Type::Ref`、`MonoType::Ref`、`PtrFromRef`、Borrow/Release、RFC-009a
 DAG、通用 Drop/ReleasePlan、String/Bytes 与容器内部 RC，以及 git ref、`ref_data`
@@ -507,22 +521,24 @@ references 和模块循环引用。通用规则文件、deprecated/rejected/arch
 - [x] A0 完成生产者/消费者与度量基线；
 - [x] B0 完成独立内存安全红绿证据；
 - [x] RFC-009 与 RFC-024 完成就地修订；
-- [ ] C1 通用类型、证明与资源 ABI 通过评审；
-- [ ] C2 本地 Shared/Weak 纵向切片通过；
-- [ ] D1 任务作用域与捕获矩阵通过；
-- [ ] E1/E2 完成 ref 与旧执行通道删除；
-- [ ] F1/F2 完成并行和 AOT 终清理；
-- [ ] G0 完成文档、兼容性与净缩减收口。
+- [ ] C1 通用类型、证明与资源 ABI 通过评审（实现 Issue #645）；
+- [ ] C2 本地 Shared/Weak 纵向切片通过（实现 Issue #646）；
+- [ ] D1 任务作用域与捕获矩阵通过（实现 Issue #647）；
+- [ ] E1 完成语料迁移与语言级 ref 删除（实现 Issue #648）；
+- [ ] E2 完成旧 RC/Weak IR、字节码与 VM 面删除（实现 Issue #649）；
+- [ ] F1 完成隐式调度 DAG 与资源名串行退役（实现 Issue #650）；
+- [ ] F2 完成 AOT 通用库调用与结构化任务支持（实现 Issue #651）；
+- [ ] G0 完成文档、兼容性与净缩减收口（实现 Issue #652）。
 
 ## 16. 后续库设计工作项
 
 以下事项在对应实现 Issue 中裁决，不阻塞本计划启动：
 
-- Future 读取与等待糖的直觉写法；
-- 作用域可变借用的路径拆分与 join 恢复；
-- 可选作用域区域的归属、逃逸提升和集中析构；
-- 字节码版本迁移和旧产物诊断；
-- wasm、无 OS 线程和无 AOT 目标的库导出边界。
+- Future 读取与等待糖的直觉写法（D1，#647）；
+- 作用域可变借用的路径拆分与 join 恢复（C1 来源/路径证明 #645 与 D1 #647 衔接）；
+- 可选作用域区域的归属、逃逸提升和集中析构（C2 #646 扩面与 D1 #647 衔接）；
+- 字节码版本迁移和旧产物诊断（E2 #649 与 F1 #650 按各自升版批次结算）；
+- wasm、无 OS 线程和无 AOT 目标的库导出边界（C1 #645、C2 #646 与 D1 #647 按导出模块归属裁决）。
 
 ## 参考
 
