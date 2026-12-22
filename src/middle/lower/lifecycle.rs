@@ -819,6 +819,73 @@ impl AstToIrGenerator {
                 owned_values.entry(*id).or_insert_with(|| info.ty.clone());
             }
         }
+        // 新建资源的调用结果若只是作为调用实参的临时值，没有局部绑定或容器
+        // 接管释放；最后使用处的 Drop(Value) 应由该类型的 Drop 契约结算。
+        // 只沿 Move/Phi 反追实参来源，避免把 StoreIndex 等聚合写入的源误判为
+        // 临时实参（容器拥有其元素）。
+        let mut call_arg_sources: HashSet<u32> = HashSet::new();
+        let mut call_result_ids: HashSet<u32> = HashSet::new();
+        for instruction in blocks.iter().flat_map(|block| &block.instructions) {
+            if let Instruction::Call {
+                dst: Some(Operand::Value(id)),
+                ..
+            }
+            | Instruction::CallDyn {
+                dst: Some(Operand::Value(id)),
+                ..
+            } = instruction
+            {
+                call_result_ids.insert(id.0);
+            }
+            let args: &[Operand] = match instruction {
+                Instruction::Call { args, .. }
+                | Instruction::CallDyn { args, .. }
+                | Instruction::CallVirt { args, .. } => args,
+                _ => continue,
+            };
+            for arg in args {
+                if let Operand::Value(id) = arg {
+                    call_arg_sources.insert(id.0);
+                }
+            }
+        }
+        loop {
+            let mut changed = false;
+            for instruction in blocks.iter().flat_map(|block| &block.instructions) {
+                match instruction {
+                    Instruction::Move {
+                        dst: Operand::Value(dst),
+                        src: Operand::Value(src),
+                        ..
+                    } if call_arg_sources.contains(&dst.0) => {
+                        changed |= call_arg_sources.insert(src.0);
+                    }
+                    Instruction::Phi {
+                        dst: Operand::Value(dst),
+                        incoming,
+                        ..
+                    } if call_arg_sources.contains(&dst.0) => {
+                        for (_, src) in incoming {
+                            if let Operand::Value(id) = src {
+                                changed |= call_arg_sources.insert(id.0);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for id in call_arg_sources
+            .iter()
+            .filter(|id| call_result_ids.contains(id))
+        {
+            if let Some(info) = values.get(*id as usize) {
+                owned_values.entry(*id).or_insert_with(|| info.ty.clone());
+            }
+        }
         // Move 把持有者交给目标：Move 到具名局部槽时由该槽的 typed Drop 计划
         // （作用域出口、返回或重赋值守卫）负责那次用户 Drop；Move 到另一个 SSA
         // 值则把持有权交给那个值，最后使用处的 Drop 才该降级成用户 Drop 调用。

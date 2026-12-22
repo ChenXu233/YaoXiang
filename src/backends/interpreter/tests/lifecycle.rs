@@ -2125,6 +2125,84 @@ fn test_native_explicit_return_if_tail_dup_read_balances_holders() {
     // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
 }
 
+fn assert_call_arg_temporary_drops(source: &str) {
+    let _counter_guard = lock_counters(2);
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "call-argument temporary source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "the temporary does not pass through an implicit Dup site"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the anchor holder and the call-argument temporary must each drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "no temporary holder may leak or be dropped twice"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "destroy happens only after the final holder is dropped"
+    );
+}
+
+#[test]
+fn test_native_ctor_call_arg_temporary_drops_once() {
+    // Arrange: 新建资源的调用结果直接作为按值实参，调用结束后须用户 Drop 一次。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { anchor = ProbeHandle(0); take(ProbeHandle(1)); return }
+        main()
+    "#;
+
+    // Act
+    assert_call_arg_temporary_drops(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_if_call_arg_temporary_drops_once() {
+    // Arrange: if 表达式的新建结果经分支汇合后直接作为按值实参。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { anchor = ProbeHandle(0); take(if true { ProbeHandle(1) } else { ProbeHandle(2) }); return }
+        main()
+    "#;
+
+    // Act
+    assert_call_arg_temporary_drops(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_block_call_arg_temporary_drops_once() {
+    // Arrange: 块表达式的新建结果直接作为按值实参。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { anchor = ProbeHandle(0); take({ ProbeHandle(1) }); return }
+        main()
+    "#;
+
+    // Act
+    assert_call_arg_temporary_drops(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=2、live=0、destroys=1。
+}
+
 #[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
