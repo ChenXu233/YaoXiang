@@ -2110,6 +2110,22 @@ fn test_native_implicit_return_if_tail_dup_read_balances_holders() {
 }
 
 #[test]
+fn test_native_explicit_return_if_tail_dup_read_balances_holders() {
+    // Arrange: 显式 return 一个 if 表达式，分支尾读 Dup 契约绑定 source。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        make: (c: Bool) -> ProbeHandle = { source = ProbeHandle(1); return if c { source } else { source } }
+        main: () -> Void = { h = make(true); return }
+        main()
+    "#;
+
+    // Act
+    assert_value_position_dup_balances(source);
+
+    // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

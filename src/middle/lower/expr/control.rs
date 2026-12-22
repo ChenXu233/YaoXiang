@@ -173,16 +173,19 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
+        // 返回表达式的生成可能经过分支块并改写 current_plan_id（体尾语句的 plan），
+        // 必须先用返回语句自身的 plan id 取走 return Drop 计划。
+        let return_plan = self.current_plan_id;
         // 生成返回指令
         if let Some(e) = expr {
             self.generate_expr_ir(e, result_reg.clone(), instructions, constants)?;
-            self.emit_early_release_drops(self.current_plan_id, instructions)?;
+            self.emit_early_release_drops(return_plan, instructions)?;
             instructions.push(Instruction::Ret {
                 value: Some(result_reg.clone()),
                 span: self.cur_span,
             });
         } else {
-            self.emit_early_release_drops(self.current_plan_id, instructions)?;
+            self.emit_early_release_drops(return_plan, instructions)?;
             instructions.push(Instruction::Ret {
                 value: None,
                 span: self.cur_span,

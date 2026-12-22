@@ -282,7 +282,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   会被两处 Drop）；函数体尾表达式隐式返回也按同一尾值口径登记（直接尾读与 `if`
   分支尾均进入 `dups`），并把 Move/Phi 转交链上的持有权传到最终使用者（转交源
   的 `Drop(Value)` 不再降级成第二次用户 Drop，实参在 callee 运行期间仍存活）；
-  元组元素读取的同类隐式 Dup 与显式 `return` 分支尾的既有 E3005 仍待覆盖；
+  显式 `return` 携带分支表达式时先捕获返回语句的 plan id 再生成表达式，不再因体尾
+  语句改写 `current_plan_id` 而漏消费 return Drop 计划（E3005），该路径的
+  Dup/Drop 计数正确；元组元素读取的同类隐式 Dup 仍待覆盖；
   `wrapped` 与跨轮携带值仍未覆盖，零迭代仍为既有 Void 残留；其他非调用来源的
   死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
