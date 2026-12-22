@@ -215,7 +215,33 @@ impl AstToIrGenerator {
         self.set_ownership_flag(name, slot, true, instructions)
     }
 
-    fn set_ownership_flag(
+    /// Move 进具名槽后若该槽存在 owning 标志，把它置回 true（条件 Drop 守卫下一轮放行）。
+    pub(in crate::middle) fn mark_owning_flag_after_write(
+        &mut self,
+        target: &Operand,
+        instructions: &mut Vec<Instruction>,
+    ) {
+        let Operand::Local(slot) = target else {
+            return;
+        };
+        let Some(local) = self.cur_locals.get(*slot) else {
+            return;
+        };
+        let Some(name) = local.name.clone() else {
+            return;
+        };
+        let depth = local.scope_depth;
+        let Some(flag) = self.ownership_flags.get(&(depth, name)).copied() else {
+            return;
+        };
+        instructions.push(Instruction::Load {
+            dst: Operand::Local(flag),
+            src: Operand::Const(ConstValue::Bool(true)),
+            span: self.cur_span,
+        });
+    }
+
+    pub(in crate::middle) fn set_ownership_flag(
         &mut self,
         name: &str,
         slot: usize,
@@ -295,8 +321,12 @@ impl AstToIrGenerator {
             return Ok(());
         }
         let guard_name = self.drop_guard_function(&drop.ty, call, span)?;
+        // 无 dst 的字节码调用写回槽 0，会覆盖活跃的那个具名局部；
+        // 给守卫的 Void 返回值一个独立的 SSA 定义，避免槽 0 被清零。
+        let guard_result = self.next_temp_reg();
+        self.note_value_type(&guard_result, MonoType::Void);
         instructions.push(Instruction::Call {
-            dst: None,
+            dst: Some(guard_result),
             func: Operand::Const(ConstValue::String(guard_name)),
             args: vec![Operand::Local(flag), Operand::Local(slot)],
             span,

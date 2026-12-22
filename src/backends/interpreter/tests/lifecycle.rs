@@ -1714,6 +1714,54 @@ fn test_native_while_value_binding_drops_final_holder() {
 }
 
 #[test]
+fn test_native_while_value_overwrite_drops_previous_holder() {
+    // Arrange: 两轮 while 的体尾值各构造一个持有者；第二轮覆写结果槽前须经条件
+    // Drop 释放第一轮的持有者（RFC-009 §3.2「Drop 与释放」与「循环」）。
+    let _counter_guard = lock_counters(2);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            mut i = 0
+            last = while i < 2 { i = i + 1; ProbeHandle(1) }
+            return
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "multi-iteration while value must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "the loop value must not be duplicated between iterations"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the overwritten holder and the final while value holder must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "multi-iteration while value must not leak a previous holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final holder drop may destroy the payload"
+    );
+}
+
+#[test]
 fn test_owning_rebase_phi_preserves_jump_and_value() {
     // Arrange
     let _counter_guard = lock_counters(1);

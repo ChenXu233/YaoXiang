@@ -1284,6 +1284,16 @@ impl AstToIrGenerator {
                             span: self.cur_span,
                         });
                     } else {
+                        if matches!(expr, ast::Expr::While { .. })
+                            && self
+                                .release_plan
+                                .typed_drops
+                                .values()
+                                .flatten()
+                                .any(|drop| drop.var == name && drop.conditional)
+                        {
+                            self.set_ownership_flag(&name, var_idx, false, instructions)?;
+                        }
                         self.generate_expr_ir(
                             expr,
                             Operand::Local(var_idx),

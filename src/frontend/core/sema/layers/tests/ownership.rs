@@ -1791,25 +1791,39 @@ fn test_typed_drop_while_value_binding_registered() {
         .filter(|drop| drop.var == "last")
         .collect();
 
-    // Assert
+    // Assert: 体尾边界一条条件化（覆写上一轮持有者），作用域出口一条非条件化（释放终值）。
     assert_eq!(
         last_drops.len(),
-        1,
-        "typed_drops must register exactly one typed Drop for the while value binding last: typed={:?}, generic={:?}",
+        2,
+        "typed_drops must register a conditional loop-body Drop plus the scope-exit Drop for last: typed={:?}, generic={:?}",
         plan.typed_drops,
         plan.drops
     );
     assert_eq!(
-        last_drops[0].ty.type_name(),
-        "ProbeHandle",
-        "typed Drop fact for last must carry concrete ProbeHandle type: {:?}",
-        last_drops[0].ty
+        last_drops.iter().filter(|drop| drop.conditional).count(),
+        1,
+        "exactly one typed Drop for last must be conditional (per-iteration overwrite guard): {:?}",
+        last_drops
     );
-    assert!(
-        !crate::frontend::core::types::substitute::contains_type_vars(&last_drops[0].ty),
-        "typed Drop fact for last must not contain unresolved TypeVars: {:?}",
-        last_drops[0].ty
+    assert_eq!(
+        last_drops.iter().filter(|drop| !drop.conditional).count(),
+        1,
+        "exactly one typed Drop for last must be unconditional (scope exit): {:?}",
+        last_drops
     );
+    for drop in &last_drops {
+        assert_eq!(
+            drop.ty.type_name(),
+            "ProbeHandle",
+            "typed Drop fact for last must carry concrete ProbeHandle type: {:?}",
+            drop.ty
+        );
+        assert!(
+            !crate::frontend::core::types::substitute::contains_type_vars(&drop.ty),
+            "typed Drop fact for last must not contain unresolved TypeVars: {:?}",
+            drop.ty
+        );
+    }
 }
 
 #[test]

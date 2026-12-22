@@ -5,91 +5,95 @@ module
     slot[2] j : Int(64) @depth1
     slot[3] total : Int(64) @depth1
     locals_total=7
-    values_total=32
+    values_total=34
     value v0: Bool @block1
     value v1: Int(64) @block1
     value v2: Int(64) @block1
     value v3: Int(64) @block2
     value v4: Int(64) @block2
-    value v5: Never @block3
-    value v6: Bool @block3
-    value v7: Int(64) @block3
+    value v5: Int(64) @block2
+    value v6: Never @block3
+    value v7: Bool @block3
     value v8: Int(64) @block3
-    value v9: Generic { name: "String", args: [] } @block3
-    value v10: Never @block3
-    value v11: Bool @block3
-    value v12: Int(64) @block3
+    value v9: Int(64) @block3
+    value v10: Generic { name: "String", args: [] } @block3
+    value v11: Never @block3
+    value v12: Bool @block3
     value v13: Int(64) @block3
-    value v14: Generic { name: "String", args: [] } @block3
-    value v15: Bool @block4
-    value v16: Int(64) @block4
+    value v14: Int(64) @block3
+    value v15: Generic { name: "String", args: [] } @block3
+    value v16: Bool @block4
     value v17: Int(64) @block4
-    value v18: Int(64) @block5
+    value v18: Int(64) @block4
     value v19: Int(64) @block5
     value v20: Int(64) @block5
     value v21: Int(64) @block5
-    value v22: Never @block6
-    value v23: Bool @block6
-    value v24: Int(64) @block6
-    value v25: Int(64) @block6
-    value v26: Generic { name: "String", args: [] } @block6
-    value v27: Never @block6
-    value v28: Bool @block6
-    value v29: Int(64) @block6
-    value v30: Int(64) @block6
-    value v31: Generic { name: "String", args: [] } @block6
+    value v22: Int(64) @block5
+    value v23: Int(64) @block5
+    value v24: Never @block6
+    value v25: Bool @block6
+    value v26: Int(64) @block6
+    value v27: Int(64) @block6
+    value v28: Generic { name: "String", args: [] } @block6
+    value v29: Never @block6
+    value v30: Bool @block6
+    value v31: Int(64) @block6
+    value v32: Int(64) @block6
+    value v33: Generic { name: "String", args: [] } @block6
     Load %0 <- int(0)
     Load %1 <- void
     Load v1 <- %0
     Load v2 <- int(3)
     Lt v0 <- v1, v2
-    JmpIfNot v0 -> instr(11)
+    JmpIfNot v0 -> instr(12)
+    Load v4 <- %0
+    Load v5 <- int(1)
+    Add %0 <- v4, v5
     Load v3 <- %0
-    Load v4 <- int(1)
-    Add %0 <- v3, v4
-    Load %1 <- %0
+    Move %1 <- v3
     Jmp -> instr(2)
-    Load v7 <- %0
-    Load v8 <- int(3)
-    Eq v6 <- v7, v8
-    Load v9 <- string("循环应执行 3 次，i 累加到 3")
-    Call v5 <- string("std.assert.assert") [v6, v9] (def=d0)
-    Drop v9
-    Load v12 <- %1
-    Load v13 <- int(3)
-    Eq v11 <- v12, v13
-    Load v14 <- string("循环的值应为末次迭代的尾表达式值 3")
-    Call v10 <- string("std.assert.assert") [v11, v14] (def=d0)
-    Drop v14
+    Load v8 <- %0
+    Load v9 <- int(3)
+    Eq v7 <- v8, v9
+    Load v10 <- string("循环应执行 3 次，i 累加到 3")
+    Call v6 <- string("std.assert.assert") [v7, v10] (def=d0)
+    Drop v10
+    Load v13 <- %1
+    Load v14 <- int(3)
+    Eq v12 <- v13, v14
+    Load v15 <- string("循环的值应为末次迭代的尾表达式值 3")
+    Call v11 <- string("std.assert.assert") [v12, v15] (def=d0)
+    Drop v15
     Load %2 <- int(0)
     Load %3 <- void
-    Load v16 <- %2
-    Load v17 <- int(4)
-    Lt v15 <- v16, v17
-    JmpIfNot v15 -> instr(36)
-    Load v18 <- %2
-    Load v19 <- int(1)
-    Add %2 <- v18, v19
+    Load v17 <- %2
+    Load v18 <- int(4)
+    Lt v16 <- v17, v18
+    JmpIfNot v16 -> instr(38)
     Load v20 <- %2
-    Load v21 <- int(10)
-    Mul %3 <- v20, v21
-    Jmp -> instr(25)
-    Load v24 <- %2
-    Load v25 <- int(4)
-    Eq v23 <- v24, v25
-    Load v26 <- string("第二个循环应执行 4 次")
-    Call v22 <- string("std.assert.assert") [v23, v26] (def=d0)
-    Drop v26
-    Load v29 <- %3
-    Load v30 <- int(40)
-    Eq v28 <- v29, v30
-    Load v31 <- string("循环值应为末次迭代值 40，而非累加")
-    Call v27 <- string("std.assert.assert") [v28, v31] (def=d0)
-    Drop v31
+    Load v21 <- int(1)
+    Add %2 <- v20, v21
+    Load v22 <- %2
+    Load v23 <- int(10)
+    Mul v19 <- v22, v23
+    Move %3 <- v19
+    Jmp -> instr(26)
+    Load v26 <- %2
+    Load v27 <- int(4)
+    Eq v25 <- v26, v27
+    Load v28 <- string("第二个循环应执行 4 次")
+    Call v24 <- string("std.assert.assert") [v25, v28] (def=d0)
+    Drop v28
+    Load v31 <- %3
+    Load v32 <- int(40)
+    Eq v30 <- v31, v32
+    Load v33 <- string("循环值应为末次迭代值 40，而非累加")
+    Call v29 <- string("std.assert.assert") [v30, v33] (def=d0)
+    Drop v33
     Drop %0
     Drop %2
     Drop %1
     Drop %3
-    Ret v27
+    Ret v29
   init (locals=0)
     Call %0 <- string("main") [] (def=d1)

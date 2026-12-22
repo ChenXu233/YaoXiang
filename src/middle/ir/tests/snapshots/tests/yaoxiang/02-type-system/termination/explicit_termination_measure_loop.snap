@@ -4,35 +4,37 @@ module
     slot[1] i : Int(64) @depth1
     slot[2] acc : Generic { name: "Terminates", args: [TypeRef("<const-expr>")] } @depth1
     locals_total=6
-    values_total=6
+    values_total=7
     value v0: Bool @block1
     value v1: Int(64) @block1
     value v2: Int(64) @block1
     value v3: Int(64) @block2
     value v4: Int(64) @block2
-    value v5: TypeRef("?") @block3
+    value v5: Int(64) @block2
+    value v6: TypeRef("?") @block3
     Load %0 <- arg%0
     Load %1 <- int(0)
     Load %2 <- void
     Load v1 <- %1
     Load v2 <- %0
     Lt v0 <- v1, v2
-    JmpIfNot v0 -> instr(12)
+    JmpIfNot v0 -> instr(13)
+    Load v4 <- %1
+    Load v5 <- int(1)
+    Add %1 <- v4, v5
     Load v3 <- %1
-    Load v4 <- int(1)
-    Add %1 <- v3, v4
-    Load %2 <- %1
+    Move %2 <- v3
     Jmp -> instr(3)
-    Load v5 <- %2
-    Ret v5
+    Load v6 <- %2
+    Ret v6
     Drop %1
-    Ret v5
+    Ret v6
   fn countdown(Int(64)) -> Int(64)
     slot[0] n : Int(64) @depth1
     slot[1] i : Int(64) @depth1
     slot[2] acc : Generic { name: "Terminates", args: [TypeRef("<const-expr>")] } @depth1
     locals_total=6
-    values_total=8
+    values_total=9
     value v0: Bool @block1
     value v1: Int(64) @block1
     value v2: Int(64) @block1
@@ -40,25 +42,27 @@ module
     value v4: Int(64) @block2
     value v5: Int(64) @block2
     value v6: Int(64) @block2
-    value v7: TypeRef("?") @block3
+    value v7: Int(64) @block2
+    value v8: TypeRef("?") @block3
     Load %0 <- arg%0
     Load %1 <- int(0)
     Load %2 <- void
     Load v1 <- %1
     Load v2 <- %0
     Lt v0 <- v1, v2
-    JmpIfNot v0 -> instr(14)
-    Load v3 <- %1
-    Load v4 <- int(1)
-    Add %1 <- v3, v4
-    Load v5 <- %1
-    Load v6 <- int(10)
-    Mul %2 <- v5, v6
+    JmpIfNot v0 -> instr(15)
+    Load v4 <- %1
+    Load v5 <- int(1)
+    Add %1 <- v4, v5
+    Load v6 <- %1
+    Load v7 <- int(10)
+    Mul v3 <- v6, v7
+    Move %2 <- v3
     Jmp -> instr(3)
-    Load v7 <- %2
-    Ret v7
+    Load v8 <- %2
+    Ret v8
     Drop %1
-    Ret v7
+    Ret v8
   fn main() -> Void
     locals_total=3
     values_total=18

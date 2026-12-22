@@ -26,7 +26,7 @@ module
     slot[3] reads : Int(64) @depth1
     slot[4] x : Int(64) @depth2
     locals_total=8
-    values_total=35
+    values_total=36
     value v0: Int(64) @block0
     value v1: Int(64) @block0
     value v2: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block0
@@ -34,34 +34,35 @@ module
     value v4: Bool @block1
     value v5: Int(64) @block1
     value v6: Int(64) @block1
-    value v7: Ref { mutable: false, inner: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) } @block2
-    value v8: Never @block2
-    value v9: Bool @block2
-    value v10: Int(64) @block2
+    value v7: Void @block4
+    value v8: Ref { mutable: false, inner: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) } @block2
+    value v9: Never @block2
+    value v10: Bool @block2
     value v11: Int(64) @block2
-    value v12: Generic { name: "String", args: [] } @block2
-    value v13: Int(64) @block2
+    value v12: Int(64) @block2
+    value v13: Generic { name: "String", args: [] } @block2
     value v14: Int(64) @block2
     value v15: Int(64) @block2
     value v16: Int(64) @block2
-    value v17: Void @block3
-    value v18: Bool @block2
-    value v19: Int(64) @block2
+    value v17: Int(64) @block2
+    value v18: Void @block3
+    value v19: Bool @block2
     value v20: Int(64) @block2
-    value v21: Void @block3
-    value v22: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block3
-    value v23: Never @block5
-    value v24: Bool @block5
-    value v25: Int(64) @block5
+    value v21: Int(64) @block2
+    value v22: Void @block3
+    value v23: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block3
+    value v24: Never @block5
+    value v25: Bool @block5
     value v26: Int(64) @block5
-    value v27: Generic { name: "String", args: [] } @block5
-    value v28: Never @block5
-    value v29: Bool @block5
-    value v30: TypeRef("?") @block5
-    value v31: Int(64) @block5
-    value v32: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block5
-    value v33: Generic { name: "String", args: [] } @block5
-    value v34: Void @block4
+    value v27: Int(64) @block5
+    value v28: Generic { name: "String", args: [] } @block5
+    value v29: Never @block5
+    value v30: Bool @block5
+    value v31: TypeRef("?") @block5
+    value v32: Int(64) @block5
+    value v33: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block5
+    value v34: Generic { name: "String", args: [] } @block5
+    value v35: Void @block4
     Load v0 <- int(1)
     Load v1 <- int(2)
     Call %0 <- string("Point") [v0, v1] (def=d0)
@@ -74,51 +75,52 @@ module
     Load v5 <- %2
     Load v6 <- int(3)
     Lt v4 <- v5, v6
-    JmpIfNot v4 -> instr(39)
-    Load v7 <- %1
-    LoadField %4 <- v7.0
-    Load v10 <- %4
-    Load v11 <- int(1)
-    Eq v9 <- v10, v11
-    Load v12 <- string("borrowed read sees pre-write value (write is guarded to i == 3)")
-    Call v8 <- string("std.assert.assert") [v9, v12] (def=d1)
-    Drop v12
-    Load v13 <- %3
-    Load v14 <- int(1)
-    Add %3 <- v13, v14
-    Load v15 <- %2
-    Load v16 <- int(1)
-    Add %2 <- v15, v16
-    Load v19 <- %2
-    Load v20 <- int(3)
-    Eq v18 <- v19, v20
-    JmpIfNot v18 -> instr(36)
-    Load v22 <- %0
-    Call v21 <- string("bump") [v22] (def=d2)
-    Drop v22
-    Move v17 <- v21
+    JmpIfNot v4 -> instr(40)
+    Load v8 <- %1
+    LoadField %4 <- v8.0
+    Load v11 <- %4
+    Load v12 <- int(1)
+    Eq v10 <- v11, v12
+    Load v13 <- string("borrowed read sees pre-write value (write is guarded to i == 3)")
+    Call v9 <- string("std.assert.assert") [v10, v13] (def=d1)
+    Drop v13
+    Load v14 <- %3
+    Load v15 <- int(1)
+    Add %3 <- v14, v15
+    Load v16 <- %2
+    Load v17 <- int(1)
+    Add %2 <- v16, v17
+    Load v20 <- %2
+    Load v21 <- int(3)
+    Eq v19 <- v20, v21
+    JmpIfNot v19 -> instr(36)
+    Load v23 <- %0
+    Call v22 <- string("bump") [v23] (def=d2)
+    Drop v23
+    Move v18 <- v22
     Jmp -> instr(36)
-    Load v34 <- void
+    Load v7 <- void
     Drop %4
+    Move v35 <- v7
     Jmp -> instr(9)
-    Load v25 <- %3
-    Load v26 <- int(3)
-    Eq v24 <- v25, v26
-    Load v27 <- string("loop ran 3 times")
-    Call v23 <- string("std.assert.assert") [v24, v27] (def=d1)
-    Drop v27
-    Load v32 <- %0
-    LoadField v30 <- v32.0
-    Drop v32
-    Load v31 <- int(2)
-    Eq v29 <- v30, v31
-    Load v33 <- string("guarded write fired exactly once")
-    Call v28 <- string("std.assert.assert") [v29, v33] (def=d1)
+    Load v26 <- %3
+    Load v27 <- int(3)
+    Eq v25 <- v26, v27
+    Load v28 <- string("loop ran 3 times")
+    Call v24 <- string("std.assert.assert") [v25, v28] (def=d1)
+    Drop v28
+    Load v33 <- %0
+    LoadField v31 <- v33.0
     Drop v33
+    Load v32 <- int(2)
+    Eq v30 <- v31, v32
+    Load v34 <- string("guarded write fired exactly once")
+    Call v29 <- string("std.assert.assert") [v30, v34] (def=d1)
+    Drop v34
     Drop %0
     Drop %2
     Drop %3
     Drop %1
-    Ret v28
+    Ret v29
   init (locals=0)
     Call %0 <- string("main") [] (def=d3)

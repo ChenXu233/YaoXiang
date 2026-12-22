@@ -2080,6 +2080,44 @@ impl OwnershipChecker {
         }
     }
 
+    /// while 表达式体尾值每轮写入绑定 `name` 的槽：在体尾语句的释放边界登记
+    /// 一次条件化的类型化 Drop（首轮槽里还是初始 Void，由 lowering 的 owning 标志守卫）。
+    /// 该 Drop 在 lowering 把新值写进结果槽之前消费，释放上一轮的持有者。
+    fn record_while_value_overwrite_drops(
+        &mut self,
+        name: &str,
+        init: &Expr,
+    ) {
+        let Expr::While { body, .. } = init else {
+            return;
+        };
+        let Some(last) = body.stmts.last() else {
+            return;
+        };
+        if !matches!(
+            last.kind,
+            crate::ast::StmtKind::Expr(_) | crate::ast::StmtKind::If { .. }
+        ) {
+            return;
+        }
+        let Some(ty) = self.lookup_var_type(name) else {
+            return;
+        };
+        let Some(env_ptr) = self.env else {
+            return;
+        };
+        let env = unsafe { &*env_ptr };
+        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_none()
+        {
+            return;
+        }
+        let depth = self.binding_scope_depth(name);
+        self.scope_drops
+            .push((last.plan_id, depth, name.to_string(), true));
+        self.drop_type_facts
+            .insert((last.plan_id, depth, name.to_string()), ty);
+    }
+
     fn binding_scope_depth(
         &self,
         var: &str,
@@ -3227,6 +3265,9 @@ impl OwnershipChecker {
                     // #312：清空上次残留，walk 后若初值是 `&x`（Borrow）则捕获新建令牌
                     self.last_created_token = None;
                     results.extend(self.walk_expr(init));
+                    if matches!(init, Expr::While { .. }) {
+                        self.record_while_value_overwrite_drops(&name, init);
+                    }
                     if matches!(init, Expr::Borrow { .. }) {
                         if let Some(tok) = self.last_created_token.take() {
                             // var 绑定：令牌活到作用域结束，撤销瞬态

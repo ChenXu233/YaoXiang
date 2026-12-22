@@ -150,10 +150,24 @@ impl AstToIrGenerator {
             span: self.cur_span,
         }); // Placeholder
 
-        // Body：尾表达式直接写入值寄存器（RFC-010a 规则① / spec §2.9：所有块的
-        // 值由尾表达式给出）。#409 之前此处传 None 丢掉体值，并在出口无条件覆写
-        // 成 Void，与类型侧 block_value_ty 的判据分叉。
-        self.generate_block_ir(body, Some(result_reg), instructions, constants)?;
+        // Body：体尾有值语句（Expr/If）时先落到临时值，再经过语句释放边界（覆盖
+        // 旧循环值的条件 Drop）后 Move 进结果槽——新值评估先于旧值 Drop。
+        // 体尾不是值语句时保持既有语义：不写结果槽，保留上一轮值或初始 Void。
+        let value_tail = body.stmts.last().is_some_and(|stmt| {
+            matches!(stmt.kind, ast::StmtKind::Expr(_) | ast::StmtKind::If { .. })
+        });
+        if value_tail {
+            let body_value = self.next_temp_reg();
+            self.generate_block_ir(body, Some(body_value.clone()), instructions, constants)?;
+            instructions.push(Instruction::Move {
+                dst: result_reg.clone(),
+                src: body_value,
+                span: self.cur_span,
+            });
+            self.mark_owning_flag_after_write(&result_reg, instructions);
+        } else {
+            self.generate_block_ir(body, None, instructions, constants)?;
+        }
 
         // Jump back to start
         instructions.push(Instruction::Jmp {

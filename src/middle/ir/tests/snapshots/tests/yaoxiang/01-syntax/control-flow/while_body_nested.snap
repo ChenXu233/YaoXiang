@@ -7,7 +7,7 @@ module
     slot[5] n : Int(64) @depth1
     slot[6] label : Int(64) @depth4
     locals_total=13
-    values_total=59
+    values_total=60
     value v0: Void @block0
     value v1: Bool @block1
     value v2: Int(64) @block1
@@ -48,26 +48,27 @@ module
     value v37: Bool @block11
     value v38: Int(64) @block11
     value v39: Int(64) @block11
-    value v40: Int(64) @block12
+    value v40: Void @block14
     value v41: Int(64) @block12
-    value v42: TypeRef("?") @block13
-    value v43: Bool @block12
-    value v44: Int(64) @block12
+    value v42: Int(64) @block12
+    value v43: TypeRef("?") @block13
+    value v44: Bool @block12
     value v45: Int(64) @block12
     value v46: Int(64) @block12
     value v47: Int(64) @block12
-    value v48: TypeRef("?") @block0
-    value v49: Int(64) @block13
+    value v48: Int(64) @block12
+    value v49: TypeRef("?") @block0
     value v50: Int(64) @block13
     value v51: Int(64) @block13
     value v52: Int(64) @block13
-    value v53: Never @block15
-    value v54: Bool @block15
-    value v55: Int(64) @block15
+    value v53: Int(64) @block13
+    value v54: Never @block15
+    value v55: Bool @block15
     value v56: Int(64) @block15
-    value v57: Generic { name: "String", args: [] } @block15
-    value v58: Void @block14
-    Load v48 <- void
+    value v57: Int(64) @block15
+    value v58: Generic { name: "String", args: [] } @block15
+    value v59: Void @block14
+    Load v49 <- void
     Load %0 <- int(0)
     Load %1 <- int(0)
     Load v0 <- void
@@ -129,37 +130,38 @@ module
     Load v38 <- %5
     Load v39 <- int(5)
     Lt v37 <- v38, v39
-    JmpIfNot v37 -> instr(83)
-    Load v40 <- %5
-    Load v41 <- int(1)
-    Add %5 <- v40, v41
-    Load v46 <- %5
-    Load v47 <- int(2)
-    Mod v44 <- v46, v47
-    Load v45 <- int(0)
-    Eq v43 <- v44, v45
-    JmpIfNot v43 -> instr(81)
-    Load v49 <- %5
-    Load v50 <- int(10)
-    Mul %6 <- v49, v50
-    Load v51 <- %4
-    Load v52 <- %6
-    Add %4 <- v51, v52
+    JmpIfNot v37 -> instr(84)
+    Load v41 <- %5
+    Load v42 <- int(1)
+    Add %5 <- v41, v42
+    Load v47 <- %5
+    Load v48 <- int(2)
+    Mod v45 <- v47, v48
+    Load v46 <- int(0)
+    Eq v44 <- v45, v46
+    JmpIfNot v44 -> instr(81)
+    Load v50 <- %5
+    Load v51 <- int(10)
+    Mul %6 <- v50, v51
+    Load v52 <- %4
+    Load v53 <- %6
+    Add %4 <- v52, v53
     Drop %6
-    Move v42 <- v48
+    Move v43 <- v49
     Jmp -> instr(81)
-    Load v58 <- void
+    Load v40 <- void
+    Move v59 <- v40
     Jmp -> instr(59)
-    Load v55 <- %4
-    Load v56 <- int(60)
-    Eq v54 <- v55, v56
-    Load v57 <- string("while 体 if 分支内带注解绑定（20 + 40）")
-    Call v53 <- string("std.assert.assert") [v54, v57] (def=d0)
-    Drop v57
+    Load v56 <- %4
+    Load v57 <- int(60)
+    Eq v55 <- v56, v57
+    Load v58 <- string("while 体 if 分支内带注解绑定（20 + 40）")
+    Call v54 <- string("std.assert.assert") [v55, v58] (def=d0)
+    Drop v58
     Drop %4
     Drop %1
     Drop %5
     Drop %0
-    Ret v53
+    Ret v54
   init (locals=0)
     Call %0 <- string("main") [] (def=d1)

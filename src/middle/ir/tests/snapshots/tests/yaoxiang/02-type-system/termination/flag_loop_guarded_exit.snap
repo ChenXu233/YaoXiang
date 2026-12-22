@@ -5,59 +5,61 @@ module
     slot[0] flag : Bool @depth1
     slot[1] i : Generic { name: "AtMost", args: [Literal { name: "10", base_type: Int(64), value: Int(10) }, TypeRef("i")] } @depth1
     locals_total=6
-    values_total=20
+    values_total=21
     value v0: Void @block0
     value v1: Bool @block1
-    value v2: Int(64) @block2
+    value v2: Void @block4
     value v3: Int(64) @block2
-    value v4: TypeRef("?") @block3
-    value v5: Bool @block2
-    value v6: Int(64) @block2
+    value v4: Int(64) @block2
+    value v5: TypeRef("?") @block3
+    value v6: Bool @block2
     value v7: Int(64) @block2
-    value v8: TypeRef("?") @block0
-    value v9: Never @block5
-    value v10: Bool @block5
+    value v8: Int(64) @block2
+    value v9: TypeRef("?") @block0
+    value v10: Never @block5
     value v11: Bool @block5
     value v12: Bool @block5
-    value v13: Generic { name: "String", args: [] } @block5
-    value v14: Never @block5
-    value v15: Bool @block5
-    value v16: Int(64) @block5
+    value v13: Bool @block5
+    value v14: Generic { name: "String", args: [] } @block5
+    value v15: Never @block5
+    value v16: Bool @block5
     value v17: Int(64) @block5
-    value v18: Generic { name: "String", args: [] } @block5
-    value v19: Void @block4
-    Load v8 <- void
+    value v18: Int(64) @block5
+    value v19: Generic { name: "String", args: [] } @block5
+    value v20: Void @block4
+    Load v9 <- void
     Load %0 <- bool(true)
     Load %1 <- int(10)
     Load v0 <- void
     Load v1 <- %0
-    JmpIfNot v1 -> instr(18)
-    Load v2 <- %1
-    Load v3 <- int(1)
-    Sub %1 <- v2, v3
-    Load v6 <- %1
-    Load v7 <- int(0)
-    Le v5 <- v6, v7
-    JmpIfNot v5 -> instr(16)
+    JmpIfNot v1 -> instr(19)
+    Load v3 <- %1
+    Load v4 <- int(1)
+    Sub %1 <- v3, v4
+    Load v7 <- %1
+    Load v8 <- int(0)
+    Le v6 <- v7, v8
+    JmpIfNot v6 -> instr(16)
     Load %0 <- bool(false)
-    Move v4 <- v8
+    Move v5 <- v9
     Jmp -> instr(16)
-    Load v19 <- void
+    Load v2 <- void
+    Move v20 <- v2
     Jmp -> instr(4)
-    Load v11 <- %0
-    Load v12 <- bool(false)
-    Eq v10 <- v11, v12
-    Load v13 <- string("标志已清零")
-    Call v9 <- string("std.assert.assert") [v10, v13] (def=d0)
-    Drop v13
-    Load v16 <- %1
-    Load v17 <- int(0)
-    Eq v15 <- v16, v17
-    Load v18 <- string("i 归零：i == 0")
-    Call v14 <- string("std.assert.assert") [v15, v18] (def=d0)
-    Drop v18
+    Load v12 <- %0
+    Load v13 <- bool(false)
+    Eq v11 <- v12, v13
+    Load v14 <- string("标志已清零")
+    Call v10 <- string("std.assert.assert") [v11, v14] (def=d0)
+    Drop v14
+    Load v17 <- %1
+    Load v18 <- int(0)
+    Eq v16 <- v17, v18
+    Load v19 <- string("i 归零：i == 0")
+    Call v15 <- string("std.assert.assert") [v16, v19] (def=d0)
+    Drop v19
     Drop %0
     Drop %1
-    Ret v14
+    Ret v15
   init (locals=0)
     Call %0 <- string("main") [] (def=d1)

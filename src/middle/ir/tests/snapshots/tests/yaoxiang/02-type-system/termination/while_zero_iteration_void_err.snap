@@ -3,36 +3,38 @@ module
     slot[0] i : Int(64) @depth1
     slot[1] last : Int(64) @depth1
     locals_total=5
-    values_total=10
+    values_total=11
     value v0: Bool @block1
     value v1: Int(64) @block1
     value v2: Int(64) @block1
     value v3: Int(64) @block2
     value v4: Int(64) @block2
-    value v5: Never @block3
-    value v6: Bool @block3
-    value v7: Int(64) @block3
+    value v5: Int(64) @block2
+    value v6: Never @block3
+    value v7: Bool @block3
     value v8: Int(64) @block3
-    value v9: Generic { name: "String", args: [] } @block3
+    value v9: Int(64) @block3
+    value v10: Generic { name: "String", args: [] } @block3
     Load %0 <- int(0)
     Load %1 <- void
     Load v1 <- %0
     Load v2 <- int(0)
     Lt v0 <- v1, v2
-    JmpIfNot v0 -> instr(11)
+    JmpIfNot v0 -> instr(12)
+    Load v4 <- %0
+    Load v5 <- int(1)
+    Add %0 <- v4, v5
     Load v3 <- %0
-    Load v4 <- int(1)
-    Add %0 <- v3, v4
-    Load %1 <- %0
+    Move %1 <- v3
     Jmp -> instr(2)
-    Load v7 <- %1
-    Load v8 <- int(0)
-    Eq v6 <- v7, v8
-    Load v9 <- string("零迭代 while 的值：残留形态，应在使用点响亮失败")
-    Call v5 <- string("std.assert.assert") [v6, v9] (def=d0)
-    Drop v9
+    Load v8 <- %1
+    Load v9 <- int(0)
+    Eq v7 <- v8, v9
+    Load v10 <- string("零迭代 while 的值：残留形态，应在使用点响亮失败")
+    Call v6 <- string("std.assert.assert") [v7, v10] (def=d0)
+    Drop v10
     Drop %0
     Drop %1
-    Ret v5
+    Ret v6
   init (locals=0)
     Call %0 <- string("main") [] (def=d1)

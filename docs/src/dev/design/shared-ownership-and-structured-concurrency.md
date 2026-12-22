@@ -274,8 +274,11 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   不再额外降级成第二次用户 Drop），循环与分支下重赋值旧持有者的守卫结算亦有 VM
   直驱；`while` 表达式体尾值绑定的类型账本键在嵌套语句检查返回后恢复（`check_stmt` 保存
   并还原 `current_stmt_key`），该绑定因此进入 `typed_drops`，单轮循环的持有者由作用域
-  出口执行一次用户 Drop（多轮时前一轮持有者、`wrapped` 与跨轮携带值仍未覆盖；零迭代
-  仍为既有 Void 残留）；其他非调用来源的死值的用户 Drop 仍待覆盖；
+  出口执行一次用户 Drop；多轮 `while` 的体尾值写入结果槽前，经体尾语句边界的条件化 typed
+  Drop 释放上一轮持有者（`scope_drops` 记条件项，lowering 先落临时值、在旧值 Drop 后
+  `Move` 进结果槽并重设 owning 标志；条件 Drop 守卫调用改用独立的 Void SSA 结果，
+  避免无 dst 的字节码调用覆写槽 0）；`wrapped` 与跨轮携带值仍未覆盖，零迭代仍为既有
+  Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

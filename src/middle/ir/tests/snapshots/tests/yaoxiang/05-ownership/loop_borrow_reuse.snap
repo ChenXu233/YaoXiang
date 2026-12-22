@@ -19,26 +19,27 @@ module
     slot[1] i : Int(64) @depth1
     slot[2] v : Int(64) @depth1
     locals_total=6
-    values_total=19
+    values_total=20
     value v0: Int(64) @block0
     value v1: Int(64) @block0
     value v2: Void @block0
     value v3: Bool @block1
     value v4: Int(64) @block1
     value v5: Int(64) @block1
-    value v6: Int(64) @block2
+    value v6: Void @block2
     value v7: Int(64) @block2
-    value v8: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block2
-    value v9: TypeRef("?") @block3
-    value v10: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block3
-    value v11: Void @block3
-    value v12: Ref { mutable: false, inner: Int(64) } @block3
+    value v8: Int(64) @block2
+    value v9: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block2
+    value v10: TypeRef("?") @block3
+    value v11: Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @block3
+    value v12: Void @block3
     value v13: Ref { mutable: false, inner: Int(64) } @block3
-    value v14: Generic { name: "String", args: [] } @block3
+    value v14: Ref { mutable: false, inner: Int(64) } @block3
     value v15: Generic { name: "String", args: [] } @block3
-    value v16: Void @block3
-    value v17: Generic { name: "String", args: [] } @block3
-    value v18: Void @block2
+    value v16: Generic { name: "String", args: [] } @block3
+    value v17: Void @block3
+    value v18: Generic { name: "String", args: [] } @block3
+    value v19: Void @block2
     Load v0 <- int(1)
     Load v1 <- int(2)
     Call %0 <- string("Point") [v0, v1] (def=d0)
@@ -47,31 +48,32 @@ module
     Load v4 <- %1
     Load v5 <- int(5)
     Lt v3 <- v4, v5
-    JmpIfNot v3 -> instr(16)
-    Load v6 <- %1
-    Load v7 <- int(1)
-    Add %1 <- v6, v7
-    Load v8 <- %0
-    Call v18 <- string("good_seq") [v8] (def=d1)
-    Drop v8
+    JmpIfNot v3 -> instr(17)
+    Load v7 <- %1
+    Load v8 <- int(1)
+    Add %1 <- v7, v8
+    Load v9 <- %0
+    Call v6 <- string("good_seq") [v9] (def=d1)
+    Drop v9
+    Move v19 <- v6
     Jmp -> instr(5)
-    Load v10 <- %0
-    LoadField v9 <- v10.1
-    Drop v10
-    Move %2 <- v9
-    Load v12 <- %2
+    Load v11 <- %0
+    LoadField v10 <- v11.1
+    Drop v11
+    Move %2 <- v10
     Load v13 <- %2
-    Load v14 <- string("int")
-    Call v15 <- string("std.io.format_fallback") [v13, v14] (def=d2)
-    Drop v14
-    Call v11 <- string("std.io.print") [v15] (def=d3)
+    Load v14 <- %2
+    Load v15 <- string("int")
+    Call v16 <- string("std.io.format_fallback") [v14, v15] (def=d2)
     Drop v15
-    Load v17 <- string("loop_borrow_reuse_ok")
-    Call v16 <- string("std.io.print") [v17] (def=d3)
-    Drop v17
+    Call v12 <- string("std.io.print") [v16] (def=d3)
+    Drop v16
+    Load v18 <- string("loop_borrow_reuse_ok")
+    Call v17 <- string("std.io.print") [v18] (def=d3)
+    Drop v18
     Drop %0
     Drop %1
     Drop %2
-    Ret v16
+    Ret v17
   init (locals=0)
     Call %0 <- string("main") [] (def=d4)

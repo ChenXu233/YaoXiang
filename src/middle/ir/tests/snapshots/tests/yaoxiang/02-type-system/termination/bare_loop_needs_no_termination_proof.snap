@@ -14,7 +14,7 @@ module
     Store @3 <- %3
     Load %4 <- void
     Load %5 <- @0
-    JmpIfNot %5 -> instr(25)
+    JmpIfNot %5 -> instr(26)
     Load %6 <- @1
     Load %7 <- int(1)
     Add %8 <- %6, %7
@@ -27,37 +27,38 @@ module
     Store @0 <- %12
     Move %13 <- %14
     Jmp -> instr(23)
-    Load %4 <- void
+    Load %15 <- void
+    Move %4 <- %15
     Jmp -> instr(9)
-    Load %15 <- @1
-    Load %16 <- int(4)
-    Eq %17 <- %15, %16
-    Load %18 <- string("布尔标志循环应正常退出，i 累加到 4")
-    Call %19 <- string("std.assert.assert") [%17, %18] (def=d0)
-    Load %20 <- void
-    Load %21 <- @2
-    Load %22 <- @3
-    Lt %23 <- %21, %22
-    JmpIfNot %23 -> instr(44)
-    Load %24 <- @2
-    Load %25 <- int(1)
-    Add %26 <- %24, %25
-    Store @2 <- %26
-    Load %27 <- @3
-    Load %28 <- int(1)
-    Sub %29 <- %27, %28
-    Store @3 <- %29
-    Jmp -> instr(31)
-    Load %30 <- @2
-    Load %31 <- @3
-    Eq %32 <- %30, %31
-    JmpIf %32 -> instr(54)
-    Load %33 <- @2
-    Load %34 <- @3
-    Load %35 <- int(1)
-    Add %36 <- %34, %35
-    Eq %37 <- %33, %36
-    Jmp -> instr(55)
-    Load %37 <- bool(true)
-    Load %38 <- string("双变量循环应收敛（a 追上 b）")
-    Call %39 <- string("std.assert.assert") [%37, %38] (def=d0)
+    Load %16 <- @1
+    Load %17 <- int(4)
+    Eq %18 <- %16, %17
+    Load %19 <- string("布尔标志循环应正常退出，i 累加到 4")
+    Call %20 <- string("std.assert.assert") [%18, %19] (def=d0)
+    Load %21 <- void
+    Load %22 <- @2
+    Load %23 <- @3
+    Lt %24 <- %22, %23
+    JmpIfNot %24 -> instr(45)
+    Load %25 <- @2
+    Load %26 <- int(1)
+    Add %27 <- %25, %26
+    Store @2 <- %27
+    Load %28 <- @3
+    Load %29 <- int(1)
+    Sub %30 <- %28, %29
+    Store @3 <- %30
+    Jmp -> instr(32)
+    Load %31 <- @2
+    Load %32 <- @3
+    Eq %33 <- %31, %32
+    JmpIf %33 -> instr(55)
+    Load %34 <- @2
+    Load %35 <- @3
+    Load %36 <- int(1)
+    Add %37 <- %35, %36
+    Eq %38 <- %34, %37
+    Jmp -> instr(56)
+    Load %38 <- bool(true)
+    Load %39 <- string("双变量循环应收敛（a 追上 b）")
+    Call %40 <- string("std.assert.assert") [%38, %39] (def=d0)
