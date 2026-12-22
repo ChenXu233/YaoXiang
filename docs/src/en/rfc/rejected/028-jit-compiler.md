@@ -6,7 +6,10 @@ created: '2026-06-11'
 updated: '2026-12-13'
 rejected: '2026-12-13'
 reason:
-  'YaoXiang's execution path has converged on "lightweight, compact interpreter + LLVM AOT native compilation" (RFC-018), and will no longer introduce a Cranelift multi-tier JIT within the VM, to avoid the added complexity of maintaining a third code-generation backend, deoptimization (OSR/deopt), and code caching.'
+  'YaoXiang''s execution path has converged on "lightweight, compact interpreter + LLVM AOT native
+  compilation" (RFC-018), and will no longer introduce a Cranelift multi-tier JIT within the VM, to
+  avoid the added complexity of maintaining a third code-generation backend, deoptimization
+  (OSR/deopt), and code caching.'
 issue: '#101'
 ---
 
