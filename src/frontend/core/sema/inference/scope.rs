@@ -347,6 +347,14 @@ impl ScopeManager {
         self.current_stmt_key = span.start.offset;
     }
 
+    /// 恢复进入嵌套语句前记下的账本键（check_stmt 退出时使用）。
+    pub fn set_current_stmt_key(
+        &mut self,
+        key: usize,
+    ) {
+        self.current_stmt_key = key;
+    }
+
     /// 设置当前函数上下文名（#335 路径 A）
     pub fn set_fn_context(
         &mut self,

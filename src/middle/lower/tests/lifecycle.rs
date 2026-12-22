@@ -1536,6 +1536,30 @@ fn test_drop_lowering_overwrite_dup_result_releases_once() {
 }
 
 #[test]
+fn test_drop_lowering_while_value_binding_drops_final_holder() {
+    // Arrange: while 表达式体尾值绑定 last，作用域出口必须降级为一次用户 Drop 调用；
+    // 此前类型账本键指向嵌套语句导致 last 只落通用 Drop（VM 为 NOP）。
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        main: () -> Void = {{ mut i = 0; last = while i < 1 {{ i = i + 1; ProbeHandle(1) }}; return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "the while value binding must execute exactly one typed user Drop at scope exit: {instructions:?}"
+    );
+}
+
+#[test]
 fn test_dup_plan_value_copy_stays_empty() {
     // Arrange
     let source = "main: () -> Int = { value = 1; return value }";

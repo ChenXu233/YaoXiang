@@ -1666,6 +1666,54 @@ fn test_native_overwrite_self_dup_reacquires_one_holder() {
 }
 
 #[test]
+fn test_native_while_value_binding_drops_final_holder() {
+    // Arrange: while 表达式体尾值作为绑定 last 的初值（单轮循环），
+    // 该持有者须在作用域出口执行一次用户 Drop（RFC-009 §3.2「Drop 与释放」）。
+    let _counter_guard = lock_counters(1);
+    let module = native_module(
+        r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            mut i = 0
+            last = while i < 1 { i = i + 1; ProbeHandle(1) }
+            return
+        }
+        main()
+        "#,
+        DUP_DROP_SIGNATURES,
+    );
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "while value binding must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "reading the loop value must not invent an extra Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the while value holder must execute one typed user Drop at scope exit"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the while value holder must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the while value holder must destroy its resource once"
+    );
+}
+
+#[test]
 fn test_owning_rebase_phi_preserves_jump_and_value() {
     // Arrange
     let _counter_guard = lock_counters(1);

@@ -1736,6 +1736,83 @@ fn test_return_drop_exit_path_calldyn_outer_local_registered() {
 }
 
 #[test]
+fn test_typed_drop_while_value_binding_registered() {
+    // Arrange: while 表达式体尾值为 ProbeHandle，绑定 last 的作用域出口应登记类型化 Drop 事实。
+    // 条款：RFC-009 §3.2「Drop 与释放」——循环体块的尾值也是拥有者，离开作用域须执行一次用户 Drop。
+    fn plan_for(source: &str) -> crate::frontend::core::sema::layers::ownership::ReleasePlan {
+        let tokens = crate::frontend::core::lexer::tokenize(source)
+            .expect("while value Drop probe source must tokenize");
+        let parsed = crate::frontend::core::parser::parse_with_probe(
+            &tokens,
+            &crate::frontend::core::sema::probe::SemanticProbe,
+        );
+        assert!(
+            !parsed.has_errors,
+            "while value Drop probe source must parse: {:?}",
+            parsed.errors
+        );
+        let mut checker =
+            crate::frontend::core::sema::checker::TypeChecker::new("typed_drop_while_value_owner");
+        let result = checker.check_module(
+            &parsed.module,
+            &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+        );
+        assert!(
+            result.diagnostics.is_empty(),
+            "while value Drop probe source must typecheck: {:?}",
+            result.diagnostics
+        );
+        result.release_plan
+    }
+
+    let source = r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = self,
+            drop = self,
+        }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = { return ProbeHandle(self.value) }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { return }
+        main: () -> Void = {
+            mut i = 0
+            last = while i < 1 { i = i + 1; ProbeHandle(1) }
+            return
+        }
+    "#;
+
+    // Act
+    let plan = plan_for(source);
+    let last_drops: Vec<&crate::frontend::core::sema::layers::ownership::TypedDrop> = plan
+        .typed_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "last")
+        .collect();
+
+    // Assert
+    assert_eq!(
+        last_drops.len(),
+        1,
+        "typed_drops must register exactly one typed Drop for the while value binding last: typed={:?}, generic={:?}",
+        plan.typed_drops,
+        plan.drops
+    );
+    assert_eq!(
+        last_drops[0].ty.type_name(),
+        "ProbeHandle",
+        "typed Drop fact for last must carry concrete ProbeHandle type: {:?}",
+        last_drops[0].ty
+    );
+    assert!(
+        !crate::frontend::core::types::substitute::contains_type_vars(&last_drops[0].ty),
+        "typed Drop fact for last must not contain unresolved TypeVars: {:?}",
+        last_drops[0].ty
+    );
+}
+
+#[test]
 fn test_check_ownership_entry_proves_valid_module() {
     // Arrange: 带 if 的合法模块——经证明管线入口 check_ownership 检查
     let cond = Expr::Var("c".into(), Span::default());

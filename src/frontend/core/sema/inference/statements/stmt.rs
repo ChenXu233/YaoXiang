@@ -20,8 +20,12 @@ impl StatementChecker {
         // #324：挂当前节点 span，walk 内诊断构造自动获得位置
         let _current_span = crate::util::diagnostic::push_current_span(stmt.span);
         // 账本键：当前语句的 span（嵌套语句递归时逐层覆盖，#256）
+        // 语句体里的嵌套 check_stmt（if/while/for 体、块等）会改写账本键：
+        // 返回时恢复外层语句的键，否则本语句后续 add_var/update_var 会把
+        // 类型账本写到内层语句的键上，所有权层按声明语句键查不到类型事实。
+        let previous_stmt_key = self.scope.current_stmt_key();
         self.scope.set_current_stmt(stmt.span);
-        match &stmt.kind {
+        let result = (|| match &stmt.kind {
             crate::ast::StmtKind::Expr(expr) => {
                 // 记录本条表达式语句的类型——尾表达式校验要用（#354）。
                 // 每次进体前由调用方清空，故末位语句写下的就是尾表达式的类型。
@@ -404,7 +408,9 @@ impl StatementChecker {
                     ))
                 }
             } // 全部变体已显式处理：无兜底（新 StmtKind 变体将编译期报非穷尽 match）
-        }
+        })();
+        self.scope.set_current_stmt_key(previous_stmt_key);
+        result
     }
     /// 检查变量声明/赋值语句（绑定失败毒化层）。
     ///
