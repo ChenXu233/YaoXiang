@@ -1974,7 +1974,21 @@ impl OwnershipChecker {
         expr: &Expr,
     ) {
         match expr {
-            Expr::Var(name, span) => self.record_dup_site(name, *span),
+            Expr::Var(name, span) => {
+                if self.lookup_var_type(name).is_some() {
+                    match self.classify_var(name) {
+                        CopySemantics::Dup => self.record_dup_site(name, *span),
+                        CopySemantics::ValueCopy => {}
+                        _ => {
+                            self.record_move_site(name, *span);
+                            self.push_var_op(VarOp::Move {
+                                var: name.clone(),
+                                scope_depth: 0,
+                            });
+                        }
+                    }
+                }
+            }
             Expr::FieldAccess { .. } => {
                 self.record_namespace_dup_site(expr, Self::expr_span(expr));
             }
@@ -4014,7 +4028,13 @@ impl OwnershipChecker {
         }
 
         // 一趟遍历：构建 CFG + 记录变量操作 + 收集待定写操作
-        let mut results = self.walk_stmts_inner(body, true);
+        // Void 返回的函数体尾值只是被丢弃的表达式语句，不按隐式返回值消费
+        // （否则线性尾读会被 Move 掉但没人 Drop）。
+        let record_return_tail = match env.get_var(_name).map(|poly| &poly.body) {
+            Some(MonoType::Fn { return_type, .. }) => !matches!(**return_type, MonoType::Void),
+            _ => true,
+        };
+        let mut results = self.walk_stmts_inner(body, record_return_tail);
         self.cfg.exit = self.current_node;
 
         // #264：数据流分析——per-node 变量状态（汇合 meet + 循环不动点），

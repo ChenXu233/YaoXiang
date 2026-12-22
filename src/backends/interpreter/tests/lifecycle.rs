@@ -2237,6 +2237,74 @@ fn test_native_match_arm_tail_dup_read_balances_holders() {
     // Assert: 共享判据钉住 dups=1、drops=2、live=0、destroys=1。
 }
 
+fn assert_linear_branch_tail_move_balances(source: &str) {
+    let _counter_guard = lock_counters(1);
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "the linear branch-tail move source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "a linear Drop value has no implicit Dup site to call"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the moved holder must be dropped exactly once, not also at original scope"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "the moved holder must not leak or be dropped twice"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "destroy happens only after the final holder is dropped"
+    );
+}
+
+#[test]
+fn test_native_if_tail_move_linear_holder_balances() {
+    // Arrange: if 赋值右值，两个分支尾都读取 Move 契约绑定 source。
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = {
+            source = LinearHandle(1)
+            h = if true { source } else { source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_linear_branch_tail_move_balances(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=1、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_match_tail_move_linear_holder_balances() {
+    // Arrange: match 赋值右值，各 arm 尾都读取 Move 契约绑定 source。
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = {
+            source = LinearHandle(1)
+            h = match 1 { 1 -> source, _ -> source }
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    assert_linear_branch_tail_move_balances(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=1、live=0、destroys=1。
+}
+
 #[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange

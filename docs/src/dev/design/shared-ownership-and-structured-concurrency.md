@@ -279,11 +279,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   `Move` 进结果槽并重设 owning 标志；条件 Drop 守卫调用改用独立的 Void SSA 结果，
   避免无 dst 的字节码调用覆写槽 0）；赋值右值、按值实参等消费位置上的 `if` 分支尾、
   块尾、`while` 体尾与 `match` 各 arm 尾读取 `Dup` 契约变量时会补登隐式 Dup 点
-  （此前未登记，同一持有者会被两处 Drop）；`match` 的 scrutinee 与各 arm 体也
-  接入分支 CFG 遍历，arm 内对外层变量的读/移动进入数据流（pattern 绑定按 arm
-  声明登记，避免循环中误报 E2014；此前 match 整体落到 `_` 被跳过）；函数体尾
-  表达式隐式返回也按同一尾值口径登记（直接尾读与 `if`
-  分支尾均进入 `dups`），并把 Move/Phi 转交链上的持有权传到最终使用者（转交源
+  （此前未登记，同一持有者会被两处 Drop）；尾读 Move 契约变量也登记 move 点，
+  并在消费表达式后的 merge 节点补 VarOp::Move（此前只按 Read 统计，原槽与结果
+  槽各 Drop 一次而 live 下溢）；`match` 的 scrutinee 与各 arm 体也接入分支 CFG
+  遍历，arm 内对外层变量的读/移动进入数据流（pattern 绑定按 arm 声明登记，避免
+  循环中误报 E2014；此前 match 整体落到 `_` 被跳过）；只有非 Void 返回的函数体
+  才对尾表达式做隐式返回值消费（Void 函数体尾是丢弃语句，否则 `if ... else { h }`
+  会把 h Move 掉却无人 Drop）；函数体尾表达式隐式返回也按同一尾值口径登记
+  （直接尾读与 `if` 分支尾均进入 `dups`），并把 Move/Phi 转交链上的持有权传到
+  最终使用者（转交源
   的 `Drop(Value)` 不再降级成第二次用户 Drop，实参在 callee 运行期间仍存活）；
   显式 `return` 携带分支表达式时先捕获返回语句的 plan id 再生成表达式，不再因体尾
   语句改写 `current_plan_id` 而漏消费 return Drop 计划（E3005），该路径的
