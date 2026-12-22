@@ -1510,6 +1510,32 @@ fn test_drop_lowering_reassignment_releases_old_after_rhs() {
 }
 
 #[test]
+fn test_drop_lowering_overwrite_dup_result_releases_once() {
+    // Arrange: 重赋值 RHS 为同变量读取的 Dup 结果；Move 到目标槽转移持有者，
+    // 值自身不得再多本次用户 Drop（此前活跃性释放会把它再降级成第二次 Drop）。
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+        main: () -> Void = {{ mut resource = ProbeHandle(1); resource = resource }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions = function_instructions(&module, "main");
+
+    // Assert
+    assert_eq!(
+        contract_call_count(instructions, "ProbeHandle.dup"),
+        1,
+        "self overwrite of a Dup type must execute one Dup: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(instructions, "ProbeHandle.drop"),
+        1,
+        "the Dup result moved into the target slot must only be dropped by its scope-exit release: {instructions:?}"
+    );
+}
+
+#[test]
 fn test_dup_plan_value_copy_stays_empty() {
     // Arrange
     let source = "main: () -> Int = { value = 1; return value }";

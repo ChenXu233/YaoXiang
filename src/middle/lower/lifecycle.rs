@@ -753,6 +753,21 @@ impl AstToIrGenerator {
         values: &mut Vec<ValueInfo>,
         discarded_results: &HashSet<u32>,
     ) -> Result<(), Diagnostic> {
+        // Move 到具名局部槽就是把持有者交给该槽：槽的 typed Drop 计划（作用域出口、
+        // 返回或重赋值守卫）负责那次用户 Drop。值释放事实在 Move 之后按活跃性补的
+        // 那条 Drop 只服务后端的拷贝记账，不能在这里再降级成第二次用户 Drop 调用。
+        let transferred_to_local: HashSet<u32> = blocks
+            .iter()
+            .flat_map(|block| block.instructions.iter())
+            .filter_map(|instruction| match instruction {
+                Instruction::Move {
+                    dst: Operand::Local(_),
+                    src: Operand::Value(id),
+                    ..
+                } => Some(id.0),
+                _ => None,
+            })
+            .collect();
         let mut owned_values: HashMap<u32, MonoType> = blocks
             .iter()
             .flat_map(|block| block.instructions.iter())
@@ -776,6 +791,9 @@ impl AstToIrGenerator {
                 _ => None,
             })
             .collect();
+        for id in &transferred_to_local {
+            owned_values.remove(id);
+        }
         for (frame, id) in &self.owned_move_values {
             if *frame != self.cur_frame {
                 continue;

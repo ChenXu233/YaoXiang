@@ -1529,6 +1529,143 @@ fn test_overwrite_self_move_reacquires_one_holder() {
 }
 
 #[test]
+fn test_native_overwrite_in_loop_releases_each_previous_holder() {
+    // Arrange: 循环内每次重赋值覆盖旧持有者，Drop 守卫只在旧持有者存活时释放（RFC-009 §3.2「循环」）。
+    let _counter_guard = lock_counters(3);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { mut resource = LinearHandle(1); for i in [1, 2] { resource = LinearHandle(i) } }
+        main()
+    "#;
+    // Act
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "loop overwrite must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        3,
+        "loop overwrite must drop each previous holder once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "loop overwrite must not leak"
+    );
+}
+
+#[test]
+fn test_native_overwrite_in_branch_releases_old_holder() {
+    // Arrange: 重赋值位于条件分支时，未走分支的旧持有者由出口 Drop 结算（RFC-009 §3.2「分支汇合」）。
+    let _counter_guard = lock_counters(3);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        run: (side: Bool) -> Void = { mut resource = LinearHandle(1); if side { resource = LinearHandle(2) } }
+        main: () -> Void = { run(true); run(false) }
+        main()
+    "#;
+    // Act
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "branch overwrite must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        3,
+        "branch overwrite must drop the old holder only when the branch is taken"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "branch overwrite must not leak"
+    );
+}
+
+#[test]
+fn test_native_overwrite_dup_source_drops_each_holder_once() {
+    // Arrange: 对实现 Dup 契约的类型，重赋值 `resource = source` 自动复制一份；旧持有者经重赋值守卫释放，副本与源各自在出口 Drop。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { mut resource = ProbeHandle(1); source = ProbeHandle(2); resource = source }
+        main()
+    "#;
+    // Act
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "dup source overwrite must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "a by-value assignment of a Dup type must call dup once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        3,
+        "the replaced holder, the Dup copy and the source must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "dup source overwrite must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final drop may destroy the payload"
+    );
+}
+
+#[test]
+fn test_native_overwrite_self_dup_reacquires_one_holder() {
+    // Arrange: `resource = resource` 先读旧值执行一次 Dup（得到新持有者），再以守卫释放旧持有者，出口只释放新持有者一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { mut resource = ProbeHandle(1); resource = resource }
+        main()
+    "#;
+    // Act
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "dup self overwrite must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the self read must call dup once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the replaced holder and the replacement holder must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "dup self overwrite must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final drop may destroy the payload"
+    );
+}
+
+#[test]
 fn test_owning_rebase_phi_preserves_jump_and_value() {
     // Arrange
     let _counter_guard = lock_counters(1);

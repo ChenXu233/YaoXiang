@@ -269,8 +269,10 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   （带 `Dup` 契约的类型按 RFC-009 §1.2 在返回时执行 `Dup` 并释放原绑定）；循环词法块内 `CallDyn`
   绑定局部的每轮出口 Drop 已接通（类型化 Drop 槽位查找与通用 Drop 统一走当前词法链 `lookup_local`，
   消除 lowering `symbols` 与所有权 `scope_vars`
-  双栈深度错位导致的循环内 E3005）；其他非调用来源的死值
-  和跨轮携带值（`wrapped` 或循环携带）的用户 Drop 仍待覆盖；
+  双栈深度错位导致的循环内 E3005）；重赋值路径（`overwrite_drops`）在右值为 `Dup`
+  契约类型时，`Move` 进目标局部槽的持有者只由重赋值守卫与槽出口各释放一次（值释放事实
+  不再额外降级成第二次用户 Drop），循环与分支下重赋值旧持有者的守卫结算亦有 VM
+  直驱；其他非调用来源的死值和跨轮携带值（`wrapped` 或循环携带）的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；
