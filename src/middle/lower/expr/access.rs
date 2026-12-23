@@ -185,6 +185,24 @@ impl AstToIrGenerator {
         Ok(())
     }
 
+    fn emit_field_dup_if_planned(
+        &mut self,
+        result: Operand,
+        span: Span,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        if self.release_plan.dup_type(span).is_some()
+            && !self.emit_planned_dup(result.clone(), result, span, instructions)?
+        {
+            return Err(
+                ErrorCodeDefinition::ir_internal_error("字段 Dup 计划在发射前消失")
+                    .at(span)
+                    .build(),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn generate_field_access_expr_ir(
         &mut self,
         expr: &Expr,
@@ -320,6 +338,7 @@ impl AstToIrGenerator {
                     field: field_index,
                     span: *span,
                 });
+                self.emit_field_dup_if_planned(result_reg.clone(), *span, instructions)?;
             }
         } else {
             // 提取完整的命名空间路径（如 std.math.PI）
@@ -373,6 +392,7 @@ impl AstToIrGenerator {
                     field: field_index,
                     span: *span,
                 });
+                self.emit_field_dup_if_planned(result_reg.clone(), *span, instructions)?;
             }
         }
         Ok(())

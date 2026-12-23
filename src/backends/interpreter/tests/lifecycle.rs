@@ -2469,6 +2469,201 @@ fn test_native_local_lambda_annotated_move_param_drops_in_callee() {
 }
 
 #[test]
+fn test_native_tuple_from_dup_var_balances_holders() {
+    // Arrange: 聚合类型的 Dup 字段从已有 Dup 变量构造时，必须复制句柄而不是与源共享同一持有者。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { source = ProbeHandle(1); h = (source, 1); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "tuple aggregate source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "tuple construction must execute the field Dup once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "source and tuple field must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "tuple construction must leave no leaked holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the last holder may destroy the payload"
+    );
+}
+
+#[test]
+fn test_native_tuple_new_field_drops_recursively_once() {
+    // Arrange: RFC-009 §3.2 聚合值的 Drop 递归结算各字段（含嵌套元组）。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { h = ((ProbeHandle(1), 2), 3); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested tuple aggregate source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "fresh nested tuple fields must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested tuple Drop must reach its resource field once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "nested tuple Drop must leave no holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested tuple field Drop must destroy the payload once"
+    );
+}
+
+#[test]
+fn test_native_tuple_move_field_drops_in_callee_scope() {
+    // Arrange: 含 Move 字段的元组派生 Move；构造时字段所有权转入元组，元组出口递归调用字段 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { h = (LinearHandle(1), 2); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "move-field tuple source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "move-field tuple Drop must drop its resource once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "move-field tuple must not leak its resource"
+    );
+}
+
+#[test]
+fn test_native_tuple_copy_duplicates_each_dup_field() {
+    // Arrange: RFC-009 §1.3 元组按字段派生 Dup；整体赋值复制元组时每个 Dup 字段各执行一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { source = ProbeHandle(1); h = (source, 1); h2 = h; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "copied tuple source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        2,
+        "tuple construction and whole-tuple copy must each Dup the field"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        3,
+        "source plus two tuple holders must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "copied tuple holders must all be balanced"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the final holder drop must destroy the payload once"
+    );
+}
+
+#[test]
+fn test_native_tuple_element_read_dups_dup_field() {
+    // Arrange: RFC-009 §1.2/§1.3 读取元组的 Dup 字段作为新绑定时必须复制字段持有者。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { h = (ProbeHandle(1), 2); x = h.0; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "tuple element read source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "reading a Dup tuple field must execute its Dup once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "tuple field and copied binding must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "tuple field copy must not double-drop or leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the final copied holder may destroy the payload once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

@@ -1838,12 +1838,40 @@ impl OwnershipChecker {
         &self,
         ty: &MonoType,
     ) -> bool {
+        self.has_drop_contract(ty, Self::MAX_COPY_DERIVE_DEPTH)
+    }
+
+    /// RFC-009 §3.2：聚合值的 Drop 递归结算各字段。
+    fn has_drop_contract(
+        &self,
+        ty: &MonoType,
+        depth: usize,
+    ) -> bool {
+        if depth == 0 {
+            return false;
+        }
         let Some(env_ptr) = self.env else {
             return false;
         };
         let env = unsafe { &*env_ptr };
         let ty = resolve_lifecycle_type(env, ty);
-        find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
+        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
+        {
+            return true;
+        }
+        match &ty {
+            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args
+                .iter()
+                .any(|elem| self.has_drop_contract(elem, depth - 1)),
+            MonoType::Struct(st) => st
+                .instantiated_fields()
+                .iter()
+                .any(|field| self.has_drop_contract(&field.ty, depth - 1)),
+            MonoType::TypeRef(name) => self
+                .resolve_type_def(name.bare())
+                .is_some_and(|body| self.has_drop_contract(&body, depth - 1)),
+            _ => false,
+        }
     }
 
     fn classify_mono_deep(
@@ -1936,20 +1964,51 @@ impl OwnershipChecker {
         if ty.is_string() || ty.is_bytes() || ty.is_arc() {
             return;
         }
-        let Some(implementation) =
-            find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty)
-        else {
-            return;
-        };
-        if implementation
-            .methods
-            .get("dup")
-            .and_then(|method| method.target.as_deref())
-            .is_none()
-        {
-            return;
+        match find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty) {
+            Some(implementation) => {
+                if implementation
+                    .methods
+                    .get("dup")
+                    .and_then(|method| method.target.as_deref())
+                    .is_none()
+                {
+                    return;
+                }
+            }
+            // RFC-009 §1.3：元组字段全部派生 Dup 时，整体 Dup 由 lowering 的
+            // 字段复制 helper 实现，不需要用户另写 `Dup(Tuple(...))`。
+            None if ty.is_tuple()
+                && self.classify_mono_deep(&ty, Self::MAX_COPY_DERIVE_DEPTH)
+                    == CopySemantics::Dup => {}
+            None => return,
         }
         self.dup_sites.insert(span, ty);
+    }
+
+    /// 字段读取的 Dup 登记：元组/聚合局部字段的值类型可直接解析时按值登记；
+    /// 其余回退既有的模块命名空间路径。
+    fn record_field_access_dup_site(
+        &mut self,
+        expr: &Expr,
+        span: Span,
+    ) {
+        if let Expr::FieldAccess {
+            expr: base, field, ..
+        } = expr
+        {
+            if let Some((root, mut path)) = Self::receiver_root_and_path(base) {
+                path.push(field.clone());
+                if let Some(ty) = self.lookup_var_path_type(&root, &path) {
+                    if self.classify_mono_deep(&ty, Self::MAX_COPY_DERIVE_DEPTH)
+                        == CopySemantics::Dup
+                    {
+                        self.record_dup_site_type(ty, span);
+                    }
+                    return;
+                }
+            }
+        }
+        self.record_namespace_dup_site(expr, span);
     }
 
     /// 命名空间值绑定与普通字段访问共用路径形状，但只有模块别名根会
@@ -1989,7 +2048,7 @@ impl OwnershipChecker {
                 }
             }
             Expr::FieldAccess { .. } => {
-                self.record_namespace_dup_site(expr, Self::expr_span(expr));
+                self.record_field_access_dup_site(expr, Self::expr_span(expr));
             }
             Expr::If {
                 then_branch,
@@ -2013,6 +2072,11 @@ impl OwnershipChecker {
                 }
             }
             Expr::Cast { expr, .. } => self.record_consumed_value_dups(expr),
+            Expr::Tuple(elements, _) => {
+                for element in elements {
+                    self.record_consumed_value_dups(element);
+                }
+            }
             _ => {}
         }
     }
@@ -2117,12 +2181,10 @@ impl OwnershipChecker {
         let Some(ty) = self.lookup_var_type(var) else {
             return;
         };
-        let Some(env_ptr) = self.env else {
+        if self.env.is_none() {
             return;
-        };
-        let env = unsafe { &*env_ptr };
-        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
-        {
+        }
+        if self.has_explicit_drop(&ty) {
             self.move_sites.insert(
                 span,
                 TypedDrop {
@@ -2142,12 +2204,10 @@ impl OwnershipChecker {
         let Some(ty) = self.lookup_var_type(var) else {
             return;
         };
-        let Some(env_ptr) = self.env else {
+        if self.env.is_none() {
             return;
-        };
-        let env = unsafe { &*env_ptr };
-        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
-        {
+        }
+        if self.has_explicit_drop(&ty) {
             self.overwrite_drops.insert(
                 self.current_plan_id,
                 vec![TypedDrop {
@@ -2183,12 +2243,10 @@ impl OwnershipChecker {
         let Some(ty) = self.lookup_var_type(name) else {
             return;
         };
-        let Some(env_ptr) = self.env else {
+        if self.env.is_none() {
             return;
-        };
-        let env = unsafe { &*env_ptr };
-        if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_none()
-        {
+        }
+        if !self.has_explicit_drop(&ty) {
             return;
         }
         let depth = self.binding_scope_depth(name);
@@ -2226,19 +2284,16 @@ impl OwnershipChecker {
     }
 
     fn active_drop_candidates(&self) -> Vec<TypedDrop> {
-        let Some(env_ptr) = self.env else {
+        if self.env.is_none() {
             return Vec::new();
-        };
-        let env = unsafe { &*env_ptr };
+        }
         let mut candidates = Vec::new();
         for (scope_depth, scope) in self.scope_vars.iter().enumerate().rev() {
             for var in scope {
                 let Some(ty) = self.lookup_var_type_at_depth(var, scope_depth) else {
                     continue;
                 };
-                if find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty)
-                    .is_some()
-                {
+                if self.has_explicit_drop(&ty) {
                     candidates.push(TypedDrop {
                         var: var.clone(),
                         ty,
@@ -2337,13 +2392,20 @@ impl OwnershipChecker {
         let env = unsafe { &*env_ptr };
         let mut cur = self.lookup_var_type(root)?;
         for fname in path {
+            while let crate::frontend::core::types::MonoType::Ref { inner, .. } = &cur {
+                cur = inner.as_ref().clone();
+            }
             cur = match &cur {
                 crate::frontend::core::types::MonoType::Struct(st) => st
                     .instantiated_fields()
                     .iter()
                     .find(|field| &field.name == fname)
                     .map(|field| field.ty.clone())?,
-                crate::frontend::core::types::MonoType::Ref { inner, .. } => inner.as_ref().clone(),
+                crate::frontend::core::types::MonoType::Generic { name, args }
+                    if name == "Tuple" =>
+                {
+                    args.get(fname.parse::<usize>().ok()?).cloned()?
+                }
                 crate::frontend::core::types::MonoType::TypeRef(n) => {
                     let poly = env.types.get(n.bare())?;
                     let body = poly.body.clone();
@@ -2919,7 +2981,7 @@ impl OwnershipChecker {
                             self.record_dup_site(src_name, *source_span);
                         }
                     } else if matches!(right.as_ref(), Expr::FieldAccess { .. }) {
-                        self.record_namespace_dup_site(right, Self::expr_span(right));
+                        self.record_field_access_dup_site(right, Self::expr_span(right));
                     } else {
                         self.record_consumed_value_dups(right);
                     }
@@ -3159,7 +3221,7 @@ impl OwnershipChecker {
                     } else if matches!(arg, Expr::FieldAccess { .. })
                         && matches!(ownership, ParamOwnership::Move)
                     {
-                        self.record_namespace_dup_site(arg, Self::expr_span(arg));
+                        self.record_field_access_dup_site(arg, Self::expr_span(arg));
                     } else if matches!(ownership, ParamOwnership::Move) {
                         self.record_consumed_value_dups(arg);
                     }
@@ -3182,7 +3244,7 @@ impl OwnershipChecker {
                         }
                     }
                 } else if matches!(inner.as_ref(), Expr::FieldAccess { .. }) {
-                    self.record_namespace_dup_site(inner, Self::expr_span(inner));
+                    self.record_field_access_dup_site(inner, Self::expr_span(inner));
                 } else {
                     self.record_consumed_value_dups(inner);
                 }
@@ -3456,7 +3518,7 @@ impl OwnershipChecker {
                             self.ref_vars.insert(name.clone());
                         }
                     } else if matches!(init, Expr::FieldAccess { .. }) {
-                        self.record_namespace_dup_site(init, Self::expr_span(init));
+                        self.record_field_access_dup_site(init, Self::expr_span(init));
                     } else {
                         self.record_consumed_value_dups(init);
                     }
@@ -3539,7 +3601,7 @@ impl OwnershipChecker {
                         }
                     }
                 } else if matches!(expr.as_ref(), Expr::FieldAccess { .. }) {
-                    self.record_namespace_dup_site(expr, Self::expr_span(expr));
+                    self.record_field_access_dup_site(expr, Self::expr_span(expr));
                 } else {
                     self.record_consumed_value_dups(expr);
                 }
@@ -3761,7 +3823,6 @@ impl OwnershipChecker {
         // 每组内去重 + 确定性排序（子先父后 → 同深度按名字升序）
         let mut drops: HashMap<PlanId, Vec<String>> = HashMap::new();
         let mut typed_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();
-        let env = self.env.map(|env| unsafe { &*env });
         for (plan_id, vars) in plan_groups {
             let mut unique: Vec<String> =
                 vars.iter().map(|(_, name, _)| name.to_string()).collect();
@@ -3773,7 +3834,7 @@ impl OwnershipChecker {
             let mut g = unique.clone();
             g.retain(|v| !param_names.contains(v.as_str()));
             drops.insert(plan_id, g);
-            if let Some(env) = env {
+            if self.env.is_some() {
                 for (scope_depth, var, conditional) in &vars {
                     let Some(ty) = self
                         .drop_type_facts
@@ -3782,14 +3843,7 @@ impl OwnershipChecker {
                     else {
                         continue;
                     };
-                    if find_trait_implementation(
-                        &env.trait_table,
-                        &env.module_registry,
-                        "Drop",
-                        &ty,
-                    )
-                    .is_some()
-                    {
+                    if self.has_explicit_drop(&ty) {
                         let entry = typed_drops.entry(plan_id).or_default();
                         if !entry
                             .iter()

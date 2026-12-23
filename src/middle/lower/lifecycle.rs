@@ -6,14 +6,17 @@ use crate::frontend::core::sema::layers::ownership::{find_trait_implementation, 
 use crate::frontend::core::types::trait_data::TraitMethodImplementation;
 use crate::frontend::core::types::MonoType;
 use crate::middle::ir::ir::{
-    BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot, Operand, ValueId,
-    ValueInfo,
+    partition_blocks, BasicBlock, ConstValue, FunctionBody, FunctionIR, Instruction, LocalSlot,
+    Operand, ValueId, ValueInfo,
 };
 use crate::middle::lower::AstToIrGenerator;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use crate::util::span::Span;
 
-pub(in crate::middle) fn drop_guard_name(ty: &MonoType) -> String {
+fn lifecycle_device_name(
+    prefix: &str,
+    ty: &MonoType,
+) -> String {
     let mut identity = String::new();
     encode_lifecycle_type(ty, &mut identity);
     let key: String = identity
@@ -21,7 +24,19 @@ pub(in crate::middle) fn drop_guard_name(ty: &MonoType) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    format!("__yx_drop_if_owned_{key}")
+    format!("{prefix}_{key}")
+}
+
+pub(in crate::middle) fn drop_guard_name(ty: &MonoType) -> String {
+    lifecycle_device_name("__yx_drop_if_owned", ty)
+}
+
+fn aggregate_drop_name(ty: &MonoType) -> String {
+    lifecycle_device_name("__yx_aggregate_drop", ty)
+}
+
+fn aggregate_dup_name(ty: &MonoType) -> String {
+    lifecycle_device_name("__yx_aggregate_dup", ty)
 }
 
 fn encode_lifecycle_type(
@@ -180,7 +195,8 @@ impl AstToIrGenerator {
         slot: usize,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
-        let planned = self
+        let local_ty = self.local_value_type(slot);
+        let mut planned = self
             .release_plan
             .typed_drops
             .values()
@@ -193,7 +209,18 @@ impl AstToIrGenerator {
                         .is_some_and(|local| local.scope_depth == drop.scope_depth + 1)
             })
             .map(|drop| drop.ty.clone());
-        let Some(ty) = planned.or_else(|| self.local_value_type(slot)) else {
+        // 聚合字面量的槽类型查询仍是占位 Tuple(Void,..)；其字段 Drop 契约只能以
+        // 所有权登记的计划类型为准（否则聚合 owning 标志漏建，出口报 E3005）。
+        if planned.is_none() && local_ty.as_ref().is_some_and(MonoType::is_tuple) {
+            planned = self
+                .release_plan
+                .typed_drops
+                .values()
+                .flatten()
+                .find(|drop| drop.var == name)
+                .map(|drop| drop.ty.clone());
+        }
+        let Some(ty) = planned.or(local_ty) else {
             return Ok(());
         };
         self.initialize_ownership_flag_typed(name, slot, &ty, instructions)
@@ -206,10 +233,7 @@ impl AstToIrGenerator {
         ty: &MonoType,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
-        if self
-            .lifecycle_method("Drop", ty, "drop", self.cur_span)?
-            .is_none()
-        {
+        if !self.field_needs_drop(ty, self.cur_span)? {
             return Ok(());
         }
         self.set_ownership_flag(name, slot, true, instructions)
@@ -552,16 +576,17 @@ impl AstToIrGenerator {
         let Some(ty) = self.release_plan.dup_type(source_span).cloned() else {
             return Ok(false);
         };
-        let method = self
-            .lifecycle_method("Dup", &ty, "dup", source_span)?
-            .ok_or_else(|| {
-                ErrorCodeDefinition::ir_internal_error(
-                    "Dup 复制点缺少已证明实现（证明事实不得由 lowering 伪造）",
-                )
-                .at(source_span)
-                .build()
-            })?;
-        let target = method.target.expect("lifecycle_method checked target");
+        let target = if let Some(method) = self.lifecycle_method("Dup", &ty, "dup", source_span)? {
+            method.target.expect("lifecycle_method checked target")
+        } else if let Some(helper) = self.aggregate_dup_helper(&ty, source_span)? {
+            helper
+        } else {
+            return Err(ErrorCodeDefinition::ir_internal_error(
+                "Dup 复制点缺少已证明实现（证明事实不得由 lowering 伪造）",
+            )
+            .at(source_span)
+            .build());
+        };
         self.note_value_type(&source, ty.clone());
         self.note_value_type(&result, ty);
         instructions.push(Instruction::Call {
@@ -683,9 +708,7 @@ impl AstToIrGenerator {
                             continue;
                         };
                         if uses[id as usize] == 0
-                            && self
-                                .lifecycle_method("Drop", &values[id as usize].ty, "drop", span)?
-                                .is_some()
+                            && self.field_needs_drop(&values[id as usize].ty, span)?
                         {
                             discarded.insert(id);
                         }
@@ -755,14 +778,200 @@ impl AstToIrGenerator {
         }
     }
 
+    fn field_needs_drop(
+        &self,
+        ty: &MonoType,
+        span: Span,
+    ) -> Result<bool, Diagnostic> {
+        let explicit = self.lifecycle_method("Drop", ty, "drop", span)?;
+        if explicit.is_some() {
+            return Ok(true);
+        }
+        match ty {
+            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
+                for elem in args {
+                    if self.field_needs_drop(elem, span)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            MonoType::Struct(st) => {
+                for field in st.instantiated_fields() {
+                    if self.field_needs_drop(&field.ty, span)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// 为按字段递归派生的聚合类型生成普通 Drop 调用目标（RFC-009 §1.3/§3.2）。
+    fn aggregate_drop_helper(
+        &mut self,
+        ty: &MonoType,
+        span: Span,
+    ) -> Result<Option<String>, Diagnostic> {
+        let fields: Vec<MonoType> = match ty {
+            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args.clone(),
+            MonoType::Struct(st) => st
+                .instantiated_fields()
+                .iter()
+                .map(|field| field.ty.clone())
+                .collect(),
+            _ => return Ok(None),
+        };
+        let mut needed = Vec::new();
+        for (index, field_ty) in fields.into_iter().enumerate() {
+            if self.field_needs_drop(&field_ty, span)? {
+                needed.push((index, field_ty));
+            }
+        }
+        if needed.is_empty() {
+            return Ok(None);
+        }
+        let name = aggregate_drop_name(ty);
+        if self
+            .nested_functions
+            .iter()
+            .any(|function| function.name == name)
+        {
+            return Ok(Some(name));
+        }
+        let mut instructions = vec![Instruction::Load {
+            dst: Operand::Local(0),
+            src: Operand::Arg(0),
+            span,
+        }];
+        let mut locals = vec![LocalSlot::temp_in(ty.clone(), self.cur_frame)];
+        for (index, field_ty) in needed {
+            let slot = locals.len();
+            locals.push(LocalSlot::temp_in(field_ty.clone(), self.cur_frame));
+            instructions.push(Instruction::LoadField {
+                dst: Operand::Local(slot),
+                src: Operand::Local(0),
+                field: index,
+                span,
+            });
+            instructions.push(self.typed_drop(Operand::Local(slot), field_ty, span)?);
+        }
+        instructions.push(Instruction::Ret { value: None, span });
+        self.nested_functions.push(FunctionIR {
+            name: name.clone(),
+            def: None,
+            params: vec![ty.clone()],
+            return_type: MonoType::Void,
+            body: FunctionBody::Code {
+                blocks: partition_blocks(instructions),
+                entry: 0,
+                locals,
+                values: Vec::new(),
+                value_slots: Vec::new(),
+            },
+            generic_params: None,
+        });
+        Ok(Some(name))
+    }
+
+    /// 为按字段派生 Dup 的元组生成普通复制函数：逐字段执行已证明的 Dup 并重建聚合。
+    fn aggregate_dup_helper(
+        &mut self,
+        ty: &MonoType,
+        span: Span,
+    ) -> Result<Option<String>, Diagnostic> {
+        let fields = match ty {
+            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args,
+            _ => return Ok(None),
+        };
+        let name = aggregate_dup_name(ty);
+        if self
+            .nested_functions
+            .iter()
+            .any(|function| function.name == name)
+        {
+            return Ok(Some(name));
+        }
+        let mut instructions = vec![Instruction::Load {
+            dst: Operand::Local(0),
+            src: Operand::Arg(0),
+            span,
+        }];
+        let mut locals = vec![LocalSlot::temp_in(ty.clone(), self.cur_frame)];
+        let mut field_items = Vec::with_capacity(fields.len());
+        for (index, field_ty) in fields.iter().enumerate() {
+            let slot = locals.len();
+            locals.push(LocalSlot::temp_in(field_ty.clone(), self.cur_frame));
+            let field = Operand::Local(slot);
+            instructions.push(Instruction::LoadField {
+                dst: field.clone(),
+                src: Operand::Local(0),
+                field: index,
+                span,
+            });
+            let target =
+                if let Some(method) = self.lifecycle_method("Dup", field_ty, "dup", span)? {
+                    Some(method.target.expect("lifecycle_method checked target"))
+                } else {
+                    self.aggregate_dup_helper(field_ty, span)?
+                };
+            if let Some(target) = target {
+                instructions.push(Instruction::Call {
+                    dst: Some(field.clone()),
+                    func: Operand::Const(ConstValue::String(target)),
+                    args: vec![field.clone()],
+                    span,
+                    def: None,
+                });
+            }
+            field_items.push(field);
+        }
+        let result_slot = locals.len();
+        locals.push(LocalSlot::temp_in(ty.clone(), self.cur_frame));
+        instructions.push(Instruction::NewTuple {
+            dst: Operand::Local(result_slot),
+            items: field_items,
+            span,
+        });
+        instructions.push(Instruction::Ret {
+            value: Some(Operand::Local(result_slot)),
+            span,
+        });
+        self.nested_functions.push(FunctionIR {
+            name: name.clone(),
+            def: None,
+            params: vec![ty.clone()],
+            return_type: ty.clone(),
+            body: FunctionBody::Code {
+                blocks: partition_blocks(instructions),
+                entry: 0,
+                locals,
+                values: Vec::new(),
+                value_slots: Vec::new(),
+            },
+            generic_params: None,
+        });
+        Ok(Some(name))
+    }
+
     /// 将一个释放事实降级为普通 Drop 调用；未声明 Drop 的旧类型保持通用 Drop。
     pub(in crate::middle) fn typed_drop(
-        &self,
+        &mut self,
         source: Operand,
         ty: MonoType,
         span: Span,
     ) -> Result<Instruction, Diagnostic> {
         let Some(method) = self.lifecycle_method("Drop", &ty, "drop", span)? else {
+            if let Some(helper) = self.aggregate_drop_helper(&ty, span)? {
+                return Ok(Instruction::Call {
+                    dst: Some(source.clone()),
+                    func: Operand::Const(ConstValue::String(helper)),
+                    args: vec![source],
+                    span,
+                    def: None,
+                });
+            }
             return Ok(Instruction::Drop { src: source, span });
         };
         Ok(Instruction::Call {
@@ -778,7 +987,7 @@ impl AstToIrGenerator {
 
     /// 只有已证明的 Dup、Consume 移动和丢弃结果执行用户 Drop，普通读取保留活性标记。
     pub(in crate::middle) fn lower_value_drops(
-        &self,
+        &mut self,
         blocks: &mut [BasicBlock],
         values: &mut Vec<ValueInfo>,
         discarded_results: &HashSet<u32>,

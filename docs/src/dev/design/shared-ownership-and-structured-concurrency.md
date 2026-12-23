@@ -311,7 +311,13 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   局部已注解 lambda 赋值的按值 Move 形参也进入 return/early-drop 与出口 Drop 候选，
   并以形参声明类型显式初始化 closure lifted function 的 owning 标志（此前 E3005
   「Drop 计划缺少 … owning 标志」；无显式 Drop 契约的未解 TypeVar 不入册）；
-  元组元素读取的同类隐式 Dup 仍待覆盖；`wrapped` 与跨轮携带值仍未
+  元组聚合按 RFC-009 §1.3/§3.2 派生 Dup 与递归 Drop：全字段可复制时整体 Dup；
+  构造元组的 Dup 字段读取补登记隐式 Dup（整体复制经 lowering 合成 `__yx_aggregate_dup_<type>`
+  逐字段调用已证明的 `dup` 并重建元组），元组字段读取在 LoadField 后按 planned Dup
+  发字段 `dup`；字段含显式 Drop 的元组进入 typed_drops 与 return 候选，lowering 合成
+  `__yx_aggregate_drop_<type>` 逐字段调用 Drop（嵌套元组递归），聚合局部槽的 owning
+  flag 按计划聚合类型创建（槽类型占位 Tuple(Void,..) 不丢契约）；字段路径查询先剥
+  `&T` 再选字段，避免把 `&Struct.field` 误当整个 Struct；`wrapped` 与跨轮携带值仍未
   覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live

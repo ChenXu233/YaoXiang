@@ -306,7 +306,7 @@ module
     Load v95 <- int(1)
     Load v96 <- int(2)
     NewTuple %12 <- [v95, v96]
-    Load %13 <- %12
+    Call %13 <- string("__yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29") [%12] (def=d7)
     Load v101 <- %13
     LoadField v99 <- v101.0
     Drop v101
@@ -338,5 +338,13 @@ module
     Drop %10
     Drop %11
     Ret v103
+  fn __yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29(Generic { name: "Tuple", args: [Int(64), Int(64)] }) -> Generic { name: "Tuple", args: [Int(64), Int(64)] }
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    NewTuple %3 <- [%1, %2]
+    Ret %3
   init (locals=0)
-    Call %0 <- string("main") [] (def=d7)
+    Call %0 <- string("main") [] (def=d8)

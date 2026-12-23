@@ -124,8 +124,8 @@ module
     Load v14 <- int(10)
     Load v15 <- int(20)
     NewTuple %1 <- [v14, v15]
-    Load v20 <- %1
-    Call v18 <- string("first_of") [v20] (def=d1)
+    Call v20 <- string("__yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29") [%1] (def=d1)
+    Call v18 <- string("first_of") [v20] (def=d2)
     Drop v20
     Load v19 <- int(10)
     Eq v17 <- v18, v19
@@ -135,8 +135,8 @@ module
     Load v22 <- int(10)
     Load v23 <- int(20)
     NewTuple %2 <- [v22, v23]
-    Load v28 <- %2
-    Call v26 <- string("second_of") [v28] (def=d2)
+    Call v28 <- string("__yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29") [%2] (def=d1)
+    Call v26 <- string("second_of") [v28] (def=d3)
     Drop v28
     Load v27 <- int(20)
     Eq v25 <- v26, v27
@@ -170,7 +170,7 @@ module
     Load v52 <- %3
     Move v51 <- v52
     Drop v52
-    Call v49 <- string("second_by_ref") [v51] (def=d3)
+    Call v49 <- string("second_by_ref") [v51] (def=d4)
     Drop v51
     Load v50 <- string("two")
     Eq v48 <- v49, v50
@@ -192,5 +192,13 @@ module
     Drop %1
     Drop %2
     Ret v54
+  fn __yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29(Generic { name: "Tuple", args: [Int(64), Int(64)] }) -> Generic { name: "Tuple", args: [Int(64), Int(64)] }
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    NewTuple %3 <- [%1, %2]
+    Ret %3
   init (locals=0)
-    Call %0 <- string("main") [] (def=d4)
+    Call %0 <- string("main") [] (def=d5)
