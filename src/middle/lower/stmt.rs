@@ -602,6 +602,10 @@ impl AstToIrGenerator {
 
         // 生成指令序列
         let mut instructions = Vec::new();
+        for (i, param) in params.iter().enumerate() {
+            let slot = runtime_indices.get(i).copied().unwrap_or(i);
+            frame.initialize_ownership_flag(&param.name, slot, &mut instructions)?;
+        }
 
         // RFC-010a 规则①：尾表达式给出函数值。沿用共用的 `generate_tail_stmt_ir`
         // （与 generate_function_ir / generate_block_ir 同一实现），
@@ -763,6 +767,10 @@ impl AstToIrGenerator {
             if let Some(ty) = param_decl_types.get(i).cloned().flatten() {
                 frame.note_slot_type(slot, ty);
             }
+        }
+        for (i, param) in params.iter().enumerate() {
+            let slot = runtime_indices.get(i).copied().unwrap_or(i);
+            frame.initialize_ownership_flag(&param.name, slot, &mut instructions)?;
         }
         // 量词事实（q=0 槽位）随声明一起落到形参槽位，供擦除前识别。
         let declared = frame.declaration_runtime_param_slots(type_annotation, params.len());

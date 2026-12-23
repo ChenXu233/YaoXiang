@@ -305,6 +305,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   通用 Drop 在 VM 为 NOP 而泄漏）；同时沿 Move/Phi 反追聚合写入源并从
   owned_values 剔除，避免把 StoreIndex、StoreField、NewTuple、CreateStruct、
   MakeClosure 等的源误当临时值再 Drop（曾使 for 列表字面量元素多一次 Drop）；
+  按值 Move 形参的析构责任移入 callee：函数出口、return 与提前退出候选纳入形参，
+  lowering 为形参初始化 owning 标志，调用方不再用 consume_value_moves 另发实参
+  Drop（否则返回同形参时双 Drop）；Dup 形参仍走调用方 Dup 结果释放；
   元组元素读取的同类隐式 Dup 仍待覆盖；`wrapped` 与跨轮携带值仍未
   覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root

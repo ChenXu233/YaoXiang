@@ -2399,6 +2399,50 @@ fn test_native_block_tail_move_assignment_balances() {
 }
 
 #[test]
+fn test_native_return_param_move_balances() {
+    // Arrange: 按值实参被 callee 原样返回，实参 Drop 责任随返回值移交。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        take: (value: LinearHandle) -> LinearHandle = { return value }
+        main: () -> Void = {
+            anchor = ProbeHandle(0)
+            source = LinearHandle(1)
+            h = take(source)
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "return-param source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "linear return path must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "anchor and final returned holder must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "returned parameter must not leak or double drop"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final holder drop may destroy the payload"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

@@ -1581,7 +1581,6 @@ impl OwnershipChecker {
                     CopySemantics::ValueCopy => {}
                     _ => {
                         self.record_move_site(var_name, span);
-                        self.consume_value_moves.insert(span);
                         self.push_var_op(VarOp::Move {
                             var: var_name.to_string(),
                             scope_depth: 0,
@@ -1981,7 +1980,6 @@ impl OwnershipChecker {
                         CopySemantics::ValueCopy => {}
                         _ => {
                             self.record_move_site(name, *span);
-                            self.consume_value_moves.insert(*span);
                             self.push_var_op(VarOp::Move {
                                 var: name.clone(),
                                 scope_depth: 0,
@@ -3717,15 +3715,11 @@ impl OwnershipChecker {
         let param_names: HashSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
         let mut plan_groups: HashMap<PlanId, Vec<(usize, &str, bool)>> = HashMap::new();
 
-        // 唯一来源：作用域退出的 Drop 记录（含 for 迭代变量的逐迭代边界）。
-        // 形参由调用方负责释放，不入计划。
         for (plan_id, scope_depth, var, conditional) in &self.scope_drops {
-            if !param_names.contains(var.as_str()) {
-                plan_groups
-                    .entry(*plan_id)
-                    .or_default()
-                    .push((*scope_depth, var, *conditional));
-            }
+            plan_groups
+                .entry(*plan_id)
+                .or_default()
+                .push((*scope_depth, var, *conditional));
         }
 
         // 每组内去重 + 确定性排序（子先父后 → 同深度按名字升序）
@@ -3740,7 +3734,9 @@ impl OwnershipChecker {
             // 全序（反深度, 名字）：子令牌（品牌树深）先释放；同名不同节点的
             // 深度取最大值——取值本身也不许依赖 HashMap 迭代顺序
             unique.sort_by_key(|var| (std::cmp::Reverse(self.brand_depth(var)), var.clone()));
-            drops.insert(plan_id, unique.clone());
+            let mut g = unique.clone();
+            g.retain(|v| !param_names.contains(v.as_str()));
+            drops.insert(plan_id, g);
             if let Some(env) = env {
                 for (scope_depth, var, conditional) in &vars {
                     let Some(ty) = self
@@ -4023,6 +4019,18 @@ impl OwnershipChecker {
             self.record_binding(&param.name);
         }
 
+        for p in params {
+            if let Some(t) = self.lookup_var_type(&p.name) {
+                if self.classify_var(&p.name) == CopySemantics::Move && self.has_explicit_drop(&t) {
+                    self.loop_vars.push(TypedDrop {
+                        var: p.name.clone(),
+                        ty: t,
+                        scope_depth: 0,
+                        conditional: false,
+                    });
+                }
+            }
+        }
         // 一趟遍历：构建 CFG + 记录变量操作 + 收集待定写操作
         // Void 返回的函数体尾值只是被丢弃的表达式语句，不按隐式返回值消费
         // （否则线性尾读会被 Move 掉但没人 Drop）。
@@ -4031,6 +4039,20 @@ impl OwnershipChecker {
             _ => true,
         };
         let mut results = self.walk_stmts_inner(body, record_return_tail);
+        let pe = body.last().map_or(PlanId::UNPLANNED, |s| s.plan_id);
+        for p in params {
+            if self.classify_var(&p.name) != CopySemantics::Move {
+                continue;
+            }
+            if let Some(t) = self.lookup_var_type(&p.name) {
+                self.drop_type_facts.insert((pe, 0, p.name.clone()), t);
+            }
+            self.push_var_op(VarOp::Drop {
+                var: p.name.clone(),
+                scope_depth: 0,
+                plan_id: pe,
+            });
+        }
         self.cfg.exit = self.current_node;
 
         // #264：数据流分析——per-node 变量状态（汇合 meet + 循环不动点），
