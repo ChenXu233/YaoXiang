@@ -1394,8 +1394,30 @@ impl AstToIrGenerator {
                     }
                 } else {
                     // 非字面量元组：生成 RHS，然后通过 LoadIndex 提取
+                    let tuple_args = match self.expr_value_type(rhs) {
+                        Some(MonoType::Generic { name, args })
+                            if name == "Tuple" && !args.is_empty() =>
+                        {
+                            Some(args)
+                        }
+                        _ => None,
+                    };
+                    let fields_duped = tuple_args.as_ref().is_some_and(|args| {
+                        matches!(rhs.as_ref(), ast::Expr::Var(..))
+                            && names
+                                .iter()
+                                .zip(args.iter())
+                                .any(|(name, _)| self.release_plan.dup_type(name.span).is_some())
+                    });
                     let rhs_reg = self.next_temp_reg();
                     self.generate_expr_ir(rhs, rhs_reg.clone(), instructions, constants)?;
+                    if fields_duped {
+                        if let Operand::Value(id) = &rhs_reg {
+                            if let Some(info) = self.cur_values.get_mut(id.0 as usize) {
+                                info.ty = MonoType::Void;
+                            }
+                        }
+                    }
 
                     for (i, name) in names.iter().enumerate() {
                         let var_idx = self.next_local_slot();
@@ -1414,6 +1436,26 @@ impl AstToIrGenerator {
                             index: index_reg.clone(),
                             span: *span,
                         });
+                        if fields_duped {
+                            if let Some(Some(field_ty)) =
+                                tuple_args.as_ref().map(|args| args.get(i))
+                            {
+                                self.initialize_ownership_flag_typed(
+                                    &name.name,
+                                    var_idx,
+                                    field_ty,
+                                    instructions,
+                                )?;
+                            }
+                            if self.release_plan.dup_type(name.span).is_some() {
+                                self.emit_planned_dup(
+                                    Operand::Local(var_idx),
+                                    Operand::Local(var_idx),
+                                    name.span,
+                                    instructions,
+                                )?;
+                            }
+                        }
                     }
                 }
             }

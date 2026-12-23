@@ -328,7 +328,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   元组字面量解构赋值 `(a, b) = (...)` 的绑定名登记 scope_vars/Declare/record_binding，
   按 record_consumed_value_dups(rhs) 补字段隐式 Dup；lowering 快路径用 expr_value_type(elem)
   初始化各绑定 owning flag，作用域出口 typed Drop 生效（此前 DestructureAssign 未进
-  ownership 遍历，资源字段泄漏）；非字面量 RHS 的解构绑定仍待覆盖；
+  ownership 遍历，资源字段泄漏）；非字面量 `Expr::Var` 的 Dup 元组解构也按字段在
+  绑定名 span 登记隐式 Dup，lowering 在 LoadIndex 后 emit_planned_dup 并把临时元组
+  SSA 的类型清为 Void 以免整元组再次 Drop；Move/其他非字面量 RHS 的解构绑定仍待覆盖；
   `wrapped` 与跨轮携带值仍未覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值
   的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root

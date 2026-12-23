@@ -2903,6 +2903,47 @@ fn test_native_destructure_dups_existing_dup_field() {
 }
 
 #[test]
+fn test_native_destructure_dup_tuple_var_dups_fields() {
+    // Arrange: 解构一个仍存活的 Dup 元组变量时，绑定取得各字段的隐式 Dup。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { source = ProbeHandle(1); t = (source, 2); (a, b) = t; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "non-literal tuple destructure source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        2,
+        "construction and destructuring must each Dup the resource field"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        3,
+        "source, tuple field, and destructured field must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "non-literal destructure Dup must balance all holders"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only final holder drop destroys payload"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

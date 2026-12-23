@@ -3651,7 +3651,26 @@ impl OwnershipChecker {
 
             StmtKind::DestructureAssign { names, rhs, .. } => {
                 let results = self.walk_expr(rhs);
-                if matches!(rhs.as_ref(), crate::ast::Expr::Tuple(..)) {
+                let literal = matches!(rhs.as_ref(), crate::ast::Expr::Tuple(..));
+                let tuple_var_args = if literal {
+                    None
+                } else if let crate::ast::Expr::Var(root, _) = rhs.as_ref() {
+                    match self.lookup_var_type(root) {
+                        Some(MonoType::Generic { ref name, ref args })
+                            if name == "Tuple"
+                                && self.classify_mono_deep(
+                                    &self.lookup_var_type(root).unwrap(),
+                                    Self::MAX_COPY_DERIVE_DEPTH,
+                                ) == CopySemantics::Dup =>
+                        {
+                            Some(args.clone())
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if literal || tuple_var_args.is_some() {
                     for name in names {
                         let binding = &name.name;
                         let is_new = !self
@@ -3677,7 +3696,17 @@ impl OwnershipChecker {
                             }
                         }
                     }
-                    self.record_consumed_value_dups(rhs);
+                    if literal {
+                        self.record_consumed_value_dups(rhs);
+                    } else if let Some(args) = tuple_var_args {
+                        for (name, field_ty) in names.iter().zip(args.iter()) {
+                            if self.classify_mono_deep(field_ty, Self::MAX_COPY_DERIVE_DEPTH)
+                                == CopySemantics::Dup
+                            {
+                                self.record_dup_site_type(field_ty.clone(), name.span);
+                            }
+                        }
+                    }
                 }
                 results
             }
