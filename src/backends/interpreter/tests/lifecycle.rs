@@ -2785,6 +2785,42 @@ fn test_native_struct_ctor_dups_existing_source_field() {
 }
 
 #[test]
+fn test_native_discarded_tuple_literal_drops_field() {
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { anchor = ProbeHandle(0); (ProbeHandle(1), 2); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "discarded tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "discarded tuple literal must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "anchor and discarded tuple field must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded tuple field must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "final holder drop must destroy payload once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

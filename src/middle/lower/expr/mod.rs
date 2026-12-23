@@ -328,8 +328,12 @@ impl AstToIrGenerator {
             return Ok(());
         }
         // 表达式结果的类型（7b.2 值表来源；只取已有可信来源，未知留显式 `?`）。
-        if let Some(ty) = self.expr_value_type(expr) {
-            self.note_value_type(&result_reg, ty);
+        // Tuple 的结构查询仍是占位 Tuple(Void,..)，由 generate_tuple_expr_ir 按
+        // 元素实际类型写回；这里先写占位会让后面的真实类型无法覆盖。
+        if !matches!(expr, ast::Expr::Tuple(..)) {
+            if let Some(ty) = self.expr_value_type(expr) {
+                self.note_value_type(&result_reg, ty);
+            }
         }
         self.generate_expr_ir_inner(expr, result_reg, instructions, constants, env)
     }

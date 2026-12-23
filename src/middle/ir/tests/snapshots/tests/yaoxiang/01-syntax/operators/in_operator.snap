@@ -44,7 +44,7 @@ module
     value v38: Never @block0
     value v39: TypeRef("?") @block0
     value v40: Int(64) @block0
-    value v41: Generic { name: "Tuple", args: [Void, Void, Void] } @block0
+    value v41: Generic { name: "Tuple", args: [Int(64), Int(64), Int(64)] } @block0
     value v42: Int(64) @block0
     value v43: Int(64) @block0
     value v44: Int(64) @block0

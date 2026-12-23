@@ -96,10 +96,10 @@ pub(in crate::middle) fn plan_value_releases(
     releases
 }
 
-/// 返回调用指令产生的 SSA 结果值编号与 span；非 `Call`/`CallDyn` 或无 SSA 结果时返回 `None`。
+/// 返回自有聚合构造或调用产生的 SSA 结果值编号与 span。
 ///
-/// 候选识别与定义点释放放置共用这一入口，避免两处各自维护 `Call`/`CallDyn`
-/// 变体清单而出现一边收录、另一边漏插 `Drop` 的漂移。
+/// 候选识别与定义点释放放置共用这一入口，避免两处各自维护可拥有资源的
+/// SSA 结果指令清单而出现一边收录、另一边漏插 `Drop` 的漂移。
 pub(in crate::middle) fn call_value_result(instruction: &Instruction) -> Option<(u32, Span)> {
     match instruction {
         Instruction::Call {
@@ -112,11 +112,21 @@ pub(in crate::middle) fn call_value_result(instruction: &Instruction) -> Option<
             span,
             ..
         } => Some((id.0, *span)),
+        Instruction::NewTuple {
+            dst: Operand::Value(id),
+            span,
+            ..
+        }
+        | Instruction::CreateStruct {
+            dst: Operand::Value(id),
+            span,
+            ..
+        } => Some((id.0, *span)),
         _ => None,
     }
 }
 
-/// 为已经判定为未绑定、未使用的调用结果（`Call`/`CallDyn`）补定义点释放事实。
+/// 为已经判定为未绑定、未使用的自有结果（调用或聚合构造）补定义点释放事实。
 ///
 /// 候选集由 `lifecycle` 通过全函数操作数事实与接口证明产生；本函数只负责把
 /// 事实落在定义指令之后，不重新猜测类型或所有权。

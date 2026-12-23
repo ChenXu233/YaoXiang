@@ -321,8 +321,12 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   派生仍可整体 Dup（has_explicit_drop 只认显式 trait，聚合 Drop 契约另走
   has_drop_contract）；Struct 与经 struct_definitions 解析的 TypeRef 字段递归生成
   Dup/Drop helper，结构体构造器调用实参从调用方临时值释放中剔除（所有权转入字段）；
-  `wrapped` 与跨轮携带值仍未
-  覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
+  非调用来源死值：未被使用的元组字面量 SSA 结果进入 discarded 集合（释放侧共用
+  call_value_result 扩为 Call/CallDyn/NewTuple/CreateStruct，定义点补 Drop 并走
+  聚合 Drop helper），不再泄漏字段；元组字面量元素类型由 expr_value_type 逐位写回
+  （跳过通用 pre-note 写出的 Tuple(Void,..) 占位），使值与释放规划可见真实字段类型；
+  `wrapped` 与跨轮携带值仍未覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值
+  的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

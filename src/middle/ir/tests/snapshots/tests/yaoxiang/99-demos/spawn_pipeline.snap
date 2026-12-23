@@ -8,8 +8,8 @@ module
     slot[5] city : Int(64) @depth1
     locals_total=10
     values_total=27
-    value v0: Generic { name: "Tuple", args: [Void, Void, Void] } @block0
-    value v1: Generic { name: "Tuple", args: [Void, Void, Void] } @block0
+    value v0: Generic { name: "Tuple", args: [Generic { name: "String", args: [] }, Int(64), Generic { name: "String", args: [] }] } @block0
+    value v1: Generic { name: "Tuple", args: [Generic { name: "String", args: [] }, Int(64), Generic { name: "String", args: [] }] } @block0
     value v2: Generic { name: "String", args: [] } @block0
     value v3: Int(64) @block0
     value v4: Generic { name: "String", args: [] } @block0
@@ -34,7 +34,7 @@ module
     value v23: Never @block0
     value v24: Bool @block0
     value v25: Generic { name: "String", args: [] } @block0
-    value v26: Generic { name: "Tuple", args: [Void, Void, Void] } @block0
+    value v26: Generic { name: "Tuple", args: [Generic { name: "String", args: [] }, Int(64), Generic { name: "String", args: [] }] } @block0
     Load %0 <- string("Alice")
     Load %1 <- int(30)
     Load %2 <- string("Beijing")

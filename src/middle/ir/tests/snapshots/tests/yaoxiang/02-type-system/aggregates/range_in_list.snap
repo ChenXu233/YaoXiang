@@ -76,11 +76,11 @@ module
     value v61: Int(64) @block14
     value v62: Int(64) @block14
     value v63: Generic { name: "String", args: [] } @block14
-    value v64: Generic { name: "Tuple", args: [Void, Void] } @block14
+    value v64: Generic { name: "Tuple", args: [Int(64), Generic { name: "String", args: [] }] } @block14
     value v65: Int(64) @block14
     value v66: Generic { name: "String", args: [] } @block14
     value v67: Int(64) @block14
-    value v68: Generic { name: "Tuple", args: [Void, Void] } @block14
+    value v68: Generic { name: "Tuple", args: [Int(64), Generic { name: "String", args: [] }] } @block14
     value v69: Int(64) @block14
     value v70: Generic { name: "String", args: [] } @block14
     value v71: Int(64) @block14

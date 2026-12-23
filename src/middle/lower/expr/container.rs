@@ -26,10 +26,15 @@ impl AstToIrGenerator {
             self.generate_expr_ir(item_expr, item_reg.clone(), instructions, constants)?;
             item_regs.push(item_reg.clone());
         }
-        // 元组类型：逐位取元素的已定类型；任一位拿不到就保持显式未知。
-        let item_tys: Option<Vec<MonoType>> = item_regs
+        // 元组类型：逐位优先取 AST 表达式已定类型（调用结果/构造器等 SSA 值表
+        // 的默认 Void 不可信），再退回操作数已知类型。
+        let item_tys: Option<Vec<MonoType>> = items
             .iter()
-            .map(|reg| self.operand_known_type(reg))
+            .zip(item_regs.iter())
+            .map(|(item, reg)| {
+                self.expr_value_type(item)
+                    .or_else(|| self.operand_known_type(reg))
+            })
             .collect();
         instructions.push(Instruction::NewTuple {
             dst: result_reg.clone(),
