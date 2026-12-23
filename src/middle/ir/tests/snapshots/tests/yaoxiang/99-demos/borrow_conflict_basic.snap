@@ -73,7 +73,7 @@ module
     Load v10 <- string("point shifted successfully")
     Call v8 <- string("std.assert.assert") [v9, v10] (def=d4)
     Drop v10
-    Load v12 <- %0
+    Call v12 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d5)
     Call v11 <- string("std.io.println") [v12] (def=d0)
     Drop v12
     Load v14 <- bool(true)
@@ -82,8 +82,16 @@ module
     Drop v15
     Drop %0
     Ret v13
+  fn __yx_aggregate_dup_53747275637428506f696e745b5d29(Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Point[%1, %2]
+    Ret %3
   init (locals=3)
     islot[0] self : Int(64) @depth1
     islot[1] dx : Int(64) @depth1
     islot[2] dy : Int(64) @depth1
-    Call %0 <- string("main") [] (def=d5)
+    Call %0 <- string("main") [] (def=d6)

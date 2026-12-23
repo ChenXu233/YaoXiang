@@ -2664,6 +2664,127 @@ fn test_native_tuple_element_read_dups_dup_field() {
 }
 
 #[test]
+fn test_native_struct_ctor_takes_dup_field_ownership() {
+    // Arrange: 构造器消费新建的 Dup 字段结果并把它放进结构体，不额外 Drop 字段持有者。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Wrapper: Type = { h: ProbeHandle }
+        main: () -> Void = { w = Wrapper(ProbeHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "struct constructor source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "fresh constructor field must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "struct field must own exactly one drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "constructor field ownership must balance"
+    );
+}
+
+#[test]
+fn test_native_struct_with_dup_field_derives_dup() {
+    // Arrange: RFC-009 §1.3 全部字段为 ValueCopy/Dup 的聚合派生 Dup（即使字段自身有 Drop）。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Wrapper: Type = { h: ProbeHandle }
+        main: () -> Void = { w = Wrapper(ProbeHandle(1)); w2 = w; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "struct without explicit Drop must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "struct Dup derivation must Dup its Dup field"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "both struct copies must recursively drop the field once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "derived struct copies must stay balanced"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only final derived struct copy destroys the payload"
+    );
+}
+
+#[test]
+fn test_native_struct_ctor_dups_existing_source_field() {
+    // Arrange: 构造器接收已存在的 Dup 字段值时隐式复制；复制出的持有者随字段进入结构体。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Wrapper: Type = { h: ProbeHandle }
+        main: () -> Void = { source = ProbeHandle(1); w = Wrapper(source); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "struct constructor from source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "constructor field must copy the source Dup handle once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "source and field holder must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "constructor Dup must balance source and field holders"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "last field holder drop must destroy payload once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

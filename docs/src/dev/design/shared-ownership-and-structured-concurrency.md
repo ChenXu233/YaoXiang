@@ -317,7 +317,11 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   发字段 `dup`；字段含显式 Drop 的元组进入 typed_drops 与 return 候选，lowering 合成
   `__yx_aggregate_drop_<type>` 逐字段调用 Drop（嵌套元组递归），聚合局部槽的 owning
   flag 按计划聚合类型创建（槽类型占位 Tuple(Void,..) 不丢契约）；字段路径查询先剥
-  `&T` 再选字段，避免把 `&Struct.field` 误当整个 Struct；`wrapped` 与跨轮携带值仍未
+  `&T` 再选字段，避免把 `&Struct.field` 误当整个 Struct；Struct 聚合按同一条 §1.3
+  派生仍可整体 Dup（has_explicit_drop 只认显式 trait，聚合 Drop 契约另走
+  has_drop_contract）；Struct 与经 struct_definitions 解析的 TypeRef 字段递归生成
+  Dup/Drop helper，结构体构造器调用实参从调用方临时值释放中剔除（所有权转入字段）；
+  `wrapped` 与跨轮携带值仍未
   覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live

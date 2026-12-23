@@ -1834,15 +1834,28 @@ impl OwnershipChecker {
     ///
     /// 容器（Vec / Dict / Set / Option / Result / Array）与枚举不在本行范围内，
     /// 仍落 Move（RFC-009 表未列，另案）。
+    /// 显式 Drop trait 实现——决定聚合是否因此失去 Dup 派生（RFC-009 §1.3）。
     fn has_explicit_drop(
         &self,
         ty: &MonoType,
     ) -> bool {
-        self.has_drop_contract(ty, Self::MAX_COPY_DERIVE_DEPTH)
+        let Some(env_ptr) = self.env else {
+            return false;
+        };
+        let env = unsafe { &*env_ptr };
+        let ty = resolve_lifecycle_type(env, ty);
+        find_trait_implementation(&env.trait_table, &env.module_registry, "Drop", &ty).is_some()
     }
 
     /// RFC-009 §3.2：聚合值的 Drop 递归结算各字段。
     fn has_drop_contract(
+        &self,
+        ty: &MonoType,
+    ) -> bool {
+        self.has_drop_contract_deep(ty, Self::MAX_COPY_DERIVE_DEPTH)
+    }
+
+    fn has_drop_contract_deep(
         &self,
         ty: &MonoType,
         depth: usize,
@@ -1862,14 +1875,14 @@ impl OwnershipChecker {
         match &ty {
             MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args
                 .iter()
-                .any(|elem| self.has_drop_contract(elem, depth - 1)),
+                .any(|elem| self.has_drop_contract_deep(elem, depth - 1)),
             MonoType::Struct(st) => st
                 .instantiated_fields()
                 .iter()
-                .any(|field| self.has_drop_contract(&field.ty, depth - 1)),
+                .any(|field| self.has_drop_contract_deep(&field.ty, depth - 1)),
             MonoType::TypeRef(name) => self
                 .resolve_type_def(name.bare())
-                .is_some_and(|body| self.has_drop_contract(&body, depth - 1)),
+                .is_some_and(|body| self.has_drop_contract_deep(&body, depth - 1)),
             _ => false,
         }
     }
@@ -1977,7 +1990,7 @@ impl OwnershipChecker {
             }
             // RFC-009 §1.3：元组字段全部派生 Dup 时，整体 Dup 由 lowering 的
             // 字段复制 helper 实现，不需要用户另写 `Dup(Tuple(...))`。
-            None if ty.is_tuple()
+            None if matches!(ty, MonoType::Generic { .. } | MonoType::Struct(_))
                 && self.classify_mono_deep(&ty, Self::MAX_COPY_DERIVE_DEPTH)
                     == CopySemantics::Dup => {}
             None => return,
@@ -2184,7 +2197,7 @@ impl OwnershipChecker {
         if self.env.is_none() {
             return;
         }
-        if self.has_explicit_drop(&ty) {
+        if self.has_drop_contract(&ty) {
             self.move_sites.insert(
                 span,
                 TypedDrop {
@@ -2207,7 +2220,7 @@ impl OwnershipChecker {
         if self.env.is_none() {
             return;
         }
-        if self.has_explicit_drop(&ty) {
+        if self.has_drop_contract(&ty) {
             self.overwrite_drops.insert(
                 self.current_plan_id,
                 vec![TypedDrop {
@@ -2246,7 +2259,7 @@ impl OwnershipChecker {
         if self.env.is_none() {
             return;
         }
-        if !self.has_explicit_drop(&ty) {
+        if !self.has_drop_contract(&ty) {
             return;
         }
         let depth = self.binding_scope_depth(name);
@@ -2293,7 +2306,7 @@ impl OwnershipChecker {
                 let Some(ty) = self.lookup_var_type_at_depth(var, scope_depth) else {
                     continue;
                 };
-                if self.has_explicit_drop(&ty) {
+                if self.has_drop_contract(&ty) {
                     candidates.push(TypedDrop {
                         var: var.clone(),
                         ty,
@@ -2778,7 +2791,7 @@ impl OwnershipChecker {
         self.set_last_var_op_depth(loop_depth);
         let has_loop_var = self
             .lookup_var_type(var)
-            .filter(|ty| self.has_explicit_drop(ty))
+            .filter(|ty| self.has_drop_contract(ty))
             .map(|ty| {
                 self.loop_vars.push(TypedDrop {
                     var: var.to_string(),
@@ -3545,7 +3558,7 @@ impl OwnershipChecker {
                             self.record_binding(&param.name);
                             if let Some(ty) = self.lookup_var_type(&param.name) {
                                 if self.classify_var(&param.name) == CopySemantics::Move
-                                    && self.has_explicit_drop(&ty)
+                                    && self.has_drop_contract(&ty)
                                 {
                                     self.loop_vars.push(TypedDrop {
                                         var: param.name.clone(),
@@ -3568,7 +3581,7 @@ impl OwnershipChecker {
                             let Some(ty) = self.lookup_var_type(&param.name) else {
                                 continue;
                             };
-                            if !self.has_explicit_drop(&ty) {
+                            if !self.has_drop_contract(&ty) {
                                 continue;
                             }
                             self.drop_type_facts
@@ -3843,7 +3856,7 @@ impl OwnershipChecker {
                     else {
                         continue;
                     };
-                    if self.has_explicit_drop(&ty) {
+                    if self.has_drop_contract(&ty) {
                         let entry = typed_drops.entry(plan_id).or_default();
                         if !entry
                             .iter()
@@ -4021,7 +4034,7 @@ impl OwnershipChecker {
                             && self
                                 .drop_type_facts
                                 .get(&(*plan_id, *scope_depth, var.clone()))
-                                .is_some_and(|ty| self.has_explicit_drop(ty));
+                                .is_some_and(|ty| self.has_drop_contract(ty));
                         if alive_here || typed_on_edge {
                             self.scope_drops.push((
                                 *plan_id,
@@ -4111,7 +4124,7 @@ impl OwnershipChecker {
 
         for p in params {
             if let Some(t) = self.lookup_var_type(&p.name) {
-                if self.classify_var(&p.name) == CopySemantics::Move && self.has_explicit_drop(&t) {
+                if self.classify_var(&p.name) == CopySemantics::Move && self.has_drop_contract(&t) {
                     self.loop_vars.push(TypedDrop {
                         var: p.name.clone(),
                         ty: t,

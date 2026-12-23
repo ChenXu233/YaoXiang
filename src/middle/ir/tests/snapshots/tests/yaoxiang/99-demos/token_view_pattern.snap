@@ -32,9 +32,9 @@ module
     Load v1 <- %0
     Move %1 <- v1
     Drop v1
-    Load v2 <- %0
+    Call v2 <- string("__yx_aggregate_dup_537472756374284275666665725b5d29") [%0] (def=d1)
     Load v3 <- %1
-    Call %2 <- string("BufferView") [v2, v3] (def=d1)
+    Call %2 <- string("BufferView") [v2, v3] (def=d2)
     Drop v2
     Load v9 <- %2
     LoadField v8 <- v9.1
@@ -43,20 +43,27 @@ module
     Load v7 <- int(42)
     Eq v5 <- v6, v7
     Load v10 <- string("view value should be 42")
-    Call v4 <- string("std.assert.assert") [v5, v10] (def=d2)
+    Call v4 <- string("std.assert.assert") [v5, v10] (def=d3)
     Drop v10
     Load v14 <- %2
     LoadField v13 <- v14.1
     Drop v14
     LoadField v12 <- v13.0
-    Call v11 <- string("std.io.println") [v12] (def=d3)
+    Call v11 <- string("std.io.println") [v12] (def=d4)
     Load v16 <- bool(true)
     Load v17 <- string("all passed")
-    Call v15 <- string("std.assert.assert") [v16, v17] (def=d2)
+    Call v15 <- string("std.assert.assert") [v16, v17] (def=d3)
     Drop v17
     Drop %0
     Drop %1
     Drop %2
     Ret v15
+  fn __yx_aggregate_dup_537472756374284275666665725b5d29(Struct(StructType { name: "Buffer", fields: [("value", Int(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Buffer", fields: [("value", Int(64))], methods: {}, interfaces: [] })
+    locals_total=3
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    CreateStruct %2 <- Buffer[%1]
+    Ret %2
   init (locals=0)
-    Call %0 <- string("main") [] (def=d4)
+    Call %0 <- string("main") [] (def=d5)

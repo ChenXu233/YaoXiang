@@ -25,9 +25,9 @@ module
     Load v6 <- string("含匿名绑定的类型仍可构造并读回数据字段")
     Call v1 <- string("std.assert.assert") [v2, v6] (def=d1)
     Drop v6
-    Load v8 <- %0
+    Call v8 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d2)
     Load v9 <- int(5)
-    Call v7 <- string("Point.__anon_cb") [v8, v9] (def=d2)
+    Call v7 <- string("Point.__anon_cb") [v8, v9] (def=d3)
     Drop v8
     Drop %0
     Ret v7
@@ -43,13 +43,20 @@ module
     Load v3 <- int(0)
     Gt v1 <- v2, v3
     Ret v1
+  fn __yx_aggregate_dup_53747275637428506f696e745b5d29(Struct(StructType { name: "Point", fields: [("x", Int(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Point", fields: [("x", Int(64))], methods: {}, interfaces: [] })
+    locals_total=3
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    CreateStruct %2 <- Point[%1]
+    Ret %2
   fn Point.__anon_cb(Int(64)) -> Bool
     slot[0] arg0 : Int(64) @depth1
     locals_total=2
     values_total=1
     value v0: TypeRef("?") @block0
     Load %0 <- arg%0
-    MakeClosure v0 <- closure_0 env=[] (def=d3)
+    MakeClosure v0 <- closure_0 env=[] (def=d4)
     Ret v0
   init (locals=0)
-    Call %0 <- string("main") [] (def=d4)
+    Call %0 <- string("main") [] (def=d5)

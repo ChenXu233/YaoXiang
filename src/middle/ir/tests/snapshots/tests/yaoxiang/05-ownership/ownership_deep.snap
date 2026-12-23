@@ -202,7 +202,7 @@ module
     Load v39 <- string("变更后读 == 9")
     Call v35 <- string("std.assert.assert") [v36, v39] (def=d1)
     Drop v39
-    Load %8 <- %5
+    Call %8 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%5] (def=d4)
     Load v44 <- %8
     LoadField v42 <- v44.0
     Drop v44
@@ -247,7 +247,7 @@ module
     Load v69 <- %10
     Move v68 <- v69
     Drop v69
-    Call %11 <- string("Window") [v68] (def=d4)
+    Call %11 <- string("Window") [v68] (def=d5)
     Drop v68
     Load v75 <- %11
     LoadField v74 <- v75.0
@@ -279,8 +279,16 @@ module
     Drop %2
     Drop %11
     Ret v77
+  fn __yx_aggregate_dup_53747275637428506f696e745b5d29(Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Point[%1, %2]
+    Ret %3
   init (locals=3)
     islot[0] self : Int(64) @depth1
     islot[1] dx : Int(64) @depth1
     islot[2] dy : Int(64) @depth1
-    Call %0 <- string("main") [] (def=d5)
+    Call %0 <- string("main") [] (def=d6)

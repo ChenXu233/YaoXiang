@@ -98,8 +98,8 @@ module
     Load v11 <- float(4617315517961601024)
     Load v12 <- float(4618441417868443648)
     Call %2 <- string("Vec3") [v10, v11, v12] (def=d0)
-    Load v13 <- %1
-    Load v14 <- %2
+    Call v13 <- string("__yx_aggregate_dup_53747275637428566563335b5d29") [%1] (def=d3)
+    Call v14 <- string("__yx_aggregate_dup_53747275637428566563335b5d29") [%2] (def=d3)
     Call %3 <- string("sum") [v13, v14] (def=d1)
     Drop v13
     Drop v14
@@ -116,7 +116,16 @@ module
     Drop %0
     Drop %3
     Ret v15
+  fn __yx_aggregate_dup_53747275637428566563335b5d29(Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] })) -> Struct(StructType { name: "Vec3", fields: [("x", Float(64)), ("y", Float(64)), ("z", Float(64))], methods: {}, interfaces: ["Add"] })
+    locals_total=5
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    LoadField %3 <- %0.2
+    CreateStruct %4 <- Vec3[%1, %2, %3]
+    Ret %4
   init (locals=2)
     islot[0] self : Int(64) @depth1
     islot[1] other : Int(64) @depth1
-    Call %0 <- string("main") [] (def=d3)
+    Call %0 <- string("main") [] (def=d4)

@@ -14,13 +14,21 @@ module
     Load v0 <- int(1)
     Load v1 <- int(2)
     Call %0 <- string("Point") [v0, v1] (def=d0)
-    Load %1 <- %0
+    Call %1 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d1)
     Load v3 <- bool(true)
     Load v4 <- string("move completed — p2 should own the value")
-    Call v2 <- string("std.assert.assert") [v3, v4] (def=d1)
+    Call v2 <- string("std.assert.assert") [v3, v4] (def=d2)
     Drop v4
     Drop %0
     Drop %1
     Ret v2
+  fn __yx_aggregate_dup_53747275637428506f696e745b5d29(Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Point[%1, %2]
+    Ret %3
   init (locals=0)
-    Call %0 <- string("main") [] (def=d2)
+    Call %0 <- string("main") [] (def=d3)

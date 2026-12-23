@@ -30,26 +30,34 @@ module
     Load v2 <- %0
     Move %1 <- v2
     Drop v2
-    Load v3 <- %0
+    Call v3 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d1)
     Load v4 <- %1
-    Call %2 <- string("Window") [v3, v4] (def=d1)
+    Call %2 <- string("Window") [v3, v4] (def=d2)
     Drop v3
     Load v6 <- bool(true)
     Load v7 <- string("view x accessed")
-    Call v5 <- string("std.assert.assert") [v6, v7] (def=d2)
+    Call v5 <- string("std.assert.assert") [v6, v7] (def=d3)
     Drop v7
     Load v11 <- %2
     LoadField v10 <- v11.1
     Drop v11
     LoadField v9 <- v10.0
-    Call v8 <- string("std.io.println") [v9] (def=d3)
+    Call v8 <- string("std.io.println") [v9] (def=d4)
     Load v13 <- bool(true)
     Load v14 <- string("all passed")
-    Call v12 <- string("std.assert.assert") [v13, v14] (def=d2)
+    Call v12 <- string("std.assert.assert") [v13, v14] (def=d3)
     Drop v14
     Drop %0
     Drop %1
     Drop %2
     Ret v12
+  fn __yx_aggregate_dup_53747275637428506f696e745b5d29(Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Point[%1, %2]
+    Ret %3
   init (locals=0)
-    Call %0 <- string("main") [] (def=d4)
+    Call %0 <- string("main") [] (def=d5)

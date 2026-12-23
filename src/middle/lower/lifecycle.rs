@@ -804,7 +804,60 @@ impl AstToIrGenerator {
                 }
                 Ok(false)
             }
+            MonoType::TypeRef(name) => {
+                let Some(fields) = self
+                    .struct_fields(name)
+                    .or_else(|| {
+                        self.nominal_for_written(name.bare())
+                            .and_then(|identity| self.struct_fields(&identity))
+                    })
+                    .cloned()
+                else {
+                    return Ok(false);
+                };
+                for field in fields {
+                    if self.field_needs_drop(&MonoType::from(field.ty), span)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             _ => Ok(false),
+        }
+    }
+
+    fn aggregate_fields(
+        &self,
+        ty: &MonoType,
+    ) -> Option<(Vec<MonoType>, Option<String>)> {
+        match ty {
+            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
+                Some((args.clone(), None))
+            }
+            MonoType::Struct(st) => Some((
+                st.instantiated_fields()
+                    .iter()
+                    .map(|field| field.ty.clone())
+                    .collect(),
+                Some(st.identity.project()),
+            )),
+            MonoType::TypeRef(name) => {
+                let fields = self
+                    .struct_fields(name)
+                    .or_else(|| {
+                        self.nominal_for_written(name.bare())
+                            .and_then(|identity| self.struct_fields(&identity))
+                    })?
+                    .clone();
+                Some((
+                    fields
+                        .into_iter()
+                        .map(|field| MonoType::from(field.ty))
+                        .collect(),
+                    Some(name.project()),
+                ))
+            }
+            _ => None,
         }
     }
 
@@ -814,14 +867,8 @@ impl AstToIrGenerator {
         ty: &MonoType,
         span: Span,
     ) -> Result<Option<String>, Diagnostic> {
-        let fields: Vec<MonoType> = match ty {
-            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args.clone(),
-            MonoType::Struct(st) => st
-                .instantiated_fields()
-                .iter()
-                .map(|field| field.ty.clone())
-                .collect(),
-            _ => return Ok(None),
+        let Some((fields, _)) = self.aggregate_fields(ty) else {
+            return Ok(None);
         };
         let mut needed = Vec::new();
         for (index, field_ty) in fields.into_iter().enumerate() {
@@ -881,9 +928,8 @@ impl AstToIrGenerator {
         ty: &MonoType,
         span: Span,
     ) -> Result<Option<String>, Diagnostic> {
-        let fields = match ty {
-            MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args,
-            _ => return Ok(None),
+        let Some((fields, struct_name)) = self.aggregate_fields(ty) else {
+            return Ok(None);
         };
         let name = aggregate_dup_name(ty);
         if self
@@ -910,12 +956,13 @@ impl AstToIrGenerator {
                 field: index,
                 span,
             });
-            let target =
-                if let Some(method) = self.lifecycle_method("Dup", field_ty, "dup", span)? {
-                    Some(method.target.expect("lifecycle_method checked target"))
-                } else {
-                    self.aggregate_dup_helper(field_ty, span)?
-                };
+            let target = if field_ty.is_string() || field_ty.is_bytes() || field_ty.is_arc() {
+                None
+            } else if let Some(method) = self.lifecycle_method("Dup", field_ty, "dup", span)? {
+                Some(method.target.expect("lifecycle_method checked target"))
+            } else {
+                self.aggregate_dup_helper(field_ty, span)?
+            };
             if let Some(target) = target {
                 instructions.push(Instruction::Call {
                     dst: Some(field.clone()),
@@ -929,11 +976,20 @@ impl AstToIrGenerator {
         }
         let result_slot = locals.len();
         locals.push(LocalSlot::temp_in(ty.clone(), self.cur_frame));
-        instructions.push(Instruction::NewTuple {
-            dst: Operand::Local(result_slot),
-            items: field_items,
-            span,
-        });
+        if let Some(type_name) = struct_name {
+            instructions.push(Instruction::CreateStruct {
+                dst: Operand::Local(result_slot),
+                type_name,
+                fields: field_items,
+                span,
+            });
+        } else {
+            instructions.push(Instruction::NewTuple {
+                dst: Operand::Local(result_slot),
+                items: field_items,
+                span,
+            });
+        }
         instructions.push(Instruction::Ret {
             value: Some(Operand::Local(result_slot)),
             span,
@@ -983,6 +1039,21 @@ impl AstToIrGenerator {
             span,
             def: None,
         })
+    }
+
+    fn is_struct_constructor_target(
+        &self,
+        target: &str,
+    ) -> bool {
+        if self
+            .nominal_for_written(target)
+            .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+        {
+            return true;
+        }
+        self.struct_definitions
+            .keys()
+            .any(|identity| identity.project() == target || identity.bare() == target)
     }
 
     /// 只有已证明的 Dup、Consume 移动和丢弃结果执行用户 Drop，普通读取保留活性标记。
@@ -1115,6 +1186,11 @@ impl AstToIrGenerator {
                 | Instruction::PtrStore { src, .. } => mark(src),
                 Instruction::NewTuple { items, .. } => items.iter().for_each(&mut mark),
                 Instruction::CreateStruct { fields, .. } => fields.iter().for_each(&mut mark),
+                Instruction::Call {
+                    func: Operand::Const(ConstValue::String(target)),
+                    args,
+                    ..
+                } if self.is_struct_constructor_target(target) => args.iter().for_each(&mut mark),
                 Instruction::NewDict { keys, values, .. } => {
                     keys.iter().for_each(&mut mark);
                     values.iter().for_each(&mut mark);

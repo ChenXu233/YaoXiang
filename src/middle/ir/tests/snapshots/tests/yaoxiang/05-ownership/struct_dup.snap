@@ -166,14 +166,14 @@ module
     Load v0 <- int(1)
     Load v1 <- int(2)
     Call %0 <- string("Point") [v0, v1] (def=d0)
-    Load %1 <- %0
+    Call %1 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d1)
     Load v6 <- %0
     LoadField v4 <- v6.0
     Drop v6
     Load v5 <- int(1)
     Eq v3 <- v4, v5
     Load v7 <- string("struct assign is Dup: source still readable")
-    Call v2 <- string("std.assert.assert") [v3, v7] (def=d1)
+    Call v2 <- string("std.assert.assert") [v3, v7] (def=d2)
     Drop v7
     Load v12 <- %1
     LoadField v10 <- v12.1
@@ -181,16 +181,16 @@ module
     Load v11 <- int(2)
     Eq v9 <- v10, v11
     Load v13 <- string("copied struct holds the value")
-    Call v8 <- string("std.assert.assert") [v9, v13] (def=d1)
+    Call v8 <- string("std.assert.assert") [v9, v13] (def=d2)
     Drop v13
-    Load v14 <- %0
-    Call %2 <- string("sum_of") [v14] (def=d2)
+    Call v14 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d1)
+    Call %2 <- string("sum_of") [v14] (def=d3)
     Drop v14
     Load v17 <- %2
     Load v18 <- int(3)
     Eq v16 <- v17, v18
     Load v19 <- string("by-value param received the struct")
-    Call v15 <- string("std.assert.assert") [v16, v19] (def=d1)
+    Call v15 <- string("std.assert.assert") [v16, v19] (def=d2)
     Drop v19
     Load v24 <- %0
     LoadField v22 <- v24.1
@@ -198,10 +198,10 @@ module
     Load v23 <- int(2)
     Eq v21 <- v22, v23
     Load v25 <- string("source alive after by-value param")
-    Call v20 <- string("std.assert.assert") [v21, v25] (def=d1)
+    Call v20 <- string("std.assert.assert") [v21, v25] (def=d2)
     Drop v25
-    Load v26 <- %0
-    Call %3 <- string("passthrough") [v26] (def=d3)
+    Call v26 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%0] (def=d1)
+    Call %3 <- string("passthrough") [v26] (def=d4)
     Drop v26
     Load v31 <- %3
     LoadField v29 <- v31.0
@@ -209,7 +209,7 @@ module
     Load v30 <- int(1)
     Eq v28 <- v29, v30
     Load v32 <- string("returned struct holds the value")
-    Call v27 <- string("std.assert.assert") [v28, v32] (def=d1)
+    Call v27 <- string("std.assert.assert") [v28, v32] (def=d2)
     Drop v32
     Load v37 <- %0
     LoadField v35 <- v37.0
@@ -217,7 +217,7 @@ module
     Load v36 <- int(1)
     Eq v34 <- v35, v36
     Load v38 <- string("source alive after passing and returning")
-    Call v33 <- string("std.assert.assert") [v34, v38] (def=d1)
+    Call v33 <- string("std.assert.assert") [v34, v38] (def=d2)
     Drop v38
     Load v39 <- int(1)
     Load v40 <- int(2)
@@ -225,12 +225,12 @@ module
     Load v41 <- int(3)
     Load v42 <- int(4)
     Call %5 <- string("Point") [v41, v42] (def=d0)
-    Load v43 <- %4
-    Load v44 <- %5
-    Call %6 <- string("Segment") [v43, v44] (def=d4)
+    Call v43 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%4] (def=d1)
+    Call v44 <- string("__yx_aggregate_dup_53747275637428506f696e745b5d29") [%5] (def=d1)
+    Call %6 <- string("Segment") [v43, v44] (def=d5)
     Drop v43
     Drop v44
-    Load %7 <- %6
+    Call %7 <- string("__yx_aggregate_dup_537472756374285365676d656e745b5d29") [%6] (def=d6)
     Load v50 <- %7
     LoadField v49 <- v50.0
     Drop v50
@@ -238,7 +238,7 @@ module
     Load v48 <- int(1)
     Eq v46 <- v47, v48
     Load v51 <- string("nested struct field copied")
-    Call v45 <- string("std.assert.assert") [v46, v51] (def=d1)
+    Call v45 <- string("std.assert.assert") [v46, v51] (def=d2)
     Drop v51
     Load v57 <- %6
     LoadField v56 <- v57.1
@@ -247,7 +247,7 @@ module
     Load v55 <- int(4)
     Eq v53 <- v54, v55
     Load v58 <- string("nested struct source alive")
-    Call v52 <- string("std.assert.assert") [v53, v58] (def=d1)
+    Call v52 <- string("std.assert.assert") [v53, v58] (def=d2)
     Drop v58
     Load v63 <- %4
     LoadField v61 <- v63.1
@@ -255,13 +255,13 @@ module
     Load v62 <- int(2)
     Eq v60 <- v61, v62
     Load v64 <- string("nested struct argument not consumed")
-    Call v59 <- string("std.assert.assert") [v60, v64] (def=d1)
+    Call v59 <- string("std.assert.assert") [v60, v64] (def=d2)
     Drop v64
     Load v65 <- string("hi")
     Load v66 <- int(7)
-    Call %8 <- string("Named") [v65, v66] (def=d5)
+    Call %8 <- string("Named") [v65, v66] (def=d7)
     Drop v65
-    Load %9 <- %8
+    Call %9 <- string("__yx_aggregate_dup_537472756374284e616d65645b5d29") [%8] (def=d8)
     Load v71 <- %9
     LoadField v69 <- v71.0
     Drop v71
@@ -269,7 +269,7 @@ module
     Eq v68 <- v69, v70
     Drop v70
     Load v72 <- string("String field struct copied")
-    Call v67 <- string("std.assert.assert") [v68, v72] (def=d1)
+    Call v67 <- string("std.assert.assert") [v68, v72] (def=d2)
     Drop v72
     Load v77 <- %8
     LoadField v75 <- v77.1
@@ -277,14 +277,14 @@ module
     Load v76 <- int(7)
     Eq v74 <- v75, v76
     Load v78 <- string("String field source alive")
-    Call v73 <- string("std.assert.assert") [v74, v78] (def=d1)
+    Call v73 <- string("std.assert.assert") [v74, v78] (def=d2)
     Drop v78
     Load v80 <- %0
     Move v79 <- v80
     Drop v80
-    Call %10 <- string("Window") [v79] (def=d6)
+    Call %10 <- string("Window") [v79] (def=d9)
     Drop v79
-    Load %11 <- %10
+    Call %11 <- string("__yx_aggregate_dup_5374727563742857696e646f775b5d29") [%10] (def=d10)
     Load v86 <- %11
     LoadField v85 <- v86.0
     Drop v86
@@ -292,7 +292,7 @@ module
     Load v84 <- int(1)
     Eq v82 <- v83, v84
     Load v87 <- string("token field struct copied")
-    Call v81 <- string("std.assert.assert") [v82, v87] (def=d1)
+    Call v81 <- string("std.assert.assert") [v82, v87] (def=d2)
     Drop v87
     Load v93 <- %10
     LoadField v92 <- v93.0
@@ -301,19 +301,19 @@ module
     Load v91 <- int(2)
     Eq v89 <- v90, v91
     Load v94 <- string("token field source alive")
-    Call v88 <- string("std.assert.assert") [v89, v94] (def=d1)
+    Call v88 <- string("std.assert.assert") [v89, v94] (def=d2)
     Drop v94
     Load v95 <- int(1)
     Load v96 <- int(2)
     NewTuple %12 <- [v95, v96]
-    Call %13 <- string("__yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29") [%12] (def=d7)
+    Call %13 <- string("__yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29") [%12] (def=d11)
     Load v101 <- %13
     LoadField v99 <- v101.0
     Drop v101
     Load v100 <- int(1)
     Eq v98 <- v99, v100
     Load v102 <- string("tuple of copyables copied")
-    Call v97 <- string("std.assert.assert") [v98, v102] (def=d1)
+    Call v97 <- string("std.assert.assert") [v98, v102] (def=d2)
     Drop v102
     Load v107 <- %12
     LoadField v105 <- v107.1
@@ -321,7 +321,7 @@ module
     Load v106 <- int(2)
     Eq v104 <- v105, v106
     Load v108 <- string("tuple source alive")
-    Call v103 <- string("std.assert.assert") [v104, v108] (def=d1)
+    Call v103 <- string("std.assert.assert") [v104, v108] (def=d2)
     Drop v108
     Drop %4
     Drop %5
@@ -338,6 +338,47 @@ module
     Drop %10
     Drop %11
     Ret v103
+  fn __yx_aggregate_dup_53747275637428506f696e745b5d29(Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Point[%1, %2]
+    Ret %3
+  fn __yx_aggregate_dup_5479706552656628506f696e7429(TypeRef("Point")) -> TypeRef("Point")
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Point[%1, %2]
+    Ret %3
+  fn __yx_aggregate_dup_537472756374285365676d656e745b5d29(Struct(StructType { name: "Segment", fields: [("from", TypeRef("Point")), ("to", TypeRef("Point"))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Segment", fields: [("from", TypeRef("Point")), ("to", TypeRef("Point"))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    Call %1 <- string("__yx_aggregate_dup_5479706552656628506f696e7429") [%1] (def=d12)
+    LoadField %2 <- %0.1
+    Call %2 <- string("__yx_aggregate_dup_5479706552656628506f696e7429") [%2] (def=d12)
+    CreateStruct %3 <- Segment[%1, %2]
+    Ret %3
+  fn __yx_aggregate_dup_537472756374284e616d65645b5d29(Struct(StructType { name: "Named", fields: [("name", Generic { name: "String", args: [] }), ("id", Int(64))], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Named", fields: [("name", Generic { name: "String", args: [] }), ("id", Int(64))], methods: {}, interfaces: [] })
+    locals_total=4
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    LoadField %2 <- %0.1
+    CreateStruct %3 <- Named[%1, %2]
+    Ret %3
+  fn __yx_aggregate_dup_5374727563742857696e646f775b5d29(Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] })) -> Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] })
+    locals_total=3
+    values_total=0
+    Load %0 <- arg%0
+    LoadField %1 <- %0.0
+    CreateStruct %2 <- Window[%1]
+    Ret %2
   fn __yx_aggregate_dup_47656e65726963285475706c655b496e74283634292c496e74283634292c5d29(Generic { name: "Tuple", args: [Int(64), Int(64)] }) -> Generic { name: "Tuple", args: [Int(64), Int(64)] }
     locals_total=4
     values_total=0
@@ -347,4 +388,4 @@ module
     NewTuple %3 <- [%1, %2]
     Ret %3
   init (locals=0)
-    Call %0 <- string("main") [] (def=d8)
+    Call %0 <- string("main") [] (def=d13)
