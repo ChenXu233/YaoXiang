@@ -137,6 +137,8 @@ module
     Load v44 <- string("leading-dot chained field access")
     Call v40 <- string("std.assert.assert") [v41, v44] (def=d0)
     Drop v44
+    Drop %2
+    Drop %3
     Drop %4
     Drop %1
     Drop %0

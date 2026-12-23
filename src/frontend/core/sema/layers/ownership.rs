@@ -3649,6 +3649,39 @@ impl OwnershipChecker {
                 ..
             } => self.walk_for(var, *var_mut, iterable, &body.stmts),
 
+            StmtKind::DestructureAssign { names, rhs, .. } => {
+                let results = self.walk_expr(rhs);
+                if matches!(rhs.as_ref(), crate::ast::Expr::Tuple(..)) {
+                    for name in names {
+                        let binding = &name.name;
+                        let is_new = !self
+                            .scope_keys
+                            .iter()
+                            .any(|scope| scope.contains_key(binding));
+                        if !is_new {
+                            self.record_overwrite_candidate(binding);
+                        }
+                        self.record_binding(binding);
+                        self.push_var_op(VarOp::Declare {
+                            var: binding.clone(),
+                            scope_depth: 0,
+                        });
+                        if !is_new {
+                            let depth = self.binding_scope_depth(binding);
+                            self.set_last_var_op_depth(depth);
+                        }
+                        self.var_mutability.insert(binding.clone(), false);
+                        if is_new {
+                            if let Some(scope) = self.scope_vars.last_mut() {
+                                scope.push(binding.clone());
+                            }
+                        }
+                    }
+                    self.record_consumed_value_dups(rhs);
+                }
+                results
+            }
+
             _ => vec![],
         };
         self.current_plan_id = saved_plan_id;

@@ -1373,12 +1373,23 @@ impl AstToIrGenerator {
                         self.register_local(&name.name, var_idx);
 
                         if let Some(elem) = elems.get(i) {
+                            let elem_ty = self.expr_value_type(elem);
                             self.generate_expr_ir(
                                 elem,
                                 Operand::Local(var_idx),
                                 instructions,
                                 constants,
                             )?;
+                            if let Some(ty) = elem_ty {
+                                self.initialize_ownership_flag_typed(
+                                    &name.name,
+                                    var_idx,
+                                    &ty,
+                                    instructions,
+                                )?;
+                            } else {
+                                self.initialize_ownership_flag(&name.name, var_idx, instructions)?;
+                            }
                         }
                     }
                 } else {

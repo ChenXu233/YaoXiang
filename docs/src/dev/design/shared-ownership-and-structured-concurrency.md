@@ -325,6 +325,10 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   call_value_result 扩为 Call/CallDyn/NewTuple/CreateStruct，定义点补 Drop 并走
   聚合 Drop helper），不再泄漏字段；元组字面量元素类型由 expr_value_type 逐位写回
   （跳过通用 pre-note 写出的 Tuple(Void,..) 占位），使值与释放规划可见真实字段类型；
+  元组字面量解构赋值 `(a, b) = (...)` 的绑定名登记 scope_vars/Declare/record_binding，
+  按 record_consumed_value_dups(rhs) 补字段隐式 Dup；lowering 快路径用 expr_value_type(elem)
+  初始化各绑定 owning flag，作用域出口 typed Drop 生效（此前 DestructureAssign 未进
+  ownership 遍历，资源字段泄漏）；非字面量 RHS 的解构绑定仍待覆盖；
   `wrapped` 与跨轮携带值仍未覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值
   的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root

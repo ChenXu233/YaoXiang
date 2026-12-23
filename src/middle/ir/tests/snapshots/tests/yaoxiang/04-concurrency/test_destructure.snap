@@ -72,6 +72,13 @@ module
     Load v27 <- int(30)
     Eq v25 <- v26, v27
     Call v24 <- string("std.assert.assert") [v25] (def=d0)
+    Drop %0
+    Drop %1
+    Drop %2
+    Drop %3
+    Drop %4
+    Drop %5
+    Drop %6
     Ret v24
   init (locals=0)
     Call %0 <- string("main") [] (def=d1)

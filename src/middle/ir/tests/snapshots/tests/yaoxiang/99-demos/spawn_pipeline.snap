@@ -47,6 +47,9 @@ module
     Drop v4
     Move v26 <- v1
     Drop v1
+    Drop %0
+    Drop %1
+    Drop %2
     Load v5 <- int(0)
     LoadIndex %3 <- v26[v5]
     Load v6 <- int(1)
