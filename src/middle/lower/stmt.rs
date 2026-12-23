@@ -770,6 +770,17 @@ impl AstToIrGenerator {
         }
         for (i, param) in params.iter().enumerate() {
             let slot = runtime_indices.get(i).copied().unwrap_or(i);
+            if type_annotation.is_none() {
+                if let Some(ty) = param_decl_types.get(i).cloned().flatten() {
+                    frame.initialize_ownership_flag_typed(
+                        &param.name,
+                        slot,
+                        &ty,
+                        &mut instructions,
+                    )?;
+                    continue;
+                }
+            }
             frame.initialize_ownership_flag(&param.name, slot, &mut instructions)?;
         }
         // 量词事实（q=0 槽位）随声明一起落到形参槽位，供擦除前识别。

@@ -2443,6 +2443,32 @@ fn test_native_return_param_move_balances() {
 }
 
 #[test]
+fn test_native_local_lambda_annotated_move_param_drops_in_callee() {
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { consume = (value: LinearHandle) => { return }; resource = LinearHandle(1); consume(resource) }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "annotated local lambda source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "the annotated local lambda parameter must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "annotated local lambda parameter must not leak"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

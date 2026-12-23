@@ -3473,6 +3473,7 @@ impl OwnershipChecker {
                 // Expr::Block 已由 walk_expr 遍历，不能再走一遍（会重读刚 Move 的尾值）。
                 if let Some(Expr::Lambda { params, body, .. }) = initializer {
                     if !body.stmts.is_empty() {
+                        let outer_loop_vars = self.loop_vars.len();
                         for param in params {
                             self.push_var_op(VarOp::Declare {
                                 var: param.name.clone(),
@@ -3480,8 +3481,43 @@ impl OwnershipChecker {
                             });
                             self.var_mutability.insert(param.name.clone(), param.is_mut);
                             self.record_binding(&param.name);
+                            if let Some(ty) = self.lookup_var_type(&param.name) {
+                                if self.classify_var(&param.name) == CopySemantics::Move
+                                    && self.has_explicit_drop(&ty)
+                                {
+                                    self.loop_vars.push(TypedDrop {
+                                        var: param.name.clone(),
+                                        ty,
+                                        scope_depth: 0,
+                                        conditional: false,
+                                    });
+                                }
+                            }
                         }
                         results.extend(self.walk_stmts(&body.stmts));
+                        let exit_plan = body
+                            .stmts
+                            .last()
+                            .map_or(PlanId::UNPLANNED, |stmt| stmt.plan_id);
+                        for param in params {
+                            if self.classify_var(&param.name) != CopySemantics::Move {
+                                continue;
+                            }
+                            let Some(ty) = self.lookup_var_type(&param.name) else {
+                                continue;
+                            };
+                            if !self.has_explicit_drop(&ty) {
+                                continue;
+                            }
+                            self.drop_type_facts
+                                .insert((exit_plan, 0, param.name.clone()), ty);
+                            self.push_var_op(VarOp::Drop {
+                                var: param.name.clone(),
+                                scope_depth: 0,
+                                plan_id: exit_plan,
+                            });
+                        }
+                        self.loop_vars.truncate(outer_loop_vars);
                     }
                 }
                 results

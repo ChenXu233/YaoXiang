@@ -308,6 +308,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   按值 Move 形参的析构责任移入 callee：函数出口、return 与提前退出候选纳入形参，
   lowering 为形参初始化 owning 标志，调用方不再用 consume_value_moves 另发实参
   Drop（否则返回同形参时双 Drop）；Dup 形参仍走调用方 Dup 结果释放；
+  局部已注解 lambda 赋值的按值 Move 形参也进入 return/early-drop 与出口 Drop 候选，
+  并以形参声明类型显式初始化 closure lifted function 的 owning 标志（此前 E3005
+  「Drop 计划缺少 … owning 标志」；无显式 Drop 契约的未解 TypeVar 不入册）；
   元组元素读取的同类隐式 Dup 仍待覆盖；`wrapped` 与跨轮携带值仍未
   覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
