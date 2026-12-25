@@ -186,6 +186,16 @@ impl TraitTable {
         trait_name: &str,
         ty: &MonoType,
     ) -> Option<&TraitImplementation> {
+        // 声明类型与原生不透明泛型族都按「模块 + 类型头」区分同名实现。
+        // 带模块的泛型先按完整名义身份查，避免 std.ownership.Weak 先命中旧
+        // 平名 std.weak 的 Weak；完整名没有登记才回退旧式的裸名键。
+        if let MonoType::Generic { name, .. } = ty {
+            if !name.module().is_empty() {
+                if let Some(qualified) = self.get_impl(trait_name, &name.project()) {
+                    return Some(qualified);
+                }
+            }
+        }
         self.get_impl(trait_name, &Self::trait_key(ty))
     }
 
@@ -222,8 +232,8 @@ impl TraitTable {
         trait_name: &str,
         ty: &MonoType,
     ) -> bool {
-        // 已注册实现
-        if self.has_impl(trait_name, &Self::trait_key(ty)) {
+        // 已注册实现（泛型模块身份由 implementation_for 统一解析）
+        if self.implementation_for(trait_name, ty).is_some() {
             return true;
         }
 

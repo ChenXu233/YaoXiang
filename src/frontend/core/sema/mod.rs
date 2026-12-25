@@ -256,6 +256,15 @@ pub fn add_native_function_types(
     for submodule_name in registry.std_submodule_names() {
         let module_path = DefPath::item("std", &submodule_name).project();
         if let Some(module) = registry.get(&module_path) {
+            // 本模块若以 `类型名.方法名` 导出原生操作，这些类型头就是该模块自己的
+            // 不透明名义族（当前为 std.ownership）。只在本模块的签名上把平写名
+            // 升格为模块身份；不能做全局裸名解析，否则 `std.ownership.Weak` 会
+            // 与其它模块无关的平名 `Weak` 混同。参数化实参递归同升格。
+            let native_type_heads: std::collections::HashSet<&str> = module
+                .exports
+                .keys()
+                .filter_map(|name| name.split_once('.').map(|(head, _)| head))
+                .collect();
             for export in module.exports.values() {
                 // 使用签名字符串解析出正确的函数类型
                 let fn_ty = match export.kind {
@@ -267,10 +276,24 @@ pub fn add_native_function_types(
                             continue;
                         }
                         let parsed = signature::parse_signature(&export.signature, env)?;
-                        crate::frontend::core::types::substitute::resolve_nominal_identities(
-                            &parsed,
-                            &resolve_std_identity,
-                        )
+                        let parsed =
+                            crate::frontend::core::types::substitute::resolve_nominal_identities(
+                                &parsed,
+                                &resolve_std_identity,
+                            );
+                        if native_type_heads.is_empty() {
+                            parsed
+                        } else {
+                            crate::frontend::core::types::substitute::resolve_nominal_identities(
+                                &parsed,
+                                &|written| {
+                                    native_type_heads
+                                        .contains(written)
+                                        .then(|| Nominal::item(&module_path, written))
+                                        .flatten()
+                                },
+                            )
+                        }
                     }
                     _ => continue,
                 };
@@ -407,19 +430,20 @@ pub fn add_std_traits(env: &mut environment::TypeEnvironment) {
 /// 把标准库已导出的原生所有权操作登记为可调用的 Dup/Drop 契约。
 ///
 /// 目标与签名直接取自同一份登录到 `native_signatures` 的 std 导出，不另写
-/// 第二份 ABI。泛型实现按特有的名义头 `LocalShared` / `AtomicShared` 登记，
-/// 所有权层据此为每个具体实例生成隐式复制与释放事实；lowering 只消费已登记
-/// 的 `target`，不按类型名猜测调用目标。当前 flat `Weak` 同时被既有
-/// `std.weak.Weak` 使用，不能凭裸名把它绑定到 `std.ownership.Weak`；
-/// 待前端类型身份拆分后再登记其生命周期契约。
+/// 第二份 ABI。泛型实现按模块限定名义身份 `std.ownership.LocalShared` /
+/// `std.ownership.AtomicShared` / `std.ownership.Weak` 登记；这些身份来自
+/// 原生签名注册时对模块内点式类型头的限定。所有权层据此为具体实例生成隐式
+/// 复制与释放事实，不会命中其它模块仅有平名的同名 `Weak`；lowering 只消费
+/// 已登记的 `target`，不按类型名猜测调用目标。
 pub fn register_native_lifecycle_traits(env: &mut environment::TypeEnvironment) {
-    const CONTRACTS: &[(&str, &str)] = &[
-        ("LocalShared", "std.ownership.LocalShared"),
-        ("AtomicShared", "std.ownership.AtomicShared"),
+    const CONTRACTS: &[&str] = &[
+        "std.ownership.LocalShared",
+        "std.ownership.AtomicShared",
+        "std.ownership.Weak",
     ];
-    for (type_name, native_prefix) in CONTRACTS {
+    for type_name in CONTRACTS {
         for (trait_name, method_name) in [("Dup", "dup"), ("Drop", "drop")] {
-            let target = format!("{native_prefix}.{method_name}");
+            let target = format!("{type_name}.{method_name}");
             let signature = env
                 .get_native_signature(&target)
                 .cloned()

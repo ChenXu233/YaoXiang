@@ -9,6 +9,7 @@ use crate::frontend::core::parser::parse_with_probe;
 use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
+use crate::frontend::core::types::MonoType;
 
 fn check_probe_unit(source: &str) -> TypeCheckResult {
     let tokens =
@@ -55,5 +56,59 @@ fn test_std_grouped_import_preserves_shared_type_namespaces() {
         result.diagnostics.is_empty(),
         "分组导入 std.ownership 后应可读取 Weak 命名空间的原生成员: {:?}",
         result.diagnostics
+    );
+}
+
+#[test]
+fn test_native_weak_identity_separates_ownership_from_legacy_weak() {
+    // Arrange: ownership downgrade and legacy std.weak.new both spell their result "Weak" in source-facing signatures.
+    let mut checker = TypeChecker::new("native-weak-identity-probe");
+    let ownership = checker
+        .env()
+        .get_native_signature("std.ownership.LocalShared.downgrade")
+        .cloned()
+        .expect("ownership downgrade signature must be registered");
+    let legacy = checker
+        .env()
+        .get_native_signature("std.weak.new")
+        .cloned()
+        .expect("legacy weak constructor signature must be registered");
+
+    // Act
+    let result_type = |signature: &MonoType| match signature {
+        MonoType::Fn { return_type, .. } => (**return_type).clone(),
+        other => panic!("native Weak operation must be a function: {other:?}"),
+    };
+    let ownership_weak = result_type(&ownership);
+    let legacy_weak = result_type(&legacy);
+
+    // Assert
+    let MonoType::Generic { name, args } = &ownership_weak else {
+        panic!("ownership downgrade must return generic Weak: {ownership_weak:?}");
+    };
+    assert_eq!(
+        name.module(),
+        "std.ownership",
+        "ownership Weak must carry its defining module identity"
+    );
+    assert_eq!(
+        name.bare(),
+        "Weak",
+        "qualified ownership Weak keeps its declared bare name"
+    );
+    assert!(
+        matches!(args.as_slice(), [MonoType::Generic { name, .. }] if name.module() == "std.ownership" && name.bare() == "LocalShared"),
+        "ownership Weak's strong source argument must also carry std.ownership identity: {args:?}"
+    );
+    let MonoType::Generic {
+        name: legacy_name, ..
+    } = &legacy_weak
+    else {
+        panic!("legacy weak constructor must still return generic Weak: {legacy_weak:?}");
+    };
+    assert!(
+        legacy_name.module().is_empty() && legacy_name.bare() == "Weak",
+        "legacy std.weak.Weak must remain the independent flat type, got {}",
+        legacy_name.project()
     );
 }

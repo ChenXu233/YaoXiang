@@ -227,6 +227,7 @@ test_native_discarded_for_tuple_literal_drops_each_iteration	src/backends/interp
 test_dup_translation_zero_production_reports_source_span	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_local_shared_scope_exit_calls_native_drop	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_atomic_shared_scope_exit_calls_native_drop	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_ownership_weak_scope_exit_calls_native_drop_for_each_holder	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_local_shared_dup_read_allocates_holders_and_drops_each_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_discarded_local_shared_temporary_calls_native_drop	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1296,6 +1297,7 @@ test_nested_fn_sibling_reference_rejected_e1001_pre_existing	src/frontend/core/s
 test_overload_resolution_unplanned_key_is_never_consumed	src/frontend/core/sema/tests/overload_resolutions.rs	assert_eqx1 assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_std_ownership_namespace_exposes_type_grouped_native_constructors	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_std_grouped_import_preserves_shared_type_namespaces	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_native_weak_identity_separates_ownership_from_legacy_weak	src/frontend/core/sema/tests/ownership_namespace.rs	assert_eqx2 matchesx1 assertx2 expectx2 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bare_param_unknown_type_reports_e1003_at_identifier	src/frontend/core/sema/tests/param_forms.rs	assert_eqx2 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_bare_params_enforce_declared_arity	src/frontend/core/sema/tests/param_forms.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_mixed_named_and_bare_params_accept_positional_call	src/frontend/core/sema/tests/param_forms.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

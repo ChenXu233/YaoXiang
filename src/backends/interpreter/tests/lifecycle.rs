@@ -3856,6 +3856,25 @@ fn test_yx_atomic_shared_scope_exit_calls_native_drop() {
 }
 
 #[test]
+fn test_yx_ownership_weak_scope_exit_calls_native_drop_for_each_holder() {
+    // Arrange: a downgraded ownership weak handle plus a Dup-read copy must use ownership's targets, never legacy std.weak targets.
+    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.LocalShared.new(7); weak = ownership.LocalShared.downgrade(shared); copy = weak; return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.Weak.dup", 1);
+    assert_direct_calls(&ir, "std.ownership.Weak.drop", 2);
+    assert_direct_calls(&ir, "std.ownership.LocalShared.drop", 1);
+    assert!(
+        execution.is_ok(),
+        "each ownership weak holder and its strong source must drop: {execution:?}"
+    );
+}
+
+#[test]
 fn test_yx_local_shared_dup_read_allocates_holders_and_drops_each_once() {
     // Arrange: each read of a still-live shared owner creates a new logical holder through the exported native Dup target.
     let source = "use std.ownership\nmain: () -> Void = { first = ownership.LocalShared.new(1); second = first; third = first; return }\nmain()\n";

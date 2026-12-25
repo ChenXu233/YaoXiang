@@ -356,17 +356,17 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
 - C1 前端共享类型命名空间与原生生命周期契约切片：`std.ownership` 的点式原生导出名（`LocalShared.new`
   等）按类型前缀收成嵌套合成命名空间，整模块导入、分组导入与模块别名引用可逐段解析；声明检查与表达式推断共用
   `namespace_member_fields`，叶子保留真实 native 签名供调用点实例化。前端初始化又从同一份已登记的
-  `native_signatures` 取出 `LocalShared`/`AtomicShared` 的 `dup`/`drop`
-  导出，以真实签名和 native 目标登记为
-  可调用的 Dup/Drop 契约，不另写 ABI；所有权层据此把这两种共享句柄判为 Dup、对持有者发出 typed
-  Drop，lowering
-  直接调用对应的原生目标。4 条 VM 直驱钉住 LocalShared/AtomicShared 作用域出口、LocalShared 两次读产生
-  dup2/drop3，以及带独立命名所有者的丢弃临时值释放。既有 `std.weak.Weak(T)` 与本模块 `Weak(S)`
-  共用前端平名；
-  按裸名登记会误把旧弱引用的读取改写成
-  `std.ownership.Weak.dup`/`.drop`，故在独立名义身份落地前不登记
-  ownership Weak 的隐式生命周期。`TaskSafe` 前端递归约束、独立 `SpawnError`
-  任务创建 ABI 与 Weak 降级/ upgrade 的容器生命周期仍未接通；
+  `native_signatures` 取出 `LocalShared`/`AtomicShared`/`Weak` 的 `dup`/`drop`
+  导出，以真实签名和 native 目标登记为可调用的 Dup/Drop 契约，不另写 ABI；所有权层据此把三种共享句柄判为
+  Dup、对持有者发出 typed
+  Drop，lowering 直接调用对应的原生目标。原生签名注册只对导出模块自己的点式类型头
+  把平写名升格为模块限定身份，`std.ownership.Weak` 与旧 `std.weak.Weak` 不再混同；泛型 trait 查询按
+  完整名义身份命中模块登记契约。5 条 VM 直驱钉住 LocalShared/AtomicShared 作用域出口、ownership Weak
+  降级后复制各持有者分别释放、LocalShared 两次读产生 dup2/drop3，以及带独立命名所有者的丢弃临时值释放；
+  1 条前端回归锁定 ownership downgrade 的结果及强来源均带 `std.ownership` 身份，而 `std.weak.new`
+  仍返回
+  独立平名 Weak。`TaskSafe` 前端递归约束、独立 `SpawnError` 任务创建 ABI、显式注解的限定类型路径，
+  以及 Weak.upgrade 的 Option 容器生命周期仍未接通；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；
