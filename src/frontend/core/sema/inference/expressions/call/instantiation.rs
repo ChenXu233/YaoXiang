@@ -13,6 +13,7 @@ use super::super::{
     concrete_type_from_expr_arg, extract_const_value_from_expr, ConstArgOutcome, ExpressionInferrer,
 };
 use crate::frontend::core::sema::inference::arg_binding;
+use crate::frontend::core::sema::task_safe::{is_task_safe_bound, RecordedTaskSafeCall};
 use crate::frontend::core::types::identity::Nominal;
 
 impl<'a> ExpressionInferrer<'a> {
@@ -677,6 +678,30 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
+    /// 记录带 TaskSafe 泛型约束的被调函数调用点，供 TypeChecker 用完整环境判定。
+    pub(super) fn record_task_safe_call_with_args(
+        &mut self,
+        fn_name: &str,
+        type_args: &[MonoType],
+        span: crate::util::span::Span,
+    ) {
+        let Some(bounds) = self.generic_fn_type_bounds.get(fn_name) else {
+            return;
+        };
+        if !bounds
+            .iter()
+            .any(|param_bounds| param_bounds.iter().any(is_task_safe_bound))
+        {
+            return;
+        }
+        self.task_safe_calls.push(RecordedTaskSafeCall {
+            span,
+            type_args: type_args.to_vec(),
+            type_param_bounds: bounds.clone(),
+            caller_scope: self.current_task_safe_scope.to_vec(),
+        });
+    }
+
     /// 被调方在**泛型定义命名空间**里的名字（实例化请求的 `generic_id` 名）。
     ///
     /// - 裸 `Var`：其名本身（既有行为，`main`/单文件路径一字不改）；
@@ -1030,6 +1055,7 @@ impl<'a> ExpressionInferrer<'a> {
         // 限定调用（被调方是 FieldAccess）标记：下方第一条路径的 arity
         // 判据随之收紧（见该处注释）。
         let is_qualified = matches!(func_expr, crate::ast::Expr::FieldAccess { .. });
+        let raw_type_args = self.last_type_args.clone();
 
         // ── 层级：声明名为权威，签名形态反推只兜底 ────────────────────
         //
@@ -1068,6 +1094,7 @@ impl<'a> ExpressionInferrer<'a> {
                 type_params.len() == monomorphized_args.len()
             };
             if arity_ok {
+                self.record_task_safe_call_with_args(&fn_name, &monomorphized_args, call_span);
                 let generic_id = GenericFunctionId::new(fn_name.clone(), type_params);
                 // 6.9.2-C1：这些实参都是**类型位**（单态化推出来的具体类型），
                 // 与 q=0 的编译期项位不同列。
@@ -1104,6 +1131,7 @@ impl<'a> ExpressionInferrer<'a> {
                 .iter()
                 .any(|p| matches!(p, MonoType::MetaType { .. }));
             if !has_meta {
+                self.record_task_safe_call_with_args(&fn_name, &raw_type_args, call_span);
                 return;
             }
         }
@@ -1136,6 +1164,7 @@ impl<'a> ExpressionInferrer<'a> {
             }
 
             if !type_args.is_empty() {
+                self.record_task_safe_call_with_args(&fn_name, &type_args, call_span);
                 let generic_id = if type_params.is_empty() {
                     GenericFunctionId::new(fn_name, vec![])
                 } else {
@@ -1150,6 +1179,8 @@ impl<'a> ExpressionInferrer<'a> {
                 //（TypeRef(参数名)）由 mono 按所在泛型函数的 name_map 求值
                 request.containing_fn = self.scope.fn_context().map(str::to_owned);
                 self.instantiation_requests.push(request);
+            } else {
+                self.record_task_safe_call_with_args(&fn_name, &raw_type_args, call_span);
             }
         }
     }

@@ -175,6 +175,77 @@ fn test_local_runtime_spawn_missing_dependency_returns_spawn_error_without_id_or
 }
 
 #[test]
+fn test_runtime_spawn_standard_missing_dependency_returns_spawn_error_without_id_or_stats() {
+    // Arrange
+    let mut rt = standard_runtime(1);
+    let before = rt.stats();
+
+    // Act
+    let failed = rt.spawn(
+        TaskMeta {
+            deps: vec![TaskId(0)],
+            ..TaskMeta::default()
+        },
+        Box::new(|_| Ok(sv(1))),
+    );
+
+    // Assert
+    assert!(
+        matches!(&failed, Err(SpawnError::DependencyNotFound(missing)) if *missing == TaskId(0)),
+        "Standard missing dependency must be SpawnError::DependencyNotFound(TaskId(0)), got {failed:?}"
+    );
+    assert_stats_unchanged(
+        &before,
+        &rt.stats(),
+        "standard missing dependency rejection",
+    );
+    let valid_id = rt
+        .spawn(TaskMeta::default(), Box::new(|_| Ok(sv(12))))
+        .expect("valid Standard spawn after rejection should succeed");
+    assert_eq!(
+        valid_id,
+        TaskId(0),
+        "failed creation must not consume a TaskId"
+    );
+    let outcome = rt
+        .await_task(valid_id)
+        .expect("await must return recorded outcome");
+    assert!(
+        matches!(&outcome, TaskOutcome::Ok(payload) if matches!(payload.downcast_ref::<i32>(), Some(12))),
+        "valid Standard task after rejection must complete normally, got {outcome:?}"
+    );
+}
+
+#[test]
+fn test_runtime_spawn_missing_dependency_mapping_differs_between_standard_and_embedded() {
+    // Arrange
+    let mut standard = standard_runtime(1);
+    let mut embedded = embedded_runtime();
+    let meta = || TaskMeta {
+        deps: vec![TaskId(0)],
+        ..TaskMeta::default()
+    };
+
+    // Act
+    let standard_error = standard
+        .spawn(meta(), Box::new(|_| Ok(sv(1))))
+        .expect_err("Standard must reject missing dependency");
+    let embedded_error = embedded
+        .spawn(meta(), Box::new(|_| Ok(sv(1))))
+        .expect_err("Embedded must reject unsupported dependency");
+
+    // Assert
+    assert!(
+        matches!(&standard_error, SpawnError::DependencyNotFound(id) if *id == TaskId(0)),
+        "Standard missing TaskId(0) must map to DependencyNotFound(0), got {standard_error:?}"
+    );
+    assert!(
+        matches!(&embedded_error, SpawnError::UnsupportedDependencies),
+        "Embedded dependency must map to UnsupportedDependencies, got {embedded_error:?}"
+    );
+}
+
+#[test]
 fn test_runtime_spawn_task_body_failure_remains_task_outcome_error() {
     // Arrange
     let mut rt = standard_runtime(1);
@@ -202,6 +273,54 @@ fn test_runtime_spawn_task_body_failure_remains_task_outcome_error() {
                 if matches!(failure.downcast_ref::<ExecutorError>(), Some(ExecutorError::Runtime(message, _)) if message == "task body failed")
         ),
         "task body failure must remain TaskOutcome::Err(TaskFailure(ExecutorError)), got {outcome:?}"
+    );
+}
+
+#[test]
+fn test_runtime_spawn_embedded_task_body_failure_remains_task_outcome_error() {
+    // Arrange
+    let mut rt = embedded_runtime();
+
+    // Act
+    let task_id = rt
+        .spawn(
+            TaskMeta::default(),
+            Box::new(|_| {
+                Err(TaskFailure::from_error(ExecutorError::runtime_only(
+                    "embedded body failed",
+                )))
+            }),
+        )
+        .expect("task body failure must not fail embedded spawn");
+    rt.drive_until(Some(task_id))
+        .expect("drive_until must return Ok for a recorded body failure");
+    let outcome = rt
+        .await_task(task_id)
+        .expect("await must return recorded outcome");
+
+    // Assert
+    assert_eq!(
+        task_id,
+        TaskId(0),
+        "accepted embedded task must consume a TaskId"
+    );
+    assert!(
+        matches!(
+            &outcome,
+            TaskOutcome::Err(failure)
+                if matches!(failure.downcast_ref::<ExecutorError>(), Some(ExecutorError::Runtime(message, _)) if message == "embedded body failed")
+                    && failure.downcast_ref::<SpawnError>().is_none()
+        ),
+        "embedded task body failure must remain TaskOutcome::Err(TaskFailure(ExecutorError)) and not SpawnError, got {outcome:?}"
+    );
+    let stats = rt.stats();
+    assert_eq!(
+        stats.total_spawned, 1,
+        "accepted embedded task must be counted"
+    );
+    assert_eq!(
+        stats.failed_count, 1,
+        "task body failure must be counted as a failed task"
     );
 }
 
@@ -263,6 +382,52 @@ fn test_runtime_spawn_coop_embedded_returns_spawn_error_without_task() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn test_runtime_spawn_coop_standard_missing_dependency_returns_spawn_error_without_id_or_stats() {
+    // Arrange
+    let mut rt = standard_runtime(1);
+    let before = rt.stats();
+
+    // Act
+    let failed = rt.spawn_coop(
+        TaskMeta {
+            deps: vec![TaskId(0)],
+            ..TaskMeta::default()
+        },
+        Box::new(|_| TaskPoll::Ready(Ok(sv(1)))),
+    );
+
+    // Assert
+    assert!(
+        matches!(&failed, Err(SpawnError::DependencyNotFound(missing)) if *missing == TaskId(0)),
+        "Standard cooperative missing dependency must be SpawnError::DependencyNotFound(TaskId(0)), got {failed:?}"
+    );
+    assert_stats_unchanged(
+        &before,
+        &rt.stats(),
+        "standard cooperative missing dependency rejection",
+    );
+    let valid_id = rt
+        .spawn_coop(
+            TaskMeta::default(),
+            Box::new(|_| TaskPoll::Ready(Ok(sv(13)))),
+        )
+        .expect("valid Standard spawn_coop after rejection should succeed");
+    assert_eq!(
+        valid_id,
+        TaskId(0),
+        "failed creation must not consume a TaskId"
+    );
+    let outcome = rt
+        .await_task(valid_id)
+        .expect("await must return recorded outcome");
+    assert!(
+        matches!(&outcome, TaskOutcome::Ok(payload) if matches!(payload.downcast_ref::<i32>(), Some(13))),
+        "valid cooperative task after rejection must complete normally, got {outcome:?}"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn test_spawn_handle_missing_dependency_returns_spawn_error_to_parent() {
     // Arrange
     let mut rt = standard_runtime(1);
@@ -295,6 +460,87 @@ fn test_spawn_handle_missing_dependency_returns_spawn_error_to_parent() {
     assert!(
         matches!(&outcome, TaskOutcome::Ok(payload) if matches!(payload.downcast_ref::<i32>(), Some(77))),
         "parent task must receive SpawnError::DependencyNotFound for nested submit failure, got {outcome:?}"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_spawn_handle_failed_submit_preserves_child_id_and_stats() {
+    // Arrange
+    let mut rt = standard_runtime(1);
+    let before = rt.stats();
+
+    // Act
+    let parent_id = rt
+        .spawn(
+            TaskMeta::default(),
+            Box::new(|handle| {
+                let invalid = handle.spawn(
+                    TaskMeta {
+                        deps: vec![TaskId(99)],
+                        ..TaskMeta::default()
+                    },
+                    Box::new(|_| Ok(sv(1))),
+                );
+                let invalid_was_dependency_not_found =
+                    matches!(&invalid, Err(SpawnError::DependencyNotFound(TaskId(99))));
+                match handle.spawn(TaskMeta::default(), Box::new(|_| Ok(sv(42)))) {
+                    Ok(child_id) => Ok(sv((invalid_was_dependency_not_found, child_id.0))),
+                    Err(error) => Err(TaskFailure::message(format!(
+                        "valid nested child spawn failed: {error:?}"
+                    ))),
+                }
+            }),
+        )
+        .expect("parent task spawn must succeed");
+    let parent_outcome = rt
+        .await_task(parent_id)
+        .expect("await must return recorded parent outcome");
+
+    // Assert
+    assert!(
+        matches!(&parent_outcome, TaskOutcome::Ok(payload) if payload.downcast_ref::<(bool, usize)>() == Some(&(true, 1))),
+        "failed nested submit must return DependencyNotFound and leave TaskId(1) for the valid child, got {parent_outcome:?}"
+    );
+    let after_parent = rt.stats();
+    assert_eq!(
+        after_parent.total_spawned,
+        before.total_spawned + 2,
+        "only parent and valid child may be spawned"
+    );
+    assert_eq!(
+        after_parent.pending_count, 1,
+        "only the valid child may remain pending"
+    );
+    assert_eq!(
+        after_parent.completed_count, 1,
+        "parent must be the only completed task"
+    );
+    assert_eq!(
+        after_parent.failed_count, before.failed_count,
+        "failed nested submit must not count as task failure"
+    );
+    let child_id = TaskId(1);
+    let child_outcome = rt
+        .await_task(child_id)
+        .expect("await valid child must return outcome");
+    assert!(
+        matches!(&child_outcome, TaskOutcome::Ok(payload) if matches!(payload.downcast_ref::<i32>(), Some(42))),
+        "valid child task must execute normally, got {child_outcome:?}"
+    );
+    let after_child = rt.stats();
+    assert_eq!(
+        after_child.total_spawned,
+        before.total_spawned + 2,
+        "valid child must not add extra task records"
+    );
+    assert_eq!(
+        after_child.completed_count, 2,
+        "parent and valid child must both complete"
+    );
+    assert_eq!(
+        after_child.pending_count, 0,
+        "no ghost task may remain pending"
     );
 }
 

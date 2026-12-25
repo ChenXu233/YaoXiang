@@ -839,6 +839,42 @@ impl StatementChecker {
             .filter(|p| matches!(p.kind, crate::ast::GenericParamKind::Type))
             .collect();
 
+        // 解析器只按语法已知的 `Type` 擦除类型形参；`(T: TaskSafe)` 这类接口约束
+        // 由语义层分类为类型形参，但解析器可能把 RHS lambda 合成一层以该形参为值
+        // 参数的包装。若体恰为该包装（唯一语句是内层 lambda）且外层参数名全属当前
+        // 类型形参，则剥回作者写的值函数，后续注册与体检查都使用真实值形参。
+        let normalized_implementation =
+            if !type_generic_params.is_empty() && body_stmts.len() == 1 && !params.is_empty() {
+                let type_names: std::collections::HashSet<&str> = type_generic_params
+                    .iter()
+                    .map(|param| param.name.as_str())
+                    .collect();
+                if params
+                    .iter()
+                    .all(|param| type_names.contains(param.name.as_str()))
+                {
+                    match &body_stmts[0].kind {
+                        crate::ast::StmtKind::Expr(expr) => match expr.as_ref() {
+                            Expr::Lambda {
+                                params: inner_params,
+                                body: inner_body,
+                                ..
+                            } => Some((inner_params.clone(), inner_body.stmts.clone())),
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        let (params, body_stmts): (&[Param], &[Stmt]) = match &normalized_implementation {
+            Some((inner_params, inner_body)) => (inner_params, inner_body),
+            None => (params, body_stmts),
+        };
+
         // === 函数 const 泛型判定（量词事实） ===
         // 判定不在这里发生：唯一分类器由唯一解析源 `ast::resolve_param_quantities`
         // 调用，结论写成 `Param::quantity == Some(Zero)`（量词读数 / issue #533）；
@@ -887,17 +923,31 @@ impl StatementChecker {
         {
             let const_names: std::collections::HashSet<&str> =
                 const_binders.iter().map(|c| c.name.as_str()).collect();
-            let names: Vec<String> = generic_params
+            let selected: Vec<&crate::ast::GenericParam> = generic_params
                 .iter()
                 .filter(|p| {
                     matches!(p.kind, crate::ast::GenericParamKind::Type)
                         || (matches!(p.kind, crate::ast::GenericParamKind::Const { .. })
                             && const_names.contains(p.name.as_str()))
                 })
-                .map(|p| p.name.clone())
+                .collect();
+            let names: Vec<String> = selected.iter().map(|p| p.name.clone()).collect();
+            let bounds: Vec<Vec<MonoType>> = selected
+                .iter()
+                .map(|p| {
+                    if matches!(p.kind, crate::ast::GenericParamKind::Type) {
+                        p.constraints
+                            .iter()
+                            .map(|constraint| self.mono_from_annotation(constraint))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
+                })
                 .collect();
             if !names.is_empty() {
                 self.generic_fn_type_params.insert(name.to_string(), names);
+                self.generic_fn_type_bounds.insert(name.to_string(), bounds);
             }
         }
 
@@ -1246,6 +1296,21 @@ impl StatementChecker {
             std::collections::HashMap::new()
         };
 
+        let task_safe_scope = type_generic_params
+            .iter()
+            .map(
+                |param| crate::frontend::core::sema::task_safe::LexicalTypeParam {
+                    name: param.name.clone(),
+                    bounds: param
+                        .constraints
+                        .iter()
+                        .map(|constraint| self.mono_from_annotation(constraint))
+                        .collect(),
+                },
+            )
+            .collect::<Vec<_>>();
+        let saved_task_safe_scope =
+            std::mem::replace(&mut self.current_task_safe_scope, task_safe_scope);
         let saved_inferred_returns = std::mem::take(&mut self.inferred_return_types);
         let out = self.check_fn_def_with_subst(
             name,
@@ -1279,6 +1344,7 @@ impl StatementChecker {
         // 退出函数 Result 上下文
         let _ = self.result_err_stack.pop();
         self.current_fn_param_constraints = None;
+        self.current_task_safe_scope = saved_task_safe_scope;
 
         out
     }

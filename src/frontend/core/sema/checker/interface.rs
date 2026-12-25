@@ -20,8 +20,15 @@ use super::*;
 use std::collections::HashSet;
 
 use crate::frontend::core::sema::task_safe::{
-    check_task_safe, is_task_safe_bound, TaskSafeVerdict,
+    check_task_safe_with_context, is_task_safe_bound, lexical_params_from_type_def,
+    LexicalTypeParam, TaskSafeVerdict,
 };
+
+/// 类型体约束遍历共享的诊断累积器，避免逐层透传两个平行输出参数。
+struct BoundWalkOutput<'a> {
+    diagnostics: &'a mut Vec<Diagnostic>,
+    reported: &'a mut HashSet<String>,
+}
 
 /// RFC-011a: 类型体应用项 `Animal(Dog)` 的待决接口实例化。
 pub(super) struct PendingInterfaceInstantiation {
@@ -91,7 +98,7 @@ impl TypeChecker {
         &mut self,
         fallback_span: crate::util::span::Span,
     ) {
-        let mut roots: Vec<(MonoType, crate::util::span::Span)> = Vec::new();
+        let mut roots: Vec<(MonoType, crate::util::span::Span, Vec<LexicalTypeParam>)> = Vec::new();
         let type_names: Vec<String> = self.type_definition_bodies.keys().cloned().collect();
         for name in type_names {
             if let Some(poly) = self.env.types.get(&name) {
@@ -100,21 +107,23 @@ impl TypeChecker {
                     .get(&name)
                     .copied()
                     .unwrap_or(fallback_span);
-                roots.push((poly.body.clone(), span));
+                let lexical = self
+                    .env
+                    .generic_def(&name)
+                    .map(lexical_params_from_type_def)
+                    .unwrap_or_default();
+                roots.push((poly.body.clone(), span, lexical));
             }
         }
         let mut diagnostics = Vec::new();
         let mut reported: HashSet<String> = HashSet::new();
-        for (root, span) in &roots {
+        let mut output = BoundWalkOutput {
+            diagnostics: &mut diagnostics,
+            reported: &mut reported,
+        };
+        for (root, span, lexical) in &roots {
             let mut visited: HashSet<Nominal> = HashSet::new();
-            self.validate_bounds_in_type(
-                root,
-                *span,
-                &mut visited,
-                0,
-                &mut diagnostics,
-                &mut reported,
-            );
+            self.validate_bounds_in_type(root, *span, lexical, &mut visited, 0, &mut output);
         }
         for diagnostic in diagnostics {
             self.add_error(diagnostic);
@@ -125,10 +134,10 @@ impl TypeChecker {
         &self,
         ty: &MonoType,
         span: crate::util::span::Span,
+        lexical: &[LexicalTypeParam],
         visited: &mut HashSet<Nominal>,
         depth: usize,
-        diagnostics: &mut Vec<Diagnostic>,
-        reported: &mut HashSet<String>,
+        output: &mut BoundWalkOutput<'_>,
     ) {
         const MAX_BOUNDS_WALK_DEPTH: usize = 64;
         if depth > MAX_BOUNDS_WALK_DEPTH {
@@ -136,16 +145,16 @@ impl TypeChecker {
         }
         match ty {
             MonoType::Generic { name, args } => {
-                self.check_type_application_bounds(name, args, span, diagnostics, reported);
+                self.check_type_application_bounds(
+                    name,
+                    args,
+                    lexical,
+                    span,
+                    output.diagnostics,
+                    output.reported,
+                );
                 for arg in args {
-                    self.validate_bounds_in_type(
-                        arg,
-                        span,
-                        visited,
-                        depth + 1,
-                        diagnostics,
-                        reported,
-                    );
+                    self.validate_bounds_in_type(arg, span, lexical, visited, depth + 1, output);
                 }
             }
             MonoType::Struct(structure) => {
@@ -158,32 +167,26 @@ impl TypeChecker {
                     self.check_type_application_bounds(
                         &structure.identity,
                         &structure.args,
+                        lexical,
                         span,
-                        diagnostics,
-                        reported,
+                        output.diagnostics,
+                        output.reported,
                     );
                 }
                 for field in structure.instantiated_fields() {
                     self.validate_bounds_in_type(
                         &field.ty,
                         span,
+                        lexical,
                         visited,
                         depth + 1,
-                        diagnostics,
-                        reported,
+                        output,
                     );
                 }
             }
             _ => {
                 for child in ty.type_children() {
-                    self.validate_bounds_in_type(
-                        child,
-                        span,
-                        visited,
-                        depth + 1,
-                        diagnostics,
-                        reported,
-                    );
+                    self.validate_bounds_in_type(child, span, lexical, visited, depth + 1, output);
                 }
             }
         }
@@ -193,6 +196,7 @@ impl TypeChecker {
         &self,
         name: &Nominal,
         args: &[MonoType],
+        lexical: &[LexicalTypeParam],
         span: crate::util::span::Span,
         diagnostics: &mut Vec<Diagnostic>,
         reported: &mut HashSet<String>,
@@ -210,7 +214,7 @@ impl TypeChecker {
                 break;
             };
             for bound in bounds {
-                let status = self.type_param_bound_status(arg, bound);
+                let status = self.type_param_bound_status(arg, bound, lexical);
                 let task_safe_bound = is_task_safe_bound(bound);
                 if status == Some(true) || (status.is_none() && !task_safe_bound) {
                     continue;
@@ -228,7 +232,7 @@ impl TypeChecker {
                             .build(),
                     ),
                     None => {
-                        let reason = match check_task_safe(arg, &self.env) {
+                        let reason = match check_task_safe_with_context(arg, &self.env, lexical) {
                             TaskSafeVerdict::Unproven { reason } => reason,
                             other => format!("TaskSafe bound is not proven: {other:?}"),
                         };
@@ -257,9 +261,10 @@ impl TypeChecker {
         &self,
         arg: &MonoType,
         bound: &MonoType,
+        lexical: &[LexicalTypeParam],
     ) -> Option<bool> {
         if is_task_safe_bound(bound) {
-            return match check_task_safe(arg, &self.env) {
+            return match check_task_safe_with_context(arg, &self.env, lexical) {
                 TaskSafeVerdict::Safe => Some(true),
                 TaskSafeVerdict::Unsafe { .. } => Some(false),
                 TaskSafeVerdict::Unproven { .. } => None,
@@ -293,6 +298,76 @@ impl TypeChecker {
             return Some(true);
         }
         Some(false)
+    }
+
+    /// 校验函数体内记录的泛型调用点：被调函数声明的 TaskSafe 形参约束必须由
+    /// 实际类型实参满足；Unsafe → E4001，缺少闭合事实 → E4023。
+    pub(super) fn validate_recorded_task_safe_calls(&mut self) {
+        let calls = match self.body_checker.as_mut() {
+            Some(body_checker) => body_checker.take_task_safe_calls(),
+            None => return,
+        };
+        let mut diagnostics = Vec::new();
+        for call in calls {
+            for (index, bounds) in call.type_param_bounds.iter().enumerate() {
+                let Some(arg) = call.type_args.get(index) else {
+                    for bound in bounds {
+                        if !is_task_safe_bound(bound) {
+                            continue;
+                        }
+                        let bound_name =
+                            Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
+                        diagnostics.push(
+                            ErrorCodeDefinition::unproven_general(
+                                &format!("<unresolved>: {bound_name}"),
+                                "no concrete type argument is available for this TaskSafe bound",
+                            )
+                            .at(call.span)
+                            .build(),
+                        );
+                    }
+                    continue;
+                };
+                for bound in bounds {
+                    if !is_task_safe_bound(bound) {
+                        continue;
+                    }
+                    let status = self.type_param_bound_status(arg, bound, &call.caller_scope);
+                    let head = self.arg_head_name(arg).unwrap_or_else(|| arg.type_name());
+                    let bound_name =
+                        Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
+                    match status {
+                        Some(true) => {}
+                        Some(false) => diagnostics.push(
+                            ErrorCodeDefinition::trait_bound_not_satisfied(&head, &bound_name)
+                                .at(call.span)
+                                .build(),
+                        ),
+                        None => {
+                            let reason = match check_task_safe_with_context(
+                                arg,
+                                &self.env,
+                                &call.caller_scope,
+                            ) {
+                                TaskSafeVerdict::Unproven { reason } => reason,
+                                other => format!("TaskSafe bound is not proven: {other:?}"),
+                            };
+                            diagnostics.push(
+                                ErrorCodeDefinition::unproven_general(
+                                    &format!("{head}: {bound_name}"),
+                                    &reason,
+                                )
+                                .at(call.span)
+                                .build(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for diagnostic in diagnostics {
+            self.add_error(diagnostic);
+        }
     }
 
     /// 实参的名义头：TypeRef 先经声明表解析成实际声明体；查不到声明的 TypeRef

@@ -31,6 +31,48 @@ pub enum TaskSafeVerdict {
     Unproven { reason: String },
 }
 
+/// 当前词法作用域内的一个类型参数及其声明约束。
+///
+/// 只服务于类型位判定：同名裸 `TypeRef` 先命中本表，不回退环境里的同名全局类型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LexicalTypeParam {
+    pub(super) name: String,
+    pub(super) bounds: Vec<MonoType>,
+}
+
+impl LexicalTypeParam {
+    pub(super) fn declares_task_safe(&self) -> bool {
+        self.bounds.iter().any(is_task_safe_bound)
+    }
+}
+
+pub(super) fn lexical_params_from_bounds(
+    names: &[String],
+    bounds: &[Vec<MonoType>],
+) -> Vec<LexicalTypeParam> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| LexicalTypeParam {
+            name: name.clone(),
+            bounds: bounds.get(index).cloned().unwrap_or_default(),
+        })
+        .collect()
+}
+
+pub(super) fn lexical_params_from_type_def(def: &GenericTypeDef) -> Vec<LexicalTypeParam> {
+    lexical_params_from_bounds(&def.type_param_names, &def.type_param_bounds)
+}
+
+/// 一次调用点已解析的类型实参及其被调函数声明的泛型约束。
+#[derive(Debug, Clone)]
+pub(super) struct RecordedTaskSafeCall {
+    pub(super) span: crate::util::span::Span,
+    pub(super) type_args: Vec<MonoType>,
+    pub(super) type_param_bounds: Vec<Vec<MonoType>>,
+    pub(super) caller_scope: Vec<LexicalTypeParam>,
+}
+
 /// 对单份类型事实作 TaskSafe 三态判定。
 ///
 /// 递归只看可证明事实：原语与 String/Bytes；Struct 字段、Tuple 元素、Enum/和类型
@@ -43,8 +85,17 @@ pub fn check_task_safe(
     ty: &MonoType,
     env: &TypeEnvironment,
 ) -> TaskSafeVerdict {
+    check_task_safe_with_context(ty, env, &[])
+}
+
+/// 带当前词法类型参数声明的三态判定入口（供约束校验调用）。
+pub(super) fn check_task_safe_with_context(
+    ty: &MonoType,
+    env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
+) -> TaskSafeVerdict {
     let mut visiting = Vec::new();
-    check_in_mode(ty, env, "$", 0, &mut visiting, Evidence::TaskSafe)
+    check_in_mode(ty, env, lexical, "$", 0, &mut visiting, Evidence::TaskSafe)
 }
 
 /// 同一次递归既判 TaskSafe 又判 AtomicShared 载荷所需的只读访问。
@@ -119,28 +170,35 @@ enum WeakTargetKind {
 fn weak_target_kind(
     ty: &MonoType,
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
 ) -> WeakTargetKind {
     let mut seen = HashSet::new();
-    weak_target_kind_inner(ty, env, &mut seen)
+    weak_target_kind_inner(ty, env, lexical, &mut seen)
 }
 
 fn weak_target_kind_inner(
     ty: &MonoType,
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     seen: &mut HashSet<Nominal>,
 ) -> WeakTargetKind {
     match ty {
         MonoType::TypeRef(name) => {
+            if name.module().is_empty()
+                && lexical.iter().rev().any(|param| param.name == name.bare())
+            {
+                return WeakTargetKind::Unproven;
+            }
             if !seen.insert(name.clone()) {
                 return WeakTargetKind::Unproven;
             }
             if name.module().is_empty() {
                 if let Some(builtin) = MonoType::from_builtin_name(name.bare()) {
-                    return weak_target_kind_inner(&builtin, env, seen);
+                    return weak_target_kind_inner(&builtin, env, lexical, seen);
                 }
             }
             match env.get_type_by_nominal(name) {
-                Some(poly) => weak_target_kind_inner(&poly.body, env, seen),
+                Some(poly) => weak_target_kind_inner(&poly.body, env, lexical, seen),
                 None => WeakTargetKind::Unproven,
             }
         }
@@ -152,7 +210,7 @@ fn weak_target_kind_inner(
         }
         MonoType::Generic { name, args } if is_ownership_type(name, "Weak") => args
             .first()
-            .map(|target| weak_target_kind_inner(target, env, seen))
+            .map(|target| weak_target_kind_inner(target, env, lexical, seen))
             .unwrap_or(WeakTargetKind::Unproven),
         _ => WeakTargetKind::Unproven,
     }
@@ -161,6 +219,7 @@ fn weak_target_kind_inner(
 fn check_children<'a, I>(
     children: I,
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     depth: usize,
     visiting: &mut Vec<Nominal>,
     evidence: Evidence,
@@ -172,7 +231,7 @@ where
     for (path, child) in children {
         verdict = merge_verdict(
             verdict,
-            check_in_mode(child, env, &path, depth + 1, visiting, evidence),
+            check_in_mode(child, env, lexical, &path, depth + 1, visiting, evidence),
         );
         if matches!(verdict, TaskSafeVerdict::Unsafe { .. }) {
             break;
@@ -184,6 +243,7 @@ where
 fn check_in_mode(
     ty: &MonoType,
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     path: &str,
     depth: usize,
     visiting: &mut Vec<Nominal>,
@@ -206,10 +266,10 @@ fn check_in_mode(
         | MonoType::Char => safe(),
 
         MonoType::Literal { base_type, .. } => {
-            check_in_mode(base_type, env, path, depth + 1, visiting, evidence)
+            check_in_mode(base_type, env, lexical, path, depth + 1, visiting, evidence)
         }
         MonoType::Refined { base, .. } => {
-            check_in_mode(base, env, path, depth + 1, visiting, evidence)
+            check_in_mode(base, env, lexical, path, depth + 1, visiting, evidence)
         }
 
         MonoType::Struct(structure) => {
@@ -224,6 +284,7 @@ fn check_in_mode(
                     def,
                     &structure.args,
                     env,
+                    lexical,
                     path,
                     depth,
                     visiting,
@@ -252,6 +313,7 @@ fn check_in_mode(
                     .filter(|field| field.quantity != Some(Quantity::Zero))
                     .map(|field| (format!("{path}.{}", field.name), &field.ty)),
                 env,
+                lexical,
                 depth,
                 visiting,
                 Evidence::TaskSafe,
@@ -270,6 +332,7 @@ fn check_in_mode(
                     variants,
                 },
                 env,
+                lexical,
                 path,
                 depth,
                 visiting,
@@ -285,18 +348,43 @@ fn check_in_mode(
         },
 
         MonoType::Generic { name, args } => {
-            check_generic(name, args, env, path, depth, visiting, evidence)
+            check_generic(
+            &GenericApplication { name, args },
+            env,
+            lexical,
+            path,
+            depth,
+            visiting,
+            evidence,
+        )
         }
 
         MonoType::TypeRef(name) => {
             if name.module().is_empty() {
+                if let Some(param) = lexical
+                    .iter()
+                    .rev()
+                    .find(|param| param.name == name.bare())
+                {
+                    if evidence == Evidence::TaskSafe && param.declares_task_safe() {
+                        return safe();
+                    }
+                    let detail = if param.declares_task_safe() {
+                        format!("lexical type parameter {} declares TaskSafe but no read-only access fact", name.bare())
+                    } else {
+                        format!("lexical type parameter {} has no TaskSafe declaration", name.bare())
+                    };
+                    return unproven_at(path, detail);
+                }
+            }
+            if name.module().is_empty() {
                 if let Some(builtin) = MonoType::from_builtin_name(name.bare()) {
-                    return check_in_mode(&builtin, env, path, depth + 1, visiting, evidence);
+                    return check_in_mode(&builtin, env, lexical, path, depth + 1, visiting, evidence);
                 }
             }
             match env.get_type_by_nominal(name) {
                 Some(poly) => {
-                    check_in_mode(&poly.body, env, path, depth + 1, visiting, evidence)
+                    check_in_mode(&poly.body, env, lexical, path, depth + 1, visiting, evidence)
                 }
                 None => unproven_at(
                     path,
@@ -311,6 +399,7 @@ fn check_in_mode(
                 .enumerate()
                 .map(|(index, item)| (format!("{path}[{index}]"), item)),
             env,
+            lexical,
             depth,
             visiting,
             evidence,
@@ -340,6 +429,7 @@ fn check_declared_task_safe_bounds(
     def: &GenericTypeDef,
     args: &[MonoType],
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     path: &str,
     depth: usize,
     visiting: &mut Vec<Nominal>,
@@ -355,6 +445,7 @@ fn check_declared_task_safe_bounds(
             let verdict = check_in_mode(
                 arg,
                 env,
+                lexical,
                 &format!("{path}.type_arg[{index}]"),
                 depth + 1,
                 visiting,
@@ -368,15 +459,23 @@ fn check_declared_task_safe_bounds(
     safe()
 }
 
+/// 一个待判定的泛型名义头及其类型实参。
+struct GenericApplication<'a> {
+    name: &'a Nominal,
+    args: &'a [MonoType],
+}
+
 fn check_generic(
-    name: &Nominal,
-    args: &[MonoType],
+    application: &GenericApplication<'_>,
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     path: &str,
     depth: usize,
     visiting: &mut Vec<Nominal>,
     evidence: Evidence,
 ) -> TaskSafeVerdict {
+    let name = application.name;
+    let args = application.args;
     if name.module().is_empty() {
         match name.bare() {
             "String" | "Bytes" if args.is_empty() => return safe(),
@@ -386,6 +485,7 @@ fn check_generic(
                         .enumerate()
                         .map(|(index, item)| (format!("{path}[{index}]"), item)),
                     env,
+                    lexical,
                     depth,
                     visiting,
                     evidence,
@@ -412,14 +512,17 @@ fn check_generic(
                         args: args.to_vec(),
                     },
                     env,
+                    lexical,
                     path,
                     depth + 1,
                     &mut Vec::new(),
                     Evidence::TaskSafe,
                 );
             }
-            "AtomicShared" => return check_atomic_shared(args, env, path, depth, visiting),
-            "Weak" => return check_weak(args, env, path, depth, visiting),
+            "AtomicShared" => {
+                return check_atomic_shared(args, env, lexical, path, depth, visiting);
+            }
+            "Weak" => return check_weak(args, env, lexical, path, depth, visiting),
             _ => {}
         }
     }
@@ -432,6 +535,7 @@ fn check_generic(
                 variants,
             },
             env,
+            lexical,
             path,
             depth,
             visiting,
@@ -452,7 +556,8 @@ fn check_generic(
                     ),
                 );
             }
-            let bounds = check_declared_task_safe_bounds(def, args, env, path, depth, visiting);
+            let bounds =
+                check_declared_task_safe_bounds(def, args, env, lexical, path, depth, visiting);
             if !matches!(bounds, TaskSafeVerdict::Safe) {
                 return bounds;
             }
@@ -460,6 +565,7 @@ fn check_generic(
                 Ok(instantiated) => check_in_mode(
                     &instantiated.ty,
                     env,
+                    lexical,
                     path,
                     depth + 1,
                     visiting,
@@ -480,6 +586,7 @@ fn check_generic(
                 return check_in_mode(
                     &poly.body,
                     env,
+                    lexical,
                     path,
                     depth + 1,
                     visiting,
@@ -499,6 +606,7 @@ fn check_generic(
 fn check_atomic_shared(
     args: &[MonoType],
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     path: &str,
     depth: usize,
     visiting: &mut Vec<Nominal>,
@@ -516,6 +624,7 @@ fn check_atomic_shared(
     let payload_verdict = check_in_mode(
         payload,
         env,
+        lexical,
         &format!("{path}.payload"),
         depth + 1,
         visiting,
@@ -528,6 +637,7 @@ fn check_atomic_shared(
     let access_verdict = check_in_mode(
         payload,
         env,
+        lexical,
         &format!("{path}.access"),
         depth + 1,
         &mut Vec::new(),
@@ -546,6 +656,7 @@ fn check_atomic_shared(
 fn check_weak(
     args: &[MonoType],
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     path: &str,
     depth: usize,
     visiting: &mut Vec<Nominal>,
@@ -560,7 +671,7 @@ fn check_weak(
         );
     }
     let target = &args[0];
-    match weak_target_kind(target, env) {
+    match weak_target_kind(target, env, lexical) {
         WeakTargetKind::Local => unsafe_at(
             path,
             "Weak pointing at LocalShared is local-only and cannot cross a task boundary",
@@ -568,6 +679,7 @@ fn check_weak(
         WeakTargetKind::Atomic => check_in_mode(
             target,
             env,
+            lexical,
             &format!("{path}.weak_target"),
             depth + 1,
             visiting,
@@ -590,6 +702,7 @@ struct SumTypeCheck<'a> {
 fn check_sum_type(
     check: &SumTypeCheck<'_>,
     env: &TypeEnvironment,
+    lexical: &[LexicalTypeParam],
     path: &str,
     depth: usize,
     visiting: &mut Vec<Nominal>,
@@ -611,7 +724,8 @@ fn check_sum_type(
                 ),
             );
         }
-        let bounds = check_declared_task_safe_bounds(def, args, env, path, depth, visiting);
+        let bounds =
+            check_declared_task_safe_bounds(def, args, env, lexical, path, depth, visiting);
         if !matches!(bounds, TaskSafeVerdict::Safe) {
             return bounds;
         }
@@ -642,6 +756,7 @@ fn check_sum_type(
                 check_in_mode(
                     &concrete,
                     env,
+                    lexical,
                     &format!("{path}.{}[{index}]", variant.name),
                     depth + 1,
                     visiting,

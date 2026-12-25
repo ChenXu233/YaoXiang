@@ -430,6 +430,20 @@ impl<'a> ExpressionInferrer<'a> {
     ) {
         self.generic_fn_type_params = params;
     }
+    /// 注入泛型函数约束表。
+    pub(in crate::frontend::core::sema::inference) fn set_generic_fn_type_bounds(
+        &mut self,
+        bounds: &'a HashMap<String, Vec<Vec<MonoType>>>,
+    ) {
+        self.generic_fn_type_bounds = bounds;
+    }
+    /// 注入当前函数的词法类型参数范围。
+    pub(in crate::frontend::core::sema::inference) fn set_current_task_safe_scope(
+        &mut self,
+        scope: &'a [crate::frontend::core::sema::task_safe::LexicalTypeParam],
+    ) {
+        self.current_task_safe_scope = scope;
+    }
     /// 设置依赖类型环境（效应查询）
     pub fn set_dep_env(
         &mut self,

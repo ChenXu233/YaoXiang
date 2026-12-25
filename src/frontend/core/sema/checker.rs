@@ -55,6 +55,8 @@ pub struct TypeChecker {
     /// 在签名收集阶段填充（`collect_signatures`），供 `embedded_std_module_info`
     /// 随导出暴露——跨模块单态化需要被调函数的声明名。
     declared_fn_type_params: HashMap<String, Vec<String>>,
+    /// 本模块函数声明的泛型形参约束（与上面的参数名声明序对齐）。
+    declared_fn_type_bounds: HashMap<String, Vec<Vec<MonoType>>>,
     /// 本模块函数的**调用点实参序列**形参名（函数名 → 声明序名字；非类型形参，
     /// q=0 保留）。
     ///
@@ -279,6 +281,7 @@ impl TypeChecker {
         Self {
             env,
             declared_fn_type_params: HashMap::new(),
+            declared_fn_type_bounds: HashMap::new(),
             declared_call_site_params,
             body_checker: None,
             vendor_root: None,

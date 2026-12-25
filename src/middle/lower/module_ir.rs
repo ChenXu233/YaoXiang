@@ -173,6 +173,8 @@ impl AstToIrGenerator {
             source_files: Vec::new(),
             function_files: HashMap::new(),
         };
+        // 单态化前按 T=Move 生成的泛型体返回形参：在调用点补偿其值释放重复 Drop。
+        super::lifecycle::reconcile_generic_return_aliases(&mut ir.functions);
         // RFC-029: 有模块键时限定本文件的顶层函数名与调用引用（定义键、调用名
         // 与 typecheck 的实例化请求名三者同源为 `{module_key}.{name}`）；
         // `module_key` 为 None（单文件管线/无项目根 standalone）时不限定——

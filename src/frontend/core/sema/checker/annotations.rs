@@ -1,5 +1,16 @@
 use super::*;
 
+use crate::frontend::core::sema::task_safe::{
+    check_task_safe_with_context, is_task_safe_bound, LexicalTypeParam, TaskSafeVerdict,
+};
+
+/// 注解递归下钻时继承的类型名与 TaskSafe 词法泛型声明。
+#[derive(Default)]
+struct AnnotationInherited {
+    names: Vec<String>,
+    task_safe_scope: Vec<LexicalTypeParam>,
+}
+
 impl TypeChecker {
     /// 名是否是「返回 `Type` 的函数」（精化谓词 / 证明函数）或是内置谓词 `Terminates`。
     ///
@@ -30,7 +41,7 @@ impl TypeChecker {
         &mut self,
         stmt: &crate::ast::Stmt,
     ) {
-        self.check_annotation_type_names_with(stmt, &[]);
+        self.check_annotation_type_names_with(stmt, &AnnotationInherited::default());
     }
 
     /// `check_annotation_type_names` 的带继承参数版（B6）。
@@ -40,7 +51,7 @@ impl TypeChecker {
     fn check_annotation_type_names_with(
         &mut self,
         stmt: &crate::ast::Stmt,
-        inherited: &[String],
+        inherited: &AnnotationInherited,
     ) {
         use crate::ast::{StmtKind, Type as T};
 
@@ -126,7 +137,7 @@ impl TypeChecker {
             // 类型参数（`A: Type` 形态）直接计入；值参数则看其名是否在**签名注解或
             // 类型定义体的类型位**被引用（`(N: Int) -> (n: N) -> Int` 的内层 `N`；
             // `SafeArray: (T: Type, N: Int) -> Type = { data: Array(T, N) }` 的 `N`）。
-            let mut names: Vec<String> = inherited.to_vec();
+            let mut names: Vec<String> = inherited.names.clone();
             for p in &params {
                 let Some(ty) = p.ty.as_ref() else { continue };
                 if matches!(ty, T::MetaType { .. }) || referenced.contains(&p.name) {
@@ -136,12 +147,39 @@ impl TypeChecker {
             names
         };
 
+        // 当前签名的词法类型参数（含无约束形参）：范围只用于类型位约束判定，
+        // 让裸 `TypeRef(T)` 在查环境全局同名类型之前先命中当前形参声明。
+        let mut task_safe_scope = inherited.task_safe_scope.clone();
+        let generic_params = crate::ast::classify_generic_params(
+            &params,
+            &|name| {
+                crate::frontend::core::sema::is_trait_bound_name(name, |candidate| {
+                    self.env.has_trait(candidate)
+                })
+            },
+            &crate::frontend::core::sema::probe::SemanticProbe,
+        );
+        for generic_param in generic_params {
+            if !matches!(generic_param.kind, crate::ast::GenericParamKind::Type) {
+                continue;
+            }
+            let bounds = generic_param
+                .constraints
+                .iter()
+                .map(|constraint| self.mono_from_annotation(constraint))
+                .collect();
+            task_safe_scope.push(LexicalTypeParam {
+                name: generic_param.name,
+                bounds,
+            });
+        }
+
         // 各层形参注解（`A: Type` 形态的类型参数位自身不引用类型，跳过）
         for p in &params {
             if let Some(ty) = p.ty.as_ref() {
                 if !matches!(ty, T::MetaType { .. }) {
                     self.check_type_names_in(ty, &generic_names);
-                    self.check_type_bounds_in(ty);
+                    self.check_type_bounds_in(ty, &task_safe_scope);
                 }
             }
         }
@@ -154,7 +192,7 @@ impl TypeChecker {
                 }
                 other => self.check_type_names_in(other, &generic_names),
             }
-            self.check_type_bounds_in(ty);
+            self.check_type_bounds_in(ty, &task_safe_scope);
         }
         // 类型定义体（字段类型就是 #372 的另一半）。
         //
@@ -173,8 +211,11 @@ impl TypeChecker {
         //
         // 此前只扫 module.items，函数体内的错拼完全逃逸
         // （`main = { g: (a: BogusType) -> Int = ... }` 编译通过）。
-        let mut nested_inherited = inherited.to_vec();
-        nested_inherited.extend(generic_names.iter().cloned());
+        let mut nested_inherited = AnnotationInherited {
+            names: inherited.names.clone(),
+            task_safe_scope,
+        };
+        nested_inherited.names.extend(generic_names.iter().cloned());
         self.check_nested_annotations(stmt, &nested_inherited);
     }
 
@@ -182,7 +223,7 @@ impl TypeChecker {
     fn check_nested_annotations(
         &mut self,
         stmt: &crate::ast::Stmt,
-        inherited: &[String],
+        inherited: &AnnotationInherited,
     ) {
         use crate::ast::StmtKind;
         match &stmt.kind {
@@ -221,7 +262,7 @@ impl TypeChecker {
     fn check_nested_annotations_in_expr(
         &mut self,
         expr: &crate::ast::Expr,
-        inherited: &[String],
+        inherited: &AnnotationInherited,
     ) {
         use crate::ast::Expr;
         match expr {
@@ -270,7 +311,7 @@ impl TypeChecker {
             Expr::Lambda { params, body, .. } => {
                 for param in params {
                     if let Some(param_ty) = param.ty.as_ref() {
-                        self.check_type_bounds_in(param_ty);
+                        self.check_type_bounds_in(param_ty, &inherited.task_safe_scope);
                     }
                 }
                 for s in &body.stmts {
@@ -381,6 +422,7 @@ impl TypeChecker {
     fn check_type_bounds_in(
         &mut self,
         ty: &crate::ast::Type,
+        task_safe_scope: &[LexicalTypeParam],
     ) {
         use crate::ast::{BindingKind, Type as T, TypeBodyItem};
         match ty {
@@ -404,9 +446,9 @@ impl TypeChecker {
                         }
                         let arg_mono = self.mono_from_annotation(arg);
                         for bound in param_bounds {
-                            let status = self.type_param_bound_status(&arg_mono, bound);
-                            let task_safe_bound =
-                                crate::frontend::core::sema::task_safe::is_task_safe_bound(bound);
+                            let status =
+                                self.type_param_bound_status(&arg_mono, bound, task_safe_scope);
+                            let task_safe_bound = is_task_safe_bound(bound);
                             if status == Some(true) || (status.is_none() && !task_safe_bound) {
                                 continue;
                             }
@@ -420,11 +462,12 @@ impl TypeChecker {
                                     .build(),
                                 ),
                                 None => {
-                                    let reason = match crate::frontend::core::sema::task_safe::check_task_safe(
+                                    let reason = match check_task_safe_with_context(
                                         &arg_mono,
                                         &self.env,
+                                        task_safe_scope,
                                     ) {
-                                        crate::frontend::core::sema::task_safe::TaskSafeVerdict::Unproven { reason } => reason,
+                                        TaskSafeVerdict::Unproven { reason } => reason,
                                         other => format!("TaskSafe bound is not proven: {other:?}"),
                                     };
                                     self.add_error(
@@ -446,7 +489,7 @@ impl TypeChecker {
                     }
                 }
                 for arg in args {
-                    self.check_type_bounds_in(arg);
+                    self.check_type_bounds_in(arg, task_safe_scope);
                 }
             }
             T::Fn {
@@ -455,26 +498,30 @@ impl TypeChecker {
             } => {
                 for param in params {
                     if let Some(param_ty) = param.ty.as_ref() {
-                        self.check_type_bounds_in(param_ty);
+                        self.check_type_bounds_in(param_ty, task_safe_scope);
                     }
                 }
-                self.check_type_bounds_in(return_type);
+                self.check_type_bounds_in(return_type, task_safe_scope);
             }
             T::Tuple(items) => {
                 for item in items {
-                    self.check_type_bounds_in(item);
+                    self.check_type_bounds_in(item, task_safe_scope);
                 }
             }
             T::MetaType { args, .. } => {
                 for arg in args {
-                    self.check_type_bounds_in(arg);
+                    self.check_type_bounds_in(arg, task_safe_scope);
                 }
             }
             T::Struct { body } => {
                 for item in body {
                     match item {
-                        TypeBodyItem::Field(field) => self.check_type_bounds_in(&field.ty),
-                        TypeBodyItem::Expr(inner) => self.check_type_bounds_in(inner),
+                        TypeBodyItem::Field(field) => {
+                            self.check_type_bounds_in(&field.ty, task_safe_scope);
+                        }
+                        TypeBodyItem::Expr(inner) => {
+                            self.check_type_bounds_in(inner, task_safe_scope);
+                        }
                         TypeBodyItem::Binding(binding) => {
                             if let BindingKind::Anonymous {
                                 params,
@@ -484,10 +531,10 @@ impl TypeChecker {
                             {
                                 for param in params {
                                     if let Some(param_ty) = param.ty.as_ref() {
-                                        self.check_type_bounds_in(param_ty);
+                                        self.check_type_bounds_in(param_ty, task_safe_scope);
                                     }
                                 }
-                                self.check_type_bounds_in(return_type);
+                                self.check_type_bounds_in(return_type, task_safe_scope);
                             }
                         }
                         TypeBodyItem::Interface(_) => {}
@@ -496,13 +543,13 @@ impl TypeChecker {
             }
             T::NamedStruct { fields, .. } => {
                 for field in fields {
-                    self.check_type_bounds_in(&field.ty);
+                    self.check_type_bounds_in(&field.ty, task_safe_scope);
                 }
             }
-            T::Ptr(inner) | T::Paren(inner) => self.check_type_bounds_in(inner),
-            T::NamedParen { inner, .. } => self.check_type_bounds_in(inner),
-            T::Ref { inner, .. } => self.check_type_bounds_in(inner),
-            T::Literal { base_type, .. } => self.check_type_bounds_in(base_type),
+            T::Ptr(inner) | T::Paren(inner) => self.check_type_bounds_in(inner, task_safe_scope),
+            T::NamedParen { inner, .. } => self.check_type_bounds_in(inner, task_safe_scope),
+            T::Ref { inner, .. } => self.check_type_bounds_in(inner, task_safe_scope),
+            T::Literal { base_type, .. } => self.check_type_bounds_in(base_type, task_safe_scope),
             T::Name { .. } | T::ConstExpr(_) => {}
         }
     }

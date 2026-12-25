@@ -169,6 +169,8 @@ static EMPTY_SUM_TYPES: std::sync::LazyLock<
 /// 空表：未注入声明序类型参数名时使用（测试/独立构造）。
 static EMPTY_FN_TYPE_PARAMS: std::sync::LazyLock<HashMap<String, Vec<String>>> =
     std::sync::LazyLock::new(HashMap::new);
+static EMPTY_FN_TYPE_BOUNDS: std::sync::LazyLock<HashMap<String, Vec<Vec<MonoType>>>> =
+    std::sync::LazyLock::new(HashMap::new);
 
 /// **编译期证据判定的三态结果**（量词读数 / issue #533，6.9.2-B）。
 ///
@@ -277,6 +279,12 @@ pub struct ExpressionInferrer<'a> {
     /// 泛型函数的声明序类型参数名：函数名 -> ["T", "Acc", ...]（由 StatementChecker 注入）。
     /// 调用点据此区分「真类型参数」与「恰好未在本地注册的普通类型名」（std 的 `Error` 等）。
     generic_fn_type_params: &'a HashMap<String, Vec<String>>,
+    /// 函数泛型形参约束（与声明序参数名对齐，由 StatementChecker 注入）。
+    generic_fn_type_bounds: &'a HashMap<String, Vec<Vec<MonoType>>>,
+    /// 当前词法函数的类型参数及约束，用于调用实参的 TaskSafe 词法判定。
+    current_task_safe_scope: &'a [crate::frontend::core::sema::task_safe::LexicalTypeParam],
+    /// 记录待 TypeChecker 用完整环境校验的泛型调用点。
+    pub(super) task_safe_calls: Vec<crate::frontend::core::sema::task_safe::RecordedTaskSafeCall>,
     /// 最近一次 `monomorphize` 解出的类型实参（按声明顺序），供紧随其后的
     /// `collect_instantiation_request` 取用。
     last_type_args: Vec<MonoType>,
@@ -377,6 +385,9 @@ impl<'a> ExpressionInferrer<'a> {
             overload_resolutions: Vec::new(),
             instantiation_requests: Vec::new(),
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
+            generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
+            current_task_safe_scope: &[],
+            task_safe_calls: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
@@ -434,6 +445,9 @@ impl<'a> ExpressionInferrer<'a> {
             overload_resolutions: Vec::new(),
             instantiation_requests: Vec::new(),
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
+            generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
+            current_task_safe_scope: &[],
+            task_safe_calls: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
@@ -492,6 +506,9 @@ impl<'a> ExpressionInferrer<'a> {
             overload_resolutions: Vec::new(),
             instantiation_requests: Vec::new(),
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
+            generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
+            current_task_safe_scope: &[],
+            task_safe_calls: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
@@ -552,6 +569,9 @@ impl<'a> ExpressionInferrer<'a> {
             overload_resolutions: Vec::new(),
             instantiation_requests: Vec::new(),
             generic_fn_type_params: &EMPTY_FN_TYPE_PARAMS,
+            generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
+            current_task_safe_scope: &[],
+            task_safe_calls: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,

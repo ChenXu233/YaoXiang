@@ -817,3 +817,263 @@ main()
         "atomic Weak violation reason must name LocalShared: {reason}"
     );
 }
+
+#[test]
+fn test_task_safe_generic_fn_inferred_call_accepts_int() {
+    // Arrange: id has a declared TaskSafe bound and is inferred with a TaskSafe argument.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    y = id(1)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "an inferred call id(1) must satisfy TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_fn_inferred_call_rejects_local_shared() {
+    // Arrange: inference binds id's T to std.ownership.LocalShared(Int).
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = id(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001" && diagnostic.message.contains("TaskSafe")),
+        "an inferred call id(LocalShared(Int)) must be rejected by the function bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_fn_explicit_call_accepts_int() {
+    // Arrange: explicit type application supplies Int directly for id's T.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    y = id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "explicit id(Int)(7) must satisfy TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_fn_explicit_call_rejects_local_shared() {
+    // Arrange: explicit type application supplies LocalShared(Int) for id's T.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = id(SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001" && diagnostic.message.contains("TaskSafe")),
+        "explicit id(LocalShared(Int)) must be rejected by the function bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_fn_unproven_argument_reports_e4023() {
+    // Arrange: the caller parameter T has no TaskSafe fact, so id(x) is not proved.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+probe: (T: Type) -> ((x: T) -> Void) = (x) => {
+    y = id(x)
+    return
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023" && diagnostic.message.contains("TaskSafe")),
+        "id(x) with unconstrained lexical T must report its missing TaskSafe fact: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_type_definition_keeps_generic_task_safe_context() {
+    // Arrange: Wrap's lexical T is declared TaskSafe and is passed to Box(T).
+    let source = r#"
+use std.ownership
+Box: (T: TaskSafe) -> Type = { value: T }
+Wrap: (T: TaskSafe) -> Type = { inner: Box(T) }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "Wrap(T: TaskSafe) must pass Box(T) using its lexical bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_function_annotation_keeps_generic_task_safe_context() {
+    // Arrange: consume's lexical T is declared TaskSafe in its own annotation.
+    let source = r#"
+use std.ownership
+Box: (T: TaskSafe) -> Type = { value: T }
+consume: (T: TaskSafe) -> ((value: Box(T)) -> Void) = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "Box(T) in a function annotation must use the lexical TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_unconstrained_lexical_parameter_shadows_safe_global_type() {
+    // Arrange: a top-level T=Int must not make an unconstrained lexical T look TaskSafe.
+    let source = r#"
+use std.ownership
+T: Type = Int
+Box: (T: TaskSafe) -> Type = { value: T }
+probe: (T: Type) -> ((value: Box(T)) -> Void) = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023" && diagnostic.message.contains("TaskSafe")),
+        "Box(T) must stay unproven even when a top-level T=Int exists: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_unconstrained_lexical_parameter_shadows_unsafe_global_type() {
+    // Arrange: a top-level T=LocalShared(Int) must not turn unconstrained lexical T into Unsafe.
+    let source = r#"
+use std.ownership
+T: Type = std.ownership.LocalShared(Int)
+Box: (T: TaskSafe) -> Type = { value: T }
+probe: (T: Type) -> ((value: Box(T)) -> Void) = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023" && diagnostic.message.contains("TaskSafe")),
+        "Box(T) must be unproven rather than picking unsafe top-level T: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001" && diagnostic.message.contains("TaskSafe")),
+        "lexical T must not fall back to the top-level LocalShared type: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_lexical_task_safe_parameter_shadows_unsafe_global_type() {
+    // Arrange: Wrap's own T: TaskSafe declaration shadows a top-level unsafe T alias.
+    let source = r#"
+use std.ownership
+T: Type = std.ownership.LocalShared(Int)
+Box: (T: TaskSafe) -> Type = { value: T }
+Wrap: (T: TaskSafe) -> Type = { inner: Box(T) }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "lexical T: TaskSafe must shadow the top-level unsafe T alias: {:?}",
+        result.diagnostics
+    );
+}

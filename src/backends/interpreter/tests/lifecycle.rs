@@ -4176,3 +4176,189 @@ fn test_yx_multi_payload_sum_variant_alias_releases_strong_handles() {
         "Pair.both(first, second) scope exit must release both payload strong handles"
     );
 }
+
+#[test]
+fn test_yx_generic_identity_return_local_shared_releases_once() {
+    // Arrange: 泛型恒等函数把 LocalShared 按值传入再原样返回；所有权转移必须只释放一次。
+    let source = "use std.ownership\nid: (T: Type) -> (x: T) -> T = x\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = id(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic identity LocalShared call must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic identity returning LocalShared must release the strong handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_nested_generic_identity_return_local_shared_releases_once() {
+    // Arrange: 连续两次泛型恒等调用不能把同一个强句柄重复 Drop。
+    let source = "use std.ownership\nid: (T: Type) -> (x: T) -> T = x\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = id(id(shared)); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested generic identity LocalShared call must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "nested generic identity returning LocalShared must release the strong handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_identity_return_atomic_shared_drops_without_release_error() {
+    // Arrange: AtomicShared 走同一泛型路径，句柄释放错误会直接让执行失败。
+    let source = "use std.ownership\nid: (T: Type) -> (x: T) -> T = x\nmain: () -> Void = { shared = ownership.AtomicShared.new(7); holder = id(shared); return }\nmain()\n";
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic identity returning AtomicShared must drop its handle cleanly: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_generic_identity_return_weak_releases_once() {
+    // Arrange: Weak 也有 native Dup/Drop 契约，泛型恒等返回后不得重复释放。
+    let source = "use std.ownership\nid: (T: Type) -> (x: T) -> T = x\nmain: () -> Void = { shared = ownership.LocalShared.new(7); weak = ownership.LocalShared.downgrade(shared); copy = id(weak); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic identity returning Weak must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic identity returning Weak must release weak/strong handles exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_identity_return_int_positive_control() {
+    // Arrange: 无 Drop 契约的普通值经过同一泛型恒等函数必须正常通过。
+    let source = "use std.ownership\nid: (T: Type) -> (x: T) -> T = x\nmain: () -> Void = { value = id(7); return }\nmain()\n";
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic identity returning Int must stay a positive control: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_generic_wrap_block_return_local_shared_releases_once() {
+    // Arrange: 块体泛型函数原样返回形参 x（wrap(x)=x），所有权只能释放一次。
+    let source = "use std.ownership\nwrap: (T: Type) -> (x: T) -> T = (x) => { return x }\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = wrap(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic wrap block return must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic wrap returning LocalShared must release the strong handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_first_two_params_local_shared_releases_once() {
+    // Arrange: 两形参泛型函数返回第一个形参；未返回的第二个实参临时值仍必须释放。
+    let source = "use std.ownership\npick: (T: Type) -> (a: T, b: T) -> T = (a, b) => a\nmain: () -> Void = { first = ownership.LocalShared.new(1); second = ownership.LocalShared.new(2); holder = pick(first, second); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic pick(first, second) must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "pick(first, second) must release both returned and non-returned holders exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_second_two_params_local_shared_releases_once() {
+    // Arrange: 返回第二个形参时同样只补偿被返回实参；未返回的第一个仍按值释放。
+    let source = "use std.ownership\nsecond_of: (T: Type) -> (a: T, b: T) -> T = (a, b) => b\nmain: () -> Void = { first = ownership.LocalShared.new(1); second = ownership.LocalShared.new(2); holder = second_of(first, second); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic second_of(first, second) must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "second_of(first, second) must release both returned and non-returned holders exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_consume_void_still_releases_argument_local_shared() {
+    // Arrange: 返回 Void 的泛型 consume 不做恒等补偿；实参临时值仍按值释放且源值作用域释放。
+    let source = "use std.ownership\nconsume: (T: Type) -> (x: T) -> Void = (x) => { return }\nmain: () -> Void = { shared = ownership.LocalShared.new(7); consume(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic consume returning Void must keep releasing its argument: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic consume must release the argument temporary and source strong handle exactly once"
+    );
+}

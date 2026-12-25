@@ -55,6 +55,8 @@ macro_rules! apply_shared_inferrer_context {
         // #523：证明函数基类型表随委托传入——调用点剥精化与注册期同一判据
         // （strip_refined_with_proof_fns 单源）
         $inferrer.set_generic_fn_type_params(&$self.generic_fn_type_params);
+        $inferrer.set_generic_fn_type_bounds(&$self.generic_fn_type_bounds);
+        $inferrer.set_current_task_safe_scope(&$self.current_task_safe_scope);
         $inferrer.set_dep_env(&$self.dep_env);
         if let Some(gamma) = &mut $self.gamma {
             $inferrer.set_gamma(gamma);
@@ -79,6 +81,9 @@ macro_rules! apply_shared_inferrer_context {
 macro_rules! flow_back_expr_delegation {
     ($self:ident, $inferrer:ident) => {{
         $self.imported_used.extend($inferrer.take_import_used());
+        $self
+            .task_safe_calls
+            .extend($inferrer.task_safe_calls.drain(..));
         $self
             .instantiation_requests
             .extend($inferrer.instantiation_requests);
@@ -200,6 +205,12 @@ pub struct StatementChecker {
     /// 区分。调用点要做正确的类型参数替换就必须知道**声明**了哪些名字。
     /// `PolyType.type_binders` 存的是 `TypeVar`（编号），拿不回名字，故单列。
     generic_fn_type_params: HashMap<String, Vec<String>>,
+    /// 函数泛型形参声明的约束（与声明序类型参数名对齐）。
+    generic_fn_type_bounds: HashMap<String, Vec<Vec<MonoType>>>,
+    /// 当前函数声明的词法类型参数及约束，用于调用点实参的 TaskSafe 判定。
+    current_task_safe_scope: Vec<crate::frontend::core::sema::task_safe::LexicalTypeParam>,
+    /// 待 TypeChecker 用完整类型环境校验的泛型调用点记录。
+    task_safe_calls: Vec<crate::frontend::core::sema::task_safe::RecordedTaskSafeCall>,
     /// 类型定义表: type_name -> PolyType（**与 `TypeEnvironment.types` 同型**）
     ///
     /// 用途一：TypeRef → Struct 解析；用途二（6.9.3d）：判等判定点的 δ 展开表
@@ -369,6 +380,19 @@ impl StatementChecker {
     pub fn generic_fn_type_params_snapshot(&self) -> HashMap<String, Vec<String>> {
         self.generic_fn_type_params.clone()
     }
+    /// 注入本模块已收集的泛型函数约束表。
+    pub fn set_generic_fn_type_bounds(
+        &mut self,
+        bounds: HashMap<String, Vec<Vec<MonoType>>>,
+    ) {
+        self.generic_fn_type_bounds = bounds;
+    }
+    /// 取走本次函数体检查记录的泛型调用点，供 TypeChecker 统一校验。
+    pub(in crate::frontend::core::sema) fn take_task_safe_calls(
+        &mut self
+    ) -> Vec<crate::frontend::core::sema::task_safe::RecordedTaskSafeCall> {
+        std::mem::take(&mut self.task_safe_calls)
+    }
     /// 创建新的语句检查器
     pub fn new(
         solver: &mut TypeConstraintSolver,
@@ -404,6 +428,9 @@ impl StatementChecker {
             method_bindings: HashMap::new(),
             import_face: crate::frontend::core::sema::import_face::ImportFace::default(),
             generic_fn_type_params: HashMap::new(),
+            generic_fn_type_bounds: HashMap::new(),
+            current_task_safe_scope: Vec::new(),
+            task_safe_calls: Vec::new(),
             type_defs: TypeTable::default(),
             type_identity_index: HashMap::new(),
             instantiation_requests: Vec::new(),

@@ -147,7 +147,7 @@ impl TypeChecker {
                                 type_annotation.iter().collect();
                             crate::ast::resolve_param_quantities(&params, &type_positions, &cls)
                         };
-                        let names: Vec<String> = generic_params
+                        let selected: Vec<&crate::ast::GenericParam> = generic_params
                             .iter()
                             .filter(|p| {
                                 matches!(p.kind, GenericParamKind::Type)
@@ -157,12 +157,28 @@ impl TypeChecker {
                                                 && rp.quantity == Some(crate::ast::Quantity::Zero)
                                         }))
                             })
-                            .map(|p| p.name.clone())
+                            .collect();
+                        let names: Vec<String> = selected.iter().map(|p| p.name.clone()).collect();
+                        let bounds: Vec<Vec<MonoType>> = selected
+                            .iter()
+                            .map(|p| {
+                                if matches!(p.kind, GenericParamKind::Type) {
+                                    p.constraints
+                                        .iter()
+                                        .map(|constraint| self.mono_from_annotation(constraint))
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                }
+                            })
                             .collect();
                         if !names.is_empty() {
                             self.declared_fn_type_params
                                 .entry(name.clone())
                                 .or_insert(names);
+                            self.declared_fn_type_bounds
+                                .entry(name.clone())
+                                .or_insert(bounds);
                         }
                     }
                 }
@@ -206,6 +222,7 @@ impl TypeChecker {
         body_checker.set_native_param_names(self.env.native_param_names.clone());
         // E1113（6.9.2-B）：调用点形参名表随签名面同源注入
         body_checker.set_declared_call_site_params(self.declared_call_site_params.clone());
+        body_checker.set_generic_fn_type_bounds(self.declared_fn_type_bounds.clone());
         // 模块注册表（函数体/块作用域 use）；#396 模块别名集合——
         // 模块成员缺失报 E1043 而非 E1042
         body_checker.set_module_registry(self.env.module_registry.clone());
@@ -551,6 +568,7 @@ impl TypeChecker {
                 self.add_error(*e);
             }
         }
+        self.validate_recorded_task_safe_calls();
 
         // Phase 2.5: 检查精化类型绑定
         // L0（免 Z3 快速检查）跳过精化证明；L1/L2 按需对带精化标注的绑定执行证明。

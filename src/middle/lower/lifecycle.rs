@@ -1519,3 +1519,232 @@ impl AstToIrGenerator {
         Ok(())
     }
 }
+
+/// 单态化前按类型参数 T 的 Move 决策生成泛型函数体时，返回形参不会发 Dup；
+/// 调用方却按「实参临时值最后一次使用」释放其 Dup 临时句柄，返回值与该临时值
+/// 同一句柄时会重复 Drop。这里从**尚未特化的原泛型函数 IR** 的结构数据流识别
+/// 「原样返回第 i 个形参、无复制/其它所有权变换」的函数，并在调用点仅取消该
+/// 实参临时值由值释放产生的 typed-drop（换成无副作用 Void Load，指令数/跳转不变）。
+///
+/// 这是单态化前 T=Move 决策的受限补偿，不是通用泛型所有权重跑：检测失败或
+/// 拿不到原泛型函数 IR（跨模块）时 conservatively 不改。
+pub(in crate::middle) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
+    let returns = generic_param_identity_returns(functions);
+    if returns.is_empty() {
+        return;
+    }
+    for function in functions.iter_mut() {
+        let FunctionBody::Code { blocks, .. } = &mut function.body else {
+            continue;
+        };
+        // 值 id -> 它作为「原样返回形参」实参的调用 span（仅该调用点产生值释放丢弃）
+        let mut returned_args: HashMap<u32, Span> = HashMap::new();
+        for block in blocks.iter() {
+            for instr in &block.instructions {
+                if let Instruction::Call {
+                    func: Operand::Const(ConstValue::String(target)),
+                    args,
+                    ..
+                } = instr
+                {
+                    if let Some(index) = returns.get(target) {
+                        if let Some(Operand::Value(id)) = args.get(*index) {
+                            returned_args.entry(id.0).or_insert(instr.span());
+                        }
+                    }
+                }
+            }
+        }
+        if returned_args.is_empty() {
+            continue;
+        }
+        // 值 -> 全函数内最后一次使用位置（块序展开）
+        let mut last_use: HashMap<u32, (usize, usize)> = HashMap::new();
+        for (block_idx, block) in blocks.iter().enumerate() {
+            for (instr_idx, instr) in block.instructions.iter().enumerate() {
+                for operand in instr.use_operands() {
+                    if let Operand::Value(id) = operand {
+                        if returned_args.contains_key(&id.0) {
+                            last_use.insert(id.0, (block_idx, instr_idx));
+                        }
+                    }
+                }
+            }
+        }
+        for (block_idx, block) in blocks.iter_mut().enumerate() {
+            for (instr_idx, instr) in block.instructions.iter_mut().enumerate() {
+                let drop_dst = match instr {
+                    Instruction::Call {
+                        dst: Some(dst @ Operand::Value(_)),
+                        func: Operand::Const(ConstValue::String(target)),
+                        args,
+                        span,
+                        ..
+                    } if args.len() == 1 && !returns.contains_key(target) => match &args[0] {
+                        Operand::Value(id)
+                            if returned_args.get(&id.0) == Some(span)
+                                && last_use.get(&id.0) == Some(&(block_idx, instr_idx)) =>
+                        {
+                            Some(dst.clone())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(dst) = drop_dst {
+                    let span = instr.span();
+                    *instr = Instruction::Load {
+                        dst,
+                        src: Operand::Const(ConstValue::Void),
+                        span,
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// 从原泛型函数 IR 逐值追踪「直接/经无副作用 Move/Phi 传递等于第 i 个形参」的
+/// 返回值；任一返回不是同一形参、或参数派生值参与其它指令（复制/调用/写入）即放弃。
+fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, usize> {
+    let mut result = HashMap::new();
+    for function in functions {
+        if function.generic_params.is_none() {
+            continue;
+        }
+        let FunctionBody::Code { blocks, entry, .. } = &function.body else {
+            continue;
+        };
+        let param_count = function.params.len();
+        if param_count == 0 {
+            continue;
+        }
+        // 只统计从入口可达的块：多形参泛型体带一个不可达的空 Ret 块，不得据此否定恒等返回。
+        let label_to_index: HashMap<usize, usize> = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (block.label, index))
+            .collect();
+        let mut reachable = vec![false; blocks.len()];
+        let mut stack = vec![*entry];
+        while let Some(label) = stack.pop() {
+            let Some(&index) = label_to_index.get(&label) else {
+                continue;
+            };
+            if reachable[index] {
+                continue;
+            }
+            reachable[index] = true;
+            stack.extend(blocks[index].successors.iter().copied());
+        }
+        let reachable_blocks: Vec<&BasicBlock> = blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| reachable[index].then_some(block))
+            .collect();
+        let mut origins: HashMap<u32, usize> = HashMap::new();
+        loop {
+            let mut changed = false;
+            for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
+                match instr {
+                    Instruction::Load {
+                        dst: Operand::Value(id),
+                        src: Operand::Local(slot),
+                        ..
+                    } if *slot < param_count => {
+                        if origins.insert(id.0, *slot).is_none() {
+                            changed = true;
+                        }
+                    }
+                    Instruction::Move {
+                        dst: Operand::Value(id),
+                        src: Operand::Value(src),
+                        ..
+                    } => {
+                        if let Some(origin) = origins.get(&src.0).copied() {
+                            if origins.insert(id.0, origin).is_none() {
+                                changed = true;
+                            }
+                        }
+                    }
+                    Instruction::Phi {
+                        dst: Operand::Value(id),
+                        incoming,
+                        ..
+                    } => {
+                        let mut origin = None;
+                        let mut consistent = !incoming.is_empty();
+                        for (_, operand) in incoming {
+                            let candidate = match operand {
+                                Operand::Value(v) => origins.get(&v.0).copied(),
+                                Operand::Local(slot) if *slot < param_count => Some(*slot),
+                                _ => None,
+                            };
+                            match candidate {
+                                Some(index) if origin.is_none() => origin = Some(index),
+                                Some(index) if origin == Some(index) => {}
+                                _ => {
+                                    consistent = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if consistent {
+                            if let Some(index) = origin {
+                                if origins.insert(id.0, index).is_none() {
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut returned: Option<usize> = None;
+        let mut valid = true;
+        let mut saw_return = false;
+        for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
+            match instr {
+                Instruction::Load { .. } | Instruction::Move { .. } | Instruction::Phi { .. } => {}
+                Instruction::Ret {
+                    value: Some(operand),
+                    ..
+                } => {
+                    saw_return = true;
+                    let origin = match operand {
+                        Operand::Value(v) => origins.get(&v.0).copied(),
+                        Operand::Local(slot) if *slot < param_count => Some(*slot),
+                        _ => None,
+                    };
+                    match (returned, origin) {
+                        (None, Some(index)) => returned = Some(index),
+                        (Some(a), Some(b)) if a == b => {}
+                        _ => valid = false,
+                    }
+                }
+                Instruction::Ret { value: None, .. } => valid = false,
+                _ => {
+                    if instr
+                        .use_operands()
+                        .iter()
+                        .any(|op| matches!(op, Operand::Value(v) if origins.contains_key(&v.0)))
+                    {
+                        valid = false;
+                    }
+                }
+            }
+        }
+        if valid && saw_return {
+            if let Some(index) = returned {
+                if index < param_count {
+                    result.insert(function.name.clone(), index);
+                }
+            }
+        }
+    }
+    result
+}
