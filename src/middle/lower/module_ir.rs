@@ -136,6 +136,14 @@ impl AstToIrGenerator {
         // RFC-004: 添加匿名函数绑定生成的 IR 到模块函数列表
         functions.extend(std::mem::take(&mut self.anon_function_irs));
 
+        // 泛型 T=Move consume 的调用点补偿：T 在泛型体内无 Drop，Move+Drop 实参
+        // 仅剩无用户语义的值释放 Drop；对证明安全消费的形参补成 typed Drop。
+        if let Err(diag) = self.reconcile_generic_consumed_move_drops(&mut functions) {
+            return Err(vec![diag]);
+        }
+        // 新生成的聚合 Drop helper 也要进函数表（与 lowering 期 helper 注册同路）。
+        functions.extend(std::mem::take(&mut self.nested_functions));
+
         // 单源填充单参数精化谓词的约束体（Phase 3 Slice 3.2 PGO 通道）：
         // 复用 `sema::predicate_resolver::collect_predicate_defs`，不写第二份提取逻辑。
         let predicate_defs =

@@ -96,31 +96,6 @@ impl StatementChecker {
                 self.default_callable_type()
             }
             _ => {
-                // 跨模块单态化：把被调模块声明的类型参数名登记进本检查器的表，
-                // 调用点（`list.len(v)`）才能按声明序绑定签名里的 `TypeRef("A")`。
-                // 同时登记短名与限定名两种键，两种调用形态都命中。
-                if let Some(tp) = &export.type_params {
-                    if !tp.is_empty() {
-                        self.generic_fn_type_params
-                            .entry(export.name.clone())
-                            .or_insert_with(|| tp.clone());
-                        self.generic_fn_type_params
-                            .entry(export.full_path.clone())
-                            .or_insert_with(|| tp.clone());
-                    }
-                }
-                // 函数泛型形参约束随导出跨界：与 type_params 同键登记，供调用点
-                // TaskSafe 泛型实参校验按短名/限定名复用本地同一套判定。
-                if let Some(bounds) = &export.type_param_bounds {
-                    if !bounds.is_empty() {
-                        self.generic_fn_type_bounds
-                            .entry(export.name.clone())
-                            .or_insert_with(|| bounds.clone());
-                        self.generic_fn_type_bounds
-                            .entry(export.full_path.clone())
-                            .or_insert_with(|| bounds.clone());
-                    }
-                }
                 // 优先级：**限定名精确签名** → **导出自身携带的类型** → 短名兜底。
                 //
                 // 短名兜底必须排最后：它按裸名查 native 表，`list.len` 的导出名是
@@ -140,6 +115,29 @@ impl StatementChecker {
                     chosen,
                 );
                 self.freshen_imported_type_vars(chosen)
+            }
+        }
+    }
+    /// 登记被导入泛型函数的声明参数名与形参约束，键由调用形态决定：
+    /// 直接项导入按实际本地绑定名（含重命名别名），模块命名空间只按限定
+    /// full_path 登记，不把成员裸名写进当前文件符号表。
+    fn register_imported_generic_facts(
+        &mut self,
+        key: &str,
+        export: &Export,
+    ) {
+        if let Some(tp) = &export.type_params {
+            if !tp.is_empty() {
+                self.generic_fn_type_params
+                    .entry(key.to_string())
+                    .or_insert_with(|| tp.clone());
+            }
+        }
+        if let Some(bounds) = &export.type_param_bounds {
+            if !bounds.is_empty() {
+                self.generic_fn_type_bounds
+                    .entry(key.to_string())
+                    .or_insert_with(|| bounds.clone());
             }
         }
     }
@@ -174,6 +172,7 @@ impl StatementChecker {
     ) -> MonoType {
         let fields =
             crate::frontend::module::namespace_member_fields(module.exports.values(), |export| {
+                self.register_imported_generic_facts(&export.full_path, export);
                 self.export_type(export)
             });
 
@@ -207,6 +206,7 @@ impl StatementChecker {
         module: &ModuleInfo,
     ) {
         let ty = self.export_type(export);
+        self.register_imported_generic_facts(binding_name, export);
         // E1113（6.9.2-B / issue #539）：导入函数与本地面**同权**——q=0 事实
         // 随 Export 跨界携带（定义方 `PolyType::const_binders` 与签名收集期
         // 槽位表的已登记形态直读，判据单源，不从签名形态反推），在此按

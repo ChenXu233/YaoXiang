@@ -294,6 +294,55 @@ mod enabled {
         failures
     }
 
+    /// 返回用户 Drop 夹具在 VM/O0/O2 的输出与跨后端一致性失败列表。
+    fn native_user_drop_output_failures(
+        source: &str,
+        stem: &str,
+        expected_stdout: &str,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        let vm_dir = TempDir::new().expect("user Drop VM tempdir");
+        let vm_source = vm_dir.path().join(format!("{stem}_vm.yx"));
+        std::fs::write(&vm_source, source).expect("write user Drop VM fixture");
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&vm_source)
+            .output()
+            .expect("run user Drop VM fixture");
+        if !vm.status.success() {
+            failures.push(format!(
+                "VM user Drop fixture {stem} failed: {}",
+                String::from_utf8_lossy(&vm.stderr)
+            ));
+        }
+        if vm.stdout != expected_stdout.as_bytes() {
+            failures.push(format!(
+                "VM user Drop fixture {stem} must print {expected_stdout:?}, got {:?}",
+                String::from_utf8_lossy(&vm.stdout)
+            ));
+        }
+        for optimize in [false, true] {
+            let stage = if optimize { "O2" } else { "O0" };
+            let (_dir, _source, executable) = build(source, &format!("{stem}_{stage}"), optimize);
+            let native = run_native(&executable);
+            if !native.status.success() {
+                failures.push(format!(
+                    "native user Drop fixture {stem} at {stage} failed: {}",
+                    String::from_utf8_lossy(&native.stderr)
+                ));
+                continue;
+            }
+            if native.stdout != vm.stdout {
+                failures.push(format!(
+                    "native/VM stdout mismatch for {stem} at {stage}: native={:?} vm={:?}",
+                    String::from_utf8_lossy(&native.stdout),
+                    String::from_utf8_lossy(&vm.stdout)
+                ));
+            }
+        }
+        failures
+    }
+
     /// 要求同一条源码在 O0 与 O2 下都「恰好释放一次」：VM 与 O0/O2 的退出码、
     /// stdout 一致，原生 trace 的 alloc == free 且 live == 0。
     fn assert_native_rc_release(
@@ -10458,6 +10507,64 @@ mod enabled {
                 "ordinary direct call must not leave an owned String live after the program ends ({optimize})"
             );
         }
+    }
+
+    #[test]
+    fn test_native_user_drop_temporary_matches_vm() {
+        // Arrange：Box(5) 临时值作为普通构造 Call 的结果，在作用域出口执行用户 Drop 打印 5。
+        let source = concat!(
+            "use std.io\n",
+            "Box: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Box),\n",
+            "    drop = drop_box,\n",
+            "}\n",
+            "drop_box: (self: Box) -> Void = (self) => {\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    Box(5)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_user_drop_output_failures(source, "user_drop_temporary", "5\n");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "user Drop temporary must print once in VM and match at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_user_drop_local_binding_matches_vm() {
+        // Arrange：具名局部绑定在作用域出口由 typed Drop 原地消费，Print 5 后不再把 Void 写回槽。
+        let source = concat!(
+            "use std.io\n",
+            "Box: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Box),\n",
+            "    drop = drop_box,\n",
+            "}\n",
+            "drop_box: (self: Box) -> Void = (self) => {\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    b = Box(5)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_user_drop_output_failures(source, "user_drop_local_binding", "5\n");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "user Drop local binding must print once in VM and match at O0/O2: {failures:?}"
+        );
     }
 
     #[test]

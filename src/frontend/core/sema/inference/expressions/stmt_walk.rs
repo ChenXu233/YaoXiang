@@ -325,6 +325,7 @@ impl<'a> ExpressionInferrer<'a> {
                             *stmt_span,
                             *is_mut,
                         )?;
+                        self.scope.set_function_target(&name, None);
                         // #313：注册后仍需推断 lambda 体（Lambda 臂带 enter_fn/参数/
                         // 函数边界语义）——此前直接 return，spawn 体/循环体内嵌套
                         // lambda 的体从未被类型检查。注册类型来自注解，保持不变。
@@ -353,6 +354,7 @@ impl<'a> ExpressionInferrer<'a> {
                                 *stmt_span,
                                 *is_mut,
                             )?;
+                            self.scope.set_function_target(&name, None);
                             // #313：匿名绑定体仍须检查
                             let _ = self.infer_expr(v)?;
                             return Ok(MonoType::Void);
@@ -368,6 +370,14 @@ impl<'a> ExpressionInferrer<'a> {
                         .as_ref()
                         .map_or_else(|| self.solver.new_var(), |t| t.clone().into())
                 };
+                let function_target = value.as_deref().and_then(|expr| {
+                    super::super::function_alias::resolve_function_target(
+                        expr,
+                        self.scope,
+                        self.generic_fn_type_bounds,
+                        self.module_namespaces,
+                    )
+                });
                 // #313：注解与初值的 unify 校验（镜像 checker 侧 enforce_unify 语义）。
                 // 此前 inferrer 侧丢弃注解，spawn 体/循环体内 `t: Int = "hello"`
                 // 静默通过并按推断类型注册。
@@ -440,11 +450,13 @@ impl<'a> ExpressionInferrer<'a> {
                             );
                         }
                         self.assign_var(&name, init_ty, *stmt_span, true)?;
+                        self.scope.set_function_target(&name, function_target);
                         return Ok(MonoType::Void);
                     }
                     BindingAction::Declare => {}
                 }
                 self.try_add_var(name.clone(), PolyType::mono(init_ty), *stmt_span, *is_mut)?;
+                self.scope.set_function_target(&name, function_target);
                 Ok(MonoType::Void)
             }
             // #313：以下语句种类此前落 `_ => Ok(())` 静默跳过——spawn 体/循环体经
@@ -458,7 +470,10 @@ impl<'a> ExpressionInferrer<'a> {
                 body,
                 ..
             } => {
-                self.infer_for_loop(var, *var_mut, iterable, body, stmt.span)?;
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.infer_for_loop(var, *var_mut, iterable, body, stmt.span);
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result?;
                 Ok(MonoType::Void)
             }
             crate::ast::StmtKind::If {
@@ -467,12 +482,17 @@ impl<'a> ExpressionInferrer<'a> {
                 else_if_branches,
                 else_branch,
                 ..
-            } => self.infer_if_expr(
-                condition,
-                then_branch,
-                else_if_branches,
-                else_branch.as_deref(),
-            ),
+            } => {
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.infer_if_expr(
+                    condition,
+                    then_branch,
+                    else_if_branches,
+                    else_branch.as_deref(),
+                );
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result
+            }
             // 元组解构赋值（镜像 StatementChecker::check_stmt 的 DestructureAssign 臂）
             crate::ast::StmtKind::DestructureAssign { names, rhs, span } => {
                 let rhs_ty = self.infer_expr(rhs)?;

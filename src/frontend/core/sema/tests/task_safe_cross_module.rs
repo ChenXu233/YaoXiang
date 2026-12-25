@@ -277,3 +277,186 @@ fn test_task_safe_cross_module_export_carries_aligned_bounds_through_registry() 
         "ordinary non-generic function export must keep bounds as None"
     );
 }
+
+#[test]
+fn test_task_safe_cross_module_imported_alias_rejects_local_shared() {
+    // Arrange: direct imported generic id is captured by local alias g.
+    let source = r#"
+use lib.{id}
+use std.ownership
+main: () -> Void = {
+    g = id
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "alias g of directly imported generic id must inherit TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_imported_alias_accepts_explicit_int() {
+    // Arrange: alias to directly imported id called with explicit Int type argument.
+    let source = r#"
+use lib.{id}
+main: () -> Void = {
+    g = id
+    y = g(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "alias of directly imported id must accept explicit Int: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_qualified_alias_target_rejects_local_shared() {
+    // Arrange: g captures module-qualified l.id imported via module alias.
+    let source = r#"
+use lib as l
+use std.ownership
+main: () -> Void = {
+    g = l.id
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "alias g=l.id must inherit qualified imported TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_alias_of_local_lambda_shadow_does_not_inherit_import_bounds() {
+    // Arrange: local lambda shadows imported id before alias g captures id.
+    let source = r#"
+use lib.{id}
+main: () -> Void = {
+    id = (x: Int) => x + 1
+    g = id
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "alias g of local lambda id must not fall back to imported id bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_renamed_import_rejects_local_shared() {
+    // Arrange: inline renamed import binds local h to lib.id with TaskSafe bound.
+    let source = r#"
+use lib.{id as h}
+use std.ownership
+main: () -> Void = {
+    y = h(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "renamed import h must carry lib.id TaskSafe bounds under binding h: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_renamed_import_accepts_explicit_int() {
+    // Arrange: inline renamed import h supplies explicit Int type argument.
+    let source = r#"
+use lib.{id as h}
+main: () -> Void = {
+    y = h(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "renamed import h(Int) must satisfy imported TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_module_alias_does_not_leak_member_short_bounds() {
+    // Arrange: module alias l imports lib but entry defines its own unconstrained id.
+    let source = r#"
+use lib as l
+use std.ownership
+id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    y = id(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "module alias l must not leak lib.id short-name bounds onto local id: {:?}",
+        result.diagnostics
+    );
+}

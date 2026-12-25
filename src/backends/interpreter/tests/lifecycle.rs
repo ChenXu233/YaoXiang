@@ -4450,3 +4450,208 @@ fn test_yx_generic_match_multi_return_same_param_local_shared_releases_once() {
         "generic match returning LocalShared must release the strong handle exactly once"
     );
 }
+
+#[test]
+fn test_yx_generic_consume_void_t_move_linear_handle_releases_once() {
+    // Arrange: 泛型 consume 的 T 实例化为只 Drop 不 Dup 的 Move 类型 LinearHandle。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+        main: () -> Void = { resource = LinearHandle(1); consume(resource); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic consume of a Move LinearHandle must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "Move LinearHandle consumed by a generic Void function must execute exactly one user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Move LinearHandle consumed by a generic Void function must not leak"
+    );
+}
+
+#[test]
+fn test_yx_generic_discard_returns_int_t_move_linear_handle_releases_once() {
+    // Arrange: 泛型 discard 不返回形参、只返回 Int；T 为 Move LinearHandle，形参必须被消费释放。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        discard: (T: Type) -> (x: T) -> Int = (x) => { return 1 }
+        main: () -> Void = { resource = LinearHandle(1); result = discard(resource); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic discard of a Move LinearHandle must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "Move LinearHandle consumed by a generic non-returning-param function must execute exactly one user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "Move LinearHandle consumed by a generic non-returning-param function must not leak"
+    );
+}
+
+#[test]
+fn test_yx_generic_consume_t_move_linear_handle_temporary_releases_once() {
+    // Arrange: 直接作为临时实参的 LinearHandle 经过返回 Void 的泛型 consume。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+        main: () -> Void = { consume(LinearHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic consume of a temporary LinearHandle must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "temporary Move LinearHandle argument of generic consume must execute exactly one user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "temporary Move LinearHandle argument of generic consume must not leak"
+    );
+}
+
+#[test]
+fn test_yx_generic_nested_consume_t_move_linear_handle_releases_once() {
+    // Arrange: 外层泛型把形参原样传给内层泛型 consume；最终 T=LinearHandle 为 Move 类型。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+        nested_consume: (T: Type) -> (x: T) -> Void = (x) => { consume(x); return }
+        main: () -> Void = { resource = LinearHandle(1); nested_consume(resource); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested generic consume of a Move LinearHandle must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested generic consume must execute exactly one user Drop for a Move LinearHandle"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "nested generic consume must not leak a Move LinearHandle"
+    );
+}
+
+#[test]
+fn test_yx_generic_consume_void_atomic_shared_releases_once() {
+    // Arrange: AtomicShared 具 Dup+Drop；返回 Void 的泛型 consume 不得泄漏或重复释放。
+    let source = "use std.ownership\nconsume: (T: Type) -> (x: T) -> Void = (x) => { return }\nmain: () -> Void = { shared = ownership.AtomicShared.new(7); consume(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic consume of AtomicShared must not error: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic consume of AtomicShared must release its handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_consume_void_weak_releases_once() {
+    // Arrange: Weak 具 Dup+Drop；返回 Void 的泛型 consume 不得泄漏或重复释放。
+    let source = "use std.ownership\nconsume: (T: Type) -> (x: T) -> Void = (x) => { return }\nmain: () -> Void = { shared = ownership.LocalShared.new(7); weak = ownership.LocalShared.downgrade(shared); consume(weak); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic consume of Weak must not error: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic consume of Weak must release its handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_identity_return_t_move_linear_handle_releases_once() {
+    // Arrange: 泛型恒等函数返回形参；T=LinearHandle 为 Move+Drop，返回值仍归 holder 持有。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        id: (T: Type) -> (x: T) -> T = x
+        main: () -> Void = { resource = LinearHandle(1); holder = id(resource); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic identity of a Move LinearHandle must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "generic identity must not cancel the returned Move holder's Drop (exactly one Drop)"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "generic identity must release the returned Move LinearHandle exactly once"
+    );
+}

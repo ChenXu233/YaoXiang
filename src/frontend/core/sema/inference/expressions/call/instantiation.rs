@@ -422,7 +422,8 @@ impl<'a> ExpressionInferrer<'a> {
         // 让纯 TypeVar 形态也能收集到实例化请求（否则该泛型函数不会被特化，
         // 在 mono 的 build_output 里被当未特化泛型删掉 → 运行时报函数不存在）。
         let declared_names: Vec<String> = fn_name
-            .and_then(|f| self.generic_fn_type_params.get(f).cloned())
+            .map(|f| self.generic_fn_lookup_key(f))
+            .and_then(|f| self.generic_fn_type_params.get(&f).cloned())
             .unwrap_or_default();
         let mut var_indices = HashSet::new();
         Self::collect_type_var_indices(&func_ty, &mut var_indices);
@@ -442,8 +443,8 @@ impl<'a> ExpressionInferrer<'a> {
         }
 
         // 第 2 趟：声明序的类型参数名（TypeRef）→ fresh，并记录解出的实参
-        if let Some(fname) = fn_name {
-            if let Some(declared) = self.generic_fn_type_params.get(fname).cloned() {
+        if let Some(fname) = fn_name.map(|f| self.generic_fn_lookup_key(f)) {
+            if let Some(declared) = self.generic_fn_type_params.get(&fname).cloned() {
                 let mut subst: HashMap<String, MonoType> = HashMap::new();
                 for pname in &declared {
                     subst.insert(pname.clone(), self.solver.new_var());
@@ -711,11 +712,17 @@ impl<'a> ExpressionInferrer<'a> {
         type_args: &[MonoType],
         span: crate::util::span::Span,
     ) {
-        // 本地变量/参数遮蔽同名模块函数时，调用目标不是模块泛型声明。
-        if self.scope.var_in_local_scopes(fn_name) {
+        // 函数值别名按绑定的目标身份查 bounds；无目标的本地变量/参数遮蔽
+        // 同名模块函数时直接跳过，绝不按裸名回退。
+        let info = self.scope.get_var_info(fn_name);
+        let lookup_name = if let Some(target) = info.and_then(|i| i.function_target.as_ref()) {
+            target.clone()
+        } else if self.scope.var_in_local_scopes(fn_name) {
             return;
-        }
-        let Some(bounds) = self.generic_fn_type_bounds.get(fn_name) else {
+        } else {
+            fn_name.to_string()
+        };
+        let Some(bounds) = self.generic_fn_type_bounds.get(&lookup_name) else {
             return;
         };
         if !bounds
@@ -747,7 +754,7 @@ impl<'a> ExpressionInferrer<'a> {
     /// 返回 None 的形态不发请求：非 Var 结尾的接收者（lambda 调用、值接收者
     /// 方法调用、嵌套限定路径 `a.b.f`）与未注入模块表的直构场景——
     /// 两者都保持注入前的行为。
-    fn callee_generic_name(
+    pub(super) fn callee_generic_name(
         &self,
         func_expr: &crate::ast::Expr,
     ) -> Option<String> {
@@ -1291,12 +1298,23 @@ impl<'a> ExpressionInferrer<'a> {
         // 返回空表——而空表会被下游当成「无 arity 约束」放行，
         // 实例化请求的 `GenericFunctionId` 就带不上声明名，单态化器匹配不到
         // `mk` 的特化，运行时报 E6006。
-        if let Some(names) = self.generic_fn_type_params.get(fn_name) {
+        let lookup_key = self.generic_fn_lookup_key(fn_name);
+        if let Some(names) = self.generic_fn_type_params.get(&lookup_key) {
             if !names.is_empty() {
                 return names.clone();
             }
         }
 
         vec![]
+    }
+    /// 函数值别名 `g = id` 延续被指向函数的泛型参数名表键。
+    pub(super) fn generic_fn_lookup_key(
+        &self,
+        fn_name: &str,
+    ) -> String {
+        self.scope
+            .get_var_info(fn_name)
+            .and_then(|info| info.function_target.clone())
+            .unwrap_or_else(|| fn_name.to_string())
     }
 }

@@ -26,10 +26,10 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    fn_signature_with_types, owned_value_rule, owns_heap_object, std_list_op, CAbiType,
-    ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload, ExternCFuncSpec, FunctionAnalysis,
-    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, StdListOp, StructLayout,
-    TupleShape,
+    call_consumes_local_in_place, fn_signature_with_types, owned_value_rule, owns_heap_object,
+    std_list_op, CAbiType, ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload,
+    ExternCFuncSpec, FunctionAnalysis, ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType,
+    StdListOp, StructLayout, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -1611,13 +1611,17 @@ impl<'ctx> Emitter<'ctx> {
                         };
                         // R3 转移：callee 的 Ret 把引用交给 caller；活 dst 收养，
                         // 无 dst 或 owned 死 SSA 立即释放（不再 retain）。
-                        self.write_call_result(
-                            &mut *locals,
-                            values,
-                            dst.as_ref(),
-                            returned,
-                            analysis,
-                        )?;
+                        // typed Drop 的原地消费调用返回 Void：旧值已交给 callee，
+                        // 不把 Void 写回同一局部槽（分析层亦不改写槽类型）。
+                        if !call_consumes_local_in_place(dst, args, return_type) {
+                            self.write_call_result(
+                                &mut *locals,
+                                values,
+                                dst.as_ref(),
+                                returned,
+                                analysis,
+                            )?;
+                        }
                     }
                 }
             }

@@ -331,12 +331,14 @@ impl<'a> ExpressionInferrer<'a> {
         }
 
         // 单态化：处理编译期泛型参数
+        // 限定名调用按被调声明身份（模块路径.函数名）查声明期类型参数名表；
+        // 模块别名导入只登记限定键，不再把成员裸名写进当前文件表。
+        let qualified_callee_name = self.callee_generic_name(func);
         let fn_name_for_mono = match func {
             crate::ast::Expr::Var(n, _) => Some(n.as_str()),
-            // 限定名调用（`list.len(v)`）：取函数名才能查声明期类型参数名表
-            // 并按声明序绑定签名里的 `TypeRef("A")`；否则实参无法与
-            // `&Vec(A)` unify 报 E1002。
-            crate::ast::Expr::FieldAccess { field, .. } => Some(field.as_str()),
+            crate::ast::Expr::FieldAccess { field, .. } => {
+                Some(qualified_callee_name.as_deref().unwrap_or(field.as_str()))
+            }
             _ => None,
         };
         // 内置容器构造器（`Vec(Int)` / `Array(Int, 3)`）的类型实参在值位置
@@ -1339,7 +1341,8 @@ impl<'a> ExpressionInferrer<'a> {
                 slots.dedup_by_key(|(i, _)| *i);
                 // 声明序的类型参数名（跨模块导出的登记口；单文件函数在签名收集期填表）。
                 let declared_names: Vec<String> = fn_name_for_mono
-                    .and_then(|f| self.generic_fn_type_params.get(f).cloned())
+                    .map(|f| self.generic_fn_lookup_key(f))
+                    .and_then(|f| self.generic_fn_type_params.get(&f).cloned())
                     .unwrap_or_default();
                 // 构造器参数（高阶类型参数）在值级签名里**没有槽位**：它的类型实参绑定
                 // 到类型应用头部（`F(A)` → `Box(Int)`），不占槽。判据 = 声明的类型参数

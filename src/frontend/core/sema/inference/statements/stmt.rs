@@ -182,6 +182,7 @@ impl StatementChecker {
                         def_span,
                     );
                     self.scope.mark_function_declaration(&name);
+                    self.scope.set_function_target(&name, None);
                     return result;
                 }
 
@@ -253,6 +254,7 @@ impl StatementChecker {
                 if is_function_declaration {
                     self.scope.mark_function_declaration(&name);
                 }
+                self.scope.set_function_target(&name, None);
                 result
             }
             crate::ast::StmtKind::For {
@@ -261,7 +263,12 @@ impl StatementChecker {
                 iterable,
                 body,
                 ..
-            } => self.check_for_stmt(var, *var_mut, iterable, body, stmt.span),
+            } => {
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.check_for_stmt(var, *var_mut, iterable, body, stmt.span);
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result
+            }
             crate::ast::StmtKind::If {
                 condition,
                 then_branch,
@@ -273,13 +280,16 @@ impl StatementChecker {
                     .iter()
                     .map(|(e, b)| (e.as_ref(), b.as_ref()))
                     .collect();
-                self.check_if_stmt(
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.check_if_stmt(
                     condition,
                     then_branch,
                     &else_if_refs,
                     else_branch.as_deref(),
                     *span,
-                )
+                );
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result
                 // check_if_stmt 已把 `if` 表达式的类型写入 last_expr_stmt_ty
             }
             crate::ast::StmtKind::Use {
@@ -826,6 +836,14 @@ impl StatementChecker {
             (None, None) => self.solver.new_var(),
         };
 
+        let function_target = initializer.and_then(|expr| {
+            super::super::function_alias::resolve_function_target(
+                expr,
+                &self.scope,
+                &self.generic_fn_type_bounds,
+                Some(&self.module_namespaces),
+            )
+        });
         // spec §4.3「赋值优先」：声明还是赋值？由 `ScopeManager::classify_binding`
         // 统一判定（与 `ExpressionInferrer` 同一实现，不再各写一份）。
         //
@@ -884,6 +902,7 @@ impl StatementChecker {
                     stmt_span,
                     initializer.is_some() && self.scope.var_in_local_scopes(name),
                 )?;
+                self.scope.set_function_target(name, function_target);
                 return Ok(());
             }
             BindingAction::Declare => {
@@ -895,6 +914,7 @@ impl StatementChecker {
 
         self.scope
             .add_var(name.to_string(), PolyType::mono(ty), is_mut, name_span);
+        self.scope.set_function_target(name, function_target);
         // D-6：绑定的**类型身份**（写出注解优先，其次构造器名）经导入面落表。
         // 跨单元同名类型的接收者靠它区分——静态类型名是定义侧裸名，导入面里可能歧义。
         let written = type_annotation

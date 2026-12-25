@@ -1734,156 +1734,186 @@ fn record_function_target(
     }
 }
 
+/// 泛型函数可达块内，从形参槽出发沿 Load/Move/Phi 与单次定义具名局部别名传播
+/// 「这个 SSA 值/局部来自第几个形参」。参数槽被重写或函数体非 Code 返回 None。
+struct GenericParamOrigins {
+    reachable: Vec<bool>,
+    value_origins: HashMap<u32, usize>,
+    local_origins: HashMap<usize, usize>,
+    param_count: usize,
+}
+
+fn generic_param_origins(function: &FunctionIR) -> Option<GenericParamOrigins> {
+    function.generic_params.as_ref()?;
+    let FunctionBody::Code { blocks, entry, .. } = &function.body else {
+        return None;
+    };
+    let param_count = function.params.len();
+    if param_count == 0 {
+        return None;
+    }
+    // 只统计从入口可达的块：多形参泛型体带一个不可达的空 Ret 块，不得据此否定恒等返回。
+    let label_to_index: HashMap<usize, usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| (block.label, index))
+        .collect();
+    let mut reachable = vec![false; blocks.len()];
+    let mut stack = vec![*entry];
+    while let Some(label) = stack.pop() {
+        let Some(&index) = label_to_index.get(&label) else {
+            continue;
+        };
+        if reachable[index] {
+            continue;
+        }
+        reachable[index] = true;
+        stack.extend(blocks[index].successors.iter().copied());
+    }
+    let reachable_blocks: Vec<&BasicBlock> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| reachable[index].then_some(block))
+        .collect();
+    // 形参槽初始来源=自身；具名局部只在「全函数恰好一次写入且来源可追踪」时
+    // 才继承来源（多分支/循环/重赋值/未知来源一律不计，保持保守）。
+    let mut local_origins: HashMap<usize, usize> =
+        (0..param_count).map(|index| (index, index)).collect();
+    let mut local_def_counts: HashMap<usize, usize> = HashMap::new();
+    let mut overwrites_param = false;
+    for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
+        for operand in instr.def_operands() {
+            if let Operand::Local(slot) = operand {
+                *local_def_counts.entry(*slot).or_insert(0) += 1;
+                if *slot < param_count {
+                    overwrites_param = true;
+                }
+            }
+        }
+    }
+    if overwrites_param {
+        return None;
+    }
+    let mut origins: HashMap<u32, usize> = HashMap::new();
+    loop {
+        let mut changed = false;
+        for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
+            match instr {
+                Instruction::Load {
+                    dst: Operand::Value(id),
+                    src: Operand::Local(slot),
+                    ..
+                }
+                | Instruction::Move {
+                    dst: Operand::Value(id),
+                    src: Operand::Local(slot),
+                    ..
+                } => {
+                    if let Some(origin) = local_origins.get(slot).copied() {
+                        if origins.insert(id.0, origin).is_none() {
+                            changed = true;
+                        }
+                    }
+                }
+                Instruction::Load {
+                    dst: Operand::Local(slot),
+                    src,
+                    ..
+                }
+                | Instruction::Move {
+                    dst: Operand::Local(slot),
+                    src,
+                    ..
+                } => {
+                    if local_def_counts.get(slot) == Some(&1) {
+                        let origin = match src {
+                            Operand::Local(src_slot) => local_origins.get(src_slot).copied(),
+                            Operand::Value(src_value) => origins.get(&src_value.0).copied(),
+                            _ => None,
+                        };
+                        if let Some(origin) = origin {
+                            if local_origins.insert(*slot, origin).is_none() {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                Instruction::Move {
+                    dst: Operand::Value(id),
+                    src: Operand::Value(src),
+                    ..
+                } => {
+                    if let Some(origin) = origins.get(&src.0).copied() {
+                        if origins.insert(id.0, origin).is_none() {
+                            changed = true;
+                        }
+                    }
+                }
+                Instruction::Phi {
+                    dst: Operand::Value(id),
+                    incoming,
+                    ..
+                } => {
+                    let mut origin = None;
+                    let mut consistent = !incoming.is_empty();
+                    for (_, operand) in incoming {
+                        let candidate = match operand {
+                            Operand::Value(v) => origins.get(&v.0).copied(),
+                            Operand::Local(slot) => local_origins.get(slot).copied(),
+                            _ => None,
+                        };
+                        match candidate {
+                            Some(index) if origin.is_none() => origin = Some(index),
+                            Some(index) if origin == Some(index) => {}
+                            _ => {
+                                consistent = false;
+                                break;
+                            }
+                        }
+                    }
+                    if consistent {
+                        if let Some(index) = origin {
+                            if origins.insert(id.0, index).is_none() {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Some(GenericParamOrigins {
+        reachable,
+        value_origins: origins,
+        local_origins,
+        param_count,
+    })
+}
+
 /// 从原泛型函数 IR 逐值追踪「直接/经无副作用 Move/Phi 或单次定义具名局部别名传递
 /// 等于第 i 个形参」的返回值；任一返回不是同一形参、参数槽被重写、派生值流经
 /// 多赋值/未知来源，或参数派生值参与其它指令（复制/调用/写入）即放弃。
 fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, usize> {
     let mut result = HashMap::new();
     for function in functions {
-        if function.generic_params.is_none() {
-            continue;
-        }
-        let FunctionBody::Code { blocks, entry, .. } = &function.body else {
+        let Some(flow) = generic_param_origins(function) else {
             continue;
         };
-        let param_count = function.params.len();
-        if param_count == 0 {
+        let FunctionBody::Code { blocks, .. } = &function.body else {
             continue;
-        }
-        // 只统计从入口可达的块：多形参泛型体带一个不可达的空 Ret 块，不得据此否定恒等返回。
-        let label_to_index: HashMap<usize, usize> = blocks
-            .iter()
-            .enumerate()
-            .map(|(index, block)| (block.label, index))
-            .collect();
-        let mut reachable = vec![false; blocks.len()];
-        let mut stack = vec![*entry];
-        while let Some(label) = stack.pop() {
-            let Some(&index) = label_to_index.get(&label) else {
-                continue;
-            };
-            if reachable[index] {
-                continue;
-            }
-            reachable[index] = true;
-            stack.extend(blocks[index].successors.iter().copied());
-        }
+        };
+        let param_count = flow.param_count;
+        let origins = &flow.value_origins;
+        let local_origins = &flow.local_origins;
         let reachable_blocks: Vec<&BasicBlock> = blocks
             .iter()
             .enumerate()
-            .filter_map(|(index, block)| reachable[index].then_some(block))
+            .filter_map(|(index, block)| flow.reachable[index].then_some(block))
             .collect();
-        // 形参槽初始来源=自身；具名局部只在「全函数恰好一次写入且来源可追踪」时
-        // 才继承来源（多分支/循环/重赋值/未知来源一律不计，保持保守）。
-        let mut local_origins: HashMap<usize, usize> =
-            (0..param_count).map(|index| (index, index)).collect();
-        let mut local_def_counts: HashMap<usize, usize> = HashMap::new();
-        let mut overwrites_param = false;
-        for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
-            for operand in instr.def_operands() {
-                if let Operand::Local(slot) = operand {
-                    *local_def_counts.entry(*slot).or_insert(0) += 1;
-                    if *slot < param_count {
-                        overwrites_param = true;
-                    }
-                }
-            }
-        }
-        if overwrites_param {
-            continue;
-        }
-        let mut origins: HashMap<u32, usize> = HashMap::new();
-        loop {
-            let mut changed = false;
-            for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
-                match instr {
-                    Instruction::Load {
-                        dst: Operand::Value(id),
-                        src: Operand::Local(slot),
-                        ..
-                    }
-                    | Instruction::Move {
-                        dst: Operand::Value(id),
-                        src: Operand::Local(slot),
-                        ..
-                    } => {
-                        if let Some(origin) = local_origins.get(slot).copied() {
-                            if origins.insert(id.0, origin).is_none() {
-                                changed = true;
-                            }
-                        }
-                    }
-                    Instruction::Load {
-                        dst: Operand::Local(slot),
-                        src,
-                        ..
-                    }
-                    | Instruction::Move {
-                        dst: Operand::Local(slot),
-                        src,
-                        ..
-                    } => {
-                        if local_def_counts.get(slot) == Some(&1) {
-                            let origin = match src {
-                                Operand::Local(src_slot) => local_origins.get(src_slot).copied(),
-                                Operand::Value(src_value) => origins.get(&src_value.0).copied(),
-                                _ => None,
-                            };
-                            if let Some(origin) = origin {
-                                if local_origins.insert(*slot, origin).is_none() {
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                    Instruction::Move {
-                        dst: Operand::Value(id),
-                        src: Operand::Value(src),
-                        ..
-                    } => {
-                        if let Some(origin) = origins.get(&src.0).copied() {
-                            if origins.insert(id.0, origin).is_none() {
-                                changed = true;
-                            }
-                        }
-                    }
-                    Instruction::Phi {
-                        dst: Operand::Value(id),
-                        incoming,
-                        ..
-                    } => {
-                        let mut origin = None;
-                        let mut consistent = !incoming.is_empty();
-                        for (_, operand) in incoming {
-                            let candidate = match operand {
-                                Operand::Value(v) => origins.get(&v.0).copied(),
-                                Operand::Local(slot) => local_origins.get(slot).copied(),
-                                _ => None,
-                            };
-                            match candidate {
-                                Some(index) if origin.is_none() => origin = Some(index),
-                                Some(index) if origin == Some(index) => {}
-                                _ => {
-                                    consistent = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if consistent {
-                            if let Some(index) = origin {
-                                if origins.insert(id.0, index).is_none() {
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
         // match 的多臂分派会为「未命中」生成一个结构性可达的兜底块：返回入口处
         // Load Const(Void) 的占位值（类型检查已证 match 穷尽）。非 Void 返回类型的
         // 泛型恒等判定不能把该不可达兜底当成真实返回来源。
@@ -1955,4 +1985,230 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
         }
     }
     result
+}
+
+fn operand_has_param_origin(
+    operand: &Operand,
+    flow: &GenericParamOrigins,
+    origin: usize,
+) -> bool {
+    match operand {
+        Operand::Value(id) => flow.value_origins.get(&id.0) == Some(&origin),
+        Operand::Local(slot) => flow.local_origins.get(slot) == Some(&origin),
+        _ => false,
+    }
+}
+
+/// 泛型函数第 origin 个形参是否可被调用者在调用后丢弃：它既不能返回/逃逸，
+/// 也不能在体内被其它会保留它的操作消费；唯一允许的调用是把该形参按位传给
+/// 另一个同样「安全可消费」的泛型形参（嵌套 consume）。所有其它指令一律保守拒绝。
+fn generic_param_is_safely_consumed(
+    function: &FunctionIR,
+    flow: &GenericParamOrigins,
+    origin: usize,
+    value_fn_targets: &HashMap<u32, String>,
+    local_fn_targets: &HashMap<usize, String>,
+    safe: &HashMap<String, HashSet<usize>>,
+) -> bool {
+    // 只分析声明类型为裸类型参数 T 的形参：&T/聚合(T) 等不是按 T=Move 直接转交的拥有值。
+    let is_generic_type_param = match &function.params[origin] {
+        MonoType::TypeRef(name) => function
+            .generic_params
+            .as_ref()
+            .is_some_and(|params| params.iter().any(|param| param == name.bare())),
+        MonoType::TypeVar(_) => true,
+        _ => false,
+    };
+    if !is_generic_type_param {
+        return false;
+    }
+    let FunctionBody::Code { blocks, .. } = &function.body else {
+        return false;
+    };
+    for (block_index, block) in blocks.iter().enumerate() {
+        if !flow.reachable[block_index] {
+            continue;
+        }
+        for instr in &block.instructions {
+            if !instr
+                .use_operands()
+                .iter()
+                .any(|op| operand_has_param_origin(op, flow, origin))
+            {
+                continue;
+            }
+            match instr {
+                Instruction::Load { .. } | Instruction::Move { .. } | Instruction::Phi { .. } => {}
+                // 值释放 pass 插在最后一次使用后的通用 Drop 是后端记账占位，不是用户 Drop。
+                Instruction::Drop { .. } => {}
+                Instruction::Call { func, args, .. } | Instruction::CallDyn { func, args, .. } => {
+                    if operand_has_param_origin(func, flow, origin) {
+                        return false;
+                    }
+                    let Some(target) =
+                        resolved_call_target(instr, value_fn_targets, local_fn_targets)
+                    else {
+                        return false;
+                    };
+                    let Some(safe_params) = safe.get(&target) else {
+                        return false;
+                    };
+                    for (index, arg) in args.iter().enumerate() {
+                        if operand_has_param_origin(arg, flow, origin)
+                            && !safe_params.contains(&index)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+/// 计算泛型函数各形参的「安全消费」集合：形参未返回/未逃逸，且只能传给其它
+/// 已经证明安全消费的泛型形参。从空集开始迭代到不动点（递归/未知目标保持不安全）。
+fn generic_consumed_params_safely(functions: &[FunctionIR]) -> HashMap<String, HashSet<usize>> {
+    let generic_functions: Vec<&FunctionIR> = functions
+        .iter()
+        .filter(|function| function.generic_params.is_some())
+        .collect();
+    let mut safe: HashMap<String, HashSet<usize>> = HashMap::new();
+    loop {
+        let mut newly_safe: Vec<(String, usize)> = Vec::new();
+        for function in &generic_functions {
+            let Some(flow) = generic_param_origins(function) else {
+                continue;
+            };
+            let FunctionBody::Code { blocks, .. } = &function.body else {
+                continue;
+            };
+            let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
+            for origin in 0..flow.param_count {
+                if safe
+                    .get(&function.name)
+                    .is_some_and(|indices| indices.contains(&origin))
+                {
+                    continue;
+                }
+                if generic_param_is_safely_consumed(
+                    function,
+                    &flow,
+                    origin,
+                    &value_fn_targets,
+                    &local_fn_targets,
+                    &safe,
+                ) {
+                    newly_safe.push((function.name.clone(), origin));
+                }
+            }
+        }
+        if newly_safe.is_empty() {
+            break;
+        }
+        for (name, origin) in newly_safe {
+            safe.entry(name).or_default().insert(origin);
+        }
+    }
+    safe
+}
+
+impl AstToIrGenerator {
+    /// 泛型函数体在单态化前把 T 当 Move/无 Drop，形参 T 在体内不会发用户 Drop；
+    /// 调用方若把拥有的 Move+Drop 值（如只实现 Drop 的 LinearHandle）传给安全消费
+    /// 泛型形参，调用点的值释放 Drop 仍是通用 Instruction::Drop（无用户 Drop）。
+    /// 这里只对「被安全消费且非返回形参」的实参、且该值最后使用后已有值释放 Drop
+    /// 的情形，把该占位 Drop 用既有 typed_drop 降成用户 Drop；不会改仍由 caller
+    /// 拥有的值（Call 结果已有 typed Drop、返回别名由 reconcile_generic_return_aliases 管）。
+    pub(in crate::middle) fn reconcile_generic_consumed_move_drops(
+        &mut self,
+        functions: &mut [FunctionIR],
+    ) -> Result<(), Diagnostic> {
+        let safe = generic_consumed_params_safely(functions);
+        if safe.is_empty() {
+            return Ok(());
+        }
+        let mut replacements: Vec<(usize, usize, usize, Operand, MonoType, Span)> = Vec::new();
+        for (func_index, function) in functions.iter().enumerate() {
+            let FunctionBody::Code { blocks, values, .. } = &function.body else {
+                continue;
+            };
+            let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
+            let mut consumed_argument_spans: HashMap<u32, Span> = HashMap::new();
+            for block in blocks {
+                for instr in &block.instructions {
+                    let Some(target) =
+                        resolved_call_target(instr, &value_fn_targets, &local_fn_targets)
+                    else {
+                        continue;
+                    };
+                    let Some(safe_indices) = safe.get(&target) else {
+                        continue;
+                    };
+                    let args = match instr {
+                        Instruction::Call { args, .. } | Instruction::CallDyn { args, .. } => args,
+                        _ => continue,
+                    };
+                    for (index, arg) in args.iter().enumerate() {
+                        if !safe_indices.contains(&index) {
+                            continue;
+                        }
+                        if let Operand::Value(id) = arg {
+                            consumed_argument_spans.insert(id.0, instr.span());
+                        }
+                    }
+                }
+            }
+            if consumed_argument_spans.is_empty() {
+                continue;
+            }
+            for (block_index, block) in blocks.iter().enumerate() {
+                for (instr_index, instr) in block.instructions.iter().enumerate() {
+                    if let Instruction::Drop {
+                        src: Operand::Value(id),
+                        span,
+                    } = instr
+                    {
+                        if consumed_argument_spans.get(&id.0) != Some(span) {
+                            continue;
+                        }
+                        if let Some(info) = values.get(id.0 as usize) {
+                            // 泛型体内未解析的 T/借用引用不拥有用户 Drop；仅处理具体拥有类型。
+                            let unresolved_param = match &info.ty {
+                                MonoType::TypeVar(_) => true,
+                                MonoType::TypeRef(name) => {
+                                    function.generic_params.as_ref().is_some_and(|params| {
+                                        params.iter().any(|param| param == name.bare())
+                                    })
+                                }
+                                MonoType::Ref { .. } => true,
+                                _ => false,
+                            };
+                            if unresolved_param {
+                                continue;
+                            }
+                            replacements.push((
+                                func_index,
+                                block_index,
+                                instr_index,
+                                Operand::Value(*id),
+                                info.ty.clone(),
+                                *span,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for (func_index, block_index, instr_index, src, ty, span) in replacements {
+            let dropped = self.typed_drop(src, ty, span)?;
+            let FunctionBody::Code { blocks, .. } = &mut functions[func_index].body else {
+                continue;
+            };
+            blocks[block_index].instructions[instr_index] = dropped;
+        }
+        Ok(())
+    }
 }

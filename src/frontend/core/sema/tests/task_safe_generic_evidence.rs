@@ -52,3 +52,171 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_alias_same_module_rejects_local_shared() {
+    // Arrange: local alias g captures the generic module function id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = id
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "calling alias g=id with LocalShared must keep id's TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_same_module_accepts_explicit_int() {
+    // Arrange: local alias g captures id and supplies explicit TaskSafe type Int.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = id
+    y = g(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "calling alias g=id with explicit Int must satisfy id's TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_local_lambda_shadow_does_not_inherit_module_bounds() {
+    // Arrange: local lambda id shadows module id before g captures it.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    id = (x: Int) => x + 1
+    g = id
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "alias g of local lambda id must not inherit module id TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_reassignment_to_unconstrained_generic_does_not_report_task_safe() {
+    // Arrange: mut g first captures TaskSafe id, then is reassigned to unconstrained any_id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = id
+    g = any_id
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "last assignment to unconstrained any_id must not keep id's TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_reassignment_to_plain_function_does_not_report_task_safe() {
+    // Arrange: mut g starts as TaskSafe alias then is reassigned to ordinary plain function.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+plain: (x: Int) -> Int = (x) => x
+main: () -> Void = {
+    mut g = id
+    g = plain
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "last assignment to plain function must clear stale TaskSafe alias bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_branch_merge_does_not_keep_tentative_target() {
+    // Arrange: g is unconstrained before an if; only the then branch tentatively assigns id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "tentative branch assignment to id must not apply TaskSafe bounds after merge: {:?}",
+        result.diagnostics
+    );
+}

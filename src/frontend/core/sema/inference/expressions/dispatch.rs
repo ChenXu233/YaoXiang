@@ -247,12 +247,17 @@ impl<'a> ExpressionInferrer<'a> {
                 else_if_branches,
                 else_branch,
                 ..
-            } => self.infer_if_expr(
-                condition,
-                then_branch,
-                else_if_branches,
-                else_branch.as_deref(),
-            ),
+            } => {
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.infer_if_expr(
+                    condition,
+                    then_branch,
+                    else_if_branches,
+                    else_branch.as_deref(),
+                );
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result
+            }
 
             // While 表达式
             crate::ast::Expr::While {
@@ -269,10 +274,12 @@ impl<'a> ExpressionInferrer<'a> {
 
                 self.loop_depth += 1;
 
+                let checkpoint = self.scope.function_target_checkpoint();
                 self.scope.enter_block();
                 let result = self.infer_block(body, true, None);
                 // 退出循环作用域时，将内部变量提升到外层，避免变量丢失
                 self.promote_loop_vars_to_parent_scope();
+                self.scope.invalidate_tentative_function_targets(checkpoint);
 
                 self.loop_depth -= 1;
 
@@ -287,7 +294,12 @@ impl<'a> ExpressionInferrer<'a> {
                 iterable,
                 body,
                 span,
-            } => self.infer_for_loop(var, *var_mut, iterable, body, *span),
+            } => {
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.infer_for_loop(var, *var_mut, iterable, body, *span);
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result
+            }
 
             // Return 表达式
             crate::ast::Expr::Return(expr, span) => self.infer_return_expr(expr, span),
@@ -355,7 +367,10 @@ impl<'a> ExpressionInferrer<'a> {
 
             // Match 表达式
             crate::ast::Expr::Match { expr, arms, span } => {
-                self.check_match_expr(expr, arms, *span)
+                let checkpoint = self.scope.function_target_checkpoint();
+                let result = self.check_match_expr(expr, arms, *span);
+                self.scope.invalidate_tentative_function_targets(checkpoint);
+                result
             }
 
             // Try 表达式: expr?（RFC-011b 阶段 2 定案：接口驱动，不硬绑 Result）

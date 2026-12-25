@@ -1171,6 +1171,23 @@ pub(super) fn owns_heap_object(ty: ScalarType) -> bool {
     owned_value_rule(ty) != OwnedValueRule::None
 }
 
+/// `typed_drop` 把拥有者原地交给 Drop 调用（`dst` 与唯一实参是同一局部槽），
+/// 而 Drop 返回 `Void`。该调用已消费旧值：写回 `Void` 不应把槽声明类型改成
+/// `Void`（LLVM 侧也无 `Void` 存储形态）。仅识别这一精确形状，不放行其他
+/// `Void` 写局部槽。
+pub(super) fn call_consumes_local_in_place(
+    dst: &Option<Operand>,
+    args: &[Operand],
+    return_type: ScalarType,
+) -> bool {
+    return_type == ScalarType::Void
+        && matches!(
+            (dst, args),
+            (Some(Operand::Local(dst_slot)), [Operand::Local(arg_slot)])
+                if dst_slot == arg_slot
+        )
+}
+
 /// `Dict` 的键/值槽位类型（S4.2）；不是容器返回 `None`。
 fn dict_slots_of(ty: ScalarType) -> Option<(ContainerScalar, ContainerScalar)> {
     match ty {
@@ -4131,8 +4148,12 @@ fn analyze_stream(
                         }
                     }
                 }
-                if let Some(dst) = dst {
-                    write(dst, returned, &mut result, globals)?;
+                if let Some(destination) = dst {
+                    // typed Drop 的原地消费调用把结果 Void 写回同一局部槽只是
+                    // lowering 的接收位占位；槽已被消费，不能据此改槽类型。
+                    if !call_consumes_local_in_place(dst, args, returned) {
+                        write(destination, returned, &mut result, globals)?;
+                    }
                 }
             }
             Instruction::Ret { value, .. } => {

@@ -184,6 +184,11 @@ pub struct VarInfo {
     /// 是否由函数声明语法（`name: Fn = ...` / `name: Fn = { ... }`）登记。
     /// 任务边界用它区分模块函数符号与持有闭包的值绑定（后者仍需 TaskSafe 判定）。
     pub function_declaration: bool,
+    /// 该绑定作为函数值时指向的泛型函数目标键（`generic_fn_type_bounds` 的键）。
+    ///
+    /// `g = id` 只在当前绑定上记录函数值目标身份，约束仍由既有 bounds 表持有；
+    /// 本地 lambda/普通函数/传入参数目标为 None，不凭裸名回退模块约束。
+    pub function_target: Option<String>,
 }
 
 /// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/LSP 语义索引）。
@@ -271,6 +276,8 @@ pub struct ScopeManager {
     /// 任务边界探针已记录过的捕获绑定身份（名字 + 定义 span）：同一绑定被
     /// 嵌套/多个 spawn 引用只报告一次；不同绑定（即使同名）各自保留。
     reported_task_capture_bindings: HashSet<(String, Span)>,
+    /// 本帧函数值目标元数据发生变化的绑定名日志（分支合流时据此保守清除）。
+    function_target_writes: Vec<String>,
 }
 
 impl Default for ScopeManager {
@@ -296,6 +303,7 @@ impl ScopeManager {
             reference_events: Vec::new(),
             write_reference_events: Vec::new(),
             reported_task_capture_bindings: HashSet::new(),
+            function_target_writes: Vec::new(),
         }
     }
 
@@ -388,6 +396,59 @@ impl ScopeManager {
         if let Some(info) = self.globals.get_mut(name) {
             info.function_declaration = true;
         }
+    }
+    /// 记录/清除绑定的函数值目标身份（仅在目标实际变化时留痕）。
+    pub fn set_function_target(
+        &mut self,
+        name: &str,
+        target: Option<String>,
+    ) {
+        let changed = if let Some(info) = self.var_info_mut_nearest(name) {
+            if info.function_target == target {
+                false
+            } else {
+                info.function_target = target;
+                true
+            }
+        } else {
+            false
+        };
+        if changed {
+            self.function_target_writes.push(name.to_string());
+        }
+    }
+    /// 分支合流前记录函数值目标变更日志的位置。
+    pub fn function_target_checkpoint(&self) -> usize {
+        self.function_target_writes.len()
+    }
+    /// 分支/循环出口保守清除自 checkpoint 以来被改写的目标身份：
+    /// 多路径合流可能持有不同函数值，不再把任一分支的 bounds 当作确定事实。
+    pub fn invalidate_tentative_function_targets(
+        &mut self,
+        checkpoint: usize,
+    ) {
+        let names = self.function_target_writes.split_off(checkpoint);
+        for name in names {
+            if let Some(info) = self.var_info_mut_nearest(&name) {
+                info.function_target = None;
+            }
+        }
+    }
+    fn var_info_mut_nearest(
+        &mut self,
+        name: &str,
+    ) -> Option<&mut VarInfo> {
+        for scope in self.local_scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(name) {
+                return Some(info);
+            }
+        }
+        for scope in self.param_scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(name) {
+                return Some(info);
+            }
+        }
+        self.globals.get_mut(name)
     }
 
     /// 赋值接收者链（字段访问 / 下标）的根变量名；非变量根返回 None。
@@ -650,6 +711,7 @@ impl ScopeManager {
             pin_binder: None,
             type_identity: None,
             function_declaration,
+            function_target: None,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -717,6 +779,7 @@ impl ScopeManager {
             pin_binder: None,
             type_identity: None,
             function_declaration: false,
+            function_target: None,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -745,6 +808,7 @@ impl ScopeManager {
             pin_binder: None,
             type_identity: None,
             function_declaration: false,
+            function_target: None,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -816,6 +880,7 @@ impl ScopeManager {
             pin_binder,
             type_identity: None,
             function_declaration: false,
+            function_target: None,
         };
         if let Some(scope) = self.param_scopes.last_mut() {
             scope.insert(name, info);
