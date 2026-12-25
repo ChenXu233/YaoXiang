@@ -243,6 +243,21 @@ impl<'a> ExpressionInferrer<'a> {
         &mut self,
         stmt: &crate::ast::Stmt,
     ) -> Result<MonoType> {
+        // 与 StatementChecker::check_stmt 同规：类型账本键是当前语句的 span
+        // offset。嵌套块经表达式 walker 推断时也必须逐语句切换并把绑定写到
+        // 自己的声明语句下；退出后恢复外层键，否则外层后续绑定会记错位置，
+        // 所有权层按声明键查不到类型事实（Drop 契约退化成无类型 generic Drop）。
+        let previous_stmt_key = self.scope.current_stmt_key();
+        self.scope.set_current_stmt(stmt.span);
+        let result = self.infer_stmt_inner(stmt);
+        self.scope.set_current_stmt_key(previous_stmt_key);
+        result
+    }
+
+    fn infer_stmt_inner(
+        &mut self,
+        stmt: &crate::ast::Stmt,
+    ) -> Result<MonoType> {
         // #324：挂当前节点 span，walk 内诊断构造自动获得位置
         let _current_span = crate::util::diagnostic::push_current_span(stmt.span);
         match &stmt.kind {

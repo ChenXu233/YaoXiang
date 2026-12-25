@@ -3377,6 +3377,89 @@ fn test_native_destructure_call_result_drops_dup_field_without_copy() {
 }
 
 #[test]
+fn test_native_destructure_nested_block_drops_literal_fields() {
+    // Arrange: 独立块内解构新元组字面量，绑定在内层块退出时释放资源字段。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { { (a, b) = (LinearHandle(1), 2) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested block literal destructure source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "literal destructured field must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested literal destructure binding must drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "nested literal destructure binding must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested literal destructure binding destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_destructure_nested_block_drops_move_var_fields() {
+    // Arrange: 独立块内解构 Move 元组变量，绑定接管字段并在内层块退出时释放；
+    // 块后的外层资源仍按自己的声明语句键记账，退出函数时也必须释放。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { t = (LinearHandle(1), 2); { (a, b) = t }; h = LinearHandle(3); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested block Move tuple destructure source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "nested Move destructured field must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "nested Move binding and following outer binding must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "nested Move field and following outer resource must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the final drop must destroy the remaining payload owner exactly once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

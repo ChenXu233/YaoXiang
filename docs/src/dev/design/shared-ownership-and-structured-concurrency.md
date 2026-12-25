@@ -334,7 +334,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   scope_vars/Declare：Move/Linear 元组变量整值记为消费移动并清除源 owning 标志，
   调用或其他临时元组把字段逐个转交绑定且把临时聚合 SSA 清为 Void，Dup 契约字段直接
   接管原值而不复制；lowering 对非 Dup 源解构后的每个绑定按计划类型初始化 owning flag，
-  作用域出口或返回时按类型执行用户 Drop；match 模式绑定在新的资源 scrutinee（非变量/字段/索引）
+  作用域出口或返回时按类型执行用户 Drop；表达式 walker 推断嵌套块时也逐条语句切换类型
+  账本键并在退出后恢复外层键（与 StatementChecker 同规），使块内解构等局部绑定按声明键
+  查到 Drop 契约，内层退出释放而块后的外层绑定仍正确记账；match 模式绑定在新的资源 scrutinee（非变量/字段/索引）
   上按 arm 局部持有者接入所有权：arm 入口登记 Declare、初始化 owning flag，出臂（含提前 return）
   按绑定类型执行用户 Drop；守卫失败路径先释放本 arm 已绑定的资源再转下一臂；绑定名的尾读在
   消费值位置按 Dup 隐式复制或 Move 转移，丢弃结果的语句位置不复制；出臂恢复同名遮蔽的绑定深度，
