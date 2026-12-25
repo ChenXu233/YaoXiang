@@ -7,8 +7,10 @@
 //! - 前提 = 该值**不活出本块**（`v ∉ live_out[b]`）——后继块还要读它就不能发；
 //! - `Phi` 的 `incoming` 是**前驱出口**的使用（`liveness` 已把它记进前驱的
 //!   `live_out`），因此只在汇合块里扫「块内使用」不会把前驱的值提前释放；
-//! - 回边/use-before-def（`Liveness::wrapped`）整值不发：线性「最后使用」不是
-//!   全路径的最后使用，提前释放属 D 类静默错值；
+//! - 回边/use-before-def（`Liveness::wrapped`）中，只有定义已支配全部使用的值
+//!   才可按块级活跃性在最后使用后释放（定义先于首次使用，回边进入下一轮前消费的是
+//!   上一轮动态实例）；任何一条入口路径可能绕过定义先用的形态仍整值不发，避免把
+//!   未定义或仍被后续轮次读取的值提前释放；
 //! - 终结指令之后无法插入：`Ret` 的值随返回逸出，`JmpIf` 的条件不可能是待释放的
 //!   堆值（Bool 原语），anchor 是终结指令时直接跳过。
 //!
@@ -18,7 +20,8 @@
 //!   结果（`Call`/`CallDyn`）；这种结果在定义点后立即释放；
 //! - 只作为某 `Phi` incoming 的值（前驱出口使用、后继块没有 use 点，安全落点需要
 //!   边分裂，另立）；
-//! - `wrapped`（回边上跨迭代的值）。
+//! - `wrapped` 中定义未支配全部使用的 use-before-def 形态（可能未定义先用或
+//!   入口旁路定义，仍保守不发）。
 //!
 //! 语义面：`DROP` 在解释器里是 NOP（`backends/interpreter/.../ops/control.rs`），
 //! 故本事实对 VM 语料零影响；它服务的是 AOT 侧的所有权/RC 与槽位复用。
@@ -72,7 +75,9 @@ pub(in crate::middle) fn plan_value_releases(
             if live.live_out[index].contains(&value) {
                 continue;
             }
-            if live.wrapped.contains(&value) {
+            if live.wrapped.contains(&value)
+                && !wrapped_value_is_defined_before_all_uses(value, blocks, live)
+            {
                 continue;
             }
             let anchor = &block.instructions[after];
@@ -94,6 +99,63 @@ pub(in crate::middle) fn plan_value_releases(
         }
     }
     releases
+}
+
+/// 判断 `wrapped` 值是否在每条入口路径上都已经过定义，且定义先于该值自身块内的使用。
+///
+/// `wrapped` 同时服务寄存器分配，那里需要保持整值保守；释放规划只关心动态持有者
+/// 是否可能尚未产生。块级活跃性已把回边纳入 `live_out`，所以定义支配全部使用时，
+/// 最后使用后且不再活出的落点就是本轮实例的安全终点；入口可达且能绕过定义块的
+/// 使用才是必须继续跳过的不安全形态。
+fn wrapped_value_is_defined_before_all_uses(
+    value: u32,
+    blocks: &[BasicBlock],
+    live: &Liveness,
+) -> bool {
+    let Some(def_site) = live.def_site.get(value as usize).copied().flatten() else {
+        return false;
+    };
+    let site_block = |site: usize| {
+        (0..blocks.len()).find(|&index| {
+            let start = live.layout.block_start[index];
+            let end = live.layout.block_end[index];
+            start <= site && end.is_some_and(|end| site <= end)
+        })
+    };
+    let Some(def_block) = site_block(def_site) else {
+        return false;
+    };
+    // 同块内先于定义的使用不是回边携带：动态首次进入该块时持有者尚未产生。
+    if live.use_sites[value as usize]
+        .iter()
+        .any(|&site| site_block(site) == Some(def_block) && site < def_site)
+    {
+        return false;
+    }
+    // 入口块自身定义（含块首 Phi）先于后续所有块；同块内先用已在上面拒绝。
+    if def_block == 0 {
+        return true;
+    }
+    // 从入口出发、不经过定义块的任何可达使用都可能拿到尚未产生的动态实例。
+    let mut bypass = vec![false; blocks.len()];
+    let mut stack = vec![0usize];
+    while let Some(index) = stack.pop() {
+        if index == def_block || bypass[index] {
+            continue;
+        }
+        bypass[index] = true;
+        for successor in &blocks[index].successors {
+            if let Some(next) = blocks.iter().position(|block| block.label == *successor) {
+                if next != def_block && !bypass[next] {
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    !live.use_sites[value as usize]
+        .iter()
+        .filter_map(|&site| site_block(site))
+        .any(|index| index != def_block && bypass[index])
 }
 
 /// 返回自有聚合构造或调用产生的 SSA 结果值编号与 span。

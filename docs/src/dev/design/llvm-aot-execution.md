@@ -1292,8 +1292,9 @@ feature 分别验收。默认切换后，官方发行引擎必须提供 LLVM；�
   生命周期堆根——module init 的 store 转移、函数内赋值拷贝并 release 旧根，main 返回前
   与 `atexit` 兜底各释放一次（幂等），`test_native_*_global_matches_vm` 断言
   `alloc == free`。`Drop(Global)` 的消费面已落地，但 lower 仍不产出该形态；这不再是
-  容器/Struct 全局回收的前置。dead def、wrapped 与 `Ret` 锚定的
-  保守缺口仍只泄漏、不提前释放。phi-only 的缺口只收敛 S3.5 四个守卫命中的边：值
+  容器/Struct 全局回收的前置。dead def、`wrapped` 中定义未支配全部使用的形态与 `Ret` 锚定的
+  保守缺口仍只泄漏、不提前释放；定义已支配全部使用的 `wrapped` 回边值由释放规划按最后使用发
+  `Drop(Value)`。phi-only 的缺口只收敛 S3.5 四个守卫命中的边：值
   定义在前驱块之外、前驱有多个后继或条件边（条件分支去重后只剩一个块级后继）、
   同一值有多个 Phi 使用、`Closure` 型 incoming 这些形态仍按 R2 retain 后泄漏（只
   泄漏、不提前释放），不声称所有 phi-only 泄漏已清。回收声明是「值路径（含 S3.5
@@ -1306,8 +1307,8 @@ feature 分别验收。默认切换后，官方发行引擎必须提供 LLVM；�
   经 mono 特化后已支持；迭代/嵌套容器、运行期长度构造、其余 `std.list` 与
   `std.dict` 库函数与 `d.length` 字段访问不在支持集（库函数在调用点带位置拒绝）；值表
   显式未知的 `String` 索引结果按借用读取（IR 无释放事实），
-  作转移位置时才有自己的引用；dead def 与 wrapped 的保守缺口仍是「只泄漏、不提前
-  释放」。
+  作转移位置时才有自己的引用；dead def 与未能证明定义先于使用的 wrapped 保守缺口仍是「只泄漏、
+  不提前释放」，定义支配全部使用的 wrapped 回边值已按最后使用发 `Drop(Value)`。
 
 ### 闭包值（批次 5.1 阶段一 / S6.2a/S6.2b 捕获）
 

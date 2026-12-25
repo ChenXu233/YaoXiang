@@ -2455,6 +2455,8 @@ test_release_skipped_when_value_live_out_to_merge	src/middle/lower/tests/release
 test_release_skipped_for_phi_incoming_value	src/middle/lower/tests/release.rs	assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_skipped_for_value_live_across_back_edge	src/middle/lower/tests/release.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_skipped_for_wrapped_use_before_def	src/middle/lower/tests/release.rs	assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_plans_wrapped_value_when_definition_dominates_uses	src/middle/lower/tests/release.rs	assert_eqx4 assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_release_skipped_for_wrapped_value_used_before_same_block_definition	src/middle/lower/tests/release.rs	assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_skipped_for_returned_value	src/middle/lower/tests/release.rs	assertx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_release_orders_same_point_drops_by_value_id	src/middle/lower/tests/release.rs	assert_eqx1 matchesx3 assertx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_vec_append_calls_lower_to_direct_store	src/middle/lower/tests/vec_append.rs	assert_eqx1 matchesx2 assertx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
