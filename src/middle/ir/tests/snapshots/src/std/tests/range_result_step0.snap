@@ -45,7 +45,7 @@ module
     Ret v9
     Drop %2
     Drop %1
-    Ret v9
+    Ret
   fn contains_low(Int(64), Int(64)) -> Generic { name: "Result", args: [Bool, TypeRef("Error")] }
     slot[0] n : Int(64) @depth1
     slot[1] x : Int(64) @depth1
@@ -89,7 +89,7 @@ module
     Drop v11
     Ret v3
     Drop %2
-    Ret v3
+    Ret
   fn main() -> Void
     slot[0] a : Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] } @depth1
     slot[1] b : Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] } @depth1

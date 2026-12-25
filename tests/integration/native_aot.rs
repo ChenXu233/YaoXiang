@@ -295,7 +295,7 @@ mod enabled {
     }
 
     /// 返回用户 Drop 夹具在 VM/O0/O2 的输出与跨后端一致性失败列表。
-    fn native_user_drop_output_failures(
+    fn native_stdout_matches_vm_failures(
         source: &str,
         stem: &str,
         expected_stdout: &str,
@@ -10529,7 +10529,7 @@ mod enabled {
         );
 
         // Act
-        let failures = native_user_drop_output_failures(source, "user_drop_temporary", "5\n");
+        let failures = native_stdout_matches_vm_failures(source, "user_drop_temporary", "5\n");
 
         // Assert
         assert!(
@@ -10558,12 +10558,94 @@ mod enabled {
         );
 
         // Act
-        let failures = native_user_drop_output_failures(source, "user_drop_local_binding", "5\n");
+        let failures = native_stdout_matches_vm_failures(source, "user_drop_local_binding", "5\n");
 
         // Assert
         assert!(
             failures.is_empty(),
             "user Drop local binding must print once in VM and match at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_trailing_return_matches_vm() {
+        // Arrange：末尾显式 return 不得在死后继块生成未赋值 Ret Some(TypeRef("?"))。
+        let source = concat!(
+            "use std.io\n",
+            "main: () -> Void = {\n",
+            "    io.println(1)\n",
+            "    return\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(source, "trailing_return", "1\n");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "explicit trailing return must keep VM equal O0/O2 output without a dead unknown Ret: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_user_drop_trailing_return_matches_vm() {
+        // Arrange：用户 Drop 临时值后接末尾显式 return；VM 与 AOT 都应在作用域出口打印 5。
+        let source = concat!(
+            "use std.io\n",
+            "Box: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Box),\n",
+            "    drop = drop_box,\n",
+            "}\n",
+            "drop_box: (self: Box) -> Void = (self) => {\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    Box(5)\n",
+            "    return\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures =
+            native_stdout_matches_vm_failures(source, "user_drop_trailing_return", "5\n");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "user Drop followed by explicit trailing return must match VM at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_tail_returns_in_lambdas_match_vm() {
+        // Arrange：lambda/函数绑定体中的末尾 return 各自走尾语句关闭路径，不得互相生成死 Ret。
+        let source = concat!(
+            "use std.io\n",
+            "answer: () -> Int = () => {\n",
+            "    return 42\n",
+            "}\n",
+            "show: (x: Int) -> Void = (x) => {\n",
+            "    io.println(x)\n",
+            "    return\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    show(answer())\n",
+            "    return\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(source, "tail_returns_in_lambdas", "42\n");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "tail returns in non-void/void lambdas must preserve VM semantics at O0/O2: {failures:?}"
         );
     }
 

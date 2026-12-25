@@ -998,6 +998,7 @@ impl StatementChecker {
         new_ty: MonoType,
         span: crate::util::span::Span,
         enforce_unify: bool,
+        assigned_target: Option<&str>,
     ) -> Result<(), Box<Diagnostic>> {
         if enforce_unify {
             if let Some(poly) = self.scope.get_var(name) {
@@ -1010,6 +1011,29 @@ impl StatementChecker {
                     &self.type_defs,
                     Some(&self.dep_env),
                 ) {
+                    let declared_target = self
+                        .scope
+                        .get_var_info(name)
+                        .and_then(|info| info.function_target.clone());
+                    let declared_params = declared_target
+                        .as_deref()
+                        .and_then(|key| self.generic_fn_type_params.get(key))
+                        .cloned()
+                        .unwrap_or_default();
+                    let assigned_params = assigned_target
+                        .and_then(|key| self.generic_fn_type_params.get(key))
+                        .cloned()
+                        .unwrap_or_default();
+                    if super::function_alias::function_values_alpha_equivalent(
+                        &mut self.solver,
+                        &declared,
+                        &new_ty,
+                        &declared_params,
+                        &assigned_params,
+                    ) {
+                        self.scope.update_var(name, PolyType::mono(new_ty));
+                        return Ok(());
+                    }
                     return Err(Box::new(failure.or_site({
                         let names = crate::frontend::core::types::mono::render_type_names(&[
                             &declared, &new_ty,

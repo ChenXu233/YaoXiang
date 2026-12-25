@@ -17,7 +17,6 @@ module
     LoadField v2 <- v4.0
     Eq v0 <- v1, v2
     Ret v0
-    Ret v0
   fn Line() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [start: TypeRef("Point") ; end: TypeRef("Point")]
   fn main() -> Void

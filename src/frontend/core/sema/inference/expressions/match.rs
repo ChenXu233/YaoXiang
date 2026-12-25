@@ -106,6 +106,8 @@ impl<'a> ExpressionInferrer<'a> {
         let mut seen_structural: Vec<&Pattern> = Vec::new();
         let mut fallback_seen = false;
         let mut result_ty: Option<MonoType> = None;
+        let target_baseline = self.scope.function_target_baseline();
+        let mut target_segments = Vec::new();
 
         for arm in arms {
             // RFC-010b：守卫解包——`pat if cond => body`，绑定对守卫可见
@@ -167,6 +169,7 @@ impl<'a> ExpressionInferrer<'a> {
                 }
             }
 
+            let target_start = self.scope.function_target_checkpoint();
             self.scope.enter_block();
             let arm_ty = {
                 let mut binds: Vec<(String, MonoType)> = Vec::new();
@@ -202,6 +205,11 @@ impl<'a> ExpressionInferrer<'a> {
                 }
             };
             self.scope.exit_block();
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            if guard.is_some() {
+                // 守卫可能不成立：补一条未执行该臂的基线路径，避免把条件写入当必达。
+                target_segments.push((target_start, target_start));
+            }
             let arm_ty = arm_ty?;
 
             // 穷尽性记账：带守卫的臂不计入（守卫可能不命中，Rust 同规）。
@@ -306,6 +314,8 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
 
+        self.scope
+            .merge_function_target_branches(&target_baseline, &target_segments);
         Ok(result_ty.unwrap_or_else(|| self.solver.new_var()))
     }
     /// RFC-010b：或模式检查——各备选逐一检查，绑定名集必须一致（E1033）。

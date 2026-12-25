@@ -11,7 +11,6 @@ module
     value v0: Generic { name: "String", args: [] } @block0
     Load v0 <- string("point")
     Ret v0
-    Ret v0
   fn Point.get_x(Ref { mutable: false, inner: TypeRef("Point") }) -> Float(64)
     locals_total=3
     values_total=2
@@ -19,7 +18,6 @@ module
     value v1: Ref { mutable: false, inner: TypeRef("Point") } @block0
     Load v1 <- %0
     LoadField v0 <- v1.0
-    Ret v0
     Ret v0
   fn main() -> Void
     slot[0] p : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1

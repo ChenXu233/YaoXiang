@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::frontend::core::types::identity::DefPath;
-use crate::frontend::core::types::MonoType;
+use crate::frontend::core::types::{MonoType, TypeConstraintSolver, TypeVar};
 
 use super::scope::ScopeManager;
 
@@ -32,6 +32,41 @@ pub(super) fn resolve_function_target(
                 .contains_key(name)
                 .then(|| name.clone())
         }
+        Expr::Block(block) => {
+            resolve_block_target(block, scope, generic_fn_type_bounds, module_namespaces)
+        }
+        Expr::If {
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            let mut targets = vec![resolve_block_target(
+                then_branch,
+                scope,
+                generic_fn_type_bounds,
+                module_namespaces,
+            )?];
+            for (_, branch) in else_if_branches {
+                targets.push(resolve_block_target(
+                    branch,
+                    scope,
+                    generic_fn_type_bounds,
+                    module_namespaces,
+                )?);
+            }
+            targets.push(resolve_block_target(
+                else_branch.as_deref()?,
+                scope,
+                generic_fn_type_bounds,
+                module_namespaces,
+            )?);
+            let first = targets.first()?.clone();
+            targets
+                .iter()
+                .all(|target| target == &first)
+                .then_some(first)
+        }
         Expr::FieldAccess { expr, field, .. } => {
             let Expr::Var(alias, _) = expr.as_ref() else {
                 return None;
@@ -47,4 +82,67 @@ pub(super) fn resolve_function_target(
         }
         _ => None,
     }
+}
+
+/// 块值仅在其唯一语句是尾表达式时透传函数目标；带前置语句的块保守返回 None。
+fn resolve_block_target(
+    block: &crate::ast::Block,
+    scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    module_namespaces: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    if block.stmts.len() != 1 {
+        return None;
+    }
+    let crate::ast::StmtKind::Expr(tail) = &block.stmts[0].kind else {
+        return None;
+    };
+    resolve_function_target(tail, scope, generic_fn_type_bounds, module_namespaces)
+}
+
+/// 泛型函数值的 α 等价赋值判据。
+///
+/// 声明期泛型签名把类型参数变量绑定到声明名 `TypeRef(T)`；直接 `decide`
+/// 会拿两侧不同参数名比较而误报 E1002。这里只把「确属各自目标函数声明
+/// 类型参数」的原始 TypeVar 换成共同 fresh 变量再统一，其余变量按求解器
+/// 现有绑定展开；约束匹配与结构不匹配仍由 unify 拒绝。
+pub(super) fn function_values_alpha_equivalent(
+    solver: &mut TypeConstraintSolver,
+    declared: &MonoType,
+    assigned: &MonoType,
+    declared_params: &[String],
+    assigned_params: &[String],
+) -> bool {
+    if !matches!(declared, MonoType::Fn { .. }) && !matches!(assigned, MonoType::Fn { .. }) {
+        return false;
+    }
+    let mut substitutions = HashMap::new();
+    for (ty, params) in [(declared, declared_params), (assigned, assigned_params)] {
+        if params.is_empty() {
+            continue;
+        }
+        let mut indices = std::collections::HashSet::new();
+        crate::frontend::core::sema::inference::expressions::ExpressionInferrer::collect_type_var_indices(
+            ty,
+            &mut indices,
+        );
+        for index in indices {
+            let resolved = solver.resolve_type(&MonoType::TypeVar(TypeVar::new(index)));
+            let is_declared_param = matches!(
+                &resolved,
+                MonoType::TypeRef(name) if params.iter().any(|param| param == name.bare())
+            );
+            if is_declared_param && !substitutions.contains_key(&index) {
+                substitutions.insert(index, solver.new_var());
+            }
+        }
+    }
+    if substitutions.is_empty() {
+        return false;
+    }
+    let declared = crate::frontend::core::types::substitute::Substituter::new()
+        .substitute_with_map(declared, &substitutions);
+    let assigned = crate::frontend::core::types::substitute::Substituter::new()
+        .substitute_with_map(assigned, &substitutions);
+    solver.unify(&declared, &assigned).is_ok()
 }

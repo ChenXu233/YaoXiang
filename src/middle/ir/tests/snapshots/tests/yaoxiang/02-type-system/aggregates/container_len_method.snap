@@ -14,7 +14,6 @@ module
     Call v0 <- string("std.string.len") [v1] (def=d0)
     Drop v1
     Ret v0
-    Ret v0
   fn vec_len_param(Generic { name: "Vec", args: [Int(64)] }) -> Int(64)
     slot[0] x : Int(64) @depth1
     locals_total=3
@@ -26,7 +25,6 @@ module
     StringLength v0 <- v1
     Drop v1
     Ret v0
-    Ret v0
   fn len_of_ref(Ref { mutable: false, inner: Generic { name: "Vec", args: [TypeRef("T")] } }) -> Int(64)
     generic_params: ["T"]
     slot[0] xs : Int(64) @depth1
@@ -36,7 +34,6 @@ module
     value v1: Ref { mutable: false, inner: Generic { name: "Vec", args: [TypeRef("T")] } } @block0
     Load v1 <- %0
     StringLength v0 <- v1
-    Ret v0
     Ret v0
   fn sum_all(Generic { name: "Vec", args: [Int(64)] }) -> Int(64)
     slot[0] nums : Int(64) @depth1

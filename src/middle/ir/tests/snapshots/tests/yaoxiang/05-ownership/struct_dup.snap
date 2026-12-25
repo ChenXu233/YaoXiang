@@ -36,7 +36,7 @@ module
     Load v0 <- %1
     Ret v0
     Drop %1
-    Ret v0
+    Ret
   fn main() -> Void
     slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1

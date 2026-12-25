@@ -220,3 +220,228 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_alias_reassignment_to_task_safe_generic_reports_e4001() {
+    // Arrange: mut g starts unconstrained, then last assignment captures TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    g = id
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "last assignment to TaskSafe id must apply id's bounds at call: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_same_branch_target_reports_e4001() {
+    // Arrange: both if branches evaluate to the same TaskSafe generic function id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = if true { id } else { id }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "if with identical id targets must keep TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_same_branch_target_accepts_explicit_int() {
+    // Arrange: both if branches evaluate to id and explicit Int satisfies its bound.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = if true { id } else { id }
+    y = g(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "if with identical id targets must accept explicit Int: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_block_tail_reports_e4001() {
+    // Arrange: block tail expression evaluates to TaskSafe generic id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = { id }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "block tail id must keep TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_block_tail_accepts_explicit_int() {
+    // Arrange: block tail expression evaluates to id and explicit Int satisfies bound.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = { id }
+    y = g(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "block tail id must accept explicit Int: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_else_both_assign_same_target_reports_e4001() {
+    // Arrange: both if/else branches reassign g to the same TaskSafe target id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        g = id
+    } else {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "all branches assigning same id target must preserve TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_else_both_assign_same_target_accepts_explicit_int() {
+    // Arrange: both branches assign g=id; explicit Int satisfies the merged target.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        g = id
+    } else {
+        g = id
+    }
+    y = g(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "merged id target from identical branches must accept explicit Int: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_lambda_wrapper_does_not_propagate_target() {
+    // Arrange: lambda wrapper returns id when called; wrapper itself is not id.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    g = () => id
+    y = g()
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "lambda wrapper must not inherit id TaskSafe target: {:?}",
+        result.diagnostics
+    );
+}

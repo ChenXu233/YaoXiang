@@ -29,7 +29,6 @@ module
     Sub v6 <- v7, v8
     Call v4 <- string("countdown") [v5, v6] (def=d0)
     Ret v4
-    Ret v4
   fn main() -> Void
     locals_total=3
     values_total=7

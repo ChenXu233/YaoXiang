@@ -10,7 +10,6 @@ module
     LoadField v0 <- v1.0
     Drop v1
     Ret v0
-    Ret v0
   fn second_of(Generic { name: "Tuple", args: [Int(64), Int(64)] }) -> Int(64)
     slot[0] t : Int(64) @depth1
     locals_total=3
@@ -22,7 +21,6 @@ module
     LoadField v0 <- v1.1
     Drop v1
     Ret v0
-    Ret v0
   fn second_by_ref(Ref { mutable: false, inner: Generic { name: "Tuple", args: [Int(64), Generic { name: "String", args: [] }] } }) -> Generic { name: "String", args: [] }
     slot[0] t : Int(64) @depth1
     locals_total=3
@@ -33,7 +31,6 @@ module
     Load v1 <- %0
     LoadField v0 <- v1.1
     Drop v1
-    Ret v0
     Ret v0
   fn main() -> Void
     slot[0] t : Generic { name: "Tuple", args: [Void, Void] } @depth1

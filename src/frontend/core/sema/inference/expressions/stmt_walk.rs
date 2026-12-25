@@ -205,9 +205,13 @@ impl<'a> ExpressionInferrer<'a> {
             );
         }
 
+        let target_baseline = self.scope.function_target_baseline();
+        let mut target_segments = Vec::new();
         self.scope.enter_block();
+        let target_start = self.scope.function_target_checkpoint();
         let then_result = self.infer_block(then_branch, true, None);
         self.scope.exit_block();
+        target_segments.push((target_start, self.scope.function_target_checkpoint()));
         let _then_ty = then_result?;
 
         for (else_if_cond, else_if_block) in else_if_branches {
@@ -220,19 +224,30 @@ impl<'a> ExpressionInferrer<'a> {
                 .build());
             }
             self.scope.enter_block();
+            let target_start = self.scope.function_target_checkpoint();
             let else_if_result = self.infer_block(else_if_block, true, None);
             self.scope.exit_block();
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
             let _ = else_if_result?;
         }
 
-        if let Some(else_block) = else_branch {
+        let result = if let Some(else_block) = else_branch {
             self.scope.enter_block();
+            let target_start = self.scope.function_target_checkpoint();
             let else_result = self.infer_block(else_block, true, None);
             self.scope.exit_block();
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
             else_result
         } else {
             Ok(MonoType::Void)
+        };
+        if else_branch.is_none() {
+            let at = self.scope.function_target_checkpoint();
+            target_segments.push((at, at));
         }
+        self.scope
+            .merge_function_target_branches(&target_baseline, &target_segments);
+        result
     }
     /// 推断语句的类型
     ///
@@ -449,7 +464,13 @@ impl<'a> ExpressionInferrer<'a> {
                                 info.definition_span,
                             );
                         }
-                        self.assign_var(&name, init_ty, *stmt_span, true)?;
+                        self.assign_var(
+                            &name,
+                            init_ty,
+                            *stmt_span,
+                            true,
+                            function_target.as_deref(),
+                        )?;
                         self.scope.set_function_target(&name, function_target);
                         return Ok(MonoType::Void);
                     }
@@ -482,17 +503,12 @@ impl<'a> ExpressionInferrer<'a> {
                 else_if_branches,
                 else_branch,
                 ..
-            } => {
-                let checkpoint = self.scope.function_target_checkpoint();
-                let result = self.infer_if_expr(
-                    condition,
-                    then_branch,
-                    else_if_branches,
-                    else_branch.as_deref(),
-                );
-                self.scope.invalidate_tentative_function_targets(checkpoint);
-                result
-            }
+            } => self.infer_if_expr(
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch.as_deref(),
+            ),
             // 元组解构赋值（镜像 StatementChecker::check_stmt 的 DestructureAssign 臂）
             crate::ast::StmtKind::DestructureAssign { names, rhs, span } => {
                 let rhs_ty = self.infer_expr(rhs)?;

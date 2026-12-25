@@ -36,7 +36,9 @@ mod stmt;
 mod synth;
 
 pub(crate) use constructor::constructor_ir;
-pub(crate) use lifecycle::reconcile_generic_return_aliases;
+pub(crate) use lifecycle::{
+    reconcile_generic_return_aliases, reconcile_linked_generic_consumed_move_drops,
+};
 
 #[cfg(test)]
 mod tests;

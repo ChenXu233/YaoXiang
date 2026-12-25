@@ -15,7 +15,6 @@ module
     Load v4 <- %0
     NewTuple v0 <- [v1, v4]
     Ret v0
-    Ret v0
   fn Point.shift(Ref { mutable: true, inner: TypeRef("Point") }, Float(64), Float(64)) -> Void
     locals_total=7
     values_total=11

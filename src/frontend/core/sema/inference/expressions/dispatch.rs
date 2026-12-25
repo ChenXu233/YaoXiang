@@ -109,7 +109,20 @@ impl<'a> ExpressionInferrer<'a> {
                                 info.definition_span,
                             );
                         }
-                        self.assign_var(var_name, right_ty, *span, enforce)?;
+                        let function_target = super::super::function_alias::resolve_function_target(
+                            right,
+                            self.scope,
+                            self.generic_fn_type_bounds,
+                            self.module_namespaces,
+                        );
+                        self.assign_var(
+                            var_name,
+                            right_ty,
+                            *span,
+                            enforce,
+                            function_target.as_deref(),
+                        )?;
+                        self.scope.set_function_target(var_name, function_target);
                         return Ok(MonoType::Void);
                     }
                     // 字段/下标赋值不是变量重赋值：推断接收者链并记录根绑定写事件。
@@ -247,17 +260,12 @@ impl<'a> ExpressionInferrer<'a> {
                 else_if_branches,
                 else_branch,
                 ..
-            } => {
-                let checkpoint = self.scope.function_target_checkpoint();
-                let result = self.infer_if_expr(
-                    condition,
-                    then_branch,
-                    else_if_branches,
-                    else_branch.as_deref(),
-                );
-                self.scope.invalidate_tentative_function_targets(checkpoint);
-                result
-            }
+            } => self.infer_if_expr(
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch.as_deref(),
+            ),
 
             // While 表达式
             crate::ast::Expr::While {
@@ -367,10 +375,7 @@ impl<'a> ExpressionInferrer<'a> {
 
             // Match 表达式
             crate::ast::Expr::Match { expr, arms, span } => {
-                let checkpoint = self.scope.function_target_checkpoint();
-                let result = self.check_match_expr(expr, arms, *span);
-                self.scope.invalidate_tentative_function_targets(checkpoint);
-                result
+                self.check_match_expr(expr, arms, *span)
             }
 
             // Try 表达式: expr?（RFC-011b 阶段 2 定案：接口驱动，不硬绑 Result）

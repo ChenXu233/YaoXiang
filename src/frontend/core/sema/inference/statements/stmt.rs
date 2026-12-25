@@ -280,16 +280,13 @@ impl StatementChecker {
                     .iter()
                     .map(|(e, b)| (e.as_ref(), b.as_ref()))
                     .collect();
-                let checkpoint = self.scope.function_target_checkpoint();
-                let result = self.check_if_stmt(
+                self.check_if_stmt(
                     condition,
                     then_branch,
                     &else_if_refs,
                     else_branch.as_deref(),
                     *span,
-                );
-                self.scope.invalidate_tentative_function_targets(checkpoint);
-                result
+                )
                 // check_if_stmt 已把 `if` 表达式的类型写入 last_expr_stmt_ty
             }
             crate::ast::StmtKind::Use {
@@ -901,6 +898,7 @@ impl StatementChecker {
                     ty,
                     stmt_span,
                     initializer.is_some() && self.scope.var_in_local_scopes(name),
+                    function_target.as_deref(),
                 )?;
                 self.scope.set_function_target(name, function_target);
                 return Ok(());
@@ -1121,6 +1119,8 @@ impl StatementChecker {
         // 本函数在 walk 体内会覆写 `last_expr_stmt_ty`，故先取回每个分支的值类型，
         // 开完后再写回“if 整个表达式的类型”。无 else 分支时 if 的值恒为 Void。
         let saved_tail = self.last_expr_stmt_ty.take();
+        let target_baseline = self.scope.function_target_baseline();
+        let mut target_segments = Vec::new();
 
         // 6.9.4 P4（Γ 的**唯一收集点**）：分支入口把守卫事实注入流敏感 Γ，分支出口
         // 出栈——分支内 `y == 42` 因此成为 q=0 槽的第四证据源（`frame_term_env` 把
@@ -1129,8 +1129,10 @@ impl StatementChecker {
         // 不做 match / while / 早返回的收集（本批边界）；谓词守卫照常注入但
         // `const_equalities()` 只采用等式形态。
         self.gamma_push_guard(Self::guard_facts(condition));
+        let target_start = self.scope.function_target_checkpoint();
         let then_result = self.check_block(then_branch);
         self.gamma_pop_guard();
+        target_segments.push((target_start, self.scope.function_target_checkpoint()));
         then_result?;
         let mut branch_tys: Vec<MonoType> = vec![self.take_tail_ty()];
 
@@ -1147,8 +1149,10 @@ impl StatementChecker {
 
         for (else_if_cond, else_if_block) in else_if_branches {
             self.gamma_push_guard(Self::guard_facts(else_if_cond));
+            let target_start = self.scope.function_target_checkpoint();
             let else_if_result = self.check_block(else_if_block);
             self.gamma_pop_guard();
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
             else_if_result?;
             branch_tys.push(self.take_tail_ty());
         }
@@ -1159,8 +1163,10 @@ impl StatementChecker {
                     .into_iter()
                     .collect(),
             );
+            let target_start = self.scope.function_target_checkpoint();
             let else_result = self.check_block(else_block);
             self.gamma_pop_guard();
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
             else_result?;
             branch_tys.push(self.take_tail_ty());
             // 各分支类型必须互相兼容（取首个非 Never 分支为基准）
@@ -1190,9 +1196,13 @@ impl StatementChecker {
             base.unwrap_or(MonoType::Void)
         } else {
             // 无 else：条件不成立时无值 → Void（真分支的值被丢弃）
+            let at = self.scope.function_target_checkpoint();
+            target_segments.push((at, at));
             MonoType::Void
         };
 
+        self.scope
+            .merge_function_target_branches(&target_baseline, &target_segments);
         self.last_expr_stmt_ty = Some(if_ty);
         // 保留外层已记录的尾类型？不必——调用方（check_stmt）会以本语句的新类型覆盖，
         // 而 `saved_tail` 只在“if 不是末位语句”时才会被外层覆盖回去。

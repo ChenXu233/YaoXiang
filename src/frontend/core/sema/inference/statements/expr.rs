@@ -71,7 +71,20 @@ impl StatementChecker {
 
                 if matches!(op, BinOp::Assign) {
                     if let Expr::Var(var_name, _) = left.as_ref() {
-                        self.assign_var(var_name, right_ty, *span, true)?;
+                        let function_target = super::super::function_alias::resolve_function_target(
+                            right,
+                            &self.scope,
+                            &self.generic_fn_type_bounds,
+                            Some(&self.module_namespaces),
+                        );
+                        self.assign_var(
+                            var_name,
+                            right_ty,
+                            *span,
+                            true,
+                            function_target.as_deref(),
+                        )?;
+                        self.scope.set_function_target(var_name, function_target);
                     }
                     return Ok(MonoType::Void);
                 }

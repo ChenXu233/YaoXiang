@@ -19,7 +19,6 @@ module
     LoadField v2 <- v4.0
     Add v0 <- v1, v2
     Ret v0
-    Ret v0
   fn main() -> Void
     slot[0] n1 : Struct(StructType { name: "Node", fields: [("value", Int(64)), ("next", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] n2 : Struct(StructType { name: "Node", fields: [("value", Int(64)), ("next", Int(64))], methods: {}, interfaces: [] }) @depth1

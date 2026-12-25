@@ -25,7 +25,6 @@ module
     value v0: Ref { mutable: false, inner: TypeRef("T") } @block0
     Load v0 <- %0
     Ret v0
-    Ret v0
   fn main() -> Void
     slot[0] a : Int(64) @depth1
     slot[1] b : Generic { name: "String", args: [] } @depth1

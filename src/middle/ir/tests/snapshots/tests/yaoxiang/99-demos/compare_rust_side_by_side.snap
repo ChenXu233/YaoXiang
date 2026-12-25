@@ -15,7 +15,6 @@ module
     LoadField v1 <- v2.0
     LoadField v0 <- v1.0
     Ret v0
-    Ret v0
   fn main() -> Void
     slot[0] p : Struct(StructType { name: "Point", fields: [("x", Float(64)), ("y", Float(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] v : Struct(StructType { name: "PointView", fields: [("inner", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] }) @depth1

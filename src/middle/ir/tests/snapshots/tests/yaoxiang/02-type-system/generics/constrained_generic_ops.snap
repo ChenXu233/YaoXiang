@@ -37,7 +37,6 @@ module
     Add v11 <- v12, v13
     Call v0 <- string("Vec3") [v1, v6, v11] (def=d0)
     Ret v0
-    Ret v0
   fn sum(TypeRef("T"), TypeRef("T")) -> TypeRef("T")
     generic_params: ["T"]
     slot[0] a : Int(64) @depth1

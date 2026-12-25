@@ -108,17 +108,9 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
+                    // 尾语句路径：显式 return 已由返回表达式自身发出 Ret；
+                    // 其余尾表达式由 finish_tail_value 结算释放计划后返回结果寄存器。
+                    frame.finish_tail_value(stmt, result_reg, &mut instructions)?;
                     tail_handled = true;
                     break;
                 }

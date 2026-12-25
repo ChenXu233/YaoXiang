@@ -4655,3 +4655,186 @@ fn test_yx_generic_identity_return_t_move_linear_handle_releases_once() {
         "generic identity must release the returned Move LinearHandle exactly once"
     );
 }
+
+fn native_multifile_bytecode(
+    files: &[(&str, &str)],
+    entry: &str,
+) -> BytecodeModule {
+    let dir = tempfile::tempdir().expect("cross-module test tempdir");
+    std::fs::write(
+        dir.path().join("yaoxiang.toml"),
+        "[package]\nname = \"t\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write cross-module manifest");
+    for (name, content) in files {
+        std::fs::write(dir.path().join(name), content).expect("write cross-module source");
+    }
+    let (ir, _warnings) = crate::frontend::module::orchestrator::compile_project(
+        &dir.path().join(entry),
+        crate::frontend::CompileConfig::default(),
+    )
+    .expect("cross-module project must compile");
+    native_bytecode(ir)
+}
+
+#[test]
+fn test_yx_crossmodule_generic_consume_void_t_move_linear_handle_drops_once() {
+    // Arrange：库模块定义 Drop-only/Move 的 LinearHandle 与泛型 consume，入口模块跨模块调用。
+    let _counter_guard = lock_counters(0);
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, consume, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    consume(resource)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module generic consume must drop its Move LinearHandle exactly once")
+}
+"#;
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module generic consume must execute without leaking: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_generic_discard_returns_int_t_move_linear_handle_drops_once() {
+    // Arrange：库模块的泛型 discard 不返回形参、只返回 Int；T=LinearHandle 为 Move+Drop。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+discard: (T: Type) -> (x: T) -> Int = (x) => { return 1 }
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, discard, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    result = discard(resource)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module generic discard must drop its Move LinearHandle exactly once")
+}
+"#;
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module generic discard(Int) must release the consumed Move LinearHandle: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_nested_generic_consume_t_move_linear_handle_drops_once() {
+    // Arrange：库模块 nested_consume<T> 把形参传给同库的泛型 consume<T>；T=LinearHandle 为 Move+Drop。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+nested_consume: (T: Type) -> (x: T) -> Void = (x) => { consume(x); return }
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, nested_consume, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    nested_consume(resource)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module nested generic consume must drop its Move LinearHandle exactly once")
+}
+"#;
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module nested generic consume must release the Move LinearHandle exactly once: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_generic_identity_return_t_move_linear_handle_not_over_dropped() {
+    // Arrange：跨模块泛型 identity 返回形参 T=LinearHandle；返回值由 holder 拥有并只 Drop 一次。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+id: (T: Type) -> (x: T) -> T = x
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, id, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    holder = id(resource)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module generic identity must keep exactly one Drop for the returned Move holder")
+}
+"#;
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module generic identity must not over-drop a returned Move LinearHandle: {execution:?}"
+    );
+}

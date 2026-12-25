@@ -27,13 +27,11 @@ module
     Ret v3
     Load v4 <- int(0)
     Ret v4
-    Ret v4
   fn fn_return_skips_rest() -> Int(64)
     locals_total=1
     values_total=1
     value v0: Int(64) @block0
     Load v0 <- int(42)
-    Ret v0
     Ret v0
   fn main() -> Void
     slot[0] r : Int(64) @depth1

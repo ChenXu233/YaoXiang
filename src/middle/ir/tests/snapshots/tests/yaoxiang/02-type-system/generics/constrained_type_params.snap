@@ -37,7 +37,6 @@ module
     Add v11 <- v12, v13
     Call v0 <- string("Vec3") [v1, v6, v11] (def=d0)
     Ret v0
-    Ret v0
   fn Pair(TypeRef("Add")) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     generic_params: ["T"]
     type_decl [a: TypeRef("T") ; b: TypeRef("T")]

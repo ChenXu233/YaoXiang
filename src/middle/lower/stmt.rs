@@ -624,17 +624,9 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
+                    // 尾语句路径：显式 return 已由返回表达式自身发出 Ret；
+                    // 其余尾表达式由 finish_tail_value 结算释放计划后返回结果寄存器。
+                    frame.finish_tail_value(stmt, result_reg, &mut instructions)?;
                     tail_handled = true;
                     break;
                 }
@@ -849,17 +841,9 @@ impl AstToIrGenerator {
                     &mut instructions,
                     constants,
                 )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
+                    // 尾语句路径：显式 return 已由返回表达式自身发出 Ret；
+                    // 其余尾表达式由 finish_tail_value 结算释放计划后返回结果寄存器。
+                    frame.finish_tail_value(stmt, result_reg, &mut instructions)?;
                     tail_handled = true;
                     break;
                 }
@@ -1671,6 +1655,41 @@ impl AstToIrGenerator {
             // 末位赋值语句值为 Void（RFC-010a 规则①）
             _ => Ok(false),
         }
+    }
+
+    /// 尾表达式生成后的统一收尾：`return` 作为尾语句时，
+    /// [`Self::generate_return_expr_ir`] 已发出 `Ret`；不能再补一条落在无前驱
+    /// 死块里的 `Ret Some(result_reg)`（其临时结果未赋值，类型停留在显式未知
+    /// `TypeRef("?")`，会让 AOT 拒绝合法源码）。仍结算该语句的释放计划账本；
+    /// 若它确在 `Ret` 之后追加了 Drop，则以 `Ret(None)` 关闭该死块。其他尾表达式
+    /// 仍先结算语句边界释放计划，再以结果寄存器返回。
+    pub(in crate::middle) fn finish_tail_value(
+        &mut self,
+        stmt: &ast::Stmt,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        if matches!(
+            &stmt.kind,
+            ast::StmtKind::Expr(expr) if matches!(expr.as_ref(), ast::Expr::Return(..))
+        ) {
+            self.emit_release_drops(stmt.plan_id, instructions)?;
+            if !matches!(instructions.last(), Some(Instruction::Ret { .. })) {
+                instructions.push(Instruction::Ret {
+                    value: None,
+                    span: self.cur_span,
+                });
+            }
+            self.set_cur_span(stmt.span);
+            return Ok(());
+        }
+        self.emit_release_drops(stmt.plan_id, instructions)?;
+        instructions.push(Instruction::Ret {
+            value: Some(result_reg),
+            span: self.cur_span,
+        });
+        self.set_cur_span(stmt.span);
+        Ok(())
     }
 
     pub(in crate::middle) fn generate_block_ir(

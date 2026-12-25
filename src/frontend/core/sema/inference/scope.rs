@@ -276,8 +276,8 @@ pub struct ScopeManager {
     /// 任务边界探针已记录过的捕获绑定身份（名字 + 定义 span）：同一绑定被
     /// 嵌套/多个 spawn 引用只报告一次；不同绑定（即使同名）各自保留。
     reported_task_capture_bindings: HashSet<(String, Span)>,
-    /// 本帧函数值目标元数据发生变化的绑定名日志（分支合流时据此保守清除）。
-    function_target_writes: Vec<String>,
+    /// 本帧函数值目标写入日志：绑定身份（定义 span + 名字）→ 写入后的目标。
+    function_target_writes: Vec<(Span, String, Option<String>)>,
 }
 
 impl Default for ScopeManager {
@@ -403,36 +403,132 @@ impl ScopeManager {
         name: &str,
         target: Option<String>,
     ) {
-        let changed = if let Some(info) = self.var_info_mut_nearest(name) {
-            if info.function_target == target {
-                false
-            } else {
-                info.function_target = target;
-                true
-            }
-        } else {
-            false
+        let Some(info) = self.var_info_mut_nearest(name) else {
+            return;
         };
-        if changed {
-            self.function_target_writes.push(name.to_string());
-        }
+        let definition_span = info.definition_span;
+        info.function_target = target.clone();
+        // 即使值未变化也记一条路径写入：分支合流要靠每臂自己的写入判断
+        // 「所有路径是否都明确赋了同一个目标」，不能拿上一臂的残留状态替代。
+        self.function_target_writes
+            .push((definition_span, name.to_string(), target));
     }
     /// 分支合流前记录函数值目标变更日志的位置。
     pub fn function_target_checkpoint(&self) -> usize {
         self.function_target_writes.len()
     }
-    /// 分支/循环出口保守清除自 checkpoint 以来被改写的目标身份：
-    /// 多路径合流可能持有不同函数值，不再把任一分支的 bounds 当作确定事实。
+    /// 分支合流前的可见绑定目标基线（身份 → 目标）。
+    pub fn function_target_baseline(&self) -> HashMap<(Span, String), Option<String>> {
+        let mut out = HashMap::new();
+        for (name, info) in &self.globals {
+            out.insert(
+                (info.definition_span, name.clone()),
+                info.function_target.clone(),
+            );
+        }
+        for scope in &self.param_scopes {
+            for (name, info) in scope {
+                out.insert(
+                    (info.definition_span, name.clone()),
+                    info.function_target.clone(),
+                );
+            }
+        }
+        for scope in &self.local_scopes {
+            for (name, info) in scope {
+                out.insert(
+                    (info.definition_span, name.clone()),
+                    info.function_target.clone(),
+                );
+            }
+        }
+        out
+    }
+    /// 按各分支日志段合并函数值目标：所有路径得到同一目标才保留，否则清除。
+    pub fn merge_function_target_branches(
+        &mut self,
+        baseline: &HashMap<(Span, String), Option<String>>,
+        segments: &[(usize, usize)],
+    ) {
+        let mut touched: Vec<(Span, String)> = Vec::new();
+        for &(start, end) in segments {
+            for (span, name, _) in self.function_target_writes.get(start..end).unwrap_or(&[]) {
+                let key = (*span, name.clone());
+                if !touched.contains(&key) {
+                    touched.push(key);
+                }
+            }
+        }
+        for key in touched {
+            let mut outcomes: Vec<Option<String>> = Vec::with_capacity(segments.len());
+            for &(start, end) in segments {
+                let mut branch_target: Option<Option<String>> = None;
+                for (span, name, target) in
+                    self.function_target_writes.get(start..end).unwrap_or(&[])
+                {
+                    if *span == key.0 && name == &key.1 {
+                        branch_target = Some(target.clone());
+                    }
+                }
+                outcomes.push(
+                    branch_target.unwrap_or_else(|| baseline.get(&key).cloned().unwrap_or(None)),
+                );
+            }
+            let merged = outcomes.first().cloned().flatten().filter(|target| {
+                outcomes
+                    .iter()
+                    .all(|outcome| outcome.as_deref() == Some(target.as_str()))
+            });
+            if self.var_info_mut_by_identity(&key).is_some() {
+                if let Some(info) = self.var_info_mut_by_identity(&key) {
+                    info.function_target = merged.clone();
+                }
+                self.function_target_writes.push((key.0, key.1, merged));
+            }
+        }
+    }
+    /// 循环等无法证明合流的出口：保守清除自 checkpoint 以来改写的目标身份。
     pub fn invalidate_tentative_function_targets(
         &mut self,
         checkpoint: usize,
     ) {
-        let names = self.function_target_writes.split_off(checkpoint);
-        for name in names {
-            if let Some(info) = self.var_info_mut_nearest(&name) {
-                info.function_target = None;
+        let writes = self.function_target_writes.split_off(checkpoint);
+        let mut touched: Vec<(Span, String)> = Vec::new();
+        for (span, name, _) in writes {
+            if !touched.contains(&(span, name.clone())) {
+                touched.push((span, name));
             }
         }
+        for key in touched {
+            if self.var_info_mut_by_identity(&key).is_some() {
+                if let Some(info) = self.var_info_mut_by_identity(&key) {
+                    info.function_target = None;
+                }
+                self.function_target_writes.push((key.0, key.1, None));
+            }
+        }
+    }
+    fn var_info_mut_by_identity(
+        &mut self,
+        key: &(Span, String),
+    ) -> Option<&mut VarInfo> {
+        for scope in self.local_scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(&key.1) {
+                if info.definition_span == key.0 {
+                    return Some(info);
+                }
+            }
+        }
+        for scope in self.param_scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(&key.1) {
+                if info.definition_span == key.0 {
+                    return Some(info);
+                }
+            }
+        }
+        self.globals
+            .get_mut(&key.1)
+            .filter(|info| info.definition_span == key.0)
     }
     fn var_info_mut_nearest(
         &mut self,

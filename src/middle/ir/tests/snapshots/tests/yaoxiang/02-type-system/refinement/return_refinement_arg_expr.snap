@@ -9,7 +9,6 @@ module
     Load v1 <- int(5)
     Neg v0 <- v1
     Ret v0
-    Ret v0
   fn grown(Generic { name: "IsPositive", args: [TypeRef("b")] }) -> Generic { name: "IsPositive", args: [TypeRef("<const-expr>")] }
     slot[0] b : Int(64) @depth1
     locals_total=4

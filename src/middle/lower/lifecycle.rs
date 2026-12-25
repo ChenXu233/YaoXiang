@@ -2115,6 +2115,100 @@ fn generic_consumed_params_safely(functions: &[FunctionIR]) -> HashMap<String, H
     safe
 }
 
+struct GenericConsumedDropReplacement {
+    func_index: usize,
+    block_index: usize,
+    instr_index: usize,
+    src: Operand,
+    ty: MonoType,
+    span: Span,
+}
+
+/// 共享的 consume 补偿调用点定位：安全消费泛型分析 + 只匹配既有 Instruction::Drop
+/// 占位（与安全调用实参同 SSA Value、同 span）且具体拥有类型。per-unit generator
+/// 与 linked merged-IR 两个入口都只消费这一份结果，不复制规则。
+fn generic_consumed_move_drop_replacements(
+    functions: &[FunctionIR]
+) -> Vec<GenericConsumedDropReplacement> {
+    let safe = generic_consumed_params_safely(functions);
+    if safe.is_empty() {
+        return Vec::new();
+    }
+    let mut replacements = Vec::new();
+    for (func_index, function) in functions.iter().enumerate() {
+        let FunctionBody::Code { blocks, values, .. } = &function.body else {
+            continue;
+        };
+        let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
+        let mut consumed_argument_spans: HashMap<u32, Span> = HashMap::new();
+        for block in blocks {
+            for instr in &block.instructions {
+                let Some(target) =
+                    resolved_call_target(instr, &value_fn_targets, &local_fn_targets)
+                else {
+                    continue;
+                };
+                let Some(safe_indices) = safe.get(&target) else {
+                    continue;
+                };
+                let args = match instr {
+                    Instruction::Call { args, .. } | Instruction::CallDyn { args, .. } => args,
+                    _ => continue,
+                };
+                for (index, arg) in args.iter().enumerate() {
+                    if !safe_indices.contains(&index) {
+                        continue;
+                    }
+                    if let Operand::Value(id) = arg {
+                        consumed_argument_spans.insert(id.0, instr.span());
+                    }
+                }
+            }
+        }
+        if consumed_argument_spans.is_empty() {
+            continue;
+        }
+        for (block_index, block) in blocks.iter().enumerate() {
+            for (instr_index, instr) in block.instructions.iter().enumerate() {
+                if let Instruction::Drop {
+                    src: Operand::Value(id),
+                    span,
+                } = instr
+                {
+                    if consumed_argument_spans.get(&id.0) != Some(span) {
+                        continue;
+                    }
+                    if let Some(info) = values.get(id.0 as usize) {
+                        // 泛型体内未解析的 T/借用引用不拥有用户 Drop；仅处理具体拥有类型。
+                        let unresolved_param = match &info.ty {
+                            MonoType::TypeVar(_) => true,
+                            MonoType::TypeRef(name) => {
+                                function.generic_params.as_ref().is_some_and(|params| {
+                                    params.iter().any(|param| param == name.bare())
+                                })
+                            }
+                            MonoType::Ref { .. } => true,
+                            _ => false,
+                        };
+                        if unresolved_param {
+                            continue;
+                        }
+                        replacements.push(GenericConsumedDropReplacement {
+                            func_index,
+                            block_index,
+                            instr_index,
+                            src: Operand::Value(*id),
+                            ty: info.ty.clone(),
+                            span: *span,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    replacements
+}
+
 impl AstToIrGenerator {
     /// 泛型函数体在单态化前把 T 当 Move/无 Drop，形参 T 在体内不会发用户 Drop；
     /// 调用方若把拥有的 Move+Drop 值（如只实现 Drop 的 LinearHandle）传给安全消费
@@ -2126,89 +2220,73 @@ impl AstToIrGenerator {
         &mut self,
         functions: &mut [FunctionIR],
     ) -> Result<(), Diagnostic> {
-        let safe = generic_consumed_params_safely(functions);
-        if safe.is_empty() {
-            return Ok(());
-        }
-        let mut replacements: Vec<(usize, usize, usize, Operand, MonoType, Span)> = Vec::new();
-        for (func_index, function) in functions.iter().enumerate() {
-            let FunctionBody::Code { blocks, values, .. } = &function.body else {
+        let replacements = generic_consumed_move_drop_replacements(functions);
+        for replacement in replacements {
+            let dropped = self.typed_drop(replacement.src, replacement.ty, replacement.span)?;
+            let FunctionBody::Code { blocks, .. } = &mut functions[replacement.func_index].body
+            else {
                 continue;
             };
-            let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
-            let mut consumed_argument_spans: HashMap<u32, Span> = HashMap::new();
-            for block in blocks {
-                for instr in &block.instructions {
-                    let Some(target) =
-                        resolved_call_target(instr, &value_fn_targets, &local_fn_targets)
-                    else {
-                        continue;
-                    };
-                    let Some(safe_indices) = safe.get(&target) else {
-                        continue;
-                    };
-                    let args = match instr {
-                        Instruction::Call { args, .. } | Instruction::CallDyn { args, .. } => args,
-                        _ => continue,
-                    };
-                    for (index, arg) in args.iter().enumerate() {
-                        if !safe_indices.contains(&index) {
-                            continue;
-                        }
-                        if let Operand::Value(id) = arg {
-                            consumed_argument_spans.insert(id.0, instr.span());
-                        }
-                    }
-                }
-            }
-            if consumed_argument_spans.is_empty() {
-                continue;
-            }
-            for (block_index, block) in blocks.iter().enumerate() {
-                for (instr_index, instr) in block.instructions.iter().enumerate() {
-                    if let Instruction::Drop {
-                        src: Operand::Value(id),
-                        span,
-                    } = instr
-                    {
-                        if consumed_argument_spans.get(&id.0) != Some(span) {
-                            continue;
-                        }
-                        if let Some(info) = values.get(id.0 as usize) {
-                            // 泛型体内未解析的 T/借用引用不拥有用户 Drop；仅处理具体拥有类型。
-                            let unresolved_param = match &info.ty {
-                                MonoType::TypeVar(_) => true,
-                                MonoType::TypeRef(name) => {
-                                    function.generic_params.as_ref().is_some_and(|params| {
-                                        params.iter().any(|param| param == name.bare())
-                                    })
-                                }
-                                MonoType::Ref { .. } => true,
-                                _ => false,
-                            };
-                            if unresolved_param {
-                                continue;
-                            }
-                            replacements.push((
-                                func_index,
-                                block_index,
-                                instr_index,
-                                Operand::Value(*id),
-                                info.ty.clone(),
-                                *span,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        for (func_index, block_index, instr_index, src, ty, span) in replacements {
-            let dropped = self.typed_drop(src, ty, span)?;
-            let FunctionBody::Code { blocks, .. } = &mut functions[func_index].body else {
-                continue;
-            };
-            blocks[block_index].instructions[instr_index] = dropped;
+            blocks[replacement.block_index].instructions[replacement.instr_index] = dropped;
         }
         Ok(())
+    }
+}
+
+/// linked merged IR 用的显式 Drop target 解析：跨单元类型契约可从任一单元的
+/// trait_table 经共享 registry 取得；无显式 Drop target（需生成聚合 helper）时
+/// 返回 None，保守保留原 Drop 占位，不在此处复制 aggregate helper 生成器状态。
+fn linked_explicit_drop_instruction(
+    replacement: &GenericConsumedDropReplacement,
+    type_results: &[&crate::frontend::core::sema::TypeCheckResult],
+    registry: &crate::frontend::module::registry::ModuleRegistry,
+) -> Option<Instruction> {
+    let mut target = None;
+    for type_result in type_results {
+        let Some(implementation) =
+            find_trait_implementation(&type_result.trait_table, registry, "Drop", &replacement.ty)
+        else {
+            continue;
+        };
+        let Some(method) = implementation.methods.get("drop") else {
+            continue;
+        };
+        if !matches!(method.signature, MonoType::Fn { .. }) {
+            continue;
+        }
+        if let Some(name) = method.target.as_deref().filter(|name| !name.is_empty()) {
+            target = Some(name.to_string());
+            break;
+        }
+    }
+    let target = target?;
+    Some(Instruction::Call {
+        dst: Some(replacement.src.clone()),
+        func: Operand::Const(ConstValue::String(target)),
+        args: vec![replacement.src.clone()],
+        span: replacement.span,
+        def: None,
+    })
+}
+
+/// 跨模块泛型 consume T=Move 补偿：driver Linking 合并各单元原泛型 IR 后调用。
+/// 与 per-unit 入口完全共享 generic_consumed_params_safely 与 drop 定位；只把
+/// 既有 Instruction::Drop 占位按合并IR里具体类型的显式 Drop 契约转成 typed Call。
+/// 对已由 per-unit 补偿/返回别名补偿改写的指令不匹配，重复调用幂等。
+pub(crate) fn reconcile_linked_generic_consumed_move_drops(
+    functions: &mut [FunctionIR],
+    type_results: &[&crate::frontend::core::sema::TypeCheckResult],
+    registry: &crate::frontend::module::registry::ModuleRegistry,
+) {
+    let replacements = generic_consumed_move_drop_replacements(functions);
+    for replacement in replacements {
+        let Some(dropped) = linked_explicit_drop_instruction(&replacement, type_results, registry)
+        else {
+            continue;
+        };
+        let FunctionBody::Code { blocks, .. } = &mut functions[replacement.func_index].body else {
+            continue;
+        };
+        blocks[replacement.block_index].instructions[replacement.instr_index] = dropped;
     }
 }

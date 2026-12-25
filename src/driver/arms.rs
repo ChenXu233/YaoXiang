@@ -1692,6 +1692,22 @@ impl Driver {
         // 合并后的函数表首次同时拿到库模块原泛型 IR 与调用方，故在 entry/mono 前
         // 复用同一结构数据流 pass（对已补偿调用幂等）。
         crate::middle::lower::reconcile_generic_return_aliases(&mut merged.functions);
+        // 跨模块泛型 consume T=Move 补偿：与 per-unit 同一安全消费数据流，
+        // 合并后按跨单元 trait 表把值释放 Drop 占位降成 typed Drop。
+        {
+            let type_results: Vec<&crate::frontend::core::sema::TypeCheckResult> = state
+                .units
+                .iter()
+                .filter_map(|unit| unit.type_result.as_ref())
+                .collect();
+            if let Some(registry) = state.registry.as_ref() {
+                crate::middle::lower::reconcile_linked_generic_consumed_move_drops(
+                    &mut merged.functions,
+                    &type_results,
+                    registry,
+                );
+            }
+        }
         // #491 / W1007：模块导入环**不得静默**（用户 2026-10-23 裁决 A）。事实来源 =
         // 上面那次 SCC（本处不新增环检测），精确信息取自刚拼好的 merged IR 的
         // init 段。警告落逐文件收集通道（与 W1006/W1003 同一 sink，3.4.6）：环诊断

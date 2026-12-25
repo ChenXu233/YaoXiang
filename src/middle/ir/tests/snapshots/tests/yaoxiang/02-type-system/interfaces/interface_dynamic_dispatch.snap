@@ -10,7 +10,6 @@ module
     value v0: Generic { name: "String", args: [] } @block0
     Load v0 <- string("Woof")
     Ret v0
-    Ret v0
   fn Dog.age(Ref { mutable: false, inner: TypeRef("Dog") }) -> Int(64)
     locals_total=3
     values_total=2
@@ -18,7 +17,6 @@ module
     value v1: Ref { mutable: false, inner: TypeRef("Dog") } @block0
     Load v1 <- %0
     LoadField v0 <- v1.1
-    Ret v0
     Ret v0
   fn Dog.age_up(Ref { mutable: false, inner: TypeRef("Dog") }, Int(64)) -> Int(64)
     locals_total=5
@@ -32,7 +30,6 @@ module
     Load v2 <- %1
     Add v0 <- v1, v2
     Ret v0
-    Ret v0
   fn Cat() -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     type_decl [lives: Int(64)]
   fn Cat.speak(Ref { mutable: false, inner: TypeRef("Cat") }) -> Generic { name: "String", args: [] }
@@ -40,7 +37,6 @@ module
     values_total=1
     value v0: Generic { name: "String", args: [] } @block0
     Load v0 <- string("Meow")
-    Ret v0
     Ret v0
   fn Cat.age(Ref { mutable: false, inner: TypeRef("Cat") }) -> Int(64)
     locals_total=4
@@ -53,7 +49,6 @@ module
     LoadField v1 <- v3.0
     Load v2 <- int(3)
     Mul v0 <- v1, v2
-    Ret v0
     Ret v0
   fn Cat.age_up(Ref { mutable: false, inner: TypeRef("Cat") }, Int(64)) -> Int(64)
     locals_total=5
@@ -71,10 +66,9 @@ module
     Load v2 <- %1
     Add v0 <- v1, v2
     Ret v0
-    Ret v0
   fn describe(TypeRef("Animal")) -> Generic { name: "String", args: [] }
     slot[0] a : Int(64) @depth1
-    locals_total=6
+    locals_total=5
     values_total=14
     value v0: Generic { name: "String", args: [] } @block1
     value v1: TypeRef("Animal") @block0
@@ -113,7 +107,6 @@ module
     Drop v10
     Phi v13 <- [1: v0, 3: v11, 4: v12]
     Ret v13
-    Ret v0
   fn main() -> Void
     slot[0] animals : Generic { name: "Vec", args: [TypeRef("Animal")] } @depth1
     slot[1] s0 : Generic { name: "String", args: [] } @depth1

@@ -34,7 +34,7 @@ module
     CreateVariant v6 <- Result::0 v7
     Ret v6
     Drop %1
-    Ret v6
+    Ret
   fn parse_chain(Ref { mutable: false, inner: Generic { name: "String", args: [] } }) -> Generic { name: "Result", args: [Int(64), TypeRef("Error")] }
     slot[0] s : Int(64) @depth1
     slot[1] d : Int(64) @depth1
@@ -70,7 +70,7 @@ module
     CreateVariant v6 <- Result::0 v7
     Ret v6
     Drop %1
-    Ret v6
+    Ret
   fn main() -> Void
     slot[0] ok : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
     slot[1] err : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1

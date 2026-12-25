@@ -11,7 +11,6 @@ module
     Load v1 <- %0
     LoadField v0 <- v1.0
     Ret v0
-    Ret v0
   fn MyList(MetaType { universe_level: UniverseLevel { level: "0" }, type_params: [] }) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     generic_params: ["T"]
     type_decl [data: Generic { name: "Vec", args: [TypeRef("T")] } ; length: Int(64)]
@@ -59,7 +58,6 @@ module
     Load v3 <- %1
     LoadIndex v0 <- v1[v3]
     Ret v0
-    Ret v0
   fn read_box() -> Int(64)
     slot[0] b : Generic { name: "Box", args: [Int(64)] } @depth1
     locals_total=3
@@ -74,7 +72,7 @@ module
     Drop v2
     Ret v1
     Drop %0
-    Ret v1
+    Ret
   fn build_list() -> Int(64)
     slot[0] l : Generic { name: "MyList", args: [Int(64)] } @depth1
     locals_total=4
@@ -171,7 +169,7 @@ module
     Drop v37
     Ret v36
     Drop %0
-    Ret v36
+    Ret
   fn main() -> Void
     locals_total=3
     values_total=10

@@ -163,7 +163,7 @@ module
     CreateVariant v5 <- Maybe::0 v6
     Ret v5
     Drop %1
-    Ret v5
+    Ret
   fn main() -> Void
     slot[0] some_case : Generic { name: "Maybe", args: [] } @depth1
     slot[1] none_case : Generic { name: "Maybe", args: [] } @depth1
