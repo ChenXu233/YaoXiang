@@ -160,17 +160,10 @@ impl StatementChecker {
         module: &ModuleInfo,
         name: &str,
     ) -> MonoType {
-        let mut fields = Vec::new();
-        for export in module.exports.values() {
-            // 同命名空间口径（旧表示为空默认值向量 ⇒ required=0，零行为保持）。
-            fields.push(crate::frontend::core::types::mono::StructFieldInfo {
-                name: export.name.clone(),
-                ty: self.export_type(export),
-                quantity: None,
-                is_mut: false,
-                has_default: true,
+        let fields =
+            crate::frontend::module::namespace_member_fields(module.exports.values(), |export| {
+                self.export_type(export)
             });
-        }
 
         MonoType::Struct(StructType::new(
             Nominal::flat(AsRef::<str>::as_ref(&(name)))

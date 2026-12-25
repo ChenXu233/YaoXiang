@@ -353,6 +353,13 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   不另造持有者，未绑定的字段/局部结果由原名或聚合所有者结算；6 条原生 VM 直驱分别钉住块尾局部读取
   保留命名所有者、元组字段读取保留元组所有者、丢弃的 if/match 新鲜元组只释放选中分支，以及
   while/for 每轮丢弃的新鲜元组逐轮释放；enum/容器不在 C1 聚合派生范围，仍按各自类型规则另案；
+- C1 前端共享类型命名空间首切片：`std.ownership` 的点式原生导出名（`LocalShared.new`
+  等）按类型前缀收成嵌套合成命名空间，
+  整模块导入、分组导入与模块别名引用可逐段解析；声明检查与表达式推断共用同一个字段构造器，叶子保留真实 native
+  签名供调用点实例化。`ownership.LocalShared.new(1)` 与 `AtomicShared.new(2)`
+  已可通过前端类型检查并到达 native FFI；
+  共享类型本身的生命周期契约（隐式 Dup/Drop 登记）、`TaskSafe` 前端递归约束与独立 `SpawnError`
+  任务创建 ABI 仍未接通；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

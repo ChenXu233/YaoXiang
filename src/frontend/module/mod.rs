@@ -415,6 +415,86 @@ impl ModuleInfo {
     }
 }
 
+/// 把模块导出表展开成命名空间成员字段。
+///
+/// 原生类型方法以 `类型名.方法名` 的点式导出名登记（如 `LocalShared.new`）。
+/// 成员访问按标识符逐段解析，不能把整条点式名当成一个字段：同一类型前缀的
+/// 导出收成嵌套的合成命名空间，叶子名去掉前缀并由调用方提供真实成员类型。
+/// 不含点式导出的模块保持原有逐导出字段顺序与形态。
+pub(crate) fn namespace_member_fields<'a, F>(
+    exports: impl IntoIterator<Item = &'a Export>,
+    mut type_of: F,
+) -> Vec<crate::frontend::core::types::mono::StructFieldInfo>
+where
+    F: FnMut(&Export) -> MonoType,
+{
+    let mut fields = Vec::new();
+    let mut type_groups: std::collections::BTreeMap<String, Vec<&Export>> =
+        std::collections::BTreeMap::new();
+    let mut plain_exports = Vec::new();
+    for export in exports {
+        if let Some((type_name, method)) = export.name.split_once('.') {
+            if !type_name.is_empty() && !method.is_empty() && !method.contains('.') {
+                type_groups
+                    .entry(type_name.to_string())
+                    .or_default()
+                    .push(export);
+                continue;
+            }
+        }
+        plain_exports.push(export);
+    }
+    for export in plain_exports {
+        fields.push(crate::frontend::core::types::mono::StructFieldInfo {
+            name: export.name.clone(),
+            ty: type_of(export),
+            quantity: None,
+            is_mut: false,
+            has_default: true,
+        });
+    }
+    for (type_name, mut members) in type_groups {
+        members.sort_by(|left, right| left.name.cmp(&right.name));
+        let nested_fields = members
+            .into_iter()
+            .map(|export| {
+                let method = export
+                    .name
+                    .split_once('.')
+                    .map(|(_, method)| method)
+                    .unwrap_or(&export.name);
+                crate::frontend::core::types::mono::StructFieldInfo {
+                    name: method.to_string(),
+                    ty: type_of(export),
+                    quantity: None,
+                    is_mut: false,
+                    has_default: true,
+                }
+            })
+            .collect();
+        let group_ty = MonoType::Struct(crate::frontend::core::types::mono::StructType::new(
+            Nominal::flat(AsRef::<str>::as_ref(&type_name))
+                .expect("native type namespace must be a non-empty name"),
+            Vec::new(),
+            std::sync::Arc::new(crate::frontend::core::types::mono::StructBody::new(
+                Vec::new(),
+                nested_fields,
+                HashMap::new(),
+                vec![],
+            )),
+            crate::frontend::core::types::mono::Shape::Synthetic,
+        ));
+        fields.push(crate::frontend::core::types::mono::StructFieldInfo {
+            name: type_name,
+            ty: group_ty,
+            quantity: None,
+            is_mut: false,
+            has_default: true,
+        });
+    }
+    fields
+}
+
 /// 模块系统错误
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ModuleError {
