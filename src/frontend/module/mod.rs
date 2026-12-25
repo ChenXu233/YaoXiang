@@ -319,6 +319,12 @@ pub struct ModuleInfo {
     /// 写入点唯一：`registry::ModuleRegistry::register_std_modules` 在把嵌入
     /// 模块导出并入表面时逐个标记；读取点唯一：`ModuleRegistry::is_yx_std_export`。
     yx_defined_exports: HashSet<String>,
+    /// 原生不透明泛型类型头 → 声明的类型参数个数。
+    ///
+    /// 这些名字由本模块的 `类型头.方法` 原生导出共同提供，不是 yx 结构体声明；
+    /// 模块键 + 类型头 + 元数是限定注解校验的单一来源，不能凭任意前缀匹配或由
+    /// 呼叫点猜测。仅原生 StdModule 的声明面写入；普通模块保持空表。
+    pub native_type_arities: HashMap<String, usize>,
     /// 子模块名称列表
     pub submodules: Vec<String>,
     /// 模块的**定义文件**：Registry 臂按 `DiscoveredFile` 填
@@ -342,6 +348,7 @@ impl ModuleInfo {
             method_bindings: HashMap::new(),
             method_overloads: HashMap::new(),
             method_call_site_slots: HashMap::new(),
+            native_type_arities: HashMap::new(),
             submodules: Vec::new(),
             definition_file: None,
         }

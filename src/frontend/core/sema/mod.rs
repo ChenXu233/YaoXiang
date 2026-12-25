@@ -256,14 +256,14 @@ pub fn add_native_function_types(
     for submodule_name in registry.std_submodule_names() {
         let module_path = DefPath::item("std", &submodule_name).project();
         if let Some(module) = registry.get(&module_path) {
-            // 本模块若以 `类型名.方法名` 导出原生操作，这些类型头就是该模块自己的
-            // 不透明名义族（当前为 std.ownership）。只在本模块的签名上把平写名
-            // 升格为模块身份；不能做全局裸名解析，否则 `std.ownership.Weak` 会
-            // 与其它模块无关的平名 `Weak` 混同。参数化实参递归同升格。
+            // 模块声明的原生不透明类型头（当前为 std.ownership 的三类句柄）在
+            // 本模块的签名上把平写名升格为模块身份；不能做全局裸名解析，否则
+            // `std.ownership.Weak` 会与其它模块无关的平名 `Weak` 混同。参数化
+            // 实参递归同升格。
             let native_type_heads: std::collections::HashSet<&str> = module
-                .exports
+                .native_type_arities
                 .keys()
-                .filter_map(|name| name.split_once('.').map(|(head, _)| head))
+                .map(String::as_str)
                 .collect();
             for export in module.exports.values() {
                 // 使用签名字符串解析出正确的函数类型

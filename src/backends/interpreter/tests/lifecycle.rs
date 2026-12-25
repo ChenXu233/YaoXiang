@@ -3875,6 +3875,42 @@ fn test_yx_ownership_weak_scope_exit_calls_native_drop_for_each_holder() {
 }
 
 #[test]
+fn test_yx_atomic_shared_typed_annotation_scope_exit_calls_native_drop() {
+    // Arrange: canonical qualified annotations must preserve AtomicShared ownership through lowering.
+    let source = "use std.ownership\nmain: () -> Void = { shared: std.ownership.AtomicShared(Int) = ownership.AtomicShared.new(7); return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.AtomicShared.drop", 1);
+    assert!(
+        execution.is_ok(),
+        "the annotated atomic owner must drop: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_ownership_weak_typed_annotations_scope_exit_call_native_drop() {
+    // Arrange: nested qualified Weak and LocalShared annotations must retain native Dup/Drop targets.
+    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.LocalShared.new(7); weak: std.ownership.Weak(std.ownership.LocalShared(Int)) = ownership.LocalShared.downgrade(shared); copy: std.ownership.Weak(std.ownership.LocalShared(Int)) = weak; return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.Weak.dup", 1);
+    assert_direct_calls(&ir, "std.ownership.Weak.drop", 2);
+    assert_direct_calls(&ir, "std.ownership.LocalShared.drop", 1);
+    assert!(
+        execution.is_ok(),
+        "annotated weak holders and source must drop: {execution:?}"
+    );
+}
+
+#[test]
 fn test_yx_local_shared_dup_read_allocates_holders_and_drops_each_once() {
     // Arrange: each read of a still-live shared owner creates a new logical holder through the exported native Dup target.
     let source = "use std.ownership\nmain: () -> Void = { first = ownership.LocalShared.new(1); second = first; third = first; return }\nmain()\n";

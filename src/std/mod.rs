@@ -276,6 +276,14 @@ pub trait StdModule {
         vec![]
     }
 
+    /// 原生不透明泛型类型头的声明：`(裸名, 类型参数个数)`。默认空。
+    ///
+    /// 与 `类型头.方法` 的点式原生导出一起构成限定类型名的权威声明面；
+    /// 前端据此校验类型名、参数元数及归属模块，不把任意点式路径当成类型。
+    fn native_type_arities(&self) -> &'static [(&'static str, usize)] {
+        &[]
+    }
+
     /// 声明本模块 native 符号的效应。默认空。
     fn effect_specs(&self) -> Vec<crate::frontend::core::types::eval::dependent_types::EffectSpec> {
         vec![]
@@ -319,6 +327,11 @@ pub trait StdModule {
     fn to_module_info(&self) -> ModuleInfo {
         let path = self.module_path().to_string();
         let mut module = ModuleInfo::new(path, ModuleSource::Std);
+        for (name, arity) in self.native_type_arities() {
+            module
+                .native_type_arities
+                .insert((*name).to_string(), *arity);
+        }
 
         for export in self.exports() {
             let kind = if export.signature.starts_with('(') {

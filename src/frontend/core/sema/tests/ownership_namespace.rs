@@ -147,3 +147,120 @@ fn test_qualified_shared_annotation_rejects_different_module_type() {
         result.diagnostics
     );
 }
+
+#[test]
+fn test_qualified_shared_annotations_resolve_module_namespace_aliases() {
+    // Arrange: an import alias may qualify both native calls and the corresponding annotation without changing identity.
+    let source = "use std.ownership as own\nmain: () -> Void = { held: own.LocalShared(Int) = own.LocalShared.new(5); weak: own.Weak(own.LocalShared(Int)) = own.LocalShared.downgrade(held); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "namespace-qualified annotations must resolve to the same std.ownership identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_native_annotation_rejects_misspelled_lowercase_type_name() {
+    // Arrange: identifier spelling is case-sensitive; a lowercase type head must not silently become an opaque const expression.
+    let source = "use std.ownership\nbad: (x: std.ownership.localshared(Int)) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E1003")
+            .count()
+            == 1,
+        "misspelled lowercase qualified type name must report one E1003: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_native_annotation_requires_its_type_argument() {
+    // Arrange: the native shared family declares one type parameter; omitting its arguments must not become an opaque const expression.
+    let source = "use std.ownership\nbad: (x: std.ownership.LocalShared) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E1060")
+            .count()
+            == 1,
+        "bare native shared type name must report one argument count mismatch E1060: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_native_annotation_rejects_extra_type_arguments() {
+    // Arrange: only one type argument is declared even though the validator can resolve the qualified native type head.
+    let source = "use std.ownership\nbad: (x: std.ownership.LocalShared(Int, String)) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "E1060")
+            .count()
+            == 1,
+        "extra native shared type arguments must report one E1060: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_native_annotation_rejects_unknown_bare_type_name() {
+    // Arrange: a misspelled bare qualified path must not silently remain an opaque const-expression type.
+    let source = "use std.ownership\nbad: (x: std.ownership.LocalShred) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E1003"),
+        "misspelled bare qualified type name must report E1003: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_legacy_weak_cannot_impersonate_ownership_weak() {
+    // Arrange: legacy std.weak exports functions but no Weak type identity; qualifying its old flat spelling must stay unknown.
+    let source = "use std.weak\nbad: (x: std.weak.Weak(Int)) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E1003"),
+        "std.weak.Weak has no qualified type identity and must report E1003: {:?}",
+        result.diagnostics
+    );
+}

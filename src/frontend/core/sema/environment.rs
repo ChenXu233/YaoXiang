@@ -1222,23 +1222,53 @@ impl TypeEnvironment {
         if self.has_trait(name) {
             return true;
         }
-        // 限定写名只承认模块注册表中以 `类型头.方法` 导出的原生不透明类型族。
-        // 例如 std.ownership.Weak(S) 有 std.ownership.Weak.{dup,drop,...}；旧
-        // std.weak.Weak 没有类型限定导出，不能借限定写名冒充同一身份。
-        if let Some((module, bare)) = name.rsplit_once('.') {
-            return self.module_registry.get(module).is_some_and(|module| {
-                module.exports.values().any(|export| {
-                    export
-                        .name
-                        .strip_prefix(bare)
-                        .is_some_and(|suffix| suffix.starts_with('.'))
-                        && matches!(export.kind, crate::frontend::module::ExportKind::Function)
-                })
-            });
+        // 限定写名由 ImportFace 经命名空间表还原（own / ownership → std.ownership）
+        // 并核对目标模块的类型面（含声明元数的原生不透明类型头）；原始别名文本
+        // 不充当模块身份，旧平名 std.weak.Weak 也不能借限定写法冒充 ownership。
+        if name.contains('.') {
+            return self
+                .import_face
+                .type_identity(
+                    crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(name),
+                )
+                .is_some();
         }
         // std 导出类型：`Error`/`File`/`Native`/`Weak`/`Arc` 等由 Rust 侧登记，
         // 只活在模块注册表里。逐个 std 子模块查同名 Type 导出。
         self.std_export_type_name(name)
+    }
+
+    /// 写出限定路径是否指向已导入命名空间模块的普通值导出（函数/常量）。
+    /// 仅供类型位歧义表达式区分合法依赖调用与错拼类型名。
+    pub fn is_qualified_value_reference(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.import_face.is_qualified_value_reference(written)
+    }
+
+    /// 写出限定路径的前缀是否落在已导入/可见的命名空间模块上。
+    pub fn is_known_namespace_path(
+        &self,
+        written: &str,
+    ) -> bool {
+        self.import_face.is_known_namespace_path(written)
+    }
+
+    /// 限定原生不透明类型声明的类型参数个数。未知或非原生类型返回 None。
+    /// 先经 ImportFace 还原限定写名，再读取归属模块的权威声明表。
+    pub fn native_type_arity(
+        &self,
+        name: &str,
+    ) -> Option<usize> {
+        let identity = self.import_face.type_identity(
+            crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(name),
+        )?;
+        self.module_registry
+            .get(identity.module())?
+            .native_type_arities
+            .get(identity.bare())
+            .copied()
     }
 
     /// 编译器直接识别的容器/引用类型名（类型位置合法，无源码声明）。

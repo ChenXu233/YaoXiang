@@ -90,6 +90,9 @@ pub struct ImportFace {
     /// `type_path("prefix.rest")` 仅在 `rest` 确为该模块的类型导出时返回类型身份，
     /// 防止普通模块函数调用（如 `string.parse_int("42")`）被 D-6 误记为类型身份。
     namespace_types: HashMap<String, HashSet<String>>,
+    /// 已导入命名空间模块的普通值导出名（函数/常量）。类型位中带括号的小写
+    /// 点式调用若命中这里，仍属于依赖常量表达式，不按错拼类型名处理。
+    namespace_values: HashMap<String, HashSet<String>>,
 }
 
 impl ImportFace {
@@ -159,12 +162,27 @@ impl ImportFace {
         for (local, module_path) in &names.namespaces {
             face.namespaces.insert(local.clone(), module_path.clone());
             if let Some(exports) = registry.get_exports(module_path) {
-                let type_names: HashSet<String> = exports
+                let mut type_names: HashSet<String> = exports
                     .iter()
                     .filter(|(_, export)| export.kind == ExportKind::Type)
                     .map(|(name, _)| name.clone())
                     .collect();
+                // 原生不透明泛型族的类型头也属于该模块导出的类型面；声明元数
+                // 与类型头共同成立，不能仅凭任意 `前缀.任意大写名` 猜测身份。
+                if let Some(native_module) = registry.get(module_path) {
+                    type_names.extend(native_module.native_type_arities.keys().cloned());
+                }
                 face.namespace_types.insert(module_path.clone(), type_names);
+                let value_names: HashSet<String> = exports
+                    .iter()
+                    .filter(|(name, export)| {
+                        !name.contains('.')
+                            && matches!(export.kind, ExportKind::Function | ExportKind::Constant)
+                    })
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                face.namespace_values
+                    .insert(module_path.clone(), value_names);
             }
         }
         // ④ std 类型基线：std 的类型名在每个单元都可见（与 `TypeChecker::new`
@@ -302,10 +320,21 @@ impl ImportFace {
         written: WrittenTypeName<'_>,
     ) -> Option<Nominal> {
         let written = written.as_str();
-        // 注解里的类型名是标识符；带点形态不是本入口的域（AST 类型位置会把
-        // 点号解析成 const 表达式，identity 无从谈起）。
-        if written.contains('.') {
-            return None;
+        // 限定写名先经命名空间表还原模块别名（own / ownership → std.ownership），
+        // 且只在目标模块的类型面确实声明了该类型头时成立；原始别名文本不充当身份。
+        if let Some((prefix, bare)) = written.rsplit_once('.') {
+            if prefix.is_empty() || bare.is_empty() || bare.contains('.') {
+                return None;
+            }
+            let module = self.namespace_module(prefix).unwrap_or(prefix);
+            if !self
+                .namespace_types
+                .get(module)
+                .is_some_and(|types| types.contains(bare))
+            {
+                return None;
+            }
+            return Nominal::item(module, bare);
         }
         let origin = self.type_origin(written)?;
         if !origin.declared {
@@ -322,10 +351,146 @@ impl ImportFace {
         &self,
         ty: &crate::ast::Type,
     ) -> crate::frontend::core::types::MonoType {
-        let mono = crate::frontend::core::types::MonoType::from(ty.clone());
+        use crate::ast::Type as T;
+        use crate::frontend::core::types::MonoType;
+        match ty {
+            T::ConstExpr(expr) => {
+                if let Some(mono) = self.mono_from_qualified_type_expr(expr) {
+                    return mono;
+                }
+            }
+            // 只有带点号的限定写名由本入口解析成规范模块身份；裸名继续走
+            // MonoType::from 的容器归一（例如注解 List(T) 落 Vec 面）和既有解析。
+            T::Generic { name, args, .. } if name.contains('.') => {
+                if let Some(identity) = self.type_identity(WrittenTypeName::from_ast(name)) {
+                    return MonoType::Generic {
+                        name: identity,
+                        args: args
+                            .iter()
+                            .map(|arg| self.mono_from_annotation(arg))
+                            .collect(),
+                    };
+                }
+            }
+            T::Fn {
+                params,
+                return_type,
+            } => {
+                return MonoType::Fn {
+                    params: params
+                        .iter()
+                        .filter_map(|param| param.ty.as_ref())
+                        .map(|param_ty| self.mono_from_annotation(param_ty))
+                        .collect(),
+                    return_type: Box::new(self.mono_from_annotation(return_type)),
+                };
+            }
+            T::Ref { mutable, inner, .. } => {
+                return MonoType::Ref {
+                    mutable: *mutable,
+                    inner: Box::new(self.mono_from_annotation(inner)),
+                };
+            }
+            _ => {}
+        }
+        let mono = MonoType::from(ty.clone());
         crate::frontend::core::types::substitute::resolve_nominal_identities(&mono, &|w| {
             self.type_identity(WrittenTypeName::from_ast(w))
         })
+    }
+
+    /// 仅当类型位里的依赖调用表达式以纯限定路径调用一个已声明类型时，将其转成
+    /// 规范名义类型的 MonoType。普通值函数调用返回 None，继续走原依赖表达式通道。
+    fn mono_from_qualified_type_expr(
+        &self,
+        expr: &crate::ast::Expr,
+    ) -> Option<crate::frontend::core::types::MonoType> {
+        use crate::ast::Expr as E;
+        use crate::frontend::core::types::MonoType;
+        let E::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } = expr
+        else {
+            return None;
+        };
+        if !named_args.is_empty() {
+            return None;
+        }
+        let written = Self::qualified_expr_path(func)?;
+        let identity = self.type_identity(WrittenTypeName::from_ast(&written))?;
+        let mut converted = Vec::with_capacity(args.len());
+        for arg in args {
+            converted.push(self.mono_from_type_argument_expr(arg)?);
+        }
+        Some(MonoType::Generic {
+            name: identity,
+            args: converted,
+        })
+    }
+
+    fn mono_from_type_argument_expr(
+        &self,
+        expr: &crate::ast::Expr,
+    ) -> Option<crate::frontend::core::types::MonoType> {
+        use crate::ast::Expr as E;
+        use crate::frontend::core::types::MonoType;
+        match expr {
+            E::Var(name, _) => Some(MonoType::from_builtin_name(name).unwrap_or_else(|| {
+                MonoType::TypeRef(
+                    Nominal::flat(AsRef::<str>::as_ref(name))
+                        .expect("type argument identifier must be non-empty"),
+                )
+            })),
+            E::Call { .. } => self.mono_from_qualified_type_expr(expr),
+            _ => None,
+        }
+    }
+
+    fn qualified_expr_path(expr: &crate::ast::Expr) -> Option<String> {
+        use crate::ast::Expr as E;
+        match expr {
+            E::Var(name, _) => Some(name.clone()),
+            E::FieldAccess { expr, field, .. } => {
+                let mut path = Self::qualified_expr_path(expr)?;
+                path.push('.');
+                path.push_str(field);
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
+    /// 写出限定路径是否指向一个已导入模块的普通值导出（函数/常量）。
+    /// 仅用于区分类型位里合法的小写依赖调用与错拼的类型名。
+    pub fn is_qualified_value_reference(
+        &self,
+        written: &str,
+    ) -> bool {
+        let Some((prefix, bare)) = written.rsplit_once('.') else {
+            return false;
+        };
+        let module = self.namespace_module(prefix).unwrap_or(prefix);
+        self.namespace_values
+            .get(module)
+            .is_some_and(|values| values.contains(bare))
+    }
+
+    /// 写出路径的前缀是否指向一个已导入/可见的命名空间模块。
+    pub fn is_known_namespace_path(
+        &self,
+        written: &str,
+    ) -> bool {
+        let Some((prefix, bare)) = written.rsplit_once('.') else {
+            return false;
+        };
+        if bare.is_empty() {
+            return false;
+        }
+        let module = self.namespace_module(prefix).unwrap_or(prefix);
+        self.namespace_types.contains_key(module) || self.namespace_values.contains_key(module)
     }
 
     /// 命名空间前缀（`use lib` 的 `lib` / `use lib as l` 的 `l`）→ 模块键

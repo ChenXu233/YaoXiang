@@ -13,7 +13,7 @@ use crate::ast::StructField;
 use crate::ast::*;
 use crate::frontend::core::lexer::tokens::*;
 use crate::frontend::core::parser::parse_msg;
-use crate::frontend::core::parser::{ParserState, BP_LOWEST};
+use crate::frontend::core::parser::{ParserState, BP_CALL, BP_LOWEST};
 use crate::util::diagnostic::ErrorCodeDefinition;
 use crate::util::span::Span;
 
@@ -208,8 +208,6 @@ fn parse_type_annotation_nested(
                 )
             {
                 let mut expr = Expr::Var(name.clone(), name_span);
-                let mut qualified_name = name.clone();
-                let mut terminal_is_type = false;
                 while state.at(&TokenKind::Dot) {
                     state.bump(); // '.'
                     let Some(TokenKind::Identifier(field)) = state.current().map(|t| &t.kind)
@@ -217,12 +215,6 @@ fn parse_type_annotation_nested(
                         break;
                     };
                     let field = field.clone();
-                    terminal_is_type = field
-                        .chars()
-                        .next()
-                        .is_some_and(|first| first.is_ascii_uppercase());
-                    qualified_name.push('.');
-                    qualified_name.push_str(&field);
                     state.bump();
                     // 字段名 span 不参与语义；基名 span 供诊断定位（与值级读取不同，值级另有发射点）
                     expr = Expr::FieldAccess {
@@ -231,11 +223,6 @@ fn parse_type_annotation_nested(
                         span: name_span,
                     };
                 }
-                // 限定类型构造器 `std.ownership.LocalShared(T)`：末段按类型命名约定大写时，
-                // 后续括号属于类型实参而非类型位常量函数调用；小写路径仍走既有依赖表达式。
-                if terminal_is_type && state.at(&TokenKind::LParen) {
-                    return parse_constructor_type(qualified_name, name_span, state);
-                }
                 field_path_seed = Some(expr);
             }
             // 后视检查：如果不是类型语法专用的 token，则作为表达式解析（blacklist）
@@ -243,7 +230,14 @@ fn parse_type_annotation_nested(
                 || (allow_const_expr && type_position_expr_continues(state))
             {
                 let seed = field_path_seed.unwrap_or_else(|| Expr::Var(name.clone(), name_span));
-                let expr = parse_type_position_const_expr(state, seed, allow_const_expr);
+                // 点式路径后的调用只续接后缀（BP_CALL），不得继续吞掉标注后的 `=`
+                // 或低优先级算子；是否为限定类型由 ImportFace 判定，不按大小写猜。
+                let expr =
+                    if matches!(&seed, Expr::FieldAccess { .. }) && state.at(&TokenKind::LParen) {
+                        state.parse_infix_from(seed, BP_CALL)?
+                    } else {
+                        parse_type_position_const_expr(state, seed, allow_const_expr)
+                    };
                 return Some(Type::ConstExpr(Box::new(expr)));
             }
             Some(Type::Name {
