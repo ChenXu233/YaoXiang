@@ -1783,3 +1783,198 @@ main = () => {
 "#;
     run_project_ok(&[("a.yx", a), ("b.yx", b), ("main.yx", main)], "main.yx");
 }
+
+#[test]
+fn test_multifile_generic_identity_return_local_shared_releases_once() {
+    // Arrange：库模块定义泛型恒等函数，入口模块导入后传 LocalShared 并接收返回值。
+    let lib = r#"
+id: (T: Type) -> (x: T) -> T = x
+"#;
+    let main = r#"
+use std.ownership
+use lib.{id}
+
+main = () => {
+    shared = ownership.LocalShared.new(7)
+    holder = id(shared)
+    return
+}
+"#;
+
+    // Act
+    let result = run_project(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Assert
+    assert!(
+        result.is_ok(),
+        "跨模块泛型恒等函数返回 LocalShared 不得重复释放: {result:?}"
+    );
+}
+
+#[test]
+fn test_multifile_generic_alias_return_local_shared_releases_once() {
+    // Arrange：库模块的泛型函数经单次定义具名局部别名原样返回形参，入口模块导入调用。
+    let lib = r#"
+via_alias: (T: Type) -> (x: T) -> T = (x) => { y = x; return y }
+"#;
+    let main = r#"
+use std.ownership
+use lib.{via_alias}
+
+main = () => {
+    shared = ownership.LocalShared.new(7)
+    holder = via_alias(shared)
+    return
+}
+"#;
+
+    // Act
+    let result = run_project(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Assert
+    assert!(
+        result.is_ok(),
+        "跨模块泛型具名局部别名返回 LocalShared 不得重复释放: {result:?}"
+    );
+}
+
+#[test]
+fn test_multifile_generic_indirect_function_value_return_local_shared_releases_once() {
+    // Arrange：库模块泛型恒等函数被入口模块导入并绑定到本地函数值 g，再经 g 间接调用。
+    let lib = r#"
+id: (T: Type) -> (x: T) -> T = x
+"#;
+    let main = r#"
+use std.ownership
+use lib.{id}
+
+main = () => {
+    g = id
+    shared = ownership.LocalShared.new(7)
+    holder = g(shared)
+    return
+}
+"#;
+
+    // Act
+    let result = run_project(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Assert
+    assert!(
+        result.is_ok(),
+        "跨模块泛型函数值间接调用返回 LocalShared 不得重复释放: {result:?}"
+    );
+}
+
+#[test]
+fn test_multifile_generic_consume_void_releases_argument_control() {
+    // Arrange：库模块泛型 consume 返回 Void，入口模块传 LocalShared；不是恒等返回，补偿不得扩大。
+    let lib = r#"
+consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+"#;
+    let main = r#"
+use std.ownership
+use lib.{consume}
+
+main = () => {
+    shared = ownership.LocalShared.new(7)
+    consume(shared)
+    return
+}
+"#;
+
+    // Act
+    let result = run_project(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+
+    // Assert
+    assert!(
+        result.is_ok(),
+        "跨模块泛型 consume(Void) 必须保持原有实参释放行为: {result:?}"
+    );
+}
+
+#[test]
+fn test_multifile_generic_conditional_different_sources_not_over_compensated() {
+    use yaoxiang::frontend::module::orchestrator::compile_project;
+    use yaoxiang::middle::ir::ir::{ConstValue, FunctionBody, Instruction, Operand};
+
+    // Arrange：库模块泛型函数按条件返回不同形参（a 或 b），结构数据流必须保守不判恒等。
+    let lib = r#"
+choose: (T: Type) -> (a: T, b: T) -> T = (a, b) => { match true { true -> { return a }, false -> { return b } } }
+"#;
+    let main = r#"
+use std.ownership
+use lib.{choose}
+
+main = () => {
+    first = ownership.LocalShared.new(1)
+    second = ownership.LocalShared.new(2)
+    holder = choose(first, second)
+    return
+}
+"#;
+    let dir = tempfile::tempdir().expect("create tempdir");
+    std::fs::write(
+        dir.path().join("yaoxiang.toml"),
+        "[package]\nname = \"t\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write manifest");
+    std::fs::write(dir.path().join("lib.yx"), lib).expect("write lib");
+    std::fs::write(dir.path().join("main.yx"), main).expect("write main");
+    let config = yaoxiang::frontend::CompileConfig {
+        mono: yaoxiang::frontend::MonoConfig {
+            enabled: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (ir, _) = compile_project(&dir.path().join("main.yx"), config).expect("compile project");
+
+    // Act
+    let main_fn = ir
+        .functions
+        .iter()
+        .find(|func| func.name == "main.main" || func.name == "main")
+        .expect("linked IR must contain main function");
+    let FunctionBody::Code { blocks, .. } = &main_fn.body else {
+        panic!("main must have a Code body");
+    };
+    let mut choose_args: Option<Vec<Operand>> = None;
+    let mut value_drop_args: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for block in blocks {
+        for instr in &block.instructions {
+            if let Instruction::Call {
+                func: Operand::Const(ConstValue::String(name)),
+                args,
+                ..
+            } = instr
+            {
+                if name == "lib.choose" {
+                    choose_args = Some(args.clone());
+                } else if name == "std.ownership.LocalShared.drop" {
+                    if let Some(Operand::Value(id)) = args.first() {
+                        value_drop_args.insert(id.0);
+                    }
+                }
+            }
+        }
+    }
+
+    // Assert：不同来源不得被判恒等，因此两个实参临时值的 typed-drop 都必须保留。
+    let args = choose_args.expect("linked main must call lib.choose");
+    assert_eq!(
+        args.len(),
+        2,
+        "lib.choose call must still pass both arguments"
+    );
+    for arg in &args {
+        let Operand::Value(id) = arg else {
+            panic!("lib.choose argument must be an SSA Value: {arg:?}");
+        };
+        assert!(
+            value_drop_args.contains(&id.0),
+            "conditional different-source generic call must keep argument Value{} drop: drops={value_drop_args:?}",
+            id.0
+        );
+    }
+}

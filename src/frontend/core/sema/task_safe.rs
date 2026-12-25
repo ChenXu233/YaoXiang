@@ -542,9 +542,13 @@ fn check_generic(
 
     // 运行时可跨任务的原生容器/共享引用按元素类型递归派生；读写访问限制仍由
     // AtomicShared 的 ReadOnly 证据单独把关，这里不把容器本身误当作只读契约。
-    if name.module().is_empty() && evidence == Evidence::TaskSafe {
+    if name.module().is_empty()
+        && evidence == Evidence::TaskSafe
+        && env.get_type_by_nominal(name).is_none()
+    {
+        // 只有未被用户声明遮蔽的原生容器才按此派生；Rc 是单任务引用，不属于 TaskSafe。
         let container_args = match name.bare() {
-            "Vec" | "List" | "Set" | "Range" | "Arc" | "Rc" if args.len() == 1 => Some(args),
+            "Vec" | "List" | "Set" | "Range" | "Arc" if args.len() == 1 => Some(args),
             "Dict" if args.len() == 2 => Some(args),
             "Array" if !args.is_empty() => Some(args),
             _ => None,

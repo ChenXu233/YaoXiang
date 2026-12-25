@@ -1526,9 +1526,12 @@ impl AstToIrGenerator {
 /// 「原样返回第 i 个形参、无复制/其它所有权变换」的函数，并在调用点仅取消该
 /// 实参临时值由值释放产生的 typed-drop（换成无副作用 Void Load，指令数/跳转不变）。
 ///
+/// 调用点：单文件在 module_ir 装配后（qualify 前）调用；多文件在 Linking 合并
+/// 全部单元 IR 后调用（此时已 qualify，函数表名与调用目标同表）。同一函数可对
+/// 已补偿调用重复运行而幂等（值释放 Drop 已被换成 Void Load，不再有匹配目标）。
 /// 这是单态化前 T=Move 决策的受限补偿，不是通用泛型所有权重跑：检测失败或
-/// 拿不到原泛型函数 IR（跨模块）时 conservatively 不改。
-pub(in crate::middle) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
+/// 无法追踪原泛型 IR/函数值时 conservatively 不改。
+pub(crate) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
     let returns = generic_param_identity_returns(functions);
     if returns.is_empty() {
         return;
@@ -1538,7 +1541,7 @@ pub(in crate::middle) fn reconcile_generic_return_aliases(functions: &mut [Funct
             continue;
         };
         // 调用目标可以是直接 Const 函数名，也可以是经 MakeClosure + 无副作用
-        // Load/Move/Phi 活动值别名追踪到的同单元泛型函数。
+        // Load/Move/Phi 活动值别名追踪到的函数表泛型函数（含 linked 合并的跨模块函数）。
         let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
         // 值 id -> 它作为「原样返回形参」实参的调用 span（仅该调用点产生值释放丢弃）
         let mut returned_args: HashMap<u32, Span> = HashMap::new();

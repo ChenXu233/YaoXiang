@@ -1119,6 +1119,7 @@ pub(crate) fn extract_module_info(
     // `TypeRef("A")`。随导出一并携带，调用方不必从签名形态反推
     // （反推区分不了类型参数与普通类型名，会误伤 `Dict(K,V)` / `File` 等）。
     let fn_type_params = checker.generic_fn_type_params_snapshot();
+    let fn_type_bounds = checker.generic_fn_type_bounds_snapshot();
 
     // 谓词 def 随导出携带（#524 甲案）：按名附到对应导出上随 Registry 面
     // 携带——导入方 `register_use_export` 按 use 门控并入 `env.predicate_defs`；
@@ -1159,6 +1160,7 @@ pub(crate) fn extract_module_info(
                         ExportKind::Type,
                         ty,
                         &fn_type_params,
+                        &fn_type_bounds,
                         None,
                     );
                     // 跨模块类型传播：泛型模板 + 和类型变体 + 接口实现随导出携带
@@ -1213,6 +1215,7 @@ pub(crate) fn extract_module_info(
                             kind,
                             ty,
                             &fn_type_params,
+                            &fn_type_bounds,
                             Some(*name_span),
                         );
                         export.predicate_def = predicate_def;
@@ -1241,6 +1244,7 @@ pub(crate) fn extract_module_info(
                             ExportKind::Constant,
                             ty,
                             &fn_type_params,
+                            &fn_type_bounds,
                             Some(*name_span),
                         );
                         export.predicate_def = predicate_def;
@@ -1268,6 +1272,7 @@ fn make_export(
     kind: ExportKind,
     ty: MonoType,
     fn_type_params: &HashMap<String, Vec<String>>,
+    fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
     definition_span: Option<crate::util::span::Span>,
 ) -> Export {
     // 快照只登记泛型函数，故 `Function` 之外的 kind 即使同名也拿不到值；
@@ -1277,6 +1282,12 @@ fn make_export(
     } else {
         None
     };
+    let type_param_bounds = type_params.as_ref().map(|params| {
+        fn_type_bounds
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| vec![Vec::new(); params.len()])
+    });
     Export {
         name: name.to_string(),
         // 限定名是路径的**投影**：拼接只在 `DefPath::project` 一处发生。
@@ -1285,6 +1296,7 @@ fn make_export(
         signature: String::new(),
         mono_type: Some(ty),
         type_params,
+        type_param_bounds,
         param_names: None,
         type_payload: None,
         definition_span,

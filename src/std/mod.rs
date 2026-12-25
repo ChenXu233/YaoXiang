@@ -347,6 +347,7 @@ pub trait StdModule {
                 signature: export.signature.to_string(),
                 mono_type: None,
                 type_params: None,
+                type_param_bounds: None,
                 param_names: None,
                 type_payload: None,
                 definition_span: None, // native std 导出无源码定义位置（4.6.1）
@@ -366,6 +367,7 @@ pub trait StdModule {
                 signature: format!("({}) -> Type", export.params.join(", ")),
                 mono_type: None,
                 type_params: None,
+                type_param_bounds: None,
                 param_names: None,
                 type_payload: None,
                 definition_span: None, // native std 导出无源码定义位置（4.6.1）

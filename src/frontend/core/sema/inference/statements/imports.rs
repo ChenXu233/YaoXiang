@@ -109,6 +109,18 @@ impl StatementChecker {
                             .or_insert_with(|| tp.clone());
                     }
                 }
+                // 函数泛型形参约束随导出跨界：与 type_params 同键登记，供调用点
+                // TaskSafe 泛型实参校验按短名/限定名复用本地同一套判定。
+                if let Some(bounds) = &export.type_param_bounds {
+                    if !bounds.is_empty() {
+                        self.generic_fn_type_bounds
+                            .entry(export.name.clone())
+                            .or_insert_with(|| bounds.clone());
+                        self.generic_fn_type_bounds
+                            .entry(export.full_path.clone())
+                            .or_insert_with(|| bounds.clone());
+                    }
+                }
                 // 优先级：**限定名精确签名** → **导出自身携带的类型** → 短名兜底。
                 //
                 // 短名兜底必须排最后：它按裸名查 native 表，`list.len` 的导出名是

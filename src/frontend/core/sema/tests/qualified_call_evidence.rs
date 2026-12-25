@@ -98,6 +98,7 @@ fn lib_with_sub_module() -> ModuleInfo {
         signature: "Module".to_string(),
         mono_type: None,
         type_params: None,
+        type_param_bounds: None,
         param_names: None,
         type_payload: None,
         definition_span: None,

@@ -66,6 +66,7 @@ mod smt_untranslatable;
 mod std_type_identity;
 mod task_boundary;
 mod task_safe;
+mod task_safe_cross_module;
 mod task_safe_generic_evidence;
 mod types;
 mod witness_fields;

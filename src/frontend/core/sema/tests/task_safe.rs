@@ -1077,3 +1077,48 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_shadowed_set_generic_checks_declared_body() {
+    // Arrange: a user generic named Set contains LocalShared; the bare builtin name must not prove it safe.
+    let source = r#"
+use std.ownership
+Set: (T: Type) -> Type = { shared: std.ownership.LocalShared(Int) }
+Box: (T: TaskSafe) -> Type = { value: T }
+probe: (value: Box(Set(Int))) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001" && diagnostic.message.contains("TaskSafe")),
+        "user-defined Set with LocalShared field must fail the TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_rc_reference_is_not_cross_task_safe() {
+    // Arrange: Rc is single-task-only even when its payload is an Int primitive.
+    let env = TypeEnvironment::new();
+    let ty = MonoType::Generic {
+        name: Nominal::flat("Rc").expect("Rc must be a valid flat type name"),
+        args: vec![MonoType::Int(64)],
+    };
+
+    // Act
+    let verdict = check_task_safe(&ty, &env);
+
+    // Assert
+    assert!(
+        matches!(verdict, TaskSafeVerdict::Unproven { .. }),
+        "Rc(Int) must not receive a cross-task TaskSafe proof: {verdict:?}"
+    );
+}

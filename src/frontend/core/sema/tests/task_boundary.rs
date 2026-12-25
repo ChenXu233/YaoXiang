@@ -432,3 +432,430 @@ main()
         "capturing primitive Vec and Dict payloads must not report TaskSafe errors: {task_safe_errors:?}"
     );
 }
+
+#[test]
+fn test_task_boundary_captures_top_level_lambda_value_reports_e4023() {
+    // Arrange: an unannotated top-level lambda is a value binding, not a module function declaration.
+    let source = r#"
+f = () => 0
+main: () -> Void = {
+    t = spawn { return f() }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023"
+                && diagnostic.message.contains("TaskSafe")),
+        "capturing a top-level lambda value must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_boundary_captures_top_level_closure_capturing_local_shared_reports_e4023() {
+    // Arrange: f captures shared, so capturing f across a spawn must fail closed as Unproven.
+    let source = r#"
+use std.ownership
+shared = ownership.LocalShared.new(7)
+f = () => shared
+main: () -> Void = {
+    t = spawn { return f() }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023"
+                && diagnostic.message.contains("TaskSafe")),
+        "capturing a top-level closure value that captured LocalShared must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_boundary_module_function_declaration_is_not_captured() {
+    // Arrange: an annotated module function declaration is a global symbol, not a task environment value.
+    let source = r#"
+helper: () -> Int = () => 0
+main: () -> Void = {
+    t = spawn { return helper() }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let task_safe_errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E4001" || diagnostic.code == "E4023")
+        .collect();
+    assert!(
+        task_safe_errors.is_empty(),
+        "a declared module function is a global symbol and must not be reported as a capture: {task_safe_errors:?}"
+    );
+}
+
+#[test]
+fn test_task_boundary_nested_field_write_captures_outer_struct_reports_e4001() {
+    // Arrange: writing a nested field must infer/record the receiver chain root for capture analysis.
+    let source = r#"
+use std.ownership
+Inner: Type = { n: std.ownership.LocalShared(Int) }
+Outer: Type = { inner: Inner }
+main: () -> Void = {
+    mut outer = Outer(Inner(ownership.LocalShared.new(7)))
+    task = spawn {
+        outer.inner.n = ownership.LocalShared.new(8)
+        return
+    }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E4001")
+        .unwrap_or_else(|| {
+            panic!(
+                "nested field write must capture outer and report E4001, got: {:?}",
+                result.diagnostics
+            )
+        });
+    assert!(
+        diagnostic.message.contains("TaskSafe")
+            && (diagnostic.message.contains("LocalShared")
+                || diagnostic.help.contains("LocalShared")),
+        "E4001 must name TaskSafe and the unsafe LocalShared payload: {:?}",
+        diagnostic
+    );
+    assert!(
+        diagnostic.span.is_some_and(|span| span.start.line > 0),
+        "nested field write capture must carry a source position: {:?}",
+        diagnostic
+    );
+}
+
+#[test]
+fn test_task_boundary_nested_spawn_same_binding_reports_single_e4001() {
+    // Arrange: the same outer shared binding is referenced by an outer spawn and its nested spawn.
+    let source = r#"
+use std.ownership
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    outer_task = spawn {
+        first = shared
+        inner_task = spawn {
+            used = shared
+            return
+        }
+        return
+    }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let count = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E4001")
+        .count();
+    assert_eq!(
+        count, 1,
+        "the same captured binding across nested spawns must report exactly one E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_boundary_distinct_bindings_with_same_name_each_report_e4001() {
+    // Arrange: two different local bindings both named shared are captured by separate spawns.
+    let source = r#"
+use std.ownership
+first: () -> Void = {
+    shared = ownership.LocalShared.new(1)
+    task = spawn {
+        used = shared
+        return
+    }
+    return
+}
+second: () -> Void = {
+    shared = ownership.LocalShared.new(2)
+    task = spawn {
+        used = shared
+        return
+    }
+    return
+}
+main: () -> Void = { first(); second(); return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let count = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E4001")
+        .count();
+    assert_eq!(
+        count, 2,
+        "different bindings that share a name must each report their own E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_boundary_spawn_unsafe_result_reports_e4001() {
+    // Arrange: the task result itself is a LocalShared value escaping the boundary.
+    let source = r#"
+use std.ownership
+main: () -> Void = {
+    task = spawn { return ownership.LocalShared.new(7) }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E4001")
+        .unwrap_or_else(|| {
+            panic!(
+                "a spawn result carrying LocalShared must report E4001, got: {:?}",
+                result.diagnostics
+            )
+        });
+    assert!(
+        diagnostic.message.contains("TaskSafe") && diagnostic.message.contains("LocalShared"),
+        "result E4001 must name TaskSafe and LocalShared: {:?}",
+        diagnostic
+    );
+    assert!(
+        diagnostic.span.is_some_and(|span| span.start.line > 0),
+        "spawn result diagnostic must carry a source position: {:?}",
+        diagnostic
+    );
+}
+
+#[test]
+fn test_task_boundary_spawn_aggregate_unsafe_result_reports_e4001() {
+    // Arrange: a tuple result containing LocalShared makes the whole task result unsafe.
+    let source = r#"
+use std.ownership
+main: () -> Void = {
+    task = spawn { return (1, ownership.LocalShared.new(7)) }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E4001")
+        .unwrap_or_else(|| {
+            panic!(
+                "a tuple spawn result containing LocalShared must report E4001, got: {:?}",
+                result.diagnostics
+            )
+        });
+    assert!(
+        (diagnostic.message.contains("LocalShared") || diagnostic.help.contains("LocalShared"))
+            && diagnostic.message.contains("TaskSafe"),
+        "aggregate result E4001 must retain the task-safe constraint and LocalShared payload: {:?}",
+        diagnostic
+    );
+}
+
+#[test]
+fn test_task_boundary_spawn_unproven_result_reports_e4023() {
+    // Arrange: a closure-typed result has no closed TaskSafe fact and must fail closed.
+    let source = r#"
+main: () -> Void = {
+    task = spawn { return (x: Int) => x }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E4023")
+        .unwrap_or_else(|| {
+            panic!(
+                "a spawn result with a closure type must report E4023, got: {:?}",
+                result.diagnostics
+            )
+        });
+    assert!(
+        diagnostic.message.contains("TaskSafe"),
+        "result E4023 must name the TaskSafe constraint: {:?}",
+        diagnostic
+    );
+    assert!(
+        diagnostic.span.is_some_and(|span| span.start.line > 0),
+        "unproven spawn result diagnostic must carry a source position: {:?}",
+        diagnostic
+    );
+}
+
+#[test]
+fn test_task_boundary_spawn_atomic_shared_result_is_allowed() {
+    // Arrange: AtomicShared(Int) has a closed TaskSafe payload and read-only access fact.
+    let source = r#"
+use std.ownership
+main: () -> Void = {
+    task = spawn { return ownership.AtomicShared.new(7) }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let task_safe_errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E4001" || diagnostic.code == "E4023")
+        .collect();
+    assert!(
+        task_safe_errors.is_empty(),
+        "a TaskSafe spawn result must not report E4001/E4023: {task_safe_errors:?}"
+    );
+}
+
+#[test]
+fn test_task_boundary_spawn_void_result_is_allowed() {
+    // Arrange: a task body with no returned value produces Void and must not be a TaskSafe violation.
+    let source = r#"
+main: () -> Void = {
+    task = spawn { return }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let task_safe_errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E4001" || diagnostic.code == "E4023")
+        .collect();
+    assert!(
+        task_safe_errors.is_empty(),
+        "a Void task result must not report E4001/E4023: {task_safe_errors:?}"
+    );
+}
+
+#[test]
+fn test_task_boundary_spawn_for_unsafe_result_reports_e4001() {
+    // Arrange: the spawn-for result is a List of LocalShared values escaping the task boundary.
+    let source = r#"
+use std.ownership
+main: () -> Void = {
+    items = [1, 2]
+    tasks = spawn for item in items { ownership.LocalShared.new(item) }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001"
+                && (diagnostic.message.contains("LocalShared")
+                    || diagnostic.help.contains("LocalShared"))),
+        "a spawn-for result containing LocalShared must report E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_boundary_self_referential_module_function_is_not_captured() {
+    // Arrange: helper is a declared module function even while its own body is being checked.
+    let source = r#"
+helper: () -> Int = {
+    task = spawn { return helper() }
+    return 0
+}
+main: () -> Void = {
+    task = spawn { return helper() }
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    let task_safe_errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E4001" || diagnostic.code == "E4023")
+        .collect();
+    assert!(
+        task_safe_errors.is_empty(),
+        "a declared module function must not become a task capture in its own body: {task_safe_errors:?}"
+    );
+}

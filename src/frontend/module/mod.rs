@@ -93,6 +93,13 @@ pub struct Export {
     ///    位置直扫什么也取不到（形参位是 `Ref(TypeRef)` 而非 `TypeVar`），
     ///    故它不能替代本字段，只能服务老路径。
     pub type_params: Option<Vec<String>>,
+    /// 该导出函数的泛型形参声明约束，按 [`Export::type_params`] 的声明序对齐。
+    ///
+    /// 与类型参数名同属声明期快照：每个泛型形参一项，项内为该形参声明的
+    /// `MonoType` 约束（复用既有类型表示，无约束为空表）；非泛型函数/常量/
+    /// 类型导出为 None。跨模块调用据此在导入方恢复函数泛型 bounds，
+    /// 使 TaskSafe 等约束校验与本地声明一致。
+    pub type_param_bounds: Option<Vec<Vec<MonoType>>>,
     /// 该导出函数的**声明期形参名**（按声明序），无参或未知为 None。
     ///
     /// 命名参数调用（`list.push(item = 9, list = v)`）必须按**名字**把实参

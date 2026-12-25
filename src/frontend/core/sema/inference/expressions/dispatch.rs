@@ -51,6 +51,25 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
+    /// 记录 Spawn/SpawnFor 的结果类型，交 TypeChecker 用同一 TaskSafe 三态入口校验。
+    fn record_task_boundary_result(
+        &mut self,
+        boundary: &str,
+        ty: &MonoType,
+        span: crate::util::span::Span,
+    ) {
+        let resolved = self.solver.resolve_type(ty);
+        let caller_scope = self.current_task_safe_scope.to_vec();
+        self.task_boundary_captures.push(
+            crate::frontend::core::sema::task_safe::RecordedTaskBoundaryCapture {
+                variable: boundary.to_string(),
+                ty: resolved,
+                span,
+                caller_scope,
+            },
+        );
+    }
+
     /// 推断表达式的类型
     pub fn infer_expr(
         &mut self,
@@ -91,6 +110,22 @@ impl<'a> ExpressionInferrer<'a> {
                             );
                         }
                         self.assign_var(var_name, right_ty, *span, enforce)?;
+                        return Ok(MonoType::Void);
+                    }
+                    // 字段/下标赋值不是变量重赋值：推断接收者链并记录根绑定写事件。
+                    match left.as_ref() {
+                        crate::ast::Expr::FieldAccess { expr: recv, .. } => {
+                            let _ = self.infer_expr(recv)?;
+                            self.scope.record_receiver_chain_write(recv, *span);
+                        }
+                        crate::ast::Expr::Index {
+                            expr: base, index, ..
+                        } => {
+                            let _ = self.infer_expr(base)?;
+                            let _ = self.infer_expr(index)?;
+                            self.scope.record_receiver_chain_write(base, *span);
+                        }
+                        _ => {}
                     }
                     return Ok(MonoType::Void);
                 }
@@ -360,7 +395,7 @@ impl<'a> ExpressionInferrer<'a> {
             }
 
             // spawn 块：spawn { ... }
-            crate::ast::Expr::Spawn { body, .. } => {
+            crate::ast::Expr::Spawn { body, span, .. } => {
                 let boundary_probe = self.begin_task_boundary_probe();
                 // `spawn {}` 引入**新的函数边界**：块内 `return` 退出的是 spawn 体
                 // 而非外层函数（运行时已验证：`r = spawn { return 3 + 4 }` 得 r == 7）。
@@ -379,7 +414,7 @@ impl<'a> ExpressionInferrer<'a> {
                 let saved_gamma_barrier =
                     self.gamma.as_deref_mut().map(|gamma| gamma.enter_barrier());
                 let result = self.infer_block(body, true, None);
-                let captures = boundary_probe.finish(self.scope, self.solver);
+                let captures = boundary_probe.finish(&mut *self.scope, self.solver);
                 self.record_task_boundary_captures(captures);
                 if let (Some(gamma), Some(saved)) = (self.gamma.as_deref_mut(), saved_gamma_barrier)
                 {
@@ -388,6 +423,9 @@ impl<'a> ExpressionInferrer<'a> {
                 self.fn_depth = saved_fn_depth;
                 self.expected_return_type = saved;
                 self.return_annotation_span = saved_ann_span;
+                if let Ok(result_ty) = &result {
+                    self.record_task_boundary_result("spawn result", result_ty, *span);
+                }
                 result
             }
 
@@ -473,12 +511,12 @@ impl<'a> ExpressionInferrer<'a> {
                 let body_ty = self
                     .try_add_var(var.clone(), PolyType::mono(element_type), *span, *var_mut)
                     .and_then(|_| self.infer_block(body, true, None));
-                let captures = boundary_probe.finish(self.scope, self.solver);
+                let captures = boundary_probe.finish(&mut *self.scope, self.solver);
                 self.record_task_boundary_captures(captures);
 
                 self.promote_loop_vars_to_parent_scope();
 
-                match body_ty {
+                let result = match body_ty {
                     Ok(ty) => {
                         // spawn for 返回 List(T)，T 是循环体返回类型
                         if matches!(ty, MonoType::Void) {
@@ -488,7 +526,11 @@ impl<'a> ExpressionInferrer<'a> {
                         }
                     }
                     Err(e) => Err(e),
+                };
+                if let Ok(result_ty) = &result {
+                    self.record_task_boundary_result("spawn for result", result_ty, *span);
                 }
+                result
             }
         }
     }

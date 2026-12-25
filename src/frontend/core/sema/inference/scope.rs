@@ -15,7 +15,7 @@
 //! （编译期名/类型参数不挡：它们不进运行时帧）。挡掉后按「未解析变量」
 //! 走上层既有的 E1001 判定，与「捕获外层局部变量」同码同文案。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::PolyType;
@@ -181,6 +181,9 @@ pub struct VarInfo {
     /// 只有绑定登记时写出的那个名字能区分它们。挂在 VarInfo 而不是按名旁表：
     /// 块内遮蔽下按名会取到外层同名绑定的身份（与 `const_value` 同一理由）。
     pub type_identity: Option<DefPath>,
+    /// 是否由函数声明语法（`name: Fn = ...` / `name: Fn = { ... }`）登记。
+    /// 任务边界用它区分模块函数符号与持有闭包的值绑定（后者仍需 TaskSafe 判定）。
+    pub function_declaration: bool,
 }
 
 /// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/LSP 语义索引）。
@@ -265,6 +268,9 @@ pub struct ScopeManager {
     /// 任务边界捕获探针使用的写入事件：记录被重赋值或成员写入命中的绑定身份。
     /// 与 LSP 引用事件分离，不改变语义索引输出。
     write_reference_events: Vec<SemanticRefEvent>,
+    /// 任务边界探针已记录过的捕获绑定身份（名字 + 定义 span）：同一绑定被
+    /// 嵌套/多个 spawn 引用只报告一次；不同绑定（即使同名）各自保留。
+    reported_task_capture_bindings: HashSet<(String, Span)>,
 }
 
 impl Default for ScopeManager {
@@ -289,6 +295,7 @@ impl ScopeManager {
             binding_events: Vec::new(),
             reference_events: Vec::new(),
             write_reference_events: Vec::new(),
+            reported_task_capture_bindings: HashSet::new(),
         }
     }
 
@@ -358,6 +365,74 @@ impl ScopeManager {
         start: usize,
     ) -> &[SemanticRefEvent] {
         self.write_reference_events.get(start..).unwrap_or(&[])
+    }
+
+    /// 记录一次函数声明登记（`name: Fn = ...` / `name: Fn = { ... }`）的绑定。
+    /// 任务边界据此排除模块函数符号，顶层 lambda/闭包值绑定保留为可捕获绑定。
+    pub fn mark_function_declaration(
+        &mut self,
+        name: &str,
+    ) {
+        for scope in self.local_scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(name) {
+                info.function_declaration = true;
+                return;
+            }
+        }
+        for scope in self.param_scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(name) {
+                info.function_declaration = true;
+                return;
+            }
+        }
+        if let Some(info) = self.globals.get_mut(name) {
+            info.function_declaration = true;
+        }
+    }
+
+    /// 赋值接收者链（字段访问 / 下标）的根变量名；非变量根返回 None。
+    pub fn receiver_root_name(expr: &crate::ast::Expr) -> Option<&str> {
+        use crate::ast::Expr as E;
+        match expr {
+            E::Var(name, _) => Some(name.as_str()),
+            E::FieldAccess { expr, .. } | E::Index { expr, .. } => Self::receiver_root_name(expr),
+            _ => None,
+        }
+    }
+
+    /// 记录成员/下标写入命中的根绑定写事件（任务边界探针消费）。
+    pub fn record_receiver_chain_write(
+        &mut self,
+        receiver: &crate::ast::Expr,
+        write_span: Span,
+    ) {
+        let Some(name) = Self::receiver_root_name(receiver) else {
+            return;
+        };
+        let Some(definition_span) = self.get_var_info(name).map(|info| info.definition_span) else {
+            return;
+        };
+        self.record_write_reference(name, write_span, definition_span);
+    }
+
+    /// 该绑定身份是否已由任务边界捕获探针记录过。
+    pub fn task_capture_recorded(
+        &self,
+        name: &str,
+        definition_span: Span,
+    ) -> bool {
+        self.reported_task_capture_bindings
+            .contains(&(name.to_string(), definition_span))
+    }
+
+    /// 标记该绑定身份已被任务边界捕获探针记录，后续嵌套 spawn 不重复诊断。
+    pub fn mark_task_capture_recorded(
+        &mut self,
+        name: &str,
+        definition_span: Span,
+    ) {
+        self.reported_task_capture_bindings
+            .insert((name.to_string(), definition_span));
     }
 
     /// 采集一条定义事件；dummy span（占位/提升路径）不产生事件
@@ -553,6 +628,17 @@ impl ScopeManager {
         self.type_ledger
             .insert((self.current_stmt_key, name.clone()), poly.clone());
         self.record_binding(&name, &poly, definition_span);
+        // 同一绑定的重新登记（如函数声明体检查前后重写类型）保留声明种类。
+        let function_declaration = if self.local_scopes.is_empty() {
+            self.globals
+                .get(&name)
+                .is_some_and(|info| info.function_declaration)
+        } else {
+            self.local_scopes
+                .last()
+                .and_then(|scope| scope.get(&name))
+                .is_some_and(|info| info.function_declaration)
+        };
         let info = VarInfo {
             poly,
             is_mut,
@@ -563,6 +649,7 @@ impl ScopeManager {
             const_value: None,
             pin_binder: None,
             type_identity: None,
+            function_declaration,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -629,6 +716,7 @@ impl ScopeManager {
             const_value: None,
             pin_binder: None,
             type_identity: None,
+            function_declaration: false,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -656,6 +744,7 @@ impl ScopeManager {
             const_value: None,
             pin_binder: None,
             type_identity: None,
+            function_declaration: false,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -726,6 +815,7 @@ impl ScopeManager {
             const_value: None,
             pin_binder,
             type_identity: None,
+            function_declaration: false,
         };
         if let Some(scope) = self.param_scopes.last_mut() {
             scope.insert(name, info);

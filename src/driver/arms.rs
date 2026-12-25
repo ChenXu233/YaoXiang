@@ -1688,6 +1688,10 @@ impl Driver {
                 return;
             }
         };
+        // 跨模块泛型返回别名补偿：单文件补偿在 qualify 前各自生成器内跑过；
+        // 合并后的函数表首次同时拿到库模块原泛型 IR 与调用方，故在 entry/mono 前
+        // 复用同一结构数据流 pass（对已补偿调用幂等）。
+        crate::middle::lower::reconcile_generic_return_aliases(&mut merged.functions);
         // #491 / W1007：模块导入环**不得静默**（用户 2026-10-23 裁决 A）。事实来源 =
         // 上面那次 SCC（本处不新增环检测），精确信息取自刚拼好的 merged IR 的
         // init 段。警告落逐文件收集通道（与 W1006/W1003 同一 sink，3.4.6）：环诊断

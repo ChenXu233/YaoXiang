@@ -1,0 +1,279 @@
+//! 跨模块 TaskSafe 函数泛型约束 — RFC-011 §跨任务能力 TaskSafe，
+//! docs/src/dev/design/shared-ownership-and-structured-concurrency.md §7。
+
+use crate::frontend::core::lexer::tokenize;
+use crate::frontend::core::parser::parse_with_probe;
+use crate::frontend::core::sema::checker::TypeChecker;
+use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
+use crate::frontend::core::sema::TypeCheckResult;
+use crate::frontend::core::types::MonoType;
+use crate::frontend::module::orchestrator;
+use crate::frontend::module::registry::ModuleRegistry;
+use crate::frontend::module::ModuleInfo;
+
+const LIB_SOURCE: &str = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+plain: (x: Int) -> Int = (x) => x
+"#;
+
+fn module_from_source(
+    module_key: &str,
+    source: &str,
+) -> ModuleInfo {
+    let tokens = tokenize(source)
+        .unwrap_or_else(|error| panic!("module {module_key} source must tokenize: {error:?}"));
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "module {module_key} source must parse: {:?}",
+        parsed.errors
+    );
+    orchestrator::extract_module_info(
+        module_key,
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    )
+}
+
+fn check_entry_with_lib(source: &str) -> TypeCheckResult {
+    let tokens = tokenize(source).expect("entry source must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "entry source must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("entry");
+    checker
+        .env()
+        .module_registry
+        .register(module_from_source("lib", LIB_SOURCE));
+    checker.check_module_collect_all(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    )
+}
+
+#[test]
+fn test_task_safe_cross_module_qualified_alias_rejects_local_shared() {
+    // Arrange
+    let source = r#"
+use lib as l
+use std.ownership
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = l.id(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "qualified alias call must inherit imported TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_direct_import_rejects_local_shared() {
+    // Arrange
+    let source = r#"
+use lib.{id}
+use std.ownership
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = id(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "direct imported generic call must inherit TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_qualified_alias_unproven_reports_e4023() {
+    // Arrange
+    let source = r#"
+use lib as l
+probe: (T: Type) -> ((x: T) -> T) = (x) => l.id(x)
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "qualified alias call with unconstrained T must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_direct_import_unproven_reports_e4023() {
+    // Arrange
+    let source = r#"
+use lib.{id}
+probe: (T: Type) -> ((x: T) -> T) = (x) => id(x)
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "direct imported call with unconstrained T must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_qualified_alias_accepts_explicit_int() {
+    // Arrange
+    let source = r#"
+use lib as l
+main: () -> Void = {
+    y = l.id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "qualified alias explicit Int must satisfy imported TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_direct_import_accepts_explicit_int() {
+    // Arrange
+    let source = r#"
+use lib.{id}
+main: () -> Void = {
+    y = id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "direct import explicit Int must satisfy imported TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_local_lambda_shadow_does_not_inherit_import_bounds() {
+    // Arrange
+    let source = r#"
+use lib.{id}
+main: () -> Void = {
+    id = (x: Int) => x + 1
+    y = id(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "local lambda id must not inherit imported generic bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_export_carries_aligned_bounds_through_registry() {
+    // Arrange: production export extraction builds lib.id with TaskSafe bound and plain without.
+    let lib = module_from_source("lib", LIB_SOURCE);
+    let id_export = lib.get_export("id").expect("lib.id export must exist");
+    let plain_export = lib
+        .get_export("plain")
+        .expect("lib.plain export must exist");
+    let expected_bounds = id_export
+        .type_param_bounds
+        .clone()
+        .expect("generic id export must carry aligned bounds");
+
+    // Act: register the module into the production registry cache and read it back.
+    let mut registry = ModuleRegistry::new();
+    registry.register(lib.clone());
+    let cached = registry
+        .get_exports("lib")
+        .and_then(|exports| exports.get("id"))
+        .expect("registered lib.id export must remain cached");
+
+    // Assert
+    assert_eq!(
+        id_export.type_params,
+        Some(vec!["T".to_string()]),
+        "id export must declare its type parameter name"
+    );
+    assert_eq!(
+        expected_bounds.len(),
+        1,
+        "bounds vector must align one-to-one with type parameter names"
+    );
+    assert!(
+        expected_bounds[0].iter().any(|bound| matches!(
+            bound,
+            MonoType::TypeRef(name) if name.bare() == "TaskSafe"
+        )),
+        "id export bounds must carry the declared TaskSafe constraint: {expected_bounds:?}"
+    );
+    assert_eq!(
+        cached.type_param_bounds,
+        Some(expected_bounds),
+        "registry module cache must preserve exported function bounds"
+    );
+    assert_eq!(
+        plain_export.type_param_bounds, None,
+        "ordinary non-generic function export must keep bounds as None"
+    );
+}

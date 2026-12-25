@@ -616,7 +616,11 @@ impl<'a> ExpressionInferrer<'a> {
         iter_ty: &MonoType,
     ) -> MonoType {
         match iter_ty {
-            MonoType::Generic { name, args } if name == "List" => args[0].clone(),
+            MonoType::Generic { name, args }
+                if matches!(name.bare(), "List" | "Vec" | "Array" | "Set") && !args.is_empty() =>
+            {
+                args[0].clone()
+            }
             MonoType::Generic { name, args } if name == "Range" && args.len() == 1 => {
                 args[0].clone()
             }

@@ -273,6 +273,28 @@ impl<'a> ExpressionInferrer<'a> {
                 ..
             } => {
                 use crate::ast::Expr;
+                // 字段/下标赋值不是变量声明或重赋值：推断接收者链与写入值，
+                // 记录根绑定写事件供任务边界捕获分析。
+                if let Expr::FieldAccess { expr: recv, .. } = target.as_ref() {
+                    let _ = self.infer_expr(recv)?;
+                    self.scope.record_receiver_chain_write(recv, *stmt_span);
+                    if let Some(v) = value.as_deref() {
+                        let _ = self.infer_expr(v)?;
+                    }
+                    return Ok(MonoType::Void);
+                }
+                if let Expr::Index {
+                    expr: base, index, ..
+                } = target.as_ref()
+                {
+                    let _ = self.infer_expr(base)?;
+                    let _ = self.infer_expr(index)?;
+                    self.scope.record_receiver_chain_write(base, *stmt_span);
+                    if let Some(v) = value.as_deref() {
+                        let _ = self.infer_expr(v)?;
+                    }
+                    return Ok(MonoType::Void);
+                }
                 let name = match target.as_ref() {
                     Expr::Var(n, _) => n.clone(),
                     _ => return Ok(MonoType::Void),
@@ -280,14 +302,22 @@ impl<'a> ExpressionInferrer<'a> {
                 // 如果 value 是 Lambda，走函数推断
                 if let Some(v) = value {
                     if let Expr::Lambda { params, .. } = v.as_ref() {
-                        let param_types: Vec<MonoType> =
-                            params.iter().map(|_| self.solver.new_var()).collect();
-                        let return_type = type_annotation
-                            .as_ref()
-                            .map_or(MonoType::Void, |t| t.clone().into());
-                        let fn_type = MonoType::Fn {
-                            params: param_types,
-                            return_type: Box::new(return_type),
+                        // 函数类型标注描述完整 lambda 类型；沿用声明类型而不是把
+                        // 整个注解再塞成返回位，避免局部 `f: (x: Int) -> Int` 的
+                        // 调用结果被推成函数类型。无函数标注时保持原有推断。
+                        let fn_type = match type_annotation.as_ref() {
+                            Some(annot @ crate::ast::Type::Fn { .. }) => annot.clone().into(),
+                            _ => {
+                                let param_types: Vec<MonoType> =
+                                    params.iter().map(|_| self.solver.new_var()).collect();
+                                let return_type = type_annotation
+                                    .as_ref()
+                                    .map_or(MonoType::Void, |t| t.clone().into());
+                                MonoType::Fn {
+                                    params: param_types,
+                                    return_type: Box::new(return_type),
+                                }
+                            }
                         };
                         self.try_add_var(
                             name.clone(),

@@ -63,17 +63,18 @@ impl StatementChecker {
                     );
                     if !recv_is_type {
                         // 6.9.5-B.1c / 5A：witness-bearing 记录整体不可变——字段赋值
-                        // 拒绝。接收者只做无副作用查表（变量）；拿不到静态类型时不
-                        // 误报（嵌套接收者留 B.2 探针）。
-                        if let Expr::Var(recv_name, _) = recv.as_ref() {
-                            if let Some(info) = self.scope.get_var_info(recv_name) {
-                                self.scope.record_write_reference(
-                                    recv_name,
-                                    *stmt_span,
-                                    info.definition_span,
-                                );
+                        // 拒绝。接收者可嵌套，沿链推断并定位根绑定做同一判定。
+                        if !matches!(recv.as_ref(), Expr::Var(..)) {
+                            let _ = self.check_expr(recv);
+                        }
+                        if let Some(root) =
+                            crate::frontend::core::sema::inference::scope::ScopeManager::receiver_root_name(recv)
+                        {
+                            if let Some(info) = self.scope.get_var_info(root) {
+                                let def_span = info.definition_span;
+                                self.scope.record_write_reference(root, *stmt_span, def_span);
                             }
-                            if let Some(poly) = self.get_var(recv_name) {
+                            if let Some(poly) = self.get_var(root) {
                                 if crate::frontend::core::sema::inference::mono_type_is_witness_bearing(
                                     &poly.body,
                                     &self.type_defs,
@@ -104,6 +105,7 @@ impl StatementChecker {
                     // 容器与索引表达式都要检查（类型正确性 + 借用）
                     let _ = self.check_expr(base);
                     let _ = self.check_expr(index);
+                    self.scope.record_receiver_chain_write(base, *stmt_span);
                     if let Some(v) = value.as_deref() {
                         self.check_expr(v)?;
                     }
@@ -169,7 +171,8 @@ impl StatementChecker {
                         })
                         .cloned()
                         .collect();
-                    return self.check_fn_stmt(
+                    self.scope.mark_function_declaration(&name);
+                    let result = self.check_fn_stmt(
                         &name,
                         type_annotation.as_ref(),
                         &value_params,
@@ -178,6 +181,8 @@ impl StatementChecker {
                         *stmt_span,
                         def_span,
                     );
+                    self.scope.mark_function_declaration(&name);
+                    return result;
                 }
 
                 let (params, body_stmts) = match value {
@@ -228,6 +233,14 @@ impl StatementChecker {
                         );
                     }
                 };
+                // 只有带函数类型标注的 `name: Fn = lambda` 才是函数声明；
+                // 无标注的 `name = lambda` 是持有闭包的值绑定，供任务边界捕获。
+                let is_function_declaration = type_annotation
+                    .as_ref()
+                    .is_some_and(|t| matches!(t, crate::ast::Type::Fn { .. }));
+                if is_function_declaration {
+                    self.scope.mark_function_declaration(&name);
+                }
                 let result = self.check_fn_stmt(
                     &name,
                     type_annotation.as_ref(),
@@ -237,6 +250,9 @@ impl StatementChecker {
                     *stmt_span,
                     def_span,
                 );
+                if is_function_declaration {
+                    self.scope.mark_function_declaration(&name);
+                }
                 result
             }
             crate::ast::StmtKind::For {

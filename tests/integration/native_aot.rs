@@ -2,6 +2,8 @@
 //!
 //! 规范来源：RFC-018 §编译流程、附录 B；llvm-aot-execution §1/§2/双后端等价。
 //! 所有权契约：RFC-009 §1.1（Move/返回接管）与 §3.2（Drop、release 与递归 destroy）。
+//! C1 跨后端边界：RFC-011 §2.4（类型契约与任务失败语义）、RFC-024 §1.3（TaskScope/spawn）、
+//! `shared-ownership-and-structured-concurrency` §7（C1 跨后端证据范围）。
 //! 测试经公共构建 API 与 CLI 驱动真实 Driver，不手工构造 LLVM 或 ModuleIR。
 
 use std::path::PathBuf;
@@ -228,6 +230,68 @@ mod enabled {
             }
         }
         trace
+    }
+
+    /// 返回同一源码在 VM/AOT 边界上的失败列表；空列表表示 VM 成功、AOT O0/O2
+    /// 均以带源码位置的诊断拒绝且不产生产物。
+    fn native_aot_rejection_failures(
+        source: &str,
+        stem: &str,
+        expected_position: &str,
+        expected_details: &[&str],
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        let dir = TempDir::new().expect("AOT rejection tempdir");
+        let source_path = dir.path().join(format!("{stem}.yx"));
+        std::fs::write(&source_path, source)
+            .unwrap_or_else(|e| panic!("write AOT rejection fixture {stem}: {e}"));
+
+        let vm = Command::new(test_yx_bin())
+            .arg("run")
+            .arg(&source_path)
+            .output()
+            .expect("run VM fixture for AOT rejection boundary");
+        if !vm.status.success() {
+            failures.push(format!(
+                "VM must accept {stem} so the rejection is AOT-specific: {}",
+                String::from_utf8_lossy(&vm.stderr)
+            ));
+        }
+
+        for optimize in [false, true] {
+            let stage = if optimize { "O2" } else { "O0" };
+            let executable = dir.path().join(format!("{stem}_{stage}"));
+            let Err(error) = build_native_with_options(&source_path, &executable, false, optimize)
+            else {
+                failures.push(format!("{stem} must be rejected at AOT {stage}"));
+                continue;
+            };
+            let detail = format!("{error:#}");
+            let expected_location = format!("{}:{expected_position}", source_path.display());
+            if !detail.contains("native AOT unsupported input") {
+                failures.push(format!(
+                    "{stem} at {stage} must fail with an AOT diagnostic rather than ICE or silent success: {detail}"
+                ));
+            }
+            if !detail.contains(&expected_location) {
+                failures.push(format!(
+                    "{stem} at {stage} must carry source position {expected_location}: {detail}"
+                ));
+            }
+            for expected in expected_details {
+                if !detail.contains(expected) {
+                    failures.push(format!(
+                        "{stem} at {stage} must name {expected:?}: {detail}"
+                    ));
+                }
+            }
+            if executable.exists() {
+                failures.push(format!(
+                    "{stem} rejected at {stage} must not write a native artifact"
+                ));
+            }
+        }
+        failures
     }
 
     /// 要求同一条源码在 O0 与 O2 下都「恰好释放一次」：VM 与 O0/O2 的退出码、
@@ -10353,6 +10417,136 @@ mod enabled {
                 "unexpected output from Rust staticlib binary (optimize={optimize})"
             );
         }
+    }
+
+    // ===================== C1 跨后端边界（VM 支持 / AOT 等价或带位置拒绝） =====================
+
+    #[test]
+    fn test_native_ordinary_direct_call_values_match_vm() {
+        // Arrange：普通直接 Call 的标量返回值与 String 返回值都走普通 AOT 调用与作用域释放。
+        let source = concat!(
+            "use std.io\n",
+            "add: (a: Int, b: Int) -> Int = (a, b) => a + b\n",
+            "label: (total: Int) -> String = (total) => {\n",
+            "    return \"sum=\" + \"ok\"\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    total = add(20, 22)\n",
+            "    text = label(total)\n",
+            "    io.println(total)\n",
+            "    io.println(text)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let traces = native_owned_rc_traces(source, "ordinary_direct_call_values");
+
+        // Assert
+        for (index, (alloc, free, live)) in traces.into_iter().enumerate() {
+            let optimize = ["O0", "O2"][index];
+            assert!(
+                alloc > 0,
+                "ordinary direct call returning String must allocate a heap object ({optimize})"
+            );
+            assert_eq!(
+                free, alloc,
+                "owned String returned by ordinary direct call must be released exactly once ({optimize}): alloc={alloc} free={free} live={live}"
+            );
+            assert_eq!(
+                live, 0,
+                "ordinary direct call must not leave an owned String live after the program ends ({optimize})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_native_std_ownership_local_shared_is_rejected_with_location() {
+        // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
+        let source = concat!(
+            "use std.ownership\n",
+            "main: () -> Void = {\n",
+            "    shared = ownership.LocalShared.new(1)\n",
+            "    return\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_aot_rejection_failures(
+            source,
+            "std_ownership_local_shared_aot_boundary",
+            "3:39",
+            &[
+                "std.ownership.LocalShared.new",
+                "has no specialized AOT signature",
+            ],
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "LocalShared must be accepted by VM and rejected with a located AOT diagnostic at O0/O2 without an artifact: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_std_ownership_atomic_shared_is_rejected_with_location() {
+        // Arrange：VM 可执行 AtomicShared 构造；AOT 支持集未纳入该原生原子共享导出。
+        let source = concat!(
+            "use std.ownership\n",
+            "main: () -> Void = {\n",
+            "    shared = ownership.AtomicShared.new(7)\n",
+            "    return\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_aot_rejection_failures(
+            source,
+            "std_ownership_atomic_shared_aot_boundary",
+            "3:40",
+            &[
+                "std.ownership.AtomicShared.new",
+                "has no specialized AOT signature",
+            ],
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "AtomicShared must be accepted by VM and rejected with a located AOT diagnostic at O0/O2 without an artifact: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_spawn_is_rejected_with_location() {
+        // Arrange：VM 可执行 spawn 块；AOT 仍不在直线支持集内，禁止静默回退或 ICE。
+        let source = concat!(
+            "main: () -> Void = {\n",
+            "    r = spawn { return 3 + 4 }\n",
+            "    return\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_aot_rejection_failures(
+            source,
+            "spawn_aot_boundary",
+            "2:5",
+            &[
+                "instruction outside the straight-line AOT-1 subset",
+                "Spawn",
+            ],
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "spawn must be accepted by VM and rejected with a located AOT diagnostic at O0/O2 without an artifact: {failures:?}"
+        );
     }
 }
 

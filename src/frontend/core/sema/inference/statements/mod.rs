@@ -386,6 +386,10 @@ impl StatementChecker {
     pub fn generic_fn_type_params_snapshot(&self) -> HashMap<String, Vec<String>> {
         self.generic_fn_type_params.clone()
     }
+    /// 本模块函数泛型形参约束快照（名字 → 与声明序参数名对齐的 bounds）。
+    pub fn generic_fn_type_bounds_snapshot(&self) -> HashMap<String, Vec<Vec<MonoType>>> {
+        self.generic_fn_type_bounds.clone()
+    }
     /// 注入本模块已收集的泛型函数约束表。
     pub fn set_generic_fn_type_bounds(
         &mut self,
@@ -403,7 +407,13 @@ impl StatementChecker {
     pub(in crate::frontend::core::sema) fn take_task_boundary_captures(
         &mut self
     ) -> Vec<crate::frontend::core::sema::task_safe::RecordedTaskBoundaryCapture> {
-        std::mem::take(&mut self.task_boundary_captures)
+        let mut captures = std::mem::take(&mut self.task_boundary_captures);
+        // 结果类型在 Spawn/SpawnFor 推断时可能仍带求解器中间 TypeVar；全部语句检查完、
+        // 约束已收敛后再取事实，避免把稍后可解出的 Vec(T) 误报为缺 TaskSafe 证明。
+        for capture in &mut captures {
+            capture.ty = self.solver.resolve_type(&capture.ty);
+        }
+        captures
     }
     /// 创建新的语句检查器
     pub fn new(

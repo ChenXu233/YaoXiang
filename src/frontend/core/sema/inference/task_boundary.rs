@@ -46,13 +46,18 @@ impl TaskBoundaryProbe {
                 if info.definition_span.is_dummy() {
                     continue;
                 }
-                // 模块级函数/类型值是全局符号而非任务环境字段；模块命名空间别名
-                // 由调用方 excluded_globals 排除。
+                // 模块级函数声明/类型/模块符号是全局符号而非任务环境字段；
+                // 顶层 lambda/闭包值绑定不是函数声明，仍按可捕获绑定交给
+                // 同一 check_task_safe 判定（Fn/DepFn 默认 Unproven）。模块
+                // 命名空间别名由调用方 excluded_globals 排除。
+                if info.function_declaration
+                    && matches!(info.poly.body, MonoType::Fn { .. } | MonoType::DepFn { .. })
+                {
+                    continue;
+                }
                 if matches!(
                     info.poly.body,
-                    MonoType::Fn { .. }
-                        | MonoType::DepFn { .. }
-                        | MonoType::MetaType { .. }
+                    MonoType::MetaType { .. }
                         | MonoType::Void
                         | MonoType::LibraryRef { .. }
                         | MonoType::ExternRef { .. }
@@ -72,7 +77,7 @@ impl TaskBoundaryProbe {
     /// 任务体检查结束后，按绑定身份收集实际命中外层绑定的读写。
     pub(super) fn finish(
         self,
-        scope: &ScopeManager,
+        scope: &mut ScopeManager,
         solver: &TypeConstraintSolver,
     ) -> Vec<CapturedBinding> {
         let mut events: Vec<SemanticRefEvent> = scope
@@ -87,6 +92,12 @@ impl TaskBoundaryProbe {
         for event in events {
             let key = (event.name.clone(), event.resolves_to_span);
             if let Some(ty) = remaining.remove(&key) {
+                // 按绑定身份（名字 + 定义 span）去重：嵌套 spawn 复用同一外层
+                // 绑定时只保留一条捕获诊断；不同绑定即使同名也各自保留。
+                if scope.task_capture_recorded(&event.name, event.resolves_to_span) {
+                    continue;
+                }
+                scope.mark_task_capture_recorded(&event.name, event.resolves_to_span);
                 captures.push(CapturedBinding {
                     name: event.name,
                     ty: solver.resolve_type(&ty),

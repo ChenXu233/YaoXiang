@@ -128,6 +128,7 @@ fn test_aggregate_resolves_named_import_request_through_alias_channel() {
         signature: String::new(),
         mono_type: None,
         type_params: None,
+        type_param_bounds: None,
         param_names: None,
         type_payload: None,
         definition_span: None,

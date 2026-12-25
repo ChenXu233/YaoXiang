@@ -451,6 +451,15 @@ impl TypeChecker {
         out
     }
 
+    /// 本模块函数泛型形参约束的快照（名字 → 与 type_params 对齐的 bounds）。
+    pub fn generic_fn_type_bounds_snapshot(&self) -> HashMap<String, Vec<Vec<MonoType>>> {
+        let mut out = self.declared_fn_type_bounds.clone();
+        if let Some(c) = self.body_checker.as_ref() {
+            out.extend(c.generic_fn_type_bounds_snapshot());
+        }
+        out
+    }
+
     /// 调用点槽位名表的**导出面读取口**（E1113 跨模块接线，issue #539）。
     ///
     /// 只读本表已登记形态（`collect_function_signature` 的产物），不重新推导

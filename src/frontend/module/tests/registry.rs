@@ -62,6 +62,7 @@ fn registry_with_user_module() -> ModuleRegistry {
             signature: String::new(),
             mono_type: Some(MonoType::Int(64)),
             type_params: None,
+            type_param_bounds: None,
             param_names: None,
             type_payload: None,
             definition_span: None,

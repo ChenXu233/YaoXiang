@@ -86,6 +86,7 @@ pub fn embedded_std_module_info(
     // `TypeRef("A")`。随导出一并携带，调用方不必从签名形态反推
     // （反推区分不了类型参数与普通类型名，会误伤 `Dict(K,V)` / `File` 等）。
     let fn_type_params = checker.generic_fn_type_params_snapshot();
+    let fn_type_bounds = checker.generic_fn_type_bounds_snapshot();
 
     let mut info = ModuleInfo::new(use_path.to_string(), ModuleSource::Std);
     info.method_bindings = checker.env().method_bindings.clone();
@@ -112,6 +113,7 @@ pub fn embedded_std_module_info(
                         signature: String::new(),
                         mono_type: Some(ty),
                         type_params: None,
+                        type_param_bounds: None,
                         param_names: None,
                         type_payload,
                         // embedded yx std 模块的定义文件是虚拟路径（`<std/…>`），
@@ -159,6 +161,12 @@ pub fn embedded_std_module_info(
                             signature: String::new(),
                             mono_type: Some(ty),
                             type_params: fn_type_params.get(name).cloned(),
+                            type_param_bounds: fn_type_params.get(name).map(|params| {
+                                fn_type_bounds
+                                    .get(name)
+                                    .cloned()
+                                    .unwrap_or_else(|| vec![Vec::new(); params.len()])
+                            }),
                             param_names,
                             type_payload: None,
                             definition_span: None, // 同上：std 无真实定义文件
