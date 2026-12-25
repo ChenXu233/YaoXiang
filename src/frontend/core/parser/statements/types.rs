@@ -208,6 +208,8 @@ fn parse_type_annotation_nested(
                 )
             {
                 let mut expr = Expr::Var(name.clone(), name_span);
+                let mut qualified_name = name.clone();
+                let mut terminal_is_type = false;
                 while state.at(&TokenKind::Dot) {
                     state.bump(); // '.'
                     let Some(TokenKind::Identifier(field)) = state.current().map(|t| &t.kind)
@@ -215,6 +217,12 @@ fn parse_type_annotation_nested(
                         break;
                     };
                     let field = field.clone();
+                    terminal_is_type = field
+                        .chars()
+                        .next()
+                        .is_some_and(|first| first.is_ascii_uppercase());
+                    qualified_name.push('.');
+                    qualified_name.push_str(&field);
                     state.bump();
                     // 字段名 span 不参与语义；基名 span 供诊断定位（与值级读取不同，值级另有发射点）
                     expr = Expr::FieldAccess {
@@ -222,6 +230,11 @@ fn parse_type_annotation_nested(
                         field,
                         span: name_span,
                     };
+                }
+                // 限定类型构造器 `std.ownership.LocalShared(T)`：末段按类型命名约定大写时，
+                // 后续括号属于类型实参而非类型位常量函数调用；小写路径仍走既有依赖表达式。
+                if terminal_is_type && state.at(&TokenKind::LParen) {
+                    return parse_constructor_type(qualified_name, name_span, state);
                 }
                 field_path_seed = Some(expr);
             }

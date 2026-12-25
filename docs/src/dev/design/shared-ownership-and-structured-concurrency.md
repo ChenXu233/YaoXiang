@@ -353,7 +353,8 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   不另造持有者，未绑定的字段/局部结果由原名或聚合所有者结算；6 条原生 VM 直驱分别钉住块尾局部读取
   保留命名所有者、元组字段读取保留元组所有者、丢弃的 if/match 新鲜元组只释放选中分支，以及
   while/for 每轮丢弃的新鲜元组逐轮释放；enum/容器不在 C1 聚合派生范围，仍按各自类型规则另案；
-- C1 前端共享类型命名空间与原生生命周期契约切片：`std.ownership` 的点式原生导出名（`LocalShared.new`
+- C1 前端共享类型命名空间、原生生命周期契约与限定注解切片：`std.ownership`
+  的点式原生导出名（`LocalShared.new`
   等）按类型前缀收成嵌套合成命名空间，整模块导入、分组导入与模块别名引用可逐段解析；声明检查与表达式推断共用
   `namespace_member_fields`，叶子保留真实 native 签名供调用点实例化。前端初始化又从同一份已登记的
   `native_signatures` 取出 `LocalShared`/`AtomicShared`/`Weak` 的 `dup`/`drop`
@@ -363,10 +364,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   把平写名升格为模块限定身份，`std.ownership.Weak` 与旧 `std.weak.Weak` 不再混同；泛型 trait 查询按
   完整名义身份命中模块登记契约。5 条 VM 直驱钉住 LocalShared/AtomicShared 作用域出口、ownership Weak
   降级后复制各持有者分别释放、LocalShared 两次读产生 dup2/drop3，以及带独立命名所有者的丢弃临时值释放；
-  1 条前端回归锁定 ownership downgrade 的结果及强来源均带 `std.ownership` 身份，而 `std.weak.new`
-  仍返回
-  独立平名 Weak。`TaskSafe` 前端递归约束、独立 `SpawnError` 任务创建 ABI、显式注解的限定类型路径，
-  以及 Weak.upgrade 的 Option 容器生命周期仍未接通；
+  LocalShared 的 VM 作用域出口用例显式标注 `std.ownership.LocalShared(Int)`，仍只调用对应原生 Drop。
+  类型位的限定泛型构造器（末段为按约定大写的类型头）转成模块限定名义类型；声明校验只接纳模块注册表确有
+  `类型头.方法` 原生导出的限定名，因此规范公共名可用于返回值、局部与嵌套实参，旧平名 `Weak`
+  不会借限定写名
+  冒充。2 条前端注解回归分别钉住返回/局部/嵌套 Weak 的匹配通过，以及把 LocalShared 值标成
+  `std.ownership.AtomicShared(Int)` 时报 E1002；另有 1 条身份回归锁定 ownership
+  downgrade 的结果及强来源
+  均带 `std.ownership` 身份而 `std.weak.new` 仍返回独立平名 Weak。`TaskSafe` 前端递归约束、独立
+  `SpawnError` 任务创建 ABI，以及 Weak.upgrade 的 Option 容器生命周期仍未接通；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

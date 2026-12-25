@@ -112,3 +112,38 @@ fn test_native_weak_identity_separates_ownership_from_legacy_weak() {
         legacy_name.project()
     );
 }
+
+#[test]
+fn test_qualified_shared_annotations_accept_matching_module_identity() {
+    // Arrange: return, local, and nested type annotations use canonical module-qualified spelling while values come from alias calls.
+    let source = "use std.ownership\nmake: () -> std.ownership.LocalShared(Int) = () => { return ownership.LocalShared.new(5) }\nmain: () -> Void = { held: std.ownership.LocalShared(Int) = make(); weak: std.ownership.Weak(std.ownership.LocalShared(Int)) = ownership.LocalShared.downgrade(held); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "canonical std.ownership.LocalShared(Int) annotations must typecheck against native results: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_annotation_rejects_different_module_type() {
+    // Arrange: a qualified annotation must be enforced, not silently treated as an opaque proof expression.
+    let source = "use std.ownership\nmain: () -> Void = { held: std.ownership.AtomicShared(Int) = ownership.LocalShared.new(5); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E1002"),
+        "binding LocalShared to a different qualified shared type must report E1002: {:?}",
+        result.diagnostics
+    );
+}

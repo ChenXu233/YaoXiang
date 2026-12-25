@@ -3823,8 +3823,8 @@ fn test_dup_translation_zero_production_reports_source_span() {
 
 #[test]
 fn test_yx_local_shared_scope_exit_calls_native_drop() {
-    // Arrange: LocalShared is a normal library resource; its owner must lower to the exported native Drop, not generic no-op.
-    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.LocalShared.new(1); return }\nmain()\n";
+    // Arrange: a canonical qualified annotation must keep the owner typed while lowering to the exported native Drop.
+    let source = "use std.ownership\nmain: () -> Void = { shared: std.ownership.LocalShared(Int) = ownership.LocalShared.new(1); return }\nmain()\n";
 
     // Act
     let ir = native_ir(source, &[]);

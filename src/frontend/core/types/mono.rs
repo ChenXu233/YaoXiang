@@ -1486,11 +1486,18 @@ impl From<ast::Type> for MonoType {
                 // 不经此臂定格：注解消费侧的 `try_instantiate_generic_type`
                 // 先查 `generic_type_defs`，命中用户定义按记录展开，本归一只
                 // 兜住无定义时的落点。
+                let canonical = MonoType::source_container_face(&name);
+                let identity = match canonical.rsplit_once('.') {
+                    Some((module, bare)) if !module.is_empty() && !bare.is_empty() => {
+                        Nominal::item(module, bare).expect(
+                            "qualified type annotation must have a valid module and bare name",
+                        )
+                    }
+                    _ => Nominal::flat(AsRef::<str>::as_ref(&canonical))
+                        .expect("type name must be barely named and non-empty"),
+                };
                 MonoType::Generic {
-                    name: Nominal::flat(AsRef::<str>::as_ref(
-                        &(MonoType::source_container_face(&name)),
-                    ))
-                    .expect("type name must be bare and non-empty"),
+                    name: identity,
                     args: args.into_iter().map(MonoType::from).collect(),
                 }
             }

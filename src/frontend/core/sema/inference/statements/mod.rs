@@ -512,8 +512,12 @@ impl StatementChecker {
             .type_identity(
                 crate::frontend::core::sema::import_face::WrittenTypeName::from_ast(written),
             )
-            .unwrap_or_else(|| {
-                Nominal::flat(written).expect("type name must be bare and non-empty")
+            .unwrap_or_else(|| match written.rsplit_once('.') {
+                Some((module, bare)) if !module.is_empty() && !bare.is_empty() => {
+                    Nominal::item(module, bare)
+                        .expect("qualified written type must have a valid module and bare name")
+                }
+                _ => Nominal::flat(written).expect("type name must be bare and non-empty"),
             })
     }
     /// 名义类型 → `env.types` 本地表项（身份索引；平路径回落裸名）。

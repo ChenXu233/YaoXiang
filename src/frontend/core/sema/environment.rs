@@ -1222,6 +1222,20 @@ impl TypeEnvironment {
         if self.has_trait(name) {
             return true;
         }
+        // 限定写名只承认模块注册表中以 `类型头.方法` 导出的原生不透明类型族。
+        // 例如 std.ownership.Weak(S) 有 std.ownership.Weak.{dup,drop,...}；旧
+        // std.weak.Weak 没有类型限定导出，不能借限定写名冒充同一身份。
+        if let Some((module, bare)) = name.rsplit_once('.') {
+            return self.module_registry.get(module).is_some_and(|module| {
+                module.exports.values().any(|export| {
+                    export
+                        .name
+                        .strip_prefix(bare)
+                        .is_some_and(|suffix| suffix.starts_with('.'))
+                        && matches!(export.kind, crate::frontend::module::ExportKind::Function)
+                })
+            });
+        }
         // std 导出类型：`Error`/`File`/`Native`/`Weak`/`Arc` 等由 Rust 侧登记，
         // 只活在模块注册表里。逐个 std 子模块查同名 Type 导出。
         self.std_export_type_name(name)

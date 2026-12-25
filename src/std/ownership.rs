@@ -5,8 +5,9 @@
 //! `std.ownership.LocalShared`/`std.ownership.AtomicShared`/`std.ownership.Weak` 的
 //! Dup/Drop 契约，因此普通调用与绑定由所有权层生成隐式复制、消耗后的释放，并降级
 //! 为对这里 native 目标的调用。三个类型头在本模块的签名中取得模块限定名义身份，
-//! 与仅有平名的旧 `std.weak.Weak` 分离；`TaskSafe` 派生与最小任务 ABI 仍由任务
-//! 切片接入。本模块不注册伪造的前端类型族。
+//! 与仅有平名的旧 `std.weak.Weak` 分离；同一组规范限定名也可直接写在返回值、局部
+//! 变量与嵌套类型实参的注解上，与原生返回身份一致。`TaskSafe` 派生与最小任务 ABI
+//! 仍由任务切片接入。本模块不注册伪造的前端类型族。
 
 use crate::backends::common::ownership::{
     atomic_shared_downgrade, atomic_shared_drop, atomic_shared_dup, atomic_shared_get,
