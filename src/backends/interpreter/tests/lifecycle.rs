@@ -3460,6 +3460,98 @@ fn test_native_destructure_nested_block_drops_move_var_fields() {
 }
 
 #[test]
+fn test_native_while_value_tail_dup_source_multiple_iterations_balances_holders() {
+    // Arrange: 多轮 while 的体尾每轮读取 Dup 契约源变量，每轮产生一个副本并由下一轮覆写释放旧持有者。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = {
+            source = ProbeHandle(1)
+            mut i = 0
+            last = while i < 2 { i = i + 1; source }
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "multi-iteration while Dup tail source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        2,
+        "each loop iteration must Dup the tail source exactly once"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        3,
+        "the overwritten first copy, final last binding, and source must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "multi-iteration while Dup tail must not leak or double drop"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the final holder drop may destroy the payload"
+    );
+}
+
+#[test]
+fn test_native_while_value_zero_iterations_does_not_drop_void_as_resource() {
+    // Arrange: 零轮 while 的结果槽只有既有 Void 初始值；不得把它当作已构造的 LinearHandle 调用户 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = {
+            anchor = LinearHandle(0)
+            mut i = 0
+            last = while i < 0 { i = i + 1; LinearHandle(1) }
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "zero-iteration while value source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "zero iterations must not Dup any body resource"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the constructed anchor may execute user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "zero-iteration while residue must not consume the anchor holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "anchor payload must be destroyed exactly once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

@@ -769,6 +769,7 @@ struct SavedFrame {
     frame_slot_types: std::collections::HashMap<usize, MonoType>,
     frame_upvalue_types: std::collections::HashMap<usize, MonoType>,
     ownership_flags: std::collections::HashMap<(usize, String), usize>,
+    possibly_unowned_bindings: std::collections::HashSet<(usize, String)>,
     ownership_flag_inits: Vec<Instruction>,
 }
 
@@ -810,6 +811,7 @@ impl<'a> NestedBodyGuard<'a> {
             frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
             frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
             ownership_flags: std::mem::take(&mut gen.ownership_flags),
+            possibly_unowned_bindings: std::mem::take(&mut gen.possibly_unowned_bindings),
             ownership_flag_inits: std::mem::take(&mut gen.ownership_flag_inits),
         };
         gen.cur_frame = gen.alloc_frame();
@@ -838,6 +840,7 @@ impl<'a> NestedBodyGuard<'a> {
             frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
             frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
             ownership_flags: std::mem::take(&mut gen.ownership_flags),
+            possibly_unowned_bindings: std::mem::take(&mut gen.possibly_unowned_bindings),
             ownership_flag_inits: std::mem::take(&mut gen.ownership_flag_inits),
         };
         gen.cur_frame = gen.alloc_frame();
@@ -875,6 +878,8 @@ impl Drop for NestedBodyGuard<'_> {
         self.gen.frame_slot_types = std::mem::take(&mut self.saved.frame_slot_types);
         self.gen.frame_upvalue_types = std::mem::take(&mut self.saved.frame_upvalue_types);
         self.gen.ownership_flags = std::mem::take(&mut self.saved.ownership_flags);
+        self.gen.possibly_unowned_bindings =
+            std::mem::take(&mut self.saved.possibly_unowned_bindings);
         self.gen.ownership_flag_inits = std::mem::take(&mut self.saved.ownership_flag_inits);
         if let Some((next_temp, temp_high_water)) = self.saved.counters {
             self.gen.next_temp = next_temp;

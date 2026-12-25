@@ -343,7 +343,11 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   或模式绑定名去重，外层变量在臂后仍可读；变量/字段/索引 scrutinee 的模式绑定仍保持既有单持有者；
   `wrapped` 中定义块支配全部使用、且定义先于同块使用的跨轮回边 SSA 值，按块级活跃性
   在本轮最后使用后且不再活出时发 `Drop(Value)`（寄存器分配仍把 `wrapped` 整值保守扩到函数末）；
-  入口路径可绕过定义或同块先用后定义的 `wrapped` 形态仍整值跳过，零迭代仍为既有 Void 残留；
+  入口路径可绕过定义或同块先用后定义的 `wrapped` 形态仍整值跳过；零迭代 while 的表达式结果仍是
+  既有 Void 占位，但直接值绑定先把 owning flag 置 false，只有体尾实际写入结果槽才经
+  mark_owning_flag_after_write 置 true，并登记为可能未产出持有者的绑定：其作用域出口、提前返回与
+  覆写等 typed Drop 即便计划未标 conditional 也统一经 owning flag 守卫，不再对零迭代的 Void 占位
+  调用用户 Drop；多轮 while 体尾读 Dup 契约源变量的每轮隐式 Dup 与旧持有者覆写有 VM 直驱；
   其他非调用来源的死值的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live

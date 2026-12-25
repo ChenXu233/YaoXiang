@@ -281,6 +281,9 @@ pub struct AstToIrGenerator {
     pub(super) current_plan_id: PlanId,
     /// 契约局部绑定（作用域深度, 名字）→ owning 标志槽；仅新 Drop 契约使用。
     pub(super) ownership_flags: HashMap<(usize, String), usize>,
+    /// 可能从未产出持有者的绑定（如零迭代 while 的值绑定）：其 typed Drop 即使
+    /// 计划未标 conditional，也必须经 owning 标志守卫，不能直接释放初始占位。
+    pub(super) possibly_unowned_bindings: HashSet<(usize, String)>,
     pub(super) owned_move_values: HashSet<(crate::middle::ir::ir::FrameId, u32)>,
     /// 函数入口统一初始化 false，避免未走到的声明分支留下 Void 条件。
     pub(super) ownership_flag_inits: Vec<Instruction>,
@@ -535,6 +538,7 @@ impl AstToIrGenerator {
             cur_span: Span::dummy(),
             cur_locals: Vec::new(),
             ownership_flags: HashMap::new(),
+            possibly_unowned_bindings: HashSet::new(),
             owned_move_values: HashSet::new(),
             ownership_flag_inits: Vec::new(),
             // 帧 0 = 模块级初始化序列；嵌套函数体在 NestedBodyGuard 里领新帧号。

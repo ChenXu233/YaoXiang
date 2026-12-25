@@ -330,8 +330,11 @@ impl AstToIrGenerator {
                 .at(span)
                 .build()
             })?;
+        let maybe_unowned = self
+            .possibly_unowned_bindings
+            .contains(&(self.cur_locals[slot].scope_depth, drop.var.clone()));
         let call = self.typed_drop(Operand::Local(slot), drop.ty.clone(), span)?;
-        if !drop.conditional {
+        if !drop.conditional && !maybe_unowned {
             instructions.push(call);
             instructions.push(Instruction::Load {
                 dst: Operand::Local(flag),

@@ -1254,6 +1254,7 @@ impl AstToIrGenerator {
                     idx
                 };
 
+                let mut owning_flag_managed_by_while = false;
                 if let Some(expr) = initializer {
                     // #299 §2：字面量上下文落点——Array 注解直接作用于 List 字面量时，
                     // 生成定长数组构造而非 List。禁止隐式 List→Array 转换：仅字面量种子直接落 Array。
@@ -1311,7 +1312,13 @@ impl AstToIrGenerator {
                                 .flatten()
                                 .any(|drop| drop.var == name && drop.conditional)
                         {
+                            // 循环体尾每次实际写出结果槽后由 mark_owning_flag_after_write 置回
+                            // true；零迭代或从未产出体值时标志必须保持 false，不能把初始
+                            // Void 占位按静态资源类型执行用户 Drop。
+                            let flag_key = (self.cur_locals[var_idx].scope_depth, name.clone());
+                            self.possibly_unowned_bindings.insert(flag_key);
                             self.set_ownership_flag(&name, var_idx, false, instructions)?;
+                            owning_flag_managed_by_while = true;
                         }
                         self.generate_expr_ir(
                             expr,
@@ -1327,7 +1334,9 @@ impl AstToIrGenerator {
                         span: self.cur_span,
                     });
                 }
-                self.initialize_ownership_flag(&name, var_idx, instructions)?;
+                if !owning_flag_managed_by_while {
+                    self.initialize_ownership_flag(&name, var_idx, instructions)?;
+                }
             }
             ast::StmtKind::If {
                 condition,

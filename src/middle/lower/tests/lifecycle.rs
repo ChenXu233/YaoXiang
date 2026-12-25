@@ -1537,8 +1537,8 @@ fn test_drop_lowering_overwrite_dup_result_releases_once() {
 
 #[test]
 fn test_drop_lowering_while_value_binding_drops_final_holder() {
-    // Arrange: while 表达式体尾值绑定 last，作用域出口必须降级为一次用户 Drop 调用；
-    // 此前类型账本键指向嵌套语句导致 last 只落通用 Drop（VM 为 NOP）。
+    // Arrange: while 表达式体尾值绑定 last，循环体尾覆写与作用域出口都必须经 owning flag
+    // 守卫的 typed Drop；零迭代时标志为 false，守卫跳过初始 Void 占位。
     let source = format!(
         "{PROBE_CONTRACT}\n\
         main: () -> Void = {{ mut i = 0; last = while i < 1 {{ i = i + 1; ProbeHandle(1) }}; return }}"
@@ -1550,12 +1550,47 @@ fn test_drop_lowering_while_value_binding_drops_final_holder() {
         .into_iter()
         .cloned()
         .collect();
+    let guards = instructions
+        .iter()
+        .filter(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Call {
+                    func: Operand::Const(ConstValue::String(target)),
+                    ..
+                } if target.starts_with("__yx_drop_if_owned_")
+            )
+        })
+        .count();
+    let executed_drops = module
+        .functions
+        .iter()
+        .flat_map(|function| match &function.body {
+            FunctionBody::Code { blocks, .. } => blocks
+                .iter()
+                .flat_map(|block| block.instructions.iter())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .filter(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Call {
+                    func: Operand::Const(ConstValue::String(target)),
+                    ..
+                } if target == "ProbeHandle.drop"
+            )
+        })
+        .count();
 
     // Assert
     assert_eq!(
-        contract_call_count(&instructions, "ProbeHandle.drop"),
-        1,
-        "the while value binding must execute exactly one typed user Drop at scope exit: {instructions:?}"
+        executed_drops, 1,
+        "the guarded helper must contain exactly one typed user Drop: {instructions:?}"
+    );
+    assert_eq!(
+        guards, 2,
+        "both the per-iteration overwrite and the optional binding's scope-exit typed Drop must be guarded: {instructions:?}"
     );
 }
 
