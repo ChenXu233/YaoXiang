@@ -10,6 +10,7 @@ use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::import_face::{ImportFace, WrittenTypeName};
 use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
+use crate::frontend::core::types::const_data::ConstValue;
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::MonoType;
 use crate::frontend::module::registry::ModuleRegistry;
@@ -30,6 +31,64 @@ fn check_probe_unit(source: &str) -> TypeCheckResult {
     let module = parse_probe_module(source);
     let mut checker = TypeChecker::new("ownership-namespace-probe");
     checker.check_module(&module, &TypeLevelNamespace::scan_one(&module))
+}
+
+fn build_probe_face(module: &crate::ast::Module) -> ImportFace {
+    let registry = ModuleRegistry::with_std();
+    ImportFace::build(module, &registry, "")
+}
+
+fn probe_annotations(module: &crate::ast::Module) -> Vec<&crate::ast::Type> {
+    module
+        .items
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            crate::ast::StmtKind::Assign {
+                type_annotation: Some(ty),
+                ..
+            } => Some(ty),
+            _ => None,
+        })
+        .collect()
+}
+
+fn probe_param_type(
+    face: &ImportFace,
+    annotation: &crate::ast::Type,
+) -> MonoType {
+    let converted = face.mono_from_annotation(annotation);
+    let MonoType::Fn { params, .. } = converted else {
+        panic!("probe annotation must convert to a function type: {converted:?}");
+    };
+    params
+        .first()
+        .cloned()
+        .expect("probe function must keep its parameter")
+}
+
+fn shared_local_argument(arg: MonoType) -> MonoType {
+    MonoType::Generic {
+        name: Nominal::item("std.ownership", "LocalShared")
+            .expect("std.ownership.LocalShared must be a valid identity"),
+        args: vec![arg],
+    }
+}
+
+fn array_with_length(
+    element: MonoType,
+    len: i128,
+) -> MonoType {
+    MonoType::Generic {
+        name: Nominal::flat("Array").expect("Array must be a valid bare type name"),
+        args: vec![
+            element,
+            MonoType::Literal {
+                name: len.to_string(),
+                value: ConstValue::Int(len),
+                base_type: Box::new(MonoType::Int(64)),
+            },
+        ],
+    }
 }
 
 #[test]
@@ -513,6 +572,192 @@ fn test_qualified_legacy_weak_cannot_impersonate_ownership_weak() {
             .iter()
             .any(|diagnostic| diagnostic.code == "E1003"),
         "std.weak.Weak has no qualified type identity and must report E1003: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_converts_array_const_literal_argument() {
+    // Arrange: both canonical and aliased qualified natives wrap Array(Int, 2) in their type argument list.
+    let module = parse_probe_module(
+        "use std.ownership as own\nprobe_std: (x: std.ownership.LocalShared(Array(Int, 2))) -> Int = 0\nprobe_alias: (x: own.LocalShared(Array(Int, 2))) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let expected = shared_local_argument(array_with_length(MonoType::Int(64), 2));
+    let annotations = probe_annotations(&module);
+
+    // Act & Assert
+    assert_eq!(
+        annotations.len(),
+        2,
+        "fixture must expose both probe annotations"
+    );
+    for annotation in annotations {
+        assert_eq!(
+            probe_param_type(&face, annotation),
+            expected,
+            "qualified shared Array(Int, 2) argument must keep its declared identity and const length"
+        );
+    }
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_converts_array_const_expression_argument() {
+    // Arrange: the Array length type argument is an arithmetic const expression inside the qualified call.
+    let module = parse_probe_module(
+        "use std.ownership as own\nprobe: (x: own.LocalShared(Array(Int, 1 + 1))) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let expected = shared_local_argument(array_with_length(MonoType::Int(64), 2));
+    let annotations = probe_annotations(&module);
+
+    // Act & Assert
+    let annotation = annotations
+        .first()
+        .expect("fixture must expose the probe annotation");
+    assert_eq!(
+        probe_param_type(&face, annotation),
+        expected,
+        "qualified shared Array(Int, 1 + 1) argument must fold its const length to 2"
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_converts_ref_argument() {
+    // Arrange: the qualified shared argument is a reference type, not a value borrow expression.
+    let module = parse_probe_module(
+        "use std.ownership as own\nprobe: (x: own.LocalShared(&Int)) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let expected = shared_local_argument(MonoType::Ref {
+        mutable: false,
+        inner: Box::new(MonoType::Int(64)),
+    });
+    let annotations = probe_annotations(&module);
+
+    // Act & Assert
+    let annotation = annotations
+        .first()
+        .expect("fixture must expose the probe annotation");
+    assert_eq!(
+        probe_param_type(&face, annotation),
+        expected,
+        "qualified shared &Int argument must convert to a Ref(Int) type"
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_converts_fn_argument() {
+    // Arrange: the qualified shared argument is a function type whose arrow cannot be a value expression.
+    let module = parse_probe_module(
+        "use std.ownership as own\nprobe: (x: own.LocalShared((Int) -> Int)) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let expected = shared_local_argument(MonoType::Fn {
+        params: vec![MonoType::Int(64)],
+        return_type: Box::new(MonoType::Int(64)),
+    });
+    let annotations = probe_annotations(&module);
+
+    // Act & Assert
+    let annotation = annotations
+        .first()
+        .expect("fixture must expose the probe annotation");
+    assert_eq!(
+        probe_param_type(&face, annotation),
+        expected,
+        "qualified shared function type argument must convert to Fn(Int) -> Int"
+    );
+}
+
+#[test]
+fn test_qualified_assert_type_family_is_visible_without_identity() {
+    // Arrange: std.assert.Assert is a type family with no Nominal identity but is legally visible through its imported namespace.
+    let source = "use std.assert\nCapped: (N: Int) -> Type = { _ok: std.assert.Assert(N > 0) }\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "qualified std.assert.Assert type family must be accepted without gaining a Nominal identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_error_type_family_is_visible_without_identity() {
+    // Arrange: std.result.Error is a phantom type family accepted in path and call spellings after importing its namespace.
+    let module = parse_probe_module(
+        "use std.result\nprobe_path: (x: std.result.Error) -> Int = 0\nprobe_call: (x: std.result.Error(Int)) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let source = "use std.result\nprobe_path: (x: std.result.Error) -> Int = 0\nprobe_call: (x: std.result.Error(Int)) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+    let error_identity = face.type_identity(WrittenTypeName::from_ast("std.result.Error"));
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "qualified std.result.Error type family must be accepted without gaining a module identity: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        error_identity, None,
+        "std.result.Error must remain an undeclared phantom type family with no Nominal identity"
+    );
+    for annotation in probe_annotations(&module) {
+        let param = probe_param_type(&face, annotation);
+        match param {
+            MonoType::Generic { name, .. } | MonoType::TypeRef(name) => assert!(
+                name.module().is_empty(),
+                "phantom Error conversion must not carry module identity: {}",
+                name.project()
+            ),
+            other => panic!("phantom Error must convert to a flat type: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn test_bare_assert_and_error_type_families_remain_accepted() {
+    // Arrange: bare imported type-family names stay valid while qualified phantom visibility is added.
+    let source = "use std.assert.{Assert}\nuse std.result.{Error}\nok_assert: (x: Assert(1 > 0)) -> Int = 0\nok_error: (x: Error) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "bare Assert and Error type families must remain accepted: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_unknown_type_names_still_report_e1003() {
+    // Arrange: imported namespaces with unknown type names must still be rejected after accepting visible phantom families.
+    let source = "use std.assert\nuse std.result\nbad_assert: (x: std.assert.Bogus) -> Int = 0\nbad_error: (x: std.result.Errorz) -> Int = 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    let unknown: Vec<&str> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E1003")
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert!(
+        unknown.len() == 2
+            && unknown.iter().any(|m| m.contains("Bogus"))
+            && unknown.iter().any(|m| m.contains("Errorz")),
+        "unknown qualified type names must still report E1003: {:?}",
         result.diagnostics
     );
 }

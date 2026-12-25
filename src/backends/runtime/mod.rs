@@ -16,7 +16,7 @@ pub mod task_value;
 #[cfg(test)]
 mod tests;
 
-pub use engine::TaskPoll;
+pub use engine::{SpawnError, TaskPoll};
 #[cfg(not(target_arch = "wasm32"))]
 pub use facade::CoopTaskFn;
 pub use facade::{Runtime, RuntimeConfig, RuntimeFacadeError, RuntimeMode, SpawnHandle, TaskFn};

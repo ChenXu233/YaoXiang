@@ -563,6 +563,18 @@ impl TraitTable {
             is_marker: false,
         });
 
+        // TaskSafe（标记 trait，RFC-011 §跨任务能力 TaskSafe）：注册只负责约束名与
+        // 泛型参数分类；三态结构判定由 sema::task_safe 完成，不接入本文件的 bool
+        // satisfies 路径，避免把未知当 false 或把 Enum 无条件放行。
+        self.add_trait(TraitDefinition {
+            name: "TaskSafe".to_string(),
+            methods: HashMap::new(),
+            parent_traits: Vec::new(),
+            generic_params: Vec::new(),
+            span: None,
+            is_marker: true,
+        });
+
         // Resource（标记 trait）
         self.add_trait(TraitDefinition {
             name: "Resource".to_string(),

@@ -90,6 +90,10 @@ pub struct ImportFace {
     /// `type_path("prefix.rest")` 仅在 `rest` 确为该模块的类型导出时返回类型身份，
     /// 防止普通模块函数调用（如 `string.parse_int("42")`）被 D-6 误记为类型身份。
     namespace_types: HashMap<String, HashSet<String>>,
+    /// 已导入命名空间模块中**可见但无身份**的类型族/幻名导出名集合
+    /// （`ExportKind::Type` 且 `mono_type=None`）。校验可见性用；不参与
+    /// `type_identity` / `type_path` 的身份解析。
+    namespace_type_families: HashMap<String, HashSet<String>>,
     /// 已导入命名空间模块的普通值导出名（函数/常量）。类型位中带括号的小写
     /// 点式调用若命中这里，仍属于依赖常量表达式，不按错拼类型名处理。
     namespace_values: HashMap<String, HashSet<String>>,
@@ -164,20 +168,27 @@ impl ImportFace {
             if let Some(exports) = registry.get_exports(module_path) {
                 // 只有经 TypeDefinition 声明的 Type（mono_type Some）才构成限定
                 // 类型身份；mono_type=None 的幻名/类型族（如 std.result.Error /
-                // std.assert.Assert）只保留裸名可见面，不得借模块前缀获得身份。
-                let mut type_names: HashSet<String> = exports
-                    .iter()
-                    .filter(|(_, export)| {
-                        export.kind == ExportKind::Type && export.mono_type.is_some()
-                    })
-                    .map(|(name, _)| name.clone())
-                    .collect();
+                // std.assert.Assert）不借模块前缀获得身份，但作为合法可见类型
+                // 登记在独立的可见性集合中供校验接受。
+                let mut type_names: HashSet<String> = HashSet::new();
+                let mut type_family_names: HashSet<String> = HashSet::new();
+                for (name, export) in exports.iter() {
+                    if export.kind == ExportKind::Type {
+                        if export.mono_type.is_some() {
+                            type_names.insert(name.clone());
+                        } else {
+                            type_family_names.insert(name.clone());
+                        }
+                    }
+                }
                 // 原生不透明泛型族的类型头也属于该模块导出的类型面；声明元数
                 // 与类型头共同成立，不能仅凭任意 `前缀.任意大写名` 猜测身份。
                 if let Some(native_module) = registry.get(module_path) {
                     type_names.extend(native_module.native_type_arities.keys().cloned());
                 }
                 face.namespace_types.insert(module_path.clone(), type_names);
+                face.namespace_type_families
+                    .insert(module_path.clone(), type_family_names);
                 let value_names: HashSet<String> = exports
                     .iter()
                     .filter(|(name, export)| {
@@ -436,6 +447,29 @@ impl ImportFace {
         }
         let module = self.namespace_module(prefix).unwrap_or(prefix);
         self.namespace_types.contains_key(module) || self.namespace_values.contains_key(module)
+    }
+
+    /// 写出限定路径是否指向已导入模块中**合法可见**的类型或类型族
+    /// （含 `mono_type=None` 的幻名/类型族）。可见性不等于身份：
+    /// 身份仍只由 [`Self::type_identity`] 的收紧集合给出。
+    pub fn is_visible_qualified_type(
+        &self,
+        written: &str,
+    ) -> bool {
+        let Some((prefix, bare)) = written.rsplit_once('.') else {
+            return false;
+        };
+        if prefix.is_empty() || bare.is_empty() || bare.contains('.') {
+            return false;
+        }
+        let module = self.namespace_module(prefix).unwrap_or(prefix);
+        self.namespace_types
+            .get(module)
+            .is_some_and(|types| types.contains(bare))
+            || self
+                .namespace_type_families
+                .get(module)
+                .is_some_and(|types| types.contains(bare))
     }
 
     /// 命名空间前缀（`use lib` 的 `lib` / `use lib as l` 的 `l`）→ 模块键

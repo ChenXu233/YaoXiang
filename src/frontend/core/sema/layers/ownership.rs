@@ -202,6 +202,72 @@ fn resolve_lifecycle_type(
     }
 }
 
+/// 按类型身份取和类型变体声明与类型形参名（声明序）。
+///
+/// 先查当前环境已登记的本模块/导入类型；对未显式导入、但由 std 签名引用到的
+/// 声明类型（如 Weak.upgrade 返回的 std.option.Option），回落到注册表里的导出载荷。
+fn sum_type_shape(
+    env: &crate::frontend::core::sema::environment::TypeEnvironment,
+    name: &crate::frontend::core::types::identity::Nominal,
+) -> Option<(
+    Vec<crate::frontend::core::sema::environment::SumVariantDef>,
+    Vec<String>,
+)> {
+    if let Some(variants) = env.sum_type_by_nominal(name) {
+        let params = env
+            .generic_type_def_by_nominal(name)
+            .map(|def| def.type_param_names.clone())
+            .unwrap_or_default();
+        return Some((variants.clone(), params));
+    }
+    if name.module().is_empty() {
+        return None;
+    }
+    let payload = env
+        .module_registry
+        .get(name.module())?
+        .exports
+        .get(name.bare())?
+        .type_payload
+        .as_ref()?;
+    if payload.sum_variants.is_empty() {
+        return None;
+    }
+    let params = payload
+        .type_def
+        .as_ref()
+        .map(|def| def.type_param_names.clone())
+        .unwrap_or_default();
+    Some((payload.sum_variants.clone(), params))
+}
+
+/// 和类型某变体在给定实参下的载荷类型：无参变体无载荷，多参变体以元组承载。
+fn sum_variant_payload_type(
+    variant: &crate::frontend::core::sema::environment::SumVariantDef,
+    param_names: &[String],
+    args: &[MonoType],
+) -> Option<MonoType> {
+    if variant.params.is_empty() {
+        return None;
+    }
+    let concrete: Vec<MonoType> = variant
+        .params
+        .iter()
+        .map(|param| {
+            crate::frontend::core::sema::environment::TypeEnvironment::replace_type_params(
+                param,
+                param_names,
+                args,
+            )
+        })
+        .collect();
+    Some(if concrete.len() == 1 {
+        concrete.into_iter().next().expect("one concrete param")
+    } else {
+        MonoType::make_tuple(concrete)
+    })
+}
+
 fn lifecycle_self_type<'a>(
     args: &'a [MonoType],
     impl_type: &str,
@@ -1881,8 +1947,14 @@ impl OwnershipChecker {
             MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args
                 .iter()
                 .any(|elem| self.has_drop_contract_deep(elem, depth - 1)),
-            MonoType::Generic { name, args } if name == "Option" && args.len() == 1 => {
-                self.has_drop_contract_deep(&args[0], depth - 1)
+            MonoType::Generic { name, args } => {
+                let Some((variants, param_names)) = sum_type_shape(env, name) else {
+                    return false;
+                };
+                variants.iter().any(|variant| {
+                    sum_variant_payload_type(variant, &param_names, args)
+                        .is_some_and(|payload| self.has_drop_contract_deep(&payload, depth - 1))
+                })
             }
             MonoType::Struct(st) => st
                 .instantiated_fields()
@@ -2328,6 +2400,7 @@ impl OwnershipChecker {
             return;
         }
         if self.has_drop_contract(&ty) {
+            let ty = self.drop_plan_type_unbounded(&ty);
             self.move_sites.insert(
                 span,
                 TypedDrop {
@@ -2351,6 +2424,7 @@ impl OwnershipChecker {
             return;
         }
         if self.has_drop_contract(&ty) {
+            let ty = self.drop_plan_type_unbounded(&ty);
             self.overwrite_drops.insert(
                 self.current_plan_id,
                 vec![TypedDrop {
@@ -2395,8 +2469,10 @@ impl OwnershipChecker {
         let depth = self.binding_scope_depth(name);
         self.scope_drops
             .push((last.plan_id, depth, name.to_string(), true));
-        self.drop_type_facts
-            .insert((last.plan_id, depth, name.to_string()), ty);
+        self.drop_type_facts.insert(
+            (last.plan_id, depth, name.to_string()),
+            self.drop_plan_type_unbounded(&ty),
+        );
     }
 
     fn binding_scope_depth(
@@ -2437,6 +2513,7 @@ impl OwnershipChecker {
                     continue;
                 };
                 if self.has_drop_contract(&ty) {
+                    let ty = self.drop_plan_type_unbounded(&ty);
                     candidates.push(TypedDrop {
                         var: var.clone(),
                         ty,
@@ -2474,6 +2551,57 @@ impl OwnershipChecker {
         let env_ptr = self.env?;
         let env = unsafe { &*env_ptr };
         env.types.get(name).map(|poly| poly.body.clone())
+    }
+
+    /// Drop 计划类型：把别名展开成 lowering 能直接判定的结构（lowering 没有别名表），
+    /// 只用于存入 TypedDrop / drop_type_facts；证明判定仍走原始类型。
+    fn drop_plan_type_unbounded(
+        &self,
+        ty: &MonoType,
+    ) -> MonoType {
+        let mut visited = HashSet::new();
+        self.drop_plan_type(ty, Self::MAX_COPY_DERIVE_DEPTH, &mut visited)
+    }
+
+    fn drop_plan_type(
+        &self,
+        ty: &MonoType,
+        depth: usize,
+        visited: &mut HashSet<crate::frontend::core::types::identity::Nominal>,
+    ) -> MonoType {
+        if depth == 0 {
+            return ty.clone();
+        }
+        let Some(env_ptr) = self.env else {
+            return ty.clone();
+        };
+        let env = unsafe { &*env_ptr };
+        let ty = resolve_lifecycle_type(env, ty);
+        match ty {
+            MonoType::TypeRef(name) => {
+                if !visited.insert(name.clone()) {
+                    return MonoType::TypeRef(name);
+                }
+                let expanded = match self.resolve_type_def(name.bare()) {
+                    Some(body) => self.drop_plan_type(&body, depth - 1, visited),
+                    None => MonoType::TypeRef(name.clone()),
+                };
+                visited.remove(&name);
+                expanded
+            }
+            MonoType::Generic { name, args } => MonoType::Generic {
+                name,
+                args: args
+                    .iter()
+                    .map(|arg| self.drop_plan_type(arg, depth - 1, visited))
+                    .collect(),
+            },
+            MonoType::Ref { mutable, inner } => MonoType::Ref {
+                mutable,
+                inner: Box::new(self.drop_plan_type(&inner, depth - 1, visited)),
+            },
+            other => other,
+        }
     }
 
     /// #256：变量语义分类——先查账本（作用域内层优先），再查 env（顶层/函数绑定），
@@ -3003,6 +3131,7 @@ impl OwnershipChecker {
             .lookup_var_type(var)
             .filter(|ty| self.has_drop_contract(ty))
             .map(|ty| {
+                let ty = self.drop_plan_type_unbounded(&ty);
                 self.loop_vars.push(TypedDrop {
                     var: var.to_string(),
                     ty,
@@ -3778,6 +3907,7 @@ impl OwnershipChecker {
                                 if self.classify_var(&param.name) == CopySemantics::Move
                                     && self.has_drop_contract(&ty)
                                 {
+                                    let ty = self.drop_plan_type_unbounded(&ty);
                                     self.loop_vars.push(TypedDrop {
                                         var: param.name.clone(),
                                         ty,
@@ -4154,6 +4284,7 @@ impl OwnershipChecker {
                         continue;
                     };
                     if self.has_drop_contract(&ty) {
+                        let ty = self.drop_plan_type_unbounded(&ty);
                         let entry = typed_drops.entry(plan_id).or_default();
                         if !entry
                             .iter()
@@ -4422,6 +4553,7 @@ impl OwnershipChecker {
         for p in params {
             if let Some(t) = self.lookup_var_type(&p.name) {
                 if self.classify_var(&p.name) == CopySemantics::Move && self.has_drop_contract(&t) {
+                    let t = self.drop_plan_type_unbounded(&t);
                     self.loop_vars.push(TypedDrop {
                         var: p.name.clone(),
                         ty: t,

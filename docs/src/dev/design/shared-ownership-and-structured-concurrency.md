@@ -378,14 +378,35 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   类型头，`std.result.Error`/`std.assert.Assert` 等幻名/类型族不借限定写名获得模块身份。
   注解校验递归下钻限定调用实参：嵌套未知类型报 E1003、内外层漏参/多参报 E1060；纯限定路径先承认
   `resolves_type_name` 已声明类型；函数形参逐项检查后只检查返回位，每条违规仅发一次诊断。
-  `ownership_namespace` 22 条前端回归与新增 13 条限定校验边界、4 条 parser 续接测试锁定上述行为；
-  旧依赖表达式、`std.weak.Weak` 平名及未注解/显式注解的共享句柄 VM 生命周期保持原语义。
-- C1 Weak.upgrade 的 `Option(S)` 载荷生命周期：所有权契约递归把 `Option` 单实参载荷纳入 Drop 证明；
-  lowering 为 `Option(S)` 生成聚合 Drop helper，仅 Some（tag 0）取载荷并调用其 typed Drop，None 直接
-  返回；普通 Option Move/现有序列化等通道不变。3 条 VM 直驱证明 scope exit 的 Some 强句柄释放到
-  (strong,weak)=(0,0)、None 不执行载荷 Drop、丢弃 upgrade 临时也释放；红态原为作用域出口 live=1。
-  Omitting Option aggregate Dup is intentional: Option 仍为 Move，Weak.upgrade 返回只走 Drop 计划；
-  用户 enum/其余容器递归生命周期与 TaskSafe 前端约束、独立 SpawnError 任务 ABI 仍未接通；
+  `ownership_namespace` 30 条前端回归与 13 条限定校验边界、4 条 parser 续接测试锁定上述行为；
+  点式调用实参的常量泛型字面量/表达式（`Array(Int, 2)`/`Array(Int, 1 + 1)`）、引用与函数类型实参经
+  类型语法递归转换；解析失败恢复位置并回落原值表达式通道，简单名字常量仍保旧 ConstExpr(Call)
+  形状。已导入幻名/类型族（`std.assert.Assert`/`std.result.Error`）在校验面合法可见但不进
+  `type_identity`，真正未知姓名仍 E1003；旧依赖表达式、`std.weak.Weak` 平名及未注解/显式注解的
+  共享句柄 VM 生命周期保持原语义。
+- C1 通用和类型载荷的 Drop 计划：所有权层按`TypeEnvironment.sum_types`与模块注册的声明变体/形参名，
+  对每个含 Drop 载荷的变体生成 typed Drop（按真实声明标签而非硬编码 Some）；别名经
+  `drop_plan_type` 展开后存入计划，lowering 对任意有 typed_drop 计划的绑定用计划类型初始化 owning
+  标志，修复源构造与普通函数返回 `Option(Owned)` 的 E3005。原生 Weak.upgrade 的
+  `Option(S)` 路径与源级 `Option(Owned).some/none`、别名 Some/None、函数返回、用户同名反序变体均有
+  VM 回归：Some 载荷释放到 (strong,weak)=(0,0)，None 跳过并正常退出；共 8 条新 VM 用例（原 3 +
+  别名/返回/用户变体 5），lifecycle 113、ownership layers 67、native std ownership 30 通过。
+  Option 仍为 Move（不做 aggregate Dup）；非泛型 `MonoType::Enum` 与既有 Struct 字段别名内 Drop
+  仍留后续；
+- C1 任务契约最小切片：`TraitTable::with_std` 已注册规范 TaskSafe marker，`sema::task_safe` 提供唯一
+  三态 `check_task_safe(&MonoType, &TypeEnvironment)` 与 14 条单测（泛型约束分类、LocalShared/Local
+  Weak 不安全、AtomicShared 载荷和只读事实、Struct/Tuple/Enum 递归、缺事实 Unproven）。该 API 尚未
+  被任务边界/泛型约束实例化消费，Fn 无捕获环境类型事实故保守 Unproven，同步契约与用户库公开实现
+  仍缺；C1 的 TaskSafe 失败关闭尚未端到端完成；
+- C1 内部 `SpawnError` 创建 ABI：`backends::runtime` 定义独立封闭 `SpawnError`，
+  `LocalRuntime::spawn`/`Runtime::spawn`/`spawn_coop`/`SpawnHandle::spawn` 返回该错误；失败依赖与
+  Embedded 不支持的 deps/resources/cooperative 在分配 ID、写 outcome、改统计前拒绝，不留幽灵任务，
+  嵌套提交失败回传父任务。8 条测试证明红态 `Ok(TaskId)`+failed_count/ID 消耗转绿，并守护任务体
+  TaskFailure 保真、业务 Result.err 仍为 Ok 载荷。正式 YX 可见 `std.*` 模块/形状/诊断码仍由 D1
+  裁决；VM schedule_task 目前仍将创建错误字符串化为 ExecutorError::runtime，生产任务隔离接线、
+  完整 TaskScope/Future 与其余 spawn 批量失败路径归 D1；
+- 来源/访问路径证明、TaskSafe 任务边界接线与泛型实例化约束、正式 SpawnError 语言面、AOT/O0/O2
+  正负证据仍是 C1 完成前未收口项；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

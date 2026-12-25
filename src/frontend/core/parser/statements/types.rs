@@ -201,6 +201,7 @@ fn parse_type_annotation_nested(
             // 多级路径在这里也先按嵌套 `FieldAccess` 解析，由转换点拒绝（T03）。
             // 复用下方同一个 `Type::ConstExpr` 构造点（类型表门禁 T1 的构造点计数不含新站）。
             let mut field_path_seed: Option<Expr> = None;
+            let mut field_path = name.clone();
             if state.at(&TokenKind::Dot)
                 && matches!(
                     state.peek().map(|t| &t.kind),
@@ -215,6 +216,8 @@ fn parse_type_annotation_nested(
                         break;
                     };
                     let field = field.clone();
+                    field_path.push('.');
+                    field_path.push_str(&field);
                     state.bump();
                     // 字段名 span 不参与语义；基名 span 供诊断定位（与值级读取不同，值级另有发射点）
                     expr = Expr::FieldAccess {
@@ -224,6 +227,32 @@ fn parse_type_annotation_nested(
                     };
                 }
                 field_path_seed = Some(expr);
+            }
+            // 点式路径后的括号先按类型实参语法解析（走类型递归）；只有可无损
+            // 还原为值表达式节点的简单实参保留 `Type::ConstExpr(Call)` 通道，
+            // 其余结构化类型实参（Generic/Ref/Fn/Tuple/...）保留 Type AST。
+            // 类型实参语法不成立时恢复位置与诊断，回落值表达式调用通道。
+            if field_path_seed.is_some() && state.at(&TokenKind::LParen) {
+                let lparen_span = state.span();
+                if let Some(type_args) = try_parse_type_call_arguments(state) {
+                    if let Some(expr_args) = type_args
+                        .iter()
+                        .map(demote_type_argument)
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        let seed = field_path_seed
+                            .take()
+                            .expect("type call branch requires a field path seed");
+                        let plan_id = state.alloc_plan_id();
+                        let call = Expr::call(seed, expr_args, Vec::new(), lparen_span, plan_id);
+                        let expr = parse_type_position_const_expr(state, call, allow_const_expr);
+                        return wrap_const_expr(expr);
+                    }
+                    return Some(generic_type(field_path, name_span, type_args));
+                }
+                if state.is_depth_rejected() {
+                    return None;
+                }
             }
             // 后视检查：如果不是类型语法专用的 token，则作为表达式解析（blacklist）
             if field_path_seed.is_some()
@@ -241,7 +270,7 @@ fn parse_type_annotation_nested(
                     } else {
                         parse_type_position_const_expr(state, seed, allow_const_expr)
                     };
-                return Some(Type::ConstExpr(Box::new(expr)));
+                return wrap_const_expr(expr);
             }
             Some(Type::Name {
                 name,
@@ -520,11 +549,76 @@ fn parse_constructor_type(
     // 变体集随 `use` 导入，见 type-system.md §4.2），与用户自定义泛型类型
     // 走同一 `Type::Generic` 路径。类型表示仍为
     // `Generic{"Result"/"Option", args}`（MonoType 层不变）。
-    Some(Type::Generic {
+    Some(generic_type(name, name_span, args))
+}
+
+/// 类型位点式调用的类型实参列表：`(` Type (`,` Type)* `,`? `)`。
+/// 解析失败时恢复位置与诊断，交调用方回落值表达式调用通道。
+fn try_parse_type_call_arguments(state: &mut ParserState<'_>) -> Option<Vec<Type>> {
+    let saved_position = state.save_position();
+    let saved_error_count = state.error_count();
+    state.bump(); // consume '('
+    let mut args = Vec::new();
+    if state.at(&TokenKind::RParen) {
+        state.bump();
+        return Some(args);
+    }
+    loop {
+        let Some(arg) = parse_type_annotation_with(state, true, true) else {
+            if !state.is_depth_rejected() {
+                state.restore_position(saved_position);
+                state.truncate_errors(saved_error_count);
+            }
+            return None;
+        };
+        args.push(arg);
+        if state.skip(&TokenKind::Comma) {
+            if state.at(&TokenKind::RParen) {
+                state.bump();
+                break;
+            }
+            continue;
+        }
+        if state.skip(&TokenKind::RParen) {
+            break;
+        }
+        if !state.is_depth_rejected() {
+            state.restore_position(saved_position);
+            state.truncate_errors(saved_error_count);
+        }
+        return None;
+    }
+    Some(args)
+}
+
+/// 仅把可无损还原为值表达式节点的简单类型实参（名字 / 常量表达式 / 括号）
+/// 还原为 `Expr`，保持既有点式调用 AST 形状与小写依赖调用表达式通道；
+/// 其余结构化类型语法保留为 Type AST 走类型递归。
+fn demote_type_argument(ty: &Type) -> Option<Expr> {
+    match ty {
+        Type::Name { name, span } => Some(Expr::Var(name.clone(), *span)),
+        Type::ConstExpr(expr) => Some((**expr).clone()),
+        Type::Paren(inner) | Type::NamedParen { inner, .. } => demote_type_argument(inner),
+        _ => None,
+    }
+}
+
+/// 单一 `Type::ConstExpr` 包装点：点式调用与表达式通道共用，不新增 T1 构造点。
+fn wrap_const_expr(expr: Expr) -> Option<Type> {
+    Some(Type::ConstExpr(Box::new(expr)))
+}
+
+/// 单一 `Type::Generic` 构造点：裸泛型与限定类型调用共用，不新增 T1 构造点。
+fn generic_type(
+    name: String,
+    name_span: Span,
+    args: Vec<Type>,
+) -> Type {
+    Type::Generic {
         name,
         name_span,
         args,
-    })
+    }
 }
 
 /// 形参项 / 形参列表里**类型子表达式**的解析口径。

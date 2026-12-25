@@ -39,12 +39,33 @@ fn aggregate_dup_name(ty: &MonoType) -> String {
     lifecycle_device_name("__yx_aggregate_dup", ty)
 }
 
-/// `Option(S)` 的载荷类型；`None` 变体没有需要结算的字段。
-fn option_payload_type(ty: &MonoType) -> Option<&MonoType> {
-    match ty {
-        MonoType::Generic { name, args } if name == "Option" && args.len() == 1 => args.first(),
-        _ => None,
+/// 和类型声明序的载荷类型与类型形参名，供 Drop 计划按真实变体标签结算。
+type SumPayloadShape = (Vec<(String, Vec<MonoType>)>, Vec<String>);
+
+/// 和类型某变体在给定实参下的载荷类型：无参变体无载荷，多参变体以元组承载。
+fn sum_variant_payload_type(
+    params: &[MonoType],
+    param_names: &[String],
+    args: &[MonoType],
+) -> Option<MonoType> {
+    if params.is_empty() {
+        return None;
     }
+    let concrete: Vec<MonoType> = params
+        .iter()
+        .map(|param| {
+            crate::frontend::core::sema::environment::TypeEnvironment::replace_type_params(
+                param,
+                param_names,
+                args,
+            )
+        })
+        .collect();
+    Some(if concrete.len() == 1 {
+        concrete.into_iter().next().expect("one concrete param")
+    } else {
+        MonoType::make_tuple(concrete)
+    })
 }
 
 fn encode_lifecycle_type(
@@ -217,9 +238,11 @@ impl AstToIrGenerator {
                         .is_some_and(|local| local.scope_depth == drop.scope_depth + 1)
             })
             .map(|drop| drop.ty.clone());
-        // 聚合字面量的槽类型查询仍是占位 Tuple(Void,..)；其字段 Drop 契约只能以
-        // 所有权登记的计划类型为准（否则聚合 owning 标志漏建，出口报 E3005）。
-        if planned.is_none() && local_ty.as_ref().is_some_and(MonoType::is_tuple) {
+        // 聚合字面量的槽类型查询仍是占位 Tuple(Void,..)，类型别名（如
+        // `Option(Owned)`）的槽类型也不含 lowering 可判定的 Drop 结构；含 typed_drops
+        // 计划的绑定一律以所有权登记的（已展开别名的）计划类型为准，否则 owning
+        // 标志漏建、出口报 E3005。
+        if planned.is_none() {
             planned = self
                 .release_plan
                 .typed_drops
@@ -799,9 +822,6 @@ impl AstToIrGenerator {
             return Ok(true);
         }
         match ty {
-            MonoType::Generic { name, args } if name == "Option" && args.len() == 1 => {
-                self.field_needs_drop(&args[0], span)
-            }
             MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
                 for elem in args {
                     if self.field_needs_drop(elem, span)? {
@@ -810,6 +830,9 @@ impl AstToIrGenerator {
                 }
                 Ok(false)
             }
+            MonoType::Generic { name, args } => Ok(self
+                .sum_payload_drop_variants(name, args, span)?
+                .is_some_and(|variants| !variants.is_empty())),
             MonoType::Struct(st) => {
                 for field in st.instantiated_fields() {
                     if self.field_needs_drop(&field.ty, span)? {
@@ -881,13 +904,13 @@ impl AstToIrGenerator {
         ty: &MonoType,
         span: Span,
     ) -> Result<Option<String>, Diagnostic> {
-        if let Some(payload_ty) = option_payload_type(ty) {
-            let needs_drop = self.field_needs_drop(payload_ty, span)?;
-            return if needs_drop {
-                self.option_drop_helper(ty, payload_ty, span).map(Some)
-            } else {
-                Ok(None)
-            };
+        if let MonoType::Generic { name, args } = ty {
+            if let Some(needed) = self.sum_payload_drop_variants(name, args, span)? {
+                if needed.is_empty() {
+                    return Ok(None);
+                }
+                return self.sum_drop_helper(ty, &needed, span).map(Some);
+            }
         }
         let Some((fields, _)) = self.aggregate_fields(ty) else {
             return Ok(None);
@@ -944,11 +967,77 @@ impl AstToIrGenerator {
         Ok(Some(name))
     }
 
-    /// `Option(S)` 的聚合 Drop：仅 `Some` 变体持有载荷，`None` 不执行载荷 Drop。
-    fn option_drop_helper(
+    /// 按类型身份取和类型变体声明（声明序）与类型形参名。
+    ///
+    /// 先读 typecheck 运输的已导入/本模块登记；未被 use 引入、但由 std 签名引用到的
+    /// 声明类型（如 std.ownership 的 Weak.upgrade 返回 Option）回落到注册表导出载荷。
+    fn drop_sum_shape(
+        &self,
+        name: &crate::frontend::core::types::identity::Nominal,
+    ) -> Option<SumPayloadShape> {
+        if let Some(variants) = self.sum_variants_by_identity.get(name) {
+            let param_names = self
+                .sum_type_param_names
+                .get(name)
+                .cloned()
+                .unwrap_or_default();
+            return Some((variants.clone(), param_names));
+        }
+        if name.module().is_empty() {
+            return None;
+        }
+        let payload = self
+            .registry
+            .get(name.module())?
+            .exports
+            .get(name.bare())?
+            .type_payload
+            .as_ref()?;
+        if payload.sum_variants.is_empty() {
+            return None;
+        }
+        let param_names = payload
+            .type_def
+            .as_ref()
+            .map(|def| def.type_param_names.clone())
+            .unwrap_or_default();
+        Some((
+            payload
+                .sum_variants
+                .iter()
+                .map(|variant| (variant.name.clone(), variant.params.clone()))
+                .collect(),
+            param_names,
+        ))
+    }
+
+    /// 返回该和类型中需要 Drop 的变体 `(声明序 tag, 载荷类型)`；非和类型返回 None。
+    fn sum_payload_drop_variants(
+        &self,
+        name: &crate::frontend::core::types::identity::Nominal,
+        args: &[MonoType],
+        span: Span,
+    ) -> Result<Option<Vec<(usize, MonoType)>>, Diagnostic> {
+        let Some((variants, param_names)) = self.drop_sum_shape(name) else {
+            return Ok(None);
+        };
+        let mut needed = Vec::new();
+        for (index, (_variant, params)) in variants.iter().enumerate() {
+            let Some(payload_ty) = sum_variant_payload_type(params, &param_names, args) else {
+                continue;
+            };
+            if self.field_needs_drop(&payload_ty, span)? {
+                needed.push((index, payload_ty));
+            }
+        }
+        Ok(Some(needed))
+    }
+
+    /// 和类型的聚合 Drop：按注册的声明变体序只结算需要 Drop 的变体载荷。
+    fn sum_drop_helper(
         &mut self,
         ty: &MonoType,
-        payload_ty: &MonoType,
+        needed: &[(usize, MonoType)],
         span: Span,
     ) -> Result<String, Diagnostic> {
         let name = aggregate_drop_name(ty);
@@ -959,57 +1048,66 @@ impl AstToIrGenerator {
         {
             return Ok(name);
         }
-        let tag_slot = 1;
-        let some_slot = 2;
-        let branch_slot = 3;
-        let payload_slot = 4;
-        let mut instructions = vec![
-            Instruction::Load {
-                dst: Operand::Local(0),
-                src: Operand::Arg(0),
-                span,
-            },
-            Instruction::VariantTag {
+        let group = Self::mono_nominal(ty)
+            .map(|nominal| nominal.bare().to_string())
+            .unwrap_or_default();
+        let mut instructions = vec![Instruction::Load {
+            dst: Operand::Local(0),
+            src: Operand::Arg(0),
+            span,
+        }];
+        let mut locals = vec![LocalSlot::temp_in(ty.clone(), self.cur_frame)];
+        for (variant_index, payload_ty) in needed {
+            let tag_slot = locals.len();
+            locals.push(LocalSlot::temp_in(MonoType::Int(64), self.cur_frame));
+            let index_slot = locals.len();
+            locals.push(LocalSlot::temp_in(MonoType::Int(64), self.cur_frame));
+            let branch_slot = locals.len();
+            locals.push(LocalSlot::temp_in(MonoType::Bool, self.cur_frame));
+            let payload_slot = locals.len();
+            locals.push(LocalSlot::temp_in(payload_ty.clone(), self.cur_frame));
+            instructions.push(Instruction::VariantTag {
                 dst: Operand::Local(tag_slot),
                 obj: Operand::Local(0),
-                group: "Option".to_string(),
+                group: group.clone(),
                 span,
-            },
-            Instruction::Load {
-                dst: Operand::Local(some_slot),
-                src: Operand::Const(ConstValue::Int(0)),
+            });
+            instructions.push(Instruction::Load {
+                dst: Operand::Local(index_slot),
+                src: Operand::Const(ConstValue::Int(*variant_index as i128)),
                 span,
-            },
-            Instruction::Eq {
+            });
+            instructions.push(Instruction::Eq {
                 dst: Operand::Local(branch_slot),
                 lhs: Operand::Local(tag_slot),
-                rhs: Operand::Local(some_slot),
+                rhs: Operand::Local(index_slot),
                 span,
-            },
-            Instruction::JmpIfNot {
+            });
+            let skip_index = instructions.len();
+            instructions.push(Instruction::JmpIfNot {
                 cond: Operand::Local(branch_slot),
                 target: 0,
                 span,
-            },
-            Instruction::VariantPayload {
+            });
+            instructions.push(Instruction::VariantPayload {
                 dst: Operand::Local(payload_slot),
                 obj: Operand::Local(0),
-                group: "Option".to_string(),
+                group: group.clone(),
                 span,
-            },
-        ];
-        instructions.push(self.typed_drop(
-            Operand::Local(payload_slot),
-            payload_ty.clone(),
-            span,
-        )?);
-        let end_target = instructions.len();
+            });
+            instructions.push(self.typed_drop(
+                Operand::Local(payload_slot),
+                payload_ty.clone(),
+                span,
+            )?);
+            let skip_target = instructions.len();
+            instructions[skip_index] = Instruction::JmpIfNot {
+                cond: Operand::Local(branch_slot),
+                target: skip_target,
+                span,
+            };
+        }
         instructions.push(Instruction::Ret { value: None, span });
-        instructions[4] = Instruction::JmpIfNot {
-            cond: Operand::Local(branch_slot),
-            target: end_target,
-            span,
-        };
         self.nested_functions.push(FunctionIR {
             name: name.clone(),
             def: None,
@@ -1018,13 +1116,7 @@ impl AstToIrGenerator {
             body: FunctionBody::Code {
                 blocks: partition_blocks(instructions),
                 entry: 0,
-                locals: vec![
-                    LocalSlot::temp_in(ty.clone(), self.cur_frame),
-                    LocalSlot::temp_in(MonoType::Int(64), self.cur_frame),
-                    LocalSlot::temp_in(MonoType::Int(64), self.cur_frame),
-                    LocalSlot::temp_in(MonoType::Bool, self.cur_frame),
-                    LocalSlot::temp_in(payload_ty.clone(), self.cur_frame),
-                ],
+                locals,
                 values: Vec::new(),
                 value_slots: Vec::new(),
             },

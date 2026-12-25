@@ -4012,3 +4012,101 @@ fn test_yx_discarded_weak_upgrade_option_releases_strong_handle() {
         "discarded Option(Some(Shared)) must release the upgraded strong handle"
     );
 }
+
+#[test]
+fn test_yx_option_alias_none_declaration_initializes_owning_flag() {
+    // Arrange: alias payload makes the declared type differ syntactically from the proven Option(LocalShared(Int)).
+    let source = "use std.option\nuse std.ownership\nOwned: Type = ownership.LocalShared(Int)\nmain: () -> Void = { holder = Option(Owned).none(); return }\nmain()\n";
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Option(Owned).none() declaration must initialize its owning flag: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_option_alias_some_scope_exit_releases_strong_handle() {
+    // Arrange: the alias payload holds one duplicated strong handle that must be released with the Option container.
+    let source = "use std.option\nuse std.ownership\nOwned: Type = ownership.LocalShared(Int)\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = Option(Owned).some(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Option(Owned).some(shared) must drop cleanly: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "Option(Owned).some must release the payload strong handle at scope exit"
+    );
+}
+
+#[test]
+fn test_yx_option_alias_function_return_initializes_owning_flag() {
+    // Arrange: a user function returning Option(Owned) gives the caller an owned binding with a typed Drop plan.
+    let source = "use std.option\nuse std.ownership\nOwned: Type = ownership.LocalShared(Int)\nmake: () -> Option(Owned) = () => Option(Owned).none()\nmain: () -> Void = { holder = make(); return }\nmain()\n";
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "function-returned Option(Owned) binding must initialize its owning flag: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_user_option_reversed_variant_names_skip_empty_drop() {
+    // Arrange: user-defined Option declares empty first (tag 0) and full second (tag 1); an empty value has no payload to drop.
+    let source = "use std.ownership\nOwned: Type = ownership.LocalShared(Int)\nOption: (T: Type) -> Type = { empty: () -> Option(T), full: (T) -> Option(T) }\nmain: () -> Void = { held = Option(Owned).empty(); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "empty user Option variant must not drop a Void payload: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "empty user Option variant must leave the handle store unchanged"
+    );
+}
+
+#[test]
+fn test_yx_user_option_reversed_variant_names_release_full_payload() {
+    // Arrange: user-defined Option declares full at tag 1; its strong payload must be released exactly once.
+    let source = "use std.ownership\nOwned: Type = ownership.LocalShared(Int)\nOption: (T: Type) -> Type = { empty: () -> Option(T), full: (T) -> Option(T) }\nmain: () -> Void = { shared = ownership.LocalShared.new(7); held = Option(Owned).full(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "full user Option variant must release its payload: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "full user Option variant must release the payload strong handle exactly once"
+    );
+}

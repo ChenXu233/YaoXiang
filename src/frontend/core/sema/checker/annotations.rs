@@ -701,7 +701,9 @@ impl TypeChecker {
                     Self::collect_type_path(&path, span, env, out, arity_errors);
                 } else if let Some((path, args, span)) = Self::qualified_call(expr) {
                     let resolves_type = env.resolves_type_name(&path);
+                    let visible_type = env.import_face.is_visible_qualified_type(&path);
                     let mistyped_type = !resolves_type
+                        && !visible_type
                         && env.is_known_namespace_path(&path)
                         && !env.is_qualified_value_reference(&path);
                     Self::collect_qualified_call_head(
@@ -715,7 +717,9 @@ impl TypeChecker {
                     // `Call.args` 是表达式实参：类型实参递归走同一套名字解析/元数
                     // 判定；普通值依赖调用（命名空间值导出或证据字段调用）保持原
                     // ConstExpr 通道，不把值表达式里的名字当类型名。
-                    if (resolves_type || mistyped_type) && !is_predicate_head(&path, env) {
+                    if (resolves_type || visible_type || mistyped_type)
+                        && !is_predicate_head(&path, env)
+                    {
                         for arg in args {
                             Self::collect_unknown_type_names_in_expr(
                                 arg,
@@ -760,12 +764,16 @@ impl TypeChecker {
         if generic_names.iter().any(|g| g == name) {
             return;
         }
-        if !env.resolves_type_name(name) {
-            out.push((name.to_string(), name_span, false));
-        } else if let Some(expected) = env.native_type_arity(name) {
-            if expected != arg_count {
-                arity_errors.push((name.to_string(), name_span, expected, arg_count));
+        if env.resolves_type_name(name) {
+            if let Some(expected) = env.native_type_arity(name) {
+                if expected != arg_count {
+                    arity_errors.push((name.to_string(), name_span, expected, arg_count));
+                }
             }
+        } else if !env.import_face.is_visible_qualified_type(name)
+            && (!env.is_known_namespace_path(name) || !env.is_qualified_value_reference(name))
+        {
+            out.push((name.to_string(), name_span, false));
         }
     }
 
@@ -781,6 +789,7 @@ impl TypeChecker {
         if let Some(expected) = env.native_type_arity(path) {
             arity_errors.push((path.to_string(), span, expected, 0));
         } else if !env.resolves_type_name(path)
+            && !env.import_face.is_visible_qualified_type(path)
             && env.is_known_namespace_path(path)
             && !env.is_qualified_value_reference(path)
         {
@@ -804,6 +813,8 @@ impl TypeChecker {
                     arity_errors.push((path.to_string(), span, expected, arg_count));
                 }
             }
+        } else if env.import_face.is_visible_qualified_type(path) {
+            // 幻名/类型族在已导入命名空间里合法可见，但不获类型身份。
         } else if env.is_known_namespace_path(path) && !env.is_qualified_value_reference(path) {
             // 点式调用的词性是命名空间事实，不按大小写猜测；合法的小写
             // 值依赖调用命中 namespace_values 并保留原 ConstExpr 通道。
@@ -846,7 +857,9 @@ impl TypeChecker {
                 };
                 let type_like = if path.contains('.') {
                     let resolves_type = env.resolves_type_name(&path);
+                    let visible_type = env.import_face.is_visible_qualified_type(&path);
                     let mistyped_type = !resolves_type
+                        && !visible_type
                         && env.is_known_namespace_path(&path)
                         && !env.is_qualified_value_reference(&path);
                     Self::collect_qualified_call_head(
@@ -857,7 +870,7 @@ impl TypeChecker {
                         out,
                         arity_errors,
                     );
-                    resolves_type || mistyped_type
+                    resolves_type || visible_type || mistyped_type
                 } else {
                     Self::collect_type_application_head(
                         &path,

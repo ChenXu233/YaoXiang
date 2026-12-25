@@ -214,6 +214,24 @@ impl RuntimeStats {
     }
 }
 
+/// 任务创建或提交失败的独立错误——运行时内部 ABI，不映射到业务 `Result`/`Error`。
+///
+/// 只表示任务尚未创建/提交成功；已创建任务的任务体失败仍走 [`TaskFailure`] /
+/// [`TaskOutcome::Err`]。公开的 YX 模块与函数名由 D1 裁决（RFC-011 §2.4、#647）。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SpawnError {
+    #[error("Dependency not found: {0:?}")]
+    DependencyNotFound(TaskId),
+    #[error("embedded runtime does not support task dependencies")]
+    UnsupportedDependencies,
+    #[error("embedded runtime does not support resource serialization")]
+    UnsupportedResources,
+    #[error("embedded runtime does not support cooperative tasks")]
+    UnsupportedCooperative,
+    #[error("task submission channel closed")]
+    SubmitClosed,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
     #[error("Task not found: {0:?}")]
@@ -286,10 +304,7 @@ impl LocalRuntime {
     pub fn spawn(
         &mut self,
         meta: TaskMeta,
-    ) -> Result<TaskId, RuntimeError> {
-        let task_id = TaskId(self.next_id);
-        self.next_id += 1;
-
+    ) -> Result<TaskId, SpawnError> {
         // Hard deps come from explicit metadata (data dependencies).
         let hard_deps = dedup_stable(meta.deps.iter().copied());
 
@@ -320,7 +335,7 @@ impl LocalRuntime {
 
         for dep in &hard_deps {
             let Some(dep_node) = self.tasks.get(dep) else {
-                return Err(RuntimeError::DependencyNotFound(*dep));
+                return Err(SpawnError::DependencyNotFound(*dep));
             };
             match dep_node.status {
                 TaskStatus::Pending | TaskStatus::Running => remaining_hard += 1,
@@ -336,7 +351,7 @@ impl LocalRuntime {
 
         for dep in &control_deps {
             let Some(dep_node) = self.tasks.get(dep) else {
-                return Err(RuntimeError::DependencyNotFound(*dep));
+                return Err(SpawnError::DependencyNotFound(*dep));
             };
             if !dep_node.is_finished() {
                 remaining_control += 1;
@@ -356,6 +371,10 @@ impl LocalRuntime {
         } else {
             None
         };
+
+        // 验证全部通过后才分配 ID 并提交节点；创建失败不消耗 ID、不写任何状态。
+        let task_id = TaskId(self.next_id);
+        self.next_id += 1;
 
         let node = TaskNode {
             meta: meta.clone(),

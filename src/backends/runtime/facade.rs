@@ -15,8 +15,8 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::backends::common::value::TaskId;
 
 use super::engine::{
-    LocalRuntime, RuntimeError, RuntimeStats, TaskFailure, TaskMeta, TaskOutcome, TaskPoll,
-    TaskResult,
+    LocalRuntime, RuntimeError, RuntimeStats, SpawnError, TaskFailure, TaskMeta, TaskOutcome,
+    TaskPoll, TaskResult,
 };
 
 /// Runtime mode (three-tier per RFC-008).
@@ -88,7 +88,7 @@ enum WorkerMessage {
     SpawnRequest {
         meta: TaskMeta,
         task: TaskFn,
-        respond: Sender<TaskId>,
+        respond: Sender<Result<TaskId, SpawnError>>,
     },
 }
 
@@ -106,7 +106,7 @@ impl SpawnHandle {
         &self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> Result<TaskId, RuntimeError> {
+    ) -> Result<TaskId, SpawnError> {
         let (respond_tx, respond_rx) = crossbeam_channel::bounded(1);
         self.tx
             .send(WorkerMessage::SpawnRequest {
@@ -114,10 +114,8 @@ impl SpawnHandle {
                 task,
                 respond: respond_tx,
             })
-            .map_err(|_| RuntimeError::DeadlockOrCycle(TaskId(0)))?;
-        respond_rx
-            .recv()
-            .map_err(|_| RuntimeError::DeadlockOrCycle(TaskId(0)))
+            .map_err(|_| SpawnError::SubmitClosed)?;
+        respond_rx.recv().map_err(|_| SpawnError::SubmitClosed)?
     }
 
     pub fn noop() -> Self {
@@ -173,11 +171,11 @@ impl Runtime {
         &mut self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> Result<TaskId, RuntimeFacadeError> {
+    ) -> Result<TaskId, SpawnError> {
         match &mut self.inner {
-            RuntimeInner::Embedded(rt) => Ok(rt.spawn(meta, task)),
+            RuntimeInner::Embedded(rt) => rt.spawn(meta, task),
             #[cfg(not(target_arch = "wasm32"))]
-            RuntimeInner::Standard(rt) => Ok(rt.spawn(meta, task)?),
+            RuntimeInner::Standard(rt) => rt.spawn(meta, task),
         }
     }
 
@@ -186,12 +184,10 @@ impl Runtime {
         &mut self,
         meta: TaskMeta,
         task: CoopTaskFn,
-    ) -> Result<TaskId, RuntimeFacadeError> {
+    ) -> Result<TaskId, SpawnError> {
         match &mut self.inner {
-            RuntimeInner::Embedded(_) => Err(RuntimeFacadeError::InvalidConfig(
-                "embedded runtime does not support cooperative tasks",
-            )),
-            RuntimeInner::Standard(rt) => Ok(rt.spawn_coop(meta, task)?),
+            RuntimeInner::Embedded(_) => Err(SpawnError::UnsupportedCooperative),
+            RuntimeInner::Standard(rt) => rt.spawn_coop(meta, task),
         }
     }
 
@@ -276,23 +272,17 @@ impl EmbeddedRuntime {
         &mut self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> TaskId {
+    ) -> Result<TaskId, SpawnError> {
+        // Embedded runtime: no DAG. Dependencies are not supported here.
+        // 先校验再分配 ID 与记账：创建失败不留下任务、outcome 或统计。
+        if !meta.deps.is_empty() {
+            return Err(SpawnError::UnsupportedDependencies);
+        }
+        if !meta.resources.is_empty() {
+            return Err(SpawnError::UnsupportedResources);
+        }
         let task_id = TaskId(self.next_id);
         self.next_id += 1;
-
-        // Embedded runtime: no DAG. Dependencies are not supported here.
-        // Hosts should select Standard/Full if they need deps/resources.
-        if !meta.deps.is_empty() || !meta.resources.is_empty() {
-            self.outcomes.insert(
-                task_id,
-                TaskOutcome::Err(TaskFailure::message(
-                    "embedded runtime does not support deps/resources",
-                )),
-            );
-            self.stats.failed_count += 1;
-            self.stats.total_spawned += 1;
-            return task_id;
-        }
 
         #[cfg(not(target_arch = "wasm32"))]
         let start = Instant::now();
@@ -310,7 +300,7 @@ impl EmbeddedRuntime {
         self.stats.record(&outcome, self.total_exec_time);
 
         self.outcomes.insert(task_id, outcome);
-        task_id
+        Ok(task_id)
     }
 
     fn cancel(
@@ -395,7 +385,7 @@ impl StandardRuntime {
         &mut self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> Result<TaskId, RuntimeError> {
+    ) -> Result<TaskId, SpawnError> {
         let id = self.graph.spawn(meta)?;
         if self.graph.is_complete(id) {
             // Pre-cancelled due to failed/cancelled deps.
@@ -409,7 +399,7 @@ impl StandardRuntime {
         &mut self,
         meta: TaskMeta,
         task: CoopTaskFn,
-    ) -> Result<TaskId, RuntimeError> {
+    ) -> Result<TaskId, SpawnError> {
         let id = self.graph.spawn(meta)?;
         if self.graph.is_complete(id) {
             // Pre-cancelled due to failed/cancelled deps.
@@ -550,12 +540,16 @@ impl StandardRuntime {
                     task,
                     respond,
                 } => {
-                    let id = self.graph.spawn(meta)?;
-                    if self.graph.is_complete(id) {
-                        let _ = respond.send(id);
-                    } else {
-                        self.tasks.insert(id, task);
-                        let _ = respond.send(id);
+                    match self.graph.spawn(meta) {
+                        Ok(id) => {
+                            if !self.graph.is_complete(id) {
+                                self.tasks.insert(id, task);
+                            }
+                            let _ = respond.send(Ok(id));
+                        }
+                        Err(error) => {
+                            let _ = respond.send(Err(error));
+                        }
                     }
                     // Continue loop — the new task may be ready for dispatch.
                     // in_flight > 0 at this point (the spawning worker is still

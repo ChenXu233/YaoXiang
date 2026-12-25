@@ -64,5 +64,6 @@ mod semantic_db;
 mod signature;
 mod smt_untranslatable;
 mod std_type_identity;
+mod task_safe;
 mod types;
 mod witness_fields;

@@ -37,6 +37,9 @@ pub mod environment;
 // 导入面：类型名 → 提供模块的唯一来源
 pub mod import_face;
 
+// 跨任务类型能力 TaskSafe 的三态递归判定（RFC-011 §跨任务能力 TaskSafe）
+pub mod task_safe;
+
 // RFC-011b: 运算符接口与实现登记表
 pub mod operator_interfaces;
 
