@@ -348,7 +348,11 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   mark_owning_flag_after_write 置 true，并登记为可能未产出持有者的绑定：其作用域出口、提前返回与
   覆写等 typed Drop 即便计划未标 conditional 也统一经 owning flag 守卫，不再对零迭代的 Void 占位
   调用用户 Drop；多轮 while 体尾读 Dup 契约源变量的每轮隐式 Dup 与旧持有者覆写有 VM 直驱；
-  其他非调用来源的死值的用户 Drop 仍待覆盖；
+  非调用来源的死值按“是否产生新持有者”分流：C1 的聚合派生覆盖 struct/tuple，其新建自有结果仍由
+  Call/CallDyn/CreateStruct/NewTuple 候选识别；LoadField/LoadIndex、块尾局部读取是别名或读借用，
+  不另造持有者，未绑定的字段/局部结果由原名或聚合所有者结算；6 条原生 VM 直驱分别钉住块尾局部读取
+  保留命名所有者、元组字段读取保留元组所有者、丢弃的 if/match 新鲜元组只释放选中分支，以及
+  while/for 每轮丢弃的新鲜元组逐轮释放；enum/容器不在 C1 聚合派生范围，仍按各自类型规则另案；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

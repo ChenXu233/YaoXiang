@@ -3552,6 +3552,222 @@ fn test_native_while_value_zero_iterations_does_not_drop_void_as_resource() {
 }
 
 #[test]
+fn test_native_discarded_block_tail_local_keeps_named_owner() {
+    // Arrange: 独立块尾读取线性局部变量，块结果作为语句被丢弃；动态持有者仍归同名绑定。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { h = LinearHandle(1); { h }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded block-tail local source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the named local owner may drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded block-tail local must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "named owner destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_discarded_tuple_field_read_keeps_tuple_owner() {
+    // Arrange: 读取并丢弃元组资源字段结果，字段仍归元组所有者，不得因未绑定读取泄漏或二次 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { h = (LinearHandle(1), 2); h.0; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded tuple field source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "tuple owner must drop its field once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded tuple field must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "tuple field payload must be destroyed once"
+    );
+}
+
+#[test]
+fn test_native_discarded_if_tuple_literal_drops_selected_once() {
+    // Arrange: 丢弃的 if 表达式两支都新建含资源字段的元组；只释放被选中分支的持有者，另有独立 anchor。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { anchor = LinearHandle(0); if true { (LinearHandle(1), 2) } else { (LinearHandle(3), 4) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded if tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the anchor and only the selected branch tuple's resource field must drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded if tuple literal must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "selected tuple resource payload must be destroyed once"
+    );
+}
+
+#[test]
+fn test_native_discarded_while_tuple_literal_drops_each_iteration() {
+    // Arrange: 丢弃的 while 表达式每轮体尾新建含资源字段的元组；每个动态持有者各释放一次。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { mut i = 0; while i < 2 { i = i + 1; (LinearHandle(i), 2) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded while tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "each iteration's discarded tuple resource field must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded while tuple literal must not leak an iteration holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the last iteration holder drop destroys the payload once"
+    );
+}
+
+#[test]
+fn test_native_discarded_match_tuple_literal_drops_selected_arm_once() {
+    // Arrange: 丢弃的 match 结果由 arm 尾的新建元组提供；只释放选中 arm 的资源字段。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { anchor = LinearHandle(0); match 1 { 1 -> (LinearHandle(1), 2), _ -> (LinearHandle(3), 4) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded match tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the anchor and selected match arm tuple resource field must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded match tuple literal must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "selected match tuple payload must be destroyed once"
+    );
+}
+
+#[test]
+fn test_native_discarded_for_tuple_literal_drops_each_iteration() {
+    // Arrange: 丢弃的 for 体尾每轮新建含资源字段的元组；每个动态持有者各释放一次。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { for i in [1, 2] { (LinearHandle(i), 2) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded for tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "each for iteration's discarded tuple resource field must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded for tuple literal must not leak an iteration holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the last iteration holder drop destroys the payload once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(
