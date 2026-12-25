@@ -285,6 +285,9 @@ pub struct ExpressionInferrer<'a> {
     current_task_safe_scope: &'a [crate::frontend::core::sema::task_safe::LexicalTypeParam],
     /// 记录待 TypeChecker 用完整环境校验的泛型调用点。
     pub(super) task_safe_calls: Vec<crate::frontend::core::sema::task_safe::RecordedTaskSafeCall>,
+    /// 记录待 TypeChecker 校验的任务边界外部捕获。
+    pub(super) task_boundary_captures:
+        Vec<crate::frontend::core::sema::task_safe::RecordedTaskBoundaryCapture>,
     /// 最近一次 `monomorphize` 解出的类型实参（按声明顺序），供紧随其后的
     /// `collect_instantiation_request` 取用。
     last_type_args: Vec<MonoType>,
@@ -388,6 +391,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
             current_task_safe_scope: &[],
             task_safe_calls: Vec::new(),
+            task_boundary_captures: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
@@ -448,6 +452,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
             current_task_safe_scope: &[],
             task_safe_calls: Vec::new(),
+            task_boundary_captures: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
@@ -509,6 +514,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
             current_task_safe_scope: &[],
             task_safe_calls: Vec::new(),
+            task_boundary_captures: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
@@ -572,6 +578,7 @@ impl<'a> ExpressionInferrer<'a> {
             generic_fn_type_bounds: &EMPTY_FN_TYPE_BOUNDS,
             current_task_safe_scope: &[],
             task_safe_calls: Vec::new(),
+            task_boundary_captures: Vec::new(),
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,

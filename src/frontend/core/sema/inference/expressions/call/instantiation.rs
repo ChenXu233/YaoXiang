@@ -679,12 +679,42 @@ impl<'a> ExpressionInferrer<'a> {
     }
 
     /// 记录带 TaskSafe 泛型约束的被调函数调用点，供 TypeChecker 用完整环境判定。
+    fn normalize_task_safe_call_type(
+        &self,
+        arg: &MonoType,
+    ) -> MonoType {
+        let resolved = self.solver.resolve_type(arg);
+        let mut subst: HashMap<usize, MonoType> = HashMap::new();
+        for param in self.current_task_safe_scope {
+            let Some(type_var) = param.type_var else {
+                continue;
+            };
+            if let MonoType::TypeVar(root) = self.solver.resolve_type(&MonoType::TypeVar(type_var))
+            {
+                if let Some(nominal) = Nominal::flat(param.name.as_str()) {
+                    subst
+                        .entry(root.index())
+                        .or_insert(MonoType::TypeRef(nominal));
+                }
+            }
+        }
+        if subst.is_empty() {
+            resolved
+        } else {
+            Self::substitute_type_vars(&resolved, &subst)
+        }
+    }
+
     pub(super) fn record_task_safe_call_with_args(
         &mut self,
         fn_name: &str,
         type_args: &[MonoType],
         span: crate::util::span::Span,
     ) {
+        // 本地变量/参数遮蔽同名模块函数时，调用目标不是模块泛型声明。
+        if self.scope.var_in_local_scopes(fn_name) {
+            return;
+        }
         let Some(bounds) = self.generic_fn_type_bounds.get(fn_name) else {
             return;
         };
@@ -694,9 +724,13 @@ impl<'a> ExpressionInferrer<'a> {
         {
             return;
         }
+        let normalized_args: Vec<MonoType> = type_args
+            .iter()
+            .map(|arg| self.normalize_task_safe_call_type(arg))
+            .collect();
         self.task_safe_calls.push(RecordedTaskSafeCall {
             span,
-            type_args: type_args.to_vec(),
+            type_args: normalized_args,
             type_param_bounds: bounds.clone(),
             caller_scope: self.current_task_safe_scope.to_vec(),
         });
@@ -1033,7 +1067,7 @@ impl<'a> ExpressionInferrer<'a> {
         &mut self,
         func_ty: &MonoType,
         func_expr: &crate::ast::Expr,
-        _arg_types: &[MonoType],
+        arg_types: &[MonoType],
         mono_func_ty: &MonoType,
         call_span: crate::util::span::Span,
     ) {
@@ -1180,7 +1214,22 @@ impl<'a> ExpressionInferrer<'a> {
                 request.containing_fn = self.scope.fn_context().map(str::to_owned);
                 self.instantiation_requests.push(request);
             } else {
-                self.record_task_safe_call_with_args(&fn_name, &raw_type_args, call_span);
+                let mut actual_arg_types = Vec::new();
+                if arg_types.len() == original_params.len() {
+                    for &idx in &type_var_indices {
+                        if let Some(actual) = arg_types.get(idx) {
+                            let normalized = self.normalize_task_safe_call_type(actual);
+                            if !actual_arg_types.contains(&normalized) {
+                                actual_arg_types.push(normalized);
+                            }
+                        }
+                    }
+                }
+                if actual_arg_types.is_empty() {
+                    self.record_task_safe_call_with_args(&fn_name, &raw_type_args, call_span);
+                } else {
+                    self.record_task_safe_call_with_args(&fn_name, &actual_arg_types, call_span);
+                }
             }
         }
     }

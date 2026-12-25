@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use crate::ast::Quantity;
 use crate::frontend::core::sema::environment::{GenericTypeDef, SumVariantDef, TypeEnvironment};
 use crate::frontend::core::types::identity::Nominal;
-use crate::frontend::core::types::MonoType;
+use crate::frontend::core::types::{MonoType, TypeVar};
 
 const OWNERSHIP_MODULE: &str = "std.ownership";
 /// 防失控闸；超限只报未知，不判安全。
@@ -38,6 +38,9 @@ pub enum TaskSafeVerdict {
 pub(super) struct LexicalTypeParam {
     pub(super) name: String,
     pub(super) bounds: Vec<MonoType>,
+    /// 当前函数体所用求解器里的该类型参数变量（若有）；用于把推断残留的
+    /// TypeVar 实参回溯到已声明的词法 TaskSafe 形参。
+    pub(super) type_var: Option<TypeVar>,
 }
 
 impl LexicalTypeParam {
@@ -56,6 +59,7 @@ pub(super) fn lexical_params_from_bounds(
         .map(|(index, name)| LexicalTypeParam {
             name: name.clone(),
             bounds: bounds.get(index).cloned().unwrap_or_default(),
+            type_var: None,
         })
         .collect()
 }
@@ -70,6 +74,15 @@ pub(super) struct RecordedTaskSafeCall {
     pub(super) span: crate::util::span::Span,
     pub(super) type_args: Vec<MonoType>,
     pub(super) type_param_bounds: Vec<Vec<MonoType>>,
+    pub(super) caller_scope: Vec<LexicalTypeParam>,
+}
+
+/// 任务边界捕获的一个外层绑定及首次使用位置。
+#[derive(Debug, Clone)]
+pub(super) struct RecordedTaskBoundaryCapture {
+    pub(super) variable: String,
+    pub(super) ty: MonoType,
+    pub(super) span: crate::util::span::Span,
     pub(super) caller_scope: Vec<LexicalTypeParam>,
 }
 
@@ -524,6 +537,30 @@ fn check_generic(
             }
             "Weak" => return check_weak(args, env, lexical, path, depth, visiting),
             _ => {}
+        }
+    }
+
+    // 运行时可跨任务的原生容器/共享引用按元素类型递归派生；读写访问限制仍由
+    // AtomicShared 的 ReadOnly 证据单独把关，这里不把容器本身误当作只读契约。
+    if name.module().is_empty() && evidence == Evidence::TaskSafe {
+        let container_args = match name.bare() {
+            "Vec" | "List" | "Set" | "Range" | "Arc" | "Rc" if args.len() == 1 => Some(args),
+            "Dict" if args.len() == 2 => Some(args),
+            "Array" if !args.is_empty() => Some(args),
+            _ => None,
+        };
+        if let Some(children) = container_args {
+            return check_children(
+                children
+                    .iter()
+                    .enumerate()
+                    .map(|(index, child)| (format!("{path}[{index}]"), child)),
+                env,
+                lexical,
+                depth,
+                visiting,
+                evidence,
+            );
         }
     }
 

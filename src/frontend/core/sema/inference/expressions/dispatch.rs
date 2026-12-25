@@ -19,6 +19,38 @@ use super::{extract_namespace_path, is_builtin_type_name};
 use crate::frontend::core::types::identity::Nominal;
 
 impl<'a> ExpressionInferrer<'a> {
+    fn begin_task_boundary_probe(
+        &self
+    ) -> crate::frontend::core::sema::inference::task_boundary::TaskBoundaryProbe {
+        let mut excluded = std::collections::HashSet::new();
+        if let Some(namespaces) = self.module_namespaces {
+            excluded.extend(namespaces.keys().cloned());
+        }
+        if let Some(aliases) = self.module_aliases {
+            excluded.extend(aliases.iter().cloned());
+        }
+        crate::frontend::core::sema::inference::task_boundary::TaskBoundaryProbe::begin(
+            self.scope, &excluded,
+        )
+    }
+
+    fn record_task_boundary_captures(
+        &mut self,
+        captures: Vec<crate::frontend::core::sema::inference::task_boundary::CapturedBinding>,
+    ) {
+        let caller_scope = self.current_task_safe_scope.to_vec();
+        for capture in captures {
+            self.task_boundary_captures.push(
+                crate::frontend::core::sema::task_safe::RecordedTaskBoundaryCapture {
+                    variable: capture.name,
+                    ty: capture.ty,
+                    span: capture.span,
+                    caller_scope: caller_scope.clone(),
+                },
+            );
+        }
+    }
+
     /// 推断表达式的类型
     pub fn infer_expr(
         &mut self,
@@ -51,6 +83,13 @@ impl<'a> ExpressionInferrer<'a> {
                         // 局部程序变量重赋值强制统一（E1002）；仅全局（std/模块导出）
                         // 撞名时保持旧覆写行为，见 assign_var 文档
                         let enforce = self.scope.var_in_local_scopes(var_name);
+                        if let Some(info) = self.scope.get_var_info(var_name) {
+                            self.scope.record_write_reference(
+                                var_name,
+                                *span,
+                                info.definition_span,
+                            );
+                        }
                         self.assign_var(var_name, right_ty, *span, enforce)?;
                     }
                     return Ok(MonoType::Void);
@@ -322,6 +361,7 @@ impl<'a> ExpressionInferrer<'a> {
 
             // spawn 块：spawn { ... }
             crate::ast::Expr::Spawn { body, .. } => {
+                let boundary_probe = self.begin_task_boundary_probe();
                 // `spawn {}` 引入**新的函数边界**：块内 `return` 退出的是 spawn 体
                 // 而非外层函数（运行时已验证：`r = spawn { return 3 + 4 }` 得 r == 7）。
                 //
@@ -339,6 +379,8 @@ impl<'a> ExpressionInferrer<'a> {
                 let saved_gamma_barrier =
                     self.gamma.as_deref_mut().map(|gamma| gamma.enter_barrier());
                 let result = self.infer_block(body, true, None);
+                let captures = boundary_probe.finish(self.scope, self.solver);
+                self.record_task_boundary_captures(captures);
                 if let (Some(gamma), Some(saved)) = (self.gamma.as_deref_mut(), saved_gamma_barrier)
                 {
                     gamma.restore_barrier(saved);
@@ -424,12 +466,15 @@ impl<'a> ExpressionInferrer<'a> {
 
                 let element_type = self.iteration_element_type(&iter_ty);
 
+                let boundary_probe = self.begin_task_boundary_probe();
                 // 2. 进入循环作用域，注册迭代变量
                 // #311：spawn for 体是逐元素闭包执行，不是可 break/continue 的循环上下文
                 self.scope.enter_block();
                 let body_ty = self
                     .try_add_var(var.clone(), PolyType::mono(element_type), *span, *var_mut)
                     .and_then(|_| self.infer_block(body, true, None));
+                let captures = boundary_probe.finish(self.scope, self.solver);
+                self.record_task_boundary_captures(captures);
 
                 self.promote_loop_vars_to_parent_scope();
 

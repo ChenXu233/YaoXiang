@@ -569,6 +569,7 @@ impl TypeChecker {
             }
         }
         self.validate_recorded_task_safe_calls();
+        self.validate_recorded_task_boundary_captures();
 
         // Phase 2.5: 检查精化类型绑定
         // L0（免 Z3 快速检查）跳过精化证明；L1/L2 按需对带精化标注的绑定执行证明。

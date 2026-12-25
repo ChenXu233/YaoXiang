@@ -66,6 +66,13 @@ impl StatementChecker {
                         // 拒绝。接收者只做无副作用查表（变量）；拿不到静态类型时不
                         // 误报（嵌套接收者留 B.2 探针）。
                         if let Expr::Var(recv_name, _) = recv.as_ref() {
+                            if let Some(info) = self.scope.get_var_info(recv_name) {
+                                self.scope.record_write_reference(
+                                    recv_name,
+                                    *stmt_span,
+                                    info.definition_span,
+                                );
+                            }
                             if let Some(poly) = self.get_var(recv_name) {
                                 if crate::frontend::core::sema::inference::mono_type_is_witness_bearing(
                                     &poly.body,
@@ -849,6 +856,10 @@ impl StatementChecker {
                 // mut 变量被重新赋值 → kill Γ 中依赖该变量的假设
                 if let Some(gamma) = &mut self.gamma {
                     gamma.kill(name);
+                }
+                if let Some(info) = self.scope.get_var_info(name) {
+                    self.scope
+                        .record_write_reference(name, stmt_span, info.definition_span);
                 }
                 // 仅全局（std/模块导出）撞名时不强制统一（保持旧覆写），见 assign_var 文档
                 self.assign_var(

@@ -370,6 +370,60 @@ impl TypeChecker {
         }
     }
 
+    /// 校验任务边界实际捕获的外层绑定：逐项交给唯一 TaskSafe 三态入口。
+    /// Safe 通过；Unsafe 报 E4001（help 带类型与字段路径）；Unproven 报 E4023。
+    pub(super) fn validate_recorded_task_boundary_captures(&mut self) {
+        let captures = match self.body_checker.as_mut() {
+            Some(body_checker) => body_checker.take_task_boundary_captures(),
+            None => return,
+        };
+        let mut seen = HashSet::new();
+        for capture in captures {
+            let key = format!(
+                "{}|{}|{}|{}",
+                capture.variable,
+                capture.span.start.offset,
+                capture.span.end.offset,
+                capture.ty.type_name()
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let type_name = capture.ty.type_name();
+            match check_task_safe_with_context(&capture.ty, &self.env, &capture.caller_scope) {
+                TaskSafeVerdict::Safe => {}
+                TaskSafeVerdict::Unsafe { reason } => {
+                    self.add_error(
+                        ErrorCodeDefinition::trait_bound_not_satisfied(&type_name, "TaskSafe")
+                            .at(capture.span)
+                            .with_help(format!(
+                                "task boundary capture '{}' of type {} is not TaskSafe: {}",
+                                capture.variable, type_name, reason
+                            ))
+                            .build(),
+                    );
+                }
+                TaskSafeVerdict::Unproven { reason } => {
+                    self.add_error(
+                        ErrorCodeDefinition::unproven_general(
+                            &format!(
+                                "task capture '{}': {}: TaskSafe",
+                                capture.variable, type_name
+                            ),
+                            &reason,
+                        )
+                        .at(capture.span)
+                        .with_help(format!(
+                            "task boundary capture '{}' lacks a closed TaskSafe fact: {}",
+                            capture.variable, reason
+                        ))
+                        .build(),
+                    );
+                }
+            }
+        }
+    }
+
     /// 实参的名义头：TypeRef 先经声明表解析成实际声明体；查不到声明的 TypeRef
     /// 是类型参数，返回 `None`（无法判定）。其余形态与 [Self::mono_head_name] 同口径。
     fn arg_head_name(

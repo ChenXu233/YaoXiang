@@ -171,6 +171,7 @@ impl TypeChecker {
             task_safe_scope.push(LexicalTypeParam {
                 name: generic_param.name,
                 bounds,
+                type_var: None,
             });
         }
 

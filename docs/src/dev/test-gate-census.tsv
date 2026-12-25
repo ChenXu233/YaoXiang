@@ -252,6 +252,10 @@ test_yx_generic_wrap_block_return_local_shared_releases_once	src/backends/interp
 test_yx_generic_first_two_params_local_shared_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_generic_second_two_params_local_shared_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_generic_consume_void_still_releases_argument_local_shared	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_alias_local_return_local_shared_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_alias_second_param_local_shared_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_indirect_function_value_return_local_shared_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_match_multi_return_same_param_local_shared_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/variant_guard.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
@@ -1666,6 +1670,20 @@ test_user_same_named_type_identity_differs_from_std_declared	src/frontend/core/s
 test_phantom_names_file_error_carry_no_type_identity	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx3 assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_result_native_signatures_keep_phantom_error_flat	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_path_rejects_namespace_function_exports_and_accepts_types	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_local_shared_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx3 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_tuple_with_local_shared_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_struct_with_local_shared_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_local_weak_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_atomic_shared_int_is_allowed	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_internal_local_shared_binding_is_not_captured	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_shadowing_parameter_hides_outer_local_shared	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_closure_environment_reports_e4023	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_mutating_outer_local_shared_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_spawn_for_capture_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_spawn_for_internal_binding_and_iterable_are_not_captured	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_spawn_for_capture_atomic_shared_int_is_allowed	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_list_with_local_shared_reports_e4001	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_boundary_capture_builtin_safe_containers_are_allowed	src/frontend/core/sema/tests/task_boundary.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_marker_registered_for_generic_constraint	src/frontend/core/sema/tests/task_safe.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_constraint_classifies_type_parameter	src/frontend/core/sema/tests/task_safe.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_type_constraint_classifies_type_parameter	src/frontend/core/sema/tests/task_safe.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1703,6 +1721,8 @@ test_task_safe_function_annotation_keeps_generic_task_safe_context	src/frontend/
 test_task_safe_unconstrained_lexical_parameter_shadows_safe_global_type	src/frontend/core/sema/tests/task_safe.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_unconstrained_lexical_parameter_shadows_unsafe_global_type	src/frontend/core/sema/tests/task_safe.rs	assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_lexical_task_safe_parameter_shadows_unsafe_global_type	src/frontend/core/sema/tests/task_safe.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_transfer_keeps_declared_task_safe_bound	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_local_lambda_shadowing_does_not_inherit_module_bounds	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_default	src/frontend/core/sema/tests/types.rs	assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_with_bindings	src/frontend/core/sema/tests/types.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_import_info_creation	src/frontend/core/sema/tests/types.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

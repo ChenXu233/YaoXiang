@@ -1254,16 +1254,38 @@ impl StatementChecker {
                 // 与 const 用途精筛同一事实源（`predicate_names`，3.20.8 起单点）。
                 is_predicate: &|n| self.predicate_names.contains(n),
             };
-            ann.impl_head_runtime_params(
-                &|n| {
-                    self.trait_table.has_trait(n)
-                        || crate::frontend::core::sema::operator_interfaces::spec(n).is_some()
-                },
-                &cls,
-            )
-            .into_iter()
-            .take(params.len())
-            .collect()
+            let layer_params: Vec<Param> = ann
+                .impl_head_runtime_params(
+                    &|n| {
+                        self.trait_table.has_trait(n)
+                            || crate::frontend::core::sema::operator_interfaces::spec(n).is_some()
+                    },
+                    &cls,
+                )
+                .into_iter()
+                .take(params.len())
+                .collect();
+            let layer_params_is_empty = layer_params.is_empty();
+            layer_params
+                .into_iter()
+                .chain(if layer_params_is_empty {
+                    // 柯里类型绑定：外层组只有 `(T: TaskSafe)` 类型形参，`impl_head_layer`
+                    // 看不到返回位内层的值形参。此时从拍平签名剔除类型/const 形参得到
+                    // 声明值形参，避免实现体值形参退化成与 T 失去关联的 fresh TypeVar。
+                    signature
+                        .iter()
+                        .filter(|p| {
+                            !type_param_names.contains(p.name.as_str())
+                                && !const_binder_names.contains(p.name.as_str())
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                } else {
+                    Vec::new().into_iter()
+                })
+                .take(params.len())
+                .collect()
         });
 
         let mut params: Vec<Param> = params.to_vec();
@@ -1306,6 +1328,10 @@ impl StatementChecker {
                         .iter()
                         .map(|constraint| self.mono_from_annotation(constraint))
                         .collect(),
+                    type_var: match type_param_vars.get(&param.name) {
+                        Some(MonoType::TypeVar(type_var)) => Some(*type_var),
+                        _ => None,
+                    },
                 },
             )
             .collect::<Vec<_>>();

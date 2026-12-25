@@ -398,11 +398,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   lifecycle 125、ownership layers 67、native std ownership
   30 通过。泛型函数体在单态化前按 Move 类型形参
   做所有权决策，返回形参的通用补偿在 IR 装配后识别原泛型 IR 中所有可达 Ret 仅返回同一形参且无形参复制
-  的路径，撤销调用点对应实参临时值的 typed-drop，保留未返回实参与的释放；9 条 VM 回归覆盖 id、嵌套
-  id(id(shared))、wrap、first/second、AtomicShared、Weak、Int 正例与 consume 返回 Void 仍释放参数。
-  该补偿不重跑泛型体所有权：跨模块无原 IR、经具名别名返回、聚合/字段返回、条件多来源、间接调用及泛型
-  consume 的 T=Move 泄漏仍未覆盖；Option 仍为 Move（不做 aggregate Dup），非泛型 `MonoType::Enum`、
-  Struct 字段内别名 Drop 与限定模块别名的 lower 展开仍留后续；
+  的路径（含单次定义具名别名链、first/second、可达 match 合成 Void sentinel 跳过），并沿无捕获闭包
+  MakeClosure/Load/Move/同目标 Phi/单次定义本地别名追踪函数值到原泛型目标；仅撤销调用点被返回实参
+  临时值的 typed-drop，保留未返回实参与 consume 的释放。13 条 VM 回归覆盖直接/嵌套 id、wrap、
+  first/second、本地别名返回、间接 g=id、match 多返回、AtomicShared、Weak、Int 正例与 consume 返回
+  Void 仍释放参数；lifecycle 129。该补偿不重跑泛型体所有权：跨模块无原 IR、参数传入/捕获/多目标的
+  不可追踪间接值、聚合/字段返回、条件不同来源及泛型 consume 的 T=Move 泄漏仍未覆盖；Option 仍为 Move
+  （不做 aggregate Dup），非泛型
+  `MonoType::Enum`、Struct 字段内别名 Drop 与限定模块别名的 lower 展开
+  仍留后续；
 - C1 TaskSafe 类型约束：`TraitTable::with_std` 注册规范 TaskSafe marker，`sema::task_safe` 提供唯一
   三态 `check_task_safe(&MonoType, &TypeEnvironment)`；checker 的 `type_param_bound_status` 对
   TaskSafe 委托该权威：Safe 放行 `Box(Int)`，Unsafe 报 E4001（`Box(LocalShared(Int))`），Unproven
@@ -411,11 +415,18 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   展开 TypeRef 别名（Local→Unsafe、Atomic→Safe）。词法泛型作用域随检查上下文传播：裸形参先按当前
   bound 判（T: TaskSafe→Safe，T: Type 未约束→Unproven），不回退 env 同名全局类型，Wrap(T: TaskSafe)
   与注解转调不再误 E4023。函数泛型实参 bounds 在签名扫描保存，调用实例化第三遍后按已解析实参复核：
-  推断/显式 id(Int) 通过，id(LocalShared) 报 E4001，未绑定/缺证实参报 E4023。37 条单测含生产 checker
-  驱动的 struct/tuple/enum、递归环/旧 std.weak.Weak/E4023/词法遮蔽/函数调用正负例。边界与残余：任务
-  边界捕获环境尚未消费该 API（spawn/任务创建与 `into_sync_value` 接线归 D1）；Fn 无捕获环境类型事实
-  故保守 Unproven；函数 bounds 只在本模块保存，跨模块导入、方法/重载泛型调用、调用者为未绑定 TypeVar
-  的转调及限定类型名显式实参未覆盖；同步契约与用户库公开实现仍缺，C1 的 TaskSafe 端到端失败关闭未完成；
+  推断/显式 id(Int) 通过，id(LocalShared) 报 E4001，未绑定/缺证实参报 E4023；外层 T: TaskSafe
+  转调 id(x) 的词法 TypeVar 归一为 T 不再误 E4023，本地 lambda 遮蔽同名模块泛型不再误套旧 bounds。
+  37 条 TaskSafe 与 2 条外层转调/遮蔽回归含生产 checker 驱动的 struct/tuple/enum、递归环/旧
+  std.weak.Weak/E4023/词法遮蔽/函数调用正负例。任务边界已将同一 check_task_safe 接到真实 Expr::Spawn
+  与 SpawnFor：ScopeManager 按绑定身份记录 reference/write 事件，边界快照外层绑定并仅收集任务体真实
+  引用的捕获（处理局部自建、遮蔽、嵌套、SpawnFor iterable/循环变量），Safe 放行，Unsafe 报带位置的
+  E4001（含捕获名/类型与递归路径），Unproven 报 E4023；14 条边界回归覆盖 LocalShared/local Weak/
+  嵌套 Tuple/Struct/List、可变写捕获、AtomicShared(Int) 正例与任务局部不误报。TaskSafe 对原生
+  Vec/Dict/Set/Range/Arc/Rc/Array 容器按载荷递归证明（ReadOnly 仍独立保守），修复既有并发语料捕获
+  Vec/Dict/Arc 的假拒并加2条容器正负回归。残余：函数 bounds 只在本模块按实际声明名保存，函数值别名
+  g=id、跨模块导入、方法/重载泛型调用、限定显式类型名未覆盖；尚不存在库式 TaskScope/Future 边界，
+  D1 生产任务隔离/同步契约、Fn 捕获环境事实与用户库公开实现仍缺，C1 TaskSafe 完整收口未完成；
 - C1 内部 `SpawnError` 创建 ABI：`backends::runtime` 定义独立封闭 `SpawnError`，
   `LocalRuntime::spawn`/`Runtime::spawn`/`spawn_coop`/`SpawnHandle::spawn`
   返回该错误；**缺失**依赖与
@@ -427,9 +438,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   后子任务 ID 连续且统计无幽灵；任务体 TaskFailure 保真、业务 Result.err 仍为 Ok 载荷。正式 YX 可见
   `std.*` 模块/形状/诊断码仍由 D1 裁决；VM schedule_task 目前仍将创建错误字符串化为
   ExecutorError::runtime，生产任务隔离接线、完整 TaskScope/Future 与其余 spawn 批量失败路径归 D1；
-- 来源/访问路径证明、TaskSafe 任务边界接线与同步/用户实现、正式 SpawnError 语言面、AOT/O0/O2
-  正负证据仍是 C1 完成前未收口项；泛型仅覆盖原样返回形参的有限补偿，泛型体完整所有权重跑与上述
-  返回形态仍待后续；
+- 来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、跨模块及函数值别名 bounds、
+  正式 SpawnError 语言面、AOT/O0/O2 正负证据仍是 C1 完成前未收口项；泛型仅覆盖原样返回形参的有限补偿，
+  泛型体完整所有权重跑与上述返回形态仍待后续；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

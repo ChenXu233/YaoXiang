@@ -85,6 +85,9 @@ macro_rules! flow_back_expr_delegation {
             .task_safe_calls
             .extend($inferrer.task_safe_calls.drain(..));
         $self
+            .task_boundary_captures
+            .extend($inferrer.task_boundary_captures.drain(..));
+        $self
             .instantiation_requests
             .extend($inferrer.instantiation_requests);
         $self.call_ownership.extend($inferrer.call_ownership);
@@ -211,6 +214,9 @@ pub struct StatementChecker {
     current_task_safe_scope: Vec<crate::frontend::core::sema::task_safe::LexicalTypeParam>,
     /// 待 TypeChecker 用完整类型环境校验的泛型调用点记录。
     task_safe_calls: Vec<crate::frontend::core::sema::task_safe::RecordedTaskSafeCall>,
+    /// 待 TypeChecker 用完整类型环境校验的任务边界捕获。
+    task_boundary_captures:
+        Vec<crate::frontend::core::sema::task_safe::RecordedTaskBoundaryCapture>,
     /// 类型定义表: type_name -> PolyType（**与 `TypeEnvironment.types` 同型**）
     ///
     /// 用途一：TypeRef → Struct 解析；用途二（6.9.3d）：判等判定点的 δ 展开表
@@ -393,6 +399,12 @@ impl StatementChecker {
     ) -> Vec<crate::frontend::core::sema::task_safe::RecordedTaskSafeCall> {
         std::mem::take(&mut self.task_safe_calls)
     }
+    /// 取走本次检查记录的任务边界捕获。
+    pub(in crate::frontend::core::sema) fn take_task_boundary_captures(
+        &mut self
+    ) -> Vec<crate::frontend::core::sema::task_safe::RecordedTaskBoundaryCapture> {
+        std::mem::take(&mut self.task_boundary_captures)
+    }
     /// 创建新的语句检查器
     pub fn new(
         solver: &mut TypeConstraintSolver,
@@ -431,6 +443,7 @@ impl StatementChecker {
             generic_fn_type_bounds: HashMap::new(),
             current_task_safe_scope: Vec::new(),
             task_safe_calls: Vec::new(),
+            task_boundary_captures: Vec::new(),
             type_defs: TypeTable::default(),
             type_identity_index: HashMap::new(),
             instantiation_requests: Vec::new(),

@@ -10,6 +10,7 @@ pub mod call_ownership;
 pub mod expressions;
 pub mod scope;
 pub mod statements;
+mod task_boundary;
 
 // ✅ 从 checking/ 移入的模块
 pub mod bounds;

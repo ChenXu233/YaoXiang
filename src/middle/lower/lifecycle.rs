@@ -1537,20 +1537,25 @@ pub(in crate::middle) fn reconcile_generic_return_aliases(functions: &mut [Funct
         let FunctionBody::Code { blocks, .. } = &mut function.body else {
             continue;
         };
+        // 调用目标可以是直接 Const 函数名，也可以是经 MakeClosure + 无副作用
+        // Load/Move/Phi 活动值别名追踪到的同单元泛型函数。
+        let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
         // 值 id -> 它作为「原样返回形参」实参的调用 span（仅该调用点产生值释放丢弃）
         let mut returned_args: HashMap<u32, Span> = HashMap::new();
         for block in blocks.iter() {
             for instr in &block.instructions {
-                if let Instruction::Call {
-                    func: Operand::Const(ConstValue::String(target)),
-                    args,
-                    ..
-                } = instr
-                {
-                    if let Some(index) = returns.get(target) {
-                        if let Some(Operand::Value(id)) = args.get(*index) {
-                            returned_args.entry(id.0).or_insert(instr.span());
-                        }
+                let Some(target) =
+                    resolved_call_target(instr, &value_fn_targets, &local_fn_targets)
+                else {
+                    continue;
+                };
+                let args = match instr {
+                    Instruction::Call { args, .. } | Instruction::CallDyn { args, .. } => args,
+                    _ => continue,
+                };
+                if let Some(index) = returns.get(&target) {
+                    if let Some(Operand::Value(id)) = args.get(*index) {
+                        returned_args.entry(id.0).or_insert(instr.span());
                     }
                 }
             }
@@ -1604,8 +1609,131 @@ pub(in crate::middle) fn reconcile_generic_return_aliases(functions: &mut [Funct
     }
 }
 
-/// 从原泛型函数 IR 逐值追踪「直接/经无副作用 Move/Phi 传递等于第 i 个形参」的
-/// 返回值；任一返回不是同一形参、或参数派生值参与其它指令（复制/调用/写入）即放弃。
+/// 调用指令的规范目标：直接 Const 函数名，或从函数值操作数追踪到的同单元
+/// MakeClosure 目标；无法追踪的间接值返回 None（调用点保守不改）。
+fn resolved_call_target(
+    instruction: &Instruction,
+    value_targets: &HashMap<u32, String>,
+    local_targets: &HashMap<usize, String>,
+) -> Option<String> {
+    let func = match instruction {
+        Instruction::Call { func, .. } | Instruction::CallDyn { func, .. } => func,
+        _ => return None,
+    };
+    match func {
+        Operand::Const(ConstValue::String(name)) => Some(name.clone()),
+        other => function_target_of_operand(other, value_targets, local_targets),
+    }
+}
+
+/// 函数值操作数 -> 规范函数名；只沿无捕获 MakeClosure、Value/Local 单定义别名
+/// 和同目标的 Phi 传播。
+fn function_target_of_operand(
+    operand: &Operand,
+    value_targets: &HashMap<u32, String>,
+    local_targets: &HashMap<usize, String>,
+) -> Option<String> {
+    match operand {
+        Operand::Value(id) => value_targets.get(&id.0).cloned(),
+        Operand::Local(slot) => local_targets.get(slot).cloned(),
+        _ => None,
+    }
+}
+
+/// 调用者函数内的函数值目标数据流：无捕获 MakeClosure(dst, f) 给出目标 f，
+/// Load/Move 从已知目标传播；具名局部只在恰好一次写入时信任。多写入/条件
+/// 不同目标/未知来源一律无目标。
+fn function_value_targets(blocks: &[BasicBlock]) -> (HashMap<u32, String>, HashMap<usize, String>) {
+    let mut local_def_counts: HashMap<usize, usize> = HashMap::new();
+    for instr in blocks.iter().flat_map(|block| &block.instructions) {
+        for operand in instr.def_operands() {
+            if let Operand::Local(slot) = operand {
+                *local_def_counts.entry(*slot).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut value_targets: HashMap<u32, String> = HashMap::new();
+    let mut local_targets: HashMap<usize, String> = HashMap::new();
+    loop {
+        let mut changed = false;
+        for instr in blocks.iter().flat_map(|block| &block.instructions) {
+            match instr {
+                Instruction::MakeClosure { dst, func, env, .. } if env.is_empty() => {
+                    changed |= record_function_target(
+                        dst,
+                        func.clone(),
+                        &local_def_counts,
+                        &mut value_targets,
+                        &mut local_targets,
+                    );
+                }
+                Instruction::Load { dst, src, .. } | Instruction::Move { dst, src, .. } => {
+                    if let Some(target) =
+                        function_target_of_operand(src, &value_targets, &local_targets)
+                    {
+                        changed |= record_function_target(
+                            dst,
+                            target,
+                            &local_def_counts,
+                            &mut value_targets,
+                            &mut local_targets,
+                        );
+                    }
+                }
+                Instruction::Phi { dst, incoming, .. } if matches!(dst, Operand::Value(_)) => {
+                    let mut target: Option<String> = None;
+                    let mut consistent = !incoming.is_empty();
+                    for (_, operand) in incoming {
+                        match function_target_of_operand(operand, &value_targets, &local_targets) {
+                            Some(candidate) if target.is_none() => target = Some(candidate),
+                            Some(candidate) if target.as_deref() == Some(candidate.as_str()) => {}
+                            _ => {
+                                consistent = false;
+                                break;
+                            }
+                        }
+                    }
+                    if consistent {
+                        if let Some(target) = target {
+                            changed |= record_function_target(
+                                dst,
+                                target,
+                                &local_def_counts,
+                                &mut value_targets,
+                                &mut local_targets,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (value_targets, local_targets)
+}
+
+fn record_function_target(
+    dst: &Operand,
+    target: String,
+    local_def_counts: &HashMap<usize, usize>,
+    value_targets: &mut HashMap<u32, String>,
+    local_targets: &mut HashMap<usize, String>,
+) -> bool {
+    match dst {
+        Operand::Value(id) => value_targets.insert(id.0, target).is_none(),
+        Operand::Local(slot) if local_def_counts.get(slot) == Some(&1) => {
+            local_targets.insert(*slot, target).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// 从原泛型函数 IR 逐值追踪「直接/经无副作用 Move/Phi 或单次定义具名局部别名传递
+/// 等于第 i 个形参」的返回值；任一返回不是同一形参、参数槽被重写、派生值流经
+/// 多赋值/未知来源，或参数派生值参与其它指令（复制/调用/写入）即放弃。
 fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, usize> {
     let mut result = HashMap::new();
     for function in functions {
@@ -1642,6 +1770,25 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
             .enumerate()
             .filter_map(|(index, block)| reachable[index].then_some(block))
             .collect();
+        // 形参槽初始来源=自身；具名局部只在「全函数恰好一次写入且来源可追踪」时
+        // 才继承来源（多分支/循环/重赋值/未知来源一律不计，保持保守）。
+        let mut local_origins: HashMap<usize, usize> =
+            (0..param_count).map(|index| (index, index)).collect();
+        let mut local_def_counts: HashMap<usize, usize> = HashMap::new();
+        let mut overwrites_param = false;
+        for instr in reachable_blocks.iter().flat_map(|b| &b.instructions) {
+            for operand in instr.def_operands() {
+                if let Operand::Local(slot) = operand {
+                    *local_def_counts.entry(*slot).or_insert(0) += 1;
+                    if *slot < param_count {
+                        overwrites_param = true;
+                    }
+                }
+            }
+        }
+        if overwrites_param {
+            continue;
+        }
         let mut origins: HashMap<u32, usize> = HashMap::new();
         loop {
             let mut changed = false;
@@ -1651,9 +1798,39 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
                         dst: Operand::Value(id),
                         src: Operand::Local(slot),
                         ..
-                    } if *slot < param_count => {
-                        if origins.insert(id.0, *slot).is_none() {
-                            changed = true;
+                    }
+                    | Instruction::Move {
+                        dst: Operand::Value(id),
+                        src: Operand::Local(slot),
+                        ..
+                    } => {
+                        if let Some(origin) = local_origins.get(slot).copied() {
+                            if origins.insert(id.0, origin).is_none() {
+                                changed = true;
+                            }
+                        }
+                    }
+                    Instruction::Load {
+                        dst: Operand::Local(slot),
+                        src,
+                        ..
+                    }
+                    | Instruction::Move {
+                        dst: Operand::Local(slot),
+                        src,
+                        ..
+                    } => {
+                        if local_def_counts.get(slot) == Some(&1) {
+                            let origin = match src {
+                                Operand::Local(src_slot) => local_origins.get(src_slot).copied(),
+                                Operand::Value(src_value) => origins.get(&src_value.0).copied(),
+                                _ => None,
+                            };
+                            if let Some(origin) = origin {
+                                if local_origins.insert(*slot, origin).is_none() {
+                                    changed = true;
+                                }
+                            }
                         }
                     }
                     Instruction::Move {
@@ -1677,7 +1854,7 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
                         for (_, operand) in incoming {
                             let candidate = match operand {
                                 Operand::Value(v) => origins.get(&v.0).copied(),
-                                Operand::Local(slot) if *slot < param_count => Some(*slot),
+                                Operand::Local(slot) => local_origins.get(slot).copied(),
                                 _ => None,
                             };
                             match candidate {
@@ -1704,6 +1881,25 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
                 break;
             }
         }
+        // match 的多臂分派会为「未命中」生成一个结构性可达的兜底块：返回入口处
+        // Load Const(Void) 的占位值（类型检查已证 match 穷尽）。非 Void 返回类型的
+        // 泛型恒等判定不能把该不可达兜底当成真实返回来源。
+        let void_sentinels: HashSet<u32> = if matches!(function.return_type, MonoType::Void) {
+            HashSet::new()
+        } else {
+            reachable_blocks
+                .iter()
+                .flat_map(|b| &b.instructions)
+                .filter_map(|instr| match instr {
+                    Instruction::Load {
+                        dst: Operand::Value(id),
+                        src: Operand::Const(ConstValue::Void),
+                        ..
+                    } => Some(id.0),
+                    _ => None,
+                })
+                .collect()
+        };
         let mut returned: Option<usize> = None;
         let mut valid = true;
         let mut saw_return = false;
@@ -1714,10 +1910,19 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
                     value: Some(operand),
                     ..
                 } => {
+                    if match operand {
+                        Operand::Value(v) => void_sentinels.contains(&v.0),
+                        Operand::Const(ConstValue::Void) => {
+                            !matches!(function.return_type, MonoType::Void)
+                        }
+                        _ => false,
+                    } {
+                        continue;
+                    }
                     saw_return = true;
                     let origin = match operand {
                         Operand::Value(v) => origins.get(&v.0).copied(),
-                        Operand::Local(slot) if *slot < param_count => Some(*slot),
+                        Operand::Local(slot) => local_origins.get(slot).copied(),
                         _ => None,
                     };
                     match (returned, origin) {
@@ -1728,11 +1933,11 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
                 }
                 Instruction::Ret { value: None, .. } => valid = false,
                 _ => {
-                    if instr
-                        .use_operands()
-                        .iter()
-                        .any(|op| matches!(op, Operand::Value(v) if origins.contains_key(&v.0)))
-                    {
+                    if instr.use_operands().iter().any(|op| match op {
+                        Operand::Value(v) => origins.contains_key(&v.0),
+                        Operand::Local(slot) => local_origins.contains_key(slot),
+                        _ => false,
+                    }) {
                         valid = false;
                     }
                 }

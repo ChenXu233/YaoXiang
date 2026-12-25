@@ -262,6 +262,9 @@ pub struct ScopeManager {
     binding_events: Vec<BindingEvent>,
     /// 语义引用事件（#433）：表达式解析臂经 record_reference 登记
     reference_events: Vec<SemanticRefEvent>,
+    /// 任务边界捕获探针使用的写入事件：记录被重赋值或成员写入命中的绑定身份。
+    /// 与 LSP 引用事件分离，不改变语义索引输出。
+    write_reference_events: Vec<SemanticRefEvent>,
 }
 
 impl Default for ScopeManager {
@@ -285,6 +288,7 @@ impl ScopeManager {
             const_binders: Vec::new(),
             binding_events: Vec::new(),
             reference_events: Vec::new(),
+            write_reference_events: Vec::new(),
         }
     }
 
@@ -314,6 +318,46 @@ impl ScopeManager {
     /// 取走累积的语义引用事件（#433）：check 收尾时由 TypeChecker 调用一次
     pub fn take_reference_events(&mut self) -> Vec<SemanticRefEvent> {
         std::mem::take(&mut self.reference_events)
+    }
+
+    /// 记录一次绑定写入（重赋值或成员写入的接收者）及其定义身份。
+    pub fn record_write_reference(
+        &mut self,
+        name: &str,
+        span: Span,
+        resolves_to_span: Span,
+    ) {
+        self.write_reference_events.push(SemanticRefEvent {
+            name: name.to_string(),
+            span,
+            resolves_to_span,
+        });
+    }
+
+    /// 当前已登记的引用事件数（任务边界前后取差集）。
+    pub fn reference_event_count(&self) -> usize {
+        self.reference_events.len()
+    }
+
+    /// 自 `start` 起新增的引用事件。
+    pub fn reference_events_since(
+        &self,
+        start: usize,
+    ) -> &[SemanticRefEvent] {
+        self.reference_events.get(start..).unwrap_or(&[])
+    }
+
+    /// 当前已登记的写入事件数。
+    pub fn write_reference_event_count(&self) -> usize {
+        self.write_reference_events.len()
+    }
+
+    /// 自 `start` 起新增的写入事件。
+    pub fn write_reference_events_since(
+        &self,
+        start: usize,
+    ) -> &[SemanticRefEvent] {
+        self.write_reference_events.get(start..).unwrap_or(&[])
     }
 
     /// 采集一条定义事件；dummy span（占位/提升路径）不产生事件

@@ -402,6 +402,13 @@ impl<'a> ExpressionInferrer<'a> {
                         if let Some(gamma) = self.gamma.as_deref_mut() {
                             gamma.kill(&name);
                         }
+                        if let Some(info) = self.scope.get_var_info(&name) {
+                            self.scope.record_write_reference(
+                                &name,
+                                *stmt_span,
+                                info.definition_span,
+                            );
+                        }
                         self.assign_var(&name, init_ty, *stmt_span, true)?;
                         return Ok(MonoType::Void);
                     }
