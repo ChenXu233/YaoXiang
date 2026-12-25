@@ -244,6 +244,7 @@ impl TypeChecker {
         // 任何测试/运行路径都必须立即大声失败，绝不静默退化。
         add_native_function_types(&mut env)
             .unwrap_or_else(|d| panic!("std native 签名注册失败: {} {}", d.code, d.message));
+        super::register_native_lifecycle_traits(&mut env);
         Self::register_builtin_container_defs(&mut env);
 
         // std 注册表的方法绑定注入（与 orchestrator 逐文件注入同一规则）：

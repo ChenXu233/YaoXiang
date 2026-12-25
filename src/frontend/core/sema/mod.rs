@@ -403,3 +403,46 @@ pub fn add_native_function_types(
 pub fn add_std_traits(env: &mut environment::TypeEnvironment) {
     env.trait_table = crate::frontend::core::types::TraitTable::with_std();
 }
+
+/// 把标准库已导出的原生所有权操作登记为可调用的 Dup/Drop 契约。
+///
+/// 目标与签名直接取自同一份登录到 `native_signatures` 的 std 导出，不另写
+/// 第二份 ABI。泛型实现按特有的名义头 `LocalShared` / `AtomicShared` 登记，
+/// 所有权层据此为每个具体实例生成隐式复制与释放事实；lowering 只消费已登记
+/// 的 `target`，不按类型名猜测调用目标。当前 flat `Weak` 同时被既有
+/// `std.weak.Weak` 使用，不能凭裸名把它绑定到 `std.ownership.Weak`；
+/// 待前端类型身份拆分后再登记其生命周期契约。
+pub fn register_native_lifecycle_traits(env: &mut environment::TypeEnvironment) {
+    const CONTRACTS: &[(&str, &str)] = &[
+        ("LocalShared", "std.ownership.LocalShared"),
+        ("AtomicShared", "std.ownership.AtomicShared"),
+    ];
+    for (type_name, native_prefix) in CONTRACTS {
+        for (trait_name, method_name) in [("Dup", "dup"), ("Drop", "drop")] {
+            let target = format!("{native_prefix}.{method_name}");
+            let signature = env
+                .get_native_signature(&target)
+                .cloned()
+                .unwrap_or_else(|| panic!("原生生命周期契约缺少已登记的 std 导出: {target}"));
+            if !matches!(signature, crate::frontend::core::types::MonoType::Fn { .. }) {
+                panic!("原生生命周期目标必须是普通函数签名: {target} => {signature:?}");
+            }
+            let methods = HashMap::from([(
+                method_name.to_string(),
+                crate::frontend::core::types::TraitMethodImplementation::proven(
+                    target.clone(),
+                    signature,
+                    crate::util::span::Span::dummy(),
+                ),
+            )]);
+            let inserted = env.add_trait_impl(crate::frontend::core::types::TraitImplementation {
+                trait_name: trait_name.to_string(),
+                for_type_name: (*type_name).to_string(),
+                methods,
+            });
+            if !inserted {
+                panic!("原生生命周期契约重复登记: {trait_name}({type_name})");
+            }
+        }
+    }
+}

@@ -3820,3 +3820,72 @@ fn test_dup_translation_zero_production_reports_source_span() {
         diagnostic.message
     );
 }
+
+#[test]
+fn test_yx_local_shared_scope_exit_calls_native_drop() {
+    // Arrange: LocalShared is a normal library resource; its owner must lower to the exported native Drop, not generic no-op.
+    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.LocalShared.new(1); return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.LocalShared.drop", 1);
+    assert!(
+        execution.is_ok(),
+        "the native shared owner must drop at scope exit: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_atomic_shared_scope_exit_calls_native_drop() {
+    // Arrange: AtomicShared is a distinct native nominal header and must get its own exported Drop target.
+    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.AtomicShared.new(7); return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.AtomicShared.drop", 1);
+    assert!(
+        execution.is_ok(),
+        "the atomic shared owner must drop at scope exit: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_local_shared_dup_read_allocates_holders_and_drops_each_once() {
+    // Arrange: each read of a still-live shared owner creates a new logical holder through the exported native Dup target.
+    let source = "use std.ownership\nmain: () -> Void = { first = ownership.LocalShared.new(1); second = first; third = first; return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.LocalShared.dup", 2);
+    assert_direct_calls(&ir, "std.ownership.LocalShared.drop", 3);
+    assert!(
+        execution.is_ok(),
+        "two dup holders and the original must all drop: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_discarded_local_shared_temporary_calls_native_drop() {
+    // Arrange: an unbound constructor result is still a native owner; an independent named owner supplies the plan anchor.
+    let source = "use std.ownership\nmain: () -> Void = { anchor = ownership.LocalShared.new(8); ownership.LocalShared.new(9); return }\nmain()\n";
+
+    // Act
+    let ir = native_ir(source, &[]);
+    let execution = native_interpreter().execute_module(&native_bytecode(ir.clone()));
+
+    // Assert
+    assert_direct_calls(&ir, "std.ownership.LocalShared.drop", 2);
+    assert!(
+        execution.is_ok(),
+        "both the anchor and discarded native owner must release their handles: {execution:?}"
+    );
+}
