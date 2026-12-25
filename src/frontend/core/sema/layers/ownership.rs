@@ -1322,6 +1322,9 @@ pub struct OwnershipChecker {
     binding_depths: HashMap<String, usize>,
     /// 当前 walk 的语句键（span 起始 offset）
     cur_stmt_key: usize,
+    /// 位于消费值位置（赋值右值、返回值、按值实参等）的 match 表达式 span；
+    /// walk_match 在弹出 arm 作用域前据此登记模式绑定的尾读 Dup/Move。
+    consumed_match_spans: HashSet<Span>,
     /// spawn 体内使用的 ref 变量（逃逸 → 选 Arc）
     escaped_refs: HashSet<String>,
     /// 当前是否在 spawn 体内
@@ -1391,6 +1394,7 @@ impl OwnershipChecker {
             scope_keys: vec![HashMap::new()],
             binding_depths: HashMap::new(),
             cur_stmt_key: 0,
+            consumed_match_spans: HashSet::new(),
             escaped_refs: HashSet::new(),
             inside_spawn: false,
             inside_unsafe: false,
@@ -1431,6 +1435,7 @@ impl OwnershipChecker {
         self.binding_depths.clear();
         self.scope_keys.push(HashMap::new());
         self.cur_stmt_key = 0;
+        self.consumed_match_spans.clear();
         self.escaped_refs.clear();
         self.inside_spawn = false;
         self.inside_unsafe = false;
@@ -2044,8 +2049,21 @@ impl OwnershipChecker {
         &mut self,
         expr: &Expr,
     ) {
+        self.record_consumed_value_dups_for(expr, None);
+    }
+
+    /// `only_bound` 为 Some 时只登记这些名字（arm 模式绑定）的尾读，供 walk_match
+    /// 在弹出臂作用域前结算返回绑定；其余名字留给外层按原路径登记一次。
+    fn record_consumed_value_dups_for(
+        &mut self,
+        expr: &Expr,
+        only_bound: Option<&HashSet<String>>,
+    ) {
         match expr {
             Expr::Var(name, span) => {
+                if only_bound.is_some_and(|allowed| !allowed.contains(name)) {
+                    return;
+                }
                 if self.lookup_var_type(name).is_some() {
                     match self.classify_var(name) {
                         CopySemantics::Dup => self.record_dup_site(name, *span),
@@ -2061,6 +2079,14 @@ impl OwnershipChecker {
                 }
             }
             Expr::FieldAccess { .. } => {
+                if let Some(allowed) = only_bound {
+                    let Some((root, _)) = Self::receiver_root_and_path(expr) else {
+                        return;
+                    };
+                    if !allowed.contains(&root) {
+                        return;
+                    }
+                }
                 self.record_field_access_dup_site(expr, Self::expr_span(expr));
             }
             Expr::If {
@@ -2069,25 +2095,91 @@ impl OwnershipChecker {
                 else_branch,
                 ..
             } => {
-                self.record_block_value_dups(&then_branch.stmts);
+                self.record_block_value_dups_for(&then_branch.stmts, only_bound);
                 for (_, branch) in else_if_branches {
-                    self.record_block_value_dups(&branch.stmts);
+                    self.record_block_value_dups_for(&branch.stmts, only_bound);
                 }
                 if let Some(branch) = else_branch {
-                    self.record_block_value_dups(&branch.stmts);
+                    self.record_block_value_dups_for(&branch.stmts, only_bound);
                 }
             }
-            Expr::Block(block) => self.record_block_value_dups(&block.stmts),
-            Expr::While { body, .. } => self.record_block_value_dups(&body.stmts),
+            Expr::Block(block) => self.record_block_value_dups_for(&block.stmts, only_bound),
+            Expr::While { body, .. } => self.record_block_value_dups_for(&body.stmts, only_bound),
             Expr::Match { arms, .. } => {
                 for arm in arms {
-                    self.record_block_value_dups(&arm.body.stmts);
+                    self.record_block_value_dups_for(&arm.body.stmts, only_bound);
                 }
             }
-            Expr::Cast { expr, .. } => self.record_consumed_value_dups(expr),
+            Expr::Cast { expr, .. } => self.record_consumed_value_dups_for(expr, only_bound),
             Expr::Tuple(elements, _) => {
                 for element in elements {
-                    self.record_consumed_value_dups(element);
+                    self.record_consumed_value_dups_for(element, only_bound);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 在消费值上下文的调用点、求值之前登记其中的 match span：walk_match 需要
+    /// 在 arm 作用域仍可解析绑定类型时完成尾读结算。
+    fn note_consumed_value_matches(
+        &mut self,
+        expr: &Expr,
+    ) {
+        match expr {
+            Expr::Match { arms, span, .. } => {
+                self.consumed_match_spans.insert(*span);
+                for arm in arms {
+                    self.note_block_tail_matches(&arm.body.stmts);
+                }
+            }
+            Expr::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                self.note_block_tail_matches(&then_branch.stmts);
+                for (_, branch) in else_if_branches {
+                    self.note_block_tail_matches(&branch.stmts);
+                }
+                if let Some(branch) = else_branch {
+                    self.note_block_tail_matches(&branch.stmts);
+                }
+            }
+            Expr::Block(block) => self.note_block_tail_matches(&block.stmts),
+            Expr::While { body, .. } => self.note_block_tail_matches(&body.stmts),
+            Expr::Cast { expr, .. } => self.note_consumed_value_matches(expr),
+            Expr::Tuple(elements, _) => {
+                for element in elements {
+                    self.note_consumed_value_matches(element);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn note_block_tail_matches(
+        &mut self,
+        stmts: &[Stmt],
+    ) {
+        let Some(last) = stmts.last() else {
+            return;
+        };
+        match &last.kind {
+            crate::ast::StmtKind::Expr(expr) => self.note_consumed_value_matches(expr),
+            crate::ast::StmtKind::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => {
+                self.note_block_tail_matches(&then_branch.stmts);
+                for (_, branch) in else_if_branches {
+                    self.note_block_tail_matches(&branch.stmts);
+                }
+                if let Some(branch) = else_branch {
+                    self.note_block_tail_matches(&branch.stmts);
                 }
             }
             _ => {}
@@ -2100,23 +2192,33 @@ impl OwnershipChecker {
         &mut self,
         stmts: &[Stmt],
     ) {
+        self.record_block_value_dups_for(stmts, None);
+    }
+
+    fn record_block_value_dups_for(
+        &mut self,
+        stmts: &[Stmt],
+        only_bound: Option<&HashSet<String>>,
+    ) {
         let Some(last) = stmts.last() else {
             return;
         };
         match &last.kind {
-            crate::ast::StmtKind::Expr(expr) => self.record_consumed_value_dups(expr),
+            crate::ast::StmtKind::Expr(expr) => {
+                self.record_consumed_value_dups_for(expr, only_bound)
+            }
             crate::ast::StmtKind::If {
                 then_branch,
                 else_if_branches,
                 else_branch,
                 ..
             } => {
-                self.record_block_value_dups(&then_branch.stmts);
+                self.record_block_value_dups_for(&then_branch.stmts, only_bound);
                 for (_, branch) in else_if_branches {
-                    self.record_block_value_dups(&branch.stmts);
+                    self.record_block_value_dups_for(&branch.stmts, only_bound);
                 }
                 if let Some(branch) = else_branch {
-                    self.record_block_value_dups(&branch.stmts);
+                    self.record_block_value_dups_for(&branch.stmts, only_bound);
                 }
             }
             _ => {}
@@ -2148,6 +2250,31 @@ impl OwnershipChecker {
         if !candidates.drops.is_empty() {
             self.early_drop_candidates.insert(span, candidates);
         }
+    }
+
+    /// 带守卫的 arm 在模式已绑定资源后可能转入下一臂：只结算该 arm 自己的绑定，
+    /// 外层仍存活的持有者不随这次失败退出释放。
+    fn record_guard_failure_drop_candidates(
+        &mut self,
+        span: Span,
+        arm_scope_depth: usize,
+    ) {
+        let drops: Vec<TypedDrop> = self
+            .active_drop_candidates()
+            .into_iter()
+            .filter(|drop| drop.scope_depth >= arm_scope_depth)
+            .collect();
+        if drops.is_empty() {
+            return;
+        }
+        self.early_drop_candidates.insert(
+            span,
+            DropCandidates {
+                node: self.current_node,
+                op_index: self.cfg.nodes[self.current_node].ops.len(),
+                drops,
+            },
+        );
     }
 
     fn record_return_drop_candidates(&mut self) {
@@ -2640,11 +2767,13 @@ impl OwnershipChecker {
         &mut self,
         scrutinee: &Expr,
         arms: &[crate::ast::MatchArm],
+        match_span: Span,
     ) -> Vec<ProofResult> {
         let split_node = self.current_node;
         let mut results = self.walk_expr(scrutinee);
         let merge_node = self.cfg.add_node(None);
         let saved_condition = self.current_condition.clone();
+        let match_is_consumed = self.consumed_match_spans.remove(&match_span);
         for arm in arms {
             let arm_start = self.cfg.add_node(None);
             self.cfg.add_edge(split_node, arm_start, EdgeKind::Normal);
@@ -2654,18 +2783,92 @@ impl OwnershipChecker {
             // 在循环下一轮误报 E2014。
             let mut bindings = Vec::new();
             Self::collect_match_binding_names(&arm.pattern, &mut bindings);
+            let own_bindings = !matches!(
+                scrutinee,
+                crate::ast::Expr::Var(..)
+                    | crate::ast::Expr::FieldAccess { .. }
+                    | crate::ast::Expr::Index { .. }
+            );
+            let arm_scope_depth = self.scope_vars.len();
+            let mut arm_scope = Vec::new();
+            let mut arm_keys = HashMap::new();
+            let mut saved_binding_depths: Vec<(String, Option<usize>)> = Vec::new();
             for name in bindings {
-                self.binding_depths
-                    .insert(name.clone(), self.scope_vars.len().saturating_sub(1));
-                self.push_var_op(VarOp::Declare {
-                    var: name,
-                    scope_depth: 0,
-                });
+                if own_bindings {
+                    let previous_depth = self.binding_depths.insert(name.clone(), arm_scope_depth);
+                    saved_binding_depths.push((name.clone(), previous_depth));
+                    let key = if self
+                        .type_ledger
+                        .contains_key(&(self.cur_stmt_key, name.clone()))
+                    {
+                        self.cur_stmt_key
+                    } else {
+                        arm.span.start.offset
+                    };
+                    arm_keys.insert(name.clone(), key);
+                    arm_scope.push(name);
+                } else {
+                    self.binding_depths
+                        .insert(name.clone(), self.scope_vars.len().saturating_sub(1));
+                    self.push_var_op(VarOp::Declare {
+                        var: name,
+                        scope_depth: 0,
+                    });
+                }
+            }
+            if own_bindings {
+                self.scope_vars.push(arm_scope.clone());
+                self.scope_keys.push(arm_keys);
+                for name in &arm_scope {
+                    self.push_var_op(VarOp::Declare {
+                        var: name.clone(),
+                        scope_depth: 0,
+                    });
+                }
             }
             if let crate::ast::Pattern::Guard { condition, .. } = &arm.pattern {
                 results.extend(self.walk_expr(condition));
+                if own_bindings {
+                    self.record_guard_failure_drop_candidates(arm.span, arm_scope_depth);
+                }
             }
             results.extend(self.walk_stmts(&arm.body.stmts));
+            if own_bindings {
+                if match_is_consumed {
+                    let allowed: HashSet<String> = arm_scope.iter().cloned().collect();
+                    self.record_block_value_dups_for(&arm.body.stmts, Some(&allowed));
+                }
+                let arm_exit_plan = arm
+                    .body
+                    .stmts
+                    .last()
+                    .map_or(self.current_plan_id, |stmt| stmt.plan_id);
+                for var in &arm_scope {
+                    let Some(ty) = self.lookup_var_type(var) else {
+                        continue;
+                    };
+                    if !self.has_drop_contract(&ty) {
+                        continue;
+                    }
+                    self.drop_type_facts
+                        .insert((arm_exit_plan, arm_scope_depth, var.clone()), ty);
+                    self.push_var_op(VarOp::Drop {
+                        var: var.clone(),
+                        scope_depth: 0,
+                        plan_id: arm_exit_plan,
+                    });
+                    self.set_last_var_op_depth(arm_scope_depth);
+                }
+                self.scope_vars.pop();
+                self.scope_keys.pop();
+                for (name, previous_depth) in saved_binding_depths {
+                    if let Some(depth) = previous_depth {
+                        self.binding_depths.insert(name, depth);
+                    } else {
+                        self.binding_depths.remove(&name);
+                    }
+                }
+            }
             self.cfg
                 .add_edge(self.current_node, merge_node, EdgeKind::Normal);
         }
@@ -2680,7 +2883,11 @@ impl OwnershipChecker {
     ) {
         use crate::ast::Pattern;
         match pattern {
-            Pattern::Identifier(name) => out.push(name.clone()),
+            Pattern::Identifier(name) => {
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
             Pattern::Tuple(items) | Pattern::Or(items) => {
                 for item in items {
                     Self::collect_match_binding_names(item, out);
@@ -2996,6 +3203,7 @@ impl OwnershipChecker {
                     } else if matches!(right.as_ref(), Expr::FieldAccess { .. }) {
                         self.record_field_access_dup_site(right, Self::expr_span(right));
                     } else {
+                        self.note_consumed_value_matches(right);
                         self.record_consumed_value_dups(right);
                     }
                     if let Expr::Var(name, _) = left.as_ref() {
@@ -3218,6 +3426,11 @@ impl OwnershipChecker {
                     if is_write_borrow {
                         self.write_borrow_arg_depth += 1;
                     }
+                    if matches!(ownership, ParamOwnership::Move)
+                        && !matches!(arg, Expr::Var(..) | Expr::FieldAccess { .. })
+                    {
+                        self.note_consumed_value_matches(arg);
+                    }
                     results.extend(self.walk_expr(arg));
                     if is_write_borrow {
                         self.write_borrow_arg_depth -= 1;
@@ -3242,6 +3455,7 @@ impl OwnershipChecker {
                 results
             }
             Expr::Return(Some(inner), _) => {
+                self.note_consumed_value_matches(inner);
                 let results = self.walk_expr(inner);
                 if let Expr::Var(name, _) = inner.as_ref() {
                     // #256：Dup/ValueCopy 返回是复制；Move/Linear 转移所有权
@@ -3292,7 +3506,7 @@ impl OwnershipChecker {
                 self.walk_if(condition, &then_branch.stmts, &else_ifs, else_body)
             }
 
-            Expr::Match { expr, arms, .. } => self.walk_match(expr, arms),
+            Expr::Match { expr, arms, span } => self.walk_match(expr, arms, *span),
 
             Expr::While {
                 condition, body, ..
@@ -3496,6 +3710,7 @@ impl OwnershipChecker {
                     }
                     // #312：清空上次残留，walk 后若初值是 `&x`（Borrow）则捕获新建令牌
                     self.last_created_token = None;
+                    self.note_consumed_value_matches(init);
                     results.extend(self.walk_expr(init));
                     if matches!(init, Expr::While { .. }) {
                         self.record_while_value_overwrite_drops(&name, init);
@@ -3599,6 +3814,7 @@ impl OwnershipChecker {
             }
 
             StmtKind::Return(Some(expr)) => {
+                self.note_consumed_value_matches(expr);
                 let results = self.walk_expr(expr);
                 if let Expr::Var(name, _) = expr.as_ref() {
                     // #256：Dup/ValueCopy 返回是复制；Move/Linear 转移所有权
@@ -3650,8 +3866,11 @@ impl OwnershipChecker {
             } => self.walk_for(var, *var_mut, iterable, &body.stmts),
 
             StmtKind::DestructureAssign { names, rhs, .. } => {
-                let results = self.walk_expr(rhs);
                 let literal = matches!(rhs.as_ref(), crate::ast::Expr::Tuple(..));
+                if literal {
+                    self.note_consumed_value_matches(rhs);
+                }
+                let results = self.walk_expr(rhs);
                 let tuple_var_args = if literal {
                     None
                 } else if let crate::ast::Expr::Var(root, _) = rhs.as_ref() {

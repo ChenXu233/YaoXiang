@@ -2944,6 +2944,313 @@ fn test_native_destructure_dup_tuple_var_dups_fields() {
 }
 
 #[test]
+fn test_native_match_tuple_pattern_binding_drops_the_resource() {
+    // Arrange: 新构造元组作为 match scrutinee 时，arm 模式绑定接管其资源字段并在臂出口 Drop。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { anchor = ProbeHandle(0); match (ProbeHandle(1), 2) { (a, b) -> a.value }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "match tuple pattern source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "fresh tuple bindings must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "anchor and match-bound field must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "match-bound field must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the match-bound owner drop destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_match_pattern_var_scrutinee_keeps_single_owner() {
+    // Arrange: 变量 scrutinee 的 match 模式绑定不能与源变量形成重复 Drop（未覆盖 Dup 前保持旧单持有者）。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { source = ProbeHandle(1); t = (source, 2); match t { (a, b) -> a.value }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "match variable scrutinee source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "tuple construction still performs the only Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "source and tuple field must each drop once without binding overdrop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "variable scrutinee match must not double drop"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only final holder destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_match_guard_failure_drops_pattern_binding() {
+    // Arrange: 模式已绑定新构造的资源但守卫失败，绑定在转入下一臂前必须释放。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { match (ProbeHandle(1), 2) { (a, b) if a.value == 99 -> 1, _ -> 2 }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "match guard failure source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "guard evaluation and fallthrough must not Dup the fresh field"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "failed-guard binding must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "failed-guard binding must not leak its resource"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "failed-guard binding drop destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_match_guard_success_drops_binding_at_arm_exit() {
+    // Arrange: 守卫为真时越过失败清理段，资源绑定只在臂出口释放一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { match (ProbeHandle(1), 2) { (a, b) if a.value == 1 -> 0, _ -> 1 }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "passing match guard source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "passing guard must not Dup the fresh binding"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "passing-guard binding must drop exactly once at arm exit"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "passing-guard binding must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "passing-guard binding drop destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_match_early_return_drops_pattern_binding() {
+    // Arrange: 臂内显式 return 提前退出时，已绑定的新构造资源仍执行一次 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { match (ProbeHandle(1), 2) { (a, b) -> { return } }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "early return in match arm source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "early return must not Dup the fresh binding"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "early-return arm binding must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "early-return arm binding must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "early-return binding drop destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_match_arm_value_dups_binding_and_drops_both_owners() {
+    // Arrange: Dup 契约的模式绑定作为臂值返回时复制一份，臂出口与原结果各 Drop 一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { v = match (ProbeHandle(1), 2) { (a, b) -> a }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "match arm returning bound resource must execute: {execution:?}"
+    );
+    assert_eq!(
+        (
+            DUP_CALLS.load(Ordering::SeqCst),
+            DROP_CALLS.load(Ordering::SeqCst),
+            LIVE_HOLDERS.load(Ordering::SeqCst),
+            DESTROY_CALLS.load(Ordering::SeqCst),
+        ),
+        (1, 2, 0, 1),
+        "arm-returned Dup binding must copy once and drop original plus returned holder"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "arm binding and returned value must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "returned arm resource must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only final returned holder destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_match_arm_value_moves_linear_binding_once() {
+    // Arrange: 无 Dup 的 Drop 契约模式绑定作为臂值返回时转移所有权，臂出口不再重复释放。
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { h = match (LinearHandle(1), 2) { (a, b) -> a }; return }
+        main()
+    "#;
+
+    // Act
+    assert_linear_branch_tail_move_balances(source);
+
+    // Assert: 共享判据钉住 dups=0、drops=1、live=0、destroys=1。
+}
+
+#[test]
+fn test_native_match_statement_tail_binding_not_duplicated() {
+    // Arrange: 语句位置的 match 结果被丢弃，Dup 契约模式绑定的尾读不再额外复制。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { match (ProbeHandle(1), 2) { (a, b) -> a }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded match tail binding source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "discarded match result must not copy the bound handle"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "discarded match arm binding must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded match arm binding must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only arm binding owner destroys payload once"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

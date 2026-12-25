@@ -326,19 +326,51 @@ impl AstToIrGenerator {
             )?;
             for (bn, reg) in &binds {
                 self.register_local(bn, *reg);
+                self.initialize_ownership_flag(bn, *reg, instructions)?;
             }
 
             // 守卫：绑定已注册（对守卫可见），失败同样落到下一臂
             if let Some(cond) = guard {
                 let g_reg = self.next_temp_reg();
                 self.generate_expr_ir(cond, g_reg.clone(), instructions, constants)?;
-                let j = instructions.len();
-                instructions.push(Instruction::JmpIfNot {
-                    cond: g_reg.clone(),
-                    target: 0,
-                    span: self.cur_span,
-                });
-                fail_jumps.push(j);
+                if self.release_plan.early_drops.contains_key(&arm.span) {
+                    // 守卫为假时先释放本臂已取得的资源绑定，再转下一臂；
+                    // 守卫为真则越过清理段直接进入臂体。
+                    let j_false = instructions.len();
+                    instructions.push(Instruction::JmpIfNot {
+                        cond: g_reg.clone(),
+                        target: 0,
+                        span: self.cur_span,
+                    });
+                    let j_over_cleanup = instructions.len();
+                    instructions.push(Instruction::Jmp {
+                        target: 0,
+                        span: self.cur_span,
+                    });
+                    let cleanup_pos = instructions.len();
+                    if let Instruction::JmpIfNot { ref mut target, .. } = instructions[j_false] {
+                        *target = cleanup_pos;
+                    }
+                    self.emit_early_exit_drops(arm.span, instructions)?;
+                    let j_next_arm = instructions.len();
+                    instructions.push(Instruction::Jmp {
+                        target: 0,
+                        span: self.cur_span,
+                    });
+                    fail_jumps.push(j_next_arm);
+                    let body_pos = instructions.len();
+                    if let Instruction::Jmp { ref mut target, .. } = instructions[j_over_cleanup] {
+                        *target = body_pos;
+                    }
+                } else {
+                    let j = instructions.len();
+                    instructions.push(Instruction::JmpIfNot {
+                        cond: g_reg.clone(),
+                        target: 0,
+                        span: self.cur_span,
+                    });
+                    fail_jumps.push(j);
+                }
             }
 
             // 生成 arm body，结果放入 result_reg
@@ -371,13 +403,11 @@ impl AstToIrGenerator {
             // 修复本臂全部失败跳转 → 下一臂起点
             let next_arm_pos = instructions.len();
             for j in fail_jumps {
-                if let Instruction::JmpIfNot {
-                    cond: _,
-                    ref mut target,
-                    span: _,
-                } = instructions[j]
-                {
-                    *target = next_arm_pos;
+                match &mut instructions[j] {
+                    Instruction::JmpIfNot { target, .. } | Instruction::Jmp { target, .. } => {
+                        *target = next_arm_pos
+                    }
+                    _ => {}
                 }
             }
         }
