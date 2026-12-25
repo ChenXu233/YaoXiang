@@ -1401,40 +1401,60 @@ impl fmt::Display for MonoType {
     }
 }
 
-impl From<ast::Type> for MonoType {
-    fn from(ast_type: ast::Type) -> Self {
+impl MonoType {
+    /// AST 类型 → MonoType 的**唯一结构转换**（带上下文钩子）。
+    ///
+    /// `resolve` 把写出类型名升格为规范名义身份（None 保持平路径）；
+    /// `qualified_const_expr` 供持有导入上下文的调用方解析类型位限定类型调用
+    /// （None 回落既有常量表达式求值）。`From<ast::Type>` 传入恒返回 None 的两个钩子，
+    /// 无上下文转换因此与既有行为逐字一致；`ImportFace::mono_from_annotation`
+    /// 借此让记录/结构体字段与任意嵌套类型共用同一递归转换与身份归一。
+    pub(crate) fn from_ast_with(
+        ast_type: ast::Type,
+        resolve: &impl Fn(&str) -> Option<Nominal>,
+        qualified_const_expr: &impl Fn(&ast::Expr) -> Option<MonoType>,
+    ) -> Self {
+        let from_child = |child: ast::Type| -> MonoType {
+            Self::from_ast_with(child, resolve, qualified_const_expr)
+        };
         match ast_type {
             // RFC-004 括号语义：`Paren` 在类型检查/单态化/解释器层视为**透明**，
             // 只递归内层（唯一“看见”它的是 split_curry 与 formatter）。
-            ast::Type::Paren(inner) => MonoType::from(*inner),
+            ast::Type::Paren(inner) => from_child(*inner),
             // RFC-027 §3：具名括号 `(r: P(...))` 的 binder 是**编译期**概念
             //（返回值形式参数名，只被谓词引用），运行时类型就是内层——同样透明。
-            ast::Type::NamedParen { inner, .. } => MonoType::from(*inner),
-            ast::Type::Name { name, .. } => {
-                Self::from_builtin_name(&name).unwrap_or(MonoType::TypeRef(
-                    Nominal::flat(AsRef::<str>::as_ref(&(name)))
-                        .expect("type name must be bare and non-empty"),
-                ))
-            }
+            ast::Type::NamedParen { inner, .. } => from_child(*inner),
+            ast::Type::Name { name, .. } => match Self::from_builtin_name(&name) {
+                Some(MonoType::Generic { name: head, args }) => MonoType::Generic {
+                    name: resolve_face_nominal(&head, resolve),
+                    args,
+                },
+                Some(other) => other,
+                None => MonoType::TypeRef(resolve_flat_nominal(&name, resolve)),
+            },
             ast::Type::Struct { body } => {
-                let mut fields = Vec::new();
+                let mut fields: Vec<StructFieldInfo> = Vec::new();
                 let mut interfaces = Vec::new();
                 for item in body {
                     match item {
                         ast::TypeBodyItem::Field(f) => {
+                            let ast::StructField {
+                                name,
+                                is_mut,
+                                ty,
+                                default,
+                                quantity,
+                            } = f;
                             fields.push(StructFieldInfo {
-                                name: f.name.clone(),
-                                ty: MonoType::from(f.ty.clone()),
-                                quantity: f.quantity,
-                                is_mut: f.is_mut,
-                                has_default: f.default.is_some(),
+                                name,
+                                ty: from_child(ty),
+                                quantity,
+                                is_mut,
+                                has_default: default.is_some(),
                             });
                         }
                         ast::TypeBodyItem::Interface(s) => {
-                            interfaces.push(
-                                Nominal::flat(AsRef::<str>::as_ref(&(s.clone())))
-                                    .expect("type name must be bare and non-empty"),
-                            );
+                            interfaces.push(resolve_flat_nominal(&s, resolve));
                         }
                         ast::TypeBodyItem::Expr(_) => {
                             // 类型族表达式（如 Assert(N > 0)）不在此处提取——
@@ -1465,7 +1485,10 @@ impl From<ast::Type> for MonoType {
                 if types.is_empty() {
                     MonoType::Void
                 } else {
-                    MonoType::make_tuple(types.into_iter().map(MonoType::from).collect())
+                    MonoType::Generic {
+                        name: resolve_flat_nominal("Tuple", resolve),
+                        args: types.into_iter().map(&from_child).collect(),
+                    }
                 }
             }
             ast::Type::Fn {
@@ -1475,9 +1498,9 @@ impl From<ast::Type> for MonoType {
                 params: params
                     .into_iter()
                     .filter_map(|p| p.ty)
-                    .map(MonoType::from)
+                    .map(&from_child)
                     .collect(),
-                return_type: Box::new(MonoType::from(*return_type)),
+                return_type: Box::new(from_child(*return_type)),
             },
             ast::Type::Generic { name, args, .. } => {
                 // #299：不再对 Option/Result/List/Dict/Set/Arc/Weak lower 成原生变体，统一走 Generic
@@ -1486,19 +1509,12 @@ impl From<ast::Type> for MonoType {
                 // 不经此臂定格：注解消费侧的 `try_instantiate_generic_type`
                 // 先查 `generic_type_defs`，命中用户定义按记录展开，本归一只
                 // 兜住无定义时的落点。
-                let canonical = MonoType::source_container_face(&name);
-                let identity = match canonical.rsplit_once('.') {
-                    Some((module, bare)) if !module.is_empty() && !bare.is_empty() => {
-                        Nominal::item(module, bare).expect(
-                            "qualified type annotation must have a valid module and bare name",
-                        )
-                    }
-                    _ => Nominal::flat(AsRef::<str>::as_ref(&canonical))
-                        .expect("type name must be barely named and non-empty"),
-                };
+                // 裸名走容器落点归一；限定写名经上下文钩子还原模块别名，
+                // 无上下文/未命中时保持既有切分规则。
+                let identity = resolve_generic_head(&name, resolve);
                 MonoType::Generic {
                     name: identity,
-                    args: args.into_iter().map(MonoType::from).collect(),
+                    args: args.into_iter().map(&from_child).collect(),
                 }
             }
             // NamedStruct and Sum types (placeholder implementations)
@@ -1509,75 +1525,69 @@ impl From<ast::Type> for MonoType {
             // 起作用的是按字段的可变性。收敛成单列后按字段写真实标记；该语法
             // 不产生默认值本身，故每个字段的默认值标记与旧空向量在可达面等价
             //（证据见提交信息的报告）。
-            ast::Type::NamedStruct { name, fields, .. } => MonoType::Struct(StructType::new(
-                Nominal::flat(AsRef::<str>::as_ref(&(name)))
-                    .expect("type name must be bare and non-empty"),
-                Vec::new(),
-                Arc::new(StructBody::new(
+            ast::Type::NamedStruct { name, fields, .. } => {
+                let field_infos: Vec<StructFieldInfo> = fields
+                    .into_iter()
+                    .map(|field| {
+                        let ast::StructField {
+                            name,
+                            is_mut,
+                            ty,
+                            default,
+                            quantity,
+                        } = field;
+                        StructFieldInfo {
+                            name,
+                            ty: from_child(ty),
+                            quantity,
+                            is_mut,
+                            has_default: default.is_some(),
+                        }
+                    })
+                    .collect();
+                MonoType::Struct(StructType::new(
+                    resolve_flat_nominal(&name, resolve),
                     Vec::new(),
-                    fields
-                        .into_iter()
-                        .map(|f| StructFieldInfo {
-                            name: f.name,
-                            ty: MonoType::from(f.ty),
-                            quantity: f.quantity,
-                            is_mut: f.is_mut,
-                            has_default: f.default.is_some(),
-                        })
-                        .collect(),
-                    HashMap::new(),
-                    vec![],
-                )),
-                // 注解物化：每次出现就地造一份字段表快照，不指向注册表里的声明体。
-                Shape::Synthetic,
-            )),
+                    Arc::new(StructBody::new(
+                        Vec::new(),
+                        field_infos,
+                        HashMap::new(),
+                        vec![],
+                    )),
+                    // 注解物化：每次出现就地造一份字段表快照，不指向注册表里的声明体。
+                    Shape::Synthetic,
+                ))
+            }
             ast::Type::Literal {
                 name, base_type, ..
             } => {
                 // 保留字面量值 — const 泛型参数需要 ConstValue
-                let value = name
-                    .parse::<i128>()
-                    .map(crate::frontend::core::types::const_data::ConstValue::Int)
-                    .ok()
-                    .or_else(|| {
-                        if name == "true" {
-                            Some(crate::frontend::core::types::const_data::ConstValue::Bool(
-                                true,
-                            ))
-                        } else if name == "false" {
-                            Some(crate::frontend::core::types::const_data::ConstValue::Bool(
-                                false,
-                            ))
-                        } else {
-                            name.parse::<f32>()
-                                .ok()
-                                .map(crate::frontend::core::types::const_data::ConstValue::Float)
-                        }
-                    });
+                let value = name.parse::<i128>().map(ConstValue::Int).ok().or_else(|| {
+                    if name == "true" {
+                        Some(ConstValue::Bool(true))
+                    } else if name == "false" {
+                        Some(ConstValue::Bool(false))
+                    } else {
+                        name.parse::<f32>().ok().map(ConstValue::Float)
+                    }
+                });
                 match value {
                     Some(v) => MonoType::Literal {
                         name,
-                        base_type: Box::new(MonoType::from(*base_type)),
+                        base_type: Box::new(from_child(*base_type)),
                         value: v,
                     },
-                    None => MonoType::TypeRef(
-                        Nominal::flat(AsRef::<str>::as_ref(&(name)))
-                            .expect("type name must be bare and non-empty"),
-                    ),
+                    None => MonoType::TypeRef(resolve_flat_nominal(&name, resolve)),
                 }
             }
             ast::Type::Ptr(inner) => {
                 // Raw pointer type: *T
-                MonoType::TypeRef(
-                    Nominal::flat(AsRef::<str>::as_ref(
-                        &(format!("*{}", MonoType::from(*inner).type_name())),
-                    ))
-                    .expect("type name must be bare and non-empty"),
-                )
+                let printed = format!("*{}", from_child(*inner).type_name());
+                MonoType::TypeRef(resolve_flat_nominal(&printed, resolve))
             }
             ast::Type::Ref { mutable, inner, .. } => MonoType::Ref {
                 mutable,
-                inner: Box::new(MonoType::from(*inner)),
+                inner: Box::new(from_child(*inner)),
             },
             ast::Type::MetaType { args, .. } => {
                 // RFC-010: Meta-type `Type` or `Type[T]` or `Type[Type[T]]`
@@ -1589,25 +1599,26 @@ impl From<ast::Type> for MonoType {
                 let universe_level = calculate_meta_type_level(&args);
                 MonoType::MetaType {
                     universe_level,
-                    type_params: args.into_iter().map(MonoType::from).collect(),
+                    type_params: args.into_iter().map(&from_child).collect(),
                 }
             }
             ast::Type::ConstExpr(expr) => {
+                if let Some(mono) = qualified_const_expr(expr.as_ref()) {
+                    return mono;
+                }
                 // RFC-027: 尝试求值为字面量类型（如 IsPositive(5) 中的 5）
                 if let Some(const_expr) =
                     crate::frontend::core::types::eval::const_eval::convert_expr_to_const_expr(
-                        &expr,
+                        expr.as_ref(),
                     )
                 {
                     let evaluator =
                         crate::frontend::core::types::eval::const_eval::ConstGenericEval::new();
                     if let Ok(value) = evaluator.eval(&const_expr) {
                         let base = match &value {
-                            crate::frontend::core::types::ConstValue::Int(_) => MonoType::Int(64),
-                            crate::frontend::core::types::ConstValue::Bool(_) => MonoType::Bool,
-                            crate::frontend::core::types::ConstValue::Float(_) => {
-                                MonoType::Float(64)
-                            }
+                            ConstValue::Int(_) => MonoType::Int(64),
+                            ConstValue::Bool(_) => MonoType::Bool,
+                            ConstValue::Float(_) => MonoType::Float(64),
                             _ => MonoType::Int(64),
                         };
                         return MonoType::Literal {
@@ -1617,12 +1628,132 @@ impl From<ast::Type> for MonoType {
                         };
                     }
                 }
-                MonoType::TypeRef(
-                    Nominal::flat(AsRef::<str>::as_ref(&("<const-expr>")))
-                        .expect("type name must be bare and non-empty"),
-                )
+                MonoType::TypeRef(resolve_flat_nominal("<const-expr>", resolve))
             }
         }
+    }
+
+    /// 类型位实参表达式（限定类型调用的括号内，由表达式解析器产出）→ MonoType：
+    /// 与 `from_ast_with` 共用同一名字/容器归一规则，处理 `LocalShared(List(Int))`
+    /// 这类嵌套实参，不重造 AST `Type` 节点。
+    pub(crate) fn from_type_expr_with(
+        expr: &ast::Expr,
+        resolve: &impl Fn(&str) -> Option<Nominal>,
+    ) -> Option<Self> {
+        use crate::ast::Expr as E;
+        match expr {
+            E::Var(name, _) => Some(match Self::from_builtin_name(name) {
+                Some(MonoType::Generic { name: head, args }) => MonoType::Generic {
+                    name: resolve_face_nominal(&head, resolve),
+                    args,
+                },
+                Some(other) => other,
+                None => MonoType::TypeRef(resolve_flat_nominal(name, resolve)),
+            }),
+            E::FieldAccess { .. } => {
+                let written = Self::written_type_path(expr)?;
+                resolve(&written).map(MonoType::TypeRef)
+            }
+            E::Call {
+                func,
+                args,
+                named_args,
+                ..
+            } => {
+                if !named_args.is_empty() {
+                    return None;
+                }
+                let written = Self::written_type_path(func)?;
+                // 限定名必须是可解析的声明/原生类型头，幻名/类型族不获模块身份。
+                if written.contains('.') && resolve(&written).is_none() {
+                    return None;
+                }
+                let args = args
+                    .iter()
+                    .map(|arg| Self::from_type_expr_with(arg, resolve))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(MonoType::Generic {
+                    name: resolve_generic_head(&written, resolve),
+                    args,
+                })
+            }
+            E::Tuple(items, _) => {
+                let args = items
+                    .iter()
+                    .map(|item| Self::from_type_expr_with(item, resolve))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(MonoType::Generic {
+                    name: resolve_flat_nominal("Tuple", resolve),
+                    args,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// 纯名字/字段访问路径的写名（类型位限定路径提取的唯一实现）。
+    pub(crate) fn written_type_path(expr: &ast::Expr) -> Option<String> {
+        use crate::ast::Expr as E;
+        match expr {
+            E::Var(name, _) => Some(name.clone()),
+            E::FieldAccess { expr, field, .. } => {
+                let mut path = Self::written_type_path(expr)?;
+                path.push('.');
+                path.push_str(field);
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl From<ast::Type> for MonoType {
+    fn from(ast_type: ast::Type) -> Self {
+        Self::from_ast_with(ast_type, &no_nominal_identity, &no_qualified_const_expr)
+    }
+}
+
+fn no_nominal_identity(_: &str) -> Option<Nominal> {
+    None
+}
+
+fn no_qualified_const_expr(_: &ast::Expr) -> Option<MonoType> {
+    None
+}
+
+fn resolve_face_nominal(
+    name: &Nominal,
+    resolve: &impl Fn(&str) -> Option<Nominal>,
+) -> Nominal {
+    if !name.module().is_empty() || name.bare().is_empty() {
+        return name.clone();
+    }
+    resolve(name.bare()).unwrap_or_else(|| name.clone())
+}
+
+fn resolve_flat_nominal(
+    written: &str,
+    resolve: &impl Fn(&str) -> Option<Nominal>,
+) -> Nominal {
+    let flat = Nominal::flat(written).expect("type name must be bare and non-empty");
+    resolve_face_nominal(&flat, resolve)
+}
+
+fn resolve_generic_head(
+    written: &str,
+    resolve: &impl Fn(&str) -> Option<Nominal>,
+) -> Nominal {
+    if written.contains('.') {
+        resolve(written).unwrap_or_else(|| match written.rsplit_once('.') {
+            Some((module, bare)) if !module.is_empty() && !bare.is_empty() => {
+                Nominal::item(module, bare)
+                    .expect("qualified type annotation must have a valid module and bare name")
+            }
+            _ => Nominal::flat(written).expect("type name must be barely named and non-empty"),
+        })
+    } else {
+        let canonical = MonoType::source_container_face(written);
+        resolve_flat_nominal(&canonical, resolve)
     }
 }
 

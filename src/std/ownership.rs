@@ -7,8 +7,9 @@
 //! 为对这里 native 目标的调用。三个类型头在本模块的签名中取得模块限定名义身份，
 //! 与仅有平名的旧 `std.weak.Weak` 分离；同一组规范限定名或其导入命名空间别名可直接
 //! 写在返回值、局部变量与嵌套类型实参的注解上，与原生返回身份一致。三个类型头各声明
-//! 一个类型参数，既是注解元数校验也是签名升格的单一来源。`TaskSafe` 派生与最小任务
-//! ABI 仍由任务切片接入。本模块不注册伪造的前端类型族。
+//! 一个类型参数，既是注解元数校验也是签名升格的单一来源。`Weak.upgrade` 返回的
+//! `Option(S)` 由通用 Option 载荷 Drop 契约结算 Some 中的强句柄，None 跳过；
+//! `TaskSafe` 派生与最小任务 ABI 仍由任务切片接入。本模块不注册伪造的前端类型族。
 
 use crate::backends::common::ownership::{
     atomic_shared_downgrade, atomic_shared_drop, atomic_shared_dup, atomic_shared_get,

@@ -39,6 +39,14 @@ fn aggregate_dup_name(ty: &MonoType) -> String {
     lifecycle_device_name("__yx_aggregate_dup", ty)
 }
 
+/// `Option(S)` 的载荷类型；`None` 变体没有需要结算的字段。
+fn option_payload_type(ty: &MonoType) -> Option<&MonoType> {
+    match ty {
+        MonoType::Generic { name, args } if name == "Option" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
 fn encode_lifecycle_type(
     ty: &MonoType,
     out: &mut String,
@@ -791,6 +799,9 @@ impl AstToIrGenerator {
             return Ok(true);
         }
         match ty {
+            MonoType::Generic { name, args } if name == "Option" && args.len() == 1 => {
+                self.field_needs_drop(&args[0], span)
+            }
             MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
                 for elem in args {
                     if self.field_needs_drop(elem, span)? {
@@ -870,6 +881,14 @@ impl AstToIrGenerator {
         ty: &MonoType,
         span: Span,
     ) -> Result<Option<String>, Diagnostic> {
+        if let Some(payload_ty) = option_payload_type(ty) {
+            let needs_drop = self.field_needs_drop(payload_ty, span)?;
+            return if needs_drop {
+                self.option_drop_helper(ty, payload_ty, span).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
         let Some((fields, _)) = self.aggregate_fields(ty) else {
             return Ok(None);
         };
@@ -923,6 +942,95 @@ impl AstToIrGenerator {
             generic_params: None,
         });
         Ok(Some(name))
+    }
+
+    /// `Option(S)` 的聚合 Drop：仅 `Some` 变体持有载荷，`None` 不执行载荷 Drop。
+    fn option_drop_helper(
+        &mut self,
+        ty: &MonoType,
+        payload_ty: &MonoType,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let name = aggregate_drop_name(ty);
+        if self
+            .nested_functions
+            .iter()
+            .any(|function| function.name == name)
+        {
+            return Ok(name);
+        }
+        let tag_slot = 1;
+        let some_slot = 2;
+        let branch_slot = 3;
+        let payload_slot = 4;
+        let mut instructions = vec![
+            Instruction::Load {
+                dst: Operand::Local(0),
+                src: Operand::Arg(0),
+                span,
+            },
+            Instruction::VariantTag {
+                dst: Operand::Local(tag_slot),
+                obj: Operand::Local(0),
+                group: "Option".to_string(),
+                span,
+            },
+            Instruction::Load {
+                dst: Operand::Local(some_slot),
+                src: Operand::Const(ConstValue::Int(0)),
+                span,
+            },
+            Instruction::Eq {
+                dst: Operand::Local(branch_slot),
+                lhs: Operand::Local(tag_slot),
+                rhs: Operand::Local(some_slot),
+                span,
+            },
+            Instruction::JmpIfNot {
+                cond: Operand::Local(branch_slot),
+                target: 0,
+                span,
+            },
+            Instruction::VariantPayload {
+                dst: Operand::Local(payload_slot),
+                obj: Operand::Local(0),
+                group: "Option".to_string(),
+                span,
+            },
+        ];
+        instructions.push(self.typed_drop(
+            Operand::Local(payload_slot),
+            payload_ty.clone(),
+            span,
+        )?);
+        let end_target = instructions.len();
+        instructions.push(Instruction::Ret { value: None, span });
+        instructions[4] = Instruction::JmpIfNot {
+            cond: Operand::Local(branch_slot),
+            target: end_target,
+            span,
+        };
+        self.nested_functions.push(FunctionIR {
+            name: name.clone(),
+            def: None,
+            params: vec![ty.clone()],
+            return_type: MonoType::Void,
+            body: FunctionBody::Code {
+                blocks: partition_blocks(instructions),
+                entry: 0,
+                locals: vec![
+                    LocalSlot::temp_in(ty.clone(), self.cur_frame),
+                    LocalSlot::temp_in(MonoType::Int(64), self.cur_frame),
+                    LocalSlot::temp_in(MonoType::Int(64), self.cur_frame),
+                    LocalSlot::temp_in(MonoType::Bool, self.cur_frame),
+                    LocalSlot::temp_in(payload_ty.clone(), self.cur_frame),
+                ],
+                values: Vec::new(),
+                value_slots: Vec::new(),
+            },
+            generic_params: None,
+        });
+        Ok(name)
     }
 
     /// 为按字段派生 Dup 的元组生成普通复制函数：逐字段执行已证明的 Dup 并重建聚合。

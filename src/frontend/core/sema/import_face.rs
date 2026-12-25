@@ -162,9 +162,14 @@ impl ImportFace {
         for (local, module_path) in &names.namespaces {
             face.namespaces.insert(local.clone(), module_path.clone());
             if let Some(exports) = registry.get_exports(module_path) {
+                // 只有经 TypeDefinition 声明的 Type（mono_type Some）才构成限定
+                // 类型身份；mono_type=None 的幻名/类型族（如 std.result.Error /
+                // std.assert.Assert）只保留裸名可见面，不得借模块前缀获得身份。
                 let mut type_names: HashSet<String> = exports
                     .iter()
-                    .filter(|(_, export)| export.kind == ExportKind::Type)
+                    .filter(|(_, export)| {
+                        export.kind == ExportKind::Type && export.mono_type.is_some()
+                    })
                     .map(|(name, _)| name.clone())
                     .collect();
                 // 原生不透明泛型族的类型头也属于该模块导出的类型面；声明元数
@@ -346,121 +351,61 @@ impl ImportFace {
     /// **唯一有上下文的 AST 类型 → MonoType 入口**（L3-1b1a）。
     ///
     /// 有上下文的调用点必须走这里；env-free 的点保持 `MonoType::from`，
-    /// 不得再写第二套转换。身份解析复用 [`Self::type_identity`]。
+    /// 不得再写第二套转换。身份解析复用 [`Self::type_identity`]；记录/结构体
+    /// 字段与所有嵌套类型经同一 `MonoType::from_ast_with` 递归转换，
+    /// 不另起第二遍类型树遍历。
     pub fn mono_from_annotation(
         &self,
         ty: &crate::ast::Type,
     ) -> crate::frontend::core::types::MonoType {
-        use crate::ast::Type as T;
-        use crate::frontend::core::types::MonoType;
-        match ty {
-            T::ConstExpr(expr) => {
-                if let Some(mono) = self.mono_from_qualified_type_expr(expr) {
-                    return mono;
-                }
-            }
-            // 只有带点号的限定写名由本入口解析成规范模块身份；裸名继续走
-            // MonoType::from 的容器归一（例如注解 List(T) 落 Vec 面）和既有解析。
-            T::Generic { name, args, .. } if name.contains('.') => {
-                if let Some(identity) = self.type_identity(WrittenTypeName::from_ast(name)) {
-                    return MonoType::Generic {
-                        name: identity,
-                        args: args
-                            .iter()
-                            .map(|arg| self.mono_from_annotation(arg))
-                            .collect(),
-                    };
-                }
-            }
-            T::Fn {
-                params,
-                return_type,
-            } => {
-                return MonoType::Fn {
-                    params: params
-                        .iter()
-                        .filter_map(|param| param.ty.as_ref())
-                        .map(|param_ty| self.mono_from_annotation(param_ty))
-                        .collect(),
-                    return_type: Box::new(self.mono_from_annotation(return_type)),
-                };
-            }
-            T::Ref { mutable, inner, .. } => {
-                return MonoType::Ref {
-                    mutable: *mutable,
-                    inner: Box::new(self.mono_from_annotation(inner)),
-                };
-            }
-            _ => {}
-        }
-        let mono = MonoType::from(ty.clone());
-        crate::frontend::core::types::substitute::resolve_nominal_identities(&mono, &|w| {
-            self.type_identity(WrittenTypeName::from_ast(w))
-        })
+        crate::frontend::core::types::MonoType::from_ast_with(
+            ty.clone(),
+            &|written| self.type_identity(WrittenTypeName::from_ast(written)),
+            &|expr| self.mono_from_qualified_type_expr(expr),
+        )
     }
 
-    /// 仅当类型位里的依赖调用表达式以纯限定路径调用一个已声明类型时，将其转成
-    /// 规范名义类型的 MonoType。普通值函数调用返回 None，继续走原依赖表达式通道。
+    /// 仅当类型位里的依赖表达式指向一个可解析的声明/原生类型时，将其转成
+    /// 规范名义类型的 MonoType。
+    ///
+    /// - 纯限定路径（`std.json.Json` / `j.Json`）落 `TypeRef(声明身份)`；
+    /// - 限定类型构造调用（`own.LocalShared(List(Int))`）的嵌套实参经
+    ///   `MonoType::from_type_expr_with` 与 `from_ast_with` 共用同一名字/容器归一，
+    ///   不在本文件另拼 MonoType 或重造 AST `Type`。
+    ///
+    /// 普通值函数调用/未知限定名返回 None，继续走原依赖表达式通道。
     fn mono_from_qualified_type_expr(
         &self,
         expr: &crate::ast::Expr,
     ) -> Option<crate::frontend::core::types::MonoType> {
         use crate::ast::Expr as E;
         use crate::frontend::core::types::MonoType;
-        let E::Call {
-            func,
-            args,
-            named_args,
-            ..
-        } = expr
-        else {
-            return None;
-        };
-        if !named_args.is_empty() {
-            return None;
-        }
-        let written = Self::qualified_expr_path(func)?;
-        let identity = self.type_identity(WrittenTypeName::from_ast(&written))?;
-        let mut converted = Vec::with_capacity(args.len());
-        for arg in args {
-            converted.push(self.mono_from_type_argument_expr(arg)?);
-        }
-        Some(MonoType::Generic {
-            name: identity,
-            args: converted,
-        })
-    }
-
-    fn mono_from_type_argument_expr(
-        &self,
-        expr: &crate::ast::Expr,
-    ) -> Option<crate::frontend::core::types::MonoType> {
-        use crate::ast::Expr as E;
-        use crate::frontend::core::types::MonoType;
         match expr {
-            E::Var(name, _) => Some(MonoType::from_builtin_name(name).unwrap_or_else(|| {
-                MonoType::TypeRef(
-                    Nominal::flat(AsRef::<str>::as_ref(name))
-                        .expect("type argument identifier must be non-empty"),
-                )
-            })),
-            E::Call { .. } => self.mono_from_qualified_type_expr(expr),
+            E::FieldAccess { .. } => {
+                let written = Self::qualified_expr_path(expr)?;
+                let identity = self.type_identity(WrittenTypeName::from_ast(&written))?;
+                Some(MonoType::TypeRef(identity))
+            }
+            E::Call {
+                func, named_args, ..
+            } => {
+                if !named_args.is_empty() {
+                    return None;
+                }
+                let written = Self::qualified_expr_path(func)?;
+                // 只有已声明/原生类型头（`type_identity` 可解析）才进入类型通道；
+                // 普通值调用保留常量表达式通道，避免把值函数当地名类型。
+                self.type_identity(WrittenTypeName::from_ast(&written))?;
+                MonoType::from_type_expr_with(expr, &|name| {
+                    self.type_identity(WrittenTypeName::from_ast(name))
+                })
+            }
             _ => None,
         }
     }
 
     fn qualified_expr_path(expr: &crate::ast::Expr) -> Option<String> {
-        use crate::ast::Expr as E;
-        match expr {
-            E::Var(name, _) => Some(name.clone()),
-            E::FieldAccess { expr, field, .. } => {
-                let mut path = Self::qualified_expr_path(expr)?;
-                path.push('.');
-                path.push_str(field);
-                Some(path)
-            }
-            _ => None,
-        }
+        crate::frontend::core::types::MonoType::written_type_path(expr)
     }
 
     /// 写出限定路径是否指向一个已导入模块的普通值导出（函数/常量）。

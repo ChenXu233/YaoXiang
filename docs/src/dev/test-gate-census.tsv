@@ -232,6 +232,9 @@ test_yx_atomic_shared_typed_annotation_scope_exit_calls_native_drop	src/backends
 test_yx_ownership_weak_typed_annotations_scope_exit_call_native_drop	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_local_shared_dup_read_allocates_holders_and_drops_each_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_discarded_local_shared_temporary_calls_native_drop	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_weak_upgrade_option_scope_exit_releases_strong_handle	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_weak_upgrade_option_none_scope_exit_skips_payload_drop	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_discarded_weak_upgrade_option_releases_strong_handle	src/backends/interpreter/tests/lifecycle.rs	assert_eqx1 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/variant_guard.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
@@ -691,6 +694,10 @@ test_type_def_generic_sum_type_recognized_as_struct	src/frontend/core/parser/sta
 test_type_def_generic_sum_type_field_count	src/frontend/core/parser/statements/tests/declarations.rs	assert_eqx1 matchesx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_fn_block_body_with_fn_annotation_parses_to_lambda	src/frontend/core/parser/statements/tests/functions.rs	matchesx2 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_use_items_no_alias_gives_none_item_aliases	src/frontend/core/parser/statements/tests/imports.rs	assertx1 is_nonex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_position_qualified_call_continues_plus_expression	src/frontend/core/parser/statements/tests/qualified_type_call_continuation.rs	matchesx3 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_position_qualified_call_continuation_respects_precedence	src/frontend/core/parser/statements/tests/qualified_type_call_continuation.rs	matchesx2 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_type_position_qualified_call_keeps_binding_initializer	src/frontend/core/parser/statements/tests/qualified_type_call_continuation.rs	matchesx3 assertx3 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_cast_target_qualified_call_does_not_continue_constant_expression	src/frontend/core/parser/statements/tests/qualified_type_call_continuation.rs	matchesx2 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_name_simple	src/frontend/core/parser/statements/tests/types.rs	matchesx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_type_string	src/frontend/core/parser/statements/tests/types.rs	matchesx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_type_bool	src/frontend/core/parser/statements/tests/types.rs	matchesx1 assertx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1303,6 +1310,17 @@ test_native_weak_identity_separates_ownership_from_legacy_weak	src/frontend/core
 test_qualified_shared_annotations_accept_matching_module_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_shared_annotation_rejects_different_module_type	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_shared_annotations_resolve_module_namespace_aliases	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_shared_alias_annotation_normalizes_record_field_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_shared_alias_annotation_normalizes_nested_tuple_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_shared_alias_annotation_normalizes_list_record_field_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_shared_alias_annotation_normalizes_named_struct_field_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_bare_list_annotation_preserves_vec_face	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_generic_parameter_annotation_stays_flat	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_shared_alias_annotation_normalizes_list_argument_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_bare_list_annotation_normalizes_nested_shared_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_shared_alias_annotation_normalizes_json_argument_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_json_field_path_converts_to_declared_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assert_eqx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_phantom_type_families_gain_no_module_identity	src/frontend/core/sema/tests/ownership_namespace.rs	assert_eqx4 assertx1 expectx1 match_panicx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_native_annotation_rejects_misspelled_lowercase_type_name	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_native_annotation_requires_its_type_argument	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_native_annotation_rejects_extra_type_arguments	src/frontend/core/sema/tests/ownership_namespace.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1328,6 +1346,19 @@ test_constraint_names_match_operator_interface_table	src/frontend/core/sema/test
 test_predicate_names_match_typecheck_judgement	src/frontend/core/sema/tests/probe.rs	assert_eqx1 matchesx1 assertx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_semantic_probe_kind_of_matches_builtin_name_table	src/frontend/core/sema/tests/probe.rs	matchesx7 assertx6	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_semantic_probe_const_param_types_match_spec_without_widening	src/frontend/core/sema/tests/probe.rs	assert_eqx1 matchesx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_call_argument_unknown_type_reports_e1003	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_nested_qualified_call_unknown_head_reports_e1003	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_nested_qualified_call_extra_type_arguments_reports_e1060	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_expression_nested_qualified_call_unknown_head_reports_e1003	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_expression_nested_qualified_call_extra_type_arguments_reports_e1060	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_expression_nested_qualified_call_missing_type_arguments_reports_e1060	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_call_argument_nested_generic_unknown_type_reports_e1003	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_call_accepts_nested_legal_type_arguments	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_declared_non_generic_type_is_accepted	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_aliased_qualified_declared_non_generic_type_is_accepted	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_bare_native_type_missing_arguments_still_reports_e1060	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_qualified_unknown_type_name_still_reports_e1003	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_legacy_weak_qualified_type_still_reports_e1003	src/frontend/core/sema/tests/qualified_annotation_boundaries.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_qualified_const_call_with_runtime_arg_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx2 assertx1 helperx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_qualified_const_call_with_alias_import_reports_e1113	src/frontend/core/sema/tests/qualified_call_evidence.rs	assert_eqx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_qualified_const_call_with_literal_arg_is_accepted	src/frontend/core/sema/tests/qualified_call_evidence.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留

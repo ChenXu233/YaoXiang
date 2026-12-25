@@ -336,9 +336,11 @@ impl TypeChecker {
         }
     }
 
-    /// 点式限定路径调用（`a.b.C(x)`）的完整被调写名、实参个数与调用位置。
+    /// 点式限定路径调用（`a.b.C(x)`）的完整被调写名、类型实参列表与调用位置。
     /// 命名参数不是类型实参形态，不在此列。
-    fn qualified_call(expr: &crate::ast::Expr) -> Option<(String, usize, crate::util::span::Span)> {
+    fn qualified_call(
+        expr: &crate::ast::Expr
+    ) -> Option<(String, &[crate::ast::Expr], crate::util::span::Span)> {
         use crate::ast::Expr as E;
         let E::Call {
             func,
@@ -353,7 +355,7 @@ impl TypeChecker {
         if !named_args.is_empty() {
             return None;
         }
-        Some((Self::qualified_field_path(func)?.0, args.len(), *span))
+        Some((Self::qualified_field_path(func)?.0, args.as_slice(), *span))
     }
 
     /// 纯字段访问路径 `a.b.c` 的完整写名与根名字源位置；调用/运算/索引不属于此形。
@@ -598,24 +600,22 @@ impl TypeChecker {
         use crate::ast::Type as T;
         match ty {
             T::Name { name, span } => {
-                if !generic_names.iter().any(|g| g == name) && !env.resolves_type_name(name) {
-                    out.push((name.clone(), *span, false));
-                }
+                Self::collect_type_name_ref(name, *span, generic_names, env, out);
             }
             T::Generic {
                 name,
                 name_span,
                 args,
             } => {
-                if !generic_names.iter().any(|g| g == name) {
-                    if !env.resolves_type_name(name) {
-                        out.push((name.clone(), *name_span, false));
-                    } else if let Some(expected) = env.native_type_arity(name) {
-                        if expected != args.len() {
-                            arity_errors.push((name.clone(), *name_span, expected, args.len()));
-                        }
-                    }
-                }
+                Self::collect_type_application_head(
+                    name,
+                    *name_span,
+                    args.len(),
+                    generic_names,
+                    env,
+                    out,
+                    arity_errors,
+                );
                 // 精化谓词 / 证明函数的**实参位是值**（`Terminates(n)` 的测度 n、
                 // `IsPositive(5)` 的 5），不是类型引用——不下钻，否则测度里的
                 // 局部变量名会被误报为未知名类型（RFC-027a）。
@@ -695,32 +695,210 @@ impl TypeChecker {
                     // 一律报专用码，指向注解并给出正确写法。
                     out.push((name, span, true));
                 } else if let Some((path, span)) = Self::qualified_field_path(expr) {
-                    // 纯限定路径：已声明原生类型漏写实参报 E1060；已导入命名空间下
-                    // 既不声明为类型也不是值导出的错名报 E1003；普通证据字段豁免。
-                    if let Some(expected) = env.native_type_arity(&path) {
-                        arity_errors.push((path, span, expected, 0));
-                    } else if env.is_known_namespace_path(&path)
-                        && !env.is_qualified_value_reference(&path)
-                    {
-                        out.push((path, span, false));
-                    }
-                } else if let Some((path, arg_count, span)) = Self::qualified_call(expr) {
-                    if env.resolves_type_name(&path) {
-                        if let Some(expected) = env.native_type_arity(&path) {
-                            if expected != arg_count {
-                                arity_errors.push((path, span, expected, arg_count));
-                            }
+                    // 纯限定路径：原生不透明类型漏写实参报 E1060；已声明类型（如
+                    // `std.json.Json`）放行；命名空间下既非类型也非值导出的错名
+                    // 报 E1003；普通证据字段豁免。
+                    Self::collect_type_path(&path, span, env, out, arity_errors);
+                } else if let Some((path, args, span)) = Self::qualified_call(expr) {
+                    let resolves_type = env.resolves_type_name(&path);
+                    let mistyped_type = !resolves_type
+                        && env.is_known_namespace_path(&path)
+                        && !env.is_qualified_value_reference(&path);
+                    Self::collect_qualified_call_head(
+                        &path,
+                        span,
+                        args.len(),
+                        env,
+                        out,
+                        arity_errors,
+                    );
+                    // `Call.args` 是表达式实参：类型实参递归走同一套名字解析/元数
+                    // 判定；普通值依赖调用（命名空间值导出或证据字段调用）保持原
+                    // ConstExpr 通道，不把值表达式里的名字当类型名。
+                    if (resolves_type || mistyped_type) && !is_predicate_head(&path, env) {
+                        for arg in args {
+                            Self::collect_unknown_type_names_in_expr(
+                                arg,
+                                generic_names,
+                                env,
+                                out,
+                                arity_errors,
+                            );
                         }
-                    } else if env.is_known_namespace_path(&path)
-                        && !env.is_qualified_value_reference(&path)
-                    {
-                        // 点式调用的词性是命名空间事实，不按大小写猜测；合法的小写
-                        // 值依赖调用命中 namespace_values 并保留原 ConstExpr 通道。
-                        out.push((path, span, false));
                     }
                 }
             }
             // 括号类型、Range、字面量类型、通配等：不引用具名类型。
+            _ => {}
+        }
+    }
+
+    /// 记录一个裸类型名引用（`Type::Name` / 表达式里的类型名变量）。
+    fn collect_type_name_ref(
+        name: &str,
+        span: crate::util::span::Span,
+        generic_names: &[String],
+        env: &crate::frontend::core::sema::environment::TypeEnvironment,
+        out: &mut Vec<(String, crate::util::span::Span, bool)>,
+    ) {
+        if generic_names.iter().any(|g| g == name) || env.resolves_type_name(name) {
+            return;
+        }
+        out.push((name.to_string(), span, false));
+    }
+
+    /// 记录一个类型构造应用头：未解析报 E1003；已解析的原生类型校验元数。
+    fn collect_type_application_head(
+        name: &str,
+        name_span: crate::util::span::Span,
+        arg_count: usize,
+        generic_names: &[String],
+        env: &crate::frontend::core::sema::environment::TypeEnvironment,
+        out: &mut Vec<(String, crate::util::span::Span, bool)>,
+        arity_errors: &mut Vec<(String, crate::util::span::Span, usize, usize)>,
+    ) {
+        if generic_names.iter().any(|g| g == name) {
+            return;
+        }
+        if !env.resolves_type_name(name) {
+            out.push((name.to_string(), name_span, false));
+        } else if let Some(expected) = env.native_type_arity(name) {
+            if expected != arg_count {
+                arity_errors.push((name.to_string(), name_span, expected, arg_count));
+            }
+        }
+    }
+
+    /// 类型位纯限定路径（无实参）：原生类型缺实参报 E1060；已声明类型放行；
+    /// 命名空间下既非类型也非值导出的错名报 E1003；其余普通路径（证据字段）豁免。
+    fn collect_type_path(
+        path: &str,
+        span: crate::util::span::Span,
+        env: &crate::frontend::core::sema::environment::TypeEnvironment,
+        out: &mut Vec<(String, crate::util::span::Span, bool)>,
+        arity_errors: &mut Vec<(String, crate::util::span::Span, usize, usize)>,
+    ) {
+        if let Some(expected) = env.native_type_arity(path) {
+            arity_errors.push((path.to_string(), span, expected, 0));
+        } else if !env.resolves_type_name(path)
+            && env.is_known_namespace_path(path)
+            && !env.is_qualified_value_reference(path)
+        {
+            out.push((path.to_string(), span, false));
+        }
+    }
+
+    /// 类型位限定调用头（`a.b.C(args)`）：已解析的原生类型校验元数；
+    /// 命名空间下既非类型也非值导出的错名报 E1003；其它调用保留值通道。
+    fn collect_qualified_call_head(
+        path: &str,
+        span: crate::util::span::Span,
+        arg_count: usize,
+        env: &crate::frontend::core::sema::environment::TypeEnvironment,
+        out: &mut Vec<(String, crate::util::span::Span, bool)>,
+        arity_errors: &mut Vec<(String, crate::util::span::Span, usize, usize)>,
+    ) {
+        if env.resolves_type_name(path) {
+            if let Some(expected) = env.native_type_arity(path) {
+                if expected != arg_count {
+                    arity_errors.push((path.to_string(), span, expected, arg_count));
+                }
+            }
+        } else if env.is_known_namespace_path(path) && !env.is_qualified_value_reference(path) {
+            // 点式调用的词性是命名空间事实，不按大小写猜测；合法的小写
+            // 值依赖调用命中 namespace_values 并保留原 ConstExpr 通道。
+            out.push((path.to_string(), span, false));
+        }
+    }
+
+    /// 类型位实参表达式里的类型名校验：`Call.args` 是 `Expr`，形状分发后
+    /// 复用上列同一组名字解析/元数 helper；常量值表达式（字面量、运算）
+    /// 不走本函数，保持既有 `Type::ConstExpr` 的校验面。
+    fn collect_unknown_type_names_in_expr(
+        expr: &crate::ast::Expr,
+        generic_names: &[String],
+        env: &crate::frontend::core::sema::environment::TypeEnvironment,
+        out: &mut Vec<(String, crate::util::span::Span, bool)>,
+        arity_errors: &mut Vec<(String, crate::util::span::Span, usize, usize)>,
+    ) {
+        use crate::ast::Expr as E;
+        match expr {
+            E::Var(name, span) => {
+                Self::collect_type_name_ref(name, *span, generic_names, env, out);
+            }
+            E::FieldAccess { .. } => {
+                if let Some((path, span)) = Self::qualified_field_path(expr) {
+                    Self::collect_type_path(&path, span, env, out, arity_errors);
+                }
+            }
+            E::Call {
+                func,
+                args,
+                named_args,
+                span,
+                ..
+            } => {
+                if !named_args.is_empty() {
+                    return;
+                }
+                let Some((path, _root_span)) = Self::qualified_field_path(func) else {
+                    return;
+                };
+                let type_like = if path.contains('.') {
+                    let resolves_type = env.resolves_type_name(&path);
+                    let mistyped_type = !resolves_type
+                        && env.is_known_namespace_path(&path)
+                        && !env.is_qualified_value_reference(&path);
+                    Self::collect_qualified_call_head(
+                        &path,
+                        *span,
+                        args.len(),
+                        env,
+                        out,
+                        arity_errors,
+                    );
+                    resolves_type || mistyped_type
+                } else {
+                    Self::collect_type_application_head(
+                        &path,
+                        *span,
+                        args.len(),
+                        generic_names,
+                        env,
+                        out,
+                        arity_errors,
+                    );
+                    true
+                };
+                if !type_like || is_predicate_head(&path, env) {
+                    return;
+                }
+                for arg in args {
+                    Self::collect_unknown_type_names_in_expr(
+                        arg,
+                        generic_names,
+                        env,
+                        out,
+                        arity_errors,
+                    );
+                }
+            }
+            E::Tuple(items, _) => {
+                for item in items {
+                    Self::collect_unknown_type_names_in_expr(
+                        item,
+                        generic_names,
+                        env,
+                        out,
+                        arity_errors,
+                    );
+                }
+            }
+            E::Index { .. } => {
+                if let Some((name, span)) = Self::index_expr_head(expr) {
+                    out.push((name, span, true));
+                }
+            }
             _ => {}
         }
     }

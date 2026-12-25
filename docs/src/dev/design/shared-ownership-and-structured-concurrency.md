@@ -365,22 +365,27 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   完整名义身份命中模块登记契约。5 条 VM 直驱钉住 LocalShared/AtomicShared 作用域出口、ownership Weak
   降级后复制各持有者分别释放、LocalShared 两次读产生 dup2/drop3，以及带独立命名所有者的丢弃临时值释放；
   LocalShared 的 VM 作用域出口用例显式标注 `std.ownership.LocalShared(Int)`，仍只调用对应原生 Drop。
-  类型位的点式路径调用保留为带完整写名的依赖表达式（后缀只续接至 BP_CALL，不吞掉标注后的 `=`），
-  再由持有 ImportFace 的语义转换判定它是已声明限定类型还是合法值依赖调用，不按标识符大小写猜词性。
+  类型位的点式路径调用先以 BP_CALL 保留为带完整写名的依赖表达式，再经同一常量续接入口按
+  `allow_const_expr` 继续 Pratt（可消费 `foo.bar(1) + 2`，但黑名单阻止吞掉标注后的 `=`）；
+  持有 ImportFace 的语义转换才判定它是已声明限定类型还是合法值依赖调用，不按标识符大小写猜词性。
   `StdModule.native_type_arities` 是原生不透明泛型族的权威声明（三个共享类型各恰一个类型参数），随
   `ModuleInfo` 进入签名升格、限定名解析与注解元数校验。`ImportFace` 把 `use std.ownership` 的
   `ownership` 及 `as own` 命名空间别名还原成 `std.ownership`；规范公共名与别名限定写名都可用于
-  返回值、局部和嵌套实参，原始别名文本不充当身份，旧平名 `Weak`
-  不借限定写名冒充。`ownership_namespace`
-  11 条前端回归中 9 条钉住注解/身份：规范名与别名通过，LocalShared 值标成
-  `std.ownership.AtomicShared(Int)` 报 E1002，错拼小写或无括号错名报 E1003，漏写或多写实参报 E1060，
-  且每条错误只发一次；`std.weak.Weak` 的限定写法不能冒充所有权 Weak。未标注推断路径与显式标注的
-  LocalShared、AtomicShared、Weak 生命周期 VM 用例并存（7 条共享句柄直驱），各自调用对应 native
-  Dup/Drop。
-  `TaskSafe` 前端递归约束、独立 `SpawnError`
-  任务创建 ABI，以及 Weak.upgrade 的 Option 容器生命周期仍未接通；
-  `SpawnError`
-  任务创建 ABI，以及 Weak.upgrade 的 Option 容器生命周期仍未接通；
+  返回值、局部、记录/结构体字段与嵌套实参。AST 到 MonoType 的唯一结构转换 `from_ast_with` 覆盖全部
+  13 个类型变体并接受导入上下文钩子，限定实参表达式与类型树共用同一名字/容器归一，所以
+  `LocalShared(List(Int))`、`List(own.LocalShared(Int))`、元组嵌套及纯限定 `std.json.Json` 均保留
+  规范身份，裸 `List(Int)` 仍落 Vec 面。限定身份表只收已声明类型（`mono_type` 存在）与原生不透明
+  类型头，`std.result.Error`/`std.assert.Assert` 等幻名/类型族不借限定写名获得模块身份。
+  注解校验递归下钻限定调用实参：嵌套未知类型报 E1003、内外层漏参/多参报 E1060；纯限定路径先承认
+  `resolves_type_name` 已声明类型；函数形参逐项检查后只检查返回位，每条违规仅发一次诊断。
+  `ownership_namespace` 22 条前端回归与新增 13 条限定校验边界、4 条 parser 续接测试锁定上述行为；
+  旧依赖表达式、`std.weak.Weak` 平名及未注解/显式注解的共享句柄 VM 生命周期保持原语义。
+- C1 Weak.upgrade 的 `Option(S)` 载荷生命周期：所有权契约递归把 `Option` 单实参载荷纳入 Drop 证明；
+  lowering 为 `Option(S)` 生成聚合 Drop helper，仅 Some（tag 0）取载荷并调用其 typed Drop，None 直接
+  返回；普通 Option Move/现有序列化等通道不变。3 条 VM 直驱证明 scope exit 的 Some 强句柄释放到
+  (strong,weak)=(0,0)、None 不执行载荷 Drop、丢弃 upgrade 临时也释放；红态原为作用域出口 live=1。
+  Omitting Option aggregate Dup is intentional: Option 仍为 Move，Weak.upgrade 返回只走 Drop 计划；
+  用户 enum/其余容器递归生命周期与 TaskSafe 前端约束、独立 SpawnError 任务 ABI 仍未接通；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

@@ -14,7 +14,7 @@ pub(crate) use local::{LocalShared, LocalWeak};
 #[cfg(test)]
 pub(crate) use native::{
     atomic_shared_control_block_counts, atomic_weak_control_block_counts, atomic_weak_drop,
-    atomic_weak_upgrade, local_weak_control_block_counts, local_weak_drop,
+    atomic_weak_upgrade, local_handle_counts, local_weak_control_block_counts, local_weak_drop,
 };
 pub(crate) use native::{
     atomic_shared_downgrade, atomic_shared_drop, atomic_shared_dup, atomic_shared_get,

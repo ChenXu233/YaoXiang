@@ -230,11 +230,14 @@ fn parse_type_annotation_nested(
                 || (allow_const_expr && type_position_expr_continues(state))
             {
                 let seed = field_path_seed.unwrap_or_else(|| Expr::Var(name.clone(), name_span));
-                // 点式路径后的调用只续接后缀（BP_CALL），不得继续吞掉标注后的 `=`
-                // 或低优先级算子；是否为限定类型由 ImportFace 判定，不按大小写猜。
+                // 点式路径后的调用先只续接后缀（BP_CALL），再由同一常量续接入口
+                // 从 Call 结果按允许的规则继续 Pratt（`foo.bar(1) + 2`）：仅当
+                // allow_const_expr 且后接可续接算子，标注后的 `=` 由该闸门挡住。
+                // 是否为限定类型由 ImportFace 判定，不按大小写猜。
                 let expr =
                     if matches!(&seed, Expr::FieldAccess { .. }) && state.at(&TokenKind::LParen) {
-                        state.parse_infix_from(seed, BP_CALL)?
+                        let call = state.parse_infix_from(seed, BP_CALL)?;
+                        parse_type_position_const_expr(state, call, allow_const_expr)
                     } else {
                         parse_type_position_const_expr(state, seed, allow_const_expr)
                     };

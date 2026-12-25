@@ -1,4 +1,6 @@
 //! RFC-009 §1.2/§2.4/§3.2：普通/native Dup/Drop 的 VM 直驱与零生产 IR 负例。
+//! RFC-009 §3.3：Weak.upgrade 返回的 Option(S) 的 Some 载荷持有一份强句柄，
+//! 作用域出口的聚合 Drop 必须释放该句柄。
 //!
 //! 准入门（证明）：逻辑持有数必须随 Dup 增加、随每次 Drop 减少，最后持有者
 //! 才能 destroy；直接观察 native 契约计数比观察 Rust 表示层 clone 更强且与槽位无关。
@@ -3942,5 +3944,71 @@ fn test_yx_discarded_local_shared_temporary_calls_native_drop() {
     assert!(
         execution.is_ok(),
         "both the anchor and discarded native owner must release their handles: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_weak_upgrade_option_scope_exit_releases_strong_handle() {
+    // Arrange: Weak.upgrade 的 Some 载荷持有一份 native strong handle，Option 的作用域出口必须递归释放它。
+    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.LocalShared.new(7); weak = ownership.LocalShared.downgrade(shared); upgraded = ownership.Weak.upgrade(weak); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Weak.upgrade Option holder must drop cleanly: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "Option(Some(Shared)) scope exit must release the upgraded strong handle"
+    );
+}
+
+#[test]
+fn test_yx_weak_upgrade_option_none_scope_exit_skips_payload_drop() {
+    // Arrange: 掌控 strong 的局部在返回时结算，令 upgrade 返回 None；Option(None) 出口不得对 Void 调强句柄 Drop。
+    let source = "use std.ownership\nmake_weak: () -> ownership.Weak(ownership.LocalShared(Int)) = { shared = ownership.LocalShared.new(7); return ownership.LocalShared.downgrade(shared) }\nmain: () -> Void = { weak = make_weak(); upgraded = ownership.Weak.upgrade(weak); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Option(None) scope exit must not invoke the payload Drop: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "None carries no strong handle and must leave the local handle store unchanged"
+    );
+}
+
+#[test]
+fn test_yx_discarded_weak_upgrade_option_releases_strong_handle() {
+    // Arrange: 未绑定的 Weak.upgrade 结果同样是 owning Option，丢弃路径必须释放 Some 的强句柄。
+    let source = "use std.ownership\nmain: () -> Void = { shared = ownership.LocalShared.new(7); weak = ownership.LocalShared.downgrade(shared); ownership.Weak.upgrade(weak); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded Weak.upgrade Option must drop cleanly: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "discarded Option(Some(Shared)) must release the upgraded strong handle"
     );
 }

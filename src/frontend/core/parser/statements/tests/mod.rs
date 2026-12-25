@@ -6,4 +6,5 @@ mod control_flow;
 mod declarations;
 mod functions;
 mod imports;
+mod qualified_type_call_continuation;
 mod types;

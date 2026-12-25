@@ -336,6 +336,15 @@ pub(crate) fn local_weak_control_block_counts(value: &RuntimeValue) -> Option<(u
     })
 }
 
+/// 观察当前线程本地句柄存储里的存活强/弱句柄数量（测试用）。
+#[cfg(test)]
+pub(crate) fn local_handle_counts() -> (usize, usize) {
+    LOCAL_HANDLES.with(|store| {
+        let store = store.borrow();
+        (store.strong.len(), store.weak.len())
+    })
+}
+
 fn with_atomic_strong<R>(
     value: &RuntimeValue,
     operation: &str,

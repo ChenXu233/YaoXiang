@@ -7,11 +7,14 @@
 use crate::frontend::core::lexer::tokenize;
 use crate::frontend::core::parser::parse_with_probe;
 use crate::frontend::core::sema::checker::TypeChecker;
+use crate::frontend::core::sema::import_face::{ImportFace, WrittenTypeName};
 use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
 use crate::frontend::core::sema::types::TypeCheckResult;
+use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::MonoType;
+use crate::frontend::module::registry::ModuleRegistry;
 
-fn check_probe_unit(source: &str) -> TypeCheckResult {
+fn parse_probe_module(source: &str) -> crate::ast::Module {
     let tokens =
         tokenize(source).unwrap_or_else(|error| panic!("源码必须可词法分析: {error:?}\n{source}"));
     let parsed = parse_with_probe(&tokens, &SemanticProbe);
@@ -20,11 +23,13 @@ fn check_probe_unit(source: &str) -> TypeCheckResult {
         "共享所有权类型命名空间夹具必须可解析: {:?}\n{source}",
         parsed.errors
     );
+    parsed.module
+}
+
+fn check_probe_unit(source: &str) -> TypeCheckResult {
+    let module = parse_probe_module(source);
     let mut checker = TypeChecker::new("ownership-namespace-probe");
-    checker.check_module(
-        &parsed.module,
-        &TypeLevelNamespace::scan_one(&parsed.module),
-    )
+    checker.check_module(&module, &TypeLevelNamespace::scan_one(&module))
 }
 
 #[test]
@@ -162,6 +167,253 @@ fn test_qualified_shared_annotations_resolve_module_namespace_aliases() {
         "namespace-qualified annotations must resolve to the same std.ownership identity: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_normalizes_record_field_identity() {
+    // Arrange: the record definition's field type uses the module alias, while the constructor value comes from the same native shared family.
+    let source = "use std.ownership as own\nHolder: Type = { value: own.LocalShared(Int) }\nmain: () -> Void = { h = Holder(own.LocalShared.new(1)); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "record field annotation through a module alias must normalize to std.ownership identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_normalizes_nested_tuple_identity() {
+    // Arrange: the tuple element annotation spells the shared type through the module alias while the value comes from the native constructor.
+    let source = "use std.ownership as own\nmain: () -> Void = { pair: (own.LocalShared(Int), Int) = (own.LocalShared.new(1), 2); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "nested tuple annotation through a module alias must normalize to std.ownership identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_normalizes_list_record_field_identity() {
+    // Arrange: the record field's container argument uses the module alias, and the constructor receives a list of values from the matching native family.
+    let source = "use std.ownership as own\nHolder: Type = { values: List(own.LocalShared(Int)) }\nmain: () -> Void = { h = Holder([own.LocalShared.new(1)]); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "list record field annotation through a module alias must normalize nested std.ownership identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_normalizes_named_struct_field_identity() {
+    // Arrange: the inline named-struct field annotation uses the module alias while the constructor value comes from the native family.
+    let source = "use std.ownership as own\nHolder: Type = Named(value: own.LocalShared(Int))\nmain: () -> Void = { h = Holder(own.LocalShared.new(1)); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "named-struct field annotation through a module alias must normalize to std.ownership identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_bare_list_annotation_preserves_vec_face() {
+    // Arrange: bare List(T) remains a source spelling for the Vec container face.
+    let source =
+        "main: () -> Void = { xs: List(Int) = [1, 2]; ys: Vec(Int) = xs; return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "bare List(Int) annotation must keep its Vec face: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_generic_parameter_annotation_stays_flat() {
+    // Arrange: a declared type parameter name is not a module-qualified type identity.
+    let source =
+        "id: (T: Type) -> ((x: T) -> T) = (x) => x\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "type parameter T in generic annotations must stay valid: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_normalizes_list_argument_identity() {
+    // Arrange: the native shared type takes List(Int) as its argument, and the value comes from a list literal through the same constructor.
+    let source = "use std.ownership as own\nmain: () -> Void = { held: own.LocalShared(List(Int)) = own.LocalShared.new([1, 2]); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "qualified shared type argument List(Int) must normalize to the Vec container face: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_bare_list_annotation_normalizes_nested_shared_identity() {
+    // Arrange: bare List carries a nested qualified shared type and its value is a list of the matching native family.
+    let source = "use std.ownership as own\nmain: () -> Void = { held: List(own.LocalShared(Int)) = [own.LocalShared.new(1)]; return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "bare List annotation must normalize its nested std.ownership identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_shared_alias_annotation_normalizes_json_argument_identity() {
+    // Arrange: Json is a declared std type reached bare here, while the shared wrapper uses the import alias.
+    let source = "use std.json\nuse std.ownership as own\nwrap: (x: Json) -> own.LocalShared(Json) = (x) => own.LocalShared.new(x)\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "qualified shared type argument Json must carry the std.json.Json identity: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_qualified_json_field_path_converts_to_declared_identity() {
+    // Arrange: both canonical and aliased qualified Json paths are pure FieldAccess annotations.
+    let module = parse_probe_module(
+        "use std.json as j\nprobe_std: (x: std.json.Json) -> Int = 0\nprobe_alias: (x: j.Json) -> Int = 0\n",
+    );
+    let registry = ModuleRegistry::with_std();
+    let face = ImportFace::build(&module, &registry, "");
+    let expected =
+        Nominal::item("std.json", "Json").expect("std.json.Json must be a valid identity");
+    let annotations: Vec<&crate::ast::Type> = module
+        .items
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            crate::ast::StmtKind::Assign {
+                type_annotation: Some(ty),
+                ..
+            } => Some(ty),
+            _ => None,
+        })
+        .collect();
+
+    // Act & Assert
+    assert_eq!(
+        annotations.len(),
+        2,
+        "fixture must expose both probe annotations"
+    );
+    for annotation in annotations {
+        let converted = face.mono_from_annotation(annotation);
+        let MonoType::Fn { params, .. } = converted else {
+            panic!("probe annotation must convert to a function type: {converted:?}");
+        };
+        assert_eq!(
+            params.first(),
+            Some(&MonoType::TypeRef(expected.clone())),
+            "qualified Json field path must resolve to the std.json.Json identity: {params:?}"
+        );
+    }
+}
+
+#[test]
+fn test_qualified_phantom_type_families_gain_no_module_identity() {
+    // Arrange: Error and Assert are undeclared type-family exports, while LocalShared is a native type head with a declared arity.
+    let module = parse_probe_module("use std.result\nuse std.assert\nuse std.ownership as own\nprobe_error: (x: std.result.Error(Int)) -> Int = 0\nprobe_assert: (x: std.assert.Assert(Bool)) -> Int = 0\n");
+    let registry = ModuleRegistry::with_std();
+    let face = ImportFace::build(&module, &registry, "");
+    let annotations: Vec<&crate::ast::Type> = module
+        .items
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            crate::ast::StmtKind::Assign {
+                type_annotation: Some(ty),
+                ..
+            } => Some(ty),
+            _ => None,
+        })
+        .collect();
+
+    // Act & Assert
+    assert_eq!(
+        face.type_identity(WrittenTypeName::from_ast("std.result.Error")),
+        None,
+        "std.result.Error is an undeclared type family and must not carry a qualified identity"
+    );
+    assert_eq!(
+        face.type_identity(WrittenTypeName::from_ast("std.assert.Assert")),
+        None,
+        "std.assert.Assert is an undeclared type family and must not carry a qualified identity"
+    );
+    assert_eq!(
+        face.type_identity(WrittenTypeName::from_ast("own.LocalShared")),
+        Nominal::item("std.ownership", "LocalShared"),
+        "std.ownership.LocalShared must keep its native declared identity"
+    );
+    assert_eq!(
+        annotations.len(),
+        2,
+        "fixture must expose both phantom probes"
+    );
+    for annotation in annotations {
+        let converted = face.mono_from_annotation(annotation);
+        let MonoType::Fn { params, .. } = converted else {
+            panic!("phantom probe must convert to a function type: {converted:?}");
+        };
+        let param = params
+            .first()
+            .expect("probe function must keep its parameter");
+        match param {
+            MonoType::Generic { name, .. } | MonoType::TypeRef(name) => assert!(
+                name.module().is_empty(),
+                "undeclared type family argument must not gain module identity: {}",
+                name.project()
+            ),
+            other => {
+                panic!("undeclared type family must convert without module identity: {other:?}")
+            }
+        }
+    }
 }
 
 #[test]

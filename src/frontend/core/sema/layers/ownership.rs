@@ -1881,6 +1881,9 @@ impl OwnershipChecker {
             MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => args
                 .iter()
                 .any(|elem| self.has_drop_contract_deep(elem, depth - 1)),
+            MonoType::Generic { name, args } if name == "Option" && args.len() == 1 => {
+                self.has_drop_contract_deep(&args[0], depth - 1)
+            }
             MonoType::Struct(st) => st
                 .instantiated_fields()
                 .iter()
