@@ -147,3 +147,103 @@ fn test_cast_target_qualified_call_does_not_continue_constant_expression() {
         "`as` 目标类型（allow_const_expr=false）不得吞掉值级 `+2`，实际: {expr:?}"
     );
 }
+
+#[test]
+fn test_type_position_structured_argument_qualified_call_continues_plus_expression() {
+    // Arrange: a structured type argument in a type-position dependent call followed by +2.
+    let tokens = tokenize("f: Array(Int, foo.bar(List(Int)) + 2) = []").expect("tokenize failed");
+
+    // Act
+    let result = parse(&tokens);
+
+    // Assert
+    assert!(
+        !result.has_errors,
+        "结构化实参后的 +2 必须续接而不是报 E0010: {:?}",
+        result.errors
+    );
+    let Some(StmtKind::Assign {
+        type_annotation: Some(Type::Generic { name, args, .. }),
+        value: Some(_),
+        ..
+    }) = result.module.items.first().map(|stmt| &stmt.kind)
+    else {
+        panic!(
+            "应是带 Array 注解与初始化器的绑定，实际: {:?}",
+            result.module.items
+        );
+    };
+    assert_eq!(name, "Array", "顶层注解应为 Array 泛型，实际: {name}");
+    let Type::ConstExpr(expr) = &args[1] else {
+        panic!("结构化实参后的 +2 应为 ConstExpr，实际: {:?}", args[1]);
+    };
+    assert!(
+        matches!(
+            expr.as_ref(),
+            Expr::BinOp { op: BinOp::Add, left, right, .. }
+                if matches!(left.as_ref(), Expr::Call { .. })
+                    && matches!(right.as_ref(), Expr::Lit(..))
+        ),
+        "foo.bar(List(Int)) + 2 应解析为 Call + 字面量，实际: {expr:?}"
+    );
+}
+
+#[test]
+fn test_type_position_structured_argument_qualified_call_consumes_field_suffix() {
+    // Arrange: structured qualified type call followed by a field suffix and a binding initializer.
+    let tokens =
+        tokenize("x: std.ownership.LocalShared(List(Int)).foo = value").expect("tokenize failed");
+
+    // Act
+    let result = parse(&tokens);
+
+    // Assert
+    assert!(
+        !result.has_errors,
+        "结构化实参后的 .foo 后缀必须被消费而不是报 E0010: {:?}",
+        result.errors
+    );
+    let Some(StmtKind::Assign {
+        type_annotation: Some(Type::ConstExpr(expr)),
+        value: Some(value),
+        ..
+    }) = result.module.items.first().map(|stmt| &stmt.kind)
+    else {
+        panic!(
+            "应是带字段后缀注解与初始化器的绑定，实际: {:?}",
+            result.module.items
+        );
+    };
+    assert!(
+        matches!(expr.as_ref(), Expr::FieldAccess { field, .. } if field == "foo"),
+        "结构化限定调用后的 .foo 应形成 FieldAccess，实际: {expr:?}"
+    );
+    assert!(
+        matches!(value.as_ref(), Expr::Var(name, _) if name == "value"),
+        "标注后的 = value 不得被后缀/续接吞掉，实际初始化器: {value:?}"
+    );
+}
+
+#[test]
+fn test_cast_target_structured_argument_does_not_continue_constant_expression() {
+    // Arrange: structured qualified type call as a cast target followed by a value-level +2.
+    let tokens =
+        tokenize("x as std.ownership.LocalShared(List(Int)) + 2").expect("tokenize failed");
+
+    // Act
+    let expr = parse_expression(&tokens).expect("cast expression should parse");
+
+    // Assert
+    assert!(
+        matches!(
+            &expr,
+            Expr::BinOp { op: BinOp::Add, left, .. }
+                if matches!(
+                    left.as_ref(),
+                    Expr::Cast { target_type: Type::Generic { name, .. }, .. }
+                        if name == "std.ownership.LocalShared"
+                )
+        ),
+        "结构化 `as` 目标不得吞掉值级 +2，实际: {expr:?}"
+    );
+}

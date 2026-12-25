@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::rfc011a::check_source_with_checker;
+use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::environment::{GenericTypeDef, SumVariantDef, TypeEnvironment};
 use crate::frontend::core::sema::task_safe::{check_task_safe, TaskSafeVerdict};
 use crate::frontend::core::types::identity::Nominal;
@@ -329,5 +330,490 @@ fn test_task_safe_function_value_without_environment_is_unproven() {
     assert!(
         matches!(verdict, TaskSafeVerdict::Unproven { .. }),
         "a function value without capture-environment facts must be unproven: {verdict:?}"
+    );
+}
+fn first_param_type(
+    checker: &mut TypeChecker,
+    function: &str,
+) -> MonoType {
+    let poly = checker
+        .env()
+        .get_var(function)
+        .cloned()
+        .unwrap_or_else(|| panic!("checked function {function} must have a registered type"));
+    let MonoType::Fn { mut params, .. } = poly.body else {
+        panic!("checked function {function} must have a function type");
+    };
+    assert!(
+        !params.is_empty(),
+        "checked function {function} must have at least one value parameter"
+    );
+    params.remove(0)
+}
+
+#[test]
+fn test_task_safe_checker_bound_accepts_box_int() {
+    // Arrange: Box(T: TaskSafe) is applied to Int by the real checker.
+    let source = r#"
+use std.ownership
+Box: (T: TaskSafe) -> Type = { value: T }
+probe: (value: Box(Int)) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let ty = first_param_type(&mut checker, "probe");
+    let verdict = check_task_safe(&ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "Box(Int) must satisfy its TaskSafe bound without diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        verdict,
+        TaskSafeVerdict::Safe,
+        "checker-produced Box(Int) must be TaskSafe"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_bound_rejects_box_local_shared() {
+    // Arrange: Box(T: TaskSafe) is applied to a local shared handle by the real checker.
+    let source = r#"
+use std.ownership
+Box: (T: TaskSafe) -> Type = { value: T }
+probe: (value: Box(std.ownership.LocalShared(Int))) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let ty = first_param_type(&mut checker, "probe");
+    let verdict = check_task_safe(&ty, checker.env());
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001" && diagnostic.message.contains("TaskSafe")),
+        "Box(LocalShared(Int)) must be rejected by the production TaskSafe bound check: {:?}",
+        result.diagnostics
+    );
+    let TaskSafeVerdict::Unsafe { reason } = verdict else {
+        panic!("Box(LocalShared(Int)) must be definitely unsafe, got {verdict:?}");
+    };
+    assert!(
+        reason.contains("LocalShared"),
+        "Box(LocalShared(Int)) reason must name the offending payload: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_annotation_unproven_bound_reports_e4023() {
+    // Arrange: T has no TaskSafe fact, so Box(T) cannot be closed in a function annotation.
+    let source = r#"
+use std.ownership
+Box: (T: TaskSafe) -> Type = { value: T }
+probe: (T: Type, value: Box(T)) -> Void = { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023" && diagnostic.message.contains("TaskSafe")),
+        "an unproven Box(T) annotation must report its missing TaskSafe fact: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_checker_type_body_unproven_bound_reports_e4023() {
+    // Arrange: Wrap(T) applies Box to an unconstrained T in its declared type body.
+    let source = r#"
+use std.ownership
+Box: (T: TaskSafe) -> Type = { value: T }
+Wrap: (T: Type) -> Type = { inner: Box(T) }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4023" && diagnostic.message.contains("TaskSafe")),
+        "an unproven Box(T) in a type body must report its missing TaskSafe fact: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_checker_phantom_bound_accepts_task_safe_argument() {
+    // Arrange: Marker's T is phantom, so only the declared TaskSafe bound can protect it.
+    let source = r#"
+use std.ownership
+Marker: (T: TaskSafe) -> Type = { enabled: Bool }
+probe: (value: Marker(Int)) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let ty = first_param_type(&mut checker, "probe");
+    let verdict = check_task_safe(&ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "Marker(Int) must satisfy its TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        verdict,
+        TaskSafeVerdict::Safe,
+        "Marker(Int) must remain safe through its declared phantom bound"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_phantom_bound_rejects_local_shared_argument() {
+    // Arrange: Marker's T is phantom, so a structural field walk cannot notice LocalShared.
+    let source = r#"
+use std.ownership
+Marker: (T: TaskSafe) -> Type = { enabled: Bool }
+probe: (value: Marker(std.ownership.LocalShared(Int))) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let ty = first_param_type(&mut checker, "probe");
+    let verdict = check_task_safe(&ty, checker.env());
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E4001" && diagnostic.message.contains("TaskSafe")),
+        "Marker(LocalShared(Int)) must be rejected by its declared TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+    let TaskSafeVerdict::Unsafe { reason } = verdict else {
+        panic!("Marker(LocalShared(Int)) must be definitely unsafe, got {verdict:?}");
+    };
+    assert!(
+        reason.contains("LocalShared"),
+        "Marker's phantom TaskSafe bound must surface the offending argument: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_aliases_expand_for_weak_targets() {
+    // Arrange: type aliases hide the LocalShared/AtomicShared family from a shallow pattern match.
+    let source = r#"
+use std.ownership
+LocalAlias: Type = std.ownership.LocalShared(Int)
+AtomicAlias: Type = std.ownership.AtomicShared(Int)
+weak_local: (value: std.ownership.Weak(LocalAlias)) -> Void = (value) => { return }
+weak_atomic: (value: std.ownership.Weak(AtomicAlias)) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let local_ty = first_param_type(&mut checker, "weak_local");
+    let atomic_ty = first_param_type(&mut checker, "weak_atomic");
+    let local_verdict = check_task_safe(&local_ty, checker.env());
+    let atomic_verdict = check_task_safe(&atomic_ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the alias-based fixture must pass ordinary type checking: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        matches!(&local_ty, MonoType::Generic { args, .. } if matches!(args.first(), Some(MonoType::TypeRef(_)))),
+        "fixture must keep the Weak argument as an alias TypeRef, got {local_ty:?}"
+    );
+    let TaskSafeVerdict::Unsafe { reason } = local_verdict else {
+        panic!("Weak(LocalAlias) must be definitely unsafe, got {local_verdict:?}");
+    };
+    assert!(
+        reason.contains("LocalShared"),
+        "Weak(LocalAlias) must report the expanded local owner: {reason}"
+    );
+    assert_eq!(
+        atomic_verdict,
+        TaskSafeVerdict::Safe,
+        "Weak(AtomicAlias) must expand to AtomicShared(Int) and be safe"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_production_struct_derivation() {
+    // Arrange: real checker-produced nominal records carry one safe and one unsafe field shape.
+    let source = r#"
+use std.ownership
+GoodRecord: Type = { count: Int, label: String }
+BadRecord: Type = { shared: std.ownership.LocalShared(Int) }
+probe_good: (value: GoodRecord) -> Void = (value) => { return }
+probe_bad: (value: BadRecord) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let good_ty = first_param_type(&mut checker, "probe_good");
+    let bad_ty = first_param_type(&mut checker, "probe_bad");
+    let good_verdict = check_task_safe(&good_ty, checker.env());
+    let bad_verdict = check_task_safe(&bad_ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the production record fixture must typecheck cleanly: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        matches!(&good_ty, MonoType::TypeRef(name) if name.bare() == "GoodRecord"),
+        "fixture must carry the checker-produced nominal record reference, got {good_ty:?}"
+    );
+    assert!(
+        checker
+            .env()
+            .get_type_by_nominal(&Nominal::flat("GoodRecord").expect("record name must be valid"))
+            .is_some(),
+        "fixture must register the nominal record declaration in the checker environment"
+    );
+    assert_eq!(
+        good_verdict,
+        TaskSafeVerdict::Safe,
+        "GoodRecord must derive TaskSafe from its fields"
+    );
+    let TaskSafeVerdict::Unsafe { reason } = bad_verdict else {
+        panic!("BadRecord must be definitely unsafe, got {bad_verdict:?}");
+    };
+    assert!(
+        reason.contains("LocalShared") && reason.contains("shared"),
+        "BadRecord reason must retain the offending field path: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_production_tuple_derivation() {
+    // Arrange: real checker-produced tuples hide neither safe nor unsafe element facts.
+    let source = r#"
+use std.ownership
+probe_good: (value: (Int, String)) -> Void = (value) => { return }
+probe_bad: (value: (Int, std.ownership.LocalShared(Int))) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let good_ty = first_param_type(&mut checker, "probe_good");
+    let bad_ty = first_param_type(&mut checker, "probe_bad");
+    let good_verdict = check_task_safe(&good_ty, checker.env());
+    let bad_verdict = check_task_safe(&bad_ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the production tuple fixture must typecheck cleanly: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        matches!(&good_ty, MonoType::Generic { name, .. } if name.bare() == "Tuple"),
+        "fixture must carry the checker-produced Tuple type, got {good_ty:?}"
+    );
+    assert_eq!(
+        good_verdict,
+        TaskSafeVerdict::Safe,
+        "a checker-produced tuple of primitives must be safe"
+    );
+    let TaskSafeVerdict::Unsafe { reason } = bad_verdict else {
+        panic!("a tuple with LocalShared must be definitely unsafe, got {bad_verdict:?}");
+    };
+    assert!(
+        reason.contains("LocalShared"),
+        "tuple violation reason must name LocalShared: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_production_enum_derivation() {
+    // Arrange: Option(Int) and Option(LocalShared(Int)) resolve through the real checker's sum table.
+    let source = r#"
+use std.ownership
+use std.option
+probe_good: (value: Option(Int)) -> Void = (value) => { return }
+probe_bad: (value: Option(std.ownership.LocalShared(Int))) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let good_ty = first_param_type(&mut checker, "probe_good");
+    let bad_ty = first_param_type(&mut checker, "probe_bad");
+    let good_verdict = check_task_safe(&good_ty, checker.env());
+    let bad_verdict = check_task_safe(&bad_ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the production Option fixture must typecheck cleanly: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        matches!(&good_ty, MonoType::Generic { name, .. } if name.bare() == "Option"),
+        "fixture must carry the checker-produced Option type, got {good_ty:?}"
+    );
+    assert_eq!(
+        good_verdict,
+        TaskSafeVerdict::Safe,
+        "a checker-produced Option(Int) enum must be safe"
+    );
+    let TaskSafeVerdict::Unsafe { reason } = bad_verdict else {
+        panic!("Option(LocalShared(Int)) must be definitely unsafe, got {bad_verdict:?}");
+    };
+    assert!(
+        reason.contains("LocalShared"),
+        "enum violation reason must name LocalShared: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_production_recursive_ring_is_unproven() {
+    // Arrange: Ring is a declared recursive record; a finite value could only close by a fixed-point assumption.
+    let source = r#"
+Ring: Type = { next: Ring }
+probe: (value: Ring) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let ty = first_param_type(&mut checker, "probe");
+    let verdict = check_task_safe(&ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the recursive record fixture must typecheck cleanly: {:?}",
+        result.diagnostics
+    );
+    let TaskSafeVerdict::Unproven { reason } = verdict else {
+        panic!("a recursive Ring must remain unproven, got {verdict:?}");
+    };
+    assert!(
+        reason.contains("recursive") || reason.contains("closed"),
+        "recursive ring reason must explain the missing fixed point: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_production_legacy_weak_is_unproven() {
+    // Arrange: std.weak.new's registered return type is the legacy flat Weak, not std.ownership.Weak.
+    let source = r#"
+use std.weak
+main: () -> Void = { return }
+main()
+"#;
+    let (result, mut checker) = check_source_with_checker(source);
+    let signature = checker
+        .env()
+        .get_native_signature("std.weak.new")
+        .cloned()
+        .unwrap_or_else(|| panic!("std.weak.new must have a registered native signature"));
+    let MonoType::Fn { return_type, .. } = signature else {
+        panic!("std.weak.new must have a function signature, got {signature:?}");
+    };
+    let concrete = TypeEnvironment::replace_type_params(
+        &return_type,
+        &[String::from("T")],
+        &[MonoType::Int(64)],
+    );
+
+    // Act
+    let verdict = check_task_safe(&concrete, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the legacy std.weak import fixture must typecheck cleanly: {:?}",
+        result.diagnostics
+    );
+    let TaskSafeVerdict::Unproven { reason } = verdict else {
+        panic!("legacy flat Weak must be unproven, got {verdict:?}");
+    };
+    assert!(
+        reason.contains("Weak") || reason.contains("no registered TaskSafe"),
+        "legacy Weak reason must not be mistaken for std.ownership.Weak: {reason}"
+    );
+}
+
+#[test]
+fn test_task_safe_checker_production_atomic_weak_polarity() {
+    // Arrange: std.ownership.Weak(AtomicShared(...)) is safe only when its atomic target is safe.
+    let source = r#"
+use std.ownership
+probe_good: (value: std.ownership.Weak(std.ownership.AtomicShared(Int))) -> Void = (value) => { return }
+probe_bad: (value: std.ownership.Weak(std.ownership.AtomicShared(std.ownership.LocalShared(Int)))) -> Void = (value) => { return }
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let (result, mut checker) = check_source_with_checker(source);
+    let good_ty = first_param_type(&mut checker, "probe_good");
+    let bad_ty = first_param_type(&mut checker, "probe_bad");
+    let good_verdict = check_task_safe(&good_ty, checker.env());
+    let bad_verdict = check_task_safe(&bad_ty, checker.env());
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "the atomic Weak fixture must typecheck cleanly: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(
+        good_verdict,
+        TaskSafeVerdict::Safe,
+        "Weak(AtomicShared(Int)) must be safe"
+    );
+    let TaskSafeVerdict::Unsafe { reason } = bad_verdict else {
+        panic!(
+            "Weak(AtomicShared(LocalShared(Int))) must be definitely unsafe, got {bad_verdict:?}"
+        );
+    };
+    assert!(
+        reason.contains("LocalShared"),
+        "atomic Weak violation reason must name LocalShared: {reason}"
     );
 }

@@ -4110,3 +4110,69 @@ fn test_yx_user_option_reversed_variant_names_release_full_payload() {
         "full user Option variant must release the payload strong handle exactly once"
     );
 }
+
+#[test]
+fn test_yx_non_generic_sum_variant_alias_payload_releases_strong_handle() {
+    // Arrange: 非泛型和类型的变体载荷模板引用类型别名 Owned；Some 载荷的强句柄必须随作用域出口释放。
+    let source = "use std.ownership\nOwned: Type = ownership.LocalShared(Int)\nTicket: Type = { owned: (Owned) -> Ticket }\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = Ticket.owned(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "non-generic sum variant alias payload must drop cleanly: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "Ticket.owned(shared) scope exit must release the payload strong handle"
+    );
+}
+
+#[test]
+fn test_yx_fixed_generic_sum_variant_alias_payload_releases_strong_handle() {
+    // Arrange: 固定泛型模板 Fixed(T) 的变体载荷模板直接引用别名 Owned（非 T 实参替身）。
+    let source = "use std.ownership\nOwned: Type = ownership.LocalShared(Int)\nFixed: (T: Type) -> Type = { owned: (Owned) -> Fixed(T) }\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = Fixed(Int).owned(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "fixed generic template alias payload must drop cleanly: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "Fixed(Int).owned(shared) scope exit must release the payload strong handle"
+    );
+}
+
+#[test]
+fn test_yx_multi_payload_sum_variant_alias_releases_strong_handles() {
+    // Arrange: 多载荷变体的两个 Owned 字段都必须按聚合 Drop 递归释放。
+    let source = "use std.ownership\nOwned: Type = ownership.LocalShared(Int)\nPair: Type = { both: (Owned, Owned) -> Pair }\nmain: () -> Void = { first = ownership.LocalShared.new(1); second = ownership.LocalShared.new(2); holder = Pair.both(first, second); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "multi-payload sum variant alias fields must drop cleanly: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "Pair.both(first, second) scope exit must release both payload strong handles"
+    );
+}

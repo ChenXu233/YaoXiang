@@ -39,6 +39,9 @@ fn aggregate_dup_name(ty: &MonoType) -> String {
     lifecycle_device_name("__yx_aggregate_dup", ty)
 }
 
+/// 变体载荷模板里的类型别名展开深度上限（与 sema 的别名链深度一致）。
+const DROP_ALIAS_DEPTH: usize = 32;
+
 /// 和类型声明序的载荷类型与类型形参名，供 Drop 计划按真实变体标签结算。
 type SumPayloadShape = (Vec<(String, Vec<MonoType>)>, Vec<String>);
 
@@ -1026,11 +1029,62 @@ impl AstToIrGenerator {
             let Some(payload_ty) = sum_variant_payload_type(params, &param_names, args) else {
                 continue;
             };
+            let payload_ty = self.expand_drop_type_aliases(&payload_ty);
             if self.field_needs_drop(&payload_ty, span)? {
                 needed.push((index, payload_ty));
             }
         }
         Ok(Some(needed))
+    }
+
+    /// 用 typecheck 运输的绑定类型事实展开变体载荷模板里的类型别名。
+    ///
+    /// 变体声明模板（如 `owned: (Owned) -> Ticket`）里的 `Owned` 不会经过实参替换，
+    /// 而 lower 没有独立别名表；`bindings` 是 sema 同一份 env.vars 快照，这里只读消费。
+    fn expand_drop_type_aliases(
+        &self,
+        ty: &MonoType,
+    ) -> MonoType {
+        let mut visited = HashSet::new();
+        self.expand_drop_type_aliases_at(ty, DROP_ALIAS_DEPTH, &mut visited)
+    }
+
+    fn expand_drop_type_aliases_at(
+        &self,
+        ty: &MonoType,
+        depth: usize,
+        visited: &mut HashSet<crate::frontend::core::types::identity::Nominal>,
+    ) -> MonoType {
+        if depth == 0 {
+            return ty.clone();
+        }
+        match ty {
+            MonoType::TypeRef(name) => {
+                if !visited.insert(name.clone()) {
+                    return ty.clone();
+                }
+                let expanded = self
+                    .type_result
+                    .as_ref()
+                    .and_then(|result| result.bindings.get(name.bare()))
+                    .map(|poly| self.expand_drop_type_aliases_at(&poly.body, depth - 1, visited))
+                    .unwrap_or_else(|| ty.clone());
+                visited.remove(name);
+                expanded
+            }
+            MonoType::Generic { name, args } => MonoType::Generic {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| self.expand_drop_type_aliases_at(arg, depth - 1, visited))
+                    .collect(),
+            },
+            MonoType::Ref { mutable, inner } => MonoType::Ref {
+                mutable: *mutable,
+                inner: Box::new(self.expand_drop_type_aliases_at(inner, depth - 1, visited)),
+            },
+            other => other.clone(),
+        }
     }
 
     /// 和类型的聚合 Drop：按注册的声明变体序只结算需要 Drop 的变体载荷。

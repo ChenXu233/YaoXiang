@@ -404,17 +404,44 @@ impl TypeChecker {
                         }
                         let arg_mono = self.mono_from_annotation(arg);
                         for bound in param_bounds {
-                            if self.type_param_bound_status(&arg_mono, bound) != Some(false) {
+                            let status = self.type_param_bound_status(&arg_mono, bound);
+                            let task_safe_bound =
+                                crate::frontend::core::sema::task_safe::is_task_safe_bound(bound);
+                            if status == Some(true) || (status.is_none() && !task_safe_bound) {
                                 continue;
                             }
-                            self.add_error(
-                                ErrorCodeDefinition::trait_bound_not_satisfied(
-                                    &arg_mono.type_name(),
-                                    &bound.type_name(),
-                                )
-                                .at(*name_span)
-                                .build(),
-                            );
+                            match status {
+                                Some(false) => self.add_error(
+                                    ErrorCodeDefinition::trait_bound_not_satisfied(
+                                        &arg_mono.type_name(),
+                                        &bound.type_name(),
+                                    )
+                                    .at(*name_span)
+                                    .build(),
+                                ),
+                                None => {
+                                    let reason = match crate::frontend::core::sema::task_safe::check_task_safe(
+                                        &arg_mono,
+                                        &self.env,
+                                    ) {
+                                        crate::frontend::core::sema::task_safe::TaskSafeVerdict::Unproven { reason } => reason,
+                                        other => format!("TaskSafe bound is not proven: {other:?}"),
+                                    };
+                                    self.add_error(
+                                        ErrorCodeDefinition::unproven_general(
+                                            &format!(
+                                                "{}: {}",
+                                                arg_mono.type_name(),
+                                                bound.type_name()
+                                            ),
+                                            &reason,
+                                        )
+                                        .at(*name_span)
+                                        .build(),
+                                    );
+                                }
+                                Some(true) => {}
+                            }
                         }
                     }
                 }

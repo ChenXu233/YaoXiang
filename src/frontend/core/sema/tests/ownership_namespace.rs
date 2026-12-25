@@ -761,3 +761,135 @@ fn test_qualified_unknown_type_names_still_report_e1003() {
         result.diagnostics
     );
 }
+
+#[test]
+fn test_structured_phantom_error_argument_matches_simple_flat_identity() {
+    // Arrange: structured and simple qualified phantom Error arguments in the same imported namespace.
+    let module = parse_probe_module(
+        "use std.result\nprobe_structured: (x: std.result.Error(List(Int))) -> Int = 0\nprobe_simple: (x: std.result.Error(Int)) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let annotations = probe_annotations(&module);
+
+    // Act
+    let structured = probe_param_type(&face, annotations[0]);
+    let simple = probe_param_type(&face, annotations[1]);
+
+    // Assert
+    assert_eq!(
+        structured, simple,
+        "structured phantom Error argument must match the simple flat conversion"
+    );
+    match &structured {
+        MonoType::Generic { name, .. } | MonoType::TypeRef(name) => assert!(
+            name.module().is_empty(),
+            "structured phantom Error must not fabricate a module identity: {}",
+            name.project()
+        ),
+        other => panic!("structured phantom Error must convert to a flat type: {other:?}"),
+    }
+}
+
+#[test]
+fn test_structured_phantom_error_diagnostics_match_simple_form() {
+    // Arrange: the same function shape with structured and simple phantom Error arguments.
+    let structured_source = "use std.result\nf: (x: std.result.Error(List(Int))) -> Int = (x: Error) => 0\nmain: () -> Void = { return }\nmain()\n";
+    let simple_source = "use std.result\nf: (x: std.result.Error(Int)) -> Int = (x: Error) => 0\nmain: () -> Void = { return }\nmain()\n";
+
+    // Act
+    let structured = check_probe_unit(structured_source);
+    let simple = check_probe_unit(simple_source);
+    let structured_diags: Vec<(String, String)> = structured
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.clone(), d.message.clone()))
+        .collect();
+    let simple_diags: Vec<(String, String)> = simple
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.clone(), d.message.clone()))
+        .collect();
+
+    // Assert
+    assert_eq!(
+        structured_diags, simple_diags,
+        "structured phantom Error must produce the same diagnostics as the simple form"
+    );
+    assert!(
+        !structured
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("std.result.Error(")),
+        "structured phantom Error must not materialize a module-qualified identity in diagnostics: {:?}",
+        structured.diagnostics
+    );
+}
+
+#[test]
+fn test_structured_phantom_assert_argument_matches_simple_flat_identity() {
+    // Arrange: structured Assert type-family argument and its simple form.
+    let module = parse_probe_module(
+        "use std.assert\nprobe_structured: (x: std.assert.Assert(List(Int))) -> Int = 0\nprobe_simple: (x: std.assert.Assert(Int)) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let annotations = probe_annotations(&module);
+    let validation = check_probe_unit(
+        "use std.assert\nCapped: (N: Int) -> Type = { _ok: std.assert.Assert(List(Int)) }\nmain: () -> Void = { return }\nmain()\n",
+    );
+
+    // Act
+    let structured = probe_param_type(&face, annotations[0]);
+    let simple = probe_param_type(&face, annotations[1]);
+
+    // Assert
+    assert_eq!(
+        structured, simple,
+        "structured phantom Assert argument must match the simple flat conversion"
+    );
+    match &structured {
+        MonoType::Generic { name, .. } | MonoType::TypeRef(name) => assert!(
+            name.module().is_empty(),
+            "structured phantom Assert must not fabricate a module identity: {}",
+            name.project()
+        ),
+        other => panic!("structured phantom Assert must convert to a flat type: {other:?}"),
+    }
+    assert!(
+        !validation
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E1003" || d.message.contains("std.assert.Assert(")),
+        "structured Assert type family must remain accepted without module identity: {:?}",
+        validation.diagnostics
+    );
+}
+
+#[test]
+fn test_structured_value_call_argument_keeps_flat_identity() {
+    // Arrange: a qualified standard value function called with a structured type-looking argument and its simple form.
+    let module = parse_probe_module(
+        "use std.math\nprobe_structured: (x: std.math.abs(List(Int))) -> Int = 0\nprobe_simple: (x: std.math.abs(Int)) -> Int = 0\n",
+    );
+    let face = build_probe_face(&module);
+    let annotations = probe_annotations(&module);
+
+    // Act
+    let structured = probe_param_type(&face, annotations[0]);
+    let simple = probe_param_type(&face, annotations[1]);
+
+    // Assert
+    assert_eq!(
+        structured, simple,
+        "structured standard value call argument must match the simple flat conversion"
+    );
+    match &structured {
+        MonoType::Generic { name, .. } | MonoType::TypeRef(name) => assert!(
+            name.module().is_empty(),
+            "standard value function name must not fabricate a module identity: {}",
+            name.project()
+        ),
+        other => panic!(
+            "standard value call must convert without fabricating a module identity: {other:?}"
+        ),
+    }
+}

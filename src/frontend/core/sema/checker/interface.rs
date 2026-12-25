@@ -19,6 +19,10 @@ use super::*;
 
 use std::collections::HashSet;
 
+use crate::frontend::core::sema::task_safe::{
+    check_task_safe, is_task_safe_bound, TaskSafeVerdict,
+};
+
 /// RFC-011a: 类型体应用项 `Animal(Dog)` 的待决接口实例化。
 pub(super) struct PendingInterfaceInstantiation {
     pub(super) impl_type: String,
@@ -206,22 +210,39 @@ impl TypeChecker {
                 break;
             };
             for bound in bounds {
-                if self.type_param_bound_status(arg, bound) != Some(false) {
+                let status = self.type_param_bound_status(arg, bound);
+                let task_safe_bound = is_task_safe_bound(bound);
+                if status == Some(true) || (status.is_none() && !task_safe_bound) {
                     continue;
                 }
-                let Some(head) = self.arg_head_name(arg) else {
-                    continue;
-                };
+                let head = self.arg_head_name(arg).unwrap_or_else(|| arg.type_name());
                 let bound_name = Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
-                let key = format!("{head}|{bound_name}");
+                let key = format!("{head}|{bound_name}|{status:?}");
                 if !reported.insert(key) {
                     continue;
                 }
-                diagnostics.push(
-                    ErrorCodeDefinition::trait_bound_not_satisfied(&head, &bound_name)
-                        .at(span)
-                        .build(),
-                );
+                match status {
+                    Some(false) => diagnostics.push(
+                        ErrorCodeDefinition::trait_bound_not_satisfied(&head, &bound_name)
+                            .at(span)
+                            .build(),
+                    ),
+                    None => {
+                        let reason = match check_task_safe(arg, &self.env) {
+                            TaskSafeVerdict::Unproven { reason } => reason,
+                            other => format!("TaskSafe bound is not proven: {other:?}"),
+                        };
+                        diagnostics.push(
+                            ErrorCodeDefinition::unproven_general(
+                                &format!("{head}: {bound_name}"),
+                                &reason,
+                            )
+                            .at(span)
+                            .build(),
+                        );
+                    }
+                    Some(true) => {}
+                }
             }
         }
     }
@@ -237,6 +258,13 @@ impl TypeChecker {
         arg: &MonoType,
         bound: &MonoType,
     ) -> Option<bool> {
+        if is_task_safe_bound(bound) {
+            return match check_task_safe(arg, &self.env) {
+                TaskSafeVerdict::Safe => Some(true),
+                TaskSafeVerdict::Unsafe { .. } => Some(false),
+                TaskSafeVerdict::Unproven { .. } => None,
+            };
+        }
         // 裸 TypeRef 有两种来源：未解出的类型参数（T）与尚未解析成 Struct 的
         // 已声明类型（NoAdd）。前者查不到声明表、必须跳过；后者要按声明体取
         // 名义头继续判定。判据 = 名字在 env.types 是否有声明。

@@ -1509,12 +1509,16 @@ impl MonoType {
                 // 不经此臂定格：注解消费侧的 `try_instantiate_generic_type`
                 // 先查 `generic_type_defs`，命中用户定义按记录展开，本归一只
                 // 兜住无定义时的落点。
-                // 裸名走容器落点归一；限定写名经上下文钩子还原模块别名，
-                // 无上下文/未命中时保持既有切分规则。
-                let identity = resolve_generic_head(&name, resolve);
-                MonoType::Generic {
-                    name: identity,
-                    args: args.into_iter().map(&from_child).collect(),
+                // 裸名走容器落点归一；限定写名只有上下文钩子真正解析出身份时才
+                // 造 Nominal。未解析的限定应用（已导入幻名/类型族或值函数名）
+                // 与简单实参的 ConstExpr 通道一致落平路径占位，绝不按点切分伪造
+                // 模块身份。
+                match resolve_generic_head(&name, resolve) {
+                    Some(identity) => MonoType::Generic {
+                        name: identity,
+                        args: args.into_iter().map(&from_child).collect(),
+                    },
+                    None => MonoType::TypeRef(resolve_flat_nominal("<const-expr>", resolve)),
                 }
             }
             // NamedStruct and Sum types (placeholder implementations)
@@ -1673,7 +1677,7 @@ impl MonoType {
                     .map(|arg| Self::from_type_expr_with(arg, resolve))
                     .collect::<Option<Vec<_>>>()?;
                 Some(MonoType::Generic {
-                    name: resolve_generic_head(&written, resolve),
+                    name: resolve_generic_head(&written, resolve)?,
                     args,
                 })
             }
@@ -1739,21 +1743,18 @@ fn resolve_flat_nominal(
     resolve_face_nominal(&flat, resolve)
 }
 
+/// 泛型头的唯一归属判定：裸名走容器落点归一（`List` → `Vec` 面），
+/// 限定写名只接受上下文钩子真正解析出的身份。`None` 表示未解析的限定名，
+/// 调用方必须保留无模块身份的平路径占位，不得按点切分伪造 `Nominal`。
 fn resolve_generic_head(
     written: &str,
     resolve: &impl Fn(&str) -> Option<Nominal>,
-) -> Nominal {
+) -> Option<Nominal> {
     if written.contains('.') {
-        resolve(written).unwrap_or_else(|| match written.rsplit_once('.') {
-            Some((module, bare)) if !module.is_empty() && !bare.is_empty() => {
-                Nominal::item(module, bare)
-                    .expect("qualified type annotation must have a valid module and bare name")
-            }
-            _ => Nominal::flat(written).expect("type name must be barely named and non-empty"),
-        })
+        resolve(written)
     } else {
         let canonical = MonoType::source_container_face(written);
-        resolve_flat_nominal(&canonical, resolve)
+        Some(resolve_flat_nominal(&canonical, resolve))
     }
 }
 

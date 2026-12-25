@@ -234,6 +234,8 @@ fn parse_type_annotation_nested(
             // 类型实参语法不成立时恢复位置与诊断，回落值表达式调用通道。
             if field_path_seed.is_some() && state.at(&TokenKind::LParen) {
                 let lparen_span = state.span();
+                let call_position = state.save_position();
+                let call_error_count = state.error_count();
                 if let Some(type_args) = try_parse_type_call_arguments(state) {
                     if let Some(expr_args) = type_args
                         .iter()
@@ -245,10 +247,31 @@ fn parse_type_annotation_nested(
                             .expect("type call branch requires a field path seed");
                         let plan_id = state.alloc_plan_id();
                         let call = Expr::call(seed, expr_args, Vec::new(), lparen_span, plan_id);
+                        // 简单实参保旧 Call 形状后，仍走同一后缀（.field/[]/?/调用）
+                        // 与常量续接路径；= 由 type_position_expr_continues 黑名单挡住。
+                        let call = state.parse_infix_from(call, BP_CALL)?;
                         let expr = parse_type_position_const_expr(state, call, allow_const_expr);
                         return wrap_const_expr(expr);
                     }
-                    return Some(generic_type(field_path, name_span, type_args));
+                    // 结构化类型实参保留 Type AST；但若其后还有表达式后缀或
+                    // 值级常量续接，必须回到同一条表达式通道（同一 Pratt 规则），
+                    // 不能提前 return 把 +2 / .field 留给外层报 E0010。
+                    let has_expression_continuation = matches!(
+                        state.current().map(|t| &t.kind),
+                        Some(
+                            TokenKind::LParen
+                                | TokenKind::Dot
+                                | TokenKind::LBracket
+                                | TokenKind::Question
+                        )
+                    ) || (allow_const_expr
+                        && type_position_expr_continues(state));
+                    if has_expression_continuation {
+                        state.restore_position(call_position);
+                        state.truncate_errors(call_error_count);
+                    } else {
+                        return Some(generic_type(field_path, name_span, type_args));
+                    }
                 }
                 if state.is_depth_rejected() {
                     return None;

@@ -9,8 +9,10 @@
 //! 闭包环境不由 `MonoType::Fn` 携带，因此函数值默认返回 `Unproven`；D1 的
 //! 类型化捕获环境应把每个环境字段逐一交给本入口，而不是猜函数类型已经安全。
 
+use std::collections::HashSet;
+
 use crate::ast::Quantity;
-use crate::frontend::core::sema::environment::{SumVariantDef, TypeEnvironment};
+use crate::frontend::core::sema::environment::{GenericTypeDef, SumVariantDef, TypeEnvironment};
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::MonoType;
 
@@ -97,23 +99,62 @@ fn is_ownership_type(
     name.module() == OWNERSHIP_MODULE && name.bare() == bare
 }
 
-fn is_local_weak_target(ty: &MonoType) -> bool {
-    match ty {
-        MonoType::Generic { name, .. } if is_ownership_type(name, "LocalShared") => true,
-        MonoType::Generic { name, args } if is_ownership_type(name, "Weak") => {
-            args.first().is_some_and(is_local_weak_target)
-        }
-        _ => false,
-    }
+/// `T: TaskSafe` 的规范约束形状（普通绑定或空实参泛型形态）。
+pub(super) fn is_task_safe_bound(bound: &MonoType) -> bool {
+    let name = match bound {
+        MonoType::TypeRef(name) => name,
+        MonoType::Generic { name, args } if args.is_empty() => name,
+        _ => return false,
+    };
+    name.module().is_empty() && name.bare() == "TaskSafe"
 }
 
-fn is_atomic_weak_target(ty: &MonoType) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WeakTargetKind {
+    Local,
+    Atomic,
+    Unproven,
+}
+
+fn weak_target_kind(
+    ty: &MonoType,
+    env: &TypeEnvironment,
+) -> WeakTargetKind {
+    let mut seen = HashSet::new();
+    weak_target_kind_inner(ty, env, &mut seen)
+}
+
+fn weak_target_kind_inner(
+    ty: &MonoType,
+    env: &TypeEnvironment,
+    seen: &mut HashSet<Nominal>,
+) -> WeakTargetKind {
     match ty {
-        MonoType::Generic { name, .. } if is_ownership_type(name, "AtomicShared") => true,
-        MonoType::Generic { name, args } if is_ownership_type(name, "Weak") => {
-            args.first().is_some_and(is_atomic_weak_target)
+        MonoType::TypeRef(name) => {
+            if !seen.insert(name.clone()) {
+                return WeakTargetKind::Unproven;
+            }
+            if name.module().is_empty() {
+                if let Some(builtin) = MonoType::from_builtin_name(name.bare()) {
+                    return weak_target_kind_inner(&builtin, env, seen);
+                }
+            }
+            match env.get_type_by_nominal(name) {
+                Some(poly) => weak_target_kind_inner(&poly.body, env, seen),
+                None => WeakTargetKind::Unproven,
+            }
         }
-        _ => false,
+        MonoType::Generic { name, .. } if is_ownership_type(name, "LocalShared") => {
+            WeakTargetKind::Local
+        }
+        MonoType::Generic { name, .. } if is_ownership_type(name, "AtomicShared") => {
+            WeakTargetKind::Atomic
+        }
+        MonoType::Generic { name, args } if is_ownership_type(name, "Weak") => args
+            .first()
+            .map(|target| weak_target_kind_inner(target, env, seen))
+            .unwrap_or(WeakTargetKind::Unproven),
+        _ => WeakTargetKind::Unproven,
     }
 }
 
@@ -177,6 +218,19 @@ fn check_in_mode(
                     path,
                     "nominal record payload has no read-only or synchronized access fact",
                 );
+            }
+            if let Some(def) = env.generic_type_def_by_nominal(&structure.identity) {
+                let bounds = check_declared_task_safe_bounds(
+                    def,
+                    &structure.args,
+                    env,
+                    path,
+                    depth,
+                    visiting,
+                );
+                if !matches!(bounds, TaskSafeVerdict::Safe) {
+                    return bounds;
+                }
             }
             let tracked = !structure.identity.bare().is_empty();
             if tracked && visiting.iter().any(|seen| seen == &structure.identity) {
@@ -280,6 +334,40 @@ fn check_in_mode(
     }
 }
 
+/// 逐个验证声明中的 TaskSafe 约束：Safe 继续、Unsafe/Unproven 直接传播。
+/// 其他约束由既有数据类型诊断负责，不在这里重实现。
+fn check_declared_task_safe_bounds(
+    def: &GenericTypeDef,
+    args: &[MonoType],
+    env: &TypeEnvironment,
+    path: &str,
+    depth: usize,
+    visiting: &mut Vec<Nominal>,
+) -> TaskSafeVerdict {
+    for (index, bounds) in def.type_param_bounds.iter().enumerate() {
+        let Some(arg) = args.get(index) else {
+            break;
+        };
+        for bound in bounds {
+            if !is_task_safe_bound(bound) {
+                continue;
+            }
+            let verdict = check_in_mode(
+                arg,
+                env,
+                &format!("{path}.type_arg[{index}]"),
+                depth + 1,
+                visiting,
+                Evidence::TaskSafe,
+            );
+            if !matches!(verdict, TaskSafeVerdict::Safe) {
+                return verdict;
+            }
+        }
+    }
+    safe()
+}
+
 fn check_generic(
     name: &Nominal,
     args: &[MonoType],
@@ -364,13 +452,27 @@ fn check_generic(
                     ),
                 );
             }
-            let type_args = &args[..def.type_param_names.len()];
-            let body = TypeEnvironment::replace_type_params(
-                &def.poly.body,
-                &def.type_param_names,
-                type_args,
-            );
-            return check_in_mode(&body, env, path, depth + 1, visiting, Evidence::TaskSafe);
+            let bounds = check_declared_task_safe_bounds(def, args, env, path, depth, visiting);
+            if !matches!(bounds, TaskSafeVerdict::Safe) {
+                return bounds;
+            }
+            return match TypeEnvironment::instantiate_generic_type(def, args) {
+                Ok(instantiated) => check_in_mode(
+                    &instantiated.ty,
+                    env,
+                    path,
+                    depth + 1,
+                    visiting,
+                    Evidence::TaskSafe,
+                ),
+                Err(_) => unproven_at(
+                    path,
+                    format!(
+                        "generic type {} could not be instantiated for TaskSafe proof",
+                        name.project()
+                    ),
+                ),
+            };
         }
 
         if args.is_empty() {
@@ -458,26 +560,24 @@ fn check_weak(
         );
     }
     let target = &args[0];
-    if is_local_weak_target(target) {
-        return unsafe_at(
+    match weak_target_kind(target, env) {
+        WeakTargetKind::Local => unsafe_at(
             path,
             "Weak pointing at LocalShared is local-only and cannot cross a task boundary",
-        );
-    }
-    if is_atomic_weak_target(target) {
-        return check_in_mode(
+        ),
+        WeakTargetKind::Atomic => check_in_mode(
             target,
             env,
             &format!("{path}.weak_target"),
             depth + 1,
             visiting,
             Evidence::TaskSafe,
-        );
+        ),
+        WeakTargetKind::Unproven => unproven_at(
+            path,
+            "Weak target has no public TaskSafe owner contract; cannot guess from the pointer alone",
+        ),
     }
-    unproven_at(
-        path,
-        "Weak target has no public TaskSafe owner contract; cannot guess from the pointer alone",
-    )
 }
 
 /// 一次和类型判定的已解析名义头、具体实参及声明变体。
@@ -510,6 +610,10 @@ fn check_sum_type(
                     args.len()
                 ),
             );
+        }
+        let bounds = check_declared_task_safe_bounds(def, args, env, path, depth, visiting);
+        if !matches!(bounds, TaskSafeVerdict::Safe) {
+            return bounds;
         }
     }
     let tracked = !name.bare().is_empty();
