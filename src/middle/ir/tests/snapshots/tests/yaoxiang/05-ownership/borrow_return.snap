@@ -51,7 +51,7 @@ module
     values_total=27
     value v0: Float(64) @block0
     value v1: Float(64) @block0
-    value v2: Generic { name: "Tuple", args: [Ref { mutable: false, inner: Float(64) }, Ref { mutable: false, inner: TypeRef("Point") }] } @block0
+    value v2: Void @block0
     value v3: Ref { mutable: false, inner: TypeRef("Point") } @block0
     value v4: Int(64) @block0
     value v5: Int(64) @block0
@@ -85,7 +85,6 @@ module
     LoadIndex %1 <- v2[v4]
     Load v5 <- int(1)
     LoadIndex %2 <- v2[v5]
-    Drop v2
     Load v8 <- %1
     Load v9 <- float(4607182418800017408)
     Eq v7 <- v8, v9
@@ -111,6 +110,7 @@ module
     Call v21 <- string("std.assert.assert") [v22, v26] (def=d2)
     Drop v26
     Drop %2
+    Drop %1
     Ret v21
   init (locals=3)
     islot[0] self : Int(64) @depth1

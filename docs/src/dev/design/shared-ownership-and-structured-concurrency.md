@@ -330,12 +330,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   初始化各绑定 owning flag，作用域出口 typed Drop 生效（此前 DestructureAssign 未进
   ownership 遍历，资源字段泄漏）；非字面量 `Expr::Var` 的 Dup 元组解构也按字段在
   绑定名 span 登记隐式 Dup，lowering 在 LoadIndex 后 emit_planned_dup 并把临时元组
-  SSA 的类型清为 Void 以免整元组再次 Drop；match 模式绑定在新的资源 scrutinee（非变量/字段/索引）
+  SSA 的类型清为 Void 以免整元组再次 Drop；非字面量 RHS 的解构绑定统一登记
+  scope_vars/Declare：Move/Linear 元组变量整值记为消费移动并清除源 owning 标志，
+  调用或其他临时元组把字段逐个转交绑定且把临时聚合 SSA 清为 Void，Dup 契约字段直接
+  接管原值而不复制；lowering 对非 Dup 源解构后的每个绑定按计划类型初始化 owning flag，
+  作用域出口或返回时按类型执行用户 Drop；match 模式绑定在新的资源 scrutinee（非变量/字段/索引）
   上按 arm 局部持有者接入所有权：arm 入口登记 Declare、初始化 owning flag，出臂（含提前 return）
   按绑定类型执行用户 Drop；守卫失败路径先释放本 arm 已绑定的资源再转下一臂；绑定名的尾读在
   消费值位置按 Dup 隐式复制或 Move 转移，丢弃结果的语句位置不复制；出臂恢复同名遮蔽的绑定深度，
   或模式绑定名去重，外层变量在臂后仍可读；变量/字段/索引 scrutinee 的模式绑定仍保持既有单持有者；
-  Move/其他非字面量 RHS 的解构绑定仍待覆盖；
   `wrapped` 与跨轮携带值仍未覆盖，零迭代仍为既有 Void 残留；其他非调用来源的死值
   的用户 Drop 仍待覆盖；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root

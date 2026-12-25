@@ -1411,11 +1411,11 @@ impl AstToIrGenerator {
                     });
                     let rhs_reg = self.next_temp_reg();
                     self.generate_expr_ir(rhs, rhs_reg.clone(), instructions, constants)?;
-                    if fields_duped {
-                        if let Operand::Value(id) = &rhs_reg {
-                            if let Some(info) = self.cur_values.get_mut(id.0 as usize) {
-                                info.ty = MonoType::Void;
-                            }
+                    // 字段已逐个转交给解构绑定，临时元组不再拥有这些字段；清 Void
+                    // 防止其后按聚合类型对临时值再次执行用户 Drop。
+                    if let Operand::Value(id) = &rhs_reg {
+                        if let Some(info) = self.cur_values.get_mut(id.0 as usize) {
+                            info.ty = MonoType::Void;
                         }
                     }
 
@@ -1455,6 +1455,8 @@ impl AstToIrGenerator {
                                     instructions,
                                 )?;
                             }
+                        } else {
+                            self.initialize_ownership_flag(&name.name, var_idx, instructions)?;
                         }
                     }
                 }

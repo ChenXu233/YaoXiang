@@ -3870,60 +3870,73 @@ impl OwnershipChecker {
                 if literal {
                     self.note_consumed_value_matches(rhs);
                 }
+                let rhs_var = match rhs.as_ref() {
+                    crate::ast::Expr::Var(root, span) => Some((root.clone(), *span)),
+                    _ => None,
+                };
                 let results = self.walk_expr(rhs);
-                let tuple_var_args = if literal {
+                // RHS 为已存在元组变量时先确定整体复制语义：Dup 源保留并由每个
+                // 绑定字段各自隐式 Dup；Move/Linear 源整值转移给临时，再由绑定接管
+                // 各字段（源 owning 标志与临时聚合的释放都必须停用）；ValueCopy 无需动作。
+                let tuple_var = if literal {
                     None
-                } else if let crate::ast::Expr::Var(root, _) = rhs.as_ref() {
-                    match self.lookup_var_type(root) {
-                        Some(MonoType::Generic { ref name, ref args })
-                            if name == "Tuple"
-                                && self.classify_mono_deep(
-                                    &self.lookup_var_type(root).unwrap(),
-                                    Self::MAX_COPY_DERIVE_DEPTH,
-                                ) == CopySemantics::Dup =>
-                        {
-                            Some(args.clone())
+                } else if let Some((root, var_span)) = rhs_var {
+                    self.lookup_var_type(&root).and_then(|ty| match ty {
+                        MonoType::Generic { ref name, ref args } if name == "Tuple" => {
+                            let semantics =
+                                self.classify_mono_deep(&ty, Self::MAX_COPY_DERIVE_DEPTH);
+                            Some((root, var_span, args.clone(), semantics))
                         }
                         _ => None,
-                    }
+                    })
                 } else {
                     None
                 };
-                if literal || tuple_var_args.is_some() {
-                    for name in names {
-                        let binding = &name.name;
-                        let is_new = !self
-                            .scope_keys
-                            .iter()
-                            .any(|scope| scope.contains_key(binding));
-                        if !is_new {
-                            self.record_overwrite_candidate(binding);
-                        }
-                        self.record_binding(binding);
-                        self.push_var_op(VarOp::Declare {
-                            var: binding.clone(),
-                            scope_depth: 0,
-                        });
-                        if !is_new {
-                            let depth = self.binding_scope_depth(binding);
-                            self.set_last_var_op_depth(depth);
-                        }
-                        self.var_mutability.insert(binding.clone(), false);
-                        if is_new {
-                            if let Some(scope) = self.scope_vars.last_mut() {
-                                scope.push(binding.clone());
-                            }
+                for name in names {
+                    let binding = &name.name;
+                    let is_new = !self
+                        .scope_keys
+                        .iter()
+                        .any(|scope| scope.contains_key(binding));
+                    if !is_new {
+                        self.record_overwrite_candidate(binding);
+                    }
+                    self.record_binding(binding);
+                    self.push_var_op(VarOp::Declare {
+                        var: binding.clone(),
+                        scope_depth: 0,
+                    });
+                    if !is_new {
+                        let depth = self.binding_scope_depth(binding);
+                        self.set_last_var_op_depth(depth);
+                    }
+                    self.var_mutability.insert(binding.clone(), false);
+                    if is_new {
+                        if let Some(scope) = self.scope_vars.last_mut() {
+                            scope.push(binding.clone());
                         }
                     }
-                    if literal {
-                        self.record_consumed_value_dups(rhs);
-                    } else if let Some(args) = tuple_var_args {
-                        for (name, field_ty) in names.iter().zip(args.iter()) {
-                            if self.classify_mono_deep(field_ty, Self::MAX_COPY_DERIVE_DEPTH)
-                                == CopySemantics::Dup
-                            {
-                                self.record_dup_site_type(field_ty.clone(), name.span);
+                }
+                if literal {
+                    self.record_consumed_value_dups(rhs);
+                } else if let Some((root, var_span, args, semantics)) = tuple_var {
+                    match semantics {
+                        CopySemantics::Dup => {
+                            for (name, field_ty) in names.iter().zip(args.iter()) {
+                                if self.classify_mono_deep(field_ty, Self::MAX_COPY_DERIVE_DEPTH)
+                                    == CopySemantics::Dup
+                                {
+                                    self.record_dup_site_type(field_ty.clone(), name.span);
+                                }
                             }
+                        }
+                        CopySemantics::ValueCopy => {}
+                        CopySemantics::Move | CopySemantics::Linear => {
+                            self.record_move_site(&root, var_span);
+                            self.push_var_op(VarOp::Move {
+                                var: root,
+                                scope_depth: 0,
+                            });
                         }
                     }
                 }

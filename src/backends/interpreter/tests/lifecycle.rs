@@ -3251,6 +3251,132 @@ fn test_native_match_statement_tail_binding_not_duplicated() {
 }
 
 #[test]
+fn test_native_destructure_call_result_drops_resource_fields() {
+    // Arrange: 非字面量解构 RHS 是调用结果，绑定接管返回元组中的资源字段并在作用域出口 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        make_pair = () => (LinearHandle(1), 2)
+        main: () -> Void = { (a, b) = make_pair(); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "destructure call result source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "Move-only destructured field must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "destructured field from call result must drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "destructured call result field must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "destructured call result field destroys payload once"
+    );
+}
+
+#[test]
+fn test_native_destructure_move_tuple_var_moves_fields_out() {
+    // Arrange: Move 元组变量作为解构 RHS 时字段转移到绑定，内层作用域退出即释放，源元组不再二次 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        take: () -> LinearHandle = { t = (LinearHandle(1), 2); (a, b) = t; return a }
+        main: () -> Void = { h = take(); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "destructure Move tuple variable source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "moved tuple fields must not Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "moved field must drop exactly once through its new binding"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "moved field must be released before leaving the binding scope"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the new binding drop destroys the moved payload once"
+    );
+}
+
+#[test]
+fn test_native_destructure_call_result_drops_dup_field_without_copy() {
+    // Arrange: 调用结果元组里的 Dup 契约资源字段由解构绑定直接接管，不额外复制，临时元组不再整值释放。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        make_pair = () => (ProbeHandle(1), 2)
+        main: () -> Void = { (a, b) = make_pair(); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "destructure call result Dup field source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "fresh call-result field must transfer to the binding without Dup"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "fresh call-result field must drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "fresh call-result field must not leak or double drop"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "only the binding owner destroys the fresh payload"
+    );
+}
+
+#[test]
 fn test_dup_translation_zero_production_reports_source_span() {
     // Arrange
     let span = Span::new(

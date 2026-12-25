@@ -8,7 +8,7 @@ module
     slot[5] city : Int(64) @depth1
     locals_total=10
     values_total=27
-    value v0: Generic { name: "Tuple", args: [Generic { name: "String", args: [] }, Int(64), Generic { name: "String", args: [] }] } @block0
+    value v0: Void @block0
     value v1: Generic { name: "Tuple", args: [Generic { name: "String", args: [] }, Int(64), Generic { name: "String", args: [] }] } @block0
     value v2: Generic { name: "String", args: [] } @block0
     value v3: Int(64) @block0
@@ -34,7 +34,7 @@ module
     value v23: Never @block0
     value v24: Bool @block0
     value v25: Generic { name: "String", args: [] } @block0
-    value v26: Generic { name: "Tuple", args: [Generic { name: "String", args: [] }, Int(64), Generic { name: "String", args: [] }] } @block0
+    value v26: Void @block0
     Load %0 <- string("Alice")
     Load %1 <- int(30)
     Load %2 <- string("Beijing")
@@ -56,7 +56,6 @@ module
     LoadIndex %4 <- v26[v6]
     Load v7 <- int(2)
     LoadIndex %5 <- v26[v7]
-    Drop v26
     Load v9 <- bool(true)
     Load v10 <- string("name received from spawn")
     Call v8 <- string("std.assert.assert") [v9, v10] (def=d0)
