@@ -46,6 +46,15 @@ struct ReturnedBorrowCallSite<'a> {
     implicit_receiver: Option<&'a crate::ast::Expr>,
     method_returns_borrow: bool,
     strict_local_summary: bool,
+    stored_callable_summary: Option<&'a FunctionBorrowSummary>,
+}
+
+/// 静态保存在局部不可变容器槽位里的可调用值；只保存既有共享摘要或未知，
+/// 不复制第二套来源模型。
+#[derive(Debug, Clone)]
+enum LocalCallableSlot {
+    Summary(FunctionBorrowSummary),
+    Unknown,
 }
 
 /// 当前函数作用域里的函数值绑定。只有不可变、直接命名 lambda 或指向已知摘要的
@@ -54,6 +63,14 @@ struct ReturnedBorrowCallSite<'a> {
 #[derive(Debug, Clone)]
 enum LocalFunctionBinding {
     Summary(FunctionBorrowSummary),
+    /// 不可变结构字面量构造的字段槽位（按声明字段名索引）。
+    StructFields {
+        fields: HashMap<String, LocalCallableSlot>,
+    },
+    /// 不可变数组/列表字面量的元素槽位（按声明顺序）。
+    Sequence {
+        elements: Vec<LocalCallableSlot>,
+    },
     Unresolved,
 }
 
@@ -2041,7 +2058,7 @@ impl OwnershipChecker {
                     LocalFunctionBinding::Summary(summary) => {
                         summaries.insert(name.clone(), summary.clone());
                     }
-                    LocalFunctionBinding::Unresolved => {
+                    _ => {
                         summaries.remove(name);
                     }
                 }
@@ -2080,6 +2097,12 @@ impl OwnershipChecker {
         match ty {
             MonoType::Generic { name, args } if matches!(name.bare(), "Vec" | "Array" | "List") => {
                 args.first().cloned()
+            }
+            // Dict/Map索引返回value类型（第二类型参数）；键不是callable来源。
+            MonoType::Generic { name, args }
+                if matches!(name.bare(), "Dict" | "Map" | "HashMap") =>
+            {
+                args.get(1).cloned()
             }
             MonoType::TypeRef(name) => {
                 let env = unsafe { &*self.env? };
@@ -2127,6 +2150,163 @@ impl OwnershipChecker {
         }
     }
 
+    fn callable_slot_for_expr(
+        &self,
+        expr: &Expr,
+        expects_shared_ref: bool,
+    ) -> LocalCallableSlot {
+        match expr {
+            Expr::Var(src, _) => {
+                let summary = match self.lookup_local_function_binding(src) {
+                    Some(LocalFunctionBinding::Summary(summary)) => Some(summary.clone()),
+                    Some(_) => None,
+                    None => self.fn_borrow_summaries.get(src).cloned().or_else(|| {
+                        self.env.and_then(|ptr| {
+                            let env = unsafe { &*ptr };
+                            env.import_face.imported_borrow_summary(src).cloned()
+                        })
+                    }),
+                };
+                summary.map_or(LocalCallableSlot::Unknown, LocalCallableSlot::Summary)
+            }
+            Expr::Lambda { params, body, .. } if expects_shared_ref => {
+                let ambient = self.effective_borrow_summaries();
+                LocalCallableSlot::Summary(summarize_shared_return(params, body, &ambient))
+            }
+            _ => LocalCallableSlot::Unknown,
+        }
+    }
+
+    /// 仅识别直接结构体构造 `Holder(args...)`：构造名必须是环境中的类型定义，
+    /// 实参按声明字段序一一对应；只保留返回共享借用的非可变字段槽位。
+    fn capture_struct_callable_binding(
+        &self,
+        name: &str,
+        func: &Expr,
+        args: &[Expr],
+        named_args: &[(String, Expr)],
+    ) -> Option<LocalFunctionBinding> {
+        if !named_args.is_empty() {
+            return None;
+        }
+        let Expr::Var(type_name, _) = func else {
+            return None;
+        };
+        let env = unsafe { &*self.env? };
+        let definition = env.types.get(type_name)?;
+        let MonoType::Struct(definition_struct) = &definition.body else {
+            return None;
+        };
+        let binding_type = self.lookup_var_type(name)?;
+        let fields = match &binding_type {
+            MonoType::Struct(st) => st.instantiated_fields(),
+            MonoType::TypeRef(nominal) if nominal.bare() == type_name => {
+                definition_struct.instantiated_fields()
+            }
+            _ => return None,
+        };
+        if fields.len() != args.len() {
+            return None;
+        }
+        let mut slots = HashMap::new();
+        for (field, argument) in fields.iter().zip(args.iter()) {
+            if field.is_mut || !Self::callable_type_returns_shared_borrow(&field.ty) {
+                continue;
+            }
+            slots.insert(
+                field.name.clone(),
+                self.callable_slot_for_expr(argument, true),
+            );
+        }
+        if slots.is_empty() {
+            None
+        } else {
+            Some(LocalFunctionBinding::StructFields { fields: slots })
+        }
+    }
+
+    /// 仅识别不可变局部序列字面量 `[e0, e1, ...]`；元素类型必须实际返回共享借用。
+    fn capture_sequence_callable_binding(
+        &self,
+        name: &str,
+        elements: &[Expr],
+    ) -> Option<LocalFunctionBinding> {
+        let binding_type = self.lookup_var_type(name)?;
+        let element_type = self.sequence_element_type(&binding_type)?;
+        if !Self::callable_type_returns_shared_borrow(&element_type) {
+            return None;
+        }
+        let elements = elements
+            .iter()
+            .map(|element| self.callable_slot_for_expr(element, true))
+            .collect();
+        Some(LocalFunctionBinding::Sequence { elements })
+    }
+
+    /// 从调用表达式解析已证明的静态槽位摘要：仅直接不可变局部变量的字段，
+    /// 或该局部序列的非负整数字面量下标。未知/动态索引返回 None 走保守拒绝。
+    fn resolve_stored_callable_summary(
+        &self,
+        func: &Expr,
+    ) -> Option<FunctionBorrowSummary> {
+        match func {
+            Expr::FieldAccess { expr, field, .. } => {
+                let (root, path) = Self::receiver_root_and_path(expr)?;
+                if !path.is_empty() {
+                    return None;
+                }
+                match self.lookup_local_function_binding(&root)? {
+                    LocalFunctionBinding::StructFields { fields } => match fields.get(field)? {
+                        LocalCallableSlot::Summary(summary) => Some(summary.clone()),
+                        LocalCallableSlot::Unknown => None,
+                    },
+                    _ => None,
+                }
+            }
+            Expr::Index { expr, index, .. } => {
+                let (root, path) = Self::receiver_root_and_path(expr)?;
+                if !path.is_empty() {
+                    return None;
+                }
+                let crate::ast::Expr::Lit(crate::ast::Literal::Int(value), _) = index.as_ref()
+                else {
+                    return None;
+                };
+                if *value < 0 {
+                    return None;
+                }
+                let index = usize::try_from(*value).ok()?;
+                match self.lookup_local_function_binding(&root)? {
+                    LocalFunctionBinding::Sequence { elements } => match elements.get(index)? {
+                        LocalCallableSlot::Summary(summary) => Some(summary.clone()),
+                        LocalCallableSlot::Unknown => None,
+                    },
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// 字段/元素写入使静态容器值的摘要身份失效；普通读取不移除。
+    fn invalidate_callable_container_binding(
+        &mut self,
+        name: &str,
+    ) {
+        for scope in self.local_function_bindings.iter_mut().rev() {
+            if let Some(binding) = scope.get_mut(name) {
+                if matches!(
+                    binding,
+                    LocalFunctionBinding::StructFields { .. }
+                        | LocalFunctionBinding::Sequence { .. }
+                ) {
+                    *binding = LocalFunctionBinding::Unresolved;
+                }
+                return;
+            }
+        }
+    }
+
     /// 只为不可变局部绑定记录实际摘要：直接lambda按唯一共享分析器闭合；别名仅
     /// 复制已经解析的源绑定/模块级摘要。可变、捕获或动态值保持Unresolved。
     fn record_local_function_binding(
@@ -2142,29 +2322,45 @@ impl OwnershipChecker {
         let Some(init) = initializer else {
             return;
         };
-        let summary = match init {
+        let binding = match init {
             Expr::Lambda { params, body, .. } => {
                 if !self.local_function_returns_shared_borrow(name) {
                     return;
                 }
                 let ambient = self.effective_borrow_summaries();
-                Some(summarize_shared_return(params, body, &ambient))
+                Some(LocalFunctionBinding::Summary(summarize_shared_return(
+                    params, body, &ambient,
+                )))
             }
             Expr::Var(src, _) => match self.lookup_local_function_binding(src) {
-                Some(LocalFunctionBinding::Summary(summary)) => Some(summary.clone()),
-                Some(LocalFunctionBinding::Unresolved) => None,
-                None => self.fn_borrow_summaries.get(src).cloned().or_else(|| {
-                    self.env.and_then(|ptr| {
-                        let env = unsafe { &*ptr };
-                        env.import_face.imported_borrow_summary(src).cloned()
+                Some(LocalFunctionBinding::Summary(summary)) => {
+                    Some(LocalFunctionBinding::Summary(summary.clone()))
+                }
+                Some(_) => None,
+                None => self
+                    .fn_borrow_summaries
+                    .get(src)
+                    .cloned()
+                    .or_else(|| {
+                        self.env.and_then(|ptr| {
+                            let env = unsafe { &*ptr };
+                            env.import_face.imported_borrow_summary(src).cloned()
+                        })
                     })
-                }),
+                    .map(LocalFunctionBinding::Summary),
             },
+            Expr::Call {
+                func,
+                args,
+                named_args,
+                ..
+            } => self.capture_struct_callable_binding(name, func, args, named_args),
+            Expr::List(elements, _) => self.capture_sequence_callable_binding(name, elements),
             _ => None,
         };
-        if let Some(summary) = summary {
+        if let Some(binding) = binding {
             if let Some(scope) = self.local_function_bindings.last_mut() {
-                scope.insert(name.to_string(), LocalFunctionBinding::Summary(summary));
+                scope.insert(name.to_string(), binding);
             }
         }
     }
@@ -2185,20 +2381,36 @@ impl OwnershipChecker {
             implicit_receiver,
             method_returns_borrow,
             strict_local_summary,
+            stored_callable_summary,
         } = site;
-        let name = callee?;
-        let local_binding = self.lookup_local_function_binding(name).cloned();
-        let local_summary = match &local_binding {
-            Some(LocalFunctionBinding::Summary(summary)) => Some(summary.clone()),
-            Some(LocalFunctionBinding::Unresolved) => None,
-            None => self.fn_borrow_summaries.get(name).cloned(),
+        let direct_summary = stored_callable_summary.cloned();
+        let has_direct_summary = direct_summary.is_some();
+        let name = match callee {
+            Some(name) => name,
+            None if has_direct_summary => "",
+            None => return None,
+        };
+        let local_binding = if has_direct_summary {
+            None
+        } else {
+            self.lookup_local_function_binding(name).cloned()
+        };
+        let local_summary = if has_direct_summary {
+            direct_summary
+        } else {
+            match &local_binding {
+                Some(LocalFunctionBinding::Summary(summary)) => Some(summary.clone()),
+                Some(_) => None,
+                None => self.fn_borrow_summaries.get(name).cloned(),
+            }
         };
         // 本地名称遮蔽模块级/导入同名函数：未知函数值不能退回别人的摘要。
-        let imported = local_binding.is_none() && local_summary.is_none();
-        let strict_local_summary = strict_local_summary || local_binding.is_some();
+        let imported = !has_direct_summary && local_binding.is_none() && local_summary.is_none();
+        let strict_local_summary =
+            strict_local_summary || has_direct_summary || local_binding.is_some();
         let summary = if let Some(summary) = local_summary {
             Some(summary)
-        } else if local_binding.is_none() {
+        } else if !has_direct_summary && local_binding.is_none() {
             let env = self.env.map(|ptr| unsafe { &*ptr })?;
             env.import_face.imported_borrow_summary(name).cloned()
         } else {
@@ -3001,6 +3213,7 @@ impl OwnershipChecker {
         span: Span,
     ) {
         self.record_owner_invalidation(var, AccessPath::root(), span);
+        self.invalidate_callable_container_binding(var);
         let Some(ty) = self.lookup_var_type(var) else {
             return;
         };
@@ -4122,7 +4335,13 @@ impl OwnershipChecker {
                     _ => Self::expr_span(func),
                 };
                 let method_sig = self.method_receiver_ownership(func, args.len(), env);
+                let stored_callable_summary = if method_sig.is_none() {
+                    self.resolve_stored_callable_summary(func.as_ref())
+                } else {
+                    None
+                };
                 let stored_callable_returns_borrow = method_sig.is_none()
+                    && stored_callable_summary.is_none()
                     && self.stored_callable_returns_shared_borrow(func.as_ref());
                 if let Some(info) = &method_sig {
                     let root = &info.root;
@@ -4254,6 +4473,7 @@ impl OwnershipChecker {
                             implicit_receiver: Some(receiver.as_ref()),
                             method_returns_borrow: info.returns_shared_borrow,
                             strict_local_summary: true,
+                            stored_callable_summary: None,
                         }
                     }
                     _ => ReturnedBorrowCallSite {
@@ -4261,6 +4481,7 @@ impl OwnershipChecker {
                         implicit_receiver: None,
                         method_returns_borrow: false,
                         strict_local_summary: method_syntax,
+                        stored_callable_summary: stored_callable_summary.as_ref(),
                     },
                 };
                 let mut returned_failure =
@@ -4430,6 +4651,9 @@ impl OwnershipChecker {
                     // value，让内部变量的 Move/Drop 状态被检查（#257：此前直接
                     // 返回导致已 move 的 `&mut` 令牌可经字段写入继续使用）。
                     _ => {
+                        if let Some(root) = Self::extract_var_name(target) {
+                            self.invalidate_callable_container_binding(&root);
+                        }
                         let mut results = self.walk_expr(target);
                         if let Some(v) = value.as_deref() {
                             results.extend(self.walk_expr(v));

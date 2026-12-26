@@ -472,13 +472,18 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   generic_record12→14/test_yx_generic32→34/lifecycle162→164/cross10。多文件free linked仍保留
   String/简单自定义窄路径，复杂自定义sibling多文件未扩。AOT补3新回归：字面量String prefix local/temp
   VM/O0/O2一次drop；wrap内运行时owned String prefix local O0/O2 RC(2,2,0)（Box结构+String均释放）。
-  另捕获真实AOT红：owned String prefix temporary unwrap_v(wrap(...)) VM/Drop绿但O0/O2
-  RC(2,0,2)泄漏，
-  main临时路径无caller Drop temp Box、callee只释放LoadLocal副本后LLVM retain原temp无人释放；根因
-  lower缺临时aggregate参数部分释放计划，未做不安全LLVM补丁，失败临时用例已撤回，仅保留红证据/
-  位置为后续残。当前AOT总回归23条绿。残余：owned String临时prefix等临时aggregate partial-release
-  泄漏、多输出/嵌套投影、复杂多文件sibling、泛型资源sibling仍需完整partial-drop设计；条件不同来源、
-  跨模块不可追踪间接值/保守拒绝泛型形参泄漏仍未覆盖；Option仍为Move
+  临时aggregate AOT泄漏续修：owned String prefix temporary unwrap_v(wrap(...)) VM/Drop绿但O0/O2
+  RC(2,0,2)红；main临时路径无caller Drop temp Box，callee只释放LoadLocal副本后LLVM retain原temp无人
+  释放。现projection caller取消整值aggregate helper时改发shell-only Instruction::Drop{Value(temp)}
+  （identity/aggregate仍Void Load），并窄化安全护栏仅其它sibling全纯标量/String/简单标量自定义Drop
+  才用shell-only，避免与复杂callee prefix helper二次释放。新AOT回归owned String temp O0/O2
+  RC(2,0,2)→(2,2,0)、stdout/LinearHandle Drop通过；最终AOT总回归24条绿，lifecycle164/projection15/
+  generic34/cross10保持。LLVM泛型模板另最小扩：模板构造延迟到普通Struct布局固定点之后，具体
+  Struct字段Prefix解析为ContainerStruct，修marker decode eager then_some的减法溢出；该布局修复在旧
+  控制bin使AOT23相关绿。复杂Prefix AOT仍红并撤回临时用例：local VM hook0，temp shell destroyer+
+  callee helper会double release；复杂资源sibling多文件/整Box shell与字段helper所有权合并待完整
+  partial-drop设计。残余：多输出/嵌套投影、复杂资源/泛型资源sibling AOT、嵌套/条件不同来源、跨模块
+  不可追踪间接值/保守拒绝泛型形参泄漏仍未覆盖；Option仍为Move
   （不做 aggregate Dup），非泛型
   `MonoType::Enum`、Struct 字段内别名 Drop 与限定模块别名的 lower 展开
   仍留后续；
@@ -557,7 +562,13 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   记录Var source自身及已有依赖，resolve改为递归collect_binding_target_candidates+HST visited沿边
   合并每节点缓存与当前目标，有界TaskSafe候选优先，环/重复终止；一层/两层/三层wrapper、两层alias链、
   id→unbound反向残留与全unbound都按保守/不误套实测，新增6条evidence，task_safe_generic_evidence
-  54→60、cross32/task39/boundary27绿。残余仍未追踪动态参数或运行时计算依赖。
+  54→60、cross32/task39/boundary27绿。数组元素目标又接通：VarInfo新增element_function_targets
+  Vec<Option<String>>，静态List字面量逐元素resolve_function_target入快照，Var别名拷贝既有元素目标，
+  四条赋值路径写入；Expr::Index静态非负Int选择对应元素，动态索引存在任一TaskSafe bounded时保守传播
+  否则取首个已知，纯unbound仍None。旧红arr=[id];g=arr[0];g(LocalShared)漏E4001、arr=[id,any_id];
+  idx=1动态g漏检；修后均E4001/E4023保守拒，arr=[any_id]无TaskSafe过。新增3测试，evidence60→63、
+  cross32/method34/task39/boundary27绿。残余：嵌套lambda工厂make=()=>()=>id、结构体callable字段、
+  可变/分支合流数组跨分支及动态参数/运行时计算依赖尚未追踪。
   跨模块不可变getter接通：ModuleInfo新增中性ReturnedFunctionTarget{target全路径,bounds}，
   orchestrator复用同一共享ReturnTargetResolver(删除旧单尾/单return复制逻辑)，仅为静态同target生成
   canonical
@@ -779,12 +790,20 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   登记当前scope Unresolved并遮顶层/导入；记录绑定前失效既有名旧摘要；简单tuple RHS元素为直接typed
   lambda且返回Ref时按同位name复用唯一summarize_shared_return写Summary。旧模块get借b.x，而局部
   (get,unused)=((typed a,b)=>&a.x,0)误复用模块摘要：Move pa漏E2018、Move pb误E2018；修后3定向绿
-  （Move pa真E2018/Move pb安全/普通非callable tuple无provenance噪声）。容器/字段函数值把静默漏检改
-  保守拒绝：Holder.f及Vec/Array/List的fs[0]/fs[i]旧实际均[]，现ownership识别stored callable字段或
-  容器元素返回Ref但身份未证时调用点E4023，4条真红转绿（Holder.f live/路径写控制、静态/动态索引）；
-  尚不做容器到闭包摘要精确关联，故即使静态可对应也保守E4023，不是已支持容器来源。provenance
-  142→149/layers254→261/clippy lib绿。捕获环境借用仍未建模生命周期，条件选择闭包等未证稳定身份
-  保守E4023。残余：method_borrow_summaries仅用户模块orchestrator填充，
+  （Move pa真E2018/Move pb安全/普通非callable tuple无provenance噪声）。容器/字段函数值先改
+  保守拒绝：Holder.f及Vec/Array/List的fs[0]/fs[i]旧实际均[]，识别stored callable字段或元素返回Ref
+  但身份未证时调用点E4023，4条真红转绿（Holder.f live/路径写控制、静态/动态索引），
+  provenance142→149/layers254→261。安全静态容器再精确：既有local_function_bindings扩
+  StructFields/Sequence，仅is_new且非mut直接Holder(get)字面量按声明字段映射可借出字段到已知
+  Summary、直接[get]字面量逐元素解析Summary；h.f(&pb)或非负Int静态fs[0](&pb)解析Summary后交给既有
+  bind_call_returned_borrow/SharedParams，无第二模型不按名猜；mut容器/字段元素重赋/容器Move/
+  Unknown/动态负索引仍保守E4023。HEAD旧精确断言3红实为调用点E4023非E2018；修后Holder字段与静态数组
+  live Move/写pb.x定位E2018，NLL/兄弟/无关/Pick多来源正确；mut/重赋/移动/动态负例不误E2018。
+  P2 Dict/Map/HashMap索引stored callable曾静默，现sequence_element_type取第二value类型返回Ref
+  callable
+  保守E4023（纯值/非Ref函数负控不误）；尚无Dict精确key映射。合计+12验证，provenance149→161/
+  layers261→273/clippy lib绿。残余精确只限直接不可变单变量字面量与非负静态索引，不覆盖嵌套字段链/
+  容器别名拷贝/Dict精确key；捕获环境借用仍未建模生命周期，条件选择闭包等未证稳定身份保守E4023。残余：method_borrow_summaries仅用户模块orchestrator填充，
   嵌入std/native无摘要Ref方法调用保守E4023；跨模块泛型仅证单来源borrow_x，多来源/泛型别名未承诺；
   完全无法解析receiver的动态方法分发/复杂链式/接口/泛型TypeVar仍可能走旧未知路径；高阶闭包返回/
   循环调用链/复杂模式与guard别名/聚合/多来源非直接参数字段路径/&mut/非直接来源仍保守或未析取；局部

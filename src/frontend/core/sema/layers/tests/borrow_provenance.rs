@@ -4523,9 +4523,8 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_callable_struct_field_reports_e4023() {
-    // Arrange: record field f stores a lambda value, but this narrow slice does not retain
-    // per-field closure identities; the call still returns &Int and must not be silent.
+fn test_returned_borrow_callable_struct_field_rejects_move_live_receiver() {
+    // Arrange: immutable Holder literal stores get in field f; h.f(&pb) must reuse get summary.
     let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
 Holder: Type = { f: (p: &Owned) -> &Int }
 main: () -> Void = {
@@ -4539,7 +4538,6 @@ main: () -> Void = {
 }
 main()
 "#;
-    let call_line = line_of(source, "r: &Int = h.f(&pb)");
 
     // Act
     let diagnostics = check_diagnostics(source);
@@ -4547,21 +4545,17 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023"
-                && diagnostic
-                    .span
-                    .is_some_and(|span| span.start.line == call_line)
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "Holder.f取自结构字段无稳定闭包身份，返回&Int的调用行 `{call_line}` 必须保守E4023且不静默/E2018，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "不可变Holder.f持有实际get摘要，h.f(&pb) live期间Move pb必须精确E2018且无E4023/E1002，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_callable_struct_field_write_control_stays_conservative() {
-    // Arrange: callable field call is conservatively rejected; a later pb.x write must not
-    // create fabricated result tokens or suppress the call-site E4023.
+fn test_returned_borrow_callable_struct_field_path_write_invalidates() {
+    // Arrange: h.f resolves to get borrowing its actual argument.x; write pb.x while live.
     let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
 Holder: Type = { f: (p: &Owned) -> &Int }
 main: () -> Void = {
@@ -4575,7 +4569,7 @@ main: () -> Void = {
 }
 main()
 "#;
-    let call_line = line_of(source, "r: &Int = h.f(&pb)");
+    let write_line = line_of(source, "pb.x = 30");
 
     // Act
     let diagnostics = check_diagnostics(source);
@@ -4583,21 +4577,20 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023"
+            diagnostic.code == "E2018"
                 && diagnostic
                     .span
-                    .is_some_and(|span| span.start.line == call_line)
+                    .is_some_and(|span| span.start.line == write_line)
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "结构字段callable无已证来源时调用行 `{call_line}` 保守E4023，写pb.x不得伪造借用结果E2018，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "Holder.f映射get来源pb.x，live期间写pb.x应在 `{write_line}` 行精确E2018且无E4023/E1002，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_callable_array_static_index_reports_e4023() {
-    // Arrange: list element is a callable returning &Int; static index alone is insufficient
-    // in this conservative slice without retained per-element closure provenance.
+fn test_returned_borrow_callable_array_static_index_rejects_move_live_receiver() {
+    // Arrange: immutable array literal stores known local get at element 0; fs[0] resolves it.
     let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
 main: () -> Void = {
     get: (p: &Owned) -> &Int = (p) => &p.x
@@ -4610,7 +4603,6 @@ main: () -> Void = {
 }
 main()
 "#;
-    let call_line = line_of(source, "r: &Int = fs[0](&pb)");
 
     // Act
     let diagnostics = check_diagnostics(source);
@@ -4618,14 +4610,11 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023"
-                && diagnostic
-                    .span
-                    .is_some_and(|span| span.start.line == call_line)
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "数组callable fs[0]返回&Int但无稳定闭包身份，调用行 `{call_line}` 必须保守E4023不得静默/E2018，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "局部数组fs=[get]静态索引fs[0]复用get摘要，live期间Move pb必须精确E2018且无E4023/E1002，实际: {diagnostics:?}"
     );
 }
 
@@ -4743,5 +4732,347 @@ main()
             .iter()
             .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E4023" | "E2018")),
         "非callable元组解构绑定必须保持普通值语义，不得报E4023/E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_dict_stored_callable_reports_e4023() {
+    // Arrange: Dict value is a function returning &pa.x; indexing yields a runtime-selected callable.
+    let source = r#"OwnedPoint: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(3, 4, [5])
+    d: Dict(String, (p: &OwnedPoint) -> &Int) = {"f": (p: &OwnedPoint) => &p.x}
+    r: &Int = d["f"](&pa)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "E4023")
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "Dict值中的Ref返回callable经key索引调用不可静默；当前至少保守E4023且不误E2018/E1002，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_dict_pure_values_do_not_report_provenance() {
+    // Arrange: ordinary Dict(String, Int) indexing is not a borrowed-return callable.
+    let source = r#"main: () -> Void = {
+    d: Dict(String, Int) = {"a": 1}
+    v: Int = d["a"]
+    value: Bool = v == 1
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E4023" | "E2018")),
+        "Dict纯值索引不得报借用来源E4023/E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_dict_nonref_callable_does_not_report_provenance() {
+    // Arrange: Dict callable returns Int by value, so no borrow provenance obligation exists.
+    let source = r#"OwnedPoint: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(3, 4, [5])
+    d: Dict(String, (p: &OwnedPoint) -> Int) = {"f": (p: &OwnedPoint) => p.x}
+    v: Int = d["f"](&pa)
+    value: Bool = v == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E4023" | "E2018")),
+        "Dict中返回值Int的非Ref函数不得误报借用来源E4023/E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_struct_field_sibling_write_allowed() {
+    // Arrange: get through Holder.f borrows argument.x only; pb.y is a disjoint sibling.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    h: Holder = Holder(get)
+    mut pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    pb.y = 40
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "Holder.f精确映射get只借.x，写兄弟pb.y及后续读取r应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_struct_field_allows_nll_move_after_last_use() {
+    // Arrange: callable field result last used before moving actual borrowed argument pb.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    h: Holder = Holder(get)
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    value: Bool = r == 3
+    moved: Owned = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "Holder.f结果最后使用后Move实参pb应NLL允许且零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_struct_field_allows_unrelated_owner_move() {
+    // Arrange: Holder.f maps to pb only; pa is unrelated and may move while r lives.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    h: Holder = Holder(get)
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    moved: Owned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "Holder.f结果仅来自pb，Move无关pa应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_struct_field_multi_origin_rejects_second_owner_move() {
+    // Arrange: field holds multi-origin pick lambda; mapping must retain both actual owners.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+PickHolder: Type = { f: (a: &Owned, b: &Owned) -> &Int }
+main: () -> Void = {
+    pick: (a: &Owned, b: &Owned) -> &Int = (a, b) => if a.x > b.x { &a.x } else { &b.x }
+    h: PickHolder = PickHolder(pick)
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pa, &pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "PickHolder.f复用多来源pick摘要，live期间Move第二owner pb必须E2018且无E4023/E1002，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_array_static_index_allows_nll_move() {
+    // Arrange: fs[0] precisely resolves get; after last use of its result pb may move.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    fs: Vec((p: &Owned) -> &Int) = [get]
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = fs[0](&pb)
+    value: Bool = r == 3
+    moved: Owned = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "静态数组fs[0]复用get摘要，结果最后使用后Move pb应NLL允许且零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_mutable_struct_container_reports_e4023() {
+    // Arrange: mutable Holder can rebind field f; do not assume initial lambda identity stable.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    mut h: Holder = Holder(get)
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "E4023")
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "可变Holder容器返回Ref的字段调用不得当作稳定摘要，必须保守E4023且无误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_struct_field_reassignment_reports_e4023() {
+    // Arrange: writing h.f changes stored callable identity; subsequent h.f call is unresolved.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get_x: (p: &Owned) -> &Int = (p) => &p.x
+    get_y: (p: &Owned) -> &Int = (p) => &p.y
+    mut h: Holder = Holder(get_x)
+    h.f = get_y
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    moved: Owned = pb
+    value: Bool = r == 4
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "E4023")
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "字段h.f重赋后旧lambda身份失效，现存调用返回Ref必须保守E4023而非误用旧摘要E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_array_element_reassignment_reports_e4023() {
+    // Arrange: mutable array element write invalidates statically captured slot identity.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get_x: (p: &Owned) -> &Int = (p) => &p.x
+    get_y: (p: &Owned) -> &Int = (p) => &p.y
+    mut fs: Vec((p: &Owned) -> &Int) = [get_x]
+    fs[0] = get_y
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = fs[0](&pb)
+    moved: Owned = pb
+    value: Bool = r == 4
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "E4023")
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "数组元素fs[0]重赋后静态身份失效，现存索引调用返回Ref必须保守E4023而非误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_moved_struct_container_reports_e4023() {
+    // Arrange: MoveHolder owns Vec payload so assigning it by value moves h; old field
+    // identity must not remain usable after that move.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+MoveHolder: Type = { f: (p: &Owned) -> &Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    h: MoveHolder = MoveHolder(get, [1])
+    pb: Owned = Owned(3, 4, [5])
+    moved: MoveHolder = h
+    r: &Int = h.f(&pb)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "E4023")
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "MoveHolder变量h移走后字段闭包身份失效，后续h.f返回Ref必须保守E4023且不误E2018，实际: {diagnostics:?}"
     );
 }

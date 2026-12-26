@@ -54,7 +54,63 @@ pub(super) fn resolve_function_target(
         Expr::Call { .. } => {
             resolve_call_result_function_target(expr, scope, generic_fn_type_bounds)
         }
+        Expr::Index {
+            expr: base, index, ..
+        } => resolve_container_element_target(base, index, scope, generic_fn_type_bounds),
         _ => None,
+    }
+}
+
+fn resolve_container_element_target(
+    base: &crate::ast::Expr,
+    index: &crate::ast::Expr,
+    scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+) -> Option<String> {
+    let crate::ast::Expr::Var(name, _) = base else {
+        return None;
+    };
+    let info = scope.get_var_info(name)?;
+    if info.element_function_targets.is_empty() {
+        return None;
+    }
+    if let crate::ast::Expr::Lit(crate::ast::Literal::Int(index), _) = index {
+        let index = usize::try_from(*index).ok()?;
+        return info.element_function_targets.get(index).cloned().flatten();
+    }
+    info.element_function_targets
+        .iter()
+        .flatten()
+        .find(|target| target_has_task_safe_bound(generic_fn_type_bounds, target))
+        .cloned()
+        .or_else(|| {
+            info.element_function_targets
+                .iter()
+                .flatten()
+                .next()
+                .cloned()
+        })
+}
+
+/// 静态容器字面量各元素作为函数值时的目标快照；非字面量/别名按已有元数据保守透传。
+pub(super) fn collect_element_function_targets(
+    expr: &crate::ast::Expr,
+    scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    module_namespaces: Option<&HashMap<String, String>>,
+) -> Vec<Option<String>> {
+    match expr {
+        crate::ast::Expr::List(elems, _) => elems
+            .iter()
+            .map(|elem| {
+                resolve_function_target(elem, scope, generic_fn_type_bounds, module_namespaces)
+            })
+            .collect(),
+        crate::ast::Expr::Var(name, _) => scope
+            .get_var_info(name)
+            .map(|info| info.element_function_targets.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 

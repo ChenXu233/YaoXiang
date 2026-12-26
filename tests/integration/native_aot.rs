@@ -11452,6 +11452,56 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_generic_multifield_owned_string_prefix_temporary_linear_handle_releases_once() {
+        // Arrange：临时 wrap(LinearHandle)→Box(prefix:String,v:T)→unwrap_v；Box shell 与 owned prefix 各释放一次，v 随返回值释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    prefix: String,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(\"heap-\" + \"prefix\", v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    extracted = unwrap_v(wrap(LinearHandle(37)))\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_owned_prefix_temporary_linear_handle",
+            "37\ndrop:\n37\n",
+        );
+        let traces = native_owned_rc_traces(
+            source,
+            "generic_multifield_owned_prefix_temporary_linear_handle_rc",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "temporary owned String-prefix projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(2, 2, 0), (2, 2, 0)],
+            "temporary owned String prefix projection must release Box and prefix once per O0/O2 backend (alloc,free,live): {traces:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

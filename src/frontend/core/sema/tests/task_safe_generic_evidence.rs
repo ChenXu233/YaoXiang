@@ -1818,3 +1818,92 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_container_static_array_index_rejects_local_shared() {
+    // Arrange: static literal array holds TaskSafe generic id; index selects it.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    arr = [id]
+    g = arr[0]
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "array element TaskSafe target must propagate through static index: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_container_dynamic_array_index_conservatively_rejects_local_shared() {
+    // Arrange: dynamic index into array containing TaskSafe id cannot prove selected element.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    arr = [id, any_id]
+    idx = 1
+    g = arr[idx]
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "dynamic array index with possible TaskSafe element must conservatively reject: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_container_unbound_array_index_not_checked() {
+    // Arrange: static literal array holds only unconstrained generic function.
+    let source = r#"
+use std.ownership
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    arr = [any_id]
+    g = arr[0]
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "unbound array element must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}

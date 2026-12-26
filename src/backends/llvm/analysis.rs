@@ -935,14 +935,19 @@ fn generic_parameter_marker_index(slot: ContainerScalar) -> Option<usize> {
     };
     let layout = struct_field_layout(id);
     let len = layout.shape.len();
-    (len >= 200).then_some(len - 200)
+    if len >= 200 {
+        Some(len - 200)
+    } else {
+        None
+    }
 }
 
-/// 泛型类型声明的模板字段形状：具体标量/String 字段保留，字段类型为本类型参数
-/// 的占位编码为参数序号；其余未支持的字段退回旧零长哨兵。
+/// 泛型类型声明的模板字段形状：具体标量/String 或已解析的普通 Struct 字段保留，
+/// 字段类型为本类型参数的占位编码为参数序号；其余未支持的字段退回旧零长哨兵。
 fn generic_struct_template_shape(
     body: &crate::middle::ir::ir::TypeDeclBody,
     generic_params: &[String],
+    structs: &HashMap<String, StructLayout>,
 ) -> Option<StructShape> {
     let mut fields = [ContainerScalar::Int; 8];
     let mut len = 0usize;
@@ -957,6 +962,13 @@ fn generic_struct_template_shape(
             MonoType::TypeRef(name) => {
                 if let Some(index) = generic_params.iter().position(|param| param == name.bare()) {
                     generic_parameter_marker(index)
+                } else if let Some(layout) = structs.get(name.bare()).or_else(|| {
+                    name.bare()
+                        .rsplit('.')
+                        .next()
+                        .and_then(|short| structs.get(short))
+                }) {
+                    ContainerScalar::Struct(intern_struct_field_layout(*layout))
                 } else {
                     ContainerScalar::from_mono(&field.ty).ok()?
                 }
@@ -1921,6 +1933,11 @@ pub(super) fn analyze_module(
     let mut enum_layouts: HashMap<String, EnumLayout> = HashMap::new();
     let mut enum_errors: HashMap<String, String> = HashMap::new();
     let mut constructors: HashMap<String, ConstructorSpec> = HashMap::new();
+    let mut pending_generic_templates: Vec<(
+        String,
+        &crate::middle::ir::ir::TypeDeclBody,
+        &[String],
+    )> = Vec::new();
     // 先扫**全部**类型声明：形状/错误是模块事实，不因类型是否可达而消失。
     // 构造器仍只给可达的类型声明预生成（第二遍）。
     for function in &module.functions {
@@ -1949,14 +1966,16 @@ pub(super) fn analyze_module(
             continue;
         }
         if let Some(generic_params) = function.generic_params.as_deref() {
-            // 泛型类型模板字段含未代入的 T；保存模板字段形状，实例化按类型实参
-            // 替换类型参数槽（多字段 Box(Int,T) 不能按实参个数当成一字段）。
-            let template =
-                generic_struct_template_shape(body, generic_params).unwrap_or(TupleShape {
+            // 泛型类型模板字段含未代入的 T；先登记零长哨兵，待普通 Struct 布局
+            // 完成后解析具体 Struct 字段并合成模板形状（多字段 Box 不能按实参个数当一字段）。
+            raw_struct_shapes.insert(
+                function.name.clone(),
+                TupleShape {
                     fields: [ContainerScalar::Int; 8],
                     len: 0,
-                });
-            raw_struct_shapes.insert(function.name.clone(), template);
+                },
+            );
+            pending_generic_templates.push((function.name.clone(), body, generic_params));
             continue;
         }
         match struct_shape_from_type_decl(body) {
@@ -2010,6 +2029,20 @@ pub(super) fn analyze_module(
     }
     for (name, _, reason) in deferred_structs {
         struct_errors.insert(name, reason);
+    }
+    // 泛型模板的具体 Struct 字段需要已解析的普通 Struct 布局；固定点完成后合成，
+    // 保持旧零长哨兵作为不支持字段的回退。
+    for (name, body, generic_params) in pending_generic_templates {
+        if let Some(template) = generic_struct_template_shape(body, generic_params, &struct_shapes)
+        {
+            struct_shapes.insert(
+                name,
+                StructLayout {
+                    shape: template,
+                    flat: false,
+                },
+            );
+        }
     }
     let refinement_predicates = collect_refinement_predicates(module);
     let refinement_bases: HashMap<String, MonoType> = refinement_predicates

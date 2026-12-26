@@ -1747,6 +1747,31 @@ fn apply_generic_return_alias_compensation(
     functions: &mut [FunctionIR],
     returns: &HashMap<String, GenericReturnProof>,
 ) {
+    // 只有非返回字段全是无资源纯标量、String 或纯标量自定义 Drop 的投影，
+    // caller 的 shell-only Drop 才不会与 callee 的显式资源清理重复；复杂自定义
+    // Drop/资源同侪保留既有 cancellation，避免 shell destroyer 二次释放。
+    let shell_release_return_functions: HashSet<String> = functions
+        .iter()
+        .filter(|function| {
+            let Some(proof) = returns.get(&function.name) else {
+                return false;
+            };
+            let Some(projected_field) = proof.projection_field else {
+                return false;
+            };
+            let Some(fields) = generic_projection_concrete_fields(function, functions, proof.param)
+            else {
+                return false;
+            };
+            fields.iter().enumerate().all(|(index, ty)| {
+                index == projected_field
+                    || projection_other_field_is_drop_free(ty)
+                    || ty.is_string()
+                    || projection_simple_custom_drop_target(ty, functions).is_some()
+            })
+        })
+        .map(|function| function.name.clone())
+        .collect();
     for function in functions.iter_mut() {
         let FunctionBody::Code { blocks, .. } = &mut function.body else {
             continue;
@@ -1756,6 +1781,7 @@ fn apply_generic_return_alias_compensation(
         let (value_fn_targets, local_fn_targets) = function_value_targets(blocks);
         // 值 id -> 它作为「原样返回形参」实参的调用 span（仅该调用点产生值释放丢弃）
         let mut returned_args: HashMap<u32, Span> = HashMap::new();
+        let mut shell_release_args: HashSet<u32> = HashSet::new();
         for block in blocks.iter() {
             for instr in &block.instructions {
                 let Some(target) =
@@ -1770,6 +1796,9 @@ fn apply_generic_return_alias_compensation(
                 if let Some(proof) = returns.get(&target) {
                     if let Some(Operand::Value(id)) = args.get(proof.param) {
                         returned_args.entry(id.0).or_insert(instr.span());
+                        if shell_release_return_functions.contains(&target) {
+                            shell_release_args.insert(id.0);
+                        }
                     }
                 }
             }
@@ -1827,10 +1856,22 @@ fn apply_generic_return_alias_compensation(
                         }) if drop_id.0 == id
                     );
                 if call_is_last_use || paired_release_is_last_use {
-                    block.instructions[instr_idx] = Instruction::Load {
-                        dst,
-                        src: Operand::Const(ConstValue::Void),
-                        span,
+                    block.instructions[instr_idx] = if shell_release_args.contains(&id) {
+                        // 字段投影只返回聚合实参中的一个字段：整值 aggregate helper
+                        // 会重复消费该字段，必须改为仅释放聚合外壳（AOT 的 Struct
+                        // 析构负责其 owned String 字段，不调用嵌套 Move 字段的用户
+                        // Drop）；非返回字段的显式 Drop/聚合 helper 已在 callee
+                        // 投影清理中结算。VM 的 Drop 占位无副作用。
+                        Instruction::Drop {
+                            src: Operand::Value(ValueId(id)),
+                            span,
+                        }
+                    } else {
+                        Instruction::Load {
+                            dst,
+                            src: Operand::Const(ConstValue::Void),
+                            span,
+                        }
                     };
                     if paired_release_is_last_use {
                         removals.push((block_idx, instr_idx + 1));

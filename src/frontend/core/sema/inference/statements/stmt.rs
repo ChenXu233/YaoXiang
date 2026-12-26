@@ -875,6 +875,16 @@ impl StatementChecker {
                 super::super::function_alias::collect_return_target_dependencies(expr, &self.scope)
             })
             .unwrap_or_default();
+        let element_function_targets = initializer
+            .map(|expr| {
+                super::super::function_alias::collect_element_function_targets(
+                    expr,
+                    &self.scope,
+                    &self.generic_fn_type_bounds,
+                    Some(&self.module_namespaces),
+                )
+            })
+            .unwrap_or_default();
         // spec §4.3「赋值优先」：声明还是赋值？由 `ScopeManager::classify_binding`
         // 统一判定（与 `ExpressionInferrer` 同一实现，不再各写一份）。
         //
@@ -939,6 +949,8 @@ impl StatementChecker {
                     .set_return_function_target(name, return_function_target);
                 self.scope
                     .set_return_target_dependencies(name, return_target_dependencies);
+                self.scope
+                    .set_element_function_targets(name, element_function_targets);
                 return Ok(());
             }
             BindingAction::Declare => {
@@ -955,6 +967,8 @@ impl StatementChecker {
             .set_return_function_target(name, return_function_target);
         self.scope
             .set_return_target_dependencies(name, return_target_dependencies);
+        self.scope
+            .set_element_function_targets(name, element_function_targets);
         // D-6：绑定的**类型身份**（写出注解优先，其次构造器名）经导入面落表。
         // 跨单元同名类型的接收者靠它区分——静态类型名是定义侧裸名，导入面里可能歧义。
         let written = type_annotation
