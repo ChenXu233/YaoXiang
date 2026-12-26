@@ -743,6 +743,41 @@ impl<'a> ExpressionInferrer<'a> {
         });
     }
 
+    /// 记录选中方法候选的泛型调用点：候选 bounds 由声明期方法签名携带，
+    /// 实参类型沿用调用点已解析的候选变量绑定，最终由 TypeChecker 的三态
+    /// 校验入口统一判定 Unsafe/Unproven/Safe。
+    pub(super) fn record_task_safe_method_call(
+        &mut self,
+        method_key: &DefPath,
+        candidate_index: usize,
+        type_args: &[MonoType],
+        span: crate::util::span::Span,
+    ) {
+        let Some(bounds) = self
+            .method_overloads
+            .and_then(|overloads| overloads.get(method_key))
+            .and_then(|group| group.type_param_bounds.get(candidate_index))
+        else {
+            return;
+        };
+        if !bounds
+            .iter()
+            .any(|param_bounds| param_bounds.iter().any(is_task_safe_bound))
+        {
+            return;
+        }
+        let normalized_args: Vec<MonoType> = type_args
+            .iter()
+            .map(|arg| self.normalize_task_safe_call_type(arg))
+            .collect();
+        self.task_safe_calls.push(RecordedTaskSafeCall {
+            span,
+            type_args: normalized_args,
+            type_param_bounds: bounds.clone(),
+            caller_scope: self.current_task_safe_scope.to_vec(),
+        });
+    }
+
     /// 被调方在**泛型定义命名空间**里的名字（实例化请求的 `generic_id` 名）。
     ///
     /// - 裸 `Var`：其名本身（既有行为，`main`/单文件路径一字不改）；

@@ -10650,6 +10650,173 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_user_drop_owned_string_field_releases_once() {
+        // Arrange：自定义 Drop 不读取 String 字段；字段仍须随类型析构恰好释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "Ticket: Type = {\n",
+            "    label: String,\n",
+            "    Drop(Ticket),\n",
+            "    drop = drop_ticket,\n",
+            "}\n",
+            "drop_ticket: (self: Ticket) -> Void = (self) => {\n",
+            "    io.println(\"ticket-dropped\")\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    t = Ticket(\"beta\")\n",
+            "    io.println(\"before\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_owned_string_field",
+            "before\nticket-dropped\n",
+        );
+        let traces = native_owned_rc_traces(source, "user_drop_owned_string_field_rc");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "user Drop with an owned String field must match VM output at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "owned String field must be released exactly once per O0/O2 exit (alloc,free,live): {traces:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_user_drop_conditional_move_paths_match_vm() {
+        // Arrange：条件 Move 路径由分支局部持有并提前 Drop；未 Move 路径由外层绑定在出口 Drop。
+        let source = concat!(
+            "use std.io\n",
+            "Box: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Box),\n",
+            "    drop = drop_box,\n",
+            "}\n",
+            "drop_box: (self: Box) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "run: (flag: Bool) -> Void = (flag) => {\n",
+            "    b = Box(5)\n",
+            "    if flag {\n",
+            "        c = b\n",
+            "        io.println(\"moved-branch\")\n",
+            "    } else {\n",
+            "        io.println(\"kept-branch\")\n",
+            "    }\n",
+            "    io.println(\"join\")\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    run(true)\n",
+            "    io.println(\"---\")\n",
+            "    run(false)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_conditional_move_paths",
+            "moved-branch\ndrop:\n5\njoin\n---\nkept-branch\njoin\ndrop:\n5\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "conditional Move and kept paths must execute user Drop once on the owning path at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_user_drop_loop_iterations_match_vm() {
+        // Arrange：while 每轮在体块内创建并退出该块，用户 Drop 必须逐轮执行。
+        let source = concat!(
+            "use std.io\n",
+            "Box: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Box),\n",
+            "    drop = drop_box,\n",
+            "}\n",
+            "drop_box: (self: Box) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    mut i = 0\n",
+            "    while i < 3 {\n",
+            "        i = i + 1\n",
+            "        b = Box(i)\n",
+            "        io.println(\"body:\")\n",
+            "        io.println(b.value)\n",
+            "    }\n",
+            "    io.println(\"end\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_loop_iterations",
+            "body:\n1\ndrop:\n1\nbody:\n2\ndrop:\n2\nbody:\n3\ndrop:\n3\nend\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "per-iteration user Drop must preserve VM order and count at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_user_drop_while_value_guard_matches_vm() {
+        // Arrange：while 值绑定在每次覆写和出口都经 owning 标志守卫 Drop；零初值不得触发 Drop。
+        let source = concat!(
+            "use std.io\n",
+            "Box: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Box),\n",
+            "    drop = drop_box,\n",
+            "}\n",
+            "drop_box: (self: Box) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    mut i = 0\n",
+            "    last = while i < 2 {\n",
+            "        i = i + 1\n",
+            "        Box(i)\n",
+            "    }\n",
+            "    io.println(\"after:\")\n",
+            "    io.println(last.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_while_value_guard",
+            "drop:\n1\nafter:\n2\ndrop:\n2\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "guarded while-value Drop must skip the Void sentinel and match VM at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

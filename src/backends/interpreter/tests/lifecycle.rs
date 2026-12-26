@@ -4936,3 +4936,78 @@ fn test_yx_generic_enum_wrap_local_shared_releases_once() {
         "generic enum wrapper returning LocalShared must release the strong handle exactly once"
     );
 }
+
+#[test]
+fn test_yx_crossmodule_generic_tuple_wrap_local_shared_releases_once() {
+    // Arrange：库模块的泛型 wrap 把形参放进返回元组第 0 槽；入口模块以 LocalShared（Dup）调用。
+    let lib = r#"
+wrap: (T: Type) -> (x: T) -> (T, Int) = (x) => (x, 1)
+"#;
+    let main = r#"
+use std.ownership
+use lib.{wrap}
+
+run_case: () -> Void = () => {
+    shared = ownership.LocalShared.new(7)
+    holder = wrap(shared)
+    return
+}
+main = () => { run_case() }
+"#;
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module generic tuple wrapper returning LocalShared must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "cross-module generic tuple wrapper returning LocalShared must release the strong handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_generic_tuple_wrap_t_move_linear_handle_drops_once() {
+    // Arrange：库模块的泛型 wrap 返回 (T, Int)，入口模块传 Move+Drop 的 LinearHandle；YX 计数器观测 Drop。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+wrap: (T: Type) -> (x: T) -> (T, Int) = (x) => (x, 1)
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, wrap, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    holder = wrap(resource)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module generic tuple wrapper must drop its Move LinearHandle exactly once")
+}
+"#;
+
+    // Act
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module generic tuple wrapper returning Move LinearHandle must execute without double drop or leak: {execution:?}"
+    );
+}

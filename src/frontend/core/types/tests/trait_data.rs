@@ -553,6 +553,7 @@ fn test_method_overload_three_columns_survive_snapshot_injection() {
         candidates: vec![MonoType::Int(64), MonoType::Bool],
         param_names: vec![vec!["left".to_string()], vec!["right".to_string()]],
         targets: vec![Some("probe_dup".to_string()), None],
+        type_param_bounds: vec![Vec::new(), Vec::new()],
     };
     let mut env = crate::frontend::core::sema::environment::TypeEnvironment::default();
     env.inject_method_overloads(vec![(key.clone(), group)]);
@@ -586,6 +587,11 @@ fn test_method_overload_three_columns_survive_snapshot_injection() {
         [Some("probe_dup".to_string()), None],
         "target order must follow candidate order"
     );
+    assert_eq!(
+        restored.type_param_bounds.len(),
+        restored.candidates.len(),
+        "method generic bounds must stay aligned through snapshot injection"
+    );
 }
 
 #[test]
@@ -598,6 +604,7 @@ fn test_method_overload_mismatched_targets_rejected() {
         candidates: vec![MonoType::Int(64)],
         param_names: vec![vec!["self".to_string()]],
         targets: Vec::new(),
+        type_param_bounds: vec![Vec::new()],
     };
     let mut env = crate::frontend::core::sema::environment::TypeEnvironment::default();
 

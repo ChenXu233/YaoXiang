@@ -3435,6 +3435,60 @@ fn analyze_stream(
         .intersection(&non_void_written_locals)
         .copied()
         .collect();
+    // 预初始化槽的首次真实写入可能晚于首次读取（如 `while` 值绑定在旧持有者
+    // 守卫 Drop 之后才 Move 新值）：从所有非 Void 写入的来源取唯一具体类型，
+    // 预先建立槽类型事实；冲突或无具体类型时保持原有拒绝，不猜类型。
+    let mut preinit_local_hints: HashMap<usize, Option<ScalarType>> = HashMap::new();
+    for instruction in instructions.iter().copied() {
+        let (slot, src) = match instruction {
+            Instruction::Load {
+                dst: Operand::Local(slot),
+                src,
+                ..
+            }
+            | Instruction::Move {
+                dst: Operand::Local(slot),
+                src,
+                ..
+            }
+            | Instruction::Store {
+                dst: Operand::Local(slot),
+                src,
+                ..
+            } => (*slot, src),
+            _ => continue,
+        };
+        if !match_preinit_locals.contains(&slot) || matches!(src, Operand::Const(ConstValue::Void))
+        {
+            continue;
+        }
+        let ty = match src {
+            Operand::Value(id) => result.value_type(*id).ok(),
+            Operand::Const(ConstValue::Int(_)) => Some(ScalarType::Int),
+            Operand::Const(ConstValue::Float(_)) => Some(ScalarType::Float),
+            Operand::Const(ConstValue::Bool(_)) => Some(ScalarType::Bool),
+            Operand::Const(ConstValue::String(_)) => Some(ScalarType::String),
+            _ => None,
+        };
+        let Some(ty) = ty.filter(|ty| *ty != ScalarType::Void) else {
+            continue;
+        };
+        match preinit_local_hints.entry(slot) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(Some(ty));
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry.get() != &Some(ty) {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+    for (slot, hint) in preinit_local_hints {
+        if let Some(ty) = hint {
+            result.locals.entry(slot).or_insert(ty);
+        }
+    }
     // 识别 `match` 结果寄存器经 SSA 提升后的 `Load v <- Const(Void)` 哨兵 SSA 值
     // （`ValueInfo.ty == Void`，非 `TypeRef("?")`）。
     let const_void_values: HashSet<u32> = instructions

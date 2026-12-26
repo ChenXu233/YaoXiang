@@ -808,10 +808,24 @@ impl TypeChecker {
             // 声明序形参名是本阶段唯一可信来源，调用点再无 AST 可查）。
             if let Some(tn) = type_name.as_deref() {
                 let param_names: Vec<String> = signature.iter().map(|p| p.name.clone()).collect();
+                let type_param_bounds: Vec<Vec<MonoType>> = type_generic_params
+                    .iter()
+                    .map(|param| {
+                        param
+                            .constraints
+                            .iter()
+                            .map(|constraint| self.mono_from_annotation(constraint))
+                            .collect()
+                    })
+                    .collect();
                 // 键由 env 单点解析（D-5）；返回值是该身份在 IR 函数表里的名字（D-8）
-                let registered =
-                    self.env
-                        .add_method_overload_with_params(tn, &name, fn_ty.clone(), param_names);
+                let registered = self.env.add_method_overload_with_bounds(
+                    tn,
+                    &name,
+                    fn_ty.clone(),
+                    param_names,
+                    type_param_bounds,
+                );
                 if let Some(ir_name) = registered {
                     let method_key = self
                         .env

@@ -416,10 +416,18 @@ impl<'a> ExpressionInferrer<'a> {
             call_plan_id,
         )?;
         // 命中决议时，候选形参名随签名一并带出（未命中 = 无可信名字来源）
-        let (selected_overload, selected_param_names) = match selected_overload {
-            Some((ty, names)) => (Some(ty), Some(names)),
-            None => (None, None),
+        let (
+            selected_overload,
+            selected_param_names,
+            selected_overload_index,
+            selected_method_type_args,
+        ) = match selected_overload {
+            Some((ty, names, index, type_args)) => (Some(ty), Some(names), Some(index), type_args),
+            None => (None, None, None, Vec::new()),
         };
+        if let (Some(key), Some(index)) = (&method_key, selected_overload_index) {
+            self.record_task_safe_method_call(key, index, &selected_method_type_args, span);
+        }
         // 选中候选的形参数（空形参名表要靠它结算元数：把空表读成「元数 0」
         // 会把合法的 t.pick(1) 误报成 expected 0 arguments）
         let selected_params_len: Option<usize> = match &selected_overload {
@@ -924,7 +932,10 @@ impl<'a> ExpressionInferrer<'a> {
         named_args: &[(String, crate::ast::Expr)],
         span: crate::util::span::Span,
         call_plan_id: crate::util::plan_id::PlanId,
-    ) -> Result<(Option<DefPath>, Option<(MonoType, Vec<String>)>)> {
+    ) -> Result<(
+        Option<DefPath>,
+        Option<(MonoType, Vec<String>, usize, Vec<MonoType>)>,
+    )> {
         let method_key = self.method_binding_call_key(func);
 
         // RFC-011a §3：方法级重载决议——同名多候选按实参兼容 +
@@ -932,224 +943,240 @@ impl<'a> ExpressionInferrer<'a> {
         // 逐调用 fresh 化后再 unify。选中后：
         //   - 以候选签名作为本调用的函数类型（分派/所有权同源）
         //   - 记录决议（**调用点 PlanId** → 混编 IR 名），ir_gen 据此命名调用
-        let selected_overload: Option<(MonoType, Vec<String>)> = match &method_key {
-            Some(key) => {
-                // 候选组：候选签名与声明期形参名**同组同序**（D-1 / #452）——
-                // 决议按候选序取名、命名实参按形参名入槽，读的是同一组。
-                let group = self.method_overloads.and_then(|m| m.get(key));
-                let cands = group.map(|g| &g.candidates);
-                // #452：缺表/空表 = 该候选名字不可用，按「无约束」放行——
-                // 宁可不按名匹配也不拿错位名字匹配
-                let cand_names = group.map(|g| &g.param_names);
-                match cands {
-                    // #452 / F1：候选**非空**即走决议——单候选也要跑，否则单签名的
-                    // 命名实参调用整段跳过逐参类型检查（实测运行时才 E6007）。
-                    Some(cands) if !cands.is_empty() => {
-                        let mut matches: Vec<(usize, MonoType)> = Vec::new();
-                        for (i, cand) in cands.iter().enumerate() {
-                            let Some(MonoType::Fn { params, .. }) = Some(cand) else {
-                                continue;
-                            };
-                            // 元数：候选值形参数 = 位置实参数 + 命名实参数
-                            if params.len() != arg_types.len() + named_args.len() + 1 {
-                                continue;
-                            }
-                            // #452 规则⑥：命名实参按**形参名**约束候选——形参表里
-                            // 没有这个名字的候选直接淘汰（形参表为空 = 名字不可用，
-                            // 不淘汰）。命名实参必须计入匹配，否则纯命名调用会静默
-                            // 落到「默认绑定」（第一个候选），与用户写的名字无关。
-                            // #466：判据收敛到共享的 `names_support_named_args`。
-                            let names: &[String] = cand_names
-                                .and_then(|l| l.get(i))
-                                .map(Vec::as_slice)
-                                .unwrap_or(&[]);
-                            if !Self::names_support_named_args(names, named_args) {
-                                continue;
-                            }
-                            // 逐调用 fresh 化（共享 pass2 变量会跨调用串型）
-                            let freshened = {
-                                let mut idxs = std::collections::HashSet::new();
-                                Self::collect_type_var_indices(cand, &mut idxs);
-                                let mut subst = HashMap::new();
-                                for idx in idxs {
-                                    subst.insert(idx, self.solver.new_var());
+        let selected_overload: Option<(MonoType, Vec<String>, usize, Vec<MonoType>)> =
+            match &method_key {
+                Some(key) => {
+                    // 候选组：候选签名与声明期形参名**同组同序**（D-1 / #452）——
+                    // 决议按候选序取名、命名实参按形参名入槽，读的是同一组。
+                    let group = self.method_overloads.and_then(|m| m.get(key));
+                    let cands = group.map(|g| &g.candidates);
+                    // #452：缺表/空表 = 该候选名字不可用，按「无约束」放行——
+                    // 宁可不按名匹配也不拿错位名字匹配
+                    let cand_names = group.map(|g| &g.param_names);
+                    match cands {
+                        // #452 / F1：候选**非空**即走决议——单候选也要跑，否则单签名的
+                        // 命名实参调用整段跳过逐参类型检查（实测运行时才 E6007）。
+                        Some(cands) if !cands.is_empty() => {
+                            let mut matches: Vec<(usize, MonoType, Vec<MonoType>)> = Vec::new();
+                            for (i, cand) in cands.iter().enumerate() {
+                                let Some(MonoType::Fn { params, .. }) = Some(cand) else {
+                                    continue;
+                                };
+                                // 元数：候选值形参数 = 位置实参数 + 命名实参数
+                                if params.len() != arg_types.len() + named_args.len() + 1 {
+                                    continue;
                                 }
-                                // 克隆后在副本上替换：替换实现若含就地改写，
-                                // 直接作用在共享候选上会把后一个候选改脏
-                                Self::substitute_type_vars(&cand.clone(), &subst)
-                            };
-                            let Some(MonoType::Fn {
-                                params: fp,
-                                return_type: fr,
-                            }) = Some(&freshened)
-                            else {
-                                continue;
-                            };
-                            // 逐形参位类型匹配（#452 规则⑥）：位置实参占前导值形参位、
-                            // 命名实参按名入槽，两侧都算进匹配。此前只按位置实参计数，
-                            // 纯命名调用恒被元数闸拦下、决议永不产出。
-                            //
-                            // 两个坑（均已实测）：
-                            // ① 候选签名跨调用共享，而 unify 会**就地绑定其中的类型变量**
-                            //    ——「先绑后否」会把后一个候选改成上一次的形状
-                            //    （实测：Int / String 两候选全被判成匹配 → 假歧义 E1107），
-                            //    故匹配在**求解器克隆沙盒**里做，胜出后再提交；
-                            // ② 逐位配对必须按**下标**取（iterator zip 在两侧都从 1 号
-                            //    元素起时会把形参整体错位一格）。
-                            let _ = fr;
-                            let mut sandbox = self.solver.clone();
-                            let mut bound: Vec<Option<MonoType>> = vec![None; fp.len()];
-                            for (k, a) in arg_types.iter().enumerate() {
-                                if let Some(slot) = bound.get_mut(1 + k) {
-                                    *slot = Some(a.clone());
+                                // #452 规则⑥：命名实参按**形参名**约束候选——形参表里
+                                // 没有这个名字的候选直接淘汰（形参表为空 = 名字不可用，
+                                // 不淘汰）。命名实参必须计入匹配，否则纯命名调用会静默
+                                // 落到「默认绑定」（第一个候选），与用户写的名字无关。
+                                // #466：判据收敛到共享的 `names_support_named_args`。
+                                let names: &[String] = cand_names
+                                    .and_then(|l| l.get(i))
+                                    .map(Vec::as_slice)
+                                    .unwrap_or(&[]);
+                                if !Self::names_support_named_args(names, named_args) {
+                                    continue;
                                 }
-                            }
-                            let mut ok = true;
-                            for (ni, (name, _)) in named_args.iter().enumerate() {
-                                let named_ty = named_types[ni];
-                                let mut slot = None;
-                                for (pi, pn) in names.iter().enumerate().skip(1) {
-                                    if pn == name {
-                                        slot = bound.get_mut(pi);
+                                // 逐调用 fresh 化（共享 pass2 变量会跨调用串型）
+                                let (freshened, fresh_vars) = {
+                                    let mut idxs = std::collections::HashSet::new();
+                                    Self::collect_type_var_indices(cand, &mut idxs);
+                                    let mut ordered: Vec<usize> = idxs.into_iter().collect();
+                                    ordered.sort_unstable();
+                                    let mut subst = HashMap::new();
+                                    let mut fresh_vars = Vec::with_capacity(ordered.len());
+                                    for idx in ordered {
+                                        let fresh = self.solver.new_var();
+                                        subst.insert(idx, fresh.clone());
+                                        fresh_vars.push(fresh);
+                                    }
+                                    // 克隆后在副本上替换：替换实现若含就地改写，
+                                    // 直接作用在共享候选上会把后一个候选改脏
+                                    (
+                                        Self::substitute_type_vars(&cand.clone(), &subst),
+                                        fresh_vars,
+                                    )
+                                };
+                                let Some(MonoType::Fn {
+                                    params: fp,
+                                    return_type: fr,
+                                }) = Some(&freshened)
+                                else {
+                                    continue;
+                                };
+                                // 逐形参位类型匹配（#452 规则⑥）：位置实参占前导值形参位、
+                                // 命名实参按名入槽，两侧都算进匹配。此前只按位置实参计数，
+                                // 纯命名调用恒被元数闸拦下、决议永不产出。
+                                //
+                                // 两个坑（均已实测）：
+                                // ① 候选签名跨调用共享，而 unify 会**就地绑定其中的类型变量**
+                                //    ——「先绑后否」会把后一个候选改成上一次的形状
+                                //    （实测：Int / String 两候选全被判成匹配 → 假歧义 E1107），
+                                //    故匹配在**求解器克隆沙盒**里做，胜出后再提交；
+                                // ② 逐位配对必须按**下标**取（iterator zip 在两侧都从 1 号
+                                //    元素起时会把形参整体错位一格）。
+                                let _ = fr;
+                                let mut sandbox = self.solver.clone();
+                                let mut bound: Vec<Option<MonoType>> = vec![None; fp.len()];
+                                for (k, a) in arg_types.iter().enumerate() {
+                                    if let Some(slot) = bound.get_mut(1 + k) {
+                                        *slot = Some(a.clone());
+                                    }
+                                }
+                                let mut ok = true;
+                                for (ni, (name, _)) in named_args.iter().enumerate() {
+                                    let named_ty = named_types[ni];
+                                    let mut slot = None;
+                                    for (pi, pn) in names.iter().enumerate().skip(1) {
+                                        if pn == name {
+                                            slot = bound.get_mut(pi);
+                                            break;
+                                        }
+                                    }
+                                    let Some(slot) = slot else {
+                                        ok = false; // 形参表里没有这个名字：候选不相容
+                                        break;
+                                    };
+                                    *slot = Some(named_ty.clone());
+                                }
+                                if !ok {
+                                    continue;
+                                }
+                                for k in 0..fp.len().saturating_sub(1) {
+                                    let p = &fp[1 + k];
+                                    let Some(a) = bound.get(k + 1).and_then(|s| s.as_ref()) else {
+                                        continue;
+                                    };
+                                    // 参数带借用而实参是值：自动借用形态兼容
+                                    let pr = sandbox.resolve_type(p);
+                                    let ar = sandbox.resolve_type(a);
+                                    let borrow_ok = matches!(&pr, MonoType::Ref { .. })
+                                        && !matches!(&ar, MonoType::Ref { .. });
+                                    if !borrow_ok && sandbox.unify(&ar, &pr).is_err() {
+                                        ok = false;
                                         break;
                                     }
                                 }
-                                let Some(slot) = slot else {
-                                    ok = false; // 形参表里没有这个名字：候选不相容
-                                    break;
-                                };
-                                *slot = Some(named_ty.clone());
-                            }
-                            if !ok {
-                                continue;
-                            }
-                            for k in 0..fp.len().saturating_sub(1) {
-                                let p = &fp[1 + k];
-                                let Some(a) = bound.get(k + 1).and_then(|s| s.as_ref()) else {
-                                    continue;
-                                };
-                                // 参数带借用而实参是值：自动借用形态兼容
-                                let pr = sandbox.resolve_type(p);
-                                let ar = sandbox.resolve_type(a);
-                                let borrow_ok = matches!(&pr, MonoType::Ref { .. })
-                                    && !matches!(&ar, MonoType::Ref { .. });
-                                if !borrow_ok && sandbox.unify(&ar, &pr).is_err() {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                            if !ok {
-                                continue;
-                            }
-                            // 期望返回过滤（带注解绑定的调用点传入）。
-                            // F4：先在自己那份沙盒里试 unify——unify 非失败原子
-                            // （bind 一落即生效、无回滚），直接打在 self.solver 上时
-                            // 失败路径会留下半截绑定，污染后续候选与同名调用。
-                            if let Some(exp) = &self.current_expected {
-                                let er = self.solver.resolve_type(exp);
-                                let frr = sandbox.resolve_type(fr);
-                                if sandbox.unify(&frr, &er).is_err() {
+                                if !ok {
                                     continue;
                                 }
+                                // 期望返回过滤（带注解绑定的调用点传入）。
+                                // F4：先在自己那份沙盒里试 unify——unify 非失败原子
+                                // （bind 一落即生效、无回滚），直接打在 self.solver 上时
+                                // 失败路径会留下半截绑定，污染后续候选与同名调用。
+                                if let Some(exp) = &self.current_expected {
+                                    let er = self.solver.resolve_type(exp);
+                                    let frr = sandbox.resolve_type(fr);
+                                    if sandbox.unify(&frr, &er).is_err() {
+                                        continue;
+                                    }
+                                }
+                                matches.push((i, freshened, fresh_vars));
                             }
-                            matches.push((i, freshened));
-                        }
-                        // 把「选中候选的形参名 + 实参→形参位绑定」带出决议段：
-                        // 冲突/缺参校验与逐参类型对齐都以它为准（#452）。
-                        let chosen: Option<(usize, MonoType)> = match matches.len() {
-                            1 => match (
-                                matches.first(),
-                                matches.first().map(|(i, _)| {
-                                    crate::frontend::core::sema::environment::method_ir_name(
-                                        key, *i,
-                                    )
-                                }),
-                            ) {
-                                (Some((i, f)), Some(ir)) => {
-                                    // 沙盒里判出的匹配要在求解器里**补做一次**
-                                    // unify：候选胜出后其类型变量必须真的绑定，
-                                    // 否则外层拿到的签名仍是未绑定变量
-                                    // （形参位是变量的候选会因此丢约束）。
-                                    let mut real = self.solver.clone();
-                                    if let MonoType::Fn { params: rp, .. } = f {
-                                        let mut bound_vals: Vec<Option<MonoType>> =
-                                            vec![None; rp.len()];
-                                        for (k, a) in arg_types.iter().enumerate() {
-                                            if let Some(slot) = bound_vals.get_mut(1 + k) {
-                                                *slot = Some(a.clone());
-                                            }
-                                        }
-                                        for (ni, (name, _)) in named_args.iter().enumerate() {
-                                            let nty = named_types[ni].clone();
-                                            let mut slot = None;
-                                            for (pi, pn) in cand_names
-                                                .and_then(|l| l.get(*i))
-                                                .map(Vec::as_slice)
-                                                .unwrap_or(&[])
-                                                .iter()
-                                                .enumerate()
-                                                .skip(1)
-                                            {
-                                                if pn == name {
-                                                    slot = bound_vals.get_mut(pi);
-                                                    break;
+                            // 把「选中候选的形参名 + 实参→形参位绑定」带出决议段：
+                            // 冲突/缺参校验与逐参类型对齐都以它为准（#452）。
+                            let chosen: Option<(usize, MonoType, Vec<MonoType>)> = match matches
+                                .len()
+                            {
+                                1 => match (
+                                    matches.first(),
+                                    matches.first().map(|(i, _, _)| {
+                                        crate::frontend::core::sema::environment::method_ir_name(
+                                            key, *i,
+                                        )
+                                    }),
+                                ) {
+                                    (Some((i, f, fresh_vars)), Some(ir)) => {
+                                        // 沙盒里判出的匹配要在求解器里**补做一次**
+                                        // unify：候选胜出后其类型变量必须真的绑定，
+                                        // 否则外层拿到的签名仍是未绑定变量
+                                        // （形参位是变量的候选会因此丢约束）。
+                                        let mut real = self.solver.clone();
+                                        if let MonoType::Fn { params: rp, .. } = f {
+                                            let mut bound_vals: Vec<Option<MonoType>> =
+                                                vec![None; rp.len()];
+                                            for (k, a) in arg_types.iter().enumerate() {
+                                                if let Some(slot) = bound_vals.get_mut(1 + k) {
+                                                    *slot = Some(a.clone());
                                                 }
                                             }
-                                            if let Some(slot) = slot {
-                                                *slot = Some(nty);
+                                            for (ni, (name, _)) in named_args.iter().enumerate() {
+                                                let nty = named_types[ni].clone();
+                                                let mut slot = None;
+                                                for (pi, pn) in cand_names
+                                                    .and_then(|l| l.get(*i))
+                                                    .map(Vec::as_slice)
+                                                    .unwrap_or(&[])
+                                                    .iter()
+                                                    .enumerate()
+                                                    .skip(1)
+                                                {
+                                                    if pn == name {
+                                                        slot = bound_vals.get_mut(pi);
+                                                        break;
+                                                    }
+                                                }
+                                                if let Some(slot) = slot {
+                                                    *slot = Some(nty);
+                                                }
+                                            }
+                                            for (p, a) in rp[1..].iter().zip(bound_vals[1..].iter())
+                                            {
+                                                if let Some(a) = a {
+                                                    let _ = real.unify(a, p);
+                                                }
                                             }
                                         }
-                                        for (p, a) in rp[1..].iter().zip(bound_vals.iter()) {
-                                            if let Some(a) = a {
-                                                let _ = real.unify(a, p);
-                                            }
-                                        }
+                                        *self.solver = real;
+                                        let type_args = fresh_vars
+                                            .iter()
+                                            .map(|fresh| self.solver.resolve_type(fresh))
+                                            .collect::<Vec<_>>();
+                                        // PlanId 键控：键 = 调用表达式节点的身份（产出侧唯一写入点）
+                                        // 载荷 = IR 最终函数名 + **胜出候选**的
+                                        // 声明期形参名（同组同序，按方法身份直取——消费端不再
+                                        // 反解名字，也没有第二份名字表）
+                                        let param_names = cand_names
+                                            .and_then(|lists| lists.get(*i))
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        self.overload_resolutions.push((
+                                            call_plan_id,
+                                            crate::frontend::core::sema::types::MethodResolution {
+                                                target: ir.clone(),
+                                                param_names,
+                                            },
+                                        ));
+                                        Some((*i, f.clone(), type_args))
                                     }
-                                    *self.solver = real;
-                                    // PlanId 键控：键 = 调用表达式节点的身份（产出侧唯一写入点）
-                                    // 载荷 = IR 最终函数名 + **胜出候选**的
-                                    // 声明期形参名（同组同序，按方法身份直取——消费端不再
-                                    // 反解名字，也没有第二份名字表）
-                                    let param_names = cand_names
-                                        .and_then(|lists| lists.get(*i))
-                                        .cloned()
-                                        .unwrap_or_default();
-                                    self.overload_resolutions.push((
-                                        call_plan_id,
-                                        crate::frontend::core::sema::types::MethodResolution {
-                                            target: ir.clone(),
-                                            param_names,
-                                        },
-                                    ));
-                                    Some((*i, f.clone()))
+                                    _ => None,
+                                },
+                                // 多候选无法区分 = 隐式假设调用者想要哪一个——
+                                // 不该隐式的地方不隐式：歧义即报错（E1107）
+                                n if n > 1 => {
+                                    return Err(ErrorCodeDefinition::ambiguous_method_overload(
+                                        &key.project(),
+                                        n,
+                                    )
+                                    .at(span)
+                                    .build());
                                 }
-                                _ => None,
-                            },
-                            // 多候选无法区分 = 隐式假设调用者想要哪一个——
-                            // 不该隐式的地方不隐式：歧义即报错（E1107）
-                            n if n > 1 => {
-                                return Err(ErrorCodeDefinition::ambiguous_method_overload(
-                                    &key.project(),
-                                    n,
-                                )
-                                .at(span)
-                                .build());
-                            }
-                            _ => None, // 0 = 无实参匹配的候选（落旧路径报错）
-                        };
-                        chosen.map(|(i, f)| {
-                            let names = cand_names
-                                .and_then(|n| n.get(i))
-                                .cloned()
-                                .unwrap_or_default();
-                            (f, names)
-                        })
+                                _ => None, // 0 = 无实参匹配的候选（落旧路径报错）
+                            };
+                            chosen.map(|(i, f, type_args)| {
+                                let names = cand_names
+                                    .and_then(|n| n.get(i))
+                                    .cloned()
+                                    .unwrap_or_default();
+                                (f, names, i, type_args)
+                            })
+                        }
+                        _ => None,
                     }
-                    _ => None,
                 }
-            }
-            None => None,
-        };
+                None => None,
+            };
         Ok((method_key, selected_overload))
     }
 

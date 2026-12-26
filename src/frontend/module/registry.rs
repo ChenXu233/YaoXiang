@@ -756,6 +756,7 @@ mod tests {
                 candidates: vec![MonoType::Int(64)],
                 param_names: vec![vec!["self".to_string()]],
                 targets: vec![None],
+                type_param_bounds: vec![Vec::new()],
             },
         );
         let mut b = ModuleInfo::new("b".to_string(), ModuleSource::User);
@@ -766,6 +767,7 @@ mod tests {
                 candidates: vec![MonoType::Bool],
                 param_names: vec![vec!["self".to_string()]],
                 targets: vec![None],
+                type_param_bounds: vec![Vec::new()],
             },
         );
         registry.register(a);

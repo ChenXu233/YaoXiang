@@ -134,6 +134,14 @@ fn expr_definitely_terminates(expr: &crate::ast::Expr) -> bool {
             else_branch,
             ..
         } => branch_blocks_terminate(then_branch, else_if_branches, else_branch.as_deref()),
+        crate::ast::Expr::While {
+            condition, body, ..
+        } => {
+            matches!(
+                condition.as_ref(),
+                crate::ast::Expr::Lit(crate::ast::Literal::Bool(true), _)
+            ) && !block_has_break_for_current_loop(body)
+        }
         crate::ast::Expr::Match { arms, .. } => {
             !arms.is_empty()
                 && arms
@@ -154,6 +162,147 @@ fn branch_blocks_terminate(
         && else_if_branches
             .iter()
             .all(|(_, branch)| block_definitely_terminates(branch))
+}
+
+/// 当前 while 循环体是否存在可能命中该循环自身的 `break`。
+///
+/// 嵌套循环的 `break` 归属内层（不向父循环传播），lambda/spawn 也不外泄；
+/// 其余可能承载子表达式的形态保守扫描，拿不准时按「可能 break」处理。
+fn block_has_break_for_current_loop(block: &crate::ast::Block) -> bool {
+    block.stmts.iter().any(stmt_has_break_for_current_loop)
+}
+
+fn stmt_has_break_for_current_loop(stmt: &crate::ast::Stmt) -> bool {
+    use crate::ast::StmtKind;
+    match &stmt.kind {
+        StmtKind::Expr(expr) => expr_has_break_for_current_loop(expr),
+        StmtKind::Assign { target, value, .. } => {
+            expr_has_break_for_current_loop(target)
+                || value
+                    .as_deref()
+                    .is_some_and(expr_has_break_for_current_loop)
+        }
+        StmtKind::For { iterable, .. } => expr_has_break_for_current_loop(iterable),
+        StmtKind::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            expr_has_break_for_current_loop(condition)
+                || block_has_break_for_current_loop(then_branch)
+                || else_if_branches.iter().any(|(cond, branch)| {
+                    expr_has_break_for_current_loop(cond)
+                        || block_has_break_for_current_loop(branch)
+                })
+                || else_branch
+                    .as_deref()
+                    .is_some_and(block_has_break_for_current_loop)
+        }
+        StmtKind::Return(Some(expr)) => expr_has_break_for_current_loop(expr),
+        StmtKind::Return(None) => false,
+        StmtKind::DestructureAssign { rhs, .. } => expr_has_break_for_current_loop(rhs),
+        _ => true,
+    }
+}
+
+fn expr_has_break_for_current_loop(expr: &crate::ast::Expr) -> bool {
+    use crate::ast::{Expr, FStringSegment};
+    match expr {
+        Expr::Break(_) => true,
+        Expr::Continue(_) | Expr::Lit(_, _) | Expr::Var(_, _) | Expr::Error(_) => false,
+        // 嵌套循环的 break 归属内层；lambda/spawn 体不向外层循环传播。
+        Expr::While { .. } => false,
+        Expr::For { iterable, .. } | Expr::SpawnFor { iterable, .. } => {
+            expr_has_break_for_current_loop(iterable)
+        }
+        Expr::Lambda { .. } | Expr::Spawn { .. } => false,
+        Expr::Block(block) => block_has_break_for_current_loop(block),
+        Expr::Unsafe { body, .. } => block_has_break_for_current_loop(body),
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            expr_has_break_for_current_loop(condition)
+                || block_has_break_for_current_loop(then_branch)
+                || else_if_branches.iter().any(|(cond, branch)| {
+                    expr_has_break_for_current_loop(cond)
+                        || block_has_break_for_current_loop(branch)
+                })
+                || else_branch
+                    .as_deref()
+                    .is_some_and(block_has_break_for_current_loop)
+        }
+        Expr::Match { expr, arms, .. } => {
+            expr_has_break_for_current_loop(expr)
+                || arms.iter().any(|arm| {
+                    pattern_has_break_for_current_loop(&arm.pattern)
+                        || block_has_break_for_current_loop(&arm.body)
+                })
+        }
+        Expr::BinOp { left, right, .. }
+        | Expr::In {
+            elem: left,
+            container: right,
+            ..
+        } => expr_has_break_for_current_loop(left) || expr_has_break_for_current_loop(right),
+        Expr::UnOp { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::Try { expr, .. }
+        | Expr::Ref { expr, .. }
+        | Expr::Borrow { expr, .. } => expr_has_break_for_current_loop(expr),
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } => {
+            expr_has_break_for_current_loop(func)
+                || args.iter().any(expr_has_break_for_current_loop)
+                || named_args
+                    .iter()
+                    .any(|(_, arg)| expr_has_break_for_current_loop(arg))
+        }
+        Expr::Tuple(items, _) | Expr::List(items, _) => {
+            items.iter().any(expr_has_break_for_current_loop)
+        }
+        Expr::Dict(items, _) => items.iter().any(|(key, value)| {
+            expr_has_break_for_current_loop(key) || expr_has_break_for_current_loop(value)
+        }),
+        Expr::Index { expr, index, .. } => {
+            expr_has_break_for_current_loop(expr) || expr_has_break_for_current_loop(index)
+        }
+        Expr::FieldAccess { expr, .. } => expr_has_break_for_current_loop(expr),
+        Expr::Return(content, _) => content
+            .as_deref()
+            .is_some_and(expr_has_break_for_current_loop),
+        Expr::FString { segments, .. } => segments.iter().any(|segment| match segment {
+            FStringSegment::Text(_) => false,
+            FStringSegment::Interpolation { expr, .. } => expr_has_break_for_current_loop(expr),
+        }),
+        Expr::ListComp { .. } => true,
+    }
+}
+
+fn pattern_has_break_for_current_loop(pattern: &crate::ast::Pattern) -> bool {
+    use crate::ast::Pattern;
+    match pattern {
+        Pattern::Guard { condition, .. } => expr_has_break_for_current_loop(condition),
+        Pattern::Tuple(items) | Pattern::Or(items) => {
+            items.iter().any(pattern_has_break_for_current_loop)
+        }
+        Pattern::Struct { fields, .. } => fields
+            .iter()
+            .any(|(_, _, nested)| pattern_has_break_for_current_loop(nested)),
+        Pattern::Union { pattern, .. } => pattern
+            .as_deref()
+            .is_some_and(pattern_has_break_for_current_loop),
+        _ => false,
+    }
 }
 
 /// 泛型函数值的 α 等价赋值判据。

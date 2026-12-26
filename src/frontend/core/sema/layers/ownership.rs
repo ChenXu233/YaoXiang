@@ -13,7 +13,8 @@
 use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
 use super::borrow_provenance::{
-    borrowed_owner_projection, summarize_single_shared_return, AccessPath, FunctionBorrowSummary,
+    borrowed_owner_projection, summarize_shared_return, AccessPath, BorrowOrigin,
+    FunctionBorrowSummary,
 };
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
@@ -1964,6 +1965,7 @@ impl OwnershipChecker {
         &mut self,
         callee: Option<&str>,
         args: &[Expr],
+        named_args: &[(String, Expr)],
         call_span: Span,
     ) -> Option<ProofResult> {
         let name = callee?;
@@ -1971,15 +1973,13 @@ impl OwnershipChecker {
         let FunctionBorrowSummary::SharedParam(origin) = summary else {
             return None;
         };
-        let Some(arg) = args.get(origin.param_index) else {
-            return Some(unproven_provenance(
-                "callee borrow origin has no matching actual argument",
-                call_span,
-            ));
+        let arg = match Self::select_borrow_actual_argument(args, named_args, &origin) {
+            Ok(arg) => arg,
+            Err(reason) => return Some(unproven_provenance(reason, call_span)),
         };
-        let Some((owner, actual_path)) = borrowed_owner_projection(arg) else {
+        let Some((owner, actual_path)) = self.resolve_actual_borrow_projection(arg) else {
             return Some(unproven_provenance(
-                "actual argument of returned borrow is not a stable owner projection",
+                "actual argument of returned borrow has no known owner binding",
                 call_span,
             ));
         };
@@ -1989,6 +1989,57 @@ impl OwnershipChecker {
             .create_returned_read_token(owner, path, self.current_node);
         self.last_returned_borrow_token = Some(token);
         None
+    }
+
+    /// 位置实参与具名实参都绑定到摘要中的同一形参：先按形参名取具名项，
+    /// 再按形参序号取位置前缀；两者同时出现视为重复歧义，不任选其一。
+    fn select_borrow_actual_argument<'a>(
+        args: &'a [Expr],
+        named_args: &'a [(String, Expr)],
+        origin: &BorrowOrigin,
+    ) -> Result<&'a Expr, &'static str> {
+        let mut named = None;
+        for (name, expr) in named_args {
+            if name == &origin.param_name {
+                if named.is_some() {
+                    return Err(
+                        "returned-borrow formal parameter is supplied by name more than once",
+                    );
+                }
+                named = Some(expr);
+            }
+        }
+        let positional = args.get(origin.param_index);
+        match (positional, named) {
+            (Some(_), Some(_)) => {
+                Err("returned-borrow formal parameter is supplied both positionally and by name")
+            }
+            (Some(expr), None) | (None, Some(expr)) => Ok(expr),
+            (None, None) => Err("callee borrow origin has no matching actual argument"),
+        }
+    }
+
+    /// 实际参数先还原为本帧的持久借用令牌，再取其底层所有者与已借用路径；
+    /// 未登记的引用形参或不能解析的令牌没有已知所有者，交调用点保守拒绝。
+    fn resolve_actual_borrow_projection(
+        &self,
+        arg: &Expr,
+    ) -> Option<(String, AccessPath)> {
+        let (binding, actual_path) = borrowed_owner_projection(arg)?;
+        if let Some(token) = self.ref_bindings.get(&binding) {
+            let node = self.brand_tree.get(token)?;
+            if !node.kind.is_read() {
+                return None;
+            }
+            return Some((
+                node.source_var.clone(),
+                node.access_path.append(&actual_path),
+            ));
+        }
+        if matches!(self.lookup_var_type(&binding), Some(MonoType::Ref { .. })) {
+            return None;
+        }
+        Some((binding, actual_path))
     }
 
     /// #257：Linear 令牌（&mut T）赋值复制的拒绝诊断（E2003）
@@ -3673,6 +3724,7 @@ impl OwnershipChecker {
             Expr::Call {
                 func,
                 args,
+                named_args,
                 span: call_span,
                 ..
             } => {
@@ -3816,9 +3868,12 @@ impl OwnershipChecker {
                         self.record_consumed_value_dups(arg);
                     }
                 }
-                if let Some(failure) =
-                    self.bind_call_returned_borrow(func_name.as_deref(), args, *call_span)
-                {
+                if let Some(failure) = self.bind_call_returned_borrow(
+                    func_name.as_deref(),
+                    args,
+                    named_args,
+                    *call_span,
+                ) {
                     results.push(failure);
                 }
                 results
@@ -4888,7 +4943,13 @@ impl OwnershipChecker {
         let mut results = validate_lifecycle_contracts(module, _env);
         self.fn_borrow_summaries.clear();
         for stmt in &module.items {
-            let StmtKind::Assign { target, value, .. } = &stmt.kind else {
+            let StmtKind::Assign {
+                target,
+                type_annotation,
+                value,
+                ..
+            } = &stmt.kind
+            else {
                 continue;
             };
             let crate::ast::Expr::Var(name, _) = target.as_ref() else {
@@ -4904,14 +4965,25 @@ impl OwnershipChecker {
             if !direct_shared_return {
                 continue;
             }
+            let annotated_params = match type_annotation {
+                Some(crate::ast::Type::Fn { params, .. }) => Some(params.as_slice()),
+                _ => None,
+            };
             let summary = match value.as_deref() {
                 Some(crate::ast::Expr::Lambda { params, body, .. }) => {
-                    summarize_single_shared_return(params, body)
+                    summarize_shared_return(params, body)
                 }
-                _ => FunctionBorrowSummary::Unproven {
-                    reason:
-                        "first slice requires a direct Lambda declaration with visible parameters"
+                Some(crate::ast::Expr::Block(body)) => match annotated_params {
+                    Some(params) => summarize_shared_return(params, body),
+                    None => FunctionBorrowSummary::Unproven {
+                        reason: "block-bodied free function has no visible formal parameter names"
                             .to_string(),
+                        span: stmt.span,
+                    },
+                },
+                _ => FunctionBorrowSummary::Unproven {
+                    reason: "first slice requires a direct function body with visible parameters"
+                        .to_string(),
                     span: stmt.span,
                 },
             };

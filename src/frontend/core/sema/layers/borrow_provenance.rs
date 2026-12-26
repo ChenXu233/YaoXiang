@@ -1,13 +1,13 @@
 //! 函数返回借用的最小来源摘要 — RFC-009 §2.2 / RFC-009a §所有者、返回来源与字段访问路径。
 //!
-//! 本切片只解释自由函数直接返回参数投影的形态：`&param` 或 `&param.field...`。
-//! 摘要只保存相对参数序号和字段路径，不携带 `BrandId`/CFG，因此可在调用点
-//! 替换为实际所有者。控制流、聚合与调用转发均明确返回 `Unproven`，不猜来源。
+//! 摘要只解释自由函数直接返回参数投影的形态：`&param` 或 `&param.field...`。
+//! 多个显式返回与 `if` 分支只有在投影到同一参数和同一路径时才合并；不同来源、
+//! 不同路径、无法闭合的表达式以及尚未建模的控制流一律 `Unproven`，不猜来源。
 
-use crate::ast::{Block, Expr, Param, StmtKind};
+use crate::ast::{Block, Expr, Param, Stmt, StmtKind};
 use crate::util::span::Span;
 
-/// 从根所有者到被借用位置的字段路径。首切片只认具名字段。
+/// 从根所有者到被借用位置的字段路径。本切片只认具名字段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessPath(Vec<String>);
 
@@ -52,17 +52,20 @@ impl AccessPath {
     }
 }
 
-/// 返回值借用的相对来源：第 `param_index` 个参数的 `path` 投影。
+/// 返回值借用的相对来源：第 `param_index` 个形参（名为 `param_name`）的 `path` 投影。
+///
+/// 保存形参名是为了在调用点同时支持按位置与具名实参，不能按调用实参顺序猜。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowOrigin {
     pub param_index: usize,
+    pub param_name: String,
     pub path: AccessPath,
 }
 
 /// 单个直接 `&T` 返回的自由函数摘要。
 #[derive(Debug, Clone)]
 pub enum FunctionBorrowSummary {
-    /// 来源已闭合到唯一参数与字段路径。
+    /// 所有已建模返回路径闭合到同一参数与字段路径。
     SharedParam(BorrowOrigin),
     /// 返回借用来自局部所有者，离开函数即失效。
     LocalEscape { owner: String, span: Span },
@@ -70,61 +73,257 @@ pub enum FunctionBorrowSummary {
     Unproven { reason: String, span: Span },
 }
 
+#[derive(Debug, Clone)]
 enum Projection {
-    Param { index: usize, path: AccessPath },
-    Local { owner: String, span: Span },
-    Unsupported { reason: String, span: Span },
+    Param {
+        index: usize,
+        path: AccessPath,
+        span: Span,
+    },
+    Local {
+        owner: String,
+        span: Span,
+    },
+    Unsupported {
+        reason: String,
+        span: Span,
+    },
 }
 
-/// 识别单返回 `&param.field...`；不解析函数签名，调用方只对直接返回 `Ref` 的 Lambda 调用。
-pub fn summarize_single_shared_return(
+/// 一条路径分析的返回出口集合，以及当前语句序列是否还能继续到后继。
+/// 控制流只建立这一份结构；每个分支共用同一个表达式投影函数。
+#[derive(Debug, Default)]
+struct ReturnFlow {
+    exits: Vec<Projection>,
+    may_continue: bool,
+    unknown: Option<(String, Span)>,
+}
+
+impl ReturnFlow {
+    fn from_exit(exit: Projection) -> Self {
+        Self {
+            exits: vec![exit],
+            may_continue: false,
+            unknown: None,
+        }
+    }
+
+    fn opaque_continue(
+        reason: &str,
+        span: Span,
+    ) -> Self {
+        Self {
+            exits: Vec::new(),
+            may_continue: true,
+            unknown: Some((reason.to_string(), span)),
+        }
+    }
+}
+
+/// 识别函数所有已建模返回路径共享的 `&param.field...`；调用方只对直接返回 `Ref` 的自由函数调用。
+pub fn summarize_shared_return(
     params: &[Param],
     body: &Block,
 ) -> FunctionBorrowSummary {
-    let Some(stmt) = body.stmts.as_slice().last() else {
-        return FunctionBorrowSummary::Unproven {
-            reason: "empty function body has no return origin".to_string(),
-            span: body.span,
-        };
-    };
-    let expr = match &stmt.kind {
-        StmtKind::Return(Some(expr)) => expr.as_ref(),
-        StmtKind::Expr(expr) => match expr.as_ref() {
-            Expr::Return(Some(inner), _) => inner.as_ref(),
-            other => other,
-        },
-        _ => {
-            return FunctionBorrowSummary::Unproven {
-                reason: "single return value is not a direct expression".to_string(),
-                span: stmt.span,
-            };
-        }
-    };
-    let projection = projection_of_return_expr(expr, params);
-    if body.stmts.len() != 1 {
-        // 多个前置语句可能是控制流/重赋值：参数来源暂不闭合；但最终返回局部
-        // 所有者的投影无论前缀如何都必然逃逸，保留确定的反例。
-        return match projection {
-            Projection::Local { owner, span } => {
-                FunctionBorrowSummary::LocalEscape { owner, span }
-            }
-            _ => FunctionBorrowSummary::Unproven {
-                reason:
-                    "multiple statements or control-flow returns are not supported by the first slice"
-                        .to_string(),
-                span: stmt.span,
-            },
+    let flow = analyze_statements(&body.stmts, params, true);
+    // 任一确定返回局部所有者的路径都足以判定逃逸；即便其他路径仍未知，
+    // 报具体 E2018 比泛化的“不能证明”更能指出真实缺陷。
+    if let Some(Projection::Local { owner, span }) = flow
+        .exits
+        .iter()
+        .find(|exit| matches!(exit, Projection::Local { .. }))
+    {
+        return FunctionBorrowSummary::LocalEscape {
+            owner: owner.clone(),
+            span: *span,
         };
     }
-    match projection {
-        Projection::Param { index, path } => FunctionBorrowSummary::SharedParam(BorrowOrigin {
-            param_index: index,
-            path,
-        }),
-        Projection::Local { owner, span } => FunctionBorrowSummary::LocalEscape { owner, span },
-        Projection::Unsupported { reason, span } => {
-            FunctionBorrowSummary::Unproven { reason, span }
+    if let Some((reason, span)) = flow.unknown {
+        return FunctionBorrowSummary::Unproven { reason, span };
+    }
+    let mut shared: Option<BorrowOrigin> = None;
+    for exit in &flow.exits {
+        match exit {
+            Projection::Unsupported { reason, span } => {
+                return FunctionBorrowSummary::Unproven {
+                    reason: reason.clone(),
+                    span: *span,
+                };
+            }
+            Projection::Param { index, path, span } => {
+                let origin = BorrowOrigin {
+                    param_index: *index,
+                    param_name: params[*index].name.clone(),
+                    path: path.clone(),
+                };
+                if let Some(first) = &shared {
+                    if first.param_index != origin.param_index || first.path != origin.path {
+                        return FunctionBorrowSummary::Unproven {
+                            reason:
+                                "return paths disagree on parameter or access path; cannot select one owner"
+                                    .to_string(),
+                            span: *span,
+                        };
+                    }
+                } else {
+                    shared = Some(origin);
+                }
+            }
+            // 上面已经单独处理了任一 Local 出口。
+            Projection::Local { .. } => unreachable!("local exits handled above"),
         }
+    }
+    if flow.may_continue {
+        return FunctionBorrowSummary::Unproven {
+            reason: "not every return path yields a tracked borrow origin".to_string(),
+            span: body.span,
+        };
+    }
+    match shared {
+        Some(origin) => FunctionBorrowSummary::SharedParam(origin),
+        None => FunctionBorrowSummary::Unproven {
+            reason: "function has no return path producing a direct borrow projection".to_string(),
+            span: body.span,
+        },
+    }
+}
+
+fn analyze_statements(
+    stmts: &[Stmt],
+    params: &[Param],
+    tail_value: bool,
+) -> ReturnFlow {
+    let mut exits = Vec::new();
+    let mut unknown = None;
+    let mut may_continue = true;
+    for (index, stmt) in stmts.iter().enumerate() {
+        if !may_continue {
+            break;
+        }
+        let is_tail = tail_value && index + 1 == stmts.len();
+        let flow = analyze_statement(stmt, params, is_tail);
+        exits.extend(flow.exits);
+        if unknown.is_none() {
+            unknown = flow.unknown;
+        }
+        may_continue = flow.may_continue;
+    }
+    ReturnFlow {
+        exits,
+        may_continue,
+        unknown,
+    }
+}
+
+fn analyze_statement(
+    stmt: &Stmt,
+    params: &[Param],
+    is_tail: bool,
+) -> ReturnFlow {
+    match &stmt.kind {
+        StmtKind::Return(Some(expr)) => analyze_value_expr(expr, params),
+        StmtKind::Return(None) => ReturnFlow::from_exit(Projection::Unsupported {
+            reason: "bare return does not produce a borrow value".to_string(),
+            span: stmt.span,
+        }),
+        StmtKind::Expr(expr) => match expr.as_ref() {
+            Expr::Return(Some(inner), _) => analyze_value_expr(inner, params),
+            Expr::Return(None, _) => ReturnFlow::from_exit(Projection::Unsupported {
+                reason: "bare return does not produce a borrow value".to_string(),
+                span: stmt.span,
+            }),
+            // `if` 无论作为语句还是尾值都走同一个分支汇合器；尾值位置才把
+            // 分支块最后的裸表达式解释为结果。
+            Expr::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => analyze_if(
+                then_branch,
+                else_if_branches,
+                else_branch.as_deref(),
+                params,
+                is_tail,
+            ),
+            other if is_tail => analyze_value_expr(other, params),
+            // 非尾的普通语句不提供返回值；但赋值可能改变参数绑定、其他表达式
+            // 可能隐藏控制流，首切片不据此宣称所有返回路径已覆盖。
+            _ => ReturnFlow::opaque_continue(
+                "non-tail statement may alter or bypass return flow; not modeled by this slice",
+                stmt.span,
+            ),
+        },
+        StmtKind::If {
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => analyze_if(
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+            params,
+            is_tail,
+        ),
+        _ => ReturnFlow::opaque_continue(
+            "local declarations/assignments are not modeled for parameter return flow",
+            stmt.span,
+        ),
+    }
+}
+
+fn analyze_value_expr(
+    expr: &Expr,
+    params: &[Param],
+) -> ReturnFlow {
+    if let Expr::If {
+        then_branch,
+        else_if_branches,
+        else_branch,
+        ..
+    } = expr
+    {
+        return analyze_if(
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+            params,
+            true,
+        );
+    }
+    ReturnFlow::from_exit(projection_of_return_expr(expr, params))
+}
+
+fn analyze_if(
+    then_branch: &Block,
+    else_if_branches: &[(Box<Expr>, Box<Block>)],
+    else_branch: Option<&Block>,
+    params: &[Param],
+    tail_value: bool,
+) -> ReturnFlow {
+    let mut exits = Vec::new();
+    let mut unknown = None;
+    let mut may_continue = false;
+    let mut absorb = |branch: ReturnFlow| {
+        exits.extend(branch.exits);
+        if unknown.is_none() {
+            unknown = branch.unknown;
+        }
+        may_continue |= branch.may_continue;
+    };
+    absorb(analyze_statements(&then_branch.stmts, params, tail_value));
+    for (_condition, branch) in else_if_branches {
+        absorb(analyze_statements(&branch.stmts, params, tail_value));
+    }
+    match else_branch {
+        Some(branch) => absorb(analyze_statements(&branch.stmts, params, tail_value)),
+        None => may_continue = true,
+    }
+    ReturnFlow {
+        exits,
+        may_continue,
+        unknown,
     }
 }
 
@@ -136,8 +335,8 @@ fn projection_of_return_expr(
         Expr::Borrow {
             mutable: false,
             expr: inner,
-            ..
-        } => projection_of_expr(inner, params),
+            span,
+        } => attach_borrow_span(projection_of_expr(inner, params), *span),
         Expr::Borrow {
             mutable: true,
             span,
@@ -153,6 +352,17 @@ fn projection_of_return_expr(
     }
 }
 
+fn attach_borrow_span(
+    projection: Projection,
+    span: Span,
+) -> Projection {
+    match projection {
+        Projection::Param { index, path, .. } => Projection::Param { index, path, span },
+        Projection::Local { owner, .. } => Projection::Local { owner, span },
+        Projection::Unsupported { reason, .. } => Projection::Unsupported { reason, span },
+    }
+}
+
 fn projection_of_expr(
     expr: &Expr,
     params: &[Param],
@@ -162,6 +372,7 @@ fn projection_of_expr(
             Some(index) => Projection::Param {
                 index,
                 path: AccessPath::root(),
+                span: *span,
             },
             None => Projection::Local {
                 owner: name.clone(),
@@ -173,9 +384,15 @@ fn projection_of_expr(
             field,
             span,
         } => match projection_of_expr(inner, params) {
-            Projection::Param { index, mut path } => {
+            Projection::Param {
+                index, mut path, ..
+            } => {
                 path.push_field(field.clone());
-                Projection::Param { index, path }
+                Projection::Param {
+                    index,
+                    path,
+                    span: *span,
+                }
             }
             // 局部投影仍归属局部所有者；字段名不改变它离开函数即失效的事实。
             Projection::Local { owner, .. } => Projection::Local { owner, span: *span },
@@ -188,7 +405,7 @@ fn projection_of_expr(
     }
 }
 
-/// 调用实参是否为可解析到稳定所有者绑定的直接借用/字段投影。
+/// 调用实参是否为可解析到绑定或字段投影的表达式；引用别名的底层所有者由调用上下文解析。
 pub fn borrowed_owner_projection(expr: &Expr) -> Option<(String, AccessPath)> {
     fn walk(
         expr: &Expr,

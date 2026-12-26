@@ -152,6 +152,9 @@ pub struct MethodOverloadCandidates {
     pub param_names: Vec<Vec<String>>,
     /// 与 candidates 同序的真实外部目标；普通 YX 定义为 None。
     pub targets: Vec<Option<String>>,
+    /// 与 `candidates` 同序的泛型形参声明约束：每候选一项，内部按声明序
+    /// 与类型参数对齐（非泛型候选为空表，无约束参数为空表）。
+    pub type_param_bounds: Vec<Vec<Vec<MonoType>>>,
 }
 
 /// 方法身份的 IR 最终函数名（D-8）——**唯一**的生成实现。
@@ -434,7 +437,26 @@ impl TypeEnvironment {
         ty: MonoType,
         param_names: Vec<String>,
     ) -> Option<String> {
-        self.add_method_overload_impl(type_name, method_name, ty, param_names, None)
+        self.add_method_overload_impl(type_name, method_name, ty, param_names, None, Vec::new())
+    }
+
+    /// 登记声明期方法重载候选，并携带与类型参数声明序对齐的泛型约束。
+    pub fn add_method_overload_with_bounds(
+        &mut self,
+        type_name: &str,
+        method_name: &str,
+        ty: MonoType,
+        param_names: Vec<String>,
+        type_param_bounds: Vec<Vec<MonoType>>,
+    ) -> Option<String> {
+        self.add_method_overload_impl(
+            type_name,
+            method_name,
+            ty,
+            param_names,
+            None,
+            type_param_bounds,
+        )
     }
 
     pub fn add_external_method_overload(
@@ -444,7 +466,14 @@ impl TypeEnvironment {
         ty: MonoType,
         target: String,
     ) -> Option<String> {
-        self.add_method_overload_impl(type_name, method_name, ty, Vec::new(), Some(target))
+        self.add_method_overload_impl(
+            type_name,
+            method_name,
+            ty,
+            Vec::new(),
+            Some(target),
+            Vec::new(),
+        )
     }
 
     fn add_method_overload_impl(
@@ -454,6 +483,7 @@ impl TypeEnvironment {
         ty: MonoType,
         param_names: Vec<String>,
         target: Option<String>,
+        type_param_bounds: Vec<Vec<MonoType>>,
     ) -> Option<String> {
         let key = self.resolve_method_key(type_name, method_name)?;
         // 形参名必须与候选签名逐一对应；对不齐视为「这个名字的来源不可信」。
@@ -475,6 +505,7 @@ impl TypeEnvironment {
                 candidates: vec![ty],
                 param_names: vec![param_names],
                 targets: vec![target],
+                type_param_bounds: vec![type_param_bounds],
             },
         );
         // 把同一处算出的名字交还调用方登记「声明身份 → 名字」（typecheck 产出的
@@ -509,6 +540,14 @@ impl TypeEnvironment {
                     group.candidates.len(),
                     group.targets.len()
                 );
+                debug_assert_eq!(
+                    group.candidates.len(),
+                    group.type_param_bounds.len(),
+                    "快照候选组 type_param_bounds 必须等长（键 {}：候选 {} / bounds {}）",
+                    key.project(),
+                    group.candidates.len(),
+                    group.type_param_bounds.len()
+                );
                 (key.clone(), group.clone())
             })
             .collect()
@@ -541,6 +580,7 @@ impl TypeEnvironment {
             candidates,
             param_names,
             targets,
+            type_param_bounds,
         } = group;
         debug_assert_eq!(
             candidates.len(),
@@ -558,14 +598,29 @@ impl TypeEnvironment {
             candidates.len(),
             targets.len()
         );
+        debug_assert_eq!(
+            candidates.len(),
+            type_param_bounds.len(),
+            "候选组 type_param_bounds 必须等长（键 {}：候选 {} / bounds {}）",
+            key.project(),
+            candidates.len(),
+            type_param_bounds.len()
+        );
         let entry = self.method_overloads.entry(key.clone()).or_default();
         entry.candidates.extend(candidates);
         entry.param_names.extend(param_names);
         entry.targets.extend(targets);
+        entry.type_param_bounds.extend(type_param_bounds);
         debug_assert_eq!(
             entry.candidates.len(),
             entry.targets.len(),
             "候选组合并后 targets 必须等长（键 {}）",
+            key.project()
+        );
+        debug_assert_eq!(
+            entry.candidates.len(),
+            entry.type_param_bounds.len(),
+            "候选组合并后 type_param_bounds 必须等长（键 {}）",
             key.project()
         );
     }

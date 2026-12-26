@@ -38,7 +38,7 @@ fn test_returned_borrow_rejects_move_of_source_owner() {
              pb: OwnedPoint = OwnedPoint(3, [2])\n\
              r: &Int = get_owned(&pa, &pb)\n\
              moved: OwnedPoint = pb\n\
-             value: Int = r\n\
+             value: Bool = r == 3\n\
              return\n\
          }}\n\
          main()\n"
@@ -67,7 +67,7 @@ fn test_returned_borrow_allows_move_of_unrelated_owner() {
              pb: OwnedPoint = OwnedPoint(3, [2])\n\
              r: &Int = get_owned(&pa, &pb)\n\
              moved: OwnedPoint = pa\n\
-             value: Int = r\n\
+             value: Bool = r == 3\n\
              return\n\
          }}\n\
          main()\n"
@@ -78,9 +78,7 @@ fn test_returned_borrow_allows_move_of_unrelated_owner() {
 
     // Assert
     assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "E2018"),
+        diagnostics.is_empty(),
         "只从 b 返回的借用不得阻塞无关所有者 pa 的 Move，实际: {diagnostics:?}"
     );
 }
@@ -95,7 +93,7 @@ fn test_returned_borrow_allows_owner_move_after_last_use() {
              pa: OwnedPoint = OwnedPoint(1, [1])\n\
              pb: OwnedPoint = OwnedPoint(3, [2])\n\
              r: &Int = get_owned(&pa, &pb)\n\
-             value: Int = r\n\
+             value: Bool = r == 3\n\
              moved: OwnedPoint = pb\n\
              return\n\
          }}\n\
@@ -107,9 +105,7 @@ fn test_returned_borrow_allows_owner_move_after_last_use() {
 
     // Assert
     assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "E2018"),
+        diagnostics.is_empty(),
         "r 最后使用后 Move pb 必须按 NLL 放行，实际: {diagnostics:?}"
     );
 }
@@ -158,7 +154,7 @@ main: () -> Void = {
     mut pb: Pair = Pair(3, 4)
     r: &Int = get_pair(&pa, &pb)
     pb.x = 30
-    value: Int = r
+    value: Bool = r == 3
     return
 }
 main()
@@ -190,7 +186,7 @@ main: () -> Void = {
     mut pb: Pair = Pair(3, 4)
     r: &Int = get_pair(&pa, &pb)
     pb.y = 40
-    value: Int = r
+    value: Bool = r == 3
     return
 }
 main()
@@ -201,9 +197,7 @@ main()
 
     // Assert
     assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "E2018"),
+        diagnostics.is_empty(),
         "与 r 的路径 pb.x 不相交的 pb.y 写入不得误报，实际: {diagnostics:?}"
     );
 }
@@ -231,5 +225,496 @@ main()
                 && diagnostic.span.is_some()
         }),
         "返回局部 local 的字段借用必须报带位置 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_bare_tail_block_invalidates_source() {
+    // Arrange: a block-bodied free function returns its bare tail borrow without a `return` keyword.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_tail: (p: &OwnedPoint) -> &Int = {{\n\
+             &p.x\n\
+         }}\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_tail(&pb)\n\
+             moved: OwnedPoint = pb\n\
+             value: Bool = r == 3\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E4023"),
+        "裸尾 &p.x 必须解析为来源并拒绝 pb 的 Move，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_lambda_tail_block_allows_last_use_move() {
+    // Arrange: lambda block tail is valid and follows the same NLL as explicit return.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_tail: (p: &OwnedPoint) -> &Int = (p) => {{\n\
+             &p.x\n\
+         }}\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_tail(&pb)\n\
+             value: Bool = r == 3\n\
+             moved: OwnedPoint = pb\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "箭头块裸尾 &p.x 在 r 最后使用后应允许 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_same_origin_early_returns_invalidate_source() {
+    // Arrange: the early branch and final return share parameter p and path .x.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_picky: (c: Bool, p: &OwnedPoint) -> &Int = (c, p) => {{\n\
+             if c {{\n\
+                 return &p.x\n\
+             }}\n\
+             return &p.x\n\
+         }}\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_picky(true, &pb)\n\
+             moved: OwnedPoint = pb\n\
+             value: Bool = r == 3\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E4023"),
+        "同一来源的两个返回点必须合并为 Param(p)/.x 并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_same_origin_early_returns_allow_nll_move_after_use() {
+    // Arrange: both return paths close to the same p.x, so NLL is unchanged.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_picky: (c: Bool, p: &OwnedPoint) -> &Int = (c, p) => {{\n\
+             if c {{\n\
+                 return &p.x\n\
+             }}\n\
+             return &p.x\n\
+         }}\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_picky(false, &pb)\n\
+             value: Bool = r == 3\n\
+             moved: OwnedPoint = pb\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "同源早返回不得破坏 r 最后使用后 Move pb 的 NLL，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_same_origin_early_returns_keep_path_write_check() {
+    // Arrange: r still derives p.x even though the callee has an early return.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+get_picky: (c: Bool, p: &Pair) -> &Int = (c, p) => {
+    if c {
+        return &p.x
+    }
+    return &p.x
+}
+main: () -> Void = {
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = get_picky(true, &pb)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }),
+        "多返回同源令牌的路径写仍须在 `{write_line}` 行报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_different_return_parameters_report_unproven() {
+    // Arrange: different branch parameters must not be collapsed into one owner.
+    let source = r#"Point: Type = { x: Int, y: Int }
+choose_param: (c: Bool, a: &Point, b: &Point) -> &Int = (c, a, b) => {
+    if c {
+        return &a.x
+    }
+    return &b.x
+}
+main: () -> Void = {
+    pa: Point = Point(1, 2)
+    pb: Point = Point(3, 4)
+    r: &Int = choose_param(true, &pa, &pb)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic.span.is_some()
+                && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E2018"),
+        "不同参数返回必须保留为 E4023 而不是任选一个所有者，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_different_return_paths_report_unproven() {
+    // Arrange: x and y are disjoint paths in one owner and cannot be joined.
+    let source = r#"Point: Type = { x: Int, y: Int }
+choose_path: (c: Bool, p: &Point) -> &Int = (c, p) => {
+    if c {
+        return &p.x
+    }
+    return &p.y
+}
+main: () -> Void = {
+    mut p: Point = Point(1, 2)
+    r: &Int = choose_path(true, &p)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic.span.is_some()
+                && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E2018"),
+        "同参数不同路径返回必须保留为 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_partially_unknown_branch_reports_unproven() {
+    // Arrange: one branch is a direct projection, the other forwards through a call.
+    let source = r#"Point: Type = { x: Int, y: Int }
+fallback: (p: &Point) -> &Int = (p) => &p.x
+partial: (c: Bool, p: &Point) -> &Int = (c, p) => {
+    if c {
+        return &p.x
+    }
+    return fallback(p)
+}
+main: () -> Void = {
+    p: Point = Point(1, 2)
+    r: &Int = partial(true, &p)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic.span.is_some()
+                && !diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E2018"),
+        "部分返回来源未知时不得只采信已闭合分支，必须 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_through_ref_alias_invalidates_true_owner() {
+    // Arrange: xp is only a reference alias; the returned borrow still belongs to pb.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_owned: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             xp: &OwnedPoint = &pb\n\
+             r: &Int = get_owned(&pa, xp)\n\
+             observed: Int = xp.x\n\
+             moved: OwnedPoint = pb\n\
+             value: Bool = r == 3\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "经引用别名 xp 传入的返回借用必须归底层的 pb 并拒绝其 Move，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_through_ref_alias_keeps_path_write_check() {
+    // Arrange: resolving xp through its borrow token must preserve pb.x as the returned path.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+get_pair: (a: &Pair, b: &Pair) -> &Int = (a, b) => &b.x
+main: () -> Void = {
+    pa: Pair = Pair(1, 2)
+    mut pb: Pair = Pair(3, 4)
+    xp: &Pair = &pb
+    r: &Int = get_pair(&pa, xp)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E4023"),
+        "经别名 xp 返回的借用仍须把 pb.x 的写入报在 `{write_line}` 行，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_through_ref_alias_allows_owner_move_after_last_use() {
+    // Arrange: both xp and r have their last uses before pb is moved.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_owned: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             xp: &OwnedPoint = &pb\n\
+             r: &Int = get_owned(&pa, xp)\n\
+             observed: Int = xp.x\n\
+             value: Bool = r == 3\n\
+             moved: OwnedPoint = pb\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "别名 xp 与返回借用 r 均最后使用后，Move 真所有者 pb 必须按 NLL 放行，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_unknown_ref_parameter_source_reports_unproven() {
+    // Arrange: b is a reference parameter with no owner binding in this frame.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+get_pair: (a: &Pair, b: &Pair) -> &Int = (a, b) => &b.x
+probe: (a: &Pair, b: &Pair) -> Bool = (a, b) => {
+    r: &Int = get_pair(a, b)
+    return r == 3
+}
+main: () -> Void = {
+    pa: Pair = Pair(1, 2)
+    value: Bool = probe(&pa, &pa)
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E2018"),
+        "引用形参 b 没有本帧可解析所有者，必须保守报 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_named_arguments_invalidate_bound_source() {
+    // Arrange: b is supplied by name and truthfully remains the key of the returned borrow.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_owned: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_owned(a = &pa, b = &pb)\n\
+             moved: OwnedPoint = pb\n\
+             value: Bool = r == 3\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E4023"),
+        "具名实参 b=&pb 必须解析到形参 b 并拒绝 pb 的 Move，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_reordered_named_arguments_ignore_unrelated_owner() {
+    // Arrange: b is named first; formal index one would wrongly select a=&pa.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_owned: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_owned(b = &pb, a = &pa)\n\
+             moved: OwnedPoint = pa\n\
+             value: Bool = r == 3\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "乱序具名实参只绑定形参 b=&pb，不得把返回借用误挂到无关 pa，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_reordered_named_arguments_follow_nll() {
+    // Arrange: named b=&pb is the real source; after r's last use pb can move.
+    let source = format!(
+        "{OWNED_POINT}\n\
+         get_owned: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x\n\
+         main: () -> Void = {{\n\
+             pa: OwnedPoint = OwnedPoint(1, [1])\n\
+             pb: OwnedPoint = OwnedPoint(3, [2])\n\
+             r: &Int = get_owned(b = &pb, a = &pa)\n\
+             value: Bool = r == 3\n\
+             moved: OwnedPoint = pb\n\
+             return\n\
+         }}\n\
+         main()\n"
+    );
+
+    // Act
+    let diagnostics = check_diagnostics(&source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "乱序具名实参绑定 b=&pb 后，r 最后使用后应允许 Move pb，实际: {diagnostics:?}"
     );
 }

@@ -580,3 +580,148 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_alias_if_infinite_while_keeps_else_target() {
+    // Arrange: then never falls through (while true {}); else assigns g=id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        while true {
+        }
+    } else {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "infinite while true branch must let else g=id target apply TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_nested_loop_break_keeps_outer_termination_target() {
+    // Arrange: inner break exits inner loop only; outer while true never falls through.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        while true {
+            while true {
+                break
+            }
+        }
+    } else {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "break targeting nested loop must not make outer while true fall through: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_dynamic_while_does_not_keep_else_target() {
+    // Arrange: while condition is a runtime variable, so then may fall through.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    cond = false
+    if true {
+        while cond {
+        }
+    } else {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "dynamic while condition must not be treated as stable infinite loop: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_while_with_break_does_not_keep_else_target() {
+    // Arrange: while true body has a break targeting the loop, so it may fall through.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        while true {
+            break
+        }
+    } else {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "while true with reachable break may fall through and must clear merge: {:?}",
+        result.diagnostics
+    );
+}

@@ -68,5 +68,6 @@ mod task_boundary;
 mod task_safe;
 mod task_safe_cross_module;
 mod task_safe_generic_evidence;
+mod task_safe_method_bounds;
 mod types;
 mod witness_fields;
